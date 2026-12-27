@@ -17,6 +17,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Profiles of kind script (engine-agnostic profiles). The scheduler knows no
@@ -917,7 +918,7 @@ func (s *Scheduler) runScript(ctx context.Context, src string, req script.Reques
 // (Family, for routes checked before a load).
 func (s *Scheduler) noteFamily(profile, family string) {
 	s.famMu.Lock()
-	defer s.famMu.Unlock()
+	defer supervise.Unlocked("scheduler", s.famMu.Unlock)
 	s.families[profile] = family
 }
 
@@ -933,7 +934,7 @@ func (s *Scheduler) Family(model string) string {
 		return f
 	}
 	s.famMu.Lock()
-	defer s.famMu.Unlock()
+	defer supervise.Unlocked("scheduler", s.famMu.Unlock)
 	return s.families[p.Name]
 }
 

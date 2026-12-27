@@ -645,7 +645,7 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, role script.Role) {
 		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail,
 		Spec: agentproto.GenericSpec{Engine: role.Engine, Build: role.Build, Runtime: role.Runtime, Program: role.Program, Image: role.Image,
 			Args: slices.Clone(role.Args), Env: cloneEnv(role.Env), HealthPath: plan.Health,
-			ExpectMiB: role.Needs.DeviceMiB, ExpectRAMMiB: role.Needs.RAMMiB, APIKey: newAPIKey(), Files: files}}
+			ExpectMiB: role.Needs.DeviceMiB, ExpectRAMMiB: role.Needs.RAMMiB, ShmMiB: role.ShmMiB, APIKey: newAPIKey(), Files: files}}
 	in.loadTimeout = time.Duration(max(plan.ReadyTimeoutS, 1)) * time.Second
 	c.log.Info("starting generic launch", "profile", p.Name, "node", id, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})
@@ -729,7 +729,9 @@ type ScriptRoleView struct {
 	// DeviceMiB and RAMMiB are what the role says it needs.
 	DeviceMiB int64
 	RAMMiB    int64
-	Serves    bool
+	// ShmMiB is a container role's /dev/shm size (0: the runtime's default).
+	ShmMiB int64 `view:"omitempty"`
+	Serves bool
 	// FreeDeviceMiB and FreeRAMMiB are what its node has for it now (plan),
 	// FreeRAMMiB -1 when not known; Fits and Why the fit check.
 	FreeDeviceMiB int64  `view:"omitempty"`
@@ -767,7 +769,7 @@ type ScriptView struct {
 
 func roleView(c *schedCore, r script.Role) ScriptRoleView {
 	return ScriptRoleView{Name: r.Name, Node: r.Node, NodeName: c.nodeName(core.NodeID(r.Node)), Engine: r.Engine, Build: r.Build, Runtime: r.Runtime,
-		Program: r.Program, Image: r.Image, Args: slices.Clone(r.Args), Env: cloneEnv(r.Env), DeviceMiB: r.Needs.DeviceMiB, RAMMiB: r.Needs.RAMMiB, Serves: r.Serves}
+		Program: r.Program, Image: r.Image, Args: slices.Clone(r.Args), Env: cloneEnv(r.Env), DeviceMiB: r.Needs.DeviceMiB, RAMMiB: r.Needs.RAMMiB, ShmMiB: r.ShmMiB, Serves: r.Serves}
 }
 
 func planView(c *schedCore, p script.Plan) *ScriptView {

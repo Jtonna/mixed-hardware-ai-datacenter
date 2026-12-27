@@ -64,7 +64,8 @@ func (h *fakeScriptHost) Probe(context.Context, string, string, string, []string
 
 var testScriptHost = &fakeScriptHost{
 	engines: fakeEngines{"fake/b1": {Name: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram,
-		Platforms: map[string][]string{"linux-x86_64": {"serve"}}}},
+		Platforms: map[string][]string{"linux-x86_64": {"serve"}}},
+		"box/b1": {Name: "box", Build: "b1", Runtime: agentproto.RuntimeContainer, Image: "example.invalid/box@sha256:00"}},
 	files: map[string]int64{"m/w.bin": 3000},
 }
 
@@ -114,7 +115,7 @@ func scriptOn(node, api string, dev, ram int, keep string) string {
 	return fmt.Sprintf(`
 def plan(req, fleet):
     e = engine("fake")
-    r = role(%q, e, program = "serve", args = ["--port", PORT, "--key", KEY],
+    r = role(%q, e, program = "serve", args = ["--port", PORT], env = {"API_KEY": KEY},
              needs = mem(device_mib = %d, ram_mib = %d), name = "serve")
     return plan([r], api = %q, health = "/health", keep = %q, ready_timeout_s = 120)
 `, node, dev, ram, api, keep)
@@ -144,7 +145,7 @@ func TestScript_LoadServeUnload(t *testing.T) {
 	if g.Node != "a" || g.Spec.Engine != "fake" || g.Spec.Build != "b1" || g.Spec.Program != "serve" || g.Spec.HealthPath != "/health" {
 		t.Fatalf("%+v", g)
 	}
-	if g.Spec.ExpectMiB != 4000 || g.Spec.ExpectRAMMiB != 500 || len(g.Spec.APIKey) < 16 || !slices.Equal(g.Spec.Args, []string{"--port", "{port}", "--key", "{key}"}) {
+	if g.Spec.ExpectMiB != 4000 || g.Spec.ExpectRAMMiB != 500 || len(g.Spec.APIKey) < 16 || !slices.Equal(g.Spec.Args, []string{"--port", "{port}"}) || g.Spec.Env["API_KEY"] != "{key}" || g.Spec.ShmMiB != 0 {
 		t.Fatalf("%+v", g.Spec)
 	}
 	// shared memory: the watchdog floor plus device and system need
@@ -511,5 +512,27 @@ func TestScript_LoadOnRefused(t *testing.T) {
 	p := &core.Profile{Name: "s", Kind: core.KindScript}
 	if e := scriptPinErr(p); e.Status != http.StatusBadRequest || !strings.Contains(e.Message, "script chooses the nodes") {
 		t.Fatal(e)
+	}
+}
+
+// A container role's shm_mib reaches the generic launch; the key goes by env.
+func TestScript_ContainerShmMiB(t *testing.T) {
+	h, sv := scriptHarness(t)
+	f := sv.facts["a"]
+	f.Capabilities = []string{agentproto.CapGenericLaunch, agentproto.CapContainerLaunch}
+	sv.facts["a"] = f
+	h.scripted("c", `
+def plan(req, fleet):
+    r = role("a", engine("box"), args = ["--port", PORT], env = {"API_KEY": KEY},
+             needs = mem(device_mib = 2000, ram_mib = 3000), shm_mib = 1024)
+    return plan([r], api = "chat")
+`)
+	h.request("c")
+	g := h.lastGeneric()
+	if g.Spec.Runtime != agentproto.RuntimeContainer || g.Spec.Image != "example.invalid/box@sha256:00" || g.Spec.ShmMiB != 1024 || g.Spec.Env["API_KEY"] != "{key}" {
+		t.Fatalf("%+v", g.Spec)
+	}
+	if v := h.c.instScriptView(h.inst("c")); v == nil || v.Roles[0].ShmMiB != 1024 {
+		t.Fatalf("view %+v", v)
 	}
 }

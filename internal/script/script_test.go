@@ -179,9 +179,10 @@ def plan(req, fleet):
     if not nodes:
         fail("no node can launch containers")
     r = role(nodes[0], v,
-        args = ["--model", MODELS + "/" + req.model, "--port", PORT, "--host", BIND, "--api-key", KEY,
+        args = ["--model", MODELS + "/" + req.model, "--port", PORT, "--host", BIND,
                 "--max-model-len", req.options["ctx"]],
-        needs = mem(device_mib = 20000, ram_mib = 8000))
+        env = {"VLLM_API_KEY": KEY},
+        needs = mem(device_mib = 20000, ram_mib = 8000), shm_mib = 2048)
     return plan([r], api = "chat", keep = "always")
 `
 
@@ -231,8 +232,11 @@ func TestExampleContainer(t *testing.T) {
 	if r.Node != "n1" || r.Runtime != "container" || r.Image != "docker.io/vllm/vllm-openai@sha256:abc" || r.Program != "" {
 		t.Fatalf("role %+v", r)
 	}
-	if got := strings.Join(r.Args, " "); got != "--model {models}/m --port {port} --host {bind} --api-key {key} --max-model-len 8192" {
+	if got := strings.Join(r.Args, " "); got != "--model {models}/m --port {port} --host {bind} --max-model-len 8192" {
 		t.Fatalf("args %q", got)
+	}
+	if r.Env["VLLM_API_KEY"] != "{key}" || r.ShmMiB != 2048 {
+		t.Fatalf("env %v shm_mib %d", r.Env, r.ShmMiB)
 	}
 	if p.Keep != "always" || len(p.Files) != 0 {
 		t.Fatalf("plan %+v", p)
@@ -413,6 +417,11 @@ func TestRoleValidation(t *testing.T) {
 		{`role("n1", engine("llama"), program = "server", args = ["{port:1}"])`, "bad placeholder {port:1}"},
 		{`role("n1", engine("llama"), program = "server", args = ["{file:models/none}"])`, "catalog has no file"},
 		{`role("n1", "llama", program = "server")`, "want engine"},
+		{`role("n1", engine("llama"), program = "server", args = ["--api-key", KEY])`, "args[1] holds KEY"},
+		{`role("n1", engine("llama"), program = "server", args = ["--api-key={key}"])`, "pass it in env"},
+		{`role("n1", engine("llama"), program = "server", shm_mib = 64)`, "shm_mib is for container engines only"},
+		{`role("n1", engine("vllm"), shm_mib = -1)`, "shm_mib must not be negative"},
+		{`role("n1", engine("vllm"), shm_mib = "1")`, "shm_mib must be an int"},
 		{`mem(device_mib = -1)`, "must not be negative"},
 		{`mem(device_mib = "1")`, "must be an int"},
 		{`engine("ghost")`, `no engine "ghost"`},

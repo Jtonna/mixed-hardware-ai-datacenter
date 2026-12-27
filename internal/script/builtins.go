@@ -391,8 +391,9 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	var needsV starlark.Value = newNeed(Need{})
 	name := "main"
 	serves := false
+	var shmV starlark.Value = starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "node", &nodeV, "engine", &ev, "program?", &progV,
-		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves); err != nil {
+		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	var n *nodeValue
@@ -449,9 +450,28 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		}
 		ro.Image = e.Image
 	}
+	if shmV != starlark.None {
+		iv, ok := shmV.(starlark.Int)
+		if !ok {
+			return nil, invalidf("role %s: shm_mib must be an int, got %s", name, shmV.Type())
+		}
+		shm, ok := iv.Int64()
+		if !ok || shm < 0 {
+			return nil, invalidf("role %s: shm_mib must not be negative", name)
+		}
+		if shm > 0 && e.Runtime != "container" {
+			return nil, invalidf("role %s: shm_mib is for container engines only; engine %s is a %s engine", name, e.Name, e.Runtime)
+		}
+		ro.ShmMiB = shm
+	}
 	var err error
 	if ro.Args, err = r.argList("role "+name, argv); err != nil {
 		return nil, err
+	}
+	for i, a := range ro.Args {
+		if strings.Contains(a, "{key}") {
+			return nil, invalidf("role %s: args[%d] holds KEY: a key on a command line can be read by other users of the node; pass it in env (env = {\"API_KEY\": KEY}) or as a file (KEYFILE)", name, i)
+		}
 	}
 	env, ok := envV.(*starlark.Dict)
 	if !ok {

@@ -73,13 +73,17 @@
 //	    order). Results are cached by (build, tool, args), so probe a model
 //	    file's facts freely. Results are frozen.
 //
-//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False)
+//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None)
 //	    One process on one node. node is a node value or a node id/name.
 //	    Program engines: program is a file of the engine set for the node's
 //	    platform (an error if the set has no files for that platform).
 //	    Container engines: leave program out; the node needs the
 //	    container_launch capability. args elements and env values are
 //	    strings, ints or file tokens. Role names are unique within a plan.
+//	    KEY is refused in args (a command line is readable by every user
+//	    of the node): pass the key in an env value or as KEYFILE.
+//	    shm_mib (container engines only) sizes the container's /dev/shm;
+//	    it is carved out of the container's memory limit.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.
@@ -145,8 +149,9 @@
 //	        fail("no node can launch containers")
 //	    r = role(nodes[0], v,
 //	        args = ["--model", MODELS + "/" + req.model, "--host", BIND, "--port", PORT,
-//	                "--api-key", KEY, "--max-model-len", req.options["ctx"]],
-//	        needs = mem(device_mib = 20000, ram_mib = 8000))
+//	                "--max-model-len", req.options["ctx"]],
+//	        env = {"VLLM_API_KEY": KEY},
+//	        needs = mem(device_mib = 20000, ram_mib = 8000), shm_mib = 2048)
 //	    return plan([r], api = "chat", keep = "always")
 //
 // # Example: a host and workers

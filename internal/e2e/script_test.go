@@ -79,7 +79,7 @@ func toyScript(node, api string, deviceMiB int) string {
       def plan(req, fleet):
           e = engine("toy")
           r = role(fleet.node(%q), e, program = "toy-server",
-                   args = ["--listen", BIND, "--port", PORT, "--api-key", KEY],
+                   args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
                    needs = mem(device_mib = %d))
           return plan([r], api = %q, ready_timeout_s = 30)
 `, node, deviceMiB, api)

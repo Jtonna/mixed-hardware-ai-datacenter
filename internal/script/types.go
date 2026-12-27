@@ -28,7 +28,10 @@ type Role struct {
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	Needs   Need              `json:"needs"`
-	Serves  bool              `json:"serves"`
+	// ShmMiB sizes /dev/shm of a container role (runtime container only);
+	// 0: the container runtime's default.
+	ShmMiB int64 `json:"shm_mib,omitempty"`
+	Serves bool  `json:"serves"`
 }
 
 // Plan is the answer of a profile script.

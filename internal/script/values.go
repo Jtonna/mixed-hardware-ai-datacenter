@@ -227,11 +227,12 @@ type roleValue struct {
 func newRole(r Role) *roleValue {
 	v := &roleValue{r: r}
 	v.attrs = newAttrs(starlark.StringDict{
-		"name":   starlark.String(r.Name),
-		"node":   starlark.String(r.Node),
-		"engine": starlark.String(r.Engine),
-		"serves": starlark.Bool(r.Serves),
-		"needs":  newNeed(r.Needs),
+		"name":    starlark.String(r.Name),
+		"node":    starlark.String(r.Node),
+		"engine":  starlark.String(r.Engine),
+		"serves":  starlark.Bool(r.Serves),
+		"needs":   newNeed(r.Needs),
+		"shm_mib": starlark.MakeInt64(r.ShmMiB),
 	})
 	return v
 }

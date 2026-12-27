@@ -210,6 +210,9 @@ func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args 
 		if err := h.checkSandbox(ctx, sb, mode); err != nil {
 			return nil, fmt.Errorf("tool %s: %v", tool, err)
 		}
+		if err := sandboxUIDFree(sb); err != nil { // the uid-wide kill must hit only probes
+			return nil, fmt.Errorf("tool %s: %v", tool, err)
+		}
 	} else {
 		sb.Logger.Warn("probe runs WITHOUT the sandbox: development switch "+EnvProbeUnsandboxedDev+" is on; never use it on a shared machine",
 			"mode", mode.String(), "engine", engine, "build", build, "tool", tool)
@@ -281,7 +284,10 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 	}
 	reapProbeGroup(cmd.Process) // anything the tool left running in its group
 	if mode == probeSandboxed {
-		h.reapSandboxUID(sb) // and anything that left the group
+		// and anything that left the group, unless a stranger runs as that uid
+		if err := h.reapSandboxUID(sb, cmd.Process.Pid); err != nil {
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+		}
 	}
 	if full || stdout.overflow() {
 		return nil, true, fmt.Errorf("tool %s: output is more than %d bytes", tool, script.MaxProbeOutput)

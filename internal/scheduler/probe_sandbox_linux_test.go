@@ -230,15 +230,16 @@ func TestProbeSandbox_MemoryCap(t *testing.T) {
 
 // A descendant that leaves the tool's process group (setsid) and keeps its
 // stdout open does not hold the probe: Wait gives up on the pipe after
-// probeWaitDelay, the probe fails, and (as root) every process of the
-// sandbox uid is killed afterwards.
+// probeWaitDelay and the probe fails. As root: being in a new session, it
+// cannot be told from a stranger, so it is not killed by the uid-wide kill
+// and the next probe is refused, naming it, until it is gone.
 func TestProbeSandbox_EscapedDescendant(t *testing.T) {
 	_, h := probeStore(t, nil, nil)
 	start := time.Now()
 	_, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"setsid"})
 	took := time.Since(start)
-	if err == nil || !strings.Contains(err.Error(), "left a process holding its output") {
-		t.Fatalf("setsid descendant: %v", err)
+	if err == nil {
+		t.Fatal("setsid descendant: the probe succeeded")
 	}
 	if took > probeWaitDelay+5*time.Second {
 		t.Fatalf("probe held for %s", took)
@@ -250,12 +251,81 @@ func TestProbeSandbox_EscapedDescendant(t *testing.T) {
 		t.Fatal("the probe slot was not released")
 	}
 	if os.Geteuid() != 0 {
+		if !strings.Contains(err.Error(), "left a process holding its output") {
+			t.Fatalf("setsid descendant: %v", err)
+		}
 		t.Log("not root: the descendant is not reaped here (no sandbox uid)")
 		return
 	}
-	if left := uidProcesses(DefaultProbeUID); len(left) > 0 {
-		t.Fatalf("processes of the sandbox uid left: %v", left)
+	if !strings.Contains(err.Error(), "outside the scheduler's session") || !strings.Contains(err.Error(), "nothing of uid") {
+		t.Fatalf("setsid descendant as root: %v", err)
 	}
+	left := uidProcesses(DefaultProbeUID)
+	if len(left) != 1 {
+		t.Fatalf("processes of the sandbox uid: %v, want the escaped one", left)
+	}
+	_, err = h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"echo"})
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("pid %d (", left[0])) {
+		t.Fatalf("next probe with the escapee alive: %v", err)
+	}
+	syscall.Kill(left[0], syscall.SIGKILL)
+	waitGone(t, left[0])
+	if _, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}); err != nil {
+		t.Fatalf("after the escapee is gone: %v", err)
+	}
+}
+
+// A process of the sandbox uid that is not ours (started outside the
+// scheduler, here by the test in its own session) refuses probe before it
+// runs, naming its pid and command; one that appears during a probe is not
+// killed: the probe is refused and the uid-wide kill skipped.
+func TestProbeSandbox_StrangerOfTheUID(t *testing.T) {
+	requireRoot(t)
+	_, h := probeStore(t, nil, nil)
+	stranger := func() *exec.Cmd {
+		c := exec.Command("/bin/sleep", "60")
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true,
+			Credential: &syscall.Credential{Uid: DefaultProbeUID, Gid: DefaultProbeGID, NoSetGroups: false}}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+		return c
+	}
+	s1 := stranger()
+	_, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"echo"})
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("pid %d (/bin/sleep 60)", s1.Process.Pid)) {
+		t.Fatalf("stranger before the probe: %v", err)
+	}
+	s1.Process.Kill()
+	s1.Wait()
+
+	h.deps.ProbeTimeout = 2 * time.Second
+	var s2 *exec.Cmd
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		s2 = stranger()
+	}()
+	_, err = h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"sleep"})
+	if err == nil || !strings.Contains(err.Error(), "nothing of uid") {
+		t.Fatalf("stranger during the probe: %v", err)
+	}
+	if s2 == nil || !alive(s2.Process.Pid) {
+		t.Fatalf("the stranger that appeared during the probe was killed")
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("pid %d (/bin/sleep 60)", s2.Process.Pid)) {
+		t.Fatalf("the refusal does not name the stranger: %v", err)
+	}
+}
+
+func waitGone(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if !alive(pid) {
+			return
+		}
+	}
+	t.Fatalf("pid %d still alive", pid)
 }
 
 // uidProcesses lists the pids whose real uid is uid (zombies excluded).

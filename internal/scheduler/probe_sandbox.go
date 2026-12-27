@@ -427,14 +427,33 @@ func (h *probeHost) runCheck(ctx context.Context, sb ProbeSandbox, m probeMode) 
 }
 
 // reapSandboxUID kills every process of the sandbox uid, which only probes
-// run as: also a descendant that left the tool's process group (setsid).
-func (h *probeHost) reapSandboxUID(sb ProbeSandbox) {
+// run as: also a descendant that left the tool's process group. Right
+// before the kill it looks again (strangersOfUID): when a process of that
+// uid that is not ours has appeared, nothing is killed and the probe is
+// refused, so a stranger is never killed. A small window remains between
+// that look and the kill (the helper's start, milliseconds).
+func (h *probeHost) reapSandboxUID(sb ProbeSandbox, toolPgid int) error {
+	strangers, err := strangersOfUID(sb.UID, toolPgid)
+	if err != nil {
+		return fmt.Errorf("probe refused: cannot list the processes of uid %d, so nothing of the tool was killed: %v", sb.UID, err)
+	}
+	if len(strangers) > 0 {
+		msg := fmt.Sprintf("probe refused: %s runs as uid %d outside the scheduler's session (started some other way, or a tool's descendant that called setsid); nothing of uid %d was killed",
+			describeProcs(strangers), sb.UID, sb.UID)
+		sb.Logger.Error(msg, "uid", sb.UID)
+		return errors.New(msg)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := sb.runHelper(ctx, sb.helperSpec("reap", probeSandboxed), nil); err != nil {
 		sb.Logger.Warn("probe: could not kill what the tool left running", "uid", sb.UID, "err", err)
 	}
+	return nil
 }
+
+// envProbeUIDName is the setting that moves the sandbox to another uid
+// (read in cmd/llm-scheduler).
+const envProbeUIDName = "LLM_SCHEDULER_PROBE_UID"
 
 // prepareSandboxDirs hands the probe's folders to the sandbox: the probe
 // folder root-owned and only traversable (0711), the tool's folder and copy

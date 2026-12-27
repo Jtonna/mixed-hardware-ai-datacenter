@@ -415,8 +415,9 @@ func encodeManifest(m *manifest) ([]byte, error) {
 // ---- removal ----
 
 // Remove takes a build out of the store. It is refused while the build is
-// the active build of its engine (ErrActive) and while inUse names any use
-// of it (ErrInUse; the uses are returned). inUse is asked twice: before
+// the active build of its engine (ErrActive; its uses are returned too, so
+// one answer gives every reason) and while inUse names any use of it
+// (ErrInUse; the uses are returned). inUse is asked twice: before
 // anything changes, and again once the build is no longer listed (so no new
 // plan can pick it), which closes the gap between the check and the
 // removal; if the second answer names a use the build is listed again. The
@@ -442,7 +443,11 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	}
 	pkg, loaded, named := d.loadedAndNamed(ref)
 	if loaded && named {
-		return nil, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
+		// every reason in one answer: the uses too (nothing changes)
+		if inUse != nil {
+			uses = inUse(ref)
+		}
+		return uses, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
 	}
 	if inUse != nil {
 		if uses = inUse(ref); len(uses) > 0 {

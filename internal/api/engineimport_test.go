@@ -363,6 +363,84 @@ func TestEngineImport_DeleteRefusedWhileAScriptRuns(t *testing.T) {
 	}
 }
 
+// TestEngineImport_DeleteOfTheActiveBuildGivesEveryReason: a delete of the
+// active build that is also in use answers 409 with every reason at once:
+// active first (the message as before), then the instances, queued plans,
+// running scripts and nodes; no Retry-After (being active does not pass).
+func TestEngineImport_DeleteOfTheActiveBuildGivesEveryReason(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var uses []scheduler.EngineUse
+	var holders []string
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return uses, nil }
+		o.EngineHolders = func(string, string) []string { return holders }
+	})
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	del := func() (*http.Response, map[string]any) {
+		req, _ := http.NewRequest("DELETE", e.front.URL+"/api/engines/gamma/v1", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(body(t, resp)), &m)
+		return resp, m
+	}
+	const active = "that build is the active build of its engine: gamma/v1; make another build active first (POST /api/engines/gamma/active)"
+	// active alone: the answer as before
+	resp, m := del()
+	if msg, _ := m["error"].(map[string]any); resp.StatusCode != 409 || msg["message"] != active {
+		t.Fatalf("active only: %d %v", resp.StatusCode, m)
+	}
+	uses = []scheduler.EngineUse{
+		{Engine: "gamma", Build: "v1", Profile: "sd-a", What: "instance loaded"},
+		{Engine: "gamma", Build: "v1", Profile: "sd-b", What: "queued plan"},
+		{Profile: "sd-c", What: "script running", Unknown: true},
+		{Engine: "gamma", Build: "v2", Profile: "sd-d", What: "instance loaded"}, // another build: not a reason
+	}
+	holders = []string{"node n1 (holds the set)"}
+	want := []string{active,
+		"profile sd-a (instance loaded)",
+		"profile sd-b (queued plan)",
+		"profile sd-c (its script is running and may name this build; try again when it has planned)",
+		"node n1 (holds the set)"}
+	resp, m = del()
+	if resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "" {
+		t.Fatalf("several reasons: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	got, _ := m["reasons"].([]any)
+	if len(got) != len(want) {
+		t.Fatalf("reasons: %v", m["reasons"])
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Fatalf("reason %d: %v, want %q", i, got[i], w)
+		}
+	}
+	msg, _ := m["error"].(map[string]any)
+	text, _ := msg["message"].(string)
+	if !strings.HasPrefix(text, active+"; it is also in use: ") {
+		t.Fatalf("message: %q", text)
+	}
+	for _, w := range want[1:] {
+		if !strings.Contains(text, w) {
+			t.Fatalf("message lacks %q: %q", w, text)
+		}
+	}
+	if u, _ := m["uses"].([]any); len(u) != 4 {
+		t.Fatalf("uses: %v", m["uses"])
+	}
+	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
+		t.Fatal("the build went")
+	}
+}
+
 // TestEngineImport_MissingFolderIs409: a build listed with no folder (a
 // merge's swap left it aside) is not merged into, imported over or
 // deleted: 409 saying to rescan; after the rescan the merge goes ahead.

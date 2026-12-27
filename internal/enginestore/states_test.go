@@ -320,3 +320,17 @@ func folderState(t *testing.T, root string) string {
 	})
 	return b.String()
 }
+
+// Remove of the active build returns its uses with ErrActive, so one answer
+// gives every reason; nothing changes.
+func TestRemoveOfTheActiveBuildReturnsItsUses(t *testing.T) {
+	_, d := storeWithB1(t)
+	b2 := Ref{"alpha", "b2"}
+	uses, _, err := d.Remove(b2, func(Ref) []string { return []string{"profile p (instance loaded)", "node n1 (holds the set)"} })
+	if !errors.Is(err, ErrActive) || len(uses) != 2 || uses[1] != "node n1 (holds the set)" {
+		t.Fatalf("remove: %v %v", uses, err)
+	}
+	if _, ok := d.Get(b2); !ok || !d.OnDisk(b2) {
+		t.Fatal("the active build went")
+	}
+}

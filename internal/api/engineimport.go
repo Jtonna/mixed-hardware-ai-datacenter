@@ -349,7 +349,14 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusNotFound, "no engine build %s in the store", ref)
 		return
 	case errors.Is(err, enginestore.ErrActive):
-		apiErr(w, http.StatusConflict, "%v (POST /api/engines/%s/active)", err, ref.Engine)
+		// every reason in one answer: active first, then the uses
+		active := fmt.Sprintf("%v (POST /api/engines/%s/active)", err, ref.Engine)
+		msg := active
+		if len(uses) > 0 {
+			msg += "; it is also in use: " + strings.Join(uses, "; ")
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": msg, "type": "conflict"},
+			"uses": nonNil(uses), "reasons": append([]string{active}, uses...)})
 		return
 	case errors.Is(err, enginestore.ErrStoreChanged):
 		apiErr(w, http.StatusConflict, "%v", err)
@@ -360,7 +367,7 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 			// a scheduler that did not answer): worth asking again soon.
 			w.Header().Set("Retry-After", engineDeleteRetryAfter)
 		}
-		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error(), "type": "conflict"}, "uses": uses})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error(), "type": "conflict"}, "uses": uses, "reasons": uses})
 		return
 	case err != nil:
 		apiErr(w, http.StatusInternalServerError, "%v", err)

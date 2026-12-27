@@ -109,6 +109,8 @@ func main() {
 	socket := flag.String("socket", "/var/run/docker.sock", "docker socket")
 	platform := flag.String("platform", "linux-amd64-vulkan", "platform the fake Potluck gives the agent")
 	skipContainer := flag.Bool("skip-container", false, "program engine only")
+	vllm := flag.String("vllm", "", "run only the vLLM check, with this image by digest (needs a GPU on the node)")
+	vllmShm := flag.Int64("vllm-shm-mib", 0, "shm_mib of the vLLM launch (0: not sent)")
 	keyvis := flag.Bool("keyvis", false, "also launch a program with {key} on its command line and wait 15 s (to look at the process list)")
 	flag.Parse()
 
@@ -131,6 +133,8 @@ func main() {
 			{Path: "bin/serve", SHA256: sha(prog), Size: int64(len(prog)), Mode: "0755"}}}}})
 	ctrMan, _ := json.Marshal(agentproto.EngineManifest{Schema: 1, Engine: "tinyc", Build: "b1", Runtime: agentproto.RuntimeContainer,
 		Image: &agentproto.EngineImage{Ref: *image}})
+	vllmMan, _ := json.Marshal(agentproto.EngineManifest{Schema: 1, Engine: "vllm", Build: "b1", Runtime: agentproto.RuntimeContainer,
+		Image: &agentproto.EngineImage{Ref: *vllm}})
 	filePath := agentproto.EngineFilePath("tiny", "b1", *platform, "bin/serve")
 
 	mux := http.NewServeMux()
@@ -156,6 +160,7 @@ func main() {
 		io.WriteString(w, `{"left":true}`)
 	})
 	mux.HandleFunc(agentproto.EngineManifestPath("tiny", "b1"), func(w http.ResponseWriter, r *http.Request) { w.Write(progMan) })
+	mux.HandleFunc(agentproto.EngineManifestPath("vllm", "b1"), func(w http.ResponseWriter, r *http.Request) { w.Write(vllmMan) })
 	mux.HandleFunc(agentproto.EngineManifestPath("tinyc", "b1"), func(w http.ResponseWriter, r *http.Request) { w.Write(ctrMan) })
 	mux.HandleFunc(filePath, func(w http.ResponseWriter, r *http.Request) { w.Write(prog) })
 	srv := &http.Server{Addr: *listen, Handler: logRequests(mux)}
@@ -190,6 +195,15 @@ func main() {
 
 	nodeHost, _, _ = net.SplitHostPort(*agent)
 	c := &client{agent: *agent}
+	if *vllm != "" {
+		runVLLM(c, *vllm, *vllmShm, *socket)
+		if fails > 0 {
+			fmt.Printf("%d check(s) FAILED\n", fails)
+			os.Exit(1)
+		}
+		fmt.Println("all checks passed")
+		return
+	}
 	runProgram(c, &mux2{}, *platform)
 	if *keyvis {
 		runKeyVis(c)
@@ -453,4 +467,125 @@ func runKeyVis(c *client) {
 	time.Sleep(15 * time.Second)
 	c.do("DELETE", "/launch/ln-vis", nil)
 	c.waitState(agentproto.StateExited, 20*time.Second)
+}
+
+// runVLLM launches vLLM (a container engine on the GPU) and asks it for a
+// chat completion with the per-launch key.
+func runVLLM(c *client, image string, shmMiB int64, socket string) {
+	const key = "vllm-key-0123456789abcdef"
+	eng := runner.NewDockerEngine(socket)
+	g := agentproto.GenericSpec{Engine: "vllm", Build: "b1", Runtime: agentproto.RuntimeContainer, Image: image,
+		Args: []string{"--model", "TinyLlama/TinyLlama-1.1B-Chat-v1.0", "--served-model-name", "tinyllama",
+			"--gpu-memory-utilization", "0.5", "--max-model-len", "2048", "--enforce-eager", "--port", "{port}"},
+		Env: map[string]string{"VLLM_API_KEY": "{key}"}, HealthPath: "/health", ExpectRAMMiB: 5000, ExpectMiB: 4200,
+		ShmMiB: shmMiB, APIKey: key}
+	req := launchReq("ln-vllm", g)
+	req.LeaseTTLS = 20
+	t0 := time.Now()
+	code, body := c.do("POST", agentproto.PathLaunch, req)
+	check(code == 202, "vllm: POST /launch accepted after %.1fs (HTTP %d %.300s)", time.Since(t0).Seconds(), code, body)
+	if code != 202 {
+		return
+	}
+	stop := make(chan struct{})
+	go func() { // the lease, renewed as Potluck would
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Second):
+				c.do("POST", "/launch/ln-vllm/lease", nil)
+			}
+		}
+	}()
+	defer close(stop)
+	var st agentproto.LaunchState
+	end := time.Now().Add(15 * time.Minute)
+	for time.Now().Before(end) {
+		st = c.state()
+		if st.State == agentproto.StateReady || st.State == agentproto.StateExited {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	check(st.State == agentproto.StateReady, "vllm: ready after %.0fs (state %s, port %d, exit %+v)", time.Since(t0).Seconds(), st.State, st.Port, st.Exit)
+	if st.State != agentproto.StateReady {
+		_, lg := c.do("GET", agentproto.PathLaunchLog, nil)
+		fmt.Printf("---- launch log tail\n%s\n", tail(string(lg), 3000))
+		return
+	}
+	rb := dockerGet(socket, "/containers/potluck-ln-vllm/json")
+	var raw struct {
+		HostConfig struct {
+			Memory, MemorySwap, ShmSize int64
+			IpcMode                     string
+			DeviceRequests              []struct{ Driver string }
+		}
+	}
+	json.Unmarshal(rb, &raw)
+	fmt.Printf("INFO vllm: memory limit %d MiB, swap %d MiB, shm %d MiB, ipc %q, devices %v\n", raw.HostConfig.Memory>>20,
+		raw.HostConfig.MemorySwap>>20, raw.HostConfig.ShmSize>>20, raw.HostConfig.IpcMode, raw.HostConfig.DeviceRequests)
+	check(raw.HostConfig.Memory == (5000+1024)<<20, "vllm: hard memory limit %d MiB", raw.HostConfig.Memory>>20)
+	check(len(raw.HostConfig.DeviceRequests) == 1 && raw.HostConfig.DeviceRequests[0].Driver == "nvidia", "vllm: GPU requested from the nvidia runtime")
+	fmt.Printf("INFO vllm: the key is in docker inspect (VLLM_API_KEY={key} was asked for as an env value): %v\n", strings.Contains(string(rb), key))
+	check(shmMiB == 0 || raw.HostConfig.ShmSize == shmMiB<<20, "vllm: /dev/shm is %d MiB (asked %d)", raw.HostConfig.ShmSize>>20, shmMiB)
+	hu := fmt.Sprintf("http://%s:%d", nodeHost, st.Port)
+	code, _ = httpGet(hu+"/health", "", "")
+	check(code == 200, "vllm: /health open without a key (HTTP %d)", code)
+	code, _ = httpGet(hu+"/v1/models", "", "")
+	check(code == 401, "vllm: /v1/models without the key refused (HTTP %d)", code)
+	payload := `{"model":"tinyllama","messages":[{"role":"user","content":"Say hello in five words."}],"max_tokens":24,"temperature":0}`
+	for _, withKey := range []bool{false, true} {
+		req, _ := http.NewRequest("POST", hu+"/v1/chat/completions", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		if withKey {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		t1 := time.Now()
+		resp, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+		if err != nil {
+			check(false, "vllm: chat completion (key=%v): %v", withKey, err)
+			continue
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !withKey {
+			check(resp.StatusCode == 401, "vllm: chat completion without the key refused (HTTP %d)", resp.StatusCode)
+			continue
+		}
+		var out struct {
+			Choices []struct{ Message struct{ Content string } }
+		}
+		json.Unmarshal(b, &out)
+		ok := resp.StatusCode == 200 && len(out.Choices) == 1 && strings.TrimSpace(out.Choices[0].Message.Content) != ""
+		check(ok, "vllm: chat completion with the key answered in %.1fs (HTTP %d): %.200s", time.Since(t1).Seconds(), resp.StatusCode, b)
+	}
+	var stats struct {
+		MemoryStats struct {
+			Usage, Limit int64
+			Stats        map[string]int64
+		} `json:"memory_stats"`
+	}
+	json.Unmarshal(dockerGet(socket, "/containers/potluck-ln-vllm/stats?stream=false"), &stats)
+	fmt.Printf("INFO vllm: container memory usage %d MiB (cache %d MiB) of limit %d MiB\n", stats.MemoryStats.Usage>>20, stats.MemoryStats.Stats["file"]>>20, stats.MemoryStats.Limit>>20)
+	// What the container holds, as the daemon sees it.
+	if o, err := exec.Command("nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader").Output(); err == nil {
+		fmt.Printf("INFO vllm: GPU memory in use (nvidia-smi inside this container): %s", o)
+	}
+	keyNowhere(c, "vllm", key)
+	_, lg := c.do("GET", agentproto.PathLaunchLog, nil)
+	fmt.Printf("---- launch log tail\n%s\n", tail(string(lg), 1200))
+	code, body = c.do("DELETE", "/launch/ln-vllm", nil)
+	check(code == 200, "vllm: DELETE accepted (HTTP %d)", code)
+	st = c.waitState(agentproto.StateExited, 60*time.Second)
+	check(st.Exit != nil && st.Exit.Reason == agentproto.ExitStopped, "vllm: stopped (exit %+v)", st.Exit)
+	_, err := eng.Inspect(context.Background(), "potluck-ln-vllm")
+	check(err != nil, "vllm: container gone after DELETE (inspect: %v)", err)
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
 }

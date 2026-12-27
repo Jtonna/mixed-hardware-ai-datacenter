@@ -146,7 +146,21 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
 
    A node in `no_auto_nodes` is not listed by `fleet.nodes()` (field `no_auto`): a script uses it only by naming it (`fleet.node("<name>")` or the name or id as a role's node), as a profile names one in `force_nodes`. A role on an automatic node never evicts an instance that runs on a no_auto node; a role on a named no_auto node may.
 
-   `fleet.nodes(fits = mem(...))` compares with the if-evicted figures by default (`evict = True`), because the scheduler evicts to make room; `evict = False` keeps only nodes where the need fits free now, so nothing has to be evicted. The node order uses the if-evicted device figure. The scheduler's own fit check (step 4) is what decides.
+   `fleet.nodes(fits = mem(...))` compares with the if-evicted figures by default (`evict = True`), because the scheduler evicts to make room; `evict = False` keeps only nodes where the need fits free now. The node order uses the if-evicted device figure. The scheduler's own fit check (step 4) is what decides.
+
+   `evict = False` alone does not mean nothing is evicted: a node runs one script instance at a time ([below](#one-script-instance-per-node)), so a node that already holds one of our instances (`held_by != ""`) is evicted when a script role lands on it, even when the memory beside that instance would fit. A script that must never evict anything also requires `held_by == ""`:
+
+   ```python
+   def plan(req, fleet):
+       sd = engine("sdcpp")
+       need = mem(device_mib = 6144, ram_mib = 1024)
+       nodes = [n for n in fleet.nodes(can_run = sd, fits = need, evict = False) if n.held_by == ""]
+       if not nodes:
+           fail("no free node has room; not evicting anything")
+       r = role(nodes[0], sd, program = "sd-server",
+           args = ["--listen-ip", BIND, "--listen-port", PORT], needs = need)
+       return plan([r], api = "images")
+   ```
 2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
 3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a node is the scheduler's own machine, when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
 4. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.

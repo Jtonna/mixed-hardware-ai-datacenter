@@ -57,14 +57,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case modelsrc.ProbeCommand:
-			if len(args) != 2 {
-				fmt.Fprintln(stderr, "usage: potluck-agent probe-read <dir>")
+			hint, shallow, ok := "", false, len(args) >= 2
+			for i := 2; ok && i < len(args); i++ {
+				switch {
+				case args[i] == "--hint" && i+1 < len(args):
+					hint = args[i+1]
+					i++
+				case args[i] == "--shallow":
+					shallow = true
+				default:
+					ok = false
+				}
+			}
+			if !ok {
+				fmt.Fprintln(stderr, "usage: potluck-agent probe-read <dir> [--hint <file>] [--shallow]")
 				return 2
 			}
-			if err := modelsrc.ProbeRead(args[1]); err != nil {
+			read, err := modelsrc.ProbeReadWith(args[1], hint, shallow)
+			if err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
 			}
+			fmt.Fprintln(stdout, read)
 			return 0
 		case "version":
 			fmt.Fprintln(stdout, Release)
@@ -368,7 +382,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	a, err = agent.New(opt, agent.Deps{
 		Clock: clock, Runner: rn, Mem: osx.MemInfoFile{}, Sockets: osx.ProcNetSockets{}, Procs: osx.ProcFS{},
 		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine},
-		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: modelsrc.ExecProber{Exe: exe},
+		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: &modelsrc.ExecProber{Exe: exe},
 		DiskFree: osx.StatfsFree, HostHealthy: hostHealthy, ReadChars: osx.ProcFS{}.ReadChars, Updater: upd, HTTP: httpc, Logger: log,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Systemd: sysd, FileCache: filecache.Default(), ContainerEngine: containerEngine(opt),

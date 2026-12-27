@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
@@ -34,13 +36,66 @@ var ErrNoModelFile = errors.New("no model file in the folder")
 // in them, in name order, at most probeDepth folders down; dot-folders are
 // never entered.
 func ProbeRead(dir string) error {
-	p, err := probeFile(dir, 0)
-	if err != nil {
-		return err
+	_, err := ProbeReadWith(dir, "", false)
+	return err
+}
+
+// ProbeReadWith is ProbeRead with what an earlier probe learned: hint, the
+// file an earlier probe read, is read again when it is still a regular file
+// inside dir (no walk at all); shallow looks only at the top folder (an
+// earlier walk found no file anywhere). It returns the file it read.
+func ProbeReadWith(dir, hint string, shallow bool) (string, error) {
+	p := ""
+	if hint != "" && hintOK(dir, hint) {
+		p = hint
+	} else {
+		start := 0
+		if shallow {
+			start = probeDepth
+		}
+		var err error
+		if p, err = probeFile(dir, start); err != nil {
+			return "", err
+		}
 	}
 	if p == "" {
-		return ErrNoModelFile
+		return "", ErrNoModelFile
 	}
+	return p, readProbe(p)
+}
+
+// hintOK: hint is a regular file inside dir, at most probeDepth folders
+// down, through no dot-folder; and dir itself is readable (the read of the
+// top folder is the reachability check a walk also makes).
+func hintOK(dir, hint string) bool {
+	rel, err := filepath.Rel(dir, hint)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) > probeDepth+1 {
+		return false
+	}
+	for _, s := range parts {
+		if strings.HasPrefix(s, ".") {
+			return false
+		}
+	}
+	if f, err := os.Open(dir); err != nil {
+		return false
+	} else {
+		_, err = f.Readdirnames(1)
+		f.Close()
+		if err != nil {
+			return false
+		}
+	}
+	fi, err := os.Lstat(hint)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// readProbe reads the first 4 KiB of p with O_DIRECT when it can.
+func readProbe(p string) error {
 	f, err := osx.OpenDirect(p)
 	if err != nil {
 		// Some file systems (tmpfs) refuse O_DIRECT; a dir: source on one
@@ -122,9 +177,66 @@ func alignedBuf(size int) []byte {
 }
 
 // ExecProber runs each probe as a separate short-lived process:
-// "<Exe> probe-read <dir>".
+// "<Exe> probe-read <dir> [--hint <file>] [--shallow]". It remembers what the
+// probes found, so a probe every few seconds does not walk the folder tree
+// each time (costly over NFS): the file read last is read again while it is
+// there (--hint), and after a walk that found no file anywhere the probes
+// look only at the top folder for EmptyRecheck (--shallow) before walking
+// again. The top folder is read by every probe either way.
 type ExecProber struct {
 	Exe string
+	// EmptyRecheck: how long after a walk that found nothing the next walk
+	// waits (default 60 s).
+	EmptyRecheck time.Duration
+	Now          func() time.Time // default time.Now
+
+	mu         sync.Mutex
+	hint       map[string]string    // dir -> file read by the last probe
+	emptyUntil map[string]time.Time // dir -> no walk before
+}
+
+func (e *ExecProber) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+// args are the probe process's arguments for dir.
+func (e *ExecProber) args(dir string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	a := []string{ProbeCommand, dir}
+	if h := e.hint[dir]; h != "" {
+		a = append(a, "--hint", h)
+	} else if e.now().Before(e.emptyUntil[dir]) {
+		a = append(a, "--shallow")
+	}
+	return a
+}
+
+// learn records a probe's outcome: the file it read, or that a walk found
+// no file.
+func (e *ExecProber) learn(dir string, shallow bool, read string, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.hint == nil {
+		e.hint, e.emptyUntil = map[string]string{}, map[string]time.Time{}
+	}
+	switch {
+	case err == nil && read != "":
+		e.hint[dir] = read
+		delete(e.emptyUntil, dir)
+	case err != nil && strings.Contains(err.Error(), ErrNoModelFile.Error()):
+		delete(e.hint, dir)
+		if !shallow {
+			d := e.EmptyRecheck
+			if d == 0 {
+				d = time.Minute
+			}
+			e.emptyUntil[dir] = e.now().Add(d)
+		}
+	}
 }
 
 type execProbe struct {
@@ -144,10 +256,13 @@ func (p *execProbe) Kill() {
 }
 
 // Start implements ProbeStarter.
-func (e ExecProber) Start(dir string) (ProbeHandle, error) {
-	cmd := exec.Command(e.Exe, ProbeCommand, dir)
-	var stderr strings.Builder
+func (e *ExecProber) Start(dir string) (ProbeHandle, error) {
+	args := e.args(dir)
+	shallow := args[len(args)-1] == "--shallow"
+	cmd := exec.Command(e.Exe, args...)
+	var stderr, stdout strings.Builder
 	cmd.Stderr = &stderr
+	cmd.Stdout = &stdout
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -160,6 +275,7 @@ func (e ExecProber) Start(dir string) (ProbeHandle, error) {
 				err = fmt.Errorf("%w: %s", err, msg)
 			}
 		}
+		e.learn(dir, shallow, strings.TrimSpace(stdout.String()), err)
 		p.err = err
 		close(p.done)
 	}()

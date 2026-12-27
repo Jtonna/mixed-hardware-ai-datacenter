@@ -38,6 +38,7 @@ var allowlist = map[string]string{
 	"go internal/bench/runner.go newGate":                        "a WaitGroup wait, then close",
 	"go internal/bench/store.go openStoreOpt":                    "the SQLite writer: runJob recovers each job (rollback, error) and reports it",
 	"go internal/pool/pool.go (*Pool).WaitStops":                 "a WaitGroup wait, then close",
+	"go internal/scheduler/probe.go (*probeHost).Probe":          "cmd.Wait, then a send on a buffered channel; Probe always reads it",
 	"recover internal/bench/store.go (*Store).runJob":            "per-job isolation of the SQLite writer, reported through supervise.Report",
 	"recover internal/proxy/forward.go Forward":                  "re-panics everything but http.ErrAbortHandler (the client went away)",
 }

@@ -30,6 +30,10 @@ const (
 	ActionUnload   = "unload"
 	// ActionForgetNeed drops a profile's learned memory need (runtime).
 	ActionForgetNeed = "forget_need"
+	// ActionLoadRefused: a load of a kind: script profile was refused (its
+	// script failed, or its plan cannot run: runtime). After has the reason,
+	// the message and the script's position.
+	ActionLoadRefused = "load_refused"
 	// ActionRemove erases a model file from the models trash for good
 	// (section models).
 	ActionRemove = "remove"

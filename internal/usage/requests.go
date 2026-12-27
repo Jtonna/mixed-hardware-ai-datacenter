@@ -35,6 +35,10 @@ const (
 const (
 	KindV1       = "v1"       // /v1/..., queued by the scheduler
 	KindUpstream = "upstream" // /upstream/... passthrough, never queued
+	// KindImages: a /v1/images request of an images instance (a kind:
+	// script profile). Its tokens_out is the number of images made; its
+	// seconds are the request's own (queued_at, started_at, ended_at).
+	KindImages = "images"
 )
 
 // Node is one machine that served a request, with its role at the start.

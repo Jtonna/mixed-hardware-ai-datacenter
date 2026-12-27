@@ -2,6 +2,35 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.13 — the agent gains generic launches, engine sets and a container runner
+
+An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12 (llama potluck-llama-v0.4.7 at the time of writing). The agent and Potluck move to 0.1.13 together (agent contract 5.1).
+
+### What is new
+
+- **Generic launches** (contract 6.17): a launch with role `engine` runs one program from an engine set, or one container image, with arguments the scheduler builds from placeholders. The agent advertises `generic_launch` (and `container_launch` when the container runner is on) and reports `engine_sets` in its heartbeat.
+- **Engine sets** are fetched from the scheduler's engine store (`/api/pool/engines/...`), checked by sha256, and kept under an LRU budget (`--engine-budget-mib`, default 8192; `--engine-ports` for the port range, default 50100-50199).
+- **The container runner**: off unless `--container-launch on`; drives the Docker Engine API over `--container-socket`. `shm_mib` in a launch sizes the container's `/dev/shm`; `--container-publish-ip <ip>` sets the address its port is published on.
+- **Probe and host device order** of the same release (contract 6.15, 6.16) stay as described there.
+
+### What does not change
+
+- **The llama programs** (`llama-server`, `rpc-server`, `llama-fit-params`, the exporters) are those of the served 0.1.12 folder, byte for byte. The agent starter is unchanged.
+- **No database change.** No setting changes meaning; the container runner and generic launches are off or unused until configured.
+- **Worker, host and probe launches** are identical (same checks, same command lines).
+
+### What changes without any setting
+
+- Every agent must be 0.1.13: 0.1.12 agents are refused with `agent_too_old` and update themselves (bare and RAM-only nodes download the served agent while idle; a Docker agent exits 75 and needs the image `potluck-agent:0.1.13-<sha>`). A 0.1.12 agent is accepted by no 0.1.13 Potluck, and a 0.1.13 agent by no 0.1.12 Potluck (`potluck_too_old`).
+- **The engine store routes** (`/api/pool/engines/...`) the agent fetches from come from a scheduler change that ships in an earlier release than this commit's agent, not from this one. An agent 0.1.13 under a scheduler without those routes simply never gets a generic launch: Potluck sends one only to an agent that advertises `generic_launch`, and the agent fetches nothing until a launch names a set.
+
+### What to do at the roll-out
+
+- Make `programs/0.1.13/` from the served `programs/0.1.12/` with `FROM_REL=0.1.12 deploy/scripts/release/build.sh <commit> <label> <base image>`: it copies the 0.1.12 folder, replaces only `agent/` (new agent, starter, `SHA256SUMS`), sets `"release": "0.1.13"` in `release.json` and checks every other file equals the 0.1.12 folder. Nothing is staged by hand.
+- Run `switch.sh` with the staged `0.1.13` folder: with no `programs/0.1.13/` yet it is added beside the others, and `programs/0.1.12/` stays untouched (the way back for the scheduler image, and the `release.json` that stored needs measured under 0.1.12 are trusted through).
+- Build `potluck-agent:0.1.13-<sha>` on both Docker agent nodes with `FROM_REL=0.1.12 docker-agent-update.sh` after the switch.
+- Check: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release, programs_ready}'` shows 0.1.13 everywhere and `programs_ready: true`; `GET /api/system` shows `programs` served with release 0.1.13 and no error.
+
 ## 0.1.12 scheduler (v116.8) — new repo name, second-model-file aliases, Requests column fix
 
 - No wire, table or llama change; llama stays as served with v116.7 (bec9b8e). No behaviour change for placement: plans, needs and max_nodes work as in v116.7. Built on v116.7 (6387f81) plus the four pull requests below.

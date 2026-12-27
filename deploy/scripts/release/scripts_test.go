@@ -407,10 +407,39 @@ func TestScriptsParse(t *testing.T) {
 	if b == "" {
 		t.Skip("no bash")
 	}
-	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh"} {
+	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh", "readiness.sh", "ui-served.sh"} {
 		abs, _ := filepath.Abs(s)
 		if out, err := exec.Command(b, "-n", shPath(abs)).CombinedOutput(); err != nil {
 			t.Errorf("bash -n %s: %v %s", s, err, out)
+		}
+	}
+}
+
+// TestUIServedLeavesNoFolder: ui-served.sh removes its work folder on every
+// exit, from inside a container under NODE_DOCKER_NET (where the node
+// container could have made root-owned files), and runs node as this user.
+func TestUIServedLeavesNoFolder(t *testing.T) {
+	e := newEnv(t)
+	tmp := t.TempDir()
+	uiExec := filepath.Join(t.TempDir(), "ui-exec.mjs")
+	write(t, uiExec, "// fake\n", 0o644)
+	for _, extra := range [][]string{
+		{"NODE_DOCKER_NET=copy-net"},
+		{"NODE_DOCKER_NET=copy-net", "UI_EXEC="}, // an early exit: UI_EXEC missing
+	} {
+		os.Remove(filepath.Join(e.fake, "docker.log"))
+		env := append([]string{"TMPDIR=" + shPath(tmp), "UI_EXEC=" + shPath(uiExec)}, extra...)
+		e.run("ui-served.sh", env, "http://192.0.2.9:8080")
+		left, _ := filepath.Glob(filepath.Join(tmp, "uiserved.*"))
+		if len(left) != 0 {
+			t.Fatalf("%v: left behind %v\n%s", extra, left, e.out)
+		}
+		log := strings.Join(e.log("docker.log"), "\n")
+		if !strings.Contains(log, "rm -rf /t/uiserved.") {
+			t.Errorf("%v: no removal inside a container:\n%s", extra, log)
+		}
+		if len(extra) == 1 && !strings.Contains(log, "--network copy-net --user ") {
+			t.Errorf("node does not run as this user:\n%s", log)
 		}
 	}
 }

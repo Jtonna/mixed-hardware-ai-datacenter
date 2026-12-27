@@ -5,7 +5,19 @@
 # usage: ui_served.sh <base url> [extra args for ui-exec, e.g. --tiles 8 --reserved]
 # With NODE_DOCKER_NET set, node runs in a container on that Docker network (for an isolated throwaway).
 BASE=${1%/}; shift
-W=$(mktemp -d /tmp/uiserved.XXXXXX); mkdir -p $W/internal/api/ui $W/scripts
+W=$(mktemp -d "${TMPDIR:-/tmp}/uiserved.XXXXXX"); mkdir -p $W/internal/api/ui $W/scripts
+# The folder goes on every exit, also an early one. Under NODE_DOCKER_NET the node
+# container runs as this user, so it makes nothing root-owned here; the removal
+# still runs inside a container of the same image, so a file that a container
+# did make as root (an older run, an image that changes user) cannot outlive it.
+cleanup() {
+  if [ -n "$NODE_DOCKER_NET" ]; then
+    docker run --rm --user 0:0 -v "$(dirname "$W")":/t node:22-slim rm -rf "/t/$(basename "$W")" >/dev/null 2>&1
+  fi
+  rm -rf "$W"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 cp ${UI_EXEC:?} $W/scripts/
 cat > $W/mirror.mjs <<'JS'
 // Mirror /ui/ from a server: start at index.html and app.js, follow every static and dynamic import of a relative path.
@@ -41,7 +53,7 @@ while (queue.length) {
 console.log('mirrored', n, 'files,', bytes, 'bytes from', base + '/ui/');
 JS
 run() {
-  if [ -n "$NODE_DOCKER_NET" ]; then docker run --rm --network "$NODE_DOCKER_NET" -v $W:/w -w /w node:22-slim node "$@"; else (cd $W && node "$@"); fi
+  if [ -n "$NODE_DOCKER_NET" ]; then docker run --rm --network "$NODE_DOCKER_NET" --user "$(id -u):$(id -g)" -e HOME=/tmp -v $W:/w -w /w node:22-slim node "$@"; else (cd $W && node "$@"); fi
 }
 run mirror.mjs "$BASE" internal/api/ui
 echo "-- parse every served module as the browser does"
@@ -55,5 +67,4 @@ echo "-- load the start module and draw every screen with the served code and th
 run scripts/ui-exec.mjs --base "$BASE" "$@" 2>&1 | cut -c1-260 | grep -v "^ok " | head -30
 rc=${PIPESTATUS[0]}
 echo "ui-exec exit=$rc"
-rm -rf $W
 [ $bad = 0 ] && [ $rc = 0 ] && echo "SERVED UI: PASS" || echo "SERVED UI: FAIL"

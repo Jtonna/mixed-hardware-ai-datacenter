@@ -239,7 +239,7 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		for _, a := range g.Args {
 			if u, _ := placeholder.Scan(a); u.Key {
 				return agentproto.LaunchState{}, refuse(agentproto.ReasonBadPlaceholder,
-					"{key} in the args of a container launch would be in the container's config (docker inspect, Config.Cmd) and its process list: use {keyfile}, or {key} in env for an engine that reads its key from a variable")
+					"{key} in the args of a container launch would be in the container's config (docker inspect, Config.Cmd) and its process list: use {keyfile}, the file /potluck-launch/key inside the container. {key} in env is allowed for an engine that reads its key only from a variable, but Config.Env is just as visible to anyone who can inspect containers on this node (who is root-equivalent there anyway)")
 			}
 		}
 	}

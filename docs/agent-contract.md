@@ -711,7 +711,7 @@ Added in release 0.1.13, additive: worker, host and probe launches are unchanged
 | `{port}` | the launch's port |
 | `{bind}` | the node's address that reaches Potluck; `0.0.0.0` inside a container (the port is published on the node's address only) |
 | `{models}` | the node's model folder (mounted read-only at the same path in a container) |
-| `{key}` | the `api_key` (`bad_placeholder` without one). In a container's `args` it is refused `bad_placeholder`: the arguments are in `docker inspect` for anyone with the Docker socket; use `{keyfile}`, or `{key}` in `env` (also in `docker inspect`, so `{keyfile}` is preferred) |
+| `{key}` | the `api_key` (`bad_placeholder` without one). In a container's `args` it is refused `bad_placeholder`: the arguments are in `docker inspect` (`Config.Cmd`) and the process list. Use `{keyfile}`, the file `/potluck-launch/key` in the container. `{key}` in `env` is allowed, for engines that take their key only from a variable (vLLM), but `Config.Env` is just as visible in `docker inspect` to anyone who can inspect containers on that node; that access is root-equivalent there anyway (the Docker socket), so env is not refused, only not recommended |
 | `{keyfile}` | a file holding the key, mode 0600, removed when the launch ends (`bad_placeholder` without a key). In a container it is `/potluck-launch/key`, a regular file of mode 0444 written into the container before it starts (Docker archive API), not a bind mount: a containerised agent's state folder has no path on the host, and a non-root engine user can read it |
 | `{file:<rel>}` | the model file `<rel>` of the model folder, checked as `files` is |
 | `{engine_dir}` | the set's folder; `bad_placeholder` for a container |

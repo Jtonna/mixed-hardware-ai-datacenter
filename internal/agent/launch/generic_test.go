@@ -807,7 +807,7 @@ func TestGenericContainerHostPaths(t *testing.T) {
 	r = ctrReq("ln-h4")
 	r.Generic.Args = append(r.Generic.Args, "--api-key", "{key}")
 	_, ref = g.m.Start(context.Background(), r)
-	if ref == nil || ref.Body.Reason != agentproto.ReasonBadPlaceholder || !strings.Contains(ref.Body.Message, "docker inspect") {
+	if ref == nil || ref.Body.Reason != agentproto.ReasonBadPlaceholder || !strings.Contains(ref.Body.Message, "docker inspect") || !strings.Contains(ref.Body.Message, "/potluck-launch/key") || !strings.Contains(ref.Body.Message, "Config.Env") {
 		t.Fatalf("%+v", ref)
 	}
 	if len(g.ctr.specs) != 0 {

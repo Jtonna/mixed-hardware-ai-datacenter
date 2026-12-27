@@ -63,6 +63,10 @@ type launch struct {
 	// the launch log and exit text before the pool keeps, writes or logs
 	// them (scheduler.MaskKeys), whatever the agent masked itself.
 	mask map[string]string
+	// maskHold is the launch log's tail not yet passed on while mask is
+	// set: the unterminated last line, so a key split between two fetches
+	// is masked whole (maskLog). Under mu.
+	maskHold []byte
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState
@@ -561,7 +565,11 @@ func (p *Pool) reportIfNeeded(l *launch) {
 }
 
 // copyLog appends the launch's new log bytes to <LogDir>/<launch id>.log.
-func (p *Pool) copyLog(ctx context.Context, l *launch) {
+func (p *Pool) copyLog(ctx context.Context, l *launch) { p.copyLogFinal(ctx, l, false) }
+
+// copyLogFinal is copyLog; final (or an ended launch) also passes on the
+// tail a mask held back.
+func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 	if p.o.LogDir == "" && l.feed == nil {
 		return
 	}
@@ -590,8 +598,8 @@ func (p *Pool) copyLog(ctx context.Context, l *launch) {
 	if err != nil {
 		next = off + int64(len(data))
 	}
-	if len(data) > 0 && len(l.mask) > 0 {
-		data = []byte(scheduler.MaskKeys(string(data), l.mask))
+	if len(l.mask) > 0 {
+		data = l.maskLog(data, final || l.exitInfo() != nil)
 	}
 	if len(data) > 0 && l.feed != nil {
 		l.feed(data)
@@ -840,7 +848,7 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 	default:
 		confirmed = p.waitExited(ctx, l.base+l.path(), l.id, stopExitWait)
 	}
-	p.copyLog(ctx, l)
+	p.copyLogFinal(ctx, l, true) // stopped: nothing more comes, the held tail goes too
 	return confirmed
 }
 
@@ -1017,4 +1025,56 @@ func (p *Pool) HeldLaunches() []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// maskHoldMax is the longest unterminated line maskLog holds back; past it
+// the line is passed on up to a point no key crosses (keyCut).
+const maskHoldMax = 64 << 10
+
+// maskLog masks the launch's keys out of data, new log bytes, one complete
+// line at a time: the unterminated tail is held until the next fetch, or
+// passed on when final. Keys hold no newline, so masking whole lines masks
+// every key whole.
+func (l *launch) maskLog(data []byte, final bool) []byte {
+	l.mu.Lock()
+	defer supervise.Unlocked("pool", l.mu.Unlock)
+	buf := append(l.maskHold, data...)
+	l.maskHold = nil
+	cut := len(buf)
+	if !final {
+		cut = bytes.LastIndexByte(buf, '\n') + 1
+		if cut == 0 && len(buf) > maskHoldMax {
+			cut = keyCut(buf, l.mask)
+		}
+		l.maskHold = append([]byte(nil), buf[cut:]...)
+	}
+	if cut == 0 {
+		return nil
+	}
+	return []byte(scheduler.MaskKeys(string(buf[:cut]), l.mask))
+}
+
+// keyCut is a point in buf, as late as it can be, that no key of keys
+// crosses and after which no key can start that is still incomplete.
+func keyCut(buf []byte, keys map[string]string) int {
+	longest := 0
+	for _, k := range keys {
+		longest = max(longest, len(k))
+	}
+	cut := max(0, len(buf)-longest+1)
+	for moved := true; moved; {
+		moved = false
+		for _, k := range keys {
+			if k == "" {
+				continue
+			}
+			for s := max(0, cut-len(k)+1); s < cut; s++ {
+				if s+len(k) <= len(buf) && string(buf[s:s+len(k)]) == k {
+					cut, moved = s, true
+					break
+				}
+			}
+		}
+	}
+	return cut
 }

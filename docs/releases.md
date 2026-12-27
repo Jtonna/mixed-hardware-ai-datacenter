@@ -4,7 +4,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next scheduler release
 
-Nothing merged yet.
+- **Engine packages imported while running** (feat/engine-import): `POST /api/engines/import` takes one tar or tar.gz of a package build, streamed into the store, checked entry by entry and verified in full, never activated; `?merge=platform` adds platforms to a build without changing what it holds; `POST /api/engines/rescan`; `DELETE /api/engines/{engine}/{build}`, refused for the active build and for builds a script instance or queued plan uses. The CLI `llm-scheduler engine manifest|pack|import|list|activate|rm|rescan` makes packages and calls those routes. The switch `LLM_SCHEDULER_ENGINE_IMPORT` (default `on`) and the import limits are environment settings ([engine packages](engine-packages.md#import); what import adds for a keyless LAN: [script profiles](script-profiles.md#threat-model)).
 
 ## 0.1.13 scheduler (v118) — script profiles: plan, fit check, generic launch, multi-role plans, API families, probe sandbox, key masking
 

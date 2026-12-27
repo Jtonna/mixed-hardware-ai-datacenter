@@ -14,6 +14,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
 )
 
 // The plan-level differential: a kind: llama profile hosted on a node
@@ -99,23 +100,23 @@ func llamaEngine(t *testing.T) script.Engine {
 // fleetOf is pl's nodes as agents (alternating shared-memory Vulkan and
 // discrete CUDA nodes, starting with the kind sharedFirst says) and as the
 // script sees them.
-func fleetOf(pl core.Placement, sharedFirst bool) ([]agentNode, []script.NodeFacts) {
-	var an []agentNode
+func fleetOf(pl core.Placement, sharedFirst bool) ([]agentrender.Node, []script.NodeFacts) {
+	var an []agentrender.Node
 	var facts []script.NodeFacts
 	for i, n := range pl.Nodes {
 		shared := (i%2 == 0) == sharedFirst
-		a := agentNode{id: string(n.ID), bind: fmt.Sprintf("198.51.100.%d", 10+i)}
+		a := agentrender.Node{ID: string(n.ID), Bind: fmt.Sprintf("198.51.100.%d", 10+i)}
 		f := script.NodeFacts{ID: string(n.ID), Name: string(n.ID), FreeDeviceMiB: int64(n.BudgetMiB), FreeRAMMiB: 30000,
 			Capabilities: []string{agentproto.CapGenericLaunch}}
 		if shared {
-			a.device = agentproto.Device{Name: "Vulkan0", Backend: agentproto.BackendVulkan, TotalMiB: 16000, FreeMiB: 14000, SharesSystemMemory: true}
+			a.Device = agentproto.Device{Name: "Vulkan0", Backend: agentproto.BackendVulkan, TotalMiB: 16000, FreeMiB: 14000, SharesSystemMemory: true}
 			f.Platform, f.SharedMemory, f.TotalDeviceMiB = "linux-x86_64-vulkan", true, 16000
 		} else {
-			a.device = agentproto.Device{Name: "CUDA0", Backend: "cuda", TotalMiB: 24576, FreeMiB: 24000}
-			a.cuda, a.libraryDir = true, "/opt/llama/lib"
+			a.Device = agentproto.Device{Name: "CUDA0", Backend: "cuda", TotalMiB: 24576, FreeMiB: 24000}
+			a.CUDA, a.LibraryPath = true, "/opt/llama/lib"
 			f.Platform, f.TotalDeviceMiB = "linux-x86_64-cuda", 24576
 		}
-		f.Devices = []script.Device{{Kind: a.device.Backend, Name: a.device.Name, TotalMiB: a.device.TotalMiB, FreeMiB: a.device.FreeMiB}}
+		f.Devices = []script.Device{{Kind: a.Device.Backend, Name: a.Device.Name, TotalMiB: a.Device.TotalMiB, FreeMiB: a.Device.FreeMiB}}
 		an = append(an, a)
 		facts = append(facts, f)
 	}
@@ -208,7 +209,7 @@ func intp(n int) *int { return &n }
 func TestHostedPlanMatchesGo(t *testing.T) {
 	cases, skipped := profileCases(t)
 	eng := llamaEngine(t)
-	root := newAgentRoot(t)
+	root := agentrender.NewRoot(t.TempDir())
 	var d diffs
 	refusedBoth := map[string]int{}
 	launches, ran := 0, 0
@@ -224,24 +225,26 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			pl.Nodes = append([]core.PlacedNode(nil), pl.Nodes...)
 			addrOf := map[string]string{}
 			for i, n := range pl.Nodes {
-				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].bind, enginePort)
+				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
 				addrOf[string(n.ID)] = pl.Nodes[i].Addr
 				if i < len(an) {
-					root.modelFile(t, an[i].id, c.p.Model)
+					if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 
 			// the Go path
 			hreq, wreqs := goHostRequests(c.p, pl, c.cfg, nLayer)
-			want := map[string]started{}
+			want := map[string]agentrender.Started{}
 			wantRef := map[string]string{}
 			for i, a := range an {
 				req := hreq
 				if i > 0 {
 					req = wreqs[i-1]
 				}
-				st, ref := root.launchOn(t, a, req)
-				want[a.id], wantRef[a.id] = st, ref
+				st, ref := root.Launch(a, req)
+				want[a.ID], wantRef[a.ID] = st, ref
 			}
 
 			// the script path
@@ -251,8 +254,8 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				// refused by an agent with the same message
 				var msgs []string
 				for _, a := range an {
-					if wantRef[a.id] != "" {
-						msgs = append(msgs, wantRef[a.id])
+					if wantRef[a.ID] != "" {
+						msgs = append(msgs, wantRef[a.ID])
 					}
 				}
 				se := err.(*script.Error)
@@ -265,23 +268,23 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				continue
 			}
 			for _, a := range an {
-				req, ok := reqs[a.id]
+				req, ok := reqs[a.ID]
 				if !ok {
-					d.check(where, "role on "+a.id, "a launch", "none")
+					d.check(where, "role on "+a.ID, "a launch", "none")
 					continue
 				}
-				st, ref := root.launchOn(t, a, req)
+				st, ref := root.Launch(a, req)
 				launches += 2
 				if ref == "" && len(st.Args) > 0 {
 					ran++
 				}
 				if os.Getenv("LLAMA_DIFF_SHOW") == pc.name+"/"+c.name+"/"+c.variant {
-					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.name, a.id, want[a.id].Program, want[a.id].Args, want[a.id].Env, wantRef[a.id], st.Program, st.Args, st.Env, ref)
+					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
 				}
-				d.check(where+" | "+a.id, "refusal", wantRef[a.id], ref)
-				d.check(where+" | "+a.id, "program", want[a.id].Program, st.Program)
-				d.check(where+" | "+a.id, "argv", want[a.id].Args, st.Args)
-				d.check(where+" | "+a.id, "env", want[a.id].Env, st.Env)
+				d.check(where+" | "+a.ID, "refusal", wantRef[a.ID], ref)
+				d.check(where+" | "+a.ID, "program", want[a.ID].Program, st.Program)
+				d.check(where+" | "+a.ID, "argv", want[a.ID].Args, st.Args)
+				d.check(where+" | "+a.ID, "env", want[a.ID].Env, st.Env)
 			}
 			if len(reqs) != len(an) {
 				d.check(where, "roles", len(an), len(reqs))

@@ -1,4 +1,9 @@
-package llama_test
+// Package agentrender runs launch requests through the real agent launch
+// manager (internal/agent/launch) with fakes for the machine, and returns
+// the process each would start: program, argv and environment. Nothing is
+// started. Tests use it to compare two launch paths as a node would run
+// them (examples/engines/llama, internal/e2e).
+package agentrender
 
 import (
 	"context"
@@ -6,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/enginesets"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
@@ -15,28 +19,27 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
-// The real agent launch manager (internal/agent/launch) with fakes for the
-// machine: it gets a launch request and hands the runner a process spec,
-// which is what this test compares. Nothing is started.
-
 const (
-	agentRelease = "0.0.0-diff"
-	// enginePort is every launch's port: the host port, the worker port and
-	// the one-port engine range, so both paths name the same port.
-	enginePort = 50150
+	// Release is the release of every rendered launch (set by Launch).
+	Release = "0.0.0-render"
+	// Port is every launch's port: the host port, the worker port and the
+	// one-port engine range, so every path names the same port.
+	Port = 50150
 )
 
-// agentNode is one fake node.
-type agentNode struct {
-	id, bind   string
-	device     agentproto.Device
-	cuda       bool
-	libraryDir string
+// Node is one fake node: its id, the address its agent binds launches to,
+// the device it reports (none: Name ""), whether it starts launches with
+// CUDA_DEVICE_ORDER and its LD_LIBRARY_PATH.
+type Node struct {
+	ID, Bind    string
+	Device      agentproto.Device
+	CUDA        bool
+	LibraryPath string
 }
 
-// started is what the manager handed the runner, with the node's folders
-// written as <root>.
-type started struct {
+// Started is what the manager handed the runner, with the node's folders
+// written as <root> and forward slashes.
+type Started struct {
 	Program string // the program file's name
 	Args    []string
 	Env     []string
@@ -49,11 +52,12 @@ type captureRunner struct {
 
 type idleProc struct{ unit string }
 
-func (p idleProc) Unit() string                                                     { return p.unit }
-func (idleProc) PID() int                                                           { return 4242 }
-func (idleProc) Signal(osx.Sig) error                                               { return nil }
-func (idleProc) Done() <-chan struct{}                                              { return nil }
-func (idleProc) Exit() runner.Exit                                                  { return runner.Exit{} }
+func (p idleProc) Unit() string        { return p.unit }
+func (idleProc) PID() int              { return 4242 }
+func (idleProc) Signal(osx.Sig) error  { return nil }
+func (idleProc) Done() <-chan struct{} { return nil }
+func (idleProc) Exit() runner.Exit     { return runner.Exit{} }
+
 func (r *captureRunner) Kind() string                                               { return "child" }
 func (r *captureRunner) Survives() bool                                             { return false }
 func (r *captureRunner) Stop(context.Context, string) error                         { return nil }
@@ -69,7 +73,7 @@ func (r *captureRunner) Start(_ context.Context, s runner.Spec) (runner.Proc, er
 type fakeGate struct{}
 
 func (fakeGate) Paused() bool               { return false }
-func (fakeGate) Release() string            { return agentRelease }
+func (fakeGate) Release() string            { return Release }
 func (fakeGate) ProgramsReady() bool        { return true }
 func (fakeGate) ModelSourceReachable() bool { return true }
 func (fakeGate) WaitDevicesRead()           {}
@@ -79,11 +83,16 @@ type fakePrograms struct{ dir string }
 func (p fakePrograms) Path(name string) (string, bool) { return filepath.Join(p.dir, name), true }
 func (fakePrograms) Build(string) string               { return "b" }
 
-type fakeSets struct{ dir string }
+// fakeSets holds every engine set; its programs are the two llama names
+// and whatever else a test asks for (Files).
+type fakeSets struct {
+	dir   string
+	files map[string]bool
+}
 
 func (s fakeSets) Acquire(_ context.Context, engine, build string, _ int64) (enginesets.Set, error) {
-	return enginesets.Set{Engine: engine, Build: build, Runtime: agentproto.RuntimeProgram, Dir: s.dir,
-		Files: map[string]bool{"llama-server": true, "rpc-server": true}}, nil
+	return enginesets.Set{Engine: engine, Build: build, Runtime: agentproto.RuntimeProgram, Dir: filepath.Join(s.dir, engine, build),
+		Files: s.files}, nil
 }
 func (fakeSets) Hold(string, string) bool { return true }
 func (fakeSets) Release(string, string)   {}
@@ -109,52 +118,60 @@ type fakeKLog struct{}
 
 func (fakeKLog) OOMKilled(int) bool { return false }
 
-// agentRoot is the folder every fake node keeps its state, logs, programs,
+// Root is the folder every fake node keeps its state, logs, programs,
 // engine sets and models under (one per node, reused by every launch).
-type agentRoot struct {
+type Root struct {
 	dir string
-	mu  sync.Mutex
-	mk  map[string]bool
+	// Programs are the file names every engine set holds (default
+	// llama-server and rpc-server).
+	Programs []string
+	mu       sync.Mutex
+	mk       map[string]bool
 }
 
-func newAgentRoot(t *testing.T) *agentRoot {
-	return &agentRoot{dir: t.TempDir(), mk: map[string]bool{}}
+// NewRoot keeps the nodes' folders under dir.
+func NewRoot(dir string) *Root {
+	return &Root{dir: dir, Programs: []string{"llama-server", "rpc-server"}, mk: map[string]bool{}}
 }
 
-func (r *agentRoot) nodeDir(id string) string {
+func (r *Root) nodeDir(id string) string {
 	return filepath.Join(r.dir, strings.ReplaceAll(id, ":", "_"))
 }
 
-// modelFile makes the model file rel on node id (a host launch and a
+// ModelFile makes the model file rel on node id (a host launch and a
 // {file:} placeholder both need it readable).
-func (r *agentRoot) modelFile(t *testing.T, id, rel string) {
-	t.Helper()
+func (r *Root) ModelFile(id, rel string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := filepath.Join(r.nodeDir(id), "models", filepath.FromSlash(rel))
 	if r.mk[p] {
-		return
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if err := os.WriteFile(p, []byte("gguf"), 0o644); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	r.mk[p] = true
+	return nil
 }
 
-// launchOn runs req through a new launch manager of node n and returns
-// what it would start, or the refusal ("reason: message").
-func (r *agentRoot) launchOn(t *testing.T, n agentNode, req agentproto.LaunchRequest) (started, string) {
-	t.Helper()
-	dir := r.nodeDir(n.id)
+// Launch runs req through a new launch manager of node n and returns what
+// it would start, or the refusal ("reason: message"). The request's release
+// and lease are set here.
+func (r *Root) Launch(n Node, req agentproto.LaunchRequest) (Started, string) {
+	dir := r.nodeDir(n.ID)
 	run := &captureRunner{}
 	cfg := launch.Config{StateDir: filepath.Join(dir, "run"), LogDir: filepath.Join(dir, "logs"),
-		ProgramRoot: filepath.Join(dir, "programs"), BindAddr: n.bind, ModelDir: filepath.Join(dir, "models"),
-		CUDA: n.cuda, LibraryPath: n.libraryDir, WorkerPort: enginePort, HostPort: enginePort,
-		EnginePortMin: enginePort, EnginePortMax: enginePort}
-	dev := n.device
+		ProgramRoot: filepath.Join(dir, "programs"), BindAddr: n.Bind, ModelDir: filepath.Join(dir, "models"),
+		CUDA: n.CUDA, LibraryPath: n.LibraryPath, WorkerPort: Port, HostPort: Port,
+		EnginePortMin: Port, EnginePortMax: Port}
+	files := map[string]bool{}
+	for _, p := range r.Programs {
+		files[p] = true
+	}
+	dev := n.Device
 	m := launch.New(cfg, launch.Deps{Clock: osx.NewFakeClock(1e9), Runner: run, Mem: fakeMem{}, Sockets: fakeSockets{},
 		Procs: fakeProcs{}, KLog: fakeKLog{},
 		PortFree:    func(string, int) error { return nil },
@@ -162,18 +179,18 @@ func (r *agentRoot) launchOn(t *testing.T, n agentNode, req agentproto.LaunchReq
 		HostHealthy: func(context.Context, string) bool { return false },
 		Device:      func() (agentproto.Device, bool) { return dev, dev.Name != "" },
 		Gate:        fakeGate{}, Programs: fakePrograms{dir: filepath.Join(dir, "programs", "release")},
-		Engines:     fakeSets{dir: filepath.Join(dir, "engines", "llama")},
+		Engines:     fakeSets{dir: filepath.Join(dir, "engines"), files: files},
 		HTTPHealthy: func(context.Context, string, string) bool { return false }})
-	req.Release = agentRelease
+	req.Release = Release
 	req.LeaseTTLS = 20
 	if _, ref := m.Start(context.Background(), req); ref != nil {
-		return started{}, ref.Error()
+		return Started{}, ref.Error()
 	}
 	run.mu.Lock()
 	s := run.last
 	run.mu.Unlock()
 	fix := func(v string) string { return strings.ReplaceAll(strings.ReplaceAll(v, dir, "<root>"), `\`, "/") }
-	out := started{Program: filepath.Base(s.Path)}
+	out := Started{Program: filepath.Base(s.Path)}
 	for _, a := range s.Args {
 		out.Args = append(out.Args, fix(a))
 	}

@@ -1,0 +1,157 @@
+package script
+
+import (
+	"context"
+	"time"
+)
+
+// Need is the memory one role asks for on its node, in MiB. The runtime
+// records it; the scheduler decides whether it fits.
+type Need struct {
+	DeviceMiB int64 `json:"device_mib"`
+	RAMMiB    int64 `json:"ram_mib"`
+}
+
+// Role is one process on one node.
+//
+// Args and Env values may hold placeholders: {port} {key} {keyfile}
+// {models} {bind} {engine_dir} {file:<rel>} (expanded by the agent) and
+// {addr:<role>} (expanded by the scheduler before it sends the launch).
+type Role struct {
+	Name    string            `json:"name"`
+	Node    string            `json:"node"` // node id
+	Engine  string            `json:"engine"`
+	Build   string            `json:"build"`
+	Runtime string            `json:"runtime"`           // "program" | "container"
+	Program string            `json:"program,omitempty"` // runtime program: a file of the engine set for the node's platform
+	Image   string            `json:"image,omitempty"`   // runtime container: the engine's digest ref
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+	Needs   Need              `json:"needs"`
+	Serves  bool              `json:"serves"`
+}
+
+// Plan is the answer of a profile script.
+type Plan struct {
+	Roles         []Role   `json:"roles"`
+	API           string   `json:"api"`  // "chat" | "images" | "audio"
+	Health        string   `json:"health"`
+	Keep          string   `json:"keep"` // "on_demand" | "always"
+	ReadyTimeoutS int      `json:"ready_timeout_s"`
+	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+}
+
+// Request is what the load is for, as the script sees it in req.
+type Request struct {
+	Profile string            // req.profile
+	Model   string            // req.model: the model name the client asked for
+	Options map[string]string // req.options: profile settings, presented as a dict in key order
+}
+
+// Device is one compute device of a node.
+type Device struct {
+	Kind     string // backend kind, e.g. "cuda", "vulkan", "cpu"
+	Name     string
+	TotalMiB int64
+	FreeMiB  int64
+}
+
+// EngineRef names one engine build.
+type EngineRef struct{ Engine, Build string }
+
+// NodeFacts is one node as the script sees it. The scheduler fills it
+// from its node view; the runtime never changes it.
+type NodeFacts struct {
+	ID       string // fleet id (role.Node is set to this)
+	Name     string // host name; may be shared by two nodes, then fleet.node(name) is ambiguous
+	Platform string // platform key, the same keys as engine package platform folders
+	Tier     string // tier name ("" when none)
+
+	FreeDeviceMiB  int64
+	FreeRAMMiB     int64
+	TotalDeviceMiB int64
+	// SharedMemory: device memory is system RAM. FreeDeviceMiB is then the
+	// one pool both kinds of need draw on (fits= adds them up).
+	SharedMemory bool
+
+	Devices      []Device
+	Capabilities []string    // agent capabilities, e.g. "generic_launch", "container_launch"
+	EngineSets   []EngineRef // engine sets the node holds now (heartbeat engine_sets)
+}
+
+// Engine is one engine build as the script sees it.
+type Engine struct {
+	Name    string
+	Build   string
+	Runtime string // "program" | "container"
+	Image   string // runtime container: digest ref
+	// Platforms maps a platform key to the files of the set for it (paths
+	// relative to the platform folder). A role's program must be one of them.
+	Platforms map[string][]string
+	// Lib holds the package's script library. Keys are the file name under
+	// lib/ ("split.star"); a "lib/split.star" key is accepted too.
+	Lib map[string][]byte
+}
+
+// Engines looks engine builds up. build "" means the engine's active build.
+type Engines interface {
+	Engine(name, build string) (Engine, bool)
+}
+
+// Host is what the scheduler gives the runtime for one run.
+type Host interface {
+	// Nodes returns the nodes the script may use, in the placer's
+	// preference order. fleet.nodes keeps this order.
+	Nodes() []NodeFacts
+	Engines() Engines
+	// FileSizeMiB reports a catalog model file's size; false if the
+	// catalog has no such file.
+	FileSizeMiB(rel string) (int64, bool)
+	// Probe runs a package tool on the scheduler machine and returns its
+	// stdout. Wrap the host with CacheProbes to keep results across runs.
+	Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error)
+}
+
+// Limits bound one run. Zero fields take the defaults.
+type Limits struct {
+	MaxSteps uint64        // Starlark execution steps; 0: DefaultMaxSteps
+	Timeout  time.Duration // wall clock for the whole run, probes included; 0: DefaultTimeout
+}
+
+const (
+	DefaultMaxSteps = 10_000_000
+	DefaultTimeout  = 10 * time.Second
+	// MaxProbeOutput is the most stdout a probe may return.
+	MaxProbeOutput = 1 << 20
+)
+
+// ErrorKind says what went wrong.
+type ErrorKind string
+
+const (
+	KindSyntax   ErrorKind = "syntax"   // parse or resolve error, or no usable def plan
+	KindScript   ErrorKind = "script"   // a run-time error in the script
+	KindFail     ErrorKind = "fail"     // the script called fail(msg): the load is refused
+	KindInvalid  ErrorKind = "invalid"  // a built-in refused its arguments, or the plan is invalid
+	KindTimeout  ErrorKind = "timeout"  // the wall-clock limit or the caller's context ended the run
+	KindSteps    ErrorKind = "steps"    // the step limit was hit
+	KindProbe    ErrorKind = "probe"    // a probe failed or printed something that is not JSON
+	KindInternal ErrorKind = "internal" // a bug in the runtime (a recovered panic)
+)
+
+// Error is every error Run and Check return.
+type Error struct {
+	Kind ErrorKind
+	Msg  string
+	// Pos is "file:line:col" of the innermost script frame, "" when none.
+	// The main script is "profile.star"; a library is "@<engine>//<file>".
+	Pos       string
+	Backtrace string // Starlark backtrace, "" when none
+}
+
+func (e *Error) Error() string {
+	if e.Pos != "" {
+		return e.Pos + ": " + e.Msg
+	}
+	return e.Msg
+}

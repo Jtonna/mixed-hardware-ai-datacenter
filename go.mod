@@ -4,6 +4,7 @@ go 1.25
 
 require (
 	github.com/coder/websocket v1.8.14
+	go.starlark.net v0.0.0-20250417143717-f57e51f710eb
 	golang.org/x/sys v0.37.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.44.0

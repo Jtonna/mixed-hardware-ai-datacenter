@@ -83,7 +83,12 @@ const (
 	shutdownSlack = 30 * time.Second
 )
 
-func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == scheduler.ProbeHelperArg {
+		os.Exit(scheduler.ProbeHelperMain()) // the probe sandbox helper: before anything else
+	}
+	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr))
+}
 
 func realMain(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "import-config" {
@@ -445,6 +450,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	engines := enginestore.Open(engDir)
 	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
 	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
+	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	sched, err = scheduler.New(cfg, so)
 	if err != nil {
 		log.Error("scheduler", "err", err)

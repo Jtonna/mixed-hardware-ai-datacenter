@@ -442,7 +442,7 @@ func TestScript_HostAdapter(t *testing.T) {
 	must(os.WriteFile(filepath.Join(models, "w.bin"), make([]byte, 3<<20), 0o644))
 	h := &probeHost{deps: ScriptDeps{Engines: st, ToolsPlatform: plat,
 		FilePath:    func(rel string) (string, bool) { return filepath.Join(models, rel), rel == "w.bin" },
-		FileSizeMiB: func(rel string) (int64, bool) { return 3, rel == "w.bin" }}}
+		FileSizeMiB: func(rel string) (int64, bool) { return 3, rel == "w.bin" }, Sandbox: testSandbox()}}
 	e, ok := h.Engines().Engine("toy", "")
 	if !ok || e.Build != "b7" || e.Runtime != "program" || !slices.Equal(e.Platforms["linux-x86_64"], []string{"serve"}) || string(e.Lib["helpers.star"]) != "x = 1\n" {
 		t.Fatalf("%+v %v", e, ok)

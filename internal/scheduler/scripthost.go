@@ -36,6 +36,8 @@ type ScriptDeps struct {
 	// ProbeTimeout bounds one probe (zero: 30 s); the run's own wall-clock
 	// limit bounds it too.
 	ProbeTimeout time.Duration
+	// Sandbox is how probe tools are held (probe_sandbox.go).
+	Sandbox ProbeSandbox
 }
 
 // DefaultToolsPlatform is the tools platform key of this machine:
@@ -96,7 +98,8 @@ func engineOf(pkg enginestore.Package) script.Engine {
 // files and probes. CacheProbes wraps it once, so probe results are kept
 // across runs; each run adds its own node facts (runHost).
 type probeHost struct {
-	deps ScriptDeps
+	deps       ScriptDeps
+	probeState // probe.go: failure backoff, sandbox check
 }
 
 func (h *probeHost) Nodes() []script.NodeFacts { return nil }

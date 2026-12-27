@@ -30,6 +30,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "the tool says no")
 		os.Exit(3)
 	default:
+		if platformMode(mode, os.Args[2:]) {
+			return
+		}
 		wd, _ := os.Getwd()
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"args": os.Args[1:], "env": os.Environ(), "cwd": wd})
 	}

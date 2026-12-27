@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
@@ -47,22 +49,109 @@ import (
 //   - A fresh temporary working folder, removed afterwards; stdin is empty.
 //   - {file:<rel>} tokens in arguments resolve only to model files of the
 //     catalog (FilePath); nothing else in the arguments is interpreted.
+//   - The sandbox (probe_sandbox.go, probe_helper_linux.go): on Linux with
+//     the scheduler as root, the tool runs through the helper as an
+//     unprivileged uid/gid with no groups, no capabilities, no_new_privs,
+//     RLIMIT_DATA (the memory cap), FSIZE, NPROC, NOFILE, STACK, CORE 0,
+//     MEMLOCK 0 and MSGQUEUE 0, and only after a check that the protected
+//     folders are not writable as that uid. Elsewhere probe is refused
+//     unless the development switch is on.
+//   - Wait gives up on the output pipes probeWaitDelay after the tool is
+//     gone; the tool's group, and every process of the sandbox uid, is
+//     killed after each probe.
+//   - A failed probe is not run again for probeFailureBackoff.
 //   - At most probeSlots probes run at once.
-//   - probe() is reachable only from a kind: script profile's script, which
-//     only a person with the settings permission can write; a request names
-//     a model and never carries script text or probe arguments.
+//   - probe() is reachable only from a kind: script profile's script. Who
+//     can write one is in docs/script-profiles.md "Threat model": on a LAN
+//     without API keys, anyone on the LAN.
 
-// probeSlots is the most probes that run at the same time.
-const probeSlots = 2
+// probeSlots is the most probes that run at the same time. One: the
+// sandbox uid's processes are reaped after each probe, and a check runs
+// with nothing else of that uid alive.
+const probeSlots = 1
 
 // probeStderrMax is how much of a tool's stderr is kept for its error.
 const probeStderrMax = 4096
+
+// probeFailureBackoff is how long a failed probe is answered with its
+// failure instead of running again (a plan is refreshed every 5 s). A
+// configuration change clears it (forgetFailures); a new engine build or
+// a replaced tool is a different key.
+const probeFailureBackoff = 5 * time.Minute
+
+// probeFailureMax bounds the failures kept.
+const probeFailureMax = 1024
 
 // probeSem bounds concurrent probes across the process.
 var probeSem = make(chan struct{}, probeSlots)
 
 // fileToken is a file token of the script runtime in a probe argument.
 var fileToken = regexp.MustCompile(`\{file:([^{}]+)\}`)
+
+// probeFailure is a failed probe kept for its backoff.
+type probeFailure struct {
+	at  time.Time
+	err error
+}
+
+func (h *probeHost) now() time.Time {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return time.Now()
+}
+
+// failureKey is a probe's identity for the failure backoff: the tool's
+// listed sha256 is in it, so a re-imported package is a new key.
+func failureKey(engine, build, tool, sha string, args []string) string {
+	b, _ := json.Marshal(append([]string{engine, build, tool, sha}, args...))
+	return string(b)
+}
+
+// recentFailure is the kept failure of key, if it is within its backoff.
+func (h *probeHost) recentFailure(key string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	f, ok := h.failed[key]
+	if !ok {
+		return nil
+	}
+	now := h.now()
+	if now.Sub(f.at) >= probeFailureBackoff {
+		delete(h.failed, key)
+		return nil
+	}
+	return fmt.Errorf("%v (failed %s ago; not run again for %s, or until the configuration changes)",
+		f.err, now.Sub(f.at).Round(time.Second), (probeFailureBackoff - now.Sub(f.at)).Round(time.Second))
+}
+
+func (h *probeHost) noteFailure(key string, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failed == nil {
+		h.failed = map[string]probeFailure{}
+	}
+	now := h.now()
+	if len(h.failed) >= probeFailureMax {
+		for k, f := range h.failed {
+			if now.Sub(f.at) >= probeFailureBackoff {
+				delete(h.failed, k)
+			}
+		}
+		if len(h.failed) >= probeFailureMax {
+			h.failed = map[string]probeFailure{}
+		}
+	}
+	h.failed[key] = probeFailure{at: now, err: err}
+}
+
+// forgetFailures drops every kept failure: the configuration (so maybe a
+// profile script) changed. Scheduler.ApplyConfig calls it.
+func (h *probeHost) forgetFailures() {
+	h.mu.Lock()
+	h.failed = nil
+	h.mu.Unlock()
+}
 
 // Probe runs tool of the engine build on this machine with args (file
 // tokens replaced by the files' real paths) and returns its stdout.
@@ -95,6 +184,15 @@ func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args 
 	if err != nil {
 		return nil, err
 	}
+	sb := h.deps.Sandbox.withDefaults()
+	mode, why := probeModeOf(sb, runtime.GOOS, os.Geteuid())
+	if mode == probeRefused {
+		return nil, fmt.Errorf("tool %s: probe refused: %s", tool, why)
+	}
+	key := failureKey(engine, build, tool, listed.SHA256, args)
+	if err := h.recentFailure(key); err != nil {
+		return nil, err
+	}
 
 	limit := h.deps.ProbeTimeout
 	if limit <= 0 {
@@ -108,59 +206,105 @@ func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args 
 	case <-ctx.Done():
 		return nil, fmt.Errorf("tool %s: no probe slot free within %s", tool, limit)
 	}
+	if mode == probeSandboxed {
+		if err := h.checkSandbox(ctx, sb, mode); err != nil {
+			return nil, fmt.Errorf("tool %s: %v", tool, err)
+		}
+		if err := sandboxUIDFree(sb); err != nil { // the uid-wide kill must hit only probes
+			return nil, fmt.Errorf("tool %s: %v", tool, err)
+		}
+	} else {
+		sb.Logger.Warn("probe runs WITHOUT the sandbox: development switch "+EnvProbeUnsandboxedDev+" is on; never use it on a shared machine",
+			"mode", mode.String(), "engine", engine, "build", build, "tool", tool)
+	}
+	out, ran, err := h.runTool(ctx, sb, mode, tool, limit, src, listed, real)
+	if err != nil && ran {
+		h.noteFailure(key, err)
+	}
+	return out, err
+}
 
+// runTool copies, verifies and runs the tool under mode. ran reports
+// whether a failure came from the tool (kept for the backoff).
+func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode, tool string, limit time.Duration,
+	src string, listed enginestore.File, real []string) (out []byte, ran bool, err error) {
 	dir, err := os.MkdirTemp("", "potluck-probe-")
 	if err != nil {
-		return nil, fmt.Errorf("tool %s: %v", tool, err)
+		return nil, false, fmt.Errorf("tool %s: %v", tool, err)
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(dir) // after the reap below: nothing of the tool is left writing
 	work := filepath.Join(dir, "work")
 	if err := os.Mkdir(work, 0o700); err != nil {
-		return nil, fmt.Errorf("tool %s: %v", tool, err)
+		return nil, false, fmt.Errorf("tool %s: %v", tool, err)
 	}
 	bin, err := copyVerified(src, filepath.Join(dir, "bin"), listed)
 	if err != nil {
-		return nil, fmt.Errorf("tool %s of %s/%s: %v", tool, engine, build, err)
+		return nil, true, fmt.Errorf("tool %s: %v", tool, err)
 	}
 
-	cmd := exec.Command(bin, real...) // no shell: argv as a list
-	cmd.Dir = work
-	cmd.Env = probeEnv(work)
-	cmd.Stdin = nil // the null device
-	out := newCappedBuffer(script.MaxProbeOutput, false)
-	stderr := newCappedBuffer(probeStderrMax, true)
-	cmd.Stdout, cmd.Stderr = out, stderr
-	probeProcAttr(cmd)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("tool %s: %v", tool, err)
+	env := probeEnv(work)
+	var cmd *exec.Cmd
+	var feed func(bool)
+	if mode == probeUnsandboxed {
+		cmd = exec.Command(bin, real...) // no shell: argv as a list
+		cmd.Env = env
+	} else {
+		spec := sb.helperSpec("exec", mode)
+		if err := prepareSandboxDirs(dir, work, bin, spec.UID, spec.GID); err != nil {
+			return nil, false, fmt.Errorf("tool %s: sandbox folders: %v", tool, err)
+		}
+		spec.Dir, spec.Path, spec.Args, spec.Env = work, bin, real, env
+		if cmd, feed, err = sb.helperCmd(spec, env); err != nil {
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+		}
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var werr error
+	cmd.Dir = work
+	cmd.Stdin = nil // the null device
+	stdout := newCappedBuffer(script.MaxProbeOutput, false)
+	stderr := newCappedBuffer(probeStderrMax, true)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	// Wait closes the output pipes this long after the tool is gone, even
+	// when something it started (outside its group) still holds them.
+	cmd.WaitDelay = probeWaitDelay
+	probeProcAttr(cmd)
+	werr, done := startLocked(cmd, feed)
+	if werr != nil {
+		return nil, false, fmt.Errorf("tool %s: %v", tool, werr)
+	}
+	var full bool
 	select {
 	case werr = <-done:
 	case <-ctx.Done():
 		killProbe(cmd.Process)
 		werr = <-done
-	case <-out.full:
+	case <-stdout.full:
 		killProbe(cmd.Process)
 		<-done
-		return nil, fmt.Errorf("tool %s: output is more than %d bytes", tool, script.MaxProbeOutput)
+		full = true
 	}
 	reapProbeGroup(cmd.Process) // anything the tool left running in its group
-	if out.overflow() {
-		return nil, fmt.Errorf("tool %s: output is more than %d bytes", tool, script.MaxProbeOutput)
+	if mode == probeSandboxed {
+		// and anything that left the group, unless a stranger runs as that uid
+		if err := h.reapSandboxUID(sb, cmd.Process.Pid); err != nil {
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+		}
+	}
+	if full || stdout.overflow() {
+		return nil, true, fmt.Errorf("tool %s: output is more than %d bytes", tool, script.MaxProbeOutput)
 	}
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("tool %s did not finish within %s", tool, limit)
+		return nil, true, fmt.Errorf("tool %s did not finish within %s", tool, limit)
+	}
+	if errors.Is(werr, exec.ErrWaitDelay) {
+		return nil, true, fmt.Errorf("tool %s exited but left a process holding its output open (killed)", tool)
 	}
 	if werr != nil {
 		if msg := bytes.TrimSpace(stderr.b.Bytes()); len(msg) > 0 {
-			return nil, fmt.Errorf("tool %s: %v: %s", tool, werr, msg)
+			return nil, true, fmt.Errorf("tool %s: %v: %s", tool, werr, msg)
 		}
-		return nil, fmt.Errorf("tool %s: %v", tool, werr)
+		return nil, true, fmt.Errorf("tool %s: %v", tool, werr)
 	}
-	return out.b.Bytes(), nil
+	return stdout.b.Bytes(), true, nil
 }
 
 func listedTool(files []enginestore.File, name string) (enginestore.File, bool) {
@@ -291,4 +435,12 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 		close(c.full)
 	}
 	return len(p), nil
+}
+
+// probeState is the probe host's mutable part.
+type probeState struct {
+	mu     sync.Mutex
+	failed map[string]probeFailure // failure backoff by failureKey
+	check  *sandboxCheck           // the last sandbox check
+	clock  func() time.Time        // nil: time.Now (tests)
 }

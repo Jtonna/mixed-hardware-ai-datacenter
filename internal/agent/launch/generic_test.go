@@ -691,3 +691,33 @@ func TestGenericContainerPublishIP(t *testing.T) {
 		t.Fatalf("%+v", sp)
 	}
 }
+
+// shm_mib sizes /dev/shm of a container; a program takes none, a negative
+// size is refused.
+func TestGenericShmMiB(t *testing.T) {
+	for _, c := range []struct {
+		rt   string
+		shm  int64
+		want bool
+	}{{agentproto.RuntimeContainer, 1024, true}, {agentproto.RuntimeContainer, 0, true}, {agentproto.RuntimeProgram, 64, false}, {agentproto.RuntimeContainer, -1, false}} {
+		g := newGeneric(t, false)
+		g.run()
+		r := engineReq("ln-s1")
+		r.Generic.ShmMiB = c.shm
+		if c.rt == agentproto.RuntimeContainer {
+			r.Generic.Engine, r.Generic.Build, r.Generic.Runtime, r.Generic.Program, r.Generic.Image = "ctr", "c1", c.rt, "", testImage
+			r.Generic.Args, r.Generic.Files = []string{"--port", "{port}"}, nil
+		}
+		_, ref := g.m.Start(context.Background(), r)
+		if c.want {
+			if ref != nil {
+				t.Fatalf("%s %d: %+v", c.rt, c.shm, ref)
+			}
+			if sp := g.ctr.lastSpec(); sp.ShmBytes != c.shm<<20 {
+				t.Fatalf("%+v", sp)
+			}
+		} else if ref == nil || ref.Body.Reason != agentproto.ReasonInvalidRequest {
+			t.Fatalf("%s %d: %+v", c.rt, c.shm, ref)
+		}
+	}
+}

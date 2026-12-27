@@ -176,3 +176,14 @@ func TestDemuxTTYStream(t *testing.T) {
 		t.Fatalf("%q %v", out.String(), err)
 	}
 }
+
+func TestCreateBodyShmSize(t *testing.T) {
+	b, _ := json.Marshal(CreateBody(ContainerSpec{Name: "n", Image: digestImg, MemoryBytes: 1 << 30, ShmBytes: 512 << 20}))
+	if !strings.Contains(string(b), `"ShmSize":536870912`) {
+		t.Fatalf("%s", b)
+	}
+	b, _ = json.Marshal(CreateBody(ContainerSpec{Name: "n", Image: digestImg, MemoryBytes: 1 << 30}))
+	if strings.Contains(string(b), "ShmSize") {
+		t.Fatalf("no shm asked, none sent: %s", b)
+	}
+}

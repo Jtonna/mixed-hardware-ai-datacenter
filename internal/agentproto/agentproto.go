@@ -100,6 +100,10 @@ const (
 	RoleIdle   = "idle"
 	RoleWorker = "worker"
 	RoleHost   = "host"
+	// RoleEngine is a generic launch (GenericSpec, release 0.1.13): a
+	// program of an engine set, or a container image, started as the
+	// request says. See generic.go.
+	RoleEngine = "engine"
 )
 
 // Model source kinds (section 8).
@@ -163,6 +167,11 @@ var LaunchRefusalStatus = map[string]int{
 	ReasonPortInUse:              409,
 	ReasonWouldNotFit:            409,
 	ReasonInvalidRequest:         400,
+	// Generic launches (generic.go).
+	ReasonEngineNotHeld:      424,
+	ReasonRuntimeUnsupported: 501,
+	ReasonBadPlaceholder:     400,
+	ReasonFileOutsideSources: 400,
 }
 
 // Launch states (6.3).
@@ -550,6 +559,10 @@ type Heartbeat struct {
 	// Startup is the agent's start-up report (optional), sent until Potluck
 	// has acknowledged every mark (HeartbeatAnswer.StartupAck).
 	Startup *Startup `json:"startup,omitempty"`
+	// EngineSets are the engine sets the agent holds (release 0.1.13,
+	// generic.go), sorted by engine and build. Optional: absent from an
+	// older agent and from one that holds none.
+	EngineSets []EngineSet `json:"engine_sets,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -751,6 +764,10 @@ type LaunchRequest struct {
 	MinMemAvailableMiB int64       `json:"min_mem_available_mib"`
 	Worker             *WorkerSpec `json:"worker,omitempty"`
 	Host               *HostSpec   `json:"host,omitempty"`
+	// Generic is the engine part of a launch with Role RoleEngine (release
+	// 0.1.13, CapGenericLaunch). Potluck sends it only to an agent that
+	// advertises generic_launch.
+	Generic *GenericSpec `json:"generic,omitempty"`
 }
 
 // LoadProgress is this node's part of a load (6.3 `load`).

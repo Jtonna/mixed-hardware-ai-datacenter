@@ -144,6 +144,7 @@ type Scheduler struct {
 	// scriptHost is the shared part of every script run's host: engines,
 	// files and probes, the probe results cached (script.go).
 	scriptHost script.Host
+	probes     *probeHost // under scriptHost: its failure backoff is cleared on a config change
 	famMu      sync.Mutex
 	families   map[string]string // profile -> API family its script last planned
 }
@@ -205,8 +206,10 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 		events: make(chan event, 256), tick: make(chan struct{}, 1),
 		loopDone: make(chan struct{}), runDone: make(chan struct{}),
 		healthCancel: map[uint64]context.CancelFunc{}, subs: map[*subscriber]struct{}{},
-		scriptHost: script.CacheProbes(&probeHost{deps: o.Scripts}), families: map[string]string{},
+		families: map[string]string{},
 	}
+	s.probes = &probeHost{deps: o.Scripts}
+	s.scriptHost = script.CacheProbes(s.probes)
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
 	s.core.buildRelease = o.Release
@@ -1139,6 +1142,7 @@ func (s *Scheduler) ApplyConfig(cfg *config.Config) bool {
 		return false
 	}
 	s.cfg.Store(cfg)
+	s.probes.forgetFailures() // a profile script may have changed
 	select {
 	case s.events <- evConfig{cfg: cfg}:
 		return true

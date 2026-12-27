@@ -16,6 +16,14 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
 )
 
+// The test binary is the probe sandbox helper too: the sandbox starts
+// /proc/self/exe with ProbeHelperArg, which here is this binary.
+func init() {
+	if len(os.Args) >= 2 && os.Args[1] == ProbeHelperArg {
+		os.Exit(ProbeHelperMain())
+	}
+}
+
 var (
 	probeToolOnce sync.Once
 	probeToolBin  []byte
@@ -80,11 +88,35 @@ func probeStore(t *testing.T, extra map[string][]byte, other map[string]map[stri
 	if _, err := st.Import(src); err != nil {
 		t.Fatal(err)
 	}
-	models := t.TempDir()
+	models := probeModels(t)
 	os.WriteFile(filepath.Join(models, "w.bin"), []byte("weights"), 0o644)
 	h := &probeHost{deps: ScriptDeps{Engines: st, ToolsPlatform: plat, ProbeTimeout: 20 * time.Second,
-		FilePath: func(rel string) (string, bool) { return filepath.Join(models, rel), rel == "w.bin" }}}
+		FilePath: func(rel string) (string, bool) { return filepath.Join(models, rel), rel == "w.bin" },
+		Sandbox:  testSandbox(models, root)}}
 	return root, h
+}
+
+// probeModels is a models folder the sandbox uid can read (t.TempDir's
+// parents are private to the test's user).
+func probeModels(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("", "probe-models-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	os.Chmod(d, 0o755)
+	return d
+}
+
+// testSandbox is the sandbox of the tests: the real one where it exists
+// (Linux as root), else the development switch.
+func testSandbox(protected ...string) ProbeSandbox {
+	sb := ProbeSandbox{ProtectedDirs: protected}
+	if m, _ := probeModeOf(sb, runtime.GOOS, os.Geteuid()); m != probeSandboxed {
+		sb.UnsandboxedDev = true
+	}
+	return sb
 }
 
 type probeEcho struct {
@@ -204,5 +236,81 @@ func TestProbe_TimeoutOutputCapAndFailure(t *testing.T) {
 	_, err = h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"fail"})
 	if err == nil || !strings.Contains(err.Error(), "the tool says no") {
 		t.Fatalf("fail: %v", err)
+	}
+}
+
+// Without the sandbox (not Linux as root) probe is refused unless the
+// development switch is on; the reason says how to turn it on.
+func TestProbe_RefusedWithoutSandboxOrSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		euid int
+		dev  bool
+		want probeMode
+	}{
+		{"linux", 0, false, probeSandboxed}, {"linux", 0, true, probeSandboxed},
+		{"linux", 1000, false, probeRefused}, {"linux", 1000, true, probeLimitsOnly},
+		{"windows", -1, false, probeRefused}, {"windows", -1, true, probeUnsandboxed},
+		{"darwin", 0, false, probeRefused}, {"darwin", 501, true, probeUnsandboxed},
+	} {
+		m, why := probeModeOf(ProbeSandbox{UnsandboxedDev: tc.dev}, tc.goos, tc.euid)
+		if m != tc.want || (m == probeRefused) != strings.Contains(why, EnvProbeUnsandboxedDev) {
+			t.Errorf("%s euid %d dev %v: %v %q, want %v", tc.goos, tc.euid, tc.dev, m, why, tc.want)
+		}
+	}
+	_, h := probeStore(t, nil, nil)
+	if m, _ := probeModeOf(h.deps.Sandbox, runtime.GOOS, os.Geteuid()); m == probeSandboxed {
+		t.Skip("this machine has the sandbox (Linux as root): nothing is refused here")
+	}
+	h.deps.Sandbox.UnsandboxedDev = false
+	_, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), nil)
+	if err == nil || !strings.Contains(err.Error(), "probe refused") || !strings.Contains(err.Error(), EnvProbeUnsandboxedDev) {
+		t.Fatalf("probe without the sandbox or the switch: %v", err)
+	}
+}
+
+// A failed probe is answered with its failure for probeFailureBackoff
+// without running again; after the backoff, or a configuration change
+// (forgetFailures), it runs again. Other arguments are another probe.
+func TestProbe_FailureBackoff(t *testing.T) {
+	_, h := probeStore(t, nil, nil)
+	now := time.Now()
+	h.clock = func() time.Time { return now }
+	ctx := context.Background()
+	probe := func(args ...string) error {
+		_, err := h.Probe(ctx, "toy", "p1", probeToolName(), args)
+		return err
+	}
+	ranAndFailed := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "the tool says no") && !strings.Contains(err.Error(), "not run again")
+	}
+	if err := probe("fail"); !ranAndFailed(err) {
+		t.Fatalf("first: %v", err)
+	}
+	now = now.Add(probeFailureBackoff - time.Second)
+	if err := probe("fail"); err == nil || !strings.Contains(err.Error(), "not run again") || !strings.Contains(err.Error(), "the tool says no") {
+		t.Fatalf("within the backoff: %v", err)
+	}
+	if err := probe("fail", "other"); !ranAndFailed(err) {
+		t.Fatalf("other arguments: %v", err)
+	}
+	now = now.Add(2 * time.Second)
+	if err := probe("fail"); !ranAndFailed(err) {
+		t.Fatalf("after the backoff: %v", err)
+	}
+	h.forgetFailures()
+	if err := probe("fail"); !ranAndFailed(err) {
+		t.Fatalf("after a configuration change: %v", err)
+	}
+	// a success is never held back
+	if _, err := h.Probe(ctx, "toy", "p1", probeToolName(), []string{"echo"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One probe at a time.
+func TestProbe_OneSlot(t *testing.T) {
+	if probeSlots != 1 || cap(probeSem) != 1 {
+		t.Fatalf("probe slots %d", cap(probeSem))
 	}
 }

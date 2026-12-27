@@ -161,6 +161,9 @@ type (
 		iid  uint64
 		spec instance.StartSpec
 		host *HostLaunchSpec // set: a host launch on a node (HostLauncher), not spec
+		// generic set: a script instance's generic launch (GenericLauncher,
+		// script.go), not spec
+		generic *GenericLaunchSpec
 		// slotCtx reads the ready child's context per slot (the engine's
 		// SlotCtxReader); nil: not read.
 		slotCtx func(ctx context.Context, addr, key string) (int, error)
@@ -233,6 +236,7 @@ func (c *schedCore) handle(ev event) {
 	}
 	c.accumulate()
 	c.refreshView()
+	ev = c.maskLaunchEvent(ev) // keymask.go: no launch key in agent text past here
 
 	switch e := ev.(type) {
 	case evAcquire:
@@ -284,6 +288,8 @@ func (c *schedCore) handle(ev event) {
 		c.localMemRead(e)
 	case evBuilds:
 		c.buildsKnown(e.host, e.served)
+	case evScriptPlanned:
+		c.scriptPlanned(e) // script.go
 	default:
 		if !c.handleAgents(ev) {
 			panic(fmt.Sprintf("scheduler: unknown event %T", ev))
@@ -292,6 +298,7 @@ func (c *schedCore) handle(ev event) {
 
 	c.timers()
 	c.trackPeaks()           // reserve.go
+	c.noteScriptPeaks()      // script.go
 	c.checkHostMemorySizes() // hostmem.go
 	c.measureResiduals()     // projresidual.go
 	c.pruneRecent()

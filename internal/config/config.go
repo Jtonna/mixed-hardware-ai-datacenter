@@ -391,6 +391,22 @@ type Defaults struct {
 	// profile's own flag in its extra_args is passed instead.
 	CheckpointNearMinStep int
 	CtxCheckpointsDevice  int
+	// ImagesRequestTimeout bounds one request to an images instance of a
+	// kind: script profile (its answer is not streamed, so no stall rule
+	// applies); 0 is DefaultImagesRequestTimeout (EffectiveImagesRequestTimeout).
+	ImagesRequestTimeout time.Duration
+}
+
+// DefaultImagesRequestTimeout is the images request timeout when
+// defaults.images_request_timeout is 0 (unset).
+const DefaultImagesRequestTimeout = 30 * time.Minute
+
+// EffectiveImagesRequestTimeout is the longest one images request may run.
+func (c *Config) EffectiveImagesRequestTimeout() time.Duration {
+	if c.Defaults.ImagesRequestTimeout > 0 {
+		return c.Defaults.ImagesRequestTimeout
+	}
+	return DefaultImagesRequestTimeout
 }
 
 // Values of defaults.membership. MembershipAgents is the built-in default

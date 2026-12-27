@@ -37,6 +37,14 @@ type WorkerTarget struct {
 	// Probe sends the launch as a probe (agent contract 6.16): on the probe
 	// port, taken while the node runs another launch (projpass.go).
 	Probe bool
+	// Generic, set, sends the launch as a generic launch (role engine,
+	// agent contract 6.17) of a script plan's role that does not serve
+	// (script.go), not as a worker; Role is the plan's role name. Addr and
+	// ExpectMiB are unused then. The launch is ready when the agent says so
+	// (its health path, else its port open), and WorkerResult.Addrs holds
+	// the host:port it reported.
+	Generic *agentproto.GenericSpec
+	Role    string
 }
 
 // WorkerLaunchSpec is every worker launch of one load.
@@ -48,6 +56,10 @@ type WorkerLaunchSpec struct {
 	InstanceKey string
 	Label       string // the model file, for the agent's logs and status
 	Workers     []WorkerTarget
+	// StartTimeout bounds the wait for every launch to be ready; 0: the
+	// setting worker_start_timeout. A script plan's roles use the plan's
+	// ready_timeout_s.
+	StartTimeout time.Duration
 }
 
 // WorkerResult is the outcome of WorkerLauncher.Launch. Reason empty means
@@ -56,10 +68,14 @@ type WorkerLaunchSpec struct {
 // ReasonAgentUnreachable (the agent did not answer).
 type WorkerResult struct {
 	LaunchIDs map[core.NodeID]string
-	Node      core.NodeID
-	Reason    string
-	Message   string
-	Exit      *agentproto.ExitInfo
+	// Addrs is the host:port of each ready generic launch
+	// (WorkerTarget.Generic), by node: the agent's address and the port the
+	// launch reported.
+	Addrs   map[core.NodeID]string
+	Node    core.NodeID
+	Reason  string
+	Message string
+	Exit    *agentproto.ExitInfo
 }
 
 // Reasons of a failed worker launch that are not agent refusal words.
@@ -73,7 +89,8 @@ const (
 type WorkerReport struct {
 	IID  uint64
 	Node core.NodeID
-	Addr string // rpc address
+	Addr string // rpc address; a script role's host:port ("" before its port is known)
+	Role string // a script role's name ("" for a worker of a load)
 	Load *agentproto.LoadProgress
 	Exit *agentproto.ExitInfo
 }
@@ -312,6 +329,10 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		return // stopped meanwhile; removeInst already asked for the stop
 	}
 	in.launchIDs = res.LaunchIDs
+	if res.Reason == "" && in.script != nil {
+		c.scriptRolesReady(in, res) // script.go: the serving role starts with their addresses
+		return
+	}
 	if res.Reason == "" {
 		// Settled as built by CR-5 (agent contract 11.1). The question was: the contract does not say whether the
 		// pre-flight's forced-fit check and fit at exact figures (design 7.5)
@@ -378,7 +399,7 @@ func (c *schedCore) workerReported(r WorkerReport) {
 	if in == nil {
 		return
 	}
-	if r.Load != nil {
+	if r.Load != nil && r.Addr != "" {
 		if in.agentLoad == nil {
 			in.agentLoad = map[string]*agentproto.LoadProgress{}
 		}
@@ -405,14 +426,18 @@ func (c *schedCore) workerReported(r WorkerReport) {
 // returns the failure text.
 func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	name := c.nodeName(r.Node)
-	msg := fmt.Sprintf("worker on %s exited: %s", name, r.Exit.Reason)
+	what := "worker"
+	if r.Role != "" {
+		what = "role " + r.Role // a script role (script.go)
+	}
+	msg := fmt.Sprintf("%s on %s exited: %s", what, name, r.Exit.Reason)
 	if r.Exit.Message != "" {
 		msg += " (" + r.Exit.Message + ")"
 	}
-	c.log.Error("worker launch exited", "profile", in.prof.Name, "node", r.Node, "reason", r.Exit.Reason, "message", r.Exit.Message,
+	c.log.Error("worker launch exited", "profile", in.prof.Name, "node", r.Node, "role", r.Role, "reason", r.Exit.Reason, "message", r.Exit.Message,
 		"state", in.state.String())
 	c.record(history.TWorkerExited, history.Error, in.prof.Name,
-		fmt.Sprintf("The worker of %s on %s exited (%s) while the instance was %s.", in.prof.Name, name, r.Exit.Reason, in.state),
+		fmt.Sprintf("The %s of %s on %s exited (%s) while the instance was %s.", what, in.prof.Name, name, r.Exit.Reason, in.state),
 		[]string{name}, in.sessionID, map[string]any{"exit": r.Exit, "state": in.state.String(), "in_flight": in.inFlight})
 	c.raiseNeedOnKill(in, r.Node, r.Exit)
 	return msg
@@ -481,8 +506,8 @@ func (s *Scheduler) workerExits(iid uint64, st instance.ExitStatus) []WorkerRepo
 // need" without an amount; the need is raised by a tenth (at least 256 MiB)
 // and kept, as any learned need (stored across a restart, needs.go).
 func (c *schedCore) raiseNeedOnKill(in *inst, node core.NodeID, ex *agentproto.ExitInfo) {
-	if ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) {
-		return
+	if ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) || isScript(in.prof) {
+		return // a script's needs are the script's (script.go): nothing is learned for it
 	}
 	info, err := c.needAt(in.prof, len(in.placement.Nodes))
 	if err != nil || info.Need.MiB <= 0 {

@@ -718,6 +718,12 @@ func TestEventsStateChangesInflightPairAndActivity(t *testing.T) {
 		<-release
 		io.WriteString(w, `{}`)
 	}))
+	// Registered after newEnv, so it runs before the env's cleanup: a
+	// Fatalf below must not leave the handler blocked on release, or
+	// closing the servers waits for it forever.
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	c := openEvents(t, e)
 	c.parsed(3 * time.Second) // modelStatus
 	c.parsed(3 * time.Second) // inflight snapshot
@@ -769,7 +775,7 @@ func TestEventsStateChangesInflightPairAndActivity(t *testing.T) {
 		t.Fatalf("expected starting then ready before the upsert: starting=%v ready=%v", sawStarting, sawReady)
 	}
 	<-started
-	close(release)
+	unblock()
 	<-done
 	var removed, activity bool
 	for !(removed && activity) {

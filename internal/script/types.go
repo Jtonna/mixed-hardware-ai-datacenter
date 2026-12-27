@@ -16,7 +16,8 @@ type Need struct {
 //
 // Args and Env values may hold placeholders: {port} {key} {keyfile}
 // {models} {bind} {engine_dir} {file:<rel>} (expanded by the agent) and
-// {addr:<role>} (expanded by the scheduler before it sends the launch).
+// {addr:<role>} and {key:<role>} (role_key; only in the serving role's env)
+// (both expanded by the scheduler before it sends the launch).
 type Role struct {
 	Name    string            `json:"name"`
 	Node    string            `json:"node"` // node id
@@ -28,7 +29,14 @@ type Role struct {
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	Needs   Need              `json:"needs"`
-	Serves  bool              `json:"serves"`
+	// ShmMiB sizes /dev/shm of a container role (runtime container only);
+	// 0: the container runtime's default.
+	ShmMiB int64 `json:"shm_mib,omitempty"`
+	// Health is the role's own health path: the role is ready when it
+	// answers 2xx there. "": the plan's health for the serving role; for
+	// another role, ready when its port accepts a connection.
+	Health string `json:"health,omitempty"`
+	Serves bool   `json:"serves"`
 }
 
 // Plan is the answer of a profile script.
@@ -67,9 +75,26 @@ type NodeFacts struct {
 	Platform string // platform key, the same keys as engine package platform folders
 	Tier     string // tier name ("" when none)
 
-	FreeDeviceMiB  int64
-	FreeRAMMiB     int64
-	TotalDeviceMiB int64
+	// FreeDeviceMiB and FreeRAMMiB are free now: what the node has after
+	// everything on it, Potluck's own loaded models and reservations
+	// included (FreeRAMMiB -1 when not known).
+	FreeDeviceMiB int64
+	FreeRAMMiB    int64
+	// HeldBy is the profile of Potluck's instance on the node ("" when none
+	// of ours is on it; a node runs one script instance at a time). The
+	// IfEvicted figures are what the node has with that instance unloaded,
+	// which a load may evict (under the hold rules, so it may wait for it);
+	// on a node HeldBy "" they equal the free figures (left 0, newNode
+	// fills them).
+	// NoAuto: the node is in no_auto_nodes. fleet.nodes() never lists it;
+	// a script reaches it only by naming it (fleet.node(name) or the name
+	// or id as a role's node), as a profile names one in force_nodes.
+	NoAuto bool
+
+	HeldBy                 string
+	FreeDeviceMiBIfEvicted int64
+	FreeRAMMiBIfEvicted    int64
+	TotalDeviceMiB         int64
 	// SharedMemory: device memory is system RAM. FreeDeviceMiB is then the
 	// one pool both kinds of need draw on (fits= adds them up).
 	SharedMemory bool

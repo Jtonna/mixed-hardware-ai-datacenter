@@ -28,6 +28,9 @@ func (c *schedCore) cmdline(in *inst) string {
 	if in.prof.Kind == core.KindCommand {
 		return ""
 	}
+	if in.script != nil { // script.go: the serving role's program and arguments
+		return instance.RenderCommand(append([]string{scriptProgram(in.script.role)}, in.script.role.Args...))
+	}
 	argv, err := engine.For(*in.prof).LaunchArgs(*in.prof, c.withDeviceOrder(in.prof, in.placement), 0, c.build) // deviceorder.go
 	if err != nil {
 		return ""
@@ -44,7 +47,7 @@ func (c *schedCore) cmdline(in *inst) string {
 func (c *schedCore) runningList() []RunningInstance {
 	var out []RunningInstance
 	for _, in := range c.sortedInsts() {
-		r := RunningInstance{Profile: in.prof.Name, State: in.state.running(), Cmd: c.cmdline(in)}
+		r := RunningInstance{Profile: in.prof.Name, State: in.state.running(), Cmd: c.cmdline(in), Script: c.instScriptView(in)}
 		if in.state == stStarting {
 			r.LoadProgress = c.loadView(in).progress
 			r.Load = c.loadReport(in)
@@ -108,6 +111,7 @@ func (c *schedCore) instStatus(in *inst) InstanceStatus {
 		ModelFile: in.prof.Model, RequestsServed: in.served,
 		StaleProfile: c.staleProfile(in), LoadMode: c.loadModeFor(in.prof, in.placement),
 	}
+	s.Script = c.instScriptView(in)                    // script.go
 	instCtxStatus(&s, in)                              // realctx.go
 	s.Production, s.Scope, _ = c.scopeOf(in.prof.Name) // scoped.go
 	if in.state == stStarting {

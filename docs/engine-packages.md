@@ -51,11 +51,15 @@ A container package has `"runtime": "container"` and `"image": {"ref": "registry
 
 Every file under the package folder must be listed, must be a regular file (no links), and nothing unlisted may be present. A package that fails any check is refused whole.
 
+Profiles of `kind: script` name engines from this store ([script-profiles.md](script-profiles.md)).
+
 ## Import
 
 `Dir.Import(folder)` (package `internal/enginestore`) copies a package folder into a staging folder inside the store, verifies every file there, and moves it into place with one rename, so readers never see a half-written package. A build that already exists is refused (`ErrExists`); import it under a new build name. The first build imported for an engine becomes its active build; later ones do not change it. Other sources (a GitHub release) implement the `Source` interface; none exists yet.
 
-Files are verified again when an agent fetches them, and when the store is opened. A file changed on disk since it was verified is not served (409).
+Every file is hashed in full at import. That full check leaves a stamp at `<store>/.verified/<engine>/<build>.json`: for each program and tool file, the size and modification time it had when its sha256 matched, and the sha256 of the `engine.json` it was checked against. When the store is opened (every scheduler start) a file whose size and modification time still match its stamp, under the same `engine.json`, is trusted without reading it, so a start does not read the whole store. Any other file is hashed again; a package with a file that fails is refused whole and listed with the reason, and its stamp is removed. A missing or unreadable stamp means a full check, which writes a new one. Everything else (the `engine.json` rules, file types, no unlisted file, the `lib` files, which are small) is checked at every open.
+
+A stamp guards against what a store suffers in practice (a truncated copy, a replaced file, a restore from elsewhere); it is not a defence against someone who can write the store folder, who could rewrite `engine.json` as well. Agents check every file's sha256 again when they fetch it, whatever the store trusted. A file changed on disk since it was verified is not served (409).
 
 ## The active build
 

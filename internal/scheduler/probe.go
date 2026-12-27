@@ -1,0 +1,473 @@
+package scheduler
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+)
+
+// probe() of a profile script runs a tool of an engine package on the
+// scheduler's own machine. This is the one place where Potluck runs a
+// program on that machine for an engine, so it is held tight; every rule
+// below is listed in docs/script-profiles.md "What runs on the scheduler
+// machine" and tested in probe_test.go.
+//
+//   - Only a tool that the package's engine.json lists under tools/<platform>
+//     for this machine's tools platform (ToolsPlatform) can run.
+//   - The tool's bytes are copied out of the store into a private folder made
+//     for this one probe, hashed while they are copied, and compared with the
+//     sha256 and size engine.json lists. The copy is what runs, so the bytes
+//     that run are the bytes that were checked (no window between the check
+//     and the start). The store's verification stamp is not trusted here.
+//   - No shell: the program is started directly with its arguments as a
+//     list. Windows scripts (.cmd, .bat), which the OS would hand to cmd.exe,
+//     are refused.
+//   - A timeout (ProbeTimeout, default 30 s, and never past the script run's
+//     own deadline); at the timeout the tool's whole process group is killed.
+//   - Output caps: stdout above script.MaxProbeOutput kills the tool and fails
+//     the probe; stderr keeps its first 4 KiB, for the error message.
+//   - A scrubbed environment: nothing of the scheduler's environment (no
+//     keys, no tokens, no PATH) reaches the tool; only HOME and the temp
+//     variables pointing at its own folder, and LC_ALL=C.
+//   - A fresh temporary working folder, removed afterwards; stdin is empty.
+//   - {file:<rel>} tokens in arguments resolve only to model files of the
+//     catalog (FilePath); nothing else in the arguments is interpreted.
+//   - The sandbox (probe_sandbox.go, probe_helper_linux.go): on Linux with
+//     the scheduler as root, the tool runs through the helper as an
+//     unprivileged uid/gid with no groups, no capabilities, no_new_privs,
+//     RLIMIT_DATA (the memory cap), FSIZE, NPROC, NOFILE, STACK, CORE 0,
+//     MEMLOCK 0 and MSGQUEUE 0, and only after a check that the protected
+//     folders are not writable as that uid. Elsewhere probe is refused
+//     unless the development switch is on.
+//   - Wait gives up on the output pipes probeWaitDelay after the tool is
+//     gone; the tool's group, and every process of the sandbox uid, is
+//     killed after each probe.
+//   - A failed probe is not run again for probeFailureBackoff (per script).
+//   - At most probeSlots probes run at once.
+//   - probe() is reachable only from a kind: script profile's script. Who
+//     can write one is in docs/script-profiles.md "Threat model": on a LAN
+//     without API keys, anyone on the LAN.
+
+// probeSlots is the most probes that run at the same time. One: the
+// sandbox uid's processes are reaped after each probe, and a check runs
+// with nothing else of that uid alive.
+const probeSlots = 1
+
+// probeStderrMax is how much of a tool's stderr is kept for its error.
+const probeStderrMax = 4096
+
+// probeFailureBackoff is how long a failed probe is answered with its
+// failure instead of running again (a plan is refreshed every 5 s). An
+// edited script, a new engine build or a replaced tool is a different key
+// (failureKey), so those try again at once.
+const probeFailureBackoff = 5 * time.Minute
+
+// probeFailureMax bounds the failures kept.
+const probeFailureMax = 1024
+
+// probeSem bounds concurrent probes across the process.
+var probeSem = make(chan struct{}, probeSlots)
+
+// fileToken is a file token of the script runtime in a probe argument.
+var fileToken = regexp.MustCompile(`\{file:([^{}]+)\}`)
+
+// probeFailure is a failed probe kept for its backoff.
+type probeFailure struct {
+	at  time.Time
+	err error
+}
+
+func (h *probeHost) now() time.Time {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return time.Now()
+}
+
+// failureKey is a probe's identity for the failure backoff: the asking
+// script (probeScope), the engine build and the tool's listed sha256 are in
+// it, so an edited script, another active build or a re-imported package
+// is a new key.
+func failureKey(scope, engine, build, tool, sha string, args []string) string {
+	b, _ := json.Marshal(append([]string{scope, engine, build, tool, sha}, args...))
+	return string(b)
+}
+
+// recentFailure is the kept failure of key, if it is within its backoff.
+func (h *probeHost) recentFailure(key string) error {
+	h.mu.Lock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
+	f, ok := h.failed[key]
+	if !ok {
+		return nil
+	}
+	now := h.now()
+	if now.Sub(f.at) >= probeFailureBackoff {
+		delete(h.failed, key)
+		return nil
+	}
+	return fmt.Errorf("%v (failed %s ago; not run again for %s, or until the configuration changes)",
+		f.err, now.Sub(f.at).Round(time.Second), (probeFailureBackoff - now.Sub(f.at)).Round(time.Second))
+}
+
+func (h *probeHost) noteFailure(key string, err error) {
+	h.mu.Lock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
+	if h.failed == nil {
+		h.failed = map[string]probeFailure{}
+	}
+	now := h.now()
+	if len(h.failed) >= probeFailureMax {
+		for k, f := range h.failed {
+			if now.Sub(f.at) >= probeFailureBackoff {
+				delete(h.failed, k)
+			}
+		}
+		if len(h.failed) >= probeFailureMax {
+			h.failed = map[string]probeFailure{}
+		}
+	}
+	h.failed[key] = probeFailure{at: now, err: err}
+}
+
+// probeScopeKey marks a script run's context with the script that runs.
+type probeScopeKey struct{}
+
+// withProbeScope marks ctx with the script source src (runScript), so a
+// failure is kept per script: an edited profile script tries its probes
+// again at once, while a settings change elsewhere keeps the backoff. A
+// new active build is a new key too (the build is in it).
+func withProbeScope(ctx context.Context, src string) context.Context {
+	sum := sha256.Sum256([]byte(src))
+	return context.WithValue(ctx, probeScopeKey{}, hex.EncodeToString(sum[:12]))
+}
+
+func probeScope(ctx context.Context) string {
+	s, _ := ctx.Value(probeScopeKey{}).(string)
+	return s
+}
+
+// Probe runs tool of the engine build on this machine with args (file
+// tokens replaced by the files' real paths) and returns its stdout.
+func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error) {
+	if h.deps.Engines == nil {
+		return nil, errors.New("no engine store is configured")
+	}
+	plat := h.deps.ToolsPlatform
+	if plat == "" {
+		plat = DefaultToolsPlatform()
+	}
+	ref := enginestore.Ref{Engine: engine, Build: build}
+	// only a tool engine.json lists for this machine's platform
+	pkg, ok := h.deps.Engines.Get(ref)
+	if !ok {
+		return nil, fmt.Errorf("engine build %s/%s is not in the store", engine, build)
+	}
+	listed, ok := listedTool(pkg.Tools[plat], tool)
+	if !ok {
+		return nil, fmt.Errorf("tool %s is not listed by %s/%s for platform %s", tool, engine, build, plat)
+	}
+	if isWindowsScript(listed.Path) {
+		return nil, fmt.Errorf("tool %s is a Windows script, which runs through cmd.exe; probe runs programs only", tool)
+	}
+	src, err := h.deps.Engines.ToolPath(ref, plat, tool)
+	if err != nil {
+		return nil, fmt.Errorf("tool %s of %s/%s for platform %s: %v", tool, engine, build, plat, err)
+	}
+	real, err := h.probeArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	sb := h.deps.Sandbox.withDefaults()
+	mode, why := probeModeOf(sb, runtime.GOOS, os.Geteuid())
+	if mode == probeRefused {
+		return nil, fmt.Errorf("tool %s: probe refused: %s", tool, why)
+	}
+	key := failureKey(probeScope(ctx), engine, build, tool, listed.SHA256, args)
+	if err := h.recentFailure(key); err != nil {
+		return nil, err
+	}
+
+	limit := h.deps.ProbeTimeout
+	if limit <= 0 {
+		limit = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	select {
+	case probeSem <- struct{}{}:
+		defer func() { <-probeSem }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("tool %s: no probe slot free within %s", tool, limit)
+	}
+	if mode == probeSandboxed {
+		if err := h.checkSandbox(ctx, sb, mode); err != nil {
+			return nil, fmt.Errorf("tool %s: %v", tool, err)
+		}
+		if err := sandboxUIDFree(sb); err != nil { // the uid-wide kill must hit only probes
+			return nil, fmt.Errorf("tool %s: %v", tool, err)
+		}
+	} else {
+		sb.Logger.Warn("probe runs WITHOUT the sandbox: development switch "+EnvProbeUnsandboxedDev+" is on; never use it on a shared machine",
+			"mode", mode.String(), "engine", engine, "build", build, "tool", tool)
+	}
+	out, ran, err := h.runTool(ctx, sb, mode, tool, limit, src, listed, real)
+	if err != nil && ran {
+		h.noteFailure(key, err)
+	}
+	return out, err
+}
+
+// runTool copies, verifies and runs the tool under mode. ran reports
+// whether a failure came from the tool (kept for the backoff).
+func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode, tool string, limit time.Duration,
+	src string, listed enginestore.File, real []string) (out []byte, ran bool, err error) {
+	dir, err := os.MkdirTemp("", "potluck-probe-")
+	if err != nil {
+		return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+	}
+	defer os.RemoveAll(dir) // after the reap below: nothing of the tool is left writing
+	work := filepath.Join(dir, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+	}
+	bin, err := copyVerified(src, filepath.Join(dir, "bin"), listed)
+	if err != nil {
+		return nil, true, fmt.Errorf("tool %s: %v", tool, err)
+	}
+
+	env := probeEnv(work)
+	var cmd *exec.Cmd
+	var feed func(bool)
+	var baseline uint64 // sandboxed: the helper's starttime (reapSandboxUID)
+	if mode == probeUnsandboxed {
+		cmd = exec.Command(bin, real...) // no shell: argv as a list
+		cmd.Env = env
+	} else {
+		spec := sb.helperSpec("exec", mode)
+		if err := prepareSandboxDirs(dir, work, bin, spec.UID, spec.GID); err != nil {
+			return nil, false, fmt.Errorf("tool %s: sandbox folders: %v", tool, err)
+		}
+		spec.Dir, spec.Path, spec.Args, spec.Env = work, bin, real, env
+		var feedSpec func(bool)
+		if cmd, feedSpec, err = sb.helperCmd(spec, env); err != nil {
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+		}
+		feed = func(started bool) {
+			// the helper waits for its spec, so it is alive here: its
+			// starttime is this probe's baseline (unknown: everything of
+			// the uid counts as a stranger, nothing is killed)
+			baseline = ^uint64(0)
+			if started {
+				if t, err := procStartTicks(cmd.Process.Pid); err == nil {
+					baseline = t
+				}
+			}
+			feedSpec(started)
+		}
+	}
+	cmd.Dir = work
+	cmd.Stdin = nil // the null device
+	stdout := newCappedBuffer(script.MaxProbeOutput, false)
+	stderr := newCappedBuffer(probeStderrMax, true)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	// Wait closes the output pipes this long after the tool is gone, even
+	// when something it started (outside its group) still holds them.
+	cmd.WaitDelay = probeWaitDelay
+	probeProcAttr(cmd)
+	werr, done := startLocked(cmd, feed)
+	if werr != nil {
+		return nil, false, fmt.Errorf("tool %s: %v", tool, werr)
+	}
+	var full bool
+	select {
+	case werr = <-done:
+	case <-ctx.Done():
+		killProbe(cmd.Process)
+		werr = <-done
+	case <-stdout.full:
+		killProbe(cmd.Process)
+		<-done
+		full = true
+	}
+	reapProbeGroup(cmd.Process) // anything the tool left running in its group
+	if mode == probeSandboxed {
+		// and anything of the uid this probe started (also after setsid),
+		// unless a stranger runs as that uid
+		if err := h.reapSandboxUID(sb, baseline); err != nil {
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+		}
+	}
+	if full || stdout.overflow() {
+		return nil, true, fmt.Errorf("tool %s: output is more than %d bytes", tool, script.MaxProbeOutput)
+	}
+	if ctx.Err() != nil {
+		return nil, true, fmt.Errorf("tool %s did not finish within %s", tool, limit)
+	}
+	if errors.Is(werr, exec.ErrWaitDelay) {
+		return nil, true, fmt.Errorf("tool %s exited but left a process holding its output open (killed)", tool)
+	}
+	if werr != nil {
+		if msg := bytes.TrimSpace(stderr.b.Bytes()); len(msg) > 0 {
+			return nil, true, fmt.Errorf("tool %s: %v: %s", tool, werr, msg)
+		}
+		return nil, true, fmt.Errorf("tool %s: %v", tool, werr)
+	}
+	return stdout.b.Bytes(), true, nil
+}
+
+func listedTool(files []enginestore.File, name string) (enginestore.File, bool) {
+	for _, f := range files {
+		if f.Path == name {
+			return f, true
+		}
+	}
+	return enginestore.File{}, false
+}
+
+func isWindowsScript(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".cmd", ".bat":
+		return true
+	}
+	return false
+}
+
+// probeArgs replaces {file:<rel>} tokens with catalog model files' paths.
+func (h *probeHost) probeArgs(args []string) ([]string, error) {
+	real := make([]string, len(args))
+	for i, a := range args {
+		var bad error
+		real[i] = fileToken.ReplaceAllStringFunc(a, func(tok string) string {
+			rel := fileToken.FindStringSubmatch(tok)[1]
+			if h.deps.FilePath == nil {
+				bad = fmt.Errorf("no model files are known here (%s)", rel)
+				return tok
+			}
+			p, ok := h.deps.FilePath(rel)
+			if !ok {
+				bad = fmt.Errorf("model file %s is not in the catalog", rel)
+				return tok
+			}
+			return p
+		})
+		if bad != nil {
+			return nil, bad
+		}
+		if strings.ContainsRune(real[i], 0) {
+			return nil, fmt.Errorf("probe argument %d holds a NUL byte", i)
+		}
+	}
+	return real, nil
+}
+
+// copyVerified copies the tool at src into a new private folder binDir,
+// hashing the bytes as they are written, and returns the copy's path when
+// its size and sha256 are the ones engine.json lists.
+func copyVerified(src, binDir string, f enginestore.File) (string, error) {
+	if li, err := os.Lstat(src); err != nil || !li.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is missing or not a regular file", f.Path)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	if err := os.Mkdir(binDir, 0o700); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(binDir, path.Base(f.Path))
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, cerr := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, f.Size+1))
+	if err := out.Close(); cerr == nil {
+		cerr = err
+	}
+	if cerr != nil {
+		return "", cerr
+	}
+	if n != f.Size {
+		return "", fmt.Errorf("%s is not %d bytes as listed", f.Path, f.Size)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != f.SHA256 {
+		return "", fmt.Errorf("%s has sha256 %s, listed as %s: not run", f.Path, got, f.SHA256)
+	}
+	return dst, nil
+}
+
+// probeEnv is the whole environment of a probe: nothing inherited.
+func probeEnv(work string) []string {
+	env := []string{"HOME=" + work, "TMPDIR=" + work, "LC_ALL=C"}
+	if runtime.GOOS == "windows" {
+		// Windows programs cannot start without SystemRoot; it names the OS
+		// folder only.
+		env = append(env, "TMP="+work, "TEMP="+work, "USERPROFILE="+work)
+		if v := os.Getenv("SystemRoot"); v != "" {
+			env = append(env, "SystemRoot="+v)
+		}
+	}
+	return env
+}
+
+// cappedBuffer keeps at most max bytes. Past max it either drops the rest
+// (drop) or records the overflow and closes full once, so the caller can
+// stop the writer.
+type cappedBuffer struct {
+	b    bytes.Buffer
+	max  int
+	drop bool
+	over bool
+	full chan struct{}
+}
+
+func newCappedBuffer(max int, drop bool) *cappedBuffer {
+	return &cappedBuffer{max: max, drop: drop, full: make(chan struct{})}
+}
+
+// overflow is read only after the writer is done (cmd.Wait returned).
+func (c *cappedBuffer) overflow() bool { return c.over }
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	room := c.max - c.b.Len()
+	if len(p) <= room {
+		c.b.Write(p)
+		return len(p), nil
+	}
+	if room > 0 {
+		c.b.Write(p[:room])
+	}
+	if !c.drop && !c.over {
+		c.over = true
+		close(c.full)
+	}
+	return len(p), nil
+}
+
+// probeState is the probe host's mutable part.
+type probeState struct {
+	mu     sync.Mutex
+	failed map[string]probeFailure // failure backoff by failureKey
+	check  *sandboxCheck           // the last sandbox check
+	clock  func() time.Time        // nil: time.Now (tests)
+}

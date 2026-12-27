@@ -372,6 +372,10 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	ws := in.waiters
 	in.waiters = nil
 	for _, w := range ws {
+		if in.oneJob() && !w.synthetic && in.inFlight > 0 {
+			c.queueWaiter(in.prof, w) // script.go: one job at a time; the rest wait in the queue
+			continue
+		}
 		c.admit(in, w)
 	}
 	c.admitEntry(in)
@@ -450,6 +454,7 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 		in.gone = nil
 	}
 	delete(c.insts, in.prof.Name)
+	c.keys.retire(in.iid, c.now) // keymask.go: masked for a grace period yet
 	c.changed = true
 	c.finishLoad(in, LoadCancelled, cancelReason(in.stopReason)) // only if still open
 	if in.childRan {
@@ -541,6 +546,8 @@ func (c *schedCore) failLoadMode(in *inst, msg string, tail []string, gone bool,
 	if tail == nil && in.child != nil {
 		tail = in.child.Tail(failureTailLines)
 	}
+	tail = maskLines(tail, launchKeys(in)) // keymask.go
+	msg = MaskKeys(msg, launchKeys(in))
 	if len(tail) > failureTailLines {
 		tail = tail[len(tail)-failureTailLines:]
 	}

@@ -567,12 +567,14 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	defer ex.Body.Close()
 
 	benchRun := benchRunHeader(r.Header.Get("X-Bench-Run"))
+	p, alias, ok := s.resolveModel(ex.Model)
+	scripted := ok && p.Kind == core.KindScript // family.go: an engine-agnostic profile
 	// Live prompt figures (requests_live_timings): a benchmark's requests
-	// are left as sent, so it measures the server as a client sees it.
-	if s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path) {
+	// are left as sent, so it measures the server as a client sees it. A
+	// script profile's engine is not a llama server: its request is left too.
+	if s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path) && !scripted {
 		ex.AddTimingsPerToken()
 	}
-	p, alias, ok := s.resolveModel(ex.Model)
 	if !ok {
 		e := &scheduler.Error{Status: http.StatusNotFound, Reason: scheduler.ReasonUnknownModel,
 			Message: fmt.Sprintf("model %q not found", ex.Model)}
@@ -583,7 +585,18 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if alias {
 		s.logAlias(r, ex.Model, p.Name)
 	}
-	track := s.trackRequest(r, r.URL.Path, usage.KindV1, ex.Model, p, benchRun, ex.User)
+	kind := usage.KindV1
+	if scripted {
+		if why := familyRoute(s.sched.Family(p.Name), r.URL.Path); why != "" {
+			s.trackRequest(r, r.URL.Path, usage.KindV1, ex.Model, p, benchRun, ex.User).Ended(wrongFamilyEnd(why))
+			proxy.WriteError(w, http.StatusBadRequest, why, "invalid_request_error", "wrong_family", nil)
+			return
+		}
+		if imagesRoutes[r.URL.Path] {
+			kind = usage.KindImages
+		}
+	}
+	track := s.trackRequest(r, r.URL.Path, kind, ex.Model, p, benchRun, ex.User)
 	if n := ex.BufferedBytes(); n > 0 {
 		if !s.reserveBody(n) {
 			e := &scheduler.Error{Status: http.StatusServiceUnavailable, Reason: scheduler.ReasonClusterBusy,
@@ -612,6 +625,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	releaseWait() // admitted or answered: the body no longer waits in the queue
 	if err != nil {
 		track.Ended(refusedEnd(err))
+		if scripted {
+			s.auditScriptRefusal(r, p.Name, err) // family.go
+		}
 		var se *scheduler.Error
 		if cause := context.Cause(actx); r.Context().Err() == nil && cause != nil && errors.As(err, &se) && se.Status == scheduler.StatusClientClosed {
 			var pe *proxy.Error
@@ -625,6 +641,28 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
+	if scripted {
+		// the family of the instance that took it (the first load's plan
+		// was not known before)
+		if why := familyRoute(lease.Family, r.URL.Path); why != "" {
+			lease.Release()
+			track.Ended(wrongFamilyEnd(why))
+			proxy.WriteError(w, http.StatusBadRequest, why, "invalid_request_error", "wrong_family", nil)
+			return
+		}
+	}
+	images := lease.Family == scheduler.FamilyImages
+	var counter *imageCounter
+	fwdW, fwdR := w, r
+	var timedOut func() bool
+	if images {
+		counter = &imageCounter{ResponseWriter: w}
+		fwdW = counter
+		ictx, cancel := context.WithTimeout(r.Context(), s.conf().EffectiveImagesRequestTimeout())
+		defer cancel()
+		fwdR = r.WithContext(ictx)
+		timedOut = func() bool { return ictx.Err() == context.DeadlineExceeded && r.Context().Err() == nil }
+	}
 	start := s.opts.Now()
 	live := &proxy.Live{}
 	track.Started(leasePlacement(lease), live)
@@ -634,7 +672,11 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		if res.Unloaded && res.Err != nil { // the request log says why; the transport's word stays here
 			s.log.Debug("a request was cut by a forced unload", "profile", lease.Profile, "transport", res.Err)
 		}
-		track.Ended(resultEnd(res))
+		end := resultEnd(res)
+		if images {
+			end = imagesEnd(end, res, counter, timedOut(), s.opts.Now().Sub(start))
+		}
+		track.Ended(end)
 		s.activity.add(activityRecord{
 			Timestamp: s.opts.Now(), Model: lease.Profile, ReqPath: r.URL.Path, Status: res.Status,
 			DurationMS: s.opts.Now().Sub(start).Milliseconds(),
@@ -646,9 +688,13 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if ex.Rewritten() {
 		bodyLen = ex.BufferedBytes()
 	}
-	res = proxy.Forward(w, r, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
+	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
 		OnResponse: s.opts.proxyOnResponse})
+	if images && timedOut() && res.Status == statusClientClosed {
+		// nothing was sent yet: say why rather than leave the client hanging
+		proxy.WriteError(w, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout", "server_error", "timeout", nil)
+	}
 	if res.Aborted {
 		panic(http.ErrAbortHandler)
 	}
@@ -707,7 +753,16 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(names)
 	data := make([]any, 0, len(names))
 	for _, n := range names {
-		data = append(data, map[string]any{"id": n, "object": "model", "created": s.start.Unix(), "owned_by": "llm-scheduler"})
+		m := map[string]any{"id": n, "object": "model", "created": s.start.Unix(), "owned_by": "llm-scheduler"}
+		if p := s.conf().Profiles[n]; p != nil && p.Kind == core.KindScript {
+			// family.go: the routes it serves; unknown until its script has run once
+			f := s.sched.Family(n)
+			if f == "" {
+				f = "unknown"
+			}
+			m["family"] = f
+		}
+		data = append(data, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
@@ -724,6 +779,9 @@ func (s *Server) handleRunning(w http.ResponseWriter, r *http.Request) {
 		}
 		if ri.Load != nil {
 			e["load"] = jsonView(ri.Load) // the structured report (design 7.6a)
+		}
+		if ri.Script != nil {
+			e["script"] = jsonView(ri.Script) // a kind: script instance: engine, build, runtime, node, needs
 		}
 		out = append(out, e)
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Fixture engine names are made up for the tests; the store does not care.
@@ -447,5 +448,103 @@ func TestRescanSeesChangesOnDisk(t *testing.T) {
 	os.RemoveAll(filepath.Join(root, "alpha", "b1"))
 	if probs := d.Rescan(); len(probs) != 0 || len(d.List()) != 0 {
 		t.Fatalf("%v %v", probs, d.List())
+	}
+}
+
+// A full verification at import leaves a stamp; the next open trusts files
+// whose size and modification time still match and hashes nothing, and a
+// changed file is hashed again and refused.
+func TestOpenTrustsStampAndRechecksChanges(t *testing.T) {
+	root := t.TempDir()
+	before := hashedFiles.Load()
+	if _, err := Open(root).Import(programPkg(t, "alpha", "b1")); err != nil {
+		t.Fatal(err)
+	}
+	if n := hashedFiles.Load() - before; n != 3 {
+		t.Fatalf("import hashed %d files, want all 3", n)
+	}
+	if _, err := os.Stat(filepath.Join(root, stampDir, "alpha", "b1.json")); err != nil {
+		t.Fatalf("no stamp: %v", err)
+	}
+	before = hashedFiles.Load()
+	d := Open(root)
+	if l := d.List(); len(l) != 1 {
+		t.Fatalf("list %v problems %v", l, d.Problems())
+	}
+	if n := hashedFiles.Load() - before; n != 0 {
+		t.Fatalf("open hashed %d files, want 0 (stamp trusted)", n)
+	}
+	// serving trusts the same stamp
+	before = hashedFiles.Load()
+	rc, _, err := d.Open(Ref{"alpha", "b1"}, "linux-x86_64-cuda", "engine-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if _, err := d.ToolPath(Ref{"alpha", "b1"}, "linux-x86_64", "probe-tool"); err != nil {
+		t.Fatal(err)
+	}
+
+	// same size, other bytes, a new modification time: hashed again and refused
+	p := filepath.Join(root, "alpha", "b1", "linux-x86_64-cuda", "bin", "helper")
+	fi, _ := os.Stat(p)
+	os.WriteFile(p, []byte("HELPER"), 0o644)
+	os.Chtimes(p, fi.ModTime().Add(time.Second), fi.ModTime().Add(time.Second))
+	before = hashedFiles.Load()
+	d2 := Open(root)
+	if len(d2.List()) != 0 || len(d2.Problems()) != 1 || !strings.Contains(d2.Problems()[0].Reason, "sha256") {
+		t.Fatalf("changed file trusted: list %v problems %v", d2.List(), d2.Problems())
+	}
+	if n := hashedFiles.Load() - before; n != 1 {
+		t.Fatalf("hashed %d files, want only the changed one", n)
+	}
+	if _, err := os.Stat(filepath.Join(root, stampDir, "alpha", "b1.json")); err == nil {
+		t.Fatal("stamp of a refused package kept")
+	}
+	// put it back: no stamp now, so everything is hashed once more
+	os.WriteFile(p, []byte("helper"), 0o644)
+	before = hashedFiles.Load()
+	if d3 := Open(root); len(d3.List()) != 1 {
+		t.Fatalf("restored package: %v", d3.Problems())
+	}
+	if n := hashedFiles.Load() - before; n != 3 {
+		t.Fatalf("hashed %d, want 3 (full check without a stamp)", n)
+	}
+}
+
+// A stamp made under another engine.json, or an unreadable one, is not
+// trusted.
+func TestStampTiedToManifest(t *testing.T) {
+	root := t.TempDir()
+	Open(root).Import(programPkg(t, "alpha", "b1"))
+	sp := filepath.Join(root, stampDir, "alpha", "b1.json")
+	b, _ := os.ReadFile(sp)
+	var s stampFile
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Manifest = strings.Repeat("0", 64)
+	nb, _ := json.Marshal(s)
+	os.WriteFile(sp, nb, 0o644)
+	before := hashedFiles.Load()
+	if d := Open(root); len(d.List()) != 1 {
+		t.Fatal(d.Problems())
+	}
+	if n := hashedFiles.Load() - before; n != 3 {
+		t.Fatalf("hashed %d, want 3 (stamp of another engine.json)", n)
+	}
+	os.WriteFile(sp, []byte("{not json"), 0o644)
+	before = hashedFiles.Load()
+	if d := Open(root); len(d.List()) != 1 {
+		t.Fatal(d.Problems())
+	}
+	if n := hashedFiles.Load() - before; n != 3 {
+		t.Fatalf("hashed %d, want 3 (unreadable stamp)", n)
+	}
+	// the stamp was rewritten by that full check
+	before = hashedFiles.Load()
+	Open(root)
+	if n := hashedFiles.Load() - before; n != 0 {
+		t.Fatalf("hashed %d, want 0", n)
 	}
 }

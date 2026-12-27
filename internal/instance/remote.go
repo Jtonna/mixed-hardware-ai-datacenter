@@ -80,6 +80,14 @@ type RemoteChild struct {
 	// after the agent said ready (defaults 5 and 1 s).
 	HealthTries int
 	HealthEvery time.Duration
+	// HealthPath is the path of that check; "" is /health. Set before
+	// WaitHealthy.
+	HealthPath string
+	// HealthWithKey makes the default check send the child's own key
+	// ("Authorization: Bearer <key>"): set for generic launches, whose
+	// engine may guard every path. Host launches (llama) send none, as
+	// before. Set before WaitHealthy.
+	HealthWithKey bool
 }
 
 var _ Child = (*RemoteChild)(nil)
@@ -98,12 +106,18 @@ func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode),
 	if i := lastColon(addr); i >= 0 {
 		port, _ = strconv.Atoi(addr[i+1:])
 	}
-	if health == nil {
-		health = getHealth
-	}
 	c := &RemoteChild{addr: addr, port: port, argv: append([]string(nil), argv...), key: key, stop: stop, health: health,
 		ring: newRing(RemoteTailLines), load: load,
 		ready: make(chan struct{}), done: make(chan struct{}), exitCh: make(chan ExitStatus, 1)}
+	if health == nil {
+		c.health = func(ctx context.Context, url string) error {
+			k := ""
+			if c.HealthWithKey {
+				k = c.key
+			}
+			return getHealth(ctx, url, k)
+		}
+	}
 	c.lines = NewLineWriter(func(s string) {
 		c.ring.Add(s)
 		c.load.Feed(s)
@@ -120,14 +134,20 @@ func lastColon(s string) int {
 	return -1
 }
 
-func getHealth(ctx context.Context, url string) error {
+// getHealth GETs url and wants 200. A non-empty key is sent as
+// "Authorization: Bearer <key>" to that url only: no redirect is followed.
+func getHealth(ctx context.Context, url, key string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -264,7 +284,11 @@ func (c *RemoteChild) WaitHealthy(ctx context.Context) error {
 	if every <= 0 {
 		every = time.Second
 	}
-	url := "http://" + c.addr + "/health"
+	path := c.HealthPath
+	if path == "" {
+		path = "/health"
+	}
+	url := "http://" + c.addr + path
 	var err error
 	for i := 0; i < tries; i++ {
 		if err = c.health(ctx, url); err == nil {

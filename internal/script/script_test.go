@@ -179,9 +179,10 @@ def plan(req, fleet):
     if not nodes:
         fail("no node can launch containers")
     r = role(nodes[0], v,
-        args = ["--model", MODELS + "/" + req.model, "--port", PORT, "--host", BIND, "--api-key", KEY,
+        args = ["--model", MODELS + "/" + req.model, "--port", PORT, "--host", BIND,
                 "--max-model-len", req.options["ctx"]],
-        needs = mem(device_mib = 20000, ram_mib = 8000))
+        env = {"VLLM_API_KEY": KEY},
+        needs = mem(device_mib = 20000, ram_mib = 8000), shm_mib = 2048)
     return plan([r], api = "chat", keep = "always")
 `
 
@@ -231,8 +232,11 @@ func TestExampleContainer(t *testing.T) {
 	if r.Node != "n1" || r.Runtime != "container" || r.Image != "docker.io/vllm/vllm-openai@sha256:abc" || r.Program != "" {
 		t.Fatalf("role %+v", r)
 	}
-	if got := strings.Join(r.Args, " "); got != "--model {models}/m --port {port} --host {bind} --api-key {key} --max-model-len 8192" {
+	if got := strings.Join(r.Args, " "); got != "--model {models}/m --port {port} --host {bind} --max-model-len 8192" {
 		t.Fatalf("args %q", got)
+	}
+	if r.Env["VLLM_API_KEY"] != "{key}" || r.ShmMiB != 2048 {
+		t.Fatalf("env %v shm_mib %d", r.Env, r.ShmMiB)
 	}
 	if p.Keep != "always" || len(p.Files) != 0 {
 		t.Fatalf("plan %+v", p)
@@ -413,6 +417,13 @@ func TestRoleValidation(t *testing.T) {
 		{`role("n1", engine("llama"), program = "server", args = ["{port:1}"])`, "bad placeholder {port:1}"},
 		{`role("n1", engine("llama"), program = "server", args = ["{file:models/none}"])`, "catalog has no file"},
 		{`role("n1", "llama", program = "server")`, "want engine"},
+		{`role("n1", engine("llama"), program = "server", args = ["--api-key", KEY])`, "args[1] holds KEY"},
+		{`role("n1", engine("llama"), program = "server", args = ["--api-key={key}"])`, "pass it in env"},
+		{`role("n1", engine("llama"), program = "server", shm_mib = 64)`, "shm_mib is for container engines only"},
+		{`role("n1", engine("vllm"), shm_mib = -1)`, "shm_mib must not be negative"},
+		{`role("n1", engine("vllm"), shm_mib = "1")`, "shm_mib must be an int"},
+		{`role("n1", engine("llama"), program = "server", health = "health")`, "health must be a path starting with /"},
+		{`role("n1", engine("llama"), program = "server", health = "/a b")`, "health must be a path starting with /"},
 		{`mem(device_mib = -1)`, "must not be negative"},
 		{`mem(device_mib = "1")`, "must be an int"},
 		{`engine("ghost")`, `no engine "ghost"`},
@@ -440,6 +451,7 @@ func TestPlanValidation(t *testing.T) {
 		{`plan([` + r + `)], api = "text")`, "api must be"},
 		{`plan([` + r + `)], api = "chat", keep = "never")`, "keep must be"},
 		{`plan([` + r + `)], api = "chat", health = "health")`, "health must be a path"},
+		{`plan([` + r + `)], api = "chat", health = "/health#x")`, "health must be a path"},
 		{`plan([` + r + `)], api = "chat", ready_timeout_s = 0)`, "ready_timeout_s must be"},
 		{`plan([` + r + `, args = [addr("w")])], api = "chat")`, `has no role "w"`},
 		{`plan([` + r + `, args = [addr("main")])], api = "chat")`, "its own address"},
@@ -737,4 +749,124 @@ func FuzzRun(f *testing.F) {
 		}
 		_ = Check(src)
 	})
+}
+
+// role(health=) is the role's own health path, kept in the plan.
+func TestRoleHealthPath(t *testing.T) {
+	src := `
+def plan(req, fleet):
+    e = engine("llama")
+    w = role("n2", e, program = "server", name = "w", health = "/ready")
+    h = role("n1", e, program = "server", name = "h", serves = True, args = ["--rpc", addr("w")])
+    return plan([w, h], api = "chat")
+`
+	p, err := runScript(t, newHost(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Roles[0].Health != "/ready" || p.Roles[1].Health != "" || p.Health != "/health" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// A node held by Potluck's own instance: free now and free if evicted are
+// separate figures, and fits= picks one by evict=.
+func TestHeldNodeFigures(t *testing.T) {
+	h := newHost()
+	n2 := &h.nodes[1] // mid: 12000 device / 30000 RAM with ours unloaded
+	n2.HeldBy, n2.FreeDeviceMiBIfEvicted, n2.FreeRAMMiBIfEvicted = "other", n2.FreeDeviceMiB, n2.FreeRAMMiB
+	n2.FreeDeviceMiB, n2.FreeRAMMiB = 2000, 26000 // other uses 10000 of it now
+	h.nodes[0].FreeRAMMiB = -1                    // big: system memory not known
+	src := `
+def ids(ns):
+    return ",".join([n.id for n in ns])
+def plan(req, fleet):
+    m = fleet.node("mid")
+    b = fleet.node("big")
+    need = mem(device_mib = 5000, ram_mib = 4000)
+    fail("%s %d %d %d %d|%r %d %d|%s|%s|%s" % (m.held_by, m.free_device_mib, m.free_ram_mib,
+        m.free_device_mib_if_evicted, m.free_ram_mib_if_evicted,
+        b.held_by, b.free_device_mib_if_evicted, b.free_ram_mib_if_evicted,
+        ids(fleet.nodes(fits = need)), ids(fleet.nodes(fits = need, evict = False)),
+        ids(fleet.nodes(fits = mem(device_mib = 3000, ram_mib = 3000), evict = False))))
+`
+	_, err := runScript(t, h, src)
+	e := wantErr(t, err, KindFail, "")
+	want := `other 2000 26000 12000 30000|"" 24000 -1|n1,n2|n1|n1,n3`
+	if e.Msg != want {
+		t.Fatalf("\n got %s\nwant %s", e.Msg, want)
+	}
+	_, err = runScript(t, newHost(), "def plan(req, fleet):\n    return fleet.nodes(evict = 1)\n")
+	wantErr(t, err, KindInvalid, "evict")
+}
+
+// role_key(<role>): another role's key, only in the serving role's env.
+func TestRoleKey(t *testing.T) {
+	ok := `
+def plan(req, fleet):
+    e = engine("llama")
+    w = role("n2", e, program = "server", name = "w", env = {"API_KEY": KEY})
+    h = role("n1", e, program = "server", name = "h", serves = True,
+             args = ["--rpc", addr("w")], env = {"PEER_KEY": role_key("w"), "BOTH": "{key:w}," + KEY})
+    return plan([w, h], api = "chat")
+`
+	p, err := runScript(t, newHost(), ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Roles[1].Env["PEER_KEY"] != "{key:w}" || p.Roles[1].Env["BOTH"] != "{key:w},{key}" {
+		t.Fatalf("%+v", p.Roles[1].Env)
+	}
+	bad := []struct{ body, sub string }{
+		// on a command line
+		{`role("n1", e, program = "server", name = "h", serves = True, args = ["--peer-key", role_key("w")])`, `holds role_key("w")`},
+		{`role("n1", e, program = "server", name = "h", serves = True, args = ["{key:w}"])`, `holds role_key("w")`},
+		// only the serving role, never its own, only a role of the plan
+		{`role("n1", e, program = "server", name = "h", serves = True, env = {"K": role_key("h")})`, "uses its own key"},
+		{`role("n1", e, program = "server", name = "h", serves = True, env = {"K": role_key("ghost")})`, `no role "ghost"`},
+		{`role("n1", e, program = "server", name = "h", serves = True, env = {"K": "{key:a b}"})`, "bad placeholder"},
+	}
+	for _, c := range bad {
+		src := "def plan(req, fleet):\n    e = engine(\"llama\")\n    w = role(\"n2\", e, program = \"server\", name = \"w\")\n    h = " + c.body + "\n    return plan([w, h], api = \"chat\")\n"
+		_, err := runScript(t, newHost(), src)
+		wantErr(t, err, KindInvalid, c.sub)
+	}
+	helper := `
+def plan(req, fleet):
+    e = engine("llama")
+    w = role("n2", e, program = "server", name = "w", env = {"K": role_key("h")})
+    h = role("n1", e, program = "server", name = "h", serves = True)
+    return plan([w, h], api = "chat")
+`
+	_, err = runScript(t, newHost(), helper)
+	wantErr(t, err, KindInvalid, "only the serving role may hold another role's key")
+	_, err = runScript(t, newHost(), "def plan(req, fleet):\n    role_key(\"a b\")\n")
+	wantErr(t, err, KindInvalid, "bad role name")
+}
+
+// A node in no_auto_nodes is never listed by fleet.nodes(); a script
+// reaches it only by naming it.
+func TestNoAutoNodes(t *testing.T) {
+	h := newHost()
+	h.nodes[1].NoAuto = true // mid
+	src := `
+def ids(ns):
+    return ",".join([n.id for n in ns])
+def plan(req, fleet):
+    m = fleet.node("mid")
+    fail("%s|%s|%s|%r %r" % (ids(fleet.nodes()), ids(fleet.nodes(can_run = engine("llama"))),
+        ids(fleet.nodes(fits = mem(device_mib = 1000))), m.no_auto, fleet.node("big").no_auto))
+`
+	_, err := runScript(t, h, src)
+	e := wantErr(t, err, KindFail, "")
+	if want := "n1,n3,n4|n1,n3|n1,n3,n4|True False"; e.Msg != want {
+		t.Fatalf("\n got %s\nwant %s", e.Msg, want)
+	}
+	named := `
+def plan(req, fleet):
+    return plan([role(fleet.node("mid"), engine("llama"), program = "server")], api = "chat")
+`
+	if p, err := runScript(t, h, named); err != nil || p.Roles[0].Node != "n2" {
+		t.Fatalf("named no_auto node: %v %+v", err, p)
+	}
 }

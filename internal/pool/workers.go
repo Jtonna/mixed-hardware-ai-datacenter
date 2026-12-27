@@ -54,6 +54,19 @@ type launch struct {
 	feed func([]byte)
 	// probe: a probe (6.16, WorkerTarget.Probe), served on the probe routes.
 	probe bool
+	// generic, set, is a script role's generic launch sent by Launch
+	// (WorkerTarget.Generic); ip is the agent's address its port is on.
+	generic *agentproto.GenericSpec
+	role    string
+	ip      string
+	// mask are the load's launch keys by role (script roles): masked out of
+	// the launch log and exit text before the pool keeps, writes or logs
+	// them (scheduler.MaskKeys), whatever the agent masked itself.
+	mask map[string]string
+	// maskHold is the launch log's tail not yet passed on while mask is
+	// set: the unterminated last line, so a key split between two fetches
+	// is masked whole (maskLog). Under mu.
+	maskHold []byte
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState
@@ -152,6 +165,32 @@ func (p *Pool) LoadDone(iid uint64) {
 	}
 }
 
+// reportedPort is the port the launch's state names, else the one asked for.
+func (l *launch) reportedPort() int {
+	l.mu.Lock()
+	defer supervise.Unlocked("pool", l.mu.Unlock)
+	if l.have && l.st.Port > 0 {
+		return l.st.Port
+	}
+	if l.generic != nil {
+		return l.generic.Port
+	}
+	return 0
+}
+
+// reportAddr is the address the launch's reports are filed under: a
+// worker's rpc address, a script role's host:port once its agent names the
+// port ("" before).
+func (l *launch) reportAddr() string {
+	if l.generic == nil {
+		return l.rpcAddr
+	}
+	if port := l.reportedPort(); port > 0 {
+		return net.JoinHostPort(l.ip, strconv.Itoa(port))
+	}
+	return ""
+}
+
 // exitInfo is the launch's exit, or nil while it runs.
 func (l *launch) exitInfo() *agentproto.ExitInfo {
 	l.mu.Lock()
@@ -178,14 +217,30 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 	if p.stopped[spec.IID] {
 		return nil, &scheduler.WorkerResult{Reason: ReasonAgentUnreachable, Message: "stopped before the launches were sent"}, nil
 	}
+	var mask map[string]string
+	for _, w := range spec.Workers {
+		if w.Generic != nil && w.Generic.APIKey != "" {
+			if mask == nil {
+				mask = map[string]string{}
+			}
+			mask[w.Role] = w.Generic.APIKey
+		}
+	}
 	for _, w := range spec.Workers {
 		a := p.agents[string(w.Node)]
 		if a == nil || a.left || a.lost {
 			// the launches made so far are dropped after the lock (dropLaunches)
 			return nil, &scheduler.WorkerResult{Node: w.Node, Reason: ReasonAgentUnreachable, Message: "the node's agent is not registered or is lost"}, append([]*launch{}, ls...)
 		}
+		if w.Generic != nil {
+			if ok, why := p.canGenericLocked(w.Node, w.Generic.Runtime); !ok {
+				return nil, &scheduler.WorkerResult{Node: w.Node, Reason: string(scheduler.ReasonNotCapable),
+					Message: fmt.Sprintf("node %s cannot run role %s (%s/%s): %s", a.reg.Name, w.Role, w.Generic.Engine, w.Generic.Build, why)}, append([]*launch{}, ls...)
+			}
+		}
 		p.seq++
 		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey, probe: w.Probe,
+			generic: w.Generic, role: w.Role, ip: a.reg.Addr, mask: mask,
 			id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 			base:    p.agentBase(a), // the address the call-back check reached
 			changed: make(chan struct{}, 1), done: make(chan struct{})}
@@ -223,6 +278,10 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 				Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.Workers[i].MinMemAvailableMiB,
 				Worker: &agentproto.WorkerSpec{ModelDir: cfg.Defaults.WorkerModelDir && !l.probe, ExtraArgs: []string{},
 					ExpectMiB: spec.Workers[i].ExpectMiB}}
+			if l.generic != nil { // a script role that does not serve (6.17)
+				g := *l.generic
+				req.Role, req.Worker, req.Generic = agentproto.RoleEngine, nil, &g
+			}
 			st, ref, err := p.postLaunch(ctx, l.base+l.path(), req)
 			if err == nil && ref == nil {
 				func() {
@@ -273,6 +332,9 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	if limit <= 0 {
 		limit = config.DefaultDefaults().WorkerStartTimeout
 	}
+	if spec.StartTimeout > 0 {
+		limit = spec.StartTimeout
+	}
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
 	for {
@@ -300,10 +362,28 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 					break
 				}
 			}
-			return scheduler.WorkerResult{LaunchIDs: ids, Node: late.node, Reason: ReasonWorkerStartTimeout,
-				Message: fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", late.node, limit)}
+			msg := fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", late.node, limit)
+			if late.generic != nil {
+				msg = fmt.Sprintf("role %s on %s was not ready within %v (the plan's ready_timeout_s)", late.role, late.name, limit)
+			}
+			return scheduler.WorkerResult{LaunchIDs: ids, Node: late.node, Reason: ReasonWorkerStartTimeout, Message: msg}
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	var addrs map[core.NodeID]string
+	for _, l := range ls {
+		if l.generic == nil {
+			continue
+		}
+		port := l.reportedPort()
+		if port <= 0 {
+			return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonAgentUnreachable,
+				Message: fmt.Sprintf("the agent of %s reports role %s ready but names no port", l.name, l.role)}
+		}
+		if addrs == nil {
+			addrs = map[core.NodeID]string{}
+		}
+		addrs[l.node] = net.JoinHostPort(l.ip, strconv.Itoa(port))
 	}
 	for _, l := range ls {
 		func() {
@@ -313,7 +393,10 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		}()
 		l.wake() // the supervisor reports what is already known
 	}
-	return scheduler.WorkerResult{LaunchIDs: ids}
+	if addrs != nil {
+		p.log.Info("script roles ready", "profile", spec.Profile, "addrs", addrs)
+	}
+	return scheduler.WorkerResult{LaunchIDs: ids, Addrs: addrs}
 }
 
 func (p *Pool) dropLaunches(iid uint64, ls []*launch) {
@@ -467,7 +550,7 @@ func (p *Pool) reportIfNeeded(l *launch) {
 		return
 	}
 	if load != nil {
-		rep(scheduler.WorkerReport{Node: l.node, Addr: l.rpcAddr, Load: load})
+		rep(scheduler.WorkerReport{Node: l.node, Addr: l.reportAddr(), Role: l.role, Load: load})
 	}
 	if ex := l.exitInfo(); ex != nil && !reported {
 		func() {
@@ -476,13 +559,17 @@ func (p *Pool) reportIfNeeded(l *launch) {
 			l.reported = true
 		}()
 		p.copyLog(context.Background(), l)
-		p.log.Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", ex.Message)
-		rep(scheduler.WorkerReport{Node: l.node, Addr: l.rpcAddr, Exit: ex})
+		p.log.Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", scheduler.MaskKeys(ex.Message, l.mask))
+		rep(scheduler.WorkerReport{Node: l.node, Addr: l.reportAddr(), Role: l.role, Exit: ex})
 	}
 }
 
 // copyLog appends the launch's new log bytes to <LogDir>/<launch id>.log.
-func (p *Pool) copyLog(ctx context.Context, l *launch) {
+func (p *Pool) copyLog(ctx context.Context, l *launch) { p.copyLogFinal(ctx, l, false) }
+
+// copyLogFinal is copyLog; final (or an ended launch) also passes on the
+// tail a mask held back.
+func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 	if p.o.LogDir == "" && l.feed == nil {
 		return
 	}
@@ -510,6 +597,9 @@ func (p *Pool) copyLog(ctx context.Context, l *launch) {
 	next, err := strconv.ParseInt(resp.Header.Get(agentproto.HeaderNextOffset), 10, 64)
 	if err != nil {
 		next = off + int64(len(data))
+	}
+	if len(l.mask) > 0 {
+		data = l.maskLog(data, final || l.exitInfo() != nil)
 	}
 	if len(data) > 0 && l.feed != nil {
 		l.feed(data)
@@ -758,7 +848,7 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 	default:
 		confirmed = p.waitExited(ctx, l.base+l.path(), l.id, stopExitWait)
 	}
-	p.copyLog(ctx, l)
+	p.copyLogFinal(ctx, l, true) // stopped: nothing more comes, the held tail goes too
 	return confirmed
 }
 
@@ -935,4 +1025,56 @@ func (p *Pool) HeldLaunches() []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// maskHoldMax is the longest unterminated line maskLog holds back; past it
+// the line is passed on up to a point no key crosses (keyCut).
+const maskHoldMax = 64 << 10
+
+// maskLog masks the launch's keys out of data, new log bytes, one complete
+// line at a time: the unterminated tail is held until the next fetch, or
+// passed on when final. Keys hold no newline, so masking whole lines masks
+// every key whole.
+func (l *launch) maskLog(data []byte, final bool) []byte {
+	l.mu.Lock()
+	defer supervise.Unlocked("pool", l.mu.Unlock)
+	buf := append(l.maskHold, data...)
+	l.maskHold = nil
+	cut := len(buf)
+	if !final {
+		cut = bytes.LastIndexByte(buf, '\n') + 1
+		if cut == 0 && len(buf) > maskHoldMax {
+			cut = keyCut(buf, l.mask)
+		}
+		l.maskHold = append([]byte(nil), buf[cut:]...)
+	}
+	if cut == 0 {
+		return nil
+	}
+	return []byte(scheduler.MaskKeys(string(buf[:cut]), l.mask))
+}
+
+// keyCut is a point in buf, as late as it can be, that no key of keys
+// crosses and after which no key can start that is still incomplete.
+func keyCut(buf []byte, keys map[string]string) int {
+	longest := 0
+	for _, k := range keys {
+		longest = max(longest, len(k))
+	}
+	cut := max(0, len(buf)-longest+1)
+	for moved := true; moved; {
+		moved = false
+		for _, k := range keys {
+			if k == "" {
+				continue
+			}
+			for s := max(0, cut-len(k)+1); s < cut; s++ {
+				if s+len(k) <= len(buf) && string(buf[s:s+len(k)]) == k {
+					cut, moved = s, true
+					break
+				}
+			}
+		}
+	}
+	return cut
 }

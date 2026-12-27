@@ -105,6 +105,9 @@ type RunningInstance struct {
 	LoadProgress *float64
 	// Load is the structured load report while the child loads (loadreport.go).
 	Load *LoadReport
+	// Script is what a kind: script instance runs: engine, build, runtime,
+	// node and needs of its roles (script.go); nil for other kinds.
+	Script *ScriptView
 }
 
 // ProfileState is one modelStatus entry (design A.3).
@@ -188,6 +191,9 @@ type Status struct {
 // InstanceStatus describes one instance.
 type InstanceStatus struct {
 	Profile string
+	// Script is what a kind: script instance runs (script.go); nil for
+	// other kinds.
+	Script *ScriptView `view:"omitempty"`
 	// Ctx is the context per slot the instance was planned and launched with
 	// (llama); CtxServed the server's own figure (/props), nil until read or
 	// when it could not be; CtxNote the trained-context cap, "runs at 2,048,
@@ -586,6 +592,10 @@ type PlanReport struct {
 	// there (hostbudget.go), when count_host_memory is on and the plan
 	// would start or evict.
 	HostRoom *HostRoom `view:"omitempty"`
+	// Script is the plan of a kind: script profile (script.go): what its
+	// script planned (engine, build, runtime, node, needs per role) or its
+	// error with the position; nil for other kinds.
+	Script *ScriptView `view:"omitempty"`
 }
 
 // PlanMemory is the memory section of a plan (reserve.go).

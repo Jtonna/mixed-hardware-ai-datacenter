@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -42,7 +43,9 @@ type verifiedStamp struct {
 
 var _ Store = (*Dir)(nil)
 
-// Open loads the store at root. A missing or empty directory is normal and
+// Open loads the store at root, verifying every package; a file whose size
+// and modification time match the stamp of an earlier full check is not
+// hashed again (stamp.go), so a start does not read the whole store. A missing or empty directory is normal and
 // gives an empty store; a package that cannot be loaded is skipped and listed
 // by Problems. Open never fails: with root "" the store is empty and refuses imports.
 func Open(root string) *Dir {
@@ -54,7 +57,8 @@ func Open(root string) *Dir {
 // Root is the store directory ("" when none is configured).
 func (d *Dir) Root() string { return d.root }
 
-// Rescan reads the store again from disk, verifying every package, and
+// Rescan reads the store again from disk, verifying every package (a file
+// unchanged since its last full check is trusted by its stamp, stamp.go), and
 // returns the problems found. Readers see either the old or the new state.
 func (d *Dir) Rescan() []Problem {
 	d.importMu.Lock()
@@ -117,8 +121,16 @@ func (d *Dir) scan() (map[Ref]Package, []Problem) {
 				fail("not a valid build name")
 				continue
 			}
-			pkg, err := loadPackage(filepath.Join(d.root, name, b.Name()))
+			folder := Ref{name, b.Name()}
+			prior := func(ref Ref, manifestSHA string) map[string]stampItem {
+				if ref != folder {
+					return nil // refused below; never trust another folder's stamp
+				}
+				return d.readStamp(ref, manifestSHA)
+			}
+			pkg, manifestSHA, stamps, err := loadPackageStamped(filepath.Join(d.root, name, b.Name()), prior)
 			if err != nil {
+				d.removeStamp(folder)
 				fail(err.Error())
 				continue
 			}
@@ -126,6 +138,10 @@ func (d *Dir) scan() (map[Ref]Package, []Problem) {
 				fail(fmt.Sprintf("engine.json names %s, the folder is %s", pkg.Ref, rel))
 				continue
 			}
+			if !maps.Equal(stamps, d.readStamp(pkg.Ref, manifestSHA)) {
+				_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
+			}
+			d.seedStamps(pkg.Ref, stamps)
 			pkgs[pkg.Ref] = pkg
 		}
 	}

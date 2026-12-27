@@ -36,8 +36,8 @@ type byteSample struct {
 func (c *schedCore) initLoadProgress(in *inst) {
 	in.remoteBytes, in.linkMBs, in.peers, in.workerEst = 0, 0, nil, nil
 	p := in.prof
-	if p.Kind == core.KindCommand {
-		return // runs on the local node: no upload
+	if p.Kind == core.KindCommand || isScript(p) {
+		return // runs on the local node, or a script's engine on its node: no upload the scheduler counts
 	}
 	info, err := c.need(p)
 	if err != nil {

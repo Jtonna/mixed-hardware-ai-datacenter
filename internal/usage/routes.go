@@ -24,6 +24,7 @@ var inferenceRoutes = map[string]bool{
 	"/audio/translations": true, "/v1/audio/translations": true,
 	"/audio/speech": true, "/v1/audio/speech": true, "/tts": true,
 	"/images/generations": true, "/v1/images/generations": true,
+	"/v1/images/edits": true, // an images instance of a script profile
 }
 
 // IsInference reports whether a request with this method and path (as the

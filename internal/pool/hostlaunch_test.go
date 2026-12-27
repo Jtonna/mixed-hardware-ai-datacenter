@@ -83,6 +83,9 @@ func TestHostLaunchServesWithItsKeyAndStops(t *testing.T) {
 		ls[0].Host.RPCFileLoad != agentproto.RPCFileLoadOff || ls[0].Host.StrictFileLoad {
 		t.Fatalf("%+v", ls)
 	}
+	if rc, ok := ch.(*instance.RemoteChild); !ok || rc.HealthWithKey {
+		t.Fatal("a host launch's health GET carries no key (as before generic launches)")
+	}
 	addr := instance.AddrOf(ch)
 	if addr != net.JoinHostPort(a.Addr, strconv.Itoa(a.HostPortNow())) || instance.APIKeyOf(ch) != testHostKey || ch.PID() != 0 {
 		t.Fatal(addr)

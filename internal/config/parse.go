@@ -292,6 +292,8 @@ type ProfileSpec struct {
 	// Build, Files and Options are for later steps of the engine seam.
 	// Until a step reads them they are refused (validateUnreadEngineFields),
 	// so no stored profile carries a field an older release does not know.
+	// The exception is Options of kind script: the script's req.options
+	// (names to strings, numbers or booleans; validateScript).
 	Build         any      `yaml:"build" json:"build,omitempty"`
 	Files         any      `yaml:"files" json:"files,omitempty"`
 	Options       any      `yaml:"options" json:"options,omitempty"`
@@ -307,8 +309,12 @@ type ProfileSpec struct {
 	ExtraArgs     []string `yaml:"extra_args" json:"extra_args,omitempty"`
 	Cmd           string   `yaml:"cmd" json:"cmd,omitempty"`
 	CheckEndpoint string   `yaml:"check_endpoint" json:"check_endpoint,omitempty"`
-	Aliases       []string `yaml:"aliases" json:"aliases,omitempty"`
-	Generated     *bool    `yaml:"generated" json:"generated,omitempty"`
+	// Script is the profile script (kind script): Starlark source with a
+	// def plan(req, fleet) (internal/script). Every change is a config
+	// revision like any profile field.
+	Script    string   `yaml:"script" json:"script,omitempty"`
+	Aliases   []string `yaml:"aliases" json:"aliases,omitempty"`
+	Generated *bool    `yaml:"generated" json:"generated,omitempty"`
 	// MaxNodes: the most nodes one load may use, host and workers counted
 	// (see core.Profile.MaxNodes); nil means no cap of its own.
 	MaxNodes *int `yaml:"max_nodes" json:"max_nodes,omitempty"`
@@ -333,7 +339,7 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 		Name: name, Kind: core.Kind(r.Kind), Engine: r.Engine, Model: r.Model, KVQuant: r.KVQuant,
 		NeedsMiB: r.NeedsMiB, AllowTiers: r.AllowTiers, ForceNodes: r.ForceNodes,
 		TensorSplit: r.TensorSplit, ExtraArgs: r.ExtraArgs, Cmd: r.Cmd,
-		CheckEndpoint: r.CheckEndpoint, Aliases: r.Aliases, Generated: r.Generated,
+		CheckEndpoint: r.CheckEndpoint, Script: r.Script, Aliases: r.Aliases, Generated: r.Generated,
 		TTL: r.TTL.ptr(), LoadTimeout: time.Duration(r.LoadTimeout), StallTimeout: r.StallTimeout.ptr(),
 		LoadStallTimeout: r.LoadStallTimeout.ptr(), Description: r.Description,
 		Stage: r.Stage, DisplayName: r.DisplayName,
@@ -344,6 +350,9 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 	}
 	if p.Kind == "" {
 		p.Kind = core.KindLlama
+	}
+	if p.Kind == core.KindScript {
+		p.Options, _ = scriptOptions(r.Options) // validateScript reports a bad value
 	}
 	if r.Ctx != nil {
 		p.Ctx = *r.Ctx
@@ -456,8 +465,9 @@ type rawDefaults struct {
 	HostDeviceFirst           bool     `yaml:"host_device_first" json:"host_device_first,omitempty"`
 	HostLazyResidentMiB       int      `yaml:"host_lazy_resident_mib" json:"host_lazy_resident_mib,omitempty"`
 	// pointers: an absent key keeps the default, a written 0 turns the flag off
-	CheckpointNearMinStep *int `yaml:"checkpoint_near_min_step" json:"checkpoint_near_min_step,omitempty"`
-	CtxCheckpointsDevice  *int `yaml:"ctx_checkpoints_device" json:"ctx_checkpoints_device,omitempty"`
+	CheckpointNearMinStep *int     `yaml:"checkpoint_near_min_step" json:"checkpoint_near_min_step,omitempty"`
+	CtxCheckpointsDevice  *int     `yaml:"ctx_checkpoints_device" json:"ctx_checkpoints_device,omitempty"`
+	ImagesRequestTimeout  duration `yaml:"images_request_timeout" json:"images_request_timeout,omitempty"`
 }
 
 func rawDefaultsFrom(d Defaults) rawDefaults {
@@ -472,7 +482,7 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		d.MarginEstimatedPercent, d.MarginEstimatedMinMiB, d.MarginRefuses, duration(d.FreeAverageWindow),
 		d.HostOverheadMiB, d.HostOverheadSettingOnly, d.HostNoMmap, d.DeviceOverheadSettingOnly, d.PlacementToleranceMiB,
 		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost, d.HostDeviceFirst, d.HostLazyResidentMiB,
-		&d.CheckpointNearMinStep, &d.CtxCheckpointsDevice}
+		&d.CheckpointNearMinStep, &d.CtxCheckpointsDevice, duration(d.ImagesRequestTimeout)}
 }
 
 func (r rawDefaults) value() Defaults {
@@ -488,7 +498,7 @@ func (r rawDefaults) value() Defaults {
 		r.MarginEstimatedPercent, r.MarginEstimatedMinMiB, r.MarginRefuses, time.Duration(r.FreeAverageWindow),
 		r.HostOverheadMiB, r.HostOverheadSettingOnly, r.HostNoMmap, r.DeviceOverheadSettingOnly, r.PlacementToleranceMiB,
 		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost, r.HostDeviceFirst, r.HostLazyResidentMiB,
-		intOr(r.CheckpointNearMinStep, 0), intOr(r.CtxCheckpointsDevice, 0)}
+		intOr(r.CheckpointNearMinStep, 0), intOr(r.CtxCheckpointsDevice, 0), time.Duration(r.ImagesRequestTimeout)}
 }
 
 func intOr(p *int, d int) int {

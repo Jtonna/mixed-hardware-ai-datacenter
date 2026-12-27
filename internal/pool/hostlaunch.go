@@ -243,6 +243,15 @@ func (h *hostRun) supervise() {
 
 // finish reports the launch's end to the child and lets the launch go.
 func (h *hostRun) finish(ex *agentproto.ExitInfo, confirmed bool) {
+	if len(h.l.mask) > 0 { // a script instance's keys (scheduler.MaskKeys)
+		cp := *ex
+		cp.Reason, cp.Message = scheduler.MaskKeys(ex.Reason, h.l.mask), scheduler.MaskKeys(ex.Message, h.l.mask)
+		cp.LogTail = make([]string, len(ex.LogTail))
+		for i, l := range ex.LogTail {
+			cp.LogTail[i] = scheduler.MaskKeys(l, h.l.mask)
+		}
+		ex = &cp
+	}
 	st := instance.ExitStatus{Code: -1, Reason: ex.Reason}
 	if ex.Code != nil {
 		st.Code = *ex.Code

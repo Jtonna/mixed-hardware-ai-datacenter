@@ -69,6 +69,9 @@ type harness struct {
 	// Host launches on a node (hostnode_test.go).
 	hosts    []HostLaunchSpec
 	hostFail error // the next host start fails with it
+
+	// Generic launches of script profiles (script_test.go).
+	generics []GenericLaunchSpec
 }
 
 func ptrDur(d time.Duration) *time.Duration { return &d }
@@ -258,6 +261,8 @@ func (h *harness) drain() {
 			h.wloaded = append(h.wloaded, ef.iid)
 		case effProject:
 			h.projects = append(h.projects, ef)
+		case effScriptRun:
+			h.queue = append(h.queue, h.runScript(ef)) // script_test.go
 		default:
 			h.t.Fatalf("unknown effect %T", ef)
 		}
@@ -276,6 +281,9 @@ func (h *harness) runProbe(ef effProbe) event {
 }
 
 func (h *harness) runStart(ef effStart) event {
+	if ef.generic != nil {
+		return h.runGenericStart(ef) // script_test.go
+	}
 	if ef.host != nil {
 		return h.runHostStart(ef)
 	}

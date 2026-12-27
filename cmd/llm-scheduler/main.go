@@ -83,7 +83,12 @@ const (
 	shutdownSlack = 30 * time.Second
 )
 
-func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == scheduler.ProbeHelperArg {
+		os.Exit(scheduler.ProbeHelperMain()) // the probe sandbox helper: before anything else
+	}
+	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr))
+}
 
 func realMain(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "import-config" {
@@ -195,6 +200,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	// it is. The lines from here on are kept until the sender starts and
 	// learns whether logging is on (selfLog, logs.go).
 	var relayAt atomic.Pointer[logrelay.Relay]
+	var schedAt atomic.Pointer[scheduler.Scheduler] // set once the scheduler exists (the log relay masks with it)
 	var cfgAt atomic.Pointer[config.Config]
 	self := newSelfLog(relayAt.Load, cfgAt.Load)
 	log = slog.New(self.Handler(log.Handler()))
@@ -281,7 +287,12 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	cfg := svc.Config()
 	curCfg.CompareAndSwap(nil, cfg)
 	cfgAt.Store(cfg)
-	logRelay := newLogRelay(curCfg.Load, curPl.Load, log)
+	logRelay := newLogRelay(curCfg.Load, curPl.Load, func() func(string) string {
+		if sc := schedAt.Load(); sc != nil {
+			return sc.LaunchKeyMasker() // scheduler/keymask.go
+		}
+		return nil
+	}, log)
 	relayAt.Store(logRelay)
 	if cs != nil {
 		if n, err := cs.PruneAudit(cfg.AuditRetentionDays); err != nil {
@@ -439,7 +450,17 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 			log.Warn("llama-fit-params is unavailable; llama loads are refused", "fit_params_bin", cfg.Defaults.FitParamsBin, "reason", so.FitParamsErr)
 		}
 	}
+	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed.
+	// Opened before the scheduler: kind: script profiles take their engines from it.
+	engDir := envOr(envEnginesDir, filepath.Join(boot.DataDir, "engines"))
+	engines := enginestore.Open(engDir)
+	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
+	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
+	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	sched, err = scheduler.New(cfg, so)
+	if err == nil {
+		schedAt.Store(sched)
+	}
 	if err != nil {
 		log.Error("scheduler", "err", err)
 		ln.Close()
@@ -469,10 +490,6 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		ao.System.Bench["off_reason"] = benchOff
 	}
 
-	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed
-	engDir := envOr(envEnginesDir, filepath.Join(boot.DataDir, "engines"))
-	engines := enginestore.Open(engDir)
-	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
 	ao.Engines = engines
 	if cs != nil {
 		ao.Audit = cs

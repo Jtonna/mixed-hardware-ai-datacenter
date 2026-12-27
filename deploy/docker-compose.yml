@@ -10,6 +10,7 @@
 #   child-logs/  the full output of every child llama-server, one file per start
 #   logs-store/  the log store's data (central logging)
 # The model files are the models volume at the bottom; it is not under POTLUCK_ROOT.
+# POTLUCK_MEM_LIMIT (default 8g, also in .env) is the scheduler container's memory limit.
 name: potluck
 
 services:
@@ -23,6 +24,9 @@ services:
         max-size: 50m
         max-file: "5"
     init: true                        # reaps children; each child has its own process group
+    # The default protects the host from a runaway child (probe tools, llama-server). A deployment whose
+    # scheduler machine hosts model layers in RAM must raise POTLUCK_MEM_LIMIT to fit those children.
+    mem_limit: ${POTLUCK_MEM_LIMIT:-8g}
     stop_grace_period: 330s           # shutdown_grace (300s) + 30s
     ports:
       - "0.0.0.0:3122:8080"           # the API, the web UI and the agents' address (agents use <host ip>:3122)

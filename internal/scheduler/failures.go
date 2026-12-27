@@ -314,7 +314,7 @@ func (c *schedCore) timers() {
 		}
 		c.loadTimers(in)
 		// Idle unload, paused for remote instances while the view is stale.
-		ttl := c.cfg.EffectiveTTL(in.prof)
+		ttl := c.ttlOf(in) // script.go: keep always never unloads by ttl
 		if in.state == stReady && in.inFlight == 0 && ttl > 0 && !c.now.Before(in.lastUsed.Add(ttl)) &&
 			(c.fresh || !in.hasRemote()) {
 			c.stopFor(in, stopGraceful, "ttl")

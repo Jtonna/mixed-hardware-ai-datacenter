@@ -42,7 +42,7 @@ Each term has one meaning in this document.
 | 50060 | agent API | the node's address that reaches Potluck, and `127.0.0.1` | Potluck; local programs for `GET /status` only |
 | 50052 | `rpc-server` during a worker launch | the node's address that reaches Potluck | the host of that load (Potluck's own host in phase 4, a host node from phase 6) |
 | 50053 | `rpc-server` during a probe (6.16, release 0.1.13) | the node's address that reaches Potluck | Potluck only (its `llama-fit-params`); open only while the probe exists |
-| 50100-50199 | the program or container of a generic launch (6.17, release 0.1.13); `--engine-ports` | the node's address that reaches Potluck | Potluck only: with a per-launch key, every route but the health path should want it; open only while the launch exists |
+| 50100-50199 | the program or container of a generic launch (6.17, release 0.1.13); `--engine-ports` | the node's address that reaches Potluck | Potluck; for a role of a multi-role script plan that does not serve, also the node of that plan's serving role (it connects to the role's reported address; docs/script-profiles.md "Several roles"). With a per-launch key, every route but the health path should want it (the serving role gets such a role's key through `role_key()`; an engine whose helper protocol has no authentication relies on the firewall); open only while the launch exists |
 | 50061 | `llama-server` during a host launch (phase 6, release 0.1.9) | the node's address that reaches Potluck | Potluck only: every route but `/health` wants the launch's per-launch key (6.15); open only while the host launch exists |
 | 50070 | `node_exporter` | `127.0.0.1` | the local agent only |
 | 50071 | `nvidia_gpu_exporter` (Nvidia nodes) | `127.0.0.1` | the local agent only |

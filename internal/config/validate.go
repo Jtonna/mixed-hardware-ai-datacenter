@@ -128,14 +128,16 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		}
 		c.validateStage(n, p, pf)
 		validateEngine(p, pf)
-		validateUnreadEngineFields(raw[n], pf)
+		validateUnreadEngineFields(p.Kind, raw[n], pf)
 		switch p.Kind {
 		case core.KindLlama:
 			c.validateLlama(p, raw[n], pf, modelOK)
 		case core.KindCommand:
 			validateCommand(p, raw[n], pf)
+		case core.KindScript:
+			validateScript(p, raw[n], pf) // script.go
 		default:
-			pf("kind", "unknown kind %q (want llama or command)", p.Kind)
+			pf("kind", "unknown kind %q (want llama, command or script)", p.Kind)
 		}
 	}
 	return errors.Join(errs...)
@@ -145,8 +147,8 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 // (internal/engine), and the one its kind runs with (in this release each
 // kind has exactly one engine).
 func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
-	if p.Engine == "" {
-		return
+	if p.Engine == "" || p.Kind == core.KindScript {
+		return // a script profile's engine field is refused by validateScript
 	}
 	if _, ok := engine.Lookup(p.Engine); !ok {
 		pf("engine", "unknown engine %q (want %s)", p.Engine, strings.Join(engine.Names(), " or "))
@@ -162,8 +164,9 @@ func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
 
 // validateUnreadEngineFields refuses build, files and options: the profile
 // document has them for later steps of the engine seam, and nothing reads
-// them yet.
-func validateUnreadEngineFields(r *ProfileSpec, pf func(field, format string, a ...any)) {
+// them yet. The one exception is options of a kind: script profile, which
+// the script reads as req.options (validateScript checks their shape).
+func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, format string, a ...any)) {
 	if r == nil {
 		return
 	}
@@ -171,6 +174,9 @@ func validateUnreadEngineFields(r *ProfileSpec, pf func(field, format string, a 
 		key string
 		v   any
 	}{{"build", r.Build}, {"files", r.Files}, {"options", r.Options}} {
+		if f.key == "options" && kind == core.KindScript {
+			continue
+		}
 		if f.v != nil {
 			pf(f.key, "not supported yet (no engine reads it in this release)")
 		}
@@ -357,7 +363,7 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	for _, x := range []struct {
 		name string
 		v    time.Duration
-	}{{"ttl", d.TTL}, {"stall_timeout", d.StallTimeout}, {"load_stall_timeout", d.LoadStallTimeout},
+	}{{"ttl", d.TTL}, {"stall_timeout", d.StallTimeout}, {"images_request_timeout", d.ImagesRequestTimeout}, {"load_stall_timeout", d.LoadStallTimeout},
 		{"worker_probe_interval", d.WorkerProbeInterval}, {"worker_silence", d.WorkerSilence}} {
 		if x.v < 0 {
 			add("defaults: %s: must not be negative", x.name)

@@ -2,6 +2,25 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## Next scheduler release (feat/engine-integration) — multi-role script plans, probe sandbox
+
+A scheduler release on top of the engine store and script runtime (v116.10), with agent 0.1.13. Details: [script profiles](script-profiles.md).
+
+### What is new
+
+- **Multi-role script plans**: the roles that do not serve start first, then the serving role gets their addresses through `addr()` and, for roles that want a key, their keys through `role_key()` (env only). All roles fit or nothing starts, and any role ending ends the instance. Unload stops the serving role first. One role per node; a node runs one script instance at a time ("One script instance per node").
+- **The memory figures a script sees**: `free_device_mib` / `free_ram_mib` are free now (Potluck's own models counted); `held_by` and `free_*_if_evicted` are new; `fleet.nodes(fits=, evict=)`. On a node one of ours holds, `free_device_mib` used to be the if-evicted figure.
+- **probe() sandbox** (Linux, scheduler as root): a re-exec helper with rlimits, a dedicated uid (64999), `oom_score_adj` 1000, failure backoff and cleanup ("What runs on the scheduler machine").
+- **Engine store start-up** trusts verification stamps instead of hashing every file.
+
+### What to do at the roll-out
+
+- **Before the switch: the probe sandbox tests on the scheduler machine's kernel.** On the scheduler machine, from a clean clone at the release commit, as root in a golang container: `docker run --rm --name plk-probe-sandbox -v <clone>:/src:ro -w /src -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache golang:1.25 go test ./internal/scheduler/ -run TestProbeSandbox -count=1 -v | grep -E '^(--- |ok|FAIL)'`. Every test of the set (the memory cap and the OOM floor among them) must PASS and none may SKIP: a skip means the tests did not run as root. `RLIMIT_DATA` behaviour depends on the kernel, and the figures in script-profiles.md were measured on kernel 6.6 under Docker Desktop.
+- **Before the switch: the sandbox uid is unused on the host**: `ps -eLo uid | awk '$1==64999' | wc -l` prints 0 (script-profiles.md).
+- **After the switch: the scheduler container has a memory limit.** `docker inspect --format '{{.HostConfig.Memory}}' potluck` must print a non-zero byte count (`deploy/docker-compose.yml` sets `mem_limit: ${POTLUCK_MEM_LIMIT:-8g}`). 0 means no limit, so a probe tool's shared memory is bounded only by the machine. A second check from inside: `docker exec potluck cat /sys/fs/cgroup/memory.max` must not print `max`.
+- **Optional, after the switch: one probe in the live container.** A plan check of a profile whose script calls `probe()` runs the probe in the live scheduler container: `curl -s -X POST $H/api/plan -d '{"model":"<that profile>"}' | jq '{action, reason, error: .script.error}'` shows no probe error, and `docker logs potluck 2>&1 | grep 'probe sandbox active'` shows `mode=sandboxed` with uid 64999. A plan check starts nothing.
+- **Before the first multi-role profile: the firewalls.** The serving role's node must reach the other roles' ports, 50100-50199 on their nodes. Today only the scheduler may reach that range ("Several roles", Network). Widening the rules needs the owner's yes.
+
 ## 0.1.13 — the agent gains generic launches, engine sets and a container runner
 
 An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12: llama build `bec9b8e0e` (potluck-llama-v0.4.7, the 0.1.12 folder was refreshed to it with v116.5; `deploy/rpc-build.Dockerfile` pins the same commit). **0.1.13 changes no llama program**: `build.sh` copies the served 0.1.12 folder, changes only `agent/` and the `release` field of `release.json` (`builds.llama` stays `bec9b8e0e`, checked with jq), and checks every other file byte for byte; it prints the staged `builds.llama`, and `EXPECT_LLAMA=bec9b8e0e` makes it stop on any other. The agent and Potluck move to 0.1.13 together (agent contract 5.1).

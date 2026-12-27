@@ -63,6 +63,13 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 		}
 	}
 
+	// A waiting script load runs its script again (script.go).
+	for _, e := range c.entries {
+		if r := e.script; r != nil && !r.running && r.plan != nil && !e.claimed() {
+			add(r.at.Add(scriptReplan))
+		}
+	}
+
 	// Forced nodes gone: the fail-fast of design 8.4 is due when the grace ends.
 	for _, e := range c.entries {
 		for _, name := range e.prof.ForceNodes {
@@ -89,7 +96,7 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 			if waiting {
 				add(in.readyAt.Add(c.hold(in))) // becomes evictable
 			}
-			if ttl := c.cfg.EffectiveTTL(in.prof); ttl > 0 && in.inFlight == 0 {
+			if ttl := c.ttlOf(in); ttl > 0 && in.inFlight == 0 {
 				add(in.lastUsed.Add(ttl))
 			}
 		}

@@ -248,6 +248,10 @@ type inst struct {
 	projRow   *projRow
 	projOrder []int
 
+	// script is what a kind: script instance runs (script.go); nil for any
+	// other kind.
+	script *scriptInst
+
 	benchRun   string // the bench run whose request started this instance (history records only)
 	served     int    // requests admitted (logged when the instance stops)
 	stopReason string // why it is being stopped (first reason wins), for the log
@@ -305,6 +309,9 @@ type grant struct {
 	// Ctx is the context per slot the instance runs with: its server's own
 	// figure once read (/props), else the planned one (realctx.go).
 	Ctx int
+	// Family is the API family of a script instance (script.go); "" for
+	// other kinds.
+	Family string
 }
 
 type answer struct {
@@ -327,6 +334,7 @@ type entry struct {
 	occ        *occCase        // its only option was an occupied console (occupied.go)
 	held       heldReason      // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there
 	heldLogged map[string]bool // the heldReason keys already logged for this entry (evictheld.go)
+	script     *scriptRun      // script.go: the profile script's run for this entry (kind script)
 }
 
 func (e *entry) claimed() bool { return e.claim != nil }
@@ -555,6 +563,12 @@ type schedCore struct {
 	proj projState
 	// pre is the projection pre-warm queue (prewarm.go).
 	pre prewarmState
+	// scriptPeaks is the most a script instance's node gave up for it after
+	// ready, by profile, node kind and build (script.go); this run only.
+	scriptPeaks map[string]int
+	// keys are the script instances' launch keys for masking text outside
+	// the loop (keymask.go); it has its own lock.
+	keys *keySet
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {
@@ -570,8 +584,8 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{}, pins: map[*core.Profile][]string{}, scoped: map[string]*core.Profile{},
 		needs_: map[string]NeedInfo{}, learned: map[string]map[int]*learnedNeed{}, warnedLow: map[string]bool{}, raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
 		forcedGone: map[string]time.Time{}, health: map[core.NodeID]*workerHealth{},
-		recov: map[core.NodeID]*recoveryNode{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
-		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad),
+		recov: map[core.NodeID]*recoveryNode{}, scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
+		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad), keys: newKeySet(),
 	}
 	if testProjectionOracle != nil {
 		c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {
@@ -830,6 +844,9 @@ func (c *schedCore) request(p *core.Profile) (placer.Request, NeedInfo, error) {
 // measurement learned this run or restored at start where there is one
 // (effectiveNeed).
 func (c *schedCore) need(p *core.Profile) (NeedInfo, error) {
+	if isScript(p) {
+		return c.scriptNeedInfo(p), nil // script.go: the plan's figure, never a model file
+	}
 	base, ok := c.needs_[p.Name]
 	if !ok {
 		var err error

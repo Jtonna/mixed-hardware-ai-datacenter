@@ -54,6 +54,8 @@ Then edit two things in `/opt/potluck/docker-compose.yml`:
 
 Everything Potluck stores goes under `/srv/potluck` (set `POTLUCK_ROOT` in `.env` to move it).
 
+The scheduler container is limited to 8 GB of memory (`POTLUCK_MEM_LIMIT` in `.env`, for example `POTLUCK_MEM_LIMIT=24g`). The limit protects the host from a runaway child. If the scheduler machine hosts model layers in RAM, raise it to fit those `llama-server` children.
+
 ### 4. Put a program release in place
 
 Agents fetch their programs from the scheduler. The scheduler serves exactly one release, the one it was built as (`0.1.13` today), from `/srv/potluck/programs/0.1.13/`:

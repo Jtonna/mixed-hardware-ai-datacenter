@@ -218,23 +218,50 @@ func hashFile(path string) (string, int64, error) {
 
 // loadPackage reads root/engine.json and verifies the whole tree against it:
 // every listed file exists, is a regular file and matches its size and
-// sha256, and no other file is present.
+// sha256, and no other file is present. Every file is hashed.
 func loadPackage(root string) (Package, error) {
+	pkg, _, _, err := loadPackageStamped(root, nil)
+	return pkg, err
+}
+
+// loadPackageStamped is loadPackage that may trust a stamp (stamp.go): prior
+// returns, for the package and the sha256 of its engine.json, what an earlier
+// full verification recorded, or nil. A program or tool file whose size and
+// modification time match its stamp under the same listed sha256 is not
+// hashed again. It returns the engine.json's sha256 and the stamps of every
+// program and tool file as verified now.
+func loadPackageStamped(root string, prior func(Ref, string) map[string]stampItem) (Package, string, map[string]stampItem, error) {
 	var zero Package
 	b, err := readLimited(filepath.Join(root, ManifestName), maxManifestBytes)
 	if err != nil {
-		return zero, invalid("%v", err)
+		return zero, "", nil, invalid("%v", err)
 	}
 	m, err := parseManifest(b)
 	if err != nil {
-		return zero, err
+		return zero, "", nil, err
 	}
+	manifestSHA := shaHex(b)
+	var trusted map[string]stampItem
+	if prior != nil {
+		trusted = prior(Ref{m.Engine, m.Build}, manifestSHA)
+	}
+	stamps := map[string]stampItem{}
 	listed := map[string]bool{ManifestName: true}
 	mark := func(kind, plat string, f File) error {
 		dp := diskPath(root, kind, plat, f.Path)
 		rel, _ := filepath.Rel(root, dp)
-		listed[filepath.ToSlash(rel)] = true
-		return verifyOne(dp, f.Path, f.SHA256, f.Size)
+		rel = filepath.ToSlash(rel)
+		listed[rel] = true
+		var was *stampItem
+		if s, ok := trusted[rel]; ok {
+			was = &s
+		}
+		st, err := verifyOne(dp, f.Path, f.SHA256, f.Size, was)
+		if err != nil {
+			return err
+		}
+		stamps[rel] = st
+		return nil
 	}
 	pkg := Package{Ref: Ref{m.Engine, m.Build}, Runtime: m.Runtime, Lib: map[string][]byte{},
 		Platforms: map[string][]File{}, Tools: map[string][]File{}}
@@ -244,7 +271,7 @@ func loadPackage(root string) (Package, error) {
 	for _, name := range sortedKeys(m.Platforms) {
 		for _, f := range m.Platforms[name].Files {
 			if err := mark("program", name, f); err != nil {
-				return zero, err
+				return zero, "", nil, err
 			}
 		}
 		pkg.Platforms[name] = append([]File(nil), m.Platforms[name].Files...)
@@ -252,7 +279,7 @@ func loadPackage(root string) (Package, error) {
 	for _, name := range sortedKeys(m.Tools) {
 		for _, f := range m.Tools[name].Files {
 			if err := mark("tool", name, f); err != nil {
-				return zero, err
+				return zero, "", nil, err
 			}
 		}
 		pkg.Tools[name] = append([]File(nil), m.Tools[name].Files...)
@@ -261,11 +288,11 @@ func loadPackage(root string) (Package, error) {
 		listed[l.Path] = true
 		src, err := readLimited(diskPath(root, "lib", "", l.Path), maxLibBytes)
 		if err != nil {
-			return zero, invalid("lib %s: %v", l.Path, err)
+			return zero, "", nil, invalid("lib %s: %v", l.Path, err)
 		}
 		sum := sha256.Sum256(src)
 		if hex.EncodeToString(sum[:]) != l.SHA256 {
-			return zero, fmt.Errorf("%w: lib %s: sha256 mismatch", ErrVerify, l.Path)
+			return zero, "", nil, fmt.Errorf("%w: lib %s: sha256 mismatch", ErrVerify, l.Path)
 		}
 		pkg.Lib[strings.TrimPrefix(l.Path, "lib/")] = src
 	}
@@ -288,16 +315,16 @@ func loadPackage(root string) (Package, error) {
 		return nil
 	})
 	if err != nil {
-		return zero, invalid("%v", err)
+		return zero, "", nil, invalid("%v", err)
 	}
 	if len(extra) > 0 {
 		sort.Strings(extra)
 		if len(extra) > 5 {
 			extra = extra[:5]
 		}
-		return zero, invalid("files not listed in engine.json: %s", strings.Join(extra, ", "))
+		return zero, "", nil, invalid("files not listed in engine.json: %s", strings.Join(extra, ", "))
 	}
-	return pkg, nil
+	return pkg, manifestSHA, stamps, nil
 }
 
 func sortedKeys(m map[string]manifestPlatform) []string {
@@ -323,27 +350,34 @@ func readLimited(path string, limit int64) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// verifyOne checks one listed file's type, size and sha256.
-func verifyOne(dp, name, sha string, size int64) error {
+// verifyOne checks one listed file's type, size and sha256 and returns its
+// stamp. When was (an earlier full check's stamp) matches the file's size and
+// modification time and the listed sha256, the file is not hashed again.
+func verifyOne(dp, name, sha string, size int64, was *stampItem) (stampItem, error) {
 	fi, err := os.Lstat(dp)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return invalid("%s is listed but missing", name)
+			return stampItem{}, invalid("%s is listed but missing", name)
 		}
-		return invalid("%s: %v", name, err)
+		return stampItem{}, invalid("%s: %v", name, err)
 	}
 	if !fi.Mode().IsRegular() {
-		return invalid("%s is not a regular file", name)
+		return stampItem{}, invalid("%s is not a regular file", name)
 	}
 	if fi.Size() != size {
-		return fmt.Errorf("%w: %s is %d bytes, listed as %d", ErrVerify, name, fi.Size(), size)
+		return stampItem{}, fmt.Errorf("%w: %s is %d bytes, listed as %d", ErrVerify, name, fi.Size(), size)
 	}
+	now := stampItem{Size: fi.Size(), ModNano: fi.ModTime().UnixNano(), SHA256: sha}
+	if was != nil && *was == now {
+		return now, nil
+	}
+	hashedFiles.Add(1)
 	got, _, err := hashFile(dp)
 	if err != nil {
-		return invalid("%s: %v", name, err)
+		return stampItem{}, invalid("%s: %v", name, err)
 	}
 	if got != sha {
-		return fmt.Errorf("%w: %s has sha256 %s, listed as %s", ErrVerify, name, got, sha)
+		return stampItem{}, fmt.Errorf("%w: %s has sha256 %s, listed as %s", ErrVerify, name, got, sha)
 	}
-	return nil
+	return now, nil
 }

@@ -28,25 +28,41 @@
 //
 // # Built-ins
 //
-//	fleet.nodes(can_run=None, tier=None, platform=None, fits=None)
-//	    The usable nodes, in the placer's preference order, filtered:
+//	fleet.nodes(can_run=None, tier=None, platform=None, fits=None, evict=True)
+//	    The usable nodes, in the placer's preference order, filtered. A node
+//	    in no_auto_nodes is never listed: like a profile's force_nodes, a
+//	    script uses one only by naming it (fleet.node(name), or its name or
+//	    id as a role's node):
 //	    can_run  an engine value: program engines need files for the node's
 //	             platform, container engines need the node's
 //	             container_launch capability
 //	    tier     a tier name or a list of names
 //	    platform a platform key or a list of keys
-//	    fits     mem(...): the node's free memory covers it. On a
+//	    fits     mem(...): the node's memory covers it. On a
 //	             shared-memory node device_mib + ram_mib is compared with
-//	             free_device_mib (one pool). This is a hint for choosing;
+//	             the device figure (one pool). This is a hint for choosing;
 //	             Potluck makes the real fit check from the plan's needs.
+//	    evict    True: fits counts a node held by Potluck's own instance
+//	             with that instance unloaded (the *_if_evicted figures), as
+//	             the load may evict it; False: only memory free now
+//	             (free_device_mib, free_ram_mib), so no eviction is needed.
 //
 //	fleet.node(name)
 //	    One node by id, else by name. An unknown name, or a name two nodes
 //	    share, is an error (use the id then).
 //
 //	node fields
-//	    name, id, platform, tier, free_device_mib, free_ram_mib,
-//	    total_device_mib, shared_memory (bool),
+//	    name, id, platform, tier, total_device_mib, shared_memory (bool),
+//	    free_device_mib, free_ram_mib: free now, after everything on the
+//	        node, Potluck's own loaded models and reservations included
+//	        (free_ram_mib -1 when not known),
+//	    no_auto: the node is in no_auto_nodes (only reachable by name),
+//	    held_by: the profile of Potluck's instance on the node, "" when
+//	        none (a node runs one script instance at a time),
+//	    free_device_mib_if_evicted, free_ram_mib_if_evicted: with that
+//	        instance unloaded, which a load may evict under the hold rules
+//	        (it may wait for it); equal to the free figures when held_by
+//	        is "",
 //	    devices (list of: kind, name, total_mib, free_mib),
 //	    capabilities (list of strings),
 //	    holds(engine_value) -> bool: the node already holds that engine build.
@@ -73,17 +89,38 @@
 //	    order). Results are cached by (build, tool, args), so probe a model
 //	    file's facts freely. Results are frozen.
 //
-//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False)
+//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None)
 //	    One process on one node. node is a node value or a node id/name.
 //	    Program engines: program is a file of the engine set for the node's
 //	    platform (an error if the set has no files for that platform).
 //	    Container engines: leave program out; the node needs the
 //	    container_launch capability. args elements and env values are
 //	    strings, ints or file tokens. Role names are unique within a plan.
+//	    KEY is refused in args (a command line is readable by every user
+//	    of the node): pass the key in an env value or as KEYFILE.
+//	    shm_mib (container engines only) sizes the container's /dev/shm;
+//	    it is carved out of the container's memory limit.
+//	    health is the role's own health path (the role is ready when it
+//	    answers 2xx there); without it the serving role uses the plan's
+//	    health and any other role is ready when its port takes a
+//	    connection.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.
-//	    This is how a host finds its workers.
+//	    This is how a host finds its workers. The scheduler starts every
+//	    role that does not serve first (together, each on its own node),
+//	    waits until each is ready, then fills in their addresses and starts
+//	    the serving role; so only the serving role may use addr().
+//
+//	role_key(role_name)
+//	    The per-launch key of another role of the same plan ({key:<role>}),
+//	    filled in by the scheduler when it sends the serving role's launch.
+//	    Only the serving role may use it, and only in an env value (never
+//	    in args: a command line is readable by every user of the node), so
+//	    a host can call workers that want their own KEY. In a container the
+//	    env is visible in docker inspect, as for KEY; on a bare node
+//	    (systemd runner) env is visible to systemctl show on the unit and,
+//	    briefly, on the systemd-run command line (--setenv).
 //
 //	PORT KEY KEYFILE MODELS BIND ENGINE_DIR
 //	    Placeholders the agent fills in for the role it launches: its port,
@@ -145,8 +182,9 @@
 //	        fail("no node can launch containers")
 //	    r = role(nodes[0], v,
 //	        args = ["--model", MODELS + "/" + req.model, "--host", BIND, "--port", PORT,
-//	                "--api-key", KEY, "--max-model-len", req.options["ctx"]],
-//	        needs = mem(device_mib = 20000, ram_mib = 8000))
+//	                "--max-model-len", req.options["ctx"]],
+//	        env = {"VLLM_API_KEY": KEY},
+//	        needs = mem(device_mib = 20000, ram_mib = 8000), shm_mib = 2048)
 //	    return plan([r], api = "chat", keep = "always")
 //
 // # Example: a host and workers

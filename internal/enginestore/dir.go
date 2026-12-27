@@ -64,10 +64,14 @@ func (d *Dir) Rescan() []Problem {
 	if aerr != nil {
 		problems = append(problems, Problem{Path: activeFile, Reason: aerr.Error()})
 	}
-	d.mu.Lock()
-	d.pkgs, d.active, d.problems = pkgs, active, problems
-	d.mu.Unlock()
+	d.swap(pkgs, active, problems)
 	return append([]Problem(nil), problems...)
+}
+
+func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Problem) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pkgs, d.active, d.problems = pkgs, active, problems
 }
 
 func (d *Dir) scan() (map[Ref]Package, []Problem) {
@@ -136,18 +140,23 @@ func (d *Dir) Problems() []Problem {
 }
 
 func (d *Dir) List() []Package {
-	d.mu.RLock()
-	out := make([]Package, 0, len(d.pkgs))
-	for _, p := range d.pkgs {
-		out = append(out, clonePackage(p))
-	}
-	d.mu.RUnlock()
+	out := d.snapshot()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Engine != out[j].Engine {
 			return out[i].Engine < out[j].Engine
 		}
 		return out[i].Build < out[j].Build
 	})
+	return out
+}
+
+func (d *Dir) snapshot() []Package {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make([]Package, 0, len(d.pkgs))
+	for _, p := range d.pkgs {
+		out = append(out, clonePackage(p))
+	}
 	return out
 }
 
@@ -326,9 +335,7 @@ func (d *Dir) openVerified(dp string, f File) (*os.File, error) {
 		fh.Close()
 		return nil, fmt.Errorf("%w: %s is %d bytes, listed as %d", ErrVerify, f.Path, st.Size(), f.Size)
 	}
-	d.vmu.Lock()
-	s, seen := d.verified[dp]
-	d.vmu.Unlock()
+	s, seen := d.stampOf(dp)
 	if seen && s.size == st.Size() && s.mod.Equal(st.ModTime()) && s.sha == f.SHA256 {
 		return fh, nil
 	}
@@ -344,10 +351,21 @@ func (d *Dir) openVerified(dp string, f File) (*os.File, error) {
 		fh.Close()
 		return nil, err
 	}
-	d.vmu.Lock()
-	d.verified[dp] = verifiedStamp{st.Size(), st.ModTime(), f.SHA256}
-	d.vmu.Unlock()
+	d.setStamp(dp, verifiedStamp{st.Size(), st.ModTime(), f.SHA256})
 	return fh, nil
+}
+
+func (d *Dir) stampOf(dp string) (verifiedStamp, bool) {
+	d.vmu.Lock()
+	defer d.vmu.Unlock()
+	s, ok := d.verified[dp]
+	return s, ok
+}
+
+func (d *Dir) setStamp(dp string, s verifiedStamp) {
+	d.vmu.Lock()
+	defer d.vmu.Unlock()
+	d.verified[dp] = s
 }
 
 func clonePackage(p Package) Package {

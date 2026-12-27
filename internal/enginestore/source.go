@@ -121,14 +121,19 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	if err := os.Rename(stage, final); err != nil {
 		return Ref{}, err
 	}
+	d.publish(pkg)
+	return pkg.Ref, nil
+}
+
+// publish makes an imported package visible to readers.
+func (d *Dir) publish(pkg Package) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.pkgs[pkg.Ref] = pkg
 	if _, has := d.active[pkg.Engine]; !has {
 		// best effort: the package is in; the operator can set the active build again
 		_ = d.setActiveLocked(pkg.Ref)
 	}
-	d.mu.Unlock()
-	return pkg.Ref, nil
 }
 
 // applyModes sets each listed file's mode as engine.json says.

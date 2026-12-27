@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -125,7 +126,7 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 		interval: l.HealthInterval,
 		grace:    l.StopGrace,
 		ring:     newRing(tail),
-		load:     NewLoadLog(),
+		load:     newLoadLog(spec.NewLoadLog),
 		done:     make(chan struct{}),
 		exitCh:   make(chan ExitStatus, 1),
 	}
@@ -190,7 +191,7 @@ type proc struct {
 	interval time.Duration
 	grace    time.Duration
 	ring     *ring
-	load     *LoadLog
+	load     engine.LoadLog
 	stdout   *LineWriter
 	stderr   *LineWriter
 	logSink  *fileSink // nil when the child has no log file
@@ -217,8 +218,8 @@ func (p *proc) LogFile() string {
 	}
 	return p.logSink.path
 }
-func (p *proc) Tail(n int) []string { return p.ring.Last(n) }
-func (p *proc) Load() LoadStats     { return p.load.Snapshot() }
+func (p *proc) Tail(n int) []string    { return p.ring.Last(n) }
+func (p *proc) Load() engine.LoadStats { return p.load.Snapshot() }
 
 func (p *proc) Exited() <-chan ExitStatus { return p.exitCh }
 

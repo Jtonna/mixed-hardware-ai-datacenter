@@ -43,7 +43,7 @@ func (c *schedCore) initLoadProgress(in *inst) {
 	if err != nil {
 		return
 	}
-	shares := instance.RemoteShares(*p, in.placement, func(id core.NodeID) float64 {
+	shares := instance.RemoteShares(splitFractionsOf(*p, in.placement), in.placement, func(id core.NodeID) float64 {
 		n, _ := c.node(id)
 		return n.LinkMBs
 	})
@@ -55,7 +55,7 @@ func (c *schedCore) initLoadProgress(in *inst) {
 		}
 	}
 	in.remoteBytes = int64(math.Round(float64(info.FileBytes) * frac))
-	fracs := instance.SplitFractions(*p, in.placement)
+	fracs := splitFractionsOf(*p, in.placement)
 	for i, n := range in.placement.Nodes {
 		if !n.Local && n.Addr != "" {
 			in.peers = append(in.peers, n.Addr)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
@@ -25,7 +26,7 @@ func TestHostMemory_CappedAndOverriddenLaunchLines(t *testing.T) {
 	if capped == nil || capped.Ctx != 2048 {
 		t.Fatalf("%+v", capped)
 	}
-	full, err := instance.BuildArgs(*capped, pl, 9000, instance.OptionsFromConfig(cfg))
+	full, err := llama.BuildArgs(*capped, pl, 9000, instance.OptionsFromConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestHostMemory_CappedAndOverriddenLaunchLines(t *testing.T) {
 			t.Fatalf("capped: %q lacks %q", line, w)
 		}
 	}
-	host := strings.Join(instance.HostLaunchArgs(*capped, instance.HostOptionsFromConfig(cfg)), " ")
+	host := strings.Join(llama.HostLaunchArgs(*capped, instance.HostOptionsFromConfig(cfg)), " ")
 	if !strings.Contains(host, "--cache-ram 0 --ctx-checkpoints 32") || strings.Contains(host, "override-kv") {
 		t.Fatalf("capped, host: %q", host)
 	}
@@ -46,7 +47,7 @@ func TestHostMemory_CappedAndOverriddenLaunchLines(t *testing.T) {
 	if over == nil || over.Ctx != 8192 {
 		t.Fatalf("%+v", over)
 	}
-	full, err = instance.BuildArgs(*over, pl, 9000, instance.OptionsFromConfig(cfg))
+	full, err = llama.BuildArgs(*over, pl, 9000, instance.OptionsFromConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestHostMemory_CappedAndOverriddenLaunchLines(t *testing.T) {
 	if !strings.Contains(line, "--ctx-size 8192") || !strings.Contains(line, tail) {
 		t.Fatalf("ctx_above_trained: %q", line)
 	}
-	host = strings.Join(instance.HostLaunchArgs(*over, instance.HostOptionsFromConfig(cfg)), " ")
+	host = strings.Join(llama.HostLaunchArgs(*over, instance.HostOptionsFromConfig(cfg)), " ")
 	if !strings.Contains(host, "--cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 --ctx-checkpoints-device 2 --temp 0.7 --override-kv qwen35.context_length=int:8192") {
 		t.Fatalf("ctx_above_trained, host: %q", host)
 	}

@@ -542,7 +542,7 @@ func needOracle(c *schedCore, p *core.Profile, pl core.Placement, in projInput) 
 		return nil
 	}
 	need := info.BaseMiB
-	fr := instance.SplitFractions(*p, pl)
+	fr := splitFractionsOf(*p, pl)
 	doc := needstore.ProjectionDoc{Schema: needstore.ProjectionSchema, Profile: p.Name, LlamaBuild: c.llamaBuild, ModelBytes: in.bytes,
 		MeasuredAt: c.now}
 	for i, j := range in.order {

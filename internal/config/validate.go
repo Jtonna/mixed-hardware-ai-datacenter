@@ -16,6 +16,8 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
+	_ "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/builtin" // the built-in engines, for validateEngine
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
@@ -125,6 +127,8 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 			pf("description", "must be one line of text (no line breaks or control characters)")
 		}
 		c.validateStage(n, p, pf)
+		validateEngine(p, pf)
+		validateUnreadEngineFields(raw[n], pf)
 		switch p.Kind {
 		case core.KindLlama:
 			c.validateLlama(p, raw[n], pf, modelOK)
@@ -135,6 +139,42 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// validateEngine checks the profile's engine field: a registered engine
+// (internal/engine), and the one its kind runs with (in this release each
+// kind has exactly one engine).
+func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
+	if p.Engine == "" {
+		return
+	}
+	if _, ok := engine.Lookup(p.Engine); !ok {
+		pf("engine", "unknown engine %q (want %s)", p.Engine, strings.Join(engine.Names(), " or "))
+		return
+	}
+	if p.Kind != core.KindLlama && p.Kind != core.KindCommand {
+		return // the kind is refused on its own
+	}
+	if want := engine.DefaultFor(p.Kind); p.Engine != want {
+		pf("engine", "%q does not run kind: %s profiles (kind %s runs with engine %s)", p.Engine, p.Kind, p.Kind, want)
+	}
+}
+
+// validateUnreadEngineFields refuses build, files and options: the profile
+// document has them for later steps of the engine seam, and nothing reads
+// them yet.
+func validateUnreadEngineFields(r *ProfileSpec, pf func(field, format string, a ...any)) {
+	if r == nil {
+		return
+	}
+	for _, f := range []struct {
+		key string
+		v   any
+	}{{"build", r.Build}, {"files", r.Files}, {"options", r.Options}} {
+		if f.v != nil {
+			pf(f.key, "not supported yet (no engine reads it in this release)")
+		}
+	}
 }
 
 // MaxDescription is the longest profile description, in characters.

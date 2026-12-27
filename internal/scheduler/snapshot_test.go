@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 )
 
 func TestRunning_DrainingShownAsReady_CmdRendered(t *testing.T) {
@@ -82,7 +82,7 @@ func TestStatus_LoadLogMatchedToNodesByEndpoint(t *testing.T) {
 	h.llama("m", 20000)
 	h.request("m")
 	ch := h.child("m")
-	ch.load = instance.LoadStats{Devices: []instance.DeviceMem{
+	ch.load = engine.LoadStats{Devices: []engine.DeviceMem{
 		{Name: "RPC0[192.0.2.4:50052]", ModelMiB: 4000, KVMiB: 500, ComputeMiB: 300},
 		{Name: "RPC0[192.0.2.2:50052]", ModelMiB: 3000, KVMiB: 400, ComputeMiB: 200},
 		{Name: "CUDA0", ModelMiB: 2000, KVMiB: 100, ComputeMiB: 100},

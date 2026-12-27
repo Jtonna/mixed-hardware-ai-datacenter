@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // balancedSplit is the split that leaves every device of pl the same
@@ -46,7 +45,7 @@ func (c *schedCore) balancedSplit(p *core.Profile, pl core.Placement, rows []Pla
 	if err != nil || o.Layers < n {
 		return nil, false
 	}
-	layers, out := splitLayers(instance.SplitFractions(*p, pl), o.Layers, c.deviceOrderOf(p, pl) == DeviceOrderHostLast)
+	layers, out := splitLayers(splitFractionsOf(*p, pl), o.Layers, c.deviceOrderOf(p, pl) == DeviceOrderHostLast)
 	if layers == nil {
 		return nil, false
 	}

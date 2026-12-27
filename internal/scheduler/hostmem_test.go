@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // ckptNeeds adds a checkpoint sizer to the harness's need provider: every
@@ -139,7 +139,7 @@ func TestHostMemory_LoggedSizeAgainstTheFormula(t *testing.T) {
 	h.release(h.granted(func() *waiter { w := h.request("s"); h.healthy("s"); return w }()))
 	ch := h.child("s")
 	ch.mu.Lock()
-	ch.load = instance.LoadStats{HostMem: instance.HostMem{RecurrentMiB: 50.25}}
+	ch.load = engine.LoadStats{HostMem: engine.HostMem{RecurrentMiB: 50.25}}
 	ch.mu.Unlock()
 	h.step(evTick{})
 	if ev := h.histTypes(history.TLearnedNeed); len(ev) != 0 {
@@ -164,7 +164,7 @@ func TestHostMemory_OnePercentIsEnough(t *testing.T) {
 	h.release(h.granted(func() *waiter { w := h.request("s"); h.healthy("s"); return w }()))
 	ch := h.child("s")
 	ch.mu.Lock()
-	ch.load = instance.LoadStats{HostMem: instance.HostMem{RecurrentMiB: 51.0}} // 1.5% above 50.25
+	ch.load = engine.LoadStats{HostMem: engine.HostMem{RecurrentMiB: 51.0}} // 1.5% above 50.25
 	ch.mu.Unlock()
 	h.step(evTick{})
 	if ev := h.histTypes(history.TLearnedNeed); len(ev) != 1 || ev[0].Severity != history.Warn {
@@ -188,7 +188,7 @@ func TestHostMemory_WindowSizeUnknownUntilALoadLogsIt(t *testing.T) {
 	h.release(h.granted(func() *waiter { w := h.request("s"); h.healthy("s"); return w }()))
 	ch := h.child("s")
 	ch.mu.Lock()
-	ch.load = instance.LoadStats{HostMem: instance.HostMem{CheckpointMiB: 40.5, CheckpointsCreated: 1, CheckpointsHeld: 1}}
+	ch.load = engine.LoadStats{HostMem: engine.HostMem{CheckpointMiB: 40.5, CheckpointsCreated: 1, CheckpointsHeld: 1}}
 	ch.mu.Unlock()
 	h.step(evTick{})
 	r = h.c.dryPlan("s")

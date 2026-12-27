@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 )
 
 // The instance's node list shows the host node's own device share as a
@@ -12,7 +12,7 @@ import (
 func TestHost_StatusShowsTheHostNodesOwnDevice(t *testing.T) {
 	h := hostHarness(t)
 	h.hostReady()
-	ll := instance.NewLoadLog()
+	ll := llama.NewLoadLog()
 	for _, line := range []string{
 		"load_tensors:      Vulkan0 model buffer size =  2000.00 MiB",
 		"load_tensors: RPC0[192.0.2.4:50052] model buffer size =  1000.00 MiB",

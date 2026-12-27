@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
@@ -141,7 +141,7 @@ func dateOf(t time.Time) string {
 
 // loadByNode is what load reports on each node of in's placement (device
 // order), and whether the node had a device in the report.
-func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []bool) {
+func (c *schedCore) loadByNode(in *inst, load engine.LoadStats) ([]float64, []bool) {
 	parts, seen := c.loadPartsByNode(in, load)
 	mib := make([]float64, len(parts))
 	for i, d := range parts {
@@ -152,7 +152,7 @@ func (c *schedCore) loadByNode(in *inst, load instance.LoadStats) ([]float64, []
 
 // loadPartsByNode is loadByNode by buffer kind: the model, KV and compute
 // buffers the load log put on each node of in's placement.
-func (c *schedCore) loadPartsByNode(in *inst, load instance.LoadStats) ([]instance.DeviceMem, []bool) {
+func (c *schedCore) loadPartsByNode(in *inst, load engine.LoadStats) ([]engine.DeviceMem, []bool) {
 	byKey := map[string]int{}
 	for i, pn := range in.placement.Nodes {
 		switch {
@@ -164,7 +164,7 @@ func (c *schedCore) loadPartsByNode(in *inst, load instance.LoadStats) ([]instan
 			byKey[pn.Addr] = i
 		}
 	}
-	parts := make([]instance.DeviceMem, len(in.placement.Nodes))
+	parts := make([]engine.DeviceMem, len(in.placement.Nodes))
 	seen := make([]bool, len(parts))
 	for _, d := range load.Devices {
 		if d.Host {
@@ -237,7 +237,7 @@ func (c *schedCore) learnNeed(in *inst) {
 	oldNodes, oldPlacement, oldPeakAt, oldOrder := l.Nodes, l.placement, l.peakAt, l.deviceOrder
 	l.placement, l.deviceOrder = in.nodeIDs(), in.deviceOrder
 	l.Nodes, l.peakAt = nil, time.Time{}
-	fracs := instance.SplitFractions(*in.prof, in.placement)
+	fracs := splitFractionsOf(*in.prof, in.placement)
 	l.split = slices.Clone(fracs)
 	mib, seen := c.loadByNode(in, load)
 	complete := len(mib) > 0 && len(fracs) == len(mib)

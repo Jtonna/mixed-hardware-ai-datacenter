@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fitparams"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
 
@@ -191,7 +191,7 @@ type projInput struct {
 	devices []string // the --device list as passed (line order of the tool's output)
 	kinds   []string // the device kind of each line
 	// order maps line i of the tool's output to placement node order[i]
-	// (instance.DeviceOrder, instance.ProjectArgsHosted). A stored
+	// (engine.DeviceOrder, engine.ProjectArgsHosted). A stored
 	// projection is in device order; order places it on a placement.
 	order []int
 	// hostedAt is the line of the host's device for a host on a node, else -1.
@@ -222,17 +222,18 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 	}
 	var argv []string
 	var err error
+	eng := engine.For(*p)
 	if h := hostOf(p, pl); h != "" {
 		// deviceorder.go: the hosted load names the host's device last
 		// when its agent can (host_device_last)
 		host := slices.IndexFunc(pl.Nodes, func(n core.PlacedNode) bool { return n.ID == h })
 		last := c.deviceOrderOf(p, pl) == DeviceOrderHostLast
-		argv, in.devices, in.order, err = instance.ProjectArgsHosted(*p, pl, host, last, c.cfg.Defaults.HostNoMmap, c.build, bin)
+		argv, in.devices, in.order, err = engine.ProjectArgsHosted(eng, *p, pl, host, last, c.cfg.Defaults.HostNoMmap, c.build, bin)
 		in.hostedAt = slices.Index(in.order, host)
 	} else {
 		pl = c.withDeviceOrder(p, pl) // deviceorder.go: the order the load would run with
-		argv, in.devices, err = instance.ProjectArgs(*p, pl, c.build, bin)
-		in.order = instance.DeviceOrder(*p, pl, c.build)
+		argv, in.devices, err = engine.ProjectArgs(eng, *p, pl, c.build, bin)
+		in.order = engine.DeviceOrder(eng, *p, pl, c.build)
 	}
 	if err != nil {
 		return projInput{}, projArgsError{err}
@@ -241,7 +242,7 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 		return projInput{}, fmt.Errorf("the device order does not cover the placement")
 	}
 	in.argv = argv
-	in.env = append(instance.ChildEnvOverrides(*p, pl), c.projectionFileLoadEnv(pl)...)
+	in.env = append(eng.ChildEnv(*p, pl), c.projectionFileLoadEnv(pl)...)
 	var remotes []string
 	for _, j := range in.order {
 		pn := pl.Nodes[j]

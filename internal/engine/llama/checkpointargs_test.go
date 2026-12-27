@@ -1,4 +1,4 @@
-package instance
+package llama_test
 
 import (
 	"slices"
@@ -6,26 +6,29 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
 
 // The two checkpoint cost flags: passed from the fleet-wide settings, left
 // off at 0, and left to a profile that sets one itself (never twice).
 func TestCheckpointArgs(t *testing.T) {
-	both := CheckpointOptions{NearMinStep: 2048, Device: 2}
+	both := engine.CheckpointOptions{NearMinStep: 2048, Device: 2}
 	for _, tc := range []struct {
 		name  string
-		o     CheckpointOptions
+		o     engine.CheckpointOptions
 		extra []string
 		want  []string
 	}{
 		{"settings", both, nil, []string{"--checkpoint-near-min-step", "2048", "--ctx-checkpoints-device", "2"}},
-		{"both off", CheckpointOptions{}, nil, nil},
-		{"device off", CheckpointOptions{NearMinStep: 2048}, nil, []string{"--checkpoint-near-min-step", "2048"}},
+		{"both off", engine.CheckpointOptions{}, nil, nil},
+		{"device off", engine.CheckpointOptions{NearMinStep: 2048}, nil, []string{"--checkpoint-near-min-step", "2048"}},
 		{"profile sets device", both, []string{"--ctx-checkpoints-device", "0"}, []string{"--checkpoint-near-min-step", "2048"}},
 		{"profile sets both", both, []string{"--checkpoint-near-min-step", "0", "--ctx-checkpoints-device", "0"}, nil},
 	} {
-		if got := CheckpointArgs(tc.o, core.Profile{ExtraArgs: tc.extra}); !slices.Equal(got, tc.want) {
+		if got := llama.CheckpointArgs(tc.o, core.Profile{ExtraArgs: tc.extra}); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -40,11 +43,11 @@ func TestCheckpointArgs_ProfileOverrideOnBothPaths(t *testing.T) {
 	}
 	p := core.Profile{Name: "x", Kind: core.KindLlama, Model: "m.gguf", Ctx: 7936, Parallel: 1, KVQuant: "f16",
 		ExtraArgs: []string{"--ctx-checkpoints-device", "0"}}
-	server, err := BuildArgs(p, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 9000}}}, 9000, OptionsFromConfig(cfg))
+	server, err := llama.BuildArgs(p, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 9000}}}, 9000, instance.OptionsFromConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, line := range map[string][]string{"server": server, "node": HostLaunchArgs(p, HostOptionsFromConfig(cfg))} {
+	for name, line := range map[string][]string{"server": server, "node": llama.HostLaunchArgs(p, instance.HostOptionsFromConfig(cfg))} {
 		n := 0
 		for i, a := range line {
 			if a == "--ctx-checkpoints-device" {
@@ -66,7 +69,7 @@ func TestCheckpointSettings_ZeroIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := CheckpointOptionsFromConfig(cfg); o.Device != 0 || o.NearMinStep != 2048 {
+	if o := instance.CheckpointOptionsFromConfig(cfg); o.Device != 0 || o.NearMinStep != 2048 {
 		t.Fatalf("options = %+v, want device 0 and near-min-step 2048", o)
 	}
 }

@@ -47,46 +47,18 @@ func EffectiveLoadTimeout(p core.Profile, commandDefault time.Duration, fileByte
 }
 
 // RemoteShares returns one NodeShare per remote node in pl, in placement
-// order. A node's fraction is its weight over the sum of all weights, using
-// the same weights as the command's --tensor-split (placement split, else
-// profile split, else budgets). linkMBs looks up a node's tier link speed.
-// If the weights are unusable, the file is assumed to be spread evenly.
-func RemoteShares(p core.Profile, pl core.Placement, linkMBs func(core.NodeID) float64) []NodeShare {
-	fr := SplitFractions(p, pl)
+// order. fr is every placement node's fraction of the model
+// (engine.SplitFractions: for llama the same weights as the command's
+// --tensor-split, placement split, else profile split, else budgets, and
+// an even spread when they are unusable). linkMBs looks up a node's tier
+// link speed.
+func RemoteShares(fr []float64, pl core.Placement, linkMBs func(core.NodeID) float64) []NodeShare {
 	var out []NodeShare
 	for i, node := range pl.Nodes {
 		if node.Local {
 			continue
 		}
 		out = append(out, NodeShare{Fraction: fr[i], LinkMBs: linkMBs(node.ID)})
-	}
-	return out
-}
-
-// SplitFractions returns every placement node's share of the model, in
-// placement order: its tensor split weight over the sum, exactly the split
-// BuildArgs passes to the child (a placement's own split for an automatic
-// placement, else the profile's, else the budgets). If the weights are
-// unusable the model is assumed to be spread evenly. Nil for no nodes.
-func SplitFractions(p core.Profile, pl core.Placement) []float64 {
-	n := len(pl.Nodes)
-	if n == 0 {
-		return nil
-	}
-	w, err := splitWeights(p, pl)
-	if err != nil {
-		w = make([]int, n)
-		for i := range w {
-			w[i] = 1
-		}
-	}
-	sum := 0
-	for _, v := range w {
-		sum += v
-	}
-	out := make([]float64, n)
-	for i := range w {
-		out[i] = float64(w[i]) / float64(sum)
 	}
 	return out
 }

@@ -98,31 +98,55 @@ func (m *Manager) releaseSetLocked(r *launchRun) {
 }
 
 // engineReady is a generic launch's readiness: its health path answers
-// 2xx, or without one its port accepts a connection.
-func (m *Manager) engineReady(ctx context.Context, addr, healthPath string) bool {
+// 2xx, or without one its port accepts a connection. The GET carries the
+// launch's own key (read from its key file, so an adopted launch has it too),
+// as an engine started with a key may guard every path.
+func (m *Manager) engineReady(ctx context.Context, addr, healthPath, keyPath string) bool {
 	if healthPath == "" {
 		return m.deps.Probe(ctx, addr) == nil
 	}
 	u := "http://" + addr + healthPath
+	key := readKey(keyPath)
 	if m.deps.HTTPHealthy != nil {
-		return m.deps.HTTPHealthy(ctx, u)
+		return m.deps.HTTPHealthy(ctx, u, key)
 	}
-	return HTTPHealthy(ctx, u)
+	return HTTPHealthy(ctx, u, key)
 }
 
-// HTTPHealthy is a GET of url that answers 2xx.
-func HTTPHealthy(ctx context.Context, url string) bool {
+// readKey returns the key in a launch's key file ("" without one).
+func readKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// HTTPHealthy is a GET of url that answers 2xx, with "Authorization: Bearer
+// <key>" when key is not empty. The key goes only to that url, the launch's
+// own engine; it is never logged.
+func HTTPHealthy(ctx context.Context, url, key string) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false
 	}
-	resp, err := http.DefaultClient.Do(req)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := healthClient.Do(req)
 	if err != nil {
 		return false
 	}
 	resp.Body.Close()
 	return resp.StatusCode/100 == 2
 }
+
+// healthClient never follows a redirect, so the key never leaves the
+// engine's own address (a 3xx is not ready).
+var healthClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func refusePlaceholder(err error) *Refusal {
 	var pe *placeholder.Error

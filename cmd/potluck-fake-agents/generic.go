@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/placeholder"
@@ -44,6 +46,17 @@ type genericFront struct {
 	srv     *http.Server
 	caps    []string
 
+	// --run-programs (programs.go): potluck is the scheduler's base URL,
+	// platform the node's platform key, cache where engine sets are kept.
+	runPrograms bool
+	potluck     string
+	platform    string
+	cache       string
+
+	// inflight counts the requests the in-process fake engine is answering
+	// now (its answers say how many, so a test sees one job at a time).
+	inflight atomic.Int64
+
 	mu       sync.Mutex
 	cur      *engineRun
 	engine   bool // the last launch accepted is an engine launch
@@ -61,6 +74,10 @@ type engineRun struct {
 	started time.Time
 	log     bytes.Buffer
 	leases  int
+	// cmd is the real program (--run-programs); stopping the exit reason
+	// asked for.
+	cmd      *exec.Cmd
+	stopping string
 }
 
 // freePortOn returns a port that can be bound on addr now.
@@ -195,6 +212,16 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		f.refuse(w, agentproto.ReasonInvalidRequest, "body: %v", err)
 		return
 	}
+	setDir := ""
+	if g := req.Generic; f.runPrograms && req.Role == agentproto.RoleEngine && g != nil && g.Runtime == agentproto.RuntimeProgram {
+		// programs.go: fetched before the lock (the scheduler serves the files)
+		d, err := fetchSet(r.Context(), f.potluck, f.cache, g.Engine, g.Build, f.platform)
+		if err != nil {
+			f.refuse(w, agentproto.ReasonEngineNotHeld, "%v", err)
+			return
+		}
+		setDir = d
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.cur != nil && busyState(f.cur.state) {
@@ -271,6 +298,9 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 	if g.APIKey == "" {
 		vals.KeyFile, vals.KeyWhy = "", "the launch has no api_key"
 	}
+	if setDir != "" {
+		vals.EngineDir = setDir
+	}
 	head := g.Program
 	if g.Runtime == agentproto.RuntimeContainer {
 		head = g.Image
@@ -287,6 +317,29 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	health := orDefault(g.HealthPath, "/health")
 	key := g.APIKey
+	if setDir != "" {
+		// programs.go: the set's own program on the port
+		ln.Close()
+		env := map[string]string{}
+		for k, v := range g.Env {
+			x, err := placeholder.Expand(v, vals, true)
+			if err != nil {
+				f.refuse(w, agentproto.ReasonBadPlaceholder, "%v", err)
+				return
+			}
+			env[k] = x
+		}
+		run := &engineRun{req: req, state: agentproto.StateStarting, port: port, command: cmd, started: time.Now()}
+		fmt.Fprintf(&run.log, "fake agent: engine launch %s of %s/%s runs %s on port %d\n", req.LaunchID, g.Engine, g.Build, g.Program, port)
+		if err := f.startProgram(run, setDir, cmd, env, health); err != nil {
+			f.refuse(w, agentproto.ReasonInvalidRequest, "start %s: %v", g.Program, err)
+			return
+		}
+		f.cur, f.engine = run, true
+		f.launches = append(f.launches, req)
+		writeJSON(w, http.StatusAccepted, f.stateLocked())
+		return
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+health, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -294,7 +347,32 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 401, map[string]any{"error": map[string]any{"message": "Invalid API Key"}})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"fake_engine": g.Engine, "build": g.Build, "path": r.URL.Path})
+		n := f.inflight.Add(1)
+		defer f.inflight.Add(-1)
+		var in struct {
+			DelayMS int `json:"fake_delay_ms"`
+			N       int `json:"n"`
+		}
+		json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
+		if in.DelayMS > 0 {
+			time.Sleep(time.Duration(min(in.DelayMS, 30000)) * time.Millisecond)
+		}
+		out := map[string]any{"fake_engine": g.Engine, "build": g.Build, "path": r.URL.Path, "concurrent": n}
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/images/"):
+			// an OpenAI images answer: one entry per image asked for
+			var data []any
+			for i := 0; i < max(in.N, 1); i++ {
+				data = append(data, map[string]any{"b64_json": "ZmFrZQ=="})
+			}
+			out["created"], out["data"] = time.Now().Unix(), data
+		case r.URL.Path == "/v1/chat/completions":
+			out["object"], out["model"] = "chat.completion", g.Engine
+			out["choices"] = []any{map[string]any{"index": 0, "finish_reason": "stop",
+				"message": map[string]any{"role": "assistant", "content": "fake answer from " + g.Engine + "/" + g.Build}}}
+			out["usage"] = map[string]any{"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+		}
+		writeJSON(w, 200, out)
 	})
 	run := &engineRun{req: req, state: agentproto.StateStarting, port: port, command: cmd, ln: ln, srv: &http.Server{Handler: mux}, started: time.Now()}
 	go run.srv.Serve(ln)
@@ -330,7 +408,14 @@ func (f *genericFront) endLocked(reason string) {
 	if c == nil || c.state == agentproto.StateExited {
 		return
 	}
-	c.srv.Close()
+	if c.cmd != nil { // programs.go
+		c.stopping = reason
+		if c.cmd.Process != nil {
+			c.cmd.Process.Kill()
+		}
+	} else {
+		c.srv.Close()
+	}
 	code := 0
 	c.state = agentproto.StateExited
 	c.exit = &agentproto.ExitInfo{Code: &code, Reason: reason, LogTail: strings.Split(strings.TrimSpace(c.log.String()), "\n")}

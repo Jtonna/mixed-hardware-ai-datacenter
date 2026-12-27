@@ -58,6 +58,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,6 +137,11 @@ type Options struct {
 	// launch with port 0 gets; both 0: any free port.
 	AcceptGeneric                bool
 	EnginePortMin, EnginePortMax int
+	// RunPrograms (with AcceptGeneric): a program launch runs the engine
+	// set's real program, fetched from the scheduler into EngineCache
+	// (programs.go).
+	RunPrograms bool
+	EngineCache string
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -158,6 +164,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.DurationVar(&o.Heartbeat, "heartbeat", 2*time.Second, "heartbeat interval (the scheduler asks for 2 s)")
 	fs.BoolVar(&printOnly, "print", false, "print the node list as JSON and exit")
 	fs.BoolVar(&o.AcceptGeneric, "accept-generic", false, "list generic_launch and take generic launches (role engine): a fake engine on the launch's port that answers its health path")
+	fs.BoolVar(&o.RunPrograms, "run-programs", false, "with --accept-generic: run the engine set's real program (fetched from the scheduler) instead of the in-process fake engine; it must run on this machine")
+	fs.StringVar(&o.EngineCache, "engine-cache", "", "where --run-programs keeps engine sets (default: a temporary folder)")
 	var enginePorts string
 	fs.StringVar(&enginePorts, "engine-ports", "50100-50199", "ports a generic launch without a port of its own gets, MIN-MAX (with --accept-generic)")
 	fs.StringVar(&o.MemFile, "mem-file", "", "a JSON file of node id or name to MemAvailable MiB, read every heartbeat: a listed node reports that figure (scripted memory drop); a key silent:<id or name> with N withholds that agent's reports for N s (at most 8)")
@@ -286,6 +294,13 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 				return nil, fmt.Errorf("agent %s at %s: %w", n.Name, net.JoinHostPort(n.Addr, fmt.Sprint(o.AgentPort)), err)
 			}
 			front = fr
+			if o.RunPrograms {
+				fr.runPrograms, fr.potluck, fr.platform = true, base, cmp.Or(n.Platform, defaultPlatform)
+				fr.cache = o.EngineCache
+				if fr.cache == "" {
+					fr.cache = filepath.Join(os.TempDir(), "potluck-fake-agents-engines")
+				}
+			}
 		}
 		f.fronts = append(f.fronts, front)
 	}
@@ -300,6 +315,9 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 	}
 	if o.AcceptGeneric {
 		mode += "; generic launches accepted (fake engines)"
+		if o.RunPrograms {
+			mode = strings.TrimSuffix(mode, " (fake engines)") + " (the engine sets' own programs)"
+		}
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {

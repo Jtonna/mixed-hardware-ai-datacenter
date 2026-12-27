@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -439,12 +438,8 @@ func TestScript_HostAdapter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tool := "probe-tool"
-	toolSrc := "#!/bin/sh\necho '{\"args\": \"'\"$1\"'\"}'\n"
-	if runtime.GOOS == "windows" {
-		tool = "probe-tool.cmd"
-		toolSrc = "@echo {\"args\": \"%~1\"}\r\n"
-	}
+	tool := probeToolName() // probe_test.go: a program, not a shell script
+	toolSrc := string(probeTool(t))
 	must(enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b7",
 		Platforms: map[string]map[string][]byte{"linux-x86_64": {"serve": []byte("x")}},
 		Tools:     map[string]map[string][]byte{plat: {tool: []byte(toolSrc)}},

@@ -1,13 +1,7 @@
 package scheduler
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"io"
-	"os/exec"
-	"regexp"
 	"runtime"
 	"sort"
 	"time"
@@ -113,89 +107,6 @@ func (h *probeHost) FileSizeMiB(rel string) (int64, bool) {
 	}
 	return h.deps.FileSizeMiB(rel)
 }
-
-// fileToken is a file token of the script runtime in a probe argument.
-var fileToken = regexp.MustCompile(`\{file:([^{}]+)\}`)
-
-// Probe runs tool of the engine build on this machine with args (file
-// tokens replaced by the files' real paths) and returns its stdout.
-func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error) {
-	if h.deps.Engines == nil {
-		return nil, errors.New("no engine store is configured")
-	}
-	plat := h.deps.ToolsPlatform
-	if plat == "" {
-		plat = DefaultToolsPlatform()
-	}
-	bin, err := h.deps.Engines.ToolPath(enginestore.Ref{Engine: engine, Build: build}, plat, tool)
-	if err != nil {
-		return nil, fmt.Errorf("tool %s of %s/%s for platform %s: %v", tool, engine, build, plat, err)
-	}
-	real := make([]string, len(args))
-	for i, a := range args {
-		var bad error
-		real[i] = fileToken.ReplaceAllStringFunc(a, func(tok string) string {
-			rel := fileToken.FindStringSubmatch(tok)[1]
-			if h.deps.FilePath == nil {
-				bad = fmt.Errorf("no model files are known here (%s)", rel)
-				return tok
-			}
-			p, ok := h.deps.FilePath(rel)
-			if !ok {
-				bad = fmt.Errorf("model file %s is not in the catalog", rel)
-				return tok
-			}
-			return p
-		})
-		if bad != nil {
-			return nil, bad
-		}
-	}
-	limit := h.deps.ProbeTimeout
-	if limit <= 0 {
-		limit = 30 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, real...)
-	var out limitedBuffer
-	out.max = script.MaxProbeOutput + 1
-	var stderr limitedBuffer
-	stderr.max = 4096
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("tool %s did not finish within %s", tool, limit)
-		}
-		msg := bytes.TrimSpace(stderr.b.Bytes())
-		if len(msg) > 0 {
-			return nil, fmt.Errorf("tool %s: %v: %s", tool, err, msg)
-		}
-		return nil, fmt.Errorf("tool %s: %v", tool, err)
-	}
-	return out.b.Bytes(), nil
-}
-
-// limitedBuffer keeps at most max bytes and drops the rest (the runtime
-// refuses output above its own limit).
-type limitedBuffer struct {
-	b   bytes.Buffer
-	max int
-}
-
-func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if room := l.max - l.b.Len(); room > 0 {
-		if len(p) > room {
-			l.b.Write(p[:room])
-		} else {
-			l.b.Write(p)
-		}
-	}
-	return len(p), nil
-}
-
-var _ io.Writer = (*limitedBuffer)(nil)
 
 // runHost is the host of one run: its node facts, and the shared part
 // (engines, files, cached probes).

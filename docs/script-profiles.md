@@ -41,6 +41,25 @@ The llama and command fields (`model`, `ctx`, `parallel`, `force_nodes`, `tensor
 
 **Who may write a script.** The profile routes (`POST /api/config/profiles`, `PUT /api/config/profiles/{id}`, the MCP `create_profile` and `update_profile` tools, `POST /api/config/import`) need the `settings` permission, the same as every profile edit. Give it only to people you would let run programs on the scheduler machine: a script may run its engines' `tools/` programs there (`probe`). The script runtime bounds a run's steps and wall-clock time but **not its memory**; a hostile script can make the scheduler allocate. The run happens off the scheduler's event loop, so a slow script never stalls scheduling.
 
+## What runs on the scheduler machine
+
+The script itself runs inside the scheduler (Starlark: no file, network or clock access; bounded steps and wall-clock time; `load` only of `@<engine>//<file>` from the store). The one way a script makes the scheduler machine run a program is `probe(engine, tool, args)`, used for example to read a model file's layout before planning. A probe (`internal/scheduler/probe.go`):
+
+- runs only a tool that the package's `engine.json` lists under `tools` for the scheduler machine's tools platform (`LLM_SCHEDULER_TOOLS_PLATFORM`, default this machine's `<os>-<arch>`, e.g. `linux-x86_64`). A node program, a tool of another platform or an unlisted name is refused;
+- copies the tool's bytes out of the store into a new private folder (mode 0700), hashing them as they are written, and runs the copy only when its size and sha256 are the ones `engine.json` lists. The bytes that run are the bytes that were checked, and the store's verification stamp is not trusted for this;
+- starts the program directly, with its arguments as a list: no shell, nothing in the arguments is interpreted except `{file:<rel>}`. Windows scripts (`.cmd`, `.bat`), which the OS runs through `cmd.exe`, are refused;
+- resolves `{file:<rel>}` only to a regular file under the models folder, by a clean relative path (no absolute path, no `..`, no backslash); anything else refuses the probe;
+- gives the tool an environment with nothing of the scheduler's: only `HOME`, `TMPDIR` (and on Windows `TMP`, `TEMP`, `USERPROFILE`) pointing at its own working folder, `LC_ALL=C`, and on Windows `SystemRoot`. No keys, tokens or `PATH` reach it;
+- runs it in a fresh temporary working folder that is removed afterwards, with empty stdin;
+- kills it after 30 s or at the script run's own deadline (10 s by default), whichever comes first. On Linux the tool leads its own process group and the whole group is killed, also anything the tool left running after it exits; the kernel also kills the tool if the scheduler dies;
+- keeps at most 1 MiB of stdout (the tool is killed and the probe fails when it writes more) and the first 4 KiB of stderr for the error message;
+- runs at most 2 probes at once on the scheduler machine;
+- caches the parsed answer by (engine, build, tool, arguments) for the life of the scheduler process, so a tool runs once per distinct call.
+
+A probe is reachable only from a script that a person with the `settings` permission wrote into a `kind: script` profile. A request names a model; it never carries script text or probe arguments (the script sees `req.profile`, `req.model`, which is the profile's name, and `req.options` from the profile). `POST /api/plan` (observe permission) runs the profile's script, and so may run its probes, but only those the script's author wrote.
+
+Not bounded: the tool's memory and CPU use, and what it reads from the file system as the scheduler's user. Only package tools you would run by hand on the scheduler machine belong in an engine package.
+
 ## How a load runs
 
 1. A request (or `POST /api/load`) for the profile queues an entry. The script runs in the background against a copy of the facts the scheduler holds: the usable agent nodes in the placer's order (tier priority, then free memory), each with its platform, tier, free device memory and RAM as the placer counts them, its capabilities, the engine sets its agent reports, and whether its GPU shares system memory. While the entry waits, the plan is refreshed every 5 s.

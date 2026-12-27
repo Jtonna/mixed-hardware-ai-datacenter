@@ -200,6 +200,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	// it is. The lines from here on are kept until the sender starts and
 	// learns whether logging is on (selfLog, logs.go).
 	var relayAt atomic.Pointer[logrelay.Relay]
+	var schedAt atomic.Pointer[scheduler.Scheduler] // set once the scheduler exists (the log relay masks with it)
 	var cfgAt atomic.Pointer[config.Config]
 	self := newSelfLog(relayAt.Load, cfgAt.Load)
 	log = slog.New(self.Handler(log.Handler()))
@@ -286,7 +287,12 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	cfg := svc.Config()
 	curCfg.CompareAndSwap(nil, cfg)
 	cfgAt.Store(cfg)
-	logRelay := newLogRelay(curCfg.Load, curPl.Load, log)
+	logRelay := newLogRelay(curCfg.Load, curPl.Load, func() func(string) string {
+		if sc := schedAt.Load(); sc != nil {
+			return sc.LaunchKeyMasker() // scheduler/keymask.go
+		}
+		return nil
+	}, log)
 	relayAt.Store(logRelay)
 	if cs != nil {
 		if n, err := cs.PruneAudit(cfg.AuditRetentionDays); err != nil {
@@ -452,6 +458,9 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
 	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	sched, err = scheduler.New(cfg, so)
+	if err == nil {
+		schedAt.Store(sched)
+	}
 	if err != nil {
 		log.Error("scheduler", "err", err)
 		ln.Close()

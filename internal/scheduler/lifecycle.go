@@ -454,6 +454,7 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 		in.gone = nil
 	}
 	delete(c.insts, in.prof.Name)
+	c.keys.retire(in.iid, c.now) // keymask.go: masked for a grace period yet
 	c.changed = true
 	c.finishLoad(in, LoadCancelled, cancelReason(in.stopReason)) // only if still open
 	if in.childRan {

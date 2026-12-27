@@ -88,8 +88,13 @@ type Options struct {
 	// fields (observability plan, section e).
 	LaunchKey func(launchID, nodeID string) string
 	Current   func(nodeID string) (launchID, profile, key string, ok bool)
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// Mask, set, returns the function that masks secrets (launch keys) out
+	// of a node's lines before they are stored, or nil when there is
+	// nothing to mask now. Called once per batch of a node; it must not
+	// block (mask.go).
+	Mask   func() func(string) string
+	Logger *slog.Logger
+	Now    func() time.Time
 	// Transport replaces the relay's own transport to the store (tests).
 	Transport http.RoundTripper
 	// ForwardTimeout replaces ForwardTimeout (tests).
@@ -434,7 +439,11 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 		r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source must be agent, launch or journal", 0)
 		return
 	}
-	r.pass(w, req, id, false, fields)
+	var mask func(string) string
+	if r.o.Mask != nil {
+		mask = r.o.Mask() // mask.go: agent, journal and launch lines alike
+	}
+	r.pass(w, req, id, false, fields, mask)
 }
 
 // ServeClient is POST /api/logs.
@@ -447,7 +456,7 @@ func (r *Relay) ServeClient(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		addr = req.RemoteAddr
 	}
-	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}})
+	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}}, nil)
 }
 
 func validLaunchID(v string) bool {
@@ -650,6 +659,7 @@ type limitBody struct {
 	n        atomic.Int64
 	tooLarge atomic.Bool
 	failed   atomic.Bool // the sender's body could not be read
+	badGzip  atomic.Bool // a masked body's gzip could not be decoded (mask.go)
 	eof      atomic.Bool // the whole body was read
 	onEOF    func()      // called once, when the whole body was read
 }
@@ -674,9 +684,10 @@ func (b *limitBody) Read(p []byte) (int, error) {
 // Close does nothing: the incoming body belongs to the server.
 func (b *limitBody) Close() error { return nil }
 
-// pass checks the limits and forwards the request. The body is streamed to
-// the store as it is: never decoded, re-encoded or held in memory.
-func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, client bool, fields []Field) {
+// pass checks the limits and forwards the request. Without a mask the body
+// is streamed to the store as it is: never decoded, re-encoded or held in
+// memory. With one it is decoded and masked line by line (mask.go).
+func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, client bool, fields []Field, mask func(string) string) {
 	enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
 	if enc == "identity" {
 		enc = ""
@@ -707,7 +718,7 @@ func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, clien
 		return
 	}
 	body := &limitBody{src: req.Body, max: MaxBodyBytes}
-	status, reason, msg := r.forward(w, req, body, enc, fields)
+	status, reason, msg := r.forward(w, req, body, enc, fields, mask)
 	r.release(key, client, req.ContentLength, body.n.Load(), reason)
 	if reason == "" {
 		if !body.eof.Load() {
@@ -723,7 +734,7 @@ func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, clien
 	switch {
 	case body.eof.Load(): // the whole body was read: the connection is good for the next request
 		reply(w, status, reason, msg, retry)
-	case body.tooLarge.Load() || body.failed.Load():
+	case body.tooLarge.Load() || body.failed.Load() || body.badGzip.Load():
 		w.Header().Set("Connection", "close") // the rest of that body is not read
 		reply(w, status, reason, msg, retry)
 	default:
@@ -733,7 +744,7 @@ func (r *Relay) pass(w http.ResponseWriter, req *http.Request, key string, clien
 
 // forward sends the body to the store within ForwardTimeout. reason is empty
 // when the store took it.
-func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBody, enc string, fields []Field) (status int, reason, msg string) {
+func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBody, enc string, fields []Field, mask func(string) string) (status int, reason, msg string) {
 	limit := r.o.ForwardTimeout
 	// The sender's body must arrive within that time too, so a sender that
 	// stalls cannot hold its place longer. Its deadline is a little earlier
@@ -747,13 +758,20 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBod
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), limit)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, r.insert+"?"+storeQuery(fields), body)
+	var send io.Reader = body
+	if mask != nil {
+		send = newMaskBody(body, enc == "gzip", mask) // mask.go: decoded, masked, sent plain
+	}
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, r.insert+"?"+storeQuery(fields), send)
 	if err != nil {
 		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store address is not usable"
 	}
 	out.ContentLength = req.ContentLength // -1: not declared, sent chunked
 	out.Header.Set("Content-Type", "application/stream+json")
-	if enc != "" {
+	switch {
+	case mask != nil:
+		out.ContentLength = -1 // masking changes the length
+	case enc != "":
 		out.Header.Set("Content-Encoding", enc)
 	}
 	resp, err := r.client.Do(out)
@@ -763,6 +781,8 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, body *limitBod
 			return http.StatusRequestEntityTooLarge, ReasonTooLarge, fmt.Sprintf("the body is larger than %d bytes", MaxBodyBytes)
 		case body.failed.Load():
 			return http.StatusBadRequest, ReasonBodyRead, fmt.Sprintf("the body could not be read within %v", limit)
+		case body.badGzip.Load():
+			return http.StatusBadRequest, ReasonBadRequest, "the gzip body could not be decoded"
 		}
 		r.storeDown("err", err)
 		return http.StatusServiceUnavailable, ReasonStoreUnavailable, "the log store did not answer"

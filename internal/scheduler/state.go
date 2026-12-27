@@ -566,6 +566,9 @@ type schedCore struct {
 	// scriptPeaks is the most a script instance's node gave up for it after
 	// ready, by profile, node kind and build (script.go); this run only.
 	scriptPeaks map[string]int
+	// keys are the script instances' launch keys for masking text outside
+	// the loop (keymask.go); it has its own lock.
+	keys *keySet
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {
@@ -582,7 +585,7 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 		needs_: map[string]NeedInfo{}, learned: map[string]map[int]*learnedNeed{}, warnedLow: map[string]bool{}, raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
 		forcedGone: map[string]time.Time{}, health: map[core.NodeID]*workerHealth{},
 		recov: map[core.NodeID]*recoveryNode{}, scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
-		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad),
+		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad), keys: newKeySet(),
 	}
 	if testProjectionOracle != nil {
 		c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {

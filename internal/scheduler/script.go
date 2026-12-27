@@ -904,7 +904,8 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 		if in.script.keys == nil {
 			in.script.keys = map[string]string{}
 		}
-		in.script.keys[rc.role.Name] = g.APIKey // for {key:<role>} in the serving role's env
+		in.script.keys[rc.role.Name] = g.APIKey    // for {key:<role>} in the serving role's env
+		c.keys.put(in.iid, rc.role.Name, g.APIKey) // keymask.go: the log relay masks it
 		spec.Workers = append(spec.Workers, WorkerTarget{Node: rc.id, MinMemAvailableMiB: minAvail, Generic: &g, Role: rc.role.Name})
 		names = append(names, rc.role.Name)
 	}
@@ -944,6 +945,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 		in.script.keys = map[string]string{}
 	}
 	in.script.keys[role.Name] = g.APIKey // masked out of agent text too (keymask.go)
+	c.keys.put(in.iid, role.Name, g.APIKey)
 	spec := GenericLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: p.Name + " (" + role.Engine + "/" + role.Build + ")",
 		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
 	in.phase = phLaunching

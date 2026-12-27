@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -17,6 +18,7 @@ import (
 // CAP_SYS_PTRACE, which the container does not have).
 type uidProc struct {
 	pid, pgid, sid int
+	start          uint64 // starttime: clock ticks after boot (/proc/<pid>/stat field 22)
 	cmd            string
 }
 
@@ -61,10 +63,11 @@ func sandboxUIDProcs(uid int) ([]uidProc, error) {
 		if b, err := os.ReadFile(filepath.Join(dir, "stat")); err == nil {
 			s := string(b)
 			if i := strings.LastIndexByte(s, ')'); i >= 0 {
-				// after ")": state ppid pgrp session ...
-				if f := strings.Fields(s[i+1:]); len(f) >= 4 {
+				// after ")": state(3) ppid pgrp session ... starttime(22)
+				if f := strings.Fields(s[i+1:]); len(f) >= 20 {
 					p.pgid, _ = strconv.Atoi(f[2])
 					p.sid, _ = strconv.Atoi(f[3])
+					p.start, _ = strconv.ParseUint(f[19], 10, 64)
 				}
 			}
 		}
@@ -81,28 +84,96 @@ func sandboxUIDProcs(uid int) ([]uidProc, error) {
 	return out, nil
 }
 
-// strangersOfUID are the processes of uid that are not ours: ours are in
-// the scheduler's own session (every helper and tool the scheduler starts
-// stays in it unless it calls setsid) or in the tool's process group
-// toolPgid (0: none). A process started any other way as that uid, and a
-// tool's descendant that called setsid, is a stranger.
-func strangersOfUID(uid, toolPgid int) ([]uidProc, error) {
-	procs, err := sandboxUIDProcs(uid)
+// procStartTicks is a process's starttime: clock ticks after boot, field
+// 22 of /proc/<pid>/stat, the same clock sandboxUIDProcs reads.
+func procStartTicks(pid int) (uint64, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	sid, err := unix.Getsid(0)
-	if err != nil {
-		return nil, err
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0, fmt.Errorf("pid %d: stat without a command", pid)
 	}
-	var out []uidProc
-	for _, p := range procs {
-		if p.sid == sid || (toolPgid > 0 && p.pgid == toolPgid) {
-			continue
+	f := strings.Fields(s[i+1:])
+	if len(f) < 20 {
+		return 0, fmt.Errorf("pid %d: stat too short", pid)
+	}
+	return strconv.ParseUint(f[19], 10, 64)
+}
+
+// waitUIDGone waits until no live process of uid is left, at most d, and
+// returns those that are.
+func waitUIDGone(uid int, d time.Duration) []uidProc {
+	deadline := time.Now().Add(d)
+	for {
+		left, err := sandboxUIDProcs(uid)
+		if err == nil && len(left) == 0 {
+			return nil
 		}
-		out = append(out, p)
+		if time.Now().After(deadline) {
+			return left
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return out, nil
+}
+
+// cleanUIDFiles removes what uid owns under each root: files, links (the
+// link itself, never its target) and, once emptied, folders. It never
+// follows a symbolic link, never leaves a root's file system, and never
+// removes anything another uid owns (a folder of uid holding such an entry
+// stays). Called only when no process of uid is left, so nothing can swap a
+// path under it. It returns the entries removed.
+func cleanUIDFiles(uid int, roots ...string) (int, error) {
+	removed, budget := 0, 200000
+	var walk func(dir string, dev uint64) error
+	walk = func(dir string, dev uint64) error {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return nil // unreadable or gone: nothing of ours can be listed there
+		}
+		for _, e := range ents {
+			if budget--; budget <= 0 {
+				return fmt.Errorf("more than 200000 entries under the temporary folders")
+			}
+			p := filepath.Join(dir, e.Name())
+			var st unix.Stat_t
+			if unix.Lstat(p, &st) != nil {
+				continue
+			}
+			isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
+			if isDir {
+				if uint64(st.Dev) != dev {
+					continue // another file system mounted here
+				}
+				if err := walk(p, dev); err != nil {
+					return err
+				}
+			}
+			if int(st.Uid) != uid {
+				continue
+			}
+			if isDir {
+				if unix.Rmdir(p) == nil {
+					removed++
+				}
+			} else if unix.Unlink(p) == nil {
+				removed++
+			}
+		}
+		return nil
+	}
+	for _, r := range roots {
+		var st unix.Stat_t
+		if unix.Lstat(r, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			continue // missing, or a link: not followed
+		}
+		if err := walk(r, uint64(st.Dev)); err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
 }
 
 // sandboxUIDFree refuses probe while any process of the sandbox uid runs

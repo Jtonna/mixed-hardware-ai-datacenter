@@ -73,6 +73,9 @@ func TestProbeSandbox_IdentityAndLimits(t *testing.T) {
 	}
 	want := map[string]uint64{"data": DefaultProbeMemoryMiB << 20, "fsize": probeFileSizeMiB << 20, "nproc": probeProcesses,
 		"nofile": probeOpenFiles, "stack": probeStackMiB << 20, "core": 0, "memlock": 0, "msgqueue": 0}
+	if os.Geteuid() != 0 {
+		delete(want, "nproc") // limits-only mode leaves it: it would count the user's every process
+	}
 	for name, v := range want {
 		if l := limitOf(t, m, name); l[0] != v || l[1] != v {
 			t.Errorf("limit %s is %v, want %d soft and hard", name, l, v)
@@ -97,6 +100,9 @@ func TestProbeSandbox_IdentityAndLimits(t *testing.T) {
 	}
 	if m["setuid0"] == "<nil>" {
 		t.Errorf("the tool could take uid 0 back")
+	}
+	if m["oom_score_adj"] != "1000" || m["child_oom_score_adj"] != "1000" {
+		t.Errorf("oom_score_adj %v, its child's %v: want 1000 after the drop and in children", m["oom_score_adj"], m["child_oom_score_adj"])
 	}
 }
 
@@ -230,16 +236,15 @@ func TestProbeSandbox_MemoryCap(t *testing.T) {
 
 // A descendant that leaves the tool's process group (setsid) and keeps its
 // stdout open does not hold the probe: Wait gives up on the pipe after
-// probeWaitDelay and the probe fails. As root: being in a new session, it
-// cannot be told from a stranger, so it is not killed by the uid-wide kill
-// and the next probe is refused, naming it, until it is gone.
+// probeWaitDelay and the probe fails. As root it started after the probe's
+// baseline, so it is the probe's: it is killed, and the next probe runs.
 func TestProbeSandbox_EscapedDescendant(t *testing.T) {
 	_, h := probeStore(t, nil, nil)
 	start := time.Now()
 	_, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"setsid"})
 	took := time.Since(start)
-	if err == nil {
-		t.Fatal("setsid descendant: the probe succeeded")
+	if err == nil || !strings.Contains(err.Error(), "left a process holding its output") {
+		t.Fatalf("setsid descendant: %v", err)
 	}
 	if took > probeWaitDelay+5*time.Second {
 		t.Fatalf("probe held for %s", took)
@@ -251,70 +256,121 @@ func TestProbeSandbox_EscapedDescendant(t *testing.T) {
 		t.Fatal("the probe slot was not released")
 	}
 	if os.Geteuid() != 0 {
-		if !strings.Contains(err.Error(), "left a process holding its output") {
-			t.Fatalf("setsid descendant: %v", err)
-		}
 		t.Log("not root: the descendant is not reaped here (no sandbox uid)")
 		return
 	}
-	if !strings.Contains(err.Error(), "outside the scheduler's session") || !strings.Contains(err.Error(), "nothing of uid") {
-		t.Fatalf("setsid descendant as root: %v", err)
+	if left := uidProcesses(DefaultProbeUID); len(left) > 0 {
+		t.Fatalf("processes of the sandbox uid left: %v", left)
 	}
-	left := uidProcesses(DefaultProbeUID)
-	if len(left) != 1 {
-		t.Fatalf("processes of the sandbox uid: %v, want the escaped one", left)
-	}
-	_, err = h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"echo"})
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("pid %d (", left[0])) {
-		t.Fatalf("next probe with the escapee alive: %v", err)
-	}
-	syscall.Kill(left[0], syscall.SIGKILL)
-	waitGone(t, left[0])
 	if _, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}); err != nil {
-		t.Fatalf("after the escapee is gone: %v", err)
+		t.Fatalf("the next probe: %v", err)
 	}
 }
 
 // A process of the sandbox uid that is not ours (started outside the
-// scheduler, here by the test in its own session) refuses probe before it
-// runs, naming its pid and command; one that appears during a probe is not
-// killed: the probe is refused and the uid-wide kill skipped.
+// scheduler before the probe) refuses probe before it runs, naming its pid
+// and command, and is never killed; at the reap, one that started before
+// the probe's baseline makes the reap kill and remove nothing.
 func TestProbeSandbox_StrangerOfTheUID(t *testing.T) {
 	requireRoot(t)
 	_, h := probeStore(t, nil, nil)
-	stranger := func() *exec.Cmd {
-		c := exec.Command("/bin/sleep", "60")
-		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true,
-			Credential: &syscall.Credential{Uid: DefaultProbeUID, Gid: DefaultProbeGID, NoSetGroups: false}}
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
-		return c
+	s1 := exec.Command("/bin/sleep", "60")
+	s1.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: DefaultProbeUID, Gid: DefaultProbeGID}}
+	if err := s1.Start(); err != nil {
+		t.Fatal(err)
 	}
-	s1 := stranger()
+	t.Cleanup(func() { s1.Process.Kill(); s1.Wait() })
 	_, err := h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"echo"})
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("pid %d (/bin/sleep 60)", s1.Process.Pid)) {
 		t.Fatalf("stranger before the probe: %v", err)
 	}
-	s1.Process.Kill()
-	s1.Wait()
+	st, err := procStartTicks(s1.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	litter := filepath.Join("/tmp", "stranger-keep")
+	os.WriteFile(litter, []byte("x"), 0o644)
+	os.Chown(litter, DefaultProbeUID, DefaultProbeGID)
+	defer os.Remove(litter)
+	err = h.reapSandboxUID(h.deps.Sandbox.withDefaults(), st+1) // a probe that began after it
+	if err == nil || !strings.Contains(err.Error(), "started before this probe") || !strings.Contains(err.Error(), fmt.Sprint(s1.Process.Pid)) {
+		t.Fatalf("reap with a stranger: %v", err)
+	}
+	if !alive(s1.Process.Pid) {
+		t.Fatal("the stranger was killed")
+	}
+	if _, err := os.Lstat(litter); err != nil {
+		t.Fatal("files were removed with a stranger running")
+	}
+}
 
-	h.deps.ProbeTimeout = 2 * time.Second
-	var s2 *exec.Cmd
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		s2 = stranger()
-	}()
-	_, err = h.Probe(context.Background(), "toy", "p1", probeToolName(), []string{"sleep"})
-	if err == nil || !strings.Contains(err.Error(), "nothing of uid") {
-		t.Fatalf("stranger during the probe: %v", err)
+// What the tool leaves in /tmp, /var/tmp and /dev/shm is removed after the
+// probe: its files, folders and links (not the links' targets).
+func TestProbeSandbox_LeftoversRemoved(t *testing.T) {
+	requireRoot(t)
+	_, h := probeStore(t, nil, nil)
+	name := fmt.Sprintf("probe-litter-%d", os.Getpid())
+	m, err := probeJSON(t, h, "litter", name)
+	if err != nil || m["err"] != nil {
+		t.Fatalf("litter: %v %v", m, err)
 	}
-	if s2 == nil || !alive(s2.Process.Pid) {
-		t.Fatalf("the stranger that appeared during the probe was killed")
+	for _, d := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+		for _, p := range []string{filepath.Join(d, name), filepath.Join(d, name+".file")} {
+			if _, err := os.Lstat(p); err == nil {
+				t.Errorf("%s left behind", p)
+				os.RemoveAll(p)
+			}
+		}
 	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("pid %d (/bin/sleep 60)", s2.Process.Pid)) {
-		t.Fatalf("the refusal does not name the stranger: %v", err)
+	if _, err := os.Lstat("/tmp/" + name + ".link"); err == nil {
+		t.Error("the link was left behind")
+	}
+	if _, err := os.Stat("/etc/passwd"); err != nil {
+		t.Fatalf("the link's target went: %v", err)
+	}
+}
+
+// cleanUIDFiles removes only what the uid owns: another owner's file in a
+// folder of the uid stays, and so does that folder; a link of the uid is
+// removed, never its target.
+func TestCleanUIDFiles_OnlyTheUIDs(t *testing.T) {
+	requireRoot(t)
+	root, err := os.MkdirTemp("", "clean-uid-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	uid := DefaultProbeUID
+	mk := func(p string, dir bool, owner int) {
+		if dir {
+			os.Mkdir(p, 0o777)
+		} else {
+			os.WriteFile(p, []byte("x"), 0o644)
+		}
+		os.Lchown(p, owner, owner)
+	}
+	target := filepath.Join(root, "root-target")
+	mk(target, false, 0)
+	mk(filepath.Join(root, "mine"), true, uid)
+	mk(filepath.Join(root, "mine", "f"), false, uid)
+	mk(filepath.Join(root, "mixed"), true, uid)
+	mk(filepath.Join(root, "mixed", "roots"), false, 0)
+	mk(filepath.Join(root, "mixed", "f"), false, uid)
+	link := filepath.Join(root, "link")
+	os.Symlink(target, link)
+	os.Lchown(link, uid, uid)
+	n, err := cleanUIDFiles(uid, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{"mine": false, "mine/f": false, "mixed": true, "mixed/roots": true, "mixed/f": false, "link": false, "root-target": true} {
+		_, err := os.Lstat(filepath.Join(root, p))
+		if (err == nil) != want {
+			t.Errorf("%s: exists %v, want %v", p, err == nil, want)
+		}
+	}
+	if n != 4 {
+		t.Errorf("removed %d, want 4", n)
 	}
 }
 

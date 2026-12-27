@@ -60,7 +60,7 @@ import (
 //   - Wait gives up on the output pipes probeWaitDelay after the tool is
 //     gone; the tool's group, and every process of the sandbox uid, is
 //     killed after each probe.
-//   - A failed probe is not run again for probeFailureBackoff.
+//   - A failed probe is not run again for probeFailureBackoff (per script).
 //   - At most probeSlots probes run at once.
 //   - probe() is reachable only from a kind: script profile's script. Who
 //     can write one is in docs/script-profiles.md "Threat model": on a LAN
@@ -75,9 +75,9 @@ const probeSlots = 1
 const probeStderrMax = 4096
 
 // probeFailureBackoff is how long a failed probe is answered with its
-// failure instead of running again (a plan is refreshed every 5 s). A
-// configuration change clears it (forgetFailures); a new engine build or
-// a replaced tool is a different key.
+// failure instead of running again (a plan is refreshed every 5 s). An
+// edited script, a new engine build or a replaced tool is a different key
+// (failureKey), so those try again at once.
 const probeFailureBackoff = 5 * time.Minute
 
 // probeFailureMax bounds the failures kept.
@@ -102,10 +102,12 @@ func (h *probeHost) now() time.Time {
 	return time.Now()
 }
 
-// failureKey is a probe's identity for the failure backoff: the tool's
-// listed sha256 is in it, so a re-imported package is a new key.
-func failureKey(engine, build, tool, sha string, args []string) string {
-	b, _ := json.Marshal(append([]string{engine, build, tool, sha}, args...))
+// failureKey is a probe's identity for the failure backoff: the asking
+// script (probeScope), the engine build and the tool's listed sha256 are in
+// it, so an edited script, another active build or a re-imported package
+// is a new key.
+func failureKey(scope, engine, build, tool, sha string, args []string) string {
+	b, _ := json.Marshal(append([]string{scope, engine, build, tool, sha}, args...))
 	return string(b)
 }
 
@@ -146,12 +148,21 @@ func (h *probeHost) noteFailure(key string, err error) {
 	h.failed[key] = probeFailure{at: now, err: err}
 }
 
-// forgetFailures drops every kept failure: the configuration (so maybe a
-// profile script) changed. Scheduler.ApplyConfig calls it.
-func (h *probeHost) forgetFailures() {
-	h.mu.Lock()
-	defer supervise.Unlocked("scheduler", h.mu.Unlock)
-	h.failed = nil
+// probeScopeKey marks a script run's context with the script that runs.
+type probeScopeKey struct{}
+
+// withProbeScope marks ctx with the script source src (runScript), so a
+// failure is kept per script: an edited profile script tries its probes
+// again at once, while a settings change elsewhere keeps the backoff. A
+// new active build is a new key too (the build is in it).
+func withProbeScope(ctx context.Context, src string) context.Context {
+	sum := sha256.Sum256([]byte(src))
+	return context.WithValue(ctx, probeScopeKey{}, hex.EncodeToString(sum[:12]))
+}
+
+func probeScope(ctx context.Context) string {
+	s, _ := ctx.Value(probeScopeKey{}).(string)
+	return s
 }
 
 // Probe runs tool of the engine build on this machine with args (file
@@ -190,7 +201,7 @@ func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args 
 	if mode == probeRefused {
 		return nil, fmt.Errorf("tool %s: probe refused: %s", tool, why)
 	}
-	key := failureKey(engine, build, tool, listed.SHA256, args)
+	key := failureKey(probeScope(ctx), engine, build, tool, listed.SHA256, args)
 	if err := h.recentFailure(key); err != nil {
 		return nil, err
 	}
@@ -246,6 +257,7 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 	env := probeEnv(work)
 	var cmd *exec.Cmd
 	var feed func(bool)
+	var baseline uint64 // sandboxed: the helper's starttime (reapSandboxUID)
 	if mode == probeUnsandboxed {
 		cmd = exec.Command(bin, real...) // no shell: argv as a list
 		cmd.Env = env
@@ -255,8 +267,21 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 			return nil, false, fmt.Errorf("tool %s: sandbox folders: %v", tool, err)
 		}
 		spec.Dir, spec.Path, spec.Args, spec.Env = work, bin, real, env
-		if cmd, feed, err = sb.helperCmd(spec, env); err != nil {
+		var feedSpec func(bool)
+		if cmd, feedSpec, err = sb.helperCmd(spec, env); err != nil {
 			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
+		}
+		feed = func(started bool) {
+			// the helper waits for its spec, so it is alive here: its
+			// starttime is this probe's baseline (unknown: everything of
+			// the uid counts as a stranger, nothing is killed)
+			baseline = ^uint64(0)
+			if started {
+				if t, err := procStartTicks(cmd.Process.Pid); err == nil {
+					baseline = t
+				}
+			}
+			feedSpec(started)
 		}
 	}
 	cmd.Dir = work
@@ -285,8 +310,9 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 	}
 	reapProbeGroup(cmd.Process) // anything the tool left running in its group
 	if mode == probeSandboxed {
-		// and anything that left the group, unless a stranger runs as that uid
-		if err := h.reapSandboxUID(sb, cmd.Process.Pid); err != nil {
+		// and anything of the uid this probe started (also after setsid),
+		// unless a stranger runs as that uid
+		if err := h.reapSandboxUID(sb, baseline); err != nil {
 			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
 		}
 	}

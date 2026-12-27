@@ -71,6 +71,13 @@ func probeHelper() error {
 	if err := setHelperLimits(spec.Limits); err != nil {
 		return err
 	}
+	// The OOM killer picks the tool first, never the scheduler: the memory
+	// cap is per process, so the container's limit is the real bound. Set
+	// while still root (a non-root process cannot lower it later, and the
+	// value is kept across the drop, exec and fork).
+	if err := setOOMScoreAdj(1000); err != nil {
+		return err
+	}
 	if drop {
 		if err := dropPrivileges(spec.UID, spec.GID); err != nil {
 			return err
@@ -105,6 +112,15 @@ func probeHelper() error {
 	argv := append([]string{spec.Path}, spec.Args...)
 	err = unix.Exec(spec.Path, argv, spec.Env)
 	return fmt.Errorf("exec %s: %v", spec.Path, err)
+}
+
+// setOOMScoreAdj writes this process's oom_score_adj (its own /proc file:
+// nothing is opened for the tool).
+func setOOMScoreAdj(v int) error {
+	if err := os.WriteFile("/proc/self/oom_score_adj", []byte(fmt.Sprint(v)), 0); err != nil {
+		return fmt.Errorf("oom_score_adj: %v", err)
+	}
+	return nil
 }
 
 // readHelperSpec reads the spec from fd 3, which must be a pipe.
@@ -146,10 +162,14 @@ func (s probeHelperSpec) validate() error {
 	}
 	l := s.Limits
 	const most = 1 << 50
-	for _, v := range []uint64{l.Data, l.FSize, l.NProc, l.NoFile, l.Stack} {
+	for _, v := range []uint64{l.Data, l.FSize, l.NoFile, l.Stack} {
 		if v == 0 || v > most {
 			return errors.New("limits out of range")
 		}
+	}
+	// nproc 0 (left as it is) only without a uid drop
+	if l.NProc > most || (l.NProc == 0 && s.UID != -1) {
+		return errors.New("limits out of range")
 	}
 	if l.Core != 0 || l.MemLock != 0 || l.MsgQueue != 0 {
 		return errors.New("core, memlock and msgqueue limits must be 0")
@@ -188,12 +208,17 @@ func setHelperLimits(l probeLimits) error {
 		v    uint64
 	}{
 		{"data", unix.RLIMIT_DATA, l.Data}, {"fsize", unix.RLIMIT_FSIZE, l.FSize},
-		{"nproc", unix.RLIMIT_NPROC, l.NProc}, {"nofile", unix.RLIMIT_NOFILE, l.NoFile},
+		{"nofile", unix.RLIMIT_NOFILE, l.NoFile},
 		{"stack", unix.RLIMIT_STACK, l.Stack}, {"core", unix.RLIMIT_CORE, 0},
 		{"memlock", unix.RLIMIT_MEMLOCK, 0}, {"msgqueue", unix.RLIMIT_MSGQUEUE, 0},
 	} {
 		if err := syscall.Setrlimit(r.res, &syscall.Rlimit{Cur: r.v, Max: r.v}); err != nil {
 			return fmt.Errorf("limit %s: %v", r.name, err)
+		}
+	}
+	if l.NProc > 0 { // 0: no uid drop (development), left as it is
+		if err := syscall.Setrlimit(unix.RLIMIT_NPROC, &syscall.Rlimit{Cur: l.NProc, Max: l.NProc}); err != nil {
+			return fmt.Errorf("limit nproc: %v", err)
 		}
 	}
 	return nil

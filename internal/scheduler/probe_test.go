@@ -270,8 +270,8 @@ func TestProbe_RefusedWithoutSandboxOrSwitch(t *testing.T) {
 }
 
 // A failed probe is answered with its failure for probeFailureBackoff
-// without running again; after the backoff, or a configuration change
-// (forgetFailures), it runs again. Other arguments are another probe.
+// without running again; after the backoff, or for another (edited) script,
+// it runs again. Other arguments are another probe.
 func TestProbe_FailureBackoff(t *testing.T) {
 	_, h := probeStore(t, nil, nil)
 	now := time.Now()
@@ -298,9 +298,12 @@ func TestProbe_FailureBackoff(t *testing.T) {
 	if err := probe("fail"); !ranAndFailed(err) {
 		t.Fatalf("after the backoff: %v", err)
 	}
-	h.forgetFailures()
-	if err := probe("fail"); !ranAndFailed(err) {
-		t.Fatalf("after a configuration change: %v", err)
+	if err := probe("fail"); err == nil || !strings.Contains(err.Error(), "not run again") {
+		t.Fatalf("held again after the second failure: %v", err)
+	}
+	// another script (an edited profile) asking the same is another probe
+	if _, err := h.Probe(withProbeScope(ctx, "def plan(req, fleet): pass  # edited"), "toy", "p1", probeToolName(), []string{"fail"}); !ranAndFailed(err) {
+		t.Fatalf("an edited script: %v", err)
 	}
 	// a success is never held back
 	if _, err := h.Probe(ctx, "toy", "p1", probeToolName(), []string{"echo"}); err != nil {

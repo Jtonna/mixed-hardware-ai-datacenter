@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // The probe sandbox (docs/script-profiles.md "What runs on the scheduler
@@ -361,14 +363,29 @@ func protectedPaths(dirs []string) ([]string, error) {
 	return out, nil
 }
 
+// lastCheck is the kept sandbox check, nil before the first.
+func (h *probeHost) lastCheck() *sandboxCheck {
+	h.mu.Lock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
+	return h.check
+}
+
+// keepCheck keeps a sandbox check's answer and says whether it changed
+// from pass to fail or back (or is the first).
+func (h *probeHost) keepCheck(at time.Time, err error) bool {
+	h.mu.Lock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
+	changed := h.check == nil || (h.check.err == nil) != (err == nil)
+	h.check = &sandboxCheck{at: at, err: err}
+	return changed
+}
+
 // checkSandbox has the helper check, as the sandbox uid, that no protected
 // path is writable. The answer is kept for probeCheckEvery. The caller holds
 // a probe slot, so nothing else runs as the sandbox uid meanwhile.
 func (h *probeHost) checkSandbox(ctx context.Context, sb ProbeSandbox, m probeMode) error {
 	now := h.now()
-	h.mu.Lock()
-	c := h.check
-	h.mu.Unlock()
+	c := h.lastCheck()
 	if c != nil && now.Sub(c.at) < probeCheckEvery {
 		return c.err
 	}
@@ -376,11 +393,7 @@ func (h *probeHost) checkSandbox(ctx context.Context, sb ProbeSandbox, m probeMo
 	if ctx.Err() != nil && err != nil {
 		return err // not kept: the run's deadline, not the machine
 	}
-	h.mu.Lock()
-	changed := h.check == nil || (h.check.err == nil) != (err == nil)
-	h.check = &sandboxCheck{at: now, err: err}
-	h.mu.Unlock()
-	if changed {
+	if h.keepCheck(now, err) {
 		if err != nil {
 			sb.Logger.Error("probe refused: the sandbox check failed", "err", err)
 		} else {

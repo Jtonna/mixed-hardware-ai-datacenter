@@ -21,6 +21,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // probe() of a profile script runs a tool of an engine package on the
@@ -111,7 +112,7 @@ func failureKey(engine, build, tool, sha string, args []string) string {
 // recentFailure is the kept failure of key, if it is within its backoff.
 func (h *probeHost) recentFailure(key string) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
 	f, ok := h.failed[key]
 	if !ok {
 		return nil
@@ -127,7 +128,7 @@ func (h *probeHost) recentFailure(key string) error {
 
 func (h *probeHost) noteFailure(key string, err error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
 	if h.failed == nil {
 		h.failed = map[string]probeFailure{}
 	}
@@ -149,8 +150,8 @@ func (h *probeHost) noteFailure(key string, err error) {
 // profile script) changed. Scheduler.ApplyConfig calls it.
 func (h *probeHost) forgetFailures() {
 	h.mu.Lock()
+	defer supervise.Unlocked("scheduler", h.mu.Unlock)
 	h.failed = nil
-	h.mu.Unlock()
 }
 
 // Probe runs tool of the engine build on this machine with args (file

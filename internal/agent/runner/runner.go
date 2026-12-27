@@ -31,6 +31,18 @@ type Spec struct {
 	// OOMScoreAdjust, when not 0, is the process's OOM score adjustment
 	// (systemd: OOMScoreAdjust=; child: /proc/<pid>/oom_score_adj).
 	OOMScoreAdjust int
+
+	// Container runner only (container.go); the systemd and child runners
+	// ignore these. Image is the image by digest, run with Args as its
+	// command; Mounts are bound read-only; Ports are published on BindAddr;
+	// MemoryLimitBytes is the hard memory limit (required, never unlimited);
+	// GPU asks for every Nvidia GPU when the engine has that runtime.
+	Image            string
+	Mounts           []string
+	Ports            []int
+	BindAddr         string
+	MemoryLimitBytes int64
+	GPU              bool
 }
 
 // Exit is how a process ended.
@@ -38,6 +50,9 @@ type Exit struct {
 	Known  bool   // false when the status could not be learned
 	Code   int    // exit code; 128+n when killed by signal n
 	Signal string // signal name without "SIG" when killed by a signal, else ""
+	// OOM is true when the runner itself knows the process was killed for
+	// memory (a container over its limit).
+	OOM bool
 }
 
 // Proc is one running (or finished) process.
@@ -64,7 +79,7 @@ type Runner interface {
 	// Stop stops a unit by name, whether or not this process started it
 	// (used for exporter units left by a previous agent).
 	Stop(ctx context.Context, unit string) error
-	// Kind is "systemd" or "child".
+	// Kind is "systemd", "child" or "container".
 	Kind() string
 	// Survives reports whether processes outlive the agent (systemd).
 	Survives() bool

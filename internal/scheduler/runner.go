@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
@@ -29,10 +30,10 @@ type Options struct {
 	// RecoveryPoster sends recovery requests to the fleet manager; default
 	// HTTPRecoveryPoster. Used only when recovery.enabled.
 	RecoveryPoster RecoveryPoster
-	Launcher       instance.Launcher      // children (instance.ProcessLauncher)
-	Needs          NeedProvider           // default &ConfigNeeds{Cfg: cfg}
-	Build          *instance.BuildOptions // default instance.OptionsFromConfig(cfg)
-	Logger         *slog.Logger           // default slog.Default()
+	Launcher       instance.Launcher    // children (instance.ProcessLauncher)
+	Needs          NeedProvider         // default &ConfigNeeds{Cfg: cfg}
+	Build          *engine.BuildOptions // default instance.OptionsFromConfig(cfg)
+	Logger         *slog.Logger         // default slog.Default()
 	// History receives the safety and lifecycle events (design 9.1); nil drops
 	// them. Record must never block.
 	History HistorySink
@@ -64,7 +65,9 @@ type Options struct {
 	// build is only LlamaBuild.
 	HostBuild func(ctx context.Context) (string, error)
 	// ReadSlotCtx reads a ready llama server's context per slot (/props)
-	// after every load (realctx.go); default instance.ReadSlotCtx.
+	// after every load (realctx.go), in place of the reader of the
+	// profile's engine (engine.Engine SlotCtxReader); nil: the engine's.
+	// A profile whose engine has no reader is never read.
 	ReadSlotCtx func(ctx context.Context, addr, key string) (int, error)
 	// LocalMemory reads the scheduler machine's available memory in MiB
 	// (MemAvailable), sampled every localMemEvery by Run; a change of
@@ -160,9 +163,6 @@ type UpstreamPlacement struct {
 func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if cfg == nil || o.View == nil || o.Prober == nil || o.Launcher == nil {
 		return nil, errors.New("scheduler: config, View, Prober and Launcher are required")
-	}
-	if o.ReadSlotCtx == nil {
-		o.ReadSlotCtx = instance.ReadSlotCtx
 	}
 	if o.Clock == nil {
 		o.Clock = RealClock{}
@@ -494,11 +494,15 @@ func (s *Scheduler) startChild(ctx context.Context, ef effStart, st *startState)
 		}()
 		cancel()
 		s.post(context.Background(), evHealthy{iid: ef.iid, err: err})
-		if err == nil && ef.spec.HealthPath != "" && ef.spec.HealthPath != "/health" {
-			return // a command profile: no model server context
+		if err == nil && ef.slotCtx == nil {
+			return // the engine reads no context for this profile (a command profile with its own check_endpoint)
 		}
 		if err == nil {
-			n, perr := s.opts.ReadSlotCtx(ctx, instance.AddrOf(ch), instance.APIKeyOf(ch))
+			read := ef.slotCtx
+			if s.opts.ReadSlotCtx != nil {
+				read = s.opts.ReadSlotCtx
+			}
+			n, perr := read(ctx, instance.AddrOf(ch), instance.APIKeyOf(ch))
 			s.post(context.Background(), evServedCtx{iid: ef.iid, ctx: n, err: perr})
 		}
 	}, func(p any) {

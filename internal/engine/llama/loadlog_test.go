@@ -1,13 +1,12 @@
-package instance
+package llama
 
 import (
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 )
 
 // Real-format lines at llama.cpp 330f0189 (see loadlog.go for source lines).
@@ -48,7 +47,7 @@ func TestLoadLogSample(t *testing.T) {
 		"RPC0[192.0.2.3:50052]": {3000.25, 150, 90},
 		"CUDA0":                 {1000, 50, 266},
 	}
-	got := map[string]DeviceMem{}
+	got := map[string]engine.DeviceMem{}
 	for _, d := range s.Devices {
 		got[d.Name] = d
 	}
@@ -119,163 +118,13 @@ func TestLoadLogSnapshotIsACopy(t *testing.T) {
 	}
 }
 
-func TestLineWriterSplitsAnywhere(t *testing.T) {
-	text := sampleLoadLog
-	for chunk := 1; chunk <= 40; chunk += 3 {
-		var lines []string
-		w := NewLineWriter(func(s string) { lines = append(lines, s) })
-		for i := 0; i < len(text); i += chunk {
-			end := i + chunk
-			if end > len(text) {
-				end = len(text)
-			}
-			w.Write([]byte(text[i:end]))
-		}
-		w.Close()
-		want := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-		if strings.Join(lines, "|") != strings.Join(want, "|") {
-			t.Fatalf("chunk %d: got %d lines, want %d", chunk, len(lines), len(want))
-		}
-	}
-}
-
-func TestLineWriterCRLFAndPartialTail(t *testing.T) {
-	var lines []string
-	w := NewLineWriter(func(s string) { lines = append(lines, s) })
-	w.Write([]byte("one\r\ntwo\r\nthr"))
-	if len(lines) != 2 || lines[0] != "one" || lines[1] != "two" {
-		t.Fatalf("lines = %q", lines)
-	}
-	w.Close()
-	if len(lines) != 3 || lines[2] != "thr" {
-		t.Fatalf("after close lines = %q", lines)
-	}
-	w.Close() // idempotent
-	if len(lines) != 3 {
-		t.Fatalf("double close emitted: %q", lines)
-	}
-}
-
-func TestLineWriterBoundsLongLines(t *testing.T) {
-	var lines []string
-	w := NewLineWriter(func(s string) { lines = append(lines, s) })
-	w.Write([]byte(strings.Repeat("a", 3*maxLineBytes) + "\nok\n"))
-	if len(lines) != 2 || len(lines[0]) > maxLineBytes || lines[1] != "ok" {
-		t.Fatalf("got %d lines, first len %d", len(lines), len(lines[0]))
-	}
-}
-
-// stdout and stderr feed one LoadLog through separate writers, concurrently.
-func TestLoadLogInterleavedStreams(t *testing.T) {
-	l := NewLoadLog()
-	var wg sync.WaitGroup
-	for s := 0; s < 4; s++ {
-		wg.Add(1)
-		go func(s int) {
-			defer wg.Done()
-			w := NewLineWriter(l.Feed)
-			for i := 0; i < 200; i++ {
-				fmt.Fprintf(w, "noise %d\nllama_kv_cache: CUDA0 KV buffer size = 1.00 MiB\n", i)
-			}
-			w.Close()
-		}(s)
-	}
-	wg.Wait()
-	if got := l.Snapshot().Devices[0].KVMiB; !near(got, 800) {
-		t.Fatalf("KV = %v want 800", got)
-	}
-}
-
-// readFixture feeds a testdata log through a LineWriter in odd-sized chunks,
-// as a child's pipe would deliver it.
-func readFixture(t *testing.T, name string) LoadStats {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := NewLoadLog()
-	w := NewLineWriter(l.Feed)
-	for len(b) > 0 {
-		n := min(37, len(b))
-		w.Write(b[:n])
-		b = b[n:]
-	}
-	w.Close()
-	return l.Snapshot()
-}
-
-func devByName(s LoadStats, name string) (DeviceMem, bool) {
+func devByName(s engine.LoadStats, name string) (engine.DeviceMem, bool) {
 	for _, d := range s.Devices {
 		if d.Name == name {
 			return d, true
 		}
 	}
-	return DeviceMem{}, false
-}
-
-// Real lines (with llama.cpp's "0.01.119.248 I " prefix) from the first
-// hardware test, run with -lv 4.
-func TestLoadLogRealFixturesWithTimestampPrefix(t *testing.T) {
-	s := readFixture(t, "llama-lv4-ps5-aw-pool.log")
-	a, ok1 := devByName(s, "RPC0[192.0.2.122:50052]")
-	b, ok2 := devByName(s, "RPC0[192.0.2.3:50052]")
-	c, ok3 := devByName(s, "CPU_Mapped")
-	if !ok1 || !ok2 || !ok3 || !near(a.ModelMiB, 4257.94) || !near(b.ModelMiB, 2518.93) || !c.Host || !near(c.ModelMiB, 540) {
-		t.Fatalf("devices = %+v", s.Devices)
-	}
-	if !near(s.TotalMiB(), 4257.94+2518.93) || !near(s.HostMiB(), 540) {
-		t.Errorf("total %v host %v", s.TotalMiB(), s.HostMiB())
-	}
-
-	s = readFixture(t, "llama-lv4-ps5-single.log")
-	if d, ok := devByName(s, "RPC0[192.0.2.101:50052]"); !ok || !near(d.ModelMiB, 6776.84) {
-		t.Fatalf("devices = %+v", s.Devices)
-	}
-
-	// An OOM tail has no buffer-size lines and must not invent any.
-	if s := readFixture(t, "llama-lv4-local-oom.log"); len(s.Devices) != 0 {
-		t.Fatalf("devices from an error tail: %+v", s.Devices)
-	}
-}
-
-// Model, KV (two sliding-window buffers per device) and compute lines
-// together reproduce the figures /api/status showed for the run.
-func TestLoadLogGemmaTwoDeviceFixture(t *testing.T) {
-	s := readFixture(t, "llama-lv4-gemma-aw-local.log")
-	rpc, _ := devByName(s, "RPC0[192.0.2.3:50052]")
-	cuda, _ := devByName(s, "CUDA0")
-	if !near(rpc.TotalMiB(), 3679.04) || !near(cuda.TotalMiB(), 4151.53) {
-		t.Fatalf("rpc %+v cuda %+v", rpc, cuda)
-	}
-	if !near(s.TotalMiB(), 7830.57) || !near(s.HostMiB(), 540+113.11) {
-		t.Errorf("total %v host %v", s.TotalMiB(), s.HostMiB())
-	}
-}
-
-// At -lv 4 the child prints far more; one endless line without a newline
-// must not grow the buffer, and the ring must stay at its size.
-func TestLineWriterBoundedOnHugeLinesAndRingStaysBounded(t *testing.T) {
-	var got []string
-	w := NewLineWriter(func(s string) { got = append(got, s) })
-	chunk := []byte(strings.Repeat("y", 1<<20))
-	for i := 0; i < 20; i++ { // 20 MiB, no newline
-		w.Write(chunk)
-		if cap(w.buf) > 2*maxLineBytes {
-			t.Fatalf("buffer grew to %d", cap(w.buf))
-		}
-	}
-	w.Write([]byte("\nnext\n"))
-	if len(got) != 2 || len(got[0]) != maxLineBytes || got[1] != "next" {
-		t.Fatalf("got %d lines, first len %d", len(got), len(got[0]))
-	}
-	r := newRing(50)
-	for i := 0; i < 100000; i++ {
-		r.Add(fmt.Sprintf("print_info: line %d", i))
-	}
-	if len(r.Lines()) != 50 || r.Last(1)[0] != "print_info: line 99999" {
-		t.Fatalf("ring = %d lines", len(r.Lines()))
-	}
+	return engine.DeviceMem{}, false
 }
 
 func TestLoadStatsDeviceCountIgnoresHostRows(t *testing.T) {

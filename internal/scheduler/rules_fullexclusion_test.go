@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 )
 
 // Full exclusion: the local node and one remote node in exclude_nodes. These
@@ -35,7 +35,7 @@ func TestFullExclusion_LlamaHostStillStartsLocally(t *testing.T) {
 	if at("--rpc") != "192.0.2.4:50052" || at("--device") != "RPC0" {
 		t.Fatalf("argv %v", argv)
 	}
-	if env := instance.ChildEnvOverrides(*h.inst("m").prof, h.inst("m").placement); len(env) != 1 || env[0] != "CUDA_VISIBLE_DEVICES=" {
+	if env := llama.ChildEnvOverrides(*h.inst("m").prof, h.inst("m").placement); len(env) != 1 || env[0] != "CUDA_VISIBLE_DEVICES=" {
 		t.Fatalf("env %v", env)
 	}
 	// What b alone cannot hold is refused, naming both excluded nodes.

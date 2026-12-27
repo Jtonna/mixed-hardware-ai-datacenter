@@ -155,6 +155,9 @@ const (
 type Profile struct {
 	Name string // profile name, never an alias
 	Kind Kind   // KindLlama or KindCommand
+	// Engine is the profile's engine field as written: "" when it names
+	// none, and the engine is the one its kind implies (engine.NameOf).
+	Engine string `json:",omitempty"`
 
 	Model       string   // llama: file under models_dir
 	Ctx         int      // llama: context per slot

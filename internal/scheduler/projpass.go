@@ -608,7 +608,7 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 	res, err = pr.Project(ctx, ef.argv, ef.env)
 	if fitparams.RefusedJSON(ef.argv, res, err) && ctx.Err() == nil {
 		// a tool of a build before the JSON form refuses --fit-print json:
-		// once more with the text form (instance.FitPrintArgs)
+		// once more with the text form (llama.FitPrintArgs)
 		if text, ok := fitparams.TextArgv(ef.argv); ok {
 			res, err = pr.Project(ctx, text, ef.env)
 			res.TextFallback = true

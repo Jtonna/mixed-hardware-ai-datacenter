@@ -78,7 +78,7 @@ const zonesText = e => ((e.force_nodes || []).length ? 'Forced on ' + e.force_no
 // ---------- the editor (carried over from the classic page) ----------
 
 const LABELS = {
-  kind: 'Kind', model: 'Model file', ctx: 'Context size', parallel: 'Parallel slots', kv_quant: 'KV cache precision', flash_attn: 'Flash attention',
+  kind: 'Kind', engine: 'Engine', model: 'Model file', ctx: 'Context size', parallel: 'Parallel slots', kv_quant: 'KV cache precision', flash_attn: 'Flash attention',
   needs_mib: 'Memory need', allow_tiers: 'Allowed tiers', force_nodes: 'Forced zones', max_nodes: 'Most zones per load', tensor_split: 'Tensor split', extra_args: 'Extra arguments',
   cmd: 'Command', check_endpoint: 'Readiness path', aliases: 'Aliases', ttl: 'Idle time before unload', load_timeout: 'Load timeout',
   stall_timeout: 'Stall timeout', load_stall_timeout: 'Load stall timeout', description: 'Description', display_name: 'Display name',
@@ -131,7 +131,8 @@ export function makeEditor(o) {
   const applicable = (f, kind) => !f.applies_to || f.applies_to === (kind === 'command' ? 'command' : 'llama');
   const PLACEHOLDER = { extra_args: '--rope-scaling yarn', force_nodes: 'Zone name, then Enter', allow_tiers: 'Tier number, then Enter', tensor_split: 'One weight per forced zone, then Enter',
     ttl: 'Same as the ttl setting', stall_timeout: 'Same as the stall_timeout setting', load_stall_timeout: 'Same as the load_stall_timeout setting', load_timeout: 'Worked out from the model size',
-    needs_mib: '0 = estimate from the model file', model: 'for example gemma-4-12b-it-Q4_K_M.gguf', display_name: 'Shown in place of the id; leave empty to show the id' };
+    needs_mib: '0 = estimate from the model file', model: 'for example gemma-4-12b-it-Q4_K_M.gguf', display_name: 'Shown in place of the id; leave empty to show the id',
+    engine: 'Default for this kind (llama/generic)' };
   const fieldDef = f => Object.assign({}, f, { label: LABELS[f.key], type: f.key === 'extra_args' ? 'text' : f.type, placeholder: PLACEHOLDER[f.key],
     description: f.key === 'extra_args' ? f.description + ' One argument per line.' : f.description });
   function collect() {

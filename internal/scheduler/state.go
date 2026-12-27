@@ -11,6 +11,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -19,17 +20,16 @@ import (
 
 // Fixed policy values from the design that are not configurable.
 const (
-	overrideTTL        = 10 * time.Minute // pre-flight override lifetime (7.1)
-	quarantineBase     = 30 * time.Second // 8.4
-	quarantineMax      = 10 * time.Minute
-	backoffBase        = 60 * time.Second // 8.4
-	backoffMax         = 10 * time.Minute
-	nodeLossAfter      = 30 * time.Second // 8.4
-	staleRecheck       = time.Second      // re-read the view this often while it is stale
-	fetchRetryMin      = time.Second      // least delay before re-fetching a node whose fetch failed
-	failureTailLines   = 40               // child output lines in a 502
-	maxPassesPerStep   = 16
-	defaultHealthCheck = "/health"
+	overrideTTL      = 10 * time.Minute // pre-flight override lifetime (7.1)
+	quarantineBase   = 30 * time.Second // 8.4
+	quarantineMax    = 10 * time.Minute
+	backoffBase      = 60 * time.Second // 8.4
+	backoffMax       = 10 * time.Minute
+	nodeLossAfter    = 30 * time.Second // 8.4
+	staleRecheck     = time.Second      // re-read the view this often while it is stale
+	fetchRetryMin    = time.Second      // least delay before re-fetching a node whose fetch failed
+	failureTailLines = 40               // child output lines in a 502
+	maxPassesPerStep = 16
 )
 
 type instState int
@@ -455,7 +455,7 @@ type schedCore struct {
 	clock Clock
 	view  fleet.View
 	needs NeedProvider
-	build instance.BuildOptions
+	build engine.BuildOptions
 	log   *slog.Logger
 	// agents: membership is agents (a WorkerLauncher is set): worker launches
 	// replace the pre-flight, node loss acts at once, recovery requests are off.
@@ -557,7 +557,7 @@ type schedCore struct {
 	pre prewarmState
 }
 
-func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build instance.BuildOptions, log *slog.Logger) *schedCore {
+func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {
 	if log == nil {
 		log = slog.Default()
 	}

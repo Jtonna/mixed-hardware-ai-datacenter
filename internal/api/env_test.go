@@ -14,6 +14,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
@@ -100,7 +101,7 @@ func (c *fakeChild) WaitHealthy(ctx context.Context) error {
 }
 func (c *fakeChild) Exited() <-chan instance.ExitStatus { return c.exited }
 func (c *fakeChild) Tail(int) []string                  { return nil }
-func (c *fakeChild) Load() instance.LoadStats           { return instance.LoadStats{} }
+func (c *fakeChild) Load() engine.LoadStats             { return engine.LoadStats{} }
 func (c *fakeChild) Stop(instance.StopMode) {
 	if c.l != nil && !c.l.exits() {
 		return

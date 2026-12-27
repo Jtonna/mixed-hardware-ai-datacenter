@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // shares is reservedShares of profile name on its forced placement.
@@ -70,7 +69,7 @@ func TestProjectionRank_PeakAboveTheProjectionCountsWhole(t *testing.T) {
 	h.cfg.Defaults.FillReserveKiBPerToken = 8
 	h.c.putProjection(h.keyedRow("loop", loopFits))
 	p, pl := h.cfg.Profiles["loop"], h.forcedPlacement("loop")
-	fr := instance.SplitFractions(*p, pl)
+	fr := splitFractionsOf(*p, pl)
 	l := &learnedNeed{TotalMiB: 15000, key: needKeyOf(p), devices: 2, build: projBuild, placement: []core.NodeID{"a", "b"}, split: fr,
 		deviceOrder: h.c.deviceOrderOf(p, pl),
 		Nodes:       []learnedNode{{ID: "a", Fraction: fr[0], MiB: 3000, PeakMiB: 3000}, {ID: "b", Fraction: fr[1], MiB: 13000, PeakMiB: 13000}}}

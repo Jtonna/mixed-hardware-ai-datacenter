@@ -33,6 +33,23 @@ An agent release. The scheduler's wire and tables do not change from this releas
 - Before the real runs: `switch.sh --dry-run` (or `DRY_RUN=1`) on the scheduler machine checks the staged folder's sums and prints the override and every command it would run, changing nothing (exit 1 when a check fails); `docker-agent-update.sh --dry-run` on one Docker node runs only reads over ssh and prints the mkdir, the copy and the remote script.
 - Check: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release, programs_ready}'` shows 0.1.13 everywhere and `programs_ready: true`; `GET /api/system` shows `programs` served with release 0.1.13 and no error.
 - **The way back for a bare node** (0.1.13 to 0.1.12): agents never downgrade by themselves. `deploy/agent/potluck-agent-downgrade --binary <0.1.12 agent> --release 0.1.12 [--sha256 <sum>] [--set-potluck <0.1.12 Potluck>] [--dry-run]`, as root on the node: refuses while a launch unit is active, and on a RAM-only node's transient unit (it prints what to do there); stops the agent, keeps the current binary as `.pre-downgrade`, installs the given one, removes the `update-attempt` markers, starts it and checks its version. Tested in a container with a stand-in systemctl; not tested under real systemd or on a RAM-only root.
+## 0.1.12 scheduler (v116.10) — engine package store and profile script runtime (not wired into loads)
+
+- Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.9 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.9 (f4f1967) plus #17. Nothing here changes how a model loads.
+- #17: `internal/enginestore`, an on-disk store of engine packages (`<store>/<engine>/<build>/engine.json` plus its files) with strict validation (sha256 of every listed file, container images by digest only, no path escapes, no unlisted files, no symlinks). The store is `LLM_SCHEDULER_ENGINES_DIR`, default `<data-dir>/engines`; a missing or empty store is normal and a broken package is skipped and reported, never a start-up failure. Start-up only reads the folder (and clears leftover `.staging-*` folders inside it); it does not create it.
+- New routes: `GET /api/engines` (observe; an empty list on an empty store), `POST /api/engines/{engine}/active` (settings, audited; 404 for an unknown engine), `GET /api/pool/engines/{engine}/{build}/manifest` and `.../files/{platform}/{path}` (agents class, like `/api/pool/programs`; 404 for an unknown engine).
+- #17: `internal/script`, a Starlark runtime for profile scripts (`Run`, `Check`, built-ins, plan validation, step and time limits). Nothing calls it in this release. New dependency `go.starlark.net`.
+- UI: the shared form builder gives every nullable choice field an empty first option ("Not set", or the field's placeholder), chosen while the value is unset. The profile editor's Engine field shows "Default for this kind (llama/generic)" when no `engine` is set (v116.9 showed "llama", also on command profiles).
+- Live image: `llm-scheduler:v116.10-<commit of this entry>` with `programs/0.1.12` unchanged. Going back: `llm-scheduler:v116.9-f4f1967` with `programs/0.1.12-pre-v116.10` and `data.bak-pre-v116.10`. v116.9 ignores `<data-dir>/engines` and its `.active.json`.
+
+## 0.1.12 scheduler (v116.9) — engine seam
+
+- Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.8 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.8 (fbfef90) plus #16.
+- #16: the llama and command code sit behind an engine seam (`internal/engine`: `llama`, `generic`). A refactor: the same command lines, plans and placements as v116.8; the live config export is byte-identical before and after (sha256 0d625d1f).
+- Profiles have an optional `engine` field (`llama` for kind llama, `generic` for kind command; empty means the kind's engine). An unknown engine, or one that does not run the profile's kind, is refused. The profile editor shows it as "Engine".
+- `build`, `files` and `options` are refused ("not supported yet (no engine reads it in this release)") until a release reads them, so no stored profile carries a field an older release does not know.
+- Reload note: changing a profile from no `engine` to an explicit `engine: llama` is a profile change. A loaded instance of it is reported stale and reloads (`internal/scheduler/reconfig.go`), although the command line stays the same. Set it while the profile is unloaded, or expect one reload.
+- Live image: `llm-scheduler:v116.9-<commit of this entry>` with `programs/0.1.12` unchanged. Going back: `llm-scheduler:v116.8-fbfef90` with `programs/0.1.12-pre-v116.9` and `data.bak-pre-v116.9`. v116.8 opens a stored profile with an `engine` field and drops the field (it reads stored documents tolerantly).
 
 ## 0.1.12 scheduler (v116.8) — new repo name, second-model-file aliases, Requests column fix
 
@@ -41,6 +58,8 @@ An agent release. The scheduler's wire and tables do not change from this releas
 - #12: Go module path `github.com/Jtonna/mixed-hardware-ai-datacenter` (was the old repo name). Imports only; no code path changes.
 - #13: llamaflags catches the llama fork's own spellings of the options that load a second model file: `--spec-draft-model`, `--spec-draft-hf`, and the `--fim-qwen-7b-spec` / `--fim-qwen-14b-spec` presets (they set a draft model). A profile using one now queues with "extra_args load a second model file" like the other spellings, instead of getting a projection without the draft's memory. No live profile uses these spellings.
 - #14: Requests page: the headers wrap in a narrow card so the Client column stays inside the card at 1280 (CSS only).
+
+## 0.1.12 scheduler (v116.7) — per-profile node cap (max_nodes)
 
 - No agent, wire, table or llama change; llama stays as served with v116.6 (bec9b8e). Built on v116.6 (390a09c, the probe bind-address fix).
 - New optional profile field `max_nodes` (llama only, an int of at least 1; not set = no cap of its own, the setting `max_pool` alone). It is the most nodes one load of the profile may use, **every node of the placement counted: the node that hosts the llama-server and every RPC worker**. The scheduler's machine hosting a load is not a node and is not counted.

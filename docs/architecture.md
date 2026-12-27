@@ -68,7 +68,9 @@ flowchart TB
 | `internal/scheduler` | The state machine: instances, the queue, claims, eviction, timers, failure rules. |
 | `internal/placer` | Pure functions: place a model, plan an eviction, or say why neither works. |
 | `internal/estimate`, `internal/gguf` | Read the model file header and estimate the memory need. |
-| `internal/instance` | Builds the `llama-server` command line, starts, health-checks and stops one child, follows its load; `RemoteChild` stands for a host running on a node. |
+| `internal/engine` | The engine seam: the `Engine` interface and its registry. A profile's engine (its `engine` field, else the one its kind implies) gives the scheduler the command line, environment, readiness path, context check and load-log reader; an engine that splits a model (`Splitter`) also gives the tensor split, device order, host launch args and memory projection. |
+| `internal/engine/llama`, `internal/engine/generic` | The built-in engines: llama.cpp (`kind: llama`) and a fixed command (`kind: command`). `internal/engine/builtin` registers both. |
+| `internal/instance` | Starts, health-checks and stops one child with the argv its engine built, follows its load with the engine's reader; `RemoteChild` stands for a host running on a node. |
 | `internal/pool` | Agent membership: the registry of agents, the node view the scheduler reads, worker launches and host launches. The machines of earlier runs are read back from the event history at start (`known.go`). |
 | `internal/release` | Loads and verifies the program release handed out to agents. |
 | `internal/needstore` | Keeps learned memory needs in the database across restarts. |

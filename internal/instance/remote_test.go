@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 )
 
 type stopRec struct {
@@ -18,6 +18,7 @@ type stopRec struct {
 }
 
 func (s *stopRec) stop(m StopMode) { s.mu.Lock(); s.modes = append(s.modes, m); s.mu.Unlock() }
+
 func (s *stopRec) got() []StopMode { s.mu.Lock(); defer s.mu.Unlock(); return slices.Clone(s.modes) }
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
@@ -32,7 +33,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 }
 
 func TestRemoteChildAddressKeyAndLog(t *testing.T) {
-	c := NewRemoteChild("192.0.2.11:50061", []string{"llama-server", "--port", "50061"}, "k0123456789abcdef", func(StopMode) {}, nil)
+	c := NewRemoteChild("192.0.2.11:50061", []string{"llama-server", "--port", "50061"}, "k0123456789abcdef", func(StopMode) {}, nil, llama.NewLoadLog())
 	if AddrOf(c) != "192.0.2.11:50061" || c.Port() != 50061 || c.PID() != 0 || APIKeyOf(c) != "k0123456789abcdef" {
 		t.Fatal(AddrOf(c), c.Port(), c.PID(), APIKeyOf(c))
 	}
@@ -58,7 +59,7 @@ func TestRemoteChildHealth(t *testing.T) {
 		c := NewRemoteChild("192.0.2.11:50061", nil, "", func(StopMode) {}, func(_ context.Context, url string) error {
 			asked = append(asked, url)
 			return nil
-		})
+		}, nil)
 		go c.SetReady()
 		if err := c.WaitHealthy(context.Background()); err != nil {
 			t.Fatal(err)
@@ -69,7 +70,7 @@ func TestRemoteChildHealth(t *testing.T) {
 	})
 	t.Run("ready but not reachable from the scheduler", func(t *testing.T) {
 		var s stopRec
-		c := NewRemoteChild("192.0.2.11:50061", nil, "", s.stop, func(context.Context, string) error { return errors.New("connection refused") })
+		c := NewRemoteChild("192.0.2.11:50061", nil, "", s.stop, func(context.Context, string) error { return errors.New("connection refused") }, nil)
 		c.HealthTries, c.HealthEvery = 3, time.Millisecond
 		c.SetReady()
 		err := c.WaitHealthy(context.Background())
@@ -87,7 +88,7 @@ func TestRemoteChildHealth(t *testing.T) {
 		}
 	})
 	t.Run("exits before ready", func(t *testing.T) {
-		c := NewRemoteChild("192.0.2.11:50061", nil, "", func(StopMode) {}, nil)
+		c := NewRemoteChild("192.0.2.11:50061", nil, "", func(StopMode) {}, nil, nil)
 		go c.Finish(ExitStatus{Code: 1, Reason: "crashed: segfault"})
 		err := c.WaitHealthy(context.Background())
 		if !errors.Is(err, ErrChildExited) || !strings.Contains(err.Error(), "crashed: segfault") {
@@ -102,7 +103,7 @@ func TestRemoteChildHealth(t *testing.T) {
 		}
 	})
 	t.Run("context ends", func(t *testing.T) {
-		c := NewRemoteChild("192.0.2.11:50061", nil, "", func(StopMode) {}, nil)
+		c := NewRemoteChild("192.0.2.11:50061", nil, "", func(StopMode) {}, nil, nil)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if err := c.WaitHealthy(ctx); !errors.Is(err, context.Canceled) {
@@ -113,7 +114,7 @@ func TestRemoteChildHealth(t *testing.T) {
 
 func TestRemoteChildStop(t *testing.T) {
 	var s stopRec
-	c := NewRemoteChild("192.0.2.11:50061", nil, "", s.stop, nil)
+	c := NewRemoteChild("192.0.2.11:50061", nil, "", s.stop, nil, nil)
 	c.Stop(StopGraceful)
 	c.Stop(StopGraceful) // repeated: nothing more
 	c.Stop(StopKill)     // escalates
@@ -133,44 +134,5 @@ func TestRemoteChildStop(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if len(s.got()) != 2 {
 		t.Fatal(s.got())
-	}
-}
-
-// The host launch's extra_args are BuildArgs' own flags without what depends
-// on where the program runs (design 8.1 item 5): the agent adds --host,
-// --port, the model, the context, --rpc, --device and --tensor-split; a host
-// on a node has no prompt cache in RAM and may load without mmap.
-func TestHostLaunchArgsMatchTheServerCommand(t *testing.T) {
-	p := core.Profile{Name: "x", Kind: core.KindLlama, Model: "m.gguf", Ctx: 8192, Parallel: 2, KVQuant: "q8_0", FlashAttn: true,
-		ExtraArgs: []string{"--temp", "0.7"}}
-	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 1000}, {ID: "b", Addr: "192.0.2.13:50052", BudgetMiB: 1000}}}
-	full, err := BuildArgs(p, pl, 9000, BuildOptions{ServerBin: "llama-server", ModelsDir: "/models", CacheRAMMiB: 2048, CtxCheckpoints: 32})
-	if err != nil {
-		t.Fatal(err)
-	}
-	placed := map[string]bool{"--host": true, "--port": true, "--model": true, "--ctx-size": true, "--parallel": true,
-		"--rpc": true, "--device": true, "--tensor-split": true}
-	var rest []string
-	for i := 1; i < len(full); i++ {
-		if placed[full[i]] {
-			i++
-			continue
-		}
-		rest = append(rest, full[i])
-	}
-	i := slices.Index(rest, "--cache-ram")
-	rest[i+1] = "0"
-	if got := HostLaunchArgs(p, HostOptions{CtxCheckpoints: 32}); !slices.Equal(got, rest) {
-		t.Fatalf("\n got %v\nwant %v", got, rest)
-	}
-	withNoMmap := HostLaunchArgs(p, HostOptions{NoMmap: true, CtxCheckpoints: 32})
-	if slices.Index(withNoMmap, "--no-mmap") < 0 || len(withNoMmap) != len(rest)+1 {
-		t.Fatal(withNoMmap)
-	}
-	// None of the agent's own flags.
-	for _, a := range withNoMmap {
-		if placed[a] || a == "-m" || a == "-c" || a == "--api-key" {
-			t.Fatal(a)
-		}
 	}
 }

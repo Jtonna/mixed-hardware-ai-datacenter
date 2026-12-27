@@ -1,4 +1,4 @@
-package instance
+package llama_test
 
 import (
 	"slices"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // hostPart is what a launch line says about the host process's own memory:
@@ -31,12 +33,12 @@ func TestHostMemoryArgs_BothPathsAlike(t *testing.T) {
 	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 1000}}}
 	for _, tc := range []struct{ server, node, ckpt int }{{2048, 0, 32}, {0, 0, 0}, {1024, 1024, 3}, {2048, 512, 1}} {
 		cfg := &config.Config{Defaults: config.Defaults{ServerBin: "llama-server", CacheRAMMiB: tc.server, NodeHostCacheRAMMiB: tc.node, CtxCheckpoints: tc.ckpt}, ModelsDir: "/models"}
-		full, err := BuildArgs(p, pl, 9000, OptionsFromConfig(cfg))
+		full, err := llama.BuildArgs(p, pl, 9000, instance.OptionsFromConfig(cfg))
 		if err != nil {
 			t.Fatal(err)
 		}
-		host := HostLaunchArgs(p, HostOptionsFromConfig(cfg))
-		want := func(cache int) []string { return HostMemoryArgs(cache, tc.ckpt) }
+		host := llama.HostLaunchArgs(p, instance.HostOptionsFromConfig(cfg))
+		want := func(cache int) []string { return llama.HostMemoryArgs(cache, tc.ckpt) }
 		if got := hostPart(full); !slices.Equal(got, want(tc.server)) {
 			t.Errorf("%+v: scheduler's launch %v, want %v", tc, got, want(tc.server))
 		}
@@ -45,7 +47,7 @@ func TestHostMemoryArgs_BothPathsAlike(t *testing.T) {
 		}
 		if tc.server == tc.node { // the same values: the shared part is the same, word for word
 			from := slices.Index(full, "--jinja")
-			if !slices.Equal(full[from:from+len(profileHead(tc.server, tc.ckpt))], host[4:4+len(profileHead(tc.node, tc.ckpt))]) {
+			if !slices.Equal(full[from:from+len(llama.ProfileHead(tc.server, tc.ckpt))], host[4:4+len(llama.ProfileHead(tc.node, tc.ckpt))]) {
 				t.Errorf("%+v: heads differ: %v / %v", tc, full, host)
 			}
 		}
@@ -60,7 +62,7 @@ func TestHostMemoryArgs_GoldenDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := core.Profile{Name: "x", Kind: core.KindLlama, Model: "m.gguf", Ctx: 7936, Parallel: 1, KVQuant: "f16"}
-	server, err := BuildArgs(p, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 9000}}}, 9000, OptionsFromConfig(cfg))
+	server, err := llama.BuildArgs(p, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 9000}}}, 9000, instance.OptionsFromConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestHostMemoryArgs_GoldenDefaults(t *testing.T) {
 	if !slices.Equal(server, wantServer) {
 		t.Errorf("host on the scheduler's machine:\n got %v\nwant %v", server, wantServer)
 	}
-	node := HostLaunchArgs(p, HostOptionsFromConfig(cfg))
+	node := llama.HostLaunchArgs(p, instance.HostOptionsFromConfig(cfg))
 	wantNode := []string{"--n-gpu-layers", "999", "--fit", "off", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "32", "-lv", "4",
 		"--checkpoint-near-min-step", "2048", "--ctx-checkpoints-device", "2"}
 	if !slices.Equal(node, wantNode) {
@@ -100,7 +102,7 @@ func TestHostMemoryArgs_ProfileFlagsReplaceTheCluster(t *testing.T) {
 		{"--ctx-checkpoints=3 --temp 0.7", "--cache-ram 2048 --ctx-checkpoints 32", "--cache-ram 0 --ctx-checkpoints 32"},
 	} {
 		p := core.Profile{Name: "x", Kind: core.KindLlama, Model: "m.gguf", Ctx: 8192, Parallel: 1, KVQuant: "f16", ExtraArgs: strings.Fields(c.extra)}
-		full, err := BuildArgs(p, pl, 1, OptionsFromConfig(cfg))
+		full, err := llama.BuildArgs(p, pl, 1, instance.OptionsFromConfig(cfg))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +111,7 @@ func TestHostMemoryArgs_ProfileFlagsReplaceTheCluster(t *testing.T) {
 			t.Errorf("%q on the scheduler's machine:\n got %s\nwant %s", c.extra, got, want)
 		}
 		want = "--n-gpu-layers 999 --fit off --jinja " + c.node + " -lv 4 --temp 0.7"
-		if got := strings.Join(HostLaunchArgs(p, HostOptionsFromConfig(cfg)), " "); got != want {
+		if got := strings.Join(llama.HostLaunchArgs(p, instance.HostOptionsFromConfig(cfg)), " "); got != want {
 			t.Errorf("%q on a node:\n got %s\nwant %s", c.extra, got, want)
 		}
 	}
@@ -122,7 +124,7 @@ func TestHostMemoryArgs_StoredHostFlagsAllDropped(t *testing.T) {
 	p := core.Profile{Name: "x", Kind: core.KindLlama, Model: "m.gguf", Ctx: 8192, Parallel: 1, KVQuant: "f16",
 		ExtraArgs: []string{"--temp", "0.7", "--ctx_checkpoints", "3", "-cram", "0", "--cache_ram", "256", "--cache-ram=1", "--swa-checkpoints", "2", "--no-webui"}}
 	cfg := &config.Config{Defaults: config.Defaults{ServerBin: "s", CacheRAMMiB: 2048, NodeHostCacheRAMMiB: 0, CtxCheckpoints: 32}, ModelsDir: "/models"}
-	full, err := BuildArgs(p, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 1}}}, 1, OptionsFromConfig(cfg))
+	full, err := llama.BuildArgs(p, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.12:50052", BudgetMiB: 1}}}, 1, instance.OptionsFromConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +133,7 @@ func TestHostMemoryArgs_StoredHostFlagsAllDropped(t *testing.T) {
 		t.Errorf("scheduler's machine:\n got %s\nwant %s", got, want)
 	}
 	want = "--n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --temp 0.7 --no-webui"
-	if got := strings.Join(HostLaunchArgs(p, HostOptionsFromConfig(cfg)), " "); got != want {
+	if got := strings.Join(llama.HostLaunchArgs(p, instance.HostOptionsFromConfig(cfg)), " "); got != want {
 		t.Errorf("node:\n got %s\nwant %s", got, want)
 	}
 }

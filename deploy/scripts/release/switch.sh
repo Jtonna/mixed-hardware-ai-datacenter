@@ -6,16 +6,24 @@
 # data/ as data.bak-pre-<tag>.
 #
 #   usage: switch.sh <old image> <new image> <staged release folder> <tag>
-#   e.g.   switch.sh llm-scheduler:v109.4-0c6cfe2 llm-scheduler:v110-abc1234 ~/potluck-build-v110-abc1234.out/programs/0.1.12 v110
+#   e.g.   switch.sh llm-scheduler:v109.4-0c6cfe2 llm-scheduler:v110-abc1234 ~/potluck-build-v110-abc1234.out/programs/0.1.13 v110
 #
-# Going back (nothing loaded or queued): stop potluck, move <release> aside
-# and <release>-pre-<tag> back, restore the .pre-<tag> override, start.
+# A staged folder of a release that has no folder in programs/ yet (0.1.13 over
+# a served 0.1.12) is put in place beside the others: the served folders stay
+# as they are, and nothing is set aside. Going back then: stop potluck,
+# restore the .pre-<tag> override (the old image reads its own, unchanged
+# folder), start, and remove programs/<release> only when it should not stay.
+#
+# Going back when the folder was replaced (nothing loaded or queued): stop
+# potluck, move <release> aside and <release>-pre-<tag> back, restore the
+# .pre-<tag> override, start.
 #
 # env: POTLUCK_ROOT (default /srv/potluck), LIVE (default http://127.0.0.1:3122).
 set -u
 OLD=${1:?old image}; NEW=${2:?new image}; STAGED=${3:?staged release folder}; TAG=${4:?tag}
 ROOT=${POTLUCK_ROOT:-/srv/potluck}; H=${LIVE:-http://127.0.0.1:3122}; P=$ROOT/programs
 REL=$(basename "$STAGED")
+[ "$(jq -r .release "$STAGED/release.json")" = "$REL" ] || { echo "$STAGED/release.json does not name release $REL: stop"; exit 1; }
 date -u +"precheck %FT%TZ"
 docker image inspect "$OLD" --format "way-back image ok {{.Id}}" || { echo "NO WAY-BACK IMAGE: stop"; exit 1; }
 docker image inspect "$NEW" --format "new image ok {{.Id}}" || exit 1
@@ -31,7 +39,9 @@ for d in "$P/$REL.next"/*/; do (cd "$d" && sha256sum -c --quiet SHA256SUMS) || {
 cp docker-compose.override.yml "docker-compose.override.yml.pre-$TAG"
 date -u +"stop %FT%TZ"; docker compose stop potluck </dev/null
 cp -a "$ROOT/data" "$ROOT/data.bak-pre-$TAG" && du -sh "$ROOT/data.bak-pre-$TAG"
-mv "$P/$REL" "$P/$REL-pre-$TAG" && mv "$P/$REL.next" "$P/$REL"
+if [ -e "$P/$REL" ]; then mv "$P/$REL" "$P/$REL-pre-$TAG" && mv "$P/$REL.next" "$P/$REL"
+else echo "no $P/$REL yet: new release folder, the other release folders stay"; mv "$P/$REL.next" "$P/$REL"; fi
+[ -d "$P/$REL" ] && [ ! -e "$P/$REL.next" ] || { echo "release folder not in place (potluck is STOPPED, start it by hand): stop"; exit 1; }
 sed -i "s#image: $OLD#image: $NEW#" docker-compose.override.yml; grep -n "image: llm-scheduler" docker-compose.override.yml
 docker compose up -d potluck </dev/null
 date -u +"SWITCH %FT%TZ"

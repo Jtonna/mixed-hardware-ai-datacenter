@@ -5,11 +5,17 @@
 # container is kept, stopped, with restart "no".
 #
 #   usage: docker-agent-update.sh <ssh target> <agent binary> <image tag>
-#   e.g.   docker-agent-update.sh admin@192.0.2.4 ~/potluck-build-v110-abc1234.out/potluck-agent-linux-amd64 0.1.12-abc1234
+#   e.g.   docker-agent-update.sh admin@192.0.2.4 ~/potluck-build-v110-abc1234.out/potluck-agent-linux-amd64 0.1.13-abc1234
 #
 # The node must have ~/potluck-agent-run-<release>.sh, the `docker run` of its
 # agent with the image potluck-agent:<release> (as potluck-agent-setup --docker
-# runs it). Refuses when the container runs anything besides the agent and its
+# runs it). When the new binary is of a new release (0.1.12 -> 0.1.13) the node
+# has the script of the release it runs, not of the new one: say which with
+#   FROM_REL=0.1.12 docker-agent-update.sh ...
+# and the script ~/potluck-agent-run-<FROM_REL>.sh is the template (its image
+# tag becomes <image tag>); the new script is ~/potluck-agent-run-<image tag>.sh
+# as always. Without FROM_REL the release of the binary is used, as before.
+# Refuses when the container runs anything besides the agent and its
 # exporters (a launch or a hand-started program).
 #
 # Going back on the node: docker rm -f potluck-agent;
@@ -17,10 +23,10 @@
 #   docker update --restart unless-stopped potluck-agent; docker start potluck-agent
 set -u
 T=${1:?ssh target}; BIN=${2:?agent binary}; NEWTAG=${3:?image tag}
-REL=$("$BIN" version | head -1); SUM=$(sha256sum "$BIN" | cut -c1-64)
+REL=$("$BIN" version | head -1); RUNREL=${FROM_REL:-$REL}; SUM=$(sha256sum "$BIN" | cut -c1-64)
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 $T"
-date -u +"start %FT%TZ $T release $REL sha256 $SUM"
-$SSH "test -f ~/potluck-agent-run-$REL.sh" || { echo "no ~/potluck-agent-run-$REL.sh on $T: stop"; exit 1; }
+date -u +"start %FT%TZ $T release $REL (run script of $RUNREL) sha256 $SUM"
+$SSH "test -f ~/potluck-agent-run-$RUNREL.sh" || { echo "no ~/potluck-agent-run-$RUNREL.sh on $T: stop"; exit 1; }
 PROCS=$($SSH "docker top potluck-agent -eo pid,comm" | tail -n +2 | awk '{print $2}' | sort | uniq -c)
 echo "$PROCS"
 echo "$PROCS" | grep -v -E ' (potluck-agent|node_exporter|nvidia_gpu_expo|nvidia-smi|docker-init)$' | grep -q . \
@@ -37,7 +43,7 @@ docker run --rm --entrypoint /usr/local/bin/potluck-agent potluck-agent:$NEWTAG 
 docker rename potluck-agent potluck-agent-pre-$NEWTAG
 docker update --restart no potluck-agent-pre-$NEWTAG >/dev/null
 docker stop potluck-agent-pre-$NEWTAG >/dev/null
-sed 's#potluck-agent:$REL\\([[:space:]]\\)#potluck-agent:$NEWTAG\\1#' ~/potluck-agent-run-$REL.sh > ~/potluck-agent-run-$NEWTAG.sh
+sed 's#potluck-agent:$RUNREL\\([[:space:]]\\)#potluck-agent:$NEWTAG\\1#' ~/potluck-agent-run-$RUNREL.sh > ~/potluck-agent-run-$NEWTAG.sh
 grep -q 'potluck-agent:$NEWTAG' ~/potluck-agent-run-$NEWTAG.sh
 sh ~/potluck-agent-run-$NEWTAG.sh </dev/null
 echo \"new args \$(docker inspect potluck-agent --format '{{json .Args}}')\"

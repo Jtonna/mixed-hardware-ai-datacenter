@@ -2,9 +2,14 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
-## Unreleased (engine seam)
+## 0.1.12 scheduler (v116.9) — engine seam
 
-- Profiles have an optional `engine` field (`llama` for kind llama, `generic` for kind command; empty means the kind's engine). Changing a profile from no `engine` to an explicit `engine: llama` is a profile change: a loaded instance of it is reported stale and reloads (`internal/scheduler/reconfig.go`), although the command line stays the same. `build`, `files` and `options` are refused until a release reads them.
+- Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.8 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.8 (fbfef90) plus #16.
+- #16: the llama and command code sit behind an engine seam (`internal/engine`: `llama`, `generic`). A refactor: the same command lines, plans and placements as v116.8; the live config export is byte-identical before and after (sha256 0d625d1f).
+- Profiles have an optional `engine` field (`llama` for kind llama, `generic` for kind command; empty means the kind's engine). An unknown engine, or one that does not run the profile's kind, is refused. The profile editor shows it as "Engine".
+- `build`, `files` and `options` are refused ("not supported yet (no engine reads it in this release)") until a release reads them, so no stored profile carries a field an older release does not know.
+- Reload note: changing a profile from no `engine` to an explicit `engine: llama` is a profile change. A loaded instance of it is reported stale and reloads (`internal/scheduler/reconfig.go`), although the command line stays the same. Set it while the profile is unloaded, or expect one reload.
+- Live image: `llm-scheduler:v116.9-<commit of this entry>` with `programs/0.1.12` unchanged. Going back: `llm-scheduler:v116.8-fbfef90` with `programs/0.1.12-pre-v116.9` and `data.bak-pre-v116.9`. v116.8 opens a stored profile with an `engine` field and drops the field (it reads stored documents tolerantly).
 
 ## 0.1.12 scheduler (v116.8) — new repo name, second-model-file aliases, Requests column fix
 
@@ -13,6 +18,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - #12: Go module path `github.com/Jtonna/mixed-hardware-ai-datacenter` (was the old repo name). Imports only; no code path changes.
 - #13: llamaflags catches the llama fork's own spellings of the options that load a second model file: `--spec-draft-model`, `--spec-draft-hf`, and the `--fim-qwen-7b-spec` / `--fim-qwen-14b-spec` presets (they set a draft model). A profile using one now queues with "extra_args load a second model file" like the other spellings, instead of getting a projection without the draft's memory. No live profile uses these spellings.
 - #14: Requests page: the headers wrap in a narrow card so the Client column stays inside the card at 1280 (CSS only).
+
+## 0.1.12 scheduler (v116.7) — per-profile node cap (max_nodes)
 
 - No agent, wire, table or llama change; llama stays as served with v116.6 (bec9b8e). Built on v116.6 (390a09c, the probe bind-address fix).
 - New optional profile field `max_nodes` (llama only, an int of at least 1; not set = no cap of its own, the setting `max_pool` alone). It is the most nodes one load of the profile may use, **every node of the placement counted: the node that hosts the llama-server and every RPC worker**. The scheduler's machine hosting a load is not a node and is not counted.

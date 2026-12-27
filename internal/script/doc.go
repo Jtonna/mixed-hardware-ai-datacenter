@@ -1,0 +1,181 @@
+// Package script runs profile scripts: small Starlark programs that turn a
+// load request and the fleet's current facts into a launch plan. Potluck
+// checks the plan's memory needs and launches it; the script never decides
+// fit and never touches a node.
+//
+// This comment is the reference for script authors.
+//
+// # The entry point
+//
+// A profile script defines exactly one top-level function:
+//
+//	def plan(req, fleet):
+//	    ...
+//	    return plan(roles, api = "chat")
+//
+// Inside the script the name plan always means the built-in below (the
+// runtime takes the def aside as the entry point), so the def can return
+// plan(...) directly. No other binding of the name plan is allowed.
+//
+// req is the request:
+//
+//	req.profile   the profile name
+//	req.model     the model name the client asked for
+//	req.options   dict of the profile's string settings, in key order
+//
+// fleet is the fleet view, passed in (not a global): pass it on to library
+// functions that need it.
+//
+// # Built-ins
+//
+//	fleet.nodes(can_run=None, tier=None, platform=None, fits=None)
+//	    The usable nodes, in the placer's preference order, filtered:
+//	    can_run  an engine value: program engines need files for the node's
+//	             platform, container engines need the node's
+//	             container_launch capability
+//	    tier     a tier name or a list of names
+//	    platform a platform key or a list of keys
+//	    fits     mem(...): the node's free memory covers it. On a
+//	             shared-memory node device_mib + ram_mib is compared with
+//	             free_device_mib (one pool). This is a hint for choosing;
+//	             Potluck makes the real fit check from the plan's needs.
+//
+//	fleet.node(name)
+//	    One node by id, else by name. An unknown name, or a name two nodes
+//	    share, is an error (use the id then).
+//
+//	node fields
+//	    name, id, platform, tier, free_device_mib, free_ram_mib,
+//	    total_device_mib, shared_memory (bool),
+//	    devices (list of: kind, name, total_mib, free_mib),
+//	    capabilities (list of strings),
+//	    holds(engine_value) -> bool: the node already holds that engine build.
+//
+//	engine(name, build=None)
+//	    An engine build from Potluck's engine store; build None is the
+//	    engine's active build. Fields: name, build, runtime ("program" or
+//	    "container"), image (container digest ref, "" for programs),
+//	    platforms (sorted list of platform keys with files).
+//
+//	files.path(rel)
+//	    A model file of the catalog, by its relative path. Returns a file
+//	    token: put it in args or env (alone or joined with + to a string) and
+//	    the agent replaces it with the file's path on the node. .size_mib is
+//	    the file's size, .rel its path. Every file named this way is listed
+//	    in the plan's files. An unknown file is an error.
+//
+//	mem(device_mib=0, ram_mib=0)
+//	    A memory need, in MiB, integers, never negative. mem() + mem() adds.
+//
+//	probe(engine_value, tool, args=[])
+//	    Runs a tool of the engine package on the scheduler machine and
+//	    returns its stdout parsed as JSON (dicts keep the document's key
+//	    order). Results are cached by (build, tool, args), so probe a model
+//	    file's facts freely. Results are frozen.
+//
+//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False)
+//	    One process on one node. node is a node value or a node id/name.
+//	    Program engines: program is a file of the engine set for the node's
+//	    platform (an error if the set has no files for that platform).
+//	    Container engines: leave program out; the node needs the
+//	    container_launch capability. args elements and env values are
+//	    strings, ints or file tokens. Role names are unique within a plan.
+//
+//	addr(role_name)
+//	    The host:port of another role of the same plan, filled in at launch.
+//	    This is how a host finds its workers.
+//
+//	PORT KEY KEYFILE MODELS BIND ENGINE_DIR
+//	    Placeholders the agent fills in for the role it launches: its port,
+//	    the per-launch API key, a file holding that key, the node's models
+//	    folder, the address to listen on, and the engine set's folder.
+//	    Written by hand they are {port} {key} {keyfile} {models} {bind}
+//	    {engine_dir}, {file:<rel>} and {addr:<role>}; any other {word}
+//	    placeholder is refused when the role is made.
+//
+//	plan(roles, api, health="/health", keep="on_demand", ready_timeout_s=600)
+//	    The answer. roles is a list of roles; exactly one has serves=True
+//	    (a single role serves by default). api is "chat", "images" or
+//	    "audio"; health is the serving role's health path; keep is
+//	    "on_demand" or "always"; ready_timeout_s is 1 to 86400.
+//
+//	fail(msg)
+//	    Refuse the load with msg as the reason.
+//
+// # Libraries
+//
+// An engine package may ship script files under lib/. Load them with
+//
+//	load("@<engine>//<file>.star", "name", ...)
+//
+// which reads the file from the engine's active build. Nothing else can be
+// loaded: there is no file, network, clock or randomness access. Libraries
+// see the same built-ins (but not fleet or req: pass them in).
+//
+// # Dialect and limits
+//
+// Starlark with sets (they keep insertion order), top-level if/for, no
+// while loops, no recursion, and no reassignment of top-level names. print
+// does nothing. A run is bounded by a step limit and a wall-clock limit
+// that includes probes. Every error comes back to Potluck as an *Error with
+// the message and the file:line:col where it happened; fail() is kind
+// "fail". The same inputs always give the same plan.
+//
+// # Example: one node, program engine
+//
+//	def plan(req, fleet):
+//	    sd = engine("sdcpp")
+//	    model = files.path("models/sdxl.safetensors")
+//	    need = mem(device_mib = model.size_mib + 2048, ram_mib = 1024)
+//	    nodes = fleet.nodes(can_run = sd, fits = need)
+//	    if not nodes:
+//	        fail("no node has room for %d MiB" % need.device_mib)
+//	    r = role(nodes[0], sd, program = "sd-server",
+//	        args = ["--model", model, "--listen-ip", BIND, "--listen-port", PORT],
+//	        env = {"API_KEY_FILE": KEYFILE},
+//	        needs = need)
+//	    return plan([r], api = "images", ready_timeout_s = 300)
+//
+// # Example: one node, container engine
+//
+//	def plan(req, fleet):
+//	    v = engine("vllm")
+//	    nodes = fleet.nodes(can_run = v)
+//	    if not nodes:
+//	        fail("no node can launch containers")
+//	    r = role(nodes[0], v,
+//	        args = ["--model", MODELS + "/" + req.model, "--host", BIND, "--port", PORT,
+//	                "--api-key", KEY, "--max-model-len", req.options["ctx"]],
+//	        needs = mem(device_mib = 20000, ram_mib = 8000))
+//	    return plan([r], api = "chat", keep = "always")
+//
+// # Example: a host and workers
+//
+// The host is pinned to one node; every other node that can run the engine
+// gets an RPC worker, and the host reaches them through addr().
+//
+//	def plan(req, fleet):
+//	    l = engine("llama")
+//	    model = files.path("models/qwen.gguf")
+//	    host_node = fleet.node("big")
+//	    workers = [n for n in fleet.nodes(can_run = l) if n.id != host_node.id]
+//	    roles = []
+//	    for i, w in enumerate(workers):
+//	        roles.append(role(w, l, program = "rpc-server", name = "w%d" % i,
+//	            args = ["--host", BIND, "--port", PORT], needs = mem(device_mib = 4000)))
+//	    host = role(host_node, l, program = "server", name = "host", serves = True,
+//	        args = ["-m", model, "--host", BIND, "--port", PORT,
+//	                "--rpc", ",".join([addr(r.name) for r in roles])],
+//	        needs = mem(device_mib = 12000))
+//	    return plan([host] + roles, api = "chat")
+//
+// A library can do the sharing arithmetic, e.g. layers in proportion to each
+// node's free memory with integer division and the remainder on the host;
+// see split.star in this package's tests.
+//
+// # For Go callers
+//
+// Run executes a script against a Host and returns the validated Plan;
+// Check parses and resolves one for the profile editor. Wrap the Host with
+// CacheProbes once and reuse it so probe results survive across runs.
+package script

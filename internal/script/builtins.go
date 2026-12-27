@@ -1,0 +1,627 @@
+package script
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"go.starlark.net/starlark"
+	"go.starlark.net/starlarkjson"
+	"go.starlark.net/starlarkstruct"
+)
+
+// Placeholders the script can put in args and env values.
+var placeholders = map[string]string{
+	"PORT":       "{port}",
+	"KEY":        "{key}",
+	"KEYFILE":    "{keyfile}",
+	"MODELS":     "{models}",
+	"BIND":       "{bind}",
+	"ENGINE_DIR": "{engine_dir}",
+}
+
+// predeclaredNames is every name the runtime predeclares (Check uses it
+// without a host).
+var predeclaredNames = func() map[string]bool {
+	m := map[string]bool{"engine": true, "files": true, "mem": true, "probe": true, "role": true,
+		"addr": true, "plan": true, "fail": true}
+	for k := range placeholders {
+		m[k] = true
+	}
+	return m
+}()
+
+func isPredeclared(name string) bool { return predeclaredNames[name] }
+
+var (
+	roleNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	toolRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	// tokenRE finds placeholder-looking tokens in args and env values.
+	tokenRE = regexp.MustCompile(`\{([a-z_]+)(?::([^{}]*))?\}`)
+)
+
+// run is the state of one Run.
+type run struct {
+	ctx         context.Context
+	host        Host
+	eng         Engines
+	nodes       []*nodeValue
+	fleet       starlark.Value
+	predeclared starlark.StringDict
+	files       map[string]bool
+	loaded      map[string]*loadEntry
+	probes      map[string]starlark.Value
+	decode      starlark.Value
+}
+
+func newRun(ctx context.Context, h Host) *run {
+	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{},
+		probes: map[string]starlark.Value{}, decode: starlarkjson.Module.Members["decode"]}
+	for _, f := range h.Nodes() {
+		r.nodes = append(r.nodes, newNode(f))
+	}
+	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
+		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
+		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+	})
+	fleet.Freeze()
+	r.fleet = fleet
+	filesMod := &starlarkstruct.Module{Name: "files", Members: starlark.StringDict{
+		"path": starlark.NewBuiltin("files.path", r.filesPath),
+	}}
+	filesMod.Freeze()
+	r.predeclared = starlark.StringDict{
+		"engine": starlark.NewBuiltin("engine", r.engine),
+		"files":  filesMod,
+		"mem":    starlark.NewBuiltin("mem", mem),
+		"probe":  starlark.NewBuiltin("probe", r.probe),
+		"role":   starlark.NewBuiltin("role", r.role),
+		"addr":   starlark.NewBuiltin("addr", addr),
+		"plan":   starlark.NewBuiltin("plan", r.plan),
+		"fail":   starlark.NewBuiltin("fail", fail),
+	}
+	for k, v := range placeholders {
+		r.predeclared[k] = starlark.String(v)
+	}
+	r.predeclared.Freeze()
+	return r
+}
+
+func (r *run) requestValue(req Request) starlark.Value {
+	keys := make([]string, 0, len(req.Options))
+	for k := range req.Options {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	opts := starlark.NewDict(len(keys))
+	for _, k := range keys {
+		_ = opts.SetKey(starlark.String(k), starlark.String(req.Options[k]))
+	}
+	v := starlarkstruct.FromStringDict(starlark.String("request"), starlark.StringDict{
+		"profile": starlark.String(req.Profile),
+		"model":   starlark.String(req.Model),
+		"options": opts,
+	})
+	v.Freeze()
+	return v
+}
+
+// strOrList unpacks None, a string, or a list/tuple of strings.
+func strOrList(name string, v starlark.Value) (map[string]bool, error) {
+	if v == nil || v == starlark.None {
+		return nil, nil
+	}
+	if s, ok := v.(starlark.String); ok {
+		return map[string]bool{string(s): true}, nil
+	}
+	it, ok := v.(starlark.Iterable)
+	if !ok {
+		return nil, invalidf("fleet.nodes: %s must be a string or a list of strings, got %s", name, v.Type())
+	}
+	out := map[string]bool{}
+	iter := it.Iterate()
+	defer iter.Done()
+	var x starlark.Value
+	for iter.Next(&x) {
+		s, ok := x.(starlark.String)
+		if !ok {
+			return nil, invalidf("fleet.nodes: %s must be a string or a list of strings, got an element of type %s", name, x.Type())
+		}
+		out[string(s)] = true
+	}
+	return out, nil
+}
+
+func canRun(e Engine, n *nodeValue) bool {
+	if e.Runtime == "container" {
+		return n.hasCap("container_launch")
+	}
+	return len(e.Platforms[n.f.Platform]) > 0
+}
+
+// fits is a hint for scripts; the scheduler makes the real fit check.
+func fits(need Need, n *nodeValue) bool {
+	if n.f.SharedMemory {
+		return need.DeviceMiB+need.RAMMiB <= n.f.FreeDeviceMiB
+	}
+	return need.DeviceMiB <= n.f.FreeDeviceMiB && need.RAMMiB <= n.f.FreeRAMMiB
+}
+
+func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var canRunV, tierV, platV, fitsV starlark.Value
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
+		"can_run?", &canRunV, "tier?", &tierV, "platform?", &platV, "fits?", &fitsV); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	var eng *engineValue
+	if canRunV != nil && canRunV != starlark.None {
+		e, ok := canRunV.(*engineValue)
+		if !ok {
+			return nil, invalidf("fleet.nodes: can_run must be an engine, got %s", canRunV.Type())
+		}
+		eng = e
+	}
+	var need *needValue
+	if fitsV != nil && fitsV != starlark.None {
+		n, ok := fitsV.(*needValue)
+		if !ok {
+			return nil, invalidf("fleet.nodes: fits must be mem(...), got %s", fitsV.Type())
+		}
+		need = n
+	}
+	tiers, err := strOrList("tier", tierV)
+	if err != nil {
+		return nil, err
+	}
+	plats, err := strOrList("platform", platV)
+	if err != nil {
+		return nil, err
+	}
+	var out []starlark.Value
+	for _, n := range r.nodes {
+		if eng != nil && !canRun(eng.e, n) {
+			continue
+		}
+		if tiers != nil && !tiers[n.f.Tier] {
+			continue
+		}
+		if plats != nil && !plats[n.f.Platform] {
+			continue
+		}
+		if need != nil && !fits(need.n, n) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return starlark.NewList(out), nil
+}
+
+func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
+	for _, n := range r.nodes {
+		if n.f.ID == name {
+			return n, nil
+		}
+	}
+	var found *nodeValue
+	for _, n := range r.nodes {
+		if n.f.Name == name {
+			if found != nil {
+				return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
+			}
+			found = n
+		}
+	}
+	if found == nil {
+		return nil, invalidf("%s: no node %q", fn, name)
+	}
+	return found, nil
+}
+
+func (r *run) fleetNode(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &name); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	return r.lookupNode(b.Name(), name)
+}
+
+func (r *run) engine(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	var build starlark.Value
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "build?", &build); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	bs := ""
+	if build != nil && build != starlark.None {
+		s, ok := build.(starlark.String)
+		if !ok {
+			return nil, invalidf("engine: build must be a string or None, got %s", build.Type())
+		}
+		bs = string(s)
+	}
+	e, ok := r.engines().Engine(name, bs)
+	if !ok || e.Build == "" {
+		if bs != "" {
+			return nil, invalidf("engine: no build %q of engine %q", bs, name)
+		}
+		return nil, invalidf("engine: no engine %q (or it has no active build)", name)
+	}
+	if e.Runtime != "program" && e.Runtime != "container" {
+		return nil, invalidf("engine: %s build %s has unknown runtime %q", e.Name, e.Build, e.Runtime)
+	}
+	return newEngine(e), nil
+}
+
+func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var rel string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &rel); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	size, err := r.catalogFile(rel)
+	if err != nil {
+		return nil, err
+	}
+	return newFile(rel, size), nil
+}
+
+func (r *run) catalogFile(rel string) (int64, error) {
+	if rel == "" || strings.ContainsAny(rel, "{}\x00") {
+		return 0, invalidf("files.path: bad file name %q", rel)
+	}
+	size, ok := r.host.FileSizeMiB(rel)
+	if !ok {
+		return 0, invalidf("files.path: the catalog has no file %q", rel)
+	}
+	r.files[rel] = true
+	return size, nil
+}
+
+func toInt64(fn, name string, v starlark.Value) (int64, error) {
+	i, ok := v.(starlark.Int)
+	if !ok {
+		return 0, invalidf("%s: %s must be an int, got %s", fn, name, v.Type())
+	}
+	n, ok := i.Int64()
+	if !ok {
+		return 0, invalidf("%s: %s is out of range", fn, name)
+	}
+	return n, nil
+}
+
+func mem(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var dev, ram starlark.Value = starlark.MakeInt(0), starlark.MakeInt(0)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "device_mib?", &dev, "ram_mib?", &ram); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	d, err := toInt64("mem", "device_mib", dev)
+	if err != nil {
+		return nil, err
+	}
+	m, err := toInt64("mem", "ram_mib", ram)
+	if err != nil {
+		return nil, err
+	}
+	if d < 0 || m < 0 {
+		return nil, invalidf("mem: needs must not be negative (device_mib=%d, ram_mib=%d)", d, m)
+	}
+	return newNeed(Need{DeviceMiB: d, RAMMiB: m}), nil
+}
+
+func (r *run) probe(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var ev *engineValue
+	var tool string
+	var argv starlark.Value = starlark.NewList(nil)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "engine", &ev, "tool", &tool, "args?", &argv); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if !toolRE.MatchString(tool) {
+		return nil, invalidf("probe: bad tool name %q", tool)
+	}
+	list, err := r.argList("probe", argv)
+	if err != nil {
+		return nil, err
+	}
+	key := probeKey(ev.e.Name, ev.e.Build, tool, list)
+	if v, ok := r.probes[key]; ok {
+		return v, nil
+	}
+	out, err := r.host.Probe(r.ctx, ev.e.Name, ev.e.Build, tool, list)
+	if err != nil {
+		if r.ctx.Err() != nil {
+			return nil, r.ctx.Err()
+		}
+		return nil, &probeError{msg: fmt.Sprintf("probe %s %s: %v", ev.e.Name, tool, err)}
+	}
+	if len(out) > MaxProbeOutput {
+		return nil, &probeError{msg: fmt.Sprintf("probe %s %s: output is %d bytes, more than %d", ev.e.Name, tool, len(out), MaxProbeOutput)}
+	}
+	v, err := starlark.Call(thread, r.decode, starlark.Tuple{starlark.String(out)}, nil)
+	if err != nil {
+		return nil, &probeError{msg: fmt.Sprintf("probe %s %s: output is not JSON: %v", ev.e.Name, tool, err)}
+	}
+	v.Freeze()
+	r.probes[key] = v
+	return v, nil
+}
+
+func probeKey(engine, build, tool string, args []string) string {
+	return strings.Join(append([]string{engine, build, tool}, args...), "\x00")
+}
+
+// argString converts one args element or env value.
+func (r *run) argString(fn string, v starlark.Value) (string, error) {
+	switch v := v.(type) {
+	case starlark.String:
+		return string(v), nil
+	case starlark.Int:
+		return v.String(), nil
+	case *fileValue:
+		return v.token(), nil
+	}
+	return "", invalidf("%s: want a string, int or file, got %s", fn, v.Type())
+}
+
+func (r *run) argList(fn string, v starlark.Value) ([]string, error) {
+	it, ok := v.(starlark.Iterable)
+	if !ok || v.Type() == "string" || v.Type() == "dict" {
+		return nil, invalidf("%s: args must be a list, got %s", fn, v.Type())
+	}
+	out := []string{}
+	iter := it.Iterate()
+	defer iter.Done()
+	var x starlark.Value
+	for i := 0; iter.Next(&x); i++ {
+		s, err := r.argString(fmt.Sprintf("%s: args[%d]", fn, i), x)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var nodeV starlark.Value
+	var ev *engineValue
+	var progV starlark.Value = starlark.None
+	var argv starlark.Value = starlark.NewList(nil)
+	var envV starlark.Value = starlark.NewDict(0)
+	var needsV starlark.Value = newNeed(Need{})
+	name := "main"
+	serves := false
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "node", &nodeV, "engine", &ev, "program?", &progV,
+		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	var n *nodeValue
+	switch v := nodeV.(type) {
+	case *nodeValue:
+		n = v
+	case starlark.String:
+		var err error
+		if n, err = r.lookupNode("role", string(v)); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, invalidf("role: node must be a node or a node name, got %s", nodeV.Type())
+	}
+	if !roleNameRE.MatchString(name) {
+		return nil, invalidf("role: bad role name %q", name)
+	}
+	needs, ok := needsV.(*needValue)
+	if !ok {
+		return nil, invalidf("role %s: needs must be mem(...), got %s", name, needsV.Type())
+	}
+	e := ev.e
+	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves}
+	switch e.Runtime {
+	case "program":
+		files := e.Platforms[n.f.Platform]
+		if len(files) == 0 {
+			return nil, invalidf("role %s: engine %s build %s has no files for platform %q of node %s", name, e.Name, e.Build, n.f.Platform, n.f.ID)
+		}
+		prog, ok := progV.(starlark.String)
+		if !ok {
+			return nil, invalidf("role %s: engine %s is a program engine; program must be a string, got %s", name, e.Name, progV.Type())
+		}
+		found := false
+		for _, f := range files {
+			if f == string(prog) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, invalidf("role %s: engine %s build %s has no program %q for platform %q", name, e.Name, e.Build, string(prog), n.f.Platform)
+		}
+		ro.Program = string(prog)
+	case "container":
+		if progV != starlark.None {
+			return nil, invalidf("role %s: engine %s is a container engine; leave program out", name, e.Name)
+		}
+		if !n.hasCap("container_launch") {
+			return nil, invalidf("role %s: node %s cannot launch containers (no container_launch capability)", name, n.f.ID)
+		}
+		if e.Image == "" {
+			return nil, invalidf("role %s: container engine %s build %s has no image", name, e.Name, e.Build)
+		}
+		ro.Image = e.Image
+	}
+	var err error
+	if ro.Args, err = r.argList("role "+name, argv); err != nil {
+		return nil, err
+	}
+	env, ok := envV.(*starlark.Dict)
+	if !ok {
+		return nil, invalidf("role %s: env must be a dict, got %s", name, envV.Type())
+	}
+	ro.Env = map[string]string{}
+	for _, kv := range env.Items() {
+		k, ok := kv[0].(starlark.String)
+		if !ok || k == "" || strings.ContainsAny(string(k), "=\x00") {
+			return nil, invalidf("role %s: bad env name %s", name, kv[0].String())
+		}
+		s, err := r.argString(fmt.Sprintf("role %s: env[%s]", name, k), kv[1])
+		if err != nil {
+			return nil, err
+		}
+		ro.Env[string(k)] = s
+	}
+	for _, s := range append(append([]string{}, ro.Args...), mapValues(ro.Env)...) {
+		if err := r.checkTokens(name, s); err != nil {
+			return nil, err
+		}
+	}
+	return newRole(ro), nil
+}
+
+func mapValues(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for _, v := range m {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// checkTokens refuses a placeholder the agent would refuse, and records a
+// {file:<rel>} written by hand as a used catalog file. {addr:<role>} is
+// checked by plan(), which knows the roles.
+func (r *run) checkTokens(role, s string) error {
+	for _, m := range tokenRE.FindAllStringSubmatch(s, -1) {
+		switch m[1] {
+		case "port", "key", "keyfile", "models", "bind", "engine_dir":
+			if strings.Contains(m[0], ":") {
+				return invalidf("role %s: bad placeholder %s", role, m[0])
+			}
+		case "file":
+			if _, err := r.catalogFile(m[2]); err != nil {
+				return invalidf("role %s: %s: %v", role, m[0], err)
+			}
+		case "addr":
+		default:
+			return invalidf("role %s: unknown placeholder %s", role, m[0])
+		}
+	}
+	return nil
+}
+
+func addr(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &name); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if !roleNameRE.MatchString(name) {
+		return nil, invalidf("addr: bad role name %q", name)
+	}
+	return starlark.String("{addr:" + name + "}"), nil
+}
+
+func fail(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var msg string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &msg); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	return nil, &failError{msg: msg}
+}
+
+func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var rolesV starlark.Value
+	var api string
+	health, keep := "/health", "on_demand"
+	var timeout starlark.Value = starlark.MakeInt(600)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
+		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	it, ok := rolesV.(starlark.Iterable)
+	if !ok || rolesV.Type() == "string" || rolesV.Type() == "dict" {
+		return nil, invalidf("plan: roles must be a list of roles, got %s", rolesV.Type())
+	}
+	p := Plan{API: api, Health: health, Keep: keep}
+	names := map[string]bool{}
+	iter := it.Iterate()
+	var x starlark.Value
+	for i := 0; iter.Next(&x); i++ {
+		rv, ok := x.(*roleValue)
+		if !ok {
+			iter.Done()
+			return nil, invalidf("plan: roles[%d] is a %s, not a role", i, x.Type())
+		}
+		if names[rv.r.Name] {
+			iter.Done()
+			return nil, invalidf("plan: two roles are named %q; give each role its own name=", rv.r.Name)
+		}
+		names[rv.r.Name] = true
+		ro := rv.r
+		ro.Args = append([]string{}, ro.Args...)
+		env := make(map[string]string, len(ro.Env))
+		for k, v := range ro.Env {
+			env[k] = v
+		}
+		ro.Env = env
+		p.Roles = append(p.Roles, ro)
+	}
+	iter.Done()
+	if len(p.Roles) == 0 {
+		return nil, invalidf("plan: no roles")
+	}
+	switch api {
+	case "chat", "images", "audio":
+	default:
+		return nil, invalidf("plan: api must be chat, images or audio, got %q", api)
+	}
+	switch keep {
+	case "on_demand", "always":
+	default:
+		return nil, invalidf("plan: keep must be on_demand or always, got %q", keep)
+	}
+	if !strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n") {
+		return nil, invalidf("plan: health must be a path starting with /, got %q", health)
+	}
+	t, err := toInt64("plan", "ready_timeout_s", timeout)
+	if err != nil {
+		return nil, err
+	}
+	if t <= 0 || t > 86400 {
+		return nil, invalidf("plan: ready_timeout_s must be between 1 and 86400, got %d", t)
+	}
+	p.ReadyTimeoutS = int(t)
+
+	serving := 0
+	for _, ro := range p.Roles {
+		if ro.Serves {
+			serving++
+		}
+	}
+	switch {
+	case serving == 0 && len(p.Roles) == 1:
+		p.Roles[0].Serves = true
+	case serving == 0:
+		return nil, invalidf("plan: %d roles and none has serves=True; exactly one must serve", len(p.Roles))
+	case serving > 1:
+		return nil, invalidf("plan: %d roles have serves=True; exactly one must serve", serving)
+	}
+	for _, ro := range p.Roles {
+		if ro.Needs.DeviceMiB < 0 || ro.Needs.RAMMiB < 0 {
+			return nil, invalidf("plan: role %s has a negative need", ro.Name)
+		}
+		vals := append(append([]string{}, ro.Args...), mapValues(ro.Env)...)
+		for _, s := range vals {
+			for _, m := range tokenRE.FindAllStringSubmatch(s, -1) {
+				if m[1] != "addr" {
+					continue
+				}
+				switch {
+				case !names[m[2]]:
+					return nil, invalidf("plan: role %s uses %s but the plan has no role %q", ro.Name, m[0], m[2])
+				case m[2] == ro.Name:
+					return nil, invalidf("plan: role %s uses its own address %s; use BIND and PORT", ro.Name, m[0])
+				}
+			}
+		}
+	}
+	return &planValue{p: p}, nil
+}

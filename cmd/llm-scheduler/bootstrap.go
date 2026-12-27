@@ -15,6 +15,8 @@ const (
 	envHistoryDir  = "LLM_SCHEDULER_HISTORY_DIR"
 	envChildLogDir = "LLM_SCHEDULER_CHILD_LOG_DIR"
 	envProgramsDir = "LLM_SCHEDULER_PROGRAMS_DIR"
+	// envEnginesDir is the engine package store (docs/engine-packages.md); default <data-dir>/engines.
+	envEnginesDir = "LLM_SCHEDULER_ENGINES_DIR"
 )
 
 // Built-in bootstrap defaults (the container layout).

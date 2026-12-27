@@ -31,6 +31,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logrelay"
@@ -98,6 +99,9 @@ type Options struct {
 	// Pool is the agent membership (defaults.membership agents); nil in fleet
 	// membership, where the agent and node endpoints answer 503 (nodes.go).
 	Pool *pool.Pool
+	// Engines is the engine package store (engines.go); nil answers 503 on
+	// its routes.
+	Engines enginestore.Store
 	// Logs is the pass-through in front of the log store (CR-10, logs.go);
 	// nil means central logging is not there and its routes answer 404.
 	Logs *logrelay.Relay
@@ -401,6 +405,9 @@ func (s *Server) routes() *http.ServeMux {
 	s.groupRoutes(m) // zone groups (groups.go)
 	s.nodeRoutes(m)  // potluck-agent's /api/pool/..., /api/nodes/{id}/... (nodes.go)
 	s.logRoutes(m)   // central logging: /api/pool/nodes/{id}/logs, /api/logs (logs.go)
+
+	s.engineRoutes(m) // engine packages: /api/engines, /api/pool/engines/... (engines.go)
+
 	m.HandleFunc("GET /api/metrics/activity", s.handleActivity)
 	s.requestRoutes(m) // the request log: /api/requests... (requests.go)
 	s.uiRoutes(m)      // the web UI at /ui/ (uifiles.go)

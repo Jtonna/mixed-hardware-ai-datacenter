@@ -556,3 +556,40 @@ func TestScript_PlanNeedOnDiscreteAndShared(t *testing.T) {
 		t.Fatalf("shared: need %d", r.NeedMiB)
 	}
 }
+
+// A node whose system memory is used by something that is not ours: the
+// script load does not evict our instance there for nothing (its eviction
+// frees no system memory we know of), it waits, and says why.
+func TestScript_NoEvictionForMemoryThatIsNotOurs(t *testing.T) {
+	h, sv := scriptHarness(t)
+	h.view.modify("d", func(n *core.Node) { n.SystemMiB = 16000 }) // with nothing on it, plenty
+	h.llama("big", 2000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"d"}, ptrDur(0) })
+	h.scripted("s", scriptOn("d", "chat", 1000, 3000, "on_demand"))
+	h.cfg.Defaults.MinHold = 0
+	h.release(h.llamaUp("big", "d"))
+	f := sv.facts["d"]
+	f.MemAvailableMiB = 1000 + int64(h.cfg.Defaults.WatchdogFloorMiB) // 1000 above the floor: something else took the rest
+	sv.facts["d"] = f
+	h.viewChanged()
+	r := h.c.scriptDryPlan(h.cfg.Profiles["s"], mustPlan(t, h, "s"), nil, 0)
+	if r.Action != PlanQueue || !strings.Contains(r.Reason, "evicting big would not make room") || len(r.Victims) != 0 {
+		t.Fatalf("plan %s %q victims %v", r.Action, r.Reason, r.Victims)
+	}
+	h.request("s")
+	h.advance(5 * time.Second)
+	h.viewChanged()
+	if in := h.c.insts["big"]; in == nil || in.state != stReady {
+		t.Fatalf("big was evicted for room its eviction cannot give\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+	if e := h.c.entries["s"]; e == nil || !strings.Contains(e.held.text, "evicting big would not make room") {
+		t.Fatalf("the waiting entry's reason: %+v", e)
+	}
+	// once the other program lets go, the same load evicts big
+	f.MemAvailableMiB = 6000
+	sv.facts["d"] = f
+	h.advance(6 * time.Second)
+	h.viewChanged()
+	if in := h.c.insts["big"]; in != nil && in.state == stReady {
+		t.Fatalf("big is still ready with room: %s", in.state)
+	}
+}

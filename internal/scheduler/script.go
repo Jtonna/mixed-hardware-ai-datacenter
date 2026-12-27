@@ -221,11 +221,11 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 		if !ok {
 			continue
 		}
-		dev, ram := c.scriptRoom(id, n, facts, false)
+		dev, ram := c.scriptRoom(id, n, facts, roomNow)
 		edev, eram := dev, ram
 		held := ""
 		if !c.isFree(id) {
-			edev, eram = c.scriptRoom(id, n, facts, true)
+			edev, eram = c.scriptRoom(id, n, facts, roomIfEvicted)
 			ns := c.ns(id)
 			held = cmp.Or(ns.holder, ns.claim)
 		}
@@ -264,30 +264,78 @@ func (c *schedCore) floorOf(n core.Node) int64 {
 	return int64(c.cfg.Defaults.WatchdogFloorMiB)
 }
 
+// roomMode says which figures scriptRoom gives.
+type roomMode int
+
+const (
+	// roomNow: the live budget and MemAvailable less the floor.
+	roomNow roomMode = iota
+	// roomIfEvicted: what eviction of our instance on the node would leave:
+	// the plan budget, and MemAvailable less the floor plus the system
+	// memory our holder there uses (ourRAMOn), at most the machine's memory
+	// less the floor. Memory used by anything that is not ours stays used.
+	roomIfEvicted
+	// roomEmpty: the node with nothing at all on it (the plan budget, the
+	// machine's memory less the floor): only for "can never fit".
+	roomEmpty
+)
+
 // scriptRoom is what node id has for a script role: its device budget and
-// its system memory. empty: with ours unloaded (the plan budget), else now
-// (the live budget, the reservations of the reserve rule included). On a
-// node whose device memory is its system memory both are the one pool; on a
-// discrete GPU the system memory is MemAvailable less the watchdog floor
-// (with ours unloaded: the machine's memory less the floor), -1 when not
-// known.
-func (c *schedCore) scriptRoom(id core.NodeID, n core.Node, facts EngineNodeFacts, empty bool) (dev, ram int64) {
-	if empty {
-		dev = int64(c.planBudget(id, n))
-	} else {
+// its system memory, by mode. On a node whose device memory is its system
+// memory both are the one pool; on a discrete GPU the system memory is -1
+// when not known.
+func (c *schedCore) scriptRoom(id core.NodeID, n core.Node, facts EngineNodeFacts, mode roomMode) (dev, ram int64) {
+	if mode == roomNow {
 		dev = int64(c.liveBudget(id, n))
+	} else {
+		dev = int64(c.planBudget(id, n))
 	}
 	if n.SharedMemory {
 		return dev, dev
 	}
 	floor := c.floorOf(n)
-	switch {
-	case empty && n.SystemMiB > 0:
-		return dev, int64(n.SystemMiB) - floor
-	case !empty && facts.MemAvailableMiB > 0:
+	total := int64(-1)
+	if n.SystemMiB > 0 {
+		total = int64(n.SystemMiB) - floor
+	}
+	switch mode {
+	case roomEmpty:
+		return dev, total
+	case roomIfEvicted:
+		if facts.MemAvailableMiB <= 0 {
+			return dev, total
+		}
+		ram = facts.MemAvailableMiB - floor + c.ourRAMOn(id)
+		if total >= 0 {
+			ram = min(ram, total)
+		}
+		return dev, ram
+	}
+	if facts.MemAvailableMiB > 0 {
 		return dev, facts.MemAvailableMiB - floor
 	}
 	return dev, -1
+}
+
+// ourRAMOn is the system memory our instance holding node id uses there, as
+// far as we know it: a script instance's role on that node says it (its
+// ram_mib); for any other instance it is not known and counted as 0, so the
+// if-evicted figure never promises memory an eviction may not free.
+func (c *schedCore) ourRAMOn(id core.NodeID) int64 {
+	ns := c.nodes[id]
+	if ns == nil || ns.holder == "" {
+		return 0
+	}
+	in := c.insts[ns.holder]
+	if in == nil || in.script == nil {
+		return 0
+	}
+	for _, r := range in.script.plan.Roles {
+		if core.NodeID(r.Node) == id {
+			return r.Needs.RAMMiB
+		}
+	}
+	return 0
 }
 
 // scriptFits says whether need fits dev and ram (scriptRoom): on a shared
@@ -442,7 +490,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		if role.Runtime == agentproto.RuntimeContainer && !slices.Contains(facts.Capabilities, agentproto.CapContainerLaunch) {
 			return refuse(ReasonNotCapable, "the agent of node %s does not advertise %s, so it cannot run the container of engine %s", c.nodeName(id), agentproto.CapContainerLaunch, role.Engine)
 		}
-		dev, ram := c.scriptRoom(id, n, facts, true)
+		dev, ram := c.scriptRoom(id, n, facts, roomEmpty)
 		if ok, why := scriptFits(n, role.Needs, dev, ram); !ok {
 			e := err503(ReasonDoesNotFit, fmt.Sprintf("profile %s: role %s can never fit node %s, even with nothing of ours on it: %s", p.Name, role.Name, c.nodeName(id), why), 0)
 			e.RetryAfter = 0 // permanent, as any does-not-fit
@@ -473,7 +521,7 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 	for _, rc := range chk.roles {
 		id := rc.id
 		if c.isFree(id) {
-			dev, ram := c.scriptRoom(id, rc.node, rc.facts, false)
+			dev, ram := c.scriptRoom(id, rc.node, rc.facts, roomNow)
 			if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 				if len(chk.roles) == 1 {
 					return scriptVerdict{wait: fmt.Sprintf("node %s: %s", c.nodeName(id), why)}
@@ -485,6 +533,13 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 		ns := c.ns(id)
 		if ns.holder != "" && ns.claim == "" && ns.settle == setNone {
 			if in := c.insts[ns.holder]; in != nil && in.victimOf == "" && c.evictable(in, clock) {
+				// Evict only for room the eviction gives: memory used by
+				// something that is not ours stays used, and evicting for
+				// nothing would leave the request waiting out queue_timeout.
+				dev, ram := c.scriptRoom(id, rc.node, rc.facts, roomIfEvicted)
+				if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
+					return scriptVerdict{wait: fmt.Sprintf("node %s: evicting %s would not make room: %s", c.nodeName(id), ns.holder, why)}
+				}
 				if !slices.Contains(v.victims, in.prof.Name) {
 					v.victims = append(v.victims, in.prof.Name)
 				}
@@ -663,14 +718,14 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 	}
 	if c.anyJustReleased(core.Placement{Nodes: claimNodes(e.claim)}) {
 		for _, rc := range chk.roles {
-			dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, false)
+			dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 			if ok, _ := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 				return true // the release may not show yet: decide on the next figures
 			}
 		}
 	}
 	for _, rc := range chk.roles {
-		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, false)
+		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 		if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 			ns := c.ns(rc.id)
 			ns.emptyClaim, ns.hasClaim = c.freeMiB(rc.id, rc.node), true
@@ -1132,8 +1187,11 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	r.HostNode = id
 	for i, rc := range chk.roles {
 		r.NeedMiB += int(budgetNeed(rc.node, rc.role.Needs)) // beside the device budgets; RAM is per role
-		free := c.isFree(rc.id)
-		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, !free)
+		mode := roomNow
+		if !c.isFree(rc.id) {
+			mode = roomIfEvicted
+		}
+		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, mode)
 		ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram)
 		rv := &r.Script.Roles[i] // planView keeps the plan's order, as chk.roles does
 		rv.FreeDeviceMiB, rv.FreeRAMMiB, rv.Fits, rv.Why = dev, ram, ok, why

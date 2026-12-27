@@ -101,7 +101,7 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	if err := src.Materialize(ctx, stage); err != nil {
 		return Ref{}, fmt.Errorf("import from %s: %w", src.Describe(), err)
 	}
-	pkg, err := loadPackage(stage)
+	pkg, manifestSHA, stamps, err := loadPackageStamped(stage, nil) // every file hashed
 	if err != nil {
 		return Ref{}, fmt.Errorf("import from %s: %w", src.Describe(), err)
 	}
@@ -121,6 +121,10 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	if err := os.Rename(stage, final); err != nil {
 		return Ref{}, err
 	}
+	// The rename keeps sizes and modification times; a file that differs
+	// anyway is hashed again at the next open.
+	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
+	d.seedStamps(pkg.Ref, stamps)
 	d.publish(pkg)
 	return pkg.Ref, nil
 }

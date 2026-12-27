@@ -1,0 +1,308 @@
+package e2e
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
+)
+
+// The llama launch logic as a profile script, end to end: the real
+// llm-scheduler, potluck-fake-agents on three nodes, and two profiles of
+// one model split over those nodes with its host on the first:
+//
+//   - ref, kind: llama with host: node: the scheduler's own host and worker
+//     launches (the fake agents answer them in process);
+//   - scripted, kind: script: the example llama library's hosted_roles
+//     (examples/engines/llama/lib/llama.star) in an engine package, whose
+//     programs are fakellama (llama-server) and fakeprog (rpc-server), run
+//     by the fake agents.
+//
+// Both answer a chat request. Every launch request the agents received is
+// logged (--launch-log), and both profiles' launches are run through the
+// real agent launch manager (testutil/agentrender): each node would start
+// the same program with the same argv and environment.
+
+// llamaSettings are the cluster settings both profiles' launches read; the
+// script gets the same values as literals (a script cannot read them).
+const llamaSettings = `  node_host_cache_ram_mib: 64
+  ctx_checkpoints: 2
+  checkpoint_near_min_step: 32
+  ctx_checkpoints_device: 1
+  host_no_mmap: true
+  worker_model_dir: false
+  host_device_first: false
+`
+
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+func llamaScriptProfile() string {
+	return fmt.Sprintf(`  scripted:
+    kind: script
+    script: |
+      load("@llama//llama.star", "hosted_roles")
+      PROF = {"model": "split.gguf", "ctx": 4096, "parallel": 1, "kv_quant": "q8_0", "flash_attn": True,
+              "extra_args": ["--temp", "0.6"], "tensor_split": [2, 1, 1]}
+      CL = {"node_host_cache_ram_mib": 64, "ctx_checkpoints": 2, "checkpoint_near_min_step": 32,
+            "ctx_checkpoints_device": 1, "host_no_mmap": True, "worker_model_dir": False, "host_device_first": False}
+      def plan(req, fleet):
+          e = engine("llama")
+          ids = [fleet.node(n).id for n in ["ps5-a", "ps5-b", "ps5-c"]]
+          pl = {"nodes": [{"id": i} for i in ids], "host": ids[0]}
+          need = mem(device_mib = 1500)
+          roles = hosted_roles(e, fleet, PROF, CL, pl, files.path(PROF["model"]), n_layer = 0,
+                               needs = {i: need for i in ids}, server = %q, worker = %q)
+          return plan(roles, api = "chat", ready_timeout_s = 60)
+`, exe("llama-server"), exe("rpc-server"))
+}
+
+const llamaRefProfile = `  ref:
+    model: split.gguf
+    ctx: 4096
+    kv_quant: q8_0
+    flash_attn: true
+    extra_args: ["--temp", "0.6"]
+    needs_mib: 4500
+    host: node
+    force_nodes: [ps5-a, ps5-b, ps5-c]
+    tensor_split: [2, 1, 1]
+`
+
+type loggedLaunch struct {
+	Node    string                   `json:"node"`
+	Request agentproto.LaunchRequest `json:"request"`
+}
+
+func readLaunchLog(t *testing.T, path string) []loggedLaunch {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []loggedLaunch
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		var l loggedLaunch
+		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+			t.Fatalf("launch log: %v: %s", err, sc.Text())
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// addrRE is a worker address of a fake node (loopback, any port).
+var addrRE = regexp.MustCompile(`127\.0\.0\.(\d+):\d+`)
+
+func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
+	lib, err := os.ReadFile(filepath.Join(moduleRoot(), "examples", "engines", "llama", "lib", "llama.star"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake, err := os.ReadFile(harness.BuildFakeLlama(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpc, err := os.ReadFile(agenttest.FakeProg(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "llama", Build: "b1",
+		Platforms: map[string]map[string][]byte{scriptPlatform: {exe("llama-server"): fake, exe("rpc-server"): rpc}},
+		Lib:       map[string][]byte{"llama.star": lib}}); err != nil {
+		t.Fatal(err)
+	}
+	store := t.TempDir()
+	if _, err := enginestore.Open(store).Import(src); err != nil {
+		t.Fatal(err)
+	}
+
+	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
+		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b",
+		Folders: map[string]map[string][]byte{
+			"agent":        {"potluck-agent-linux-amd64": []byte("agent")},
+			scriptPlatform: {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
+		}})
+	c := startCluster(t, options{
+		defaults:   "  membership: agents\n" + llamaSettings,
+		args:       []string{"--programs-dir", programs},
+		ggufModels: true,
+		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
+			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store},
+		profiles: llamaRefProfile + llamaScriptProfile(),
+		fit:      map[string]string{"split.gguf": "context=1000"},
+	})
+
+	hostCaps := []string{agentproto.CapHostLaunch, agentproto.CapHostDeviceLast}
+	nodes := []map[string]any{
+		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)}
+	nodes[0]["capabilities"] = hostCaps
+	nf := filepath.Join(t.TempDir(), "nodes.json")
+	b, _ := json.Marshal(map[string]any{"nodes": nodes})
+	if err := os.WriteFile(nf, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logDir := t.TempDir()
+	launchLog := filepath.Join(logDir, "launches.jsonl")
+	fakeStarts := filepath.Join(logDir, "fakellama-starts.jsonl")
+	out := &syncBuf{}
+	ep := freeLoopbackPort(t)
+	cmd := exec.Command(buildFakeAgents(t), "--scheduler", c.url, "--nodes", nf, "--addr-base", "127.0.0.2",
+		"--agent-port", strconv.Itoa(agentPort), "--worker-port", strconv.Itoa(workerPort),
+		"--accept-launches", "--accept-host", "--accept-generic", "--run-programs", "--engine-cache", t.TempDir(),
+		"--launch-log", launchLog, "--heartbeat", "500ms", "--engine-ports", fmt.Sprintf("%d-%d", ep, ep+20))
+	cmd.Env = append(os.Environ(), "FAKELLAMA_START_LOG="+fakeStarts)
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, r := range c.running() {
+			c.post("/api/unload", fmt.Sprintf(`{"model":%q}`, r.Model))
+		}
+		for deadline := time.Now().Add(15 * time.Second); len(c.running()) > 0 && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+		}
+		time.Sleep(300 * time.Millisecond)
+		cmd.Process.Kill()
+		cmd.Wait()
+		if t.Failed() {
+			t.Logf("potluck-fake-agents:\n%s", out.String())
+		}
+	})
+	sc := &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}
+	c.waitFor("the three fake agents in the pool", 20*time.Second, func() bool { return sc.activeAgents() >= 3 })
+
+	// 1. the kind: llama profile
+	if status, body := c.chat("ref", false); status != 200 {
+		t.Fatalf("ref: %d %s", status, body)
+	}
+	if status, body := c.post("/api/unload", `{"model":"ref"}`); status != 200 {
+		t.Fatalf("unload ref: %d %s", status, body)
+	}
+	c.waitFor("ref unloaded", 20*time.Second, func() bool { return len(c.running()) == 0 })
+
+	// 2. the kind: script profile
+	status, body := c.chat("scripted", false)
+	if status != 200 {
+		t.Fatalf("scripted: %d %s", status, body)
+	}
+	if got := chatContent(t, body); got == "" {
+		t.Fatalf("scripted answered no content: %s", body)
+	}
+
+	// 3. the launches each node got
+	var ref, scr []loggedLaunch
+	for _, l := range readLaunchLog(t, launchLog) {
+		switch {
+		case strings.HasPrefix(l.Request.Label, "projection: "):
+		case l.Request.Role == agentproto.RoleEngine:
+			scr = append(scr, l)
+		case l.Request.Role == agentproto.RoleHost || l.Request.Role == agentproto.RoleWorker:
+			ref = append(ref, l)
+		}
+	}
+	if len(ref) != 3 || len(scr) != 3 {
+		t.Fatalf("launches: ref %d, scripted %d, want 3 each: %+v %+v", len(ref), len(scr), ref, scr)
+	}
+	ip := map[string]string{"ps5-a": "127.0.0.2", "ps5-b": "127.0.0.3", "ps5-c": "127.0.0.4"}
+	nameOf := map[string]string{"2": "ps5-a", "3": "ps5-b", "4": "ps5-c"}
+	render := func(root *agentrender.Root, l loggedLaunch) agentrender.Started {
+		req := l.Request
+		req.LaunchID = "ln-e2e"
+		if req.Host != nil {
+			h := *req.Host
+			h.APIKey = "e2ekeye2ekeye2ekey0123"
+			req.Host = &h
+		}
+		if req.Generic != nil {
+			g := *req.Generic
+			g.APIKey = "e2ekeye2ekeye2ekey0123"
+			req.Generic = &g
+		}
+		n := agentrender.Node{ID: l.Node, Bind: ip[l.Node],
+			Device: agentproto.Device{Name: "Vulkan0", Backend: agentproto.BackendVulkan, TotalMiB: 14000, FreeMiB: 13000, SharesSystemMemory: true}}
+		if err := root.ModelFile(n.ID, "split.gguf"); err != nil {
+			t.Fatal(err)
+		}
+		st, ref := root.Launch(n, req)
+		if ref != "" {
+			t.Fatalf("%s refused the %s launch: %s", l.Node, req.Role, ref)
+		}
+		st.Program = strings.TrimSuffix(st.Program, ".exe")
+		for i, a := range st.Args {
+			// worker addresses: the port is the agent's choice (the worker port
+			// on the old path, one of the engine range for a script role)
+			st.Args[i] = addrRE.ReplaceAllStringFunc(a, func(s string) string {
+				return "<" + nameOf[addrRE.FindStringSubmatch(s)[1]] + ">"
+			})
+		}
+		return st
+	}
+	root := agentrender.NewRoot(t.TempDir())
+	root.Programs = []string{exe("llama-server"), exe("rpc-server")}
+	byNode := func(ls []loggedLaunch) map[string]agentrender.Started {
+		m := map[string]agentrender.Started{}
+		for _, l := range ls {
+			m[l.Node] = render(root, l)
+		}
+		return m
+	}
+	want, got := byNode(ref), byNode(scr)
+	for _, n := range []string{"ps5-a", "ps5-b", "ps5-c"} {
+		if !reflect.DeepEqual(want[n], got[n]) {
+			t.Errorf("%s:\n kind: llama  %s %q %q\n kind: script %s %q %q", n, want[n].Program, want[n].Args, want[n].Env, got[n].Program, got[n].Args, got[n].Env)
+		} else {
+			t.Logf("%s: identical: %s %s", n, got[n].Program, strings.Join(got[n].Args, " "))
+		}
+	}
+	if !strings.Contains(strings.Join(got["ps5-a"].Args, " "), "--rpc <ps5-b>,<ps5-c> --device RPC0,RPC1,Vulkan0 --tensor-split 0.25,0.25,0.5") {
+		t.Errorf("the host's split is not the expected one (workers first, the host's device last): %q", got["ps5-a"].Args)
+	}
+
+	// 4. what fakellama really ran with on ps5-a (the fake agents' own
+	// placeholder expansion)
+	b, err = os.ReadFile(fakeStarts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serve []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct {
+			Mode string
+			Argv []string
+		}
+		if json.Unmarshal([]byte(line), &e) == nil && e.Mode == "serve" {
+			serve = e.Argv
+		}
+	}
+	if s := strings.Join(serve, " "); !strings.Contains(s, "--tensor-split 0.25,0.25,0.5") || !strings.Contains(s, "--host 127.0.0.2") {
+		t.Fatalf("fakellama ran with %q", serve)
+	}
+}

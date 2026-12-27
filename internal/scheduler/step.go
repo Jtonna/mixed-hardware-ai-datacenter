@@ -236,6 +236,7 @@ func (c *schedCore) handle(ev event) {
 	}
 	c.accumulate()
 	c.refreshView()
+	ev = c.maskLaunchEvent(ev) // keymask.go: no launch key in agent text past here
 
 	switch e := ev.(type) {
 	case evAcquire:

@@ -23,11 +23,14 @@ const envLogsStoreURL = "LLM_SCHEDULER_LOGS_STORE_URL"
 // getPool are read on every log request and must not block. A store address
 // that cannot be used is logged and taken as unset: Potluck schedules exactly
 // as before, without central logging.
-func newLogRelay(conf func() *config.Config, getPool func() *pool.Pool, log *slog.Logger) *logrelay.Relay {
+// mask returns the scheduler's launch key masker (nil: nothing to mask, or
+// no scheduler yet); the relay masks node lines with it before it stores
+// them.
+func newLogRelay(conf func() *config.Config, getPool func() *pool.Pool, mask func() func(string) string, log *slog.Logger) *logrelay.Relay {
 	node, launch := api.LogLookups(getPool)
 	launchKey, current := api.LogTraceLookups(getPool)
 	o := logrelay.Options{StoreURL: strings.TrimSpace(os.Getenv(envLogsStoreURL)), Logger: log, Node: node, Launch: launch,
-		LaunchKey: launchKey, Current: current,
+		LaunchKey: launchKey, Current: current, Mask: mask,
 		Config: func() config.Logs { return conf().Logs }}
 	r, err := logrelay.New(o)
 	if err != nil {

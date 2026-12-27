@@ -29,7 +29,10 @@
 // # Built-ins
 //
 //	fleet.nodes(can_run=None, tier=None, platform=None, fits=None, evict=True)
-//	    The usable nodes, in the placer's preference order, filtered:
+//	    The usable nodes, in the placer's preference order, filtered. A node
+//	    in no_auto_nodes is never listed: like a profile's force_nodes, a
+//	    script uses one only by naming it (fleet.node(name), or its name or
+//	    id as a role's node):
 //	    can_run  an engine value: program engines need files for the node's
 //	             platform, container engines need the node's
 //	             container_launch capability
@@ -53,6 +56,7 @@
 //	    free_device_mib, free_ram_mib: free now, after everything on the
 //	        node, Potluck's own loaded models and reservations included
 //	        (free_ram_mib -1 when not known),
+//	    no_auto: the node is in no_auto_nodes (only reachable by name),
 //	    held_by: the profile of Potluck's instance on the node, "" when
 //	        none (a node runs one script instance at a time),
 //	    free_device_mib_if_evicted, free_ram_mib_if_evicted: with that
@@ -107,6 +111,16 @@
 //	    role that does not serve first (together, each on its own node),
 //	    waits until each is ready, then fills in their addresses and starts
 //	    the serving role; so only the serving role may use addr().
+//
+//	role_key(role_name)
+//	    The per-launch key of another role of the same plan ({key:<role>}),
+//	    filled in by the scheduler when it sends the serving role's launch.
+//	    Only the serving role may use it, and only in an env value (never
+//	    in args: a command line is readable by every user of the node), so
+//	    a host can call workers that want their own KEY. In a container the
+//	    env is visible in docker inspect, as for KEY; on a bare node
+//	    (systemd runner) env is visible to systemctl show on the unit and,
+//	    briefly, on the systemd-run command line (--setenv).
 //
 //	PORT KEY KEYFILE MODELS BIND ENGINE_DIR
 //	    Placeholders the agent fills in for the role it launches: its port,

@@ -556,3 +556,91 @@ func TestScript_PlanNeedOnDiscreteAndShared(t *testing.T) {
 		t.Fatalf("shared: need %d", r.NeedMiB)
 	}
 }
+
+// A node whose system memory is used by something that is not ours: the
+// script load does not evict our instance there for nothing (its eviction
+// frees no system memory we know of), it waits, and says why.
+func TestScript_NoEvictionForMemoryThatIsNotOurs(t *testing.T) {
+	h, sv := scriptHarness(t)
+	h.view.modify("d", func(n *core.Node) { n.SystemMiB = 16000 }) // with nothing on it, plenty
+	h.llama("big", 2000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"d"}, ptrDur(0) })
+	h.scripted("s", scriptOn("d", "chat", 1000, 3000, "on_demand"))
+	h.cfg.Defaults.MinHold = 0
+	h.release(h.llamaUp("big", "d"))
+	f := sv.facts["d"]
+	f.MemAvailableMiB = 1000 + int64(h.cfg.Defaults.WatchdogFloorMiB) // 1000 above the floor: something else took the rest
+	sv.facts["d"] = f
+	h.viewChanged()
+	r := h.c.scriptDryPlan(h.cfg.Profiles["s"], mustPlan(t, h, "s"), nil, 0)
+	if r.Action != PlanQueue || !strings.Contains(r.Reason, "evicting big would not make room") || len(r.Victims) != 0 {
+		t.Fatalf("plan %s %q victims %v", r.Action, r.Reason, r.Victims)
+	}
+	h.request("s")
+	h.advance(5 * time.Second)
+	h.viewChanged()
+	if in := h.c.insts["big"]; in == nil || in.state != stReady {
+		t.Fatalf("big was evicted for room its eviction cannot give\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+	if e := h.c.entries["s"]; e == nil || !strings.Contains(e.held.text, "evicting big would not make room") {
+		t.Fatalf("the waiting entry's reason: %+v", e)
+	}
+	// once the other program lets go, the same load evicts big
+	f.MemAvailableMiB = 6000
+	sv.facts["d"] = f
+	h.advance(6 * time.Second)
+	h.viewChanged()
+	if in := h.c.insts["big"]; in != nil && in.state == stReady {
+		t.Fatalf("big is still ready with room: %s", in.state)
+	}
+}
+
+// no_auto_nodes for scripts: fleet.nodes() never offers the node, so a
+// script that picks automatically does not land on it; a role on an
+// automatic node does not evict an instance that runs on a no_auto node;
+// a script that names the node may use it and evict there.
+func TestScript_NoAutoNodes(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.cfg.NoAutoNodes = []string{"d"}
+	h.cfg.Defaults.MinHold = 0
+	h.viewChanged()
+	for _, f := range h.c.scriptNodes() {
+		if (f.ID == "d") != f.NoAuto {
+			t.Fatalf("NoAuto of %s: %v", f.ID, f.NoAuto)
+		}
+	}
+	// picking: the first listed node that can run it is never d
+	h.scripted("auto", `
+def plan(req, fleet):
+    ns = [n for n in fleet.nodes(can_run = engine("fake")) if n.shared_memory == False]
+    if not ns:
+        fail("no automatic discrete node")
+    return plan([role(ns[0], engine("fake"), program = "serve", args = ["--port", PORT])], api = "chat")
+`)
+	if _, err := script.Run(t.Context(), h.cfg.Profiles["auto"].Script, scriptRequest(h.cfg.Profiles["auto"]), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost}, script.Limits{}); err == nil ||
+		!strings.Contains(err.Error(), "no automatic discrete node") {
+		t.Fatalf("an automatic pick reached d: %v", err)
+	}
+	// s1 names d (allowed) and also runs on a
+	h.scripted("s1", hostAndWorker(3000, 2000, 500))
+	w := h.request("s1")
+	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+	h.healthy("s1")
+	h.release(h.granted(w))
+	// evicting: a role on automatic node a does not evict s1, which runs on d
+	h.scripted("s2", scriptOn("a", "chat", 1000, 0, "on_demand"))
+	r := h.c.scriptDryPlan(h.cfg.Profiles["s2"], mustPlan(t, h, "s2"), nil, 0)
+	if r.Action != PlanQueue || !strings.Contains(r.Reason, "also runs on a no_auto node") {
+		t.Fatalf("s2 plan %s %q", r.Action, r.Reason)
+	}
+	h.request("s2")
+	h.advance(2 * time.Second)
+	h.viewChanged()
+	if in := h.c.insts["s1"]; in == nil || in.state != stReady {
+		t.Fatalf("s1 was evicted by an automatic role")
+	}
+	// a script that names d may evict there
+	h.scripted("s3", scriptOn("d", "chat", 1000, 0, "on_demand"))
+	if r := h.c.scriptDryPlan(h.cfg.Profiles["s3"], mustPlan(t, h, "s3"), nil, 0); r.Action != PlanEvict || len(r.Victims) != 1 || r.Victims[0].Profile != "s1" {
+		t.Fatalf("s3 plan %s %q %v", r.Action, r.Reason, r.Victims)
+	}
+}

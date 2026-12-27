@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -132,20 +133,22 @@ func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *sp
 	return sc
 }
 
-// splitScript: w1 on ps5-b and w2 on ps5-c do not serve; host on ps5-a
-// serves and gets both addresses.
+// splitScript: w1 on ps5-b and w2 on ps5-c do not serve and want their own
+// per-launch keys; host on ps5-a serves and gets both addresses and both
+// keys (role_key, in its env).
 func splitScript(w1MiB, w2MiB int) string {
 	return fmt.Sprintf(`
     script: |
       def plan(req, fleet):
           e = engine("toy")
-          w1 = role(fleet.node("ps5-b"), e, program = %[1]q, name = "w1",
+          w1 = role(fleet.node("ps5-b"), e, program = %[1]q, name = "w1", env = {"API_KEY": KEY},
                     args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = %[2]d))
-          w2 = role(fleet.node("ps5-c"), e, program = %[1]q, name = "w2",
+          w2 = role(fleet.node("ps5-c"), e, program = %[1]q, name = "w2", env = {"API_KEY": KEY},
                     args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = %[3]d))
           h = role(fleet.node("ps5-a"), e, program = %[1]q, name = "host", serves = True,
                    args = ["--listen", BIND, "--port", PORT, "--peers", addr("w1") + "," + addr("w2")],
-                   env = {"API_KEY": KEY}, needs = mem(device_mib = 2000))
+                   env = {"API_KEY": KEY, "PEER_KEYS": role_key("w1") + "," + role_key("w2")},
+                   needs = mem(device_mib = 2000))
           return plan([w1, w2, h], api = "chat", ready_timeout_s = 30)
 `, toyProgram(), w1MiB, w2MiB)
 }
@@ -220,6 +223,12 @@ func TestScriptMultiRole_HostGetsTheWorkersAddrs(t *testing.T) {
 	want := "peers: " + addrs["w1"] + "=ok " + addrs["w2"] + "=ok"
 	if got != want {
 		t.Fatalf("the host program saw %q, want %q", got, want)
+	}
+	// the workers' guarded routes refuse a caller without their key
+	if resp, err := http.Get("http://" + addrs["w1"] + "/v1/models"); err != nil || resp.StatusCode != 401 {
+		t.Fatalf("w1 without its key: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
 	}
 	if s := c.runningScript("toy-split"); len(s["roles"].([]any)) != 3 {
 		t.Fatalf("running view %v", s)
@@ -322,5 +331,43 @@ func TestScriptMultiRole_EvictionWithLlama(t *testing.T) {
 	}
 	if ends := c.endedSince(off); len(ends) != 3 || !strings.HasPrefix(ends[0], "ps5-a:") {
 		t.Fatalf("every role of toy-split ended, the serving one first: %v", ends)
+	}
+}
+
+// TestScriptMultiRole_HelperKeysMaskedInAgentErrors: the serving role's
+// start fails on its (fake) agent as systemd-run does on a bare node,
+// quoting the whole env, which holds both workers' keys (role_key). The
+// agent masks only the launch's own key; the scheduler masks the rest
+// before it logs or answers.
+func TestScriptMultiRole_HelperKeysMaskedInAgentErrors(t *testing.T) {
+	src := strings.Replace(splitScript(3000, 3000), `"PEER_KEYS": role_key("w1") + "," + role_key("w2")}`,
+		`"PEER_KEYS": role_key("w1") + "," + role_key("w2"), "FAKE_START_FAILS": "1"}`, 1)
+	if src == splitScript(3000, 3000) {
+		t.Fatal("script not changed")
+	}
+	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+src, nil)
+	status, body := c.chat("toy-split", false)
+	if status != 502 || !strings.Contains(body, "start_failed") {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+	keyRE := regexp.MustCompile(`PEER_KEYS=([^ "\\]*)`)
+	check := func(what, text string) {
+		t.Helper()
+		ms := keyRE.FindAllStringSubmatch(text, -1)
+		if len(ms) == 0 {
+			t.Fatalf("%s does not quote the env:\n%s", what, text)
+		}
+		for _, m := range ms {
+			if m[1] != "{key:w1},{key:w2}" {
+				t.Fatalf("%s holds a helper's key: PEER_KEYS=%s", what, m[1])
+			}
+		}
+	}
+	check("the 502 answer", body)
+	c.waitFor("the failure in the scheduler log", 5*time.Second, func() bool { return strings.Contains(c.stderr.String(), "PEER_KEYS=") })
+	check("the scheduler log", c.stderr.String())
+	_, st := c.get("/api/status")
+	if strings.Contains(st, "PEER_KEYS=") {
+		check("/api/status", st)
 	}
 }

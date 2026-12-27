@@ -1,6 +1,9 @@
 package scheduler
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -309,4 +312,131 @@ func TestScript_MultiRole_HelperNodeLost(t *testing.T) {
 	if len(h.wstops) != 1 {
 		t.Fatalf("helper stops %+v", h.wstops)
 	}
+}
+
+// role_key("worker") in the serving role's env becomes the worker launch's
+// own key, only in the launch sent to the agent: the views keep the token.
+func TestScript_MultiRole_RoleKeyReachesTheServingEnvOnly(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", strings.Replace(hostAndWorker(3000, 2000, 500), `env = {"API_KEY": KEY,`, `env = {"API_KEY": KEY, "PEER_KEY": role_key("worker"),`, 1))
+	w := h.request("s")
+	wt := h.lastLaunch().spec.Workers[0]
+	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+	g := h.lastGeneric()
+	if len(wt.Generic.APIKey) < 16 || g.Spec.Env["PEER_KEY"] != wt.Generic.APIKey || g.Spec.Env["API_KEY"] != "{key}" || g.Spec.APIKey == wt.Generic.APIKey {
+		t.Fatalf("serving env %v, worker key %q", g.Spec.Env, wt.Generic.APIKey)
+	}
+	for _, a := range g.Spec.Args {
+		if strings.Contains(a, wt.Generic.APIKey) {
+			t.Fatalf("the key is on the command line: %v", g.Spec.Args)
+		}
+	}
+	h.healthy("s")
+	h.release(h.granted(w))
+	v := h.c.instScriptView(h.inst("s"))
+	b, _ := json.Marshal(v)
+	if strings.Contains(string(b), wt.Generic.APIKey) || !strings.Contains(string(b), "{key:worker}") {
+		t.Fatalf("the view holds the key or lost the token: %s", b)
+	}
+	// a script that hands the key to a role that does not serve is refused
+	h.scripted("x", strings.Replace(hostAndWorker(1000, 1000, 0), `name = "worker",`, `name = "worker", env = {"K": role_key("host")},`, 1))
+	if _, err := script.Run(t.Context(), h.cfg.Profiles["x"].Script, scriptRequest(h.cfg.Profiles["x"]), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost}, script.Limits{}); err == nil ||
+		!strings.Contains(err.Error(), "only the serving role may hold another role's key") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// A helper's key in agent text (a bare node's systemd-run failure quotes
+// the serving role's env, which holds it) is masked before anything logs,
+// stores or answers it.
+func TestScript_MultiRole_HelperKeyMaskedInAgentText(t *testing.T) {
+	for _, how := range []string{"start", "exit"} {
+		t.Run(how, func(t *testing.T) {
+			h, _ := scriptHarness(t)
+			h.scripted("s", strings.Replace(hostAndWorker(3000, 2000, 500), `env = {"API_KEY": KEY,`, `env = {"API_KEY": KEY, "PEER_KEY": role_key("worker"),`, 1))
+			w := h.request("s")
+			key := h.lastLaunch().spec.Workers[0].Generic.APIKey
+			text := "systemd-run --setenv=PEER_KEY=" + key + " --setenv=API_KEY={key} serve: exec: no such file"
+			if how == "start" {
+				h.hostFail = errors.New("the agent of a refused the launch of fake/b1: start_failed: " + text)
+			}
+			h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+			if how == "exit" {
+				g := h.lastGeneric()
+				if g.Spec.Env["PEER_KEY"] != key {
+					t.Fatalf("serving env %v", g.Spec.Env)
+				}
+				h.exitChild(h.inst("s").iid, instance.ExitStatus{Code: 1, Reason: "crashed: " + text, Tail: []string{text}})
+				h.step(evTick{})
+			}
+			e := h.failed(w, 502, ReasonLoadFailed)
+			var all []any = []any{e, h.histLog, h.c.recent}
+			for _, r := range h.logs.recs {
+				all = append(all, r.Msg, fmt.Sprint(r.Attrs))
+			}
+			b, _ := json.Marshal(all)
+			if strings.Contains(string(b), key) || strings.Contains(e.Message+strings.Join(e.Tail, "\n"), key) {
+				t.Fatalf("the helper's key leaked:\n%s", b)
+			}
+			if !strings.Contains(e.Message+strings.Join(e.Tail, "\n"), "PEER_KEY={key:worker}") {
+				t.Fatalf("the masked text is lost: %s %v", e.Message, e.Tail)
+			}
+		})
+	}
+}
+
+func TestMaskKeys(t *testing.T) {
+	keys := map[string]string{"w1": "aaaaaaaaaaaa", "w2": "aaaaaaaaaaaabbbb", "short": "abc"}
+	if got := MaskKeys("x aaaaaaaaaaaabbbb y aaaaaaaaaaaa abc", keys); got != "x {key:w2} y {key:w1} abc" {
+		t.Fatalf("%q", got)
+	}
+	if MaskKeys("", keys) != "" || MaskKeys("aaaaaaaaaaaa", nil) != "aaaaaaaaaaaa" {
+		t.Fatal("empty cases")
+	}
+}
+
+// A helper's reports name its role: the exit text says "role worker", its
+// load progress is filed under its host:port (never ""), and its measured
+// peak is filed under its own node's kind and role, not the serving node's.
+func TestScript_MultiRole_HelperReportsAndPeaks(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", hostAndWorker(3000, 2000, 500))
+	w := h.request("s")
+	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+	h.healthy("s")
+	g := h.granted(w)
+	in := h.inst("s")
+	b := int64(10)
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Role: "worker", Load: &agentproto.LoadProgress{BytesLoaded: &b}}})
+	if _, ok := in.agentLoad[""]; ok {
+		t.Fatal("load progress filed under an empty address")
+	}
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Addr: "192.0.2.3:50101", Role: "worker", Load: &agentproto.LoadProgress{BytesLoaded: &b}}})
+	if in.agentLoad["192.0.2.3:50101"] == nil {
+		t.Fatalf("load progress %v", in.agentLoad)
+	}
+	in.cyclePeak = map[core.NodeID]int{"a": 700, "d": 1500}
+	h.c.noteScriptPeaks()
+	if in.script.peak != 700 {
+		t.Fatalf("serving peak %d, want the serving node's 700", in.script.peak)
+	}
+	if got := h.c.scriptPeaks[scriptPeakKey("s", h.c.kinds["a"], in.script.role.Build)]; got != 700 {
+		t.Fatalf("serving key %d (%v)", got, h.c.scriptPeaks)
+	}
+	if got := h.c.scriptPeaks[scriptPeakKey("s/worker", h.c.kinds["d"], "b1")]; got != 1500 {
+		t.Fatalf("helper key %d (%v)", got, h.c.scriptPeaks)
+	}
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Role: "worker", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitCrashed}}})
+	found := false
+	for _, e := range h.histLog {
+		if strings.HasPrefix(e.Summary, "The role worker of s on") {
+			found = true
+		}
+	}
+	if !found {
+		b, _ := json.Marshal(h.histLog)
+		t.Fatalf("no helper exit naming the role:\n%s", b)
+	}
+	h.release(g)
+	h.settleAll()
 }

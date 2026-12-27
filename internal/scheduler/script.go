@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -119,6 +120,10 @@ type GenericLaunchSpec struct {
 	// per-launch key the proxy then sends.
 	Spec               agentproto.GenericSpec
 	MinMemAvailableMiB int64
+	// MaskKeys are the instance's launch keys by role (the serving role's
+	// env may hold other roles' keys, role_key): the launcher masks them
+	// out of the launch's log before it keeps or writes it (MaskKeys).
+	MaskKeys map[string]string
 }
 
 // GenericLauncher is implemented by a WorkerLauncher that can start a
@@ -146,6 +151,11 @@ type scriptInst struct {
 	// addrs is the host:port each role that does not serve reported, by
 	// role name, once they are ready (multi-role plans).
 	addrs map[string]string
+	// keys is the per-launch key of each role, by role name: the roles that
+	// do not serve for {key:<role>} in the serving role's env (role_key),
+	// and all of them to mask out of agent text (keymask.go). Kept in
+	// memory only; never in a view, a log or the history.
+	keys map[string]string
 	// peak is the most the node gave up for the instance after ready (its
 	// free figure at creation less its free figure), 0 until measured.
 	peak int
@@ -217,11 +227,11 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 		if !ok {
 			continue
 		}
-		dev, ram := c.scriptRoom(id, n, facts, false)
+		dev, ram := c.scriptRoom(id, n, facts, roomNow)
 		edev, eram := dev, ram
 		held := ""
 		if !c.isFree(id) {
-			edev, eram = c.scriptRoom(id, n, facts, true)
+			edev, eram = c.scriptRoom(id, n, facts, roomIfEvicted)
 			ns := c.ns(id)
 			held = cmp.Or(ns.holder, ns.claim)
 		}
@@ -230,7 +240,7 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 			name = n.Hostname
 		}
 		f := script.NodeFacts{ID: string(id), Name: name, Platform: facts.Platform, Tier: strconv.Itoa(n.Priority),
-			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, -1), HeldBy: held,
+			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, -1), HeldBy: held, NoAuto: c.noAuto(n),
 			FreeDeviceMiBIfEvicted: max(edev, 0), FreeRAMMiBIfEvicted: max(eram, -1),
 			TotalDeviceMiB: int64(n.TotalMiB), SharedMemory: n.SharedMemory,
 			Devices: slices.Clone(facts.Devices), Capabilities: slices.Clone(facts.Capabilities), EngineSets: slices.Clone(facts.EngineSets)}
@@ -260,30 +270,78 @@ func (c *schedCore) floorOf(n core.Node) int64 {
 	return int64(c.cfg.Defaults.WatchdogFloorMiB)
 }
 
+// roomMode says which figures scriptRoom gives.
+type roomMode int
+
+const (
+	// roomNow: the live budget and MemAvailable less the floor.
+	roomNow roomMode = iota
+	// roomIfEvicted: what eviction of our instance on the node would leave:
+	// the plan budget, and MemAvailable less the floor plus the system
+	// memory our holder there uses (ourRAMOn), at most the machine's memory
+	// less the floor. Memory used by anything that is not ours stays used.
+	roomIfEvicted
+	// roomEmpty: the node with nothing at all on it (the plan budget, the
+	// machine's memory less the floor): only for "can never fit".
+	roomEmpty
+)
+
 // scriptRoom is what node id has for a script role: its device budget and
-// its system memory. empty: with ours unloaded (the plan budget), else now
-// (the live budget, the reservations of the reserve rule included). On a
-// node whose device memory is its system memory both are the one pool; on a
-// discrete GPU the system memory is MemAvailable less the watchdog floor
-// (with ours unloaded: the machine's memory less the floor), -1 when not
-// known.
-func (c *schedCore) scriptRoom(id core.NodeID, n core.Node, facts EngineNodeFacts, empty bool) (dev, ram int64) {
-	if empty {
-		dev = int64(c.planBudget(id, n))
-	} else {
+// its system memory, by mode. On a node whose device memory is its system
+// memory both are the one pool; on a discrete GPU the system memory is -1
+// when not known.
+func (c *schedCore) scriptRoom(id core.NodeID, n core.Node, facts EngineNodeFacts, mode roomMode) (dev, ram int64) {
+	if mode == roomNow {
 		dev = int64(c.liveBudget(id, n))
+	} else {
+		dev = int64(c.planBudget(id, n))
 	}
 	if n.SharedMemory {
 		return dev, dev
 	}
 	floor := c.floorOf(n)
-	switch {
-	case empty && n.SystemMiB > 0:
-		return dev, int64(n.SystemMiB) - floor
-	case !empty && facts.MemAvailableMiB > 0:
+	total := int64(-1)
+	if n.SystemMiB > 0 {
+		total = int64(n.SystemMiB) - floor
+	}
+	switch mode {
+	case roomEmpty:
+		return dev, total
+	case roomIfEvicted:
+		if facts.MemAvailableMiB <= 0 {
+			return dev, total
+		}
+		ram = facts.MemAvailableMiB - floor + c.ourRAMOn(id)
+		if total >= 0 {
+			ram = min(ram, total)
+		}
+		return dev, ram
+	}
+	if facts.MemAvailableMiB > 0 {
 		return dev, facts.MemAvailableMiB - floor
 	}
 	return dev, -1
+}
+
+// ourRAMOn is the system memory our instance holding node id uses there, as
+// far as we know it: a script instance's role on that node says it (its
+// ram_mib); for any other instance it is not known and counted as 0, so the
+// if-evicted figure never promises memory an eviction may not free.
+func (c *schedCore) ourRAMOn(id core.NodeID) int64 {
+	ns := c.nodes[id]
+	if ns == nil || ns.holder == "" {
+		return 0
+	}
+	in := c.insts[ns.holder]
+	if in == nil || in.script == nil {
+		return 0
+	}
+	for _, r := range in.script.plan.Roles {
+		if core.NodeID(r.Node) == id {
+			return r.Needs.RAMMiB
+		}
+	}
+	return 0
 }
 
 // scriptFits says whether need fits dev and ram (scriptRoom): on a shared
@@ -410,6 +468,9 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		if !r.Serves && (addrRef.MatchString(strings.Join(r.Args, " ")) || anyEnvAddr(r.Env)) {
 			return refuse(ReasonScriptRefused, "role %s uses addr() but does not serve; the roles that do not serve start together before the serving role, so only the serving role may use addr()", r.Name)
 		}
+		if !r.Serves && (roleKeyRef.MatchString(strings.Join(r.Args, " ")) || anyEnvRef(roleKeyRef, r.Env)) {
+			return refuse(ReasonScriptRefused, "role %s uses role_key() but does not serve; only the serving role may hold another role's key", r.Name)
+		}
 	}
 	ev, _ := c.view.(EngineFactsView)
 	out := scriptCheck{serve: serve}
@@ -435,7 +496,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		if role.Runtime == agentproto.RuntimeContainer && !slices.Contains(facts.Capabilities, agentproto.CapContainerLaunch) {
 			return refuse(ReasonNotCapable, "the agent of node %s does not advertise %s, so it cannot run the container of engine %s", c.nodeName(id), agentproto.CapContainerLaunch, role.Engine)
 		}
-		dev, ram := c.scriptRoom(id, n, facts, true)
+		dev, ram := c.scriptRoom(id, n, facts, roomEmpty)
 		if ok, why := scriptFits(n, role.Needs, dev, ram); !ok {
 			e := err503(ReasonDoesNotFit, fmt.Sprintf("profile %s: role %s can never fit node %s, even with nothing of ours on it: %s", p.Name, role.Name, c.nodeName(id), why), 0)
 			e.RetryAfter = 0 // permanent, as any does-not-fit
@@ -466,7 +527,7 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 	for _, rc := range chk.roles {
 		id := rc.id
 		if c.isFree(id) {
-			dev, ram := c.scriptRoom(id, rc.node, rc.facts, false)
+			dev, ram := c.scriptRoom(id, rc.node, rc.facts, roomNow)
 			if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 				if len(chk.roles) == 1 {
 					return scriptVerdict{wait: fmt.Sprintf("node %s: %s", c.nodeName(id), why)}
@@ -477,7 +538,22 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 		}
 		ns := c.ns(id)
 		if ns.holder != "" && ns.claim == "" && ns.settle == setNone {
+			// no_auto_nodes: a role on an automatic node never evicts an
+			// instance that also runs on a no_auto node (as for any
+			// automatic profile, queue.go evictables). A role on a no_auto
+			// node was named by the script (fleet.nodes never lists one),
+			// so it may evict there, as a force_nodes profile may.
+			if in := c.insts[ns.holder]; in != nil && !c.noAuto(rc.node) && c.runsOnNoAuto(in) {
+				return scriptVerdict{wait: fmt.Sprintf("node %s is held by %s, which also runs on a no_auto node; only a profile or script that names that node may evict it", c.nodeName(id), ns.holder), held: []string{ns.holder}}
+			}
 			if in := c.insts[ns.holder]; in != nil && in.victimOf == "" && c.evictable(in, clock) {
+				// Evict only for room the eviction gives: memory used by
+				// something that is not ours stays used, and evicting for
+				// nothing would leave the request waiting out queue_timeout.
+				dev, ram := c.scriptRoom(id, rc.node, rc.facts, roomIfEvicted)
+				if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
+					return scriptVerdict{wait: fmt.Sprintf("node %s: evicting %s would not make room: %s", c.nodeName(id), ns.holder, why)}
+				}
 				if !slices.Contains(v.victims, in.prof.Name) {
 					v.victims = append(v.victims, in.prof.Name)
 				}
@@ -491,11 +567,16 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 	return v
 }
 
-var addrRef = regexp.MustCompile(`\{addr:[^{}]*\}`)
+var (
+	addrRef    = regexp.MustCompile(`\{addr:[^{}]*\}`)
+	roleKeyRef = regexp.MustCompile(`\{key:[^{}]*\}`)
+)
 
-func anyEnvAddr(env map[string]string) bool {
+func anyEnvAddr(env map[string]string) bool { return anyEnvRef(addrRef, env) }
+
+func anyEnvRef(re *regexp.Regexp, env map[string]string) bool {
 	for _, v := range env {
-		if addrRef.MatchString(v) {
+		if re.MatchString(v) {
 			return true
 		}
 	}
@@ -651,14 +732,14 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 	}
 	if c.anyJustReleased(core.Placement{Nodes: claimNodes(e.claim)}) {
 		for _, rc := range chk.roles {
-			dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, false)
+			dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 			if ok, _ := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 				return true // the release may not show yet: decide on the next figures
 			}
 		}
 	}
 	for _, rc := range chk.roles {
-		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, false)
+		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 		if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 			ns := c.ns(rc.id)
 			ns.emptyClaim, ns.hasClaim = c.freeMiB(rc.id, rc.node), true
@@ -820,6 +901,11 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 			continue
 		}
 		g, minAvail := c.genericSpec(in.script.plan, rc.role, rc.node)
+		if in.script.keys == nil {
+			in.script.keys = map[string]string{}
+		}
+		in.script.keys[rc.role.Name] = g.APIKey    // for {key:<role>} in the serving role's env
+		c.keys.put(in.iid, rc.role.Name, g.APIKey) // keymask.go: the log relay masks it
 		spec.Workers = append(spec.Workers, WorkerTarget{Node: rc.id, MinMemAvailableMiB: minAvail, Generic: &g, Role: rc.role.Name})
 		names = append(names, rc.role.Name)
 	}
@@ -848,24 +934,32 @@ func (c *schedCore) startScriptServing(in *inst) {
 	p := in.prof
 	role := in.script.role
 	var err error
-	if role.Args, role.Env, err = fillAddrs(role, in.script.addrs); err != nil {
+	if role.Args, role.Env, err = fillAddrs(role, in.script.addrs, in.script.keys); err != nil {
 		c.failLoad(in, err.Error(), nil, false)
 		return
 	}
 	id := core.NodeID(role.Node)
 	n, _ := c.node(id)
 	g, minAvail := c.genericSpec(in.script.plan, role, n)
+	if in.script.keys == nil {
+		in.script.keys = map[string]string{}
+	}
+	in.script.keys[role.Name] = g.APIKey // masked out of agent text too (keymask.go)
+	c.keys.put(in.iid, role.Name, g.APIKey)
 	spec := GenericLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: p.Name + " (" + role.Engine + "/" + role.Build + ")",
-		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g}
+		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
 	in.phase = phLaunching
 	c.log.Info("starting generic launch", "profile", p.Name, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})
 }
 
 // fillAddrs replaces {addr:<role>} in role's args and env values with the
-// roles' addresses; a role with no address is an error.
-func fillAddrs(role script.Role, addrs map[string]string) ([]string, map[string]string, error) {
-	var missing string
+// roles' addresses, and {key:<role>} in its env values with the roles'
+// per-launch keys (the runtime allows {key:<role>} only there); a role
+// with no address or key is an error. A {key:<role>} left in args is
+// refused here too, so no key ever reaches a command line.
+func fillAddrs(role script.Role, addrs, keys map[string]string) ([]string, map[string]string, error) {
+	var missing, missingKey string
 	fill := func(s string) string {
 		return addrRef.ReplaceAllStringFunc(s, func(tok string) string {
 			name := strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")
@@ -879,14 +973,28 @@ func fillAddrs(role script.Role, addrs map[string]string) ([]string, map[string]
 	}
 	args := make([]string, len(role.Args))
 	for i, a := range role.Args {
+		if roleKeyRef.MatchString(a) {
+			return nil, nil, fmt.Errorf("role %s: args[%d] holds another role's key; only env may", role.Name, i)
+		}
 		args[i] = fill(a)
 	}
 	env := make(map[string]string, len(role.Env))
 	for k, v := range role.Env {
-		env[k] = fill(v)
+		env[k] = roleKeyRef.ReplaceAllStringFunc(fill(v), func(tok string) string {
+			name := strings.TrimSuffix(strings.TrimPrefix(tok, "{key:"), "}")
+			key, ok := keys[name]
+			if !ok || key == "" {
+				missingKey = name
+				return tok
+			}
+			return key
+		})
 	}
 	if missing != "" {
 		return nil, nil, fmt.Errorf("role %s uses addr(%q), but that role reported no address", role.Name, missing)
+	}
+	if missingKey != "" {
+		return nil, nil, fmt.Errorf("role %s uses role_key(%q), but that role was not launched with a key", role.Name, missingKey)
 	}
 	return args, env, nil
 }
@@ -940,17 +1048,27 @@ func (c *schedCore) noteScriptPeaks() {
 		if in.script == nil {
 			continue
 		}
-		for _, p := range in.cyclePeak {
-			in.script.peak = max(in.script.peak, p)
-		}
+		// The serving role's peak is the serving node's, filed under that
+		// node's kind; each other role's is its own node's, filed under its
+		// node's kind and its role name, never under the serving node.
+		in.script.peak = max(in.script.peak, in.cyclePeak[in.placement.Host])
 		if in.script.peak > 0 {
 			k := scriptPeakKey(in.prof.Name, c.kinds[in.placement.Host], in.script.role.Build)
 			c.scriptPeaks[k] = max(c.scriptPeaks[k], in.script.peak)
 		}
+		for _, r := range in.script.plan.Roles {
+			id := core.NodeID(r.Node)
+			if r.Name == in.script.role.Name || id == in.placement.Host || in.cyclePeak[id] <= 0 {
+				continue
+			}
+			k := scriptPeakKey(in.prof.Name+"/"+r.Name, c.kinds[id], r.Build)
+			c.scriptPeaks[k] = max(c.scriptPeaks[k], in.cyclePeak[id])
+		}
 	}
 }
 
-// scriptPeakKey keys a measured peak: profile, node kind, build.
+// scriptPeakKey keys a measured peak: profile, node kind, build. A role
+// that does not serve is keyed "<profile>/<role>" (noteScriptPeaks).
 func scriptPeakKey(profile, kind, build string) string { return profile + "|" + kind + "|" + build }
 
 // ---- views ----
@@ -1099,8 +1217,11 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	r.HostNode = id
 	for i, rc := range chk.roles {
 		r.NeedMiB += int(budgetNeed(rc.node, rc.role.Needs)) // beside the device budgets; RAM is per role
-		free := c.isFree(rc.id)
-		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, !free)
+		mode := roomNow
+		if !c.isFree(rc.id) {
+			mode = roomIfEvicted
+		}
+		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, mode)
 		ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram)
 		rv := &r.Script.Roles[i] // planView keeps the plan's order, as chk.roles does
 		rv.FreeDeviceMiB, rv.FreeRAMMiB, rv.Fits, rv.Why = dev, ram, ok, why
@@ -1225,4 +1346,15 @@ func scriptProgram(r script.Role) string {
 func scriptPinErr(p *core.Profile) *Error {
 	return &Error{Status: http.StatusBadRequest, Reason: ReasonScriptRefused,
 		Message: fmt.Sprintf("profile %s is a script profile: its script chooses the nodes, so it cannot be loaded on chosen ones", p.Name)}
+}
+
+// runsOnNoAuto: in runs on a node of no_auto_nodes (onNoAuto for an
+// automatic profile, which a script role on an automatic node is).
+func (c *schedCore) runsOnNoAuto(in *inst) bool {
+	for _, pn := range in.placement.Nodes {
+		if n, ok := c.node(pn.ID); ok && c.noAuto(n) {
+			return true
+		}
+	}
+	return false
 }

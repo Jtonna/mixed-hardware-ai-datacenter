@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -345,6 +346,28 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		}
 		run := &engineRun{req: req, state: agentproto.StateStarting, port: port, command: cmd, started: time.Now()}
 		fmt.Fprintf(&run.log, "fake agent: engine launch %s of %s/%s runs %s on port %d\n", req.LaunchID, g.Engine, g.Build, g.Program, port)
+		if _, fails := env["FAKE_START_FAILS"]; fails {
+			// As the real agent on a bare node when systemd-run cannot exec:
+			// the launch is accepted and ends start_failed, its message
+			// quoting the whole command line, env included, with only the
+			// launch's own key masked (agent/launch/generic.go redactKey).
+			var b strings.Builder
+			b.WriteString("could not start: systemd-run --unit=potluck-launch-" + req.LaunchID)
+			for _, k := range slices.Sorted(maps.Keys(env)) {
+				b.WriteString(" --setenv=" + k + "=" + env[k])
+			}
+			b.WriteString(" " + strings.Join(argv, " ") + ": exec format error")
+			msg := strings.ReplaceAll(b.String(), g.APIKey, "{key}")
+			run.log.WriteString(msg + "\n")
+			code := 1
+			run.state = agentproto.StateExited
+			run.exit = &agentproto.ExitInfo{Code: &code, Reason: agentproto.ExitStartFailed, Message: msg, LogTail: []string{msg}}
+			fmt.Printf("fake agent %s: engine launch %s ended (%s)\n", f.agent.Name, req.LaunchID, agentproto.ExitStartFailed)
+			f.cur, f.engine = run, true
+			f.launches = append(f.launches, req)
+			writeJSON(w, http.StatusAccepted, f.stateLocked())
+			return
+		}
 		// the real agent's readiness: the launch's own health path, or
 		// without one its port taking a connection (agent contract 6.17)
 		if err := f.startProgram(run, setDir, argv, env, g.HealthPath); err != nil {

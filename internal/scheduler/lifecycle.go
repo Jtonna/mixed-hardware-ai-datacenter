@@ -454,6 +454,7 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 		in.gone = nil
 	}
 	delete(c.insts, in.prof.Name)
+	c.keys.retire(in.iid, c.now) // keymask.go: masked for a grace period yet
 	c.changed = true
 	c.finishLoad(in, LoadCancelled, cancelReason(in.stopReason)) // only if still open
 	if in.childRan {
@@ -545,6 +546,8 @@ func (c *schedCore) failLoadMode(in *inst, msg string, tail []string, gone bool,
 	if tail == nil && in.child != nil {
 		tail = in.child.Tail(failureTailLines)
 	}
+	tail = maskLines(tail, launchKeys(in)) // keymask.go
+	msg = MaskKeys(msg, launchKeys(in))
 	if len(tail) > failureTailLines {
 		tail = tail[len(tail)-failureTailLines:]
 	}

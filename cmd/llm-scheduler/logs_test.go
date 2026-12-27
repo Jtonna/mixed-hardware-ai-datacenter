@@ -18,13 +18,13 @@ func TestLogRelayFromTheEnvironment(t *testing.T) {
 	noPool := func() *pool.Pool { return nil }
 
 	t.Setenv(envLogsStoreURL, "")
-	r := newLogRelay(conf, noPool, log)
+	r := newLogRelay(conf, noPool, nil, log)
 	if r == nil || r.HasStore() || r.On() || r.Object("02:00:00:00:00:01") != nil {
 		t.Fatal("central logging is on without a store address")
 	}
 
 	t.Setenv(envLogsStoreURL, " http://potluck-logs:9428/ ")
-	r = newLogRelay(conf, noPool, log)
+	r = newLogRelay(conf, noPool, nil, log)
 	if r == nil || !r.HasStore() || !r.On() {
 		t.Fatal("central logging is off with a store address")
 	}
@@ -34,14 +34,14 @@ func TestLogRelayFromTheEnvironment(t *testing.T) {
 
 	// An address that cannot be used does not stop Potluck: logging is off.
 	t.Setenv(envLogsStoreURL, "potluck-logs:9428")
-	if r = newLogRelay(conf, noPool, log); r == nil || r.HasStore() || r.On() {
+	if r = newLogRelay(conf, noPool, nil, log); r == nil || r.HasStore() || r.On() {
 		t.Fatal("an unusable store address was not taken as unset")
 	}
 
 	// The settings switch it off with a store address present.
 	t.Setenv(envLogsStoreURL, "http://potluck-logs:9428")
 	cfg = &config.Config{Logs: config.Logs{Enabled: false, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}}
-	if r = newLogRelay(conf, noPool, log); r.On() || !r.HasStore() {
+	if r = newLogRelay(conf, noPool, nil, log); r.On() || !r.HasStore() {
 		t.Fatal("logs_enabled off did not switch central logging off")
 	}
 }

@@ -31,23 +31,24 @@ type fatalT interface {
 }
 
 type harness struct {
-	// holdScripts: script runs wait in heldScripts until releaseScripts
+	// holdScripts: script runs wait in heldScripts until a test runs them
 	// (engineuse_test.go: a script that is running)
 	holdScripts bool
 	heldScripts []effScriptRun
-	window      map[string]int // deriveHarness: a model's sliding window (derive_test.go)
-	t           fatalT
-	clk         *fakeClock
-	view        *fakeView
-	prober      *fakeProber
-	wprober     *fakeWorkerProber
-	rposter     *fakeRecoveryPoster
-	launcher    *fakeLauncher
-	cfg         *config.Config
-	needs       map[string]NeedInfo
-	needErr     map[string]error
-	c           *schedCore
-	logs        *capLog
+
+	window   map[string]int // deriveHarness: a model's sliding window (derive_test.go)
+	t        fatalT
+	clk      *fakeClock
+	view     *fakeView
+	prober   *fakeProber
+	wprober  *fakeWorkerProber
+	rposter  *fakeRecoveryPoster
+	launcher *fakeLauncher
+	cfg      *config.Config
+	needs    map[string]NeedInfo
+	needErr  map[string]error
+	c        *schedCore
+	logs     *capLog
 
 	autoProbe, autoStart, autoExit, autoFetch, autoSample bool
 	holdWorkerProbes                                      bool // worker connect probes wait in wprobes

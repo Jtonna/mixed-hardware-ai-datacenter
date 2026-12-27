@@ -17,6 +17,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
@@ -470,6 +471,15 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		}
 		if !r.Serves && (roleKeyRef.MatchString(strings.Join(r.Args, " ")) || anyEnvRef(roleKeyRef, r.Env)) {
 			return refuse(ReasonScriptRefused, "role %s uses role_key() but does not serve; only the serving role may hold another role's key", r.Name)
+		}
+	}
+	if c.engines != nil {
+		// the script resolved its builds when it ran; one may have been
+		// removed from the store since (DELETE /api/engines/...)
+		for _, r := range plan.Roles {
+			if _, ok := c.engines.Get(enginestore.Ref{Engine: r.Engine, Build: r.Build}); !ok {
+				return refuse(ReasonScriptRefused, "role %s names engine build %s/%s, which is no longer in the engine store (removed after the script ran)", r.Name, r.Engine, r.Build)
+			}
 		}
 	}
 	ev, _ := c.view.(EngineFactsView)

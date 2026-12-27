@@ -12,8 +12,12 @@ import (
 type EngineUse struct {
 	Engine, Build string
 	Profile       string
-	// What is "instance <state>" or "queued plan".
+	// What is "instance <state>", "queued plan" or "script running".
 	What string
+	// Unknown: a profile script is running and has not said what it plans
+	// yet; it may have resolved any build already (engine()), so it counts
+	// as a use of every build (Engine and Build are empty).
+	Unknown bool
 }
 
 // EngineUses lists every use of an engine build now, sorted.
@@ -39,7 +43,13 @@ func (c *schedCore) engineUses() []EngineUse {
 		}
 	}
 	for name, e := range c.entries {
-		if e == nil || e.script == nil || e.script.plan == nil {
+		if e == nil || e.script == nil {
+			continue
+		}
+		if e.script.running {
+			add(EngineUse{Profile: name, What: "script running", Unknown: true})
+		}
+		if e.script.plan == nil {
 			continue
 		}
 		for _, r := range e.script.plan.Roles {

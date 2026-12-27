@@ -46,6 +46,10 @@ type EngineImport struct {
 const (
 	DefaultEngineImportTimeout = 60 * time.Minute
 	DefaultEngineImportIdle    = 2 * time.Minute
+	// EngineImportVerifyAllowance is the time past the upload's whole
+	// timeout an import may take to verify (hash) what it received: 16 GiB
+	// hashes in well under a minute on the store's disk.
+	EngineImportVerifyAllowance = 15 * time.Minute
 )
 
 // WithDefaults fills the zero deadlines and limits.
@@ -218,7 +222,11 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 	dr := &deadlineReader{r: r.Body, rc: http.NewResponseController(w), end: start.Add(set.Timeout), idle: set.IdleTimeout, timeout: set.Timeout}
 	defer dr.rc.SetReadDeadline(time.Time{}) // the answer and the next request on the connection
 	body := http.MaxBytesReader(w, dr, lim.ArchiveCap()+1)
-	res, err := mgr.ImportArchive(r.Context(), body, enginestore.ImportOptions{Merge: merge, Limits: lim, FreeBytes: s.storeFree()})
+	// the reads have the upload's deadlines; verifying what was read (every
+	// file hashed) has VerifyAllowance more, and stops if the client goes
+	ictx, cancel := context.WithDeadline(r.Context(), start.Add(set.Timeout+EngineImportVerifyAllowance))
+	defer cancel()
+	res, err := mgr.ImportArchive(ictx, body, enginestore.ImportOptions{Merge: merge, Limits: lim, FreeBytes: s.storeFree()})
 	if err != nil {
 		status := importErrStatus(err)
 		who := audit.FromRequest(r)
@@ -379,7 +387,10 @@ func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) [
 	}
 	var out []string
 	for _, u := range all {
-		if u.Engine == ref.Engine && u.Build == ref.Build {
+		switch {
+		case u.Unknown:
+			out = append(out, fmt.Sprintf("profile %s (its script is running and may name this build; try again when it has planned)", u.Profile))
+		case u.Engine == ref.Engine && u.Build == ref.Build:
 			out = append(out, fmt.Sprintf("profile %s (%s)", u.Profile, u.What))
 		}
 	}

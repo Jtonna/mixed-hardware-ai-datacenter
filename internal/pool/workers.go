@@ -59,6 +59,10 @@ type launch struct {
 	generic *agentproto.GenericSpec
 	role    string
 	ip      string
+	// mask are the load's launch keys by role (script roles): masked out of
+	// the launch log and exit text before the pool keeps, writes or logs
+	// them (scheduler.MaskKeys), whatever the agent masked itself.
+	mask map[string]string
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState
@@ -196,6 +200,15 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 	if p.stopped[spec.IID] {
 		return nil, &scheduler.WorkerResult{Reason: ReasonAgentUnreachable, Message: "stopped before the launches were sent"}, nil
 	}
+	var mask map[string]string
+	for _, w := range spec.Workers {
+		if w.Generic != nil && w.Generic.APIKey != "" {
+			if mask == nil {
+				mask = map[string]string{}
+			}
+			mask[w.Role] = w.Generic.APIKey
+		}
+	}
 	for _, w := range spec.Workers {
 		a := p.agents[string(w.Node)]
 		if a == nil || a.left || a.lost {
@@ -210,7 +223,7 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 		}
 		p.seq++
 		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey, probe: w.Probe,
-			generic: w.Generic, role: w.Role, ip: a.reg.Addr,
+			generic: w.Generic, role: w.Role, ip: a.reg.Addr, mask: mask,
 			id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 			base:    p.agentBase(a), // the address the call-back check reached
 			changed: make(chan struct{}, 1), done: make(chan struct{})}
@@ -529,7 +542,7 @@ func (p *Pool) reportIfNeeded(l *launch) {
 			l.reported = true
 		}()
 		p.copyLog(context.Background(), l)
-		p.log.Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", ex.Message)
+		p.log.Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", scheduler.MaskKeys(ex.Message, l.mask))
 		rep(scheduler.WorkerReport{Node: l.node, Addr: l.rpcAddr, Exit: ex})
 	}
 }
@@ -563,6 +576,9 @@ func (p *Pool) copyLog(ctx context.Context, l *launch) {
 	next, err := strconv.ParseInt(resp.Header.Get(agentproto.HeaderNextOffset), 10, 64)
 	if err != nil {
 		next = off + int64(len(data))
+	}
+	if len(data) > 0 && len(l.mask) > 0 {
+		data = []byte(scheduler.MaskKeys(string(data), l.mask))
 	}
 	if len(data) > 0 && l.feed != nil {
 		l.feed(data)

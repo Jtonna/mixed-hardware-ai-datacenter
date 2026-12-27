@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -341,5 +343,54 @@ func TestScript_MultiRole_RoleKeyReachesTheServingEnvOnly(t *testing.T) {
 	if _, err := script.Run(t.Context(), h.cfg.Profiles["x"].Script, scriptRequest(h.cfg.Profiles["x"]), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost}, script.Limits{}); err == nil ||
 		!strings.Contains(err.Error(), "only the serving role may hold another role's key") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// A helper's key in agent text (a bare node's systemd-run failure quotes
+// the serving role's env, which holds it) is masked before anything logs,
+// stores or answers it.
+func TestScript_MultiRole_HelperKeyMaskedInAgentText(t *testing.T) {
+	for _, how := range []string{"start", "exit"} {
+		t.Run(how, func(t *testing.T) {
+			h, _ := scriptHarness(t)
+			h.scripted("s", strings.Replace(hostAndWorker(3000, 2000, 500), `env = {"API_KEY": KEY,`, `env = {"API_KEY": KEY, "PEER_KEY": role_key("worker"),`, 1))
+			w := h.request("s")
+			key := h.lastLaunch().spec.Workers[0].Generic.APIKey
+			text := "systemd-run --setenv=PEER_KEY=" + key + " --setenv=API_KEY={key} serve: exec: no such file"
+			if how == "start" {
+				h.hostFail = errors.New("the agent of a refused the launch of fake/b1: start_failed: " + text)
+			}
+			h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+			if how == "exit" {
+				g := h.lastGeneric()
+				if g.Spec.Env["PEER_KEY"] != key {
+					t.Fatalf("serving env %v", g.Spec.Env)
+				}
+				h.exitChild(h.inst("s").iid, instance.ExitStatus{Code: 1, Reason: "crashed: " + text, Tail: []string{text}})
+				h.step(evTick{})
+			}
+			e := h.failed(w, 502, ReasonLoadFailed)
+			var all []any = []any{e, h.c.hist, h.c.recent}
+			for _, r := range h.logs.recs {
+				all = append(all, r.Msg, fmt.Sprint(r.Attrs))
+			}
+			b, _ := json.Marshal(all)
+			if strings.Contains(string(b), key) || strings.Contains(e.Message+strings.Join(e.Tail, "\n"), key) {
+				t.Fatalf("the helper's key leaked:\n%s", b)
+			}
+			if !strings.Contains(e.Message+strings.Join(e.Tail, "\n"), "PEER_KEY={key:worker}") {
+				t.Fatalf("the masked text is lost: %s %v", e.Message, e.Tail)
+			}
+		})
+	}
+}
+
+func TestMaskKeys(t *testing.T) {
+	keys := map[string]string{"w1": "aaaaaaaaaaaa", "w2": "aaaaaaaaaaaabbbb", "short": "abc"}
+	if got := MaskKeys("x aaaaaaaaaaaabbbb y aaaaaaaaaaaa abc", keys); got != "x {key:w2} y {key:w1} abc" {
+		t.Fatalf("%q", got)
+	}
+	if MaskKeys("", keys) != "" || MaskKeys("aaaaaaaaaaaa", nil) != "aaaaaaaaaaaa" {
+		t.Fatal("empty cases")
 	}
 }

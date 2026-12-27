@@ -545,6 +545,8 @@ func (c *schedCore) failLoadMode(in *inst, msg string, tail []string, gone bool,
 	if tail == nil && in.child != nil {
 		tail = in.child.Tail(failureTailLines)
 	}
+	tail = maskLines(tail, launchKeys(in)) // keymask.go
+	msg = MaskKeys(msg, launchKeys(in))
 	if len(tail) > failureTailLines {
 		tail = tail[len(tail)-failureTailLines:]
 	}

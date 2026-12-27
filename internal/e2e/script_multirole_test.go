@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -330,5 +331,43 @@ func TestScriptMultiRole_EvictionWithLlama(t *testing.T) {
 	}
 	if ends := c.endedSince(off); len(ends) != 3 || !strings.HasPrefix(ends[0], "ps5-a:") {
 		t.Fatalf("every role of toy-split ended, the serving one first: %v", ends)
+	}
+}
+
+// TestScriptMultiRole_HelperKeysMaskedInAgentErrors: the serving role's
+// start fails on its (fake) agent as systemd-run does on a bare node,
+// quoting the whole env, which holds both workers' keys (role_key). The
+// agent masks only the launch's own key; the scheduler masks the rest
+// before it logs or answers.
+func TestScriptMultiRole_HelperKeysMaskedInAgentErrors(t *testing.T) {
+	src := strings.Replace(splitScript(3000, 3000), `"PEER_KEYS": role_key("w1") + "," + role_key("w2")}`,
+		`"PEER_KEYS": role_key("w1") + "," + role_key("w2"), "FAKE_START_FAILS": "1"}`, 1)
+	if src == splitScript(3000, 3000) {
+		t.Fatal("script not changed")
+	}
+	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+src, nil)
+	status, body := c.chat("toy-split", false)
+	if status != 502 || !strings.Contains(body, "start_failed") {
+		t.Fatalf("chat: %d %s", status, body)
+	}
+	keyRE := regexp.MustCompile(`PEER_KEYS=([^ "\\]*)`)
+	check := func(what, text string) {
+		t.Helper()
+		ms := keyRE.FindAllStringSubmatch(text, -1)
+		if len(ms) == 0 {
+			t.Fatalf("%s does not quote the env:\n%s", what, text)
+		}
+		for _, m := range ms {
+			if m[1] != "{key:w1},{key:w2}" {
+				t.Fatalf("%s holds a helper's key: PEER_KEYS=%s", what, m[1])
+			}
+		}
+	}
+	check("the 502 answer", body)
+	c.waitFor("the failure in the scheduler log", 5*time.Second, func() bool { return strings.Contains(c.stderr.String(), "PEER_KEYS=") })
+	check("the scheduler log", c.stderr.String())
+	_, st := c.get("/api/status")
+	if strings.Contains(st, "PEER_KEYS=") {
+		check("/api/status", st)
 	}
 }

@@ -118,7 +118,9 @@
 //	    Only the serving role may use it, and only in an env value (never
 //	    in args: a command line is readable by every user of the node), so
 //	    a host can call workers that want their own KEY. In a container the
-//	    env is visible in docker inspect, as for KEY.
+//	    env is visible in docker inspect, as for KEY; on a bare node
+//	    (systemd runner) env is visible to systemctl show on the unit and,
+//	    briefly, on the systemd-run command line (--setenv).
 //
 //	PORT KEY KEYFILE MODELS BIND ENGINE_DIR
 //	    Placeholders the agent fills in for the role it launches: its port,

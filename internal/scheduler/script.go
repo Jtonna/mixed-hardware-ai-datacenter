@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -119,6 +120,10 @@ type GenericLaunchSpec struct {
 	// per-launch key the proxy then sends.
 	Spec               agentproto.GenericSpec
 	MinMemAvailableMiB int64
+	// MaskKeys are the instance's launch keys by role (the serving role's
+	// env may hold other roles' keys, role_key): the launcher masks them
+	// out of the launch's log before it keeps or writes it (MaskKeys).
+	MaskKeys map[string]string
 }
 
 // GenericLauncher is implemented by a WorkerLauncher that can start a
@@ -146,8 +151,9 @@ type scriptInst struct {
 	// addrs is the host:port each role that does not serve reported, by
 	// role name, once they are ready (multi-role plans).
 	addrs map[string]string
-	// keys is the per-launch key of each role that does not serve, by role
-	// name, for {key:<role>} in the serving role's env (role_key). Kept in
+	// keys is the per-launch key of each role, by role name: the roles that
+	// do not serve for {key:<role>} in the serving role's env (role_key),
+	// and all of them to mask out of agent text (keymask.go). Kept in
 	// memory only; never in a view, a log or the history.
 	keys map[string]string
 	// peak is the most the node gave up for the instance after ready (its
@@ -934,8 +940,12 @@ func (c *schedCore) startScriptServing(in *inst) {
 	id := core.NodeID(role.Node)
 	n, _ := c.node(id)
 	g, minAvail := c.genericSpec(in.script.plan, role, n)
+	if in.script.keys == nil {
+		in.script.keys = map[string]string{}
+	}
+	in.script.keys[role.Name] = g.APIKey // masked out of agent text too (keymask.go)
 	spec := GenericLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: p.Name + " (" + role.Engine + "/" + role.Build + ")",
-		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g}
+		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
 	in.phase = phLaunching
 	c.log.Info("starting generic launch", "profile", p.Name, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})

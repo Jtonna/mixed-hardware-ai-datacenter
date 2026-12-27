@@ -109,7 +109,7 @@ func (d *dockerIT) spec(dir, id string, port int, mem int64, cmd ...string) Spec
 	d.names = append(d.names, "potluck-"+id)
 	return Spec{Unit: unit, Image: d.digest, Args: cmd, Env: []string{"GREETING=hi-env"},
 		LogPath: filepath.Join(dir, id+".log"), ExitPath: filepath.Join(dir, id+".exit"),
-		Mounts: []string{envOr("PLK_MODEL_DAEMON", "")}, Ports: []int{port}, BindAddr: d.bind,
+		Mounts: []Bind{{Source: envOr("PLK_MODEL_DAEMON", ""), Target: envOr("PLK_MODEL_DAEMON", "")}}, Ports: []int{port}, BindAddr: d.bind,
 		MemoryLimitBytes: mem, OOMScoreAdjust: 900}
 }
 

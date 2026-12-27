@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -160,7 +162,7 @@ func CreateBody(s ContainerSpec) any {
 		b.Env = []string{}
 	}
 	for _, m := range s.Binds {
-		b.HostConfig.Binds = append(b.HostConfig.Binds, m+":"+m+":ro")
+		b.HostConfig.Binds = append(b.HostConfig.Binds, m.Source+":"+m.Target+":ro")
 	}
 	if len(s.Ports) > 0 {
 		b.ExposedPorts = map[string]struct{}{}
@@ -194,7 +196,82 @@ func (d *DockerEngine) Create(ctx context.Context, s ContainerSpec) (string, err
 	if err != nil {
 		return "", err
 	}
+	if len(s.Files) > 0 {
+		if err := d.putFiles(ctx, out.ID, s.Files); err != nil {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			d.Remove(rctx, out.ID)
+			cancel()
+			return "", fmt.Errorf("write files into the container: %w", err)
+		}
+	}
 	return out.ID, nil
+}
+
+// putFiles is PUT /containers/{id}/archive?path=/ with a tar of files and
+// their parent folders (0755). The data never appears in the container's
+// config; only the container's own filesystem holds it.
+func (d *DockerEngine) putFiles(ctx context.Context, id string, files []File) error {
+	body, err := FilesTar(files)
+	if err != nil {
+		return err
+	}
+	u := strings.TrimRight(d.Base, "/") + "/containers/" + url.PathEscape(id) + "/archive?" + url.Values{"path": {"/"}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := d.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+// FilesTar is the tar of files with every parent folder (0755) before them,
+// paths relative to /.
+func FilesTar(files []File) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	dirs := map[string]bool{}
+	for _, f := range files {
+		p := strings.TrimPrefix(path.Clean(f.Path), "/")
+		if !strings.HasPrefix(f.Path, "/") || p == "" || p == "." || strings.HasPrefix(p, "..") {
+			return nil, fmt.Errorf("file path %q: want an absolute path", f.Path)
+		}
+		var parents []string
+		for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+			parents = append([]string{d}, parents...)
+		}
+		for _, d := range parents {
+			if dirs[d] {
+				continue
+			}
+			dirs[d] = true
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o755}); err != nil {
+				return nil, err
+			}
+		}
+		mode := int64(f.Mode.Perm())
+		if mode == 0 {
+			mode = 0o444
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: p, Mode: mode, Size: int64(len(f.Data))}); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(f.Data); err != nil {
+			return nil, err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // pull is POST /images/create?fromImage=<ref>: a stream of JSON progress
@@ -262,6 +339,27 @@ func (d *DockerEngine) Inspect(ctx context.Context, idOrName string) (ContainerS
 	}
 	return ContainerState{ID: a.ID, Name: strings.TrimPrefix(a.Name, "/"), Running: a.State.Running, ExitCode: a.State.ExitCode,
 		OOMKilled: a.State.OOMKilled, Pid: a.State.Pid, Labels: a.Config.Labels}, nil
+}
+
+// Mounts returns the mounts of a container (GET /containers/{id}/json,
+// Mounts): HostPaths asks it for the agent's own container.
+func (d *DockerEngine) Mounts(ctx context.Context, id string) ([]MountPoint, error) {
+	var a struct {
+		Mounts []struct {
+			Type        string `json:"Type"`
+			Name        string `json:"Name"`
+			Source      string `json:"Source"`
+			Destination string `json:"Destination"`
+		} `json:"Mounts"`
+	}
+	if err := d.call(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/json", nil, nil, &a); err != nil {
+		return nil, err
+	}
+	out := make([]MountPoint, 0, len(a.Mounts))
+	for _, m := range a.Mounts {
+		out = append(out, MountPoint{Type: m.Type, Name: m.Name, Source: m.Source, Destination: m.Destination})
+	}
+	return out, nil
 }
 
 // Wait implements ContainerEngine.

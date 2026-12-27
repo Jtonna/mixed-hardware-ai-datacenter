@@ -1,11 +1,13 @@
 package runner
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +23,8 @@ type dockerd struct {
 	calls   []string
 	image   bool // the image has been pulled
 	created map[string]any
+	archive []byte // the last PUT archive body
+	archQ   string
 }
 
 func frame(stream byte, s string) []byte {
@@ -61,6 +65,12 @@ func (d *dockerd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.image = true
 		d.mu.Unlock()
 		w.Write([]byte(`{"status":"Pulling"}` + "\n" + `{"status":"Digest: sha256:..."}` + "\n"))
+	case p == "/containers/abc123/archive" && r.Method == http.MethodPut:
+		b, _ := io.ReadAll(r.Body)
+		d.mu.Lock()
+		d.archive, d.archQ = b, r.URL.RawQuery+" "+r.Header.Get("Content-Type")
+		d.mu.Unlock()
+		w.WriteHeader(200)
 	case p == "/containers/abc123/start":
 		w.WriteHeader(204)
 	case p == "/containers/abc123/kill":
@@ -102,7 +112,8 @@ func TestDockerEngineCalls(t *testing.T) {
 		t.Fatal(nv, err)
 	}
 	spec := ContainerSpec{Name: "potluck-ln-1", Image: digestImg, Cmd: []string{"serve", "--port", "50100"}, Env: []string{"A=1"},
-		Labels: map[string]string{LabelUnit: "potluck-launch-ln-1"}, Binds: []string{"/models", "/run/potluck/launch/ln-1.key"},
+		Labels: map[string]string{LabelUnit: "potluck-launch-ln-1"}, Binds: []Bind{{Source: "/srv/models", Target: "/models"}},
+		Files: []File{{Path: "/potluck-launch/key", Mode: 0o444, Data: []byte("secret-key-0123456789")}},
 		Ports: []int{50100}, BindAddr: "192.0.2.5", MemoryBytes: 3 << 30, GPU: true, OOMScoreAdj: 900}
 	id, err := de.Create(ctx, spec)
 	if err != nil || id != "abc123" {
@@ -114,7 +125,7 @@ func TestDockerEngineCalls(t *testing.T) {
 		t.Fatal(joined)
 	}
 	b, _ := json.Marshal(d.created)
-	for _, want := range []string{`"Memory":3221225472`, `"MemorySwap":3221225472`, `"/models:/models:ro"`, `"/run/potluck/launch/ln-1.key:/run/potluck/launch/ln-1.key:ro"`,
+	for _, want := range []string{`"Memory":3221225472`, `"MemorySwap":3221225472`, `"/srv/models:/models:ro"`,
 		`"50100/tcp":[{"HostIp":"192.0.2.5","HostPort":"50100"}]`, `"Driver":"nvidia"`, `"Count":-1`, `"Init":true`, `"potluck.launch_unit":"potluck-launch-ln-1"`, `"OomScoreAdj":900`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("create body lacks %s: %s", want, b)
@@ -122,6 +133,26 @@ func TestDockerEngineCalls(t *testing.T) {
 	}
 	if !strings.Contains(joined, "name=potluck-ln-1") {
 		t.Fatal(joined)
+	}
+	// The key went in through the archive call, never in the create body.
+	if strings.Contains(string(b), "secret-key") {
+		t.Fatal("the key is in the create body")
+	}
+	if d.archQ != "path=%2F application/x-tar" {
+		t.Fatal(d.archQ)
+	}
+	tr := tar.NewReader(bytes.NewReader(d.archive))
+	var names []string
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		data, _ := io.ReadAll(tr)
+		names = append(names, fmt.Sprintf("%s %o %s", h.Name, h.Mode, data))
+	}
+	if strings.Join(names, "|") != "potluck-launch/ 755 |potluck-launch/key 444 secret-key-0123456789" {
+		t.Fatal(names)
 	}
 	if err := de.Start(ctx, id); err != nil {
 		t.Fatal(err)

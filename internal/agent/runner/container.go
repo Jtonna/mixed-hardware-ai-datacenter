@@ -34,12 +34,18 @@ type Container struct {
 	Logger *slog.Logger
 
 	mu        sync.Mutex
+	node      string // LabelNode of this agent's containers (SetNode)
 	procs     map[string]*containerProc
 	adoptLogs map[string]string // unit -> launch log, for Adopt
 }
 
 // LabelUnit is the container label that holds the launch unit name.
 const LabelUnit = "potluck.launch_unit"
+
+// LabelNode is the container label that holds the node id of the agent
+// that started the container: an agent lists, resets and sweeps only its own
+// node's containers, never another agent's on the same engine.
+const LabelNode = "potluck.node"
 
 // ContainerNamePrefix is the name prefix of the runner's containers.
 const ContainerNamePrefix = "potluck-"
@@ -60,14 +66,25 @@ type ContainerSpec struct {
 	Cmd    []string
 	Env    []string
 	Labels map[string]string
-	// Binds are read-only bind mounts, host path = container path.
-	Binds       []string
+	// Binds are read-only bind mounts; Source is the engine machine's path.
+	Binds []Bind
+	// Files are written into the container after it is created and before
+	// it starts.
+	Files       []File
 	Ports       []int // published as BindAddr:p -> p/tcp
 	BindAddr    string
 	MemoryBytes int64 // hard limit, swap included (no swap beyond it)
 	GPU         bool  // all Nvidia GPUs
 	ShmBytes    int64 // /dev/shm size; 0: the engine's default
 	OOMScoreAdj int
+}
+
+// File is one file written into a container before it starts. Path is
+// absolute inside the container; its parent folders are made 0755.
+type File struct {
+	Path string
+	Mode os.FileMode
+	Data []byte
 }
 
 // ContainerState is what the engine says of a container.
@@ -87,8 +104,8 @@ type ContainerEngine interface {
 	Ping(ctx context.Context) error
 	// HasNvidiaRuntime reports whether containers can be given Nvidia GPUs.
 	HasNvidiaRuntime(ctx context.Context) (bool, error)
-	// Create pulls the image when it is not present and creates the
-	// container; it returns its id.
+	// Create pulls the image when it is not present, creates the container
+	// and writes s.Files into it; it returns its id.
 	Create(ctx context.Context, s ContainerSpec) (string, error)
 	Start(ctx context.Context, id string) error
 	Kill(ctx context.Context, id, signal string) error
@@ -112,6 +129,12 @@ func NewContainer(engine ContainerEngine, nvidia bool, l *slog.Logger) *Containe
 	}
 	return &Container{Engine: engine, Nvidia: nvidia, Logger: l, procs: map[string]*containerProc{}}
 }
+
+// SetNode sets the node id put in LabelNode of new containers; List and
+// Sweep then see only containers of that node.
+func (c *Container) SetNode(id string) { c.mu.Lock(); c.node = id; c.mu.Unlock() }
+
+func (c *Container) nodeID() string { c.mu.Lock(); defer c.mu.Unlock(); return c.node }
 
 // SetNvidia records whether the engine has the Nvidia runtime.
 func (c *Container) SetNvidia(on bool) { c.mu.Lock(); c.Nvidia = on; c.mu.Unlock() }
@@ -207,10 +230,14 @@ func (c *Container) Start(ctx context.Context, s Spec) (Proc, error) {
 		logf = f
 	}
 	c.mu.Lock()
-	nvidia := c.Nvidia
+	nvidia, node := c.Nvidia, c.node
 	c.mu.Unlock()
+	labels := map[string]string{LabelUnit: s.Unit}
+	if node != "" {
+		labels[LabelNode] = node
+	}
 	spec := ContainerSpec{Name: name, Image: s.Image, Cmd: s.Args, Env: s.Env,
-		Labels: map[string]string{LabelUnit: s.Unit}, Binds: s.Mounts, Ports: s.Ports, BindAddr: s.BindAddr,
+		Labels: labels, Binds: s.Mounts, Files: s.Files, Ports: s.Ports, BindAddr: s.BindAddr,
 		MemoryBytes: s.MemoryLimitBytes, GPU: s.GPU && nvidia, ShmBytes: s.ShmBytes, OOMScoreAdj: s.OOMScoreAdjust}
 	id, err := c.Engine.Create(ctx, spec)
 	if err != nil {
@@ -372,14 +399,70 @@ func (c *Container) List(ctx context.Context, prefix string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	node := c.nodeID()
 	var out []string
 	for _, st := range cs {
 		u := st.Labels[LabelUnit]
-		if st.Running && strings.HasPrefix(u, prefix) && strings.TrimPrefix(st.Name, "/") == ContainerName(u) {
+		if st.Running && strings.HasPrefix(u, prefix) && c.ours(st, node) {
 			out = append(out, u)
 		}
 	}
 	return out, nil
+}
+
+// ours reports whether a listed container is one of this runner's: the unit
+// label, the name made from it, and (once the node is known) this node's
+// LabelNode.
+func (c *Container) ours(st ContainerState, node string) bool {
+	u := st.Labels[LabelUnit]
+	if u == "" || strings.TrimPrefix(st.Name, "/") != ContainerName(u) {
+		return false
+	}
+	return node == "" || st.Labels[LabelNode] == node
+}
+
+// Sweep removes this node's containers that no launch names: keep is the
+// unit of the launch the agent re-adopted ("" for none), and a container this
+// process watches is never touched. A containerised agent loses its state dir
+// at an update or a rollback, so a running engine container would otherwise
+// keep its GPU, memory and port with no agent watching it. Only containers
+// that carry this node's LabelNode are touched (SetNode first; without a node
+// nothing is swept). It returns the units removed.
+func (c *Container) Sweep(ctx context.Context, keep string) ([]string, error) {
+	node := c.nodeID()
+	if node == "" {
+		return nil, errors.New("the node id is not known yet")
+	}
+	cs, err := c.Engine.List(ctx, LabelUnit)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	var errs []error
+	for _, st := range cs {
+		u := st.Labels[LabelUnit]
+		if u == keep || !c.ours(st, node) {
+			continue
+		}
+		c.mu.Lock()
+		watched := c.procs[u] != nil
+		c.mu.Unlock()
+		if watched {
+			continue
+		}
+		if st.Running {
+			if err := c.Engine.Kill(ctx, st.ID, "KILL"); err != nil && !errors.Is(err, ErrNoContainer) {
+				c.Logger.Warn("orphan container kill", "unit", u, "err", err)
+			}
+		}
+		if err := c.Engine.Remove(ctx, st.ID); err != nil && !errors.Is(err, ErrNoContainer) {
+			errs = append(errs, fmt.Errorf("remove %s: %w", st.Name, err))
+			continue
+		}
+		c.Logger.Warn("orphan engine container removed: no launch names it", "unit", u, "container", st.Name, "was_running", st.Running)
+		out = append(out, u)
+	}
+	return out, errors.Join(errs...)
 }
 
 // Stop implements Runner: kill and remove the unit's container.

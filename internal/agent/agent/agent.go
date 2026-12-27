@@ -109,6 +109,10 @@ type Options struct {
 	// ContainerPublishIP is the address a container launch publishes its
 	// port on (--container-publish-ip). Empty: the node's own address.
 	ContainerPublishIP string
+	// ContainerHostPathMap are explicit translations of the agent's paths
+	// into the container engine machine's paths (--container-host-path-map
+	// inner=outer); they come before what the agent reads of its own mounts.
+	ContainerHostPathMap []runner.PathPair
 }
 
 // DefaultEngineBudgetMiB is the default byte budget of the engine sets.
@@ -171,6 +175,9 @@ type Deps struct {
 	// ContainerEngine is the container engine of the container runtime
 	// (6.17), used only with Options.ContainerLaunch; nil: none.
 	ContainerEngine runner.ContainerEngine
+	// HostPaths translates paths for container launches; nil: built from
+	// Options.ContainerHostPathMap and the agent's own container's mounts.
+	HostPaths *runner.HostPaths
 	// HTTPHealthy asks a generic launch's health path with the launch's key
 	// (nil: a plain GET with the key).
 	HTTPHealthy func(ctx context.Context, url, key string) bool
@@ -266,6 +273,7 @@ type Agent struct {
 	Container        *runner.Container
 	containerOK      atomic.Bool
 	containerChecked atomic.Bool
+	containerSwept   atomic.Bool // the start-up sweep of orphan containers is done
 
 	mu          sync.Mutex
 	ident       identity.Identity
@@ -403,9 +411,21 @@ func New(opt Options, deps Deps) (*Agent, error) {
 			return mi.AvailableMiB, err
 		}})
 	var ctr runner.Runner
+	var hostPath func(context.Context, string) (string, error)
 	if opt.ContainerLaunch && deps.ContainerEngine != nil {
 		a.Container = runner.NewContainer(deps.ContainerEngine, false, deps.Logger)
 		ctr = a.Container
+		hp := deps.HostPaths
+		if hp == nil {
+			hp = &runner.HostPaths{Map: opt.ContainerHostPathMap,
+				InContainer: opt.Install == agentproto.InstallDocker || runner.InDockerContainer()}
+			if mr, ok := deps.ContainerEngine.(interface {
+				Mounts(context.Context, string) ([]runner.MountPoint, error)
+			}); ok {
+				hp.Mounts = mr.Mounts
+			}
+		}
+		hostPath = hp.HostPath
 	}
 
 	a.Launch = launch.New(launch.Config{
@@ -418,7 +438,7 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
 		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,
 		OnExit:  func(agentproto.LaunchState) { a.afterLaunchExit() },
-		Engines: a.Engines, Container: ctr, ContainerUsable: a.containerOK.Load, HTTPHealthy: deps.HTTPHealthy})
+		Engines: a.Engines, Container: ctr, ContainerUsable: a.containerOK.Load, HTTPHealthy: deps.HTTPHealthy, HostPath: hostPath})
 	probePort, probeLife := deps.ProbePort, deps.ProbeMaxLife
 	if probePort == 0 {
 		probePort = agentproto.PortProbe
@@ -592,6 +612,9 @@ func (a *Agent) ResolveIdentity() error {
 	// Both managers start programs with --host <node address>: the probe's
 	// rpc-server too, or it starts with an empty --host and exits (6.16).
 	a.Launch.SetBindAddr(id.Addr)
+	if a.Container != nil {
+		a.Container.SetNode(id.ID) // LabelNode: this node's containers only
+	}
 	if a.Probe != nil {
 		a.Probe.SetBindAddr(id.Addr)
 	}
@@ -1338,7 +1361,40 @@ func (a *Agent) checkContainer() bool {
 		a.log.Info("container engine answers; container_launch is advertised", "nvidia", nv)
 	}
 	a.containerChecked.Store(true)
+	a.sweepContainers()
 	return true
+}
+
+// sweepContainers removes, once, this node's engine containers that no
+// launch names (runner.Container.Sweep): after the re-adoption, with the node
+// id known and the engine answering. A containerised agent loses its state
+// dir at an update or rollback, so its running engine container would keep
+// its GPU, memory and port with nobody watching it.
+func (a *Agent) sweepContainers() {
+	if a.Container == nil || a.containerSwept.Load() || !a.launchRecovered() {
+		return
+	}
+	a.mu.Lock()
+	known := a.identOK
+	a.mu.Unlock()
+	if !known {
+		return
+	}
+	keep := ""
+	if id := a.Launch.CurrentID(); id != nil {
+		keep = agentproto.LaunchUnitPrefix + *id
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	removed, err := a.Container.Sweep(ctx, keep)
+	if err != nil {
+		a.log.Warn("orphan container sweep", "err", err, "removed", removed)
+		return
+	}
+	a.containerSwept.Store(true)
+	if len(removed) > 0 {
+		a.log.Warn("orphan engine containers removed at start", "units", removed)
+	}
 }
 
 // heartbeatLoop sends heartbeats until Potluck asks for a new registration

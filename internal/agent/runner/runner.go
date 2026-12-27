@@ -34,11 +34,15 @@ type Spec struct {
 
 	// Container runner only (container.go); the systemd and child runners
 	// ignore these. Image is the image by digest, run with Args as its
-	// command; Mounts are bound read-only; Ports are published on BindAddr;
-	// MemoryLimitBytes is the hard memory limit (required, never unlimited);
-	// GPU asks for every Nvidia GPU when the engine has that runtime.
+	// command; Mounts are bound read-only (Source: a path of the container
+	// engine's machine); Files are written into the container before it
+	// starts (the per-launch key: never a bind of an agent path, never in the
+	// container's config); Ports are published on BindAddr; MemoryLimitBytes
+	// is the hard memory limit (required, never unlimited); GPU asks for every
+	// Nvidia GPU when the engine has that runtime.
 	Image            string
-	Mounts           []string
+	Mounts           []Bind
+	Files            []File
 	Ports            []int
 	BindAddr         string
 	MemoryLimitBytes int64

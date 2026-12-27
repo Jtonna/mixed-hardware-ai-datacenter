@@ -145,3 +145,55 @@ func TestGenericLaunchEndToEnd(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
+
+// sweepEngine lists containers and records removals.
+type sweepEngine struct {
+	pingEngine
+	list    []runner.ContainerState
+	removed []string
+}
+
+func (s *sweepEngine) List(context.Context, string) ([]runner.ContainerState, error) { return s.list, nil }
+func (s *sweepEngine) Kill(context.Context, string, string) error                    { return nil }
+func (s *sweepEngine) Remove(_ context.Context, id string) error {
+	s.removed = append(s.removed, id)
+	return nil
+}
+
+// At the first registration with the engine answering, the agent removes
+// its own node's engine containers that no launch names, once; another
+// node's containers and foreign ones stay.
+func TestOrphanContainersSweptAtStart(t *testing.T) {
+	eng := &sweepEngine{}
+	e := newTenvWith(t, func(o *Options, d *Deps) { o.ContainerLaunch, d.ContainerEngine = true, eng })
+	if err := e.a.ResolveIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	node := e.a.ident.ID
+	mk := func(id, unit, n string) runner.ContainerState {
+		l := map[string]string{runner.LabelUnit: unit}
+		if n != "" {
+			l[runner.LabelNode] = n
+		}
+		return runner.ContainerState{ID: id, Name: runner.ContainerName(unit), Running: true, Labels: l}
+	}
+	eng.list = []runner.ContainerState{mk("c1", "potluck-launch-old1", node), mk("c2", "potluck-launch-other", "another-node"),
+		mk("c3", "potluck-launch-nolabel", ""), {ID: "c4", Name: "potluck-x", Running: true}}
+	// Before the re-adoption nothing is swept.
+	e.a.RegisterRequest()
+	if len(eng.removed) != 0 {
+		t.Fatal("swept before the re-adoption")
+	}
+	if err := e.a.RecoverLaunch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.a.RegisterRequest()
+	if strings.Join(eng.removed, ",") != "c1" {
+		t.Fatalf("removed %v", eng.removed)
+	}
+	eng.list = append(eng.list, mk("c5", "potluck-launch-new", node))
+	e.a.RegisterRequest()
+	if strings.Join(eng.removed, ",") != "c1" {
+		t.Fatalf("swept twice: %v", eng.removed)
+	}
+}

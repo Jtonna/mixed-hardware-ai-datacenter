@@ -85,6 +85,8 @@ type generic struct {
 	sets *fakeSets
 	ctr  *fakeRunner
 	logs *syncBuffer
+	// hostPath is Deps.HostPath of the managers newManager makes.
+	hostPath func(ctx context.Context, p string) (string, error)
 }
 
 type syncBuffer struct {
@@ -146,6 +148,7 @@ func (g *generic) newManager(ctr runner.Runner) *Manager {
 	if ctr != nil {
 		d.Container = ctr
 	}
+	d.HostPath = g.hostPath
 	return New(e.cfg, d)
 }
 
@@ -423,13 +426,23 @@ func TestGenericContainerLaunch(t *testing.T) {
 		t.Fatal("a container launch goes to the container runner")
 	}
 	sp := g.ctr.lastSpec()
-	keyPath := filepath.Join(g.m.stateDir(), "ln-c1.key")
 	if sp.Image != testImage || sp.Path != "" || len(sp.Ports) != 1 || sp.Ports[0] != st.Port || sp.BindAddr != "192.0.2.101" ||
 		sp.MemoryLimitBytes != (2000+DefaultContainerMemMarginMiB)<<20 || !sp.GPU {
 		t.Fatalf("%+v", sp)
 	}
-	if strings.Join(sp.Mounts, ",") != g.cfg.ModelDir+","+keyPath {
+	// The model folder is bound (no HostPath: its own path); the key is not
+	// bound but written into the container, at ContainerKeyPath.
+	if len(sp.Mounts) != 1 || sp.Mounts[0] != (runner.Bind{Source: g.cfg.ModelDir, Target: g.cfg.ModelDir}) {
 		t.Fatal(sp.Mounts)
+	}
+	if len(sp.Files) != 1 || sp.Files[0].Path != ContainerKeyPath || string(sp.Files[0].Data) != genKey || sp.Files[0].Mode != 0o444 {
+		t.Fatalf("%+v", sp.Files)
+	}
+	if sp.Args[len(sp.Args)-1] != ContainerKeyPath {
+		t.Fatal("{keyfile} in a container is the path inside it:", sp.Args)
+	}
+	if _, err := os.Stat(filepath.Join(g.m.stateDir(), "ln-c1.key")); err != nil {
+		t.Fatal("the agent keeps its own key file (health check, re-adoption):", err)
 	}
 	if sp.Args[1] != "0.0.0.0" {
 		t.Fatal("inside the container the process binds every address; the port is published on the node's")
@@ -727,4 +740,71 @@ func TestGenericShmMiB(t *testing.T) {
 			t.Fatalf("%s %d: %+v", c.rt, c.shm, ref)
 		}
 	}
+}
+
+// A containerised agent: the model folder is bound from its host-side path;
+// a launch that needs models is refused when there is none; {key} in a
+// container's args is refused (it would be in docker inspect).
+func TestGenericContainerHostPaths(t *testing.T) {
+	ctrReq := func(id string) agentproto.LaunchRequest {
+		r := engineReq(id)
+		r.Generic.Engine, r.Generic.Build, r.Generic.Runtime, r.Generic.Program, r.Generic.Image = "ctr", "c1", agentproto.RuntimeContainer, "", testImage
+		r.Generic.Args = []string{"--model", "{file:m.gguf}", "--api-key-file", "{keyfile}"}
+		r.Generic.Env = map[string]string{"TOKEN": "{key}"}
+		return r
+	}
+	g := newGeneric(t, false)
+	g.hostPath = func(_ context.Context, p string) (string, error) { return "/srv/host-models", nil }
+	g.m = g.newManager(g.ctr)
+	g.writeModel("m.gguf")
+	g.run()
+	if _, ref := g.m.Start(context.Background(), ctrReq("ln-h1")); ref != nil {
+		t.Fatal(ref)
+	}
+	sp := g.ctr.lastSpec()
+	if len(sp.Mounts) != 1 || sp.Mounts[0] != (runner.Bind{Source: "/srv/host-models", Target: g.cfg.ModelDir}) {
+		t.Fatal(sp.Mounts)
+	}
+	g.stop()
+
+	// No host-side source: refused before anything starts, set released.
+	g = newGeneric(t, false)
+	g.hostPath = func(_ context.Context, p string) (string, error) {
+		return "", errors.New(p + " is inside the agent's container on no bind mount or volume")
+	}
+	g.m = g.newManager(g.ctr)
+	g.writeModel("m.gguf")
+	g.run()
+	_, ref := g.m.Start(context.Background(), ctrReq("ln-h2"))
+	if ref == nil || ref.Body.Reason != agentproto.ReasonRuntimeUnsupported || !strings.Contains(ref.Body.Message, "no bind mount or volume") {
+		t.Fatalf("%+v", ref)
+	}
+	if len(g.ctr.specs) != 0 || g.sets.uses("ctr/c1") != 0 || g.m.CurrentID() != nil {
+		t.Fatal("started or held")
+	}
+	// A launch that names no model starts without the folder.
+	r := ctrReq("ln-h3")
+	r.Generic.Args, r.Generic.Files = []string{"--api-key-file", "{keyfile}"}, nil
+	if _, ref := g.m.Start(context.Background(), r); ref != nil {
+		t.Fatal(ref)
+	}
+	if sp := g.ctr.lastSpec(); len(sp.Mounts) != 0 || len(sp.Files) != 1 {
+		t.Fatalf("%+v %+v", sp.Mounts, sp.Files)
+	}
+	g.stop()
+
+	// {key} in args is refused for a container, still fine in env.
+	g = newGeneric(t, false)
+	g.writeModel("m.gguf")
+	g.run()
+	r = ctrReq("ln-h4")
+	r.Generic.Args = append(r.Generic.Args, "--api-key", "{key}")
+	_, ref = g.m.Start(context.Background(), r)
+	if ref == nil || ref.Body.Reason != agentproto.ReasonBadPlaceholder || !strings.Contains(ref.Body.Message, "docker inspect") {
+		t.Fatalf("%+v", ref)
+	}
+	if len(g.ctr.specs) != 0 {
+		t.Fatal("started")
+	}
+	g.noKeyAnywhere("ln-h4")
 }

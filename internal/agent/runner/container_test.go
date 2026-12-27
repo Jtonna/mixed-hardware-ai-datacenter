@@ -193,7 +193,7 @@ const digestImg = "registry.example/eng/img@sha256:0123456789abcdef0123456789abc
 func cspec(dir, unit string) Spec {
 	return Spec{Unit: unit, Image: digestImg, Args: []string{"--port", "50100"}, Env: []string{"A=1"},
 		LogPath: filepath.Join(dir, "l.log"), ExitPath: filepath.Join(dir, "l.exit"),
-		Mounts: []string{"/models"}, Ports: []int{50100}, BindAddr: "192.0.2.5", MemoryLimitBytes: 2 << 30, GPU: true, OOMScoreAdjust: 900}
+		Mounts: []Bind{{Source: "/srv/models", Target: "/models"}}, Ports: []int{50100}, BindAddr: "192.0.2.5", MemoryLimitBytes: 2 << 30, GPU: true, OOMScoreAdjust: 900}
 }
 
 func waitDone(t *testing.T, p Proc) Exit {
@@ -231,7 +231,7 @@ func TestContainerLifecycle(t *testing.T) {
 	got := e.created[0]
 	if got.Name != "potluck-ln-1" || got.Image != digestImg || got.MemoryBytes != 2<<30 || !got.GPU ||
 		got.Labels[LabelUnit] != "potluck-launch-ln-1" || got.BindAddr != "192.0.2.5" || got.Ports[0] != 50100 ||
-		got.Binds[0] != "/models" || got.OOMScoreAdj != 900 {
+		got.Binds[0] != (Bind{Source: "/srv/models", Target: "/models"}) || got.OOMScoreAdj != 900 {
 		t.Fatalf("%+v", got)
 	}
 	if p.PID() != 4242 {

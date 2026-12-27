@@ -139,6 +139,9 @@ type Deps struct {
 	// ContainerUsable says whether the container engine answered at its
 	// last check (nil: always, when Container is set).
 	ContainerUsable func() bool
+	// HostPath turns an agent path into the container engine's path of it
+	// (runner.HostPaths); nil: the same path.
+	HostPath func(ctx context.Context, p string) (string, error)
 }
 
 // record is the persisted part of a launch (StateDir/launch/<id>.json).

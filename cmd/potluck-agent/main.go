@@ -122,6 +122,7 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.SetOutput(stderr)
 	var o agent.Options
 	var allow multiFlag
+	var hostMap multiFlag
 	var source, logs, enginePorts, containerLaunch string
 	var bufMiB int
 	host, _ := os.Hostname()
@@ -149,8 +150,16 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.StringVar(&o.ContainerSocket, "container-socket", runner.DefaultDockerSocket, "the container engine's socket (Docker HTTP API)")
 	fs.Int64Var(&o.ContainerMemMarginMiB, "container-mem-margin-mib", launch.DefaultContainerMemMarginMiB, "added to a container launch's expect_ram_mib for its hard memory limit")
 	fs.StringVar(&o.ContainerPublishIP, "container-publish-ip", "", "address a container launch publishes its port on (default: the node's own address; Docker Desktop needs 0.0.0.0 or 127.0.0.1)")
+	fs.Var(&hostMap, "container-host-path-map", "INNER=OUTER: a path of the agent's own container (INNER) is OUTER on the container engine's machine, for the model folder a container launch is given (repeatable; default: read from the agent's own container's mounts; outside a container a path is its own)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	for _, s := range hostMap {
+		p, err := runner.ParsePathPair(s)
+		if err != nil {
+			return o, fmt.Errorf("--container-host-path-map %w", err)
+		}
+		o.ContainerHostPathMap = append(o.ContainerHostPathMap, p)
 	}
 	if o.ContainerPublishIP != "" {
 		if _, err := netip.ParseAddr(o.ContainerPublishIP); err != nil {

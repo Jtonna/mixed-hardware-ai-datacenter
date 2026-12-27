@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -160,6 +161,9 @@ type (
 		iid  uint64
 		spec instance.StartSpec
 		host *HostLaunchSpec // set: a host launch on a node (HostLauncher), not spec
+		// slotCtx reads the ready child's context per slot (the engine's
+		// SlotCtxReader); nil: not read.
+		slotCtx func(ctx context.Context, addr, key string) (int, error)
 	}
 	effCancelHealth struct{ iid uint64 }
 	effStop         struct {

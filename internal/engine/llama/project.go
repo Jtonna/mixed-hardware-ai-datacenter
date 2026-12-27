@@ -1,4 +1,4 @@
-package instance
+package llama
 
 import (
 	"errors"
@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 )
 
@@ -30,7 +31,7 @@ var FitPrintArgs = []string{"--fit-print", "json"}
 // its extra_args load a second model file (the plausibility rule compares
 // the model buffers with the model file alone) or set one of llama.cpp's
 // fitting flags (the projection sets them itself).
-func ProjectArgs(p core.Profile, pl core.Placement, o BuildOptions, bin string) (argv, devices []string, err error) {
+func ProjectArgs(p core.Profile, pl core.Placement, o engine.BuildOptions, bin string) (argv, devices []string, err error) {
 	if p.Kind != core.KindLlama {
 		return nil, nil, errors.New("instance: only a kind: llama profile has a projection")
 	}
@@ -62,7 +63,7 @@ func ProjectArgs(p core.Profile, pl core.Placement, o BuildOptions, bin string) 
 // (HostLaunchArgs), which changes what the host process holds.
 //
 // order maps line i of the tool's output to placement node order[i].
-func ProjectArgsHosted(p core.Profile, pl core.Placement, host int, hostLast, noMmap bool, o BuildOptions, bin string) (argv, devices []string, order []int, err error) {
+func ProjectArgsHosted(p core.Profile, pl core.Placement, host int, hostLast, noMmap bool, o engine.BuildOptions, bin string) (argv, devices []string, order []int, err error) {
 	if host < 0 || host >= len(pl.Nodes) {
 		return nil, nil, nil, errors.New("instance: the host is not a node of the placement")
 	}
@@ -85,13 +86,13 @@ func ProjectArgsHosted(p core.Profile, pl core.Placement, host int, hostLast, no
 	}
 	q := pl
 	q.Host, q.HostDeviceFirst, q.HostReserveMiB = "", true, 0
-	q.Nodes = Permute(slices.Clone(pl.Nodes), order)
+	q.Nodes = engine.Permute(slices.Clone(pl.Nodes), order)
 	for i := range q.Nodes {
 		q.Nodes[i].Local = false
 	}
 	q.TensorSplit = nil
 	if len(pl.Nodes) > 1 {
-		q.TensorSplit = Permute(w, order)
+		q.TensorSplit = engine.Permute(w, order)
 	}
 	pp := p
 	pp.TensorSplit = nil

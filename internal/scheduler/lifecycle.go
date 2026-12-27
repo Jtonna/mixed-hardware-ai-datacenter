@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
@@ -276,17 +277,16 @@ func (c *schedCore) launch(in *inst) {
 		c.failLoad(in, err.Error(), nil, false)
 		return
 	}
-	shares := instance.RemoteShares(p, pl, func(id core.NodeID) float64 {
+	eng := engine.For(p)
+	shares := instance.RemoteShares(engine.SplitFractions(eng, p, pl), pl, func(id core.NodeID) float64 {
 		n, _ := c.node(id)
 		return n.LinkMBs
 	})
 	c.initLoadProgress(in)
 	in.loadTimeout = instance.EffectiveLoadTimeout(p, c.cfg.Defaults.CommandLoadTimeout, info.FileBytes, shares)
 	opts := c.build
-	health := defaultHealthCheck
-	if p.Kind == core.KindCommand && p.CheckEndpoint != "" {
-		health = p.CheckEndpoint
-	}
+	health := eng.HealthPath(p)
+	slotCtx := eng.SlotCtxReader(p)
 	in.phase = phLaunching
 	in.deviceOrder = c.deviceOrderOf(in.prof, pl) // deviceorder.go; hostSpec reads it
 	pl = c.withDeviceOrder(in.prof, pl)           // the argv agrees with it
@@ -294,13 +294,14 @@ func (c *schedCore) launch(in *inst) {
 		// hostnode.go: the host process runs on the node, as a host launch.
 		spec := c.hostSpec(in)
 		c.log.Info("starting host launch", "profile", p.Name, "node", pl.Host, "workers", len(spec.Workers))
-		c.effects = append(c.effects, effStart{iid: in.iid, host: &spec})
+		c.effects = append(c.effects, effStart{iid: in.iid, host: &spec, slotCtx: slotCtx})
 		return
 	}
-	c.effects = append(c.effects, effStart{iid: in.iid, spec: instance.StartSpec{
-		Build:      func(port int) ([]string, error) { return instance.BuildArgs(p, pl, port, opts) },
+	c.effects = append(c.effects, effStart{iid: in.iid, slotCtx: slotCtx, spec: instance.StartSpec{
+		Build:      func(port int) ([]string, error) { return eng.LaunchArgs(p, pl, port, opts) },
 		HealthPath: health,
-		Env:        append(instance.ChildEnvOverrides(p, pl), c.rpcFileLoadEnv(in)...),
+		NewLoadLog: eng.NewLoadLog,
+		Env:        append(eng.ChildEnv(p, pl), c.rpcFileLoadEnv(in)...),
 		Profile:    p.Name,
 		InstanceID: in.iid,
 	}})

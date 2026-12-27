@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fitparams"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
@@ -75,7 +76,7 @@ func TestDeviceOrder_LoadLogMapsDevicesToNodesInAnyOrder(t *testing.T) {
 	h := hostHarness(t)
 	in := &inst{prof: h.cfg.Profiles["m"], placement: core.Placement{Host: "a",
 		Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}}}}
-	ll := instance.NewLoadLog()
+	ll := llama.NewLoadLog()
 	for _, line := range []string{ // --device RPC0,Vulkan0
 		"load_tensors: RPC0[192.0.2.4:50052] model buffer size =  1000.00 MiB",
 		"load_tensors:      Vulkan0 model buffer size =  2420.00 MiB",
@@ -94,7 +95,7 @@ func TestDeviceOrder_LoadLogMapsDevicesToNodesInAnyOrder(t *testing.T) {
 	h.c.build.LocalDevice = "CUDA0"
 	in = &inst{prof: h.cfg.Profiles["m"], placement: core.Placement{
 		Nodes: []core.PlacedNode{{ID: "host-1", Local: true}, {ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}}}}
-	ll = instance.NewLoadLog()
+	ll = llama.NewLoadLog()
 	for _, line := range []string{ // --device RPC0,RPC1,CUDA0
 		"load_tensors: RPC0[192.0.2.2:50052] model buffer size =  3000.00 MiB",
 		"load_tensors: RPC0[192.0.2.4:50052] model buffer size =  2000.00 MiB",

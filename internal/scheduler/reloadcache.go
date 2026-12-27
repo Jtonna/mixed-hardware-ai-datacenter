@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // Load modes: how the nodes of a load get the model's weights.
@@ -206,7 +205,7 @@ func (c *schedCore) reloadPlan(p *core.Profile, pl core.Placement, mode string) 
 	shares := c.expectShares(p, pl)
 	fracs := []float64{1}
 	if len(pl.Nodes) > 1 {
-		fracs = instance.SplitFractions(*p, pl)
+		fracs = splitFractionsOf(*p, pl)
 	}
 	const mib = 1 << 20
 	out := make([]NodeReload, 0, len(pl.Nodes))

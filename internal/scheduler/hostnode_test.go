@@ -10,6 +10,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
@@ -331,7 +332,7 @@ func TestHost_LoadByNodeNamesTheHostNode(t *testing.T) {
 	h := hostHarness(t)
 	in := &inst{prof: h.cfg.Profiles["m"], placement: core.Placement{Host: "a",
 		Nodes: []core.PlacedNode{{ID: "a", Addr: "192.0.2.2:50052"}, {ID: "b", Addr: "192.0.2.4:50052"}}}}
-	ll := instance.NewLoadLog()
+	ll := llama.NewLoadLog()
 	for _, line := range []string{
 		"load_tensors:      Vulkan0 model buffer size =  2000.00 MiB",
 		"load_tensors: RPC0[192.0.2.4:50052] model buffer size =  1000.00 MiB",

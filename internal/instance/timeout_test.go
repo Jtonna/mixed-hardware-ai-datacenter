@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 )
 
 const (
@@ -84,7 +85,7 @@ func TestRemoteShares(t *testing.T) {
 		{ID: "host-1", Local: true, BudgetMiB: 7000},
 		{ID: "b", Addr: "y:1", BudgetMiB: 7000},
 	}}
-	got := RemoteShares(core.Profile{}, pl, link)
+	got := RemoteShares(llama.SplitFractions(core.Profile{}, pl), pl, link) // the fractions as the llama engine splits
 	want := []NodeShare{{0.5, 11}, {0.25, 22}}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
@@ -96,37 +97,15 @@ func TestRemoteShares(t *testing.T) {
 	}
 
 	// the profile's explicit split wins over budgets
-	got = RemoteShares(core.Profile{TensorSplit: []int{60, 0, 40}}, pl, link)
+	got = RemoteShares(llama.SplitFractions(core.Profile{TensorSplit: []int{60, 0, 40}}, pl), pl, link)
 	if math.Abs(got[0].Fraction-0.6) > 1e-9 || math.Abs(got[1].Fraction-0.4) > 1e-9 {
 		t.Fatalf("explicit split shares = %v", got)
 	}
 
 	// single remote node holds everything
-	got = RemoteShares(core.Profile{}, core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "x:1"}}}, link)
+	one := core.Placement{Nodes: []core.PlacedNode{{ID: "a", Addr: "x:1"}}}
+	got = RemoteShares(llama.SplitFractions(core.Profile{}, one), one, link)
 	if len(got) != 1 || got[0].Fraction != 1 {
 		t.Fatalf("single node shares = %v", got)
-	}
-}
-
-func TestSplitFractions(t *testing.T) {
-	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "host-1", Local: true, BudgetMiB: 6000}, {ID: "a", BudgetMiB: 3000}, {ID: "b", BudgetMiB: 1000}}}
-	near := func(got []float64, want ...float64) {
-		t.Helper()
-		if len(got) != len(want) {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-		for i := range want {
-			if math.Abs(got[i]-want[i]) > 1e-9 {
-				t.Fatalf("got %v, want %v", got, want)
-			}
-		}
-	}
-	near(SplitFractions(core.Profile{}, pl), 19.0/32, 10.0/32, 3.0/32)                   // budgets in 32 steps, as BuildArgs
-	near(SplitFractions(core.Profile{TensorSplit: []int{1, 1, 2}}, pl), 0.25, 0.25, 0.5) // profile split
-	pl.TensorSplit = []int{2, 1, 1}
-	near(SplitFractions(core.Profile{TensorSplit: []int{1, 1, 2}}, pl), 0.5, 0.25, 0.25)                               // placement split wins
-	near(SplitFractions(core.Profile{TensorSplit: []int{1, 2}}, core.Placement{Nodes: pl.Nodes}), 1.0/3, 1.0/3, 1.0/3) // unusable: even
-	if got := SplitFractions(core.Profile{}, core.Placement{}); got != nil {
-		t.Fatalf("no nodes: %v", got)
 	}
 }

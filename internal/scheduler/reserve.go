@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
@@ -81,7 +80,7 @@ func (c *schedCore) peakFor(p *core.Profile, pl core.Placement) (peaks []int, ok
 	if l == nil || len(pl.Nodes) == 0 || l.deviceOrder != c.deviceOrderOf(p, pl) {
 		return nil, false
 	}
-	fracs := instance.SplitFractions(*p, pl)
+	fracs := splitFractionsOf(*p, pl)
 	peaks = make([]int, len(pl.Nodes))
 	for i, pn := range pl.Nodes {
 		if _, ok := l.shareFor(pl, fracs, pn.ID); !ok {

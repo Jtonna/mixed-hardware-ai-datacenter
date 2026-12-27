@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
@@ -20,7 +20,7 @@ import (
 // qwen4's 248k vocabulary) came back from the last RPC worker over 1 GbE:
 // about 8.5 ms of a 31.7 ms token. With the setting host_device_first off
 // (the default) and the profile not asking for the old order, a split
-// load names the host's device last instead (instance.LocalDeviceLast for a
+// load names the host's device last instead (llama.LocalDeviceLast for a
 // host on the scheduler's machine; HostSpec.HostDeviceLast for a host on a
 // node whose agent advertises host_device_last). Potluck's own model is
 // unchanged: the host stays placement node 0, the split is computed in
@@ -66,10 +66,10 @@ func (c *schedCore) deviceOrderOf(p *core.Profile, pl core.Placement) string {
 
 // withDeviceOrder is pl as a command line of p is built from it: with
 // HostDeviceFirst set when the scheduler keeps the old order for a
-// placement whose local device instance.LocalDeviceLast would move, so the
+// placement whose local device llama.LocalDeviceLast would move, so the
 // argv always agrees with deviceOrderOf.
 func (c *schedCore) withDeviceOrder(p *core.Profile, pl core.Placement) core.Placement {
-	if p != nil && c.deviceOrderOf(p, pl) == "" && instance.LocalDeviceLast(*p, pl, c.build) {
+	if p != nil && c.deviceOrderOf(p, pl) == "" && engine.LocalDeviceLast(engine.For(*p), *p, pl, c.build) {
 		pl.HostDeviceFirst = true
 	}
 	return pl
@@ -81,7 +81,7 @@ func (c *schedCore) withDeviceOrder(p *core.Profile, pl core.Placement) core.Pla
 // split share is big enough for llama.cpp to put the output layer there
 // (outputFitsHost). "" when the order is the old one.
 func (c *schedCore) outputHostOf(p *core.Profile, pl core.Placement) core.NodeID {
-	if p == nil || p.Kind != core.KindLlama || len(pl.Nodes) < 2 || !instance.WantHostDeviceLast(*p, c.cfg.Defaults.HostDeviceFirst) {
+	if p == nil || p.Kind != core.KindLlama || len(pl.Nodes) < 2 || !engine.WantHostDeviceLast(engine.For(*p), *p, c.cfg.Defaults.HostDeviceFirst) {
 		return ""
 	}
 	var h core.NodeID
@@ -91,7 +91,7 @@ func (c *schedCore) outputHostOf(p *core.Profile, pl core.Placement) core.NodeID
 		}
 		h = n
 	} else {
-		if !instance.LocalDeviceLast(*p, pl, c.build) {
+		if !engine.LocalDeviceLast(engine.For(*p), *p, pl, c.build) {
 			return ""
 		}
 		for _, n := range pl.Nodes {
@@ -115,7 +115,7 @@ func (c *schedCore) outputHostOf(p *core.Profile, pl core.Placement) core.NodeID
 // refused.
 func (c *schedCore) outputFitsHost(p *core.Profile, pl core.Placement, h core.NodeID) bool {
 	i := slices.IndexFunc(pl.Nodes, func(n core.PlacedNode) bool { return n.ID == h })
-	fracs := instance.SplitFractions(*p, pl)
+	fracs := splitFractionsOf(*p, pl)
 	if i < 0 || len(fracs) != len(pl.Nodes) || fracs[i] <= 0 {
 		return false
 	}

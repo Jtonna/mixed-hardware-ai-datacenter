@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // gemma4Cell is Gemma 4 12B's proven bound at f16: 320.00 MiB.
@@ -43,7 +43,7 @@ func TestHostMemory_WindowLogCheckUsesTheLargest(t *testing.T) {
 	ch := h.child("g")
 	set := func(last, largest float64) {
 		ch.mu.Lock()
-		ch.load = instance.LoadStats{HostMem: instance.HostMem{CheckpointMiB: last, LargestCheckpointMiB: largest, CheckpointsCreated: 3, CheckpointsHeld: 3}}
+		ch.load = engine.LoadStats{HostMem: engine.HostMem{CheckpointMiB: last, LargestCheckpointMiB: largest, CheckpointsCreated: 3, CheckpointsHeld: 3}}
 		ch.mu.Unlock()
 		h.step(evTick{})
 	}

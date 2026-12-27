@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 )
 
 // Launcher starts child processes for the scheduler core. The core depends on
@@ -37,8 +39,12 @@ type StartSpec struct {
 	// (argv[0] is the program), typically via BuildArgs.
 	Build func(port int) ([]string, error)
 	// HealthPath is the path polled for readiness: "/health" for llama (the
-	// default when empty), the profile's check_endpoint for kind: command.
+	// default when empty), the profile's check_endpoint for kind: command
+	// (the engine's HealthPath).
 	HealthPath string
+	// NewLoadLog makes the reader of the child's output lines that reports
+	// its load (the engine's NewLoadLog); nil reads nothing.
+	NewLoadLog func() engine.LoadLog
 	// Env are KEY=VALUE entries set in the child's environment after the
 	// LLAMA_ARG_* scrub, replacing any inherited variable of the same name
 	// (names compared case-insensitively). An entry "KEY=" sets it empty.
@@ -79,7 +85,7 @@ type Child interface {
 	// Tail returns at most n of the newest output lines (stdout and stderr).
 	Tail(n int) []string
 	// Load returns the buffer sizes read from the child's load log so far.
-	Load() LoadStats
+	Load() engine.LoadStats
 }
 
 // ErrChildExited is wrapped by WaitHealthy's error when the child exits first.

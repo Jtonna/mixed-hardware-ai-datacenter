@@ -284,7 +284,16 @@ type MatchSpec struct {
 
 // ProfileSpec uses pointers wherever "absent" must be told from zero.
 type ProfileSpec struct {
-	Kind          string   `yaml:"kind" json:"kind,omitempty"`
+	Kind string `yaml:"kind" json:"kind,omitempty"`
+	// Engine names the profile's engine (internal/engine), llama or
+	// generic; empty: the one its kind implies (llama for kind llama,
+	// generic for kind command). It must agree with the kind.
+	Engine string `yaml:"engine" json:"engine,omitempty"`
+	// Build, Files and Options are for later steps of the engine seam:
+	// stored and returned as written, not read.
+	Build         any      `yaml:"build" json:"build,omitempty"`
+	Files         any      `yaml:"files" json:"files,omitempty"`
+	Options       any      `yaml:"options" json:"options,omitempty"`
 	Model         string   `yaml:"model" json:"model,omitempty"`
 	Ctx           *int     `yaml:"ctx" json:"ctx,omitempty"`
 	Parallel      *int     `yaml:"parallel" json:"parallel,omitempty"`
@@ -320,7 +329,7 @@ type ProfileSpec struct {
 
 func (r *ProfileSpec) toCore(name string) *core.Profile {
 	p := &core.Profile{
-		Name: name, Kind: core.Kind(r.Kind), Model: r.Model, KVQuant: r.KVQuant,
+		Name: name, Kind: core.Kind(r.Kind), Engine: r.Engine, Model: r.Model, KVQuant: r.KVQuant,
 		NeedsMiB: r.NeedsMiB, AllowTiers: r.AllowTiers, ForceNodes: r.ForceNodes,
 		TensorSplit: r.TensorSplit, ExtraArgs: r.ExtraArgs, Cmd: r.Cmd,
 		CheckEndpoint: r.CheckEndpoint, Aliases: r.Aliases, Generated: r.Generated,

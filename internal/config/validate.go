@@ -16,6 +16,8 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
+	_ "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/builtin" // the built-in engines, for validateEngine
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
@@ -125,6 +127,7 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 			pf("description", "must be one line of text (no line breaks or control characters)")
 		}
 		c.validateStage(n, p, pf)
+		validateEngine(p, pf)
 		switch p.Kind {
 		case core.KindLlama:
 			c.validateLlama(p, raw[n], pf, modelOK)
@@ -135,6 +138,25 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// validateEngine checks the profile's engine field: a registered engine
+// (internal/engine), and the one its kind runs with (in this release each
+// kind has exactly one engine).
+func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
+	if p.Engine == "" {
+		return
+	}
+	if _, ok := engine.Lookup(p.Engine); !ok {
+		pf("engine", "unknown engine %q (want %s)", p.Engine, strings.Join(engine.Names(), " or "))
+		return
+	}
+	if p.Kind != core.KindLlama && p.Kind != core.KindCommand {
+		return // the kind is refused on its own
+	}
+	if want := engine.DefaultFor(p.Kind); p.Engine != want {
+		pf("engine", "%q does not run kind: %s profiles (kind %s runs with engine %s)", p.Engine, p.Kind, p.Kind, want)
+	}
 }
 
 // MaxDescription is the longest profile description, in characters.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
@@ -271,7 +272,7 @@ func TestLog_InstanceReadyCountsPlacedDevicesNotHostRows(t *testing.T) {
 	h := newHarness(t).nodes(ps5("a", 2, 15000))
 	h.llama("m", 8000)
 	h.request("m")
-	h.child("m").load = instance.LoadStats{Devices: []instance.DeviceMem{
+	h.child("m").load = engine.LoadStats{Devices: []engine.DeviceMem{
 		{Name: "RPC0[192.0.2.2:50052]", ModelMiB: 7000, KVMiB: 500, ComputeMiB: 100},
 		{Name: "CPU_Mapped", Host: true, ModelMiB: 300},
 		{Name: "CPU", Host: true, ComputeMiB: 20},

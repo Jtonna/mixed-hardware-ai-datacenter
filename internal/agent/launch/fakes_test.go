@@ -297,6 +297,7 @@ type env struct {
 	device  *agentproto.Device // the device a worker serves; nil: none known
 	probeOK map[string]bool
 	healthy bool
+	healthKeys []string // the key each generic health GET carried
 	exits   chan agentproto.LaunchState
 	errs    []string
 	mu      sync.Mutex

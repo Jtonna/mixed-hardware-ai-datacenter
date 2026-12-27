@@ -111,6 +111,7 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	}
 	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, g.APIKey, h.stop, nil, nil)
 	ch.HealthPath = g.HealthPath
+	ch.HealthWithKey = true // the engine got g.APIKey; its health path may need it
 	h.ch = ch
 	l.feed = ch.Feed
 	p.log.Info("generic launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "engine", g.Engine, "build", g.Build,

@@ -171,8 +171,9 @@ type Deps struct {
 	// ContainerEngine is the container engine of the container runtime
 	// (6.17), used only with Options.ContainerLaunch; nil: none.
 	ContainerEngine runner.ContainerEngine
-	// HTTPHealthy asks a generic launch's health path (nil: a plain GET).
-	HTTPHealthy func(ctx context.Context, url string) bool
+	// HTTPHealthy asks a generic launch's health path with the launch's key
+	// (nil: a plain GET with the key).
+	HTTPHealthy func(ctx context.Context, url, key string) bool
 
 	// Central logging (CR-10). LogsHTTP is the log sender's own client (nil:
 	// its own default). Journal starts the journal follower (nil:

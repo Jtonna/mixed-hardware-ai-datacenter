@@ -29,29 +29,18 @@ var ErrNoModelFile = errors.New("no model file in the folder")
 
 // ProbeRead is the body of the probe process: it reads the first 4 KiB of
 // one model file with O_DIRECT, so the answer comes from the server and not
-// from a cache. It prefers *.gguf files, in name order.
+// from a cache. It prefers *.gguf files, in name order. A folder whose models
+// all sit in sub-folders (flux/, sd15/) is probed through the first file found
+// in them, in name order, at most probeDepth folders down; dot-folders are
+// never entered.
 func ProbeRead(dir string) error {
-	ents, err := os.ReadDir(dir)
+	p, err := probeFile(dir, 0)
 	if err != nil {
 		return err
 	}
-	var names []string
-	for _, e := range ents {
-		if e.Type().IsRegular() && !strings.HasPrefix(e.Name(), ".") {
-			names = append(names, e.Name())
-		}
-	}
-	if len(names) == 0 {
+	if p == "" {
 		return ErrNoModelFile
 	}
-	sort.SliceStable(names, func(i, j int) bool {
-		gi, gj := strings.HasSuffix(names[i], ".gguf"), strings.HasSuffix(names[j], ".gguf")
-		if gi != gj {
-			return gi
-		}
-		return names[i] < names[j]
-	})
-	p := filepath.Join(dir, names[0])
 	f, err := osx.OpenDirect(p)
 	if err != nil {
 		// Some file systems (tmpfs) refuse O_DIRECT; a dir: source on one
@@ -74,6 +63,52 @@ func ProbeRead(dir string) error {
 		}
 	}
 	return nil
+}
+
+// probeDepth is how many sub-folder levels ProbeRead looks into.
+const probeDepth = 3
+
+// probeFile returns the file ProbeRead reads in dir ("" when there is none):
+// a top-level file first (*.gguf first, then name order), else the first one
+// found in the sub-folders, in name order. Only the top folder's read error is
+// returned; an unreadable sub-folder is skipped.
+func probeFile(dir string, depth int) (string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var names, subs []string
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		switch {
+		case e.Type().IsRegular():
+			names = append(names, e.Name())
+		case e.IsDir():
+			subs = append(subs, e.Name())
+		}
+	}
+	if len(names) > 0 {
+		sort.SliceStable(names, func(i, j int) bool {
+			gi, gj := strings.HasSuffix(names[i], ".gguf"), strings.HasSuffix(names[j], ".gguf")
+			if gi != gj {
+				return gi
+			}
+			return names[i] < names[j]
+		})
+		return filepath.Join(dir, names[0]), nil
+	}
+	if depth >= probeDepth {
+		return "", nil
+	}
+	sort.Strings(subs)
+	for _, s := range subs {
+		if p, err := probeFile(filepath.Join(dir, s), depth+1); err == nil && p != "" {
+			return p, nil
+		}
+	}
+	return "", nil
 }
 
 // alignedBuf returns a buffer aligned to its size, as O_DIRECT needs.

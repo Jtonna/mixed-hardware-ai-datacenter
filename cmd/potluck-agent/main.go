@@ -7,7 +7,7 @@
 //	              [--data-dir DIR] [--state-dir DIR] [--models-dir DIR]
 //	              [--logs on|off] [--log-buffer-mib N] [--journal-dir DIR]
 //	              [--engine-budget-mib N] [--engine-ports MIN-MAX]
-//	              [--container-launch on|off] [--container-socket PATH] [--container-mem-margin-mib N]
+//	              [--container-launch on|off] [--container-socket PATH] [--container-mem-margin-mib N] [--container-publish-ip IP]
 //	potluck-agent id --potluck <addr:port>   print the node id and exit
 //	potluck-agent version                   print the release and exit
 //	potluck-agent probe-read <dir>          (internal) one share probe
@@ -148,8 +148,14 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.StringVar(&containerLaunch, "container-launch", "off", "on or off: run generic launches of runtime container on the machine's container engine (advertised only while its socket answers)")
 	fs.StringVar(&o.ContainerSocket, "container-socket", runner.DefaultDockerSocket, "the container engine's socket (Docker HTTP API)")
 	fs.Int64Var(&o.ContainerMemMarginMiB, "container-mem-margin-mib", launch.DefaultContainerMemMarginMiB, "added to a container launch's expect_ram_mib for its hard memory limit")
+	fs.StringVar(&o.ContainerPublishIP, "container-publish-ip", "", "address a container launch publishes its port on (default: the node's own address; Docker Desktop needs 0.0.0.0 or 127.0.0.1)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	if o.ContainerPublishIP != "" {
+		if _, err := netip.ParseAddr(o.ContainerPublishIP); err != nil {
+			return o, fmt.Errorf("--container-publish-ip %q: want an IP address", o.ContainerPublishIP)
+		}
 	}
 	switch containerLaunch {
 	case "on":

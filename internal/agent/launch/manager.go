@@ -95,6 +95,9 @@ type Config struct {
 	// DefaultContainerMemMarginMiB).
 	EnginePortMin, EnginePortMax int
 	ContainerMemMarginMiB        int64
+	// ContainerPublishIP is the address a container launch publishes its
+	// port on; empty: the node's own address (BindAddr).
+	ContainerPublishIP string
 }
 
 // Deps are the OS boundaries the manager uses.

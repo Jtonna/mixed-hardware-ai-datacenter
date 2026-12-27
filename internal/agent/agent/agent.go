@@ -106,6 +106,9 @@ type Options struct {
 	ContainerLaunch              bool
 	ContainerSocket              string // --container-socket (main builds the engine)
 	ContainerMemMarginMiB        int64
+	// ContainerPublishIP is the address a container launch publishes its
+	// port on (--container-publish-ip). Empty: the node's own address.
+	ContainerPublishIP string
 }
 
 // DefaultEngineBudgetMiB is the default byte budget of the engine sets.
@@ -409,7 +412,7 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		ModelDir: opt.ModelsDir, PushOnly: opt.ModelSource.Kind == modelsrc.KindPush, LibraryPath: opt.LDLibraryPath,
 		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
 		WorkerPort: deps.WorkerPort, HostPort: deps.HostPort,
-		EnginePortMin: opt.EnginePortMin, EnginePortMax: opt.EnginePortMax, ContainerMemMarginMiB: opt.ContainerMemMarginMiB,
+		EnginePortMin: opt.EnginePortMin, EnginePortMax: opt.EnginePortMax, ContainerMemMarginMiB: opt.ContainerMemMarginMiB, ContainerPublishIP: opt.ContainerPublishIP,
 	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
 		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
 		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,

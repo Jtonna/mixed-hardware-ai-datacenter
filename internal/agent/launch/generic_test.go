@@ -671,3 +671,23 @@ func TestGenericLifecycleOnChildRunner(t *testing.T) {
 		t.Fatal("set still in use")
 	}
 }
+
+// --container-publish-ip: the container's port is published on that
+// address; the process inside still binds 0.0.0.0, and the default is the
+// node's own address (TestGenericContainerLaunch).
+func TestGenericContainerPublishIP(t *testing.T) {
+	g := newGeneric(t, false)
+	g.env.cfg.ContainerPublishIP = "0.0.0.0"
+	g.m = g.newManager(g.ctr)
+	g.run()
+	r := engineReq("ln-p1")
+	r.Generic.Engine, r.Generic.Build, r.Generic.Runtime, r.Generic.Program, r.Generic.Image = "ctr", "c1", agentproto.RuntimeContainer, "", testImage
+	r.Generic.Args = []string{"--host", "{bind}", "--port", "{port}"}
+	r.Generic.Files = nil
+	if _, ref := g.m.Start(context.Background(), r); ref != nil {
+		t.Fatal(ref)
+	}
+	if sp := g.ctr.lastSpec(); sp.BindAddr != "0.0.0.0" || sp.Args[1] != "0.0.0.0" {
+		t.Fatalf("%+v", sp)
+	}
+}

@@ -158,3 +158,18 @@ func TestParseFlagsAdvertiseAddr(t *testing.T) {
 		}
 	}
 }
+
+func TestParseFlagsContainerPublishIP(t *testing.T) {
+	base := []string{"--potluck", "192.0.2.1:3122", "--model-source", "push"}
+	o, err := parseFlags(base, &bytes.Buffer{})
+	if err != nil || o.ContainerPublishIP != "" {
+		t.Fatalf("default: %q %v", o.ContainerPublishIP, err)
+	}
+	o, err = parseFlags(append(base, "--container-publish-ip", "127.0.0.1"), &bytes.Buffer{})
+	if err != nil || o.ContainerPublishIP != "127.0.0.1" {
+		t.Fatalf("%q %v", o.ContainerPublishIP, err)
+	}
+	if _, err = parseFlags(append(base, "--container-publish-ip", "localhost"), &bytes.Buffer{}); err == nil {
+		t.Fatal("a name is not an address")
+	}
+}

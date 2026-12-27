@@ -52,6 +52,18 @@ var fixedPorts = map[int]bool{agentproto.PortPotluck: true, agentproto.PortNFS: 
 	agentproto.PortWorker: true, agentproto.PortProbe: true, agentproto.PortHost: true,
 	agentproto.PortNodeExporter: true, agentproto.PortNvidiaExporter: true}
 
+// publishAddr is the address a container's port is published on: the
+// configured --container-publish-ip, else the node's own address.
+func (m *Manager) publishAddr() string {
+	m.mu.Lock()
+	ip := m.cfg.ContainerPublishIP
+	m.mu.Unlock()
+	if ip != "" {
+		return ip
+	}
+	return m.bindAddr()
+}
+
 func (m *Manager) runnerFor(rec record) runner.Runner {
 	if rec.Runner == RunnerContainer && m.deps.Container != nil {
 		return m.deps.Container
@@ -406,7 +418,7 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		spec.Path = ""
 		spec.Image = g.Image
 		spec.Ports = []int{port}
-		spec.BindAddr = m.bindAddr()
+		spec.BindAddr = m.publishAddr()
 		spec.MemoryLimitBytes = (g.ExpectRAMMiB + m.cfg.ContainerMemMarginMiB) << 20
 		spec.GPU = true
 		if m.cfg.ModelDir != "" && !m.cfg.PushOnly {

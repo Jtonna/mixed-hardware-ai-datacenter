@@ -8,7 +8,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
@@ -120,12 +120,12 @@ func TestEstimateMargin_NeedsMiBIsUsedAsIs(t *testing.T) {
 // ---- B: learning measured sizes ----
 
 // setLoad gives the profile's child the memory the load log would report.
-func setLoad(h *harness, profile string, devs ...instance.DeviceMem) {
-	h.child(profile).load = instance.LoadStats{Devices: devs}
+func setLoad(h *harness, profile string, devs ...engine.DeviceMem) {
+	h.child(profile).load = engine.LoadStats{Devices: devs}
 }
 
-func rpcDev(addr string, model, kv, compute float64) instance.DeviceMem {
-	return instance.DeviceMem{Name: "RPC0[" + addr + "]", ModelMiB: model, KVMiB: kv, ComputeMiB: compute}
+func rpcDev(addr string, model, kv, compute float64) engine.DeviceMem {
+	return engine.DeviceMem{Name: "RPC0[" + addr + "]", ModelMiB: model, KVMiB: kv, ComputeMiB: compute}
 }
 
 // ---- C: memory watch during a load ----

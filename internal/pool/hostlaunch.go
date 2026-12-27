@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
@@ -126,7 +127,17 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 		l.st, l.have = st, true
 	}()
 	h := &hostRun{p: p, l: l}
-	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, spec.APIKey, h.stop, nil)
+	// the host's log lines, read by the profile's engine (none named: llama,
+	// the engine every host launch had before the engine seam)
+	name := spec.Engine
+	if name == "" {
+		name = engine.Llama
+	}
+	var load engine.LoadLog
+	if e, ok := engine.Lookup(name); ok {
+		load = e.NewLoadLog()
+	}
+	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, spec.APIKey, h.stop, nil, load)
 	h.ch = ch
 	l.feed = ch.Feed // set before the supervisor runs; never changed
 	p.log.Info("host launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "addr", ch.Addr(), "workers", len(spec.Workers))

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
@@ -139,7 +139,7 @@ func TestLoadReport_WorkerTotalsAreCorrectedFromTheChildLog(t *testing.T) {
 	ch := h.child("m")
 	// The real child labels both workers RPC0[...]: the address tells them apart.
 	ch.mu.Lock()
-	ch.load = instance.LoadStats{Devices: []instance.DeviceMem{
+	ch.load = engine.LoadStats{Devices: []engine.DeviceMem{
 		{Name: "CPU_Mapped", Host: true, ModelMiB: 360},
 		{Name: "RPC0[" + addrA + "]", ModelMiB: 6686.84},
 		{Name: "RPC0[" + addrB + "]", ModelMiB: 6615.53},

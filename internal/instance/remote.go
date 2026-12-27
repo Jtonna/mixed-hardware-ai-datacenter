@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -61,7 +62,7 @@ type RemoteChild struct {
 	health func(ctx context.Context, url string) error
 
 	ring    *ring
-	load    *LoadLog
+	load    engine.LoadLog
 	linesMu sync.Mutex // a LineWriter takes one writer at a time
 	lines   *LineWriter
 
@@ -87,7 +88,12 @@ var _ Child = (*RemoteChild)(nil)
 // (host:port). stop is called (at most once per mode, never under a lock of
 // the child) when the scheduler stops it; the caller then reports the end
 // with Finish. health checks one URL; nil uses a plain GET with a 3 s limit.
-func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode), health func(ctx context.Context, url string) error) *RemoteChild {
+// load reads the host's log lines (the engine's NewLoadLog); nil reads
+// nothing.
+func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode), health func(ctx context.Context, url string) error, load engine.LoadLog) *RemoteChild {
+	if load == nil {
+		load = nopLoadLog{}
+	}
 	port := 0
 	if i := lastColon(addr); i >= 0 {
 		port, _ = strconv.Atoi(addr[i+1:])
@@ -96,7 +102,7 @@ func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode),
 		health = getHealth
 	}
 	c := &RemoteChild{addr: addr, port: port, argv: append([]string(nil), argv...), key: key, stop: stop, health: health,
-		ring: newRing(RemoteTailLines), load: NewLoadLog(),
+		ring: newRing(RemoteTailLines), load: load,
 		ready: make(chan struct{}), done: make(chan struct{}), exitCh: make(chan ExitStatus, 1)}
 	c.lines = NewLineWriter(func(s string) {
 		c.ring.Add(s)
@@ -153,7 +159,7 @@ func (c *RemoteChild) APIKey() string { return c.key }
 func (c *RemoteChild) Tail(n int) []string { return c.ring.Last(n) }
 
 // Load returns the buffer sizes read from the output so far.
-func (c *RemoteChild) Load() LoadStats { return c.load.Snapshot() }
+func (c *RemoteChild) Load() engine.LoadStats { return c.load.Snapshot() }
 
 // Exited implements Child.
 func (c *RemoteChild) Exited() <-chan ExitStatus { return c.exitCh }

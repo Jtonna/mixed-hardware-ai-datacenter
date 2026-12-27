@@ -113,6 +113,7 @@ tiers:                     # how nodes are ranked. First match wins; a node matc
 profiles:                  # what clients can ask for; the key is the model name in API requests
   qwen3-4b:
     model: Qwen3-4B-Q4_K_M.gguf   # model file name under models_dir
+    # engine: llama          # optional: llama for kind llama (the default), generic for kind command; nothing else yet
     ctx: 16384             # context size per slot, in tokens
     needs_mib: 3400        # measured memory need; leave it out to estimate from the model file
     aliases: [qwen-small]  # other names that resolve to this profile

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
@@ -455,7 +456,7 @@ type fakeChild struct {
 	healthy   bool
 	gone      chan struct{}
 	tail      []string
-	load      instance.LoadStats
+	load      engine.LoadStats
 	autoExit  bool // runner tests: Stop makes the child exit
 	logFile   string
 
@@ -518,7 +519,7 @@ func (c *fakeChild) Tail(n int) []string {
 	}
 	return append([]string(nil), c.tail...)
 }
-func (c *fakeChild) Load() instance.LoadStats           { c.mu.Lock(); defer c.mu.Unlock(); return c.load }
+func (c *fakeChild) Load() engine.LoadStats             { c.mu.Lock(); defer c.mu.Unlock(); return c.load }
 func (c *fakeChild) Exited() <-chan instance.ExitStatus { return c.exitCh }
 
 func (c *fakeChild) WaitHealthy(ctx context.Context) error {

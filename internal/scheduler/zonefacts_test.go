@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 )
 
 // Zone facts (zonefacts.go): role and share per member, why a node is set
@@ -107,7 +107,7 @@ func TestZone_ServerHostWithRemoteWorkersOnlyHasHelpersByBudget(t *testing.T) {
 	sharesAddUp(t, in)
 	// The share is the budget split the child was given, in 32 steps.
 	a, b := in.Nodes[0], in.Nodes[1]
-	if got, want := a.Share, float64(a.BudgetMiB)/float64(a.BudgetMiB+b.BudgetMiB); math.Abs(got-want) > 1.0/instance.SplitSteps {
+	if got, want := a.Share, float64(a.BudgetMiB)/float64(a.BudgetMiB+b.BudgetMiB); math.Abs(got-want) > 1.0/llama.SplitSteps {
 		t.Fatalf("share %v, budget fraction %v", got, want)
 	}
 }

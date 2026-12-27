@@ -2,6 +2,10 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## Unreleased (engine seam)
+
+- Profiles have an optional `engine` field (`llama` for kind llama, `generic` for kind command; empty means the kind's engine). Changing a profile from no `engine` to an explicit `engine: llama` is a profile change: a loaded instance of it is reported stale and reloads (`internal/scheduler/reconfig.go`), although the command line stays the same. `build`, `files` and `options` are refused until a release reads them.
+
 ## 0.1.12 scheduler (v116.8) — new repo name, second-model-file aliases, Requests column fix
 
 - No wire, table or llama change; llama stays as served with v116.7 (bec9b8e). No behaviour change for placement: plans, needs and max_nodes work as in v116.7. Built on v116.7 (6387f81) plus the four pull requests below.

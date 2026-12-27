@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
@@ -27,7 +28,7 @@ func (c *schedCore) cmdline(in *inst) string {
 	if in.prof.Kind == core.KindCommand {
 		return ""
 	}
-	argv, err := instance.BuildArgs(*in.prof, c.withDeviceOrder(in.prof, in.placement), 0, c.build) // deviceorder.go
+	argv, err := engine.For(*in.prof).LaunchArgs(*in.prof, c.withDeviceOrder(in.prof, in.placement), 0, c.build) // deviceorder.go
 	if err != nil {
 		return ""
 	}
@@ -86,7 +87,7 @@ func (c *schedCore) upstream(profile string) (string, bool) {
 	return instance.AddrOf(in.child), true
 }
 
-func memOf(d instance.DeviceMem) DeviceMemory {
+func memOf(d engine.DeviceMem) DeviceMemory {
 	return DeviceMemory{Name: d.Name, ModelMiB: d.ModelMiB, KVMiB: d.KVMiB, ComputeMiB: d.ComputeMiB, TotalMiB: d.TotalMiB()}
 }
 

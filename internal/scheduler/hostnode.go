@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
@@ -50,6 +51,10 @@ type HostLaunchSpec struct {
 	// workers (deviceorder.go); set only when it advertises host_device_last.
 	// Workers and TensorSplit stay host first.
 	HostDeviceLast bool
+	// Engine is the profile's engine (engine.NameOf): the launcher reads the
+	// host's log lines with its NewLoadLog; empty: llama. Not sent to the
+	// agent.
+	Engine string
 }
 
 // HostLauncher is implemented by a WorkerLauncher that can start a host
@@ -163,7 +168,8 @@ func (c *schedCore) hostSpec(in *inst) HostLaunchSpec {
 	parallel := max(p.Parallel, 1)
 	spec := HostLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: path.Base(p.Model), Node: pl.Host,
 		Model: p.Model, Ctx: p.Ctx, Parallel: parallel,
-		ExtraArgs:          instance.HostLaunchArgs(*p, instance.HostOptionsFromConfig(c.cfg)),
+		Engine:             engine.NameOf(*p),
+		ExtraArgs:          engine.HostLaunchArgs(engine.For(*p), *p, instance.HostOptionsFromConfig(c.cfg)),
 		ExpectMiB:          in.hostTarget.ExpectMiB,
 		MinMemAvailableMiB: in.hostTarget.MinMemAvailableMiB,
 		RPCFileLoad:        "0",
@@ -177,7 +183,7 @@ func (c *schedCore) hostSpec(in *inst) HostLaunchSpec {
 		spec.Workers = append(spec.Workers, n.Addr)
 	}
 	if len(pl.Nodes) > 1 {
-		for _, f := range instance.SplitFractions(*p, pl) {
+		for _, f := range splitFractionsOf(*p, pl) {
 			spec.TensorSplit = append(spec.TensorSplit, f)
 		}
 	}
@@ -275,7 +281,7 @@ func (c *schedCore) leaseNodesOf(in *inst) []LeaseNode {
 	host := hostOf(in.prof, in.placement)
 	var shares []float64
 	if llama {
-		shares = instance.SplitFractions(*in.prof, in.placement)
+		shares = splitFractionsOf(*in.prof, in.placement)
 	}
 	var hosts, helpers []LeaseNode
 	for i, pn := range in.placement.Nodes {

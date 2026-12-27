@@ -12,7 +12,7 @@ import (
 
 // The self-check of a projected load (plan item 6). Once a load planned
 // with a projection is ready, the buffers its load log put on each device
-// (model + KV + compute, instance.LoadLog) are compared with the figures
+// (model + KV + compute, llama.LoadLog) are compared with the figures
 // the load was charged from (model + context + compute, a draft model's
 // included). On every device the two must agree within
 // max(1 % of the projected figure, selfCheckFloorMiB). When they do not, the

@@ -322,16 +322,25 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		ln.Close()
 		env := map[string]string{}
 		for k, v := range g.Env {
-			x, err := placeholder.Expand(v, vals, true)
+			x, err := placeholder.Expand(v, vals, false)
 			if err != nil {
 				f.refuse(w, agentproto.ReasonBadPlaceholder, "%v", err)
 				return
 			}
 			env[k] = x
 		}
+		argv := []string{g.Program} // the real arguments: the key itself, not "{key}"
+		for _, a := range g.Args {
+			x, err := placeholder.Expand(a, vals, false)
+			if err != nil {
+				f.refuse(w, agentproto.ReasonBadPlaceholder, "%v", err)
+				return
+			}
+			argv = append(argv, x)
+		}
 		run := &engineRun{req: req, state: agentproto.StateStarting, port: port, command: cmd, started: time.Now()}
 		fmt.Fprintf(&run.log, "fake agent: engine launch %s of %s/%s runs %s on port %d\n", req.LaunchID, g.Engine, g.Build, g.Program, port)
-		if err := f.startProgram(run, setDir, cmd, env, health); err != nil {
+		if err := f.startProgram(run, setDir, argv, env, health); err != nil {
 			f.refuse(w, agentproto.ReasonInvalidRequest, "start %s: %v", g.Program, err)
 			return
 		}

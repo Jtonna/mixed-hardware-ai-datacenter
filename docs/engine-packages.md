@@ -51,6 +51,8 @@ A container package has `"runtime": "container"` and `"image": {"ref": "registry
 
 Every file under the package folder must be listed, must be a regular file (no links), and nothing unlisted may be present. A package that fails any check is refused whole.
 
+Profiles of `kind: script` name engines from this store ([script-profiles.md](script-profiles.md)).
+
 ## Import
 
 `Dir.Import(folder)` (package `internal/enginestore`) copies a package folder into a staging folder inside the store, verifies every file there, and moves it into place with one rename, so readers never see a half-written package. A build that already exists is refused (`ErrExists`); import it under a new build name. The first build imported for an engine becomes its active build; later ones do not change it. Other sources (a GitHub release) implement the `Source` interface; none exists yet.

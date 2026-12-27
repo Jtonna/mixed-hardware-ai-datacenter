@@ -258,8 +258,8 @@ type Agent struct {
 	// Engines are the node's engine sets (6.17). Container is the container
 	// runner (nil unless Options.ContainerLaunch and a container engine);
 	// containerOK says whether the engine answered at the last check.
-	Engines     *enginesets.Store
-	Container   *runner.Container
+	Engines          *enginesets.Store
+	Container        *runner.Container
 	containerOK      atomic.Bool
 	containerChecked atomic.Bool
 
@@ -392,7 +392,7 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		floor = 1000
 	}
 	a.Engines = enginesets.New(enginesets.Config{Root: filepath.Join(progRoot, programs.EnginesDir), BaseURL: a.base,
-		Platform: func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.platform },
+		Platform:    func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.platform },
 		BudgetBytes: budget << 20, RAMOnly: opt.RAMOnly, FloorMiB: floor, DiskFree: deps.DiskFree, Logger: deps.Logger,
 		MemAvailableMiB: func() (int64, error) {
 			mi, err := deps.Mem.MemInfo()

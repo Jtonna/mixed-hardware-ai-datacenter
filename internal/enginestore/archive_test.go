@@ -242,6 +242,17 @@ func TestImportArchiveLimits(t *testing.T) {
 			assertClean(t, root, "alpha")
 		})
 	}
+	t.Run("folders", func(t *testing.T) {
+		root := t.TempDir()
+		var ents []tarEntry
+		for i := 0; i < 20; i++ {
+			ents = append(ents, tarEntry{name: fmt.Sprintf("d%d/", i), typ: tar.TypeDir})
+		}
+		if _, err := importBytes(Open(root), rawTar(t, ents...), ImportOptions{Limits: Limits{MaxFiles: 10}}); !errors.Is(err, ErrTooLarge) {
+			t.Fatalf("%v", err)
+		}
+		assertClean(t, root, "alpha")
+	})
 	t.Run("archive bytes", func(t *testing.T) {
 		root := t.TempDir()
 		// trailing junk after the tar's end counts against the archive cap

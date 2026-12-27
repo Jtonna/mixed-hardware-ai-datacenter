@@ -357,6 +357,7 @@ func extract(ctx context.Context, r io.Reader, stage string, lim Limits, freeByt
 	}
 	tr := tar.NewReader(src)
 	seen := map[string]bool{}
+	dirs := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return files, total, err
@@ -384,6 +385,11 @@ func extract(ctx context.Context, r io.Reader, stage string, lim Limits, freeByt
 		target := filepath.Join(stage, filepath.FromSlash(name))
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			// folders count too: an archive of nothing but folder entries
+			// would otherwise make millions of them within the byte cap
+			if dirs++; dirs > lim.MaxFiles {
+				return files, total, fmt.Errorf("%w: more than %d folders", ErrTooLarge, lim.MaxFiles)
+			}
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return files, total, entryErr(name, err)
 			}

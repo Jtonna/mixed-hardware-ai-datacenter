@@ -5,6 +5,7 @@ package osx
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 	"unsafe"
@@ -148,4 +149,27 @@ func MonotonicNow() (time.Duration, error) {
 		return 0, e
 	}
 	return time.Duration(ts.Nano()), nil
+}
+
+// RAMBacked reports whether path, or the nearest folder above it that
+// exists, is on tmpfs or ramfs: bytes written there are RAM.
+func RAMBacked(path string) (bool, error) {
+	const tmpfsMagic, ramfsMagic = 0x01021994, 0x858458f6
+	p := filepath.Clean(path)
+	for {
+		var st syscall.Statfs_t
+		err := syscall.Statfs(p, &st)
+		if err == nil {
+			t := uint64(st.Type)
+			return t == tmpfsMagic || t == ramfsMagic, nil
+		}
+		if !os.IsNotExist(err) {
+			return false, err
+		}
+		up := filepath.Dir(p)
+		if up == p {
+			return false, err
+		}
+		p = up
+	}
 }

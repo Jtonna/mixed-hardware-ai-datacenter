@@ -41,7 +41,7 @@ func TestIdentityDockerContainer(t *testing.T) {
 	if e.a.ident.RouteIface != "eth0" {
 		t.Fatalf("stats primary %q, want eth0", e.a.ident.RouteIface)
 	}
-	if n := buf.count("level=INFO"); n != 1 || buf.count("virtual interface") != 1 || buf.count("mac_address") != 1 {
+	if n := buf.count("level=INFO") - buf.count("engine sets are kept in RAM"); n != 1 || buf.count("virtual interface") != 1 || buf.count("mac_address") != 1 {
 		t.Fatalf("want one INFO line about the virtual interface, got %d:\n%s", n, buf.b.String())
 	}
 	if st := e.a.Status(); st.LastError != nil {

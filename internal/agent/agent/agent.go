@@ -95,7 +95,8 @@ type Options struct {
 
 	// Generic launches (agent contract 6.17, release 0.1.13).
 	// EngineBudgetMiB bounds the engine sets held under the program folder
-	// (0: DefaultEngineBudgetMiB). EnginePortMin and EnginePortMax are the
+	// (0: DefaultEngineBudgetMiB, or DefaultRAMEngineBudgetMiB when the
+	// engines folder is in RAM: --ram-only or a tmpfs/ramfs). EnginePortMin and EnginePortMax are the
 	// ports a launch with port 0 gets (0: the launch package's defaults).
 	// ContainerLaunch turns the container runtime on (off by default); it
 	// is advertised only while the container engine answers.
@@ -115,8 +116,17 @@ type Options struct {
 	ContainerHostPathMap []runner.PathPair
 }
 
-// DefaultEngineBudgetMiB is the default byte budget of the engine sets.
+// DefaultEngineBudgetMiB is the default byte budget of the engine sets on a
+// disk.
 const DefaultEngineBudgetMiB = 8192
+
+// DefaultRAMEngineBudgetMiB is the default budget when the engines folder is
+// in RAM (a RAM-only node, or a tmpfs or ramfs program folder): every byte
+// there is memory a model needs. 1024 MiB holds a Vulkan engine set (tens
+// to a few hundred MiB) with room; a CUDA set (sd.cpp CUDA measured 1.66 GB)
+// is refused unless --engine-budget-mib raises it. In RAM a set is also
+// removed as soon as no launch uses it.
+const DefaultRAMEngineBudgetMiB = 1024
 
 // LeaveMarkerPath is the marker the uninstall writes and the starter checks
 // (deploy/agent: $ETC_DIR/disabled).
@@ -172,6 +182,9 @@ type Deps struct {
 	// FileCache does the page cache calls of POST /cache/evict (6.13); nil:
 	// the agent does not serve it and does not advertise file_cache_evict.
 	FileCache filecache.Sys
+	// RAMBacked reports whether a folder is on tmpfs or ramfs (nil:
+	// osx.RAMBacked).
+	RAMBacked func(path string) (bool, error)
 	// ContainerEngine is the container engine of the container runtime
 	// (6.17), used only with Options.ContainerLaunch; nil: none.
 	ContainerEngine runner.ContainerEngine
@@ -395,17 +408,37 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		OnReachable:  func() { a.mark(agentproto.StartupMarkShareMounted) },
 		LaunchExists: func() bool { return a.Launch.CurrentID() != nil }})
 
+	// Engine sets in RAM (a RAM-only node, or a program folder on tmpfs):
+	// a small budget, the free-memory check before a fetch, and no set kept
+	// once no launch uses it.
+	enginesRoot := filepath.Join(progRoot, programs.EnginesDir)
+	ramBacked := deps.RAMBacked
+	if ramBacked == nil {
+		ramBacked = osx.RAMBacked
+	}
+	inRAM := opt.RAMOnly
+	if !inRAM {
+		if ok, err := ramBacked(enginesRoot); err == nil && ok {
+			inRAM = true
+		}
+	}
 	budget := opt.EngineBudgetMiB
 	if budget == 0 {
 		budget = DefaultEngineBudgetMiB
+		if inRAM {
+			budget = DefaultRAMEngineBudgetMiB
+		}
+	}
+	if inRAM {
+		deps.Logger.Info("engine sets are kept in RAM: small budget, removed when no launch uses them", "budget_mib", budget, "folder", enginesRoot)
 	}
 	floor := opt.WatchdogFloorMiB
 	if floor == 0 {
 		floor = 1000
 	}
-	a.Engines = enginesets.New(enginesets.Config{Root: filepath.Join(progRoot, programs.EnginesDir), BaseURL: a.base,
+	a.Engines = enginesets.New(enginesets.Config{Root: enginesRoot, BaseURL: a.base, EvictIdle: inRAM,
 		Platform:    func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.platform },
-		BudgetBytes: budget << 20, RAMOnly: opt.RAMOnly, FloorMiB: floor, DiskFree: deps.DiskFree, Logger: deps.Logger,
+		BudgetBytes: budget << 20, RAMOnly: inRAM, FloorMiB: floor, DiskFree: deps.DiskFree, Logger: deps.Logger,
 		MemAvailableMiB: func() (int64, error) {
 			mi, err := deps.Mem.MemInfo()
 			return mi.AvailableMiB, err

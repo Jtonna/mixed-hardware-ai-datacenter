@@ -144,7 +144,7 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.IntVar(&bufMiB, "log-buffer-mib", 8, "RAM for log lines not yet shipped; the oldest go first when it is full")
 	fs.StringVar(&o.BusyFile, "busy-file", "auto", "file that exists while a launch runs, for other software on the node (auto: "+busyfile.DefaultPath+" on a bare Linux install, else none; off: none)")
 	fs.StringVar(&o.JournalDir, "journal-dir", "", "a journal folder to ship (Docker install: the host's journal, mounted read-only); a bare install ships its own journal")
-	fs.Int64Var(&o.EngineBudgetMiB, "engine-budget-mib", agent.DefaultEngineBudgetMiB, "bytes of engine sets kept under the program folder (RAM on a RAM-only node); the least recently used go first, never one in use")
+	fs.Int64Var(&o.EngineBudgetMiB, "engine-budget-mib", 0, fmt.Sprintf("MiB of engine sets kept under the program folder; the least recently used go first, never one in use (0: %d on a disk, %d when the folder is in RAM: --ram-only or tmpfs, where a set is also removed once no launch uses it)", agent.DefaultEngineBudgetMiB, agent.DefaultRAMEngineBudgetMiB))
 	fs.StringVar(&enginePorts, "engine-ports", fmt.Sprintf("%d-%d", launch.DefaultEnginePortMin, launch.DefaultEnginePortMax), "ports a generic launch without a port of its own is given, MIN-MAX")
 	fs.StringVar(&containerLaunch, "container-launch", "off", "on or off: run generic launches of runtime container on the machine's container engine (advertised only while its socket answers)")
 	fs.StringVar(&o.ContainerSocket, "container-socket", runner.DefaultDockerSocket, "the container engine's socket (Docker HTTP API)")
@@ -173,8 +173,8 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	default:
 		return o, fmt.Errorf("--container-launch %q: want on or off", containerLaunch)
 	}
-	if o.EngineBudgetMiB <= 0 {
-		return o, errors.New("--engine-budget-mib must be positive")
+	if o.EngineBudgetMiB < 0 {
+		return o, errors.New("--engine-budget-mib must not be negative (0: the default)")
 	}
 	if o.ContainerMemMarginMiB <= 0 {
 		return o, errors.New("--container-mem-margin-mib must be positive")

@@ -13,6 +13,8 @@
 //   - on a RAM-only node the folder is in RAM and a fetch needs free memory:
 //     MemAvailable minus the set and the launch's own need must stay at or
 //     above the watchdog floor. Nothing is written anywhere else.
+//   - when the folder is in RAM (EvictIdle) a set is removed as soon as no
+//     launch uses it, and at start every set no re-adopted launch holds.
 package enginesets
 
 import (
@@ -57,6 +59,10 @@ type Config struct {
 	BudgetBytes int64
 	// RAMOnly: the folder is in RAM, so a fetch needs free memory.
 	RAMOnly bool
+	// EvictIdle: a set is removed as soon as no launch uses it (and at start
+	// every set no re-adopted launch holds): the folder is in RAM, where an
+	// idle set takes memory a model needs.
+	EvictIdle bool
 	// MemAvailableMiB reads MemAvailable; FloorMiB is the watchdog floor.
 	MemAvailableMiB func() (int64, error)
 	FloorMiB        int64
@@ -175,8 +181,26 @@ func (s *Store) Prepare() error {
 		}
 	}
 	s.mu.Lock()
+	// A launch re-adopted before Prepare already holds its set (Hold).
+	for k, h := range s.sets {
+		if f := found[k]; f != nil && h.inUse > 0 {
+			f.inUse = h.inUse
+		}
+	}
+	var idle []Set
+	if s.cfg.EvictIdle {
+		for k, h := range found {
+			if h.inUse == 0 {
+				idle = append(idle, h.set)
+				delete(found, k)
+			}
+		}
+	}
 	s.sets = found
 	s.mu.Unlock()
+	for _, set := range idle {
+		s.remove(set)
+	}
 	return nil
 }
 
@@ -320,24 +344,69 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 // Hold marks a held set in use without fetching (a launch re-adopted after
 // an agent restart). It reports false when the set is not held.
 func (s *Store) Hold(engine, build string) bool {
+	k := key(engine, build)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	h := s.sets[key(engine, build)]
-	if h == nil {
+	if h := s.sets[k]; h != nil {
+		h.inUse++
+		s.mu.Unlock()
+		return true
+	}
+	s.mu.Unlock()
+	// Re-adoption runs before Prepare has read the folder: a set on disk
+	// that verifies is held from here, so neither the budget nor idle
+	// eviction can take it from the launch.
+	if !agentproto.ValidEngineName(engine) || !agentproto.ValidEngineName(build) {
 		return false
 	}
-	h.inUse++
+	set, err := s.verifyHeld(engine, build)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h := s.sets[k]; h != nil {
+		h.inUse++
+		return true
+	}
+	s.sets[k] = &held{set: set, used: s.cfg.Now(), inUse: 1}
 	return true
 }
 
-// Release ends one use of a set.
+// Release ends one use of a set. With EvictIdle the set is removed when
+// that was its last use, unless a fetch or use of the same set is starting
+// right now (its fetch lock is taken), which then keeps it.
 func (s *Store) Release(engine, build string) {
+	k := key(engine, build)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if h := s.sets[key(engine, build)]; h != nil && h.inUse > 0 {
-		h.inUse--
-		h.used = s.cfg.Now()
+	h := s.sets[k]
+	if h == nil || h.inUse == 0 {
+		s.mu.Unlock()
+		return
 	}
+	h.inUse--
+	h.used = s.cfg.Now()
+	if !s.cfg.EvictIdle || h.inUse > 0 {
+		s.mu.Unlock()
+		return
+	}
+	fm := s.fetching[k]
+	if fm == nil {
+		fm = &sync.Mutex{}
+		s.fetching[k] = fm
+	}
+	s.mu.Unlock()
+	if !fm.TryLock() {
+		return
+	}
+	defer fm.Unlock()
+	s.mu.Lock()
+	if s.sets[k] != h || h.inUse > 0 {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.sets, k)
+	s.mu.Unlock()
+	s.remove(h.set)
 }
 
 func (s *Store) touch(set Set) {
@@ -569,4 +638,9 @@ func (s *Store) remove(set Set) {
 	if ents, err := os.ReadDir(edir); err == nil && len(ents) == 0 {
 		os.Remove(edir)
 	}
+}
+
+// Budget returns the byte budget and whether idle sets are removed.
+func (s *Store) Budget() (bytes int64, evictIdle bool) {
+	return s.cfg.BudgetBytes, s.cfg.EvictIdle
 }

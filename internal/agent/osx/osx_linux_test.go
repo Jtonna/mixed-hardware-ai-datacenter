@@ -3,7 +3,9 @@
 package osx
 
 import (
+	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,5 +57,29 @@ func TestSignalVerifiedOnRealProcess(t *testing.T) {
 	sent, err = ProcFS{}.SignalVerified(pid, SigKill, func(string) bool { return true })
 	if sent || err != nil {
 		t.Fatalf("gone process: sent=%v err=%v", sent, err)
+	}
+}
+
+func TestRAMBacked(t *testing.T) {
+	b, err := os.ReadFile("/proc/mounts")
+	if err != nil {
+		t.Skip(err)
+	}
+	shmTmpfs := false
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) > 2 && f[1] == "/dev/shm" && f[2] == "tmpfs" {
+			shmTmpfs = true
+		}
+	}
+	if !shmTmpfs {
+		t.Skip("no tmpfs at /dev/shm here")
+	}
+	// A folder that does not exist yet is judged by the nearest one above.
+	if ok, err := RAMBacked("/dev/shm/potluck-test-none/programs/engines"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := RAMBacked("/proc"); err != nil || ok {
+		t.Fatal("/proc is not tmpfs:", ok, err)
 	}
 }

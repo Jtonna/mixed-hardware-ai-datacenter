@@ -2,16 +2,23 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
-## Next scheduler release (feat/engine-integration) — multi-role script plans, probe sandbox
+## Next scheduler release
 
-A scheduler release on top of the engine store and script runtime (v116.10), with agent 0.1.13. Details: [script profiles](script-profiles.md).
+Nothing merged yet.
 
-### What is new
+## 0.1.13 scheduler (v118) — script profiles: plan, fit check, generic launch, multi-role plans, API families, probe sandbox, key masking
+
+- Live 27 Dec 2026 20:20 UTC: `llm-scheduler:v118-bedf733` (feat/engine-integration at bedf733, merged to main as #21), with `programs/0.1.13` and agents 0.1.13 as served with v117. Release stays 0.1.13: scheduler image only; no agent, programs, wire, table or llama change (llama bec9b8e). Going back: the v117 image (`llm-scheduler:v117-ad9c18e`) with the same `programs/0.1.13`.
+- **Script profiles** (`kind: script`, [script profiles](script-profiles.md)): a Starlark script names an engine build from the store (`engine(name, build=None)`) and returns a plan; the scheduler checks the plan's fit against the nodes' memory before anything starts, then sends it as a generic launch (agent contract 6.17) to the planned nodes. `POST /api/plan` shows a script profile's plan and its fit check without starting anything. A plan names the API family it serves (`api = "chat"`, `"images"`, ...), which decides the routes it answers.
+- Existing `llama` and `command` profiles load as before.
+
+### What is new, in detail
 
 - **Multi-role script plans**: the roles that do not serve start first, then the serving role gets their addresses through `addr()` and, for roles that want a key, their keys through `role_key()` (env only). All roles fit or nothing starts, and any role ending ends the instance. Unload stops the serving role first. One role per node; a node runs one script instance at a time ("One script instance per node").
 - **The memory figures a script sees**: `free_device_mib` / `free_ram_mib` are free now (Potluck's own models counted); `held_by` and `free_*_if_evicted` are new; `fleet.nodes(fits=, evict=)`. On a node one of ours holds, `free_device_mib` used to be the if-evicted figure.
 - **probe() sandbox** (Linux, scheduler as root): a re-exec helper with rlimits, a dedicated uid (64999), `oom_score_adj` 1000, failure backoff and cleanup ("What runs on the scheduler machine").
 - **Engine store start-up** trusts verification stamps instead of hashing every file.
+- **Launch keys masked**: every launch key of a script instance is masked in agent text, in the pool's launch log (per complete line, a key split between two fetches masked whole) and in node log lines before the log relay stores them; only the agent's own local log stays unmasked.
 
 ### What to do at the roll-out
 
@@ -21,7 +28,9 @@ A scheduler release on top of the engine store and script runtime (v116.10), wit
 - **Optional, after the switch: one probe in the live container.** A plan check of a profile whose script calls `probe()` runs the probe in the live scheduler container: `curl -s -X POST $H/api/plan -d '{"model":"<that profile>"}' | jq '{action, reason, error: .script.error}'` shows no probe error, and `docker logs potluck 2>&1 | grep 'probe sandbox active'` shows `mode=sandboxed` with uid 64999. A plan check starts nothing.
 - **Before the first multi-role profile: the firewalls.** The serving role's node must reach the other roles' ports, 50100-50199 on their nodes. Today only the scheduler may reach that range ("Several roles", Network). Widening the rules needs the owner's yes.
 
-## 0.1.13 — the agent gains generic launches, engine sets and a container runner
+## 0.1.13 scheduler and agent (v117) — the agent gains generic launches, engine sets and a container runner (off by default)
+
+- Live 27 Dec 2026 20:10 UTC: `llm-scheduler:v117-ad9c18e` with the new `programs/0.1.13`, and `potluck-agent:0.1.13-ad9c18e` on the Docker agent nodes (bare and RAM-only nodes updated themselves). `programs/0.1.12/` stayed in place. Going back: `docker-compose.override.yml.pre-v117` (the v116.10 image, `llm-scheduler:v116.10-ebccd89`) with `programs/0.1.12` and `data.bak-pre-v117`, nothing loaded or queued; the Docker agents' `potluck-agent-pre-0.1.13-<sha>` containers.
 
 An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12: llama build `bec9b8e0e` (potluck-llama-v0.4.7, the 0.1.12 folder was refreshed to it with v116.5; `deploy/rpc-build.Dockerfile` pins the same commit). **0.1.13 changes no llama program**: `build.sh` copies the served 0.1.12 folder, changes only `agent/` and the `release` field of `release.json` (`builds.llama` stays `bec9b8e0e`, checked with jq), and checks every other file byte for byte; it prints the staged `builds.llama`, and `EXPECT_LLAMA=bec9b8e0e` makes it stop on any other. The agent and Potluck move to 0.1.13 together (agent contract 5.1).
 

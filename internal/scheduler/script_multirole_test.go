@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 
@@ -308,5 +309,37 @@ func TestScript_MultiRole_HelperNodeLost(t *testing.T) {
 	h.noInst("s")
 	if len(h.wstops) != 1 {
 		t.Fatalf("helper stops %+v", h.wstops)
+	}
+}
+
+// role_key("worker") in the serving role's env becomes the worker launch's
+// own key, only in the launch sent to the agent: the views keep the token.
+func TestScript_MultiRole_RoleKeyReachesTheServingEnvOnly(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", strings.Replace(hostAndWorker(3000, 2000, 500), `env = {"API_KEY": KEY,`, `env = {"API_KEY": KEY, "PEER_KEY": role_key("worker"),`, 1))
+	w := h.request("s")
+	wt := h.lastLaunch().spec.Workers[0]
+	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+	g := h.lastGeneric()
+	if len(wt.Generic.APIKey) < 16 || g.Spec.Env["PEER_KEY"] != wt.Generic.APIKey || g.Spec.Env["API_KEY"] != "{key}" || g.Spec.APIKey == wt.Generic.APIKey {
+		t.Fatalf("serving env %v, worker key %q", g.Spec.Env, wt.Generic.APIKey)
+	}
+	for _, a := range g.Spec.Args {
+		if strings.Contains(a, wt.Generic.APIKey) {
+			t.Fatalf("the key is on the command line: %v", g.Spec.Args)
+		}
+	}
+	h.healthy("s")
+	h.release(h.granted(w))
+	v := h.c.instScriptView(h.inst("s"))
+	b, _ := json.Marshal(v)
+	if strings.Contains(string(b), wt.Generic.APIKey) || !strings.Contains(string(b), "{key:worker}") {
+		t.Fatalf("the view holds the key or lost the token: %s", b)
+	}
+	// a script that hands the key to a role that does not serve is refused
+	h.scripted("x", strings.Replace(hostAndWorker(1000, 1000, 0), `name = "worker",`, `name = "worker", env = {"K": role_key("host")},`, 1))
+	if _, err := script.Run(t.Context(), h.cfg.Profiles["x"].Script, scriptRequest(h.cfg.Profiles["x"]), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost}, script.Limits{}); err == nil ||
+		!strings.Contains(err.Error(), "only the serving role may hold another role's key") {
+		t.Fatalf("err %v", err)
 	}
 }

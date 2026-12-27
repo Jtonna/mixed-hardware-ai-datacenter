@@ -88,6 +88,10 @@ ps -eLo uid | awk '$1==64999' | wc -l   # must print 0
 
 If it does not, pick another unused id with `LLM_SCHEDULER_PROBE_UID` / `LLM_SCHEDULER_PROBE_GID` and run the check for that id.
 
+**Release steps for the sandbox** (also in [releases](releases.md), "Next scheduler release"):
+- Before a release, on the scheduler's host: the uid check above prints 0; and the probe memory-cap test runs on that host's kernel, as root in a golang container, from a clean clone at the release commit: `docker run --rm --name plk-probe-memcap -v <clone>:/src:ro -w /src -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache golang:1.25 go test ./internal/scheduler/ -run 'TestProbeSandbox_MemoryCap|TestProbeSandbox_OOMFloor' -count=1 -v`. Both tests must PASS; a SKIP means they did not run as root.
+- After the switch: `docker inspect --format '{{.HostConfig.Memory}}' potluck` prints a non-zero byte count (the container's memory limit, `mem_limit` in `deploy/docker-compose.yml`); 0 means no limit.
+
 **What a probe tool can still do** (residual risk, also with the sandbox): read any file that is readable by every user (world-readable) and return it in its stdout, which reaches the script and through `fail()` messages and plan reports the API; write to world-writable places outside the protected folders (what it owns in `/tmp`, `/var/tmp` and `/dev/shm` is removed after the probe; elsewhere it stays); use the network as the sandbox uid, including the scheduler's own keyless API on the LAN; use CPU (all cores) for up to 30 s per probe; use shared memory past the cap (above); fill the disk under `/tmp` with files of up to 64 MiB each for up to 30 s (its working folder is removed afterwards, files elsewhere are not); and send signals to other processes of the sandbox uid (only probes, one at a time).
 
 ## Threat model
@@ -158,7 +162,7 @@ def plan(req, fleet):
 - **Time.** The roles that do not serve must be ready within `ready_timeout_s`; the serving role then has `ready_timeout_s` of its own.
 - **Failure.** A role that is refused, fails to start, or exits (while loading or while serving) ends the whole instance: every other role is stopped, the waiting requests get the failure, and a failed load backs off as any failed load. A role's node that is lost ends the instance at once, as for any load.
 - **Unload.** The serving role is stopped first; the others once it has exited. Eviction, `ttl`, drain and a force unload of any of the nodes do the same.
-- **Keys.** Each role gets its own per-launch key (`KEY`, `KEYFILE`). The scheduler only talks to the serving role.
+- **Keys.** Each role gets its own per-launch key (`KEY`, `KEYFILE`). The scheduler only talks to the serving role. A role the serving role calls can want its key: give the serving role that key with `role_key("<role>")` (the token `{key:<role>}`), **only in the serving role's `env`**, for example `env = {"API_KEY": KEY, "RPC_KEYS": role_key("w1") + "," + role_key("w2")}` with `env = {"API_KEY": KEY}` on each worker. The scheduler fills it in when it sends the serving role's launch, after the other roles were launched; views, logs and `GET /running` keep the token. It is refused in `args` (by the runtime and again by the scheduler), in a role that does not serve, for the role's own key (use `KEY`), and for a role the plan does not have. Exposure is that of `KEY` in env: with the systemd runner env is on the unit's command line on the node, and in a container it is in `docker inspect`. There is no `KEYFILE` for another role's key (it would need an agent contract change).
 - **Seeing it.** `POST /api/plan` lists every role with its node's free figures and whether it fits; `GET /running` lists every role and, for the roles that do not serve, the address they reported (`addr`); the lease's nodes are the serving node (`host`) and the others (`helper`). The plan's `need_mib` is what counts against the device budgets: device and system memory together on a shared-memory node (one pool), device memory only on a discrete GPU, whose system memory need is shown per role (`ram_mib` beside `free_ram_mib`).
 - **Network.** Who connects to what while a multi-role instance runs:
   - the scheduler to every node's agent (50060), as for any load;
@@ -166,7 +170,7 @@ def plan(req, fleet):
   - the scheduler to the serving role's port (generic range 50100-50199 on the serving node): its health path and every request;
   - **the serving role's node to each other role's port** (generic range 50100-50199 on that node), at the address its agent reported: this is the one connection a single-role plan does not have. A firewall that lets only the scheduler reach the generic range must also let the serving node in, for the time the instance runs;
   - anything else the engine needs between its roles (a helper calling back, helpers talking to each other) is the engine's protocol, which Potluck does not know: the script's author must say so.
-  The serving role is not given the other roles' per-launch keys, so a role the serving role calls cannot require one: while it runs, whoever reaches its port can use it. Keep that port reachable only from the serving node.
+  A role that wants its key (its program reads `KEY`/`KEYFILE` and checks it) is usable only by whoever has that key: the serving role, through `role_key()`. **An engine whose helper protocol has no authentication** (llama's `rpc-server`, for one) cannot take a key at all: while it runs, whoever reaches its port can use it, and only the firewall protects it. Keep such ports reachable from the serving node only.
 
 ## One script instance per node
 

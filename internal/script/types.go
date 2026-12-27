@@ -16,7 +16,8 @@ type Need struct {
 //
 // Args and Env values may hold placeholders: {port} {key} {keyfile}
 // {models} {bind} {engine_dir} {file:<rel>} (expanded by the agent) and
-// {addr:<role>} (expanded by the scheduler before it sends the launch).
+// {addr:<role>} and {key:<role>} (role_key; only in the serving role's env)
+// (both expanded by the scheduler before it sends the launch).
 type Role struct {
 	Name    string            `json:"name"`
 	Node    string            `json:"node"` // node id

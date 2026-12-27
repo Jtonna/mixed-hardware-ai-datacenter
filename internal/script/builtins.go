@@ -26,7 +26,7 @@ var placeholders = map[string]string{
 // without a host).
 var predeclaredNames = func() map[string]bool {
 	m := map[string]bool{"engine": true, "files": true, "mem": true, "probe": true, "role": true,
-		"addr": true, "plan": true, "fail": true}
+		"addr": true, "role_key": true, "plan": true, "fail": true}
 	for k := range placeholders {
 		m[k] = true
 	}
@@ -73,14 +73,15 @@ func newRun(ctx context.Context, h Host) *run {
 	}}
 	filesMod.Freeze()
 	r.predeclared = starlark.StringDict{
-		"engine": starlark.NewBuiltin("engine", r.engine),
-		"files":  filesMod,
-		"mem":    starlark.NewBuiltin("mem", mem),
-		"probe":  starlark.NewBuiltin("probe", r.probe),
-		"role":   starlark.NewBuiltin("role", r.role),
-		"addr":   starlark.NewBuiltin("addr", addr),
-		"plan":   starlark.NewBuiltin("plan", r.plan),
-		"fail":   starlark.NewBuiltin("fail", fail),
+		"engine":   starlark.NewBuiltin("engine", r.engine),
+		"files":    filesMod,
+		"mem":      starlark.NewBuiltin("mem", mem),
+		"probe":    starlark.NewBuiltin("probe", r.probe),
+		"role":     starlark.NewBuiltin("role", r.role),
+		"addr":     starlark.NewBuiltin("addr", addr),
+		"role_key": starlark.NewBuiltin("role_key", roleKey),
+		"plan":     starlark.NewBuiltin("plan", r.plan),
+		"fail":     starlark.NewBuiltin("fail", fail),
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)
@@ -482,7 +483,13 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, err
 	}
 	for i, a := range ro.Args {
-		if strings.Contains(a, "{key}") {
+		for _, m := range tokenRE.FindAllStringSubmatch(a, -1) {
+			if m[1] != "key" {
+				continue
+			}
+			if m[2] != "" || strings.Contains(m[0], ":") {
+				return nil, invalidf("role %s: args[%d] holds role_key(%q): a key on a command line can be read by other users of the node; pass it in env (env = {\"PEER_KEY\": role_key(%q)})", name, i, m[2], m[2])
+			}
 			return nil, invalidf("role %s: args[%d] holds KEY: a key on a command line can be read by other users of the node; pass it in env (env = {\"API_KEY\": KEY}) or as a file (KEYFILE)", name, i)
 		}
 	}
@@ -525,7 +532,12 @@ func mapValues(m map[string]string) []string {
 func (r *run) checkTokens(role, s string) error {
 	for _, m := range tokenRE.FindAllStringSubmatch(s, -1) {
 		switch m[1] {
-		case "port", "key", "keyfile", "models", "bind", "engine_dir":
+		case "key":
+			// {key:<role>} is another role's key (role_key), checked by plan()
+			if strings.Contains(m[0], ":") && !roleNameRE.MatchString(m[2]) {
+				return invalidf("role %s: bad placeholder %s", role, m[0])
+			}
+		case "port", "keyfile", "models", "bind", "engine_dir":
 			if strings.Contains(m[0], ":") {
 				return invalidf("role %s: bad placeholder %s", role, m[0])
 			}
@@ -550,6 +562,20 @@ func addr(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 		return nil, invalidf("addr: bad role name %q", name)
 	}
 	return starlark.String("{addr:" + name + "}"), nil
+}
+
+// roleKey is the token for another role's per-launch key, which the
+// scheduler fills in (only in the serving role's env) before it sends the
+// serving role's launch.
+func roleKey(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &name); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if !roleNameRE.MatchString(name) {
+		return nil, invalidf("role_key: bad role name %q", name)
+	}
+	return starlark.String("{key:" + name + "}"), nil
 }
 
 func fail(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -644,14 +670,18 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		vals := append(append([]string{}, ro.Args...), mapValues(ro.Env)...)
 		for _, s := range vals {
 			for _, m := range tokenRE.FindAllStringSubmatch(s, -1) {
-				if m[1] != "addr" {
+				if m[1] != "addr" && (m[1] != "key" || m[2] == "") {
 					continue
 				}
 				switch {
 				case !names[m[2]]:
 					return nil, invalidf("plan: role %s uses %s but the plan has no role %q", ro.Name, m[0], m[2])
-				case m[2] == ro.Name:
+				case m[2] == ro.Name && m[1] == "addr":
 					return nil, invalidf("plan: role %s uses its own address %s; use BIND and PORT", ro.Name, m[0])
+				case m[2] == ro.Name:
+					return nil, invalidf("plan: role %s uses its own key %s; use KEY or KEYFILE", ro.Name, m[0])
+				case m[1] == "key" && !ro.Serves:
+					return nil, invalidf("plan: role %s uses %s but does not serve; only the serving role may hold another role's key", ro.Name, m[0])
 				}
 			}
 		}

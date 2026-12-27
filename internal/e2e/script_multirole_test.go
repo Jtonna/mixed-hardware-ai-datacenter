@@ -132,20 +132,22 @@ func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *sp
 	return sc
 }
 
-// splitScript: w1 on ps5-b and w2 on ps5-c do not serve; host on ps5-a
-// serves and gets both addresses.
+// splitScript: w1 on ps5-b and w2 on ps5-c do not serve and want their own
+// per-launch keys; host on ps5-a serves and gets both addresses and both
+// keys (role_key, in its env).
 func splitScript(w1MiB, w2MiB int) string {
 	return fmt.Sprintf(`
     script: |
       def plan(req, fleet):
           e = engine("toy")
-          w1 = role(fleet.node("ps5-b"), e, program = %[1]q, name = "w1",
+          w1 = role(fleet.node("ps5-b"), e, program = %[1]q, name = "w1", env = {"API_KEY": KEY},
                     args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = %[2]d))
-          w2 = role(fleet.node("ps5-c"), e, program = %[1]q, name = "w2",
+          w2 = role(fleet.node("ps5-c"), e, program = %[1]q, name = "w2", env = {"API_KEY": KEY},
                     args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = %[3]d))
           h = role(fleet.node("ps5-a"), e, program = %[1]q, name = "host", serves = True,
                    args = ["--listen", BIND, "--port", PORT, "--peers", addr("w1") + "," + addr("w2")],
-                   env = {"API_KEY": KEY}, needs = mem(device_mib = 2000))
+                   env = {"API_KEY": KEY, "PEER_KEYS": role_key("w1") + "," + role_key("w2")},
+                   needs = mem(device_mib = 2000))
           return plan([w1, w2, h], api = "chat", ready_timeout_s = 30)
 `, toyProgram(), w1MiB, w2MiB)
 }
@@ -220,6 +222,12 @@ func TestScriptMultiRole_HostGetsTheWorkersAddrs(t *testing.T) {
 	want := "peers: " + addrs["w1"] + "=ok " + addrs["w2"] + "=ok"
 	if got != want {
 		t.Fatalf("the host program saw %q, want %q", got, want)
+	}
+	// the workers' guarded routes refuse a caller without their key
+	if resp, err := http.Get("http://" + addrs["w1"] + "/v1/models"); err != nil || resp.StatusCode != 401 {
+		t.Fatalf("w1 without its key: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
 	}
 	if s := c.runningScript("toy-split"); len(s["roles"].([]any)) != 3 {
 		t.Fatalf("running view %v", s)

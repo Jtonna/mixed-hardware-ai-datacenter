@@ -8,7 +8,7 @@ A scheduler release on top of the engine store and script runtime (v116.10), wit
 
 ### What is new
 
-- **Multi-role script plans**: the roles that do not serve start first, then the serving role gets their addresses through `addr()`. All roles fit or nothing starts, and any role ending ends the instance. Unload stops the serving role first. One role per node; a node runs one script instance at a time ("One script instance per node").
+- **Multi-role script plans**: the roles that do not serve start first, then the serving role gets their addresses through `addr()` and, for roles that want a key, their keys through `role_key()` (env only). All roles fit or nothing starts, and any role ending ends the instance. Unload stops the serving role first. One role per node; a node runs one script instance at a time ("One script instance per node").
 - **The memory figures a script sees**: `free_device_mib` / `free_ram_mib` are free now (Potluck's own models counted); `held_by` and `free_*_if_evicted` are new; `fleet.nodes(fits=, evict=)`. On a node one of ours holds, `free_device_mib` used to be the if-evicted figure.
 - **probe() sandbox** (Linux, scheduler as root): a re-exec helper with rlimits, a dedicated uid (64999), `oom_score_adj` 1000, failure backoff and cleanup ("What runs on the scheduler machine").
 - **Engine store start-up** trusts verification stamps instead of hashing every file.

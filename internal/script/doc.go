@@ -108,6 +108,14 @@
 //	    waits until each is ready, then fills in their addresses and starts
 //	    the serving role; so only the serving role may use addr().
 //
+//	role_key(role_name)
+//	    The per-launch key of another role of the same plan ({key:<role>}),
+//	    filled in by the scheduler when it sends the serving role's launch.
+//	    Only the serving role may use it, and only in an env value (never
+//	    in args: a command line is readable by every user of the node), so
+//	    a host can call workers that want their own KEY. In a container the
+//	    env is visible in docker inspect, as for KEY.
+//
 //	PORT KEY KEYFILE MODELS BIND ENGINE_DIR
 //	    Placeholders the agent fills in for the role it launches: its port,
 //	    the per-launch API key, a file holding that key, the node's models

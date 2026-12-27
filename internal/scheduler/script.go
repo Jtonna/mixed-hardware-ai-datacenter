@@ -146,6 +146,10 @@ type scriptInst struct {
 	// addrs is the host:port each role that does not serve reported, by
 	// role name, once they are ready (multi-role plans).
 	addrs map[string]string
+	// keys is the per-launch key of each role that does not serve, by role
+	// name, for {key:<role>} in the serving role's env (role_key). Kept in
+	// memory only; never in a view, a log or the history.
+	keys map[string]string
 	// peak is the most the node gave up for the instance after ready (its
 	// free figure at creation less its free figure), 0 until measured.
 	peak int
@@ -410,6 +414,9 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		if !r.Serves && (addrRef.MatchString(strings.Join(r.Args, " ")) || anyEnvAddr(r.Env)) {
 			return refuse(ReasonScriptRefused, "role %s uses addr() but does not serve; the roles that do not serve start together before the serving role, so only the serving role may use addr()", r.Name)
 		}
+		if !r.Serves && (roleKeyRef.MatchString(strings.Join(r.Args, " ")) || anyEnvRef(roleKeyRef, r.Env)) {
+			return refuse(ReasonScriptRefused, "role %s uses role_key() but does not serve; only the serving role may hold another role's key", r.Name)
+		}
 	}
 	ev, _ := c.view.(EngineFactsView)
 	out := scriptCheck{serve: serve}
@@ -491,11 +498,16 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 	return v
 }
 
-var addrRef = regexp.MustCompile(`\{addr:[^{}]*\}`)
+var (
+	addrRef    = regexp.MustCompile(`\{addr:[^{}]*\}`)
+	roleKeyRef = regexp.MustCompile(`\{key:[^{}]*\}`)
+)
 
-func anyEnvAddr(env map[string]string) bool {
+func anyEnvAddr(env map[string]string) bool { return anyEnvRef(addrRef, env) }
+
+func anyEnvRef(re *regexp.Regexp, env map[string]string) bool {
 	for _, v := range env {
-		if addrRef.MatchString(v) {
+		if re.MatchString(v) {
 			return true
 		}
 	}
@@ -820,6 +832,10 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 			continue
 		}
 		g, minAvail := c.genericSpec(in.script.plan, rc.role, rc.node)
+		if in.script.keys == nil {
+			in.script.keys = map[string]string{}
+		}
+		in.script.keys[rc.role.Name] = g.APIKey // for {key:<role>} in the serving role's env
 		spec.Workers = append(spec.Workers, WorkerTarget{Node: rc.id, MinMemAvailableMiB: minAvail, Generic: &g, Role: rc.role.Name})
 		names = append(names, rc.role.Name)
 	}
@@ -848,7 +864,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 	p := in.prof
 	role := in.script.role
 	var err error
-	if role.Args, role.Env, err = fillAddrs(role, in.script.addrs); err != nil {
+	if role.Args, role.Env, err = fillAddrs(role, in.script.addrs, in.script.keys); err != nil {
 		c.failLoad(in, err.Error(), nil, false)
 		return
 	}
@@ -863,9 +879,12 @@ func (c *schedCore) startScriptServing(in *inst) {
 }
 
 // fillAddrs replaces {addr:<role>} in role's args and env values with the
-// roles' addresses; a role with no address is an error.
-func fillAddrs(role script.Role, addrs map[string]string) ([]string, map[string]string, error) {
-	var missing string
+// roles' addresses, and {key:<role>} in its env values with the roles'
+// per-launch keys (the runtime allows {key:<role>} only there); a role
+// with no address or key is an error. A {key:<role>} left in args is
+// refused here too, so no key ever reaches a command line.
+func fillAddrs(role script.Role, addrs, keys map[string]string) ([]string, map[string]string, error) {
+	var missing, missingKey string
 	fill := func(s string) string {
 		return addrRef.ReplaceAllStringFunc(s, func(tok string) string {
 			name := strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")
@@ -879,14 +898,28 @@ func fillAddrs(role script.Role, addrs map[string]string) ([]string, map[string]
 	}
 	args := make([]string, len(role.Args))
 	for i, a := range role.Args {
+		if roleKeyRef.MatchString(a) {
+			return nil, nil, fmt.Errorf("role %s: args[%d] holds another role's key; only env may", role.Name, i)
+		}
 		args[i] = fill(a)
 	}
 	env := make(map[string]string, len(role.Env))
 	for k, v := range role.Env {
-		env[k] = fill(v)
+		env[k] = roleKeyRef.ReplaceAllStringFunc(fill(v), func(tok string) string {
+			name := strings.TrimSuffix(strings.TrimPrefix(tok, "{key:"), "}")
+			key, ok := keys[name]
+			if !ok || key == "" {
+				missingKey = name
+				return tok
+			}
+			return key
+		})
 	}
 	if missing != "" {
 		return nil, nil, fmt.Errorf("role %s uses addr(%q), but that role reported no address", role.Name, missing)
+	}
+	if missingKey != "" {
+		return nil, nil, fmt.Errorf("role %s uses role_key(%q), but that role was not launched with a key", role.Name, missingKey)
 	}
 	return args, env, nil
 }

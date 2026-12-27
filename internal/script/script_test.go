@@ -798,3 +798,47 @@ def plan(req, fleet):
 	_, err = runScript(t, newHost(), "def plan(req, fleet):\n    return fleet.nodes(evict = 1)\n")
 	wantErr(t, err, KindInvalid, "evict")
 }
+
+// role_key(<role>): another role's key, only in the serving role's env.
+func TestRoleKey(t *testing.T) {
+	ok := `
+def plan(req, fleet):
+    e = engine("llama")
+    w = role("n2", e, program = "server", name = "w", env = {"API_KEY": KEY})
+    h = role("n1", e, program = "server", name = "h", serves = True,
+             args = ["--rpc", addr("w")], env = {"PEER_KEY": role_key("w"), "BOTH": "{key:w}," + KEY})
+    return plan([w, h], api = "chat")
+`
+	p, err := runScript(t, newHost(), ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Roles[1].Env["PEER_KEY"] != "{key:w}" || p.Roles[1].Env["BOTH"] != "{key:w},{key}" {
+		t.Fatalf("%+v", p.Roles[1].Env)
+	}
+	bad := []struct{ body, sub string }{
+		// on a command line
+		{`role("n1", e, program = "server", name = "h", serves = True, args = ["--peer-key", role_key("w")])`, `holds role_key("w")`},
+		{`role("n1", e, program = "server", name = "h", serves = True, args = ["{key:w}"])`, `holds role_key("w")`},
+		// only the serving role, never its own, only a role of the plan
+		{`role("n1", e, program = "server", name = "h", serves = True, env = {"K": role_key("h")})`, "uses its own key"},
+		{`role("n1", e, program = "server", name = "h", serves = True, env = {"K": role_key("ghost")})`, `no role "ghost"`},
+		{`role("n1", e, program = "server", name = "h", serves = True, env = {"K": "{key:a b}"})`, "bad placeholder"},
+	}
+	for _, c := range bad {
+		src := "def plan(req, fleet):\n    e = engine(\"llama\")\n    w = role(\"n2\", e, program = \"server\", name = \"w\")\n    h = " + c.body + "\n    return plan([w, h], api = \"chat\")\n"
+		_, err := runScript(t, newHost(), src)
+		wantErr(t, err, KindInvalid, c.sub)
+	}
+	helper := `
+def plan(req, fleet):
+    e = engine("llama")
+    w = role("n2", e, program = "server", name = "w", env = {"K": role_key("h")})
+    h = role("n1", e, program = "server", name = "h", serves = True)
+    return plan([w, h], api = "chat")
+`
+	_, err = runScript(t, newHost(), helper)
+	wantErr(t, err, KindInvalid, "only the serving role may hold another role's key")
+	_, err = runScript(t, newHost(), "def plan(req, fleet):\n    role_key(\"a b\")\n")
+	wantErr(t, err, KindInvalid, "bad role name")
+}

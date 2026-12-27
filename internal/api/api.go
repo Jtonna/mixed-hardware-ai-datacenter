@@ -109,6 +109,9 @@ type Options struct {
 	// (removal refuses a build one holds); nil asks Pool.EngineSetHolders
 	// when there is a pool, else no node holds anything.
 	EngineHolders func(engine, build string) []string
+	// SchedulerEngineUses lists the scheduler's uses of engine builds
+	// (removal refuses a build one names); nil asks the scheduler.
+	SchedulerEngineUses func(ctx context.Context) ([]scheduler.EngineUse, error)
 	// Logs is the pass-through in front of the log store (CR-10, logs.go);
 	// nil means central logging is not there and its routes answer 404.
 	Logs *logrelay.Relay

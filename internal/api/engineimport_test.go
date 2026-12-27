@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 func packArchive(t *testing.T, dir string) []byte {
@@ -296,6 +299,67 @@ func TestEngineImport_DeleteRefusedWhileANodeHolds(t *testing.T) {
 	holders = nil
 	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 {
 		t.Fatalf("delete once released: %d %v", st, m)
+	}
+}
+
+// TestEngineImport_DeleteRefusedWhileAScriptRuns: while a profile script
+// runs and has not planned, every build counts as used: the delete is a 409
+// that names the profile, says why and to try again, and carries
+// Retry-After; a use that does not pass by itself (an instance) has no
+// Retry-After; once the script has planned elsewhere the delete goes ahead.
+func TestEngineImport_DeleteRefusedWhileAScriptRuns(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var uses []scheduler.EngineUse
+	var usesErr error
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return uses, usesErr }
+	})
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", b, st, m)
+		}
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v2"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	del := func() (*http.Response, map[string]any) {
+		req, _ := http.NewRequest("DELETE", e.front.URL+"/api/engines/gamma/v1", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(body(t, resp)), &m)
+		return resp, m
+	}
+	uses = []scheduler.EngineUse{{Profile: "sd-big", What: "script running", Unknown: true}}
+	resp, m := del()
+	want := "profile sd-big (its script is running and may name this build; try again when it has planned)"
+	if resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "5" || !strings.Contains(engToJSON(m), want) {
+		t.Fatalf("delete while a script runs: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	if got, _ := m["uses"].([]any); len(got) != 1 || got[0] != want {
+		t.Fatalf("uses: %v", m["uses"])
+	}
+	if msg, _ := m["error"].(map[string]any); msg["type"] != "conflict" {
+		t.Fatalf("error: %v", m["error"])
+	}
+	usesErr = errors.New("busy")
+	if resp, m := del(); resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "5" || !strings.Contains(engToJSON(m), "did not say whether it is in use") {
+		t.Fatalf("delete when the scheduler does not answer: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	usesErr = nil
+	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v1", Profile: "sd-small", What: "instance loaded"}}
+	if resp, m := del(); resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "" || !strings.Contains(engToJSON(m), "profile sd-small (instance loaded)") {
+		t.Fatalf("delete while an instance uses it: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
+		t.Fatal("v1 went while in use")
+	}
+	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v2", Profile: "sd-big", What: "queued plan"}}
+	if resp, m := del(); resp.StatusCode != 200 {
+		t.Fatalf("delete once the script planned v2: %d %v", resp.StatusCode, m)
 	}
 }
 

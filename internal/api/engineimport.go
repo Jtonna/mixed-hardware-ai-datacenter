@@ -338,7 +338,12 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	if p, ok := s.opts.Engines.Get(ref); ok {
 		before = map[string]any{"runtime": p.Runtime, "platforms": sortedPlatforms(p.Platforms), "tools": sortedPlatforms(p.Tools)}
 	}
-	uses, droppedActive, err := mgr.Remove(ref, func(ref enginestore.Ref) []string { return s.engineUses(r.Context(), ref) })
+	retry := false
+	uses, droppedActive, err := mgr.Remove(ref, func(ref enginestore.Ref) []string {
+		out, passing := s.engineUses(r.Context(), ref)
+		retry = retry || passing
+		return out
+	})
 	switch {
 	case errors.Is(err, enginestore.ErrNotFound):
 		apiErr(w, http.StatusNotFound, "no engine build %s in the store", ref)
@@ -347,6 +352,11 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusConflict, "%v (POST /api/engines/%s/active)", err, ref.Engine)
 		return
 	case errors.Is(err, enginestore.ErrInUse):
+		if retry {
+			// A use that passes by itself (a script that has not planned yet,
+			// a scheduler that did not answer): worth asking again soon.
+			w.Header().Set("Retry-After", engineDeleteRetryAfter)
+		}
 		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error(), "type": "conflict"}, "uses": uses})
 		return
 	case err != nil:
@@ -359,12 +369,17 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive})
 }
 
+// engineDeleteRetryAfter is the Retry-After of a removal refused only for
+// a while: a profile script plans in seconds.
+const engineDeleteRetryAfter = "5"
+
 // engineUses names what uses ref: the scheduler's instances and queued
 // plans, then the nodes that hold its engine set or may (EngineHolders;
 // pool EngineSetHolders says which count). When the scheduler does not
-// answer, the answer is a use: removal fails closed.
-func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) []string {
-	out := s.schedulerEngineUses(ctx, ref)
+// answer, the answer is a use: removal fails closed. passing says a use
+// is one that ends by itself (a running script, no answer).
+func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing bool) {
+	out, passing = s.schedulerEngineUses(ctx, ref)
 	holders := s.opts.EngineHolders
 	if holders == nil && s.opts.Pool != nil {
 		holders = s.opts.Pool.EngineSetHolders
@@ -372,27 +387,31 @@ func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) []string {
 	if holders != nil {
 		out = append(out, holders(ref.Engine, ref.Build)...)
 	}
-	return out
+	return out, passing
 }
 
-func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) []string {
-	if s.sched == nil {
-		return nil
+func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing bool) {
+	list := s.opts.SchedulerEngineUses
+	if list == nil {
+		if s.sched == nil {
+			return nil, false
+		}
+		list = s.sched.EngineUses
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	all, err := s.sched.EngineUses(ctx)
+	all, err := list(ctx)
 	if err != nil {
-		return []string{fmt.Sprintf("the scheduler did not say whether it is in use (%v); try again", err)}
+		return []string{fmt.Sprintf("the scheduler did not say whether it is in use (%v); try again", err)}, true
 	}
-	var out []string
 	for _, u := range all {
 		switch {
 		case u.Unknown:
+			passing = true
 			out = append(out, fmt.Sprintf("profile %s (its script is running and may name this build; try again when it has planned)", u.Profile))
 		case u.Engine == ref.Engine && u.Build == ref.Build:
 			out = append(out, fmt.Sprintf("profile %s (%s)", u.Profile, u.What))
 		}
 	}
-	return out
+	return out, passing
 }

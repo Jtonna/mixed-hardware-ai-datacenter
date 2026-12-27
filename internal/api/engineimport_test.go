@@ -305,8 +305,8 @@ func TestEngineImport_DeleteRefusedWhileANodeHolds(t *testing.T) {
 // TestEngineImport_DeleteRefusedWhileAScriptRuns: while a profile script
 // runs and has not planned, every build counts as used: the delete is a 409
 // that names the profile, says why and to try again, and carries
-// Retry-After; a use that does not pass by itself (an instance) has no
-// Retry-After; once the script has planned elsewhere the delete goes ahead.
+// Retry-After; when any use does not pass by itself (an instance) there is
+// no Retry-After; once the script has planned elsewhere the delete goes ahead.
 func TestEngineImport_DeleteRefusedWhileAScriptRuns(t *testing.T) {
 	d := enginestore.Open(t.TempDir())
 	var uses []scheduler.EngineUse
@@ -353,6 +353,13 @@ func TestEngineImport_DeleteRefusedWhileAScriptRuns(t *testing.T) {
 	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v1", Profile: "sd-small", What: "instance loaded"}}
 	if resp, m := del(); resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "" || !strings.Contains(engToJSON(m), "profile sd-small (instance loaded)") {
 		t.Fatalf("delete while an instance uses it: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	// a running script beside a use that does not pass: a retry alone
+	// cannot help, so no Retry-After; both reasons are listed
+	uses = []scheduler.EngineUse{{Profile: "sd-big", What: "script running", Unknown: true},
+		{Engine: "gamma", Build: "v1", Profile: "sd-small", What: "instance loaded"}}
+	if resp, m := del(); resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "" || len(m["reasons"].([]any)) != 2 {
+		t.Fatalf("delete while a script runs and an instance uses it: %d %v %v", resp.StatusCode, resp.Header, m)
 	}
 	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
 		t.Fatal("v1 went while in use")

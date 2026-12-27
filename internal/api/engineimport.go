@@ -341,7 +341,7 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	retry := false
 	uses, droppedActive, err := mgr.Remove(ref, func(ref enginestore.Ref) []string {
 		out, passing := s.engineUses(r.Context(), ref)
-		retry = retry || passing
+		retry = passing // the answer the removal acts on
 		return out
 	})
 	switch {
@@ -363,7 +363,7 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, enginestore.ErrInUse):
 		if retry {
-			// A use that passes by itself (a script that has not planned yet,
+			// Every use passes by itself (a script that has not planned yet,
 			// a scheduler that did not answer): worth asking again soon.
 			w.Header().Set("Retry-After", engineDeleteRetryAfter)
 		}
@@ -386,10 +386,11 @@ const engineDeleteRetryAfter = "5"
 // engineUses names what uses ref: the scheduler's instances and queued
 // plans, then the nodes that hold its engine set or may (EngineHolders;
 // pool EngineSetHolders says which count). When the scheduler does not
-// answer, the answer is a use: removal fails closed. passing says a use
-// is one that ends by itself (a running script, no answer).
+// answer, the answer is a use: removal fails closed. passing says every
+// use is one that ends by itself (a running script, no answer), so that a
+// retry alone can succeed.
 func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing bool) {
-	out, passing = s.schedulerEngineUses(ctx, ref)
+	out, nPassing := s.schedulerEngineUses(ctx, ref)
 	holders := s.opts.EngineHolders
 	if holders == nil && s.opts.Pool != nil {
 		holders = s.opts.Pool.EngineSetHolders
@@ -397,14 +398,16 @@ func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) (out []str
 	if holders != nil {
 		out = append(out, holders(ref.Engine, ref.Build)...)
 	}
-	return out, passing
+	return out, len(out) > 0 && nPassing == len(out)
 }
 
-func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing bool) {
+// schedulerEngineUses names the scheduler's uses of ref; passing is how
+// many of them end by themselves.
+func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing int) {
 	list := s.opts.SchedulerEngineUses
 	if list == nil {
 		if s.sched == nil {
-			return nil, false
+			return nil, 0
 		}
 		list = s.sched.EngineUses
 	}
@@ -412,12 +415,12 @@ func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (
 	defer cancel()
 	all, err := list(ctx)
 	if err != nil {
-		return []string{fmt.Sprintf("the scheduler did not say whether it is in use (%v); try again", err)}, true
+		return []string{fmt.Sprintf("the scheduler did not say whether it is in use (%v); try again", err)}, 1
 	}
 	for _, u := range all {
 		switch {
 		case u.Unknown:
-			passing = true
+			passing++
 			out = append(out, fmt.Sprintf("profile %s (its script is running and may name this build; try again when it has planned)", u.Profile))
 		case u.Engine == ref.Engine && u.Build == ref.Build:
 			out = append(out, fmt.Sprintf("profile %s (%s)", u.Profile, u.What))

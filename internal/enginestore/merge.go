@@ -1,0 +1,414 @@
+package enginestore
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Adding platforms to a build (ImportOptions.Merge).
+//
+// A script names an engine build once and every node it places a role on
+// takes that build's folder for the node's own platform (can_run checks
+// that the build lists it). So the Vulkan and the CUDA programs of one
+// upstream release belong under one build, and they are rarely built at the
+// same moment. A merge archive is a complete, valid package on its own (its
+// engine.json lists exactly the files it carries) with the same engine,
+// build and runtime program. It may:
+//
+//   - add platforms and tools platforms the build does not have;
+//   - repeat ones it has only with exactly the same file list (path, size,
+//     sha256, mode), which are then left as they are;
+//   - carry a lib only if it is exactly the build's lib.
+//
+// Anything that would change a file the build already holds is refused
+// (ErrMergeConflict), so instances and agents that took the build keep
+// getting the same bytes. The merged build is made beside the old one: the
+// old files are hard-linked (copied where links are not possible) into a
+// new staging folder, the new platform folders moved in, a merged
+// engine.json written, and the whole build verified again with every file
+// hashed. Then the new folder takes the old one's place in one step
+// (renameat2 RENAME_EXCHANGE on Linux; two renames elsewhere) and the old
+// one is removed. The old files are never written.
+
+func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, final, pkgDir string, _ map[string]stampItem) (ImportResult, error) {
+	oldBytes, err := readLimited(filepath.Join(final, ManifestName), maxManifestBytes)
+	if err != nil {
+		return res, err
+	}
+	om, err := parseManifest(oldBytes)
+	if err != nil {
+		return res, fmt.Errorf("%w: the stored engine.json of %s: %v", ErrMergeConflict, have.Ref, err)
+	}
+	newBytes, err := readLimited(filepath.Join(pkgDir, ManifestName), maxManifestBytes)
+	if err != nil {
+		return res, err
+	}
+	nm, err := parseManifest(newBytes)
+	if err != nil {
+		return res, err
+	}
+	if om.Runtime != RuntimeProgram || nm.Runtime != RuntimeProgram {
+		return res, fmt.Errorf("%w: only runtime program builds take platforms (stored %s, archive %s)", ErrMergeConflict, om.Runtime, nm.Runtime)
+	}
+	if len(nm.Lib) > 0 && !sameLib(om.Lib, nm.Lib) {
+		return res, fmt.Errorf("%w: the archive's lib differs from the build's; a merge adds platforms only", ErrMergeConflict)
+	}
+	var addPlat, addTools []string
+	for _, group := range []struct {
+		kind     string
+		old, new map[string]manifestPlatform
+		add      *[]string
+	}{{"platform", om.Platforms, nm.Platforms, &addPlat}, {"tools platform", om.Tools, nm.Tools, &addTools}} {
+		for _, name := range sortedKeys(group.new) {
+			if o, ok := group.old[name]; ok {
+				if !sameFiles(o.Files, group.new[name].Files) {
+					return res, fmt.Errorf("%w: %s %s is already in %s with other files; a merge only adds what is not there (import a new build instead)",
+						ErrMergeConflict, group.kind, name, have.Ref)
+				}
+				continue
+			}
+			*group.add = append(*group.add, name)
+		}
+	}
+	if len(addPlat) == 0 && len(addTools) == 0 {
+		res.Unchanged, res.Manifest = true, shaHex(oldBytes)
+		fillLists(&res, have)
+		return res, nil
+	}
+	merged := *om
+	merged.Platforms = maps2(om.Platforms)
+	merged.Tools = maps2(om.Tools)
+	for _, p := range addPlat {
+		merged.Platforms[p] = nm.Platforms[p]
+	}
+	for _, p := range addTools {
+		merged.Tools[p] = nm.Tools[p]
+	}
+	mb, err := encodeManifest(&merged)
+	if err != nil {
+		return res, err
+	}
+
+	stage, err := d.newStage()
+	if err != nil {
+		return res, diskErr(err)
+	}
+	defer d.dropStage(stage)
+	// the build's own files, linked (or copied) as they are
+	for _, rel := range listedPaths(om) {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if err := linkOrCopy(filepath.Join(final, filepath.FromSlash(rel)), filepath.Join(stage, filepath.FromSlash(rel))); err != nil {
+			return res, diskErr(err)
+		}
+	}
+	for _, p := range addPlat {
+		if err := os.Rename(filepath.Join(pkgDir, p), filepath.Join(stage, p)); err != nil {
+			return res, diskErr(err)
+		}
+	}
+	for _, p := range addTools {
+		if err := os.MkdirAll(filepath.Join(stage, "tools"), 0o755); err != nil {
+			return res, diskErr(err)
+		}
+		if err := os.Rename(filepath.Join(pkgDir, "tools", p), filepath.Join(stage, "tools", p)); err != nil {
+			return res, diskErr(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stage, ManifestName), mb, 0o644); err != nil {
+		return res, diskErr(err)
+	}
+	pkg, manifestSHA, stamps, err := loadPackageStamped(stage, nil) // the whole build, every file hashed
+	if err != nil {
+		return res, fmt.Errorf("the merged build does not verify: %w", err)
+	}
+	if pkg.Ref != have.Ref {
+		return res, fmt.Errorf("%w: the merged build names %s", ErrMergeConflict, pkg.Ref)
+	}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+	if err := applyModes(stage, pkg); err != nil {
+		return res, diskErr(err)
+	}
+	if err := d.replaceFolder(stage, final); err != nil {
+		return res, diskErr(err)
+	}
+	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps)
+	d.seedStamps(pkg.Ref, stamps)
+	d.put(pkg)
+	res.Manifest = manifestSHA
+	res.Added = append(res.Added, addPlat...)
+	for _, t := range addTools {
+		res.Added = append(res.Added, "tools/"+t)
+	}
+	fillLists(&res, pkg)
+	return res, nil
+}
+
+// replaceFolder puts the folder at stage in final's place. With an atomic
+// exchange, stage then holds the old folder (its caller removes it);
+// otherwise the old folder is renamed aside first and put back if the
+// second rename fails.
+func (d *Dir) replaceFolder(stage, final string) error {
+	ok, err := exchange(stage, final)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return nil
+	}
+	aside, err := d.asideName()
+	if err != nil {
+		return err
+	}
+	defer d.dropStage(aside)
+	if err := os.Rename(final, aside); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, final); err != nil {
+		if rerr := os.Rename(aside, final); rerr != nil {
+			return errors.Join(err, fmt.Errorf("the old build is at %s: %w", aside, rerr))
+		}
+		return err
+	}
+	return nil
+}
+
+// asideName is a new, live, not yet existing staging path.
+func (d *Dir) asideName() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	name := stagingPrefix + "aside-" + hex.EncodeToString(b[:])
+	d.smu.Lock()
+	d.stages[name] = true
+	d.smu.Unlock()
+	return filepath.Join(d.root, name), nil
+}
+
+func linkOrCopy(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	return copyFile(src, dst)
+}
+
+// listedPaths are the package-relative paths of every file a manifest lists.
+func listedPaths(m *manifest) []string {
+	var out []string
+	for name, p := range m.Platforms {
+		for _, f := range p.Files {
+			out = append(out, name+"/"+f.Path)
+		}
+	}
+	for name, p := range m.Tools {
+		for _, f := range p.Files {
+			out = append(out, "tools/"+name+"/"+f.Path)
+		}
+	}
+	for _, l := range m.Lib {
+		out = append(out, l.Path)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sameFiles(a, b []File) bool {
+	key := func(fs []File) []string {
+		out := make([]string, len(fs))
+		for i, f := range fs {
+			out[i] = fmt.Sprintf("%s\x00%s\x00%d\x00%s", f.Path, f.SHA256, f.Size, f.Mode)
+		}
+		sort.Strings(out)
+		return out
+	}
+	return slices.Equal(key(a), key(b))
+}
+
+func sameLib(a, b []manifestLib) bool {
+	key := func(ls []manifestLib) []string {
+		out := make([]string, len(ls))
+		for i, l := range ls {
+			out[i] = l.Path + "\x00" + l.SHA256
+		}
+		sort.Strings(out)
+		return out
+	}
+	return slices.Equal(key(a), key(b))
+}
+
+func maps2(m map[string]manifestPlatform) map[string]manifestPlatform {
+	out := make(map[string]manifestPlatform, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// manifestOut is engine.json as Potluck writes it: no empty fields.
+type manifestOut struct {
+	Schema    int                         `json:"schema"`
+	Engine    string                      `json:"engine"`
+	Build     string                      `json:"build"`
+	Runtime   string                      `json:"runtime"`
+	Image     *manifestImage              `json:"image,omitempty"`
+	Platforms map[string]manifestPlatform `json:"platforms,omitempty"`
+	Tools     map[string]manifestPlatform `json:"tools,omitempty"`
+	Lib       []manifestLib               `json:"lib,omitempty"`
+}
+
+// encodeManifest writes m as engine.json (files sorted by path), checked
+// with the same parser the store uses.
+func encodeManifest(m *manifest) ([]byte, error) {
+	sortPlat := func(in map[string]manifestPlatform) map[string]manifestPlatform {
+		if len(in) == 0 {
+			return nil
+		}
+		out := make(map[string]manifestPlatform, len(in))
+		for k, v := range in {
+			fs := append([]File(nil), v.Files...)
+			sort.Slice(fs, func(i, j int) bool { return fs[i].Path < fs[j].Path })
+			out[k] = manifestPlatform{Files: fs}
+		}
+		return out
+	}
+	lib := append([]manifestLib(nil), m.Lib...)
+	sort.Slice(lib, func(i, j int) bool { return lib[i].Path < lib[j].Path })
+	out := manifestOut{Schema: m.Schema, Engine: m.Engine, Build: m.Build, Runtime: m.Runtime, Image: m.Image,
+		Platforms: sortPlat(m.Platforms), Tools: sortPlat(m.Tools), Lib: lib}
+	if len(out.Lib) == 0 {
+		out.Lib = nil
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
+		return nil, err
+	}
+	if _, err := parseManifest(buf.Bytes()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// ---- removal ----
+
+// Remove takes a build out of the store. It is refused while the build is
+// the active build of its engine (ErrActive) and while inUse names any use
+// of it (ErrInUse; the uses are returned). inUse is asked twice: before
+// anything changes, and again once the build is no longer listed (so no new
+// plan can pick it), which closes the gap between the check and the
+// removal; if the second answer names a use the build is listed again. The
+// folder is then renamed out of place in one step and deleted. A build that
+// is on disk but failed its check can be removed too; if the stored active
+// choice names it, that dangling choice is dropped (the engine had no
+// usable active build anyway). removedActive reports that.
+func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedActive bool, err error) {
+	if d.root == "" {
+		return nil, false, ErrNoRoot
+	}
+	if !ValidName(ref.Engine) || !ValidName(ref.Build) {
+		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
+	}
+	d.importMu.Lock()
+	defer d.importMu.Unlock()
+	final := d.pkgRoot(ref)
+	if fi, err := os.Lstat(final); err != nil || !fi.IsDir() {
+		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
+	}
+	d.mu.RLock()
+	pkg, loaded := d.pkgs[ref]
+	named := d.active[ref.Engine] == ref.Build
+	d.mu.RUnlock()
+	if loaded && named {
+		return nil, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
+	}
+	if inUse != nil {
+		if uses = inUse(ref); len(uses) > 0 {
+			return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
+		}
+	}
+	if loaded {
+		d.mu.Lock()
+		delete(d.pkgs, ref)
+		d.mu.Unlock()
+		if inUse != nil {
+			if uses = inUse(ref); len(uses) > 0 {
+				d.put(pkg)
+				return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
+			}
+		}
+	}
+	aside, err := d.asideName()
+	if err != nil {
+		if loaded {
+			d.put(pkg)
+		}
+		return nil, false, err
+	}
+	defer d.dropStage(aside)
+	if err := os.Rename(final, aside); err != nil {
+		if loaded {
+			d.put(pkg)
+		}
+		return nil, false, err
+	}
+	d.removeStamp(ref)
+	d.forgetStamps(final)
+	d.mu.Lock()
+	d.dropProblemsLocked(ref)
+	if named {
+		next := map[string]string{}
+		for k, v := range d.active {
+			if k != ref.Engine {
+				next[k] = v
+			}
+		}
+		if werr := d.writeActive(next); werr == nil {
+			d.active, removedActive = next, true
+		}
+	}
+	d.mu.Unlock()
+	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
+	os.Remove(filepath.Dir(d.stampPath(ref)))
+	return nil, removedActive, nil
+}
+
+// forgetStamps drops openVerified's memory of the files under dir.
+func (d *Dir) forgetStamps(dir string) {
+	prefix := dir + string(filepath.Separator)
+	d.vmu.Lock()
+	defer d.vmu.Unlock()
+	for p := range d.verified {
+		if strings.HasPrefix(p, prefix) {
+			delete(d.verified, p)
+		}
+	}
+}
+
+// OnDisk reports whether a folder for ref is in the store (loaded or not).
+func (d *Dir) OnDisk(ref Ref) bool {
+	if d.root == "" || !ValidName(ref.Engine) || !ValidName(ref.Build) {
+		return false
+	}
+	fi, err := os.Lstat(d.pkgRoot(ref))
+	return err == nil && fi.Mode()&fs.ModeType == fs.ModeDir
+}

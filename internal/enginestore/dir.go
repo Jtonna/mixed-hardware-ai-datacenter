@@ -33,6 +33,12 @@ type Dir struct {
 
 	vmu      sync.Mutex
 	verified map[string]verifiedStamp // disk path -> what was last hashed
+
+	// smu guards the staging folders of imports under way (a rescan does
+	// not sweep them) and the builds being imported (archive.go claim).
+	smu    sync.Mutex
+	stages map[string]bool
+	claims map[Ref]bool
 }
 
 type verifiedStamp struct {
@@ -49,7 +55,8 @@ var _ Store = (*Dir)(nil)
 // gives an empty store; a package that cannot be loaded is skipped and listed
 // by Problems. Open never fails: with root "" the store is empty and refuses imports.
 func Open(root string) *Dir {
-	d := &Dir{root: root, pkgs: map[Ref]Package{}, active: map[string]string{}, verified: map[string]verifiedStamp{}}
+	d := &Dir{root: root, pkgs: map[Ref]Package{}, active: map[string]string{}, verified: map[string]verifiedStamp{},
+		stages: map[string]bool{}, claims: map[Ref]bool{}}
 	d.Rescan()
 	return d
 }
@@ -94,7 +101,9 @@ func (d *Dir) scan() (map[Ref]Package, []Problem) {
 	for _, e := range engines {
 		name := e.Name()
 		if strings.HasPrefix(name, stagingPrefix) {
-			os.RemoveAll(filepath.Join(d.root, name)) // an import that never finished
+			if !d.liveStage(name) {
+				os.RemoveAll(filepath.Join(d.root, name)) // an import, merge or removal that never finished
+			}
 			continue
 		}
 		if !e.IsDir() || strings.HasPrefix(name, ".") {

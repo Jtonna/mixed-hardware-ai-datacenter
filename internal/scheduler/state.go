@@ -12,6 +12,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -569,6 +570,12 @@ type schedCore struct {
 	// keys are the script instances' launch keys for masking text outside
 	// the loop (keymask.go); it has its own lock.
 	keys *keySet
+	// engines is the engine store (ScriptDeps.Engines): a script plan whose
+	// role names a build the store no longer lists is refused (checkPlan).
+	// nil: not checked.
+	engines interface {
+		Get(enginestore.Ref) (enginestore.Package, bool)
+	}
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {

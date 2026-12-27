@@ -31,6 +31,11 @@ type fatalT interface {
 }
 
 type harness struct {
+	// holdScripts: script runs wait in heldScripts until a test runs them
+	// (engineuse_test.go: a script that is running)
+	holdScripts bool
+	heldScripts []effScriptRun
+
 	window   map[string]int // deriveHarness: a model's sliding window (derive_test.go)
 	t        fatalT
 	clk      *fakeClock
@@ -262,6 +267,10 @@ func (h *harness) drain() {
 		case effProject:
 			h.projects = append(h.projects, ef)
 		case effScriptRun:
+			if h.holdScripts {
+				h.heldScripts = append(h.heldScripts, ef)
+				continue
+			}
 			h.queue = append(h.queue, h.runScript(ef)) // script_test.go
 		default:
 			h.t.Fatalf("unknown effect %T", ef)

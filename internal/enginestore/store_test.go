@@ -325,6 +325,11 @@ func TestOpenDetectsChangeOnDisk(t *testing.T) {
 	rc.Close()
 	p := filepath.Join(root, "alpha", "b1", "linux-x86_64-cuda", "bin", "helper")
 	os.WriteFile(p, []byte("HELPER"), 0o644) // same size, other bytes
+	// a later change: file times are coarse (a kernel tick), and a rewrite
+	// within the same tick keeps size and time, which a stamp cannot tell
+	// apart (stamp.go); the agents' own sha256 check covers that case
+	later := time.Now().Add(2 * time.Second)
+	os.Chtimes(p, later, later)
 	if _, _, err := d.Open(ref, "linux-x86_64-cuda", "bin/helper"); !errors.Is(err, ErrVerify) {
 		t.Fatalf("changed file served: %v", err)
 	}

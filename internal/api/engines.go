@@ -97,7 +97,7 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 	if pr, ok := st.(interface{ Problems() []enginestore.Problem }); ok {
 		problems = append(problems, pr.Problems()...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"engines": engines, "problems": problems})
+	writeJSON(w, http.StatusOK, map[string]any{"engines": engines, "problems": problems, "engine_import": s.engineImportState()})
 }
 
 func (s *Server) handleEngineActive(w http.ResponseWriter, r *http.Request) {

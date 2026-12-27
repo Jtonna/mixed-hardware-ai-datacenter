@@ -10,7 +10,8 @@
 //
 //	potluck-fake-agents --scheduler URL (--nodes FILE | --from-status URL-or-FILE)
 //	    [--addr-base 127.0.0.2] [--agent-port 50060] [--worker-port 50052] [--probe-port 50053]
-//	    [--release auto] [--accept-launches] [--heartbeat 2s] [--print]
+//	    [--release auto] [--accept-launches] [--accept-generic] [--engine-ports 50100-50199]
+//	    [--heartbeat 2s] [--print]
 //
 // The scheduler calls every agent back on one agent port (50060), so each fake
 // agent needs an address of its own: agent i listens on --addr-base + i (a
@@ -35,6 +36,11 @@
 // backend are refused at start. The scheduler's release must carry that
 // platform's programs, or the registration is refused.
 //
+// --accept-generic makes every node list generic_launch and take generic
+// launches (agent contract 6.17, role engine): a fake engine on the
+// launch's port (or one of --engine-ports) that answers its health path.
+// See generic.go.
+//
 // Each agent sends a stats object in the shape real agents send (stats
 // contract, stats_version 1) with headline_temp_c: the mirrored one, the
 // node's "headline_temp_c" in --nodes, or 50.
@@ -53,6 +59,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -124,6 +131,11 @@ type Options struct {
 	// name to MemAvailable MiB; a listed node reports that figure from then
 	// on (a scripted memory drop for a context fill's stop line).
 	MemFile string
+	// AcceptGeneric: every node lists generic_launch and takes generic
+	// launches (generic.go). EnginePortMin..EnginePortMax are the ports a
+	// launch with port 0 gets; both 0: any free port.
+	AcceptGeneric                bool
+	EnginePortMin, EnginePortMax int
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -145,8 +157,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.AcceptLaunches, "accept-launches", false, "accept launches and report a fake running worker (default: refuse every launch)")
 	fs.DurationVar(&o.Heartbeat, "heartbeat", 2*time.Second, "heartbeat interval (the scheduler asks for 2 s)")
 	fs.BoolVar(&printOnly, "print", false, "print the node list as JSON and exit")
+	fs.BoolVar(&o.AcceptGeneric, "accept-generic", false, "list generic_launch and take generic launches (role engine): a fake engine on the launch's port that answers its health path")
+	var enginePorts string
+	fs.StringVar(&enginePorts, "engine-ports", "50100-50199", "ports a generic launch without a port of its own gets, MIN-MAX (with --accept-generic)")
 	fs.StringVar(&o.MemFile, "mem-file", "", "a JSON file of node id or name to MemAvailable MiB, read every heartbeat: a listed node reports that figure (scripted memory drop); a key silent:<id or name> with N withholds that agent's reports for N s (at most 8)")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if lo, hi, ok := strings.Cut(enginePorts, "-"); ok {
+		o.EnginePortMin, _ = strconv.Atoi(lo)
+		o.EnginePortMax, _ = strconv.Atoi(hi)
+	}
+	if o.EnginePortMin <= 0 || o.EnginePortMax < o.EnginePortMin || o.EnginePortMax > 65535 {
+		fmt.Fprintf(stderr, "--engine-ports %q: want MIN-MAX\n", enginePorts)
 		return 2
 	}
 	if (nodesFile == "") == (fromStatus == "") {
@@ -193,6 +216,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 // Fleet is the running fake agents.
 type Fleet struct {
 	Agents []*fakeagent.Agent
+	// fronts take the generic launches of each agent (--accept-generic),
+	// by index; nil without it.
+	fronts []*genericFront
 }
 
 // Start registers one fake agent per node and returns once each has an
@@ -235,12 +261,33 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 					Message: "fake agent (potluck-fake-agents): launches are refused; nothing can load here (start it with --accept-launches for a fake worker)"}
 			}
 		}
+		if o.AcceptGeneric {
+			if !slices.Contains(a.Capabilities, agentproto.CapGenericLaunch) {
+				a.Capabilities = append(slices.Clone(a.Capabilities), agentproto.CapGenericLaunch)
+			}
+			inner, err := freePortOn(n.Addr)
+			if err != nil {
+				f.Close()
+				return nil, fmt.Errorf("agent %s: %w", n.Name, err)
+			}
+			a.AgentPort = inner // the front takes the agent port
+		}
 		if err := a.Start(); err != nil {
 			f.Close()
 			return nil, fmt.Errorf("agent %s at %s: %w (with the default loopback addresses, run in the scheduler's network namespace)",
 				n.Name, net.JoinHostPort(n.Addr, fmt.Sprint(o.AgentPort)), err)
 		}
 		f.Agents = append(f.Agents, a)
+		var front *genericFront
+		if o.AcceptGeneric {
+			fr, err := startFront(n.Addr, o.AgentPort, a.AgentPort, a, rel, o.EnginePortMin, o.EnginePortMax)
+			if err != nil {
+				f.Close()
+				return nil, fmt.Errorf("agent %s at %s: %w", n.Name, net.JoinHostPort(n.Addr, fmt.Sprint(o.AgentPort)), err)
+			}
+			front = fr
+		}
+		f.fronts = append(f.fronts, front)
 	}
 	if o.MemFile != "" {
 		// Read every 100 ms (not once per heartbeat): a key takes effect at most
@@ -250,6 +297,9 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 	mode := "launches refused"
 	if o.AcceptLaunches {
 		mode = "launches accepted (fake workers)"
+	}
+	if o.AcceptGeneric {
+		mode += "; generic launches accepted (fake engines)"
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -281,10 +331,23 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 
 // Close deregisters and stops every agent.
 func (f *Fleet) Close() {
+	for _, fr := range f.fronts {
+		if fr != nil {
+			fr.Close()
+		}
+	}
 	for _, a := range f.Agents {
 		a.Deregister()
 		a.Close()
 	}
+}
+
+// EngineLaunches are the generic launches agent i accepted (--accept-generic).
+func (f *Fleet) EngineLaunches(i int) []agentproto.LaunchRequest {
+	if i >= len(f.fronts) || f.fronts[i] == nil {
+		return nil
+	}
+	return f.fronts[i].Launches()
 }
 
 func schedulerRelease(ctx context.Context, base string) (string, error) {

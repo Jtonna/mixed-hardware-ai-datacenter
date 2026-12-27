@@ -42,11 +42,11 @@ const ProbeHelperArg = "__potluck-probe-helper"
 
 // Defaults of ProbeSandbox.
 const (
-	DefaultProbeUID       = 65534 // nobody
-	DefaultProbeGID       = 65534 // nogroup
+	DefaultProbeUID       = 64999 // dedicated: unused on the host (RLIMIT_NPROC counts the uid host-wide)
+	DefaultProbeGID       = 64999
 	DefaultProbeMemoryMiB = 2048
 	probeFileSizeMiB      = 64  // RLIMIT_FSIZE: the largest file the tool may write
-	probeProcesses        = 256 // RLIMIT_NPROC: processes and threads of the sandbox uid
+	probeProcesses        = 64  // RLIMIT_NPROC: processes and threads of the sandbox uid
 	probeOpenFiles        = 256 // RLIMIT_NOFILE
 	probeStackMiB         = 8   // RLIMIT_STACK (also glibc's default thread stack)
 	// probeWaitDelay is how long Wait waits for the tool's output pipes
@@ -65,7 +65,7 @@ const (
 // value is the production sandbox with its defaults and no protected
 // folders.
 type ProbeSandbox struct {
-	// UID and GID the tool runs as on Linux (zero or less: 65534). Use ids
+	// UID and GID the tool runs as on Linux (zero or less: 64999). Use ids
 	// that nothing else on the machine runs as: after every probe each
 	// process of UID is killed.
 	UID, GID int
@@ -198,7 +198,9 @@ type probeHelperSpec struct {
 func (sb ProbeSandbox) helperSpec(mode string, m probeMode) probeHelperSpec {
 	s := probeHelperSpec{V: 1, Mode: mode, Parent: os.Getpid(), UID: sb.UID, GID: sb.GID, Limits: sb.limits()}
 	if m != probeSandboxed {
-		s.UID, s.GID = -1, -1
+		// no uid drop: RLIMIT_NPROC would count every process of the
+		// scheduler's own user, so it is left as it is
+		s.UID, s.GID, s.Limits.NProc = -1, -1, 0
 	}
 	return s
 }
@@ -439,30 +441,59 @@ func (h *probeHost) runCheck(ctx context.Context, sb ProbeSandbox, m probeMode) 
 	return nil
 }
 
-// reapSandboxUID kills every process of the sandbox uid, which only probes
-// run as: also a descendant that left the tool's process group. Right
-// before the kill it looks again (strangersOfUID): when a process of that
-// uid that is not ours has appeared, nothing is killed and the probe is
-// refused, so a stranger is never killed. A small window remains between
-// that look and the kill (the helper's start, milliseconds).
-func (h *probeHost) reapSandboxUID(sb ProbeSandbox, toolPgid int) error {
-	strangers, err := strangersOfUID(sb.UID, toolPgid)
+// reapSandboxUID ends what this probe left of the sandbox uid. The uid was
+// proven free of processes before the probe (sandboxUIDFree) and the probe
+// slot is held, so a process of that uid that started at or after the
+// probe's helper (baseline: the helper's starttime, clock ticks since boot,
+// from /proc, so both sides of the comparison come from the same clock)
+// belongs to this probe, also one that called setsid. One that started
+// before is a stranger: then nothing is killed or removed and the probe is
+// refused. Otherwise every process of the uid is killed (kill(-1) as that
+// uid), and once they are gone the files and folders that uid owns under
+// /tmp, /var/tmp and /dev/shm are removed. A process of that uid started by
+// someone else after the baseline, in the probe's own seconds, would count
+// as the probe's.
+func (h *probeHost) reapSandboxUID(sb ProbeSandbox, baseline uint64) error {
+	procs, err := sandboxUIDProcs(sb.UID)
 	if err != nil {
 		return fmt.Errorf("probe refused: cannot list the processes of uid %d, so nothing of the tool was killed: %v", sb.UID, err)
 	}
+	var strangers []uidProc
+	for _, p := range procs {
+		if p.start < baseline {
+			strangers = append(strangers, p)
+		}
+	}
 	if len(strangers) > 0 {
-		msg := fmt.Sprintf("probe refused: %s runs as uid %d outside the scheduler's session (started some other way, or a tool's descendant that called setsid); nothing of uid %d was killed",
+		msg := fmt.Sprintf("probe refused: %s runs as uid %d and started before this probe; nothing of uid %d was killed or removed",
 			describeProcs(strangers), sb.UID, sb.UID)
 		sb.Logger.Error(msg, "uid", sb.UID)
 		return errors.New(msg)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := sb.runHelper(ctx, sb.helperSpec("reap", probeSandboxed), nil); err != nil {
-		sb.Logger.Warn("probe: could not kill what the tool left running", "uid", sb.UID, "err", err)
+	if len(procs) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := sb.runHelper(ctx, sb.helperSpec("reap", probeSandboxed), nil); err != nil {
+			sb.Logger.Warn("probe: could not kill what the tool left running", "uid", sb.UID, "err", err)
+		}
+		if left := waitUIDGone(sb.UID, 5*time.Second); len(left) > 0 {
+			return fmt.Errorf("probe: %s of uid %d still runs after the kill; its files are kept", describeProcs(left), sb.UID)
+		}
+		sb.Logger.Info("probe: killed what the tool left running", "uid", sb.UID, "processes", describeProcs(procs))
+	}
+	n, err := cleanUIDFiles(sb.UID, probeTempRoots...)
+	if err != nil {
+		sb.Logger.Warn("probe: could not remove all the tool's temporary files", "uid", sb.UID, "err", err)
+	}
+	if n > 0 {
+		sb.Logger.Info("probe: removed the tool's temporary files", "uid", sb.UID, "entries", n)
 	}
 	return nil
 }
+
+// probeTempRoots are the world-writable folders whose sandbox-uid entries
+// are removed after each probe.
+var probeTempRoots = []string{"/tmp", "/var/tmp", "/dev/shm"}
 
 // envProbeUIDName is the setting that moves the sandbox to another uid
 // (read in cmd/llm-scheduler).

@@ -1162,7 +1162,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 
 // runScript runs a profile script against nodes (off the loop).
 func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts) (script.Plan, error) {
-	return script.Run(ctx, src, req, runHost{nodes: nodes, shared: s.scriptHost}, s.opts.Scripts.Limits)
+	return script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost}, s.opts.Scripts.Limits)
 }
 
 // noteFamily remembers the API family a profile's script last planned

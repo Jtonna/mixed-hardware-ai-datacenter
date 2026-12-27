@@ -64,6 +64,31 @@ func platformMode(mode string, args []string) bool {
 		}
 		out["limits"] = lim
 		out["setuid0"] = fmt.Sprint(syscall.Setuid(0))
+		oom, _ := os.ReadFile("/proc/self/oom_score_adj")
+		out["oom_score_adj"] = strings.TrimSpace(string(oom))
+		child, _ := exec.Command("/proc/self/exe", "oomself").Output()
+		out["child_oom_score_adj"] = strings.TrimSpace(string(child))
+	case "oomself": // print the own oom_score_adj (a child of "id")
+		oom, _ := os.ReadFile("/proc/self/oom_score_adj")
+		os.Stdout.Write(oom)
+		return true
+	case "oomfloor": // lower the own oom_score_adj as far as the kernel lets it
+		lowest := 1001
+		for v := 1000; v >= -1000; v-- {
+			if os.WriteFile("/proc/self/oom_score_adj", []byte(strconv.Itoa(v)), 0) != nil {
+				break
+			}
+			lowest = v
+		}
+		out["lowest"] = lowest
+	case "litter": // leave files in the temporary folders, named by the argument
+		for _, d := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+			dir := d + "/" + arg(0)
+			os.Mkdir(dir, 0o777)
+			os.WriteFile(dir+"/f", []byte("x"), 0o644)
+			os.WriteFile(d+"/"+arg(0)+".file", []byte("x"), 0o644)
+		}
+		setErr(os.Symlink("/etc/passwd", "/tmp/"+arg(0)+".link"))
 	case "write": // write a small file at path
 		setErr(os.WriteFile(arg(0), []byte("x"), 0o644))
 	case "mapro": // map a file read-only, read a byte every 16 MiB

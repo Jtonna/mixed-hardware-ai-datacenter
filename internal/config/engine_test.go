@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -48,52 +47,57 @@ func TestProfileEngineField(t *testing.T) {
 	}
 }
 
-// build, files and options are kept as written through the strict and the
-// stored document readers and a clone, and change nothing else.
-func TestProfileEngineSeamFieldsStoredNotRead(t *testing.T) {
-	in := `{"profiles":{"p":{"model":"m.gguf","ctx":4096,"engine":"llama",` +
-		`"build":{"repo":"r","ref":"v1"},"files":["a.gguf",{"path":"b"}],"options":{"threads":8,"x":[1,"y"]}}}}`
-	d, err := ParseDocument([]byte(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sd, unknown, err := ParseStoredDocument([]byte(in))
-	if err != nil || len(unknown) != 0 {
-		t.Fatalf("stored: %v %v", unknown, err)
-	}
-	for _, doc := range []*Document{d, sd, d.Clone()} {
-		p := doc.Profiles["p"]
-		b, _ := json.Marshal(map[string]any{"build": p.Build, "files": p.Files, "options": p.Options})
-		var got, want map[string]any
-		_ = json.Unmarshal(b, &got)
-		_ = json.Unmarshal([]byte(`{"build":{"repo":"r","ref":"v1"},"files":["a.gguf",{"path":"b"}],"options":{"threads":8,"x":[1,"y"]}}`), &want)
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("kept %v, want %v", got, want)
+// build, files and options are refused until an engine reads them, so no
+// stored profile carries a field an older release does not know; a
+// profile without them builds and writes none of them back.
+func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
+	for _, tc := range []struct{ field, value string }{
+		{"build", `{"repo":"r","ref":"v1"}`},
+		{"files", `["a.gguf"]`},
+		{"options", `{"threads":8}`},
+		{"build", `""`},
+	} {
+		in := `{"profiles":{"p":{"model":"m.gguf","ctx":4096,"` + tc.field + `":` + tc.value + `}}}`
+		want := `profile "p": ` + tc.field + `: not supported yet (no engine reads it in this release)`
+		d, err := ParseDocument([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Build(d, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s %s: err %v, want %q", tc.field, tc.value, err, want)
+		}
+		sd, _, err := ParseStoredDocument([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Build(sd, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("stored %s %s: err %v, want %q", tc.field, tc.value, err, want)
 		}
 	}
-	plain := `{"profiles":{"p":{"model":"m.gguf","ctx":4096}}}`
-	pd, _ := ParseDocument([]byte(plain))
-	a, err := Build(d, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }})
+	pd, err := ParseDocument([]byte(`{"profiles":{"p":{"model":"m.gguf","ctx":4096,"engine":"llama"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := Build(pd, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }})
-	if err != nil {
+	if _, err := Build(pd, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }}); err != nil {
 		t.Fatal(err)
 	}
-	pa, pb := *a.Profiles["p"], *b.Profiles["p"]
-	if pa.Engine != "llama" {
-		t.Fatalf("engine %q", pa.Engine)
-	}
-	pa.Engine = ""
-	if !reflect.DeepEqual(pa, pb) {
-		t.Fatalf("the seam fields changed the profile:\n%+v\n%+v", pa, pb)
-	}
-	// absent, none of them is written back
+	pd.Profiles["p"].Engine = ""
 	out, _ := json.Marshal(pd.Profiles["p"])
 	for _, k := range []string{"engine", "build", "files", "options"} {
 		if strings.Contains(string(out), `"`+k+`"`) {
 			t.Errorf("%s written for a profile without it: %s", k, out)
 		}
 	}
+}
+
+func TestEngineInProfileSchema(t *testing.T) {
+	for _, f := range profileFields {
+		if f.Key == "engine" {
+			if f.Type != "enum" || !f.Nullable || strings.Join(f.Enum, ",") != "llama,generic" {
+				t.Fatalf("%+v", f)
+			}
+			return
+		}
+	}
+	t.Fatal("engine is not in the profile schema")
 }

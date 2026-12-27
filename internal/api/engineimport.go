@@ -281,7 +281,7 @@ func importErrStatus(err error) int {
 		return http.StatusTooManyRequests
 	case errors.As(err, &mbe), errors.Is(err, enginestore.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
-	case errors.Is(err, enginestore.ErrExists), errors.Is(err, enginestore.ErrBusy), errors.Is(err, enginestore.ErrMergeConflict):
+	case errors.Is(err, enginestore.ErrExists), errors.Is(err, enginestore.ErrBusy), errors.Is(err, enginestore.ErrMergeConflict), errors.Is(err, enginestore.ErrStoreChanged):
 		return http.StatusConflict
 	case errors.Is(err, enginestore.ErrNoSpace):
 		return http.StatusInsufficientStorage
@@ -350,6 +350,9 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, enginestore.ErrActive):
 		apiErr(w, http.StatusConflict, "%v (POST /api/engines/%s/active)", err, ref.Engine)
+		return
+	case errors.Is(err, enginestore.ErrStoreChanged):
+		apiErr(w, http.StatusConflict, "%v", err)
 		return
 	case errors.Is(err, enginestore.ErrInUse):
 		if retry {

@@ -89,26 +89,72 @@ func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Pr
 	d.pkgs, d.active, d.problems = pkgs, active, problems
 }
 
-// restoreAside puts back a build that a merge's two-rename swap moved aside
-// (.staging-aside-*) when the build's own folder is missing: the swap
-// stopped between its two renames (a crash, or both renames failing). It
-// reports whether it did; any other staging folder is the caller's to
-// remove. The restored build is verified as any other by the scan that
-// follows.
-func (d *Dir) restoreAside(name string) bool {
+// Staging folders and what a scan does with each (settleStaging). A
+// folder is live while the operation that named it runs; a scan never
+// touches a live one. Only a merge aside is ever put back, and only a
+// whole one: every deletion of a folder that holds a build first renames
+// it to a removal's trash name in one step (discardBuild), so a deletion
+// that fails or stops half way never leaves a half build under the aside
+// prefix.
+//
+//	folder                 | how it is left behind                           | <engine>/<build> | scan
+//	-----------------------+-------------------------------------------------+------------------+--------------------------
+//	.staging-<hex>         | an import or merge stopped, or an exchange's    | any              | removed
+//	                       | old copy was not removed yet                    |                  |
+//	.staging-aside-<hex>   | a merge's two-rename swap stopped between its   | missing          | put back (restoreAside)
+//	                       | renames: a crash, or both renames failing       |                  |
+//	.staging-aside-<hex>   | the swap finished, the old copy was not         | present          | renamed to trash, removed
+//	                       | discarded yet (a crash, a failed rename)        |                  |
+//	.staging-aside-<hex>   | engine.json unreadable or naming no build       | any              | removed
+//	.staging-removed-<hex> | a removal, or the discarding of an aside,       | any              | removed, never put back
+//	                       | stopped half way                                |                  |
+//
+// A build removed on purpose cannot come back: Remove discards every aside
+// that names the build (removeAsidesOf) before it renames the build's own
+// folder to trash, so in whatever window a removal stops, no aside names a
+// build that is gone. Until the next scan, a build whose swap left it
+// aside is listed with no folder: imports, merges and removals of it are
+// refused with ErrStoreChanged (rescan first).
+
+// settleStaging handles one staging folder that is not live: a merge aside
+// is put back when its build's folder is missing (it reports true then);
+// any other is removed, an aside by way of a trash name.
+func (d *Dir) settleStaging(name string) (restored bool) {
+	dir := filepath.Join(d.root, name)
 	if !strings.HasPrefix(name, stagingPrefix+asidePrefix) {
+		removeTree(dir)
 		return false
 	}
-	dir := filepath.Join(d.root, name)
+	ref, ok := asideRef(dir)
+	if !ok {
+		removeTree(dir) // cannot be put back: it names no build
+		return false
+	}
+	if d.restoreAside(dir, ref) {
+		return true
+	}
+	d.discardBuild(dir)
+	return false
+}
+
+// asideRef is the build an aside holds, by its engine.json.
+func asideRef(dir string) (Ref, bool) {
 	b, err := readLimited(filepath.Join(dir, ManifestName), maxManifestBytes)
 	if err != nil {
-		return false
+		return Ref{}, false
 	}
 	m, err := parseManifest(b)
 	if err != nil || !ValidName(m.Engine) || !ValidName(m.Build) {
-		return false
+		return Ref{}, false
 	}
-	final := d.pkgRoot(Ref{m.Engine, m.Build})
+	return Ref{m.Engine, m.Build}, true
+}
+
+// restoreAside puts the aside dir back as ref when ref's folder is missing
+// (the swap stopped between its two renames) and reports whether it did.
+// The restored build is verified as any other by the scan that follows.
+func (d *Dir) restoreAside(dir string, ref Ref) bool {
+	final := d.pkgRoot(ref)
 	if _, err := os.Lstat(final); !errors.Is(err, fs.ErrNotExist) {
 		return false // the build is in place (the swap finished): the aside is the old copy
 	}
@@ -116,6 +162,37 @@ func (d *Dir) restoreAside(name string) bool {
 		return false
 	}
 	return os.Rename(dir, final) == nil
+}
+
+// discardBuild deletes a folder that holds a build (an aside) by renaming
+// it to a removal's trash name first, in one step, and reports whether the
+// rename worked. If it did not, the folder is left whole.
+func (d *Dir) discardBuild(dir string) bool {
+	trash, err := d.trashName()
+	if err != nil {
+		return false
+	}
+	defer d.dropStage(trash)
+	return discardRename(dir, trash) == nil
+}
+
+// removeAsidesOf discards every aside that is not live and names ref.
+func (d *Dir) removeAsidesOf(ref Ref) error {
+	entries, err := os.ReadDir(d.root)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, stagingPrefix+asidePrefix) || d.liveStage(name) {
+			continue
+		}
+		dir := filepath.Join(d.root, name)
+		if r, ok := asideRef(dir); ok && r == ref && !d.discardBuild(dir) {
+			return fmt.Errorf("an earlier copy of %s is left at %s and could not be removed", ref, name)
+		}
+	}
+	return nil
 }
 
 func (d *Dir) scan() (map[Ref]Package, []Problem) {
@@ -139,11 +216,9 @@ func (d *Dir) scan() (map[Ref]Package, []Problem) {
 		if !strings.HasPrefix(name, stagingPrefix) || d.liveStage(name) {
 			continue
 		}
-		if d.restoreAside(name) {
+		if d.settleStaging(name) { // an import, merge or removal that never finished
 			restored = true
-			continue
 		}
-		os.RemoveAll(filepath.Join(d.root, name)) // an import, merge or removal that never finished
 	}
 	if restored {
 		if engines, err = os.ReadDir(d.root); err != nil {

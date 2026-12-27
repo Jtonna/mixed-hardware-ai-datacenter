@@ -363,6 +363,39 @@ func TestEngineImport_DeleteRefusedWhileAScriptRuns(t *testing.T) {
 	}
 }
 
+// TestEngineImport_MissingFolderIs409: a build listed with no folder (a
+// merge's swap left it aside) is not merged into, imported over or
+// deleted: 409 saying to rescan; after the rescan the merge goes ahead.
+func TestEngineImport_MissingFolderIs409(t *testing.T) {
+	root := t.TempDir()
+	d := enginestore.Open(root)
+	e, _, _ := cfgEnvWith(t, func(o *Options) { o.Engines = d })
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if err := os.Rename(filepath.Join(root, "gamma", "v1"), filepath.Join(root, ".staging-aside-0123456789abcdef")); err != nil {
+		t.Fatal(err)
+	}
+	cuda := packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-cuda", "c"))
+	for _, c := range []struct {
+		method, path string
+		body         []byte
+	}{{"POST", "/api/engines/import?merge=platform", cuda}, {"POST", "/api/engines/import", cuda}, {"DELETE", "/api/engines/gamma/v1", nil}} {
+		if st, m := e.bdo(c.method, c.path, c.body, nil); st != 409 || !strings.Contains(engToJSON(m), "folder is missing") || !strings.Contains(engToJSON(m), "rescan") {
+			t.Fatalf("%s %s: %d %v", c.method, c.path, st, m)
+		}
+	}
+	if st, m := e.cdo("POST", "/api/engines/rescan", "", nil); st != 200 {
+		t.Fatalf("rescan: %d %v", st, m)
+	}
+	if st, m := e.bdo("POST", "/api/engines/import?merge=platform", cuda, nil); st != 200 && st != 201 {
+		t.Fatalf("merge after the rescan: %d %v", st, m)
+	}
+	if p, _ := d.Get(enginestore.Ref{Engine: "gamma", Build: "v1"}); len(p.Platforms) != 2 {
+		t.Fatalf("platforms: %v", p.Platforms)
+	}
+}
+
 // stalledImport starts an import whose body sends head and then nothing
 // until the returned writer is closed; the answer arrives on the channel.
 func stalledImport(t *testing.T, e *env, head []byte) (*io.PipeWriter, <-chan int) {

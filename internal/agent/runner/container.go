@@ -37,6 +37,14 @@ type Container struct {
 	node      string // LabelNode of this agent's containers (SetNode)
 	procs     map[string]*containerProc
 	adoptLogs map[string]string // unit -> launch log, for Adopt
+	// startMu keeps Sweep apart from a container that is being started or
+	// adopted: Start and Adopt hold it for reading from their first engine
+	// call until the container is in procs (or they failed), Sweep holds it
+	// for writing from its List to its last Remove. So a sweep never sees a
+	// container between Create and watch. Starts share it with each other;
+	// a start waits only while a sweep runs (once at agent start, at most
+	// its 30 s context).
+	startMu sync.RWMutex
 }
 
 // LabelUnit is the container label that holds the launch unit name.
@@ -204,6 +212,8 @@ func writeExitFile(path string, e Exit) {
 
 // Start implements Runner.
 func (c *Container) Start(ctx context.Context, s Spec) (Proc, error) {
+	c.startMu.RLock()
+	defer c.startMu.RUnlock()
 	if !imageDigestRE.MatchString(s.Image) {
 		return nil, fmt.Errorf("image %q is not named by digest (<repo>@sha256:<64 hex>); tags are refused", s.Image)
 	}
@@ -330,6 +340,8 @@ func (c *Container) watch(p *containerProc, logf *os.File, since time.Time) {
 // Adopt implements Runner: the container of unit, running or ended while
 // the agent was away; nil when there is none and no exit file.
 func (c *Container) Adopt(ctx context.Context, unit, exitPath string) (Proc, error) {
+	c.startMu.RLock()
+	defer c.startMu.RUnlock()
 	c.mu.Lock()
 	if p := c.procs[unit]; p != nil {
 		c.mu.Unlock()
@@ -433,6 +445,8 @@ func (c *Container) Sweep(ctx context.Context, keep string) ([]string, error) {
 	if node == "" {
 		return nil, errors.New("the node id is not known yet")
 	}
+	c.startMu.Lock()
+	defer c.startMu.Unlock()
 	cs, err := c.Engine.List(ctx, LabelUnit)
 	if err != nil {
 		return nil, err

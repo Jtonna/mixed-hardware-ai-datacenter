@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const ownID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -190,4 +191,67 @@ func TestHostPathsDesktopSource(t *testing.T) {
 			t.Errorf("%s: %q %v, want %q", in, got, err, want)
 		}
 	}
+}
+
+// slowStartEngine blocks the engine's Start: the container exists (Create
+// returned) but the runner does not watch it yet.
+type slowStartEngine struct {
+	*fakeEngine
+	entered, release chan struct{}
+}
+
+func (s *slowStartEngine) Start(ctx context.Context, id string) error {
+	close(s.entered)
+	<-s.release
+	return s.fakeEngine.Start(ctx, id)
+}
+
+// A sweep (the retry after a failed first one, at a later registration) that
+// runs while a launch's container is between Create and watch must not
+// remove it: it waits for the start, then sees the container as watched.
+func TestContainerSweepSparesAStartingContainer(t *testing.T) {
+	e := &slowStartEngine{fakeEngine: newFakeEngine(), entered: make(chan struct{}), release: make(chan struct{})}
+	c := NewContainer(e, false, nil)
+	c.SetNode("node-a")
+	dir := t.TempDir()
+	started := make(chan Proc, 1)
+	go func() {
+		p, err := c.Start(context.Background(), cspec(dir, "potluck-launch-new"))
+		if err != nil {
+			t.Error(err)
+		}
+		started <- p
+	}()
+	<-e.entered
+	if cs, _ := e.List(context.Background(), LabelUnit); len(cs) != 1 {
+		t.Fatal("the created container is listed by the engine:", cs)
+	}
+	swept := make(chan []string, 1)
+	go func() {
+		removed, err := c.Sweep(context.Background(), "")
+		if err != nil {
+			t.Error(err)
+		}
+		swept <- removed
+	}()
+	select {
+	case r := <-swept:
+		t.Fatal("the sweep ran while a container was being started:", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(e.release)
+	p := <-started
+	if r := <-swept; len(r) != 0 {
+		t.Fatal("the starting container was swept:", r)
+	}
+	if _, err := e.Inspect(context.Background(), "potluck-new"); err != nil {
+		t.Fatal("the new container is gone:", err)
+	}
+	select {
+	case <-p.Done():
+		t.Fatal("the new launch ended")
+	default:
+	}
+	c.Stop(context.Background(), "potluck-launch-new")
+	waitDone(t, p)
 }

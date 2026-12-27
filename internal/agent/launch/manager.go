@@ -131,10 +131,11 @@ type Deps struct {
 	// Generic launches (generic.go). Engines holds the engine sets (nil:
 	// every generic launch is refused engine_not_held). Container runs
 	// runtime container (nil: refused runtime_unsupported). HTTPHealthy
-	// asks a generic launch's health path (nil: a plain HTTP GET).
+	// asks a generic launch's health path with the launch's key (nil: a
+	// plain HTTP GET with the key, HTTPHealthy).
 	Engines     EngineSets
 	Container   runner.Runner
-	HTTPHealthy func(ctx context.Context, url string) bool
+	HTTPHealthy func(ctx context.Context, url, key string) bool
 	// ContainerUsable says whether the container engine answered at its
 	// last check (nil: always, when Container is set).
 	ContainerUsable func() bool
@@ -1293,7 +1294,7 @@ func (m *Manager) tick(ctx context.Context) {
 	state, role, port, proc := r.state, r.rec.Role, r.rec.Port, r.proc
 	started := r.scan.started
 	modelBytes := r.rec.ModelBytes
-	healthPath := r.rec.HealthPath
+	healthPath, keyPath := r.rec.HealthPath, r.rec.KeyPath
 	m.mu.Unlock()
 
 	// A host's own read of the model file (6.3 load.bytes_loaded): the
@@ -1338,7 +1339,7 @@ func (m *Manager) tick(ctx context.Context) {
 		if role == agentproto.RoleWorker {
 			ready = started && m.deps.Probe(pctx, addr) == nil
 		} else if role == agentproto.RoleEngine {
-			ready = m.engineReady(pctx, addr, healthPath)
+			ready = m.engineReady(pctx, addr, healthPath, keyPath)
 		} else if m.deps.HostHealthy != nil {
 			ready = m.deps.HostHealthy(pctx, addr)
 		}

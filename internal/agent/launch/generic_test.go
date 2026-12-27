@@ -136,9 +136,10 @@ func (g *generic) newManager(ctr runner.Runner) *Manager {
 		OnError: func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
 		Logger:  slog.New(slog.NewTextHandler(g.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Engines: g.sets,
-		HTTPHealthy: func(ctx context.Context, url string) bool {
+		HTTPHealthy: func(ctx context.Context, url, key string) bool {
 			e.mu.Lock()
 			defer e.mu.Unlock()
+			e.healthKeys = append(e.healthKeys, key)
 			return e.healthy && strings.HasSuffix(url, "/health")
 		},
 	}
@@ -241,6 +242,12 @@ func TestGenericProgramLifecycle(t *testing.T) {
 	g.healthy = true
 	g.mu.Unlock()
 	g.waitState(agentproto.StateReady)
+	g.mu.Lock()
+	keys := append([]string(nil), g.healthKeys...)
+	g.mu.Unlock()
+	if len(keys) == 0 || keys[len(keys)-1] != genKey {
+		t.Fatalf("the health GET carries the launch's key: %q", keys)
+	}
 	if !g.m.Renew("ln-g1") {
 		t.Fatal("lease")
 	}
@@ -647,7 +654,7 @@ func TestGenericLifecycleOnChildRunner(t *testing.T) {
 		}
 		return s.State == agentproto.StateReady
 	})
-	if !HTTPHealthy(context.Background(), fmt.Sprintf("http://127.0.0.1:%d/health", st.Port)) {
+	if !HTTPHealthy(context.Background(), fmt.Sprintf("http://127.0.0.1:%d/health", st.Port), "") {
 		t.Fatal("the program serves the reported port")
 	}
 	agenttest.Eventually(t, 5*time.Second, "log line", func() bool {

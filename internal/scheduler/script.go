@@ -234,7 +234,7 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 			name = n.Hostname
 		}
 		f := script.NodeFacts{ID: string(id), Name: name, Platform: facts.Platform, Tier: strconv.Itoa(n.Priority),
-			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, -1), HeldBy: held,
+			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, -1), HeldBy: held, NoAuto: c.noAuto(n),
 			FreeDeviceMiBIfEvicted: max(edev, 0), FreeRAMMiBIfEvicted: max(eram, -1),
 			TotalDeviceMiB: int64(n.TotalMiB), SharedMemory: n.SharedMemory,
 			Devices: slices.Clone(facts.Devices), Capabilities: slices.Clone(facts.Capabilities), EngineSets: slices.Clone(facts.EngineSets)}
@@ -532,6 +532,14 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 		}
 		ns := c.ns(id)
 		if ns.holder != "" && ns.claim == "" && ns.settle == setNone {
+			// no_auto_nodes: a role on an automatic node never evicts an
+			// instance that also runs on a no_auto node (as for any
+			// automatic profile, queue.go evictables). A role on a no_auto
+			// node was named by the script (fleet.nodes never lists one),
+			// so it may evict there, as a force_nodes profile may.
+			if in := c.insts[ns.holder]; in != nil && !c.noAuto(rc.node) && c.runsOnNoAuto(in) {
+				return scriptVerdict{wait: fmt.Sprintf("node %s is held by %s, which also runs on a no_auto node; only a profile or script that names that node may evict it", c.nodeName(id), ns.holder), held: []string{ns.holder}}
+			}
 			if in := c.insts[ns.holder]; in != nil && in.victimOf == "" && c.evictable(in, clock) {
 				// Evict only for room the eviction gives: memory used by
 				// something that is not ours stays used, and evicting for
@@ -1316,4 +1324,15 @@ func scriptProgram(r script.Role) string {
 func scriptPinErr(p *core.Profile) *Error {
 	return &Error{Status: http.StatusBadRequest, Reason: ReasonScriptRefused,
 		Message: fmt.Sprintf("profile %s is a script profile: its script chooses the nodes, so it cannot be loaded on chosen ones", p.Name)}
+}
+
+// runsOnNoAuto: in runs on a node of no_auto_nodes (onNoAuto for an
+// automatic profile, which a script role on an automatic node is).
+func (c *schedCore) runsOnNoAuto(in *inst) bool {
+	for _, pn := range in.placement.Nodes {
+		if n, ok := c.node(pn.ID); ok && c.noAuto(n) {
+			return true
+		}
+	}
+	return false
 }

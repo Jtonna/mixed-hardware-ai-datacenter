@@ -86,6 +86,11 @@ type NodeFacts struct {
 	// which a load may evict (under the hold rules, so it may wait for it);
 	// on a node HeldBy "" they equal the free figures (left 0, newNode
 	// fills them).
+	// NoAuto: the node is in no_auto_nodes. fleet.nodes() never lists it;
+	// a script reaches it only by naming it (fleet.node(name) or the name
+	// or id as a role's node), as a profile names one in force_nodes.
+	NoAuto bool
+
 	HeldBy                 string
 	FreeDeviceMiBIfEvicted int64
 	FreeRAMMiBIfEvicted    int64

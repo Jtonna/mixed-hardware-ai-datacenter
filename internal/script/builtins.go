@@ -190,6 +190,9 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	}
 	var out []starlark.Value
 	for _, n := range r.nodes {
+		if n.f.NoAuto {
+			continue // no_auto_nodes: only by name (fleet.node, a role's node)
+		}
 		if eng != nil && !canRun(eng.e, n) {
 			continue
 		}

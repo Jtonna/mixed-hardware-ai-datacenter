@@ -842,3 +842,30 @@ def plan(req, fleet):
 	_, err = runScript(t, newHost(), "def plan(req, fleet):\n    role_key(\"a b\")\n")
 	wantErr(t, err, KindInvalid, "bad role name")
 }
+
+// A node in no_auto_nodes is never listed by fleet.nodes(); a script
+// reaches it only by naming it.
+func TestNoAutoNodes(t *testing.T) {
+	h := newHost()
+	h.nodes[1].NoAuto = true // mid
+	src := `
+def ids(ns):
+    return ",".join([n.id for n in ns])
+def plan(req, fleet):
+    m = fleet.node("mid")
+    fail("%s|%s|%s|%r %r" % (ids(fleet.nodes()), ids(fleet.nodes(can_run = engine("llama"))),
+        ids(fleet.nodes(fits = mem(device_mib = 1000))), m.no_auto, fleet.node("big").no_auto))
+`
+	_, err := runScript(t, h, src)
+	e := wantErr(t, err, KindFail, "")
+	if want := "n1,n3,n4|n1,n3|n1,n3,n4|True False"; e.Msg != want {
+		t.Fatalf("\n got %s\nwant %s", e.Msg, want)
+	}
+	named := `
+def plan(req, fleet):
+    return plan([role(fleet.node("mid"), engine("llama"), program = "server")], api = "chat")
+`
+	if p, err := runScript(t, h, named); err != nil || p.Roles[0].Node != "n2" {
+		t.Fatalf("named no_auto node: %v %+v", err, p)
+	}
+}

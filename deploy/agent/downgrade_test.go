@@ -181,6 +181,9 @@ func TestDowngradeRefusals(t *testing.T) {
 	}{
 		{"launch running", "launch", nil, "a launch runs"},
 		{"transient unit", "transient", nil, "transient unit (RAM-only node)"},
+		// A RAM-only node has no installed agent: the transient-unit message
+		// comes first, not "no installed agent".
+		{"transient unit, no installed agent", "transient", nil, "transient unit (RAM-only node)"},
 		{"wrong release", "", []string{"--release", "0.1.11"}, "reports release '0.1.12', not 0.1.11"},
 		{"wrong sha", "", []string{"--sha256", strings.Repeat("0", 64)}, "sha256 is"},
 		{"bad potluck", "", []string{"--set-potluck", "live:3122"}, "wants <ipv4>:<port>"},
@@ -190,6 +193,9 @@ func TestDowngradeRefusals(t *testing.T) {
 			e := newDg(t)
 			if c.file != "" {
 				os.WriteFile(filepath.Join(e.fake, c.file), nil, 0o644)
+			}
+			if strings.Contains(c.name, "no installed agent") {
+				os.Remove(e.installed)
 			}
 			before := e.snapshot()
 			e.run(c.args...)

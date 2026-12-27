@@ -97,11 +97,11 @@ if [ -n "$SUM" ]; then
 	[ "$1" = "$SUM" ] || die "$FILE sha256 is $1, not $SUM: stop"
 	echo "sha256 ok"
 fi
+[ "$(systemctl show -p Transient "$UNIT" 2>/dev/null)" = "Transient=yes" ] && \
+	die "$UNIT is the starter's transient unit (RAM-only node): stop the unit, rm -rf /dev/shm/potluck and run the starter, or reboot the node"
 [ -f "$BIN" ] || die "no installed agent at $BIN (not a bare install?): stop"
 CUR=$("$BIN" version 2>/dev/null | head -1)
 echo "installed $BIN: release ${CUR:-unknown}"
-[ "$(systemctl show -p Transient "$UNIT" 2>/dev/null)" = "Transient=yes" ] && \
-	die "$UNIT is the starter's transient unit (RAM-only node): stop the unit, rm -rf /dev/shm/potluck and run the starter, or reboot the node"
 [ -f "$UNIT_FILE" ] || die "no unit file $UNIT_FILE: stop"
 L=$(systemctl list-units --type=service --state=active --no-legend --plain 'potluck-launch-*' 2>/dev/null)
 [ -z "$L" ] || die "a launch runs ($L): end it from Potluck (or POST /reset) first: stop"

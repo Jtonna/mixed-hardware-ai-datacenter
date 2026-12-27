@@ -72,6 +72,15 @@ func platformMode(mode string, args []string) bool {
 		oom, _ := os.ReadFile("/proc/self/oom_score_adj")
 		os.Stdout.Write(oom)
 		return true
+	case "oomfloor": // lower the own oom_score_adj as far as the kernel lets it
+		lowest := 1001
+		for v := 1000; v >= -1000; v-- {
+			if os.WriteFile("/proc/self/oom_score_adj", []byte(strconv.Itoa(v)), 0) != nil {
+				break
+			}
+			lowest = v
+		}
+		out["lowest"] = lowest
 	case "litter": // leave files in the temporary folders, named by the argument
 		for _, d := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
 			dir := d + "/" + arg(0)

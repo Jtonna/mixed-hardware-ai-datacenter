@@ -20,8 +20,8 @@ const envToolsPlatform = "LLM_SCHEDULER_TOOLS_PLATFORM"
 // The probe sandbox's settings (docs/script-profiles.md "What runs on the
 // scheduler machine").
 const (
-	envProbeUID       = "LLM_SCHEDULER_PROBE_UID"        // default 65534
-	envProbeGID       = "LLM_SCHEDULER_PROBE_GID"        // default 65534
+	envProbeUID       = "LLM_SCHEDULER_PROBE_UID"        // default 64999
+	envProbeGID       = "LLM_SCHEDULER_PROBE_GID"        // default 64999
 	envProbeMemoryMiB = "LLM_SCHEDULER_PROBE_MEMORY_MIB" // default 2048
 )
 

@@ -71,10 +71,14 @@ func probeHelper() error {
 	if err := setHelperLimits(spec.Limits); err != nil {
 		return err
 	}
-	// The OOM killer picks the tool first, never the scheduler: the memory
-	// cap is per process, so the container's limit is the real bound. Set
-	// while still root (a non-root process cannot lower it later, and the
-	// value is kept across the drop, exec and fork).
+	// The OOM killer should pick the tool before the scheduler: the memory
+	// cap is per process, so the container's limit is the real bound. The
+	// value is kept across the drop, exec and fork. The container has no
+	// CAP_SYS_RESOURCE, so this write does not raise the floor
+	// (oom_score_adj_min): the tool may lower its own score back down to the
+	// scheduler's (0 in a default container, TestProbeSandbox_OOMFloor),
+	// never below it. A tool that does so competes with the scheduler on
+	// memory size alone.
 	if err := setOOMScoreAdj(1000); err != nil {
 		return err
 	}

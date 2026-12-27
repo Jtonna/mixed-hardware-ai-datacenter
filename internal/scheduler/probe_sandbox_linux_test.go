@@ -50,7 +50,7 @@ func limitOf(t *testing.T, m map[string]any, name string) [2]uint64 {
 	return [2]uint64{uint64(l[0].(float64)), uint64(l[1].(float64))}
 }
 
-// The tool runs as 65534:65534 with no supplementary groups, no
+// The tool runs as 64999:64999 (the default) with no supplementary groups, no
 // capabilities, no way back to uid 0, no_new_privs, SIGKILL as its
 // parent-death signal (set again after the drop), as the leader of its own
 // process group, and with every limit's soft and hard values alike.
@@ -532,4 +532,23 @@ func TestProbeSandbox_UserNamespaceInfo(t *testing.T) {
 	_, h := probeStore(t, nil, nil)
 	m, err := probeJSON(t, h, "unshare")
 	t.Logf("unshare(CLONE_NEWUSER|CLONE_NEWNS) inside the sandbox: %v %v", m, err)
+}
+
+// oom_score_adj 1000 is set by the helper without CAP_SYS_RESOURCE (the
+// container has none), so the kernel keeps the floor the scheduler had:
+// the tool can lower its own score back down to that floor, never below.
+// The floor here is the scheduler's own oom_score_adj (the container's).
+func TestProbeSandbox_OOMFloor(t *testing.T) {
+	requireRoot(t)
+	_, h := probeStore(t, nil, nil)
+	m, err := probeJSON(t, h, "oomfloor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, _ := os.ReadFile("/proc/self/oom_score_adj")
+	ownAdj, _ := strconv.Atoi(strings.TrimSpace(string(own)))
+	t.Logf("the tool lowered its oom_score_adj from 1000 to %v; the scheduler's own is %d", m["lowest"], ownAdj)
+	if m["lowest"] != float64(ownAdj) {
+		t.Errorf("floor %v, want the scheduler's %d", m["lowest"], ownAdj)
+	}
 }

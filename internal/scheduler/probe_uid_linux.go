@@ -120,26 +120,30 @@ func waitUIDGone(uid int, d time.Duration) []uidProc {
 }
 
 // cleanUIDFiles removes what uid owns under each root: files, links (the
-// link itself, never its target) and, once emptied, folders. It never
-// follows a symbolic link, never leaves a root's file system, and never
-// removes anything another uid owns (a folder of uid holding such an entry
-// stays). Called only when no process of uid is left, so nothing can swap a
-// path under it. It returns the entries removed.
+// link itself, never its target) and, once emptied, folders. Every step is
+// relative to an open folder (openat with O_NOFOLLOW|O_DIRECTORY, fstatat
+// and unlinkat with AT_SYMLINK_NOFOLLOW semantics), so a path component
+// swapped for a link cannot lead it elsewhere; it never leaves a root's
+// file system and never removes anything another uid owns (a folder of uid
+// holding such an entry stays). It is called only once no process of uid
+// is left (reapSandboxUID), so nothing of the tool can change the tree
+// meanwhile. It returns the entries removed.
 func cleanUIDFiles(uid int, roots ...string) (int, error) {
 	removed, budget := 0, 200000
-	var walk func(dir string, dev uint64) error
-	walk = func(dir string, dev uint64) error {
-		ents, err := os.ReadDir(dir)
+	var walk func(dirfd int, dev uint64) error
+	walk = func(dirfd int, dev uint64) error {
+		d := os.NewFile(uintptr(dirfd), "dir") // owns dirfd: closed below
+		defer d.Close()
+		names, err := d.Readdirnames(-1)
 		if err != nil {
-			return nil // unreadable or gone: nothing of ours can be listed there
+			return nil // unreadable: nothing of ours can be listed there
 		}
-		for _, e := range ents {
+		for _, name := range names {
 			if budget--; budget <= 0 {
 				return fmt.Errorf("more than 200000 entries under the temporary folders")
 			}
-			p := filepath.Join(dir, e.Name())
 			var st unix.Stat_t
-			if unix.Lstat(p, &st) != nil {
+			if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 				continue
 			}
 			isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
@@ -147,29 +151,43 @@ func cleanUIDFiles(uid int, roots ...string) (int, error) {
 				if uint64(st.Dev) != dev {
 					continue // another file system mounted here
 				}
-				if err := walk(p, dev); err != nil {
+				fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+				if err != nil {
+					continue
+				}
+				var dst unix.Stat_t
+				if unix.Fstat(fd, &dst) != nil || dst.Ino != st.Ino || uint64(dst.Dev) != dev {
+					unix.Close(fd) // changed between the stat and the open
+					continue
+				}
+				if err := walk(fd, dev); err != nil {
 					return err
 				}
 			}
 			if int(st.Uid) != uid {
 				continue
 			}
+			flags := 0
 			if isDir {
-				if unix.Rmdir(p) == nil {
-					removed++
-				}
-			} else if unix.Unlink(p) == nil {
+				flags = unix.AT_REMOVEDIR // fails while it holds another owner's entry
+			}
+			if unix.Unlinkat(dirfd, name, flags) == nil {
 				removed++
 			}
 		}
 		return nil
 	}
 	for _, r := range roots {
-		var st unix.Stat_t
-		if unix.Lstat(r, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		fd, err := unix.Open(r, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
 			continue // missing, or a link: not followed
 		}
-		if err := walk(r, uint64(st.Dev)); err != nil {
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) != nil {
+			unix.Close(fd)
+			continue
+		}
+		if err := walk(fd, uint64(st.Dev)); err != nil {
 			return removed, err
 		}
 	}

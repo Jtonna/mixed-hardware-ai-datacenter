@@ -42,8 +42,8 @@ const ProbeHelperArg = "__potluck-probe-helper"
 
 // Defaults of ProbeSandbox.
 const (
-	DefaultProbeUID       = 65534 // nobody
-	DefaultProbeGID       = 65534 // nogroup
+	DefaultProbeUID       = 64999 // dedicated: unused on the host (RLIMIT_NPROC counts the uid host-wide)
+	DefaultProbeGID       = 64999
 	DefaultProbeMemoryMiB = 2048
 	probeFileSizeMiB      = 64  // RLIMIT_FSIZE: the largest file the tool may write
 	probeProcesses        = 64  // RLIMIT_NPROC: processes and threads of the sandbox uid
@@ -65,7 +65,7 @@ const (
 // value is the production sandbox with its defaults and no protected
 // folders.
 type ProbeSandbox struct {
-	// UID and GID the tool runs as on Linux (zero or less: 65534). Use ids
+	// UID and GID the tool runs as on Linux (zero or less: 64999). Use ids
 	// that nothing else on the machine runs as: after every probe each
 	// process of UID is killed.
 	UID, GID int

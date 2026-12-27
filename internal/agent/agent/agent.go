@@ -22,10 +22,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/busyfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/devices"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/enginesets"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/exporters"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
@@ -90,7 +92,24 @@ type Options struct {
 	// busyfile.DefaultPath on a bare Linux install); "" writes none. The
 	// state is tracked and shown in GET /status either way.
 	BusyFile string
+
+	// Generic launches (agent contract 6.17, release 0.1.13).
+	// EngineBudgetMiB bounds the engine sets held under the program folder
+	// (0: DefaultEngineBudgetMiB). EnginePortMin and EnginePortMax are the
+	// ports a launch with port 0 gets (0: the launch package's defaults).
+	// ContainerLaunch turns the container runtime on (off by default); it
+	// is advertised only while the container engine answers.
+	// ContainerMemMarginMiB is added to expect_ram_mib for a container's
+	// memory limit (0: the launch package's default).
+	EngineBudgetMiB              int64
+	EnginePortMin, EnginePortMax int
+	ContainerLaunch              bool
+	ContainerSocket              string // --container-socket (main builds the engine)
+	ContainerMemMarginMiB        int64
 }
+
+// DefaultEngineBudgetMiB is the default byte budget of the engine sets.
+const DefaultEngineBudgetMiB = 8192
 
 // LeaveMarkerPath is the marker the uninstall writes and the starter checks
 // (deploy/agent: $ETC_DIR/disabled).
@@ -146,6 +165,11 @@ type Deps struct {
 	// FileCache does the page cache calls of POST /cache/evict (6.13); nil:
 	// the agent does not serve it and does not advertise file_cache_evict.
 	FileCache filecache.Sys
+	// ContainerEngine is the container engine of the container runtime
+	// (6.17), used only with Options.ContainerLaunch; nil: none.
+	ContainerEngine runner.ContainerEngine
+	// HTTPHealthy asks a generic launch's health path (nil: a plain GET).
+	HTTPHealthy func(ctx context.Context, url string) bool
 
 	// Central logging (CR-10). LogsHTTP is the log sender's own client (nil:
 	// its own default). Journal starts the journal follower (nil:
@@ -231,6 +255,13 @@ type Agent struct {
 	// launchTail follows launch output; its starting point is taken when the
 	// re-adoption is done, before anything waiting for it goes on.
 	launchTail *logship.LaunchTail
+	// Engines are the node's engine sets (6.17). Container is the container
+	// runner (nil unless Options.ContainerLaunch and a container engine);
+	// containerOK says whether the engine answered at the last check.
+	Engines     *enginesets.Store
+	Container   *runner.Container
+	containerOK      atomic.Bool
+	containerChecked atomic.Bool
 
 	mu          sync.Mutex
 	ident       identity.Identity
@@ -352,15 +383,38 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		OnReachable:  func() { a.mark(agentproto.StartupMarkShareMounted) },
 		LaunchExists: func() bool { return a.Launch.CurrentID() != nil }})
 
+	budget := opt.EngineBudgetMiB
+	if budget == 0 {
+		budget = DefaultEngineBudgetMiB
+	}
+	floor := opt.WatchdogFloorMiB
+	if floor == 0 {
+		floor = 1000
+	}
+	a.Engines = enginesets.New(enginesets.Config{Root: filepath.Join(progRoot, programs.EnginesDir), BaseURL: a.base,
+		Platform: func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.platform },
+		BudgetBytes: budget << 20, RAMOnly: opt.RAMOnly, FloorMiB: floor, DiskFree: deps.DiskFree, Logger: deps.Logger,
+		MemAvailableMiB: func() (int64, error) {
+			mi, err := deps.Mem.MemInfo()
+			return mi.AvailableMiB, err
+		}})
+	var ctr runner.Runner
+	if opt.ContainerLaunch && deps.ContainerEngine != nil {
+		a.Container = runner.NewContainer(deps.ContainerEngine, false, deps.Logger)
+		ctr = a.Container
+	}
+
 	a.Launch = launch.New(launch.Config{
 		StateDir: opt.StateDir, LogDir: filepath.Join(opt.DataDir, "launch"), ProgramRoot: progRoot,
 		ModelDir: opt.ModelsDir, PushOnly: opt.ModelSource.Kind == modelsrc.KindPush, LibraryPath: opt.LDLibraryPath,
 		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
 		WorkerPort: deps.WorkerPort, HostPort: deps.HostPort,
+		EnginePortMin: opt.EnginePortMin, EnginePortMax: opt.EnginePortMax, ContainerMemMarginMiB: opt.ContainerMemMarginMiB,
 	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
 		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
 		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,
-		OnExit: func(agentproto.LaunchState) { a.afterLaunchExit() }})
+		OnExit:  func(agentproto.LaunchState) { a.afterLaunchExit() },
+		Engines: a.Engines, Container: ctr, ContainerUsable: a.containerOK.Load, HTTPHealthy: deps.HTTPHealthy})
 	probePort, probeLife := deps.ProbePort, deps.ProbeMaxLife
 	if probePort == 0 {
 		probePort = agentproto.PortProbe
@@ -544,6 +598,11 @@ func (a *Agent) ResolveIdentity() error {
 func (a *Agent) Prepare(ctx context.Context) error {
 	if _, err := a.Programs.Prepare(); err != nil {
 		return fmt.Errorf("program folder: %w", err)
+	}
+	// Engine sets: *.part folders go, held sets are checked again. A
+	// failure here only leaves the sets to be fetched again.
+	if err := a.Engines.Prepare(); err != nil {
+		a.log.Warn("engine sets folder", "err", err)
 	}
 	return nil
 }
@@ -879,6 +938,10 @@ func (a *Agent) RegisterRequest() agentproto.RegisterRequest {
 		req.Capabilities = append(req.Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	}
 	req.Capabilities = append(req.Capabilities, agentproto.CapProbe) // 6.16
+	req.Capabilities = append(req.Capabilities, agentproto.CapGenericLaunch)
+	if a.checkContainer() {
+		req.Capabilities = append(req.Capabilities, agentproto.CapContainerLaunch)
+	}
 	for _, g := range gpus {
 		req.GPUs = append(req.GPUs, g.GPU)
 	}
@@ -1241,7 +1304,37 @@ func (a *Agent) Heartbeat() agentproto.Heartbeat {
 		hb.Logs = a.Ship.Figures() // nil while nothing is shipped
 	}
 	hb.Startup = a.Start.ForHeartbeat() // nil once Potluck has every mark
+	if sets := a.Engines.Sets(); len(sets) > 0 {
+		hb.EngineSets = sets
+	}
 	return hb
+}
+
+// checkContainer asks the container engine whether it answers (and has
+// the Nvidia runtime) and records the answer: container_launch is
+// advertised, and container launches taken, only while it does.
+func (a *Agent) checkContainer() bool {
+	if a.Container == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := a.Container.Engine.Ping(ctx); err != nil {
+		if a.containerOK.Swap(false) || !a.containerChecked.Swap(true) {
+			a.log.Warn("container engine does not answer; container_launch is not advertised", "err", err)
+		}
+		return false
+	}
+	nv, err := a.Container.Engine.HasNvidiaRuntime(ctx)
+	if err != nil {
+		a.log.Warn("container engine info", "err", err)
+	}
+	a.Container.SetNvidia(nv)
+	if !a.containerOK.Swap(true) {
+		a.log.Info("container engine answers; container_launch is advertised", "nvidia", nv)
+	}
+	a.containerChecked.Store(true)
+	return true
 }
 
 // heartbeatLoop sends heartbeats until Potluck asks for a new registration

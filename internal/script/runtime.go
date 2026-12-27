@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime/debug"
 	"sort"
 	"strings"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
@@ -45,12 +45,15 @@ var loadRE = regexp.MustCompile(`^@([a-z0-9][a-z0-9._-]{0,63})//([A-Za-z0-9_][A-
 // Run executes src's `def plan(req, fleet)` against h and returns the
 // validated plan. Every failure is an *Error.
 func Run(ctx context.Context, src string, req Request, h Host, lim Limits) (p Plan, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			p = Plan{}
-			err = &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", r), Backtrace: string(debug.Stack())}
-		}
-	}()
+	// A panic (a runtime or host bug) is reported through supervise and
+	// becomes a KindInternal error; it never reaches the caller.
+	supervise.GuardRead("script.run", func() { p, err = run1(ctx, src, req, h, lim) }, func(r any) {
+		p, err = Plan{}, &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", r)}
+	})
+	return p, err
+}
+
+func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p Plan, err error) {
 	if lim.MaxSteps == 0 {
 		lim.MaxSteps = DefaultMaxSteps
 	}
@@ -67,15 +70,10 @@ func Run(ctx context.Context, src string, req Request, h Host, lim Limits) (p Pl
 		Load:  r.load,
 	}
 	thread.SetMaxExecutionSteps(lim.MaxSteps)
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			thread.Cancel("timeout")
-		case <-done:
-		}
-	}()
+	// When ctx ends, cancel the thread: the interpreter checks between
+	// steps. A blocked probe sees ctx itself.
+	stop := context.AfterFunc(ctx, canceller{thread}.cancel)
+	defer stop()
 
 	classify := func(e error) error { return r.classify(ctx, thread, lim, e) }
 
@@ -110,17 +108,21 @@ func Run(ctx context.Context, src string, req Request, h Host, lim Limits) (p Pl
 	return p, nil
 }
 
+// canceller.cancel runs on its own goroutine when the run's context ends.
+// It is one atomic compare-and-swap (starlark.Thread.Cancel) and cannot
+// panic, so it needs no supervision.
+type canceller struct{ t *starlark.Thread }
+
+func (c canceller) cancel() { c.t.Cancel("timeout") }
+
 // Check parses and resolves src for the profile editor: syntax, names, the
 // `def plan(req, fleet)` entry and the form of every load. It does not
 // resolve loads, so names a library would bind are not checked beyond the
 // load statement itself.
 func Check(src string) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", r)}
-		}
-	}()
-	_, _, err = compileMain(src)
+	supervise.GuardRead("script.check", func() { _, _, err = compileMain(src) }, func(r any) {
+		err = &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", r)}
+	})
 	return err
 }
 

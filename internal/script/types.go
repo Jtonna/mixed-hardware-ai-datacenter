@@ -34,7 +34,7 @@ type Role struct {
 // Plan is the answer of a profile script.
 type Plan struct {
 	Roles         []Role   `json:"roles"`
-	API           string   `json:"api"`  // "chat" | "images" | "audio"
+	API           string   `json:"api"` // "chat" | "images" | "audio"
 	Health        string   `json:"health"`
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`

@@ -131,11 +131,13 @@ func newEngine(e Engine) *engineValue {
 	return v
 }
 
-func (v *engineValue) String() string        { return fmt.Sprintf("engine(%q, %q)", v.e.Name, v.e.Build) }
-func (v *engineValue) Type() string          { return "engine" }
-func (v *engineValue) Freeze()               {}
-func (v *engineValue) Truth() starlark.Bool  { return true }
-func (v *engineValue) Hash() (uint32, error) { return starlark.String(v.e.Name + "\x00" + v.e.Build).Hash() }
+func (v *engineValue) String() string       { return fmt.Sprintf("engine(%q, %q)", v.e.Name, v.e.Build) }
+func (v *engineValue) Type() string         { return "engine" }
+func (v *engineValue) Freeze()              {}
+func (v *engineValue) Truth() starlark.Bool { return true }
+func (v *engineValue) Hash() (uint32, error) {
+	return starlark.String(v.e.Name + "\x00" + v.e.Build).Hash()
+}
 
 // ---- file ----
 
@@ -244,7 +246,9 @@ func (v *roleValue) Hash() (uint32, error) { return 0, fmt.Errorf("unhashable ty
 
 type planValue struct{ p Plan }
 
-func (v *planValue) String() string        { return fmt.Sprintf("plan(%d roles, api=%q)", len(v.p.Roles), v.p.API) }
+func (v *planValue) String() string {
+	return fmt.Sprintf("plan(%d roles, api=%q)", len(v.p.Roles), v.p.API)
+}
 func (v *planValue) Type() string          { return "plan" }
 func (v *planValue) Freeze()               {}
 func (v *planValue) Truth() starlark.Bool  { return true }

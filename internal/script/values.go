@@ -49,6 +49,9 @@ type nodeValue struct {
 var _ starlark.HasAttrs = (*nodeValue)(nil)
 
 func newNode(f NodeFacts) *nodeValue {
+	if f.HeldBy == "" {
+		f.FreeDeviceMiBIfEvicted, f.FreeRAMMiBIfEvicted = f.FreeDeviceMiB, f.FreeRAMMiB
+	}
 	n := &nodeValue{f: f}
 	devs := make([]starlark.Value, len(f.Devices))
 	for i, d := range f.Devices {
@@ -61,17 +64,20 @@ func newNode(f NodeFacts) *nodeValue {
 	}
 	dl := starlark.NewList(devs)
 	n.attrs = newAttrs(starlark.StringDict{
-		"name":             starlark.String(f.Name),
-		"id":               starlark.String(f.ID),
-		"platform":         starlark.String(f.Platform),
-		"tier":             starlark.String(f.Tier),
-		"free_device_mib":  starlark.MakeInt64(f.FreeDeviceMiB),
-		"free_ram_mib":     starlark.MakeInt64(f.FreeRAMMiB),
-		"total_device_mib": starlark.MakeInt64(f.TotalDeviceMiB),
-		"shared_memory":    starlark.Bool(f.SharedMemory),
-		"devices":          dl,
-		"capabilities":     strList(f.Capabilities),
-		"holds":            starlark.NewBuiltin("holds", nodeHolds).BindReceiver(n),
+		"name":                       starlark.String(f.Name),
+		"id":                         starlark.String(f.ID),
+		"platform":                   starlark.String(f.Platform),
+		"tier":                       starlark.String(f.Tier),
+		"free_device_mib":            starlark.MakeInt64(f.FreeDeviceMiB),
+		"free_ram_mib":               starlark.MakeInt64(f.FreeRAMMiB),
+		"held_by":                    starlark.String(f.HeldBy),
+		"free_device_mib_if_evicted": starlark.MakeInt64(f.FreeDeviceMiBIfEvicted),
+		"free_ram_mib_if_evicted":    starlark.MakeInt64(f.FreeRAMMiBIfEvicted),
+		"total_device_mib":           starlark.MakeInt64(f.TotalDeviceMiB),
+		"shared_memory":              starlark.Bool(f.SharedMemory),
+		"devices":                    dl,
+		"capabilities":               strList(f.Capabilities),
+		"holds":                      starlark.NewBuiltin("holds", nodeHolds).BindReceiver(n),
 	})
 	return n
 }

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -193,9 +194,10 @@ func scriptRequest(p *core.Profile) script.Request {
 
 // scriptNodes are the nodes a script may use, as the placer sees them: every
 // agent node that is eligible and takes new load, in preference order (tier
-// priority, then free memory, then id). A free node shows its live budget;
-// a node something of ours holds or claims shows its plan budget (what it
-// has with ours unloaded), since the load may evict for it.
+// priority, then memory with ours unloaded, then id). Each shows its live
+// budget (free now, ours and reservations counted) and, when something of
+// ours holds or claims it, its plan budget too (what it has with ours
+// unloaded, the IfEvicted figures), since the load may evict for it.
 func (c *schedCore) scriptNodes() []script.NodeFacts {
 	ev, _ := c.view.(EngineFactsView)
 	if ev == nil {
@@ -215,13 +217,22 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 		if !ok {
 			continue
 		}
-		dev, ram := c.scriptRoom(id, n, facts, !c.isFree(id))
+		dev, ram := c.scriptRoom(id, n, facts, false)
+		edev, eram := dev, ram
+		held := ""
+		if !c.isFree(id) {
+			edev, eram = c.scriptRoom(id, n, facts, true)
+			ns := c.ns(id)
+			held = cmp.Or(ns.holder, ns.claim)
+		}
 		name := facts.Name
 		if name == "" {
 			name = n.Hostname
 		}
 		f := script.NodeFacts{ID: string(id), Name: name, Platform: facts.Platform, Tier: strconv.Itoa(n.Priority),
-			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, 0), TotalDeviceMiB: int64(n.TotalMiB), SharedMemory: n.SharedMemory,
+			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, -1), HeldBy: held,
+			FreeDeviceMiBIfEvicted: max(edev, 0), FreeRAMMiBIfEvicted: max(eram, -1),
+			TotalDeviceMiB: int64(n.TotalMiB), SharedMemory: n.SharedMemory,
 			Devices: slices.Clone(facts.Devices), Capabilities: slices.Clone(facts.Capabilities), EngineSets: slices.Clone(facts.EngineSets)}
 		out = append(out, ranked{f: f, prio: n.Priority})
 	}
@@ -229,8 +240,8 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 		if out[i].prio != out[j].prio {
 			return out[i].prio < out[j].prio
 		}
-		if out[i].f.FreeDeviceMiB != out[j].f.FreeDeviceMiB {
-			return out[i].f.FreeDeviceMiB > out[j].f.FreeDeviceMiB
+		if out[i].f.FreeDeviceMiBIfEvicted != out[j].f.FreeDeviceMiBIfEvicted {
+			return out[i].f.FreeDeviceMiBIfEvicted > out[j].f.FreeDeviceMiBIfEvicted
 		}
 		return out[i].f.ID < out[j].f.ID
 	})
@@ -293,6 +304,31 @@ func scriptFits(n core.Node, need script.Need, dev, ram int64) (bool, string) {
 		return false, fmt.Sprintf("needs %d MiB of system memory, %d MiB available above the watchdog floor", need.RAMMiB, ram)
 	}
 	return true, ""
+}
+
+// budgetNeed is the part of need that counts against node n's device
+// budget (the figure shown beside it): on a shared-memory node device and
+// system memory are one pool, so both; on a discrete GPU the device memory
+// only (system memory has its own figure, FreeRAMMiB).
+func budgetNeed(n core.Node, need script.Need) int64 {
+	if n.SharedMemory {
+		return need.DeviceMiB + need.RAMMiB
+	}
+	return need.DeviceMiB
+}
+
+// shortFigures are the need and capacity of a role that does not fit
+// (scriptFits said no): the one pool on a shared-memory node; on a
+// discrete GPU the device figures when the device is short, else the
+// system memory figures.
+func shortFigures(n core.Node, need script.Need, dev, ram int64) (needMiB, capMiB int) {
+	switch {
+	case n.SharedMemory:
+		return int(need.DeviceMiB + need.RAMMiB), int(dev)
+	case need.DeviceMiB > dev:
+		return int(need.DeviceMiB), int(dev)
+	}
+	return int(need.RAMMiB), int(ram)
 }
 
 // scriptErr is the refusal of a load whose script failed.
@@ -403,7 +439,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		if ok, why := scriptFits(n, role.Needs, dev, ram); !ok {
 			e := err503(ReasonDoesNotFit, fmt.Sprintf("profile %s: role %s can never fit node %s, even with nothing of ours on it: %s", p.Name, role.Name, c.nodeName(id), why), 0)
 			e.RetryAfter = 0 // permanent, as any does-not-fit
-			e.NeedMiB, e.CapacityMiB = int(role.Needs.DeviceMiB+role.Needs.RAMMiB), int(dev)
+			e.NeedMiB, e.CapacityMiB = shortFigures(n, role.Needs, dev, ram)
 			return scriptCheck{refuse: e}
 		}
 		out.roles = append(out.roles, roleCheck{role: role, id: id, node: n, facts: facts})
@@ -702,7 +738,7 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 		nodes = append(nodes, core.PlacedNode{ID: rc.id, BudgetMiB: b})
 		budgets = append(budgets, b)
 		ids = append(ids, string(rc.id))
-		need += int(rc.role.Needs.DeviceMiB + rc.role.Needs.RAMMiB)
+		need += int(budgetNeed(rc.node, rc.role.Needs))
 	}
 	pl := core.Placement{Nodes: nodes, Host: chk.id}
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phLaunching, placement: pl,
@@ -879,18 +915,17 @@ func (c *schedCore) ttlOf(in *inst) time.Duration {
 // the queued plan's, else 0. Fit decisions on script loads never use it
 // (scriptFits does).
 func (c *schedCore) scriptNeedInfo(p *core.Profile) NeedInfo {
-	var need script.Need
 	var roles []script.Role
 	if in := c.insts[p.Name]; in != nil && in.script != nil {
 		roles = in.script.plan.Roles
 	} else if e := c.entries[p.Name]; e != nil && e.script != nil && e.script.plan != nil {
 		roles = e.script.plan.Roles
 	}
-	for _, r := range roles { // every role: the plan's whole need
-		need.DeviceMiB += r.Needs.DeviceMiB
-		need.RAMMiB += r.Needs.RAMMiB
+	var base int64
+	for _, r := range roles { // every role: the plan's whole need, device and system memory
+		base += r.Needs.DeviceMiB + r.Needs.RAMMiB
 	}
-	info := NeedInfo{Source: NeedScript, BaseMiB: int(need.DeviceMiB + need.RAMMiB)}
+	info := NeedInfo{Source: NeedScript, BaseMiB: int(base)}
 	info.Need.MiB, info.Need.Measured = info.BaseMiB, true
 	return info
 }
@@ -1063,7 +1098,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	id := chk.id
 	r.HostNode = id
 	for i, rc := range chk.roles {
-		r.NeedMiB += int(rc.role.Needs.DeviceMiB + rc.role.Needs.RAMMiB)
+		r.NeedMiB += int(budgetNeed(rc.node, rc.role.Needs)) // beside the device budgets; RAM is per role
 		free := c.isFree(rc.id)
 		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, !free)
 		ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram)

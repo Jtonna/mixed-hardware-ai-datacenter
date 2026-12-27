@@ -142,17 +142,25 @@ func canRun(e Engine, n *nodeValue) bool {
 }
 
 // fits is a hint for scripts; the scheduler makes the real fit check.
-func fits(need Need, n *nodeValue) bool {
-	if n.f.SharedMemory {
-		return need.DeviceMiB+need.RAMMiB <= n.f.FreeDeviceMiB
+// evict: against the figures with Potluck's instance on the node unloaded
+// (the IfEvicted ones), else against free now. A RAM figure of -1 (not
+// known) is left to the scheduler, as its own check does.
+func fits(need Need, n *nodeValue, evict bool) bool {
+	dev, ram := n.f.FreeDeviceMiB, n.f.FreeRAMMiB
+	if evict {
+		dev, ram = n.f.FreeDeviceMiBIfEvicted, n.f.FreeRAMMiBIfEvicted
 	}
-	return need.DeviceMiB <= n.f.FreeDeviceMiB && need.RAMMiB <= n.f.FreeRAMMiB
+	if n.f.SharedMemory {
+		return need.DeviceMiB+need.RAMMiB <= dev
+	}
+	return need.DeviceMiB <= dev && (ram < 0 || need.RAMMiB <= ram)
 }
 
 func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var canRunV, tierV, platV, fitsV starlark.Value
+	evict := true
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
-		"can_run?", &canRunV, "tier?", &tierV, "platform?", &platV, "fits?", &fitsV); err != nil {
+		"can_run?", &canRunV, "tier?", &tierV, "platform?", &platV, "fits?", &fitsV, "evict?", &evict); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	var eng *engineValue
@@ -190,7 +198,7 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		if plats != nil && !plats[n.f.Platform] {
 			continue
 		}
-		if need != nil && !fits(need.n, n) {
+		if need != nil && !fits(need.n, n, evict) {
 			continue
 		}
 		out = append(out, n)

@@ -74,9 +74,21 @@ type NodeFacts struct {
 	Platform string // platform key, the same keys as engine package platform folders
 	Tier     string // tier name ("" when none)
 
-	FreeDeviceMiB  int64
-	FreeRAMMiB     int64
-	TotalDeviceMiB int64
+	// FreeDeviceMiB and FreeRAMMiB are free now: what the node has after
+	// everything on it, Potluck's own loaded models and reservations
+	// included (FreeRAMMiB -1 when not known).
+	FreeDeviceMiB int64
+	FreeRAMMiB    int64
+	// HeldBy is the profile of Potluck's instance on the node ("" when none
+	// of ours is on it; a node runs one script instance at a time). The
+	// IfEvicted figures are what the node has with that instance unloaded,
+	// which a load may evict (under the hold rules, so it may wait for it);
+	// on a node HeldBy "" they equal the free figures (left 0, newNode
+	// fills them).
+	HeldBy                 string
+	FreeDeviceMiBIfEvicted int64
+	FreeRAMMiBIfEvicted    int64
+	TotalDeviceMiB         int64
 	// SharedMemory: device memory is system RAM. FreeDeviceMiB is then the
 	// one pool both kinds of need draw on (fits= adds them up).
 	SharedMemory bool

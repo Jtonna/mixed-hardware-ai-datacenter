@@ -110,7 +110,14 @@ So writing a script profile is as trusted as writing a command profile or a sett
 
 ## How a load runs
 
-1. A request (or `POST /api/load`) for the profile queues an entry. The script runs in the background against a copy of the facts the scheduler holds: the usable agent nodes in the placer's order (tier priority, then free memory), each with its platform, tier, free device memory and RAM as the placer counts them, its capabilities, the engine sets its agent reports, and whether its GPU shares system memory. While the entry waits, the plan is refreshed every 5 s.
+1. A request (or `POST /api/load`) for the profile queues an entry. The script runs in the background against a copy of the facts the scheduler holds: the usable agent nodes in the placer's order (tier priority, then free memory), each with its platform, tier, memory figures (below), its capabilities, the engine sets its agent reports, and whether its GPU shares system memory. While the entry waits, the plan is refreshed every 5 s.
+
+   Memory a script sees, per node (device figures are the placer's budget: free memory less headroom and reservations; system memory on a discrete GPU is MemAvailable above the watchdog floor, `-1` when not known):
+   - `free_device_mib`, `free_ram_mib`: **free now**, after everything on the node, Potluck's own loaded models and reservations included.
+   - `held_by`: the profile of Potluck's instance on the node (holding or claiming it), `""` when none.
+   - `free_device_mib_if_evicted`, `free_ram_mib_if_evicted`: **free if Potluck's instance there were evicted** (the node with nothing of ours on it). A load may evict it, under the hold rules, so it may wait for it. Equal to the free-now figures when `held_by` is `""`.
+
+   `fleet.nodes(fits = mem(...))` compares with the if-evicted figures by default (`evict = True`), because the scheduler evicts to make room; `evict = False` keeps only nodes where the need fits free now, so nothing has to be evicted. The node order uses the if-evicted device figure. The scheduler's own fit check (step 4) is what decides.
 2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
 3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a node is the scheduler's own machine, when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
 4. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.
@@ -142,7 +149,22 @@ def plan(req, fleet):
 - **Failure.** A role that is refused, fails to start, or exits (while loading or while serving) ends the whole instance: every other role is stopped, the waiting requests get the failure, and a failed load backs off as any failed load. A role's node that is lost ends the instance at once, as for any load.
 - **Unload.** The serving role is stopped first; the others once it has exited. Eviction, `ttl`, drain and a force unload of any of the nodes do the same.
 - **Keys.** Each role gets its own per-launch key (`KEY`, `KEYFILE`). The scheduler only talks to the serving role.
-- **Seeing it.** `POST /api/plan` lists every role with its node's free figures and whether it fits; `GET /running` lists every role and, for the roles that do not serve, the address they reported (`addr`); the lease's nodes are the serving node (`host`) and the others (`helper`).
+- **Seeing it.** `POST /api/plan` lists every role with its node's free figures and whether it fits; `GET /running` lists every role and, for the roles that do not serve, the address they reported (`addr`); the lease's nodes are the serving node (`host`) and the others (`helper`). The plan's `need_mib` is what counts against the device budgets: device and system memory together on a shared-memory node (one pool), device memory only on a discrete GPU, whose system memory need is shown per role (`ram_mib` beside `free_ram_mib`).
+- **Network.** Who connects to what while a multi-role instance runs:
+  - the scheduler to every node's agent (50060), as for any load;
+  - each agent to its own launch's port, for the readiness check (local);
+  - the scheduler to the serving role's port (generic range 50100-50199 on the serving node): its health path and every request;
+  - **the serving role's node to each other role's port** (generic range 50100-50199 on that node), at the address its agent reported: this is the one connection a single-role plan does not have. A firewall that lets only the scheduler reach the generic range must also let the serving node in, for the time the instance runs;
+  - anything else the engine needs between its roles (a helper calling back, helpers talking to each other) is the engine's protocol, which Potluck does not know: the script's author must say so.
+  The serving role is not given the other roles' per-launch keys, so a role the serving role calls cannot require one: while it runs, whoever reaches its port can use it. Keep that port reachable only from the serving node.
+
+## One script instance per node
+
+A node runs at most one script instance at a time, even when a second plan's needs fit beside the first: a script load whose role names a node held by another instance of ours evicts it (or waits for it under the hold rules), and a plan never puts two roles on one node. The reasons:
+- The agent runs one launch at a time (one `/launch`; a second is refused `busy`), so two programs on one node would need a second agent launch slot, a change to the agent contract.
+- The scheduler's node bookkeeping has one holder per node (holds, claims, eviction, drain, node loss and the memory measurements that size the next load), as for llama and command profiles. Sharing a node would make every one of these per-instance.
+
+Lifting it for generic launches is therefore not a small change; it stays for this release.
 
 A script profile cannot be loaded on chosen nodes (`POST /api/load` with `nodes`): its script chooses them; it may read a node name from `req.options`.
 

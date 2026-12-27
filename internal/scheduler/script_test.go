@@ -516,3 +516,43 @@ def plan(req, fleet):
 		t.Fatalf("view %+v", v)
 	}
 }
+
+// A node one of ours holds shows free now (its live budget, with what ours
+// uses) and, apart, what it has with ours unloaded; held_by names ours.
+func TestScript_NodeFactsOfAHeldNode(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", scriptOn("d", "chat", 3000, 500, "on_demand"))
+	h.release(h.ready("s"))
+	h.view.modify("d", func(n *core.Node) { n.FreeMiB -= 3000 }) // what s uses shows in the fleet
+	h.viewChanged()
+	var d script.NodeFacts
+	for _, f := range h.c.scriptNodes() {
+		if f.ID == "d" {
+			d = f
+		}
+	}
+	n, _ := h.c.node("d")
+	if d.HeldBy != "s" {
+		t.Fatalf("held by %q", d.HeldBy)
+	}
+	if now, empty := int64(h.c.liveBudget("d", n)), int64(h.c.planBudget("d", n)); d.FreeDeviceMiB != max(now, 0) || d.FreeDeviceMiBIfEvicted != empty || now >= empty {
+		t.Fatalf("free now %d (live %d), if evicted %d (plan %d)", d.FreeDeviceMiB, now, d.FreeDeviceMiBIfEvicted, empty)
+	}
+}
+
+// The plan view of a discrete-GPU role shows its device need beside the
+// device budget and its system memory need apart; a shared-memory node adds
+// them (one pool).
+func TestScript_PlanNeedOnDiscreteAndShared(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.viewChanged()
+	h.scripted("g", scriptOn("d", "chat", 3000, 2500, "on_demand"))
+	r := h.c.scriptDryPlan(h.cfg.Profiles["g"], mustPlan(t, h, "g"), nil, 0)
+	if r.NeedMiB != 3000 || r.Script.Roles[0].DeviceMiB != 3000 || r.Script.Roles[0].RAMMiB != 2500 || !r.Script.Roles[0].Fits {
+		t.Fatalf("discrete: need %d, role %+v", r.NeedMiB, r.Script.Roles[0])
+	}
+	h.scripted("s", scriptOn("a", "chat", 1000, 500, "on_demand"))
+	if r := h.c.scriptDryPlan(h.cfg.Profiles["s"], mustPlan(t, h, "s"), nil, 0); r.NeedMiB != 1500 {
+		t.Fatalf("shared: need %d", r.NeedMiB)
+	}
+}

@@ -767,3 +767,34 @@ def plan(req, fleet):
 		t.Fatalf("%+v", p)
 	}
 }
+
+// A node held by Potluck's own instance: free now and free if evicted are
+// separate figures, and fits= picks one by evict=.
+func TestHeldNodeFigures(t *testing.T) {
+	h := newHost()
+	n2 := &h.nodes[1] // mid: 12000 device / 30000 RAM with ours unloaded
+	n2.HeldBy, n2.FreeDeviceMiBIfEvicted, n2.FreeRAMMiBIfEvicted = "other", n2.FreeDeviceMiB, n2.FreeRAMMiB
+	n2.FreeDeviceMiB, n2.FreeRAMMiB = 2000, 26000 // other uses 10000 of it now
+	h.nodes[0].FreeRAMMiB = -1                    // big: system memory not known
+	src := `
+def ids(ns):
+    return ",".join([n.id for n in ns])
+def plan(req, fleet):
+    m = fleet.node("mid")
+    b = fleet.node("big")
+    need = mem(device_mib = 5000, ram_mib = 4000)
+    fail("%s %d %d %d %d|%r %d %d|%s|%s|%s" % (m.held_by, m.free_device_mib, m.free_ram_mib,
+        m.free_device_mib_if_evicted, m.free_ram_mib_if_evicted,
+        b.held_by, b.free_device_mib_if_evicted, b.free_ram_mib_if_evicted,
+        ids(fleet.nodes(fits = need)), ids(fleet.nodes(fits = need, evict = False)),
+        ids(fleet.nodes(fits = mem(device_mib = 3000, ram_mib = 3000), evict = False))))
+`
+	_, err := runScript(t, h, src)
+	e := wantErr(t, err, KindFail, "")
+	want := `other 2000 26000 12000 30000|"" 24000 -1|n1,n2|n1|n1,n3`
+	if e.Msg != want {
+		t.Fatalf("\n got %s\nwant %s", e.Msg, want)
+	}
+	_, err = runScript(t, newHost(), "def plan(req, fleet):\n    return fleet.nodes(evict = 1)\n")
+	wantErr(t, err, KindInvalid, "evict")
+}

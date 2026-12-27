@@ -28,25 +28,37 @@
 //
 // # Built-ins
 //
-//	fleet.nodes(can_run=None, tier=None, platform=None, fits=None)
+//	fleet.nodes(can_run=None, tier=None, platform=None, fits=None, evict=True)
 //	    The usable nodes, in the placer's preference order, filtered:
 //	    can_run  an engine value: program engines need files for the node's
 //	             platform, container engines need the node's
 //	             container_launch capability
 //	    tier     a tier name or a list of names
 //	    platform a platform key or a list of keys
-//	    fits     mem(...): the node's free memory covers it. On a
+//	    fits     mem(...): the node's memory covers it. On a
 //	             shared-memory node device_mib + ram_mib is compared with
-//	             free_device_mib (one pool). This is a hint for choosing;
+//	             the device figure (one pool). This is a hint for choosing;
 //	             Potluck makes the real fit check from the plan's needs.
+//	    evict    True: fits counts a node held by Potluck's own instance
+//	             with that instance unloaded (the *_if_evicted figures), as
+//	             the load may evict it; False: only memory free now
+//	             (free_device_mib, free_ram_mib), so no eviction is needed.
 //
 //	fleet.node(name)
 //	    One node by id, else by name. An unknown name, or a name two nodes
 //	    share, is an error (use the id then).
 //
 //	node fields
-//	    name, id, platform, tier, free_device_mib, free_ram_mib,
-//	    total_device_mib, shared_memory (bool),
+//	    name, id, platform, tier, total_device_mib, shared_memory (bool),
+//	    free_device_mib, free_ram_mib: free now, after everything on the
+//	        node, Potluck's own loaded models and reservations included
+//	        (free_ram_mib -1 when not known),
+//	    held_by: the profile of Potluck's instance on the node, "" when
+//	        none (a node runs one script instance at a time),
+//	    free_device_mib_if_evicted, free_ram_mib_if_evicted: with that
+//	        instance unloaded, which a load may evict under the hold rules
+//	        (it may wait for it); equal to the free figures when held_by
+//	        is "",
 //	    devices (list of: kind, name, total_mib, free_mib),
 //	    capabilities (list of strings),
 //	    holds(engine_value) -> bool: the node already holds that engine build.

@@ -362,6 +362,11 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 	return nil
 }
 
+// EnginesDir is the folder of the engine sets under the program root
+// (agent contract 6.17, package enginesets); it is not a release folder and
+// DeleteOldReleases leaves it alone.
+const EnginesDir = "engines"
+
 // DeleteOldReleases removes every release folder other than the current one,
 // only when the current set is verified and no launch exists.
 func (m *Manager) DeleteOldReleases(launchExists bool) []string {
@@ -374,7 +379,7 @@ func (m *Manager) DeleteOldReleases(launchExists bool) []string {
 	}
 	var removed []string
 	for _, e := range ents {
-		if !e.IsDir() || e.Name() == m.cfg.Release {
+		if !e.IsDir() || e.Name() == m.cfg.Release || e.Name() == EnginesDir {
 			continue
 		}
 		if os.RemoveAll(filepath.Join(m.cfg.Root, e.Name())) == nil {

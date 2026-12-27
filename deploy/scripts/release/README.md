@@ -5,14 +5,21 @@ at the release commit. Each script prints `date -u` times for the record.
 
 | Script | What it does |
 |---|---|
-| `build.sh <commit> <label> <base image>` | Clean clone at the commit; scheduler image `llm-scheduler:<label>-<short>`; agent binary; the served release folder copied with only `agent/` changed. Starts nothing. |
+| `build.sh <commit> <label> <base image>` | Clean clone at the commit; scheduler image `llm-scheduler:<label>-<short>`; agent binary; the served release folder copied with only `agent/` changed. Starts nothing. `FROM_REL=<release>` for a commit that raises the release number (no served folder of its own yet): the copy is made of `programs/<FROM_REL>`, `release.json` gets the new `"release"`, every other non-agent file is checked equal to `<FROM_REL>`'s, and `programs/<FROM_REL>/release.json` is kept beside it in the staged root. |
 | `stage-llama.sh <dist> <full llama commit> <out>` | A new llama build staged into a copy of the served release folder: `llama-server` and `rpc-server` of every platform, `SHA256SUMS`, `builds.llama`; agent folder and exporters checked unchanged. Copy the result to `programs/<release>.next`. |
 | `readiness.sh <image> <programs root> <src>` | The candidate on a copy of live (databases, history, fake agents mirrored from `/api/nodes`), internal network, no host port; served UI check (`ui-served.sh`); removed at the end. |
 | `project-accept.sh <image> <programs root> <src>` | Placement acceptance on a copy of live with real projections: live's plans (today) against the copy's after a pre-warm (`POST /api/projection`) of each production profile; `WIPE=1` deletes every learned figure in the copy first; `EXTRA_PROFILES` adds profiles. Refuses unless live is idle and no hand test runs on the seed nodes. |
 | `project-seed.sh check\|start\|stop` | The real rpc-servers behind the copy's projections: per fake node, an rpc-server of its class (`SEEDS`: name glob, `sudo` or `docker:<container>`, ssh target, program path) on that class's seed node, run in place from the agent's own programs on ports from 50108, stopped by pid; a forwarder on the copy's network reaches only them. `project-seed-fit.sh` is the copy's `fit_params_bin`. |
-| `docker-agent-update.sh <ssh target> <binary> <tag>` | New agent binary into a Docker agent node: its running image plus the binary; old container kept stopped. Refuses while the container runs anything besides the agent. |
+| `docker-agent-update.sh <ssh target> <binary> <tag>` | New agent binary into a Docker agent node: its running image plus the binary; old container kept stopped. Refuses while the container runs anything besides the agent. `FROM_REL=<release>` when the binary is of a new release: the node's `~/potluck-agent-run-<FROM_REL>.sh` is the template. |
 | `plan-profiles.sh <profile>...` | One plan line per profile (action, host, why it waits); observes only. Run before and after a switch: a profile that starts before and waits after needs one load to measure on the new llama build. |
-| `switch.sh <old image> <new image> <staged release> <tag>` | Live switch of image and release folder together; refuses while anything is loaded or queued; keeps the old image, folder, override and a copy of `data/`. |
+| `switch.sh <old image> <new image> <staged release> <tag>` | Live switch of image and release folder together; refuses while anything is loaded or queued; keeps the old image, folder, override and a copy of `data/`. A staged release with no folder in `programs/` yet (0.1.13 over 0.1.12) is added beside the others; the served folders are never moved then. |
 
 Bare and RAM-only agents need no script: they fetch a served agent binary with
 another sha256 by themselves while idle (agent contract 5.4).
+
+A release that raises the number (0.1.12 to 0.1.13), in order:
+`FROM_REL=0.1.12 build.sh ...`, `readiness.sh` on the staged root (it holds
+`0.1.13/` and the bare `0.1.12/release.json`), `switch.sh` with the staged
+`0.1.13` folder, then `FROM_REL=0.1.12 docker-agent-update.sh` per Docker agent
+node. `programs/0.1.12/` stays on disk untouched: the old image serves it, and
+stored needs measured under 0.1.12 are trusted through its `release.json`.

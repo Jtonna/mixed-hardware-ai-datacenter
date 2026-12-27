@@ -298,7 +298,7 @@ Check after a start: `curl -s $H/api/system | jq .programs`. `served: false` com
 
 ### Move to a new release
 
-1. Make `programs/<new>/`. Platform folders whose programs did not change can be copied. `agent/` holds the new agent; `release.json` names the new release; write new `SHA256SUMS`. Leave the previous release's `release.json` in place (section G): stored memory needs measured under it stay trusted only through it. A release that keeps the llama build (0.1.9 to 0.1.10) copies `builds.llama` unchanged: a need is trusted when its recorded llama build is the host program's and the served release's, so the stored needs stay trusted.
+1. Make `programs/<new>/` (`FROM_REL=<old> deploy/scripts/release/build.sh ...` does it from the served folder when only the agent changes). Platform folders whose programs did not change can be copied. `agent/` holds the new agent; `release.json` names the new release; write new `SHA256SUMS`. Leave the previous release's `release.json` in place (section G): stored memory needs measured under it stay trusted only through it. A release that keeps the llama build (0.1.9 to 0.1.10) copies `builds.llama` unchanged: a need is trusted when its recorded llama build is the host program's and the served release's, so the stored needs stay trusted.
 2. Build and start the scheduler of the new release (section F). This ends every loaded model.
 3. Agents of the old release are refused with `agent_too_old` and update themselves. A Docker node exits and waits: run `potluck-agent-setup --docker ...` on it again, which builds the image for the new release.
 4. Check that every node is back: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release}'`.

@@ -35,7 +35,7 @@ import (
 // machines: a host and its workers). Every role's node is part of the
 // instance's placement and held by it, so the fit check, the claim, the
 // eviction, leases, ttl, drain, node loss and force unload cover every role
-// exactly as they cover the nodes of a llama load. The roles that do not
+// exactly as they cover the nodes of any multi-node load. The roles that do not
 // serve are started first, together, as the load's worker launches
 // (WorkerLauncher.Launch with WorkerTarget.Generic: the same lease renewals,
 // state reads, exit reports and stop after the instance has gone); once

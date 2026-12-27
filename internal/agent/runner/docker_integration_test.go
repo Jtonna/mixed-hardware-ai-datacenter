@@ -13,7 +13,10 @@ package runner
 //	                   host.docker.internal)
 //	PLK_BIND           address the ports are published on (default 0.0.0.0)
 //	PLK_MODEL_LOCAL    a folder with the file m.txt, as the test sees it
-//	PLK_MODEL_DAEMON   the same folder as the daemon sees it (the bind path)
+//	PLK_MODEL_DAEMON   the same folder as the daemon sees it (the bind source;
+//	                   Docker Desktop from a container:
+//	                   /run/desktop/mnt/host/c/...). Both are required: with
+//	                   either unset the test is skipped, not failed.
 //	PLK_IMAGE_TAG      small image to resolve to a digest (default busybox:1.37)
 //
 // Every container the test starts has a launch id that begins "plk-verify-"
@@ -122,7 +125,7 @@ func TestDockerIT(t *testing.T) {
 	}
 	modelLocal, modelDaemon := os.Getenv("PLK_MODEL_LOCAL"), os.Getenv("PLK_MODEL_DAEMON")
 	if modelLocal == "" || modelDaemon == "" {
-		t.Fatal("PLK_MODEL_LOCAL and PLK_MODEL_DAEMON are required")
+		t.Skip("PLK_MODEL_LOCAL and PLK_MODEL_DAEMON are not set: the model folder mount cannot be checked, so the test is skipped (see the comment at the top of this file)")
 	}
 	d := &dockerIT{t: t, eng: eng, host: envOr("PLK_HOST", "127.0.0.1"), bind: envOr("PLK_BIND", "0.0.0.0")}
 	dir := t.TempDir()

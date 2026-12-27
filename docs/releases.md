@@ -2,7 +2,13 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
-## 0.1.12 scheduler (v116.7) — per-profile node cap (max_nodes)
+## 0.1.12 scheduler (v116.8) — new repo name, second-model-file aliases, Requests column fix
+
+- No wire, table or llama change; llama stays as served with v116.7 (bec9b8e). No behaviour change for placement: plans, needs and max_nodes work as in v116.7. Built on v116.7 (6387f81) plus the four pull requests below.
+- #11: the project is named Mixed Hardware AI Datacenter after the repo rename (Jtonna/mixed-hardware-ai-datacenter). Short README with a document index; docs/install.md, docs/release-gates.md, CONTRIBUTING.md and SECURITY.md; build.sh clones the new repo name by default.
+- #12: Go module path `github.com/Jtonna/mixed-hardware-ai-datacenter` (was the old repo name). Imports only; no code path changes.
+- #13: llamaflags catches the llama fork's own spellings of the options that load a second model file: `--spec-draft-model`, `--spec-draft-hf`, and the `--fim-qwen-7b-spec` / `--fim-qwen-14b-spec` presets (they set a draft model). A profile using one now queues with "extra_args load a second model file" like the other spellings, instead of getting a projection without the draft's memory. No live profile uses these spellings.
+- #14: Requests page: the headers wrap in a narrow card so the Client column stays inside the card at 1280 (CSS only).
 
 - No agent, wire, table or llama change; llama stays as served with v116.6 (bec9b8e). Built on v116.6 (390a09c, the probe bind-address fix).
 - New optional profile field `max_nodes` (llama only, an int of at least 1; not set = no cap of its own, the setting `max_pool` alone). It is the most nodes one load of the profile may use, **every node of the placement counted: the node that hosts the llama-server and every RPC worker**. The scheduler's machine hosting a load is not a node and is not counted.

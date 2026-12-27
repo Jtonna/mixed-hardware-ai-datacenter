@@ -46,7 +46,7 @@ func TestScript_MultiRole_RelayMasksHelperKeys(t *testing.T) {
 		return func(t string) string { return maskPairs(t, ps) }
 	}
 	relay, err := logrelay.New(logrelay.Options{StoreURL: store.URL, Config: config.DefaultLogs,
-		Node: func(id string) (logrelay.Node, bool) { return logrelay.Node{StartID: "s1", Name: id}, id == "a" },
+		Node:   func(id string) (logrelay.Node, bool) { return logrelay.Node{StartID: "s1", Name: id}, id == "a" },
 		Launch: func(string, string) (string, bool) { return "", false }, Mask: masker})
 	if err != nil {
 		t.Fatal(err)

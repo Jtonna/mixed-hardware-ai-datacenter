@@ -324,3 +324,78 @@ func TestPrepareDropsPartAndCorruptSets(t *testing.T) {
 		}
 	}
 }
+
+// EvictIdle (the engines folder is in RAM): a set goes as soon as its last
+// launch releases it, not while another still uses it, and at start every
+// set no re-adopted launch holds goes.
+func TestEvictIdle(t *testing.T) {
+	st := newStore()
+	st.add("eng", "b1", map[string]string{"srv": "server"}, nil)
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	s, root := newTestStore(t, srv, func(c *Config) { c.EvictIdle = true })
+	dir := filepath.Join(root, "eng", "b1")
+	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+		t.Fatal(err)
+	}
+	s.Release("eng", "b1")
+	if _, err := os.Stat(dir); err != nil || len(s.Sets()) != 1 {
+		t.Fatal("removed while still in use:", err)
+	}
+	s.Release("eng", "b1")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) || len(s.Sets()) != 0 {
+		t.Fatal("an idle set stays in RAM:", err)
+	}
+	// Fetched again for the next launch.
+	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+		t.Fatal(err)
+	}
+	s.Release("eng", "b1")
+
+	// Without EvictIdle (a disk store) a released set stays.
+	d, droot := newTestStore(t, srv, nil)
+	d.Acquire(context.Background(), "eng", "b1", 0)
+	d.Release("eng", "b1")
+	if _, err := os.Stat(filepath.Join(droot, "eng", "b1")); err != nil {
+		t.Fatal("a disk store keeps its sets:", err)
+	}
+}
+
+// A launch re-adopted before Prepare holds its set (Hold reads it from
+// disk), so Prepare keeps it in use; with EvictIdle the other sets go.
+func TestHoldBeforePrepare(t *testing.T) {
+	st := newStore()
+	st.add("eng", "b1", map[string]string{"srv": "server"}, nil)
+	st.add("eng", "b2", map[string]string{"srv": "server two"}, nil)
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	first, root := newTestStore(t, srv, nil)
+	for _, b := range []string{"b1", "b2"} {
+		if _, err := first.Acquire(context.Background(), "eng", b, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The agent restarts: a new store on the same folder, Hold before Prepare.
+	s := New(Config{Root: root, BaseURL: srv.URL, Platform: func() string { return plat }, EvictIdle: true})
+	if !s.Hold("eng", "b1") {
+		t.Fatal("a set on disk is held before Prepare")
+	}
+	if s.Hold("eng", "nope") {
+		t.Fatal("no such set")
+	}
+	if err := s.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.InUse("eng", "b1") {
+		t.Fatal("Prepare forgot the hold")
+	}
+	if _, err := os.Stat(filepath.Join(root, "eng", "b2")); !os.IsNotExist(err) {
+		t.Fatal("an idle set survives the start of a RAM store:", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "eng", "b1", "files", "srv")); err != nil {
+		t.Fatal("the held set was removed:", err)
+	}
+}

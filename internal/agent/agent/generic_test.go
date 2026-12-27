@@ -79,7 +79,13 @@ func TestGenericCapabilities(t *testing.T) {
 // a worker.
 func TestGenericLaunchEndToEnd(t *testing.T) {
 	port := freePort(t)
-	e := newTenvWith(t, func(o *Options, d *Deps) { o.EnginePortMin, o.EnginePortMax = port, port })
+	// A disk program folder: sets stay after their launch (in RAM they go,
+	// TestEngineBudgetDefaults and enginesets TestEvictIdle).
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		o.EnginePortMin, o.EnginePortMax = port, port
+		o.RAMOnly = false
+		d.RAMBacked = func(string) (bool, error) { return false, nil }
+	})
 	prog, _ := os.ReadFile(agenttest.Install(t, t.TempDir(), "rpc-server")) // a program that listens on --host/--port
 	sum := sha256.Sum256(prog)
 	man := agentproto.EngineManifest{Schema: 1, Engine: "eng", Build: "b1", Runtime: agentproto.RuntimeProgram,
@@ -143,5 +149,92 @@ func TestGenericLaunchEndToEnd(t *testing.T) {
 	w = e.do("POST", agentproto.PathLaunch, req, fromPotluck)
 	if w.Code != 424 || !strings.Contains(w.Body.String(), agentproto.ReasonEngineNotHeld) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+// sweepEngine lists containers and records removals.
+type sweepEngine struct {
+	pingEngine
+	list    []runner.ContainerState
+	removed []string
+}
+
+func (s *sweepEngine) List(context.Context, string) ([]runner.ContainerState, error) {
+	return s.list, nil
+}
+func (s *sweepEngine) Kill(context.Context, string, string) error { return nil }
+func (s *sweepEngine) Remove(_ context.Context, id string) error {
+	s.removed = append(s.removed, id)
+	return nil
+}
+
+// At the first registration with the engine answering, the agent removes
+// its own node's engine containers that no launch names, once; another
+// node's containers and foreign ones stay.
+func TestOrphanContainersSweptAtStart(t *testing.T) {
+	eng := &sweepEngine{}
+	e := newTenvWith(t, func(o *Options, d *Deps) { o.ContainerLaunch, d.ContainerEngine = true, eng })
+	if err := e.a.ResolveIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	node := e.a.ident.ID
+	mk := func(id, unit, n string) runner.ContainerState {
+		l := map[string]string{runner.LabelUnit: unit}
+		if n != "" {
+			l[runner.LabelNode] = n
+		}
+		return runner.ContainerState{ID: id, Name: runner.ContainerName(unit), Running: true, Labels: l}
+	}
+	eng.list = []runner.ContainerState{mk("c1", "potluck-launch-old1", node), mk("c2", "potluck-launch-other", "another-node"),
+		mk("c3", "potluck-launch-nolabel", ""), {ID: "c4", Name: "potluck-x", Running: true}}
+	// Before the re-adoption nothing is swept.
+	e.a.RegisterRequest()
+	if len(eng.removed) != 0 {
+		t.Fatal("swept before the re-adoption")
+	}
+	if err := e.a.RecoverLaunch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.a.RegisterRequest()
+	if strings.Join(eng.removed, ",") != "c1" {
+		t.Fatalf("removed %v", eng.removed)
+	}
+	eng.list = append(eng.list, mk("c5", "potluck-launch-new", node))
+	e.a.RegisterRequest()
+	if strings.Join(eng.removed, ",") != "c1" {
+		t.Fatalf("swept twice: %v", eng.removed)
+	}
+}
+
+// The engine set budget: 8192 MiB on a disk; on a RAM-only node or a
+// tmpfs program folder 1024 MiB and idle sets removed; the flag overrides
+// the number either way.
+func TestEngineBudgetDefaults(t *testing.T) {
+	cases := []struct {
+		name      string
+		ramOnly   bool
+		tmpfs     bool
+		flag      int64
+		wantMiB   int64
+		wantEvict bool
+	}{
+		{"disk", false, false, 0, DefaultEngineBudgetMiB, false},
+		{"ram-only", true, false, 0, DefaultRAMEngineBudgetMiB, true},
+		{"tmpfs folder", false, true, 0, DefaultRAMEngineBudgetMiB, true},
+		{"tmpfs, flag", false, true, 3000, 3000, true},
+		{"disk, flag", false, false, 500, 500, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTenvWith(t, func(o *Options, d *Deps) {
+				o.EngineBudgetMiB = c.flag
+				o.RAMOnly = c.ramOnly
+				d.RAMBacked = func(string) (bool, error) { return c.tmpfs, nil }
+			})
+			b, evict := e.a.Engines.Budget()
+			if b != c.wantMiB<<20 || evict != c.wantEvict {
+				t.Fatalf("budget %d MiB evict %v, want %d %v", b>>20, evict, c.wantMiB, c.wantEvict)
+			}
+		})
 	}
 }

@@ -173,3 +173,26 @@ func TestParseFlagsContainerPublishIP(t *testing.T) {
 		t.Fatal("a name is not an address")
 	}
 }
+
+func TestParseFlagsContainerHostPathMap(t *testing.T) {
+	base := []string{"--potluck", "192.0.2.1:3122", "--model-source", "push"}
+	o, err := parseFlags(append(base, "--container-host-path-map", "/models=/srv/models", "--container-host-path-map", "/data/=/var/x"), &bytes.Buffer{})
+	if err != nil || len(o.ContainerHostPathMap) != 2 || o.ContainerHostPathMap[1].Inner != "/data" || o.ContainerHostPathMap[0].Outer != "/srv/models" {
+		t.Fatalf("%+v %v", o.ContainerHostPathMap, err)
+	}
+	if _, err = parseFlags(append(base, "--container-host-path-map", "/models"), &bytes.Buffer{}); err == nil {
+		t.Fatal("no outer path")
+	}
+}
+
+// The 0.1.13 container path stays off unless asked for: no container runner,
+// no host-path map, the automatic engine budget (8192 on a disk).
+func TestParseFlagsContainerDefaultsOff(t *testing.T) {
+	o, err := parseFlags([]string{"--potluck", "192.0.2.1:3122", "--model-source", "dir:/srv/models"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.ContainerLaunch || len(o.ContainerHostPathMap) != 0 || o.EngineBudgetMiB != 0 {
+		t.Fatalf("container_launch %v, host path map %v, engine budget %d", o.ContainerLaunch, o.ContainerHostPathMap, o.EngineBudgetMiB)
+	}
+}

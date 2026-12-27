@@ -25,7 +25,9 @@
 # programs/<release> exists, FROM_REL is ignored (the behaviour without it).
 # Nothing is staged by hand.
 #
-# env: REPO (clone URL), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above).
+# env: REPO (clone URL), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above),
+#      EXPECT_LLAMA (the llama build live serves, e.g. bec9b8e0e: the staged
+#      release.json must name it; it is printed either way).
 set -euo pipefail
 S=${1:?commit}; LABEL=${2:?label}; BASE=${3:?base image}
 REPO=${REPO:-https://github.com/Jtonna/mixed-hardware-ai-datacenter.git}
@@ -80,4 +82,7 @@ diff <(cd "$P/$SRC" && find . -type f ! -path './agent/*' ! -path "$SKIP" -exec 
   || { echo "non-agent files differ from the served release: stop"; exit 1; }
 cmp -s "$P/$SRC/agent/potluck-starter.sh" "$N/$REL/agent/potluck-starter.sh" && echo "starter unchanged" || echo "starter CHANGED"
 echo "programs staged in $N/$REL (llama and exporters identical to the served release $SRC)"
+LB=$(jq -r '.builds.llama // "none"' "$N/$REL/release.json")
+echo "llama build $LB in the staged release.json (the served $SRC names $(jq -r '.builds.llama // "none"' "$P/$SRC/release.json"))"
+if [ -n "${EXPECT_LLAMA:-}" ] && [ "$LB" != "$EXPECT_LLAMA" ]; then echo "llama build $LB is not EXPECT_LLAMA=$EXPECT_LLAMA: stop"; exit 1; fi
 date -u +"built %FT%TZ"

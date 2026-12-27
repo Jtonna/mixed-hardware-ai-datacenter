@@ -112,6 +112,10 @@ func main() {
 	vllm := flag.String("vllm", "", "run only the vLLM check, with this image by digest (needs a GPU on the node)")
 	vllmShm := flag.Int64("vllm-shm-mib", 0, "shm_mib of the vLLM launch (0: not sent)")
 	keyvis := flag.Bool("keyvis", false, "also launch a program with {key} on its command line and wait 15 s (to look at the process list)")
+	hostpaths := flag.Int("hostpaths", 0, "1: the agent runs in a container with its model folder bound at --model-inner (another path than on the host): a container launch reads --model-rel through the host-side bind and the key written into it; then leaves an orphan and a decoy running. 2: after the agent was replaced, the orphan is swept and the decoy kept")
+	modelInner := flag.String("model-inner", "/inner-models", "the agent's model folder inside its container (--hostpaths)")
+	modelRel := flag.String("model-rel", "sub/m.gguf", "a model file under it (--hostpaths)")
+	modelContent := flag.String("model-content", "", "the first line of that file (--hostpaths)")
 	flag.Parse()
 
 	// Build the tiny program engine.
@@ -195,6 +199,15 @@ func main() {
 
 	nodeHost, _, _ = net.SplitHostPort(*agent)
 	c := &client{agent: *agent}
+	if *hostpaths != 0 {
+		runHostPaths(c, reg, *image, *socket, *modelInner, *modelRel, *modelContent, *hostpaths)
+		if fails > 0 {
+			fmt.Printf("%d check(s) FAILED\n", fails)
+			os.Exit(1)
+		}
+		fmt.Println("all checks passed")
+		return
+	}
 	if *vllm != "" {
 		runVLLM(c, *vllm, *vllmShm, *socket)
 		if fails > 0 {

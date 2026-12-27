@@ -35,6 +35,13 @@ const (
 // RunnerContainer is record.Runner of a launch the container runner runs.
 const RunnerContainer = "container"
 
+// ContainerKeyPath is {keyfile} inside a container launch: the agent writes
+// the key there into the container before it starts (mode 0444, readable by
+// an image that runs as another user). It is never a bind of an agent path,
+// which the container engine could not see when the agent runs in a
+// container itself, and it is not in the container's config.
+const ContainerKeyPath = "/potluck-launch/key"
+
 // EngineSets is what the manager needs of the node's engine sets
 // (enginesets.Store).
 type EngineSets interface {
@@ -228,6 +235,14 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	if keyUsed && g.APIKey == "" {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonBadPlaceholder, "{key} or {keyfile} is used but the launch has no api_key")
 	}
+	if container {
+		for _, a := range g.Args {
+			if u, _ := placeholder.Scan(a); u.Key {
+				return agentproto.LaunchState{}, refuse(agentproto.ReasonBadPlaceholder,
+					"{key} in the args of a container launch would be in the container's config (docker inspect, Config.Cmd) and its process list: use {keyfile}, the file /potluck-launch/key inside the container. {key} in env is allowed for an engine that reads its key only from a variable, but Config.Env is just as visible to anyone who can inspect containers on this node (who is root-equivalent there anyway)")
+			}
+		}
+	}
 	if (len(files) > 0 || usesModels) && (m.cfg.PushOnly || m.cfg.ModelDir == "") {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonFileOutsideSources, "this node has no model sources (its model source is push)")
 	}
@@ -299,11 +314,13 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	// 8. port
 	port := g.Port
 	if port == 0 {
-		port = m.pickEnginePort()
+		port = m.pickEnginePort(container)
 		if port == 0 {
 			return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "no free port in %d-%d", m.cfg.EnginePortMin, m.cfg.EnginePortMax)
 		}
 	} else if err := m.waitPortFree(ctx, port); err != nil {
+		return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "port %d: %v", port, err)
+	} else if err := m.enginePortFree(port, container); err != nil {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "port %d: %v", port, err)
 	}
 	// The engine set: held, or fetched now (the node is idle: no launch).
@@ -358,6 +375,9 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	if container {
 		vals.Bind = "0.0.0.0" // inside the container; the port is published on the node's address
 		vals.EngineWhy = "a container launch has no engine folder"
+		if keyPath != "" {
+			vals.KeyFile = ContainerKeyPath
+		}
 	} else {
 		vals.EngineDir = set.Dir
 	}
@@ -387,6 +407,24 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		env = append(env, k+"="+v)
 	}
 	sort.Strings(env)
+
+	// A container's model folder is bound from the container engine's own
+	// machine: the agent's path translated to the host side when the agent
+	// runs in a container itself. With no host-side source the folder is not
+	// bound (Docker would make an empty root-owned folder in its place), and a
+	// launch that needs it is refused.
+	var binds []runner.Bind
+	if container && m.cfg.ModelDir != "" && !m.cfg.PushOnly {
+		src, herr := m.hostPath(ctx, m.cfg.ModelDir)
+		switch {
+		case herr == nil:
+			binds = append(binds, runner.Bind{Source: src, Target: m.cfg.ModelDir})
+		case len(files) > 0 || usesModels:
+			return agentproto.LaunchState{}, refuse(agentproto.ReasonRuntimeUnsupported, "the model folder cannot be given to a container: %v", herr)
+		default:
+			m.log.Warn("container launch without the model folder: it has no host-side source", "launch_id", req.LaunchID, "err", herr)
+		}
+	}
 
 	// Replace the previous launch, as Start does.
 	m.mu.Lock()
@@ -449,11 +487,9 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		spec.MemoryLimitBytes = (g.ExpectRAMMiB + m.cfg.ContainerMemMarginMiB) << 20
 		spec.GPU = true
 		spec.ShmBytes = g.ShmMiB << 20
-		if m.cfg.ModelDir != "" && !m.cfg.PushOnly {
-			spec.Mounts = append(spec.Mounts, m.cfg.ModelDir)
-		}
+		spec.Mounts = binds
 		if keyPath != "" {
-			spec.Mounts = append(spec.Mounts, keyPath)
+			spec.Files = []runner.File{{Path: ContainerKeyPath, Mode: 0o444, Data: []byte(g.APIKey)}}
 		}
 	}
 	rn := m.runnerFor(rec)
@@ -487,6 +523,14 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	return st, nil
 }
 
+// hostPath is the container engine's path of p (Deps.HostPath; none: p).
+func (m *Manager) hostPath(ctx context.Context, p string) (string, error) {
+	if m.deps.HostPath == nil {
+		return p, nil
+	}
+	return m.deps.HostPath(ctx, p)
+}
+
 // redactKey replaces every copy of key in s by "{key}".
 func redactKey(s, key string) string {
 	if key == "" {
@@ -509,16 +553,40 @@ func allTexts(g *agentproto.GenericSpec) []string {
 	return out
 }
 
-// pickEnginePort returns the first port of the engine range that can be
-// bound on the node's address, 0 when none.
-func (m *Manager) pickEnginePort() int {
+// pickEnginePort returns the first port of the engine range that is free
+// (enginePortFree), 0 when none.
+func (m *Manager) pickEnginePort(container bool) int {
 	for p := m.cfg.EnginePortMin; p <= m.cfg.EnginePortMax; p++ {
 		if fixedPorts[p] {
 			continue
 		}
-		if m.deps.PortFree(m.bindAddr(), p) == nil {
+		if m.enginePortFree(p, container) == nil {
 			return p
 		}
 	}
 	return 0
+}
+
+// enginePortFree checks that port can be bound on the node's address and on
+// every address (0.0.0.0): a program bound to 0.0.0.0 or to 127.0.0.1 by
+// other software (a hand-run rpc-server, a seed of a release test) takes
+// the port too, and a container's port is published by the container
+// engine on --container-publish-ip, which may be 0.0.0.0. A container
+// launch also checks that publish address.
+func (m *Manager) enginePortFree(port int, container bool) error {
+	addrs := []string{m.bindAddr(), "0.0.0.0"}
+	if container {
+		addrs = append(addrs, m.publishAddr())
+	}
+	seen := map[string]bool{}
+	for _, a := range addrs {
+		if seen[a] {
+			continue
+		}
+		seen[a] = true
+		if err := m.deps.PortFree(a, port); err != nil {
+			return err
+		}
+	}
+	return nil
 }

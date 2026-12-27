@@ -309,9 +309,9 @@ type ProfileSpec struct {
 	// Script is the profile script (kind script): Starlark source with a
 	// def plan(req, fleet) (internal/script). Every change is a config
 	// revision like any profile field.
-	Script string `yaml:"script" json:"script,omitempty"`
-	Aliases       []string `yaml:"aliases" json:"aliases,omitempty"`
-	Generated     *bool    `yaml:"generated" json:"generated,omitempty"`
+	Script    string   `yaml:"script" json:"script,omitempty"`
+	Aliases   []string `yaml:"aliases" json:"aliases,omitempty"`
+	Generated *bool    `yaml:"generated" json:"generated,omitempty"`
 	// MaxNodes: the most nodes one load may use, host and workers counted
 	// (see core.Profile.MaxNodes); nil means no cap of its own.
 	MaxNodes *int `yaml:"max_nodes" json:"max_nodes,omitempty"`
@@ -462,8 +462,8 @@ type rawDefaults struct {
 	HostDeviceFirst           bool     `yaml:"host_device_first" json:"host_device_first,omitempty"`
 	HostLazyResidentMiB       int      `yaml:"host_lazy_resident_mib" json:"host_lazy_resident_mib,omitempty"`
 	// pointers: an absent key keeps the default, a written 0 turns the flag off
-	CheckpointNearMinStep *int `yaml:"checkpoint_near_min_step" json:"checkpoint_near_min_step,omitempty"`
-	CtxCheckpointsDevice  *int `yaml:"ctx_checkpoints_device" json:"ctx_checkpoints_device,omitempty"`
+	CheckpointNearMinStep *int     `yaml:"checkpoint_near_min_step" json:"checkpoint_near_min_step,omitempty"`
+	CtxCheckpointsDevice  *int     `yaml:"ctx_checkpoints_device" json:"ctx_checkpoints_device,omitempty"`
 	ImagesRequestTimeout  duration `yaml:"images_request_timeout" json:"images_request_timeout,omitempty"`
 }
 

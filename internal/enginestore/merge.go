@@ -42,6 +42,12 @@ import (
 // added files and copies get the modes engine.json lists.
 
 func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, final, pkgDir string, freeBytes func() (uint64, bool), minFree int64) (ImportResult, error) {
+	// the build's folder is in place, so an earlier aside of it is a stale
+	// copy: discarded first, so that this merge's swap never leaves a
+	// second aside of one build (the table at settleStaging)
+	if err := d.removeAsidesOf(have.Ref); err != nil {
+		return res, err
+	}
 	oldBytes, err := readLimited(filepath.Join(final, ManifestName), maxManifestBytes)
 	if err != nil {
 		return res, err

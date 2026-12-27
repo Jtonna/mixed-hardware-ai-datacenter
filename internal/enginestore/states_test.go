@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The rows of the staging table at settleStaging, each built on disk and
@@ -332,5 +333,89 @@ func TestRemoveOfTheActiveBuildReturnsItsUses(t *testing.T) {
 	}
 	if _, ok := d.Get(b2); !ok || !d.OnDisk(b2) {
 		t.Fatal("the active build went")
+	}
+}
+
+// The reviewer's probe: a fallback merge whose discard of the old copy
+// fails leaves aside 1 (one platform); a second merge whose two renames
+// both fail leaves aside 2 (both platforms) and no folder. The second
+// merge discards aside 1 before it starts, so the next start puts back the
+// build with both platforms, every time.
+func TestTwoMergesLeaveOneAside(t *testing.T) {
+	for round := range 6 {
+		root, d := storeWithB1(t)
+		withSwap(t, noExchange, nil)
+		odr := discardRename
+		discardRename = func(string, string) error { return errors.New("injected failure") }
+		if _, err := importBytes(d, mergeArchive(t, "linux-arm64-cuda"), ImportOptions{Merge: true}); err != nil {
+			t.Fatal(err)
+		}
+		discardRename = odr
+		if left := stagingLeft(root); len(left) != 1 {
+			t.Fatalf("round %d: after merge 1: %v", round, left)
+		}
+		n := 0
+		withSwap(t, noExchange, func(a, b string) error {
+			if n++; n >= 2 { // final -> aside works; stage -> final and the way back fail
+				return errors.New("injected failure")
+			}
+			return os.Rename(a, b)
+		})
+		if _, err := importBytes(d, mergeArchive(t, "linux-arm64-vulkan"), ImportOptions{Merge: true}); err == nil || !strings.Contains(err.Error(), "kept at") {
+			t.Fatalf("round %d: merge 2: %v", round, err)
+		}
+		withSwap(t, nil, os.Rename)
+		if left := stagingLeft(root); len(left) != 1 {
+			t.Fatalf("round %d: asides after merge 2: %v", round, left)
+		}
+		p, ok := Open(root).Get(b1)
+		if !ok || len(p.Platforms) != 2 {
+			t.Fatalf("round %d: put back %v with %v", round, ok, p.Platforms)
+		}
+		if left := stagingLeft(root); len(left) != 0 {
+			t.Fatalf("round %d: left %v", round, left)
+		}
+	}
+}
+
+// A store that already holds two asides of one build and no folder (from
+// before merges discarded earlier asides): the scan puts back the one whose
+// engine.json lists more platforms, whatever their names, and on a tie the
+// one whose engine.json was written later; the other is removed.
+func TestScanPicksTheMostCompleteAside(t *testing.T) {
+	for _, names := range [][2]string{{"0000000000000000", "ffffffffffffffff"}, {"ffffffffffffffff", "0000000000000000"}} {
+		root, d := storeWithB1(t)
+		if _, err := importBytes(d, mergeArchive(t, "linux-arm64-cuda"), ImportOptions{Merge: true}); err != nil {
+			t.Fatal(err)
+		}
+		// names[0]: the build as it is now (two platforms); names[1]: an
+		// older copy with one
+		moveBuildTo(t, root, stagingPrefix+asidePrefix+names[0])
+		placeCopy(t, root, stagingPrefix+asidePrefix+names[1])
+		p, ok := Open(root).Get(b1)
+		if !ok || len(p.Platforms) != 2 || len(stagingLeft(root)) != 0 {
+			t.Fatalf("%v: put back %v %v, left %v", names, ok, p.Platforms, stagingLeft(root))
+		}
+	}
+	// a tie in platforms: the later engine.json wins
+	for _, newer := range []string{"0000000000000000", "ffffffffffffffff"} {
+		root, _ := storeWithB1(t)
+		older := "0000000000000000"
+		if newer == older {
+			older = "ffffffffffffffff"
+		}
+		moveBuildTo(t, root, stagingPrefix+asidePrefix+older)
+		dir := placeCopy(t, root, stagingPrefix+asidePrefix+newer)
+		mark := []byte("newer")
+		os.WriteFile(filepath.Join(dir, "linux-x86_64-cuda", "bin", "marker"), mark, 0o644) // not listed: only tells them apart
+		later := time.Now().Add(time.Hour)
+		os.Chtimes(filepath.Join(dir, ManifestName), later, later)
+		Open(root)
+		if _, err := os.Stat(filepath.Join(root, "alpha", "b1", "linux-x86_64-cuda", "bin", "marker")); err != nil {
+			t.Fatalf("newer %s: the older aside was put back", newer)
+		}
+		if left := stagingLeft(root); len(left) != 0 {
+			t.Fatalf("left %v", left)
+		}
 	}
 }

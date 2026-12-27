@@ -105,6 +105,9 @@ func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Pr
 //	                       | renames: a crash, or both renames failing       |                  |
 //	.staging-aside-<hex>   | the swap finished, the old copy was not         | present          | renamed to trash, removed
 //	                       | discarded yet (a crash, a failed rename)        |                  |
+//	.staging-aside-<hex>   | two or more asides of one build (stores from    | missing          | the most complete one
+//	  (several, one build) | before mergeInto discarded earlier asides: a    |                  | put back (pickAside),
+//	                       | failed discard, then a swap that stopped)       |                  | the others removed
 //	.staging-aside-<hex>   | engine.json unreadable or naming no build       | any              | removed
 //	.staging-removed-<hex> | a removal, or the discarding of an aside,       | any              | removed, never put back
 //	                       | stopped half way                                |                  |
@@ -112,42 +115,112 @@ func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Pr
 // A build removed on purpose cannot come back: Remove discards every aside
 // that names the build (removeAsidesOf) before it renames the build's own
 // folder to trash, so in whatever window a removal stops, no aside names a
-// build that is gone. Until the next scan, a build whose swap left it
-// aside is listed with no folder: imports, merges and removals of it are
-// refused with ErrStoreChanged (rescan first).
+// build that is gone. A merge discards every earlier aside of its build
+// before it starts (mergeInto), so a store keeps at most one aside per
+// build; the several-asides row is for stores written before that. Until
+// the next scan, a build whose swap left it aside is listed with no
+// folder: imports, merges and removals of it are refused with
+// ErrStoreChanged (rescan first).
 
-// settleStaging handles one staging folder that is not live: a merge aside
-// is put back when its build's folder is missing (it reports true then);
-// any other is removed, an aside by way of a trash name.
-func (d *Dir) settleStaging(name string) (restored bool) {
-	dir := filepath.Join(d.root, name)
-	if !strings.HasPrefix(name, stagingPrefix+asidePrefix) {
-		removeTree(dir)
-		return false
+// settleStaging handles the staging folders among entries that are not
+// live (the table above): per build, one merge aside is put back when the
+// build's folder is missing (pickAside chooses it); every other staging
+// folder is removed, an aside by way of a trash name. It reports whether
+// it put anything back.
+func (d *Dir) settleStaging(entries []os.DirEntry) (restored bool) {
+	best := map[Ref]asideFolder{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, stagingPrefix) || d.liveStage(name) {
+			continue
+		}
+		dir := filepath.Join(d.root, name)
+		if !strings.HasPrefix(name, stagingPrefix+asidePrefix) {
+			removeTree(dir) // an import, merge or removal that never finished
+			continue
+		}
+		a, ok := readAside(dir)
+		if !ok {
+			removeTree(dir) // cannot be put back: it names no build
+			continue
+		}
+		if cur, ok := best[a.ref]; ok {
+			keep, drop := pickAside(cur, a)
+			d.discardBuild(drop.dir)
+			a = keep
+		}
+		best[a.ref] = a
 	}
-	ref, ok := asideRef(dir)
-	if !ok {
-		removeTree(dir) // cannot be put back: it names no build
-		return false
+	refs := make([]Ref, 0, len(best))
+	for r := range best {
+		refs = append(refs, r)
 	}
-	if d.restoreAside(dir, ref) {
-		return true
+	sort.Slice(refs, func(i, j int) bool { return refs[i].String() < refs[j].String() })
+	for _, r := range refs {
+		if d.restoreAside(best[r].dir, r) {
+			restored = true
+			continue
+		}
+		d.discardBuild(best[r].dir)
 	}
-	d.discardBuild(dir)
-	return false
+	return restored
+}
+
+// asideFolder is an aside and what its engine.json says.
+type asideFolder struct {
+	dir   string
+	ref   Ref
+	parts int       // platforms + tools platforms it lists
+	made  time.Time // its engine.json's modification time
+}
+
+func readAside(dir string) (asideFolder, bool) {
+	p := filepath.Join(dir, ManifestName)
+	b, err := readLimited(p, maxManifestBytes)
+	if err != nil {
+		return asideFolder{}, false
+	}
+	m, err := parseManifest(b)
+	if err != nil || !ValidName(m.Engine) || !ValidName(m.Build) {
+		return asideFolder{}, false
+	}
+	a := asideFolder{dir: dir, ref: Ref{m.Engine, m.Build}, parts: len(m.Platforms) + len(m.Tools)}
+	if fi, err := os.Stat(p); err == nil {
+		a.made = fi.ModTime()
+	}
+	return a, true
+}
+
+// pickAside chooses which of two asides of one build to put back: the one
+// whose engine.json lists more platforms and tools platforms; on a tie the
+// one whose engine.json was written later; then the greater name, so the
+// choice never depends on the order the directory lists them in. Why by
+// the manifest: a merge only adds, so every later state of a build lists
+// everything an earlier one did and more; the aside of the latest swap is
+// the most complete, and putting back any other loses platforms. (The
+// folders' own times do not tell: a rename does not change them.)
+func pickAside(a, b asideFolder) (keep, drop asideFolder) {
+	switch {
+	case a.parts != b.parts:
+		if a.parts > b.parts {
+			return a, b
+		}
+		return b, a
+	case !a.made.Equal(b.made):
+		if a.made.After(b.made) {
+			return a, b
+		}
+		return b, a
+	case a.dir > b.dir:
+		return a, b
+	}
+	return b, a
 }
 
 // asideRef is the build an aside holds, by its engine.json.
 func asideRef(dir string) (Ref, bool) {
-	b, err := readLimited(filepath.Join(dir, ManifestName), maxManifestBytes)
-	if err != nil {
-		return Ref{}, false
-	}
-	m, err := parseManifest(b)
-	if err != nil || !ValidName(m.Engine) || !ValidName(m.Build) {
-		return Ref{}, false
-	}
-	return Ref{m.Engine, m.Build}, true
+	a, ok := readAside(dir)
+	return a.ref, ok
 }
 
 // restoreAside puts the aside dir back as ref when ref's folder is missing
@@ -210,17 +283,7 @@ func (d *Dir) scan() (map[Ref]Package, []Problem) {
 	}
 	// staging folders first: a build a merge's swap left aside is put back
 	// (and then read with the others), any other leftover removed
-	restored := false
-	for _, e := range engines {
-		name := e.Name()
-		if !strings.HasPrefix(name, stagingPrefix) || d.liveStage(name) {
-			continue
-		}
-		if d.settleStaging(name) { // an import, merge or removal that never finished
-			restored = true
-		}
-	}
-	if restored {
+	if d.settleStaging(engines) {
 		if engines, err = os.ReadDir(d.root); err != nil {
 			return pkgs, append(problems, Problem{Path: ".", Reason: err.Error()})
 		}

@@ -307,8 +307,17 @@ func TestContainerOOMAndStop(t *testing.T) {
 func TestContainerAdoptAfterRestartAndForeignContainers(t *testing.T) {
 	e := newFakeEngine()
 	dir := t.TempDir()
-	c1 := NewContainer(e, true, nil)
-	if _, err := c1.Start(context.Background(), cspec(dir, "potluck-launch-ln-5")); err != nil {
+	// The container of the agent process that went away: created on the
+	// engine directly. A first runner kept alive here would keep watching
+	// the same container beside the second one (a race of the test, not a
+	// state a real restart has).
+	prev := cspec(dir, "potluck-launch-ln-5")
+	id, err := e.Create(context.Background(), ContainerSpec{Name: ContainerName(prev.Unit), Image: prev.Image,
+		Cmd: prev.Args, Labels: map[string]string{LabelUnit: prev.Unit}, MemoryBytes: prev.MemoryLimitBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Start(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	e.addForeign("potluck-agent") // the agent's own container: never ours

@@ -70,4 +70,4 @@ Each engine has at most one active build, the one a profile gets when it asks fo
 | `GET /api/pool/engines/{engine}/{build}/manifest` | agents (no key) | Runtime, image and the platform files with sha256, size and mode. |
 | `GET /api/pool/engines/{engine}/{build}/files/{platform}/{path...}` | agents (no key) | One verified file. 404 for an unknown platform or unlisted path. |
 
-All four answer 503 when no store is configured.
+The four routes answer 503 only when the server has no store at all, which Potluck never does by default (the store is always configured, at `<data-dir>/engines` unless `LLM_SCHEDULER_ENGINES_DIR` says otherwise). With a store that is missing or empty, `GET /api/engines` answers 200 with an empty list, the two `/api/pool/engines/...` routes answer 404 for an unknown engine or build, and `POST /api/engines/{engine}/active` answers 404 for an unknown engine or build and 500 only when the store has no root directory at all (a valid switch cannot be saved).

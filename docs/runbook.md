@@ -332,7 +332,7 @@ The agents register again by themselves. Models load again on the next request.
 
 **Canary with a paused zone.** When a roll-out pauses a zone on the live scheduler (to point it at a throwaway scheduler for the canary), every new request for a profile forced onto that zone is refused at once with Retry-After for as long as the pause lasts: for example, every profile forced onto six zones. Requests that were already waiting keep waiting. So pause benchmark traffic for those profiles during the canary. The bench runner does not retry: it records such a step as `refused`, with the reason "paused by an operator", so a report shows why.
 
-To roll back: `docker tag llm-scheduler:previous llm-scheduler:local && docker compose up -d potluck`.
+To roll back: `docker tag llm-scheduler:previous llm-scheduler:local && docker compose up -d potluck`. An older image ignores `<data-dir>/engines` and its `.active.json`, so nothing there needs cleaning up on a rollback.
 
 What an older image does with what a newer one wrote (images after 0.1.9):
 

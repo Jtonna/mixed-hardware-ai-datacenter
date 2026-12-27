@@ -42,11 +42,12 @@ Each term has one meaning in this document.
 | 50060 | agent API | the node's address that reaches Potluck, and `127.0.0.1` | Potluck; local programs for `GET /status` only |
 | 50052 | `rpc-server` during a worker launch | the node's address that reaches Potluck | the host of that load (Potluck's own host in phase 4, a host node from phase 6) |
 | 50053 | `rpc-server` during a probe (6.16, release 0.1.13) | the node's address that reaches Potluck | Potluck only (its `llama-fit-params`); open only while the probe exists |
+| 50100-50199 | the program or container of a generic launch (6.17, release 0.1.13); `--engine-ports` | the node's address that reaches Potluck | Potluck only: with a per-launch key, every route but the health path should want it; open only while the launch exists |
 | 50061 | `llama-server` during a host launch (phase 6, release 0.1.9) | the node's address that reaches Potluck | Potluck only: every route but `/health` wants the launch's per-launch key (6.15); open only while the host launch exists |
 | 50070 | `node_exporter` | `127.0.0.1` | the local agent only |
 | 50071 | `nvidia_gpu_exporter` (Nvidia nodes) | `127.0.0.1` | the local agent only |
 
-All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. Ports 50052, 50053 and 50061 are only checked when a launch or a probe needs them (section 6.2).
+All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. Ports 50052, 50053 and 50061 are only checked when a launch or a probe needs them (section 6.2). The generic launch range (6.17) is the one exception to fixed ports: when the request names no port, the agent picks the first free port of the range and reports it.
 
 ## 4. Registration, identity and heartbeat
 
@@ -97,7 +98,7 @@ Sent at agent start, and again whenever Potluck answers a heartbeat with `410`.
 - `launch_id`: a launch that exists on the node at registration (the agent restarted, or Potluck did).
 - `foreign_processes`: any `rpc-server` or `llama-server` process on the node that the agent did not start, as `[{"pid", "exe"}]`. Not empty means the agent sends the registration, is refused (`foreign_process`), and starts nothing.
 - `watchdog_floor_mib` (CR-9; optional, sent from release 0.1.1): the agent's memory watchdog floor in MiB (section 6.7), for example `"watchdog_floor_mib": 1000`. Section 11.2, item 2.
-- `capabilities` (optional, sent from release 0.1.6): optional requests this agent answers, as a list of words. Missing or empty means none. Known words: `file_cache_evict` (section 6.13), sent by a Linux agent whose model source has a model folder; `host_launch` (section 6.15, from release 0.1.9), sent by an agent whose model source is not `push`; `host_device_last` (section 6.15, from release 0.1.13), sent with `host_launch`; `probe` (section 6.16, from release 0.1.13), sent by every agent of that release. Potluck ignores words it does not know, and never sends an optional request to an agent that does not list it.
+- `capabilities` (optional, sent from release 0.1.6): optional requests this agent answers, as a list of words. Missing or empty means none. Known words: `file_cache_evict` (section 6.13), sent by a Linux agent whose model source has a model folder; `host_launch` (section 6.15, from release 0.1.9), sent by an agent whose model source is not `push`; `host_device_last` (section 6.15, from release 0.1.13), sent with `host_launch`; `probe` (section 6.16, from release 0.1.13), sent by every agent of that release; `generic_launch` (section 6.17, from release 0.1.13), sent by every agent of that release; `container_launch` (section 6.17, from release 0.1.13), sent only with `--container-launch on` while the container engine's socket answers. Potluck ignores words it does not know, and never sends an optional request to an agent that does not list it.
 
 Answer `200`:
 
@@ -173,6 +174,7 @@ Every `heartbeat_every_s`. It carries everything Potluck needs to know about an 
 - `mem_available_mib` is read by the agent itself from `/proc/meminfo`, not from an exporter. It is read after the programs are in place, so on a RAM-only node it already excludes them.
 - `stats` is the object defined by the stats contract (section 7). A missing or unreadable `stats` never makes a heartbeat invalid.
 - `model_source.reachable`: section 8.
+- Optional, from release 0.1.13: `engine_sets`, `[{"engine": "...", "build": "...", "bytes": 123}]`, the engine sets the node holds (6.17), sorted by engine then build. Absent when it holds none.
 - CR-9; all optional, sent from release 0.1.1 (section 11.2):
 
   | Field | Meaning |
@@ -675,6 +677,52 @@ Added in release 0.1.13, additive. Potluck sizes every llama placement from llam
 - **Not the node's launch.** The heartbeat's `role` and `launch_id`, the registration's `launch_id`, `GET /status`, the busy file (6.14) and `last_error` say nothing of a probe. Potluck does not take a probe's end as the end of the node's launch: the node's figures and its release are not touched.
 - **Firewall.** Probes need port 50053 reachable from Potluck. The setup script does not open it (the owner decides; existing nodes keep their rules): open it from Potluck's address by hand where probes are wanted. Before the tool runs, Potluck connects to each probe once; a probe that is refused, not reachable or gone before the tool finishes is not taken for a failed projection: that node gets no probe for 10 minutes (listed in `GET /api/needs` as `probe_cooldowns`), and the pass waits for a free node of its kind, as without probes.
 
+### 6.17 Generic launches: any engine's program or container (release 0.1.13)
+
+Added in release 0.1.13, additive: worker, host and probe launches are unchanged (same checks, same command lines). A generic launch runs one program from an *engine set*, or one container image, with arguments the scheduler builds. The agent knows no engine by name: everything engine-specific is in the request and in the set's `engine.json`. It is the node's one launch: the busy rule, lease (6.4), stop (6.5), log (6.6), watchdog (6.7), reset (6.8), exit info (6.3) and the routes are those of any launch.
+
+- **Capabilities.** `generic_launch` (every agent of this release) and `container_launch` (4.2). Potluck sends `role: "engine"` only to an agent with `generic_launch`, and `runtime: "container"` only to one with `container_launch`.
+- **Request.** `role: "engine"` with a `generic` object instead of `worker` or `host`:
+
+```json
+{"launch_id": "ln-...", "role": "engine", "release": "0.1.12", "label": "...", "lease_ttl_s": 20,
+ "min_mem_available_mib": 1000,
+ "generic": {"engine": "<name>", "build": "<build>", "runtime": "program",
+   "program": "bin/server", "image": "",
+   "args": ["--listen", "{bind}:{port}", "--model", "{file:sub/m.gguf}", "--api-key-file", "{keyfile}"],
+   "env": {"NAME": "value or {placeholder}"},
+   "port": 0, "health_path": "/health", "expect_mib": 0, "expect_ram_mib": 2000,
+   "api_key": "<per-launch key>", "files": ["sub/m.gguf"]}}
+```
+
+  - `engine`, `build`: names matching `^[a-z0-9][a-z0-9._-]{0,63}$` (not `..`, not ending in `.part`).
+  - `runtime`: `program` (`program` a relative path inside the set; `image` empty) or `container` (`image` a reference by digest, `name@sha256:<64 hex>`; a tag is refused `invalid_request`; `program` unused).
+  - `port`: 0 lets the agent pick the first free port of `--engine-ports` (default 50100-50199). A port of its own must be above 1024 and not one of the agent's fixed ports (3). The port is in the state's `port`.
+  - `health_path`: the launch is `ready` when `GET http://<addr>:<port><health_path>` answers 2xx; without it, when the port accepts a connection.
+  - `expect_mib` (device) and `expect_ram_mib` (system memory) are checked as `worker.expect_mib` is (CR-9): on a device that shares system memory, or with no device known, both count against `MemAvailable`; a launch that would not leave the watchdog floor is refused `would_not_fit`. The request's `min_mem_available_mib` refuses `low_memory` as for any launch.
+  - `api_key`: the per-launch key, as `host.api_key` (16 to 256 characters of `[A-Za-z0-9._-]`). It reaches the process only through `{key}` or `{keyfile}`. It is never logged and never in the state, the launch record or the launch log; in the state's `command` `{key}` is shown unexpanded, and a start error that holds it shows `{key}`. Prefer `{keyfile}`: with the systemd runner an argument or variable holding the key is visible in the unit's command line on the node.
+  - `files`: model files the launch reads, relative to the node's model folder. Each must be inside it (`file_outside_sources` otherwise; a `push` node has none, so a generic launch there may use no files and no `{models}`) and present (`model_not_found`).
+  - `env`: names matching `^[A-Za-z_][A-Za-z0-9_]*$`; set over the agent's own (`CUDA_DEVICE_ORDER=PCI_BUS_ID` on CUDA nodes, the programs' `LD_LIBRARY_PATH` for a program).
+- **Placeholders.** Expanded in `args` and `env` values. Any other `{name}` or `{name:arg}` is refused `bad_placeholder` (JSON braces such as `{"a":1}` pass through untouched).
+
+| Placeholder | Becomes |
+|---|---|
+| `{port}` | the launch's port |
+| `{bind}` | the node's address that reaches Potluck; `0.0.0.0` inside a container (the port is published on the node's address only) |
+| `{models}` | the node's model folder (mounted read-only at the same path in a container) |
+| `{key}` | the `api_key` (`bad_placeholder` without one) |
+| `{keyfile}` | a file holding the key, mode 0600, removed when the launch ends (`bad_placeholder` without a key) |
+| `{file:<rel>}` | the model file `<rel>` of the model folder, checked as `files` is |
+| `{engine_dir}` | the set's folder; `bad_placeholder` for a container |
+
+- **Engine sets.** Fetched on demand when a launch names a set the node does not hold, from `GET /api/pool/engines/{engine}/{build}/manifest` (the set's `engine.json`) and `GET /api/pool/engines/{engine}/{build}/files/{platform}/{path}` for each file of the node's platform (its `files`, `tools` and `lib`). Every file is checked against its `size` and `sha256` and gets its `mode` (only the bits of 0755). The set is written to `<programs>/engines/<engine>/<build>.part/` and renamed to `<build>/` when complete, so a partial set is never used; a set that fails a check is removed and the launch refused `engine_not_held`. Storage is side by side, `<programs>/engines/<engine>/<build>/files/`, beside the release folders (5.2), which the cleanup of old releases leaves alone. On a RAM-only node that is RAM, never a removable drive: before a fetch the agent checks that `MemAvailable` less the set and the launch's `expect_ram_mib` stays above the watchdog floor, else `engine_not_held` with the reason. At start-up every held set is checked again against its `engine.json`; a set that fails is dropped.
+- **Budget.** `--engine-budget-mib` (default 8192) caps the bytes of all sets. To fetch a set, the least recently used sets that no launch uses are deleted until it fits; a set in use is never deleted. A set larger than the budget, or one that cannot fit beside the sets in use, is refused `engine_not_held`. A container package (`runtime: "container"` in `engine.json`) holds no files; its `image.ref` must equal the request's `image` (`engine_not_held` otherwise).
+- **Refusals** (6.2 for the rest): `engine_not_held` 424 (the set could not be fetched, verified or stored, or its runtime or image does not match the request), `runtime_unsupported` 501 (unknown runtime, a container without `container_launch`, or a set with no files for this node's platform), `bad_placeholder` 400, `file_outside_sources` 400. Checks run in this order: request shape, placeholders, files, busy, paused, release, model source, files present, memory, port, engine set. `POST /launch` waits while a set is fetched (at most 10 minutes).
+- **Program runtime.** Started by the node's runner (6.1): systemd unit or child, `oom_score_adj` 900. The state's `role` is `engine`, `build` the set's build, `command` the program's relative path and the arguments with `{key}` unexpanded.
+- **Container runtime** (`container_launch`). The agent drives the Docker Engine API (v1.41) over its unix socket (`--container-socket`, default `/var/run/docker.sock`), off unless `--container-launch on`. The container is named `potluck-<launch_id>` and labelled `potluck.launch_unit`; it always gets a hard memory limit (`expect_ram_mib` plus `--container-mem-margin-mib`, default 1024; swap equal to it), `oom_score_adj` 900, the GPUs when the engine lists the `nvidia` runtime, the model folder and the key file mounted read-only, and the launch's port published on the node's address. An image that is not present is pulled by digest. Stop is the kill ladder of 6.5 on the container, then remove. The container outlives an agent restart (also for a Docker-installed agent, whose own children do not): the agent adopts it from its record and its label and relays its logs again; an OOM kill is reported `oom_kill`. `POST /reset` kills and removes `potluck-` containers that carry the label, never other containers.
+- **Firewall.** The engine port range must be reachable from Potluck. The setup script does not open it; open it from Potluck's address where generic launches are wanted.
+- **Release.** The wire is labelled release 0.1.13 like the probe, but the agent's release constant stays 0.1.12: an agent with this code registers with a 0.1.12 Potluck unchanged, which ignores the new words and fields. Moving the constant to 0.1.13 is a coordinated release (agent and Potluck together, 5.1), as for every release.
+
 ## 7. Stats and controls
 
 ### 7.1 Stats
@@ -1092,6 +1140,7 @@ History only: this section adds nothing to the contract. Code comments cite thes
 | Busy file | `/run/potluck/busy` while a launch exists, for other software on the node, and `busy`, `launches`, `busy_since` in `GET /status`. Additive. | 6.9, 6.14 |
 | Host on node | Phase 6: the capability `host_launch`; `host.expect_mib`, `host.rpc_file_load`, `host.api_key` (key file, `--api-key-file`); the host names its own device first (last with `host_device_last`, 0.1.13); read progress from `rchar`; Potluck sends a host launch only to an agent that advertises it, never picks a host by itself, and stops a console-hosted model at a restart. Additive. | 3, 4.2, 6.2, 6.15 |
 | Probe | Release 0.1.13: the capability `probe`, the `/probe` routes and port 50053; a projection pass probes a busy node whose agent advertises it instead of waiting for a free node of its kind. Additive: an agent without the word is never sent a probe, and an agent with it under an older Potluck is simply never asked. | 3, 4.2, 6.16 |
+| Generic launch | Release 0.1.13 (constant still 0.1.12): role `engine` with the `generic` object, placeholders, engine sets fetched from the store routes with sha256 checks and an LRU budget, the container runner on the Docker API, the capabilities `generic_launch` and `container_launch`, `engine_sets` in the heartbeat, the refusals `engine_not_held`, `runtime_unsupported`, `bad_placeholder`, `file_outside_sources`, the engine port range. Additive: worker, host and probe launches are unchanged. | 3, 4.2, 4.3, 6.17 |
 | Host chosen at load time | Potluck side only (a 0.1.12 scheduler image): a profile without `force_nodes` with `host: node`, or with no host word while `auto_host` is on, is hosted on one of its placed nodes that can host and has room, else on Potluck's machine. The agent sees an ordinary host launch. | 6.15 |
 | Forced profiles and the input layer | Potluck side only (a later 0.1.12 scheduler image): with `auto_host` on, a profile forced to two nodes or more with no host word is hosted on one of its forced nodes the same way. A host on a shared-memory node is charged the model's input layer besides `host_overhead_mib` until measured, and its split weight is reduced by that charge when the split comes from budgets. The agent sees an ordinary host launch (its `expect_mib` carries the larger charge). | 6.15 |
 

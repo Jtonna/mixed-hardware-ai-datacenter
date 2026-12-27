@@ -314,11 +314,13 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	// 8. port
 	port := g.Port
 	if port == 0 {
-		port = m.pickEnginePort()
+		port = m.pickEnginePort(container)
 		if port == 0 {
 			return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "no free port in %d-%d", m.cfg.EnginePortMin, m.cfg.EnginePortMax)
 		}
 	} else if err := m.waitPortFree(ctx, port); err != nil {
+		return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "port %d: %v", port, err)
+	} else if err := m.enginePortFree(port, container); err != nil {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "port %d: %v", port, err)
 	}
 	// The engine set: held, or fetched now (the node is idle: no launch).
@@ -551,16 +553,40 @@ func allTexts(g *agentproto.GenericSpec) []string {
 	return out
 }
 
-// pickEnginePort returns the first port of the engine range that can be
-// bound on the node's address, 0 when none.
-func (m *Manager) pickEnginePort() int {
+// pickEnginePort returns the first port of the engine range that is free
+// (enginePortFree), 0 when none.
+func (m *Manager) pickEnginePort(container bool) int {
 	for p := m.cfg.EnginePortMin; p <= m.cfg.EnginePortMax; p++ {
 		if fixedPorts[p] {
 			continue
 		}
-		if m.deps.PortFree(m.bindAddr(), p) == nil {
+		if m.enginePortFree(p, container) == nil {
 			return p
 		}
 	}
 	return 0
+}
+
+// enginePortFree checks that port can be bound on the node's address and on
+// every address (0.0.0.0): a program bound to 0.0.0.0 or to 127.0.0.1 by
+// other software (a hand-run rpc-server, a seed of a release test) takes
+// the port too, and a container's port is published by the container
+// engine on --container-publish-ip, which may be 0.0.0.0. A container
+// launch also checks that publish address.
+func (m *Manager) enginePortFree(port int, container bool) error {
+	addrs := []string{m.bindAddr(), "0.0.0.0"}
+	if container {
+		addrs = append(addrs, m.publishAddr())
+	}
+	seen := map[string]bool{}
+	for _, a := range addrs {
+		if seen[a] {
+			continue
+		}
+		seen[a] = true
+		if err := m.deps.PortFree(a, port); err != nil {
+			return err
+		}
+	}
+	return nil
 }

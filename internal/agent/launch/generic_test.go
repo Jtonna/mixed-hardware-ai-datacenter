@@ -87,6 +87,8 @@ type generic struct {
 	logs *syncBuffer
 	// hostPath is Deps.HostPath of the managers newManager makes.
 	hostPath func(ctx context.Context, p string) (string, error)
+	// portBusy, when set, is asked before the env's portErr.
+	portBusy func(addr string, port int) error
 }
 
 type syncBuffer struct {
@@ -115,6 +117,11 @@ func (g *generic) newManager(ctr runner.Runner) *Manager {
 	d := Deps{
 		Clock: e.clock, Runner: e.runner, Mem: e.mem, Sockets: e.sockets, Procs: e.procs, KLog: e.klog,
 		PortFree: func(addr string, port int) error {
+			if g.portBusy != nil {
+				if err := g.portBusy(addr, port); err != nil {
+					return err
+				}
+			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			return e.portErr
@@ -807,4 +814,46 @@ func TestGenericContainerHostPaths(t *testing.T) {
 		t.Fatal("started")
 	}
 	g.noKeyAnywhere("ln-h4")
+}
+
+// A port of the engine range that other software holds on any address
+// (0.0.0.0, or the container publish address) is skipped, not only one bound
+// on the node's address.
+func TestGenericSkipsPortsBoundElsewhere(t *testing.T) {
+	g := newGeneric(t, true)
+	var asked []string
+	g.portBusy = func(addr string, port int) error {
+		asked = append(asked, fmt.Sprintf("%s:%d", addr, port))
+		if port == 50100 && addr == "0.0.0.0" {
+			return errors.New("address already in use")
+		}
+		return nil
+	}
+	g.m = g.newManager(g.ctr)
+	g.writeModel("m.gguf")
+	g.run()
+	st, ref := g.m.Start(context.Background(), engineReq("ln-p1"))
+	if ref != nil || st.Port != 50101 {
+		t.Fatalf("%+v %v (asked %v)", st, ref, asked)
+	}
+	if asked[0] != "192.0.2.101:50100" || asked[1] != "0.0.0.0:50100" {
+		t.Fatal(asked)
+	}
+	g.stop()
+	// A port the request names: refused port_in_use when taken on 0.0.0.0.
+	g = newGeneric(t, true)
+	g.portBusy = func(addr string, port int) error {
+		if addr == "0.0.0.0" {
+			return errors.New("address already in use")
+		}
+		return nil
+	}
+	g.m = g.newManager(g.ctr)
+	g.writeModel("m.gguf")
+	g.run()
+	r := engineReq("ln-p2")
+	r.Generic.Port = 50150
+	if _, ref := g.m.Start(context.Background(), r); ref == nil || ref.Body.Reason != agentproto.ReasonPortInUse {
+		t.Fatalf("%+v", ref)
+	}
 }

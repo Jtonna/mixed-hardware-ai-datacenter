@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 )
 
@@ -206,6 +207,21 @@ func TestEngineImport_SwitchOff(t *testing.T) {
 	}
 	if _, m := e.cdo("GET", "/api/engines", "", nil); m["engine_import"] != "off" {
 		t.Fatalf("%v", m)
+	}
+}
+
+func TestEngineImport_DiskReserveIs507(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.diskStat = func(string) (diskstat.FS, error) { return diskstat.FS{Total: 2 << 30, Free: 512 << 20}, nil }
+	})
+	arc := packArchive(t, platformPkg(t, "beta", "v1", "linux-amd64-vulkan", "vk"))
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 507 || !strings.Contains(engToJSON(m), "free") {
+		t.Fatalf("%d %v", st, m)
+	}
+	if len(d.List()) != 0 {
+		t.Fatal("imported")
 	}
 }
 

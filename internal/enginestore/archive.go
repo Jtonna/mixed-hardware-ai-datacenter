@@ -34,6 +34,11 @@ type Limits struct {
 	MaxBytes     int64 // the sum of the files' sizes (default 16 GiB)
 	MaxFiles     int   // file entries (default 10,000)
 	MaxFileBytes int64 // one file (default 8 GiB)
+	// MinFreeBytes is what the store's disk keeps free: a file that would
+	// leave less is refused as a full disk (default 1 GiB), so an import
+	// never fills the disk the scheduler's database shares. Checked only
+	// when ImportOptions.FreeBytes can tell.
+	MinFreeBytes int64
 }
 
 // Default limits: a CUDA build of about 2 GB is well inside them.
@@ -41,6 +46,7 @@ const (
 	DefaultMaxBytes     = 16 << 30
 	DefaultMaxFiles     = 10000
 	DefaultMaxFileBytes = 8 << 30
+	DefaultMinFreeBytes = 1 << 30
 )
 
 // WithDefaults fills the zero fields.
@@ -53,6 +59,9 @@ func (l Limits) WithDefaults() Limits {
 	}
 	if l.MaxFileBytes <= 0 {
 		l.MaxFileBytes = DefaultMaxFileBytes
+	}
+	if l.MinFreeBytes <= 0 {
+		l.MinFreeBytes = DefaultMinFreeBytes
 	}
 	return l
 }
@@ -72,6 +81,9 @@ type ImportOptions struct {
 	// build is refused unless the archive is the same package.
 	Merge  bool
 	Limits Limits
+	// FreeBytes reads the free space of the store's disk; ok false when it
+	// cannot be told (the reserve is then not checked). Nil: not checked.
+	FreeBytes func() (free uint64, ok bool)
 }
 
 // ImportResult is what an archive import did.
@@ -122,7 +134,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 
 	h := sha256.New()
 	cr := &capReader{r: r, h: h, max: lim.ArchiveCap()}
-	files, bytes, err := extract(ctx, cr, stage, lim)
+	files, bytes, err := extract(ctx, cr, stage, lim, o.FreeBytes)
 	if err == nil {
 		// the rest of the stream (tar's end blocks, gzip's trailer) counts
 		// toward the archive's sha256 and size too
@@ -325,7 +337,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 
 // extract writes the archive's files under stage. gzip is recognised by its
 // magic bytes; anything else is read as tar.
-func extract(ctx context.Context, r io.Reader, stage string, lim Limits) (files int, total int64, err error) {
+func extract(ctx context.Context, r io.Reader, stage string, lim Limits, freeBytes func() (uint64, bool)) (files int, total int64, err error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var src io.Reader = br
 	if magic, _ := br.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
@@ -391,6 +403,12 @@ func extract(ctx context.Context, r io.Reader, stage string, lim Limits) (files 
 		total += hdr.Size
 		if total > lim.MaxBytes {
 			return files, total, fmt.Errorf("%w: the files add up to more than %d bytes", ErrTooLarge, lim.MaxBytes)
+		}
+		if freeBytes != nil {
+			if free, ok := freeBytes(); ok && int64(free) < hdr.Size+lim.MinFreeBytes {
+				return files, total, fmt.Errorf("%w: %s needs %d bytes and the disk has %d free; an import keeps %d free (LLM_SCHEDULER_ENGINE_IMPORT_MIN_FREE_BYTES)",
+					ErrNoSpace, name, hdr.Size, free, lim.MinFreeBytes)
+			}
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return files, total, entryErr(name, err)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 )
 
@@ -82,11 +83,33 @@ func (s *Server) engineWritable(w http.ResponseWriter) (engineManager, bool) {
 	return mgr, true
 }
 
+// storeFree reads the free space of the engine store's disk (Linux; nil
+// elsewhere or for a store without a folder).
+func (s *Server) storeFree() func() (uint64, bool) {
+	rd, ok := s.opts.Engines.(interface{ Root() string })
+	if !ok || rd.Root() == "" {
+		return nil
+	}
+	stat := s.opts.diskStat
+	if stat == nil {
+		stat = diskstat.Stat
+	}
+	root := rd.Root()
+	return func() (uint64, bool) {
+		fs, err := stat(root)
+		if err != nil {
+			return 0, false
+		}
+		return fs.Free, true
+	}
+}
+
 // engineSystem is /api/system's engines object.
 func (s *Server) engineSystem() map[string]any {
 	lim := s.opts.EngineImport.Limits.WithDefaults()
 	out := map[string]any{"dir": s.opts.System.EnginesDir, "engine_import": s.engineImportState(),
-		"limits": map[string]any{"max_bytes": lim.MaxBytes, "max_files": lim.MaxFiles, "max_file_bytes": lim.MaxFileBytes, "max_archive_bytes": lim.ArchiveCap()}}
+		"limits": map[string]any{"max_bytes": lim.MaxBytes, "max_files": lim.MaxFiles, "max_file_bytes": lim.MaxFileBytes, "max_archive_bytes": lim.ArchiveCap(),
+			"min_free_bytes": lim.MinFreeBytes}}
 	if st := s.opts.Engines; st != nil {
 		out["packages"] = len(st.List())
 		if pr, ok := st.(interface{ Problems() []enginestore.Problem }); ok {
@@ -121,7 +144,7 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	body := http.MaxBytesReader(w, r.Body, lim.ArchiveCap()+1)
-	res, err := mgr.ImportArchive(r.Context(), body, enginestore.ImportOptions{Merge: merge, Limits: lim})
+	res, err := mgr.ImportArchive(r.Context(), body, enginestore.ImportOptions{Merge: merge, Limits: lim, FreeBytes: s.storeFree()})
 	if err != nil {
 		status := importErrStatus(err)
 		who := audit.FromRequest(r)

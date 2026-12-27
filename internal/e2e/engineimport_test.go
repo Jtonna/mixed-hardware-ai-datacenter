@@ -131,7 +131,9 @@ func TestEngineImportWhileRunning(t *testing.T) {
 			"agent":        {"potluck-agent-linux-amd64": []byte("agent")},
 			scriptPlatform: {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
 		}})
-	indent := func(s string) string { return "      " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n      ") + "\n" }
+	indent := func(s string) string {
+		return "      " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n      ") + "\n"
+	}
 	c := startCluster(t, options{
 		defaults: "  membership: agents\n",
 		args:     []string{"--programs-dir", programs},

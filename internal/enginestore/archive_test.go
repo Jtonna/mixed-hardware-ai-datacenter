@@ -541,6 +541,22 @@ func TestRemove(t *testing.T) {
 	assertClean(t, root, "alpha")
 }
 
+func TestImportKeepsTheDiskReserve(t *testing.T) {
+	root := t.TempDir()
+	d := Open(root)
+	arc := packDir(t, programPkg(t, "alpha", "b1"), false)
+	free := uint64(1<<30 + 20) // the next file of more than 20 bytes would cut into the reserve
+	_, err := importBytes(d, arc, ImportOptions{FreeBytes: func() (uint64, bool) { return free, true }})
+	if !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("%v", err)
+	}
+	assertClean(t, root, "alpha")
+	// unknown free space: not checked
+	if _, err := importBytes(d, arc, ImportOptions{FreeBytes: func() (uint64, bool) { return 0, false }}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNoSpaceIsRecognised(t *testing.T) {
 	if !errors.Is(diskErr(&os.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}), ErrNoSpace) {
 		t.Fatal("ENOSPC is not ErrNoSpace")

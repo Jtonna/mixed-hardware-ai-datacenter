@@ -18,6 +18,7 @@ const (
 	envEngineImportMaxBytes = "LLM_SCHEDULER_ENGINE_IMPORT_MAX_BYTES"      // default 16 GiB
 	envEngineImportMaxFiles = "LLM_SCHEDULER_ENGINE_IMPORT_MAX_FILES"      // default 10,000
 	envEngineImportMaxFile  = "LLM_SCHEDULER_ENGINE_IMPORT_MAX_FILE_BYTES" // default 8 GiB
+	envEngineImportMinFree  = "LLM_SCHEDULER_ENGINE_IMPORT_MIN_FREE_BYTES" // default 1 GiB
 )
 
 // engineImportSettings reads the switch and limits. A value that cannot be
@@ -45,6 +46,7 @@ func engineImportSettings(getenv func(string) string, log *slog.Logger) api.Engi
 		}
 		return n
 	}
-	out.Limits = enginestore.Limits{MaxBytes: num(envEngineImportMaxBytes), MaxFiles: int(num(envEngineImportMaxFiles)), MaxFileBytes: num(envEngineImportMaxFile)}.WithDefaults()
+	out.Limits = enginestore.Limits{MaxBytes: num(envEngineImportMaxBytes), MaxFiles: int(num(envEngineImportMaxFiles)), MaxFileBytes: num(envEngineImportMaxFile),
+		MinFreeBytes: num(envEngineImportMinFree)}.WithDefaults()
 	return out
 }

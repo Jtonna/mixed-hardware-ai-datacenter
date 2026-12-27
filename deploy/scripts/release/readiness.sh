@@ -12,12 +12,26 @@
 #      COPY_SETTINGS (JSON PATCHed to the copy's settings before those plans, to try a change).
 set -u
 IMG=${1:?image}; PROG=${2:?programs root}; SRC=${3:?src tree}
+# absolute, existing folders: they are mounted into containers
+PROG=$(cd -- "$PROG" && pwd) || { echo "readiness: no programs root $2" >&2; exit 1; }
+SRC=$(cd -- "$SRC" && pwd) || { echo "readiness: no src tree $3" >&2; exit 1; }
+case "${HOME:-}" in /?*) ;; *) echo "readiness: HOME must be an absolute folder" >&2; exit 1 ;; esac
 ROOT=${POTLUCK_ROOT:-/srv/potluck}; LIVE=${LIVE:-http://127.0.0.1:3122}
 TAG=$(echo "$IMG" | tr -c 'a-zA-Z0-9\n' '-')
 W=$HOME/potluck-copy-$TAG; NAME=potluck-copy-$TAG; FK=$NAME-fakes; NET=$NAME-net
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd) || exit 1
+# drop_copy removes the copy's folder (root-owned files included, from a
+# container), only when W is $HOME/potluck-copy-<tag>.
+drop_copy() {
+  case "$W" in
+    *..*) ;;
+    "$HOME"/potluck-copy-?*) docker run --rm -v "$(dirname -- "$W")":/w alpine rm -rf -- "/w/$(basename -- "$W")"; return ;;
+  esac
+  echo "readiness: not removing '$W'" >&2
+  return 1
+}
 docker rm -f "$NAME" "$FK" >/dev/null 2>&1
-docker run --rm -v "$(dirname "$W")":/w alpine rm -rf "/w/$(basename "$W")"
+drop_copy || exit 1
 mkdir -p "$W/data" "$W/history" "$W/child-logs" "$W/fakes"
 python3 - "$ROOT/data" "$W/data" <<'PY'
 import sqlite3, sys
@@ -49,9 +63,9 @@ echo "-- setting host_device_first: $(curl -s "http://$IP:8080/api/config/settin
 for m in ${PLAN_MODELS:-}; do
   echo "-- plan $m"; curl -s -X POST "http://$IP:8080/api/plan" -d "{\"model\":\"$m\"}" | jq -c '{action, host, host_node, need_basis, need_mib, host_overhead_mib, host_overhead_source, host_choice: (.host_choice // "" | .[0:900]), placement: [.placement[]? | {id, budget_mib}]}'
 done
-echo "-- /ui/ $(curl -s -o /dev/null -w %{http_code} "http://$IP:8080/ui/")"
+echo "-- /ui/ $(curl -s -o /dev/null -w '%{http_code}' "http://$IP:8080/ui/")"
 echo "-- served UI"; NODE_DOCKER_NET=$NET UI_EXEC=$SRC/scripts/ui-exec.mjs "$HERE/ui-served.sh" "http://$IP:8080" 2>&1 | tail -15
 echo "-- ERROR lines: $(docker logs "$NAME" 2>&1 | grep -c "level=ERROR")"; docker logs "$NAME" 2>&1 | grep -E "level=(ERROR|WARN)" | cut -c1-260 | head -15
 docker rm -f "$FK" "$NAME" >/dev/null; docker network rm "$NET" >/dev/null 2>&1
-docker run --rm -v "$(dirname "$W")":/w alpine rm -rf "/w/$(basename "$W")"
+drop_copy
 docker inspect potluck --format "LIVE restarts={{.RestartCount}} image={{.Config.Image}}"; date -u +%FT%TZ

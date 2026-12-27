@@ -1,0 +1,572 @@
+// Package enginesets holds the engine sets of a node (agent contract 6.17):
+// the files of one build of one engine for the node's platform, side by
+// side under <programs>/engines/<engine>/<build>/, fetched on demand from
+// Potluck's store routes, every file checked against its sha256.
+//
+// Rules implemented here:
+//   - a set is fetched into <build>.part/ and renamed into place only when
+//     every file verified; a set that fails is refused whole;
+//   - at start every *.part folder is deleted and every held set is checked
+//     again (a set that no longer verifies is deleted);
+//   - the sets together stay under a byte budget: the least recently used
+//     sets go first, never a set in use by a launch;
+//   - on a RAM-only node the folder is in RAM and a fetch needs free memory:
+//     MemAvailable minus the set and the launch's own need must stay at or
+//     above the watchdog floor. Nothing is written anywhere else.
+package enginesets
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+)
+
+// ManifestFile is the copy of engine.json kept in each held set.
+const ManifestFile = "engine.json"
+
+// filesDir is the sub-folder of a set that holds the platform's files.
+const filesDir = "files"
+
+// Config configures a Store.
+type Config struct {
+	// Root is the engines folder: <programs root>/engines.
+	Root string
+	// BaseURL is "http://<potluck>"; the store routes are appended.
+	BaseURL string
+	Client  *http.Client
+	// Platform is the node's platform key (from the registration answer).
+	Platform func() string
+	// BudgetBytes bounds the bytes of all held sets; 0: no bound.
+	BudgetBytes int64
+	// RAMOnly: the folder is in RAM, so a fetch needs free memory.
+	RAMOnly bool
+	// MemAvailableMiB reads MemAvailable; FloorMiB is the watchdog floor.
+	MemAvailableMiB func() (int64, error)
+	FloorMiB        int64
+	// DiskFree is the free space of the folder (not RAM-only); nil: no check.
+	DiskFree func(path string) (uint64, error)
+	// FetchTimeout bounds one whole fetch; default 10 minutes.
+	FetchTimeout time.Duration
+	Logger       *slog.Logger
+	// Now orders the sets by use; default time.Now.
+	Now func() time.Time
+}
+
+// Set is one verified, held engine set.
+type Set struct {
+	Engine, Build string
+	Runtime       string
+	// Dir is the folder of the platform's files (runtime program); {engine_dir}.
+	Dir string
+	// Image is the image by digest (runtime container).
+	Image string
+	// Files are the set's relative file paths (runtime program).
+	Files map[string]bool
+	Bytes int64
+}
+
+// Program returns the path of a file of the set, or false.
+func (s Set) Program(rel string) (string, bool) {
+	if s.Files == nil || !s.Files[rel] {
+		return "", false
+	}
+	return filepath.Join(s.Dir, filepath.FromSlash(rel)), true
+}
+
+type held struct {
+	set   Set
+	used  time.Time
+	inUse int
+}
+
+// Store holds the node's engine sets.
+type Store struct {
+	cfg Config
+	log *slog.Logger
+
+	mu       sync.Mutex
+	sets     map[string]*held // key engine/build
+	fetching map[string]*sync.Mutex
+}
+
+// ErrNotHeld wraps every failure to get a set (engine_not_held).
+var ErrNotHeld = errors.New("engine set not held")
+
+// ErrNoPlatform: the set has no files for the node's platform
+// (runtime_unsupported).
+var ErrNoPlatform = errors.New("no files for this platform")
+
+// New returns a Store. Call Prepare once before use.
+func New(cfg Config) *Store {
+	if cfg.Client == nil {
+		cfg.Client = &http.Client{Timeout: 30 * time.Minute}
+	}
+	if cfg.FetchTimeout == 0 {
+		cfg.FetchTimeout = 10 * time.Minute
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	l := cfg.Logger
+	if l == nil {
+		l = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return &Store{cfg: cfg, log: l, sets: map[string]*held{}, fetching: map[string]*sync.Mutex{}}
+}
+
+func key(engine, build string) string { return engine + "/" + build }
+
+func (s *Store) setDir(engine, build string) string {
+	return filepath.Join(s.cfg.Root, engine, build)
+}
+
+// Prepare deletes every *.part folder and checks every held set again; a
+// set that does not verify is deleted.
+func (s *Store) Prepare() error {
+	if err := os.MkdirAll(s.cfg.Root, 0o755); err != nil {
+		return err
+	}
+	engines, err := os.ReadDir(s.cfg.Root)
+	if err != nil {
+		return err
+	}
+	found := map[string]*held{}
+	for _, e := range engines {
+		edir := filepath.Join(s.cfg.Root, e.Name())
+		if !e.IsDir() || !agentproto.ValidEngineName(e.Name()) {
+			os.RemoveAll(edir)
+			continue
+		}
+		builds, _ := os.ReadDir(edir)
+		for _, b := range builds {
+			bdir := filepath.Join(edir, b.Name())
+			if !b.IsDir() || !agentproto.ValidEngineName(b.Name()) {
+				os.RemoveAll(bdir) // *.part and anything else
+				continue
+			}
+			set, err := s.verifyHeld(e.Name(), b.Name())
+			if err != nil {
+				s.log.Warn("engine set dropped at start", "engine", e.Name(), "build", b.Name(), "err", err)
+				os.RemoveAll(bdir)
+				continue
+			}
+			used := time.Time{}
+			if fi, err := os.Stat(filepath.Join(bdir, ManifestFile)); err == nil {
+				used = fi.ModTime()
+			}
+			found[key(set.Engine, set.Build)] = &held{set: set, used: used}
+		}
+	}
+	s.mu.Lock()
+	s.sets = found
+	s.mu.Unlock()
+	return nil
+}
+
+// verifyHeld re-hashes a held set from its manifest copy.
+func (s *Store) verifyHeld(engine, build string) (Set, error) {
+	dir := s.setDir(engine, build)
+	b, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	if err != nil {
+		return Set{}, err
+	}
+	var m agentproto.EngineManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Set{}, err
+	}
+	if m.Engine != engine || m.Build != build {
+		return Set{}, fmt.Errorf("manifest names %s/%s", m.Engine, m.Build)
+	}
+	set, files, err := s.planSet(m)
+	if err != nil {
+		return Set{}, err
+	}
+	for _, f := range files {
+		p := filepath.Join(set.Dir, filepath.FromSlash(f.Path))
+		sum, n, err := hashFile(p)
+		if err != nil {
+			return Set{}, err
+		}
+		if !strings.EqualFold(sum, f.SHA256) || (f.Size > 0 && n != f.Size) {
+			return Set{}, fmt.Errorf("%s does not verify", f.Path)
+		}
+	}
+	return set, nil
+}
+
+// planSet checks a manifest for this node and returns the set it makes
+// and the files to hold.
+func (s *Store) planSet(m agentproto.EngineManifest) (Set, []agentproto.EngineFile, error) {
+	if !agentproto.ValidEngineName(m.Engine) || !agentproto.ValidEngineName(m.Build) {
+		return Set{}, nil, fmt.Errorf("engine %q build %q: not valid names", m.Engine, m.Build)
+	}
+	set := Set{Engine: m.Engine, Build: m.Build, Runtime: m.Runtime}
+	switch m.Runtime {
+	case agentproto.RuntimeProgram:
+		plat := ""
+		if s.cfg.Platform != nil {
+			plat = s.cfg.Platform()
+		}
+		fs, ok := m.Platforms[plat]
+		if plat == "" || !ok || len(fs.Files) == 0 {
+			return Set{}, nil, fmt.Errorf("%w %q", ErrNoPlatform, plat)
+		}
+		set.Dir = filepath.Join(s.setDir(m.Engine, m.Build), filesDir)
+		set.Files = map[string]bool{}
+		for _, f := range fs.Files {
+			if err := agentproto.CheckRelPath(f.Path); err != nil {
+				return Set{}, nil, err
+			}
+			if !isHex64(f.SHA256) {
+				return Set{}, nil, fmt.Errorf("%s: sha256 %q is not 64 hex digits", f.Path, f.SHA256)
+			}
+			if f.Size < 0 {
+				return Set{}, nil, fmt.Errorf("%s: negative size", f.Path)
+			}
+			if set.Files[f.Path] {
+				return Set{}, nil, fmt.Errorf("%s is listed twice", f.Path)
+			}
+			set.Files[f.Path] = true
+			set.Bytes += f.Size
+		}
+		return set, fs.Files, nil
+	case agentproto.RuntimeContainer:
+		if m.Image == nil || !agentproto.ImageDigestRE.MatchString(m.Image.Ref) {
+			return Set{}, nil, errors.New("a container package needs an image by digest (<repo>@sha256:<64 hex>); tags are refused")
+		}
+		set.Image = m.Image.Ref
+		return set, nil, nil
+	}
+	return Set{}, nil, fmt.Errorf("runtime %q is not program or container", m.Runtime)
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func hashFile(p string) (string, int64, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// Acquire returns the set, fetching it first when it is not held, and marks
+// it in use until Release. reserveMiB is the memory the launch itself will
+// need (RAM-only nodes: the fetch must leave room for it). Errors wrap
+// ErrNotHeld or ErrNoPlatform.
+func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB int64) (Set, error) {
+	if !agentproto.ValidEngineName(engine) || !agentproto.ValidEngineName(build) {
+		return Set{}, fmt.Errorf("%w: engine %q build %q are not valid names", ErrNotHeld, engine, build)
+	}
+	k := key(engine, build)
+	s.mu.Lock()
+	fm := s.fetching[k]
+	if fm == nil {
+		fm = &sync.Mutex{}
+		s.fetching[k] = fm
+	}
+	s.mu.Unlock()
+	fm.Lock() // one fetch of a set at a time
+	defer fm.Unlock()
+	s.mu.Lock()
+	if h := s.sets[k]; h != nil {
+		h.inUse++
+		h.used = s.cfg.Now()
+		set := h.set
+		s.mu.Unlock()
+		s.touch(set)
+		return set, nil
+	}
+	s.mu.Unlock()
+	set, err := s.fetch(ctx, engine, build, reserveMiB)
+	if err != nil {
+		return Set{}, err
+	}
+	s.mu.Lock()
+	s.sets[k] = &held{set: set, used: s.cfg.Now(), inUse: 1}
+	s.mu.Unlock()
+	return set, nil
+}
+
+// Hold marks a held set in use without fetching (a launch re-adopted after
+// an agent restart). It reports false when the set is not held.
+func (s *Store) Hold(engine, build string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.sets[key(engine, build)]
+	if h == nil {
+		return false
+	}
+	h.inUse++
+	return true
+}
+
+// Release ends one use of a set.
+func (s *Store) Release(engine, build string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h := s.sets[key(engine, build)]; h != nil && h.inUse > 0 {
+		h.inUse--
+		h.used = s.cfg.Now()
+	}
+}
+
+func (s *Store) touch(set Set) {
+	now := s.cfg.Now()
+	os.Chtimes(filepath.Join(s.setDir(set.Engine, set.Build), ManifestFile), now, now)
+}
+
+// Sets lists the held sets for the heartbeat, sorted.
+func (s *Store) Sets() []agentproto.EngineSet {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]agentproto.EngineSet, 0, len(s.sets))
+	for _, h := range s.sets {
+		out = append(out, agentproto.EngineSet{Engine: h.set.Engine, Build: h.set.Build, Bytes: h.set.Bytes})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Engine != out[j].Engine {
+			return out[i].Engine < out[j].Engine
+		}
+		return out[i].Build < out[j].Build
+	})
+	return out
+}
+
+// InUse reports whether a set is in use (tests and status).
+func (s *Store) InUse(engine, build string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.sets[key(engine, build)]
+	return h != nil && h.inUse > 0
+}
+
+func (s *Store) notHeld(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrNotHeld, fmt.Sprintf(format, a...))
+}
+
+func (s *Store) get(ctx context.Context, p string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(s.cfg.BaseURL, "/")+p, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.cfg.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		resp.Body.Close()
+		return nil, fmt.Errorf("GET %s: HTTP %d: %s", p, resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return resp, nil
+}
+
+func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int64) (Set, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.FetchTimeout)
+	defer cancel()
+	began := time.Now()
+	resp, err := s.get(ctx, agentproto.EngineManifestPath(url.PathEscape(engine), url.PathEscape(build)))
+	if err != nil {
+		return Set{}, s.notHeld("manifest: %v", err)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	resp.Body.Close()
+	if err != nil {
+		return Set{}, s.notHeld("manifest: %v", err)
+	}
+	var m agentproto.EngineManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Set{}, s.notHeld("manifest: %v", err)
+	}
+	if m.Engine != engine || m.Build != build {
+		return Set{}, s.notHeld("the manifest names %s/%s, not %s/%s", m.Engine, m.Build, engine, build)
+	}
+	set, files, err := s.planSet(m)
+	if errors.Is(err, ErrNoPlatform) {
+		return Set{}, fmt.Errorf("%w: %s/%s has %v", ErrNoPlatform, engine, build, err)
+	}
+	if err != nil {
+		return Set{}, s.notHeld("%v", err)
+	}
+	if err := s.makeRoom(set.Bytes, reserveMiB); err != nil {
+		return Set{}, s.notHeld("%v", err)
+	}
+	final := s.setDir(engine, build)
+	part := final + ".part"
+	os.RemoveAll(part)
+	if err := os.MkdirAll(filepath.Join(part, filesDir), 0o755); err != nil {
+		return Set{}, s.notHeld("%v", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			os.RemoveAll(part)
+		}
+	}()
+	plat := ""
+	if s.cfg.Platform != nil {
+		plat = s.cfg.Platform()
+	}
+	for _, f := range files {
+		if err := s.fetchFile(ctx, engine, build, plat, part, f); err != nil {
+			return Set{}, s.notHeld("%s: %v", f.Path, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(part, ManifestFile), raw, 0o644); err != nil {
+		return Set{}, s.notHeld("%v", err)
+	}
+	os.RemoveAll(final)
+	if err := os.Rename(part, final); err != nil {
+		return Set{}, s.notHeld("%v", err)
+	}
+	ok = true
+	s.log.Info("engine set fetched and verified", "engine", engine, "build", build, "runtime", set.Runtime,
+		"files", len(files), "bytes", set.Bytes, "seconds", time.Since(began).Round(100*time.Millisecond).Seconds())
+	return set, nil
+}
+
+func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string, f agentproto.EngineFile) error {
+	segs := strings.Split(f.Path, "/")
+	for i := range segs {
+		segs[i] = url.PathEscape(segs[i])
+	}
+	resp, err := s.get(ctx, agentproto.EngineFilePath(url.PathEscape(engine), url.PathEscape(build), url.PathEscape(plat), path.Join(segs...)))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	dst := filepath.Join(part, filesDir, filepath.FromSlash(f.Path))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	var r io.Reader = resp.Body
+	if f.Size > 0 {
+		r = io.LimitReader(resp.Body, f.Size+1) // a longer answer fails the size check, not the disk
+	}
+	n, err := io.Copy(io.MultiWriter(out, h), r)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if f.Size > 0 && n != f.Size {
+		return fmt.Errorf("size %d, want %d", n, f.Size)
+	}
+	if sum := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(sum, f.SHA256) {
+		return fmt.Errorf("sha256 mismatch: got %s, want %s", sum, f.SHA256)
+	}
+	mode := os.FileMode(0o644)
+	if f.Mode != "" {
+		v, err := strconv.ParseUint(f.Mode, 8, 32)
+		if err != nil {
+			return fmt.Errorf("mode %q: %v", f.Mode, err)
+		}
+		mode = os.FileMode(v) & 0o755 // never setuid, never world-writable
+	}
+	return os.Chmod(dst, mode)
+}
+
+// makeRoom evicts the least recently used sets not in use until bytes fit
+// the budget, then checks free space (disk) or free memory (RAM-only).
+func (s *Store) makeRoom(bytes, reserveMiB int64) error {
+	if b := s.cfg.BudgetBytes; b > 0 {
+		if bytes > b {
+			return fmt.Errorf("the set is %d MiB, more than the engine set budget of %d MiB", bytes>>20, b>>20)
+		}
+		for {
+			s.mu.Lock()
+			var total int64
+			var victim *held
+			for _, h := range s.sets {
+				total += h.set.Bytes
+				if h.inUse == 0 && (victim == nil || h.used.Before(victim.used)) {
+					victim = h
+				}
+			}
+			if total+bytes <= b {
+				s.mu.Unlock()
+				break
+			}
+			if victim == nil {
+				s.mu.Unlock()
+				return fmt.Errorf("the set (%d MiB) does not fit the engine set budget of %d MiB: %d MiB are held by sets in use", bytes>>20, b>>20, total>>20)
+			}
+			delete(s.sets, key(victim.set.Engine, victim.set.Build))
+			s.mu.Unlock()
+			s.remove(victim.set)
+		}
+	}
+	if s.cfg.RAMOnly {
+		if s.cfg.MemAvailableMiB == nil {
+			return errors.New("RAM-only node: no MemAvailable figure, so no set is fetched")
+		}
+		avail, err := s.cfg.MemAvailableMiB()
+		if err != nil {
+			return fmt.Errorf("RAM-only node: MemAvailable: %v", err)
+		}
+		need := (bytes+(1<<20)-1)>>20 + reserveMiB
+		if avail-need < s.cfg.FloorMiB {
+			return fmt.Errorf("RAM-only node: MemAvailable %d MiB minus the set (%d MiB) and the launch (%d MiB) leaves less than the watchdog floor of %d MiB",
+				avail, (bytes+(1<<20)-1)>>20, reserveMiB, s.cfg.FloorMiB)
+		}
+		return nil
+	}
+	if s.cfg.DiskFree != nil {
+		free, err := s.cfg.DiskFree(s.cfg.Root)
+		if err != nil {
+			return fmt.Errorf("free space of %s: %v", s.cfg.Root, err)
+		}
+		if free < uint64(bytes) {
+			return fmt.Errorf("not enough free space in %s: need %d MiB, have %d MiB", s.cfg.Root, bytes>>20, free>>20)
+		}
+	}
+	return nil
+}
+
+func (s *Store) remove(set Set) {
+	if err := os.RemoveAll(s.setDir(set.Engine, set.Build)); err != nil {
+		s.log.Warn("engine set eviction", "engine", set.Engine, "build", set.Build, "err", err)
+		return
+	}
+	s.log.Info("engine set evicted", "engine", set.Engine, "build", set.Build, "bytes", set.Bytes)
+	edir := filepath.Join(s.cfg.Root, set.Engine)
+	if ents, err := os.ReadDir(edir); err == nil && len(ents) == 0 {
+		os.Remove(edir)
+	}
+}

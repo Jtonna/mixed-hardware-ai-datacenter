@@ -40,7 +40,7 @@ func (s *Server) engineRoutes(m *http.ServeMux) {
 
 func (s *Server) enginesOn(w http.ResponseWriter) bool {
 	if s.opts.Engines == nil {
-		apiErr(w, http.StatusServiceUnavailable, "no engine store is configured (--engines-dir)")
+		apiErr(w, http.StatusServiceUnavailable, "no engine store is configured (LLM_SCHEDULER_ENGINES_DIR)")
 		return false
 	}
 	return true

@@ -289,10 +289,11 @@ type ProfileSpec struct {
 	// generic; empty: the one its kind implies (llama for kind llama,
 	// generic for kind command). It must agree with the kind.
 	Engine string `yaml:"engine" json:"engine,omitempty"`
-	// Build and Files are for later steps of the engine seam: stored and
-	// returned as written, not read. Options is read for kind script (the
-	// script's req.options: names to strings, numbers or booleans) and
-	// stored as written for the other kinds.
+	// Build, Files and Options are for later steps of the engine seam.
+	// Until a step reads them they are refused (validateUnreadEngineFields),
+	// so no stored profile carries a field an older release does not know.
+	// The exception is Options of kind script: the script's req.options
+	// (names to strings, numbers or booleans; validateScript).
 	Build         any      `yaml:"build" json:"build,omitempty"`
 	Files         any      `yaml:"files" json:"files,omitempty"`
 	Options       any      `yaml:"options" json:"options,omitempty"`

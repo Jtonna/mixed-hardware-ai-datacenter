@@ -780,6 +780,20 @@
    "restart_required": false
   },
   {
+   "key": "engine",
+   "scope": "profile",
+   "section": "identity",
+   "type": "enum",
+   "enum": [
+    "llama",
+    "generic"
+   ],
+   "nullable": true,
+   "default": null,
+   "description": "The engine that runs the profile: llama for kind llama, generic for kind command; no other engine yet. Empty: the one the kind implies. Another engine than the kind's is refused.",
+   "restart_required": false
+  },
+  {
    "key": "model",
    "scope": "profile",
    "section": "model",

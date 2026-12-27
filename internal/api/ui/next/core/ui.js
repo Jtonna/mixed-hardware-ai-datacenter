@@ -382,8 +382,8 @@ export function toggle(checked, onChange, label) {
 }
 
 // schemaForm({fields, values, onChange, showDefaults}) builds a form from
-// schema field objects {key, type, enum, default, min, max, unit, description,
-// restart_required, label}. Types: duration, int, float, bool, enum, string,
+// schema field objects {key, type, enum, nullable, default, min, max, unit,
+// description, restart_required, label, placeholder}. Types: duration, int, float, bool, enum, string,
 // text, list; anything else is edited as JSON. Keys may be dotted ("match.hostname").
 // Returns {el, values(), validate() -> bool, setErrors({key: message}), changed() -> [keys]}.
 // The node is stable (data-keep): morph() leaves it alone while the user types.
@@ -410,10 +410,14 @@ export function schemaForm(o) {
       case 'bool':
         c = h('label.check', toggle(!!cur, v => { setPath(vals, f.key, v); fire(f.key); }, f.label || humanize(f.key)), h('span.mut', f.unit || ''));
         break;
-      case 'enum':
-        c = h('select.select', { id }, (f.enum || []).map(e => h('option', { value: e, selected: String(cur) === String(e) }, String(e))));
-        c.addEventListener('change', () => { setPath(vals, f.key, c.value); fire(f.key); });
+      case 'enum': {
+        // a nullable enum starts with an empty option (its placeholder, else
+        // "Not set"), chosen while the value is unset; picking it unsets it
+        const unset = f.nullable ? [h('option', { value: '', selected: cur == null || cur === '' }, f.placeholder || 'Not set')] : [];
+        c = h('select.select', { id }, unset.concat((f.enum || []).map(e => h('option', { value: e, selected: String(cur) === String(e) }, String(e)))));
+        c.addEventListener('change', () => { setPath(vals, f.key, f.nullable && c.value === '' ? undefined : c.value); fire(f.key); });
         break;
+      }
       case 'list':
         c = tagInput(Array.isArray(cur) ? cur : [], v => { setPath(vals, f.key, v); fire(f.key); }, f.placeholder);
         break;

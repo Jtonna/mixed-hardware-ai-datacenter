@@ -45,7 +45,7 @@ func TestSchemaCoversEveryYAMLKey(t *testing.T) {
 			t.Errorf("fleet key %s missing", k)
 		}
 	}
-	for _, k := range []string{"kind", "model", "ctx", "parallel", "kv_quant", "flash_attn", "needs_mib", "allow_tiers", "force_nodes", "tensor_split",
+	for _, k := range []string{"kind", "engine", "model", "ctx", "parallel", "kv_quant", "flash_attn", "needs_mib", "allow_tiers", "force_nodes", "tensor_split",
 		"extra_args", "cmd", "check_endpoint", "aliases", "generated", "ttl", "load_timeout", "stall_timeout", "load_stall_timeout"} {
 		if !have["profile."+k] {
 			t.Errorf("profile key %s missing", k)

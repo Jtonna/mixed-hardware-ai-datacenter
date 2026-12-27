@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -38,6 +39,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
@@ -466,6 +468,12 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	if benchOff != "" {
 		ao.System.Bench["off_reason"] = benchOff
 	}
+
+	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed
+	engDir := envOr(envEnginesDir, filepath.Join(boot.DataDir, "engines"))
+	engines := enginestore.Open(engDir)
+	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
+	ao.Engines = engines
 	if cs != nil {
 		ao.Audit = cs
 	}

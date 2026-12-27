@@ -1,0 +1,388 @@
+package enginestore
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	activeFile    = ".active.json" // starts with a dot: never a valid engine name
+	stagingPrefix = ".staging-"
+)
+
+// Dir is the on-disk Store: <root>/<engine>/<build>/engine.json and files.
+type Dir struct {
+	root string
+
+	importMu sync.Mutex // one import or rescan at a time
+
+	mu       sync.RWMutex
+	pkgs     map[Ref]Package
+	active   map[string]string // engine -> build, as stored
+	problems []Problem
+
+	vmu      sync.Mutex
+	verified map[string]verifiedStamp // disk path -> what was last hashed
+}
+
+type verifiedStamp struct {
+	size int64
+	mod  time.Time
+	sha  string
+}
+
+var _ Store = (*Dir)(nil)
+
+// Open loads the store at root. A missing or empty directory is normal and
+// gives an empty store; a package that cannot be loaded is skipped and listed
+// by Problems. Open never fails: with root "" the store is empty and refuses imports.
+func Open(root string) *Dir {
+	d := &Dir{root: root, pkgs: map[Ref]Package{}, active: map[string]string{}, verified: map[string]verifiedStamp{}}
+	d.Rescan()
+	return d
+}
+
+// Root is the store directory ("" when none is configured).
+func (d *Dir) Root() string { return d.root }
+
+// Rescan reads the store again from disk, verifying every package, and
+// returns the problems found. Readers see either the old or the new state.
+func (d *Dir) Rescan() []Problem {
+	d.importMu.Lock()
+	defer d.importMu.Unlock()
+	pkgs, problems := d.scan()
+	active, aerr := d.readActive()
+	if aerr != nil {
+		problems = append(problems, Problem{Path: activeFile, Reason: aerr.Error()})
+	}
+	d.swap(pkgs, active, problems)
+	return append([]Problem(nil), problems...)
+}
+
+func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Problem) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pkgs, d.active, d.problems = pkgs, active, problems
+}
+
+func (d *Dir) scan() (map[Ref]Package, []Problem) {
+	pkgs := map[Ref]Package{}
+	var problems []Problem
+	if d.root == "" {
+		return pkgs, nil
+	}
+	engines, err := os.ReadDir(d.root)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			problems = append(problems, Problem{Path: ".", Reason: err.Error()})
+		}
+		return pkgs, problems
+	}
+	for _, e := range engines {
+		name := e.Name()
+		if strings.HasPrefix(name, stagingPrefix) {
+			os.RemoveAll(filepath.Join(d.root, name)) // an import that never finished
+			continue
+		}
+		if !e.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if !ValidName(name) {
+			problems = append(problems, Problem{Path: name, Reason: "not a valid engine name"})
+			continue
+		}
+		builds, err := os.ReadDir(filepath.Join(d.root, name))
+		if err != nil {
+			problems = append(problems, Problem{Engine: name, Path: name, Reason: err.Error()})
+			continue
+		}
+		for _, b := range builds {
+			if !b.IsDir() || strings.HasPrefix(b.Name(), ".") {
+				continue
+			}
+			rel := name + "/" + b.Name()
+			fail := func(reason string) {
+				problems = append(problems, Problem{Engine: name, Build: b.Name(), Path: rel, Reason: reason})
+			}
+			if !ValidName(b.Name()) {
+				fail("not a valid build name")
+				continue
+			}
+			pkg, err := loadPackage(filepath.Join(d.root, name, b.Name()))
+			if err != nil {
+				fail(err.Error())
+				continue
+			}
+			if pkg.Engine != name || pkg.Build != b.Name() {
+				fail(fmt.Sprintf("engine.json names %s, the folder is %s", pkg.Ref, rel))
+				continue
+			}
+			pkgs[pkg.Ref] = pkg
+		}
+	}
+	return pkgs, problems
+}
+
+// Problems lists what the last scan skipped, with the reasons.
+func (d *Dir) Problems() []Problem {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return append([]Problem(nil), d.problems...)
+}
+
+func (d *Dir) List() []Package {
+	out := d.snapshot()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Engine != out[j].Engine {
+			return out[i].Engine < out[j].Engine
+		}
+		return out[i].Build < out[j].Build
+	})
+	return out
+}
+
+func (d *Dir) snapshot() []Package {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make([]Package, 0, len(d.pkgs))
+	for _, p := range d.pkgs {
+		out = append(out, clonePackage(p))
+	}
+	return out
+}
+
+func (d *Dir) Get(ref Ref) (Package, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	p, ok := d.pkgs[ref]
+	if !ok {
+		return Package{}, false
+	}
+	return clonePackage(p), true
+}
+
+func (d *Dir) Active(engine string) (Ref, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	b, ok := d.active[engine]
+	if !ok {
+		return Ref{}, false
+	}
+	ref := Ref{engine, b}
+	if _, ok := d.pkgs[ref]; !ok {
+		return Ref{}, false
+	}
+	return ref, true
+}
+
+func (d *Dir) SetActive(ref Ref) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.setActiveLocked(ref)
+}
+
+func (d *Dir) setActiveLocked(ref Ref) error {
+	if _, ok := d.pkgs[ref]; !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, ref)
+	}
+	next := make(map[string]string, len(d.active)+1)
+	for k, v := range d.active {
+		next[k] = v
+	}
+	next[ref.Engine] = ref.Build
+	if err := d.writeActive(next); err != nil {
+		return err
+	}
+	d.active = next
+	return nil
+}
+
+type activeDoc struct {
+	Active map[string]string `json:"active"`
+}
+
+func (d *Dir) readActive() (map[string]string, error) {
+	out := map[string]string{}
+	if d.root == "" {
+		return out, nil
+	}
+	b, err := os.ReadFile(filepath.Join(d.root, activeFile))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return out, nil
+		}
+		return out, err
+	}
+	var doc activeDoc
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return out, fmt.Errorf("unreadable, no build is active until it is fixed: %v", err)
+	}
+	for k, v := range doc.Active {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (d *Dir) writeActive(m map[string]string) error {
+	if d.root == "" {
+		return ErrNoRoot
+	}
+	b, err := json.MarshalIndent(activeDoc{Active: m}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(d.root, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(d.root, ".active-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(append(b, '\n'))
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		os.Remove(tmp.Name())
+		return errors.Join(werr, cerr)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(d.root, activeFile)); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// Open returns the file of a program package for a node platform, verified
+// against its listed size and sha256 (a file already hashed and not changed
+// since is not hashed again).
+func (d *Dir) Open(ref Ref, platform, path string) (io.ReadCloser, File, error) {
+	pkg, ok := d.Get(ref)
+	if !ok {
+		return nil, File{}, fmt.Errorf("%w: %s", ErrNotFound, ref)
+	}
+	files, ok := pkg.Platforms[platform]
+	if !ok {
+		return nil, File{}, fmt.Errorf("%w: %s on %q", ErrNoPlatform, ref, platform)
+	}
+	f, ok := findFile(files, path)
+	if !ok {
+		return nil, File{}, fmt.Errorf("%w: %s", ErrNoFile, path)
+	}
+	fh, err := d.openVerified(diskPath(d.pkgRoot(ref), "program", platform, f.Path), f)
+	if err != nil {
+		return nil, File{}, err
+	}
+	return fh, f, nil
+}
+
+func (d *Dir) ToolPath(ref Ref, platform, name string) (string, error) {
+	pkg, ok := d.Get(ref)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrNotFound, ref)
+	}
+	files, ok := pkg.Tools[platform]
+	if !ok {
+		return "", fmt.Errorf("%w: %s has no tools for %q", ErrNoPlatform, ref, platform)
+	}
+	f, ok := findFile(files, name)
+	if !ok {
+		return "", fmt.Errorf("%w: tool %s", ErrNoFile, name)
+	}
+	dp := diskPath(d.pkgRoot(ref), "tool", platform, f.Path)
+	fh, err := d.openVerified(dp, f)
+	if err != nil {
+		return "", err
+	}
+	fh.Close()
+	return dp, nil
+}
+
+func (d *Dir) pkgRoot(ref Ref) string { return filepath.Join(d.root, ref.Engine, ref.Build) }
+
+func findFile(files []File, path string) (File, bool) {
+	for _, f := range files {
+		if f.Path == path {
+			return f, true
+		}
+	}
+	return File{}, false
+}
+
+// openVerified opens dp and checks the open handle against f, so the bytes
+// read afterwards are the bytes that were checked.
+func (d *Dir) openVerified(dp string, f File) (*os.File, error) {
+	if li, err := os.Lstat(dp); err != nil || !li.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is missing or not a regular file", ErrVerify, f.Path)
+	}
+	fh, err := os.Open(dp)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrVerify, f.Path, err)
+	}
+	st, err := fh.Stat()
+	if err != nil {
+		fh.Close()
+		return nil, fmt.Errorf("%w: %s: %v", ErrVerify, f.Path, err)
+	}
+	if st.Size() != f.Size {
+		fh.Close()
+		return nil, fmt.Errorf("%w: %s is %d bytes, listed as %d", ErrVerify, f.Path, st.Size(), f.Size)
+	}
+	s, seen := d.stampOf(dp)
+	if seen && s.size == st.Size() && s.mod.Equal(st.ModTime()) && s.sha == f.SHA256 {
+		return fh, nil
+	}
+	got, _, err := hashReader(fh)
+	if err == nil && got != f.SHA256 {
+		err = fmt.Errorf("sha256 %s, listed as %s", got, f.SHA256)
+	}
+	if err != nil {
+		fh.Close()
+		return nil, fmt.Errorf("%w: %s: %v", ErrVerify, f.Path, err)
+	}
+	if _, err := fh.Seek(0, io.SeekStart); err != nil {
+		fh.Close()
+		return nil, err
+	}
+	d.setStamp(dp, verifiedStamp{st.Size(), st.ModTime(), f.SHA256})
+	return fh, nil
+}
+
+func (d *Dir) stampOf(dp string) (verifiedStamp, bool) {
+	d.vmu.Lock()
+	defer d.vmu.Unlock()
+	s, ok := d.verified[dp]
+	return s, ok
+}
+
+func (d *Dir) setStamp(dp string, s verifiedStamp) {
+	d.vmu.Lock()
+	defer d.vmu.Unlock()
+	d.verified[dp] = s
+}
+
+func clonePackage(p Package) Package {
+	c := p
+	c.Platforms = cloneFiles(p.Platforms)
+	c.Tools = cloneFiles(p.Tools)
+	c.Lib = make(map[string][]byte, len(p.Lib))
+	for k, v := range p.Lib {
+		c.Lib[k] = append([]byte(nil), v...)
+	}
+	return c
+}
+
+func cloneFiles(m map[string][]File) map[string][]File {
+	c := make(map[string][]File, len(m))
+	for k, v := range m {
+		c[k] = append([]File(nil), v...)
+	}
+	return c
+}

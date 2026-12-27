@@ -1,0 +1,131 @@
+#!/bin/sh
+# potluck-agent-downgrade - put an older potluck-agent binary back on a bare
+# node (a machine with the systemd unit potluck-agent.service written by
+# potluck-agent-setup --bare). Run as root, on the node. Agents never
+# downgrade by themselves: an agent newer than the scheduler is refused
+# potluck_too_old and waits (agent contract 5.1, 5.4).
+#
+#   potluck-agent-downgrade [--dry-run] --binary FILE --release REL
+#       [--sha256 HEX] [--set-potluck IP:PORT]
+#       [--bin PATH] [--state-dir DIR] [--unit NAME] [--unit-file PATH]
+#
+#   --binary FILE    the agent binary to put back, for example the scheduler
+#                    machine's programs/<REL>/agent/potluck-agent-linux-amd64
+#                    copied to the node (scp), or the scheduler's
+#                    GET /api/agents/binary/<REL>/linux-amd64 saved to a file
+#   --release REL    the release FILE must report ("FILE version"); refused
+#                    otherwise
+#   --sha256 HEX     also check FILE's sha256 (from programs/<REL>/agent/SHA256SUMS)
+#   --set-potluck    rewrite --potluck in the unit file (a canary node that was
+#                    pointed at another scheduler goes back to live)
+#   --bin            the installed binary (default /usr/local/bin/potluck-agent)
+#   --state-dir      the agent's --state-dir (default /run/potluck)
+#   --unit           the unit (default potluck-agent.service)
+#   --unit-file      its file (default /etc/systemd/system/<unit>)
+#   --dry-run        run only the checks (they read) and PRINT every command
+#                    that would change something; nothing is stopped, copied,
+#                    removed, edited or started. DRY_RUN=1 does the same.
+#
+# What it does: refuses while a launch unit (potluck-launch-*) is active, or
+# when the unit is the starter's transient unit (a RAM-only node: there the
+# way back is "systemctl stop potluck-agent.service; rm -rf /dev/shm/potluck;
+# sh <the starter>", or a reboot, which fetches the agent the scheduler
+# serves). Then: stop the unit, keep the running binary as
+# <bin>.pre-downgrade, install FILE as <bin>, remove the update-attempt files
+# (<state-dir>/update-attempt and <bin>.update-attempt: otherwise a later
+# upgrade to the same binary would be skipped as "tried before"), rewrite
+# --potluck when asked, start the unit and print the release it runs.
+#
+# The way forward again: nothing by hand. The agent fetches the served agent
+# itself when the scheduler is upgraded again (5.4).
+#
+# TEST HOOK, used ONLY by deploy/agent/downgrade_test.go and the container
+# test: POTLUCK_DOWNGRADE_TEST=1 skips the root check. Never set it on a node.
+set -u
+
+SELF=potluck-agent-downgrade
+DRY=${DRY_RUN:-0}
+FILE=""; WANT=""; SUM=""; NEWP=""
+BIN=/usr/local/bin/potluck-agent; STATE=/run/potluck; UNIT=potluck-agent.service; UNIT_FILE=""
+
+die() { echo "$SELF: $*" >&2; exit 1; }
+need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
+while [ $# -gt 0 ]; do
+	case $1 in
+		--dry-run) DRY=1; shift ;;
+		--binary) need "$@"; FILE=$2; shift 2 ;;
+		--release) need "$@"; WANT=$2; shift 2 ;;
+		--sha256) need "$@"; SUM=$2; shift 2 ;;
+		--set-potluck) need "$@"; NEWP=$2; shift 2 ;;
+		--bin) need "$@"; BIN=$2; shift 2 ;;
+		--state-dir) need "$@"; STATE=$2; shift 2 ;;
+		--unit) need "$@"; UNIT=$2; shift 2 ;;
+		--unit-file) need "$@"; UNIT_FILE=$2; shift 2 ;;
+		-h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+		*) die "unknown argument $1 (see --help)" ;;
+	esac
+done
+[ -n "$FILE" ] || die "--binary is required"
+[ -n "$WANT" ] || die "--release is required"
+[ -n "$UNIT_FILE" ] || UNIT_FILE=/etc/systemd/system/$UNIT
+case $NEWP in
+	""|*.*.*.*:*) ;;
+	*) die "--set-potluck wants <ipv4>:<port>, got $NEWP" ;;
+esac
+TAB=$(printf '\t')
+case "$WANT$NEWP$BIN$STATE$UNIT$UNIT_FILE" in
+	*" "*|*"$TAB"*|*\"*|*\'*|*\\*|*\$*|*\#*) die "values must not contain whitespace, quotes, backslash, \$ or #" ;;
+esac
+
+# run CMD...: a command that changes something; a dry run prints it.
+run() {
+	if [ "$DRY" = 1 ]; then echo "would run: $*"; return 0; fi
+	"$@" || die "failed: $*"
+}
+
+[ "$DRY" = 1 ] && echo "DRY RUN: checks run; every command that changes something is printed, not run"
+if [ "${POTLUCK_DOWNGRADE_TEST:-}" != 1 ] && [ "$(id -u)" != 0 ]; then
+	die "run as root"
+fi
+[ -f "$FILE" ] || die "no file $FILE"
+[ -x "$FILE" ] || [ "$DRY" = 1 ] || chmod 755 "$FILE" 2>/dev/null || die "$FILE is not executable"
+GOT=$("$FILE" version 2>/dev/null | head -1)
+[ "$GOT" = "$WANT" ] || die "$FILE reports release '$GOT', not $WANT: stop"
+echo "binary $FILE: release $GOT"
+if [ -n "$SUM" ]; then
+	set -- $(sha256sum "$FILE")
+	[ "$1" = "$SUM" ] || die "$FILE sha256 is $1, not $SUM: stop"
+	echo "sha256 ok"
+fi
+[ -f "$BIN" ] || die "no installed agent at $BIN (not a bare install?): stop"
+CUR=$("$BIN" version 2>/dev/null | head -1)
+echo "installed $BIN: release ${CUR:-unknown}"
+[ "$(systemctl show -p Transient "$UNIT" 2>/dev/null)" = "Transient=yes" ] && \
+	die "$UNIT is the starter's transient unit (RAM-only node): stop the unit, rm -rf /dev/shm/potluck and run the starter, or reboot the node"
+[ -f "$UNIT_FILE" ] || die "no unit file $UNIT_FILE: stop"
+L=$(systemctl list-units --type=service --state=active --no-legend --plain 'potluck-launch-*' 2>/dev/null)
+[ -z "$L" ] || die "a launch runs ($L): end it from Potluck (or POST /reset) first: stop"
+if [ -n "$NEWP" ]; then
+	grep -q -- "--potluck [^ ]*" "$UNIT_FILE" || die "$UNIT_FILE has no --potluck argument: stop"
+	echo "unit --potluck now: $(grep -o -- '--potluck [^ ]*' "$UNIT_FILE" | head -1), after: --potluck $NEWP"
+fi
+
+date -u +"downgrade %FT%TZ $CUR -> $WANT"
+run systemctl stop "$UNIT"
+run cp -p "$BIN" "$BIN.pre-downgrade"
+run cp "$FILE" "$BIN.downgrade"
+run chmod 755 "$BIN.downgrade"
+run mv -f "$BIN.downgrade" "$BIN"
+run rm -f "$STATE/update-attempt" "$BIN.update-attempt"
+if [ -n "$NEWP" ]; then
+	run sed -i "s#--potluck [^ ]*#--potluck $NEWP#" "$UNIT_FILE"
+	run systemctl daemon-reload
+fi
+run systemctl start "$UNIT"
+if [ "$DRY" = 1 ]; then
+	echo "DRY RUN done: nothing was changed"
+	exit 0
+fi
+NOW=$("$BIN" version 2>/dev/null | head -1)
+[ "$NOW" = "$WANT" ] || die "after the install $BIN reports '$NOW', not $WANT"
+echo "done: $BIN is release $NOW ($(systemctl is-active "$UNIT" 2>/dev/null)); the old binary is $BIN.pre-downgrade"

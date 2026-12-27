@@ -2,6 +2,38 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.13 — the agent gains generic launches, engine sets and a container runner
+
+An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12: llama build `bec9b8e0e` (potluck-llama-v0.4.7, the 0.1.12 folder was refreshed to it with v116.5; `deploy/rpc-build.Dockerfile` pins the same commit). **0.1.13 changes no llama program**: `build.sh` copies the served 0.1.12 folder, changes only `agent/` and the `release` field of `release.json` (`builds.llama` stays `bec9b8e0e`, checked with jq), and checks every other file byte for byte; it prints the staged `builds.llama`, and `EXPECT_LLAMA=bec9b8e0e` makes it stop on any other. The agent and Potluck move to 0.1.13 together (agent contract 5.1).
+
+### What is new
+
+- **Generic launches** (contract 6.17): a launch with role `engine` runs one program from an engine set, or one container image, with arguments the scheduler builds from placeholders. The agent advertises `generic_launch` (and `container_launch` when the container runner is on) and reports `engine_sets` in its heartbeat.
+- **Engine sets** are fetched from the scheduler's engine store (`/api/pool/engines/...`), checked by sha256, and kept under an LRU budget (`--engine-budget-mib`, default 0, automatic: 8192 MiB on a disk, 1024 MiB when the sets are in RAM (`--ram-only`, or the programs folder on tmpfs/ramfs), where an idle set also leaves at once; `--engine-ports` for the port range, default 50100-50199). A port of the range that is bound on the node's address, on `0.0.0.0` or on the container publish address is skipped.
+- **The container runner**: off unless `--container-launch on`; drives the Docker Engine API over `--container-socket`. `shm_mib` in a launch sizes the container's `/dev/shm`; `--container-publish-ip <ip>` sets the address its port is published on. The model folder is bound from its path on the Docker host: a containerised agent maps its own path through its container's mounts (`/proc/self/mountinfo`), `--container-host-path-map INNER=OUTER` overrides, and a launch that needs models with no host path is refused `runtime_unsupported`. The key is written into the container as `/potluck-launch/key` (0444), not bind-mounted; `{key}` in container `args` is refused `bad_placeholder` (it would show in `docker inspect`). Containers carry `potluck.node=<id>`, and at start-up the agent removes its own node's labelled containers that no launch names (orphans after its state was lost); other nodes' containers are left alone.
+- **The model folder probe** (every 5 s) remembers the file it read and reads it again instead of walking the tree; after a walk finds no file, it reads only the top folder for a minute. Models in sub-folders still count.
+- **Probe and host device order** of the same release (contract 6.15, 6.16) stay as described there.
+
+### What does not change
+
+- **The llama programs** (`llama-server`, `rpc-server`, `llama-fit-params`, the exporters) are those of the served 0.1.12 folder, byte for byte. The agent starter is unchanged.
+- **No database change.** No setting changes meaning; the container runner and generic launches are off or unused until configured.
+- **Worker, host and probe launches** are identical (same checks, same command lines).
+
+### What changes without any setting
+
+- Every agent must be 0.1.13: 0.1.12 agents are refused with `agent_too_old` and update themselves (bare and RAM-only nodes download the served agent while idle; a Docker agent exits 75 and needs the image `potluck-agent:0.1.13-<sha>`). A 0.1.12 agent is accepted by no 0.1.13 Potluck, and a 0.1.13 agent by no 0.1.12 Potluck (`potluck_too_old`).
+- **The engine store routes** (`/api/pool/engines/...`) the agent fetches from come from a scheduler change that ships in an earlier release than this commit's agent, not from this one. An agent 0.1.13 under a scheduler without those routes simply never gets a generic launch: Potluck sends one only to an agent that advertises `generic_launch`, and the agent fetches nothing until a launch names a set.
+
+### What to do at the roll-out
+
+- Make `programs/0.1.13/` from the served `programs/0.1.12/` with `FROM_REL=0.1.12 deploy/scripts/release/build.sh <commit> <label> <base image>`: it copies the 0.1.12 folder, replaces only `agent/` (new agent, starter, `SHA256SUMS`), sets `"release": "0.1.13"` in `release.json` and checks every other file equals the 0.1.12 folder. Nothing is staged by hand.
+- Run `switch.sh` with the staged `0.1.13` folder: with no `programs/0.1.13/` yet it is added beside the others, and `programs/0.1.12/` stays untouched (the way back for the scheduler image, and the `release.json` that stored needs measured under 0.1.12 are trusted through).
+- Build `potluck-agent:0.1.13-<sha>` on both Docker agent nodes with `FROM_REL=0.1.12 docker-agent-update.sh` after the switch.
+- Before the real runs: `switch.sh --dry-run` (or `DRY_RUN=1`) on the scheduler machine checks the staged folder's sums and prints the override and every command it would run, changing nothing (exit 1 when a check fails); `docker-agent-update.sh --dry-run` on one Docker node runs only reads over ssh and prints the mkdir, the copy and the remote script.
+- Check: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release, programs_ready}'` shows 0.1.13 everywhere and `programs_ready: true`; `GET /api/system` shows `programs` served with release 0.1.13 and no error.
+- **The way back for a bare node** (0.1.13 to 0.1.12): agents never downgrade by themselves. `deploy/agent/potluck-agent-downgrade --binary <0.1.12 agent> --release 0.1.12 [--sha256 <sum>] [--set-potluck <0.1.12 Potluck>] [--dry-run]`, as root on the node: refuses while a launch unit is active, and on a RAM-only node's transient unit (it prints what to do there); stops the agent, keeps the current binary as `.pre-downgrade`, installs the given one, removes the `update-attempt` markers, starts it and checks its version. Tested in a container with a stand-in systemctl; not tested under real systemd or on a RAM-only root.
+
 ## 0.1.12 scheduler (v116.10) — engine package store and profile script runtime (not wired into loads)
 
 - Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.9 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.9 (f4f1967) plus #17. Nothing here changes how a model loads.

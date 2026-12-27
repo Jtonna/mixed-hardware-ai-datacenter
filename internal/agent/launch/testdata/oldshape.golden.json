@@ -1,0 +1,55 @@
+[
+  {
+    "Unit": "potluck-launch-ln-w",
+    "Path": "\u003croot\u003e/shm/programs/rpc-server",
+    "LogPath": "\u003croot\u003e/shm/launch/ln-w.log",
+    "ExitPath": "\u003croot\u003e/run/launch/ln-w.exit",
+    "Args": [
+      "--host",
+      "192.0.2.101",
+      "--port",
+      "50052",
+      "--model-dir",
+      "\u003croot\u003e/models",
+      "--threads",
+      "4"
+    ],
+    "Env": null,
+    "OOMScoreAdjust": 900,
+    "Container": false
+  },
+  {
+    "Unit": "potluck-launch-ln-h",
+    "Path": "\u003croot\u003e/shm/programs/llama-server",
+    "LogPath": "\u003croot\u003e/shm/launch/ln-h.log",
+    "ExitPath": "\u003croot\u003e/run/launch/ln-h.exit",
+    "Args": [
+      "--host",
+      "192.0.2.101",
+      "--port",
+      "50061",
+      "-m",
+      "\u003croot\u003e/models/m.gguf",
+      "-c",
+      "8192",
+      "--parallel",
+      "2",
+      "--rpc",
+      "192.0.2.50:50052",
+      "--device",
+      "Vulkan0,RPC0",
+      "--tensor-split",
+      "1,1",
+      "--api-key-file",
+      "\u003croot\u003e/run/launch/ln-h.key",
+      "-fa",
+      "on"
+    ],
+    "Env": [
+      "LLAMA_RPC_FILE_LOAD=1"
+    ],
+    "OOMScoreAdjust": 900,
+    "KeyFile": "abcdefghijklmnop1234\n",
+    "Container": false
+  }
+]

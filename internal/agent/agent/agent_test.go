@@ -136,7 +136,7 @@ func (p *fakePotluck) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte(`{"left":true}`))
 		}
-	case strings.HasPrefix(r.URL.Path, agentproto.PathProgramsPrefix):
+	case strings.HasPrefix(r.URL.Path, agentproto.PathProgramsPrefix), strings.HasPrefix(r.URL.Path, "/api/pool/engines/"):
 		b, ok := p.files[r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)

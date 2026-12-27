@@ -6,6 +6,8 @@
 //	              [--install bare|docker] [--name LABEL]
 //	              [--data-dir DIR] [--state-dir DIR] [--models-dir DIR]
 //	              [--logs on|off] [--log-buffer-mib N] [--journal-dir DIR]
+//	              [--engine-budget-mib N] [--engine-ports MIN-MAX]
+//	              [--container-launch on|off] [--container-socket PATH] [--container-mem-margin-mib N] [--container-publish-ip IP]
 //	potluck-agent id --potluck <addr:port>   print the node id and exit
 //	potluck-agent version                   print the release and exit
 //	potluck-agent probe-read <dir>          (internal) one share probe
@@ -44,7 +46,7 @@ import (
 )
 
 // Release is the agent's release (agentproto.Release); it can be set at
-// build time with -ldflags "-X main.Release=0.1.12".
+// build time with -ldflags "-X main.Release=0.1.13".
 var Release = agentproto.Release
 
 func main() {
@@ -55,14 +57,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case modelsrc.ProbeCommand:
-			if len(args) != 2 {
-				fmt.Fprintln(stderr, "usage: potluck-agent probe-read <dir>")
+			hint, shallow, ok := "", false, len(args) >= 2
+			for i := 2; ok && i < len(args); i++ {
+				switch {
+				case args[i] == "--hint" && i+1 < len(args):
+					hint = args[i+1]
+					i++
+				case args[i] == "--shallow":
+					shallow = true
+				default:
+					ok = false
+				}
+			}
+			if !ok {
+				fmt.Fprintln(stderr, "usage: potluck-agent probe-read <dir> [--hint <file>] [--shallow]")
 				return 2
 			}
-			if err := modelsrc.ProbeRead(args[1]); err != nil {
+			read, err := modelsrc.ProbeReadWith(args[1], hint, shallow)
+			if err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
 			}
+			fmt.Fprintln(stdout, read)
 			return 0
 		case "version":
 			fmt.Fprintln(stdout, Release)
@@ -120,7 +136,8 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.SetOutput(stderr)
 	var o agent.Options
 	var allow multiFlag
-	var source, logs string
+	var hostMap multiFlag
+	var source, logs, enginePorts, containerLaunch string
 	var bufMiB int
 	host, _ := os.Hostname()
 	fs.StringVar(&o.Potluck, "potluck", "", "Potluck address <ip>:<port> (required)")
@@ -141,8 +158,50 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.IntVar(&bufMiB, "log-buffer-mib", 8, "RAM for log lines not yet shipped; the oldest go first when it is full")
 	fs.StringVar(&o.BusyFile, "busy-file", "auto", "file that exists while a launch runs, for other software on the node (auto: "+busyfile.DefaultPath+" on a bare Linux install, else none; off: none)")
 	fs.StringVar(&o.JournalDir, "journal-dir", "", "a journal folder to ship (Docker install: the host's journal, mounted read-only); a bare install ships its own journal")
+	fs.Int64Var(&o.EngineBudgetMiB, "engine-budget-mib", 0, fmt.Sprintf("MiB of engine sets kept under the program folder; the least recently used go first, never one in use (0: %d on a disk, %d when the folder is in RAM: --ram-only or tmpfs, where a set is also removed once no launch uses it)", agent.DefaultEngineBudgetMiB, agent.DefaultRAMEngineBudgetMiB))
+	fs.StringVar(&enginePorts, "engine-ports", fmt.Sprintf("%d-%d", launch.DefaultEnginePortMin, launch.DefaultEnginePortMax), "ports a generic launch without a port of its own is given, MIN-MAX")
+	fs.StringVar(&containerLaunch, "container-launch", "off", "on or off: run generic launches of runtime container on the machine's container engine (advertised only while its socket answers)")
+	fs.StringVar(&o.ContainerSocket, "container-socket", runner.DefaultDockerSocket, "the container engine's socket (Docker HTTP API)")
+	fs.Int64Var(&o.ContainerMemMarginMiB, "container-mem-margin-mib", launch.DefaultContainerMemMarginMiB, "added to a container launch's expect_ram_mib for its hard memory limit")
+	fs.StringVar(&o.ContainerPublishIP, "container-publish-ip", "", "address a container launch publishes its port on (default: the node's own address; Docker Desktop needs 0.0.0.0 or 127.0.0.1)")
+	fs.Var(&hostMap, "container-host-path-map", "INNER=OUTER: a path of the agent's own container (INNER) is OUTER on the container engine's machine, for the model folder a container launch is given (repeatable; default: read from the agent's own container's mounts; outside a container a path is its own)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	for _, s := range hostMap {
+		p, err := runner.ParsePathPair(s)
+		if err != nil {
+			return o, fmt.Errorf("--container-host-path-map %w", err)
+		}
+		o.ContainerHostPathMap = append(o.ContainerHostPathMap, p)
+	}
+	if o.ContainerPublishIP != "" {
+		if _, err := netip.ParseAddr(o.ContainerPublishIP); err != nil {
+			return o, fmt.Errorf("--container-publish-ip %q: want an IP address", o.ContainerPublishIP)
+		}
+	}
+	switch containerLaunch {
+	case "on":
+		o.ContainerLaunch = true
+	case "off":
+	default:
+		return o, fmt.Errorf("--container-launch %q: want on or off", containerLaunch)
+	}
+	if o.EngineBudgetMiB < 0 {
+		return o, errors.New("--engine-budget-mib must not be negative (0: the default)")
+	}
+	if o.ContainerMemMarginMiB <= 0 {
+		return o, errors.New("--container-mem-margin-mib must be positive")
+	}
+	if lo, hi, ok := strings.Cut(enginePorts, "-"); ok {
+		a, err1 := strconv.Atoi(strings.TrimSpace(lo))
+		b, err2 := strconv.Atoi(strings.TrimSpace(hi))
+		if err1 != nil || err2 != nil || a <= 1024 || b > 65535 || a > b {
+			return o, fmt.Errorf("--engine-ports %q: want MIN-MAX above 1024", enginePorts)
+		}
+		o.EnginePortMin, o.EnginePortMax = a, b
+	} else {
+		return o, fmt.Errorf("--engine-ports %q: want MIN-MAX", enginePorts)
 	}
 	switch logs {
 	case "on":
@@ -323,10 +382,10 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	a, err = agent.New(opt, agent.Deps{
 		Clock: clock, Runner: rn, Mem: osx.MemInfoFile{}, Sockets: osx.ProcNetSockets{}, Procs: osx.ProcFS{},
 		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine},
-		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: modelsrc.ExecProber{Exe: exe},
+		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: &modelsrc.ExecProber{Exe: exe},
 		DiskFree: osx.StatfsFree, HostHealthy: hostHealthy, ReadChars: osx.ProcFS{}.ReadChars, Updater: upd, HTTP: httpc, Logger: log,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
-		Systemd: sysd, FileCache: filecache.Default(),
+		Systemd: sysd, FileCache: filecache.Default(), ContainerEngine: containerEngine(opt),
 	})
 	if err != nil {
 		log.Error("start", "err", err)
@@ -343,6 +402,15 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	a.Run(ctx)
 	log.Info(stoppedMessage(rn.Survives()))
 	return 0
+}
+
+// containerEngine is the Docker HTTP API on --container-socket when
+// --container-launch is on, else none.
+func containerEngine(o agent.Options) runner.ContainerEngine {
+	if !o.ContainerLaunch {
+		return nil
+	}
+	return runner.NewDockerEngine(o.ContainerSocket)
 }
 
 // stoppedMessage is the agent's last log line. A launch outlives the agent

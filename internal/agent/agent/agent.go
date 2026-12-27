@@ -22,10 +22,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/busyfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/devices"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/enginesets"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/exporters"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
@@ -90,7 +92,41 @@ type Options struct {
 	// busyfile.DefaultPath on a bare Linux install); "" writes none. The
 	// state is tracked and shown in GET /status either way.
 	BusyFile string
+
+	// Generic launches (agent contract 6.17, release 0.1.13).
+	// EngineBudgetMiB bounds the engine sets held under the program folder
+	// (0: DefaultEngineBudgetMiB, or DefaultRAMEngineBudgetMiB when the
+	// engines folder is in RAM: --ram-only or a tmpfs/ramfs). EnginePortMin and EnginePortMax are the
+	// ports a launch with port 0 gets (0: the launch package's defaults).
+	// ContainerLaunch turns the container runtime on (off by default); it
+	// is advertised only while the container engine answers.
+	// ContainerMemMarginMiB is added to expect_ram_mib for a container's
+	// memory limit (0: the launch package's default).
+	EngineBudgetMiB              int64
+	EnginePortMin, EnginePortMax int
+	ContainerLaunch              bool
+	ContainerSocket              string // --container-socket (main builds the engine)
+	ContainerMemMarginMiB        int64
+	// ContainerPublishIP is the address a container launch publishes its
+	// port on (--container-publish-ip). Empty: the node's own address.
+	ContainerPublishIP string
+	// ContainerHostPathMap are explicit translations of the agent's paths
+	// into the container engine machine's paths (--container-host-path-map
+	// inner=outer); they come before what the agent reads of its own mounts.
+	ContainerHostPathMap []runner.PathPair
 }
+
+// DefaultEngineBudgetMiB is the default byte budget of the engine sets on a
+// disk.
+const DefaultEngineBudgetMiB = 8192
+
+// DefaultRAMEngineBudgetMiB is the default budget when the engines folder is
+// in RAM (a RAM-only node, or a tmpfs or ramfs program folder): every byte
+// there is memory a model needs. 1024 MiB holds a Vulkan engine set (tens
+// to a few hundred MiB) with room; a CUDA set (sd.cpp CUDA measured 1.66 GB)
+// is refused unless --engine-budget-mib raises it. In RAM a set is also
+// removed as soon as no launch uses it.
+const DefaultRAMEngineBudgetMiB = 1024
 
 // LeaveMarkerPath is the marker the uninstall writes and the starter checks
 // (deploy/agent: $ETC_DIR/disabled).
@@ -146,6 +182,18 @@ type Deps struct {
 	// FileCache does the page cache calls of POST /cache/evict (6.13); nil:
 	// the agent does not serve it and does not advertise file_cache_evict.
 	FileCache filecache.Sys
+	// RAMBacked reports whether a folder is on tmpfs or ramfs (nil:
+	// osx.RAMBacked).
+	RAMBacked func(path string) (bool, error)
+	// ContainerEngine is the container engine of the container runtime
+	// (6.17), used only with Options.ContainerLaunch; nil: none.
+	ContainerEngine runner.ContainerEngine
+	// HostPaths translates paths for container launches; nil: built from
+	// Options.ContainerHostPathMap and the agent's own container's mounts.
+	HostPaths *runner.HostPaths
+	// HTTPHealthy asks a generic launch's health path with the launch's key
+	// (nil: a plain GET with the key).
+	HTTPHealthy func(ctx context.Context, url, key string) bool
 
 	// Central logging (CR-10). LogsHTTP is the log sender's own client (nil:
 	// its own default). Journal starts the journal follower (nil:
@@ -231,6 +279,14 @@ type Agent struct {
 	// launchTail follows launch output; its starting point is taken when the
 	// re-adoption is done, before anything waiting for it goes on.
 	launchTail *logship.LaunchTail
+	// Engines are the node's engine sets (6.17). Container is the container
+	// runner (nil unless Options.ContainerLaunch and a container engine);
+	// containerOK says whether the engine answered at the last check.
+	Engines          *enginesets.Store
+	Container        *runner.Container
+	containerOK      atomic.Bool
+	containerChecked atomic.Bool
+	containerSwept   atomic.Bool // the start-up sweep of orphan containers is done
 
 	mu          sync.Mutex
 	ident       identity.Identity
@@ -352,15 +408,70 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		OnReachable:  func() { a.mark(agentproto.StartupMarkShareMounted) },
 		LaunchExists: func() bool { return a.Launch.CurrentID() != nil }})
 
+	// Engine sets in RAM (a RAM-only node, or a program folder on tmpfs):
+	// a small budget, the free-memory check before a fetch, and no set kept
+	// once no launch uses it.
+	enginesRoot := filepath.Join(progRoot, programs.EnginesDir)
+	ramBacked := deps.RAMBacked
+	if ramBacked == nil {
+		ramBacked = osx.RAMBacked
+	}
+	inRAM := opt.RAMOnly
+	if !inRAM {
+		if ok, err := ramBacked(enginesRoot); err == nil && ok {
+			inRAM = true
+		}
+	}
+	budget := opt.EngineBudgetMiB
+	if budget == 0 {
+		budget = DefaultEngineBudgetMiB
+		if inRAM {
+			budget = DefaultRAMEngineBudgetMiB
+		}
+	}
+	if inRAM {
+		deps.Logger.Info("engine sets are kept in RAM: small budget, removed when no launch uses them", "budget_mib", budget, "folder", enginesRoot)
+	}
+	floor := opt.WatchdogFloorMiB
+	if floor == 0 {
+		floor = 1000
+	}
+	a.Engines = enginesets.New(enginesets.Config{Root: enginesRoot, BaseURL: a.base, EvictIdle: inRAM,
+		Platform:    func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.platform },
+		BudgetBytes: budget << 20, RAMOnly: inRAM, FloorMiB: floor, DiskFree: deps.DiskFree, Logger: deps.Logger,
+		MemAvailableMiB: func() (int64, error) {
+			mi, err := deps.Mem.MemInfo()
+			return mi.AvailableMiB, err
+		}})
+	var ctr runner.Runner
+	var hostPath func(context.Context, string) (string, error)
+	if opt.ContainerLaunch && deps.ContainerEngine != nil {
+		a.Container = runner.NewContainer(deps.ContainerEngine, false, deps.Logger)
+		ctr = a.Container
+		hp := deps.HostPaths
+		if hp == nil {
+			hp = &runner.HostPaths{Map: opt.ContainerHostPathMap,
+				InContainer: opt.Install == agentproto.InstallDocker || runner.InDockerContainer()}
+			if mr, ok := deps.ContainerEngine.(interface {
+				Mounts(context.Context, string) ([]runner.MountPoint, error)
+			}); ok {
+				hp.Mounts = mr.Mounts
+			}
+		}
+		hostPath = hp.HostPath
+	}
+
 	a.Launch = launch.New(launch.Config{
 		StateDir: opt.StateDir, LogDir: filepath.Join(opt.DataDir, "launch"), ProgramRoot: progRoot,
 		ModelDir: opt.ModelsDir, PushOnly: opt.ModelSource.Kind == modelsrc.KindPush, LibraryPath: opt.LDLibraryPath,
 		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
 		WorkerPort: deps.WorkerPort, HostPort: deps.HostPort,
+		EnginePortMin: opt.EnginePortMin, EnginePortMax: opt.EnginePortMax, ContainerMemMarginMiB: opt.ContainerMemMarginMiB, ContainerPublishIP: opt.ContainerPublishIP,
 	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
 		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
 		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,
-		OnExit: func(agentproto.LaunchState) { a.afterLaunchExit() }})
+		OnExit:  func(agentproto.LaunchState) { a.afterLaunchExit() },
+		Engines: a.Engines, Container: ctr, ContainerUsable: a.containerOK.Load, HTTPHealthy: deps.HTTPHealthy, HostPath: hostPath})
 	probePort, probeLife := deps.ProbePort, deps.ProbeMaxLife
 	if probePort == 0 {
 		probePort = agentproto.PortProbe
@@ -534,6 +645,9 @@ func (a *Agent) ResolveIdentity() error {
 	// Both managers start programs with --host <node address>: the probe's
 	// rpc-server too, or it starts with an empty --host and exits (6.16).
 	a.Launch.SetBindAddr(id.Addr)
+	if a.Container != nil {
+		a.Container.SetNode(id.ID) // LabelNode: this node's containers only
+	}
 	if a.Probe != nil {
 		a.Probe.SetBindAddr(id.Addr)
 	}
@@ -544,6 +658,11 @@ func (a *Agent) ResolveIdentity() error {
 func (a *Agent) Prepare(ctx context.Context) error {
 	if _, err := a.Programs.Prepare(); err != nil {
 		return fmt.Errorf("program folder: %w", err)
+	}
+	// Engine sets: *.part folders go, held sets are checked again. A
+	// failure here only leaves the sets to be fetched again.
+	if err := a.Engines.Prepare(); err != nil {
+		a.log.Warn("engine sets folder", "err", err)
 	}
 	return nil
 }
@@ -879,6 +998,10 @@ func (a *Agent) RegisterRequest() agentproto.RegisterRequest {
 		req.Capabilities = append(req.Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	}
 	req.Capabilities = append(req.Capabilities, agentproto.CapProbe) // 6.16
+	req.Capabilities = append(req.Capabilities, agentproto.CapGenericLaunch)
+	if a.checkContainer() {
+		req.Capabilities = append(req.Capabilities, agentproto.CapContainerLaunch)
+	}
 	for _, g := range gpus {
 		req.GPUs = append(req.GPUs, g.GPU)
 	}
@@ -1241,7 +1364,70 @@ func (a *Agent) Heartbeat() agentproto.Heartbeat {
 		hb.Logs = a.Ship.Figures() // nil while nothing is shipped
 	}
 	hb.Startup = a.Start.ForHeartbeat() // nil once Potluck has every mark
+	if sets := a.Engines.Sets(); len(sets) > 0 {
+		hb.EngineSets = sets
+	}
 	return hb
+}
+
+// checkContainer asks the container engine whether it answers (and has
+// the Nvidia runtime) and records the answer: container_launch is
+// advertised, and container launches taken, only while it does.
+func (a *Agent) checkContainer() bool {
+	if a.Container == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := a.Container.Engine.Ping(ctx); err != nil {
+		if a.containerOK.Swap(false) || !a.containerChecked.Swap(true) {
+			a.log.Warn("container engine does not answer; container_launch is not advertised", "err", err)
+		}
+		return false
+	}
+	nv, err := a.Container.Engine.HasNvidiaRuntime(ctx)
+	if err != nil {
+		a.log.Warn("container engine info", "err", err)
+	}
+	a.Container.SetNvidia(nv)
+	if !a.containerOK.Swap(true) {
+		a.log.Info("container engine answers; container_launch is advertised", "nvidia", nv)
+	}
+	a.containerChecked.Store(true)
+	a.sweepContainers()
+	return true
+}
+
+// sweepContainers removes, once, this node's engine containers that no
+// launch names (runner.Container.Sweep): after the re-adoption, with the node
+// id known and the engine answering. A containerised agent loses its state
+// dir at an update or rollback, so its running engine container would keep
+// its GPU, memory and port with nobody watching it.
+func (a *Agent) sweepContainers() {
+	if a.Container == nil || a.containerSwept.Load() || !a.launchRecovered() {
+		return
+	}
+	a.mu.Lock()
+	known := a.identOK
+	a.mu.Unlock()
+	if !known {
+		return
+	}
+	keep := ""
+	if id := a.Launch.CurrentID(); id != nil {
+		keep = agentproto.LaunchUnitPrefix + *id
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	removed, err := a.Container.Sweep(ctx, keep)
+	if err != nil {
+		a.log.Warn("orphan container sweep", "err", err, "removed", removed)
+		return
+	}
+	a.containerSwept.Store(true)
+	if len(removed) > 0 {
+		a.log.Warn("orphan engine containers removed at start", "units", removed)
+	}
 }
 
 // heartbeatLoop sends heartbeats until Potluck asks for a new registration

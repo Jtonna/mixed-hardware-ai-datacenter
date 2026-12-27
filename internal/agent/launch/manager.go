@@ -87,6 +87,17 @@ type Config struct {
 	WorkerProbeTimeout time.Duration // default 5s
 	PortCloseWait      time.Duration // after exit, wait at most this for the port to close; default 10s
 	LogCap             int64
+
+	// Generic launches (generic.go, 6.17). EnginePortMin..EnginePortMax is
+	// the range a launch with port 0 is given a port from (default
+	// DefaultEnginePortMin..DefaultEnginePortMax). ContainerMemMarginMiB is
+	// added to expect_ram_mib for a container's hard memory limit (default
+	// DefaultContainerMemMarginMiB).
+	EnginePortMin, EnginePortMax int
+	ContainerMemMarginMiB        int64
+	// ContainerPublishIP is the address a container launch publishes its
+	// port on; empty: the node's own address (BindAddr).
+	ContainerPublishIP string
 }
 
 // Deps are the OS boundaries the manager uses.
@@ -116,6 +127,21 @@ type Deps struct {
 	OnExit func(st agentproto.LaunchState)
 	// OnError records the agent's last_error (6.9).
 	OnError func(msg string)
+
+	// Generic launches (generic.go). Engines holds the engine sets (nil:
+	// every generic launch is refused engine_not_held). Container runs
+	// runtime container (nil: refused runtime_unsupported). HTTPHealthy
+	// asks a generic launch's health path with the launch's key (nil: a
+	// plain HTTP GET with the key, HTTPHealthy).
+	Engines     EngineSets
+	Container   runner.Runner
+	HTTPHealthy func(ctx context.Context, url, key string) bool
+	// ContainerUsable says whether the container engine answered at its
+	// last check (nil: always, when Container is set).
+	ContainerUsable func() bool
+	// HostPath turns an agent path into the container engine's path of it
+	// (runner.HostPaths); nil: the same path.
+	HostPath func(ctx context.Context, p string) (string, error)
 }
 
 // record is the persisted part of a launch (StateDir/launch/<id>.json).
@@ -148,6 +174,13 @@ type record struct {
 	ModelBytes int64 `json:"model_bytes,omitempty"`
 	// KeyPath is a host's api key file (never the key); removed at exit.
 	KeyPath string `json:"key_path,omitempty"`
+	// Generic launches (generic.go): the runner that runs it ("" the
+	// manager's own; "container"), the engine set it runs from and its
+	// health path.
+	Runner      string `json:"runner,omitempty"`
+	Engine      string `json:"engine,omitempty"`
+	EngineBuild string `json:"engine_build,omitempty"`
+	HealthPath  string `json:"health_path,omitempty"`
 }
 
 // writeKey writes a host launch's api key to path, readable by root only.
@@ -202,6 +235,7 @@ type launchRun struct {
 	exitAt     time.Duration
 	exit       *agentproto.ExitInfo
 	load       *agentproto.LoadProgress
+	holdsSet   bool // a generic launch's engine set is marked in use
 }
 
 // Manager runs launches. Create with New, then call Recover once and Run.
@@ -251,6 +285,12 @@ func New(cfg Config, deps Deps) *Manager {
 	}
 	if cfg.WatchdogFloorMiB == 0 {
 		cfg.WatchdogFloorMiB = 1000
+	}
+	if cfg.EnginePortMin == 0 && cfg.EnginePortMax == 0 {
+		cfg.EnginePortMin, cfg.EnginePortMax = DefaultEnginePortMin, DefaultEnginePortMax
+	}
+	if cfg.ContainerMemMarginMiB == 0 {
+		cfg.ContainerMemMarginMiB = DefaultContainerMemMarginMiB
 	}
 	l := deps.Logger
 	if l == nil {
@@ -479,6 +519,8 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 		if h.ExpectMiB < 0 {
 			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "expect_mib must not be negative")
 		}
+	case agentproto.RoleEngine:
+		return m.startGeneric(ctx, req) // generic.go
 	default:
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role must be worker or host")
 	}
@@ -984,9 +1026,9 @@ func (m *Manager) killLocked(r *launchRun, now time.Duration) {
 	}
 	r.killBusy, r.killNext = true, now+m.cfg.KillRetry
 	r.killTries++
-	n, id, unit := r.killTries, r.rec.LaunchID, r.rec.Unit
+	n, id, unit, rn := r.killTries, r.rec.LaunchID, r.rec.Unit, m.runnerFor(r.rec)
 	go func() {
-		if n > 1 && m.unitGone(p, unit) {
+		if n > 1 && m.unitGone(rn, p, unit) {
 			m.log.Debug("kill: the unit is gone; no further attempt", "launch_id", id, "attempts", n-1)
 			m.mu.Lock()
 			r.killBusy, r.killTries = false, n-1
@@ -994,7 +1036,7 @@ func (m *Manager) killLocked(r *launchRun, now time.Duration) {
 			m.mu.Unlock()
 			return
 		}
-		how, err := m.killStep(n, p, unit)
+		how, err := m.killStep(rn, n, p, unit)
 		if err != nil {
 			m.log.Error("kill attempt failed", "launch_id", id, "attempt", n, "how", how, "err", err)
 		} else {
@@ -1012,13 +1054,13 @@ func (m *Manager) killLocked(r *launchRun, now time.Duration) {
 // unitGone reports whether the launch's unit no longer exists: its process
 // was seen gone, or the runner no longer lists it. An error of the listing
 // is not taken as gone.
-func (m *Manager) unitGone(p runner.Proc, unit string) bool {
+func (m *Manager) unitGone(rn runner.Runner, p runner.Proc, unit string) bool {
 	if procGone(p) {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	units, err := m.deps.Runner.List(ctx, unit)
+	units, err := rn.List(ctx, unit)
 	if err != nil {
 		return false
 	}
@@ -1031,7 +1073,7 @@ func (m *Manager) unitGone(p runner.Proc, unit string) bool {
 }
 
 // killStep runs attempt n of the kill escalation.
-func (m *Manager) killStep(n int, p runner.Proc, unit string) (string, error) {
+func (m *Manager) killStep(rn runner.Runner, n int, p runner.Proc, unit string) (string, error) {
 	direct := func() (string, error) {
 		k := m.killUnitProcs(unit)
 		if k == 0 {
@@ -1045,7 +1087,7 @@ func (m *Manager) killStep(n int, p runner.Proc, unit string) (string, error) {
 	case 2:
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		return "stop of the unit", m.deps.Runner.Stop(ctx, unit)
+		return "stop of the unit", rn.Stop(ctx, unit)
 	case 3:
 		return direct()
 	}
@@ -1119,12 +1161,16 @@ func (m *Manager) Reset(ctx context.Context) agentproto.ResetAnswer {
 		ans.Killed = append(ans.Killed, agentproto.KilledProcess{PID: curPID, Unit: r.rec.Unit, LaunchID: r.rec.LaunchID})
 	}
 	m.mu.Unlock()
-	if units, err := m.deps.Runner.List(ctx, agentproto.LaunchUnitPrefix); err == nil {
+	for _, rn := range m.runners() {
+		units, err := rn.List(ctx, agentproto.LaunchUnitPrefix)
+		if err != nil {
+			continue
+		}
 		for _, u := range units {
 			if u == curUnit {
 				continue
 			}
-			if p, err := m.deps.Runner.Adopt(ctx, u, ""); err == nil && p != nil {
+			if p, err := rn.Adopt(ctx, u, ""); err == nil && p != nil {
 				_ = p.Signal(osx.SigKill)
 				ans.Killed = append(ans.Killed, agentproto.KilledProcess{PID: p.PID(), Unit: u, LaunchID: strings.TrimPrefix(u, agentproto.LaunchUnitPrefix)})
 			}
@@ -1251,6 +1297,7 @@ func (m *Manager) tick(ctx context.Context) {
 	state, role, port, proc := r.state, r.rec.Role, r.rec.Port, r.proc
 	started := r.scan.started
 	modelBytes := r.rec.ModelBytes
+	healthPath, keyPath := r.rec.HealthPath, r.rec.KeyPath
 	m.mu.Unlock()
 
 	// A host's own read of the model file (6.3 load.bytes_loaded): the
@@ -1294,6 +1341,8 @@ func (m *Manager) tick(ctx context.Context) {
 		pctx, cancel := context.WithTimeout(ctx, time.Second)
 		if role == agentproto.RoleWorker {
 			ready = started && m.deps.Probe(pctx, addr) == nil
+		} else if role == agentproto.RoleEngine {
+			ready = m.engineReady(pctx, addr, healthPath, keyPath)
 		} else if m.deps.HostHealthy != nil {
 			ready = m.deps.HostHealthy(pctx, addr)
 		}
@@ -1349,7 +1398,7 @@ func (m *Manager) tick(ctx context.Context) {
 		return
 	}
 	reason, msg := decideExit(r.rec.Role, r.rec.Cause, r.rec.CauseMsg, &r.scan, r.everReady, r.scan.began() || r.clientSeen, exit.Signal, func() bool {
-		return proc != nil && m.deps.KLog != nil && m.deps.KLog.OOMKilled(proc.PID())
+		return exit.OOM || (proc != nil && m.deps.KLog != nil && m.deps.KLog.OOMKilled(proc.PID()))
 	})
 	m.finishLocked(r, exit, reason, msg)
 	m.mu.Unlock()
@@ -1434,6 +1483,7 @@ func (m *Manager) finishLocked(r *launchRun, exit runner.Exit, reason, msg strin
 	r.rec.LoadFinal = r.load
 	os.Remove(r.rec.LeasePath)
 	removeKey(r.rec) // the launch has gone: its key is of no use to anyone
+	m.releaseSetLocked(r)
 	m.persist(r)
 	m.log.Info("launch exited", "launch_id", r.rec.LaunchID, "reason", reason, "message", msg)
 	if text, abnormal := exitError(r.rec.LaunchID, ei); abnormal && m.deps.OnError != nil {
@@ -1519,7 +1569,8 @@ func (m *Manager) Recover(ctx context.Context) error {
 		m.removeFiles(old)
 	}
 	rec := recs[0]
-	if !m.deps.Runner.Survives() {
+	rn := m.runnerFor(rec)
+	if !rn.Survives() {
 		m.removeFiles(rec)
 		os.Remove(rec.LogPath)
 		return nil
@@ -1548,11 +1599,15 @@ func (m *Manager) Recover(ctx context.Context) error {
 			run.lowWater, run.memAvail = a, a
 		}
 	}
-	proc, err := m.deps.Runner.Adopt(ctx, rec.Unit, rec.ExitPath)
+	if la, ok := rn.(runner.LogAdopter); ok {
+		la.SetAdoptLog(rec.Unit, rec.LogPath)
+	}
+	proc, err := rn.Adopt(ctx, rec.Unit, rec.ExitPath)
 	if err != nil {
 		return err
 	}
 	run.proc = proc
+	m.holdSet(run)
 	if dl, ok := readLease(rec.LeasePath); ok {
 		run.deadline = dl
 	} else {

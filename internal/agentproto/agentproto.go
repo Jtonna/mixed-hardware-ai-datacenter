@@ -58,8 +58,14 @@ package agentproto
 // or wire changes. 0.1.12 is a programs release with a newer llama build
 // (potluck-llama-v0.3.0: 81fc5e87f, llama RPC protocol 11.0.0): correct output
 // for inkling2_loop models on Vulkan workers; no agent or wire changes, and
-// release numbers compare by number: 0.1.11 < 0.1.12.
-const Release = "0.1.12"
+// release numbers compare by number; its folder was refreshed in place to
+// potluck-llama-v0.4.7 (bec9b8e0e) with v116.5 (the build live serves as 0.1.12 when
+// 0.1.13 ships). 0.1.13 is an agent release: generic launches (role engine, engine
+// sets from the scheduler's store, the container runner, shm_mib,
+// --container-publish-ip); its programs folder is a copy of the served 0.1.12
+// folder with only agent/ and the release field changed, so the llama build is
+// the one served as 0.1.12 (bec9b8e0e), unchanged, and 0.1.12 < 0.1.13.
+const Release = "0.1.13"
 
 // Ports, all fixed (agent contract section 3).
 const (
@@ -100,6 +106,10 @@ const (
 	RoleIdle   = "idle"
 	RoleWorker = "worker"
 	RoleHost   = "host"
+	// RoleEngine is a generic launch (GenericSpec, release 0.1.13): a
+	// program of an engine set, or a container image, started as the
+	// request says. See generic.go.
+	RoleEngine = "engine"
 )
 
 // Model source kinds (section 8).
@@ -163,6 +173,11 @@ var LaunchRefusalStatus = map[string]int{
 	ReasonPortInUse:              409,
 	ReasonWouldNotFit:            409,
 	ReasonInvalidRequest:         400,
+	// Generic launches (generic.go).
+	ReasonEngineNotHeld:      424,
+	ReasonRuntimeUnsupported: 501,
+	ReasonBadPlaceholder:     400,
+	ReasonFileOutsideSources: 400,
 }
 
 // Launch states (6.3).
@@ -550,6 +565,10 @@ type Heartbeat struct {
 	// Startup is the agent's start-up report (optional), sent until Potluck
 	// has acknowledged every mark (HeartbeatAnswer.StartupAck).
 	Startup *Startup `json:"startup,omitempty"`
+	// EngineSets are the engine sets the agent holds (release 0.1.13,
+	// generic.go), sorted by engine and build. Optional: absent from an
+	// older agent and from one that holds none.
+	EngineSets []EngineSet `json:"engine_sets,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -751,6 +770,10 @@ type LaunchRequest struct {
 	MinMemAvailableMiB int64       `json:"min_mem_available_mib"`
 	Worker             *WorkerSpec `json:"worker,omitempty"`
 	Host               *HostSpec   `json:"host,omitempty"`
+	// Generic is the engine part of a launch with Role RoleEngine (release
+	// 0.1.13, CapGenericLaunch). Potluck sends it only to an agent that
+	// advertises generic_launch.
+	Generic *GenericSpec `json:"generic,omitempty"`
 }
 
 // LoadProgress is this node's part of a load (6.3 `load`).

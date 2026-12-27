@@ -33,3 +33,6 @@ func (Kmsg) OOMKilled(pid int) bool { return false }
 
 // MonotonicNow returns ErrUnsupported: the journal exists only on Linux.
 func MonotonicNow() (time.Duration, error) { return 0, ErrUnsupported }
+
+// RAMBacked reports false: no tmpfs check here.
+func RAMBacked(path string) (bool, error) { return false, nil }

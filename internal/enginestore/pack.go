@@ -53,9 +53,15 @@ type treeFile struct {
 
 // walkTree lists the files under dir by package-relative slash path, without
 // engine.json at the top. Folders and regular files only, or links to
-// regular files with follow.
+// regular files with follow, whose target is inside dir (a link to an
+// absolute path or out of the folder is refused: it would pack a file of
+// the packing machine that is not part of the package).
 func walkTree(dir string, follow bool) (map[string]treeFile, error) {
 	out := map[string]treeFile{}
+	realDir, rerr := filepath.EvalSymlinks(dir)
+	if rerr != nil {
+		realDir = dir
+	}
 	err := filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -82,6 +88,14 @@ func walkTree(dir string, follow bool) (map[string]treeFile, error) {
 			if !follow {
 				target, _ := os.Readlink(p)
 				return invalid("%s is a link (to %q): engine packages hold regular files only; give --follow-links to list it as a copy of its target", rel, target)
+			}
+			target, _ := os.Readlink(p)
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return invalid("%s: the link's target: %v", rel, err)
+			}
+			if inside, rerr := filepath.Rel(realDir, real); rerr != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) || filepath.IsAbs(inside) {
+				return invalid("%s is a link to %q, outside the folder being packed; --follow-links copies only targets inside it (copy the file in if it belongs to the package)", rel, target)
 			}
 			fi, err := os.Stat(p)
 			if err != nil {

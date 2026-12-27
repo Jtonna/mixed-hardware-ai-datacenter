@@ -89,6 +89,35 @@ func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Pr
 	d.pkgs, d.active, d.problems = pkgs, active, problems
 }
 
+// restoreAside puts back a build that a merge's two-rename swap moved aside
+// (.staging-aside-*) when the build's own folder is missing: the swap
+// stopped between its two renames (a crash, or both renames failing). It
+// reports whether it did; any other staging folder is the caller's to
+// remove. The restored build is verified as any other by the scan that
+// follows.
+func (d *Dir) restoreAside(name string) bool {
+	if !strings.HasPrefix(name, stagingPrefix+asidePrefix) {
+		return false
+	}
+	dir := filepath.Join(d.root, name)
+	b, err := readLimited(filepath.Join(dir, ManifestName), maxManifestBytes)
+	if err != nil {
+		return false
+	}
+	m, err := parseManifest(b)
+	if err != nil || !ValidName(m.Engine) || !ValidName(m.Build) {
+		return false
+	}
+	final := d.pkgRoot(Ref{m.Engine, m.Build})
+	if _, err := os.Lstat(final); !errors.Is(err, fs.ErrNotExist) {
+		return false // the build is in place (the swap finished): the aside is the old copy
+	}
+	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+		return false
+	}
+	return os.Rename(dir, final) == nil
+}
+
 func (d *Dir) scan() (map[Ref]Package, []Problem) {
 	pkgs := map[Ref]Package{}
 	var problems []Problem
@@ -102,12 +131,28 @@ func (d *Dir) scan() (map[Ref]Package, []Problem) {
 		}
 		return pkgs, problems
 	}
+	// staging folders first: a build a merge's swap left aside is put back
+	// (and then read with the others), any other leftover removed
+	restored := false
+	for _, e := range engines {
+		name := e.Name()
+		if !strings.HasPrefix(name, stagingPrefix) || d.liveStage(name) {
+			continue
+		}
+		if d.restoreAside(name) {
+			restored = true
+			continue
+		}
+		os.RemoveAll(filepath.Join(d.root, name)) // an import, merge or removal that never finished
+	}
+	if restored {
+		if engines, err = os.ReadDir(d.root); err != nil {
+			return pkgs, append(problems, Problem{Path: ".", Reason: err.Error()})
+		}
+	}
 	for _, e := range engines {
 		name := e.Name()
 		if strings.HasPrefix(name, stagingPrefix) {
-			if !d.liveStage(name) {
-				os.RemoveAll(filepath.Join(d.root, name)) // an import, merge or removal that never finished
-			}
 			continue
 		}
 		if !e.IsDir() || strings.HasPrefix(name, ".") {

@@ -3,8 +3,6 @@ package enginestore
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,9 +37,11 @@ import (
 // engine.json written, and the whole build verified again with every file
 // hashed. Then the new folder takes the old one's place in one step
 // (renameat2 RENAME_EXCHANGE on Linux; two renames elsewhere) and the old
-// one is removed. The old files are never written.
+// one is removed. The old files are never written, and their modes are
+// never changed: they are the live build's inodes (hard links); only the
+// added files and copies get the modes engine.json lists.
 
-func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, final, pkgDir string, _ map[string]stampItem) (ImportResult, error) {
+func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, final, pkgDir string, freeBytes func() (uint64, bool), minFree int64) (ImportResult, error) {
 	oldBytes, err := readLimited(filepath.Join(final, ManifestName), maxManifestBytes)
 	if err != nil {
 		return res, err
@@ -105,13 +105,19 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 		return res, diskErr(err)
 	}
 	defer d.dropStage(stage)
-	// the build's own files, linked (or copied) as they are
+	// the build's own files, linked (or copied, after a free-space check,
+	// where a link is not possible) as they are
+	copied := map[string]bool{}
 	for _, rel := range listedPaths(om) {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		if err := linkOrCopy(filepath.Join(final, filepath.FromSlash(rel)), filepath.Join(stage, filepath.FromSlash(rel))); err != nil {
+		didCopy, err := linkOrCopy(filepath.Join(final, filepath.FromSlash(rel)), filepath.Join(stage, filepath.FromSlash(rel)), freeBytes, minFree)
+		if err != nil {
 			return res, diskErr(err)
+		}
+		if didCopy {
+			copied[rel] = true
 		}
 	}
 	for _, p := range addPlat {
@@ -130,7 +136,7 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 	if err := os.WriteFile(filepath.Join(stage, ManifestName), mb, 0o644); err != nil {
 		return res, diskErr(err)
 	}
-	pkg, manifestSHA, stamps, err := loadPackageStamped(stage, nil) // the whole build, every file hashed
+	pkg, manifestSHA, stamps, err := loadPackageStampedCtx(ctx, stage, nil) // the whole build, every file hashed
 	if err != nil {
 		return res, fmt.Errorf("the merged build does not verify: %w", err)
 	}
@@ -140,7 +146,15 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
-	if err := applyModes(stage, pkg); err != nil {
+	// modes: never on a hard link into the live build
+	added := map[string]bool{}
+	for _, p := range addPlat {
+		added[p] = true
+	}
+	for _, t := range addTools {
+		added["tools/"+t] = true
+	}
+	if err := applyModesWhere(stage, pkg, func(top, rel string) bool { return added[top] || copied[rel] }); err != nil {
 		return res, diskErr(err)
 	}
 	if err := d.replaceFolder(stage, final); err != nil {
@@ -163,7 +177,7 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 // otherwise the old folder is renamed aside first and put back if the
 // second rename fails.
 func (d *Dir) replaceFolder(stage, final string) error {
-	ok, err := exchange(stage, final)
+	ok, err := swapExchange(stage, final)
 	if err != nil {
 		return err
 	}
@@ -174,38 +188,74 @@ func (d *Dir) replaceFolder(stage, final string) error {
 	if err != nil {
 		return err
 	}
-	defer d.dropStage(aside)
-	if err := os.Rename(final, aside); err != nil {
+	if err := swapRename(final, aside); err != nil {
+		d.markStage(filepath.Base(aside), false)
 		return err
 	}
-	if err := os.Rename(stage, final); err != nil {
-		if rerr := os.Rename(aside, final); rerr != nil {
-			return errors.Join(err, fmt.Errorf("the old build is at %s: %w", aside, rerr))
+	// From here until the second rename, the old build is only at aside: a
+	// crash leaves it there, and the next scan puts it back (restoreAside).
+	if err := swapRename(stage, final); err != nil {
+		if rerr := swapRename(aside, final); rerr != nil {
+			// kept: no longer live, so the next rescan puts it back
+			d.markStage(filepath.Base(aside), false)
+			return errors.Join(err, fmt.Errorf("the old build is kept at %s and is put back by the next rescan or start: %w", aside, rerr))
 		}
+		d.markStage(filepath.Base(aside), false)
 		return err
 	}
+	d.dropStage(aside)
 	return nil
 }
 
-// asideName is a new, live, not yet existing staging path.
-func (d *Dir) asideName() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
+// swapExchange and swapRename are the swap's steps (tests replace them to
+// take the fallback and to fail it).
+var (
+	swapExchange = exchange
+	swapRename   = os.Rename
+	linkFile     = os.Link // linkOrCopy's link (tests make it fail)
+)
+
+// asideName is a new, live, not yet existing staging path for a build moved
+// aside by a merge's swap. A scan puts such a folder back when its build's
+// folder is missing (restoreAside), and removes it otherwise.
+func (d *Dir) asideName() (string, error) { return d.liveStageName(asidePrefix) }
+
+// trashName is a new, live staging path for a build being removed; a scan
+// removes it.
+func (d *Dir) trashName() (string, error) { return d.liveStageName("removed-") }
+
+const asidePrefix = "aside-"
+
+func (d *Dir) liveStageName(kind string) (string, error) {
+	name, err := stageName(kind)
+	if err != nil {
 		return "", err
 	}
-	name := stagingPrefix + "aside-" + hex.EncodeToString(b[:])
 	d.markStage(name, true)
 	return filepath.Join(d.root, name), nil
 }
 
-func linkOrCopy(src, dst string) error {
+// linkOrCopy hard-links src to dst, or copies it where a link is not
+// possible, after checking that the copy leaves minFree on the disk. It
+// reports whether it copied.
+func linkOrCopy(src, dst string, freeBytes func() (uint64, bool), minFree int64) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+		return false, err
 	}
-	if err := os.Link(src, dst); err == nil {
-		return nil
+	if err := linkFile(src, dst); err == nil {
+		return false, nil
 	}
-	return copyFile(src, dst)
+	if freeBytes != nil {
+		fi, err := os.Stat(src)
+		if err != nil {
+			return false, err
+		}
+		if free, ok := freeBytes(); ok && int64(free) < fi.Size()+minFree {
+			return false, fmt.Errorf("%w: copying %s needs %d bytes and the disk has %d free; an import keeps %d free (LLM_SCHEDULER_ENGINE_IMPORT_MIN_FREE_BYTES)",
+				ErrNoSpace, filepath.Base(src), fi.Size(), free, minFree)
+		}
+	}
+	return true, copyFile(src, dst)
 }
 
 // listedPaths are the package-relative paths of every file a manifest lists.
@@ -342,7 +392,11 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 		}
 	}
 	if loaded {
-		d.unlist(ref)
+		// under d.mu: an activation since the check above refuses the
+		// removal; once unlisted, the build cannot be activated
+		if err := d.unlistUnlessActive(ref); err != nil {
+			return nil, false, err
+		}
 		if inUse != nil {
 			if uses = inUse(ref); len(uses) > 0 {
 				d.put(pkg)
@@ -350,7 +404,7 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 			}
 		}
 	}
-	aside, err := d.asideName()
+	aside, err := d.trashName()
 	if err != nil {
 		if loaded {
 			d.put(pkg)
@@ -366,7 +420,7 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	}
 	d.removeStamp(ref)
 	d.forgetStamps(final)
-	removedActive = d.forgetRemoved(ref, named)
+	removedActive = d.forgetRemoved(ref)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))
 	return nil, removedActive, nil
@@ -379,19 +433,28 @@ func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {
 	return pkg, loaded, d.active[ref.Engine] == ref.Build
 }
 
-func (d *Dir) unlist(ref Ref) {
+// unlistUnlessActive takes ref off the list unless it is now its engine's
+// active build (ErrActive): read and unlisted under one hold of d.mu, so an
+// activation either lands before (and refuses the removal) or finds the
+// build gone (ErrNotFound).
+func (d *Dir) unlistUnlessActive(ref Ref) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.active[ref.Engine] == ref.Build {
+		return fmt.Errorf("%w: %s (it was made active meanwhile); make another build active first", ErrActive, ref)
+	}
 	delete(d.pkgs, ref)
+	return nil
 }
 
-// forgetRemoved drops a removed build's problems and, when named, the
-// stored active choice that names it; it reports whether it did the latter.
-func (d *Dir) forgetRemoved(ref Ref, named bool) bool {
+// forgetRemoved drops a removed build's problems and the stored active
+// choice if it names ref now (read under d.mu: a choice made meanwhile for
+// another build is kept); it reports whether it dropped the choice.
+func (d *Dir) forgetRemoved(ref Ref) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dropProblemsLocked(ref)
-	if !named {
+	if d.active[ref.Engine] != ref.Build {
 		return false
 	}
 	next := map[string]string{}

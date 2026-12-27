@@ -5,12 +5,14 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -158,7 +160,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	if err != nil {
 		return res, err
 	}
-	pkg, manifestSHA, stamps, err := loadPackageStamped(pkgDir, nil) // every file hashed
+	pkg, manifestSHA, stamps, err := loadPackageStampedCtx(ctx, pkgDir, nil) // every file hashed
 	if err != nil {
 		return res, err
 	}
@@ -191,7 +193,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 		if !o.Merge {
 			return res, fmt.Errorf("%w: %s holds other content; import it under a new build name, or add platforms with merge", ErrExists, pkg.Ref)
 		}
-		return d.mergeInto(ctx, res, have, final, pkgDir, stamps)
+		return d.mergeInto(ctx, res, have, final, pkgDir, o.FreeBytes, lim.MinFreeBytes)
 	}
 	if err := applyModes(pkgDir, pkg); err != nil {
 		return res, diskErr(err)
@@ -256,15 +258,35 @@ func (d *Dir) dropProblemsLocked(ref Ref) {
 
 // ---- staging folders and claims ----
 
-// newStage makes a staging folder in the store's root and marks it live, so
-// a rescan meanwhile does not sweep it.
+// newStage makes a staging folder in the store's root. It is named and
+// marked live before it exists, so a rescan meanwhile never sweeps it.
 func (d *Dir) newStage() (string, error) {
-	dir, err := os.MkdirTemp(d.root, stagingPrefix)
-	if err != nil {
+	for range 8 {
+		name, err := stageName("")
+		if err != nil {
+			return "", err
+		}
+		d.markStage(name, true)
+		dir := filepath.Join(d.root, name)
+		err = os.Mkdir(dir, 0o700)
+		if err == nil {
+			return dir, nil
+		}
+		d.markStage(name, false)
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+	return "", errors.New("no free staging folder name")
+}
+
+// stageName is a new staging folder name: .staging-<kind><16 hex digits>.
+func stageName(kind string) (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	d.markStage(filepath.Base(dir), true)
-	return dir, nil
+	return stagingPrefix + kind + hex.EncodeToString(b[:]), nil
 }
 
 func (d *Dir) dropStage(dir string) {
@@ -356,6 +378,20 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
+// maxSkippedEntries bounds the entries extract reads and skips (the root
+// folder, pax global headers): a real archive has one or two.
+const maxSkippedEntries = 16
+
+// discardHash is a hash.Hash that keeps nothing (capReader on the gzip
+// stream counts only).
+type discardHash struct{}
+
+func (discardHash) Write(p []byte) (int, error) { return len(p), nil }
+func (discardHash) Sum(b []byte) []byte         { return b }
+func (discardHash) Reset()                      {}
+func (discardHash) Size() int                   { return 0 }
+func (discardHash) BlockSize() int              { return 1 }
+
 // extract writes the archive's files under stage. gzip is recognised by its
 // magic bytes; anything else is read as tar.
 func extract(ctx context.Context, r io.Reader, stage string, lim Limits, freeBytes func() (uint64, bool)) (files int, total int64, err error) {
@@ -368,11 +404,13 @@ func extract(ctx context.Context, r io.Reader, stage string, lim Limits, freeByt
 		}
 		zr.Multistream(false)
 		defer zr.Close()
-		src = zr
+		// what the gzip stream expands to is capped like the archive itself:
+		// headers and padding of the allowed files fit in ArchiveCap
+		src = &capReader{r: zr, h: discardHash{}, max: lim.ArchiveCap()}
 	}
 	tr := tar.NewReader(src)
 	seen := map[string]bool{}
-	dirs := 0
+	dirs, skipped := 0, 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return files, total, err
@@ -387,15 +425,22 @@ func extract(ctx context.Context, r io.Reader, stage string, lim Limits, freeByt
 			}
 			return files, total, invalid("not a readable tar archive: %v", err)
 		}
-		if hdr.Typeflag == tar.TypeXGlobalHeader {
-			continue // git archive's pax_global_header: metadata only
+		// every header counts: the root folder and pax global headers are
+		// skipped, but only a few of them (an archive of nothing else would
+		// otherwise keep the import busy reading headers)
+		skip := hdr.Typeflag == tar.TypeXGlobalHeader // git archive's pax_global_header: metadata only
+		name := ""
+		if !skip {
+			if name, err = entryName(hdr.Name); err != nil {
+				return files, total, err
+			}
+			skip = name == "" // the archive's own root folder
 		}
-		name, err := entryName(hdr.Name)
-		if err != nil {
-			return files, total, err
-		}
-		if name == "" {
-			continue // the archive's own root folder
+		if skip {
+			if skipped++; skipped > maxSkippedEntries {
+				return files, total, fmt.Errorf("%w: more than %d root folder or global header entries", ErrTooLarge, maxSkippedEntries)
+			}
+			continue
 		}
 		target := filepath.Join(stage, filepath.FromSlash(name))
 		switch hdr.Typeflag {

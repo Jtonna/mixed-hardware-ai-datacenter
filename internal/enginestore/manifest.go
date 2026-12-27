@@ -2,6 +2,7 @@ package enginestore
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -208,12 +209,17 @@ func hashReader(r io.Reader) (string, int64, error) {
 }
 
 func hashFile(path string) (string, int64, error) {
+	return hashFileCtx(context.Background(), path)
+}
+
+// hashFileCtx is hashFile that stops when ctx ends.
+func hashFileCtx(ctx context.Context, path string) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
-	return hashReader(f)
+	return hashReader(ctxReader{ctx, f})
 }
 
 // loadPackage reads root/engine.json and verifies the whole tree against it:
@@ -231,6 +237,12 @@ func loadPackage(root string) (Package, error) {
 // hashed again. It returns the engine.json's sha256 and the stamps of every
 // program and tool file as verified now.
 func loadPackageStamped(root string, prior func(Ref, string) map[string]stampItem) (Package, string, map[string]stampItem, error) {
+	return loadPackageStampedCtx(context.Background(), root, prior)
+}
+
+// loadPackageStampedCtx is loadPackageStamped that stops hashing when ctx
+// ends (an import's verification: its request may go away or time out).
+func loadPackageStampedCtx(ctx context.Context, root string, prior func(Ref, string) map[string]stampItem) (Package, string, map[string]stampItem, error) {
 	var zero Package
 	b, err := readLimited(filepath.Join(root, ManifestName), maxManifestBytes)
 	if err != nil {
@@ -256,7 +268,7 @@ func loadPackageStamped(root string, prior func(Ref, string) map[string]stampIte
 		if s, ok := trusted[rel]; ok {
 			was = &s
 		}
-		st, err := verifyOne(dp, f.Path, f.SHA256, f.Size, was)
+		st, err := verifyOne(ctx, dp, f.Path, f.SHA256, f.Size, was)
 		if err != nil {
 			return err
 		}
@@ -353,7 +365,7 @@ func readLimited(path string, limit int64) ([]byte, error) {
 // verifyOne checks one listed file's type, size and sha256 and returns its
 // stamp. When was (an earlier full check's stamp) matches the file's size and
 // modification time and the listed sha256, the file is not hashed again.
-func verifyOne(dp, name, sha string, size int64, was *stampItem) (stampItem, error) {
+func verifyOne(ctx context.Context, dp, name, sha string, size int64, was *stampItem) (stampItem, error) {
 	fi, err := os.Lstat(dp)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -372,8 +384,11 @@ func verifyOne(dp, name, sha string, size int64, was *stampItem) (stampItem, err
 		return now, nil
 	}
 	hashedFiles.Add(1)
-	got, _, err := hashFile(dp)
+	got, _, err := hashFileCtx(ctx, dp)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return stampItem{}, ctxErr
+		}
 		return stampItem{}, invalid("%s: %v", name, err)
 	}
 	if got != sha {

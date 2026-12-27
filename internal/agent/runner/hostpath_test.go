@@ -178,3 +178,16 @@ func sortedCopy(s []string) []string {
 	}
 	return out
 }
+
+// Docker Desktop on Windows reports a bind's source as the Windows path.
+func TestHostPathsDesktopSource(t *testing.T) {
+	h := &HostPaths{InContainer: true, MountInfo: writeMountinfo(t, mountinfo),
+		Mounts: func(context.Context, string) ([]MountPoint, error) {
+			return []MountPoint{{Type: "bind", Source: `C:\Users\x\models`, Destination: "/inner-models"}}, nil
+		}}
+	for in, want := range map[string]string{"/inner-models": `C:\Users\x\models`, "/inner-models/sub/m.gguf": `C:\Users\x\models\sub\m.gguf`} {
+		if got, err := h.HostPath(context.Background(), in); err != nil || got != want {
+			t.Errorf("%s: %q %v, want %q", in, got, err, want)
+		}
+	}
+}

@@ -86,6 +86,19 @@ func within(p, base string) (string, bool) {
 	return "", false
 }
 
+// joinSource joins a mount source and the rest of a path. Docker Desktop on
+// Windows reports a bind's source as the Windows path it was given
+// (C:\Users\...), and takes it back the same way.
+func joinSource(src, rest string) string {
+	if len(src) >= 2 && src[1] == ':' {
+		if rest == "" {
+			return src
+		}
+		return strings.TrimRight(src, `\`) + `\` + strings.ReplaceAll(rest, "/", `\`)
+	}
+	return join(src, rest)
+}
+
 func join(base, rest string) string {
 	if rest == "" {
 		return base
@@ -128,8 +141,8 @@ func (h *HostPaths) HostPath(ctx context.Context, p string) (string, error) {
 		return "", fmt.Errorf("%s: the agent runs in a container and its mounts are not known (%s); give --container-host-path-map %s=<host path>", p, why, p)
 	case hit == nil:
 		return "", fmt.Errorf("%s is inside the agent's container on no bind mount or volume, so the container engine cannot see it; mount it from the host or give --container-host-path-map %s=<host path>", p, p)
-	case (hit.Type == "bind" || hit.Type == "volume") && strings.HasPrefix(hit.Source, "/"):
-		return join(hit.Source, rest), nil
+	case (hit.Type == "bind" || hit.Type == "volume") && hit.Source != "":
+		return joinSource(hit.Source, rest), nil
 	}
 	return "", fmt.Errorf("%s is on a %s mount of the agent's container (%s), which has no host-side source; mount it from the host or give --container-host-path-map", p, hit.Type, hit.Destination)
 }

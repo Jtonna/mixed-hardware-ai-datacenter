@@ -105,6 +105,10 @@ type Options struct {
 	// EngineImport is the engine_import switch and the import limits
 	// (engines.go); the zero value is on with the default limits.
 	EngineImport EngineImport
+	// EngineHolders names the nodes that hold, or may hold, an engine set
+	// (removal refuses a build one holds); nil asks Pool.EngineSetHolders
+	// when there is a pool, else no node holds anything.
+	EngineHolders func(engine, build string) []string
 	// Logs is the pass-through in front of the log store (CR-10, logs.go);
 	// nil means central logging is not there and its routes answer 404.
 	Logs *logrelay.Relay

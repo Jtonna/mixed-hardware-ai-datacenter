@@ -53,7 +53,7 @@ Manage a running scheduler's store (through its API):
   import <archive>            import a package archive (--merge adds platforms to an existing build)
   list                        list engines, builds and problems
   activate <engine> <build>   make a build the engine's active build
-  rm <engine> <build>         remove a build (not the active one, not one in use)
+  rm <engine> <build>         remove a build (not the active one, not one in use or held by a node)
   rescan                      read the store's folder again
 
 Run "llm-scheduler engine <command> -h" for a command's flags.

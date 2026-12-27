@@ -81,6 +81,9 @@ type Agent struct {
 	// answers 404 (an agent without the request).
 	Capabilities []string
 	CacheEvict   func(agentproto.CacheEvictRequest) (int, any)
+	// EngineSets, when set, is called before every heartbeat: the sets it
+	// returns go in the heartbeat's engine_sets (6.17). Nil sends none.
+	EngineSets func() []agentproto.EngineSet
 	// HostPort is where a host launch's fake llama-server listens (phase 6);
 	// a host launch is taken only when Capabilities holds host_launch and
 	// HostPort is set, else it is refused with invalid_request as an agent
@@ -350,6 +353,10 @@ func (a *Agent) register(ctx context.Context) bool {
 }
 
 func (a *Agent) heartbeat(ctx context.Context) int {
+	var sets []agentproto.EngineSet
+	if a.EngineSets != nil {
+		sets = a.EngineSets() // outside a.mu: it may read the disk
+	}
 	a.mu.Lock()
 	if time.Now().Before(a.silentTo) { // a withheld report (SilentFor)
 		a.mu.Unlock()
@@ -375,6 +382,9 @@ func (a *Agent) heartbeat(ctx context.Context) int {
 	}
 	if a.WatchdogFloorMiB > 0 {
 		hb["watchdog_floor_mib"] = a.WatchdogFloorMiB
+	}
+	if len(sets) > 0 {
+		hb["engine_sets"] = sets
 	}
 	if a.cur != nil && a.cur.state == agentproto.StateStopping && a.cur.stopWhy != "" {
 		hb["stop_reason"], hb["stop_message"] = a.cur.stopWhy, a.cur.stopMsg

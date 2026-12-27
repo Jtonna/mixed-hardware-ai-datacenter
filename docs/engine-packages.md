@@ -104,11 +104,23 @@ The merged build is assembled beside the old one (the old files hard-linked, or 
 
 `POST /api/engines/rescan` (`engine rescan`) reads the store's folder again, for packages placed or removed by hand: a build that now passes is listed, a build that fails is listed under `problems` and not served, and the answer names what was added and removed. Files unchanged since their stamp are not hashed again. Loaded instances keep running; the active choice is read from `.active.json` as stored and never changed by a rescan.
 
-`DELETE /api/engines/{engine}/{build}` (`engine rm`) removes a build. It is refused (409) while it is the active build of its engine, and while the scheduler holds any use of it, which the answer lists under `uses`: an instance of a script profile whose plan names it (starting, ready or stopping) or a queued request's plan that names it. The scheduler is asked once before anything changes and again once the build is no longer listed (so no new plan can pick it in between); if the scheduler does not answer, the removal is refused. The folder is then renamed out of place in one step and deleted, with its stamp. A build that is on disk but failed its check can be removed too (if `.active.json` names it, that stale choice is dropped). A profile that names a removed build fails at its next plan with the script's error.
+`DELETE /api/engines/{engine}/{build}` (`engine rm`) removes a build. It is refused (409) while it is the active build of its engine, and while anything uses it, which the answer lists under `uses`: an instance of a script profile whose plan names it (starting, ready or stopping), a queued request's plan that names it, or a node that holds its engine set. The uses are read once before anything changes and again once the build is no longer listed (so no new plan can pick it in between); if the scheduler does not answer, the removal is refused.
+
+Which nodes hold a set is what their agents report: every heartbeat of a 0.1.13 agent carries `engine_sets`, the sets it has fetched and keeps (agent contract 6.17), and the pool keeps each agent's last heartbeat (`pool.EngineSetHolders`). Removal fails closed on what it cannot know:
+
+| Node | Counts as holding the build |
+|---|---|
+| Online, its last heartbeat lists the set | yes: `node <name> (holds the set)` |
+| Lost (offline), its last heartbeat listed the set | yes: `node <name> (offline since <UTC>; its last report lists the set)`, until it comes back and reports otherwise, or is removed |
+| Registered, no heartbeat yet (the first seconds) | yes, for every build: `node <name> (registered, no report yet: what it holds is not known)` |
+| Known from the previous run, not registered since this start | yes, for every build: `node <name> (not back since the restart: what it holds is not known)` |
+| Left the pool (its agent deregistered at uninstall), or removed by the owner | no |
+
+A node lets go of a set by evicting it (the agent's LRU under its `--engine-budget-mib`); its next heartbeat says so and the removal goes ahead. For a machine that is gone for good, `DELETE /api/nodes/{id}` removes it from the pool, after which it no longer counts. In fleet membership (no agents) no node holds anything. An agent whose heartbeat has no `engine_sets` holds none. The folder is then renamed out of place in one step and deleted, with its stamp. A build that is on disk but failed its check can be removed too (if `.active.json` names it, that stale choice is dropped). A profile that names a removed build fails at its next plan with the script's error.
 
 ### Who may, and the switch
 
-The three routes need the `settings` permission, as every other configuration write; a request without a key is the default user (the API is keyless on the LAN by design). **`LLM_SCHEDULER_ENGINE_IMPORT`** (`on`, the default, or `off`) turns all three off (403); any other value turns them off and logs why. It is an environment setting of the scheduler's machine on purpose: a switch the keyless API could flip would guard nothing. `GET /api/system` shows it as `engines.engine_import`, and `GET /api/engines` as `engine_import`. What import adds to what a LAN client could already do is in [script-profiles.md](script-profiles.md#threat-model).
+The three routes need the `settings` permission, as every other configuration write; a request without a key is the default user (the API is keyless on the LAN by design). **`LLM_SCHEDULER_ENGINE_IMPORT`** (`on`, the default by the owner's choice: keyless like the rest of the API, or `off`) turns all three off (403); any other value turns them off and logs why. It is an environment setting of the scheduler's machine on purpose: a switch the keyless API could flip would guard nothing. `GET /api/system` shows it as `engines.engine_import`, and `GET /api/engines` as `engine_import`. What import adds to what a LAN client could already do is in [script-profiles.md](script-profiles.md#threat-model).
 
 Every import is audited in section `engines` (action `import`, target `engine:<engine>/<build>`): who, when, the platforms and tools after, what a merge added, file count, bytes, the archive's size and sha256, the `engine.json` sha256, and the comment (`?comment=` or `X-Comment`). A refused import is audited as `import_refused` with the reason and what was read of the archive. A removal is `delete`, a rescan that changed the list `update` (target `engines:rescan`). File contents are never logged.
 
@@ -179,7 +191,7 @@ Each engine has at most one active build, the one a profile gets when it asks fo
 | `POST /api/engines/{engine}/active` | settings | Body `{"build": "...", "comment": "..."}`. Audited in section `engines`. 404 for an unknown build. |
 | `POST /api/engines/import[?merge=platform][&comment=...]` | settings | Body: one package archive (tar or tar.gz). See Import. Never activates. |
 | `POST /api/engines/rescan` | settings | Reads the store's folder again; answers `packages`, `added`, `removed`, `problems`. |
-| `DELETE /api/engines/{engine}/{build}` | settings | Removes a build that is not active and not in use (409 with `uses` otherwise). |
+| `DELETE /api/engines/{engine}/{build}` | settings | Removes a build that is not active, not in use and not held by any node (409 with `uses` otherwise). |
 | `GET /api/pool/engines/{engine}/{build}/manifest` | agents (no key) | Runtime, image and the platform files with sha256, size and mode. |
 | `GET /api/pool/engines/{engine}/{build}/files/{platform}/{path...}` | agents (no key) | One verified file. 404 for an unknown platform or unlisted path. |
 

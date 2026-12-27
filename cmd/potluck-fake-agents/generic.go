@@ -33,8 +33,10 @@ import (
 // other path with a small JSON answer, only with "Authorization: Bearer
 // <api_key>" when the launch has a key. The placeholders are checked and
 // expanded as the real agent does (bad_placeholder); the command in the
-// launch state shows {key}, never the key. Engine sets are not fetched and
-// the heartbeat carries no engine_sets (the fake agent sends it).
+// launch state shows {key}, never the key. Engine sets are not fetched
+// unless --run-programs is given; with it, the sets in the node's cache
+// folder go in the heartbeat's engine_sets (heldSets), and deleting a set's
+// folder stands in for the real agent's eviction.
 
 type genericFront struct {
 	addr    string

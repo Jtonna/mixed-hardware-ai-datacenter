@@ -249,7 +249,8 @@ func TestEngineImportWhileRunning(t *testing.T) {
 		t.Fatalf("toyx-chat after the merge: %d %s", st, body)
 	}
 
-	// 5. removal: refused while active, refused while in use, allowed after the unload
+	// 5. removal: refused while active, while in use, while a node holds the
+	// set; allowed once none does
 	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "active build") {
 		t.Fatalf("rm active: %d %s", code, out)
 	}
@@ -274,8 +275,24 @@ func TestEngineImportWhileRunning(t *testing.T) {
 		t.Fatalf("unload: %d %s", st, body)
 	}
 	c.waitFor("toyx-chat gone", 15*time.Second, func() bool { return c.runningEntryOf("toyx-chat") == nil })
-	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 0 || !strings.Contains(out, "removed toyx/v1") {
-		t.Fatalf("rm after unload: %d %s", code, out)
+	// unloaded, but ps5-b still holds the set (its heartbeat's engine_sets)
+	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node ps5-b (holds the set)") ||
+		strings.Contains(out, "profile toyx-chat") || strings.Contains(out, "ps5-a") {
+		t.Fatalf("rm while ps5-b holds it: %d %s", code, out)
+	}
+	// the node drops it (the fake agent's stand-in for an eviction): the
+	// next heartbeat says so and the removal goes ahead
+	if err := os.RemoveAll(filepath.Join(cache, "ps5-b", "toyx", "v1")); err != nil {
+		t.Fatal(err)
+	}
+	var rmOut string
+	c.waitFor("rm toyx/v1 once ps5-b dropped it", 15*time.Second, func() bool {
+		var code int
+		code, rmOut = c.engineCLI("rm", "toyx", "v1")
+		return code == 0
+	})
+	if !strings.Contains(rmOut, "removed toyx/v1") {
+		t.Fatalf("rm after the node dropped it: %s", rmOut)
 	}
 	if _, builds, _ := c.engineBuildsOf("toyx"); builds["v1"] != nil || builds["v2"] == nil {
 		t.Fatalf("after rm: %v", builds)

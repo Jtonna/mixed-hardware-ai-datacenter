@@ -258,3 +258,42 @@ func TestEngineImport_LimitsAndKeys(t *testing.T) {
 		}
 	}
 }
+
+// TestEngineImport_DeleteRefusedWhileANodeHolds: a build a node holds (or
+// may hold) is not removed; the 409 names the node; once no node holds it,
+// the removal goes ahead.
+func TestEngineImport_DeleteRefusedWhileANodeHolds(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var holders []string
+	var asked []string
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.EngineHolders = func(engine, build string) []string {
+			asked = append(asked, engine+"/"+build)
+			return holders
+		}
+	})
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", b, st, m)
+		}
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v2"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	holders = []string{"node ps5-b (holds the set)", "node ps5-c (offline since 2026-12-27T20:00:00Z; its last report lists the set)"}
+	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+	if st != 409 || !strings.Contains(engToJSON(m), "node ps5-b (holds the set)") || !strings.Contains(engToJSON(m), "ps5-c (offline since") {
+		t.Fatalf("delete while held: %d %v", st, m)
+	}
+	if uses, _ := m["uses"].([]any); len(uses) != 2 {
+		t.Fatalf("uses: %v", m["uses"])
+	}
+	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) || len(asked) == 0 || asked[0] != "gamma/v1" {
+		t.Fatalf("on disk %v, asked %v", d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}), asked)
+	}
+	holders = nil
+	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 {
+		t.Fatalf("delete once released: %d %v", st, m)
+	}
+}

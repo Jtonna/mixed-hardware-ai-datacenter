@@ -270,9 +270,23 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive})
 }
 
-// engineUses names what the scheduler holds that uses ref. When the
-// scheduler does not answer, the answer is a use: removal fails closed.
+// engineUses names what uses ref: the scheduler's instances and queued
+// plans, then the nodes that hold its engine set or may (EngineHolders;
+// pool EngineSetHolders says which count). When the scheduler does not
+// answer, the answer is a use: removal fails closed.
 func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) []string {
+	out := s.schedulerEngineUses(ctx, ref)
+	holders := s.opts.EngineHolders
+	if holders == nil && s.opts.Pool != nil {
+		holders = s.opts.Pool.EngineSetHolders
+	}
+	if holders != nil {
+		out = append(out, holders(ref.Engine, ref.Build)...)
+	}
+	return out
+}
+
+func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) []string {
 	if s.sched == nil {
 		return nil
 	}

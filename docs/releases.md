@@ -4,7 +4,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## 0.1.13 — the agent gains generic launches, engine sets and a container runner
 
-An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12 (llama potluck-llama-v0.4.7 at the time of writing). The agent and Potluck move to 0.1.13 together (agent contract 5.1).
+An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12: llama build `bec9b8e0e` (potluck-llama-v0.4.7, the 0.1.12 folder was refreshed to it with v116.5; `deploy/rpc-build.Dockerfile` pins the same commit). **0.1.13 changes no llama program**: `build.sh` copies the served 0.1.12 folder, changes only `agent/` and the `release` field of `release.json` (`builds.llama` stays `bec9b8e0e`, checked with jq), and checks every other file byte for byte; it prints the staged `builds.llama`, and `EXPECT_LLAMA=bec9b8e0e` makes it stop on any other. The agent and Potluck move to 0.1.13 together (agent contract 5.1).
 
 ### What is new
 

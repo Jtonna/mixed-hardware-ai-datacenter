@@ -58,10 +58,13 @@ package agentproto
 // or wire changes. 0.1.12 is a programs release with a newer llama build
 // (potluck-llama-v0.3.0: 81fc5e87f, llama RPC protocol 11.0.0): correct output
 // for inkling2_loop models on Vulkan workers; no agent or wire changes, and
-// release numbers compare by number. 0.1.13 is an agent release: generic
-// launches (role engine, engine sets from the scheduler's store, the container
-// runner, shm_mib, --container-publish-ip); the llama programs are those of
-// 0.1.12, and 0.1.12 < 0.1.13.
+// release numbers compare by number; its folder was refreshed in place to
+// potluck-llama-v0.4.7 (bec9b8e0e) with v116.5 (the build live serves as 0.1.12 when
+// 0.1.13 ships). 0.1.13 is an agent release: generic launches (role engine, engine
+// sets from the scheduler's store, the container runner, shm_mib,
+// --container-publish-ip); its programs folder is a copy of the served 0.1.12
+// folder with only agent/ and the release field changed, so the llama build is
+// the one served as 0.1.12 (bec9b8e0e), unchanged, and 0.1.12 < 0.1.13.
 const Release = "0.1.13"
 
 // Ports, all fixed (agent contract section 3).

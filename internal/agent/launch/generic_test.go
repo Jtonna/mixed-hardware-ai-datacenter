@@ -671,3 +671,53 @@ func TestGenericLifecycleOnChildRunner(t *testing.T) {
 		t.Fatal("set still in use")
 	}
 }
+
+// --container-publish-ip: the container's port is published on that
+// address; the process inside still binds 0.0.0.0, and the default is the
+// node's own address (TestGenericContainerLaunch).
+func TestGenericContainerPublishIP(t *testing.T) {
+	g := newGeneric(t, false)
+	g.env.cfg.ContainerPublishIP = "0.0.0.0"
+	g.m = g.newManager(g.ctr)
+	g.run()
+	r := engineReq("ln-p1")
+	r.Generic.Engine, r.Generic.Build, r.Generic.Runtime, r.Generic.Program, r.Generic.Image = "ctr", "c1", agentproto.RuntimeContainer, "", testImage
+	r.Generic.Args = []string{"--host", "{bind}", "--port", "{port}"}
+	r.Generic.Files = nil
+	if _, ref := g.m.Start(context.Background(), r); ref != nil {
+		t.Fatal(ref)
+	}
+	if sp := g.ctr.lastSpec(); sp.BindAddr != "0.0.0.0" || sp.Args[1] != "0.0.0.0" {
+		t.Fatalf("%+v", sp)
+	}
+}
+
+// shm_mib sizes /dev/shm of a container; a program takes none, a negative
+// size is refused.
+func TestGenericShmMiB(t *testing.T) {
+	for _, c := range []struct {
+		rt   string
+		shm  int64
+		want bool
+	}{{agentproto.RuntimeContainer, 1024, true}, {agentproto.RuntimeContainer, 0, true}, {agentproto.RuntimeProgram, 64, false}, {agentproto.RuntimeContainer, -1, false}} {
+		g := newGeneric(t, false)
+		g.run()
+		r := engineReq("ln-s1")
+		r.Generic.ShmMiB = c.shm
+		if c.rt == agentproto.RuntimeContainer {
+			r.Generic.Engine, r.Generic.Build, r.Generic.Runtime, r.Generic.Program, r.Generic.Image = "ctr", "c1", c.rt, "", testImage
+			r.Generic.Args, r.Generic.Files = []string{"--port", "{port}"}, nil
+		}
+		_, ref := g.m.Start(context.Background(), r)
+		if c.want {
+			if ref != nil {
+				t.Fatalf("%s %d: %+v", c.rt, c.shm, ref)
+			}
+			if sp := g.ctr.lastSpec(); sp.ShmBytes != c.shm<<20 {
+				t.Fatalf("%+v", sp)
+			}
+		} else if ref == nil || ref.Body.Reason != agentproto.ReasonInvalidRequest {
+			t.Fatalf("%s %d: %+v", c.rt, c.shm, ref)
+		}
+	}
+}

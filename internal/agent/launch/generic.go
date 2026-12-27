@@ -52,6 +52,18 @@ var fixedPorts = map[int]bool{agentproto.PortPotluck: true, agentproto.PortNFS: 
 	agentproto.PortWorker: true, agentproto.PortProbe: true, agentproto.PortHost: true,
 	agentproto.PortNodeExporter: true, agentproto.PortNvidiaExporter: true}
 
+// publishAddr is the address a container's port is published on: the
+// configured --container-publish-ip, else the node's own address.
+func (m *Manager) publishAddr() string {
+	m.mu.Lock()
+	ip := m.cfg.ContainerPublishIP
+	m.mu.Unlock()
+	if ip != "" {
+		return ip
+	}
+	return m.bindAddr()
+}
+
 func (m *Manager) runnerFor(rec record) runner.Runner {
 	if rec.Runner == RunnerContainer && m.deps.Container != nil {
 		return m.deps.Container
@@ -158,6 +170,9 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	}
 	if g.APIKey != "" && !apiKeyRE.MatchString(g.APIKey) {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "api_key must be 16 to 256 letters, digits, '.', '_' or '-'")
+	}
+	if g.ShmMiB < 0 || (g.ShmMiB > 0 && g.Runtime != agentproto.RuntimeContainer) {
+		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "shm_mib must not be negative and is for runtime container only")
 	}
 	if g.ExpectMiB < 0 || g.ExpectRAMMiB < 0 {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "expect_mib and expect_ram_mib must not be negative")
@@ -406,9 +421,10 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		spec.Path = ""
 		spec.Image = g.Image
 		spec.Ports = []int{port}
-		spec.BindAddr = m.bindAddr()
+		spec.BindAddr = m.publishAddr()
 		spec.MemoryLimitBytes = (g.ExpectRAMMiB + m.cfg.ContainerMemMarginMiB) << 20
 		spec.GPU = true
+		spec.ShmBytes = g.ShmMiB << 20
 		if m.cfg.ModelDir != "" && !m.cfg.PushOnly {
 			spec.Mounts = append(spec.Mounts, m.cfg.ModelDir)
 		}

@@ -66,6 +66,7 @@ type ContainerSpec struct {
 	BindAddr    string
 	MemoryBytes int64 // hard limit, swap included (no swap beyond it)
 	GPU         bool  // all Nvidia GPUs
+	ShmBytes    int64 // /dev/shm size; 0: the engine's default
 	OOMScoreAdj int
 }
 
@@ -210,7 +211,7 @@ func (c *Container) Start(ctx context.Context, s Spec) (Proc, error) {
 	c.mu.Unlock()
 	spec := ContainerSpec{Name: name, Image: s.Image, Cmd: s.Args, Env: s.Env,
 		Labels: map[string]string{LabelUnit: s.Unit}, Binds: s.Mounts, Ports: s.Ports, BindAddr: s.BindAddr,
-		MemoryBytes: s.MemoryLimitBytes, GPU: s.GPU && nvidia, OOMScoreAdj: s.OOMScoreAdjust}
+		MemoryBytes: s.MemoryLimitBytes, GPU: s.GPU && nvidia, ShmBytes: s.ShmBytes, OOMScoreAdj: s.OOMScoreAdjust}
 	id, err := c.Engine.Create(ctx, spec)
 	if err != nil {
 		if logf != nil {

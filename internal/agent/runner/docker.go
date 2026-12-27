@@ -134,6 +134,7 @@ type hostConfig struct {
 	MemorySwap     int64                    `json:"MemorySwap"`
 	OomScoreAdj    int                      `json:"OomScoreAdj,omitempty"`
 	DeviceRequests []deviceRequest          `json:"DeviceRequests,omitempty"`
+	ShmSize        int64                    `json:"ShmSize,omitempty"`
 	Init           bool                     `json:"Init"`
 	AutoRemove     bool                     `json:"AutoRemove"`
 }
@@ -151,7 +152,7 @@ type createBody struct {
 // tests and for the report of what runs on a real machine).
 func CreateBody(s ContainerSpec) any {
 	b := createBody{Image: s.Image, Cmd: s.Cmd, Env: s.Env, Labels: s.Labels,
-		HostConfig: hostConfig{Memory: s.MemoryBytes, MemorySwap: s.MemoryBytes, OomScoreAdj: s.OOMScoreAdj, Init: true}}
+		HostConfig: hostConfig{Memory: s.MemoryBytes, MemorySwap: s.MemoryBytes, OomScoreAdj: s.OOMScoreAdj, Init: true, ShmSize: s.ShmBytes}}
 	if b.Cmd == nil {
 		b.Cmd = []string{}
 	}

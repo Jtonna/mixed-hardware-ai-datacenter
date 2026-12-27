@@ -43,6 +43,8 @@ type Spec struct {
 	BindAddr         string
 	MemoryLimitBytes int64
 	GPU              bool
+	// ShmBytes is the container's /dev/shm size (0: the engine's default).
+	ShmBytes int64
 }
 
 // Exit is how a process ended.

@@ -77,6 +77,10 @@ type GenericSpec struct {
 	// A container's memory limit is ExpectRAMMiB plus a margin.
 	ExpectMiB    int64 `json:"expect_mib,omitempty"`
 	ExpectRAMMiB int64 `json:"expect_ram_mib,omitempty"`
+	// ShmMiB is the size of /dev/shm in a container (runtime container
+	// only); 0: the engine's default of 64 MiB. It is carved out of the
+	// container's memory limit, not added to it.
+	ShmMiB int64 `json:"shm_mib,omitempty"`
 	// APIKey is a per-launch key, delivered to the process only through
 	// {key} and {keyfile}; never logged and never in the launch state. 16 to
 	// 256 letters, digits, '.', '_' or '-'.

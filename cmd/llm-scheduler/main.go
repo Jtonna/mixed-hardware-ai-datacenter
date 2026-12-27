@@ -491,6 +491,10 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 
 	ao.Engines = engines
+	ao.System.EnginesDir = engDir
+	ao.EngineImport = engineImportSettings(os.Getenv, log)
+	log.Info("engine import", "engine_import", map[bool]string{false: "on", true: "off"}[ao.EngineImport.Off], "max_bytes", ao.EngineImport.Limits.MaxBytes,
+		"max_files", ao.EngineImport.Limits.MaxFiles, "max_file_bytes", ao.EngineImport.Limits.MaxFileBytes)
 	if cs != nil {
 		ao.Audit = cs
 	}

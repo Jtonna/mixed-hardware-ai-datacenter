@@ -102,6 +102,9 @@ type Options struct {
 	// Engines is the engine package store (engines.go); nil answers 503 on
 	// its routes.
 	Engines enginestore.Store
+	// EngineImport is the engine_import switch and the import limits
+	// (engines.go); the zero value is on with the default limits.
+	EngineImport EngineImport
 	// Logs is the pass-through in front of the log store (CR-10, logs.go);
 	// nil means central logging is not there and its routes answer 404.
 	Logs *logrelay.Relay
@@ -406,7 +409,8 @@ func (s *Server) routes() *http.ServeMux {
 	s.nodeRoutes(m)  // potluck-agent's /api/pool/..., /api/nodes/{id}/... (nodes.go)
 	s.logRoutes(m)   // central logging: /api/pool/nodes/{id}/logs, /api/logs (logs.go)
 
-	s.engineRoutes(m) // engine packages: /api/engines, /api/pool/engines/... (engines.go)
+	s.engineRoutes(m)      // engine packages: /api/engines, /api/pool/engines/... (engines.go)
+	s.engineWriteRoutes(m) // import, rescan, delete (engineimport.go)
 
 	m.HandleFunc("GET /api/metrics/activity", s.handleActivity)
 	s.requestRoutes(m) // the request log: /api/requests... (requests.go)

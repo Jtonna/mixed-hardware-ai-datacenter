@@ -1,0 +1,244 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+)
+
+func packArchive(t *testing.T, dir string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if _, err := enginestore.Pack(dir, &buf, enginestore.PackOptions{Gzip: true}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// platformPkg is a package of engine/build with one platform folder.
+func platformPkg(t *testing.T, engine, build, plat, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, plat, "server")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte(content), 0o755)
+	m, err := enginestore.GenerateManifest(dir, enginestore.ManifestOptions{Engine: engine, Build: build, Exec: []string{"server"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "engine.json"), m, 0o644)
+	return dir
+}
+
+func (e *env) bdo(method, path string, body []byte, hdr map[string]string) (int, map[string]any) {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.front.URL+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/gzip")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	if m == nil {
+		m = map[string]any{"raw": string(b)}
+	}
+	return resp.StatusCode, m
+}
+
+func engineBuilds(t *testing.T, e *env, engine string) (active string, builds map[string][]any) {
+	t.Helper()
+	_, m := e.cdo("GET", "/api/engines", "", nil)
+	builds = map[string][]any{}
+	for _, v := range m["engines"].([]any) {
+		ev := v.(map[string]any)
+		if ev["engine"] != engine {
+			continue
+		}
+		active, _ = ev["active"].(string)
+		for _, b := range ev["builds"].([]any) {
+			bv := b.(map[string]any)
+			builds[bv["build"].(string)], _ = bv["platforms"].([]any)
+		}
+	}
+	return active, builds
+}
+
+func TestEngineImport_Scopes(t *testing.T) {
+	for _, pat := range []string{"POST /api/engines/import", "POST /api/engines/rescan", "DELETE /api/engines/{engine}/{build}"} {
+		if routeScopes[pat] != access.Settings {
+			t.Errorf("%s: %v, want settings", pat, routeScopes[pat])
+		}
+	}
+}
+
+func TestEngineImport_ImportMergeRescanDelete(t *testing.T) {
+	e, d := engineEnv(t) // alpha b1 (active), b2
+
+	// a new engine: 201, listed at once, not active
+	beta := packArchive(t, platformPkg(t, "beta", "v1", "linux-amd64-vulkan", "vk"))
+	st, m := e.bdo("POST", "/api/engines/import", beta, map[string]string{"X-Comment": "first import"})
+	if st != 201 || m["created"] != true || m["activated"] != false || m["archive_sha256"] == "" || m["archive_bytes"] != float64(len(beta)) {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if active, builds := engineBuilds(t, e, "beta"); active != "" || len(builds["v1"]) != 1 {
+		t.Fatalf("listed: %q %v", active, builds)
+	}
+	// the same archive: 200, unchanged
+	if st, m := e.bdo("POST", "/api/engines/import", beta, nil); st != 200 || m["unchanged"] != true {
+		t.Fatalf("again: %d %v", st, m)
+	}
+	// other content, same name: 409
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "beta", "v1", "linux-amd64-vulkan", "VK2")), nil); st != 409 {
+		t.Fatalf("other content: %d %v", st, m)
+	}
+	// not an archive: 400
+	if st, m := e.bdo("POST", "/api/engines/import", []byte("hello"), nil); st != 400 {
+		t.Fatalf("junk: %d %v", st, m)
+	}
+	// merge: a second platform into the active build alpha/b1
+	cuda := packArchive(t, platformPkg(t, "alpha", "b1", "linux-amd64-vulkan", "alpha-vk"))
+	if st, _ := e.bdo("POST", "/api/engines/import", cuda, nil); st != 409 {
+		t.Fatalf("existing build without merge: %d", st)
+	}
+	if st, _ := e.bdo("POST", "/api/engines/import?merge=all", cuda, nil); st != 400 {
+		t.Fatalf("merge=all: %d", st)
+	}
+	st, m = e.bdo("POST", "/api/engines/import?merge=platform", cuda, nil)
+	if st != 200 || engToJSON(m["added"]) != `["linux-amd64-vulkan"]` || m["active"] != "b1" {
+		t.Fatalf("merge: %d %v", st, m)
+	}
+	if active, builds := engineBuilds(t, e, "alpha"); active != "b1" || len(builds["b1"]) != 2 {
+		t.Fatalf("after merge: %q %v", active, builds)
+	}
+	st2, b, _ := rawGet(t, e.front.URL+"/api/pool/engines/alpha/b1/files/linux-amd64-vulkan/server", nil)
+	if st2 != 200 || string(b) != "alpha-vk" {
+		t.Fatalf("merged file: %d %q", st2, b)
+	}
+	st2, b, _ = rawGet(t, e.front.URL+"/api/pool/engines/alpha/b1/files/linux-x86_64-cuda/server", nil)
+	if st2 != 200 || string(b) != "binary-b1" {
+		t.Fatalf("old file after merge: %d %q", st2, b)
+	}
+
+	// rescan: a package placed by hand appears; a broken one is listed
+	other := enginestore.Open(d.Root())
+	if _, err := other.Import(enginePkg(t, "gamma", "g1")); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(d.Root(), "gamma", "broken"), 0o755)
+	st, m = e.cdo("POST", "/api/engines/rescan", "", nil)
+	if st != 200 || engToJSON(m["added"]) != `["gamma/g1"]` || len(m["problems"].([]any)) != 1 {
+		t.Fatalf("rescan: %d %v", st, m)
+	}
+	if a, _ := d.Active("alpha"); a.Build != "b1" {
+		t.Fatal("rescan changed the active build")
+	}
+
+	// delete: the active build is refused, another goes
+	if st, m := e.cdo("DELETE", "/api/engines/alpha/b1", "", nil); st != 409 || !strings.Contains(engToJSON(m), "active") {
+		t.Fatalf("delete active: %d %v", st, m)
+	}
+	if st, m := e.cdo("DELETE", "/api/engines/alpha/b2", "", nil); st != 200 || m["removed"] != true {
+		t.Fatalf("delete: %d %v", st, m)
+	}
+	if _, builds := engineBuilds(t, e, "alpha"); builds["b2"] != nil {
+		t.Fatal("b2 still listed")
+	}
+	if st, _ := e.cdo("DELETE", "/api/engines/alpha/b2", "", nil); st != 404 {
+		t.Fatalf("delete again: %d", st)
+	}
+	if st, _ := e.cdo("DELETE", "/api/engines/gamma/broken", "", nil); st != 200 {
+		t.Fatalf("delete a broken build: %d", st)
+	}
+
+	// the audit log has the imports, the refusals, the rescan and the delete
+	_, m = e.cdo("GET", "/api/audit?section=engines&limit=100", "", nil)
+	actions := map[string]int{}
+	for _, en := range m["entries"].([]any) {
+		actions[en.(map[string]any)["action"].(string)]++
+	}
+	if actions["import"] != 3 || actions["import_refused"] != 3 || actions["update"] != 1 || actions["delete"] != 2 {
+		t.Fatalf("audit actions %v", actions)
+	}
+	if !strings.Contains(engToJSON(m), "first import") || strings.Contains(engToJSON(m), "alpha-vk") {
+		t.Fatalf("audit: comment missing or file content logged: %v", m)
+	}
+	// /api/system says what is set
+	_, sys := e.cdo("GET", "/api/system", "", nil)
+	eng, _ := sys["engines"].(map[string]any)
+	if eng["engine_import"] != "on" || eng["dir"] == nil || eng["limits"].(map[string]any)["max_bytes"].(float64) < 2<<30 {
+		t.Fatalf("/api/system engines: %v", eng)
+	}
+}
+
+func TestEngineImport_SwitchOff(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) { o.Engines = d; o.EngineImport.Off = true })
+	arc := packArchive(t, platformPkg(t, "beta", "v1", "linux-amd64-vulkan", "vk"))
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 403 || !strings.Contains(engToJSON(m), "engine_import is off") {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, _ := e.cdo("POST", "/api/engines/rescan", "", nil); st != 403 {
+		t.Fatalf("rescan: %d", st)
+	}
+	if st, _ := e.cdo("DELETE", "/api/engines/beta/v1", "", nil); st != 403 {
+		t.Fatalf("delete: %d", st)
+	}
+	if len(d.List()) != 0 {
+		t.Fatal("imported while off")
+	}
+	_, sys := e.cdo("GET", "/api/system", "", nil)
+	if sys["engines"].(map[string]any)["engine_import"] != "off" {
+		t.Fatalf("%v", sys["engines"])
+	}
+	if _, m := e.cdo("GET", "/api/engines", "", nil); m["engine_import"] != "off" {
+		t.Fatalf("%v", m)
+	}
+}
+
+func TestEngineImport_LimitsAndKeys(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.keyExpiryEvery = -1
+		o.EngineImport.Limits = enginestore.Limits{MaxBytes: 4, MaxFiles: 2}
+	})
+	arc := packArchive(t, platformPkg(t, "beta", "v1", "linux-amd64-vulkan", "a longer program"))
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 413 {
+		t.Fatalf("over the limit: %d %v", st, m)
+	}
+	// a Content-Length over the archive cap is refused before reading
+	big := bytes.Repeat([]byte{0}, int((enginestore.Limits{MaxBytes: 4, MaxFiles: 2}).ArchiveCap())+10)
+	if st, m := e.bdo("POST", "/api/engines/import", big, nil); st != 413 {
+		t.Fatalf("content length: %d %v", st, m)
+	}
+	readKey, _ := newKey(t, e, `{"name":"reader"}`)
+	if st, m := e.bdo("POST", "/api/engines/import", arc, bearer(readKey)); st != 403 || errOf(m)["type"] != "permission_denied" {
+		t.Fatalf("observe key imports: %d %v", st, m)
+	}
+	if st, _ := e.cdo("DELETE", "/api/engines/beta/v1", "", bearer(readKey)); st != 403 {
+		t.Fatalf("observe key deletes: %d", st)
+	}
+	if len(d.List()) != 0 {
+		t.Fatal("something was imported")
+	}
+	ents, _ := os.ReadDir(d.Root())
+	for _, en := range ents {
+		if strings.HasPrefix(en.Name(), ".staging-") {
+			t.Fatalf("staging left: %s", en.Name())
+		}
+	}
+}

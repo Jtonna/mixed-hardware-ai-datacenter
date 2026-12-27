@@ -158,7 +158,7 @@ sd.cpp publishes its builds as zips. On the operator's machine (any OS; on Windo
 # 1. the Vulkan build: unpack its programs into the platform folder
 mkdir -p sdcpp/linux-amd64-vulkan
 unzip sd-master-75c49f8-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip -d sdcpp/linux-amd64-vulkan
-rm sdcpp/linux-amd64-vulkan/start-server.bat     # whatever the nodes do not need
+rm sdcpp/linux-amd64-vulkan/start-server.bat sdcpp/linux-amd64-vulkan/sd-cli   # whatever the nodes do not need
 # (if the zip holds one top folder, move its files up: the platform folder holds the programs)
 
 # 2. the manifest and the archive
@@ -172,7 +172,8 @@ llm-scheduler engine activate sdcpp 75c49f8
 
 # 4. later, the CUDA build into the same build; its zip has symbolic links for the .so names
 mkdir -p sdcpp-cuda/linux-amd64-cuda
-unzip sd-master-75c49f8-bin-Linux-Ubuntu-24.04-x86_64-cuda.zip -d sdcpp-cuda/linux-amd64-cuda
+unzip sd-master-75c49f8-bin-Linux-Ubuntu-24.04-x86_64-cuda12.zip -d sdcpp-cuda/linux-amd64-cuda
+rm sdcpp-cuda/linux-amd64-cuda/start-server.bat sdcpp-cuda/linux-amd64-cuda/sd-cli
 llm-scheduler engine pack sdcpp-cuda -o sdcpp-75c49f8-cuda.tgz --manifest --engine sdcpp --build 75c49f8 \
     --exec sd-server --exec '*.so*' --follow-links
 llm-scheduler engine import sdcpp-75c49f8-cuda.tgz --merge
@@ -180,6 +181,8 @@ llm-scheduler engine list
 #   ENGINE  BUILD    ACTIVE  RUNTIME  PLATFORMS                            TOOLS
 #   sdcpp   75c49f8  yes     program  linux-amd64-cuda,linux-amd64-vulkan
 ```
+
+This block is run as written (only the `export` line set to a real scheduler) by `TestEngineImportRealPackages` in `internal/e2e` against the real upstream zips, while another instance keeps serving. Measured on 27 Dec 2026 in a Linux container (Docker Desktop, loopback): the Vulkan archive (38 MB, 30 files, 99 MiB) imported in 0.6 s; the CUDA archive (1.78 GB, 40 files, 2.36 GiB) merged in 17 s; the scheduler's memory stayed at 31 to 36 MiB throughout (the archive is streamed, never held); the store's disk use never went above its final size, 2.65 GB for the build with both platforms (the staging folder is inside the store and becomes the build; a merge hard-links the files the build already holds), so an import needs the package's size free plus the 1 GiB reserve. `--follow-links` stores each link as a copy of its target, so this CUDA build holds `libcublasLt` (752 MB) twice, as `libcublasLt.so.12` and `libcublasLt.so.12.8.5.5`: 2.36 GiB for a 1.67 GB zip, fetched in full by each CUDA node. The Vulkan manifest it writes equals the hand-built one of the script canary file for file (sha256, size and mode).
 
 Without the CLI the import is one request: `curl --data-binary @sdcpp-75c49f8-vulkan.tgz -H 'Content-Type: application/gzip' "$LLM_SCHEDULER_URL/api/engines/import?comment=sd.cpp%2075c49f8"`. A profile then names the engine as in [script-profiles.md](script-profiles.md); a node fetches the files of its own platform from `/api/pool/engines/...` when a plan first places a role on it.
 

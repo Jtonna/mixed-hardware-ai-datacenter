@@ -112,7 +112,18 @@ func chatScript(engineCall, node string) string {
 `, engineCall, node, toyProgram())
 }
 
-func TestEngineImportWhileRunning(t *testing.T) {
+// engineCluster is a running llm-scheduler with an engine store holding
+// toy/b1, two fake nodes (ps5-a, ps5-b) that fetch and run engine sets, and
+// toy-chat serving on ps5-a.
+type engineCluster struct {
+	c            *cluster
+	sc           *splitCluster
+	store, cache string
+	prog         []byte // the toy engine's program
+	before       map[string]any
+}
+
+func startEngineCluster(t *testing.T) *engineCluster {
 	prog := buildToyEngine(t)
 	// the store starts with toy/b1 (its first build: active)
 	src := t.TempDir()
@@ -180,6 +191,12 @@ func TestEngineImportWhileRunning(t *testing.T) {
 	if before == nil {
 		t.Fatal("toy-chat is not running")
 	}
+	return &engineCluster{c: c, sc: sc, store: store, cache: cache, prog: prog, before: before}
+}
+
+func TestEngineImportWhileRunning(t *testing.T) {
+	ec := startEngineCluster(t)
+	c, sc, store, cache, prog, before := ec.c, ec.sc, ec.store, ec.cache, ec.prog, ec.before
 
 	// 2. pack a folder with the CLI and import it while toy-chat serves
 	pkg := t.TempDir()

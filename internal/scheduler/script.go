@@ -1046,17 +1046,27 @@ func (c *schedCore) noteScriptPeaks() {
 		if in.script == nil {
 			continue
 		}
-		for _, p := range in.cyclePeak {
-			in.script.peak = max(in.script.peak, p)
-		}
+		// The serving role's peak is the serving node's, filed under that
+		// node's kind; each other role's is its own node's, filed under its
+		// node's kind and its role name, never under the serving node.
+		in.script.peak = max(in.script.peak, in.cyclePeak[in.placement.Host])
 		if in.script.peak > 0 {
 			k := scriptPeakKey(in.prof.Name, c.kinds[in.placement.Host], in.script.role.Build)
 			c.scriptPeaks[k] = max(c.scriptPeaks[k], in.script.peak)
 		}
+		for _, r := range in.script.plan.Roles {
+			id := core.NodeID(r.Node)
+			if r.Name == in.script.role.Name || id == in.placement.Host || in.cyclePeak[id] <= 0 {
+				continue
+			}
+			k := scriptPeakKey(in.prof.Name+"/"+r.Name, c.kinds[id], r.Build)
+			c.scriptPeaks[k] = max(c.scriptPeaks[k], in.cyclePeak[id])
+		}
 	}
 }
 
-// scriptPeakKey keys a measured peak: profile, node kind, build.
+// scriptPeakKey keys a measured peak: profile, node kind, build. A role
+// that does not serve is keyed "<profile>/<role>" (noteScriptPeaks).
 func scriptPeakKey(profile, kind, build string) string { return profile + "|" + kind + "|" + build }
 
 // ---- views ----

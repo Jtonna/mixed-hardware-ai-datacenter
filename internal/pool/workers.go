@@ -174,6 +174,19 @@ func (l *launch) reportedPort() int {
 	return 0
 }
 
+// reportAddr is the address the launch's reports are filed under: a
+// worker's rpc address, a script role's host:port once its agent names the
+// port ("" before).
+func (l *launch) reportAddr() string {
+	if l.generic == nil {
+		return l.rpcAddr
+	}
+	if port := l.reportedPort(); port > 0 {
+		return net.JoinHostPort(l.ip, strconv.Itoa(port))
+	}
+	return ""
+}
+
 // exitInfo is the launch's exit, or nil while it runs.
 func (l *launch) exitInfo() *agentproto.ExitInfo {
 	l.mu.Lock()
@@ -533,7 +546,7 @@ func (p *Pool) reportIfNeeded(l *launch) {
 		return
 	}
 	if load != nil {
-		rep(scheduler.WorkerReport{Node: l.node, Addr: l.rpcAddr, Load: load})
+		rep(scheduler.WorkerReport{Node: l.node, Addr: l.reportAddr(), Role: l.role, Load: load})
 	}
 	if ex := l.exitInfo(); ex != nil && !reported {
 		func() {
@@ -543,7 +556,7 @@ func (p *Pool) reportIfNeeded(l *launch) {
 		}()
 		p.copyLog(context.Background(), l)
 		p.log.Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", scheduler.MaskKeys(ex.Message, l.mask))
-		rep(scheduler.WorkerReport{Node: l.node, Addr: l.rpcAddr, Exit: ex})
+		rep(scheduler.WorkerReport{Node: l.node, Addr: l.reportAddr(), Role: l.role, Exit: ex})
 	}
 }
 

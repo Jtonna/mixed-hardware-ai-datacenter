@@ -89,7 +89,8 @@ const (
 type WorkerReport struct {
 	IID  uint64
 	Node core.NodeID
-	Addr string // rpc address
+	Addr string // rpc address; a script role's host:port ("" before its port is known)
+	Role string // a script role's name ("" for a worker of a load)
 	Load *agentproto.LoadProgress
 	Exit *agentproto.ExitInfo
 }
@@ -398,7 +399,7 @@ func (c *schedCore) workerReported(r WorkerReport) {
 	if in == nil {
 		return
 	}
-	if r.Load != nil {
+	if r.Load != nil && r.Addr != "" {
 		if in.agentLoad == nil {
 			in.agentLoad = map[string]*agentproto.LoadProgress{}
 		}
@@ -425,14 +426,18 @@ func (c *schedCore) workerReported(r WorkerReport) {
 // returns the failure text.
 func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	name := c.nodeName(r.Node)
-	msg := fmt.Sprintf("worker on %s exited: %s", name, r.Exit.Reason)
+	what := "worker"
+	if r.Role != "" {
+		what = "role " + r.Role // a script role (script.go)
+	}
+	msg := fmt.Sprintf("%s on %s exited: %s", what, name, r.Exit.Reason)
 	if r.Exit.Message != "" {
 		msg += " (" + r.Exit.Message + ")"
 	}
-	c.log.Error("worker launch exited", "profile", in.prof.Name, "node", r.Node, "reason", r.Exit.Reason, "message", r.Exit.Message,
+	c.log.Error("worker launch exited", "profile", in.prof.Name, "node", r.Node, "role", r.Role, "reason", r.Exit.Reason, "message", r.Exit.Message,
 		"state", in.state.String())
 	c.record(history.TWorkerExited, history.Error, in.prof.Name,
-		fmt.Sprintf("The worker of %s on %s exited (%s) while the instance was %s.", in.prof.Name, name, r.Exit.Reason, in.state),
+		fmt.Sprintf("The %s of %s on %s exited (%s) while the instance was %s.", what, in.prof.Name, name, r.Exit.Reason, in.state),
 		[]string{name}, in.sessionID, map[string]any{"exit": r.Exit, "state": in.state.String(), "in_flight": in.inFlight})
 	c.raiseNeedOnKill(in, r.Node, r.Exit)
 	return msg

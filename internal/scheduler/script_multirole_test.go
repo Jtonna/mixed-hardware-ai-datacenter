@@ -370,7 +370,7 @@ func TestScript_MultiRole_HelperKeyMaskedInAgentText(t *testing.T) {
 				h.step(evTick{})
 			}
 			e := h.failed(w, 502, ReasonLoadFailed)
-			var all []any = []any{e, h.c.hist, h.c.recent}
+			var all []any = []any{e, h.histLog, h.c.recent}
 			for _, r := range h.logs.recs {
 				all = append(all, r.Msg, fmt.Sprint(r.Attrs))
 			}
@@ -393,4 +393,50 @@ func TestMaskKeys(t *testing.T) {
 	if MaskKeys("", keys) != "" || MaskKeys("aaaaaaaaaaaa", nil) != "aaaaaaaaaaaa" {
 		t.Fatal("empty cases")
 	}
+}
+
+// A helper's reports name its role: the exit text says "role worker", its
+// load progress is filed under its host:port (never ""), and its measured
+// peak is filed under its own node's kind and role, not the serving node's.
+func TestScript_MultiRole_HelperReportsAndPeaks(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", hostAndWorker(3000, 2000, 500))
+	w := h.request("s")
+	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
+	h.healthy("s")
+	g := h.granted(w)
+	in := h.inst("s")
+	b := int64(10)
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Role: "worker", Load: &agentproto.LoadProgress{BytesLoaded: &b}}})
+	if _, ok := in.agentLoad[""]; ok {
+		t.Fatal("load progress filed under an empty address")
+	}
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Addr: "192.0.2.3:50101", Role: "worker", Load: &agentproto.LoadProgress{BytesLoaded: &b}}})
+	if in.agentLoad["192.0.2.3:50101"] == nil {
+		t.Fatalf("load progress %v", in.agentLoad)
+	}
+	in.cyclePeak = map[core.NodeID]int{"a": 700, "d": 1500}
+	h.c.noteScriptPeaks()
+	if in.script.peak != 700 {
+		t.Fatalf("serving peak %d, want the serving node's 700", in.script.peak)
+	}
+	if got := h.c.scriptPeaks[scriptPeakKey("s", h.c.kinds["a"], in.script.role.Build)]; got != 700 {
+		t.Fatalf("serving key %d (%v)", got, h.c.scriptPeaks)
+	}
+	if got := h.c.scriptPeaks[scriptPeakKey("s/worker", h.c.kinds["d"], "b1")]; got != 1500 {
+		t.Fatalf("helper key %d (%v)", got, h.c.scriptPeaks)
+	}
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Role: "worker", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitCrashed}}})
+	found := false
+	for _, e := range h.histLog {
+		if strings.HasPrefix(e.Summary, "The role worker of s on") {
+			found = true
+		}
+	}
+	if !found {
+		b, _ := json.Marshal(h.histLog)
+		t.Fatalf("no helper exit naming the role:\n%s", b)
+	}
+	h.release(g)
+	h.settleAll()
 }

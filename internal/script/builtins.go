@@ -640,7 +640,7 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	default:
 		return nil, invalidf("plan: keep must be on_demand or always, got %q", keep)
 	}
-	if !strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n") {
+	if !strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n#") {
 		return nil, invalidf("plan: health must be a path starting with /, got %q", health)
 	}
 	t, err := toInt64("plan", "ready_timeout_s", timeout)

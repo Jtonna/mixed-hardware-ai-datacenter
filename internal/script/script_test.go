@@ -451,6 +451,7 @@ func TestPlanValidation(t *testing.T) {
 		{`plan([` + r + `)], api = "text")`, "api must be"},
 		{`plan([` + r + `)], api = "chat", keep = "never")`, "keep must be"},
 		{`plan([` + r + `)], api = "chat", health = "health")`, "health must be a path"},
+		{`plan([` + r + `)], api = "chat", health = "/health#x")`, "health must be a path"},
 		{`plan([` + r + `)], api = "chat", ready_timeout_s = 0)`, "ready_timeout_s must be"},
 		{`plan([` + r + `, args = [addr("w")])], api = "chat")`, `has no role "w"`},
 		{`plan([` + r + `, args = [addr("main")])], api = "chat")`, "its own address"},

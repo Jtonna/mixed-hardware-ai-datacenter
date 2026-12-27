@@ -2,6 +2,15 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## 0.1.12 scheduler (v116.10) — engine package store and profile script runtime (not wired into loads)
+
+- Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.9 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.9 (f4f1967) plus #17. Nothing here changes how a model loads.
+- #17: `internal/enginestore`, an on-disk store of engine packages (`<store>/<engine>/<build>/engine.json` plus its files) with strict validation (sha256 of every listed file, container images by digest only, no path escapes, no unlisted files, no symlinks). The store is `LLM_SCHEDULER_ENGINES_DIR`, default `<data-dir>/engines`; a missing or empty store is normal and a broken package is skipped and reported, never a start-up failure. Start-up only reads the folder (and clears leftover `.staging-*` folders inside it); it does not create it.
+- New routes: `GET /api/engines` (observe; an empty list on an empty store), `POST /api/engines/{engine}/active` (settings, audited; 404 for an unknown engine), `GET /api/pool/engines/{engine}/{build}/manifest` and `.../files/{platform}/{path}` (agents class, like `/api/pool/programs`; 404 for an unknown engine).
+- #17: `internal/script`, a Starlark runtime for profile scripts (`Run`, `Check`, built-ins, plan validation, step and time limits). Nothing calls it in this release. New dependency `go.starlark.net`.
+- UI: the shared form builder gives every nullable choice field an empty first option ("Not set", or the field's placeholder), chosen while the value is unset. The profile editor's Engine field shows "Default for this kind (llama/generic)" when no `engine` is set (v116.9 showed "llama", also on command profiles).
+- Live image: `llm-scheduler:v116.10-<commit of this entry>` with `programs/0.1.12` unchanged. Going back: `llm-scheduler:v116.9-f4f1967` with `programs/0.1.12-pre-v116.10` and `data.bak-pre-v116.10`. v116.9 ignores `<data-dir>/engines` and its `.active.json`.
+
 ## 0.1.12 scheduler (v116.9) — engine seam
 
 - Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.8 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.8 (fbfef90) plus #16.

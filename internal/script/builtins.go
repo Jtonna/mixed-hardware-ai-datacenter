@@ -392,8 +392,9 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	name := "main"
 	serves := false
 	var shmV starlark.Value = starlark.None
+	health := ""
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "node", &nodeV, "engine", &ev, "program?", &progV,
-		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV); err != nil {
+		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV, "health?", &health); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	var n *nodeValue
@@ -417,6 +418,10 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	}
 	e := ev.e
 	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves}
+	if health != "" && (!strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n#")) {
+		return nil, invalidf("role %s: health must be a path starting with /, got %q", name, health)
+	}
+	ro.Health = health
 	switch e.Runtime {
 	case "program":
 		files := e.Platforms[n.f.Platform]

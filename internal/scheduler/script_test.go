@@ -239,21 +239,6 @@ func TestScript_NodeWithoutCapabilityRefuses(t *testing.T) {
 	}
 }
 
-func TestScript_MultiRoleNotSupportedYet(t *testing.T) {
-	h, _ := scriptHarness(t)
-	h.scripted("s", `
-def plan(req, fleet):
-    e = engine("fake")
-    w = role("d", e, program = "serve", name = "worker", needs = mem(device_mib = 100))
-    r = role("a", e, program = "serve", name = "host", args = ["--peer", addr("worker")], needs = mem(device_mib = 100), serves = True)
-    return plan([r, w], api = "chat")
-`)
-	e := h.failed(h.request("s"), http.StatusServiceUnavailable, ReasonScriptRefused)
-	if !strings.Contains(e.Message, "not supported yet") {
-		t.Fatalf("%q", e.Message)
-	}
-}
-
 func TestScript_NeverFitsRefusesAsDoesNotFit(t *testing.T) {
 	h, _ := scriptHarness(t)
 	// a holds 16000 MiB with a 1000 MiB headroom: 20000 can never fit

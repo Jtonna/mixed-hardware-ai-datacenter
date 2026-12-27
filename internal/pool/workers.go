@@ -54,6 +54,11 @@ type launch struct {
 	feed func([]byte)
 	// probe: a probe (6.16, WorkerTarget.Probe), served on the probe routes.
 	probe bool
+	// generic, set, is a script role's generic launch sent by Launch
+	// (WorkerTarget.Generic); ip is the agent's address its port is on.
+	generic *agentproto.GenericSpec
+	role    string
+	ip      string
 
 	mu       sync.Mutex
 	st       agentproto.LaunchState
@@ -152,6 +157,19 @@ func (p *Pool) LoadDone(iid uint64) {
 	}
 }
 
+// reportedPort is the port the launch's state names, else the one asked for.
+func (l *launch) reportedPort() int {
+	l.mu.Lock()
+	defer supervise.Unlocked("pool", l.mu.Unlock)
+	if l.have && l.st.Port > 0 {
+		return l.st.Port
+	}
+	if l.generic != nil {
+		return l.generic.Port
+	}
+	return 0
+}
+
 // exitInfo is the launch's exit, or nil while it runs.
 func (l *launch) exitInfo() *agentproto.ExitInfo {
 	l.mu.Lock()
@@ -184,8 +202,15 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 			// the launches made so far are dropped after the lock (dropLaunches)
 			return nil, &scheduler.WorkerResult{Node: w.Node, Reason: ReasonAgentUnreachable, Message: "the node's agent is not registered or is lost"}, append([]*launch{}, ls...)
 		}
+		if w.Generic != nil {
+			if ok, why := p.canGenericLocked(w.Node, w.Generic.Runtime); !ok {
+				return nil, &scheduler.WorkerResult{Node: w.Node, Reason: string(scheduler.ReasonNotCapable),
+					Message: fmt.Sprintf("node %s cannot run role %s (%s/%s): %s", a.reg.Name, w.Role, w.Generic.Engine, w.Generic.Build, why)}, append([]*launch{}, ls...)
+			}
+		}
 		p.seq++
 		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey, probe: w.Probe,
+			generic: w.Generic, role: w.Role, ip: a.reg.Addr,
 			id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 			base:    p.agentBase(a), // the address the call-back check reached
 			changed: make(chan struct{}, 1), done: make(chan struct{})}
@@ -223,6 +248,10 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 				Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.Workers[i].MinMemAvailableMiB,
 				Worker: &agentproto.WorkerSpec{ModelDir: cfg.Defaults.WorkerModelDir && !l.probe, ExtraArgs: []string{},
 					ExpectMiB: spec.Workers[i].ExpectMiB}}
+			if l.generic != nil { // a script role that does not serve (6.17)
+				g := *l.generic
+				req.Role, req.Worker, req.Generic = agentproto.RoleEngine, nil, &g
+			}
 			st, ref, err := p.postLaunch(ctx, l.base+l.path(), req)
 			if err == nil && ref == nil {
 				func() {
@@ -273,6 +302,9 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	if limit <= 0 {
 		limit = config.DefaultDefaults().WorkerStartTimeout
 	}
+	if spec.StartTimeout > 0 {
+		limit = spec.StartTimeout
+	}
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
 	for {
@@ -300,10 +332,28 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 					break
 				}
 			}
-			return scheduler.WorkerResult{LaunchIDs: ids, Node: late.node, Reason: ReasonWorkerStartTimeout,
-				Message: fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", late.node, limit)}
+			msg := fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", late.node, limit)
+			if late.generic != nil {
+				msg = fmt.Sprintf("role %s on %s was not ready within %v (the plan's ready_timeout_s)", late.role, late.name, limit)
+			}
+			return scheduler.WorkerResult{LaunchIDs: ids, Node: late.node, Reason: ReasonWorkerStartTimeout, Message: msg}
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	var addrs map[core.NodeID]string
+	for _, l := range ls {
+		if l.generic == nil {
+			continue
+		}
+		port := l.reportedPort()
+		if port <= 0 {
+			return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonAgentUnreachable,
+				Message: fmt.Sprintf("the agent of %s reports role %s ready but names no port", l.name, l.role)}
+		}
+		if addrs == nil {
+			addrs = map[core.NodeID]string{}
+		}
+		addrs[l.node] = net.JoinHostPort(l.ip, strconv.Itoa(port))
 	}
 	for _, l := range ls {
 		func() {
@@ -313,7 +363,10 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		}()
 		l.wake() // the supervisor reports what is already known
 	}
-	return scheduler.WorkerResult{LaunchIDs: ids}
+	if addrs != nil {
+		p.log.Info("script roles ready", "profile", spec.Profile, "addrs", addrs)
+	}
+	return scheduler.WorkerResult{LaunchIDs: ids, Addrs: addrs}
 }
 
 func (p *Pool) dropLaunches(iid uint64, ls []*launch) {

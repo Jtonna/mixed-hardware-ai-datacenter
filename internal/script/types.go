@@ -31,7 +31,11 @@ type Role struct {
 	// ShmMiB sizes /dev/shm of a container role (runtime container only);
 	// 0: the container runtime's default.
 	ShmMiB int64 `json:"shm_mib,omitempty"`
-	Serves bool  `json:"serves"`
+	// Health is the role's own health path: the role is ready when it
+	// answers 2xx there. "": the plan's health for the serving role; for
+	// another role, ready when its port accepts a connection.
+	Health string `json:"health,omitempty"`
+	Serves bool   `json:"serves"`
 }
 
 // Plan is the answer of a profile script.

@@ -64,10 +64,37 @@ Not bounded: the tool's memory and CPU use, and what it reads from the file syst
 
 1. A request (or `POST /api/load`) for the profile queues an entry. The script runs in the background against a copy of the facts the scheduler holds: the usable agent nodes in the placer's order (tier priority, then free memory), each with its platform, tier, free device memory and RAM as the placer counts them, its capabilities, the engine sets its agent reports, and whether its GPU shares system memory. While the entry waits, the plan is refreshed every 5 s.
 2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
-3. The plan's serving role names one node. It is refused (`503`) when the plan has more than one role (**multi-role plans, helpers reached through `addr()`, are not supported yet**), when the node is the scheduler's own machine, when the node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when the role can never fit that node even with nothing of ours on it (reason `does not fit`).
-4. Fit: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. A node held by an idle model of ours is claimed and that model evicted (drained when busy), with the usual hold rules. Otherwise the request waits until `queue_timeout`.
-5. The scheduler holds the node and sends the agent a generic launch: the role's engine, build, runtime, program or image, arguments and environment (placeholders filled in by the agent), the plan's health path, `expect_mib`/`expect_ram_mib` from the needs, `shm_mib` for a container, the plan's model files, and a new per-launch API key. The instance is ready when the agent reports ready and the scheduler's own `GET` of the health path answers; it is failed (with backoff) after `ready_timeout_s`.
-6. From then on the instance is like any other: leases, eviction, `ttl`, drain, node loss, failure backoff and forced unloads apply. `keep: "always"` is never unloaded by `ttl` (it can still be evicted or unloaded by hand).
+3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a node is the scheduler's own machine, when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
+4. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.
+5. The scheduler sends each node's agent a generic launch: the role's engine, build, runtime, program or image, arguments and environment (placeholders filled in by the agent), its health path, `expect_mib`/`expect_ram_mib` from the needs, `shm_mib` for a container, the plan's model files, and a new per-launch API key. The serving role's health path is its own `role(health=)`, else the plan's `health`. The instance is ready when the serving role's agent reports ready and the scheduler's own `GET` of that health path answers; it is failed (with backoff) after `ready_timeout_s`.
+6. From then on the instance is like any other, over all its nodes: leases, eviction, `ttl`, drain, node loss, failure backoff and forced unloads apply to every role. `keep: "always"` is never unloaded by `ttl` (it can still be evicted or unloaded by hand).
+
+## Several roles
+
+A model split over several machines is a plan with several roles: one serving role, which takes the requests, and the roles it needs (RPC workers, shards), each on its own node.
+
+```python
+def plan(req, fleet):
+    e = engine("llama")
+    model = files.path("models/big.gguf")
+    w1 = role(fleet.node("box-b"), e, program = "rpc-server", name = "w1",
+              args = ["--host", BIND, "--port", PORT], needs = mem(device_mib = 9000))
+    w2 = role(fleet.node("box-c"), e, program = "rpc-server", name = "w2",
+              args = ["--host", BIND, "--port", PORT], needs = mem(device_mib = 9000))
+    host = role(fleet.node("box-a"), e, program = "llama-server", name = "host", serves = True,
+                args = ["-m", model, "--host", BIND, "--port", PORT, "--api-key-file", KEYFILE,
+                        "--rpc", addr("w1") + "," + addr("w2")],
+                needs = mem(device_mib = 6000))
+    return plan([w1, w2, host], api = "chat", ready_timeout_s = 300)
+```
+
+- **Order.** The roles that do not serve start first, together. A role is ready when its agent says so: when its `role(health=)` path answers 2xx, or, without one, when its port takes a connection. Then `addr("<role>")` in the serving role's args and env becomes that role's address as its agent reported it (the agent's address and the role's port), and the serving role starts. Only the serving role may use `addr()`.
+- **One role per node.** An agent runs one launch at a time, so two roles on one node are refused.
+- **Time.** The roles that do not serve must be ready within `ready_timeout_s`; the serving role then has `ready_timeout_s` of its own.
+- **Failure.** A role that is refused, fails to start, or exits (while loading or while serving) ends the whole instance: every other role is stopped, the waiting requests get the failure, and a failed load backs off as any failed load. A role's node that is lost ends the instance at once, as for any load.
+- **Unload.** The serving role is stopped first; the others once it has exited. Eviction, `ttl`, drain and a force unload of any of the nodes do the same.
+- **Keys.** Each role gets its own per-launch key (`KEY`, `KEYFILE`). The scheduler only talks to the serving role.
+- **Seeing it.** `POST /api/plan` lists every role with its node's free figures and whether it fits; `GET /running` lists every role and, for the roles that do not serve, the address they reported (`addr`); the lease's nodes are the serving node (`host`) and the others (`helper`).
 
 A script profile cannot be loaded on chosen nodes (`POST /api/load` with `nodes`): its script chooses them; it may read a node name from `req.options`.
 

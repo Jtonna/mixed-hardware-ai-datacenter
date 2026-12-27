@@ -296,10 +296,11 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 			front = fr
 			if o.RunPrograms {
 				fr.runPrograms, fr.potluck, fr.platform = true, base, cmp.Or(n.Platform, defaultPlatform)
-				fr.cache = o.EngineCache
-				if fr.cache == "" {
-					fr.cache = filepath.Join(os.TempDir(), "potluck-fake-agents-engines")
-				}
+				// one folder per node, as each real agent has its own: two
+				// nodes of a plan must not share (or, on Windows, lock) the
+				// same program file
+				cache := cmp.Or(o.EngineCache, filepath.Join(os.TempDir(), "potluck-fake-agents-engines"))
+				fr.cache = filepath.Join(cache, n.Name)
 			}
 		}
 		f.fronts = append(f.fronts, front)

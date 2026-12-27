@@ -37,6 +37,14 @@ type WorkerTarget struct {
 	// Probe sends the launch as a probe (agent contract 6.16): on the probe
 	// port, taken while the node runs another launch (projpass.go).
 	Probe bool
+	// Generic, set, sends the launch as a generic launch (role engine,
+	// agent contract 6.17) of a script plan's role that does not serve
+	// (script.go), not as a worker; Role is the plan's role name. Addr and
+	// ExpectMiB are unused then. The launch is ready when the agent says so
+	// (its health path, else its port open), and WorkerResult.Addrs holds
+	// the host:port it reported.
+	Generic *agentproto.GenericSpec
+	Role    string
 }
 
 // WorkerLaunchSpec is every worker launch of one load.
@@ -48,6 +56,10 @@ type WorkerLaunchSpec struct {
 	InstanceKey string
 	Label       string // the model file, for the agent's logs and status
 	Workers     []WorkerTarget
+	// StartTimeout bounds the wait for every launch to be ready; 0: the
+	// setting worker_start_timeout. A script plan's roles use the plan's
+	// ready_timeout_s.
+	StartTimeout time.Duration
 }
 
 // WorkerResult is the outcome of WorkerLauncher.Launch. Reason empty means
@@ -56,10 +68,14 @@ type WorkerLaunchSpec struct {
 // ReasonAgentUnreachable (the agent did not answer).
 type WorkerResult struct {
 	LaunchIDs map[core.NodeID]string
-	Node      core.NodeID
-	Reason    string
-	Message   string
-	Exit      *agentproto.ExitInfo
+	// Addrs is the host:port of each ready generic launch
+	// (WorkerTarget.Generic), by node: the agent's address and the port the
+	// launch reported.
+	Addrs   map[core.NodeID]string
+	Node    core.NodeID
+	Reason  string
+	Message string
+	Exit    *agentproto.ExitInfo
 }
 
 // Reasons of a failed worker launch that are not agent refusal words.
@@ -312,6 +328,10 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		return // stopped meanwhile; removeInst already asked for the stop
 	}
 	in.launchIDs = res.LaunchIDs
+	if res.Reason == "" && in.script != nil {
+		c.scriptRolesReady(in, res) // script.go: the serving role starts with their addresses
+		return
+	}
 	if res.Reason == "" {
 		// Settled as built by CR-5 (agent contract 11.1). The question was: the contract does not say whether the
 		// pre-flight's forced-fit check and fit at exact figures (design 7.5)

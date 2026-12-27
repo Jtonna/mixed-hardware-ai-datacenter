@@ -73,7 +73,7 @@
 //	    order). Results are cached by (build, tool, args), so probe a model
 //	    file's facts freely. Results are frozen.
 //
-//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None)
+//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None)
 //	    One process on one node. node is a node value or a node id/name.
 //	    Program engines: program is a file of the engine set for the node's
 //	    platform (an error if the set has no files for that platform).
@@ -84,10 +84,17 @@
 //	    of the node): pass the key in an env value or as KEYFILE.
 //	    shm_mib (container engines only) sizes the container's /dev/shm;
 //	    it is carved out of the container's memory limit.
+//	    health is the role's own health path (the role is ready when it
+//	    answers 2xx there); without it the serving role uses the plan's
+//	    health and any other role is ready when its port takes a
+//	    connection.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.
-//	    This is how a host finds its workers.
+//	    This is how a host finds its workers. The scheduler starts every
+//	    role that does not serve first (together, each on its own node),
+//	    waits until each is ready, then fills in their addresses and starts
+//	    the serving role; so only the serving role may use addr().
 //
 //	PORT KEY KEYFILE MODELS BIND ENGINE_DIR
 //	    Placeholders the agent fills in for the role it launches: its port,

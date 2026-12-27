@@ -422,6 +422,8 @@ func TestRoleValidation(t *testing.T) {
 		{`role("n1", engine("llama"), program = "server", shm_mib = 64)`, "shm_mib is for container engines only"},
 		{`role("n1", engine("vllm"), shm_mib = -1)`, "shm_mib must not be negative"},
 		{`role("n1", engine("vllm"), shm_mib = "1")`, "shm_mib must be an int"},
+		{`role("n1", engine("llama"), program = "server", health = "health")`, "health must be a path starting with /"},
+		{`role("n1", engine("llama"), program = "server", health = "/a b")`, "health must be a path starting with /"},
 		{`mem(device_mib = -1)`, "must not be negative"},
 		{`mem(device_mib = "1")`, "must be an int"},
 		{`engine("ghost")`, `no engine "ghost"`},
@@ -746,4 +748,22 @@ func FuzzRun(f *testing.F) {
 		}
 		_ = Check(src)
 	})
+}
+
+// role(health=) is the role's own health path, kept in the plan.
+func TestRoleHealthPath(t *testing.T) {
+	src := `
+def plan(req, fleet):
+    e = engine("llama")
+    w = role("n2", e, program = "server", name = "w", health = "/ready")
+    h = role("n1", e, program = "server", name = "h", serves = True, args = ["--rpc", addr("w")])
+    return plan([w, h], api = "chat")
+`
+	p, err := runScript(t, newHost(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Roles[0].Health != "/ready" || p.Roles[1].Health != "" || p.Health != "/health" {
+		t.Fatalf("%+v", p)
+	}
 }

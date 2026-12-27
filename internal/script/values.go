@@ -233,6 +233,7 @@ func newRole(r Role) *roleValue {
 		"serves":  starlark.Bool(r.Serves),
 		"needs":   newNeed(r.Needs),
 		"shm_mib": starlark.MakeInt64(r.ShmMiB),
+		"health":  starlark.String(r.Health),
 	})
 	return v
 }

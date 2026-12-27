@@ -417,6 +417,9 @@ func (f *genericFront) endLocked(reason string) {
 	if c == nil || c.state == agentproto.StateExited {
 		return
 	}
+	// One line per ended engine launch on stdout, in the order they end (a
+	// test of a multi-role plan reads which role was stopped first).
+	fmt.Printf("fake agent %s: engine launch %s ended (%s)\n", f.agent.Name, c.req.LaunchID, reason)
 	if c.cmd != nil { // programs.go
 		c.stopping = reason
 		if c.cmd.Process != nil {

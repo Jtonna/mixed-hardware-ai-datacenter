@@ -136,8 +136,8 @@ type profileOut struct {
 }
 
 type variantOut struct {
-	WantHostDeviceLast bool                `json:"want_host_device_last"`
-	HostLaunchArgs     []string            `json:"host_launch_args"`
+	WantHostDeviceLast *bool               `json:"want_host_device_last,omitempty"`
+	HostLaunchArgs     []string            `json:"host_launch_args,omitempty"`
 	Cases              map[string]*caseOut `json:"cases"`
 }
 
@@ -148,7 +148,7 @@ type caseOut struct {
 	Env             []string            `json:"env"`
 	LocalDeviceLast bool                `json:"local_device_last"`
 	DeviceOrder     []int               `json:"device_order"`
-	Project         *projOut            `json:"project"`
+	Project         *projOut            `json:"project,omitempty"`
 	Hosted          map[string]*projOut `json:"hosted,omitempty"`
 	SplitFractions  []float64           `json:"split_fractions"`
 	Shares          any                 `json:"remote_shares"`
@@ -180,8 +180,8 @@ func marshal(o *output) ([]byte, error) {
 		}{po.Spec, po.Error, po.Profile}
 		for vn, vo := range po.Variants {
 			flat[name+" | "+vn] = struct {
-				WantHostDeviceLast bool     `json:"want_host_device_last"`
-				HostLaunchArgs     []string `json:"host_launch_args"`
+				WantHostDeviceLast *bool    `json:"want_host_device_last,omitempty"`
+				HostLaunchArgs     []string `json:"host_launch_args,omitempty"`
 			}{vo.WantHostDeviceLast, vo.HostLaunchArgs}
 			for cn, co := range vo.Cases {
 				flat[name+" | "+vn+" | "+cn] = co
@@ -278,20 +278,32 @@ func flip(v, to int) int {
 	return 0
 }
 
+// runVariant runs p on every placement. A kind: command profile is run
+// only where the scheduler can put it and only through what the scheduler
+// calls for it: it is placed on the scheduler's machine alone
+// (scheduler state.go localOnly), never projected (projection.go,
+// projnow.go), never hosted on a node and never reordered (deviceorder.go
+// outputHostOf), so its host launch args, projections and host device
+// order are not part of its behaviour.
 func runVariant(p core.Profile, cfg *config.Config) *variantOut {
 	o := optionsFromConfig(cfg)
-	vo := &variantOut{
-		WantHostDeviceLast: wantHostDeviceLast(p, cfg.Defaults.HostDeviceFirst),
-		HostLaunchArgs:     hostLaunchArgs(p, hostOptionsFromConfig(cfg)),
-		Cases:              map[string]*caseOut{},
+	command := p.Kind == core.KindCommand
+	vo := &variantOut{Cases: map[string]*caseOut{}}
+	if !command {
+		w := wantHostDeviceLast(p, cfg.Defaults.HostDeviceFirst)
+		vo.WantHostDeviceLast = &w
+		vo.HostLaunchArgs = hostLaunchArgs(p, hostOptionsFromConfig(cfg))
 	}
 	for _, pc := range placements() {
-		vo.Cases[pc.name] = runCase(p, pc.pl, o, cfg)
+		if command && pc.name != "1-local" {
+			continue
+		}
+		vo.Cases[pc.name] = runCase(p, pc.pl, o, cfg, !command)
 	}
 	return vo
 }
 
-func runCase(p core.Profile, pl core.Placement, o buildOptions, cfg *config.Config) *caseOut {
+func runCase(p core.Profile, pl core.Placement, o buildOptions, cfg *config.Config, llama bool) *caseOut {
 	co := &caseOut{}
 	argv, err := buildArgs(p, pl, 41000, o)
 	co.Argv = argv
@@ -303,18 +315,20 @@ func runCase(p core.Profile, pl core.Placement, o buildOptions, cfg *config.Conf
 	co.Env = childEnv(p, pl)
 	co.LocalDeviceLast = localDeviceLast(p, pl, o)
 	co.DeviceOrder = deviceOrder(p, pl, o)
-	bin := cfg.Defaults.FitParamsBin
-	pa, pd, err := projectArgs(p, pl, o, bin)
-	co.Project = &projOut{Argv: pa, Devices: pd, Err: errText(err)}
-	co.Hosted = map[string]*projOut{}
-	last := len(pl.Nodes) - 1
-	for _, h := range []struct {
-		name     string
-		host     int
-		hostLast bool
-	}{{"host0-first", 0, false}, {"host0-last", 0, true}, {"hostN-last", last, true}, {"host-out-of-range", len(pl.Nodes), false}} {
-		a, d, ord, err := projectArgsHosted(p, pl, h.host, h.hostLast, cfg.Defaults.HostNoMmap, o, bin)
-		co.Hosted[h.name] = &projOut{Argv: a, Devices: d, Order: ord, Err: errText(err)}
+	if llama {
+		bin := cfg.Defaults.FitParamsBin
+		pa, pd, err := projectArgs(p, pl, o, bin)
+		co.Project = &projOut{Argv: pa, Devices: pd, Err: errText(err)}
+		co.Hosted = map[string]*projOut{}
+		last := len(pl.Nodes) - 1
+		for _, h := range []struct {
+			name     string
+			host     int
+			hostLast bool
+		}{{"host0-first", 0, false}, {"host0-last", 0, true}, {"hostN-last", last, true}, {"host-out-of-range", len(pl.Nodes), false}} {
+			a, d, ord, err := projectArgsHosted(p, pl, h.host, h.hostLast, cfg.Defaults.HostNoMmap, o, bin)
+			co.Hosted[h.name] = &projOut{Argv: a, Devices: d, Order: ord, Err: errText(err)}
+		}
 	}
 	co.SplitFractions = splitFractions(p, pl)
 	links := map[core.NodeID]float64{"node-a": 110, "node-b": 0, "node-c": 940, "node-d": 117.5}

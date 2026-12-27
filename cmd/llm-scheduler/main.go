@@ -94,6 +94,9 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "import-config" {
 		return importConfig(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "engine" {
+		return engineCmd(args[1:], stdout, stderr) // enginecmd.go
+	}
 	fs := flag.NewFlagSet("llm-scheduler", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bf := bindBootstrap(fs)

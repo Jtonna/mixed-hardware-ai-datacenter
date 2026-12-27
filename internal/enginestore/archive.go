@@ -110,6 +110,8 @@ var (
 	ErrUnsafeArchive = errors.New("unsafe archive entry")
 	ErrTooLarge      = errors.New("the archive exceeds an import limit")
 	ErrBusy          = errors.New("an import of that engine build is already under way")
+	ErrStream        = errors.New("the archive's stream broke off")
+	ErrImportRunning = errors.New("another engine import is under way; the store takes one at a time, try again when it ends")
 	ErrMergeConflict = errors.New("the merge would change what the build already holds")
 	ErrNoSpace       = errors.New("the store's disk is full")
 	ErrActive        = errors.New("that build is the active build of its engine")
@@ -123,6 +125,10 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 		return res, ErrNoRoot
 	}
 	lim := o.Limits.WithDefaults()
+	if !d.uploadMu.TryLock() {
+		return res, ErrImportRunning
+	}
+	defer d.uploadMu.Unlock()
 	if err := os.MkdirAll(d.root, 0o755); err != nil {
 		return res, diskErr(err)
 	}
@@ -141,6 +147,9 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 		_, err = io.Copy(io.Discard, cr)
 	}
 	if err != nil {
+		if cr.err != nil && !errors.Is(err, ErrTooLarge) {
+			err = fmt.Errorf("%w: %w", ErrStream, cr.err)
+		}
 		return res, diskErr(err)
 	}
 	res.Files, res.Bytes, res.Archive, res.SHA256 = files, bytes, cr.n, hex.EncodeToString(h.Sum(nil))
@@ -304,6 +313,9 @@ type capReader struct {
 	h   hash.Hash
 	n   int64
 	max int64
+	// err is the stream's own read error (not EOF): a client gone, a
+	// timeout. It wins over what the tar or gzip reader makes of it.
+	err error
 }
 
 func (c *capReader) Read(p []byte) (int, error) {
@@ -325,6 +337,9 @@ func (c *capReader) Read(p []byte) (int, error) {
 	k, err := c.r.Read(p)
 	c.n += int64(k)
 	c.h.Write(p[:k])
+	if err != nil && err != io.EOF && c.err == nil {
+		c.err = err
+	}
 	return k, err
 }
 

@@ -70,7 +70,9 @@ Import **never changes the active build**: activation is always `POST /api/engin
 | a new build | 201 |
 | the build is in the store with exactly this content (same `engine.json` sha256; both were fully verified) | 200, `"unchanged": true`, nothing written |
 | the build is in the store with other content | 409; import it under a new build name, or add platforms with merge |
-| another import of the same build is under way | 409 for the later one; one wins |
+| another import is under way (the store takes **one at a time**, so the free-space reserve is never raced past) | 429 with `Retry-After: 30`: "another engine import is under way" |
+| the client sends nothing for the idle timeout, or the whole upload takes longer than its timeout | 408 with which limit ran out |
+| the client's stream breaks off | 400 ("the archive's stream broke off") |
 | an unsafe entry, not a tar, no `engine.json`, a failed check | 400 with the reason |
 | over a limit | 413 |
 | the store's disk would keep less than its reserve, or is full | 507 |
@@ -86,6 +88,8 @@ A failed or cancelled import (a client that disconnects included) removes its st
 | `LLM_SCHEDULER_ENGINE_IMPORT_MAX_FILES` | 10,000 | file entries |
 | `LLM_SCHEDULER_ENGINE_IMPORT_MAX_FILE_BYTES` | 8 GiB | one file |
 | `LLM_SCHEDULER_ENGINE_IMPORT_MIN_FREE_BYTES` | 1 GiB | free space the store's disk keeps: a file that would leave less is refused (507). Read with statfs, on Linux only |
+| `LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT` | 60m | the whole upload, from the request to the archive's last byte (Go duration: `90s`, `30m`); 16 GiB at 11 MB/s takes about 26 minutes |
+| `LLM_SCHEDULER_ENGINE_IMPORT_IDLE_TIMEOUT` | 2m | the longest wait for the client's next bytes |
 
 A CUDA build of about 2 GB is well inside them.
 

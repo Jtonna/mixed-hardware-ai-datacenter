@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
@@ -295,5 +296,132 @@ func TestEngineImport_DeleteRefusedWhileANodeHolds(t *testing.T) {
 	holders = nil
 	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 {
 		t.Fatalf("delete once released: %d %v", st, m)
+	}
+}
+
+// stalledImport starts an import whose body sends head and then nothing
+// until the returned writer is closed; the answer arrives on the channel.
+func stalledImport(t *testing.T, e *env, head []byte) (*io.PipeWriter, <-chan int) {
+	t.Helper()
+	pr, pw := io.Pipe()
+	done := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest("POST", e.front.URL+"/api/engines/import", pr)
+		req.Header.Set("Content-Type", "application/gzip")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- 0
+			return
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+	go func() { pw.Write(head) }()
+	return pw, done
+}
+
+// TestEngineImport_UploadDeadlines: a client that stops sending is cut off
+// after the idle timeout, a slow one at the whole-upload timeout; both 408,
+// audited, nothing left in the store.
+func TestEngineImport_UploadDeadlines(t *testing.T) {
+	root := t.TempDir()
+	d := enginestore.Open(root)
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.EngineImport.IdleTimeout = 300 * time.Millisecond
+		o.EngineImport.Timeout = 1500 * time.Millisecond
+	})
+	arc := packArchive(t, platformPkg(t, "delta", "v1", "linux-amd64-vulkan", strings.Repeat("x", 1<<16)))
+
+	pw, done := stalledImport(t, e, arc[:512])
+	select {
+	case st := <-done:
+		if st != http.StatusRequestTimeout {
+			t.Fatalf("idle: %d", st)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a stalled upload was not cut off")
+	}
+	pw.Close()
+
+	// slow: a few bytes every 100 ms never idles, but passes the whole limit
+	pr, pw2 := io.Pipe()
+	go func() {
+		for i := 0; i < len(arc); i += 16 {
+			if _, err := pw2.Write(arc[i:min(i+16, len(arc))]); err != nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		pw2.Close()
+	}()
+	t0 := time.Now()
+	req, _ := http.NewRequest("POST", e.front.URL+"/api/engines/import", pr)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	pw2.CloseWithError(io.ErrClosedPipe)
+	if resp.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(b), "LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT") || time.Since(t0) > 8*time.Second {
+		t.Fatalf("slow: %d %s after %s", resp.StatusCode, b, time.Since(t0))
+	}
+	if len(d.List()) != 0 {
+		t.Fatal("a timed-out import was kept")
+	}
+	ents, _ := os.ReadDir(root)
+	for _, en := range ents {
+		if strings.HasPrefix(en.Name(), ".staging-") {
+			t.Fatalf("staging left: %s", en.Name())
+		}
+	}
+	// the store takes the next import
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 201 {
+		t.Fatalf("after: %d %v", st, m)
+	}
+}
+
+// TestEngineImport_OneAtATime: while one import is under way a second is
+// refused with 429 and Retry-After; it succeeds once the first has ended.
+func TestEngineImport_OneAtATime(t *testing.T) {
+	root := t.TempDir()
+	d := enginestore.Open(root)
+	e, _, _ := cfgEnvWith(t, func(o *Options) { o.Engines = d })
+	first := packArchive(t, platformPkg(t, "eps", "v1", "linux-amd64-vulkan", "a"))
+	second := packArchive(t, platformPkg(t, "eps", "v2", "linux-amd64-vulkan", "b"))
+	pw, done := stalledImport(t, e, first[:len(first)/2])
+	staging := func() bool {
+		ents, _ := os.ReadDir(root)
+		for _, en := range ents {
+			if strings.HasPrefix(en.Name(), ".staging-") {
+				return true
+			}
+		}
+		return false
+	}
+	for t0 := time.Now(); !staging(); time.Sleep(10 * time.Millisecond) {
+		if time.Since(t0) > 5*time.Second {
+			t.Fatal("the first import never started")
+		}
+	}
+	req, _ := http.NewRequest("POST", e.front.URL+"/api/engines/import", bytes.NewReader(second))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "30" || !strings.Contains(string(b), "one at a time") {
+		t.Fatalf("second import while the first runs: %d %v %s", resp.StatusCode, resp.Header, b)
+	}
+	pw.Write(first[len(first)/2:])
+	pw.Close()
+	if got := <-done; got != 201 {
+		t.Fatalf("first: %d", got)
+	}
+	if st, m := e.bdo("POST", "/api/engines/import", second, nil); st != 201 {
+		t.Fatalf("second after the first: %d %v", st, m)
 	}
 }

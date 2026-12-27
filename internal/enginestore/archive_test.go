@@ -359,7 +359,7 @@ func TestConcurrentImportsOfOneBuild(t *testing.T) {
 			switch {
 			case err == nil:
 				ok++
-			case errors.Is(err, ErrBusy), errors.Is(err, ErrExists):
+			case errors.Is(err, ErrBusy), errors.Is(err, ErrExists), errors.Is(err, ErrImportRunning):
 			default:
 				t.Fatalf("unexpected error: %v", err)
 			}

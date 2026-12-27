@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,75 @@ import (
 type EngineImport struct {
 	Off    bool
 	Limits enginestore.Limits
+	// Timeout bounds a whole upload, IdleTimeout the wait for its next
+	// bytes (LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT, _IDLE_TIMEOUT); zero means
+	// the default. A slow or stalled client is cut off with 408 and its
+	// staging folder removed.
+	Timeout, IdleTimeout time.Duration
+}
+
+// Default upload deadlines: 16 GiB at 11 MB/s (the slowest link) takes
+// about 26 minutes.
+const (
+	DefaultEngineImportTimeout = 60 * time.Minute
+	DefaultEngineImportIdle    = 2 * time.Minute
+)
+
+// WithDefaults fills the zero deadlines and limits.
+func (e EngineImport) WithDefaults() EngineImport {
+	if e.Timeout <= 0 {
+		e.Timeout = DefaultEngineImportTimeout
+	}
+	if e.IdleTimeout <= 0 {
+		e.IdleTimeout = DefaultEngineImportIdle
+	}
+	e.Limits = e.Limits.WithDefaults()
+	return e
+}
+
+// errUploadTimeout: the client did not send the archive in time.
+var errUploadTimeout = errors.New("the upload took too long")
+
+// deadlineReader reads the request body under the upload deadlines: before
+// a read it moves the connection's read deadline to now+idle, never past
+// the end of the whole upload, at most once a second.
+type deadlineReader struct {
+	r             io.ReadCloser
+	rc            *http.ResponseController
+	end           time.Time
+	idle, timeout time.Duration
+	set           time.Time // the deadline last set
+	noDeadline    bool      // the connection takes no deadline
+}
+
+func (d *deadlineReader) Read(p []byte) (int, error) {
+	if !d.noDeadline {
+		dl := time.Now().Add(d.idle)
+		if dl.After(d.end) {
+			dl = d.end
+		}
+		if !dl.Equal(d.set) && (dl.Sub(d.set) >= min(time.Second, d.idle/4) || dl.Equal(d.end)) {
+			if err := d.rc.SetReadDeadline(dl); err != nil {
+				d.noDeadline = true
+			}
+			d.set = dl
+		}
+	}
+	n, err := d.r.Read(p)
+	if err != nil && isTimeout(err) {
+		if !time.Now().Before(d.end) {
+			return n, fmt.Errorf("%w: the whole upload may take %s (LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT)", errUploadTimeout, d.timeout)
+		}
+		return n, fmt.Errorf("%w: no bytes for %s (LLM_SCHEDULER_ENGINE_IMPORT_IDLE_TIMEOUT)", errUploadTimeout, d.idle)
+	}
+	return n, err
+}
+
+func (d *deadlineReader) Close() error { return d.r.Close() }
+
+func isTimeout(err error) bool {
+	var ne interface{ Timeout() bool }
+	return errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
 
 func init() {
@@ -106,10 +176,11 @@ func (s *Server) storeFree() func() (uint64, bool) {
 
 // engineSystem is /api/system's engines object.
 func (s *Server) engineSystem() map[string]any {
-	lim := s.opts.EngineImport.Limits.WithDefaults()
+	set := s.opts.EngineImport.WithDefaults()
+	lim := set.Limits
 	out := map[string]any{"dir": s.opts.System.EnginesDir, "engine_import": s.engineImportState(),
 		"limits": map[string]any{"max_bytes": lim.MaxBytes, "max_files": lim.MaxFiles, "max_file_bytes": lim.MaxFileBytes, "max_archive_bytes": lim.ArchiveCap(),
-			"min_free_bytes": lim.MinFreeBytes}}
+			"min_free_bytes": lim.MinFreeBytes, "timeout_s": int64(set.Timeout / time.Second), "idle_timeout_s": int64(set.IdleTimeout / time.Second)}}
 	if st := s.opts.Engines; st != nil {
 		out["packages"] = len(st.List())
 		if pr, ok := st.(interface{ Problems() []enginestore.Problem }); ok {
@@ -133,7 +204,8 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusBadRequest, "merge=%q: the only merge is merge=platform (add platforms to an existing build)", q)
 		return
 	}
-	lim := s.opts.EngineImport.Limits.WithDefaults()
+	set := s.opts.EngineImport.WithDefaults()
+	lim := set.Limits
 	if r.ContentLength > lim.ArchiveCap() {
 		apiErr(w, http.StatusRequestEntityTooLarge, "the archive is %d bytes; this scheduler takes at most %d (LLM_SCHEDULER_ENGINE_IMPORT_MAX_BYTES)", r.ContentLength, lim.ArchiveCap())
 		return
@@ -143,7 +215,9 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 		comment = audit.FromRequest(r).Comment
 	}
 	start := time.Now()
-	body := http.MaxBytesReader(w, r.Body, lim.ArchiveCap()+1)
+	dr := &deadlineReader{r: r.Body, rc: http.NewResponseController(w), end: start.Add(set.Timeout), idle: set.IdleTimeout, timeout: set.Timeout}
+	defer dr.rc.SetReadDeadline(time.Time{}) // the answer and the next request on the connection
+	body := http.MaxBytesReader(w, dr, lim.ArchiveCap()+1)
 	res, err := mgr.ImportArchive(r.Context(), body, enginestore.ImportOptions{Merge: merge, Limits: lim, FreeBytes: s.storeFree()})
 	if err != nil {
 		status := importErrStatus(err)
@@ -160,6 +234,9 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 				target = "engine:" + res.Ref.String()
 			}
 			s.recordAuditWith(r, comment, audit.ActionImportRefused, SectionEngines, target, nil, after)
+		}
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "30")
 		}
 		apiErr(w, status, "%v", err)
 		return
@@ -190,13 +267,17 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 func importErrStatus(err error) int {
 	var mbe *http.MaxBytesError
 	switch {
+	case errors.Is(err, errUploadTimeout):
+		return http.StatusRequestTimeout
+	case errors.Is(err, enginestore.ErrImportRunning):
+		return http.StatusTooManyRequests
 	case errors.As(err, &mbe), errors.Is(err, enginestore.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, enginestore.ErrExists), errors.Is(err, enginestore.ErrBusy), errors.Is(err, enginestore.ErrMergeConflict):
 		return http.StatusConflict
 	case errors.Is(err, enginestore.ErrNoSpace):
 		return http.StatusInsufficientStorage
-	case errors.Is(err, enginestore.ErrUnsafeArchive), errors.Is(err, enginestore.ErrInvalid), errors.Is(err, enginestore.ErrVerify):
+	case errors.Is(err, enginestore.ErrStream), errors.Is(err, enginestore.ErrUnsafeArchive), errors.Is(err, enginestore.ErrInvalid), errors.Is(err, enginestore.ErrVerify):
 		return http.StatusBadRequest
 	case errors.Is(err, enginestore.ErrNoRoot):
 		return http.StatusServiceUnavailable

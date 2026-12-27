@@ -25,6 +25,10 @@ type Dir struct {
 	root string
 
 	importMu sync.Mutex // one import or rescan at a time
+	// uploadMu: one archive import at a time, from its first byte to its
+	// end (ImportArchive), so the free-space reserve each import checks is
+	// not raced past by a second import writing at the same time.
+	uploadMu sync.Mutex
 
 	mu       sync.RWMutex
 	pkgs     map[Ref]Package

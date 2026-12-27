@@ -23,6 +23,7 @@ services:
         max-size: 50m
         max-file: "5"
     init: true                        # reaps children; each child has its own process group
+    mem_limit: 8g                     # the real bound on probe tools (their memory cap is per process) and on the scheduler
     stop_grace_period: 330s           # shutdown_grace (300s) + 30s
     ports:
       - "0.0.0.0:3122:8080"           # the API, the web UI and the agents' address (agents use <host ip>:3122)

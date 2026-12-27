@@ -254,17 +254,23 @@ func (d *Dir) newStage() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d.smu.Lock()
-	d.stages[filepath.Base(dir)] = true
-	d.smu.Unlock()
+	d.markStage(filepath.Base(dir), true)
 	return dir, nil
 }
 
 func (d *Dir) dropStage(dir string) {
 	os.RemoveAll(dir)
+	d.markStage(filepath.Base(dir), false)
+}
+
+func (d *Dir) markStage(name string, live bool) {
 	d.smu.Lock()
-	delete(d.stages, filepath.Base(dir))
-	d.smu.Unlock()
+	defer d.smu.Unlock()
+	if live {
+		d.stages[name] = true
+	} else {
+		delete(d.stages, name)
+	}
 }
 
 func (d *Dir) liveStage(name string) bool {
@@ -286,8 +292,8 @@ func (d *Dir) claim(ref Ref) bool {
 
 func (d *Dir) unclaim(ref Ref) {
 	d.smu.Lock()
+	defer d.smu.Unlock()
 	delete(d.claims, ref)
-	d.smu.Unlock()
 }
 
 // ---- reading the archive ----

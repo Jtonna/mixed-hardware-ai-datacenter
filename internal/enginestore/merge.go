@@ -194,9 +194,7 @@ func (d *Dir) asideName() (string, error) {
 		return "", err
 	}
 	name := stagingPrefix + "aside-" + hex.EncodeToString(b[:])
-	d.smu.Lock()
-	d.stages[name] = true
-	d.smu.Unlock()
+	d.markStage(name, true)
 	return filepath.Join(d.root, name), nil
 }
 
@@ -334,10 +332,7 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	if fi, err := os.Lstat(final); err != nil || !fi.IsDir() {
 		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
-	d.mu.RLock()
-	pkg, loaded := d.pkgs[ref]
-	named := d.active[ref.Engine] == ref.Build
-	d.mu.RUnlock()
+	pkg, loaded, named := d.loadedAndNamed(ref)
 	if loaded && named {
 		return nil, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
 	}
@@ -347,9 +342,7 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 		}
 	}
 	if loaded {
-		d.mu.Lock()
-		delete(d.pkgs, ref)
-		d.mu.Unlock()
+		d.unlist(ref)
 		if inUse != nil {
 			if uses = inUse(ref); len(uses) > 0 {
 				d.put(pkg)
@@ -373,23 +366,45 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	}
 	d.removeStamp(ref)
 	d.forgetStamps(final)
-	d.mu.Lock()
-	d.dropProblemsLocked(ref)
-	if named {
-		next := map[string]string{}
-		for k, v := range d.active {
-			if k != ref.Engine {
-				next[k] = v
-			}
-		}
-		if werr := d.writeActive(next); werr == nil {
-			d.active, removedActive = next, true
-		}
-	}
-	d.mu.Unlock()
+	removedActive = d.forgetRemoved(ref, named)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))
 	return nil, removedActive, nil
+}
+
+func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	pkg, loaded := d.pkgs[ref]
+	return pkg, loaded, d.active[ref.Engine] == ref.Build
+}
+
+func (d *Dir) unlist(ref Ref) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.pkgs, ref)
+}
+
+// forgetRemoved drops a removed build's problems and, when named, the
+// stored active choice that names it; it reports whether it did the latter.
+func (d *Dir) forgetRemoved(ref Ref, named bool) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dropProblemsLocked(ref)
+	if !named {
+		return false
+	}
+	next := map[string]string{}
+	for k, v := range d.active {
+		if k != ref.Engine {
+			next[k] = v
+		}
+	}
+	if d.writeActive(next) != nil {
+		return false
+	}
+	d.active = next
+	return true
 }
 
 // forgetStamps drops openVerified's memory of the files under dir.

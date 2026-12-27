@@ -274,6 +274,10 @@ func (c *schedCore) leaseNodesOf(in *inst) []LeaseNode {
 	if in.leaseNodes != nil {
 		return in.leaseNodes
 	}
+	if in.script != nil { // script.go: one node runs the serving role
+		pn := in.placement.Nodes[0]
+		return []LeaseNode{{ID: string(pn.ID), Name: c.nodeName(pn.ID), Role: RoleHost, Addr: pn.Addr, Share: 1}}
+	}
 	llama := in.prof.Kind != core.KindCommand
 	if len(in.placement.Nodes) == 0 && !llama {
 		return nil

@@ -439,6 +439,12 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 			log.Warn("llama-fit-params is unavailable; llama loads are refused", "fit_params_bin", cfg.Defaults.FitParamsBin, "reason", so.FitParamsErr)
 		}
 	}
+	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed.
+	// Opened before the scheduler: kind: script profiles take their engines from it.
+	engDir := envOr(envEnginesDir, filepath.Join(boot.DataDir, "engines"))
+	engines := enginestore.Open(engDir)
+	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
+	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
 	sched, err = scheduler.New(cfg, so)
 	if err != nil {
 		log.Error("scheduler", "err", err)
@@ -469,10 +475,6 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		ao.System.Bench["off_reason"] = benchOff
 	}
 
-	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed
-	engDir := envOr(envEnginesDir, filepath.Join(boot.DataDir, "engines"))
-	engines := enginestore.Open(engDir)
-	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
 	ao.Engines = engines
 	if cs != nil {
 		ao.Audit = cs

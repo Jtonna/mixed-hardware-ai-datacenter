@@ -372,6 +372,10 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	ws := in.waiters
 	in.waiters = nil
 	for _, w := range ws {
+		if in.oneJob() && !w.synthetic && in.inFlight > 0 {
+			c.queueWaiter(in.prof, w) // script.go: one job at a time; the rest wait in the queue
+			continue
+		}
 		c.admit(in, w)
 	}
 	c.admitEntry(in)

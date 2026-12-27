@@ -481,8 +481,8 @@ func (s *Scheduler) workerExits(iid uint64, st instance.ExitStatus) []WorkerRepo
 // need" without an amount; the need is raised by a tenth (at least 256 MiB)
 // and kept, as any learned need (stored across a restart, needs.go).
 func (c *schedCore) raiseNeedOnKill(in *inst, node core.NodeID, ex *agentproto.ExitInfo) {
-	if ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) {
-		return
+	if ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) || isScript(in.prof) {
+		return // a script's needs are the script's (script.go): nothing is learned for it
 	}
 	info, err := c.needAt(in.prof, len(in.placement.Nodes))
 	if err != nil || info.Need.MiB <= 0 {

@@ -386,6 +386,9 @@ func (c *schedCore) trackPeaks() {
 // node) the peaks can only rise. A peak never lowers a reserved figure
 // below need + fill reserve (reservedShares).
 func (c *schedCore) endPeakCycle(in *inst) {
+	if in.script != nil {
+		return // script.go keeps its peaks apart (scriptPeaks); no learned need
+	}
 	c.releaseFloor(in)
 	if !c.reserveOn() || in.readyAt.IsZero() || len(in.cyclePeak) == 0 {
 		return

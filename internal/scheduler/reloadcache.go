@@ -106,6 +106,9 @@ func lastFileOf(p *core.Profile) string {
 	if p.Model != "" {
 		return p.Model
 	}
+	if p.Kind == core.KindScript {
+		return "script profile " + p.Name
+	}
 	return "command profile " + p.Name
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -91,6 +92,10 @@ type Options struct {
 	// ProbeDial checks that a probe's rpc address takes a connection from
 	// here before the tool runs (projpass.go); default a TCP connect.
 	ProbeDial func(ctx context.Context, addr string) error
+	// Scripts is what kind: script profiles run against (script.go,
+	// scripthost.go): the engine store, the model files, the tools platform
+	// and the script limits. The zero value has no engines.
+	Scripts ScriptDeps
 }
 
 // Scheduler is the scheduler core plus the one goroutine (Run) that owns
@@ -135,6 +140,12 @@ type Scheduler struct {
 	subs   map[*subscriber]struct{}
 
 	needs *needWriter // nil without a NeedStore
+
+	// scriptHost is the shared part of every script run's host: engines,
+	// files and probes, the probe results cached (script.go).
+	scriptHost script.Host
+	famMu      sync.Mutex
+	families   map[string]string // profile -> API family its script last planned
 }
 
 type snapshot struct {
@@ -148,6 +159,8 @@ type snapshot struct {
 	// hostPIDs: iid -> pid of the ready host processes on this machine
 	// (hostbudget.go startLocalMemory reads their memory)
 	hostPIDs map[uint64]int
+	// families: profile -> API family of its loaded script instance
+	families map[string]string
 }
 
 // UpstreamPlacement is where a ready instance runs, for a passthrough
@@ -192,6 +205,7 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 		events: make(chan event, 256), tick: make(chan struct{}, 1),
 		loopDone: make(chan struct{}), runDone: make(chan struct{}),
 		healthCancel: map[uint64]context.CancelFunc{}, subs: map[*subscriber]struct{}{},
+		scriptHost: script.CacheProbes(&probeHost{deps: o.Scripts}), families: map[string]string{},
 	}
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
@@ -301,15 +315,18 @@ func (s *Scheduler) step(ev event) {
 			place[name] = UpstreamPlacement{Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: s.core.leaseNodesOf(in)} // built once per instance
 		}
 	}
-	pids := map[uint64]int{}
+	pids, fams := map[uint64]int{}, map[string]string{}
 	for _, in := range s.core.insts {
+		if f := in.family(); f != "" {
+			fams[in.prof.Name] = f
+		}
 		if (in.state == stReady || in.state == stDraining) && in.child != nil && serverHosted(in.prof, in.placement) {
 			if pid := in.child.PID(); pid > 0 {
 				pids[in.iid] = pid
 			}
 		}
 	}
-	s.snap.Store(&snapshot{running: s.core.runningList(), recent: s.core.recentLoads(), profiles: s.core.profileStates(), upstream: up, upKeys: keys, upPlace: place, scoped: maps.Clone(s.core.scoped), hostPIDs: pids})
+	s.snap.Store(&snapshot{running: s.core.runningList(), recent: s.core.recentLoads(), profiles: s.core.profileStates(), upstream: up, upKeys: keys, upPlace: place, scoped: maps.Clone(s.core.scoped), hostPIDs: pids, families: fams})
 	for _, ef := range s.core.takeEffects() {
 		s.exec(ef)
 	}
@@ -430,6 +447,8 @@ func (s *Scheduler) exec(ef effect) {
 		}, func(p any) {
 			s.post(context.Background(), evRecoveryPosted{id: ef.id, epoch: ef.epoch, action: ef.action, nonce: ef.nonce, err: internalErr(p)})
 		})
+	case effScriptRun:
+		s.execScript(ef) // script.go: the profile script, off the loop
 	case effFetch:
 		s.goBg("scheduler.fetch", func(ctx context.Context) {
 			n, err := s.opts.View.FetchNode(ctx, ef.id)
@@ -450,9 +469,12 @@ type startState struct {
 func (s *Scheduler) startChild(ctx context.Context, ef effStart, st *startState) {
 	var ch instance.Child
 	var err error
-	if ef.host != nil {
+	switch {
+	case ef.generic != nil:
+		ch, err = s.startGeneric(ctx, *ef.generic) // script.go
+	case ef.host != nil:
 		ch, err = s.startHost(ctx, *ef.host) // hostnode.go
-	} else {
+	default:
 		ch, err = s.opts.Launcher.Start(ef.spec)
 	}
 	if err != nil {
@@ -535,6 +557,9 @@ type Lease struct {
 	// StallTimeout is the profile's stall_timeout for the proxy (8.4): the
 	// longest gap between streamed chunks after the first; 0 disables it.
 	StallTimeout time.Duration
+	// Family is the API family of a script instance (chat, images, audio;
+	// script.go); "" for other kinds.
+	Family string
 	// Instance is the instance that serves the request, Session its load
 	// session (the history's session_id) and Nodes its machines with their
 	// roles, as placed when the request was admitted. Nodes is shared: never
@@ -625,7 +650,10 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 	if p, _, ok := s.resolve(g.Profile); ok {
 		stall = cfg.EffectiveStallTimeout(p)
 	}
-	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall,
+	if g.Family == FamilyImages {
+		stall = 0 // script.go: an image answer is not streamed; the request timeout bounds it
+	}
+	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall, Family: g.Family,
 		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx, s: s}, nil
 }
 
@@ -671,6 +699,9 @@ func (s *Scheduler) LoadOn(ctx context.Context, model string, nodes []string) er
 	if !ok {
 		return errUnknown(model)
 	}
+	if isScript(p) {
+		return scriptPinErr(p) // script.go
+	}
 	w := &waiter{profile: p.Name, synthetic: true, reply: make(chan answer, 1), pin: append([]string{}, nodes...)}
 	if !s.post(ctx, evAcquire{w: w}) {
 		return errShutting()
@@ -693,6 +724,9 @@ func (s *Scheduler) PlanOn(ctx context.Context, model string, nodes []string) (P
 	p, alias, ok := s.Config().Resolve(model)
 	if !ok {
 		return PlanReport{}, errUnknown(model)
+	}
+	if isScript(p) {
+		return PlanReport{Profile: p.Name, Alias: alias, Action: PlanReject, Reason: scriptPinErr(p).Message}, nil
 	}
 	r, err := askRead(s, ctx, "plan of "+p.Name+" on chosen nodes", func(c *schedCore) PlanReport {
 		if e := c.pinConflict(p); e != nil {
@@ -903,6 +937,11 @@ func (s *Scheduler) Plan(ctx context.Context, model string) (PlanReport, error) 
 		return PlanReport{}, errUnknown(model)
 	}
 	s.dryPlans.Add(1)
+	if isScript(p) {
+		r, err := s.scriptPlanReport(ctx, p) // script.go: the script runs here, off the loop
+		r.Alias = alias
+		return r, err
+	}
 	r, err := askRead(s, ctx, "plan of "+p.Name, func(c *schedCore) PlanReport { return c.dryPlan(p.Name) })
 	if err != nil {
 		return PlanReport{}, err

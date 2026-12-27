@@ -179,11 +179,13 @@ type heartbeat struct {
 	// Startup is the agent's start-up report while Potluck has not
 	// acknowledged all of it (optional; an older agent never sends it).
 	Startup *agentproto.Startup `json:"startup,omitempty"`
+	// EngineSets are the engine sets the agent holds (6.17, optional).
+	EngineSets []agentproto.EngineSet `json:"engine_sets,omitempty"`
 }
 
 // optionalHeartbeatFields are dropped one by one when they do not decode;
 // the rest of the heartbeat is kept.
-var optionalHeartbeatFields = []string{"stats", "logs", "host_uptime_s", "boot_id", "startup", "watchdog_floor_mib", "stop_reason", "stop_message"}
+var optionalHeartbeatFields = []string{"stats", "logs", "host_uptime_s", "boot_id", "startup", "watchdog_floor_mib", "stop_reason", "stop_message", "engine_sets"}
 
 // sanitize drops optional values that cannot be right.
 func (hb *heartbeat) sanitize() {

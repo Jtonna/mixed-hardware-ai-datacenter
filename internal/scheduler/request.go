@@ -56,6 +56,10 @@ func (c *schedCore) arrive(w *waiter) {
 	if in := c.insts[p.Name]; in != nil {
 		switch in.state {
 		case stReady:
+			if in.oneJob() && (in.inFlight > 0 || c.entries[p.Name] != nil) {
+				c.queueWaiter(p, w) // script.go: an images instance runs one job at a time
+				return
+			}
 			c.admit(in, w)
 			return
 		case stStarting:
@@ -65,6 +69,10 @@ func (c *schedCore) arrive(w *waiter) {
 			}
 			return
 		}
+	}
+	if isScript(p) {
+		c.queueWaiter(p, w) // script.go: the script's plan decides in the queue pass
+		return
 	}
 	if why, bad := c.forcedExcluded(p); bad {
 		c.fail(w, c.excludedForcedErr(p, why))
@@ -101,6 +109,11 @@ func (c *schedCore) arrive(w *waiter) {
 		c.startBackoff(p.Name)
 		return
 	}
+	c.queueWaiter(p, w)
+}
+
+// queueWaiter puts w in p's queue entry, making the entry when there is none.
+func (c *schedCore) queueWaiter(p *core.Profile, w *waiter) {
 	e := c.entries[p.Name]
 	if e == nil {
 		e = &entry{prof: p, seq: c.next(), created: c.now}
@@ -338,7 +351,7 @@ func (c *schedCore) admit(in *inst, w *waiter) {
 	in.served++
 	in.lastUsed = c.now
 	c.answer(w, answer{grant: &grant{ID: id, Addr: instance.AddrOf(in.child), APIKey: instance.APIKeyOf(in.child),
-		Profile: in.prof.Name, Alias: w.alias, Gone: in.gone, CutBy: in.cutReader(), Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: c.leaseNodesOf(in), Ctx: instCtx(in)}})
+		Profile: in.prof.Name, Alias: w.alias, Gone: in.gone, CutBy: in.cutReader(), Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: c.leaseNodesOf(in), Ctx: instCtx(in), Family: in.family()}})
 	c.emit(FeedAdmitted, in.prof.Name, func(e *FeedEvent) { e.RequestID = id })
 }
 
@@ -349,10 +362,35 @@ func (c *schedCore) admitEntry(in *inst) {
 	if e == nil {
 		return
 	}
+	if in.oneJob() {
+		c.admitOne(in, e) // script.go: one job at a time
+		return
+	}
 	c.deleteEntry(e)
 	for _, w := range e.waiters {
 		c.admit(in, w)
 	}
+}
+
+// admitOne admits the next waiter of e to the one-job instance in when it has
+// nothing in flight (a synthetic waiter takes no job: all of those go at
+// once); the rest stay queued in e.
+func (c *schedCore) admitOne(in *inst, e *entry) {
+	if e.claimed() {
+		return
+	}
+	for len(e.waiters) > 0 {
+		w := e.waiters[0]
+		if !w.synthetic && in.inFlight > 0 {
+			break
+		}
+		e.waiters = e.waiters[1:]
+		c.admit(in, w)
+	}
+	if len(e.waiters) == 0 {
+		c.deleteEntry(e)
+	}
+	c.changed = true
 }
 
 // cancel is design 8.2 step 5: the client went away while waiting.
@@ -388,6 +426,9 @@ func (c *schedCore) release(id uint64) {
 	}
 	in.inFlight--
 	in.lastUsed = c.now
+	if in.state == stReady && in.oneJob() && in.inFlight == 0 {
+		c.admitEntry(in) // script.go: the next job
+	}
 	if in.state == stDraining && in.inFlight == 0 {
 		if in.victimOf == "" { // drain.go: drained on request
 			c.stopFor(in, stopGraceful, "admin")

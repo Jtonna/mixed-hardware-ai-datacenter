@@ -96,6 +96,9 @@ func (c *schedCore) historyPlacement(in *inst, budgets []int, need int, measured
 		}
 		data["host_choice"] = map[string]any{"on_node": in.placement.Host != "", "host": host, "why": in.hostAuto}
 	}
+	if in.script != nil { // script.go: what the profile script planned
+		data["script_plan"] = planData(in.script.plan)
+	}
 	causeData(in, data)
 	c.recordInst(in, history.TPlacementChosen, history.Info,
 		fmt.Sprintf("Placement chosen for %s: %s.", in.prof.Name, joinNames(c.placementNames(in))), data)

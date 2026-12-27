@@ -80,6 +80,9 @@ type RemoteChild struct {
 	// after the agent said ready (defaults 5 and 1 s).
 	HealthTries int
 	HealthEvery time.Duration
+	// HealthPath is the path of that check; "" is /health. Set before
+	// WaitHealthy.
+	HealthPath string
 }
 
 var _ Child = (*RemoteChild)(nil)
@@ -264,7 +267,11 @@ func (c *RemoteChild) WaitHealthy(ctx context.Context) error {
 	if every <= 0 {
 		every = time.Second
 	}
-	url := "http://" + c.addr + "/health"
+	path := c.HealthPath
+	if path == "" {
+		path = "/health"
+	}
+	url := "http://" + c.addr + path
 	var err error
 	for i := 0; i < tries; i++ {
 		if err = c.health(ctx, url); err == nil {

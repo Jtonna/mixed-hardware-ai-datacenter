@@ -72,6 +72,7 @@ func buildSettingFields() []Field {
 		d("max_hold", "timing", "Longest time an instance is protected from being displaced; must be at least min_hold.", func(c *Config) *time.Duration { return &c.Defaults.MaxHold }, num(1)),
 		d("drain_after", "timing", "How long a busy model is left alone before a waiting request asks it to drain.", func(c *Config) *time.Duration { return &c.Defaults.DrainAfter }, num(1)),
 		d("queue_timeout", "timing", "Longest a request may wait in the queue without being given a model.", func(c *Config) *time.Duration { return &c.Defaults.QueueTimeout }, num(1)),
+		d("images_request_timeout", "timing", "Longest time one request to an images instance (a kind: script profile whose plan serves images) may run; its answer is not streamed, so stall_timeout does not apply. 0 uses the built-in 30 minutes.", func(c *Config) *time.Duration { return &c.Defaults.ImagesRequestTimeout }, num(0)),
 		d("stall_timeout", "timing", "Longest gap between streamed chunks once a response has begun; 0 disables the check.", func(c *Config) *time.Duration { return &c.Defaults.StallTimeout }, num(0)),
 		d("command_load_timeout", "timing", "Load timeout for profiles of kind command.", func(c *Config) *time.Duration { return &c.Defaults.CommandLoadTimeout }, num(1)),
 		d("load_stall_timeout", "timing", "Fail a load whose measured upload acknowledges no new bytes for this long; 0 turns the rule off.", func(c *Config) *time.Duration { return &c.Defaults.LoadStallTimeout }, num(0)),
@@ -318,7 +319,7 @@ func applyValue(f *Field, c *Config, v any) {
 
 // profileFields and tierFields describe the profile and tier documents.
 var profileFields = []Field{
-	{Key: "kind", Section: "identity", Type: "enum", Enum: []string{string("llama"), string("command")}, Default: "llama", Description: "How the profile is started: llama (a llama-server the scheduler places on nodes) or command (a fixed command on the local node)."},
+	{Key: "kind", Section: "identity", Type: "enum", Enum: []string{string("llama"), string("command"), string("script")}, Default: "llama", Description: "How the profile is started: llama (a llama-server the scheduler places on nodes), command (a fixed command on the local node) or script (a profile script decides which engine builds run where; the scheduler checks its memory needs and launches it through the agents)."},
 	{Key: "model", Section: "model", Type: "string", AppliesTo: "llama", Required: true, Description: "Model file name under the models directory."},
 	{Key: "ctx", Section: "model", Type: "int", AppliesTo: "llama", Required: true, Min: num(1), Unit: "tokens", Description: "Context size per slot."},
 	{Key: "ctx_above_trained", Section: "model", Type: "bool", AppliesTo: "llama", Nullable: true, Description: "Run ctx above the model's trained context. Without it a ctx above the trained context is refused on a write (a stored one is planned and launched at the trained context, since the model server would cap it there anyway). With it the scheduler plans and launches at ctx and tells the server the model's context is ctx (--override-kv <arch>.context_length); answers past the trained context may be poor."},
@@ -335,6 +336,8 @@ var profileFields = []Field{
 	{Key: "extra_args", Section: "model", Type: "list", AppliesTo: "llama", Description: "Extra llama-server arguments appended last; flags the scheduler manages are refused."},
 	{Key: "cmd", Section: "command", Type: "string", AppliesTo: "command", Required: true, Description: "Command line containing ${PORT}."},
 	{Key: "check_endpoint", Section: "command", Type: "string", AppliesTo: "command", Description: "Readiness path polled on the command's port."},
+	{Key: "script", Section: "script", Type: "text", AppliesTo: "script", Required: true, Description: "The profile script (Starlark, def plan(req, fleet)): it returns the plan of the load, which engine build runs on which node with what arguments and memory needs. Checked on every write. Written with the settings permission like any profile field; the script runtime bounds steps and time but not memory, so only trusted people may write scripts."},
+	{Key: "options", Section: "script", Type: "map", AppliesTo: "script", Description: "Profile settings the script reads as req.options: names to strings, numbers or booleans (presented to the script as strings)."},
 	{Key: "aliases", Section: "identity", Type: "list", Description: "Other names that resolve to this profile."},
 	{Key: "description", Section: "identity", Type: "string", Description: "Free text for people: what this profile is for. One line, at most 500 characters; it changes nothing in scheduling."},
 	{Key: "generated", Section: "identity", Type: "bool", Nullable: true, Description: "Marks a profile that a tool generated (a benchmark matrix, a sweep) rather than a person wrote. Lists of models keep such profiles out of the way. Empty means not said: the id decides (bench-*, b-* and m-* count as generated)."},

@@ -148,6 +148,11 @@ const (
 	KindLlama Kind = "llama"
 	// KindCommand is a fixed command, always placed on the local node alone.
 	KindCommand Kind = "command"
+	// KindScript is a profile whose Script (Starlark source) decides at load
+	// time which engine builds run where (internal/script). The scheduler
+	// knows no engine: it checks the plan's memory needs and launches its
+	// roles through agents with generic launches.
+	KindScript Kind = "script"
 )
 
 // Profile is one model-plus-context entry from config. Fields marked
@@ -195,6 +200,12 @@ type Profile struct {
 
 	Cmd           string // command: command line containing ${PORT}
 	CheckEndpoint string // command: readiness path
+
+	// Script is the profile script's source (kind script): Starlark with a
+	// def plan(req, fleet). Options are the profile's string settings the
+	// script reads as req.options (kind script; nil when none).
+	Script  string            `json:",omitempty"`
+	Options map[string]string `json:",omitempty"`
 
 	NeedsMiB int      // measured memory need; 0 means estimate (required for command)
 	Aliases  []string // old names that resolve to this profile

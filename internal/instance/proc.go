@@ -184,6 +184,15 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	}
 	cmd.WaitDelay = 2 * time.Second // never hang on pipes inherited by strays
 	prepare(cmd)
+	if spec.RunAs != nil {
+		if err := runAs(cmd, *spec.RunAs); err != nil {
+			if p.logSink != nil {
+				p.logSink.Close()
+			}
+			l.Ports.Release(port)
+			return nil, fmt.Errorf("instance: starting %s: %w", argv[0], err)
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		if p.logSink != nil {
 			p.logSink.Close()

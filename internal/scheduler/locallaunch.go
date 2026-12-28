@@ -58,11 +58,20 @@ const (
 	// EnvLocalPlatform is the scheduler's own platform key; default
 	// DefaultLocalPlatform().
 	EnvLocalPlatform = "LLM_SCHEDULER_LOCAL_PLATFORM"
+	// EnvLocalUID and EnvLocalGID are the user and group the roles run as
+	// when the scheduler runs as root (default DefaultLocalUID): never the
+	// probe sandbox's, which must be free of processes before each probe.
+	EnvLocalUID = "LLM_SCHEDULER_LOCAL_UID"
+	EnvLocalGID = "LLM_SCHEDULER_LOCAL_GID"
 	// EnvLocalEngines is the allowlist: entries
 	// "engine@build=sha256:<64 hex>", separated by commas or white space.
 	// Empty or unset: no launch here (the default).
 	EnvLocalEngines = "LLM_SCHEDULER_LOCAL_ENGINES"
 )
+
+// DefaultLocalUID is the roles' user and group when the scheduler runs as
+// root: dedicated, apart from the probe sandbox's (DefaultProbeUID).
+const DefaultLocalUID = 64998
 
 // LocalDocs is where the operator reads how to allow launches here.
 const LocalDocs = `docs/script-profiles.md, "Roles on the scheduler's machine"`
@@ -95,6 +104,10 @@ type LocalLaunch struct {
 	// Off, when set, is why no launch may run here whatever Allowed says
 	// (for example a key folder that could not be made).
 	Off string
+	// RunAs, when set, is the user and group the roles run as (not the
+	// scheduler's own; kind llama children are not affected): their key
+	// files are given to it, KeyDir is only traversable (0711).
+	RunAs *instance.Credential
 }
 
 var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -154,7 +167,11 @@ func (l *LocalLaunch) Prepare() error {
 	for _, e := range ents {
 		os.Remove(filepath.Join(l.KeyDir, e.Name()))
 	}
-	return os.Chmod(l.KeyDir, 0o700)
+	mode := os.FileMode(0o700)
+	if l.RunAs != nil {
+		mode = 0o711 // the roles' user opens its own key file, lists nothing
+	}
+	return os.Chmod(l.KeyDir, mode)
 }
 
 // offWords says why no launch may run here at all ("" when some may).
@@ -305,6 +322,11 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 	if err != nil {
 		return Rendered{}, fmt.Errorf("%s/%s for the scheduler's platform %s: %w", g.Engine, g.Build, l.Platform, err)
 	}
+	if l.RunAs != nil {
+		if err := openBuildDir(dir); err != nil {
+			return Rendered{}, err
+		}
+	}
 	vals := placeholder.Values{Port: strconv.Itoa(port), Bind: "127.0.0.1", Key: g.APIKey, KeyFile: keyFile, EngineDir: dir}
 	if l.ModelsDir != "" && l.FilePath != nil {
 		vals.Models = l.ModelsDir
@@ -337,6 +359,25 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 	return r, nil
 }
 
+// openBuildDir lets other users traverse and read the build folder that
+// holds engine dir dir (the store makes it 0700, as its staging folder
+// was), so a role run as RunAs can reach its program: the folders and
+// files below it are 0755 and 0644 or engine.json's modes already. Only
+// read and search bits are added; nothing is made writable.
+func openBuildDir(dir string) error {
+	build := filepath.Dir(dir)
+	fi, err := os.Stat(build)
+	if err != nil {
+		return err
+	}
+	if m := fi.Mode().Perm(); m&0o055 != 0o055 {
+		if err := os.Chmod(build, m|0o055); err != nil {
+			return fmt.Errorf("the build folder cannot be opened to the roles' user: %v", err)
+		}
+	}
+	return nil
+}
+
 // keyFile is the key file of a launch.
 func (l *LocalLaunch) keyFile(spec GenericLaunchSpec) string {
 	return filepath.Join(l.KeyDir, fmt.Sprintf("%d-%s.key", spec.IID, spec.Role))
@@ -356,6 +397,12 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 	if err := writeKeyFile(kf, g.APIKey); err != nil {
 		return nil, fmt.Errorf("key file: %v", err)
 	}
+	if l.RunAs != nil {
+		if err := os.Chown(kf, int(l.RunAs.UID), int(l.RunAs.GID)); err != nil {
+			os.Remove(kf)
+			return nil, fmt.Errorf("key file: %v", err)
+		}
+	}
 	var rendered Rendered
 	mask := func(s string) string { return MaskKeys(s, spec.MaskKeys) }
 	ch, err := l.Launcher.Start(instance.StartSpec{
@@ -371,6 +418,7 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		BuildEnv:  func(int) ([]string, error) { return rendered.Env, nil },
 		AfterExit: func() { os.Remove(kf) },
 		MaskLine:  mask,
+		RunAs:     l.RunAs,
 	})
 	if err != nil {
 		os.Remove(kf)

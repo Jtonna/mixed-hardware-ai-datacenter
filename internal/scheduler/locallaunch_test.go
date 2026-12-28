@@ -28,6 +28,12 @@ var localRef = enginestore.Ref{Engine: "toy", Build: "l1"}
 // platform only).
 func localStore(t *testing.T) *enginestore.Dir {
 	t.Helper()
+	return localStoreIn(t, t.TempDir())
+}
+
+// localStoreIn is localStore with its store under dir.
+func localStoreIn(t *testing.T, dir string) *enginestore.Dir {
+	t.Helper()
 	bin, err := os.ReadFile(llamaharness.BuildFakeLlama(t))
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +43,7 @@ func localStore(t *testing.T) *enginestore.Dir {
 		localTestPlatform: {"bin/server": bin}, "linux-x86_64": {"other": []byte("x")}}}); err != nil {
 		t.Fatal(err)
 	}
-	st := enginestore.Open(t.TempDir())
+	st := enginestore.Open(filepath.Join(dir, "engines"))
 	if _, err := st.Import(src); err != nil {
 		t.Fatal(err)
 	}
@@ -46,21 +52,34 @@ func localStore(t *testing.T) *enginestore.Dir {
 
 func newLocalLaunch(t *testing.T, st enginestore.Store) *LocalLaunch {
 	t.Helper()
+	return newLocalLaunchIn(t, st, t.TempDir())
+}
+
+// newLocalLaunchIn is newLocalLaunch with its models and key folders
+// under dir.
+func newLocalLaunchIn(t *testing.T, st enginestore.Store, dir string) *LocalLaunch {
+	t.Helper()
 	lo := ports.Free(t, "127.0.0.1")
 	pa, err := instance.NewPortAllocator(lo, lo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	models := t.TempDir()
+	models := filepath.Join(dir, "models")
+	if err := os.MkdirAll(models, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(models, "m.gguf"), []byte("gguf"), 0o644)
 	l := &LocalLaunch{Launcher: &instance.ProcessLauncher{Ports: pa, StopGrace: time.Second, HealthInterval: 20 * time.Millisecond},
-		Engines: st, Platform: localTestPlatform, Allowed: map[enginestore.Ref]string{localRef: localPin(t, st, localRef)}, ModelsDir: models,
+		Engines: st, Platform: localTestPlatform, Allowed: map[enginestore.Ref]string{}, ModelsDir: models,
 		FilePath: func(rel string) (string, bool) {
 			p := filepath.Join(models, rel)
 			_, err := os.Stat(p)
 			return p, err == nil && !strings.Contains(rel, "..")
 		},
-		KeyDir: filepath.Join(t.TempDir(), "local-launch")}
+		KeyDir: filepath.Join(dir, "local-launch")}
+	if e, ok := LocalEntry(st, localRef, localTestPlatform); ok {
+		_, l.Allowed[localRef], _ = strings.Cut(e, "=")
+	}
 	if err := l.Prepare(); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@
 package instance
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -13,6 +14,11 @@ import (
 // the scheduler does not reach it. Windows is a development platform only.
 func prepare(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+}
+
+// runAs is refused: Windows children run as the scheduler's user.
+func runAs(*exec.Cmd, Credential) error {
+	return errors.New("running a child as another user is not supported on Windows")
 }
 
 // terminate kills the child's process tree at once; Windows has no SIGTERM

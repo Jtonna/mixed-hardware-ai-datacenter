@@ -127,9 +127,32 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 // (LLM_SCHEDULER_LOCAL_ENGINES) pins by name and digest. Off by default:
 // an empty, unset or malformed allowlist allows nothing. It is read here,
 // once, and never from the API or the config.
-func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, log *slog.Logger) *scheduler.LocalLaunch {
+//
+// Run as root (the scheduler's container), the roles run as their own
+// user and group (LLM_SCHEDULER_LOCAL_UID and _GID, default 64998), never
+// the probe sandbox's (probeUID); otherwise as this process's user.
+func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID int, log *slog.Logger) *scheduler.LocalLaunch {
 	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
 		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
+	if os.Geteuid() == 0 {
+		id := func(name string) uint32 {
+			v := os.Getenv(name)
+			if v == "" {
+				return scheduler.DefaultLocalUID
+			}
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil || n == 0 {
+				log.Error("ignored: must be a positive whole number; the default is used", "env", name, "value", v, "default", scheduler.DefaultLocalUID)
+				return scheduler.DefaultLocalUID
+			}
+			return uint32(n)
+		}
+		l.RunAs = &instance.Credential{UID: id(scheduler.EnvLocalUID), GID: id(scheduler.EnvLocalGID)}
+		if int(l.RunAs.UID) == probeUID {
+			log.Error("the roles' user is the probe sandbox's; local launches are off", "env", scheduler.EnvLocalUID, "uid", l.RunAs.UID)
+			l.Off = "the roles' user (" + scheduler.EnvLocalUID + ") is the probe sandbox's"
+		}
+	}
 	allowed, err := scheduler.ParseLocalEngines(os.Getenv(scheduler.EnvLocalEngines))
 	if err != nil {
 		log.Error("the allowlist of engine builds for this machine is malformed; local launches are off", "env", scheduler.EnvLocalEngines, "err", err)
@@ -156,6 +179,10 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 	if len(refused) > 0 {
 		log.Warn("allowlisted engine builds this machine cannot run as the store is now", "platform", l.Platform, "entries", strings.Join(refused, "; "))
 	}
-	log.Warn("script roles may run on this machine, as this process's user", "platform", l.Platform, "entries", strings.Join(on, ", "))
+	user := "this process's user"
+	if l.RunAs != nil {
+		user = "uid " + strconv.FormatUint(uint64(l.RunAs.UID), 10) + " gid " + strconv.FormatUint(uint64(l.RunAs.GID), 10)
+	}
+	log.Warn("script roles may run on this machine", "as", user, "platform", l.Platform, "entries", strings.Join(on, ", "))
 	return l
 }

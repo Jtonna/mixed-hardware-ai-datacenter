@@ -39,6 +39,11 @@ func startLocalCluster(t *testing.T, profiles string, allowed string) *splitClus
 		t.Fatal(err)
 	}
 	store := t.TempDir()
+	// run as root, the scheduler runs these roles as their own user, which
+	// must reach the store as on a real data folder (t.TempDir is 0700)
+	for _, d := range []string{filepath.Dir(store), store} {
+		os.Chmod(d, 0o755)
+	}
 	st := enginestore.Open(store)
 	ref, err := st.Import(src)
 	if err != nil {
@@ -188,6 +193,23 @@ func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
 	}
 	if beside := llamaArgv(t, c, 2); !slices.Equal(alone, beside) {
 		t.Fatalf("big's llama-server changed beside the script roles:\nalone  %q\nbeside %q", alone, beside)
+	}
+	// run as root, the roles run as their own user; llama-server as before
+	if os.Geteuid() == 0 {
+		pids := localChildren(t)
+		if len(pids) != 2 {
+			t.Fatalf("local roles %v", pids)
+		}
+		for _, pid := range pids {
+			if u := procUID(t, pid); u != "64998" {
+				t.Fatalf("a local role runs as uid %s, want 64998", u)
+			}
+		}
+		for _, pid := range llamaChildren(t) {
+			if u := procUID(t, pid); u != "0" {
+				t.Fatalf("llama-server runs as uid %s, want the scheduler's 0", u)
+			}
+		}
 	}
 	// every request still answers, the script ones through their keys
 	for _, p := range []string{"toy-b", "toy-c", "big"} {
@@ -350,4 +372,43 @@ func TestScriptLocal_ShutdownStopsTheLocalRole(t *testing.T) {
 	if ents, _ := os.ReadDir(keys); len(ents) != 0 {
 		t.Fatalf("key files left: %v", ents)
 	}
+}
+
+// procUID is the real uid of pid.
+func procUID(t *testing.T, pid int) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "Uid:"); ok {
+			return strings.Fields(v)[0]
+		}
+	}
+	t.Fatalf("no Uid in /proc/%d/status", pid)
+	return ""
+}
+
+// llamaChildren are the running processes whose command line has --rpc
+// and no --peers: the kind llama load's llama-server.
+func llamaChildren(t *testing.T) []int {
+	t.Helper()
+	ents, _ := os.ReadDir("/proc")
+	var out []int
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		cl := strings.Split(string(b), "\x00")
+		if slices.Contains(cl, "--rpc") && !slices.Contains(cl, "--peers") {
+			out = append(out, pid)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no llama-server process found")
+	}
+	return out
 }

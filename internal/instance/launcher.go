@@ -33,6 +33,9 @@ type Launcher interface {
 	Start(spec StartSpec) (Child, error)
 }
 
+// Credential is a numeric user and group a child runs as (StartSpec.RunAs).
+type Credential struct{ UID, GID uint32 }
+
 // StartSpec says what to start.
 type StartSpec struct {
 	// Build receives the allocated port and returns the full argv
@@ -72,6 +75,10 @@ type StartSpec struct {
 	// lines one by one instead of the raw output. nil for llama and command
 	// children.
 	MaskLine func(string) string
+	// RunAs, when set, runs the child as that user and group, with no
+	// supplementary groups (Linux and other Unix only; refused elsewhere).
+	// Unset (every kind llama child): the scheduler's own user.
+	RunAs *Credential
 }
 
 // StopMode selects how Stop ends a child.

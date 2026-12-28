@@ -307,7 +307,37 @@ func (l *LocalLaunch) allows(ref enginestore.Ref) string {
 		return fmt.Sprintf("engine build %s/%s in the store is not the one the allowlist (%s) pins: the build is %s, the entry says %s (a platform merged into it, removed and imported again with other content, or the entry is out of date)",
 			ref.Engine, ref.Build, EnvLocalEngines, got, want)
 	}
+	if f := writableFile(pkg); f != "" {
+		return fmt.Sprintf("engine build %s/%s has a file writable by group or others (%s): a role could change a library or tool of the build for the next start; fix the modes in engine.json and import it again", ref.Engine, ref.Build, f)
+	}
 	return ""
+}
+
+// writableFile is the first file of pkg (any platform or tools platform,
+// in key and path order) whose mode lets group or others write it, as
+// "<platform>/<path> mode <octal>" ("" when none does). The store sets
+// each file's mode from engine.json, and the digest covers it, but nobody
+// reads it there.
+func writableFile(pkg enginestore.Package) string {
+	check := func(prefix string, m map[string][]enginestore.File) string {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			for _, f := range m[k] {
+				if f.Perm()&0o022 != 0 {
+					return fmt.Sprintf("%s%s/%s mode %04o", prefix, k, f.Path, f.Perm())
+				}
+			}
+		}
+		return ""
+	}
+	if s := check("", pkg.Platforms); s != "" {
+		return s
+	}
+	return check("tools/", pkg.Tools)
 }
 
 // LocalStatus is the allowlist as the status shows it (GET /api/system,

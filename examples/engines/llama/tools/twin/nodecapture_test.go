@@ -625,21 +625,99 @@ func writeJSON(t *testing.T, file string, v any) {
 }
 
 // TestLoadAndUnload: load leaves the profile loaded for the node
-// captures, with the same refusals as --load; both need --apply.
+// captures, with the same refusals as --load, and writes the instance to
+// a marker; both need --apply.
 func TestLoadAndUnload(t *testing.T) {
 	f, url := fleet(t)
-	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha"); code != 1 || !strings.Contains(errs, "give --apply") || len(f.insts) != 0 {
+	mk := filepath.Join(t.TempDir(), "alpha.load.json")
+	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--marker", mk); code != 1 || !strings.Contains(errs, "give --apply") || len(f.insts) != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--apply"); code != 0 || f.insts["alpha"] == nil {
+	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--apply"); code != 2 || len(f.insts) != 0 {
+		t.Fatalf("no marker: exit %d: %s", code, errs)
+	}
+	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--marker", mk, "--apply"); code != 0 || f.insts["alpha"] == nil {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
 	f.cmds["beta"] = goCmd
 	f.plans["beta"] = goPlan() // the same node: refused, nothing evicted
-	if code, _, errs := tool(t, "load", "--api", url, "--profile", "beta", "--apply"); code != 1 || !strings.Contains(errs, "alpha is loaded on node-1") || f.insts["beta"] != nil {
+	if code, _, errs := tool(t, "load", "--api", url, "--profile", "beta", "--marker", filepath.Join(t.TempDir(), "b"), "--apply"); code != 1 || !strings.Contains(errs, "alpha is loaded on node-1") || f.insts["beta"] != nil {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	if code, _, errs := tool(t, "unload", "--api", url, "--profile", "alpha", "--apply"); code != 0 || len(f.insts) != 0 {
+	if code, _, errs := tool(t, "unload", "--api", url, "--marker", mk, "--apply"); code != 0 || len(f.insts) != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if _, err := os.Stat(mk); !os.IsNotExist(err) {
+		t.Fatalf("the marker is still there: %v", err)
+	}
+}
+
+// TestUnloadOnlyItsOwnLoad (review M5): unload stops only the instance
+// twin load started (the marker's), and never while requests are in
+// flight, waiting or queued; --load's own unload waits the same way. load
+// refuses a second load over a marker not unloaded.
+func TestUnloadOnlyItsOwnLoad(t *testing.T) {
+	f, url := fleet(t)
+	mk := filepath.Join(t.TempDir(), "alpha.load.json")
+	unload := func(args ...string) (int, string) {
+		code, _, errs := tool(t, append([]string{"unload", "--api", url, "--apply", "--wait", "0s"}, args...)...)
+		return code, errs
+	}
+	// no marker: never "unload any profile by name"
+	f.insts["other"] = f.instance("other", goCmd)
+	if code, errs := unload("--profile", "other"); code != 2 || f.insts["other"] == nil {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	delete(f.insts, "other")
+	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--marker", mk, "--apply"); code != 0 {
+		t.Fatal(errs)
+	}
+	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--marker", mk, "--apply"); code != 1 || !strings.Contains(errs, "was not unloaded") {
+		t.Fatalf("a second load over the marker: exit %d: %s", code, errs)
+	}
+	mine := f.insts["alpha"]
+	for _, c := range []struct {
+		name  string
+		setup func()
+		args  []string
+		says  string
+	}{
+		{"another profile named", func() {}, []string{"--profile", "other"}, "marks a load of alpha, not other"},
+		{"loaded again by someone else", func() {
+			in := f.instance("alpha", goCmd)
+			in["created"] = "2026-12-28T09:30:00Z"
+			f.insts["alpha"] = in
+		}, nil, "not the tool's to unload"},
+		{"a request in flight", func() { mine["in_flight"] = 1 }, nil, "1 request(s) in flight"},
+		{"a request waiting", func() { mine["waiters"] = 2 }, nil, "2 waiting"},
+		{"queued", func() { f.queue = []map[string]any{{"profile": "alpha"}} }, nil, "queued true"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f.insts["alpha"], mine["in_flight"], mine["waiters"], f.queue = mine, 0, 0, nil
+			c.setup()
+			f.calls = nil
+			code, errs := unload(append([]string{"--marker", mk}, c.args...)...)
+			if code != 1 || !strings.Contains(errs, c.says) || slices.Contains(f.calls, "POST /api/unload") || f.insts["alpha"] == nil {
+				t.Fatalf("exit %d, calls %v: %s", code, f.calls, errs)
+			}
+		})
+	}
+	f.insts["alpha"], mine["in_flight"], mine["waiters"], f.queue = mine, 0, 0, nil
+	if code, errs := unload("--marker", mk); code != 0 || f.insts["alpha"] != nil {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+
+	// --load: a request of someone else's still in flight when the tool's
+	// task ends: the instance is left loaded, not cut off
+	prompt := filepath.Join(t.TempDir(), "p.txt")
+	_ = os.WriteFile(prompt, []byte("hello"), 0o644)
+	f.answers["alpha"] = func(int) string {
+		f.insts["alpha"]["in_flight"] = 1
+		return "the same answer"
+	}
+	f.calls = nil
+	code, _, errs := tool(t, "ask", "--api", url, "--profile", "alpha", "--seed", "1", "--prompt-file", prompt, "--load", "--apply", "--wait", "0s")
+	if code != 1 || !strings.Contains(errs, "1 request(s) in flight") || !strings.Contains(errs, "left loaded") || f.insts["alpha"] == nil || slices.Contains(f.calls, "POST /api/unload") {
+		t.Fatalf("exit %d, calls %v: %s", code, f.calls, errs)
 	}
 }

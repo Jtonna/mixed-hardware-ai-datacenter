@@ -297,9 +297,16 @@ type Loader struct {
 	Poll time.Duration
 }
 
+// instanceID names one instance: its profile and when it was created. An
+// instance loaded again, by anyone, has another.
+func instanceID(in map[string]any) string {
+	return str(in["profile"]) + "@" + str(in["created"])
+}
+
 // With runs fn with profile loaded. load false: profile must be loaded
 // already and stays loaded. load true: the guard must pass; the tool
-// loads, waits for ready, runs fn and unloads, also when fn fails.
+// loads, waits for ready, runs fn and unloads the instance it started,
+// also when fn fails, once no request is in flight.
 func (l Loader) With(ctx context.Context, profile string, load bool, fn func(inst map[string]any) error) error {
 	if !load {
 		st, err := l.C.Status(ctx)
@@ -312,34 +319,38 @@ func (l Loader) With(ctx context.Context, profile string, load bool, fn func(ins
 		}
 		return fn(in)
 	}
-	if err := l.start(ctx, profile); err != nil {
+	in, id, err := l.Load(ctx, profile)
+	if err != nil {
 		return err
 	}
-	ferr := func() error {
-		in, err := l.waitReady(ctx, profile)
-		if err != nil {
-			return err
-		}
-		return fn(in)
-	}()
-	uerr := l.unload(ctx, profile)
+	ferr := fn(in)
+	uerr := l.Unload(ctx, profile, id)
+	if uerr != nil {
+		uerr = fmt.Errorf("%w (%s, the instance --load started: unload it from the scheduler once it is idle)", uerr, id)
+	}
 	if ferr != nil {
-		return ferr
+		return errors.Join(ferr, uerr)
 	}
 	return uerr
 }
 
-// Load loads profile and waits until it is ready, leaving it loaded (for
-// a node capture); the guard of With applies. A load that does not become
-// ready is unloaded.
-func (l Loader) Load(ctx context.Context, profile string) error {
+// Load loads profile and waits until it is ready, leaving it loaded; it
+// returns the instance and its id (instanceID), which Unload needs. The
+// guard refuses unless profile is not loaded, nothing is queued and the
+// nodes its plan takes are idle; it never evicts. A load that does not
+// become ready is unloaded, if it is the instance this load started.
+func (l Loader) Load(ctx context.Context, profile string) (map[string]any, string, error) {
 	if err := l.start(ctx, profile); err != nil {
-		return err
+		return nil, "", err
 	}
-	if _, err := l.waitReady(ctx, profile); err != nil {
-		return errors.Join(err, l.unload(ctx, profile))
+	in, id, err := l.waitReady(ctx, profile)
+	if err != nil {
+		if id != "" {
+			err = errors.Join(err, l.Unload(ctx, profile, id))
+		}
+		return nil, "", err
 	}
-	return nil
+	return in, id, nil
 }
 
 // start asks for a load of profile once the guard passes.
@@ -353,36 +364,72 @@ func (l Loader) start(ctx context.Context, profile string) error {
 	return nil
 }
 
-func (l Loader) waitReady(ctx context.Context, profile string) (map[string]any, error) {
+// waitReady waits for profile's instance to be ready. id is the instance
+// first seen after the load, also when it never became ready.
+func (l Loader) waitReady(ctx context.Context, profile string) (map[string]any, string, error) {
 	deadline := time.Now().Add(l.Wait)
+	id := ""
 	for absent := 0; ; {
 		st, err := l.C.Status(ctx)
 		if err != nil {
-			return nil, err
+			return nil, id, err
 		}
 		in := instanceOf(st, profile)
-		if in != nil && str(in["state"]) == "ready" {
-			return in, nil
+		if in != nil && id == "" {
+			id = instanceID(in)
+		}
+		if in != nil && str(in["state"]) == "ready" && instanceID(in) == id {
+			return in, id, nil
 		}
 		if in == nil && !queued(st, profile) {
 			if absent++; absent >= 3 {
-				return nil, fmt.Errorf("%s did not load (no instance and not queued, three times)", profile)
+				return nil, id, fmt.Errorf("%s did not load (no instance and not queued, three times)", profile)
 			}
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%s was not ready within %s", profile, l.Wait)
+			return nil, id, fmt.Errorf("%s was not ready within %s", profile, l.Wait)
 		}
 		if err := sleep(ctx, l.Poll); err != nil {
-			return nil, err
+			return nil, id, err
 		}
 	}
 }
 
-func (l Loader) unload(ctx context.Context, profile string) error {
+// Unload unloads profile's instance id, the one this tool loaded, once no
+// request is in flight or waiting and nothing is queued for profile
+// (waiting up to Wait). It refuses another instance of profile: one
+// loaded again by someone else is not the tool's to stop. An instance
+// that is gone already is not an error.
+func (l Loader) Unload(ctx context.Context, profile, id string) error {
+	deadline := time.Now().Add(l.Wait)
+	for {
+		st, err := l.C.Status(ctx)
+		if err != nil {
+			return err
+		}
+		in := instanceOf(st, profile)
+		if in == nil {
+			return nil
+		}
+		if got := instanceID(in); got != id {
+			return fmt.Errorf("refused: the loaded %s is %s, not %s, the instance this tool loaded: it is not the tool's to unload", profile, got, id)
+		}
+		fl, _ := num(in["in_flight"])
+		wt, _ := num(in["waiters"])
+		if fl == 0 && wt == 0 && !queued(st, profile) {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("refused: %s has %d request(s) in flight, %d waiting, queued %v: left loaded", profile, fl, wt, queued(st, profile))
+		}
+		if err := sleep(ctx, l.Poll); err != nil {
+			return err
+		}
+	}
 	if err := l.C.Do(ctx, "POST", "/api/unload", nil, nil, map[string]any{"model": profile}, nil); err != nil {
 		return fmt.Errorf("unload %s: %w", profile, err)
 	}
-	deadline := time.Now().Add(l.Wait)
+	deadline = time.Now().Add(l.Wait)
 	for {
 		st, err := l.C.Status(ctx)
 		if err != nil {
@@ -399,6 +446,18 @@ func (l Loader) unload(ctx context.Context, profile string) error {
 		}
 	}
 }
+
+// LoadMarker is what twin load writes and twin unload reads: the
+// instance the tool loaded.
+type LoadMarker struct {
+	Format   string `json:"format"`
+	Profile  string `json:"profile"`
+	Instance string `json:"instance"` // instanceID
+	API      string `json:"api"`
+	LoadedAt string `json:"loaded_at"`
+}
+
+const loadMarkerFormat = "twin-load/1"
 
 func queued(st map[string]any, profile string) bool {
 	for _, q := range list(st["queue"]) {

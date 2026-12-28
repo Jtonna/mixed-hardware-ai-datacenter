@@ -438,3 +438,64 @@ func TestFleetPlaceOnlyNodesTheScriptSees(t *testing.T) {
 		t.Fatalf("forced g: %+v", got)
 	}
 }
+
+// The review's M3 probe: margin_measured_mib 400, the script places 13600
+// MiB on a at budget 14000 (margin met), and a loses 300 MiB while the
+// script runs. The role's own need (13600) still fits a's 13700, but the
+// placement no longer meets the margin fleet.place held it to: the plan does
+// not launch, the script runs again, and the new plan is what starts.
+func TestScript_FleetPlaceRefitsAtStart(t *testing.T) {
+	h, sv := scriptHarness(t)
+	h.cfg.Defaults.MarginMeasuredMiB, h.cfg.Defaults.MarginRefuses = 400, true // the margin counts (tight.go)
+	src := `
+def plan(req, fleet):
+    e = engine("fake")
+    p = fleet.place(13600, max_nodes = 1, evict = False)
+    if not p.ok:
+        fail(p.reason + ": " + p.message)
+    r = role(p.nodes[0].node, e, program = "serve", args = ["--port", PORT], needs = mem(device_mib = 13600), name = "serve")
+    return plan([r], api = "chat", ready_timeout_s = 120)
+`
+	h.scripted("s", src)
+	h.viewChanged()
+	if n, _ := h.c.node("a"); h.c.liveBudget("a", n) != 14000 {
+		t.Fatalf("fixture: a's live budget %d, want 14000", h.c.liveBudget("a", n))
+	}
+	h.holdScripts = true
+	h.request("s")
+	if len(h.heldScripts) != 1 {
+		t.Fatalf("held %d runs", len(h.heldScripts))
+	}
+	run := h.heldScripts[0]
+	if pc := run.place.placed; len(pc) != 0 {
+		t.Fatalf("placed before the run: %+v", pc)
+	}
+	h.holdScripts, h.heldScripts = false, nil
+	// a loses 300 MiB while the script runs
+	a := h.viewNode("a")
+	a.FreeMiB -= 300
+	f := sv.facts["a"]
+	f.MemAvailableMiB -= 300
+	sv.facts["a"] = f
+	h.view.set(a, h.viewNode("d"))
+	h.holdScripts = true // the second run, on the facts of now, is held too
+	h.step(h.runScript(run))
+	if len(h.generics) != 0 {
+		t.Fatalf("launched %s on the old placement", h.lastGeneric().Node)
+	}
+	e := h.c.entries["s"]
+	if e == nil || !strings.Contains(e.held.text, "no longer holds its need") {
+		t.Fatalf("entry %+v: want it waiting on the re-fit", e)
+	}
+	h.viewChanged() // the next queue pass
+	if len(h.heldScripts) != 1 {
+		t.Fatalf("%d runs after the re-fit, want the script run again", len(h.heldScripts))
+	}
+	// the new run sees a at 13700: 13600 with the 400 margin no longer
+	// fits there, and the script says so
+	h.holdScripts = false
+	ev := h.runScript(h.heldScripts[0])
+	if pl := ev.(evScriptPlanned); pl.err == nil || !strings.Contains(pl.err.Error(), "no_fit") {
+		t.Fatalf("second run: %+v, want the placer's no_fit", pl)
+	}
+}

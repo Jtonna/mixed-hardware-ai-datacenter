@@ -189,7 +189,8 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow. Their profiles are listed in `victims`. |
    | `prefer_last_loaded`, `prefer` | Among nodes the scheduler counts as equal, these come first: nodes whose last ready load read this catalog file (likely still cached), then the listed nodes. |
 
-   - The scheduler's own machine is never one of the nodes.
+   - The scheduler's own machine is never one of the nodes, and neither is a node the script does not see in `fleet.nodes`.
+   - At the start, and again when claimed nodes are free, every automatic placement the plan uses is checked once more against the nodes' live figures, as a Go placement is. If it no longer holds (memory moved while the script ran), nothing launches and the script runs again.
    - How the shares become an engine's own split argument is up to its library; the llama library does it in `tensor_split_arg`.
    - The roles' needs are still checked in step 4, like any plan's.
 

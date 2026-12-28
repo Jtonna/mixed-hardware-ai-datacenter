@@ -143,6 +143,10 @@ type scriptRun struct {
 	err     error
 	at      time.Time // when the result came
 	took    time.Duration
+	// place is the fleet.place facts and calls of the run that made plan
+	// (scriptRefit); pending is the running one's, written off the loop
+	// until its result comes.
+	place, pending *placeInput
 }
 
 // scriptInst is what a script instance runs.
@@ -617,8 +621,9 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 	}
 	r.gen, r.running = c.next(), true
 	nodes := c.scriptNodes()
+	r.pending = c.scriptPlaceInput(e.prof, e.clock, nodes)
 	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: nodes,
-		place: c.scriptPlaceInput(e.prof, e.clock, nodes)})
+		place: r.pending})
 	c.changed = true
 	return r, have
 }
@@ -631,6 +636,7 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	}
 	r := e.script
 	r.running, r.at, r.took = false, c.now, ev.took
+	r.place, r.pending = r.pending, nil
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
 	} else {
@@ -708,6 +714,11 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 	v := c.scriptVerdict(chk, e.clock)
 	switch {
 	case v.start:
+		if why := c.scriptRefit(r, chk); why != "" {
+			c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
+			c.scriptTimeout(e, why)
+			return
+		}
 		c.deleteEntry(e)
 		c.startScript(e, *r.plan, chk)
 	case v.wait != "" && len(v.held) > 0:
@@ -767,6 +778,11 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 			c.dropClaim(e)
 			return false
 		}
+	}
+	if why := c.scriptRefit(r, chk); why != "" {
+		c.log.Info("claimed nodes no longer hold the placement the script asked for; claim dropped", "profile", e.prof.Name, "why", why)
+		c.dropClaim(e)
+		return false
 	}
 	c.dropClaim(e)
 	c.deleteEntry(e)

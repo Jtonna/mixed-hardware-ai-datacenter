@@ -109,8 +109,11 @@
 //	    max_nodes, missing. How the shares become an engine's own split
 //	    argument is the engine library's (the llama library's
 //	    tensor_split_arg). The scheduler's machine is never one of the
-//	    nodes. The facts are the ones the node facts were read with: one
-//	    run, one answer.
+//	    nodes, nor a node the script does not see. The facts are the ones
+//	    the node facts were read with: one run, one answer. When the plan
+//	    starts, every automatic placement it uses is held again to its
+//	    request on the live figures; if it no longer holds, the plan does
+//	    not launch and the script runs again.
 //
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),

@@ -55,6 +55,17 @@ type placeInput struct {
 	equalMiB                                           int
 	marginMeasured, marginEstPermille, marginEstMinMiB int
 	marginCounts                                       bool
+	// placed are the run's automatic placements, in call order: written by
+	// the run (off the loop), read on the loop only after its result came
+	// (scriptRefit).
+	placed []placedCall
+}
+
+// placedCall is one fleet.place call that placed automatically: the
+// request as the placer took it and the nodes it gave.
+type placedCall struct {
+	req placer.Request
+	ids []core.NodeID
 }
 
 // scriptPlaceInput copies the placement facts for a run of p's script whose
@@ -269,6 +280,13 @@ func (in *placeInput) place(req script.PlaceRequest) (script.PlaceResult, error)
 			return in.refusal(err), nil
 		}
 	}
+	if !forced {
+		ids := make([]core.NodeID, len(pl.Nodes))
+		for i, pn := range pl.Nodes {
+			ids[i] = pn.ID
+		}
+		in.placed = append(in.placed, placedCall{req: r, ids: ids})
+	}
 	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...),
 		NeedMiB: int64(r.Need.MiB), RequiredMiB: int64(r.Need.WithMargin()), MaxNodes: r.MaxNodes, Missing: []string{}}
 	for _, pn := range pl.Nodes {
@@ -295,4 +313,44 @@ func (in *placeInput) refusal(err error) script.PlaceResult {
 	out.NeedMiB, out.RequiredMiB, out.CapacityMiB, out.MaxNodes = int64(np.NeedMiB), int64(np.RequiredMiB), int64(np.CapacityMiB), np.MaxNodes
 	out.Missing = append(out.Missing, slices.Clone(np.Missing)...)
 	return out
+}
+
+// scriptRefit is the Go path's start re-fit (lifecycle.go: placer.FitsNodes
+// on the exact figures) for a script plan: every automatic placement the run
+// asked for whose nodes the plan uses is held again to its request on the
+// nodes' live budgets now, with the fleet's margins and reserve as the
+// request carried them. The plan was made on a copy of the facts, up to a
+// script timeout plus scriptReplan earlier (review M3). "" when it holds;
+// else why, and the plan is run again: it never launches on the old
+// figures. A forced placement has no fit check (as in Go); a placement the
+// plan does not use whole is not the plan's and is not checked.
+func (c *schedCore) scriptRefit(r *scriptRun, chk scriptCheck) string {
+	if r == nil || r.place == nil {
+		return ""
+	}
+	inPlan := map[core.NodeID]bool{}
+	for _, rc := range chk.roles {
+		inPlan[rc.id] = true
+	}
+	for _, call := range r.place.placed {
+		used := len(call.ids) > 0
+		for _, id := range call.ids {
+			used = used && inPlan[id]
+		}
+		if !used {
+			continue
+		}
+		cands := make([]placer.Candidate, len(call.ids))
+		budgets := make([]int, len(call.ids))
+		for i, id := range call.ids {
+			n, _ := c.node(id)
+			budgets[i] = c.liveBudget(id, n)
+			cands[i] = placer.FromNode(n, budgets[i])
+		}
+		if !placer.FitsNodes(call.req, cands) {
+			r.at = time.Time{} // run the script again on the facts of now (scriptPlan)
+			return fmt.Sprintf("the placement fleet.place gave (%v) no longer holds its need on the live budgets %v; the script runs again", call.ids, budgets)
+		}
+	}
+	return ""
 }

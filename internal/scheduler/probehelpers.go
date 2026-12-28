@@ -104,6 +104,7 @@ type (
 		unstopped   []core.NodeID
 		stopUnknown bool
 		stopFrom    time.Time
+		peakKiB     int64 // the tool's measured peak (probe_peak.go); 0: not measured
 	}
 )
 
@@ -603,15 +604,17 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), errText(e.err)
 	}
 	names := c.nodeNames(ps.nodes)
+	peakMiB := (e.peakKiB + 1023) / 1024
 	if e.err != nil {
-		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "err", e.err)
+		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB, "err", e.err)
 		c.record(history.TProbeHelpers, history.Warn, ps.profile,
 			fmt.Sprintf("A probe with helpers on %s failed: %v.", strings.Join(names, ", "), e.err), names, "",
-			map[string]any{"state": "failed", "reason": e.err.Error(), "failed_nodes": c.nodeNames(e.failedNodes)})
+			map[string]any{"state": "failed", "reason": e.err.Error(), "failed_nodes": c.nodeNames(e.failedNodes), "peak_mib": peakMiB})
 	} else {
+		c.log.Info("probe with helpers finished", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB)
 		c.record(history.TProbeHelpers, history.Info, ps.profile,
-			fmt.Sprintf("A probe with helpers on %s finished; its helpers are stopped.", strings.Join(names, ", ")), names, "",
-			map[string]any{"state": "done"})
+			fmt.Sprintf("A probe with helpers on %s finished (the tool's peak was %d MiB); its helpers are stopped.", strings.Join(names, ", "), peakMiB), names, "",
+			map[string]any{"state": "done", "peak_mib": peakMiB})
 	}
 	c.replanScripts()
 }
@@ -730,7 +733,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			return addrs[strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")]
 		})
 	}
-	out, ran, err := s.probes.probeRun(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
+	out, ran, err := s.probes.probeRun(withPeakSink(withProbeScope(ctx, ""), &ev.peakKiB), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
 	if err != nil {
 		gone := func() map[core.NodeID]bool {
 			exitMu.Lock()

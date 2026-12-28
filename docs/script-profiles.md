@@ -110,6 +110,7 @@ What runs where:
 - **Builds:** a helper may be of another engine build than the tool, as any `role()` may; its program must be listed by its own build for the node's platform.
 - **On the scheduler machine:** the tool, in the probe sandbox above.
 - **Order:** the helpers are stopped, and their end waited for, before the answer counts.
+- **Measured peak:** the job's log line and its `probe_helpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` from it.
 
 Which nodes:
 - A helper goes only to a node that is all of the following, at the moment the job starts:

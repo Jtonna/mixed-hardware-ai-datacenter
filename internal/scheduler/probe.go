@@ -379,6 +379,9 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 		<-done
 		full = true
 	}
+	if cmd.ProcessState != nil {
+		notePeak(ctx, peakKiB(cmd.ProcessState))
+	}
 	reapProbeGroup(cmd.Process) // anything the tool left running in its group
 	if mode == probeSandboxed {
 		// and anything of the uid this probe started (also after setsid),

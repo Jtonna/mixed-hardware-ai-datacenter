@@ -192,6 +192,39 @@ func TestPlanCompare(t *testing.T) {
 	}
 }
 
+// TestPlanCompareNeedsTwoStartingPlans (review M6): plans that would not
+// start now, have victims, have no memory rows, or put a twin role on a
+// node Go does not use are never equal, even when they match each other.
+func TestPlanCompareNeedsTwoStartingPlans(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		edit  func(gp, tp map[string]any)
+		field string
+	}{
+		{"both queued", func(gp, tp map[string]any) { gp["action"], tp["action"] = "queue", "queue" }, "Go action (must start now)"},
+		{"both with a victim", func(gp, tp map[string]any) {
+			gp["victims"], tp["victims"] = []any{map[string]any{"profile": "other"}}, []any{map[string]any{"profile": "other"}}
+		}, "twin victims (must be none)"},
+		{"no memory rows", func(gp, tp map[string]any) { gp["memory"], tp["memory"] = map[string]any{}, map[string]any{} }, "Go memory rows (must be present)"},
+		{"an extra twin role on another node", func(gp, tp map[string]any) {
+			sc := obj(tp["script"])
+			sc["roles"] = append(list(sc["roles"]), map[string]any{"name": "extra", "node": "node-2", "build": "b1", "device_mib": 0, "ram_mib": 0})
+		}, "the twin's role nodes (must be Go's nodes)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			gp, tp := goPlan(), twinPlan("b1")
+			c.edit(gp, tp)
+			pc := comparePlans("alpha", gp, tp, nil)
+			if pc.Equal || !slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == c.field }) {
+				t.Fatalf("equal %v, differences %+v", pc.Equal, pc.Differences)
+			}
+		})
+	}
+	if pc := comparePlans("alpha", goPlan(), twinPlan("b1"), nil); !pc.Equal {
+		t.Fatalf("the fixtures differ: %+v", pc.Differences)
+	}
+}
+
 // ---- capture and compare ----
 
 func TestCaptureAndCompare(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // PlanDiff is one field where the Go plan and the twin's differ.
@@ -28,6 +29,10 @@ type PlanCompare struct {
 // share, the host, the need per node and the pinned build. A script plan
 // reports no model shares (the serving role 1, the others 0), so a split
 // twin's shares are its weight options (twinOpts), which its launch uses.
+// Two plans compare only when both would start now without victims, Go's
+// has its memory rows, and the twin's roles run on Go's nodes and no
+// others: two queued plans, or a twin with an extra role elsewhere, are
+// not equal.
 func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
@@ -36,8 +41,14 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 			pc.Differences = append(pc.Differences, PlanDiff{field, g, t})
 		}
 	}
-	check("action", str(gp["action"]), str(tp["action"]))
-	check("victims", len(list(gp["victims"])), len(list(tp["victims"])))
+	for _, x := range []struct {
+		side string
+		plan map[string]any
+	}{{"Go", gp}, {"twin", tp}} {
+		check(x.side+" action (must start now)", "start", str(x.plan["action"]))
+		check(x.side+" victims (must be none)", 0, len(list(x.plan["victims"])))
+	}
+	check("Go memory rows (must be present)", true, len(list(obj(gp["memory"])["nodes"])) > 0)
 	gn, tn := list(gp["placement"]), list(tp["placement"])
 	check("placement nodes", len(gn), len(tn))
 	weights, total := twinWeights(twinOpts)
@@ -70,6 +81,7 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 		}
 	}
 	check("serving role's node", str(gp["host_node"]), serving)
+	check("the twin's role nodes (must be Go's nodes)", nodeSet(gn, str(gp["host_node"])), roleNodes(roles))
 
 	// the need per node: Go's will_take against what the twin's roles there
 	// say they need (device; host RAM, which Go does not count for a twin
@@ -97,6 +109,29 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	}
 	pc.Equal = len(pc.Differences) == 0
 	return pc
+}
+
+// nodeSet is the sorted ids of a plan's placement and host node.
+func nodeSet(placement []any, host string) []string {
+	var out []string
+	for _, n := range placement {
+		out = append(out, str(obj(n)["id"]))
+	}
+	if host != "" {
+		out = append(out, host)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// roleNodes is the sorted ids of the nodes a script plan's roles run on.
+func roleNodes(roles []any) []string {
+	var out []string
+	for _, r := range roles {
+		out = append(out, str(obj(r)["node"]))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // twinWeights are a split twin's weight_1..N options (nil for another

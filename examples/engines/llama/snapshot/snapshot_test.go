@@ -279,7 +279,7 @@ func TestWriteFilesRefusesTheMappingInARepoAndAnUncleanSnapshot(t *testing.T) {
 	}
 	snapPath := filepath.Join(repo, "snap.json")
 	err := WriteFiles(s, m, snapPath, filepath.Join(repo, "sub", "map.json"))
-	if err == nil || !strings.Contains(err.Error(), "inside the git checkout") {
+	if err == nil || !strings.Contains(err.Error(), "inside the git repository") {
 		t.Fatalf("mapping in a repo: %v", err)
 	}
 	if _, err := os.Stat(snapPath); err == nil {

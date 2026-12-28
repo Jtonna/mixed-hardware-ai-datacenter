@@ -11,20 +11,75 @@ import (
 // The anonymizer replaces, in every string and every map key of a
 // recording: node ids, host names and addresses with stable generic names
 // (node-a, node-b, ... in a fixed order: priority, then id), other
-// addresses with addr-N, MAC-like ids with mac-N, host names of URLs with
-// host-N, absolute paths outside the model root with path-N, and the value
-// of every secret-looking field with "redacted". A machine name inside a
-// longer string (a profile name, a model file name, a message) is replaced
-// too. Every replacement is written to the mapping.
+// addresses with addr-N, MAC-like ids (colon, dash, dotted or 12 bare hex
+// digits) with mac-N, host names of URLs, of UNC paths and of host:port
+// with host-N, e-mail addresses with email-N, absolute paths outside the
+// model root with path-N, the model root with /models, and the words of
+// --redact with name-N. A machine name inside a longer string (a profile
+// name, a model file name, a message) is replaced too. Every replacement is
+// written to the mapping.
+//
+// Secrets become "redacted" and are not written to the mapping: everything
+// under a secret-looking key (strings in lists and maps too; keys of a map
+// there become redacted-N), the argument after a secret-looking flag and
+// the value of --flag=value, the user and password of a URL (dropped), and
+// any string with a common key prefix (sk-, hf_, ghp_ and the like).
 
 var (
-	reMAC  = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b`)
-	reIPv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	reIPv6 = regexp.MustCompile(`(?i)(?:\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|(?:\b[0-9a-f]{1,4})?(?::[0-9a-f]{1,4})*::(?:[0-9a-f]{1,4}\b(?::[0-9a-f]{1,4}\b)*)?)`)
-	reURL  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://([^/:\s"'?#\[\]]+)`)
-	rePath = regexp.MustCompile(`(?:^|[\s"'=(,])((?:[A-Za-z]:[\\/]|/)[^\s"'<>|,;()]*)`)
-	reKey  = regexp.MustCompile(`(?i)(api_?key|token|secret|password|passphrase|private_?key|bearer)`)
+	reMAC     = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b`)
+	reMACDots = regexp.MustCompile(`(?i)\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b`)
+	reMACBare = regexp.MustCompile(`(?i)\b[0-9a-f]{12}\b`) // a MAC only with a letter in it (macLike)
+	reIPv4    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	reIPv6    = regexp.MustCompile(`(?i)(?:\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|(?:\b[0-9a-f]{1,4})?(?::[0-9a-f]{1,4})*::(?:[0-9a-f]{1,4}\b(?::[0-9a-f]{1,4}\b)*)?)`)
+	// reURL: scheme, optional user[:password]@, host.
+	reURL      = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^/\s"'@]*@)?([^/:\s"'?#\[\]@]+)`)
+	reUNC      = regexp.MustCompile(`\\\\([A-Za-z0-9._$-]+)\\`)
+	reEmail    = regexp.MustCompile(`(?i)\b[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*`)
+	reHostPort = regexp.MustCompile(`(?i)\b([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*):(\d{2,5})(:\d+)?\b`)
+	rePath     = regexp.MustCompile(`(?:^|[\s"'=(,])((?:[A-Za-z]:[\\/]|/)[^\s"'<>|,;()]*)`)
+	reKey      = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|password|passwd|passphrase|private[_-]?key|bearer|credential)`)
+	// reKeyPrefix: the common prefixes of API keys and tokens.
+	reKeyPrefix = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[abpr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,})`)
+	// reSecretFlag is a flag whose last word names a secret (--api-key,
+	// --hf-token, --ssl-key-file), not one that counts tokens (--max-tokens).
+	reSecretFlag = regexp.MustCompile(`(?i)^--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|key|token|secret|password|passwd|passphrase|bearer|credentials?)(?:[-_]file)?$`)
+	// reFlagValue is --flag=value or "--flag value" inside one string.
+	reFlagValue = regexp.MustCompile(`(?i)(^|[\s"'])(--?[a-z0-9][a-z0-9_.-]*)(=|\s+)([^\s"']+)`)
 )
+
+// sourceExt: name.ext:12 is a file position, not host:port.
+var sourceExt = []string{".go", ".star", ".py", ".sh", ".json", ".yaml", ".yml", ".md", ".txt", ".c", ".cpp", ".h"}
+
+// macLike: 12 bare hex digits are a MAC only with a letter among them (a
+// 12-digit number is not).
+func macLike(m string) bool { return strings.ContainsAny(strings.ToLower(m), "abcdef") }
+
+// genericHost: a name the anonymizer itself writes, or one that names no
+// machine.
+func genericHost(h string) bool {
+	l := strings.ToLower(h)
+	for _, p := range []string{"node-", "host-", "addr-", "path-", "mac-", "email-", "name-", "pattern-"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return keepHost(h)
+}
+
+// hostPortFile: host:port followed by :col, or a host that is a file name,
+// is a file position (profile.star:12:5, place.go:229).
+func hostPortFile(host, rest string) bool {
+	if rest != "" {
+		return true
+	}
+	l := strings.ToLower(host)
+	for _, e := range sourceExt {
+		if strings.HasSuffix(l, e) {
+			return true
+		}
+	}
+	return false
+}
 
 // keptPathPrefixes are absolute paths that name no machine: API routes.
 var keptPathPrefixes = []string{"/api/", "/v1/", "/ui/", "/upstream/"}
@@ -51,8 +106,13 @@ func addrHost(addr string) string {
 }
 
 // newAnonymizer names the nodes node-a, node-b, ... by priority, then id.
-func newAnonymizer(nodes []rawNode, modelsRoot string) *anonymizer {
+// The model root becomes /models; each word of redact (a user name the
+// tool cannot know) becomes name-N wherever it appears.
+func newAnonymizer(nodes []rawNode, modelsRoot string, redact ...string) *anonymizer {
 	a := &anonymizer{modelsRoot: strings.TrimSuffix(modelsRoot, "/"), gen: map[string]string{}, mapping: map[string]string{}, counts: map[string]int{}}
+	if a.modelsRoot != "" && a.modelsRoot != "/models" {
+		a.mapping["/models"] = a.modelsRoot
+	}
 	ns := append([]rawNode(nil), nodes...)
 	sort.SliceStable(ns, func(i, j int) bool {
 		if ns[i].Priority != ns[j].Priority {
@@ -69,6 +129,15 @@ func newAnonymizer(nodes []rawNode, modelsRoot string) *anonymizer {
 			a.gen[strings.ToLower(r)] = g
 			a.add(g, r)
 		}
+	}
+	for _, w := range redact {
+		if w = strings.TrimSpace(w); w == "" || a.gen[strings.ToLower(w)] != "" {
+			continue
+		}
+		a.counts["name"]++
+		g := fmt.Sprintf("name-%d", a.counts["name"])
+		a.gen[strings.ToLower(w)] = g
+		a.add(g, w)
 	}
 	sort.Slice(a.real, func(i, j int) bool {
 		if len(a.real[i]) != len(a.real[j]) {
@@ -124,8 +193,9 @@ func (a *anonymizer) value(v any) any {
 		sort.Strings(keys) // a fixed order: the same counters every time
 		for _, k := range keys {
 			val := t[k]
-			if s, ok := val.(string); ok && s != "" && reKey.MatchString(k) {
-				val = "redacted"
+			if reKey.MatchString(k) {
+				out[a.str(k)] = redactAll(val)
+				continue
 			}
 			if k == "match" {
 				val = a.patterns(val)
@@ -135,12 +205,49 @@ func (a *anonymizer) value(v any) any {
 		return out
 	case []any:
 		out := make([]any, len(t))
+		next := false // the element after a secret-looking flag
 		for i, e := range t {
+			s, ok := e.(string)
+			if next && ok && s != "" {
+				out[i], next = "redacted", false
+				continue
+			}
+			next = ok && reSecretFlag.MatchString(s)
 			out[i] = a.value(e)
 		}
 		return out
 	case string:
 		return a.str(t)
+	}
+	return v
+}
+
+// redactAll is v with every string "redacted" and every map key
+// redacted-N, its shape kept (numbers and booleans stay).
+func redactAll(v any) any {
+	switch t := v.(type) {
+	case string:
+		if t == "" {
+			return t
+		}
+		return "redacted"
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = redactAll(e)
+		}
+		return out
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out := make(map[string]any, len(t))
+		for i, k := range keys {
+			out[fmt.Sprintf("redacted-%d", i+1)] = redactAll(t[k])
+		}
+		return out
 	}
 	return v
 }
@@ -176,15 +283,38 @@ func (a *anonymizer) str(s string) string {
 		held = append(held, g)
 		return fmt.Sprintf("\x00%d\x00", len(held)-1)
 	}
-	s = reMAC.ReplaceAllStringFunc(s, func(m string) string { return hold(a.fresh("mac", m)) })
-	s = reURL.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reURL.FindStringSubmatchIndex(m)
-		host := m[sub[2]:sub[3]]
-		if keepHost(host) || a.gen[strings.ToLower(host)] != "" || reIPv4.MatchString(host) {
+	s = reKeyPrefix.ReplaceAllStringFunc(s, func(string) string { return hold("redacted") })
+	s = reFlagValue.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reFlagValue.FindStringSubmatch(m)
+		if !reSecretFlag.MatchString(sub[2]) || sub[4] == "redacted" || strings.HasPrefix(sub[4], "\x00") {
 			return m
 		}
-		return m[:sub[2]] + hold(a.fresh("host", host))
+		return sub[1] + sub[2] + sub[3] + hold("redacted")
 	})
+	s = reMAC.ReplaceAllStringFunc(s, func(m string) string { return hold(a.fresh("mac", m)) })
+	s = reMACDots.ReplaceAllStringFunc(s, func(m string) string { return hold(a.fresh("mac", m)) })
+	s = reMACBare.ReplaceAllStringFunc(s, func(m string) string {
+		if !macLike(m) {
+			return m
+		}
+		return hold(a.fresh("mac", m))
+	})
+	s = reURL.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reURL.FindStringSubmatch(m)
+		scheme, host := sub[1], sub[3] // sub[2], the user and password, is dropped
+		if keepHost(host) || a.gen[strings.ToLower(host)] != "" || reIPv4.MatchString(host) {
+			return hold(scheme) + host // a known name or an address: the rules below
+		}
+		return hold(scheme + a.fresh("host", host))
+	})
+	s = reUNC.ReplaceAllStringFunc(s, func(m string) string {
+		host := reUNC.FindStringSubmatch(m)[1]
+		if a.gen[strings.ToLower(host)] != "" || reIPv4.MatchString(host) {
+			return m
+		}
+		return hold(`\\` + a.fresh("host", host) + `\`)
+	})
+	s = reEmail.ReplaceAllStringFunc(s, func(m string) string { return hold(a.fresh("email", m)) })
 	s = reIPv4.ReplaceAllStringFunc(s, func(m string) string {
 		if m == "127.0.0.1" || m == "0.0.0.0" {
 			return m
@@ -197,9 +327,20 @@ func (a *anonymizer) str(s string) string {
 		}
 		return hold(a.fresh("addr", m))
 	})
+	s = reHostPort.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reHostPort.FindStringSubmatch(m)
+		host := sub[1]
+		if genericHost(host) || a.gen[strings.ToLower(host)] != "" || hostPortFile(host, sub[3]) {
+			return m
+		}
+		return hold(a.fresh("host", host)) + ":" + sub[2]
+	})
 	s = rePath.ReplaceAllStringFunc(s, func(m string) string {
 		sub := rePath.FindStringSubmatchIndex(m)
 		p := m[sub[2]:sub[3]]
+		if r := a.modelsRoot; r != "" && (p == r || strings.HasPrefix(p, r+"/")) {
+			return m[:sub[2]] + hold("/models") + p[len(r):] // the rest: the rules below
+		}
 		if a.keepPath(p) {
 			return m
 		}
@@ -226,14 +367,11 @@ func keepHost(h string) bool {
 	return h == "localhost" || h == "example.com" || h == "example.org" || h == "example.invalid" || strings.HasSuffix(h, ".example") || strings.HasSuffix(h, ".invalid")
 }
 
-// keepPath: a path under the model root, an API route, or a path of one
-// segment ("/health") names no machine.
+// keepPath: an API route or a path of one segment ("/health") names no
+// machine (the model root is rewritten before it is asked).
 func (a *anonymizer) keepPath(p string) bool {
 	if len(p) > 1 && p[1] == ':' {
 		return false // a drive path: always somebody's machine
-	}
-	if a.modelsRoot != "" && (p == a.modelsRoot || strings.HasPrefix(p, a.modelsRoot+"/")) {
-		return true
 	}
 	for _, k := range keptPathPrefixes {
 		if strings.HasPrefix(p, k) {

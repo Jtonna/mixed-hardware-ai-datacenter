@@ -175,7 +175,12 @@ go run ./examples/engines/llama/tools/plan-snapshot --api http://HOST:PORT \
   which shows what each generic name stands for. The tool refuses to put
   the mapping inside a git checkout.
 - `--check snapshot.json` lists anything in a snapshot that still looks
-  like an address, a MAC or a machine name.
+  like an address, a MAC, a machine name, an e-mail address or a secret.
+- `--redact WORD` (repeatable) replaces a word the tool cannot know, such
+  as a user name, wherever it appears. The model root is written as
+  `/models`.
+- Read a recording before you commit it. Script source, descriptions and
+  messages are free text, and no pattern knows every name.
 
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is

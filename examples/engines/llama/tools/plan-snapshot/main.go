@@ -22,7 +22,7 @@ import (
 
 const usage = `plan-snapshot records what a scheduler decided its llama plans from.
 
-  plan-snapshot --api http://HOST:PORT --out SNAPSHOT.json --mapping PRIVATE.json [--token-file FILE] [--models-root /models]
+  plan-snapshot --api http://HOST:PORT --out SNAPSHOT.json --mapping PRIVATE.json [--token-file FILE] [--models-root /models] [--redact WORD]...
   plan-snapshot --check SNAPSHOT.json [--mapping PRIVATE.json]
 
 Recording reads GET /api/config/export, GET /api/status, for every
@@ -33,15 +33,24 @@ snapshot lists them as missing). It refuses every other call, before it is
 sent.
 
 The snapshot is anonymized: nodes become node-a, node-b, ... (by priority,
-then id), addresses addr-N, MAC-like ids mac-N, URL hosts host-N, paths
-outside the model root path-N, secret fields "redacted"; machine names
-inside other strings are replaced too. It is checked clean before it is
-written. The mapping (what each generic name stands for) is private: it is
-refused inside a git checkout.
+then id), addresses addr-N, MAC-like ids mac-N, hosts of URLs, UNC paths
+and host:port host-N, e-mail addresses email-N, the model root /models,
+other paths path-N, each --redact WORD (a user name, say) name-N; machine
+names inside other strings are replaced too. Secrets become "redacted":
+everything under a secret-looking field, the argument of a secret-looking
+flag (--api-key X, --hf-token=X), URL users and passwords, strings with a
+key prefix (sk-, hf_, ghp_ ...). It is checked clean before it is written.
+The mapping (what each generic name stands for) is private: it is refused
+inside a git checkout.
+
+Read a recording before you commit it: script source, descriptions and
+messages are free text, and no pattern knows every name.
 
 --check exits 1 and lists every string that looks like an address, a MAC,
-a private host name, a home directory, key material, an unredacted secret
-field, or (with --mapping) a name the recording replaced.
+a private host name, a UNC host, host:port, a URL user and password, an
+e-mail address, a home directory, key material or a key prefix, an
+unredacted secret field or flag argument, or (with --mapping) a name the
+recording replaced.
 `
 
 func main() {
@@ -56,7 +65,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "the snapshot file to write")
 	mapping := fs.String("mapping", "", "the private mapping file (write when recording, read with --check)")
 	tokenFile := fs.String("token-file", "", "a file holding the API bearer token")
-	modelsRoot := fs.String("models-root", "/models", "paths under it are kept")
+	modelsRoot := fs.String("models-root", "/models", "the model root: written as /models")
+	var redact []string
+	fs.Func("redact", "a word to replace wherever it appears (repeatable)", func(w string) error {
+		if strings.TrimSpace(w) == "" {
+			return fmt.Errorf("an empty word")
+		}
+		redact = append(redact, w)
+		return nil
+	})
 	check := fs.String("check", "", "check a snapshot file instead of recording")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -83,7 +100,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	rec := &snapshot.Recorder{Base: *api, Token: token, ModelsRoot: *modelsRoot}
+	rec := &snapshot.Recorder{Base: *api, Token: token, ModelsRoot: *modelsRoot, Redact: redact}
 	s, m, err := rec.Record(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

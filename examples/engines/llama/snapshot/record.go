@@ -46,9 +46,10 @@ func (t readOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Recorder records one snapshot from a scheduler's API.
 type Recorder struct {
-	Base       string // the API base URL, say http://127.0.0.1:8080
-	Token      string // a bearer token, or ""
-	ModelsRoot string // paths under it are kept (default /models)
+	Base       string   // the API base URL, say http://127.0.0.1:8080
+	Token      string   // a bearer token, or ""
+	ModelsRoot string   // paths under it become /models/... (default /models)
+	Redact     []string // words the tool cannot know (user names): name-N
 	Transport  http.RoundTripper
 	Now        func() time.Time
 	Tool       string // Source.Tool (default plan-snapshot)
@@ -162,7 +163,7 @@ func (r *Recorder) Record(ctx context.Context) (*Snapshot, *Mapping, error) {
 	if root == "" {
 		root = "/models"
 	}
-	snap, m := build(st, doc, plans, root, in)
+	snap, m := build(st, doc, plans, root, in, r.Redact...)
 	snap.Source = Source{RecordedAt: now().UTC().Format(time.RFC3339), ConfigRevision: int64(rev), Tool: tool}
 	snap.Missing = append([]string{}, Missing...)
 	if in != nil {
@@ -230,12 +231,12 @@ func llamaProfiles(doc map[string]any) []string {
 }
 
 // build anonymizes what was read into a snapshot.
-func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot string, in *planInputsView) (*Snapshot, *Mapping) {
+func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot string, in *planInputsView, redact ...string) (*Snapshot, *Mapping) {
 	var raw []rawNode
 	for _, n := range st.View.Nodes {
 		raw = append(raw, rawNode{ID: n.ID, Hostname: n.Hostname, Addr: n.Addr, Priority: n.Priority})
 	}
-	a := newAnonymizer(raw, modelsRoot)
+	a := newAnonymizer(raw, modelsRoot, redact...)
 	snap := &Snapshot{Format: Format, Plans: map[string]json.RawMessage{}, Busy: []string{}, Missing: []string{}}
 	for _, n := range st.View.Nodes {
 		snap.Nodes = append(snap.Nodes, Node{ID: a.str(n.ID), Hostname: a.str(n.Hostname), Addr: a.str(n.Addr), Local: n.Local, Online: n.Online,

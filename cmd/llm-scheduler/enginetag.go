@@ -165,7 +165,7 @@ func engineTagCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var af apiFlags
 	af.bind(fs)
-	note := fs.String("note", "", "set the build's note (one line, at most 200 bytes)")
+	note := fs.String("note", "", "set the build's note (one line, at most 200 bytes; --note \"\" clears it)")
 	clearNote := fs.Bool("clear-note", false, "remove the build's note")
 	comment := fs.String("comment", "", "comment for the audit log")
 	fs.Usage = func() {
@@ -179,12 +179,14 @@ func engineTagCmd(args []string, stdout, stderr io.Writer) int {
 		return flagExit(err)
 	}
 	pos = append(pos, fs.Args()...)
+	noteGiven := false // --note "" is given too: it clears the note
+	fs.Visit(func(f *flag.Flag) { noteGiven = noteGiven || f.Name == "note" })
 	engine, build, ok := buildRef(pos)
-	if !ok || (*clearNote && *note != "") {
+	if !ok || (*clearNote && noteGiven) {
 		fs.Usage()
 		return 2
 	}
-	noteSet := *clearNote || *note != ""
+	noteSet := *clearNote || noteGiven
 	if len(add)+len(remove) == 0 && !noteSet {
 		code, b, err := af.call("GET", buildPath(engine, build), nil, -1, "", 60*time.Second)
 		if err != nil || code != 200 {

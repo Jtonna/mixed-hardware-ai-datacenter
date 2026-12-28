@@ -147,7 +147,7 @@ The `llm-scheduler` binary makes packages on any machine and manages a running s
 | `engine import <archive> [--merge] [--comment TEXT]` | `POST /api/engines/import` (`--merge`: `?merge=platform`). Prints what was imported and how to activate it. |
 | `engine list [--tag T] [--json]` | `GET /api/engines` as a table: each build's digest (first 12 hex digits), tags, and each platform as `<platform>@<digest>`, then the problems. `--tag`: only the builds that carry the tag. |
 | `engine show <engine>/<build> [--json]` | `GET /api/engines/{engine}/{build}`: the digests, tags, note, the profiles that pin it, and every file with its mode, size and sha256. |
-| `engine tag <engine>/<build> [+TAG]... [-TAG]... [--note TEXT \| --clear-note] [--comment TEXT]` | `PATCH /api/engines/{engine}/{build}`: `+TAG` adds, `-TAG` removes. A tag named like one of the command's flags (`url`, `key`, `note`, `comment`) goes after `--`. With no change it prints the build's tags and note. |
+| `engine tag <engine>/<build> [+TAG]... [-TAG]... [--note TEXT \| --clear-note] [--comment TEXT]` | `PATCH /api/engines/{engine}/{build}`: `+TAG` adds, `-TAG` removes. A tag named like one of the command's flags (`url`, `key`, `note`, `clear-note`, `comment`, `h`, `help`) goes after `--`. `--note ""` and `--clear-note` both clear the note. With no change it prints the build's tags and note. |
 | `engine activate <engine> <build> [--comment TEXT]` | `POST /api/engines/{engine}/active`. |
 | `engine rm <engine> <build>` | `DELETE /api/engines/{engine}/{build}`; a refusal lists the uses. |
 | `engine rescan` | `POST /api/engines/rescan`. |

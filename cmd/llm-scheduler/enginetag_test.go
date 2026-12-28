@@ -66,13 +66,17 @@ func TestEngineCLI_TagShowAndListByTag(t *testing.T) {
 	if code, _, _ := runEngine(t, "tag", "llama/b1", "--clear-note"); code != 0 || patch["note"] != "" || patch["add"] != nil {
 		t.Fatalf("clear note: %d %v", code, patch)
 	}
+	patch = nil
+	if code, _, _ := runEngine(t, "tag", "llama/b1", "--note", ""); code != 0 || patch == nil || patch["note"] != "" {
+		t.Fatalf(`--note "" must clear the note: %d %v`, code, patch)
+	}
 	if code, _, errs := runEngine(t, "tag", "llama/b2", "+Bad"); code != 1 || !strings.Contains(errs, "invalid label") {
 		t.Fatalf("a refused tag: %d %s", code, errs)
 	}
 	if code, out, _ := runEngine(t, "tag", "llama/b1"); code != 0 || !strings.Contains(out, "tags stable") {
 		t.Fatalf("tag without changes prints the tags: %d %s", code, out)
 	}
-	for _, bad := range [][]string{{"tag"}, {"tag", "llama"}, {"tag", "llama/b1", "--note", "x", "--clear-note"}, {"show"}} {
+	for _, bad := range [][]string{{"tag"}, {"tag", "llama"}, {"tag", "llama/b1", "--note", "x", "--clear-note"}, {"tag", "llama/b1", "--note", "", "--clear-note"}, {"show"}} {
 		if code, _, _ := runEngine(t, bad...); code != 2 {
 			t.Errorf("%q: %d, want 2", bad, code)
 		}

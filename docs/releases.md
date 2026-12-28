@@ -5,6 +5,33 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 ## Next scheduler release
 
 - **Engine packages imported while running** (feat/engine-import): `POST /api/engines/import` takes one tar or tar.gz of a package build, streamed into the store, checked entry by entry and verified in full, never activated; `?merge=platform` adds platforms to a build without changing what it holds; `POST /api/engines/rescan`; `DELETE /api/engines/{engine}/{build}`, refused for the active build, for builds a script instance or queued plan uses, and while any node holds the build's engine set by its agent's last heartbeat (`engine_sets`); an offline node counts by its last report, and a node with no report yet or a machine of the previous run not back yet counts as holding every build, until it reports or the owner removes it. The CLI `llm-scheduler engine manifest|pack|import|list|activate|rm|rescan` makes packages and calls those routes. The switch `LLM_SCHEDULER_ENGINE_IMPORT` (default `on`, the owner's choice: keyless like the rest of the API) and the import limits are environment settings ([engine packages](engine-packages.md#import); what import adds for a keyless LAN: [script profiles](script-profiles.md#threat-model)). Imports run one at a time (a second gets 429 with `Retry-After`) and under upload deadlines (`LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT`, default 60m, and `_IDLE_TIMEOUT`, default 2m; 408). A removal is also refused while a profile script is running, and a plan naming a removed build is refused at the scheduler. A merge into the active build ships the added platform without an activate. The fake agents (`potluck-fake-agents --run-programs`) report the sets in their cache folder as `engine_sets`. No agent, wire or table change.
+- **The llama engine package from the release programs** (feat/llama-engine-package, step R0 of moving llama.cpp out of the scheduler core): `deploy/scripts/release/llama-engine-package.sh` packs the llama programs of a release folder, the scheduler image's `llama-fit-params` and `lib/llama.star` into a `llama/<builds.llama>` engine package. It only writes an archive; import is a separate command, and nothing changes on any node until a profile names the package. No scheduler code change.
+
+### After a programs refresh: the llama engine package
+
+Run after every change of the llama programs (`stage-llama.sh` and the switch, or a platform's programs replaced in a release), so that the package of a build holds exactly the bytes the release serves for it. On the machine that runs Potluck, from a clean clone at the release commit (the script takes `lib/llama.star` from the clone), with `jq` and the `llm-scheduler` binary of that commit:
+
+```sh
+# 1. the scheduler image's own tool (fit_params_bin; /usr/local/bin with deploy/rpc-build.Dockerfile)
+c=$(docker create <scheduler image>)
+docker cp "$c":/usr/local/bin/llama-fit-params ./llama-fit-params
+docker rm "$c"
+
+# 2. the package: one platform per platform of release.json, same keys
+B=$(jq -r .builds.llama /srv/potluck/programs/<release>/release.json)
+deploy/scripts/release/llama-engine-package.sh --fit-params ./llama-fit-params \
+    /srv/potluck/programs/<release> "llama-$B.tgz"
+
+# 3. into the running scheduler's store; this does not activate it
+llm-scheduler engine import "llama-$B.tgz" --comment "llama $B, programs <release>"
+llm-scheduler engine list        # llama  <B>  ...  linux-amd64-cuda,linux-amd64-vulkan  linux-x86_64
+```
+
+What the script checks, and stops on: each `llama-server`, `rpc-server` and `*.so*` file that a platform's `SHA256SUMS` lists matches its sum before the copy, after the copy and in the written `engine.json`; every platform has both programs; every program and the tool carry the commit of `builds.llama`. Exporters and the agent folder stay out of the package. The proof is `TestLlamaEnginePackage*` in `deploy/scripts/release/llamapkg_test.go`, which runs the script and the real `llm-scheduler` on a fake release folder and imports the result into an engine store.
+
+**Nothing fetches it until a profile names it.** Import never activates. No `kind: llama` profile uses the store, and a node fetches an engine set only when a `kind: script` plan places a role on it. `engine activate llama <B>` is needed only for script profiles that call `engine("llama")` without a build; profiles that pin `engine("llama", build="<B>")` work without it. An import of the same build with the same content answers `unchanged`; the same build with other bytes is refused (409), which means the programs changed without a new `builds.llama`.
+
+**What R0 does not do.** It does not move any profile, does not change how `kind: llama` loads run (the agents still run the release programs, and the scheduler still runs its own `llama-server`), and adds no `gguf-facts` tool. It also leaves out the scheduler image's `llama-server` by default. The script can pack it (`--scheduler-server <file> --scheduler-platform <key>`, refused when the key is a node platform), but no key is right yet: scripts cannot place a role on the scheduler's machine, so no node reports a platform for it. Step R4 (generic launches on the scheduler's machine) must give that machine a platform key that is not any node's, because its `llama-server` is another binary with the image's CUDA libraries beside it. The package then needs that platform, packed with that key; the libraries stay in the image.
 
 ## 0.1.13 scheduler (v118) — script profiles: plan, fit check, generic launch, multi-role plans, API families, probe sandbox, key masking
 

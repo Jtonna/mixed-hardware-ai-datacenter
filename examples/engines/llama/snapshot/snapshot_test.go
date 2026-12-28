@@ -37,7 +37,7 @@ const fakeExport = `{
  "format": "llm-scheduler-config/1", "revision": 42, "exported_at": 1766836800000,
  "settings": {"membership": "agents", "server_bin": "/home/someone/llama/bin/llama-server", "api_key": "sk-very-secret"},
  "tiers": [{"match": {"hostname": "console-*"}, "priority": 1, "headroom_mib": 1000, "shared_memory": true}],
- "fleet": {"url": "http://fleet-console.lan:9000"},
+ "fleet": {"url": "http://fleet-console.lan:9000", "dns": "192.0.2.201"},
  "profiles": {
   "qwen-console-attic": {"model": "qwen3-32b-q4.gguf", "ctx": 8192, "force_nodes": ["console-attic", "CONSOLE-Den"]},
   "gemma": {"model": "/models/gemma/gemma-27b.gguf", "ctx": 4096},
@@ -132,7 +132,7 @@ func TestRecordReadsOnlyAndAnonymizes(t *testing.T) {
 	}
 	// the mapping holds every real name
 	real := strings.Join(m.Real(), " ")
-	for _, r := range []string{"console-attic", "kitchen-box", "192.0.2.31", "studio-laptop", "02:00:00:00:00:01", "fleet-console.lan", "/home/someone/llama/bin/llama-server"} {
+	for _, r := range []string{"console-attic", "kitchen-box", "192.0.2.31", "192.0.2.201", "studio-laptop", "02:00:00:00:00:01", "fleet-console.lan", "/home/someone/llama/bin/llama-server"} {
 		if !strings.Contains(real, r) {
 			t.Errorf("mapping lacks %q: %v", r, m.Names)
 		}

@@ -208,6 +208,14 @@
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
 //
+//	wait(msg)
+//	    Not now: the request waits in its queue with msg as the reason,
+//	    as a request for a profile Go places waits while the fleet has no
+//	    room, and the script runs again on newer facts until
+//	    queue_timeout answers it. Say it for fleet.place's no_fit and
+//	    forced_unavailable, as Go queues then; exceeds_capacity is a fail
+//	    (no wait helps).
+//
 // # Libraries
 //
 // An engine package may ship script files under lib/. Load them with

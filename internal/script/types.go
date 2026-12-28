@@ -168,6 +168,7 @@ const (
 	KindSteps    ErrorKind = "steps"    // the step limit was hit
 	KindProbe    ErrorKind = "probe"    // a probe failed or printed something that is not JSON
 	KindInternal ErrorKind = "internal" // a bug in the runtime (a recovered panic)
+	KindWait     ErrorKind = "wait"     // the script called wait(msg): not now, the request waits (wait.go)
 )
 
 // Error is every error Run and Check return.

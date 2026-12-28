@@ -26,7 +26,7 @@ var placeholders = map[string]string{
 // without a host).
 var predeclaredNames = func() map[string]bool {
 	m := map[string]bool{"engine": true, "files": true, "mem": true, "probe": true, "role": true,
-		"addr": true, "role_key": true, "plan": true, "fail": true}
+		"addr": true, "role_key": true, "plan": true, "fail": true, "wait": true}
 	for k := range placeholders {
 		m[k] = true
 	}
@@ -84,6 +84,7 @@ func newRun(ctx context.Context, h Host) *run {
 		"role_key": starlark.NewBuiltin("role_key", roleKey),
 		"plan":     starlark.NewBuiltin("plan", r.plan),
 		"fail":     starlark.NewBuiltin("fail", fail),
+		"wait":     starlark.NewBuiltin("wait", wait), // wait.go
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)

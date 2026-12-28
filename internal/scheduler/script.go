@@ -697,6 +697,11 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.scriptTimeout(e, "the profile script is running")
 		return
 	}
+	if why, ok := scriptWaits(r.err); ok {
+		c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
+		c.scriptTimeout(e, why) // the script runs again after scriptReplan (scriptPlan)
+		return
+	}
 	if r.err != nil {
 		c.refuseScript(e, scriptErr(p, r.err), r)
 		return
@@ -1235,6 +1240,11 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	if b, on := c.backoffActive(p.Name); on {
 		r.Action, r.Reason = PlanBackoff, fmt.Sprintf("profile %s is backed off after a failed load (until %s)", p.Name, b.until.Format(time.RFC3339))
+		return r
+	}
+	if why, ok := scriptWaits(runErr); ok {
+		r.Action, r.Reason = PlanQueue, why
+		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds(), Engines: maps.Clone(p.Engines)}
 		return r
 	}
 	if runErr != nil {

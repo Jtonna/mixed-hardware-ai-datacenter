@@ -238,6 +238,7 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 		}
 	}
 	var fe *failError
+	var we *waitError
 	var ie *invalidError
 	var pe *probeError
 	switch {
@@ -250,6 +251,9 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 	case errors.As(err, &fe):
 		e.Kind = KindFail
 		e.Msg = fe.msg
+	case errors.As(err, &we):
+		e.Kind = KindWait
+		e.Msg = we.msg
 	case errors.As(err, &ie):
 		e.Kind = KindInvalid
 		e.Msg = ie.msg

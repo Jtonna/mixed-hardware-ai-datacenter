@@ -89,9 +89,18 @@
 //	files.path(rel)
 //	    A model file of the catalog, by its relative path. Returns a file
 //	    token: put it in args or env (alone or joined with + to a string) and
-//	    the agent replaces it with the file's path on the node. .size_mib is
-//	    the file's size, .rel its path. Every file named this way is listed
-//	    in the plan's files. An unknown file is an error.
+//	    the agent replaces it with the file's path on the node. .size_bytes
+//	    is the file's size in bytes, .size_mib the same rounded up to a MiB,
+//	    .rel its path. Every file named this way is listed in the plan's
+//	    files. An unknown file is an error.
+//
+//	files.stat(rel)
+//	    The facts of a catalog file without naming it: a frozen struct with
+//	    .size_bytes, or None when the catalog has no such file. Same name and
+//	    path rules as files.path, but the file does NOT join the plan's
+//	    files. At most 1024 calls per run (MaxFileStats). Read when the
+//	    script runs, like files.path: a file change on disk does not make a
+//	    plan stale; a waiting plan runs again every few seconds anyway.
 //
 //	mem(device_mib=0, ram_mib=0)
 //	    A memory need, in MiB, integers, never negative. mem() + mem() adds.

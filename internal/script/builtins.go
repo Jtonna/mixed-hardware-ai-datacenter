@@ -60,6 +60,7 @@ type run struct {
 	settings     map[string]map[string]any // Request.EngineSettings
 	settingsRead map[string]bool           // engines whose settings the run read
 	linkRead     bool                      // the run read a node's link_mbs
+	stats        int                       // files.stat calls so far
 }
 
 func newRun(ctx context.Context, h Host) *run {
@@ -76,6 +77,7 @@ func newRun(ctx context.Context, h Host) *run {
 	r.fleet = fleet
 	filesMod := &starlarkstruct.Module{Name: "files", Members: starlark.StringDict{
 		"path": starlark.NewBuiltin("files.path", r.filesPath),
+		"stat": starlark.NewBuiltin("files.stat", r.filesStat),
 	}}
 	filesMod.Freeze()
 	r.predeclared = starlark.StringDict{
@@ -360,11 +362,37 @@ func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 	return newFile(rel, size), nil
 }
 
+// filesStat is files.stat(rel): the catalog file's facts, or None when the
+// catalog has no such file. Same name and path rules as files.path, but the
+// file is not one the script named: it does not join the plan's files. At
+// most MaxFileStats calls per run.
+func (r *run) filesStat(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var rel string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &rel); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if !goodFileName(rel) {
+		return nil, invalidf("files.stat: bad file name %q", rel)
+	}
+	if r.stats++; r.stats > MaxFileStats {
+		return nil, invalidf("files.stat: more than %d calls in one run", MaxFileStats)
+	}
+	size, ok := r.host.FileSize(rel)
+	if !ok {
+		return starlark.None, nil
+	}
+	return newStat(size), nil
+}
+
+func goodFileName(rel string) bool { return rel != "" && !strings.ContainsAny(rel, "{}\x00") }
+
+// catalogFile is the size in bytes of a file the script names (files.path,
+// role(files=)); the file joins the plan's files.
 func (r *run) catalogFile(rel string) (int64, error) {
-	if rel == "" || strings.ContainsAny(rel, "{}\x00") {
+	if !goodFileName(rel) {
 		return 0, invalidf("files.path: bad file name %q", rel)
 	}
-	size, ok := r.host.FileSizeMiB(rel)
+	size, ok := r.host.FileSize(rel)
 	if !ok {
 		return 0, invalidf("files.path: the catalog has no file %q", rel)
 	}

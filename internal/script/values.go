@@ -169,13 +169,26 @@ type fileValue struct {
 
 var _ starlark.HasBinary = (*fileValue)(nil)
 
-func newFile(rel string, sizeMiB int64) *fileValue {
+func newFile(rel string, sizeBytes int64) *fileValue {
 	v := &fileValue{rel: rel}
 	v.attrs = newAttrs(starlark.StringDict{
-		"rel":      starlark.String(rel),
-		"size_mib": starlark.MakeInt64(sizeMiB),
+		"rel":        starlark.String(rel),
+		"size_mib":   starlark.MakeInt64(mibUp(sizeBytes)),
+		"size_bytes": starlark.MakeInt64(sizeBytes),
 	})
 	return v
+}
+
+// mibUp is bytes in MiB, rounded up: a file's size_mib.
+func mibUp(b int64) int64 { return (b + (1<<20 - 1)) >> 20 }
+
+// newStat is what files.stat returns for a file: a frozen struct.
+func newStat(sizeBytes int64) starlark.Value {
+	s := starlarkstruct.FromStringDict(starlark.String("stat"), starlark.StringDict{
+		"size_bytes": starlark.MakeInt64(sizeBytes),
+	})
+	s.Freeze()
+	return s
 }
 
 func (v *fileValue) token() string         { return "{file:" + v.rel + "}" }

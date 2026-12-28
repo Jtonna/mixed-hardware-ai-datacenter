@@ -175,9 +175,10 @@ type Host interface {
 	// preference order. fleet.nodes keeps this order.
 	Nodes() []NodeFacts
 	Engines() Engines
-	// FileSizeMiB reports a catalog model file's size; false if the
-	// catalog has no such file.
-	FileSizeMiB(rel string) (int64, bool)
+	// FileSize reports a catalog model file's size in bytes; false if the
+	// catalog has no such file (files.path refuses it, files.stat returns
+	// None).
+	FileSize(rel string) (int64, bool)
 	// Probe runs a package tool on the scheduler machine and returns its
 	// stdout. Wrap the host with CacheProbes to keep results across runs.
 	Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error)
@@ -194,6 +195,10 @@ const (
 	DefaultTimeout  = 10 * time.Second
 	// MaxProbeOutput is the most stdout a probe may return.
 	MaxProbeOutput = 1 << 20
+	// MaxFileStats is the most files.stat calls one run may make: enough
+	// for a model stored as 999 files (the most a GGUF shard name counts),
+	// each one a stat on the scheduler machine.
+	MaxFileStats = 1024
 )
 
 // ErrorKind says what went wrong.

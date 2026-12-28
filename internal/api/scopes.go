@@ -85,6 +85,7 @@ var routeScopes = map[string]access.Scope{
 	"POST /api/plan":  access.Observe, // what would happen, changes nothing
 	"GET /api/groups": access.Observe, "GET /api/nodes/uptime": access.Observe,
 	"GET /api/zones/pending": access.Observe, "GET /api/zones/pending/{id}": access.Observe,
+	"GET /api/debug/plan-inputs": access.Observe, // planinputs.go: placement figures, no address or key
 
 	// the install script a joining machine fetches with curl, without a key
 	// (pending.go): nothing secret in it, as the agent binary under /api/pool

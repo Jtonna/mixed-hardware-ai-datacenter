@@ -410,6 +410,7 @@ func (s *Server) routes() *http.ServeMux {
 	m.HandleFunc("POST /api/models/{key...}", s.handleModelPost) // only /api/models/{file}/standard-set (standardset.go)
 	// GET /api/nodes/availability (availability.go)
 	s.availabilityRoutes(m)
+	s.planInputsRoutes(m) // GET /api/debug/plan-inputs (planinputs.go)
 	m.HandleFunc("GET /api/health", s.handleHealthSummary)
 	s.agentRoutes(m) // /api/agents, /api/mcp/tools (agents.go)
 	s.groupRoutes(m) // zone groups (groups.go)

@@ -139,3 +139,18 @@ func TestLoadGate_RefusalTextFitsEachCause(t *testing.T) {
 		})
 	}
 }
+
+// NIT-1: a forced profile that names an excluded node gets the same answer
+// from the queue and from /api/plan when the gate is closed too: the
+// exclusion, which the queue checks first.
+func TestLoadGate_ExclusionFirstInQueueAndPlan(t *testing.T) {
+	h := agentsHarness(t)
+	closeGate(h)
+	h.cfg.ExcludeNodes = []string{"b"}
+	h.viewChanged()
+	e := h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonNodeExcluded)
+	rep := h.c.dryPlan("m")
+	if rep.Action != PlanReject || rep.Reason != e.Message || rep.ExcludedBy == "" {
+		t.Fatalf("plan %+v, queue %q", rep, e.Message)
+	}
+}

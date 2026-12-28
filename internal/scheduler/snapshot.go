@@ -355,13 +355,13 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 		c.planNeed(&r, p)
 		return r
 	}
-	if fe := c.gateRefusal(p); fe != nil && c.insts[profile] == nil { // loadgate.go
-		r.Action, r.Reason = PlanReject, fe.Message
+	if why, entry, bad := c.forcedExclusion(p); bad && c.insts[profile] == nil {
+		r.Action, r.Reason, r.ExcludedBy = PlanReject, why, entry
 		c.planNeed(&r, p)
 		return r
 	}
-	if why, entry, bad := c.forcedExclusion(p); bad && c.insts[profile] == nil {
-		r.Action, r.Reason, r.ExcludedBy = PlanReject, why, entry
+	if fe := c.gateRefusal(p); fe != nil && c.insts[profile] == nil { // loadgate.go; after the exclusion, as in the queue
+		r.Action, r.Reason = PlanReject, fe.Message
 		c.planNeed(&r, p)
 		return r
 	}

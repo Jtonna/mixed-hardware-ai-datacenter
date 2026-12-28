@@ -139,12 +139,17 @@ Since the engine itself goes, it is refused (409, every reason in `reasons`) whi
 
 **How the script check works.** The script is read as text: the engine's name in quotes, or after `@` in a load. A script that computes the name is not seen there. Such a script is a use while it runs (`script running`), and after the removal its next load fails with "no engine".
 
-**Atomic.** The uses are read under the store's import lock (no import or removal runs at the same time, so "last build" cannot change), with the configuration at one revision:
+**Atomic.** The uses are read under the store's import lock, so no import or removal runs at the same time and "last build" cannot change. The configuration is read as the configuration service has **committed** it, which is before the scheduler applies a write, and at one revision. The reads happen twice:
 
 1. Once before anything changes.
 2. Again once the build is no longer listed.
 
-A load that starts in between is a running script at the second read, and puts the build back. A load that starts after the unlisting finds no engine. A write to the configuration in between refuses the removal.
+What that gives:
+
+- A load that starts between the two reads is a running script at the second read, and puts the build back.
+- A load that starts after the unlisting finds no engine.
+- A configuration write committed between the two reads, even if not yet applied, refuses the removal. A write committed after the second read comes after the removal: like any profile that names an engine the store does not have, it fails at its next plan.
+- A refusal at the second read lists the build again. For the moment it was unlisted (one read of the uses), a load resolving the engine got "no engine", which is a short false failure.
 
 **After the removal.**
 

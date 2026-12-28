@@ -7,11 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // TestEngineDelete_LastBuild: an engine's only build is its active build and
@@ -129,8 +130,8 @@ func TestEngineDelete_LastBuildRacesAConfigWrite(t *testing.T) {
 		o.Engines = d
 		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) {
 			if asked++; asked == 2 {
-				// between the two questions: a configuration write lands
-				before := e.api.conf().Revision
+				// between the two questions: a configuration write is committed
+				// (the POST answers after its commit and apply)
 				b, _ := json.Marshal(map[string]any{"id": "late", "kind": "script", "script": "def plan(req, fleet):\n    fail(\"x\")\n"})
 				req, _ := http.NewRequest("POST", e.front.URL+"/api/config/profiles", strings.NewReader(string(b)))
 				resp, err := http.DefaultClient.Do(req)
@@ -138,9 +139,6 @@ func TestEngineDelete_LastBuildRacesAConfigWrite(t *testing.T) {
 					t.Errorf("config write: %v %v", err, resp)
 				} else {
 					resp.Body.Close()
-				}
-				for end := time.Now().Add(5 * time.Second); e.api.conf().Revision == before && time.Now().Before(end); {
-					time.Sleep(5 * time.Millisecond)
 				}
 			}
 			return nil, nil
@@ -195,5 +193,60 @@ func TestEngineDelete_ABrokenFolderIsRemovedAsBefore(t *testing.T) {
 	}
 	if d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "broken"}) {
 		t.Fatal("the folder is still there")
+	}
+}
+
+// A profile write that the configuration service has committed but not yet
+// applied to the scheduler is seen: the removal reads the committed
+// configuration, not the scheduler's copy (r49 review, must-fix 2, probe
+// P1). The order is forced with the config.apply hook: the write is held
+// after its commit while the DELETE runs.
+func TestEngineDelete_LastBuildSeesACommittedWrite(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	var once sync.Once
+	entered, release := make(chan struct{}), make(chan struct{})
+	restore := supervise.SetHookForTest(func(p string) {
+		if strings.HasPrefix(p, "config.apply") {
+			once.Do(func() { close(entered); <-release })
+		}
+	})
+	defer restore()
+	done := make(chan int, 1)
+	go func() {
+		b, _ := json.Marshal(map[string]any{"id": "late", "kind": "script", "script": "def plan(req, fleet):\n    e = engine(\"gamma\")\n    fail(\"x\")\n"})
+		req, _ := http.NewRequest("POST", e.front.URL+"/api/config/profiles", strings.NewReader(string(b)))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- -1
+			return
+		}
+		resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+	<-entered // committed, not applied
+	if p := e.api.conf().Profiles["late"]; p != nil {
+		t.Fatal("setup: the scheduler already has the profile")
+	}
+	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+	close(release)
+	if ws := <-done; ws != 201 {
+		t.Fatalf("profile write: %d", ws)
+	}
+	if st != 409 || !strings.Contains(engToJSON(m["reasons"]), "profile late") {
+		t.Fatalf("delete beside a committed, unapplied write: %d %v", st, m)
+	}
+	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
+		t.Fatal("the build went")
 	}
 }

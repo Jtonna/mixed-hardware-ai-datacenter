@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 )
@@ -350,15 +351,18 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 			return out
 		}
 		// The engine's last build: the engine goes with it. The configuration
-		// is read at one revision for both answers (before and after the
-		// build is unlisted); a write in between is a reason to ask again,
-		// so a profile that names the engine cannot slip in unseen.
-		cfg := s.conf()
-		if asked == 1 {
-			rev = cfg.Revision
-		} else if cfg.Revision != rev {
+		// is the configuration service's COMMITTED one (a write is committed
+		// before the scheduler applies it), read at one revision for both
+		// answers (before and after the build is unlisted): a write committed
+		// in between is a reason to ask again. A write committed after the
+		// second answer comes after the removal.
+		cfg, now := s.committedConfig()
+		if asked == 1 { // the first answer
+			rev = now
+		}
+		if now != rev || cfg.Revision != now {
 			retry = len(out) == 0 || passing
-			return append(out, fmt.Sprintf("the configuration changed while the engine's last build was being removed (revision %d, now %d); try again", rev, cfg.Revision))
+			return append(out, fmt.Sprintf("the configuration changed while the engine's last build was being removed (revision %d, now %d); try again", rev, now))
 		}
 		cfgUses := lastBuildUses(cfg.Profiles, ref)
 		if len(cfgUses) > 0 {
@@ -402,6 +406,22 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	id := s.recordAuditWith(r, audit.FromRequest(r).Comment, audit.ActionDelete, SectionEngines, "engine:"+ref.String(), before, after)
 	s.announce(r, SectionEngines, ref.Engine, id)
 	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive, "engine_removed": wasLast})
+}
+
+// committedConfig is the configuration service's committed configuration
+// and revision: a write is committed (both set, under the service's lock)
+// before the scheduler applies it, so a write that is committed and not yet
+// applied is seen here. The revision is read first: it waits for a commit
+// under way, so the configuration read after it is at least that new; a
+// configuration whose own revision differs was committed in between. With
+// no configuration service (tests), the scheduler's copy.
+func (s *Server) committedConfig() (*config.Config, int64) {
+	if s.opts.Config == nil {
+		c := s.conf()
+		return c, c.Revision
+	}
+	rev := s.opts.Config.Revision()
+	return s.opts.Config.Config(), rev
 }
 
 // engineDeleteRetryAfter is the Retry-After of a removal refused only for

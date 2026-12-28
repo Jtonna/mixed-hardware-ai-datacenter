@@ -196,7 +196,20 @@ Each engine has at most one active build, the one a profile gets when it asks fo
 
 ## Digests
 
-Each build has a content digest, and each of its platforms one. A platform's digest (`enginestore.PlatformDigest`) is the sha256 of its file list sorted by path, one line per file: path, sha256, size and mode. The build's digest (`enginestore.BuildDigest`) is the sha256 of its runtime, its image (runtime container), each platform's digest, the same digest of each `tools/<platform>`, and each `lib` file's sha256, every list sorted by name. Neither depends on the engine or build name or on the labels: the same bytes under two names have the same digest, and other bytes under a name used before have another. A build name does not pin bytes (a build that is not active and not in use can be removed and imported again with other content); the digest does. `GET /api/engines`, the one-build route, `engine list` and `engine show` show them, and every import, merge, removal and activation records them in the audit log.
+Each build has a content digest, and each of its platforms one. The build's digest (`enginestore.BuildDigest`) is the one value Potluck shows and records for a build everywhere: `GET /api/engines`, the one-build route, `engine list` and `engine show`, the audit log, the label files, and allowlist entries. Its form is frozen:
+
+- **Platform digest** (`enginestore.PlatformDigest`): the lower-case hex sha256 of one line per file of the platform, sorted by path in byte order: `path NUL sha256 NUL size NUL mode LF`. Here `sha256` is lower-case hex, `size` is decimal, and `mode` is as `engine.json` writes it (`0644` when it leaves it out). The same definition over a `tools/<platform>` folder's files gives that tools platform's digest.
+- **Build digest**: the lower-case hex sha256 of these UTF-8 lines, each ended by LF, with fields separated by one NUL byte, in this order:
+  1. `runtime NUL <runtime>`
+  2. `image NUL <image ref>`, only for a build with an image
+  3. `platform NUL <platform> NUL <platform digest>` for each platform
+  4. `tools NUL <platform> NUL <digest>` for each tools platform
+  5. `lib NUL <name> NUL <sha256 of the file>` for each `lib` file, with the name relative to `lib/`
+
+  Within each kind, lines are sorted by name in byte order.
+- **Worked example** (`TestBuildDigestVector`): a `program` build with one platform `linux-x86_64` holding `serve` ("hi", 2 bytes, `0755`), tools `linux-x86_64` holding `probe` ("p", 1 byte, `0755`), and `lib/split.star` ("x = 1\n"). Its platform digest is `92bb521f45999fa97ca4ff6dbdf5505fdc6f0ad8bbcf2e7c95caa3cbef33b370`, its tools digest `9e14c126923dc9b155784f22ab9ed1020a74ef0dfdf02c3c244431e7fccf6886`, and its build digest `c0468904cd2c3cb5ec691391a1e32786a31ce073f98bb87ed126fdb69afca3cf`.
+
+Neither digest depends on the engine or build name or on the labels: the same bytes under two names have the same digest, and other bytes under a name used before have another. A build name does not pin bytes (a build that is not active and not in use can be removed and imported again with other content); the digest does. Every import, merge, removal and activation records them in the audit log.
 
 ## Tags and notes
 

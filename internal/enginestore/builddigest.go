@@ -8,31 +8,59 @@ import (
 	"strings"
 )
 
-// BuildDigest is the sha256 of everything a package holds, one line per
-// part in a fixed order: its runtime, its image (runtime container), the
-// PlatformDigest of each platform, the same digest of each tools platform,
-// and each lib file's sha256, every list sorted by name. Two packages with
-// the same BuildDigest hold the same bytes, whatever they are named; a
-// build removed and imported again under the same name with other bytes
-// gets another digest. Tags and notes (labels.go) are not part of it.
-func BuildDigest(p Package) string {
+// BuildDigest is the content digest of a whole build: the one 64-hex value
+// Potluck shows and records for a build everywhere (GET /api/engines, the
+// audit log, label bindings, allowlist entries). Its form is frozen; a
+// change would make every recorded digest unmatchable.
+//
+// It is the lower-case hex sha256 of this text (UTF-8, every line ended by
+// "\n", fields separated by one NUL byte, written here as \0):
+//
+//	runtime\0<runtime>                      always, first ("program" or "container")
+//	image\0<image ref>                      only when the build has an image
+//	platform\0<platform>\0<PlatformDigest>  one per platform
+//	tools\0<platform>\0<PlatformDigest>     one per tools platform, the same definition over its files
+//	lib\0<name>\0<sha256 of the file>       one per lib file; name relative to lib/ ("split.star")
+//
+// in that order of kinds, each kind's lines sorted by name in byte order.
+// PlatformDigest (digest.go) is the lower-case hex sha256 of one line per
+// file, sorted by path in byte order: path \0 lower-case sha256 \0 size in
+// decimal \0 mode as engine.json writes it ("0644" when it leaves it out),
+// each line ended by "\n". Engine and build names are not part of either,
+// nor are tags or notes: the same bytes under two names have one digest.
+// TestBuildDigestVector holds a worked example.
+func BuildDigest(p Package) string { return DigestsOf(p).Build }
+
+// Digests are a build's digests: the whole build's and each platform's
+// and tools platform's (PlatformDigest).
+type Digests struct {
+	Build     string
+	Platforms map[string]string
+	Tools     map[string]string
+}
+
+// DigestsOf computes p's digests, hashing each platform's file list once.
+func DigestsOf(p Package) Digests {
+	d := Digests{Platforms: PlatformDigests(p), Tools: ToolsDigests(p)}
 	var b strings.Builder
 	fmt.Fprintf(&b, "runtime\x00%s\n", p.Runtime)
 	if p.Image != "" {
 		fmt.Fprintf(&b, "image\x00%s\n", p.Image)
 	}
-	writeDigests(&b, "platform", PlatformDigests(p))
-	writeDigests(&b, "tools", ToolsDigests(p))
+	writeDigests(&b, "platform", d.Platforms)
+	writeDigests(&b, "tools", d.Tools)
 	lib := make([]string, 0, len(p.Lib))
 	for name := range p.Lib {
 		lib = append(lib, name)
 	}
 	sort.Strings(lib)
 	for _, name := range lib {
-		fmt.Fprintf(&b, "lib\x00%s\x00%s\n", name, shaHex(p.Lib[name]))
+		sum := sha256.Sum256(p.Lib[name])
+		fmt.Fprintf(&b, "lib\x00%s\x00%s\n", name, hex.EncodeToString(sum[:]))
 	}
 	sum := sha256.Sum256([]byte(b.String()))
-	return hex.EncodeToString(sum[:])
+	d.Build = hex.EncodeToString(sum[:])
+	return d
 }
 
 // PlatformDigests is PlatformDigest for every platform of p.

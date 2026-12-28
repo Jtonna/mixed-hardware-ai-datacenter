@@ -210,7 +210,7 @@ func intp(n int) *int { return &n }
 func TestHostedPlanMatchesGo(t *testing.T) {
 	cases, skipped := profileCases(t)
 	eng := llamaEngine(t)
-	root := agentrender.NewRoot(t.TempDir())
+	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	var d diffs
 	refusedBoth := map[string]int{}
 	// outcomes counts the launches whose outcome both paths agree on

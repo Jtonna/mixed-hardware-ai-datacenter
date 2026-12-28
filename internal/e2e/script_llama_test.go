@@ -265,8 +265,7 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 		}
 		return st
 	}
-	root := agentrender.NewRoot(t.TempDir())
-	root.Programs = []string{exe("llama-server"), exe("rpc-server")}
+	root := agentrender.NewRoot(t.TempDir(), exe("llama-server"), exe("rpc-server"))
 	byNode := func(ls []loggedLaunch) map[string]agentrender.Started {
 		m := map[string]agentrender.Started{}
 		for _, l := range ls {

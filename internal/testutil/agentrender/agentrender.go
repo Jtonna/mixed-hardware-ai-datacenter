@@ -83,8 +83,7 @@ type fakePrograms struct{ dir string }
 func (p fakePrograms) Path(name string) (string, bool) { return filepath.Join(p.dir, name), true }
 func (fakePrograms) Build(string) string               { return "b" }
 
-// fakeSets holds every engine set; its programs are the two llama names
-// and whatever else a test asks for (Files).
+// fakeSets holds every engine set, each with the programs the Root names.
 type fakeSets struct {
 	dir   string
 	files map[string]bool
@@ -121,17 +120,16 @@ func (fakeKLog) OOMKilled(int) bool { return false }
 // Root is the folder every fake node keeps its state, logs, programs,
 // engine sets and models under (one per node, reused by every launch).
 type Root struct {
-	dir string
-	// Programs are the file names every engine set holds (default
-	// llama-server and rpc-server).
-	Programs []string
+	dir      string
+	programs []string // the file names every engine set holds
 	mu       sync.Mutex
 	mk       map[string]bool
 }
 
-// NewRoot keeps the nodes' folders under dir.
-func NewRoot(dir string) *Root {
-	return &Root{dir: dir, Programs: []string{"llama-server", "rpc-server"}, mk: map[string]bool{}}
+// NewRoot keeps the nodes' folders under dir; every engine set holds the
+// program files named programs.
+func NewRoot(dir string, programs ...string) *Root {
+	return &Root{dir: dir, programs: programs, mk: map[string]bool{}}
 }
 
 func (r *Root) nodeDir(id string) string {
@@ -168,7 +166,7 @@ func (r *Root) Launch(n Node, req agentproto.LaunchRequest) (Started, string) {
 		CUDA: n.CUDA, LibraryPath: n.LibraryPath, WorkerPort: Port, HostPort: Port,
 		EnginePortMin: Port, EnginePortMax: Port}
 	files := map[string]bool{}
-	for _, p := range r.Programs {
+	for _, p := range r.programs {
 		files[p] = true
 	}
 	dev := n.Device
@@ -189,7 +187,9 @@ func (r *Root) Launch(n Node, req agentproto.LaunchRequest) (Started, string) {
 	run.mu.Lock()
 	s := run.last
 	run.mu.Unlock()
-	fix := func(v string) string { return strings.ReplaceAll(strings.ReplaceAll(v, dir, "<root>"), `\`, "/") }
+	// the node's folder as <root>; on Windows its separators as /, so both
+	// paths compare alike (filepath.ToSlash changes nothing elsewhere)
+	fix := func(v string) string { return filepath.ToSlash(strings.ReplaceAll(v, dir, "<root>")) }
 	out := Started{Program: filepath.Base(s.Path)}
 	for _, a := range s.Args {
 		out.Args = append(out.Args, fix(a))

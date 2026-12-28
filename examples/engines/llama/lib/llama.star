@@ -1093,3 +1093,70 @@ def learned_need(stated_mib, m):
         at = k["device_mib"]
         n = max(n, at + max(at // 10, KILL_RAISE_MIN_MIB))
     return n
+
+# ---- the measure key ----
+#
+# A llama load's measurements are kept under measure_key(prof, pl), not
+# under the profile's name: the key is made of what decides the memory a
+# node needs (the model file, the context and slots, the KV cache type,
+# flash attention, the extra arguments, the split and the device order),
+# so a twin (P--script) and the profile it replaces share their figures,
+# a swap of their names loses nothing, and two profiles of the same load
+# learn together. The node, engine and build are in the record already.
+
+MEASURE_KEY_PREFIX = "llama/"
+_KEY_SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
+_FNV_OFFSET = 14695981039346656037
+_FNV_PRIME = 1099511628211
+_U64 = 18446744073709551616
+_HEX = "0123456789abcdef"
+
+def fnv1a64(s):
+    """FNV-1a, 64 bits, over the UTF-8 bytes of s (hash/fnv New64a)."""
+    h = _FNV_OFFSET
+    for b in s.elem_ords():
+        h = ((h ^ b) * _FNV_PRIME) % _U64
+    return h
+
+def _hex16(h):
+    out = ""
+    for _ in range(16):
+        out = _HEX[h % 16] + out
+        h = h // 16
+    return out
+
+def _key_safe(s, n):
+    out = ""
+    for c in s.elems():
+        if c in _KEY_SAFE:
+            out += c
+        else:
+            out += "_"
+    return out[:n]
+
+def measure_key_text(prof, pl):
+    """What measure_key hashes: the memory-relevant settings, one per line.
+    The split and the device order count only on more than one node."""
+    nodes = len(_opt(pl, "nodes", []))
+    split, first = [], False
+    if nodes > 1:
+        split = _opt(pl, "tensor_split", []) or _opt(prof, "tensor_split", [])
+        first = _opt(pl, "host_device_first", False) or _opt(prof, "host_device_first", False)
+    parts = [
+        "model=" + prof["model"],
+        "ctx=%d" % _opt(prof, "ctx", 0),
+        "parallel=%d" % max(_opt(prof, "parallel", 1), 1),
+        "kv_quant=" + _opt(prof, "kv_quant", ""),
+        "flash_attn=%s" % _opt(prof, "flash_attn", False),
+        "extra_args=" + "\x1f".join(_opt(prof, "extra_args", [])),
+        "nodes=%d" % nodes,
+        "tensor_split=" + ",".join([str(x) for x in split]),
+        "host_device_first=%s" % first,
+    ]
+    return "\n".join(parts)
+
+def measure_key(prof, pl):
+    """The plan's measure_key for a llama load: llama/<model>/c<ctx>/<hash
+    of measure_key_text>. It never holds the profile's name."""
+    base = prof["model"].rpartition("/")[2]
+    return "%s%s/c%d/%s" % (MEASURE_KEY_PREFIX, _key_safe(base, 64), _opt(prof, "ctx", 0), _hex16(fnv1a64(measure_key_text(prof, pl))))

@@ -1,0 +1,144 @@
+package llama_test
+
+import (
+	"context"
+	"hash/fnv"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+)
+
+// The library's measure key (llama.star Part 3) and the twin's use of it
+// (profiles/single.star): the key is made of the load's memory-relevant
+// settings, never of the profile's name, so a twin and the profile it
+// replaces keep their figures through a swap of names.
+
+func TestFNVMatchesGo(t *testing.T) {
+	g, th := loadLib(t)
+	for _, s := range []string{"", "a", "model=x.gguf\nctx=65536", "näive ünïcode", strings.Repeat("long ", 400)} {
+		h := fnv.New64a()
+		h.Write([]byte(s))
+		if got, want := callStar(t, g, th, "fnv1a64", s).String(), strconv.FormatUint(h.Sum64(), 10); got != want {
+			t.Errorf("fnv1a64(%q) = %s, want %s", s, got, want)
+		}
+	}
+}
+
+// measuringHost is the fake fleet with stored rows for measured().
+type measuringHost struct {
+	*scriptHost
+	rows map[string]string // key|node|engine|build -> row
+}
+
+func (h *measuringHost) Measured(key, node, engine, build string) []byte {
+	if r, ok := h.rows[key+"|"+node+"|"+engine+"|"+build]; ok {
+		return []byte(r)
+	}
+	return nil
+}
+
+func TestTwinMeasureKey(t *testing.T) {
+	g, th := loadLib(t)
+	cases, _ := profileCases(t)
+	_, _, facts, _ := singleFleet()
+	src := singleScript(t, nil)
+	keys := map[string]string{} // key -> measure_key_text
+	n := 0
+	for _, c := range cases {
+		if c.variant != "configured" {
+			continue
+		}
+		opts := singleOptions(c.p, 6841)
+		var got []string
+		for _, name := range []string{"twin-q7", "twin-q7--script", "swapped-name"} {
+			pl, err := script.Run(context.Background(), src, script.Request{Profile: name, Model: name, Options: opts},
+				&scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+			if err != nil {
+				t.Fatalf("%s: %v", c, err)
+			}
+			if strings.Contains(pl.MeasureKey, name) || !strings.HasPrefix(pl.MeasureKey, "llama/") || len(pl.LogMatch) == 0 {
+				t.Fatalf("%s: key %q (profile %s), log_match %v", c, pl.MeasureKey, name, pl.LogMatch)
+			}
+			got = append(got, pl.MeasureKey)
+		}
+		if got[0] != got[1] || got[1] != got[2] {
+			t.Fatalf("%s: the key follows the profile's name: %v", c, got)
+		}
+		// the library's own key for the same settings is the twin's
+		prof := profDict(c.p)
+		text := callGo(t, g, th, "measure_key_text", prof, map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}).(string)
+		if lib := callGo(t, g, th, "measure_key", prof, map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}); lib != got[0] {
+			t.Fatalf("%s: library key %v, twin key %s", c, lib, got[0])
+		}
+		if prev, ok := keys[got[0]]; ok && prev != text {
+			t.Fatalf("two settings share key %s:\n%s\n--\n%s", got[0], prev, text)
+		}
+		keys[got[0]] = text
+		n++
+	}
+	if n < 10 {
+		t.Fatalf("only %d profiles", n)
+	}
+	t.Logf("%d profiles, %d keys", n, len(keys))
+	// a setting that changes memory changes the key
+	base := map[string]any{"model": "dir/m.gguf", "ctx": int64(4096), "extra_args": []any{}}
+	k0 := callGo(t, g, th, "measure_key", base, map[string]any{})
+	for name, v := range map[string]any{"ctx": int64(8192), "parallel": int64(2), "kv_quant": "q8_0", "flash_attn": true, "extra_args": []any{"-b", "512"}} {
+		m := map[string]any{}
+		for k, x := range base {
+			m[k] = x
+		}
+		m[name] = v
+		if k := callGo(t, g, th, "measure_key", m, map[string]any{}); k == k0 {
+			t.Errorf("%s does not change the key %v", name, k0)
+		}
+	}
+	if k := callGo(t, g, th, "measure_key", base, map[string]any{"nodes": []any{map[string]any{}, map[string]any{}}, "tensor_split": []any{int64(1), int64(2)}}); k == k0 {
+		t.Error("the split does not change the key")
+	}
+}
+
+// The twin plans with device_mib as the floor: a measured peak or logged
+// total above it raises the need, a kill raises it by a tenth, a lower
+// figure leaves it.
+func TestTwinLearnedNeed(t *testing.T) {
+	p := twinProfile(t)
+	_, _, facts, _ := singleFleet()
+	src := singleScript(t, nil)
+	opts := singleOptions(p, 6000)
+	first, err := script.Run(context.Background(), src, script.Request{Profile: "twin", Options: opts}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Roles[0].Needs.DeviceMiB != 6000 {
+		t.Fatalf("nothing measured: need %d, want the stated 6000", first.Roles[0].Needs.DeviceMiB)
+	}
+	id := first.MeasureKey + "|" + singleNode + "|llama|b1"
+	for _, c := range []struct {
+		row  string
+		want int64
+	}{
+		{`{"peak_mib": 5000, "reduced": {}, "kills": []}`, 6000},
+		{`{"peak_mib": 7000, "reduced": {}, "kills": []}`, 7000},
+		{`{"peak_mib": 0, "reduced": {"devices": [{"name": "CUDA0", "host": false, "model_mib": 6000.0, "kv_mib": 800.5, "compute_mib": 300.0}]}, "kills": []}`, 7101},
+		{`{"peak_mib": 0, "reduced": {}, "kills": [{"reason": "oom_kill", "at": "", "device_mib": 6000, "ram_mib": 0}]}`, 6600},
+		{`{"peak_mib": 8000, "reduced": {}, "kills": []}`, -1}, // more than the node has: refused, never squeezed
+	} {
+		h := &measuringHost{scriptHost: &scriptHost{nodes: facts, eng: llamaEngine(t)}, rows: map[string]string{id: c.row}}
+		pl, err := script.Run(context.Background(), src, script.Request{Profile: "twin", Options: opts}, h, script.Limits{})
+		if c.want < 0 {
+			if err == nil || !strings.Contains(err.Error(), "needs device 8000 MiB") {
+				t.Errorf("row %s: %v, want a refusal for room", c.row, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pl.Roles[0].Needs.DeviceMiB; got != c.want {
+			t.Errorf("row %s: need %d, want %d", c.row, got, c.want)
+		}
+	}
+}

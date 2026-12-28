@@ -32,7 +32,9 @@
 #                    build silently.
 #   node             the node's name or id (required)
 #   device_mib       the device memory the role needs, in MiB (required):
-#                    copy the Go plan's figure for this placement
+#                    copy the Go plan's figure for this placement. It is
+#                    the floor: what is measured (measured()) only raises
+#                    it. See "switch day" in the package README
 #   ram_mib          host RAM the role needs, in MiB. Leave it out unless
 #                    the Go plan counts host RAM for this placement: the
 #                    twin must count exactly what Go counts
@@ -47,7 +49,12 @@
 #
 # To change a twin, change its options. To change the cluster settings,
 # change CL below.
-load("@llama//llama.star", "atoi", "hosted_roles")
+load("@llama//llama.star", "LOG_MATCH", "atoi", "hosted_roles", "learned_need", "load_log_on_ready", "measure_key")
+
+# The load log is read at ready (llama.star Part 3). Its figures, the node's
+# peak and any memory kill are kept under measure_key, which a twin and the
+# profile it replaces share; they only ever raise device_mib.
+on_ready = load_log_on_ready
 
 # The cluster settings the llama path reads for a host on a node. A script
 # cannot read the scheduler's settings, so they are copied here as literals;
@@ -133,7 +140,8 @@ def plan(req, fleet):
     if "llama" not in req.engines and not opts.get("build"):
         fail("pin the llama build: engines: {llama: <build>} in the profile (or the old build option)")
     e = engine("llama", build = opts.get("build"))
-    need = mem(device_mib = _int(opts, "device_mib"), ram_mib = _int(opts, "ram_mib", 0))
+    stated = _int(opts, "device_mib")
+    ram = _int(opts, "ram_mib", 0)
     timeout = _int(opts, "ready_timeout_s")
 
     # The node is named, as a llama profile's force_nodes names it, so it may
@@ -144,6 +152,11 @@ def plan(req, fleet):
         fail("node %s (platform %s) has no programs in llama build %s" % (n.name, n.platform or "unknown", e.build))
     if n.held_by != "":
         fail("node %s holds %s; not evicting anything" % (n.name, n.held_by))
+    pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
+    key = measure_key(prof, pl)
+
+    # device_mib is the floor: what was measured only raises it
+    need = mem(device_mib = learned_need(stated, measured(key, n, e)), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,
     # evict = False). On shared memory device and host RAM are one pool.
@@ -155,6 +168,5 @@ def plan(req, fleet):
         fail("node %s has no room now: needs device %d MiB and RAM %d MiB, has device %d MiB and RAM %d MiB free; not evicting anything" %
              (n.name, need.device_mib, need.ram_mib, n.free_device_mib, n.free_ram_mib))
 
-    pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
-    return plan(roles, api = "chat", ready_timeout_s = timeout)
+    return plan(roles, api = "chat", ready_timeout_s = timeout, log_match = LOG_MATCH, measure_key = key)

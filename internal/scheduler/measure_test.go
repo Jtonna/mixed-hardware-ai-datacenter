@@ -440,3 +440,23 @@ func TestMeasure_PlanCheckAndStatusShowTheRow(t *testing.T) {
 		t.Fatalf("other key %+v", doc)
 	}
 }
+
+// A plan's measure_key, not the profile's name, holds the figures: a
+// profile of another name with the same key plans with them (a twin's
+// swap of names loses nothing); without a key they stay with the name.
+func TestMeasure_ExplicitKeySurvivesARename(t *testing.T) {
+	h := measureHarness(t)
+	h.release(loadMeasured(h, "x = 4700"))
+	unloadSettled(h)
+	h.scripted("s-renamed", measuredScript)
+	w := h.request("s-renamed")
+	if n := h.lastGeneric().Spec.ExpectMiB; n != 4700 {
+		t.Fatalf("the renamed profile expects %d MiB, want the figure under the key, 4700", n)
+	}
+	h.lastGeneric().LogFilter.Feed("x = 4700")
+	h.healthy("s-renamed")
+	h.release(h.granted(w))
+	if r := measuredRow(t, h, measuredID); r.Loads != 2 || r.Profile != "s-renamed" {
+		t.Fatalf("row %+v", r)
+	}
+}

@@ -69,8 +69,8 @@ done
 echo "-- /ui/ $(curl -s -o /dev/null -w '%{http_code}' "http://$IP:8080/ui/")"
 echo "-- served UI"; NODE_DOCKER_NET=$NET UI_EXEC=$SRC/scripts/ui-exec.mjs "$HERE/ui-served.sh" "http://$IP:8080" 2>&1 | tail -15
 if [ -n "${SCHED_PLATFORM_BUILDS:-}" ]; then
-  # shellcheck disable=SC2086 # a list of builds
-  echo "-- scheduler platform"; "$HERE/scheduler-platform-check.sh" "$IMG" "$ROOT/data/engines" $SCHED_PLATFORM_BUILDS 2>&1 | tail -20
+  read -ra builds <<< "$SCHED_PLATFORM_BUILDS"
+  echo "-- scheduler platform"; "$HERE/scheduler-platform-check.sh" "$IMG" "$ROOT/data/engines" "${builds[@]}" 2>&1 | tail -20
 fi
 echo "-- ERROR lines: $(docker logs "$NAME" 2>&1 | grep -c "level=ERROR")"; docker logs "$NAME" 2>&1 | grep -E "level=(ERROR|WARN)" | cut -c1-260 | head -15
 docker rm -f "$FK" "$NAME" >/dev/null; docker network rm "$NET" >/dev/null 2>&1

@@ -60,6 +60,7 @@ echo "image $IMG id $ID repo digests $(docker image inspect --format '{{json .Re
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/sched-platform-check.XXXXXX") || fail "no work folder"
 C=
+# shellcheck disable=SC2317 # run by the EXIT trap
 cleanup() { [ -n "$C" ] && docker rm "$C" >/dev/null 2>&1; rm -rf -- "$WORK"; }
 trap cleanup EXIT
 C=$(docker create "$ID") || fail "docker create $ID failed"

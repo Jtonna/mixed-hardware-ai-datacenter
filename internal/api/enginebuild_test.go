@@ -149,8 +149,14 @@ func TestEngineBuild_Labels(t *testing.T) {
 		t.Fatalf("a refused patch changed the tags: %v", m)
 	}
 	// clear the note
-	if st, m := e.cdo("PATCH", "/api/engines/alpha/b1", `{"note":""}`, nil); st != 200 || m["note"] != "" {
+	if st, m := e.cdo("PATCH", "/api/engines/alpha/b1", `{"note":""}`, nil); st != 200 || m["note"] != "" || m["changed"] != true {
 		t.Fatalf("clear note: %d %v", st, m)
+	}
+	// edits that change nothing are answered with changed false and not audited
+	for _, body := range []string{`{"add":[]}`, `{"add":["old"]}`, `{"remove":["never-set"]}`, `{"note":""}`, `{"tags":["stable","old"]}`} {
+		if st, m := e.cdo("PATCH", "/api/engines/alpha/b1", body, nil); st != 200 || m["changed"] != false {
+			t.Errorf("no-op %s: %d %v", body, st, m)
+		}
 	}
 	// audited: three label changes on alpha/b1 with before, after and the digest
 	var entries []map[string]any

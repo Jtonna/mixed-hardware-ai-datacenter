@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/access"
@@ -194,8 +195,11 @@ func (s *Server) handleEngineLabels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest := s.engineDigest(ref)
-	id := s.recordAuditWith(r, comment, audit.ActionUpdate, SectionEngines, "engine:"+ref.String(),
-		map[string]any{"tags": before.Tags, "note": before.Note}, map[string]any{"tags": after.Tags, "note": after.Note, "digest": digest})
-	s.announce(r, SectionEngines, ref.Engine, id)
-	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "tags": after.Tags, "note": after.Note, "digest": digest})
+	changed := !slices.Equal(before.Tags, after.Tags) || before.Note != after.Note
+	if changed { // an edit that changes nothing is answered, not audited or announced
+		id := s.recordAuditWith(r, comment, audit.ActionUpdate, SectionEngines, "engine:"+ref.String(),
+			map[string]any{"tags": before.Tags, "note": before.Note}, map[string]any{"tags": after.Tags, "note": after.Note, "digest": digest})
+		s.announce(r, SectionEngines, ref.Engine, id)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "tags": after.Tags, "note": after.Note, "digest": digest, "changed": changed})
 }

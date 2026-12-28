@@ -164,24 +164,33 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
            args = ["--listen-ip", BIND, "--listen-port", PORT], needs = need)
        return plan([r], api = "images")
    ```
-   **Asking the scheduler's placer: `fleet.place`.** Instead of choosing nodes itself, a script can ask the placer that places Potluck's own profiles. It works on the same copy of the facts, so one run always gets one answer. The script says how much memory the whole placement needs. The scheduler picks the nodes: free ones first, and evictable ones when `evict = True` (the default). It uses its own budgets and settings (`max_pool`, `min_share_mib`, `placement_tolerance_mib`, the shared-node margins) and returns the nodes in device order:
+   **Asking the scheduler's placer: `fleet.place`.** Instead of choosing nodes itself, a script can ask the placer that places Potluck's own profiles. It works on the same copy of the facts, so one run always gets one answer. The script says how much memory the whole placement needs, and the scheduler picks the nodes: free ones first, and evictable ones when `evict = True` (the default). The scheduler applies the fleet's own rules: node budgets, `placement_tolerance_mib`, the shared-memory node margins and tight fits. Figures tuned for one engine are the script's to pass. It returns the nodes in device order:
 
    ```python
    def plan(req, fleet):
-       e = engine("llama")
-       p = fleet.place(20000, max_nodes = 3, warm_file = "qwen.gguf")
+       p = fleet.place(20000, max_nodes = 3, reserve_mib = 256, prefer_last_loaded = "model.bin")
        if not p.ok:
            fail("%s: %s" % (p.reason, p.message))     # no_fit, exceeds_capacity, forced_unavailable, invalid
        # p.nodes: device order, each with .node, .id, .budget_mib and .split_mib
-       # (the steady split weight, 0 when the split is by budget); p.victims: the
-       # profiles a load would evict
+       # (the node's share in the steady split, 0 when the shares are the budgets);
+       # p.victims: the profiles a load would evict
        ...
    ```
 
-   - `nodes = [...]` with an optional `split = [...]` forces the placement, as `force_nodes` and `tensor_split` do. There is no fit check, and a node that cannot be used is listed in `missing`.
-   - `estimate_permille`, `device_mib` and `fill_reserve_mib` give the need the rules of an estimated need and of the fill reserve.
-   - `count`, `min_nodes`, `max_nodes`, `tiers` and `exclude` bound an automatic placement.
+   | Parameter | What the scheduler does with it |
+   |---|---|
+   | `need_mib` | The total the nodes must hold together. A dict of node count to total (`{1: 9000, 2: 9800}`) gives the total for each size of placement; a count between entries takes the entry below it. |
+   | `margin_permille` | Left out: the need is measured, and the budgets' sum must reach it. A number: the need is an estimate. It is raised by this margin, and the fleet's estimate margins apply on shared-memory nodes. |
+   | `per_node_mib` | What running on a node costs besides its share of an estimated need. It is taken off each chosen node's budget. A measured need already contains it. |
+   | `reserve_mib` | Kept free on each chosen node besides its share, for growth while the load runs. |
+   | `min_share_mib` | A node whose share would be smaller is not used. |
+   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. |
+   | `count`, `min_nodes`, `max_nodes`, `tiers`, `exclude` | Bound an automatic placement. Nothing is bounded when they are left out. |
+   | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow. Their profiles are listed in `victims`. |
+   | `prefer_last_loaded`, `prefer` | Among nodes the scheduler counts as equal, these come first: nodes whose last ready load read this catalog file (likely still cached), then the listed nodes. |
+
    - The scheduler's own machine is never one of the nodes.
+   - How the shares become an engine's own split argument is up to its library; the llama library does it in `tensor_split_arg`.
    - The roles' needs are still checked in step 4, like any plan's.
 
 2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).

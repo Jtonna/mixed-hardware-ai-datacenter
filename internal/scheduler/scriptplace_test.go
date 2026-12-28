@@ -74,23 +74,27 @@ func goPlace(c *schedCore, p *core.Profile, evict bool) script.PlaceResult {
 	} else if pl, err = placer.Place(req, c.freeCandidates(p)); err != nil {
 		return conv.refusal(err)
 	}
-	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), TensorSplit: []int64{}, Missing: []string{},
+	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), Missing: []string{},
 		NeedMiB: int64(req.Need.MiB), RequiredMiB: int64(req.Need.WithMargin()), MaxNodes: req.MaxNodes}
 	for _, pn := range pl.Nodes {
 		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
 	}
-	for _, w := range pl.TensorSplit {
-		out.TensorSplit = append(out.TensorSplit, int64(w))
-	}
 	return out
 }
 
-// scriptPlaceOf is the fleet.place request that says what p says.
+// scriptPlaceOf is the fleet.place request that says what p says, as the
+// llama library will pass it: the engine's tuned figures (max_pool,
+// min_share_mib, device_overhead_mib) are the library's parameters, the
+// fleet's rules are core's. A forced placement takes no size bound.
 func scriptPlaceOf(c *schedCore, p *core.Profile, evict bool) script.PlaceRequest {
-	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), FillReserveMiB: int64(c.fillReserveMiB(p)), Nodes: p.ForceNodes,
-		MaxNodes: p.MaxNodes, Evict: evict, WarmFile: p.Model}
-	for _, w := range p.TensorSplit {
-		req.Split = append(req.Split, int64(w))
+	d := c.cfg.Defaults
+	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), ReserveMiB: int64(c.fillReserveMiB(p)), Nodes: p.ForceNodes,
+		MinShareMiB: int64(d.MinShareMiB), PerNodeMiB: int64(d.DeviceOverheadMiB), Evict: evict, PreferLastLoaded: p.Model}
+	if len(p.ForceNodes) == 0 {
+		req.MaxNodes = max(d.MaxPool, 1)
+		if p.MaxNodes > 0 && p.MaxNodes < req.MaxNodes {
+			req.MaxNodes = p.MaxNodes
+		}
 	}
 	for _, t := range p.AllowTiers {
 		req.Tiers = append(req.Tiers, strconv.Itoa(t))
@@ -137,7 +141,7 @@ func TestFleetPlaceMatchesGo(t *testing.T) {
 					if err != nil {
 						t.Fatalf("%s: %v", where, err)
 					}
-					if !reflect.DeepEqual(got, want) {
+					if !reflect.DeepEqual(decision(got), decision(want)) {
 						t.Errorf("%s:\n script %+v\n go     %+v", where, got, want)
 					}
 					compared++
@@ -155,9 +159,17 @@ func TestFleetPlaceMatchesGo(t *testing.T) {
 	}
 }
 
+// decision is a result without its words: the message and the cap it
+// names differ by design (core names the script's max_nodes, the Go path
+// max_pool or the profile's), the decision does not.
+func decision(r script.PlaceResult) script.PlaceResult {
+	r.Message, r.MaxNodes = "", 0
+	return r
+}
+
 // The differential must see the features it claims to compare: a steady
 // split under the tolerance, victims when an instance may be evicted, and
-// the forced split copied.
+// a forced placement.
 func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
 	h := newHarness(t)
 	placeFleet(h)
@@ -177,10 +189,10 @@ func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
 			steady = steady || n.SplitMiB > 0
 		}
 		victims = victims || len(got.Victims) > 0
-		forced = forced || reflect.DeepEqual(got.TensorSplit, []int64{5, 3, 2})
+		forced = forced || (p.Name == "forced" && got.OK && len(got.Nodes) == 3)
 	}
 	if !steady || !victims || !forced {
-		t.Fatalf("steady split %v, victims %v, forced split %v: want all", steady, victims, forced)
+		t.Fatalf("steady split %v, victims %v, forced %v: want all", steady, victims, forced)
 	}
 }
 
@@ -240,7 +252,7 @@ func TestFleetPlaceRequestRules(t *testing.T) {
 	p := h.llama("x", 1)
 	in := h.c.scriptPlaceInput(p, 0)
 	est := int64(50)
-	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, EstimatePermille: &est, DeviceMiB: 300})
+	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, MarginPermille: &est, PerNodeMiB: 300})
 	if err != nil || r.Need.Measured || r.Need.WithMargin() != 10500 || r.DeviceOverheadMiB != 300 {
 		t.Fatalf("request %+v %v", r, err)
 	}
@@ -289,5 +301,36 @@ def plan(req, fleet):
 `)
 	if e := h.failed(h.request("t"), http.StatusServiceUnavailable, ReasonScriptRefused); !strings.Contains(e.Message, ": exceeds_capacity") {
 		t.Fatalf("refusal %q", e.Message)
+	}
+}
+
+// A need table by node count is the placer's ByCount: the same answer as
+// the placer given that table, and a different one from the flat need.
+func TestFleetPlaceNeedTable(t *testing.T) {
+	h := newHarness(t)
+	placeFleet(h)
+	h.viewChanged()
+	p := h.llama("x", 1)
+	in := h.c.scriptPlaceInput(p, 0)
+	table := script.PlaceRequest{NeedMiB: 26000, ByCount: []int64{0, 12000, 26000}, MaxNodes: 4}
+	r, err := in.request(table)
+	if err != nil || len(r.ByCount) != 3 || r.ByCount[1].Need != placer.Measured(12000) || r.Need != placer.Measured(26000) {
+		t.Fatalf("request %+v %v", r, err)
+	}
+	var free []placer.Candidate
+	for _, pc := range in.free {
+		free = append(free, pc.cd)
+	}
+	pl, err := placer.Place(r, free)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := in.place(table)
+	if !got.OK || len(got.Nodes) != len(pl.Nodes) || got.Nodes[0].ID != string(pl.Nodes[0].ID) {
+		t.Fatalf("table: %+v, placer %+v", got, pl)
+	}
+	flat, _ := in.place(script.PlaceRequest{NeedMiB: 26000, MaxNodes: 4})
+	if len(got.Nodes) != 1 || len(flat.Nodes) < 2 {
+		t.Fatalf("table %+v, flat %+v: want 1 node and 2 or more", got.Nodes, flat.Nodes)
 	}
 }

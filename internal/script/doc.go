@@ -58,38 +58,53 @@
 //	    One node by id, else by name. An unknown name, or a name two nodes
 //	    share, is an error (use the id then).
 //
-//	fleet.place(need_mib, estimate_permille=None, device_mib=0, fill_reserve_mib=0,
-//	            nodes=None, split=None, count=None, min_nodes=None, max_nodes=None,
-//	            tiers=None, exclude=None, evict=True, warm_file=None, measured=None)
+//	fleet.place(need_mib, margin_permille=None, per_node_mib=0, reserve_mib=0,
+//	            min_share_mib=0, nodes=None, count=None, min_nodes=None,
+//	            max_nodes=None, tiers=None, exclude=None, evict=True,
+//	            prefer_last_loaded=None, prefer=None)
 //	    The scheduler's own placer (place.go): which nodes hold need_mib
-//	    together, in device order, as a profile placed by Potluck itself is
-//	    placed. The candidates, their budgets, what may be evicted and the
-//	    cluster's placement settings (max_pool, min_share_mib,
-//	    placement_tolerance_mib, the shared-node margins) are the
-//	    scheduler's; the script says only what it needs:
-//	    need_mib          the total over the placement; a measured need
-//	                      (the budgets' sum must reach it)
-//	    estimate_permille an estimate instead: raised by this margin, with
-//	                      device_mib taken off every node's budget first
-//	    fill_reserve_mib  kept free on every node besides its share
-//	    nodes, split      forced: exactly these nodes (nodes, names or ids)
-//	                      in this order, no fit check; split is copied
+//	    together, in device order, as Potluck places its own profiles.
+//	    The candidates, their budgets, what may be evicted and the fleet's
+//	    rules (placement_tolerance_mib, the shared-memory node margins,
+//	    tight fits) are the scheduler's; the script says what it needs,
+//	    and any figure tuned for its engine is a parameter:
+//	    need_mib           the total over the placement; or a dict of node
+//	                       count to total, when the need depends on how
+//	                       many nodes share it (a count between entries
+//	                       takes the entry below it)
+//	    margin_permille    None: the need is measured (the budgets' sum
+//	                       must reach it). A number: the need is an
+//	                       estimate, raised by this margin, and the
+//	                       fleet's estimate margins apply
+//	    per_node_mib       what running on a node costs besides its share
+//	                       of an estimated need, taken off every chosen
+//	                       node's budget (a measured need contains it)
+//	    reserve_mib        kept free on every chosen node besides its share
+//	                       (growth while the load runs)
+//	    min_share_mib      a node whose share would be smaller is not used
+//	    nodes              forced: exactly these nodes (nodes, names or
+//	                       ids) in this order, no fit check
 //	    count, min_nodes, max_nodes, tiers, exclude
-//	                      bounds of an automatic placement (tiers are names
-//	                      as node.tier gives them; exclude lists nodes)
-//	    evict             True: nodes Potluck's instances hold may be used
-//	                      when the hold rules allow; their profiles are the
-//	                      victims. False: free nodes only
-//	    warm_file, measured
-//	                      first among equal nodes: the ones whose last
-//	                      load used this catalog file, then these nodes
+//	                       bounds of an automatic placement (no bound when
+//	                       left out; tiers are names as node.tier gives
+//	                       them; exclude lists nodes)
+//	    evict              True: nodes Potluck's instances hold may be used
+//	                       when the hold rules allow; their profiles are
+//	                       the victims. False: free nodes only
+//	    prefer_last_loaded, prefer
+//	                       first among nodes the scheduler counts as equal:
+//	                       those whose last ready load read this catalog
+//	                       file (likely still cached), then these nodes
 //	    The answer is a frozen struct: ok; nodes (each: node, id,
-//	    budget_mib, split_mib, the steady split weight or 0); victims;
-//	    tensor_split (a forced split, else []); and when not ok: reason
-//	    (no_fit, exceeds_capacity, forced_unavailable, invalid), message,
-//	    need_mib, required_mib, capacity_mib, max_nodes, missing. The
-//	    scheduler's machine is never one of the nodes. The facts are the
-//	    ones the node facts were read with: one run, one answer.
+//	    budget_mib, split_mib: the node's share in the steady split, or 0
+//	    when there is none and the shares are the budgets); victims; and
+//	    when not ok: reason (no_fit, exceeds_capacity, forced_unavailable,
+//	    invalid), message, need_mib, required_mib, capacity_mib,
+//	    max_nodes, missing. How the shares become an engine's own split
+//	    argument is the engine library's (the llama library's
+//	    tensor_split_arg). The scheduler's machine is never one of the
+//	    nodes. The facts are the ones the node facts were read with: one
+//	    run, one answer.
 //
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),

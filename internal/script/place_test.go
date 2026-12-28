@@ -24,7 +24,7 @@ func (h *placeHost) Place(req PlaceRequest) (PlaceResult, error) {
 func newPlaceHost() *placeHost {
 	return &placeHost{fakeHost: newHost(), res: PlaceResult{OK: true,
 		Nodes:   []PlacedNode{{ID: "n1", BudgetMiB: 23000, SplitMiB: 22000}, {ID: "n3", BudgetMiB: 7000, SplitMiB: 7000}},
-		Victims: []string{"old"}, TensorSplit: []int64{}, Missing: []string{}, NeedMiB: 20000, RequiredMiB: 20000}}
+		Victims: []string{"old"}, Missing: []string{}, NeedMiB: 20000, RequiredMiB: 20000}}
 }
 
 // reportPlace is a script that places and fails with the answer as JSON.
@@ -34,7 +34,7 @@ def plan(req, fleet):
     p = ` + call + `
     fail(str({"ok": p.ok, "ids": [n.id for n in p.nodes], "budgets": [n.budget_mib for n in p.nodes],
         "splits": [n.split_mib for n in p.nodes], "names": [n.node.name for n in p.nodes if n.node != None],
-        "victims": p.victims, "reason": p.reason, "message": p.message, "split": p.tensor_split,
+        "victims": p.victims, "reason": p.reason, "message": p.message,
         "need": p.need_mib, "required": p.required_mib, "capacity": p.capacity_mib, "missing": p.missing}))
 `
 }
@@ -45,17 +45,19 @@ func TestPlaceArguments(t *testing.T) {
 		want PlaceRequest
 	}{
 		{`fleet.place(20000)`, PlaceRequest{NeedMiB: 20000, Evict: true}},
-		{`fleet.place(need_mib = 1000, estimate_permille = 50, device_mib = 300, fill_reserve_mib = 64, evict = False)`,
-			PlaceRequest{NeedMiB: 1000, EstimatePermille: ptr64(50), DeviceMiB: 300, FillReserveMiB: 64}},
-		{`fleet.place(1000, nodes = ["console", fleet.node("big"), "gone"], split = [1, 2, 3])`,
-			PlaceRequest{NeedMiB: 1000, Nodes: []string{"console", "n1", "gone"}, Split: []int64{1, 2, 3}, Evict: true}},
+		{`fleet.place(need_mib = 1000, margin_permille = 50, per_node_mib = 300, reserve_mib = 64, min_share_mib = 1024, evict = False)`,
+			PlaceRequest{NeedMiB: 1000, MarginPermille: ptr64(50), PerNodeMiB: 300, ReserveMiB: 64, MinShareMiB: 1024}},
+		{`fleet.place(1000, nodes = ["console", fleet.node("big"), "gone"])`,
+			PlaceRequest{NeedMiB: 1000, Nodes: []string{"console", "n1", "gone"}, Evict: true}},
+		{`fleet.place({1: 900, 3: 1200})`, PlaceRequest{NeedMiB: 1200, ByCount: []int64{0, 900, 900, 1200}, Evict: true}},
+		{`fleet.place({2: 700, 4: 800})`, PlaceRequest{NeedMiB: 800, ByCount: []int64{0, 700, 700, 700, 800}, Evict: true}},
 		{`fleet.place(1000, count = 2)`, PlaceRequest{NeedMiB: 1000, MinNodes: 2, MaxNodes: 2, Evict: true}},
 		{`fleet.place(1000, min_nodes = 2, max_nodes = 3, tiers = ["shared", "gpu"])`,
 			PlaceRequest{NeedMiB: 1000, MinNodes: 2, MaxNodes: 3, Tiers: []string{"gpu", "shared"}, Evict: true}},
-		{`fleet.place(1000, tiers = "gpu", exclude = ["big", fleet.node("mid")], measured = ["n3"])`,
-			PlaceRequest{NeedMiB: 1000, Tiers: []string{"gpu"}, Exclude: []string{"n1", "n2"}, Measured: []string{"n3"}, Evict: true}},
-		{`fleet.place(1000, warm_file = files.path("models/qwen.gguf"))`, PlaceRequest{NeedMiB: 1000, WarmFile: "models/qwen.gguf", Evict: true}},
-		{`fleet.place(1000, warm_file = "models/qwen.gguf")`, PlaceRequest{NeedMiB: 1000, WarmFile: "models/qwen.gguf", Evict: true}},
+		{`fleet.place(1000, tiers = "gpu", exclude = ["big", fleet.node("mid")], prefer = ["n3"])`,
+			PlaceRequest{NeedMiB: 1000, Tiers: []string{"gpu"}, Exclude: []string{"n1", "n2"}, Prefer: []string{"n3"}, Evict: true}},
+		{`fleet.place(1000, prefer_last_loaded = files.path("models/qwen.gguf"))`, PlaceRequest{NeedMiB: 1000, PreferLastLoaded: "models/qwen.gguf", Evict: true}},
+		{`fleet.place(1000, prefer_last_loaded = "models/qwen.gguf")`, PlaceRequest{NeedMiB: 1000, PreferLastLoaded: "models/qwen.gguf", Evict: true}},
 	}
 	for _, c := range cases {
 		h := newPlaceHost()
@@ -74,7 +76,7 @@ func TestPlaceResultValue(t *testing.T) {
 	_, err := runScript(t, h, reportPlace(`fleet.place(20000)`))
 	e := wantErr(t, err, KindFail, "")
 	want := `{"ok": True, "ids": ["n1", "n3"], "budgets": [23000, 7000], "splits": [22000, 7000], "names": ["big", "console"], ` +
-		`"victims": ["old"], "reason": "", "message": "", "split": [], "need": 20000, "required": 20000, "capacity": 0, "missing": []}`
+		`"victims": ["old"], "reason": "", "message": "", "need": 20000, "required": 20000, "capacity": 0, "missing": []}`
 	if e.Msg != want {
 		t.Fatalf("got  %s\nwant %s", e.Msg, want)
 	}
@@ -92,7 +94,7 @@ func TestPlaceResultFrozen(t *testing.T) {
 	for _, src := range []string{
 		"def plan(req, fleet):\n    fleet.place(1).nodes.append(1)\n",
 		"def plan(req, fleet):\n    fleet.place(1).victims.append(\"x\")\n",
-		"def plan(req, fleet):\n    fleet.place(1).tensor_split.append(1)\n",
+		"def plan(req, fleet):\n    fleet.place(1).missing.append(\"x\")\n",
 	} {
 		_, err := runScript(t, h, src)
 		wantErr(t, err, KindScript, "frozen")
@@ -104,12 +106,15 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place()`:                                     "missing argument for need_mib",
 		`fleet.place(-1)`:                                   "need_mib must not be negative",
 		`fleet.place("1")`:                                  "need_mib",
-		`fleet.place(1, estimate_permille = -5)`:            "estimate_permille must not be negative",
+		`fleet.place(1, margin_permille = -5)`:              "margin_permille must not be negative",
 		`fleet.place(1, nodes = [])`:                        "nodes is empty",
 		`fleet.place(1, nodes = "big")`:                     "nodes must be a list",
 		`fleet.place(1, nodes = [1])`:                       "nodes[0] must be a node or a node name",
-		`fleet.place(1, nodes = ["big"], split = [1, 2])`:   "split has 2 weights for 1 forced nodes",
-		`fleet.place(1, split = [1])`:                       "split has 1 weights for 0 forced nodes",
+		`fleet.place({})`:                                   "need_mib is an empty table",
+		`fleet.place({0: 5})`:                               "need_mib keys are node counts 1 to 64",
+		`fleet.place({"2": 5})`:                             "need_mib keys are node counts",
+		`fleet.place({2: -5})`:                              "need_mib[2] must not be negative",
+		`fleet.place(1, split = [1])`:                       "unexpected keyword argument",
 		`fleet.place(1, nodes = ["big"], count = 1)`:        "nodes= forces the placement",
 		`fleet.place(1, nodes = ["big"], exclude = ["n2"])`: "nodes= forces the placement",
 		`fleet.place(1, count = 2, max_nodes = 3)`:          "count sets both bounds",
@@ -117,8 +122,8 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place(1, tiers = [1])`:                       "tiers must be a string or a list of strings",
 		`fleet.place(1, exclude = ["nope"])`:                `no node "nope"`,
 		`fleet.place(1, exclude = ["console"])`:             "ambiguous",
-		`fleet.place(1, warm_file = 3)`:                     "warm_file must be a file",
-		`fleet.place(1, split = [-1])`:                      "split[0] must not be negative",
+		`fleet.place(1, prefer_last_loaded = 3)`:            "prefer_last_loaded must be a file",
+		`fleet.place(1, prefer = ["nope"])`:                 `no node "nope"`,
 		`fleet.place(1, frobnicate = 1)`:                    "unexpected keyword argument",
 	}
 	for call, sub := range cases {

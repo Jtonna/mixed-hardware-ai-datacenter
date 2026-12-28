@@ -197,11 +197,15 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		cfg, err := config.Build(doc, config.Bootstrap{ModelsDir: "/models"}, config.Options{FileExists: func(string) bool { return true }})
+		if err != nil {
+			t.Fatal(err)
+		}
 		var cases []placeCase
 		for _, name := range sortedKeys(s.Plans) {
 			var rec map[string]any
 			_ = json.Unmarshal(s.Plans[name], &rec)
-			c, ok := placeCaseOf(name, doc, rec)
+			c, ok := placeCaseOf(name, doc, cfg.Defaults, rec)
 			if !ok {
 				continue
 			}
@@ -247,9 +251,11 @@ type placeCase struct {
 // placeCaseOf is the fleet.place call for a kind: llama profile's recorded
 // plan, when the plan is a forced or a simple automatic one: the host runs
 // on the scheduler's machine or on a node of the placement, no stage
-// count was searched, no gate retry. want is the Go answer in the PLACE
-// line's terms.
-func placeCaseOf(name string, doc *config.Document, rec map[string]any) (placeCase, bool) {
+// count was searched, no gate retry. The engine's tuned figures are passed
+// as the llama library will pass them (d: max_pool, min_share_mib,
+// device_overhead_mib); the fleet's rules are core's. want is the Go
+// answer in the PLACE line's terms.
+func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[string]any) (placeCase, bool) {
 	spec := doc.Profiles[name]
 	if spec == nil {
 		return placeCase{}, false
@@ -266,23 +272,19 @@ func placeCaseOf(name string, doc *config.Document, rec map[string]any) (placeCa
 		fill = max(fill, r.Fill)
 	}
 	if fill > 0 {
-		args = append(args, fmt.Sprintf("fill_reserve_mib = %d", fill))
+		args = append(args, fmt.Sprintf("reserve_mib = %d", fill))
 	}
+	args = append(args, fmt.Sprintf("min_share_mib = %d", d.MinShareMiB), fmt.Sprintf("per_node_mib = %d", d.DeviceOverheadMiB))
 	kind := "automatic"
 	if len(spec.ForceNodes) > 0 {
 		kind = "forced"
 		args = append(args, "nodes = "+starList(spec.ForceNodes))
-		if len(spec.TensorSplit) > 0 {
-			var ws []string
-			for _, w := range spec.TensorSplit {
-				ws = append(ws, strconv.Itoa(w))
-			}
-			args = append(args, "split = ["+strings.Join(ws, ", ")+"]")
-		}
 	} else {
-		if spec.MaxNodes != nil && *spec.MaxNodes > 0 {
-			args = append(args, fmt.Sprintf("max_nodes = %d", *spec.MaxNodes))
+		limit := max(d.MaxPool, 1)
+		if spec.MaxNodes != nil && *spec.MaxNodes > 0 && *spec.MaxNodes < limit {
+			limit = *spec.MaxNodes
 		}
+		args = append(args, fmt.Sprintf("max_nodes = %d", limit))
 		if len(spec.AllowTiers) > 0 {
 			var ts []string
 			for _, t := range spec.AllowTiers {

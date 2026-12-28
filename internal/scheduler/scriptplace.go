@@ -46,9 +46,10 @@ type placeInput struct {
 	// host name (in lower case) to its id ("" for an ambiguous name).
 	ids, names map[string]core.NodeID
 	lastFile   map[core.NodeID]string
-	// settings: max_pool, min_share_mib, placement_tolerance_mib, the
-	// shared-node margins and whether they count (tight.go).
-	maxPool, minShare, equalMiB                        int
+	// The fleet's own rules, which every engine gets the same:
+	// placement_tolerance_mib (free figures this close are equal), the
+	// shared-memory node margins and whether they count (tight.go).
+	equalMiB                                           int
 	marginMeasured, marginEstPermille, marginEstMinMiB int
 	marginCounts                                       bool
 }
@@ -58,7 +59,7 @@ type placeInput struct {
 func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration) *placeInput {
 	d := c.cfg.Defaults
 	in := &placeInput{fresh: c.fresh, ids: map[string]core.NodeID{}, names: map[string]core.NodeID{}, lastFile: map[core.NodeID]string{},
-		maxPool: max(d.MaxPool, 1), minShare: d.MinShareMiB, equalMiB: d.PlacementToleranceMiB,
+		equalMiB:       d.PlacementToleranceMiB,
 		marginMeasured: d.MarginMeasuredMiB, marginEstPermille: d.MarginEstimatedPercent * 10, marginEstMinMiB: d.MarginEstimatedMinMiB,
 		marginCounts: c.marginCounts()}
 	// An automatic and a forced copy of p: they differ only in what
@@ -125,24 +126,35 @@ func (h runHost) Place(req script.PlaceRequest) (script.PlaceResult, error) {
 	return h.place.place(req)
 }
 
-// request is the placer request of req, with the settings applied as the
-// Go path applies them (state.go request, reserve.go applyReserve and
-// countReserve without a stored peak: a peak is the script's to add).
+// request is the placer request of req: the script's figures, and the
+// fleet's rules applied as the Go path applies them (state.go request,
+// reserve.go applyReserve and countReserve without a stored peak: a peak
+// is the script's to add). The placer's own pool limit is set above any
+// set of this fleet's nodes, so only the script's max_nodes caps a
+// placement.
 func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
-	r := placer.Request{MaxPool: in.maxPool, MinShareMiB: in.minShare, EqualMiB: in.equalMiB,
-		DeviceOverheadMiB: int(req.DeviceMiB), PerNodeReserveMiB: int(req.FillReserveMiB),
+	r := placer.Request{MaxPool: len(in.ids) + 1, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
+		DeviceOverheadMiB: int(req.PerNodeMiB), PerNodeReserveMiB: int(req.ReserveMiB),
 		MinNodes: req.MinNodes, MaxNodes: req.MaxNodes}
-	if req.EstimatePermille == nil {
-		r.Need = placer.Measured(int(req.NeedMiB))
-	} else {
-		r.Need = placer.EstimatedMargin(int(req.NeedMiB), int(*req.EstimatePermille))
+	needOf := func(mib int64) placer.Need {
+		if req.MarginPermille == nil {
+			return placer.Measured(int(mib))
+		}
+		return placer.EstimatedMargin(int(mib), int(*req.MarginPermille))
 	}
+	r.Need = needOf(req.NeedMiB)
 	switch {
 	case !in.marginCounts:
 	case r.Need.Measured && in.marginMeasured > 0:
 		r.MarginMiB = in.marginMeasured
 	case !r.Need.Measured && in.marginEstPermille > 0:
 		r.MarginPermille, r.MarginMinMiB = in.marginEstPermille, in.marginEstMinMiB
+	}
+	if len(req.ByCount) > 0 {
+		r.ByCount = make([]placer.CountNeed, len(req.ByCount))
+		for k := 1; k < len(req.ByCount); k++ {
+			r.ByCount[k] = placer.CountNeed{Need: needOf(req.ByCount[k]), MarginMiB: r.MarginMiB, MarginPermille: r.MarginPermille, MarginMinMiB: r.MarginMinMiB}
+		}
 	}
 	for _, t := range req.Tiers {
 		v, err := strconv.Atoi(t)
@@ -158,9 +170,6 @@ func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
 		}
 		r.Force = append(r.Force, placer.ForcedNode{Name: name, ID: id})
 	}
-	for _, w := range req.Split {
-		r.TensorSplit = append(r.TensorSplit, int(w))
-	}
 	return r, nil
 }
 
@@ -175,13 +184,15 @@ func (in *placeInput) place(req script.PlaceRequest) (script.PlaceResult, error)
 	for _, id := range req.Exclude {
 		excl[core.NodeID(id)] = true
 	}
-	measured := map[core.NodeID]bool{}
-	for _, id := range req.Measured {
-		measured[core.NodeID(id)] = true
+	prefer := map[core.NodeID]bool{}
+	for _, id := range req.Prefer {
+		prefer[core.NodeID(id)] = true
 	}
+	// the stable order's tie-breaks: Warm, then Measured (the placer's
+	// names for "last loaded this file" and "preferred")
 	mark := func(cd placer.Candidate) placer.Candidate {
-		cd.Warm = req.WarmFile != "" && in.lastFile[cd.ID] == req.WarmFile
-		cd.Measured = measured[cd.ID]
+		cd.Warm = req.PreferLastLoaded != "" && in.lastFile[cd.ID] == req.PreferLastLoaded
+		cd.Measured = prefer[cd.ID]
 		return cd
 	}
 	if !forced && in.fresh {
@@ -237,20 +248,17 @@ func (in *placeInput) place(req script.PlaceRequest) (script.PlaceResult, error)
 			return in.refusal(err), nil
 		}
 	}
-	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), TensorSplit: []int64{},
+	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...),
 		NeedMiB: int64(r.Need.MiB), RequiredMiB: int64(r.Need.WithMargin()), MaxNodes: r.MaxNodes, Missing: []string{}}
 	for _, pn := range pl.Nodes {
 		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
-	}
-	for _, w := range pl.TensorSplit {
-		out.TensorSplit = append(out.TensorSplit, int64(w))
 	}
 	return out, nil
 }
 
 // refusal is a placer error as fleet.place reports it.
 func (in *placeInput) refusal(err error) script.PlaceResult {
-	out := script.PlaceResult{Reason: script.PlaceInvalid, Message: err.Error(), Victims: []string{}, TensorSplit: []int64{}, Missing: []string{}}
+	out := script.PlaceResult{Reason: script.PlaceInvalid, Message: err.Error(), Victims: []string{}, Missing: []string{}}
 	var np *placer.NoPlacement
 	if !errors.As(err, &np) {
 		return out

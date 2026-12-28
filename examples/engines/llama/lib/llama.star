@@ -618,6 +618,36 @@ def device_order(prof, pl, cl):
         order.append(local)
     return order
 
+# ---- a fleet.place answer as a placement ----
+#
+# fleet.place answers with nodes in device order, each with its budget_mib
+# and its steady split share split_mib (0 when there is none). Core knows
+# nothing of llama.cpp's --tensor-split: the library turns the answer into
+# the placement the functions above read, adding what only it knows (a
+# tensor split set by hand or forced, the host and its reserve), and
+# formats the value itself.
+
+def placement_of(answer, tensor_split = [], host = "", host_reserve_mib = 0, host_device_first = False):
+    """The placement dict of a fleet.place answer (no node of it is the
+    scheduler's machine: fleet.place never returns that one)."""
+    return {
+        "nodes": [{"id": n.id, "addr": "", "local": False, "budget_mib": n.budget_mib, "split_mib": n.split_mib} for n in answer.nodes],
+        "tensor_split": list(tensor_split),
+        "host": host,
+        "host_reserve_mib": host_reserve_mib,
+        "host_device_first": host_device_first,
+    }
+
+def tensor_split_arg(prof, pl, cl):
+    """(the --tensor-split value llama_args gives pl, in --device order, ""
+    for a single device; error)."""
+    split, err = split_weights(prof, pl)
+    if err:
+        return ("", err)
+    if len(pl["nodes"]) < 2:
+        return ("", "")
+    return (",".join([str(v) for v in permute(split, device_order(prof, pl, cl))]), "")
+
 # ---- a command line on the scheduler's machine (args.go BuildArgs) ----
 
 def llama_args(prof, pl, cl):

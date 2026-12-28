@@ -10,34 +10,44 @@ import (
 
 // fleet.place: the scheduler's own placer, asked from a script.
 //
-// The script says what it needs (a total in MiB, measured or estimated)
-// and how it may be placed (forced nodes, a node count, tiers, eviction);
-// the scheduler answers with the nodes, in device order, each with its
-// budget and the steady split the placer keeps. Which nodes are free, what
-// may be evicted, each node's budget and the cluster's placement settings
-// are the scheduler's: the script never passes them. The answer comes from
-// a copy of those facts taken at the same moment as the node facts, so the
-// same run always gets the same answer.
+// The script says what it needs: a total in MiB (or a table of totals by
+// node count), whether that is measured or an estimate, what every chosen
+// node pays besides its share, and how it may be placed (forced nodes, a
+// node count, tiers, eviction). The scheduler answers with the nodes in
+// device order, each with its budget and its steady share. Which nodes are
+// free, what may be evicted, each node's budget and the fleet's own rules
+// (the free-figure tolerance, the shared-memory node margins, tight fits)
+// are the scheduler's: the script never passes them. Nothing here is one
+// engine's: an engine's own tuned figures (a pool limit, a minimum share, a
+// runtime cost per device) are parameters its library passes. The answer
+// comes from a copy of the facts taken with the node facts, so the same run
+// always gets the same answer.
 
 // PlaceRequest is one fleet.place call as the host sees it.
 type PlaceRequest struct {
-	// NeedMiB is the total the placement must hold. With EstimatePermille
-	// nil it is a measured need (the budgets' sum must reach it); else an
-	// estimate, raised by that margin, with DeviceMiB taken off every
-	// node's budget first.
-	NeedMiB          int64
-	EstimatePermille *int64
-	DeviceMiB        int64
-	// FillReserveMiB is kept free on every node of the placement besides
-	// its share.
-	FillReserveMiB int64
+	// NeedMiB is the total the placement must hold. ByCount, when set, is
+	// the total for a placement of n nodes at index n (index 0 unused); it
+	// replaces NeedMiB for that many nodes.
+	NeedMiB int64
+	ByCount []int64
+	// MarginPermille nil: the need is measured (the budgets' sum must
+	// reach it). Set: the need is an estimate, raised by this margin, and
+	// the fleet's estimate margins apply on shared-memory nodes.
+	MarginPermille *int64
+	// PerNodeMiB is what running on a node costs besides its share of an
+	// estimated need (taken off every chosen node's budget; a measured
+	// need already contains it).
+	PerNodeMiB int64
+	// ReserveMiB is kept free on every chosen node besides its share, for
+	// measured and estimated needs alike (growth while the load runs).
+	ReserveMiB int64
+	// MinShareMiB: a node whose share would be below this is not used.
+	MinShareMiB int64
 	// Nodes forces the placement: exactly these nodes (names or ids, as
-	// written), in this order, with no fit check. Split is copied into a
-	// forced placement.
+	// written), in this order, with no fit check.
 	Nodes []string
-	Split []int64
 	// MinNodes and MaxNodes bound an automatic placement's size (0: no
-	// bound of the script's own; the setting max_pool always holds).
+	// bound).
 	MinNodes, MaxNodes int
 	// Tiers, when set, are the only tiers (NodeFacts.Tier) a node may be in.
 	Tiers []string
@@ -46,19 +56,22 @@ type PlaceRequest struct {
 	// Evict: also place on nodes that one of Potluck's instances holds and
 	// that may be evicted for this load; their instances are the victims.
 	Evict bool
-	// WarmFile is a catalog file: a node whose last ready load used it
-	// goes first among equal nodes. Measured lists node ids that go first
-	// after the warm ones (stored figures of this shape exist there).
-	WarmFile string
-	Measured []string
+	// Among nodes the scheduler counts as equal (their free figures within
+	// the fleet's tolerance), first those whose last ready load read the
+	// catalog file PreferLastLoaded (its pages are likely still cached),
+	// then the nodes in Prefer, then by name.
+	PreferLastLoaded string
+	Prefer           []string
 }
 
 // PlacedNode is one node of a placement.
 type PlacedNode struct {
 	ID        string `json:"id"`
 	BudgetMiB int64  `json:"budget_mib"`
-	// SplitMiB is the node's weight in the steady split, 0 when the
-	// placement keeps no steady split (the split is then by budget).
+	// SplitMiB is the node's share in the steady split (the placer keeps
+	// near-equal nodes at one figure, so a split stays the same while free
+	// memory moves a little), 0 when the placement keeps none: the shares
+	// are then the budgets.
 	SplitMiB int64 `json:"split_mib"`
 }
 
@@ -76,7 +89,6 @@ type PlaceResult struct {
 	OK          bool         `json:"ok"`
 	Nodes       []PlacedNode `json:"nodes"`
 	Victims     []string     `json:"victims"`
-	TensorSplit []int64      `json:"tensor_split"`
 	Reason      string       `json:"reason"`
 	Message     string       `json:"message"`
 	NeedMiB     int64        `json:"need_mib"`
@@ -92,46 +104,46 @@ type Placer interface {
 	Place(req PlaceRequest) (PlaceResult, error)
 }
 
+// maxCount is the largest node count a need table may name.
+const maxCount = 64
+
 func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	pl, ok := r.host.(Placer)
 	if !ok {
 		return nil, invalidf("fleet.place is not available here (this host has no placer)")
 	}
-	var need starlark.Int
-	var est, dev, fill, nodesV, splitV, countV, minV, maxV, tiersV, exclV, warmV, measV starlark.Value
+	var need starlark.Value
+	var marginV, perNodeV, reserveV, minShareV, nodesV, countV, minV, maxV, tiersV, exclV, lastV, preferV starlark.Value
 	evict := true
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
-		"need_mib", &need, "estimate_permille?", &est, "device_mib?", &dev, "fill_reserve_mib?", &fill,
-		"nodes?", &nodesV, "split?", &splitV, "count?", &countV, "min_nodes?", &minV, "max_nodes?", &maxV,
-		"tiers?", &tiersV, "exclude?", &exclV, "evict?", &evict, "warm_file?", &warmV, "measured?", &measV); err != nil {
+		"need_mib", &need, "margin_permille?", &marginV, "per_node_mib?", &perNodeV, "reserve_mib?", &reserveV,
+		"min_share_mib?", &minShareV, "nodes?", &nodesV, "count?", &countV, "min_nodes?", &minV, "max_nodes?", &maxV,
+		"tiers?", &tiersV, "exclude?", &exclV, "evict?", &evict, "prefer_last_loaded?", &lastV, "prefer?", &preferV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	req := PlaceRequest{Evict: evict}
 	var err error
-	if req.NeedMiB, err = nonNeg("need_mib", need); err != nil {
+	if req.NeedMiB, req.ByCount, err = needOf(need); err != nil {
 		return nil, err
 	}
-	if est != nil && est != starlark.None {
-		v, err := nonNeg("estimate_permille", est)
+	if marginV != nil && marginV != starlark.None {
+		v, err := nonNeg("margin_permille", marginV)
 		if err != nil {
 			return nil, err
 		}
-		req.EstimatePermille = &v
+		req.MarginPermille = &v
 	}
-	if req.DeviceMiB, err = optNonNeg("device_mib", dev); err != nil {
+	if req.PerNodeMiB, err = optNonNeg("per_node_mib", perNodeV); err != nil {
 		return nil, err
 	}
-	if req.FillReserveMiB, err = optNonNeg("fill_reserve_mib", fill); err != nil {
+	if req.ReserveMiB, err = optNonNeg("reserve_mib", reserveV); err != nil {
+		return nil, err
+	}
+	if req.MinShareMiB, err = optNonNeg("min_share_mib", minShareV); err != nil {
 		return nil, err
 	}
 	if req.Nodes, err = r.nodeNames("nodes", nodesV); err != nil {
 		return nil, err
-	}
-	if req.Split, err = intList("split", splitV); err != nil {
-		return nil, err
-	}
-	if len(req.Split) > 0 && len(req.Split) != len(req.Nodes) {
-		return nil, invalidf("fleet.place: split has %d weights for %d forced nodes; split goes with nodes=, one weight per node", len(req.Split), len(req.Nodes))
 	}
 	count, err := optNonNeg("count", countV)
 	if err != nil {
@@ -166,17 +178,17 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	if req.Exclude, err = r.nodeIDs("exclude", exclV); err != nil {
 		return nil, err
 	}
-	if warmV != nil && warmV != starlark.None {
-		switch w := warmV.(type) {
+	if lastV != nil && lastV != starlark.None {
+		switch w := lastV.(type) {
 		case *fileValue:
-			req.WarmFile = w.rel
+			req.PreferLastLoaded = w.rel
 		case starlark.String:
-			req.WarmFile = string(w)
+			req.PreferLastLoaded = string(w)
 		default:
-			return nil, invalidf("fleet.place: warm_file must be a file (files.path) or a string, got %s", warmV.Type())
+			return nil, invalidf("fleet.place: prefer_last_loaded must be a file (files.path) or a string, got %s", lastV.Type())
 		}
 	}
-	if req.Measured, err = r.nodeIDs("measured", measV); err != nil {
+	if req.Prefer, err = r.nodeIDs("prefer", preferV); err != nil {
 		return nil, err
 	}
 	res, err := pl.Place(req)
@@ -184,6 +196,45 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		return nil, invalidf("fleet.place: %v", err)
 	}
 	return r.placementValue(res), nil
+}
+
+// needOf unpacks need_mib: an int, or a dict of node count to int (the
+// table). A count between two entries takes the entry below it; a count
+// below the smallest entry takes the smallest; above the largest, the
+// largest (the returned total).
+func needOf(v starlark.Value) (int64, []int64, error) {
+	d, ok := v.(*starlark.Dict)
+	if !ok {
+		n, err := nonNeg("need_mib", v)
+		return n, nil, err
+	}
+	if d.Len() == 0 {
+		return 0, nil, invalidf("fleet.place: need_mib is an empty table")
+	}
+	at := map[int]int64{}
+	low, top := maxCount+1, 0
+	for _, k := range d.Keys() {
+		c, err := starlark.AsInt32(k)
+		if _, isInt := k.(starlark.Int); !isInt || err != nil || c < 1 || c > maxCount {
+			return 0, nil, invalidf("fleet.place: need_mib keys are node counts 1 to %d, got %s", maxCount, k.String())
+		}
+		val, _, _ := d.Get(k)
+		n, err := nonNeg(fmt.Sprintf("need_mib[%d]", c), val)
+		if err != nil {
+			return 0, nil, err
+		}
+		at[c] = n
+		low, top = min(low, c), max(top, c)
+	}
+	table := make([]int64, top+1)
+	cur := at[low]
+	for c := 1; c <= top; c++ {
+		if n, ok := at[c]; ok {
+			cur = n
+		}
+		table[c] = cur
+	}
+	return table[top], table, nil
 }
 
 // placementValue is the frozen struct a script gets back.
@@ -205,15 +256,10 @@ func (r *run) placementValue(res PlaceResult) starlark.Value {
 			"split_mib":  starlark.MakeInt64(pn.SplitMiB),
 		})
 	}
-	split := make([]starlark.Value, len(res.TensorSplit))
-	for i, w := range res.TensorSplit {
-		split[i] = starlark.MakeInt64(w)
-	}
 	v := starlarkstruct.FromStringDict(starlark.String("placement"), starlark.StringDict{
 		"ok":           starlark.Bool(res.OK),
 		"nodes":        starlark.NewList(nodes),
 		"victims":      strList(res.Victims),
-		"tensor_split": starlark.NewList(split),
 		"reason":       starlark.String(res.Reason),
 		"message":      starlark.String(res.Message),
 		"need_mib":     starlark.MakeInt64(res.NeedMiB),
@@ -242,29 +288,6 @@ func optNonNeg(name string, v starlark.Value) (int64, error) {
 		return 0, nil
 	}
 	return nonNeg(name, v)
-}
-
-// intList unpacks None or a list of non-negative ints.
-func intList(name string, v starlark.Value) ([]int64, error) {
-	if v == nil || v == starlark.None {
-		return nil, nil
-	}
-	it, ok := v.(starlark.Iterable)
-	if !ok || v.Type() == "string" || v.Type() == "dict" {
-		return nil, invalidf("fleet.place: %s must be a list of ints, got %s", name, v.Type())
-	}
-	var out []int64
-	iter := it.Iterate()
-	defer iter.Done()
-	var x starlark.Value
-	for i := 0; iter.Next(&x); i++ {
-		n, err := nonNeg(fmt.Sprintf("%s[%d]", name, i), x)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, nil
 }
 
 // nodeNames unpacks None or a list of nodes and node names or ids, kept as

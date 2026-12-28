@@ -224,6 +224,20 @@ def plan(req, fleet):
 - `self_check(reduced, need_mib)`: a warning when the logged device total
   differs from the stated need by more than max(1 %, 32 MiB).
 - `load_log_on_ready(lines, need)`: both, ready to bind as `on_ready`.
+- `load_log_on_end(lines, need, prior, args)`: ready to bind as `on_end`:
+  the context checkpoints logged after ready, merged with the stored
+  figures so that none goes down by itself (`largest_checkpoint_mib`
+  the largest ever, `first_checkpoint_mib` the first ever), and the
+  scheduler's checkpoint drift warnings (`checkpoint_warnings`: over
+  1 % from the formula's size) for `args = {"ckpt": ..., "parallel":
+  ...}`.
+- `host_memory_term(prof, cl, ck, m, on_node)`: the host process's
+  context checkpoints and prompt cache in MiB, as the scheduler's host
+  memory check counts them on the host node (`counted_mib`); a
+  checkpoint size the scheduler has no rule for is the largest logged
+  (`m.reduced_end`), 0 until one is. `host_memory_raise_mib(prof, cl,
+  ck, m)` is what the measured checkpoints add to a need stated before
+  they were known.
 - `learned_need(stated_mib, m)`: the largest of the stated need, the
   measured peak and the logged device total; after each memory kill at
   least that kill's need plus a tenth (at least 256 MiB). It never lowers
@@ -236,7 +250,12 @@ def plan(req, fleet):
   keep the same figures through a swap of names.
 
 `profiles/single.star` uses all of it: its `device_mib` option is the
-floor, and what is measured only raises it.
+floor, and what is measured only raises it. With the options
+`ckpt_family`, `ckpt_cell_mib` and `ckpt_unknown` (the plan check's
+`host_memory` of the profile it copies) and host memory counted, a
+checkpoint size the scheduler did not know adds the largest one its
+loads logged, as the scheduler adds it to the host node's reservation
+(compared with it in `internal/scheduler/r5_hostterm_diff_test.go`).
 
 ### Switch day
 

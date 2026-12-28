@@ -169,7 +169,8 @@
 // instance ends (last_peak_mib and peak_mib, the most the node gave up
 // during the load and the highest such figure; peak_at). Records survive
 // restarts and are dropped after 180 days without a change. Every field is
-// always present: numbers 0, times "" (RFC 3339 when set), reduced {}.
+// always present: numbers 0, times "" (RFC 3339 when set), reduced and
+// reduced_end {}.
 //
 // plan(log_match=[...]) names RE2 patterns (at most 16, 256 bytes each);
 // the serving role's log lines that match any of them (at most 4096
@@ -186,6 +187,22 @@
 // go to the log and the event history. A failing on_ready keeps the
 // previous result and records reduce_error; the instance is ready all the
 // same.
+//
+// A plan with log_match may also define a top-level
+//
+//	def on_end(lines, need, prior, args): ...
+//
+// for the lines logged after ready (the newest 4096 that match). It runs
+// once, when the instance ends (an unload, an exit, a memory kill), under
+// the same pins and limits as on_ready, off the path that frees the
+// nodes. prior is {"reduced": ..., "reduced_end": ...} of the record as
+// it was, args the plan's reduce_args (a dict, at most 4 KiB as JSON; {}
+// when none), both frozen. Its dict becomes reduced_end; on_ready never
+// writes it, so a script can keep figures across loads (for example the
+// largest of prior and the new lines, so that none goes down by
+// itself). Its warnings go where on_ready's go; a failing on_end keeps
+// the previous reduced_end and records reduce_end_error. Scripts without
+// on_end keep nothing after ready and work as before.
 //
 // Measurements never change a plan by themselves: the core does not raise
 // a stated need. A script reads them and decides (for example the larger

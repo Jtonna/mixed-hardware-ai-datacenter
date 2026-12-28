@@ -41,22 +41,31 @@ import (
 //     list), {keyfile} is a 0600 file under KeyDir removed once the process
 //     ends; the health polls and the proxy send the launch key.
 //
-// It runs only engine builds named in the operator's allowlist (Allowed),
-// read at start from the environment or a file on disk, never from the
-// API or a config import: an empty allowlist refuses every such plan.
+// Launches here are OFF by default. They run only engine builds whose
+// files the operator pinned in a static allowlist (EnvLocalEngines), read
+// once at start from the scheduler's environment, never from the API, the
+// config document or a config import, and never changed at run time. An
+// entry pins a build by name AND by the digest of its files for the
+// scheduler's platform (enginestore.PlatformDigest): a build name alone
+// pins nothing, since a build that is neither active nor in use can be
+// removed and imported again with other bytes under the same name (two
+// keyless API writes). Every plan check and every start compares the
+// build in the store now with the entry, and ProgramPath checks the
+// program file against the manifest's sha256 as it is opened.
 
 // The local launch settings (environment of the scheduler's machine).
 const (
 	// EnvLocalPlatform is the scheduler's own platform key; default
 	// DefaultLocalPlatform().
 	EnvLocalPlatform = "LLM_SCHEDULER_LOCAL_PLATFORM"
-	// EnvLocalEngineBuilds lists the engine builds a role may run from on
-	// the scheduler's machine: "engine/build", comma or space separated.
-	EnvLocalEngineBuilds = "LLM_SCHEDULER_LOCAL_ENGINE_BUILDS"
-	// EnvLocalEngineBuildsFile names a file with more of them, one per
-	// line ('#' starts a comment).
-	EnvLocalEngineBuildsFile = "LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE"
+	// EnvLocalEngines is the allowlist: entries
+	// "engine@build=sha256:<64 hex>", separated by commas or white space.
+	// Empty or unset: no launch here (the default).
+	EnvLocalEngines = "LLM_SCHEDULER_LOCAL_ENGINES"
 )
+
+// LocalDocs is where the operator reads how to allow launches here.
+const LocalDocs = `docs/script-profiles.md, "Roles on the scheduler's machine"`
 
 // DefaultLocalPlatform is the scheduler machine's platform key:
 // "scheduler-" and its tools platform (for example
@@ -72,8 +81,10 @@ type LocalLaunch struct {
 	// Engines is the scheduler's engine store; Platform its own key.
 	Engines  enginestore.Store
 	Platform string
-	// Allowed are the engine builds roles may run from here.
-	Allowed map[enginestore.Ref]bool
+	// Allowed are the engine builds roles may run from here, each with the
+	// digest of its files for Platform ("sha256:<hex>"). Set once, at
+	// start (ParseLocalEngines).
+	Allowed map[enginestore.Ref]string
 	// ModelsDir is the scheduler's models folder ({models}); FilePath
 	// resolves {file:<rel>} inside it (ScriptDeps.FilePath).
 	ModelsDir string
@@ -81,46 +92,51 @@ type LocalLaunch struct {
 	// KeyDir holds the key files ({keyfile}), mode 0700; emptied by
 	// Prepare.
 	KeyDir string
+	// Off, when set, is why no launch may run here whatever Allowed says
+	// (for example a key folder that could not be made).
+	Off string
 }
 
-// ParseLocalBuilds reads an allowlist: "engine/build" entries separated by
-// commas, spaces or new lines; '#' starts a comment. A malformed entry is
-// an error (the whole list is then refused by the caller).
-func ParseLocalBuilds(text string) (map[enginestore.Ref]bool, error) {
-	out := map[enginestore.Ref]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' }) {
-			eng, build, ok := strings.Cut(f, "/")
-			if !ok || !enginestore.ValidName(eng) || !enginestore.ValidName(build) {
-				return nil, fmt.Errorf("%q is not engine/build", f)
-			}
-			out[enginestore.Ref{Engine: eng, Build: build}] = true
+var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ParseLocalEngines reads an allowlist (EnvLocalEngines): entries
+// "engine@build=sha256:<64 lower-case hex>" separated by commas or white
+// space. Names are full engine and build names (enginestore.ValidName):
+// no wildcard of any kind. A malformed entry, or one build named twice
+// with two digests, is an error; the caller then allows nothing.
+func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
+	out := map[enginestore.Ref]string{}
+	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }) {
+		name, digest, ok := strings.Cut(f, "=")
+		eng, build, ok2 := strings.Cut(name, "@")
+		if !ok || !ok2 || !enginestore.ValidName(eng) || !enginestore.ValidName(build) || !localDigestRE.MatchString(digest) {
+			return nil, fmt.Errorf("%q is not engine@build=sha256:<64 hex> (full names, no wildcards)", f)
 		}
+		r := enginestore.Ref{Engine: eng, Build: build}
+		if d, dup := out[r]; dup && d != digest {
+			return nil, fmt.Errorf("%s@%s is listed with two digests", eng, build)
+		}
+		out[r] = digest
 	}
 	return out, nil
 }
 
-// KeepPresent drops from Allowed every build that has no files for
-// Platform in the store now, and returns them ("engine/build"). Called once
-// at start: a build imported, or a platform merged into a build, later
-// (both are keyless API writes) is not allowed until the next start,
-// whatever the allowlist names. The files of a build's platform never
-// change once in the store, and every start checks them (ProgramPath).
-func (l *LocalLaunch) KeepPresent() []string {
-	var dropped []string
-	for r := range l.Allowed {
-		p, ok := enginestore.Package{}, false
-		if l.Engines != nil {
-			p, ok = l.Engines.Get(r)
-		}
-		if _, has := p.Platforms[l.Platform]; !ok || !has {
-			delete(l.Allowed, r)
-			dropped = append(dropped, r.Engine+"/"+r.Build)
-		}
+// LocalEntry is the allowlist entry that pins ref as the store holds it
+// now for platform ("engine@build=sha256:<hex>"); ok is false when the
+// store has no files of ref for platform.
+func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (string, bool) {
+	if st == nil {
+		return "", false
 	}
-	sort.Strings(dropped)
-	return dropped
+	p, ok := st.Get(ref)
+	if !ok {
+		return "", false
+	}
+	d, ok := enginestore.PlatformDigest(p, platform)
+	if !ok {
+		return "", false
+	}
+	return ref.Engine + "@" + ref.Build + "=sha256:" + d, true
 }
 
 // Prepare makes KeyDir and removes what a previous run left in it.
@@ -141,18 +157,88 @@ func (l *LocalLaunch) Prepare() error {
 	return os.Chmod(l.KeyDir, 0o700)
 }
 
-// allows says why ref may not run here ("" when it may).
-func (l *LocalLaunch) allows(ref enginestore.Ref) string {
-	if l == nil {
-		return "this scheduler runs no roles on its own machine"
-	}
-	if len(l.Allowed) == 0 {
-		return fmt.Sprintf("no engine build may run on the scheduler's machine: its allowlist (%s or %s) is empty", EnvLocalEngineBuilds, EnvLocalEngineBuildsFile)
-	}
-	if !l.Allowed[ref] {
-		return fmt.Sprintf("engine build %s/%s is not in the scheduler machine's allowlist (%s or %s)", ref.Engine, ref.Build, EnvLocalEngineBuilds, EnvLocalEngineBuildsFile)
+// offWords says why no launch may run here at all ("" when some may).
+func (l *LocalLaunch) offWords() string {
+	switch {
+	case l == nil || len(l.Allowed) == 0:
+		return fmt.Sprintf("local launches are off: no engine build is allowed on the scheduler's machine; see %s (%s)", LocalDocs, EnvLocalEngines)
+	case l.Off != "":
+		return "local launches are off: " + l.Off
 	}
 	return ""
+}
+
+// allows says why ref may not run here ("" when it may): it must be in
+// the allowlist, and the store's files of ref for Platform must be the
+// ones its entry pins.
+func (l *LocalLaunch) allows(ref enginestore.Ref) string {
+	if why := l.offWords(); why != "" {
+		return why
+	}
+	want, ok := l.Allowed[ref]
+	if !ok {
+		return fmt.Sprintf("engine build %s@%s is not in the scheduler machine's allowlist (%s)", ref.Engine, ref.Build, EnvLocalEngines)
+	}
+	have, ok := LocalEntry(l.Engines, ref, l.Platform)
+	if !ok {
+		return fmt.Sprintf("engine build %s@%s is allowed on the scheduler's machine, but the store has no files of it for %s", ref.Engine, ref.Build, l.Platform)
+	}
+	if _, got, _ := strings.Cut(have, "="); got != want {
+		return fmt.Sprintf("engine build %s@%s in the store is not the one the allowlist (%s) pins: its files for %s are %s, the entry says %s (removed and imported again with other content, or the entry is out of date)",
+			ref.Engine, ref.Build, EnvLocalEngines, l.Platform, got, want)
+	}
+	return ""
+}
+
+// LocalStatus is the allowlist as the status shows it (GET /api/system,
+// local_launches): read only.
+type LocalStatus struct {
+	On       bool   `json:"on"`
+	Off      string `json:"off,omitempty"` // why launches are off
+	Env      string `json:"env"`
+	Platform string `json:"platform,omitempty"`
+	Docs     string `json:"docs"`
+	// Allowed: each entry, with what stops it now ("" when it may run).
+	Allowed []LocalStatusEntry `json:"allowed"`
+	// Entries: for each build of the store with files for Platform, the
+	// entry that would allow it as it is now (to copy into the allowlist).
+	Entries []string `json:"entries"`
+}
+
+// LocalStatusEntry is one allowlist entry in the status.
+type LocalStatusEntry struct {
+	Entry   string `json:"entry"`
+	Refused string `json:"refused,omitempty"`
+}
+
+// Status is the allowlist and what it allows now. Safe on nil.
+func (l *LocalLaunch) Status() LocalStatus {
+	s := LocalStatus{Env: EnvLocalEngines, Docs: LocalDocs, Allowed: []LocalStatusEntry{}, Entries: []string{}}
+	s.Off = l.offWords()
+	s.On = s.Off == ""
+	if l == nil {
+		return s
+	}
+	s.Platform = l.Platform
+	for r, d := range l.Allowed {
+		e := LocalStatusEntry{Entry: r.Engine + "@" + r.Build + "=" + d}
+		if l.Off == "" {
+			e.Refused = l.allows(r)
+		} else {
+			e.Refused = s.Off
+		}
+		s.Allowed = append(s.Allowed, e)
+	}
+	sort.Slice(s.Allowed, func(i, j int) bool { return s.Allowed[i].Entry < s.Allowed[j].Entry })
+	if l.Engines != nil {
+		for _, p := range l.Engines.List() {
+			if e, ok := LocalEntry(l.Engines, p.Ref, l.Platform); ok {
+				s.Entries = append(s.Entries, e)
+			}
+		}
+	}
+	sort.Strings(s.Entries)
+	return s
 }
 
 var localKeyRE = regexp.MustCompile(`^[A-Za-z0-9._-]{16,256}$`)
@@ -386,15 +472,16 @@ func (r HostRoom) roleNeverWords() string {
 		r.Machine, commasInt(max(r.CapacityMiB, 0)), commasInt(r.MemTotalMiB), r.margin(), commasInt(r.ThisMiB))
 }
 
-// localFacts is the scheduler's own machine as a script sees it (R4): only
-// while it can take a role (Options.Local set, the machine not switched
-// off). Its platform is the scheduler's key, its engine sets the allowed
-// builds of the store that have files for that key, its free_ram_mib the
-// memory budget there less what the loads hosted there may still take (-1
-// when not read); it has no device memory.
+// localFacts is the scheduler's own machine as a script sees it (R4),
+// while it is not switched off. Its platform is the scheduler's key, its
+// engine sets the allowed builds of the store whose files for that key are
+// the pinned ones, its free_ram_mib the memory budget there less what the
+// loads hosted there may still take (-1 when not read); it has no device
+// memory. With launches off (the default: no allowlist) it is reported all
+// the same, with launches_off saying why and no engine sets.
 func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	id, n, ok := c.localMachine()
-	if !ok || c.local == nil || c.serverOff() {
+	if !ok || c.serverOff() {
 		return script.NodeFacts{}, false
 	}
 	room := c.localRoom("", 0, nil)
@@ -402,14 +489,24 @@ func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	if room.Known {
 		free = int64(max(room.BudgetMiB-room.HeldMiB, 0))
 	}
-	f := script.NodeFacts{ID: string(id), Name: c.serverName(), Platform: c.local.Platform, Tier: strconv.Itoa(n.Priority), Local: true,
-		FreeRAMMiB: free, FreeRAMMiBIfEvicted: free, LinkMBs: n.LinkMBs, Capabilities: []string{agentproto.CapGenericLaunch}}
-	if c.local.Engines != nil {
-		for _, p := range c.local.Engines.List() {
-			if _, has := p.Platforms[c.local.Platform]; has && c.local.Allowed[p.Ref] {
-				f.EngineSets = append(f.EngineSets, script.EngineRef{Engine: p.Ref.Engine, Build: p.Ref.Build})
-			}
+	plat := DefaultLocalPlatform()
+	if c.local != nil {
+		plat = c.local.Platform
+	}
+	f := script.NodeFacts{ID: string(id), Name: c.serverName(), Platform: plat, Tier: strconv.Itoa(n.Priority), Local: true,
+		FreeRAMMiB: free, FreeRAMMiBIfEvicted: free, LinkMBs: n.LinkMBs, LaunchesOff: c.local.offWords()}
+	if f.LaunchesOff != "" {
+		return f, true
+	}
+	f.Capabilities = []string{agentproto.CapGenericLaunch}
+	for r := range c.local.Allowed {
+		if c.local.allows(r) == "" {
+			f.EngineSets = append(f.EngineSets, script.EngineRef{Engine: r.Engine, Build: r.Build})
 		}
 	}
+	sort.Slice(f.EngineSets, func(i, j int) bool {
+		a, b := f.EngineSets[i], f.EngineSets[j]
+		return a.Engine < b.Engine || a.Engine == b.Engine && a.Build < b.Build
+	})
 	return f, true
 }

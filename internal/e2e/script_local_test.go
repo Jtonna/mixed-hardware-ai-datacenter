@@ -21,14 +21,15 @@ import (
 // Script roles on the scheduler's own machine (R4), end to end: the real
 // llm-scheduler runs the serving role of two host: server-shaped script
 // profiles itself (the toy engine's program for the scheduler's platform
-// key, allowed by LLM_SCHEDULER_LOCAL_ENGINE_BUILDS), each with an rpc-like
+// key, pinned by name and digest in LLM_SCHEDULER_LOCAL_ENGINES), each with an rpc-like
 // worker role on a fake node, beside a kind llama host: server profile.
 
 const localPlatform = "scheduler-e2e"
 
 // startLocalCluster is startSplitClusterOf with the toy engine's program
-// for the scheduler's platform too, and the allowlist given (allowed "":
-// the variable unset).
+// for the scheduler's platform too, and the allowlist given: "pin" is
+// toy@b1 pinned as imported, "" leaves the variable unset, anything else
+// is the variable's value.
 func startLocalCluster(t *testing.T, profiles string, allowed string) *splitCluster {
 	t.Helper()
 	src := t.TempDir()
@@ -38,8 +39,15 @@ func startLocalCluster(t *testing.T, profiles string, allowed string) *splitClus
 		t.Fatal(err)
 	}
 	store := t.TempDir()
-	if _, err := enginestore.Open(store).Import(src); err != nil {
+	st := enginestore.Open(store)
+	ref, err := st.Import(src)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if allowed == "pin" {
+		pkg, _ := st.Get(ref)
+		d, _ := enginestore.PlatformDigest(pkg, localPlatform)
+		allowed = "toy@b1=sha256:" + d
 	}
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -52,7 +60,7 @@ func startLocalCluster(t *testing.T, profiles string, allowed string) *splitClus
 		"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store,
 		"LLM_SCHEDULER_LOCAL_PLATFORM": localPlatform}
 	if allowed != "" {
-		env["LLM_SCHEDULER_LOCAL_ENGINE_BUILDS"] = allowed
+		env["LLM_SCHEDULER_LOCAL_ENGINES"] = allowed
 	}
 	c := startCluster(t, options{defaults: "  membership: agents\n", args: []string{"--programs-dir", programs}, env: env, profiles: profiles})
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
@@ -144,7 +152,7 @@ func llamaArgv(t *testing.T, c *splitCluster, n int) []string {
 }
 
 func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
-	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "toy/b1")
+	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "pin")
 
 	// the plan: the serving role on the scheduler's machine, which nothing holds
 	status, body := c.post("/api/plan", `{"model":"toy-b"}`)
@@ -229,13 +237,47 @@ func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
 	}
 }
 
-// Without the allowlist the plan is refused with its reason, and nothing
-// starts anywhere.
+// Without the allowlist (the default), or with one that pins other bytes
+// or another build, the plan is refused with its reason, and nothing starts
+// anywhere; the status shows the allowlist, read only.
 func TestScriptLocal_RefusedWithoutAllowlist(t *testing.T) {
-	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "")
+	for name, tc := range map[string]struct{ allowed, want string }{
+		"unset": {"", "local launches are off: no engine build is allowed on the scheduler's machine; see docs/script-profiles.md"},
+		"other bytes": {"toy@b1=sha256:" + strings.Repeat("0", 64),
+			"engine build toy@b1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"},
+		"other build": {"toy@b2=sha256:" + strings.Repeat("0", 64), "engine build toy@b1 is not in the scheduler machine's allowlist"},
+		"malformed":   {"toy@*", "local launches are off: no engine build is allowed"},
+	} {
+		t.Run(name, func(t *testing.T) { refusedLocally(t, tc.allowed, tc.want) })
+	}
+}
+
+func refusedLocally(t *testing.T, allowed, want string) {
+	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), allowed)
 	status, body := c.chat("toy-b", false)
-	if status == 200 || !strings.Contains(body, "allowlist") || !strings.Contains(body, "LLM_SCHEDULER_LOCAL_ENGINE_BUILDS") {
-		t.Fatalf("toy-b without the allowlist: %d %s", status, body)
+	if status == 200 || !strings.Contains(body, want) {
+		t.Fatalf("toy-b: %d %s\nwant %q", status, body, want)
+	}
+	_, sys := c.get("/api/system")
+	var st struct {
+		LocalLaunches struct {
+			On      bool
+			Off     string
+			Env     string
+			Allowed []struct{ Entry, Refused string }
+			Entries []string
+		} `json:"local_launches"`
+	}
+	if err := json.Unmarshal([]byte(sys), &st); err != nil {
+		t.Fatal(err)
+	}
+	ll := st.LocalLaunches
+	if ll.Env != "LLM_SCHEDULER_LOCAL_ENGINES" || len(ll.Entries) != 1 || !strings.HasPrefix(ll.Entries[0], "toy@b1=sha256:") ||
+		(allowed == "" || allowed == "toy@*") != !ll.On {
+		t.Fatalf("status local_launches %+v", ll)
+	}
+	if ll.On && (len(ll.Allowed) != 1 || ll.Allowed[0].Entry != allowed || ll.Allowed[0].Refused == "") {
+		t.Fatalf("status allowed %+v", ll.Allowed)
 	}
 	if got := c.runningModels(); len(got) != 0 {
 		t.Fatalf("running %v", got)
@@ -282,7 +324,7 @@ func TestScriptLocal_ShutdownStopsTheLocalRole(t *testing.T) {
 	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
 		t.Skip("needs /proc")
 	}
-	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "toy/b1")
+	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "pin")
 	if status, body := c.chat("toy-b", false); status != 200 {
 		t.Fatalf("toy-b: %d %s", status, body)
 	}

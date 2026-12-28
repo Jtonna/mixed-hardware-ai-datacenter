@@ -136,6 +136,11 @@ type NodeFacts struct {
 	// "Roles on the scheduler's machine"); its FreeRAMMiB is the scheduler
 	// machine's budget for them.
 	Local bool
+	// LaunchesOff, on the scheduler's own machine only: why no role may run
+	// there ("" when some engine build may), for example that its
+	// operator's allowlist is empty (the default). The node is reported
+	// either way, so a script can fail with its own words.
+	LaunchesOff string
 
 	HeldBy                 string
 	FreeDeviceMiBIfEvicted int64

@@ -67,6 +67,9 @@
 //	    serving role there at once, each counted against its free_ram_mib
 //	    (the machine's memory budget, as for kind llama loads hosted
 //	    there). Its platform is the scheduler's own key (not any node's).
+//	    Launches there are off by default: launches_off then says why
+//	    (the operator's allowlist is empty) and every plan with a role
+//	    there is refused; the node is reported all the same.
 //
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
@@ -77,6 +80,8 @@
 //	        (free_ram_mib -1 when not known),
 //	    no_auto: the node is in no_auto_nodes (only reachable by name),
 //	    local: the scheduler's own machine (fleet.local()),
+//	    launches_off: on that machine, why no role may run there; ""
+//	        when some may, and on every other node,
 //	    held_by: the profile of Potluck's instance on the node, "" when
 //	        none (a node runs one script instance at a time),
 //	    free_device_mib_if_evicted, free_ram_mib_if_evicted: with that

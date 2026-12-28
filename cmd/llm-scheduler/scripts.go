@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -124,45 +123,39 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 // (scheduler/locallaunch.go): the same child launcher as kind llama
 // children, programs from the engine store for this machine's platform key
 // (LLM_SCHEDULER_LOCAL_PLATFORM, default scheduler-<tools platform>), and
-// only the engine builds of the allowlist in the environment
-// (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS) and the file it names
-// (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE). An empty or unreadable
-// allowlist allows nothing; it is never read from the API.
+// only the engine builds the allowlist in this process's environment
+// (LLM_SCHEDULER_LOCAL_ENGINES) pins by name and digest. Off by default:
+// an empty, unset or malformed allowlist allows nothing. It is read here,
+// once, and never from the API or the config.
 func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, log *slog.Logger) *scheduler.LocalLaunch {
 	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
-		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir,
-		Allowed: map[enginestore.Ref]bool{}}
-	text := os.Getenv(scheduler.EnvLocalEngineBuilds)
-	if f := os.Getenv(scheduler.EnvLocalEngineBuildsFile); f != "" {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			log.Error("the allowlist of engine builds for this machine cannot be read; none is allowed", "env", scheduler.EnvLocalEngineBuildsFile, "file", f, "err", err)
-			return l
-		}
-		text += "\n" + string(b)
-	}
-	allowed, err := scheduler.ParseLocalBuilds(text)
+		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
+	allowed, err := scheduler.ParseLocalEngines(os.Getenv(scheduler.EnvLocalEngines))
 	if err != nil {
-		log.Error("the allowlist of engine builds for this machine is malformed; none is allowed", "env", scheduler.EnvLocalEngineBuilds, "err", err)
+		log.Error("the allowlist of engine builds for this machine is malformed; local launches are off", "env", scheduler.EnvLocalEngines, "err", err)
+		return l
+	}
+	if len(allowed) == 0 {
+		log.Info("local launches are off: no engine build may run script roles on this machine", "env", scheduler.EnvLocalEngines)
 		return l
 	}
 	if err := l.Prepare(); err != nil {
-		log.Error("the key folder for roles on this machine is not usable; none may run here", "dir", keyDir, "err", err)
-		return l
+		log.Error("the key folder for roles on this machine is not usable; local launches are off", "dir", keyDir, "err", err)
+		l.Off = "the key folder for roles there is not usable"
 	}
 	l.Allowed = allowed
-	if dropped := l.KeepPresent(); len(dropped) > 0 {
-		log.Warn("allowlisted engine builds without files for this machine's platform in the store at start are not allowed until the next start", "platform", l.Platform, "builds", strings.Join(dropped, ", "))
+	st := l.Status()
+	var on, refused []string
+	for _, e := range st.Allowed {
+		if e.Refused == "" {
+			on = append(on, e.Entry)
+		} else {
+			refused = append(refused, e.Entry+": "+e.Refused)
+		}
 	}
-	var names []string
-	for r := range allowed {
-		names = append(names, r.Engine+"/"+r.Build)
+	if len(refused) > 0 {
+		log.Warn("allowlisted engine builds this machine cannot run as the store is now", "platform", l.Platform, "entries", strings.Join(refused, "; "))
 	}
-	sort.Strings(names)
-	if len(names) == 0 {
-		log.Info("no engine build may run script roles on this machine (empty allowlist)", "env", scheduler.EnvLocalEngineBuilds)
-	} else {
-		log.Warn("script roles may run on this machine, as this process's user", "platform", l.Platform, "builds", strings.Join(names, ", "))
-	}
+	log.Warn("script roles may run on this machine, as this process's user", "platform", l.Platform, "entries", strings.Join(on, ", "))
 	return l
 }

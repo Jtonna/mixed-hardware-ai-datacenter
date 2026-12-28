@@ -3,6 +3,7 @@ package llama_test
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"go.starlark.net/starlark"
@@ -39,7 +40,10 @@ func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ll := &scheduler.LocalLaunch{Engines: st, Platform: plat, Allowed: map[enginestore.Ref]bool{ref: true}}
+	ll := &scheduler.LocalLaunch{Engines: st, Platform: plat, Allowed: map[enginestore.Ref]string{}}
+	if e, ok := scheduler.LocalEntry(st, ref, plat); ok {
+		_, ll.Allowed[ref], _ = strings.Cut(e, "=")
+	}
 	fn := g["server_args"]
 	var d diffs
 	rendered := 0

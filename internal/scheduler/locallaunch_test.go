@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,7 +54,7 @@ func newLocalLaunch(t *testing.T, st enginestore.Store) *LocalLaunch {
 	models := t.TempDir()
 	os.WriteFile(filepath.Join(models, "m.gguf"), []byte("gguf"), 0o644)
 	l := &LocalLaunch{Launcher: &instance.ProcessLauncher{Ports: pa, StopGrace: time.Second, HealthInterval: 20 * time.Millisecond},
-		Engines: st, Platform: localTestPlatform, Allowed: map[enginestore.Ref]bool{localRef: true}, ModelsDir: models,
+		Engines: st, Platform: localTestPlatform, Allowed: map[enginestore.Ref]string{localRef: localPin(t, st, localRef)}, ModelsDir: models,
 		FilePath: func(rel string) (string, bool) {
 			p := filepath.Join(models, rel)
 			_, err := os.Stat(p)
@@ -66,6 +67,17 @@ func newLocalLaunch(t *testing.T, st enginestore.Store) *LocalLaunch {
 	return l
 }
 
+// localPin is the digest an allowlist entry gives ref as st holds it now.
+func localPin(t *testing.T, st enginestore.Store, ref enginestore.Ref) string {
+	t.Helper()
+	e, ok := LocalEntry(st, ref, localTestPlatform)
+	if !ok {
+		t.Fatalf("%v has no files for %s", ref, localTestPlatform)
+	}
+	_, d, _ := strings.Cut(e, "=")
+	return d
+}
+
 func localSpec() agentproto.GenericSpec {
 	return agentproto.GenericSpec{Engine: "toy", Build: "l1", Runtime: agentproto.RuntimeProgram, Program: "bin/server",
 		Args:       []string{"--host", "{bind}", "--port", "{port}", "-m", "{file:m.gguf}", "--api-key-file", "{keyfile}", "--dir", "{engine_dir}"},
@@ -73,26 +85,26 @@ func localSpec() agentproto.GenericSpec {
 		HealthPath: "/health", APIKey: "k-0123456789abcdefXYZ"}
 }
 
-func TestParseLocalBuilds(t *testing.T) {
-	got, err := ParseLocalBuilds("llama/abc, toy/l1\n# a comment\n  vllm/0.9 # trailing\n\n")
+func TestParseLocalEngines(t *testing.T) {
+	got, err := ParseLocalEngines("llama@abc=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, toy@l1=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n  vllm@0.9=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[enginestore.Ref]bool{{Engine: "llama", Build: "abc"}: true, {Engine: "toy", Build: "l1"}: true, {Engine: "vllm", Build: "0.9"}: true}
-	if len(got) != len(want) {
+	want := map[enginestore.Ref]string{{Engine: "llama", Build: "abc"}: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", {Engine: "toy", Build: "l1"}: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", {Engine: "vllm", Build: "0.9"}: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	if !maps.Equal(got, want) {
 		t.Fatalf("got %v", got)
 	}
-	for r := range want {
-		if !got[r] {
-			t.Fatalf("missing %v in %v", r, got)
-		}
-	}
-	for _, bad := range []string{"llama", "llama/", "/b", "Llama/x", "a/b/c"} {
-		if _, err := ParseLocalBuilds(bad); err == nil {
+	for _, bad := range []string{"llama", "llama@", "@b=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x", "llama/x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x=sha256:abc",
+		"llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + "0", "llama@x=SHA256:" + strings.Repeat("a", 64), "llama@*=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "*@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@b*=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,llama@x=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"llama@x@y=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "# llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+		if _, err := ParseLocalEngines(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if m, err := ParseLocalBuilds(""); err != nil || len(m) != 0 {
+	if m, err := ParseLocalEngines("llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil || len(m) != 1 {
+		t.Fatalf("the same entry twice: %v %v", m, err)
+	}
+	if m, err := ParseLocalEngines(" , \n"); err != nil || len(m) != 0 {
 		t.Fatalf("empty: %v %v", m, err)
 	}
 }
@@ -106,7 +118,8 @@ func TestLocalLaunch_Refusals(t *testing.T) {
 		want string
 	}{
 		"not allowed": {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.Build = "l2" }, "not in the scheduler machine's allowlist"},
-		"empty list":  {func(g *agentproto.GenericSpec, l *LocalLaunch) { l.Allowed = nil }, "allowlist (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS or LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE) is empty"},
+		"empty list":  {func(g *agentproto.GenericSpec, l *LocalLaunch) { l.Allowed = nil }, "local launches are off: no engine build is allowed on the scheduler's machine; see docs/script-profiles.md"},
+		"off":         {func(g *agentproto.GenericSpec, l *LocalLaunch) { l.Off = "no key folder" }, "local launches are off: no key folder"},
 		"container": {func(g *agentproto.GenericSpec, l *LocalLaunch) {
 			g.Runtime, g.Program = agentproto.RuntimeContainer, ""
 		}, "never containers"},
@@ -223,17 +236,72 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	}
 }
 
-// Only builds with files for the scheduler's platform at start stay
-// allowed: a later import or merge does not widen the allowlist.
-func TestLocalLaunch_KeepPresent(t *testing.T) {
+// The allowlist pins bytes, not a name: a build of the store whose files
+// for the scheduler's platform differ from its entry's digest is refused,
+// at the plan check and at the start, the way the store lets one appear
+// under an allowed name (another build made active, the allowed one
+// removed, other content imported under its name: keyless API writes).
+// Another build of the same engine is refused too, and the status shows
+// it all, read only.
+func TestLocalLaunch_PinnedBytes(t *testing.T) {
 	st := localStore(t)
-	l := &LocalLaunch{Engines: st, Platform: localTestPlatform, Allowed: map[enginestore.Ref]bool{
-		localRef: true, {Engine: "toy", Build: "later"}: true, {Engine: "llama", Build: "x"}: true}}
-	if got := l.KeepPresent(); !slices.Equal(got, []string{"llama/x", "toy/later"}) || len(l.Allowed) != 1 || !l.Allowed[localRef] {
-		t.Fatalf("dropped %v, kept %v", got, l.Allowed)
+	l := newLocalLaunch(t, st)
+	if s := l.Status(); !s.On || len(s.Allowed) != 1 || s.Allowed[0].Refused != "" || s.Allowed[0].Entry != "toy@l1="+localPin(t, st, localRef) {
+		t.Fatalf("status %+v", s)
 	}
-	l2 := &LocalLaunch{Engines: st, Platform: "scheduler-other", Allowed: map[enginestore.Ref]bool{localRef: true}}
-	if got := l2.KeepPresent(); !slices.Equal(got, []string{"toy/l1"}) || len(l2.Allowed) != 0 {
-		t.Fatalf("other platform: dropped %v, kept %v", got, l2.Allowed)
+	// another build of the listed engine
+	src := filepath.Join(t.TempDir(), "l2")
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "l2", Platforms: map[string]map[string][]byte{
+		localTestPlatform: {"bin/server": []byte("#!/bin/sh\necho other\n")}}}); err != nil {
+		t.Fatal(err)
+	}
+	l2, err := st.Import(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := localSpec()
+	g.Build = "l2"
+	if err := l.Check(g); err == nil || !strings.Contains(err.Error(), "engine build toy@l2 is not in the scheduler machine's allowlist (LLM_SCHEDULER_LOCAL_ENGINES)") {
+		t.Fatalf("another build of the engine: %v", err)
+	}
+	// the allowed name with other bytes: make l2 active, remove l1, import other bytes as l1
+	if err := st.SetActive(l2); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.Remove(localRef, nil); err != nil {
+		t.Fatal(err)
+	}
+	if why := l.allows(localRef); !strings.Contains(why, "the store has no files of it") {
+		t.Fatalf("removed: %q", why)
+	}
+	swap := filepath.Join(t.TempDir(), "swap")
+	if err := enginepkg.Write(swap, enginepkg.Spec{Engine: "toy", Build: "l1", Platforms: map[string]map[string][]byte{
+		localTestPlatform: {"bin/server": []byte("#!/bin/sh\necho swapped\n")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(swap); err != nil {
+		t.Fatalf("the store refuses the same name again after a removal (then the name alone would do): %v", err)
+	}
+	why := l.allows(localRef)
+	if !strings.Contains(why, "engine build toy@l1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins") {
+		t.Fatalf("swapped bytes allowed: %q", why)
+	}
+	_, err = l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 9, Profile: "p", Role: "host", Local: true, Spec: localSpec()})
+	if err == nil || !strings.Contains(err.Error(), "is not the one the allowlist") {
+		t.Fatalf("start of swapped bytes: %v", err)
+	}
+	if ents, _ := os.ReadDir(l.KeyDir); len(ents) != 0 {
+		t.Fatal("a key file after the refusal")
+	}
+	s := l.Status()
+	if s.On != true || len(s.Allowed) != 1 || s.Allowed[0].Refused != why || len(s.Entries) != 2 {
+		t.Fatalf("status %+v", s)
+	}
+	// a nil or empty allowlist: off, read only
+	for _, off := range []*LocalLaunch{nil, {Engines: st, Platform: localTestPlatform}} {
+		s := off.Status()
+		if s.On || !strings.Contains(s.Off, "local launches are off") || s.Env != EnvLocalEngines || len(s.Allowed) != 0 {
+			t.Fatalf("off status %+v", s)
+		}
 	}
 }

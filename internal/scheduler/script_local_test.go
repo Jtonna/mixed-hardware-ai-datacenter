@@ -22,6 +22,23 @@ func init() {
 		Platforms: map[string][]string{"scheduler-test": {"server"}, "linux-x86_64": {"rpc"}}}
 }
 
+// locStore is an engine store holding loc/b1 with a file for the
+// scheduler's platform (only Get and List are used).
+type locStore struct{ enginestore.Store }
+
+var locPkg = enginestore.Package{Ref: enginestore.Ref{Engine: "loc", Build: "b1"}, Runtime: agentproto.RuntimeProgram,
+	Platforms: map[string][]enginestore.File{"scheduler-test": {{Path: "server", SHA256: strings.Repeat("ab", 32), Size: 1, Mode: "0755"}}}}
+
+func (locStore) Get(r enginestore.Ref) (enginestore.Package, bool) { return locPkg, r == locPkg.Ref }
+func (locStore) List() []enginestore.Package                       { return []enginestore.Package{locPkg} }
+
+// locAllowed is a local launcher whose allowlist pins loc/b1 as locStore
+// holds it.
+func locAllowed() *LocalLaunch {
+	d, _ := enginestore.PlatformDigest(locPkg, "scheduler-test")
+	return &LocalLaunch{Platform: "scheduler-test", Engines: locStore{}, Allowed: map[enginestore.Ref]string{locPkg.Ref: "sha256:" + d}}
+}
+
 // localHarness: scriptHarness plus the scheduler's machine host-1 (the
 // local node) allowed to run loc/b1, with mem MiB available of 32,000 (0:
 // unread). The budget there is mem - 1,000 (watchdog_floor_mib) - 200
@@ -32,7 +49,7 @@ func localHarness(t *testing.T, mem int) *harness {
 	h.view.set(append(h.view.Nodes(), hostNode(0))...)
 	h.cfg.Defaults.WatchdogFloorMiB = 1000
 	sv.facts["host-1"] = EngineNodeFacts{Name: "host-1", Platform: "linux-x86_64"} // its own agent, never a script node
-	h.c.local = &LocalLaunch{Platform: "scheduler-test", Allowed: map[enginestore.Ref]bool{{Engine: "loc", Build: "b1"}: true}}
+	h.c.local = locAllowed()
 	h.viewChanged()
 	if mem > 0 {
 		h.memAvailable(mem)
@@ -141,7 +158,7 @@ func TestLocalRole_SharesTheBudgetWithLlamaHosts(t *testing.T) {
 	h.cfg.Defaults.Membership = "agents"
 	h.c.agents = true
 	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.local = &LocalLaunch{Platform: "scheduler-test", Allowed: map[enginestore.Ref]bool{{Engine: "loc", Build: "b1"}: true}}
+	h.c.local = locAllowed()
 	h.viewChanged()
 	h.memAvailable(15400) // budget 14,200
 	h.scripted("s", serverShaped("ps5-4", 9000))
@@ -212,8 +229,11 @@ def plan(req, fleet):
 def plan(req, fleet):
     return plan([role(fleet.local(), engine("loc"), program = "server", serves = True, needs = mem(ram_mib = 10))], api = "chat")
 `, want: "the plan needs a role on a node besides it"},
-		"not allowed":  {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local.Allowed = nil }, want: "allowlist (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS or LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE) is empty"},
-		"no launcher":  {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local = nil }, want: "node must be a node or a node name, got NoneType"},
+		"not allowed": {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local.Allowed = nil }, want: "local launches are off: no engine build is allowed on the scheduler's machine; see docs/script-profiles.md"},
+		"no launcher": {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local = nil }, want: `has no files for platform "scheduler-`},
+		"other bytes": {src: serverShaped("a", 1000), mod: func(h *harness) {
+			h.c.local.Allowed[locPkg.Ref] = "sha256:" + strings.Repeat("0", 64)
+		}, want: "engine build loc@b1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"},
 		"switched off": {src: serverShaped("a", 1000), mod: func(h *harness) { h.cfg.ExcludeNodes = []string{"host-1"}; h.viewChanged() }, want: "node must be a node or a node name, got NoneType"},
 	}
 	for name, tc := range cases {
@@ -243,7 +263,8 @@ func TestLocalRole_NodeFacts(t *testing.T) {
 		}
 	}
 	if local == nil || local.ID != "host-1" || local.Platform != "scheduler-test" || local.FreeRAMMiB != 18800 || local.FreeDeviceMiB != 0 ||
-		len(local.Capabilities) != 1 || local.Capabilities[0] != agentproto.CapGenericLaunch {
+		len(local.Capabilities) != 1 || local.Capabilities[0] != agentproto.CapGenericLaunch || local.LaunchesOff != "" ||
+		len(local.EngineSets) != 1 || local.EngineSets[0] != (script.EngineRef{Engine: "loc", Build: "b1"}) {
 		t.Fatalf("local facts %+v", local)
 	}
 	h2 := localHarness(t, 0)
@@ -252,11 +273,31 @@ func TestLocalRole_NodeFacts(t *testing.T) {
 			t.Fatalf("unread memory: %+v", f)
 		}
 	}
-	h2.c.local = nil
-	for _, f := range h2.c.scriptNodes() {
-		if f.Local {
-			t.Fatal("no local launcher: the machine is no script node")
+	// launches off (no allowlist, or no launcher): still reported, saying so
+	for name, off := range map[string]*LocalLaunch{"empty": {Platform: "scheduler-test", Engines: locStore{}}, "nil": nil} {
+		h2.c.local = off
+		var got *script.NodeFacts
+		for _, f := range h2.c.scriptNodes() {
+			if f.Local {
+				f := f
+				got = &f
+			}
 		}
+		if got == nil || !strings.HasPrefix(got.LaunchesOff, "local launches are off: no engine build is allowed on the scheduler's machine") ||
+			len(got.EngineSets) != 0 || len(got.Capabilities) != 0 {
+			t.Fatalf("%s: launches off facts %+v", name, got)
+		}
+	}
+	// a script reads the fact and fails with its own words
+	h3 := localHarness(t, 20000)
+	h3.c.local.Allowed = nil
+	h3.scripted("s", `
+def plan(req, fleet):
+    if fleet.local().launches_off:
+        fail("this profile needs the scheduler's machine: " + fleet.local().launches_off)
+`)
+	if r := h3.scriptReport("s"); r.Action != PlanReject || !strings.Contains(r.Reason, "this profile needs the scheduler's machine: local launches are off") {
+		t.Fatalf("report %+v", r)
 	}
 }
 
@@ -339,7 +380,7 @@ func TestLocalRole_RandomStepsKeepTheInvariants(t *testing.T) {
 func TestLocalRole_WithoutALocalProbeNode(t *testing.T) {
 	h, _ := scriptHarness(t)
 	h.cfg.Defaults.WatchdogFloorMiB = 1000
-	h.c.local = &LocalLaunch{Platform: "scheduler-test", Allowed: map[enginestore.Ref]bool{{Engine: "loc", Build: "b1"}: true}}
+	h.c.local = locAllowed()
 	h.viewChanged()
 	h.memAvailable(20000)
 	id, _ := h.c.serverMachine()

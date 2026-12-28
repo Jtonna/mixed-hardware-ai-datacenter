@@ -145,6 +145,11 @@ func RequestRecord(r usage.Request, l Local) map[string]any {
 	putInt(rec, "tokens_out", r.TokensOut)
 	putFloat(rec, "prefill_tps", r.PrefillTPS)
 	putFloat(rec, "decode_tps", r.DecodeTPS)
+	// a derived rate or a stand-in first token says so, as /api/requests
+	// does (docs/script-profiles.md, "Derived rates")
+	putTrue(rec, "prefill_tps_derived", r.PrefillDerived)
+	putTrue(rec, "decode_tps_derived", r.DecodeDerived)
+	putTrue(rec, "first_token_from_data", r.FirstTokenFromData)
 	if len(r.Nodes) > 0 {
 		names, ids, shares := make([]string, len(r.Nodes)), make([]string, len(r.Nodes)), make([]string, len(r.Nodes))
 		for i, n := range r.Nodes {
@@ -194,6 +199,12 @@ func put(rec map[string]any, k, v string) {
 func putInt(rec map[string]any, k string, v *int) {
 	if v != nil {
 		rec[k] = *v
+	}
+}
+
+func putTrue(rec map[string]any, k string, v bool) {
+	if v {
+		rec[k] = true
 	}
 }
 

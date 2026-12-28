@@ -234,12 +234,15 @@ handles it.
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
-  The script's streamed request reaches llama-server with the library's
-  `timings_per_token`, and the request log reads the answer through its
+  With `requests_live_timings` off, the twin's plain, streamed and
+  benchmark requests reach llama-server in the same bytes as the
+  `kind: llama` profile's, and the request log reads the answer through
   `USAGE`.
 - `wire_test.go`: the proxy side.
-  - `REQUEST_DEFAULTS` rewrites every request body exactly as the
-    scheduler's built-in live-timings rewrite does.
+  - `REQUEST_DEFAULTS` is empty: `single.star`'s plan has no request
+    defaults.
+  - `LIVE_TIMINGS` rewrites every request body exactly as the scheduler's
+    built-in live-timings rewrite does.
   - `USAGE` reads every recorded answer of `internal/testutil/tailreplay`
     (streamed and not, with and without timings, cached tokens, errors,
     truncated streams) into the same request-log figures as the built-in
@@ -261,10 +264,21 @@ The library exports the two arguments a llama twin passes to `plan()`
 (see [script-profiles.md](../../../docs/script-profiles.md#request-defaults-and-usage)).
 `single.star` passes both.
 
-- `REQUEST_DEFAULTS = {"/timings_per_token": True}`. A streamed chat or
-  completion request without the key gets it, when `requests_live_timings`
-  is on, for the same requests and in the same bytes as a `kind: llama`
-  profile's. llama-server then sends its timings on every event.
+- `REQUEST_DEFAULTS = {}`. The library inserts nothing, so with
+  `requests_live_timings` off (the default) a twin's requests reach
+  llama-server in the same bytes as a `kind: llama` profile's.
+- The one difference left: with `requests_live_timings` on, a `kind: llama`
+  profile's streamed requests get `"timings_per_token": true` from the
+  built-in rewrite, and a twin's do not. That setting belongs to
+  `kind: llama`. A script plan's `request_defaults` apply whatever it says,
+  benchmark requests included.
+- `LIVE_TIMINGS = {"/timings_per_token": True}`, for a profile that wants
+  llama-server's timings on every streamed event (a running request then
+  shows tokens in and the prefill rate). Pass
+  `request_defaults = LIVE_TIMINGS`. A streamed chat or completion request
+  without the key then gets it in the same bytes as the built-in rewrite,
+  benchmark requests included, and the client sees a `timings` object on
+  each event.
 - `USAGE` maps each request-log field to where llama-server keeps it:
   usage's token counts first, then `timings` (`prompt_n + cache_n`,
   `predicted_n`, `cache_n`, the rates and the times).

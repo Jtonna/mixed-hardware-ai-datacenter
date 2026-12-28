@@ -77,7 +77,7 @@ func TestClientStore_ColumnAndLedger(t *testing.T) {
 	if name != "request_client" {
 		t.Fatalf("ext migration 2 is named %q", name)
 	}
-	if cols := columnsOf(t, st.DB(), "client_requests"); !strings.HasSuffix(cols, ",bench_run,ctx,client") {
+	if cols := columnsOf(t, st.DB(), "client_requests"); !strings.HasSuffix(cols, ",bench_run,ctx,client,rates_derived") { // rates_derived: an optional column (schema.go)
 		t.Fatalf("columns %s", cols)
 	}
 }

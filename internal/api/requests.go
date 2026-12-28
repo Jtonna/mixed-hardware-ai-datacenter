@@ -76,7 +76,8 @@ func upstreamPlacement(u scheduler.UpstreamPlacement) usage.Placement {
 func resultEnd(res proxy.Result) usage.End {
 	e := usage.End{Status: usage.StatusDone, HTTPStatus: res.Status, TokensIn: res.InputTokens, Reused: res.CachedTokens,
 		TokensOut: res.OutputTokens, PrefillTPS: res.PromptPerSecond, DecodeTPS: res.TokensPerSecond, PrefillMS: res.PromptMS,
-		DecodeMS: res.PredictedMS, Stream: res.Stream}
+		DecodeMS: res.PredictedMS, Stream: res.Stream,
+		DerivedPrefill: res.Derived.Prefill, DerivedDecode: res.Derived.Decode, FirstTokenFromData: res.FirstData}
 	switch reason := res.Reason(); {
 	case res.Status == 0: // Forward never returned (it panicked)
 		e.Status, e.Reason, e.Message = usage.StatusFailed, "internal", "the proxy failed"

@@ -1,9 +1,13 @@
 package scheduler
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // A role on the scheduler's machine may not set a variable that makes the
@@ -99,5 +103,29 @@ func TestLocalRole_NoRAMFigureRefused(t *testing.T) {
 	r := h.scriptReport("s")
 	if r.Action != PlanReject || !strings.Contains(r.Reason, "a role there must state its memory (needs.ram_mib above 0)") {
 		t.Fatalf("%s %q", r.Action, r.Reason)
+	}
+}
+
+// panicLauncher panics in Start, as a bug below StartGeneric would.
+type panicLauncher struct{ instance.Launcher }
+
+func (panicLauncher) Start(instance.StartSpec) (instance.Child, error) { panic("launcher bug") }
+
+// StartGeneric leaves no key file behind when its context is already done,
+// nor when something below it panics (R4 pre-review, nice-to-have).
+func TestLocalLaunch_NoKeyFileLeftOnCancelOrPanic(t *testing.T) {
+	l := newLocalLaunch(t, localStore(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := l.StartGeneric(ctx, GenericLaunchSpec{IID: 21, Profile: "p", Role: "host", Local: true, Spec: localSpec()}); err == nil {
+		t.Fatal("started with a done context")
+	}
+	l.Launcher = panicLauncher{}
+	func() {
+		defer func() { recover() }()
+		l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 22, Profile: "p", Role: "host", Local: true, Spec: localSpec()})
+	}()
+	if ents, _ := os.ReadDir(l.KeyDir); len(ents) != 0 {
+		t.Fatalf("key folder has %d files", len(ents))
 	}
 }

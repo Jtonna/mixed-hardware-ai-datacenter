@@ -506,7 +506,7 @@ func (l *LocalLaunch) keyFile(spec GenericLaunchSpec) string {
 
 // StartGeneric starts spec's role here and returns its child: ready when
 // its health path answers 200 with the launch key.
-func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (instance.Child, error) {
+func (l *LocalLaunch) StartGeneric(ctx context.Context, spec GenericLaunchSpec) (_ instance.Child, err error) {
 	g := spec.Spec
 	if err := l.Check(g); err != nil {
 		return nil, fmt.Errorf("%s: %v", ReasonNotCapable, err)
@@ -514,25 +514,35 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 	if l.Launcher == nil || l.KeyDir == "" {
 		return nil, fmt.Errorf("%s: this scheduler cannot start roles on its own machine", ReasonNotCapable)
 	}
+	if err := ctx.Err(); err != nil { // the load was given up before anything was written
+		return nil, err
+	}
 	kf := l.keyFile(spec)
 	if err := writeKeyFile(kf, g.APIKey); err != nil {
 		return nil, fmt.Errorf("key file: %v", err)
 	}
+	// From here on every way out but a started child (an error or a panic)
+	// removes the key file and counts the role out again.
+	var ended func()
+	started := false
+	defer func() {
+		if !started {
+			os.Remove(kf)
+			if ended != nil {
+				ended()
+			}
+		}
+	}()
 	if l.RunAs != nil {
 		if err := os.Chown(kf, int(l.RunAs.UID), int(l.RunAs.GID)); err != nil {
-			os.Remove(kf)
 			return nil, fmt.Errorf("key file: %v", err)
 		}
-	}
-	if l.RunAs != nil {
 		if err := l.shareProgram(g); err != nil {
-			os.Remove(kf)
 			return nil, err
 		}
 	}
-	ended, err := l.roleStarting()
-	if err != nil {
-		os.Remove(kf)
+	if ended, err = l.roleStarting(); err != nil {
+		ended = nil
 		return nil, err
 	}
 	var rendered Rendered
@@ -541,6 +551,7 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		wrap = func(argv, env []string) (instance.Wrapped, error) { return l.wrap(rendered.EngineDir)(argv, env) }
 	}
 	mask := func(s string) string { return MaskKeys(s, spec.MaskKeys) }
+	done := ended
 	ch, err := l.Launcher.Start(instance.StartSpec{
 		Profile: spec.Profile, InstanceID: spec.IID, HealthPath: g.HealthPath, HealthKey: g.APIKey,
 		Build: func(port int) ([]string, error) {
@@ -553,16 +564,15 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		},
 		Environ:   localBaseEnv(),
 		BuildEnv:  func(int) ([]string, error) { return append(rendered.Env, programLibraryPath(rendered.Program)), nil },
-		AfterExit: func() { os.Remove(kf); ended() },
+		AfterExit: func() { os.Remove(kf); done() },
 		MaskLine:  mask,
 		RunAs:     l.startRunAs(),
 		Wrap:      wrap,
 	})
 	if err != nil {
-		os.Remove(kf)
-		ended()
 		return nil, errors.New(mask(err.Error()))
 	}
+	started = true
 	return ch, nil
 }
 

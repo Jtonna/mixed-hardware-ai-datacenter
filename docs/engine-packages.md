@@ -132,7 +132,7 @@ Since the engine itself goes, it is refused (409, every reason in `reasons`) whi
 
 | Use | Reason in the answer |
 |---|---|
-| A built-in engine (`llama`, `generic`): the built-in kinds move onto its package, and twins of `kind: llama` profiles load its library. Before this, the active-build rule kept it; this rule keeps it the same. | `engine llama is a built-in engine: its last build is not removed through the API` |
+| An engine the registry knows (`engine.Lookup`, the check that decides which engines a non-script profile may name; today `llama` and `generic`): a profile can name it without a script, and the built-in kinds move onto its package. Before this, the active-build rule kept it; this rule keeps it the same. | `engine <engine> is a registered engine (profiles may name it without a script): its last build is not removed through the API` |
 | A profile, of any kind or stage (test profiles too), whose `engines` field names the engine with another build | `profile <name> (its engines field names engine <engine>, build <build>)` |
 | A `kind: script` profile whose script names the engine: an unpinned `load("@<engine>//...")` or `engine("<engine>")` reads the engine's active build | `profile <name> (its script names engine <engine>, which reads the engine's active build)` |
 | A configuration write between the two reads of the uses (below) | `the configuration changed while the engine's last build was being removed (revision R, now R2); try again`, with `Retry-After: 5` |

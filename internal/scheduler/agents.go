@@ -45,6 +45,10 @@ type WorkerTarget struct {
 	// the host:port it reported.
 	Generic *agentproto.GenericSpec
 	Role    string
+	// StartTimeout, when set, bounds the wait for this launch to be ready
+	// in place of WorkerLaunchSpec.StartTimeout: a script role's own
+	// role(ready_timeout_s=). Scheduler side only, not sent to the agent.
+	StartTimeout time.Duration
 }
 
 // WorkerLaunchSpec is every worker launch of one load.
@@ -58,7 +62,7 @@ type WorkerLaunchSpec struct {
 	Workers     []WorkerTarget
 	// StartTimeout bounds the wait for every launch to be ready; 0: the
 	// setting worker_start_timeout. A script plan's roles use the plan's
-	// ready_timeout_s.
+	// ready_timeout_s, or a role's own (WorkerTarget.StartTimeout).
 	StartTimeout time.Duration
 }
 

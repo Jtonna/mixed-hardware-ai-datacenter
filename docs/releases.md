@@ -2,6 +2,10 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## Next agent release
+
+- **Engine set files shared with held files** (feat/agent-engine-set-dedupe, gap 17 of moving llama.cpp out of the scheduler core): an engine set file byte-identical (sha256, size, mode) to a release program or to a file of another held set is a hard link, not a second copy, and is not fetched. On a RAM-only node the llama engine set then costs only its files that differ from the release programs, instead of a second `rpc-server` and `llama-server` in RAM. The budget counts a shared file once and a file a release program also holds not at all. `--engine-set-dedupe off` turns it back without a new build (logged as `engine_set_dedupe` in the agent's start line). No wire, scheduler or programs change ([agent contract 6.17](agent-contract.md#617-generic-launches-any-engines-program-or-container-release-0113)).
+
 ## Next scheduler release
 
 - **Engine build digests and tags** (feat/engine-build-tags): every build has a content digest and one per platform (`enginestore.BuildDigest`, `PlatformDigest`), shown by `GET /api/engines` and `engine list`, and recorded in the audit entry of every import, merge, removal and activation, so a build removed and imported again under its name with other bytes is visible there. Builds carry tags and a one-line note (`PATCH /api/engines/{engine}/{build}`, `engine tag <engine>/<build> +stable -old`, `GET /api/engines?tag=`, `engine list --tag`), kept in `<store>/.labels/`; they are labels for people, and nothing resolves a build from a tag. `GET /api/engines/{engine}/{build}` (`engine show`) gives one build's files, digests, labels and the profiles that pin it. The route table is [Engine builds API](engine-packages.md#engine-builds-api). The store stays readable by the previous scheduler (it skips `.labels`). No agent, wire, plan or launch change.

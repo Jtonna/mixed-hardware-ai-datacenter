@@ -11,6 +11,7 @@
 //	                           PEER_KEYS, comma-separated in --peers order)
 //
 // With API_KEY set, /v1 routes want "Authorization: Bearer <API_KEY>".
+// --start-delay waits that long before listening (a role slow to be ready).
 package main
 
 import (
@@ -28,6 +29,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1", "address")
 	port := flag.String("port", "0", "port")
 	peers := flag.String("peers", "", "comma-separated host:port of the other roles")
+	startDelay := flag.Duration("start-delay", 0, "wait this long before listening")
 	flag.Parse()
 	key := os.Getenv("API_KEY")
 	mux := http.NewServeMux()
@@ -83,6 +85,7 @@ func main() {
 			"usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
 		})
 	})
+	time.Sleep(*startDelay)
 	addr := net.JoinHostPort(*listen, *port)
 	fmt.Println("toyengine listening on", addr, "peers", *peers)
 	if err := http.ListenAndServe(addr, mux); err != nil {

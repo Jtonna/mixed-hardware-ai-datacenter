@@ -193,3 +193,28 @@ func TestScriptCheck_RefusesAPlanOffThePin(t *testing.T) {
 		t.Fatalf("the plan on the pin is refused: %v", chk.refuse.Message)
 	}
 }
+
+// R1b review nit: a cached plan for another build than the profile's pin
+// (one applyConfig did not drop, here a profile changed in place) runs the
+// script again; the request is not failed.
+func TestScriptReplan_OffPinPlanRunsAgain(t *testing.T) {
+	withFakeB2(t)
+	h, sv := scriptHarness(t)
+	f := sv.facts["d"]
+	short := f
+	short.MemAvailableMiB = 1500
+	sv.facts["d"] = short
+	p := h.scripted("twin", scriptOn("d", "chat", 2000, 2000, "on_demand"))
+	p.Engines = map[string]string{"fake": "b1"}
+	h.viewChanged()
+	w := h.request("twin")
+	h.pending(w)
+	p.Engines["fake"] = "b2" // in place: the entry keeps its b1 plan
+	sv.facts["d"] = f
+	h.viewChanged()
+	h.settleAll()
+	h.pending(w) // not refused
+	if b, _ := launched(t, h, "twin"); b != "b2" {
+		t.Fatalf("launched %s, want b2 after the script ran again", b)
+	}
+}

@@ -15,11 +15,13 @@
 #
 #   prof  the llama profile: model, ctx, parallel, kv_quant, flash_attn,
 #         extra_args (list), tensor_split (list of ints), host_device_first,
-#         kind ("llama", the default)
+#         kind ("llama", the default); for place_args also force_nodes,
+#         allow_tiers, max_nodes
 #   cl    the cluster settings the llama path reads: server_bin, models_dir,
 #         local_device, cache_ram_mib, ctx_checkpoints,
 #         checkpoint_near_min_step, ctx_checkpoints_device, host_device_first,
-#         host_no_mmap, node_host_cache_ram_mib, worker_model_dir
+#         host_no_mmap, node_host_cache_ram_mib, worker_model_dir; for
+#         place_args also max_pool, min_share_mib, fill_reserve_kib_per_token
 #   pl    a placement: nodes (list of dicts id, addr, local, budget_mib,
 #         split_mib; device order, host first), tensor_split (list of ints),
 #         host (node id or ""), host_device_first, host_reserve_mib
@@ -637,6 +639,48 @@ def placement_of(answer, tensor_split = [], host = "", host_reserve_mib = 0, hos
         "host_reserve_mib": host_reserve_mib,
         "host_device_first": host_device_first,
     }
+
+# MAX_PLACE_POOL is the most nodes fleet.place takes (script.MaxPlacePool).
+MAX_PLACE_POOL = 8
+
+def fill_reserve_mib(prof, cl):
+    """fillReserveMiB (scheduler/reserve.go): the room for the KV cache to
+    grow, kept free on every node besides its share; rounded up, 0 when the
+    setting fill_reserve_kib_per_token is off."""
+    kib = _opt(cl, "fill_reserve_kib_per_token", 0)
+    if kib <= 0 or _opt(prof, "kind", "llama") == "command":
+        return 0
+    tokens = max(_opt(prof, "ctx", 0), 0) * max(_opt(prof, "parallel", 0), 1)
+    return (kib * tokens + 1023) // 1024
+
+def place_args(prof, cl):
+    """The fleet.place arguments (all but the need) that ask for the
+    placement the Go placer makes for a llama profile (scheduler
+    placeRequest): min_share_mib and tiers always; force_nodes as nodes=
+    (no fit check, the order given); else the fill reserve, the pool limit
+    (max_pool, lowered by the profile's max_nodes, at most MAX_PLACE_POOL)
+    and the model file as prefer_last_loaded. prof here also has
+    force_nodes, allow_tiers and max_nodes; cl has max_pool, min_share_mib
+    and fill_reserve_kib_per_token."""
+    args = {"min_share_mib": _opt(cl, "min_share_mib", 0)}
+    tiers = _opt(prof, "allow_tiers", [])
+    if tiers:
+        args["tiers"] = [str(t) for t in tiers]
+    force = _opt(prof, "force_nodes", [])
+    if force:
+        args["nodes"] = list(force)
+        return args
+    fill = fill_reserve_mib(prof, cl)
+    if fill > 0:
+        args["reserve_mib"] = fill
+    limit = max(_opt(cl, "max_pool", 0), 1)
+    cap = _opt(prof, "max_nodes", 0)
+    if cap > 0 and cap < limit:
+        limit = cap
+    args["max_nodes"] = min(limit, MAX_PLACE_POOL)
+    if _opt(prof, "model", ""):
+        args["prefer_last_loaded"] = prof["model"]
+    return args
 
 def tensor_split_arg(prof, pl, cl):
     """(the --tensor-split value llama_args gives pl, in --device order, ""

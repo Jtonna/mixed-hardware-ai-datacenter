@@ -20,6 +20,8 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/snapshot"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/snapshot/replay"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"go.starlark.net/starlark"
 )
 
 // The snapshot harness (R7). testdata/snapshots holds anonymized plan
@@ -187,125 +189,183 @@ def plan(req, fleet):
 `
 }
 
+// snapPlaceVariants are the settings the snapshot differential runs under:
+// as recorded, and with the settings the library turns into fleet.place
+// arguments changed (the synthetic snapshots record the fill reserve off).
+var snapPlaceVariants = []struct {
+	name     string
+	settings map[string]any
+}{
+	{"recorded", nil},
+	{"fill-64", map[string]any{"fill_reserve_kib_per_token": 64.0}},
+	{"fill-160", map[string]any{"fill_reserve_kib_per_token": 160.0}},
+	{"max-pool-2", map[string]any{"max_pool": 2.0}},
+	{"min-share-4000", map[string]any{"min_share_mib": 4000.0}},
+}
+
+// For each snapshot and settings variant: the Go plan of every kind: llama
+// profile (the replay, which reproduces the recorded plans), against a
+// script that asks fleet.place with the arguments the llama library's
+// place_args gives (R7.2). The fill reserve the library computes is also
+// compared with the Go plan's memory rows.
 func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
-	compared, kinds, skipped := 0, map[string]int{}, map[string]string{}
+	g, th := loadLib(t)
+	compared, kinds, skipped := map[string]int{}, map[string]int{}, map[string]string{}
+	fills := 0
 	for file, s := range readSnapshots(t) {
 		if len(s.Busy) > 0 {
 			skipped[file] = "busy when recorded (R7.6)"
 			continue
 		}
-		doc, err := config.ParseDocument(s.Config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg, err := config.Build(doc, config.Bootstrap{ModelsDir: "/models"}, config.Options{FileExists: func(string) bool { return true }})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var cases []placeCase
-		for _, name := range sortedKeys(s.Plans) {
-			var rec map[string]any
-			_ = json.Unmarshal(s.Plans[name], &rec)
-			c, skip := placeCaseOf(name, doc, cfg.Defaults, rec)
-			if skip != "" {
-				skipped[file+"/"+name] = skip
-				continue
-			}
-			cases = append(cases, c)
-		}
-		env, err := replay.New(s, replay.Options{Edit: func(d *config.Document) {
-			for _, c := range cases {
-				d.Profiles["place-"+c.profile] = &config.ProfileSpec{Kind: "script", Script: placeScript(c.call)}
-			}
-		}})
-		if err != nil {
-			t.Fatalf("%s: %v", file, err)
-		}
-		for _, c := range cases {
-			got, err := env.Plan("place-" + c.profile)
+		for _, v := range snapPlaceVariants {
+			doc, err := config.ParseDocument(s.Config)
 			if err != nil {
-				t.Fatalf("%s %s: %v", file, c.profile, err)
+				t.Fatal(err)
 			}
-			b, _ := json.Marshal(got)
-			m := placeLine.FindStringSubmatch(string(b))
-			if m == nil {
-				t.Fatalf("%s %s: no PLACE line in the script plan: %s", file, c.profile, b)
+			for k, val := range v.settings {
+				doc.Settings[k] = val
 			}
-			script := fmt.Sprintf("ok=%s reason=%s ids=%s budgets=%s", m[1], m[2], m[3], m[4])
-			if script != c.want {
-				t.Errorf("%s %s (%s): fleet.place(%s)\n  script %s\n  go     %s", file, c.profile, c.kind, c.call, script, c.want)
+			cfg, err := config.Build(doc, config.Bootstrap{ModelsDir: "/models"}, config.Options{FileExists: func(string) bool { return true }})
+			if err != nil {
+				t.Fatalf("%s %s: %v", file, v.name, err)
 			}
-			compared++
-			kinds[c.kind]++
+			calls := map[string]string{}
+			for _, name := range sortedKeys(s.Plans) {
+				p := cfg.Profiles[name]
+				if p == nil {
+					skipped[file+"/"+name] = "no profile"
+					continue
+				}
+				var rec map[string]any
+				_ = json.Unmarshal(s.Plans[name], &rec)
+				need, _ := rec["need_mib"].(float64) // the base need: the replay takes it from the recording
+				calls[name] = strconv.Itoa(int(need)) + ", " + libPlaceArgs(t, g, th, p, cfg)
+			}
+			env, err := replay.New(s, replay.Options{Edit: func(d *config.Document) {
+				for k, val := range v.settings {
+					d.Settings[k] = val
+				}
+				for name, call := range calls {
+					d.Profiles["place-"+name] = &config.ProfileSpec{Kind: "script", Script: placeScript(call)}
+				}
+			}})
+			if err != nil {
+				t.Fatalf("%s %s: %v", file, v.name, err)
+			}
+			for _, name := range sortedKeys(calls) {
+				goPlan, err := env.Plan(name)
+				if err != nil {
+					t.Fatalf("%s %s %s: %v", file, v.name, name, err)
+				}
+				c, skip := placeCaseOf(name, cfg.Profiles[name], goPlan, calls[name])
+				if skip != "" {
+					skipped[v.name+"/"+file+"/"+name] = skip
+					continue
+				}
+				if c.kind == "automatic" {
+					want := call(t, g, th, "fill_reserve_mib", profPlaceDict(cfg.Profiles[name]), clPlaceDict(cfg)).(int64)
+					for _, r := range choiceOf(goPlan).Memory {
+						if int64(r.Fill) != want {
+							t.Errorf("%s %s %s: node %s fill reserve: go %d, library %d", file, v.name, name, r.ID, r.Fill, want)
+						}
+						fills++
+					}
+				}
+				got, err := env.Plan("place-" + name)
+				if err != nil {
+					t.Fatalf("%s %s %s: %v", file, v.name, name, err)
+				}
+				b, _ := json.Marshal(got)
+				m := placeLine.FindStringSubmatch(string(b))
+				if m == nil {
+					t.Fatalf("%s %s %s: no PLACE line in the script plan: %s", file, v.name, name, b)
+				}
+				script := fmt.Sprintf("ok=%s reason=%s ids=%s budgets=%s", m[1], m[2], m[3], m[4])
+				if script != c.want {
+					t.Errorf("%s %s %s (%s): fleet.place(%s)\n  script %s\n  go     %s", file, v.name, name, c.kind, c.call, script, c.want)
+				}
+				compared[v.name]++
+				kinds[c.kind]++
+			}
+			env.Close()
 		}
-		env.Close()
 	}
-	t.Logf("%d placements compared: %v", compared, kinds)
+	t.Logf("placements compared by variant: %v, by kind: %v; fill rows compared: %d", compared, kinds, fills)
 	for _, k := range sortedKeys(skipped) {
 		t.Logf("skipped %s: %s", k, skipped[k])
 	}
-	// Pinned: the synthetic snapshots give 13 placements (3 forced, 10
-	// automatic) and nothing is skipped. A new snapshot, or a plan that
-	// stops being comparable, must change these on purpose. This is a
-	// self-consistency check on synthetic snapshots, not a reproduction of
-	// recorded live plans, until a live snapshot exists.
+	// Pinned: as recorded, the synthetic snapshots give 13 placements (3
+	// forced, 10 automatic), and every variant compares all 13; nothing is
+	// skipped. A new snapshot, or a plan that stops being comparable, must
+	// change these on purpose. This is a self-consistency check on synthetic
+	// snapshots, not a reproduction of recorded live plans, until a live
+	// snapshot exists.
 	wantSkipped := map[string]string{}
-	if compared != 13 || kinds["forced"] != 3 || kinds["automatic"] != 10 || !reflect.DeepEqual(skipped, wantSkipped) {
-		t.Fatalf("%d compared (%v), skipped %v: want 13 (3 forced, 10 automatic), skipped %v", compared, kinds, skipped, wantSkipped)
+	n := len(snapPlaceVariants)
+	if compared["recorded"] != 13 || kinds["forced"] != 3*n || kinds["automatic"] != 10*n || !reflect.DeepEqual(skipped, wantSkipped) {
+		t.Fatalf("compared %v (%v), skipped %v: want 13 per variant (3 forced, 10 automatic), skipped %v", compared, kinds, skipped, wantSkipped)
 	}
+	for _, v := range snapPlaceVariants {
+		if compared[v.name] != 13 {
+			t.Errorf("variant %s: %d compared, want 13", v.name, compared[v.name])
+		}
+	}
+	if fills == 0 {
+		t.Error("no fill reserve row compared")
+	}
+}
+
+// profPlaceDict is profDict with what place_args reads.
+func profPlaceDict(p *core.Profile) kv {
+	return profDict(*p).with("force_nodes", nonNilS(p.ForceNodes)).with("allow_tiers", nonNilI(p.AllowTiers)).with("max_nodes", p.MaxNodes)
+}
+
+// clPlaceDict is clDict with what place_args reads.
+func clPlaceDict(c *config.Config) kv {
+	d := c.Defaults
+	return clDict(c).with("max_pool", d.MaxPool).with("min_share_mib", d.MinShareMiB).with("fill_reserve_kib_per_token", d.FillReserveKiBPerToken)
+}
+
+// libPlaceArgs is the library's place_args for p as fleet.place keyword
+// arguments, sorted.
+func libPlaceArgs(t *testing.T, g starlark.StringDict, th *starlark.Thread, p *core.Profile, cfg *config.Config) string {
+	t.Helper()
+	v, err := starlark.Call(th, g["place_args"], starlark.Tuple{toStar(profPlaceDict(p)), toStar(clPlaceDict(cfg))}, nil)
+	if err != nil {
+		t.Fatalf("place_args: %v", err)
+	}
+	d, ok := v.(*starlark.Dict)
+	if !ok {
+		t.Fatalf("place_args: a %s, not a dict", v.Type())
+	}
+	var args []string
+	for _, k := range d.Keys() {
+		v, _, _ := d.Get(k)
+		args = append(args, fmt.Sprintf("%s = %s", string(k.(starlark.String)), v.String()))
+	}
+	sort.Strings(args)
+	return strings.Join(args, ", ")
 }
 
 type placeCase struct {
 	profile, kind, call, want string
 }
 
-// placeCaseOf (skip "" when there is one) is the fleet.place call for a kind: llama profile's recorded
-// plan, when the plan is a forced or a simple automatic one: the host runs
-// on the scheduler's machine or on a node of the placement, no stage
-// count was searched, no gate retry. The engine's tuned figures are passed
-// as the llama library will pass them (d: max_pool, min_share_mib,
-// device_overhead_mib); the fleet's rules are core's. want is the Go
-// answer in the PLACE line's terms.
-func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[string]any) (placeCase, string) {
-	spec := doc.Profiles[name]
-	if spec == nil {
-		return placeCase{}, "no profile spec"
-	}
+// placeCaseOf (skip "" when there is one) is the fleet.place call for a
+// kind: llama profile's Go plan (call: its need and the library's
+// arguments), when the need is measured and the answer is one fleet.place
+// gives. want is the Go answer in the PLACE line's terms.
+func placeCaseOf(name string, p *core.Profile, rec map[string]any, call string) (placeCase, string) {
 	c := choiceOf(rec)
-	var args []string
-	need, _ := rec["need_mib"].(float64)
-	args = append(args, strconv.Itoa(int(need)))
 	if measured, _ := rec["measured"].(bool); !measured {
 		return placeCase{}, "an estimated need (R6's facts, R7.1)"
 	}
-	kind := "automatic"
-	args = append(args, fmt.Sprintf("min_share_mib = %d", d.MinShareMiB))
-	if len(spec.AllowTiers) > 0 {
-		var ts []string
-		for _, t := range spec.AllowTiers {
-			ts = append(ts, strconv.Itoa(t))
-		}
-		args = append(args, "tiers = "+starList(ts))
+	if need, _ := rec["need_mib"].(float64); !strings.HasPrefix(call, strconv.Itoa(int(need))+", ") {
+		return placeCase{}, fmt.Sprintf("the Go plan's need %v is not the recorded one", need)
 	}
-	if len(spec.ForceNodes) > 0 {
-		// forced: no fit check, the order given; tiers and min_share
-		// still decide which forced nodes are usable
+	kind := "automatic"
+	if len(p.ForceNodes) > 0 {
 		kind = "forced"
-		args = append(args, "nodes = "+starList(spec.ForceNodes))
-	} else {
-		// a measured need contains the per-node cost: no per_node_mib
-		fill := 0
-		for _, r := range c.Memory {
-			fill = max(fill, r.Fill)
-		}
-		if fill > 0 {
-			args = append(args, fmt.Sprintf("reserve_mib = %d", fill))
-		}
-		limit := max(d.MaxPool, 1)
-		if spec.MaxNodes != nil && *spec.MaxNodes > 0 && *spec.MaxNodes < limit {
-			limit = *spec.MaxNodes
-		}
-		args = append(args, fmt.Sprintf("max_nodes = %d", limit))
 	}
 	want := ""
 	switch {
@@ -318,7 +378,7 @@ func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[s
 		}
 		want = fmt.Sprintf("ok=False reason=%s ids=- budgets=-", r)
 	}
-	return placeCase{profile: name, kind: kind, call: strings.Join(args, ", "), want: want}, ""
+	return placeCase{profile: name, kind: kind, call: call, want: want}, ""
 }
 
 // refusalWord is fleet.place's reason for a Go plan's refusal text.

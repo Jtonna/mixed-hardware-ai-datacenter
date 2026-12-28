@@ -175,7 +175,7 @@ func TestR5_HostTermAndCheckpointWarningsMatchGo(t *testing.T) {
 					lib.call(t, &out, "host_memory_term", prof, cl, ckD, row, true)
 					return out.CountedMiB
 				}
-				row := map[string]any{} // the stored row as measured() gives it
+				row := map[string]any{} // the stored row as fleet.measured() gives it
 				check(where+" before any load", "host term", goTerm(), libTerm(row))
 				for i, ld := range loads {
 					termBefore := goTerm()

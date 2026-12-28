@@ -117,7 +117,7 @@ func (h *probeHost) FileSize(rel string) (int64, bool) {
 type runHost struct {
 	nodes  []script.NodeFacts
 	shared script.Host
-	// measures are the rows measured() reads, reads records them
+	// measures are the rows fleet.measured() reads, reads records them
 	// (measure.go); nil: none, not recorded.
 	measures measureSnap
 	reads    *readLog

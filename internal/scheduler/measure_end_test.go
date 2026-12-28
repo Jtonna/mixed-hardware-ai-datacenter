@@ -38,7 +38,7 @@ def on_end(lines, need, info):
 
 def plan(req, fleet):
     e = engine("fake")
-    m = measured("end-k", "a", e)
+    m = fleet.measured("end-k", "a", e)
     r = role("a", e, program = "serve", args = ["--port", PORT], env = {"API_KEY": KEY},
              needs = mem(device_mib = 4000, ram_mib = 100 + 2 * m.get("reduced_end", {}).get("largest", 0)), name = "serve")
     return plan([r], api = "chat", log_match = ["^ckpt =", "^x ="], measure_key = "end-k", reduce_args = {"cell": 50})

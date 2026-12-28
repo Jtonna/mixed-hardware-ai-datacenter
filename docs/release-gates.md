@@ -66,6 +66,8 @@ The twin tool's `capture-proc.sh` must run under sh, bash, busybox alone, mawk a
 
 **The older scheduler on the new usage.db.** No CI runs it, so a release runs it by hand: `scripts/usage-older-check.sh <ref>`, with `<ref>` the commit of the release this one replaces (not `origin/main` once the candidate is merged), or `OLDER_TREE=<dir>` for a checkout of it. It builds that scheduler and runs `TestOlderSchedulerServesOnNewUsageDB`: the older build starts on a usage.db this build wrote, lists its rows, serves a request and records it, and this build then reads both rows. It must print PASS; the gate record names the ref ([script profiles](script-profiles.md), "Older schedulers").
 
+**The older scheduler on the new scheduler.db.** The same, for the scheduler database: `scripts/scheduler-db-older-check.sh <ref>` (or `OLDER_TREE=<dir>`) runs `TestOlderSchedulerServesOnNewSchedulerDB`. This build serves script profiles that write measurements (a twin made from the llama package's `single.star` among them), so the file holds `script_measurements` with rows and the stored configuration holds those scripts; the older build starts on that file and configuration without an import, stays healthy, serves a plain script and the twin, and refuses a script that passes the new `plan()` keywords without testing for them with a clean 503; this build then reads its rows back. It must print PASS; the gate record names the ref.
+
 Each program has `--help` and a `--dry-run` that starts nothing. `go test ./cmd/potluck-gate` checks them all in about 30 seconds:
 - the crash test and the plan comparison run against a fake build that loses writes or changes plans;
 - the same two run against the real scheduler with a fake fleet;

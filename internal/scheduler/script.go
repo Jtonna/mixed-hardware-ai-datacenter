@@ -198,7 +198,7 @@ type (
 		src     string
 		req     script.Request
 		nodes   []script.NodeFacts
-		// measures are the rows measured() reads (measure.go)
+		// measures are the rows fleet.measured() reads (measure.go)
 		measures measureSnap
 	}
 	evScriptPlanned struct {

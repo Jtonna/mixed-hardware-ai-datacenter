@@ -208,8 +208,14 @@ def plan(req, fleet):
     key = measure_key(prof, pl, cl, model.size_mib, hosted_args(fleet, prof, cl, pl, model)[0])
 
     # device_mib with nothing measured; what was measured changes it as
-    # the Go reservation changes
-    m = measured(key, n, e)
+    # the Go reservation changes. A scheduler before measurements (R5) has
+    # no fleet.measured: there the twin plans from its options alone and
+    # passes none of the plan's measurement keywords, so going back to it
+    # needs no change of the twin's source.
+    measures = hasattr(fleet, "measured")
+    m = {}
+    if measures:
+        m = fleet.measured(key, n, e)
     ck = checkpoint_of(opts)
     buffers = _int(opts, "buffers_mib", 0)
     placement = log_placement([{"node": n.id, "endpoint": "", "buffers_mib": buffers,
@@ -236,6 +242,8 @@ def plan(req, fleet):
     # profile's with requests_live_timings off: sent as they came
     # (REQUEST_DEFAULTS is empty), the same figures read. For timings on
     # every event, pass request_defaults = LIVE_TIMINGS instead.
+    kw = {}
+    if measures:
+        kw = {"log_match": LOG_MATCH, "measure_key": key, "reduce_args": args}
     return plan(roles, api = "chat", ready_timeout_s = timeout,
-                request_defaults = REQUEST_DEFAULTS, usage = USAGE,
-                log_match = LOG_MATCH, measure_key = key, reduce_args = args)
+                request_defaults = REQUEST_DEFAULTS, usage = USAGE, **kw)

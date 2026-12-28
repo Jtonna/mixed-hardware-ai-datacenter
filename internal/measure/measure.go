@@ -1,6 +1,6 @@
 // Package measure keeps what the scheduler measured about the processes of
 // script profiles, in the scheduler database, so that a profile script can
-// read it back (measured(key, node, engine)) and the figures survive a
+// read it back (fleet.measured(key, node, engine)) and the figures survive a
 // restart.
 //
 // A row is keyed by the plan's measure key (chosen by the script, or

@@ -45,7 +45,7 @@ const MaxNeedRoles = 64
 // ReduceInfo is what a reducer is told beside its lines and need: its
 // optional third parameter, info, a frozen dict
 //
-//	{"lines_dropped": n, "args": {...}, "prior": <the row as measured() gives it>,
+//	{"lines_dropped": n, "args": {...}, "prior": <the row as fleet.measured() gives it>,
 //	 "roles": [{"name": ..., "node": ..., "addr": "host:port", "device_mib": n, "ram_mib": n}, ...],
 //	 "serving": bool}
 type ReduceInfo struct {

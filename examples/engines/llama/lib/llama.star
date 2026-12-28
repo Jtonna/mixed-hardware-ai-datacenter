@@ -932,7 +932,7 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
 # (its needs may raise the serving instance's reservation) and when it ends;
 # what they return at ready and at the end is stored with the launch's
 # measurements, and
-# measured(key, node, engine) reads it back on the next plan. A profile
+# fleet.measured(key, node, engine) reads it back on the next plan. A profile
 # script binds them at the top level:
 #
 #     load("@llama//llama.star", "LOG_MATCH", "learned_need", "load_log_on_ready", "load_log_on_end")
@@ -1247,7 +1247,7 @@ def _ceil_mib(f):
         i += 1
     return max(i, 0)
 
-# ---- reading a measured() row: anything unexpected is "nothing" ----
+# ---- reading a fleet.measured() row: anything unexpected is "nothing" ----
 
 def _dict(v):
     if type(v) == "dict":
@@ -1450,7 +1450,7 @@ def learned_needs(stated, rows, log_row, args, peaks):
       stated   {node: MiB}: the plan's figure there before anything was
                measured (the Go plan's reserved total: projection, host
                buffers, fill reserve)
-      rows     {node: measured() row of the role there} ({} when none)
+      rows     {node: fleet.measured() row of the role there} ({} when none)
       log_row  the row whose reduced holds the load log (the role running
                llama-server)
       args     the plan's reduce_args (its "placement", log_placement)
@@ -1589,7 +1589,7 @@ def measure_key(prof, pl, cl = None, model_mib = 0, argv = None):
 #     on_end = load_log_on_end
 #
 # with plan(..., reduce_args = {"ckpt": ck, "parallel": slots}) and plans
-# the term with host_memory_term(prof, cl, ck, measured(...), True).
+# the term with host_memory_term(prof, cl, ck, fleet.measured(...), True).
 #
 # ck is the model's checkpoint as the Go plan check shows it
 # (host_memory): {"family": "recurrent" | "windowed" | "" (none),
@@ -1694,7 +1694,7 @@ def host_memory_term(prof, cl, ck, m, on_node):
     checkpoint) plus its prompt cache, and whether it is counted (cl
     count_host_memory, or the profile's own --ctx-checkpoints or
     --cache-ram). A size unknown to the Go code is the largest checkpoint
-    measured (m: a measured() row whose reduced_end came from
+    measured (m: a fleet.measured() row whose reduced_end came from
     load_log_on_end), 0 until one is. counted_mib is what the host node's
     reservation adds (0 when not counted)."""
     if _opt(ck, "family", "") == "":

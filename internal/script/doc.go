@@ -199,15 +199,19 @@
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
 //
-//	measured(key, node, engine_value) -> dict
+//	fleet.measured(key, node, engine_value) -> dict
 //	    What the scheduler measured for key on node (a node value, id or
 //	    name) with that engine build; {} when nothing was. See
-//	    Measurements. A frozen dict; one run sees one snapshot.
+//	    Measurements. A frozen dict; one run sees one snapshot. It is on
+//	    fleet, not a global: a scheduler before R5 refuses a configuration
+//	    whose script names an unknown global (and a stored one makes it
+//	    serve nothing), while hasattr(fleet, "measured") is False there,
+//	    so a script that tests it runs on both.
 //
 // # Measurements
 //
 // The scheduler keeps one record per (key, node, engine, build) and hands
-// it back through measured(). The key is plan(measure_key=) or, without
+// it back through fleet.measured(). The key is plan(measure_key=) or, without
 // one, "profile:<profile name>"; a script may not choose a key that starts
 // with "profile:". The default follows the profile's name: a profile that
 // will be renamed (a twin that swaps names with the profile it replaces),

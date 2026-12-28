@@ -354,7 +354,7 @@ def plan(req, fleet):
     e = engine("llama")
     n = fleet.node("gpu-node-1")
     args = {"placement": log_placement([{"node": n.id, "endpoint": "", "buffers_mib": 7000}], n.id)}
-    m = measured("my-model", n, e)
+    m = fleet.measured("my-model", n, e)
     need = mem(device_mib = learned_need(7812, m, args, peaks_in_use(CL)))
     ...
     return plan(roles, api = "chat", log_match = LOG_MATCH, measure_key = "my-model", reduce_args = args)

@@ -48,7 +48,7 @@ def plan(req, fleet):
     stated = int(o["stated_a"])
     pl = log_placement([{"node": "a", "endpoint": "", "buffers_mib": int(o["buffers_a"])}], "a")
     args = {"placement": pl, "ckpt": CK, "parallel": 1, "live": live_args("host", stated, PROF, CL, False)}
-    m = measured("twin-live", "a", e)
+    m = fleet.measured("twin-live", "a", e)
     need = learned_need(stated + host_memory_raise_mib(PROF, CL, CK, m), m, args, False)
     r = role("a", e, program = "serve", name = "host", serves = True, args = ["--port", PORT], env = {"API_KEY": KEY},
              needs = mem(device_mib = need))

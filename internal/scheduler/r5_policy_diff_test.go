@@ -264,7 +264,7 @@ def plan(req, fleet):
     args = {"placement": pl}
     rows = {}
     for n in nodes:
-        rows[n] = measured("twin-k", n, e)
+        rows[n] = fleet.measured("twin-k", n, e)
     needs = learned_needs({n: int(o["stated_" + n]) for n in nodes}, rows, rows[host], args,
                           peaks_in_use({"fill_reserve_kib_per_token": int(o["fill_reserve_kib_per_token"])}))
     roles = []

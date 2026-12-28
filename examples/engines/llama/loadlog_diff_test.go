@@ -323,7 +323,7 @@ on_ready = load_log_on_ready
 
 def plan(req, fleet):
     e = engine("llama")
-    m = measured("t", "n1", e)
+    m = fleet.measured("t", "n1", e)
     r = role("n1", e, program = "llama-server", args = ["--port", PORT], needs = mem(device_mib = learned_need(4000, m)))
     return plan([r], api = "chat", log_match = LOG_MATCH, measure_key = "t")
 `

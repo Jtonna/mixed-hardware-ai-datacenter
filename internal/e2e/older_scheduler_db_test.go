@@ -1,0 +1,237 @@
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
+)
+
+// measuringScript is a profile script that uses what R5 adds to scripts,
+// as a twin made from the llama package's single.star does: the on_ready
+// and on_end reducers, fleet.measured() and plan(log_match=, measure_key=,
+// reduce_args=), the last two only when hasattr(fleet, "measured").
+const measuringScript = `
+    script: |
+      def on_ready(lines, need, info):
+          return {"lines": len(lines)}
+      def on_end(lines, need, info):
+          return {"end_lines": len(lines)}
+      def plan(req, fleet):
+          e = engine("toy")
+          n = fleet.node("ps5-a")
+          m, kw = {}, {}
+          if hasattr(fleet, "measured"):
+              m = fleet.measured("older-check", n, e)
+              kw = {"log_match": ["."], "measure_key": "older-check", "reduce_args": {"a": 1}}
+          r = role(n, e, program = "toy-server",
+                   args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
+                   needs = mem(device_mib = 4000 + len(m.get("kills", []))))
+          return plan([r], api = "chat", ready_timeout_s = 30, **kw)
+`
+
+// unguardedScript passes plan(log_match=) without testing for it.
+const unguardedScript = `
+    script: |
+      def plan(req, fleet):
+          e = engine("toy")
+          r = role(fleet.node("ps5-a"), e, program = "toy-server",
+                   args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
+                   needs = mem(device_mib = 4000))
+          return plan([r], api = "chat", ready_timeout_s = 30, log_match = ["."])
+`
+
+// singleTwin is a twin made from the llama package's profiles/single.star,
+// as this build ships it.
+func singleTwin(t *testing.T) string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join(moduleRoot(), "examples", "engines", "llama", "profiles", "single.star"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("  twin:\n    kind: script\n    options:\n      model: twin.gguf\n      ctx: \"4096\"\n      build: b1\n" +
+		"      node: ps5-a\n      device_mib: \"3000\"\n      ready_timeout_s: \"60\"\n    script: |\n")
+	for _, l := range strings.Split(strings.TrimRight(string(src), "\n"), "\n") {
+		if l == "" {
+			b.WriteString("\n")
+			continue
+		}
+		b.WriteString("      " + l + "\n")
+	}
+	return b.String()
+}
+
+// TestOlderSchedulerServesOnNewSchedulerDB: going back from this build to the
+// previous scheduler (an llm-scheduler built from the last release's code,
+// in POTLUCK_OLDER_SCHEDULER; scripts/scheduler-db-older-check.sh builds it
+// from a git ref).
+//
+//  1. This build serves a measuring script profile, so scheduler.db holds
+//     script_measurements and script_measure_migrations with a row, and the
+//     stored configuration holds the measuring scripts.
+//  2. The older scheduler starts on that file and that configuration (no
+//     import) and serves: a plain script, a twin made from this build's
+//     single.star, and a measuring script that tests hasattr(fleet,
+//     "measured") as single.star does. A script that
+//     passes plan(log_match=) without testing gets a clean 503 naming the
+//     keyword, and the scheduler stays healthy.
+//  3. This build reads its row back.
+//
+// A migration of this build that the older code cannot live with (a table
+// or ledger it owns changed, a newer version of its own ledger), or a new
+// global a stored script names (the older one refuses the whole stored
+// configuration and serves nothing), fails it.
+func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
+	older := os.Getenv("POTLUCK_OLDER_SCHEDULER")
+	if older == "" {
+		t.Skip("POTLUCK_OLDER_SCHEDULER is not set: run scripts/scheduler-db-older-check.sh")
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nodes := []map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}
+	plain := "  toy-plain:\n    kind: script\n" + toyScript("ps5-a", "chat", 4000)
+	measuring := "  toy-r5:\n    kind: script\n" + measuringScript +
+		"  toy-unguarded:\n    kind: script\n" + unguardedScript + singleTwin(t)
+	// one node: each profile is unloaded before the next is asked for
+	chat := func(c *scriptCluster, model string) (int, string) {
+		for _, r := range c.running() {
+			c.post("/api/unload", fmt.Sprintf(`{"model":%q}`, r.Model))
+		}
+		c.waitFor("the node free", 20*time.Second, func() bool { return len(c.running()) == 0 })
+		return c.post("/v1/chat/completions", `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`)
+	}
+
+	// 1. this build writes a measurement row
+	c := startScriptClusterIn(t, plain+measuring, nodes, dataDir, false)
+	if status, body := chat(c, "toy-r5"); status != 200 {
+		t.Fatalf("this build did not serve the measuring profile: %d %s", status, body)
+	}
+	if status, body := chat(c, "twin"); status != 200 {
+		t.Fatalf("this build did not serve the single.star twin: %d %s", status, body)
+	}
+	rowsOf := func(c *scriptCluster, key string) int {
+		_, b := c.get("/api/measurements?key=" + key)
+		var doc struct {
+			Measurements []map[string]any `json:"measurements"`
+		}
+		if json.Unmarshal([]byte(b), &doc) != nil {
+			return -1
+		}
+		return len(doc.Measurements)
+	}
+	c.waitFor("this build's measurement rows", 15*time.Second, func() bool {
+		_, b := c.get("/api/measurements")
+		return rowsOf(c, "older-check") == 1 && strings.Contains(b, `"key":"llama/twin.gguf/c4096/`)
+	})
+	stopCluster(t, c.cluster)
+
+	// 2. the older scheduler starts on the file and serves
+	saved := schedBin
+	schedBin = older
+	oc := startScriptClusterIn(t, plain+measuring, nodes, dataDir, true) // on the configuration this build stored
+	schedBin = saved
+	if status, body := chat(oc, "toy-plain"); status != 200 {
+		t.Fatalf("the older scheduler did not serve on this build's scheduler.db: %d %s", status, body)
+	}
+	if status, body := chat(oc, "twin"); status != 200 {
+		t.Fatalf("the older scheduler did not serve the single.star twin: %d %s", status, body)
+	}
+	if status, body := chat(oc, "toy-r5"); status != 200 {
+		t.Fatalf("the older scheduler did not serve the measuring script that tests for fleet.measured: %d %s", status, body)
+	}
+	status, body := chat(oc, "toy-unguarded")
+	if status != 503 || !strings.Contains(body, "log_match") {
+		t.Fatalf("the older scheduler's answer to a script passing plan(log_match=): %d %s; want a 503 that names log_match", status, body)
+	}
+	refusal := body
+	if status, body := oc.get("/api/health"); status != 200 {
+		t.Fatalf("the older scheduler is not healthy after the refusal: %d %s", status, body)
+	}
+	stopCluster(t, oc.cluster)
+
+	// 3. this build reads its row back
+	st, err := bench.OpenShared(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ms, err := measure.Open(st)
+	if err != nil {
+		t.Fatalf("this build's measurement store after the older scheduler: %v", err)
+	}
+	rows, skipped, err := ms.All()
+	if err != nil || len(skipped) != 0 || len(rows) != 2 {
+		t.Fatalf("rows after the older scheduler: %+v skipped %v err %v", rows, skipped, err)
+	}
+	t.Logf("older scheduler %s: started on this build's scheduler.db, served toy-plain, the single.star twin and toy-r5, refused toy-unguarded (%s); this build read its row back",
+		older, strings.TrimSpace(refusal))
+}
+
+// startScriptClusterIn is startScriptCluster with the scheduler's data
+// directory given, so two schedulers can run on one file in turn.
+func startScriptClusterIn(t *testing.T, profiles string, nodes []map[string]any, dataDir string, keepConfig bool) *scriptCluster {
+	t.Helper()
+	store := engineStore(t) // toy b1
+	lib, err := os.ReadFile(filepath.Join(moduleRoot(), "examples", "engines", "llama", "lib", "llama.star"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "llama", Build: "b1",
+		Platforms: map[string]map[string][]byte{scriptPlatform: {"llama-server": []byte("a program"), "rpc-server": []byte("a program")}},
+		Lib:       map[string][]byte{"llama.star": lib}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enginestore.Open(store).Import(src); err != nil {
+		t.Fatal(err)
+	}
+	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
+		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b",
+		Folders: map[string]map[string][]byte{
+			"agent":        {"potluck-agent-linux-amd64": []byte("agent")},
+			scriptPlatform: {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
+		}})
+	c := startCluster(t, options{
+		defaults: "  membership: agents\n",
+		topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n",
+		args:     []string{"--programs-dir", programs},
+		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
+			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store},
+		profiles:   profiles,
+		ggufModels: true,
+		keepConfig: keepConfig,
+	})
+	sc := &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}
+	sc.startFakeAgents(nodes)
+	return sc
+}
+
+// stopCluster stops c's scheduler as the cluster's cleanup does, so it
+// closes its database before another scheduler opens it.
+func stopCluster(t *testing.T, c *cluster) {
+	t.Helper()
+	if err := interrupt(c.cmd); err != nil {
+		killTree(c.cmd)
+	}
+	select {
+	case <-c.done:
+	case <-time.After(15 * time.Second):
+		killTree(c.cmd)
+		<-c.done
+	}
+}

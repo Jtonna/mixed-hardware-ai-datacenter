@@ -10,7 +10,7 @@ import (
 )
 
 // Measurements: what the scheduler measured about earlier launches, read
-// back by a script with measured(key, node, engine), and the two plan()
+// back by a script with fleet.measured(key, node, engine), and the two plan()
 // arguments that make it measure: measure_key and log_match. The scheduler
 // keeps the rows (internal/measure); the runtime only asks the host.
 
@@ -40,9 +40,7 @@ var measureKeyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/=+-]{0,199}$`)
 // on_ready(lines, need), defined in the script or loaded from a library.
 const ReducerName = "on_ready"
 
-func init() { predeclaredNames["measured"] = true }
-
-// measured(key, node, engine) is the row as a frozen dict, {} when none.
+// fleet.measured(key, node, engine) is the row as a frozen dict, {} when none.
 func (r *run) measured(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var key string
 	var nodeV starlark.Value
@@ -51,20 +49,20 @@ func (r *run) measured(thread *starlark.Thread, b *starlark.Builtin, args starla
 		return nil, invalidf("%v", err)
 	}
 	if !measureKeyRE.MatchString(key) {
-		return nil, invalidf("measured: bad key %q (1 to 200 of A-Z a-z 0-9 . _ : / = + -, starting with a letter or digit)", key)
+		return nil, invalidf("fleet.measured: bad key %q (1 to 200 of A-Z a-z 0-9 . _ : / = + -, starting with a letter or digit)", key)
 	}
 	var node, platform string
 	switch n := nodeV.(type) {
 	case *nodeValue:
 		node, platform = n.f.ID, n.f.Platform
 	case starlark.String:
-		nv, err := r.lookupNode("measured", string(n))
+		nv, err := r.lookupNode("fleet.measured", string(n))
 		if err != nil {
 			return nil, err
 		}
 		node, platform = nv.f.ID, nv.f.Platform
 	default:
-		return nil, invalidf("measured: node must be a node or a node id or name, got %s", nodeV.Type())
+		return nil, invalidf("fleet.measured: node must be a node or a node id or name, got %s", nodeV.Type())
 	}
 	digest := ev.e.DigestFor(platform)
 	memo := strings.Join([]string{key, node, ev.e.Name, digest}, "\x00")
@@ -79,10 +77,10 @@ func (r *run) measured(thread *starlark.Thread, b *starlark.Builtin, args starla
 	if len(doc) > 0 {
 		var err error
 		if v, err = starlark.Call(thread, r.decode, starlark.Tuple{starlark.String(doc)}, nil); err != nil {
-			return nil, fmt.Errorf("measured: the stored row is not JSON: %v", err)
+			return nil, fmt.Errorf("fleet.measured: the stored row is not JSON: %v", err)
 		}
 		if _, ok := v.(*starlark.Dict); !ok {
-			return nil, fmt.Errorf("measured: the stored row is a %s, not a dict", v.Type())
+			return nil, fmt.Errorf("fleet.measured: the stored row is a %s, not a dict", v.Type())
 		}
 	}
 	v.Freeze()

@@ -29,7 +29,7 @@ import (
 // instance ends (the peak its node gave up). Every change is queued in the
 // needs outbox (needOp.measure) for the store and gets a new revision.
 //
-// A script reads rows with measured(); its run records which rows it read
+// A script reads rows with fleet.measured(); its run records which rows it read
 // and at which revision (runHost.Measured). A waiting entry whose last
 // plan read a row that has changed since is planned again at the next pass
 // (scriptPlan sees its plan as old), so a plan that depends on a figure
@@ -65,7 +65,7 @@ type measureSnap map[measure.ID]measureEntry
 // measureReads are the rows a run read, at their revision (0: no row).
 type measureReads map[measure.ID]uint64
 
-// readLog collects a run's reads; measured() may be called from the run's
+// readLog collects a run's reads; fleet.measured() may be called from the run's
 // goroutine only, but the log is read after the run on another.
 type readLog struct {
 	mu sync.Mutex
@@ -274,7 +274,7 @@ func (c *schedCore) scriptMeasureReady(in *inst) {
 }
 
 // reduceInfo is the info a reducer of in is given: the lines dropped, the
-// plan's reduce_args, the row as it was (as measured() gives it) and the
+// plan's reduce_args, the row as it was (as fleet.measured() gives it) and the
 // roles with their addresses and the needs they are reserved at.
 func reduceInfo(in *inst, row measure.Row, dropped int) script.ReduceInfo {
 	roles := make([]script.ReduceRole, 0, len(in.script.plan.Roles))

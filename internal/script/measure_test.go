@@ -29,7 +29,7 @@ func planWith(body, extra string) string {
 	return `
 def plan(req, fleet):
     e = engine("llama")
-    m = measured("k", fleet.node("big"), e)
+    m = fleet.measured("k", fleet.node("big"), e)
 ` + body + `
     r = role("n1", e, program = "server", args = ["--port", PORT], needs = mem(device_mib = dev))
     return plan([r], api = "chat"` + extra + `)
@@ -63,7 +63,7 @@ func TestMeasured_RowAndNoRow(t *testing.T) {
 // The result is frozen and read once per run.
 func TestMeasured_FrozenAndMemoized(t *testing.T) {
 	h := &measuringHost{fakeHost: newHost(), rows: map[string]string{"k|n1|llama|build:b100": `{"peak_mib": 1}`}}
-	_, err := Run(context.Background(), planWith(`    m2 = measured("k", "n1", e)
+	_, err := Run(context.Background(), planWith(`    m2 = fleet.measured("k", "n1", e)
     dev = 1
     m2["peak_mib"] = 2`, ""), Request{}, h, Limits{})
 	var se *Error
@@ -74,11 +74,11 @@ func TestMeasured_FrozenAndMemoized(t *testing.T) {
 
 func TestMeasured_BadArguments(t *testing.T) {
 	for _, c := range []struct{ call, want string }{
-		{`measured("", "n1", e)`, "bad key"},
-		{`measured("a b", "n1", e)`, "bad key"},
-		{`measured("k", "nope", e)`, `no node "nope"`},
-		{`measured("k", 3, e)`, "node must be"},
-		{`measured("k", "n1")`, "missing argument for engine"},
+		{`fleet.measured("", "n1", e)`, "bad key"},
+		{`fleet.measured("a b", "n1", e)`, "bad key"},
+		{`fleet.measured("k", "nope", e)`, `no node "nope"`},
+		{`fleet.measured("k", 3, e)`, "node must be"},
+		{`fleet.measured("k", "n1")`, "missing argument for engine"},
 	} {
 		src := `
 def plan(req, fleet):

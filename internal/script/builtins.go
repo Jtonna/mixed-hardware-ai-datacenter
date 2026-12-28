@@ -73,6 +73,9 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+		// on fleet, not a global, so a script can test for it
+		// (hasattr(fleet, "measured")) and run on an older scheduler too
+		"measured": starlark.NewBuiltin("fleet.measured", r.measured), // measure.go
 	})
 	fleet.Freeze()
 	r.fleet = fleet
@@ -92,7 +95,6 @@ func newRun(ctx context.Context, h Host) *run {
 		"plan":            starlark.NewBuiltin("plan", r.plan),
 		"fail":            starlark.NewBuiltin("fail", fail),
 		"engine_settings": starlark.NewBuiltin("engine_settings", r.engineSettings),
-		"measured":        starlark.NewBuiltin("measured", r.measured), // measure.go
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)

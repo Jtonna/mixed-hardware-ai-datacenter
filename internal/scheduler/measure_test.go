@@ -51,7 +51,7 @@ def learned(stated, m):
 
 def plan(req, fleet):
     e = engine("fake")
-    m = measured("fake-k", "a", e)
+    m = fleet.measured("fake-k", "a", e)
     r = role("a", e, program = "serve", args = ["--port", PORT], env = {"API_KEY": KEY},
              needs = mem(device_mib = learned(4000, m), ram_mib = 500), name = "serve")
     return plan([r], api = "chat", log_match = ["^x ="], measure_key = "fake-k")

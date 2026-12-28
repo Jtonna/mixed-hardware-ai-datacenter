@@ -259,10 +259,10 @@ func (l *LocalLaunch) Prepare() error {
 // offWords says why no launch may run here at all ("" when some may).
 func (l *LocalLaunch) offWords() string {
 	switch {
+	case l != nil && l.Off != "": // first: a malformed list must not read as an empty one
+		return "local launches are off: " + l.Off
 	case l == nil || len(l.Allowed) == 0:
 		return fmt.Sprintf("local launches are off: no engine build is allowed on the scheduler's machine; see %s (%s)", LocalDocs, EnvLocalEngines)
-	case l.Off != "":
-		return "local launches are off: " + l.Off
 	}
 	return ""
 }

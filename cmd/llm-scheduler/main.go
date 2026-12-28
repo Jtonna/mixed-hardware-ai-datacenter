@@ -461,7 +461,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
 	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	if pl != nil { // script roles on the scheduler's machine come with agents only
-		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, "local-launch"), so.Scripts.Sandbox.UID, log)
+		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, "local-launch"), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log)
 	}
 	sched, err = scheduler.New(cfg, so)
 	if err == nil {

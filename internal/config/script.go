@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"sort"
 	"strconv"
 
@@ -72,6 +73,7 @@ func validateScript(p *core.Profile, r *ProfileSpec, pf func(field, format strin
 	if _, err := scriptOptions(r.Options); err != nil {
 		pf("options", "%v", err)
 	}
+	validateEnginePins(r.Engines, pf)
 	if r.Engine != "" {
 		pf("engine", "is not used by kind: script (the script names its engines)")
 	}
@@ -90,6 +92,26 @@ func validateScript(p *core.Profile, r *ProfileSpec, pf func(field, format strin
 	for _, f := range notHere {
 		if f.set {
 			pf(f.field, "is not used by kind: script (the script's plan says it: needs, ready_timeout_s, nodes)")
+		}
+	}
+}
+
+// validateEnginePins checks the shape of a script profile's engines pins:
+// engine and build names as the engine store spells them. Whether the store
+// holds the build is not checked: it may change after the write, and a
+// missing build fails the profile's plan with the script runtime's message.
+func validateEnginePins(pins map[string]string, pf func(field, format string, a ...any)) {
+	names := make([]string, 0, len(pins))
+	for e := range pins {
+		names = append(names, e)
+	}
+	sort.Strings(names)
+	for _, e := range names {
+		switch b := pins[e]; {
+		case !enginestore.ValidName(e):
+			pf("engines", "%q is not an engine name (lower-case letters, digits, '.', '_' and '-', at most 64)", e)
+		case !enginestore.ValidName(b):
+			pf("engines", "%s: %q is not a build name (lower-case letters, digits, '.', '_' and '-', at most 64)", e, b)
 		}
 	}
 }

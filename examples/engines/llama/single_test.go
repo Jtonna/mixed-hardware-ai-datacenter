@@ -77,8 +77,53 @@ func singleFleet() (core.Placement, []agentrender.Node, []script.NodeFacts, map[
 
 func runSingle(t *testing.T, src string, opts map[string]string, facts []script.NodeFacts) (script.Plan, error) {
 	t.Helper()
-	return script.Run(context.Background(), src, script.Request{Profile: "twin", Model: "twin", Options: opts},
+	return runSinglePinned(t, src, opts, facts, nil)
+}
+
+func runSinglePinned(t *testing.T, src string, opts map[string]string, facts []script.NodeFacts, pins map[string]string) (script.Plan, error) {
+	t.Helper()
+	return script.Run(context.Background(), src, script.Request{Profile: "twin", Model: "twin", Options: opts, Engines: pins},
 		&scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+}
+
+// The build comes from the profile's engines pin (the way for new twins),
+// or from the build option (twins made before pins), or both when they
+// agree; a build option that disagrees with the pin is refused.
+func TestSingleBuildFromThePin(t *testing.T) {
+	p := twinProfile(t)
+	_, _, facts, _ := singleFleet()
+	pinned := map[string]string{"llama": "b1"}
+	for _, c := range []struct {
+		name   string
+		option string // "": no build option
+		pins   map[string]string
+		says   string // "": plans with build b1
+	}{
+		{"pin only", "", pinned, ""},
+		{"build option only", "b1", nil, ""},
+		{"both, equal", "b1", pinned, ""},
+		{"neither: refused, never the active build", "", nil, "pin the llama build: engines: {llama: <build>} in the profile (or the old build option)"},
+		{"both, unequal", "b2", pinned, `build "b2" of engine "llama" is not the build the profile pins`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opts := singleOptions(p, 6841)
+			delete(opts, "build")
+			if c.option != "" {
+				opts["build"] = c.option
+			}
+			pl, err := runSinglePinned(t, singleScript(t, nil), opts, facts, c.pins)
+			switch {
+			case c.says != "":
+				if err == nil || !strings.Contains(err.Error(), c.says) {
+					t.Fatalf("got %v, want a refusal saying %q", err, c.says)
+				}
+			case err != nil:
+				t.Fatal(err)
+			case pl.Roles[0].Build != "b1":
+				t.Fatalf("build %s", pl.Roles[0].Build)
+			}
+		})
+	}
 }
 
 func TestSingleMatchesGo(t *testing.T) {
@@ -229,7 +274,6 @@ func TestSingleRefuses(t *testing.T) {
 		{"node of another platform", nil, func(f []script.NodeFacts) { f[0].Platform = "linux-arm64-vulkan" }, "has no programs in llama build b1"},
 		{"unknown option", func(o map[string]string) { o["tensor_split"] = "1,1" }, nil, "unknown option tensor_split"},
 		{"gap in extra args", func(o map[string]string) { delete(o, "extra_arg_3") }, nil, "extra_arg_3 is missing"},
-		{"no build", func(o map[string]string) { delete(o, "build") }, nil, "option build is required"},
 		{"unknown build", func(o map[string]string) { o["build"] = "b2" }, nil, `no build "b2"`},
 		{"no device need", func(o map[string]string) { delete(o, "device_mib") }, nil, "option device_mib is required"},
 		{"no timeout", func(o map[string]string) { delete(o, "ready_timeout_s") }, nil, "option ready_timeout_s is required"},

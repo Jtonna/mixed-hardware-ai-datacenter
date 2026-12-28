@@ -185,6 +185,7 @@ func TestProbeSandbox_RefusesWritableProtectedPaths(t *testing.T) {
 // shared anonymous map is NOT counted by RLIMIT_DATA: this test pins that
 // documented gap so a change in it is noticed.
 func TestProbeSandbox_MemoryCap(t *testing.T) {
+	skipUnderRace(t)
 	_, h := probeStore(t, nil, nil)
 	const capMiB = 256
 	h.deps.Sandbox.MemoryMiB = capMiB

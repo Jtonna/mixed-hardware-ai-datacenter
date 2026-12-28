@@ -89,6 +89,8 @@ profiles:
     stage: test
     script: |
       <the contents of profiles/single.star>
+    engines:
+      llama: <40-character commit> # the engine build, pinned: the full name
     options:
       model: example-model.gguf    # the llama profile's model, ctx, kv_quant, ...
       ctx: 65536
@@ -97,46 +99,40 @@ profiles:
       extra_arg_1: --no-op-offload # the llama profile's extra_args, one per key, in order
       extra_arg_2: -t
       extra_arg_3: "6"
-      build: <40-character commit> # the engine build, pinned: the full name
       node: gpu-node-1             # the node's name or id
       device_mib: 6841             # the Go plan's device need on that node
       ready_timeout_s: 435         # the Go load timeout for that placement
 ```
 
-- **`build`.** A package made by `llama-engine-package.sh` is named by the
-  release's `builds.llama`, the full 40-character llama commit, and the twin
-  pins that full name: a short commit is not the same build name. `engine
-  list` shows the names the store has; an unknown name is refused as
-  `engine: no build "<name>" of engine "llama"` (the script cannot list the
-  store's builds itself).
+- **`engines: {llama: <build>}`.** A package made by
+  `llama-engine-package.sh` is named by the release's `builds.llama`, the
+  full 40-character llama commit, and the twin pins that full name: a short
+  commit is not the same build name. `engine list` shows the names the
+  store has; a pinned build the store lacks fails the plan as `no build
+  "<name>" of engine "llama"` (the script cannot list the store's builds
+  itself). While the profile pins a build, the store refuses to remove it.
+- **The old `build` option.** Twins made before profile pins set
+  `options: {build: <build>}` and still work, but then their library comes
+  from llama's active build (below). To move one, put the build under
+  `engines: {llama: ...}` and drop the option. A `build` option next to a
+  pin must equal it. A twin with neither is refused (`pin the llama
+  build: ...`), so it never follows the active build silently.
 - **`ram_mib`.** Add it only when the Go plan counts host RAM for this
   placement, so that the twin counts exactly what Go counts.
 - **Cluster settings.** Set the `CL` table at the top of the script to the
   live settings of the same names. Every twin made from that copy shares
   them.
-- **The active build: library and programs can come from different
-  builds.** In a script that pins build B while build A is llama's active
-  build:
-  - the **programs** are B's. `engine("llama", build = "B")` returns B, and
-    each role records that engine's build (`internal/script/builtins.go:432`),
-    so the nodes fetch and run B's `llama-server`;
-  - the **library** is A's. `load("@llama//llama.star", ...)` always reads
-    the file from the active build (`internal/script/runtime.go:283`, which
-    asks for the engine with no build), whatever the script pins;
-  - with **no active build**, the load fails (`no engine "llama"`,
-    `runtime.go:285`), so a twin cannot plan until `engine activate llama
-    <build>` has been run once.
+- **The pin decides the library and the programs.** For a twin that pins
+  build B (`engines: {llama: B}`), `load("@llama//llama.star", ...)` reads
+  B's library and `engine("llama")` returns B, whichever build is active.
+  Activating another build changes neither, so the twin keeps comparing the
+  same package. With only
+  the old `build` option, the programs are that build's but the library is
+  the active build's, because `load` runs before the script's options are
+  read. With no active build that load fails (`no engine "llama"`).
 
   Activating a llama build changes nothing for `kind: llama` profiles: they
-  never use the store. For script profiles it decides the library of every
-  script that loads `@llama//`, and the build of every `engine("llama")`
-  call that names no build.
-
-  When you compare a twin against its `kind: llama` profile, keep exactly
-  one llama build in the store and make it active, or make the twin's
-  pinned build the active one. Then the library and the programs come from
-  the same package. Activating another build changes the library of every
-  twin at its next plan, even of twins that pin their programs.
+  never use the store.
 - **Refusals.** The script never evicts. It refuses the load, with the
   reason, when the node is unknown, cannot run the build, holds another of
   Potluck's instances, or lacks room now. An unknown option or a gap in the

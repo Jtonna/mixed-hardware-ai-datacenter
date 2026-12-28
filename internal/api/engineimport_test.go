@@ -607,3 +607,61 @@ func TestEngineImport_OneAtATime(t *testing.T) {
 		t.Fatalf("second after the first: %d %v", st, m)
 	}
 }
+
+// TestEngineImport_DeleteRefusedWhileAProfilePinsIt: a build a script
+// profile pins (its engines field) is in use for as long as the pin stays:
+// 409 naming the profile, and no Retry-After, since a retry alone cannot
+// help (the profile must change).
+func TestEngineImport_DeleteRefusedWhileAProfilePinsIt(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var uses []scheduler.EngineUse
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return uses, nil }
+	})
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", b, st, m)
+		}
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v2"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v1", Profile: "twin", What: "pinned by its engines field"}}
+	req, _ := http.NewRequest("DELETE", e.front.URL+"/api/engines/gamma/v1", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body(t, resp)), &m)
+	if resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "" || !strings.Contains(engToJSON(m), "profile twin (pinned by its engines field)") {
+		t.Fatalf("delete of a pinned build: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
+		t.Fatal("the pinned build went")
+	}
+}
+
+// TestEngineImport_ProfilePinRoundTrip: a script profile's engines pin is
+// kept by a write and shown by the profile read; a malformed name is
+// refused on the write, naming the field.
+func TestEngineImport_ProfilePinRoundTrip(t *testing.T) {
+	e, _, _ := cfgEnv(t)
+	src := "def plan(req, fleet):\n    fail(\"x\")\n"
+	body := func(build string) string {
+		b, _ := json.Marshal(map[string]any{"id": "twin", "kind": "script", "script": src, "engines": map[string]string{"gamma": build}})
+		return string(b)
+	}
+	if st, m := e.cdo("POST", "/api/config/profiles", body("v1"), nil); st != 201 {
+		t.Fatalf("create: %d %v", st, m)
+	}
+	st, m := e.cdo("GET", "/api/config/profiles/twin", "", nil)
+	prof, _ := m["profile"].(map[string]any)
+	if pins, _ := prof["engines"].(map[string]any); st != 200 || pins["gamma"] != "v1" || len(pins) != 1 {
+		t.Fatalf("read: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/config/profiles", strings.Replace(body("V/1"), "twin", "twin2", 1), nil); st != 400 || !strings.Contains(engToJSON(m), "engines") {
+		t.Fatalf("a malformed pin: %d %v", st, m)
+	}
+}

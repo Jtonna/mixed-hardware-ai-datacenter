@@ -165,7 +165,8 @@ func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
 // validateUnreadEngineFields refuses build, files and options: the profile
 // document has them for later steps of the engine seam, and nothing reads
 // them yet. The one exception is options of a kind: script profile, which
-// the script reads as req.options (validateScript checks their shape).
+// the script reads as req.options (validateScript checks their shape). It
+// also refuses engines on a profile that is not kind: script.
 func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, format string, a ...any)) {
 	if r == nil {
 		return
@@ -180,6 +181,9 @@ func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, f
 		if f.v != nil {
 			pf(f.key, "not supported yet (no engine reads it in this release)")
 		}
+	}
+	if r.Engines != nil && kind != core.KindScript {
+		pf("engines", "only valid with kind: script (it pins the builds a profile script gets)")
 	}
 }
 

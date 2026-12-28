@@ -63,9 +63,9 @@ The proof has six parts, and the record keeps one line per profile:
 | Proof | How | Source |
 |---|---|---|
 | plan | `twin plan`: action, nodes in order, role, share, host, need per node, pinned build | tool |
-| argv | `twin capture` of each, then `twin compare`: byte-identical except the port, the key-file path and the program's folder | tool |
-| env | not exposed by the API (below) | operator |
-| programs | sha256 of each program and library: release programs against the engine build | operator |
+| argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
+| env | the same node captures: every role's environment | tool |
+| programs | the same node captures: sha256 of every role's program and of each library it maps | tool |
 | tokens | `twin ask` on each: one seeded request, sent twice | tool |
 | memory | measured peaks: medians within max(2 %, twice Go's spread), none above the stated need | tool, from `--peaks-a/--peaks-b/--need` |
 
@@ -74,10 +74,11 @@ The proof has six parts, and the record keeps one line per profile:
   - a launched process's environment;
   - the argv of RPC workers.
 
-  So `compare` ends "incomplete" (exit 3) when the argv is equal. The
-  environment proof must be stated with its evidence:
-  `--proof env=pass:<how it was read>`. A single.star twin has no
-  workers.
+  That evidence comes from the nodes (next section), not from the API.
+  `twin capture` without node files still works, from the status. Its
+  compare ends "incomplete" (exit 3), and env and programs must then be
+  stated with evidence (`--proof env=pass:<how>`). `record` refuses a
+  statement for a proof the tool measured.
 - **"Not comparable".** `ask` sends the same request twice. If the two
   answers differ, the profile's own settings are not deterministic, and
   the result is "not comparable". The tool never changes a sampling
@@ -87,11 +88,53 @@ The proof has six parts, and the record keeps one line per profile:
   pass all six proofs. The line must also have been made on the bodies of
   `P` and `P--script` in force now (sha256 in the line).
 
+## Node captures
+
+`capture-proc.sh` (in this folder) runs on a node while a profile is
+loaded. It prints one JSON document with, per process:
+- the argv (`/proc/<pid>/cmdline`);
+- the environment (`/proc/<pid>/environ`);
+- the sha256 of the program (`/proc/<pid>/exe`) and of every shared
+  library file it maps (`/proc/<pid>/maps`).
+
+Two kinds of value are replaced by `<redacted sha256:...>`, the hash of
+the value, so they can still be compared:
+- environment variables whose name contains key, token, secret, passw,
+  auth or credential;
+- the value of `--api-key`.
+
+It is read-only and needs nothing but a POSIX shell. dash, bash and
+busybox sh all run it, and it is shellcheck clean. Run it as the
+processes' user or root.
+
+```sh
+# on each node of the profile (copy the script over; it writes only to stdout)
+sh capture-proc.sh -l <node id> -n 'llama-server' > host.json     # the host's node
+sh capture-proc.sh -l <node id> -n 'rpc-server'   > w1.json       # each worker's node
+sh capture-proc.sh -l <node id> 4242 4243         > n.json        # or by process id
+```
+
+- Use the scheduler's node id as the label (`-l`), as `GET /api/status`
+  shows it.
+- `twin capture --from-node-file` reads the files in, one per node, one
+  role per process.
+- When the profile is still loaded, the capture is checked against the
+  status: the nodes must be the instance's, and the host's argv must be
+  the status command.
+- The capture normalizes:
+  - the program's folder (`{folder}`), in argv, the environment and the
+    library paths;
+  - the ports, of `--port` and of each `--rpc` worker address
+    (`{port}`);
+  - the key-file path (`{keyfile}`).
+- Each normalized value is kept, so compare lists it as an allowed
+  difference.
+
 ## One batch, step by step
 
 Up to 8 profiles. The fleet must be idle on their nodes for the loads.
-Every load refuses when something is queued or loaded there, and the
-tool never evicts.
+`load` and `--load` refuse when anything is queued, or loaded on the nodes
+the plan takes; the tool never evicts.
 
 ```sh
 B=<llama engine build, the full name>        # as GET /api/engines lists it
@@ -104,16 +147,23 @@ twin make --profiles $P --build $B --apply > make.json
 
 # 2. per profile p of the batch:
 twin plan --profiles $p > $p.plan.json                       # must exit 0
-twin capture --profile $p          --out $p.a.cap --load --apply
-twin capture --profile $p--script  --out $p.b.cap --load --apply
-twin compare --a $p.a.cap --b $p.b.cap > $p.cmp.json         # exit 3: argv equal, env not exposed
+
+twin load --profile $p --apply
+#    on every node of p: sh capture-proc.sh -l <node id> -n '*-server' > <node>.a.json
+twin capture --profile $p --out $p.a.cap --from-node-file <node>.a.json ...
+twin unload --profile $p --apply
+
+twin load --profile $p--script --apply
+#    on every node again:  ... > <node>.b.json
+twin capture --profile $p--script --out $p.b.cap --from-node-file <node>.b.json ...
+twin unload --profile $p--script --apply
+
+twin compare --a $p.a.cap --b $p.b.cap > $p.cmp.json         # must exit 0
 twin ask --profile $p         --seed 42 --prompt-file prompt.txt --max-tokens 512 --load --apply > $p.ask-a.json
 twin ask --profile $p--script --seed 42 --prompt-file prompt.txt --max-tokens 512 --load --apply > $p.ask-b.json
 twin record --file batch.jsonl --profile $p \
     --plan $p.plan.json --compare $p.cmp.json --ask-a $p.ask-a.json --ask-b $p.ask-b.json \
-    --peaks-a <Go peaks, MiB> --peaks-b <twin peaks, MiB> --need <the twin's device_mib> \
-    --proof "env=pass:<how both environments were read and found equal>" \
-    --proof "programs=pass:<the sha256 check of each program and library>"
+    --peaks-a <Go peaks, MiB> --peaks-b <twin peaks, MiB> --need <the twin's device_mib>
 
 # 3. the swap: dry run, then one import for the batch
 twin swap --profiles $P --record batch.jsonl
@@ -143,3 +193,14 @@ twin unswap --profiles $p --apply
 - a record that does not pass, or that was made on other bodies;
 - more than 8 profiles;
 - a route off the list.
+
+`nodecapture_test.go` covers the node captures:
+- It runs `capture-proc.sh` with sh, bash and busybox sh. For busybox,
+  set `TWIN_TEST_BUSYBOX` to a busybox binary, or put one on PATH.
+- The script runs over `/proc` fixtures shaped like a split launch. The
+  fixtures hold quotes, a tab, a newline, bytes above 0x7f, secrets in the
+  environment and in argv, a library mapped twice and one deleted on disk.
+- It also runs over a real child process.
+- It reads the files in and compares them, with these refusals: other
+  nodes than the instance's, a host that is not the instance's, two hosts
+  on one node, no label, a statement in place of a measurement.

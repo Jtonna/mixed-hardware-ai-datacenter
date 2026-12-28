@@ -37,12 +37,20 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
   plan     --profiles a,b       compare the plan of P and P--script field by field
   capture  --profile P --out F [--load --apply]
            write P's launched command (from GET /api/status) to F
+  capture  --profile P --out F --from-node-file N1 [--from-node-file N2 ...]
+           write P's roles as capture-proc.sh read them on each node (argv,
+           environment, program and library sha256) to F, checked against
+           the status when P is loaded
   compare  --a F --b F          compare two captures (port, key file, program folder allowed)
   ask      --profile P --seed N --prompt-file F [--max-tokens N] [--load --apply]
            one seeded request (sent twice), output hash, token counts, tok/s
   record   --file F --profile P [--plan F] [--compare F] [--ask-a F --ask-b F]
-           [--peaks-a n,n --peaks-b n,n --need N] [--proof env|programs|memory=pass:<evidence>]
+           [--peaks-a n,n --peaks-b n,n --need N]
+           [--proof env|programs|memory=pass:<evidence>, only for what the tool did not measure]
            append P's proof line to the record file F
+  load     --profile P --apply      load P and wait until ready (for capture-proc.sh on
+                                    the nodes); same refusals as --load; never evicts
+  unload   --profile P --apply      unload P
   swap     --profiles a,b --record F [--apply]   P -> P--llama (stage test), P--script -> P
   unswap   --profiles a,b [--apply]              the way back
   help     this text
@@ -111,7 +119,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		seed, maxTokens                                                    int64
 		need                                                               float64
 		load                                                               bool
-		proofs                                                             multi
+		proofs, nodeFiles                                                  multi
 		wait                                                               time.Duration
 	)
 	fs.StringVar(&profilesF, "profiles", "", "comma-separated profile names")
@@ -119,6 +127,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.StringVar(&build, "build", "", "the llama engine build the twins pin")
 	fs.StringVar(&timeoutsF, "ready-timeout", "", "P=seconds,...: the Go load timeout of a profile without load_timeout")
 	fs.StringVar(&out, "out", "", "the capture file to write")
+	fs.Var(&nodeFiles, "from-node-file", "a capture-proc.sh document of one node (repeatable: one per node)")
 	fs.StringVar(&a, "a", "", "capture A")
 	fs.StringVar(&b, "b", "", "capture B")
 	fs.StringVar(&promptFile, "prompt-file", "", "the prompt: text, or a JSON array of chat messages")
@@ -209,11 +218,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return usageErr(stderr, cmd, errors.New("--profile and --out are required"))
 		}
 		var capt *Capture
-		err := ld.With(ctx, profileF, load, func(in map[string]any) error {
-			var err error
-			capt, err = captureFrom(profileF, in, now())
-			return err
-		})
+		var err error
+		if len(nodeFiles) > 0 {
+			if load {
+				return usageErr(stderr, cmd, errors.New("--from-node-file reads files made while the profile was loaded: --load does not go with it"))
+			}
+			capt, err = captureFromNodes(profileF, nodeFiles, now())
+			if err == nil {
+				var st map[string]any
+				if st, err = c.Status(ctx); err == nil {
+					in := instanceOf(st, profileF)
+					if in != nil && str(in["state"]) != "ready" {
+						in = nil
+					}
+					err = crossCheck(capt, in)
+				}
+			}
+		} else {
+			err = ld.With(ctx, profileF, load, func(in map[string]any) error {
+				var err error
+				capt, err = captureFrom(profileF, in, now())
+				return err
+			})
+		}
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -222,7 +249,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, capt)
-		fmt.Fprintf(stderr, "twin capture: %s (%s) written to %s; not exposed: %s\n", profileF, capt.Kind, out, strings.Join(capt.NotExposed, "; "))
+		ne := strings.Join(capt.NotExposed, "; ")
+		if ne == "" {
+			ne = "nothing"
+		}
+		fmt.Fprintf(stderr, "twin capture: %s (%d role(s), from the %s) written to %s; not exposed: %s\n", profileF, len(capt.Roles), capt.Source, out, ne)
 		return exitOK
 	case "compare":
 		ca, err := readCapture(a)
@@ -235,7 +266,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		res := compareCaptures(ca, cb)
 		emit(stdout, res)
-		fmt.Fprintf(stderr, "twin compare: %s: argv %s, env %s, %d difference(s), %d allowed\n", res.Result, res.Argv, res.Env, len(res.Differences), len(res.Allowed))
+		fmt.Fprintf(stderr, "twin compare: %s: argv %s, env %s, programs %s, %d difference(s), %d allowed\n", res.Result, res.Argv, res.Env, res.Programs, len(res.Differences), len(res.Allowed))
 		switch res.Result {
 		case "equal":
 			return exitOK
@@ -299,6 +330,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			st = append(st, n+" "+rec.Proofs[n].Status)
 		}
 		fmt.Fprintf(stderr, "twin record: %s pass=%v (%s), appended to %s\n", profileF, rec.Pass, strings.Join(st, ", "), file)
+		return exitOK
+	case "load", "unload":
+		if profileF == "" {
+			return usageErr(stderr, cmd, errors.New("--profile is required"))
+		}
+		if !cm.apply {
+			return fail(stderr, cmd, fmt.Errorf("refused: %s changes what runs on the fleet: give --apply", cmd))
+		}
+		var err error
+		if cmd == "load" {
+			err = ld.Load(ctx, profileF)
+		} else {
+			err = ld.unload(ctx, profileF)
+		}
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		emit(stdout, map[string]any{"profile": profileF, cmd + "ed": true})
+		fmt.Fprintf(stderr, "twin %s: %s %sed\n", cmd, profileF, cmd)
 		return exitOK
 	case "swap", "unswap":
 		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply)

@@ -17,8 +17,9 @@ import (
 // a swap.
 var proofNames = []string{"plan", "argv", "env", "programs", "tokens", "memory"}
 
-// operatorProofs are the proofs the tool cannot measure through its
-// routes; the operator states them with their evidence (--proof).
+// operatorProofs are the proofs an operator may state with evidence
+// (--proof) when the tool did not measure them: env and programs without
+// node captures, memory without --peaks-a/--peaks-b.
 var operatorProofs = []string{"env", "programs", "memory"}
 
 // Proof is one proof's result.
@@ -70,7 +71,11 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 	for _, n := range proofNames {
 		r.Proofs[n] = Proof{Status: "missing", Source: "tool"}
 	}
-	tool := func(name, status, ev string) { r.Proofs[name] = Proof{Status: status, Evidence: ev, Source: "tool"} }
+	measured := map[string]bool{}
+	tool := func(name, status, ev string) {
+		r.Proofs[name] = Proof{Status: status, Evidence: ev, Source: "tool"}
+		measured[name] = status != "not exposed" && status != "not measured"
+	}
 
 	if in.PlanFile != "" {
 		var po PlanOut
@@ -97,19 +102,29 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
-		switch co.Argv {
-		case "equal":
+		switch {
+		case co.Argv == "equal" && slices.Contains(co.NotExposed, gapWorkers):
+			tool("argv", "not exposed", "the host's argv is equal; "+gapWorkers+": capture the nodes")
+		case co.Argv == "equal":
 			tool("argv", "pass", fmt.Sprintf("byte-identical apart from %d allowed difference(s)", len(co.Allowed)))
 		default:
 			tool("argv", "fail", strings.Join(co.Differences, "; "))
 		}
 		switch co.Env {
 		case "equal":
-			tool("env", "pass", "equal in both captures")
+			tool("env", "pass", "every role's environment equal in the node captures")
 		case "not exposed":
 			tool("env", "not exposed", gapEnv)
 		default:
 			tool("env", "fail", "the environments differ")
+		}
+		switch co.Programs {
+		case "equal":
+			tool("programs", "pass", "every role's program and library sha256 equal in the node captures")
+		case "not measured":
+			tool("programs", "not measured", "no node capture hashed every program and library")
+		default:
+			tool("programs", "fail", "a program or library sha256 differs")
 		}
 	}
 	if in.AskA != "" || in.AskB != "" {
@@ -138,6 +153,9 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 	for _, n := range names {
 		if !slices.Contains(operatorProofs, n) {
 			return nil, fmt.Errorf("refused: --proof %s: the tool measures that proof itself; only %s are stated by the operator", n, strings.Join(operatorProofs, ", "))
+		}
+		if measured[n] {
+			return nil, fmt.Errorf("refused: --proof %s: the tool measured it (%s); a statement cannot replace a measurement", n, r.Proofs[n].Status)
 		}
 		r.Proofs[n] = in.OperatorEvidence[n]
 	}

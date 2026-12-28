@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -23,28 +24,37 @@ const (
 const (
 	normPort    = "{port}"
 	normKeyFile = "{keyfile}"
+	normFolder  = "{folder}"
 )
 
-// Capture is one loaded profile's launch as the API reports it.
+// Capture is one loaded profile's launch: as the API reports it (source
+// api), or as capture-proc.sh read it on the nodes (source node,
+// nodecapture.go).
 type Capture struct {
 	Format     string        `json:"format"`
 	Profile    string        `json:"profile"`
-	Kind       string        `json:"kind"` // llama or script
+	Kind       string        `json:"kind"`   // llama or script (api), node
+	Source     string        `json:"source"` // api or node
 	CapturedAt string        `json:"captured_at"`
 	Roles      []CaptureRole `json:"roles"`
 	NotExposed []string      `json:"not_exposed"`
+	Notes      []string      `json:"notes,omitempty"`
 }
 
-// CaptureRole is one role's command line.
+// CaptureRole is one role's command line, and from a node capture its
+// environment and its program's and libraries' hashes.
 type CaptureRole struct {
-	Role    string            `json:"role"`
-	Node    string            `json:"node"`
-	Program string            `json:"program"`         // the program's file name
-	Folder  string            `json:"folder"`          // its folder when the command named one
-	Argv    []string          `json:"argv"`            // after the program, normalized
-	Removed map[string]string `json:"removed"`         // what normalizing replaced (port, key file)
-	Env     map[string]string `json:"env"`             // nil: not exposed
-	Build   string            `json:"build,omitempty"` // a script role's build
+	Role      string            `json:"role"`
+	Node      string            `json:"node"`
+	Program   string            `json:"program"`         // the program's file name
+	Folder    string            `json:"folder"`          // its folder when known
+	Argv      []string          `json:"argv"`            // after the program, normalized
+	Removed   map[string]string `json:"removed"`         // what normalizing replaced (port, key file, worker ports)
+	Env       map[string]string `json:"env"`             // nil: not exposed
+	Build     string            `json:"build,omitempty"` // a script role's build
+	ExeSHA256 string            `json:"exe_sha256,omitempty"`
+	Libs      []CaptureLib      `json:"libs,omitempty"`
+	Notes     []string          `json:"notes,omitempty"`
 }
 
 const captureFormat = "twin-capture/1"
@@ -74,12 +84,12 @@ func captureFrom(profile string, in map[string]any, now time.Time) (*Capture, er
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("%s: the status has no command line for the instance", profile)
 	}
-	r := CaptureRole{Role: "host", Node: str(in["host_node"]), Program: path.Base(argv[0]), Removed: map[string]string{}}
+	r := CaptureRole{Role: "host", Node: str(in["host_node"]), Program: path.Base(argv[0])}
 	if d := path.Dir(argv[0]); d != "." {
 		r.Folder = d
 	}
-	r.Argv, r.Removed = normalize(argv[1:])
-	c := &Capture{Format: captureFormat, Profile: profile, Kind: "llama", CapturedAt: now.UTC().Format(time.RFC3339), NotExposed: []string{gapEnv}}
+	r.Argv, r.Removed = normalize(argv[1:], r.Folder)
+	c := &Capture{Format: captureFormat, Profile: profile, Kind: "llama", Source: "api", CapturedAt: now.UTC().Format(time.RFC3339), NotExposed: []string{gapEnv}}
 	if sc := obj(in["script"]); sc != nil {
 		c.Kind = "script"
 		for _, role := range list(sc["roles"]) {
@@ -97,8 +107,10 @@ func captureFrom(profile string, in map[string]any, now time.Time) (*Capture, er
 	return c, nil
 }
 
-// normalize replaces the value of --port and --api-key-file.
-func normalize(args []string) ([]string, map[string]string) {
+// normalize replaces what differs between two loads by design: the value
+// of --port and --api-key-file, the ports of --rpc's worker addresses,
+// and the program's folder wherever an argument names it.
+func normalize(args []string, folder string) ([]string, map[string]string) {
 	out := slices.Clone(args)
 	removed := map[string]string{}
 	for i := 0; i+1 < len(out); i++ {
@@ -107,7 +119,20 @@ func normalize(args []string) ([]string, map[string]string) {
 			removed["port"], out[i+1] = out[i+1], normPort
 		case "--api-key-file":
 			removed["keyfile"], out[i+1] = out[i+1], normKeyFile
+		case "--rpc":
+			addrs := strings.Split(out[i+1], ",")
+			var ports []string
+			for j, a := range addrs {
+				if k := strings.LastIndexByte(a, ':'); k >= 0 {
+					ports = append(ports, a[k+1:])
+					addrs[j] = a[:k+1] + normPort
+				}
+			}
+			removed["rpc_ports"], out[i+1] = strings.Join(ports, ","), strings.Join(addrs, ",")
 		}
+	}
+	for i := range out {
+		out[i] = normalizeValue(out[i], folder, "")
 	}
 	return out, removed
 }
@@ -232,11 +257,8 @@ func (l Loader) With(ctx context.Context, profile string, load bool, fn func(ins
 		}
 		return fn(in)
 	}
-	if _, err := loadGuard(ctx, l.C, profile); err != nil {
+	if err := l.start(ctx, profile); err != nil {
 		return err
-	}
-	if err := l.C.Do(ctx, "POST", "/api/load", nil, nil, map[string]any{"model": profile}, nil); err != nil {
-		return fmt.Errorf("load %s: %w", profile, err)
 	}
 	ferr := func() error {
 		in, err := l.waitReady(ctx, profile)
@@ -250,6 +272,30 @@ func (l Loader) With(ctx context.Context, profile string, load bool, fn func(ins
 		return ferr
 	}
 	return uerr
+}
+
+// Load loads profile and waits until it is ready, leaving it loaded (for
+// a node capture); the guard of With applies. A load that does not become
+// ready is unloaded.
+func (l Loader) Load(ctx context.Context, profile string) error {
+	if err := l.start(ctx, profile); err != nil {
+		return err
+	}
+	if _, err := l.waitReady(ctx, profile); err != nil {
+		return errors.Join(err, l.unload(ctx, profile))
+	}
+	return nil
+}
+
+// start asks for a load of profile once the guard passes.
+func (l Loader) start(ctx context.Context, profile string) error {
+	if _, err := loadGuard(ctx, l.C, profile); err != nil {
+		return err
+	}
+	if err := l.C.Do(ctx, "POST", "/api/load", nil, nil, map[string]any{"model": profile}, nil); err != nil {
+		return fmt.Errorf("load %s: %w", profile, err)
+	}
+	return nil
 }
 
 func (l Loader) waitReady(ctx context.Context, profile string) (map[string]any, error) {
@@ -323,14 +369,18 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 // CompareOut is the compare subcommand's answer.
 type CompareOut struct {
-	Argv        string   `json:"argv"` // equal, differ
-	Env         string   `json:"env"`  // equal, differ, not exposed
+	Argv string `json:"argv"` // equal, differ
+	Env  string `json:"env"`  // equal, differ, not exposed
+	// Program is the programs' names; Programs the sha256 of every role's
+	// program and libraries: equal, differ, or not measured (an API
+	// capture, or a file that could not be read).
 	Program     string   `json:"program"`
+	Programs    string   `json:"programs"`
 	Differences []string `json:"differences"`
 	Allowed     []string `json:"allowed_differences"`
 	NotExposed  []string `json:"not_exposed"`
 	// Result: equal (exit 0), differ (exit 1), incomplete (exit 3: equal
-	// where compared, but a part was not exposed).
+	// where compared, but a part was not exposed or not measured).
 	Result string `json:"result"`
 }
 
@@ -339,43 +389,73 @@ type CompareOut struct {
 func compareCaptures(a, b *Capture) CompareOut {
 	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{}}
 	diff := func(f string, x ...any) { out.Differences = append(out.Differences, fmt.Sprintf(f, x...)) }
+	out.Argv, out.Program, out.Env, out.Programs = "equal", "equal", "equal", "equal"
+	if a.Source != b.Source {
+		diff("sources: %s vs %s (compare two API captures or two node captures)", a.Source, b.Source)
+	}
 	if len(a.Roles) != len(b.Roles) {
 		diff("roles: %d vs %d", len(a.Roles), len(b.Roles))
 	}
-	out.Argv, out.Program, out.Env = "equal", "equal", "equal"
 	for i := 0; i < len(a.Roles) && i < len(b.Roles); i++ {
 		ra, rb := a.Roles[i], b.Roles[i]
-		if ra.Node != rb.Node {
-			diff("role %d: node %s vs %s", i, ra.Node, rb.Node)
+		name := fmt.Sprintf("role %d (%s on %s)", i, ra.Role, ra.Node)
+		if ra.Node != rb.Node || ra.Role != rb.Role {
+			diff("role %d: %s on %s vs %s on %s", i, ra.Role, ra.Node, rb.Role, rb.Node)
 		}
 		if ra.Program != rb.Program {
-			diff("role %d: program %s vs %s", i, ra.Program, rb.Program)
+			diff("%s: program %s vs %s", name, ra.Program, rb.Program)
 			out.Program = "differ"
 		}
 		if ra.Folder != rb.Folder {
-			out.Allowed = append(out.Allowed, fmt.Sprintf("role %d: program folder %q vs %q", i, ra.Folder, rb.Folder))
+			out.Allowed = append(out.Allowed, fmt.Sprintf("%s: program folder %q vs %q", name, ra.Folder, rb.Folder))
 		}
-		for _, k := range []string{"port", "keyfile"} {
+		for _, k := range []string{"port", "keyfile", "rpc_ports"} {
 			if ra.Removed[k] != rb.Removed[k] {
-				out.Allowed = append(out.Allowed, fmt.Sprintf("role %d: %s %s vs %s", i, k, ra.Removed[k], rb.Removed[k]))
+				out.Allowed = append(out.Allowed, fmt.Sprintf("%s: %s %s vs %s", name, k, ra.Removed[k], rb.Removed[k]))
 			}
 		}
 		if !slices.Equal(ra.Argv, rb.Argv) {
 			out.Argv = "differ"
-			n := max(len(ra.Argv), len(rb.Argv))
-			for j := 0; j < n; j++ {
-				x, y := at(ra.Argv, j), at(rb.Argv, j)
-				if x != y {
-					diff("role %d: argv[%d] %q vs %q", i, j+1, x, y)
+			for j := 0; j < max(len(ra.Argv), len(rb.Argv)); j++ {
+				if x, y := at(ra.Argv, j), at(rb.Argv, j); x != y {
+					diff("%s: argv[%d] %q vs %q", name, j+1, x, y)
 				}
 			}
 		}
-		switch {
-		case ra.Env == nil || rb.Env == nil:
-			out.Env = "not exposed"
-		case !mapsEqual(ra.Env, rb.Env):
-			out.Env = "differ"
-			diff("role %d: env differs", i)
+		if ra.Env == nil || rb.Env == nil {
+			if out.Env == "equal" {
+				out.Env = "not exposed"
+			}
+		} else {
+			for _, k := range unionKeys(ra.Env, rb.Env) {
+				x, okx := ra.Env[k]
+				y, oky := rb.Env[k]
+				switch {
+				case !okx:
+					out.Env = "differ"
+					diff("%s: env %s only in B", name, k)
+				case !oky:
+					out.Env = "differ"
+					diff("%s: env %s only in A", name, k)
+				case x != y:
+					out.Env = "differ"
+					diff("%s: env %s=%q vs %q", name, k, x, y)
+				}
+			}
+		}
+		if ra.ExeSHA256 == "" || rb.ExeSHA256 == "" || hasUnread(ra.Libs) || hasUnread(rb.Libs) {
+			if out.Programs == "equal" {
+				out.Programs = "not measured"
+			}
+		} else {
+			if ra.ExeSHA256 != rb.ExeSHA256 {
+				out.Programs = "differ"
+				diff("%s: program sha256 %s vs %s", name, ra.ExeSHA256, rb.ExeSHA256)
+			}
+			if !slices.Equal(ra.Libs, rb.Libs) {
+				out.Programs = "differ"
+				diff("%s: libraries %s vs %s", name, libList(ra.Libs), libList(rb.Libs))
+			}
 		}
 	}
 	for _, g := range append(slices.Clone(a.NotExposed), b.NotExposed...) {
@@ -386,7 +466,7 @@ func compareCaptures(a, b *Capture) CompareOut {
 	switch {
 	case len(out.Differences) > 0:
 		out.Result = "differ"
-	case len(out.NotExposed) > 0 || out.Env != "equal":
+	case len(out.NotExposed) > 0 || out.Env != "equal" || out.Programs != "equal":
 		out.Result = "incomplete"
 	default:
 		out.Result = "equal"
@@ -394,23 +474,37 @@ func compareCaptures(a, b *Capture) CompareOut {
 	return out
 }
 
+func unionKeys(a, b map[string]string) []string {
+	var out []string
+	for k := range a {
+		out = append(out, k)
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func hasUnread(libs []CaptureLib) bool {
+	return slices.ContainsFunc(libs, func(l CaptureLib) bool { return l.SHA256 == "" })
+}
+
+func libList(libs []CaptureLib) string {
+	var s []string
+	for _, l := range libs {
+		s = append(s, path.Base(l.Path)+"@"+short(l.SHA256))
+	}
+	return "[" + strings.Join(s, " ") + "]"
+}
+
 func at(s []string, i int) string {
 	if i < len(s) {
 		return s[i]
 	}
 	return "(none)"
-}
-
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if w, ok := b[k]; !ok || w != v {
-			return false
-		}
-	}
-	return true
 }
 
 func readCapture(file string) (*Capture, error) {

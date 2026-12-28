@@ -214,6 +214,20 @@ Lifting it for generic launches is therefore not a small change; it stays for th
 
 A script profile cannot be loaded on chosen nodes (`POST /api/load` with `nodes`): its script chooses them; it may read a node name from `req.options`.
 
+## Measurements
+
+The scheduler measures every script load and gives the figures back to the script on the next plan. What a figure means, and whether it changes a need, is the script's choice: the core never raises a stated need by itself.
+
+- **The record.** One per (key, node, engine, build): the key is `plan(measure_key = "...")`, else `profile:<profile name>` (a script may not choose a key starting `profile:`). `measured(key, node, engine_value)` returns it as a frozen dict, `{}` when there is none. Fields: `key node engine build profile role need loads ready_at peak_mib last_peak_mib peak_at reduced reduced_at reduce_error lines lines_dropped kills`. All are always present (0, `""`, `{}` or `[]` when unset); times are RFC 3339.
+- **When it changes.** At ready, for every role (`loads`, the role's `need`, `ready_at`). When the instance ends (`last_peak_mib`: the most the node gave up while the instance ran, measured as for every other profile; `peak_mib`: the highest of those; `peak_at`). At a memory kill of a role (the OOM killer or the agent's watchdog; a crash is not one): `kills` keeps the newest 8, each with `reason`, `at` and the role's stated `device_mib`/`ram_mib` then. After the reducer (below).
+- **The log and the reducer.** `plan(log_match = [...])` names RE2 patterns (at most 16, 256 bytes each). The scheduler keeps the serving role's log lines that match one (at most 4096, each cut to 1024 bytes; `lines_dropped` counts the rest) and, once the instance is ready, runs the script's top-level `on_ready(lines, need)` in the background under the same pins and limits. It returns a dict (at most 16 KiB as JSON), stored as `reduced`; its `warnings` (strings, at most 8) go to the log and the event history (`learnedNeed`). A failing `on_ready` records `reduce_error`, keeps the previous `reduced` and does not fail the instance. A plan with `log_match` and no `on_ready` is refused.
+- **Plans follow the figures.** A queued request's plan remembers which records it read and their versions. When one of them changes, the plan is old and runs again (the path of the 5 s refresh) before the request is placed. A run that read a record which changed while it ran is old when it comes back.
+- **Kept.** Records are in the scheduler database (table `script_measurements`), survive restarts, and are dropped after 180 days without a change; at most 64 per key and 4096 in all (the oldest go first). After a restart `peak_mib` is again the known peak of the profile on that kind of node.
+
+The llama library's `load_log_on_ready` and `learned_need` are one use ([llama package](../examples/engines/llama/README.md#measurements)): the reducer is the port of the scheduler's own load-log reading, and the plan takes the largest of the stated need, the peak and the logged total, plus a tenth after a kill. Another engine uses the same three parts its own way: a vLLM script would match its model-loading and KV-cache lines and plan with those figures; an sd.cpp script would read its parameter-memory lines and keep `peak_mib` to size the next image load; an engine with no useful log uses only `peak_mib` and `kills`, without `log_match`.
+
+Limits: only the serving role's log is read, once, at ready (lines after ready, such as later context checkpoints, are not in `reduced`); `on_ready` runs against the engine builds as they are at ready, so an unpinned profile whose active build changed during the load may reduce with the newer library.
+
 ## API families
 
 The plan's `api` says which `/v1` routes the instance serves; any other `/v1` route is refused with `400` before it reaches the engine.

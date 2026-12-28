@@ -139,14 +139,56 @@
 //	    {engine_dir}, {file:<rel>} and {addr:<role>}; any other {word}
 //	    placeholder is refused when the role is made.
 //
-//	plan(roles, api, health="/health", keep="on_demand", ready_timeout_s=600)
+//	plan(roles, api, health="/health", keep="on_demand", ready_timeout_s=600, log_match=[], measure_key=None)
 //	    The answer. roles is a list of roles; exactly one has serves=True
 //	    (a single role serves by default). api is "chat", "images" or
 //	    "audio"; health is the serving role's health path; keep is
 //	    "on_demand" or "always"; ready_timeout_s is 1 to 86400.
+//	    log_match and measure_key: see Measurements.
 //
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
+//
+//	measured(key, node, engine_value) -> dict
+//	    What the scheduler measured for key on node (a node value, id or
+//	    name) with that engine build; {} when nothing was. See
+//	    Measurements. A frozen dict; one run sees one snapshot.
+//
+// # Measurements
+//
+// The scheduler keeps one record per (key, node, engine, build) and hands
+// it back through measured(). The key is plan(measure_key=) or, without
+// one, "profile:<profile name>"; a script may not choose a key that starts
+// with "profile:". A record is changed when an instance of the plan is
+// ready (loads, need, ready_at, one record per role), when the serving
+// role's log has been reduced (reduced, reduced_at, reduce_error, lines,
+// lines_dropped), when a role is killed for memory (kills: the newest 8,
+// each with reason, at and the role's stated need then) and when the
+// instance ends (last_peak_mib and peak_mib, the most the node gave up
+// during the load and the highest such figure; peak_at). Records survive
+// restarts and are dropped after 180 days without a change. Every field is
+// always present: numbers 0, times "" (RFC 3339 when set), reduced {}.
+//
+// plan(log_match=[...]) names RE2 patterns (at most 16, 256 bytes each);
+// the serving role's log lines that match any of them (at most 4096
+// lines, each cut to 1024 bytes) are kept. A plan with log_match must
+// define a top-level
+//
+//	def on_ready(lines, need): ...
+//
+// (a library's function bound at the top level, on_ready = lib_fn, will
+// do). It runs once, when the instance is ready, in its own run of the
+// script under the same pins and limits, with the kept lines and the
+// serving role's needs. It returns a dict, at most 16 KiB as JSON, which
+// becomes reduced; its optional "warnings" (a list of strings, at most 8)
+// go to the log and the event history. A failing on_ready keeps the
+// previous result and records reduce_error; the instance is ready all the
+// same.
+//
+// Measurements never change a plan by themselves: the core does not raise
+// a stated need. A script reads them and decides (for example the larger
+// of its own figure and the measured peak). A waiting request whose plan
+// read a record that has changed since is planned again.
 //
 // # Libraries
 //

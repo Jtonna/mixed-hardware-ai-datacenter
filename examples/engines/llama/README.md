@@ -153,6 +153,12 @@ handles it.
   the script's roles both go through the real agent launch manager
   (`internal/testutil/agentrender`), which compares program, argv and
   environment per node.
+- `loadlog_diff_test.go`: `load_log_reduce` against the scheduler's
+  `LoadLog`, at every prefix of the engine's fixture logs, its round and
+  checkpoint cases and 150 seeded generated logs, with the lines first
+  passed through the scheduler's log filter with `LOG_MATCH` (about 200 000
+  comparisons, no difference allowed); `self_check`, `learned_need` and an
+  `on_ready` run in the script runtime.
 - `internal/e2e/script_llama_test.go`: the real scheduler and fake agents
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
@@ -181,10 +187,43 @@ them. Around that launch, a script profile behaves differently:
   to read the model, and a node whose model source is `push` refuses the
   role. A `kind: llama` worker needs no model file unless
   `worker_model_dir` is on.
-- **No load handling yet.** There is no reading of llama-server's load log
-  (no load progress, no learned memory figures), no slot context check,
-  and one `ready_timeout_s` for the whole load in place of load timeouts
-  sized by each node's link speed.
+- **Load handling.** The load log is read by the library's reducer at
+  ready ([below](#measurements)), not by the scheduler while the load
+  runs: there is no load progress, no slot context check, and one
+  `ready_timeout_s` for the whole load in place of load timeouts sized by
+  each node's link speed.
+
+## Measurements
+
+Part 3 of the library reads what a load measured ([script profiles:
+measurements](../../../docs/script-profiles.md#measurements)):
+
+```python
+load("@llama//llama.star", "LOG_MATCH", "learned_need", "load_log_on_ready")
+
+on_ready = load_log_on_ready
+
+def plan(req, fleet):
+    e = engine("llama")
+    n = fleet.node("gpu-node-1")
+    m = measured("my-model", n, e)
+    need = mem(device_mib = learned_need(6841, m))
+    ...
+    return plan(roles, api = "chat", log_match = LOG_MATCH, measure_key = "my-model")
+```
+
+- `load_log_reduce(lines)`: the devices (`name`, `host`, `model_mib`,
+  `kv_mib`, `compute_mib`, first seen first) and `host_mem` (recurrent
+  state and context checkpoints) of a llama-server load log, as the
+  scheduler's `LoadLog` reads it: compute per scheduler reservation, a
+  re-reserve replacing its scheduler's previous round.
+- `self_check(reduced, need_mib)`: a warning when the logged device total
+  differs from the stated need by more than max(1 %, 32 MiB).
+- `load_log_on_ready(lines, need)`: both, ready to bind as `on_ready`.
+- `learned_need(stated_mib, m)`: the largest of the stated need, the
+  measured peak and the logged device total; after each memory kill at
+  least that kill's need plus a tenth (at least 256 MiB). It never lowers
+  the stated figure.
 
 ## What the library does not do
 

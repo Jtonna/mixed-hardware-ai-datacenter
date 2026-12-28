@@ -301,25 +301,20 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 			return "", nil, &pendingErr{fmt.Sprintf("node %s of helper %s takes no new load now (paused, excluded, settling or not reporting)", r.Node, r.Name)}
 		}
 		hd := helperDoc{Name: r.Name, Runtime: r.Runtime, Program: r.Program, Image: r.Image, Args: r.Args, Env: r.Env, Health: r.Health, Facts: factsOf(f)}
-		if r.Program != "" {
-			pf, ok := listedTool(pkg.Platforms[f.Platform], r.Program)
-			if !ok {
-				return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, req.Engine, req.Build, r.Program, f.Platform)
-			}
-			hd.ProgramSHA = pf.SHA256
-		}
+		// a helper may be of another build than the tool (role() takes any
+		// imported build): its program is looked up in its own build only
+		pkgH := pkg
 		if r.Engine != req.Engine || r.Build != req.Build {
-			pkgH, ok := h.deps.Engines.Get(enginestore.Ref{Engine: r.Engine, Build: r.Build})
-			if !ok {
+			if pkgH, ok = h.deps.Engines.Get(enginestore.Ref{Engine: r.Engine, Build: r.Build}); !ok {
 				return "", nil, fmt.Errorf("helper %s: engine build %s/%s is not in the store", r.Name, r.Engine, r.Build)
 			}
-			if r.Program != "" {
-				pf, ok := listedTool(pkgH.Platforms[f.Platform], r.Program)
-				if !ok {
-					return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, r.Engine, r.Build, r.Program, f.Platform)
-				}
-				hd.ProgramSHA = pf.SHA256
+		}
+		if r.Program != "" {
+			pf, ok := listedTool(pkgH.Platforms[f.Platform], r.Program)
+			if !ok {
+				return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, r.Engine, r.Build, r.Program, f.Platform)
 			}
+			hd.ProgramSHA = pf.SHA256
 		}
 		doc.Helpers = append(doc.Helpers, hd)
 		nodes = append(nodes, core.NodeID(r.Node))

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -55,7 +56,7 @@ case "$1" in
 	container)
 		[ "$2" = inspect ] || exit 1
 		for n; do :; done; [ -e "$FAKE_DIR/containers/$n" ] || exit 1; cat "$FAKE_DIR/containers/$n"; echo ;;
-	rm) shift; [ "$1" = -f ] && shift
+	rm) shift; while [ $# -gt 0 ] && [ "${1#-}" != "$1" ]; do shift; done
 		for n; do [ -e "$FAKE_DIR/containers/$n" ] || exit 1; rm -f "$FAKE_DIR/containers/$n"; echo "$n" >> "$FAKE_DIR/removed"; done ;;
 esac
 exit 0
@@ -81,6 +82,7 @@ type schedFix struct {
 	mu        sync.Mutex
 	manifests map[string][]byte // "<engine>/<build>" -> the manifest route's answer
 	requests  []string          // every request the stub saw: "METHOD path"
+	auths     []string          // the Authorization header of each manifest request
 }
 
 func newSchedFix(t *testing.T) *schedFix {
@@ -111,6 +113,7 @@ func newSchedFix(t *testing.T) *schedFix {
 	mux.HandleFunc("GET /api/pool/engines/{engine}/{build}/manifest", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+		f.auths = append(f.auths, r.Header.Get("Authorization"))
 		m, ok := f.manifests[r.PathValue("engine")+"/"+r.PathValue("build")]
 		f.mu.Unlock()
 		if !ok {
@@ -130,15 +133,15 @@ func newSchedFix(t *testing.T) *schedFix {
 }
 
 // build serves the manifest of llama/<b> with the given scheduler-platform
-// files (nil: no such platform). Upper-case sha256 proves the compare
-// ignores case.
+// files (nil: no such platform), with lower-case sha256 as the store writes
+// them (hex.EncodeToString).
 func (f *schedFix) build(b string, files map[string]string) {
 	f.t.Helper()
 	plats := map[string]any{"linux-amd64-cuda": map[string]any{"files": []any{map[string]any{"path": "llama-server", "sha256": sha([]byte("cuda")), "size": 4}}}}
 	if files != nil {
 		var fs []any
 		for p, body := range files {
-			fs = append(fs, map[string]any{"path": p, "sha256": strings.ToUpper(sha([]byte(body))), "size": len(body), "mode": "0755"})
+			fs = append(fs, map[string]any{"path": p, "sha256": sha([]byte(body)), "size": len(body), "mode": "0755"})
 		}
 		plats["scheduler-linux-x86_64"] = map[string]any{"files": fs}
 	}
@@ -198,8 +201,8 @@ func (f *schedFix) done() {
 		switch w := strings.Fields(l); w[0] {
 		case "image", "cp", "container":
 		case "rm":
-			if l != "rm -f "+own {
-				f.t.Errorf("docker %s: only rm -f %s is allowed", l, own)
+			if l != "rm -f -v "+own {
+				f.t.Errorf("docker %s: only rm -f -v %s is allowed", l, own)
 			}
 		case "create":
 			if !strings.Contains(l, "--name "+own+" ") || !strings.Contains(l, label+" ") {
@@ -376,7 +379,7 @@ func TestSchedulerPlatformCheckErrors(t *testing.T) {
 		f.manifests["llama/b"] = []byte(`{"error":"nope"}`)
 		f.mu.Unlock()
 		f.run("llama/b")
-		f.want(2, "is not a manifest", "VERDICT: ERROR")
+		f.want(2, "is not a valid manifest", "VERDICT: ERROR")
 		f.done()
 	})
 	t.Run("not an http URL", func(t *testing.T) {
@@ -489,4 +492,180 @@ func TestSchedulerPlatformCheckContainers(t *testing.T) {
 			t.Errorf("work folder left: %s", left[0].Name())
 		}
 	})
+}
+
+// raw serves body as the manifest of llama/<b>, byte for byte.
+func (f *schedFix) raw(b, body string) {
+	f.mu.Lock()
+	f.manifests["llama/"+b] = []byte(body)
+	f.mu.Unlock()
+}
+
+// manifestWith is a manifest of llama/<b> whose scheduler platform lists
+// files (each a JSON object, written as given).
+func manifestWith(schema string, files ...string) string {
+	return `{"schema":` + schema + `,"engine":"llama","build":"b","runtime":"program","platforms":{"scheduler-linux-x86_64":{"files":[` +
+		strings.Join(files, ",") + `]}}}`
+}
+
+func fileJSON(path, sum string) string {
+	return `{"path":` + jsonString(path) + `,"sha256":` + sum + `,"size":1,"mode":"0755"}`
+}
+
+func jsonString(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// TestSchedulerPlatformCheckMalformedManifest (release review M1): a
+// manifest whose shape is not exactly what the check reads is ERROR (exit
+// 2), never CURRENT. On 5d70ee7 the first two cases said CURRENT with exit 0
+// (jq stopped inside a process substitution whose status was never checked).
+func TestSchedulerPlatformCheckMalformedManifest(t *testing.T) {
+	good := `"` + sha([]byte("server v1\n")) + `"`
+	wrong := `"` + sha([]byte("other\n")) + `"`
+	cases := []struct {
+		name, body, says string
+	}{
+		{"one non-string sha256 among good entries",
+			manifestWith("1", fileJSON("llama-server", good), fileJSON("libggml.so", "12345"), fileJSON("libother.so", wrong)),
+			"file entry without a safe string path and a 64 lower-case hex sha256"},
+		{"sha256 renamed on every file",
+			`{"schema":1,"platforms":{"scheduler-linux-x86_64":{"files":[{"path":"llama-server","sha":` + wrong + `}]}}}`,
+			"file entry without a safe string path and a 64 lower-case hex sha256"},
+		{"schema other than 1",
+			manifestWith("2", fileJSON("llama-server", good)), "schema is 2, not 1"},
+		{"no schema",
+			`{"platforms":{"scheduler-linux-x86_64":{"files":[` + fileJSON("llama-server", good) + `]}}}`, "schema is null, not 1"},
+		{"empty file list", manifestWith("1"), "lists no files"},
+		{"files not an array",
+			`{"schema":1,"platforms":{"scheduler-linux-x86_64":{"files":{"llama-server":` + good + `}}}}`, "files is not an array"},
+		{"truncated JSON body",
+			manifestWith("1", fileJSON("llama-server", good))[:60], "is not a valid manifest"},
+		{"upper-case sha256",
+			manifestWith("1", fileJSON("llama-server", strings.ToUpper(good))), "64 lower-case hex"},
+		{"short sha256",
+			manifestWith("1", fileJSON("llama-server", `"abc123"`)), "64 lower-case hex"},
+		{"path with ..", manifestWith("1", fileJSON("llama-server", good), fileJSON("../../etc/passwd", wrong)), "safe string path"},
+		{"path inside with ..", manifestWith("1", fileJSON("llama-server", good), fileJSON("lib/../x", wrong)), "safe string path"},
+		{"absolute path", manifestWith("1", fileJSON("llama-server", good), fileJSON("/etc/passwd", wrong)), "safe string path"},
+		{"path with a newline", manifestWith("1", fileJSON("llama-server", good), fileJSON("a\nb", wrong)), "safe string path"},
+		{"path with a NUL", manifestWith("1", fileJSON("llama-server", good), fileJSON("a\x00b", wrong)), "safe string path"},
+		{"empty path", manifestWith("1", fileJSON("llama-server", good), fileJSON("", wrong)), "safe string path"},
+		{"non-string path", manifestWith("1", fileJSON("llama-server", good), `{"path":7,"sha256":`+wrong+`}`), "safe string path"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newSchedFix(t)
+			f.raw("b", c.body)
+			f.run("llama/b")
+			f.want(2, c.says, "VERDICT: ERROR")
+			if strings.Contains(f.out, "CURRENT") {
+				t.Errorf("a malformed manifest gave CURRENT:\n%s", f.out)
+			}
+			f.done()
+		})
+	}
+}
+
+// TestSchedulerPlatformCheckBadRefs: a ref outside the store's name rule is
+// refused before any container or request.
+func TestSchedulerPlatformCheckBadRefs(t *testing.T) {
+	for _, ref := range []string{"llama/../../x", "llama", "Llama/b", "llama/B", "llama/b/c", "/b", "llama/", "llama/" + strings.Repeat("a", 65), "llama/-b", "llama/b c"} {
+		t.Run(ref, func(t *testing.T) {
+			f := newSchedFix(t)
+			f.run(ref)
+			f.want(2, "VERDICT: ERROR")
+			if log, _ := os.ReadFile(filepath.Join(f.fake, "docker.log")); len(log) != 0 {
+				t.Errorf("docker ran for a bad ref: %s", log)
+			}
+			if len(f.requests) != 0 {
+				t.Errorf("the scheduler was asked %v for a bad ref", f.requests)
+			}
+		})
+	}
+}
+
+// TestSchedulerPlatformCheckKeyNotInArgv: POTLUCK_KEY reaches the scheduler
+// as the Authorization header, and is in no curl command line.
+func TestSchedulerPlatformCheckKeyNotInArgv(t *testing.T) {
+	f := newSchedFix(t)
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("no curl")
+	}
+	// a curl shim that logs its argv, then runs the real curl
+	write(t, filepath.Join(f.bin, "curl"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_DIR/curl-argv.log\"\nexec "+real+" \"$@\"\n", 0o755)
+	f.build("b", map[string]string{"llama-server": "server v1\n"})
+	const key = "plk_test_0123456789abcdef"
+	abs, _ := filepath.Abs("scheduler-platform-check.sh")
+	cmd := exec.Command(f.bash, abs, "llm-scheduler:v1", f.api, "llama/b")
+	cmd.Env = append(os.Environ(), "PATH="+f.bin+":"+os.Getenv("PATH"), "FAKE_DIR="+f.fake, "FAKE_IMG="+f.img, "TMPDIR="+f.tmp, "POTLUCK_KEY="+key)
+	out, err := cmd.CombinedOutput()
+	f.out = string(out)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	f.want(0, "VERDICT: CURRENT")
+	argv, _ := os.ReadFile(filepath.Join(f.fake, "curl-argv.log"))
+	if len(argv) == 0 {
+		t.Fatal("the curl shim was not used")
+	}
+	if strings.Contains(string(argv), key) {
+		t.Errorf("the key is on curl's command line: %s", argv)
+	}
+	if strings.Contains(f.out, key) {
+		t.Errorf("the key is in the output:\n%s", f.out)
+	}
+	f.mu.Lock()
+	auths := append([]string(nil), f.auths...)
+	f.mu.Unlock()
+	if len(auths) != 1 || auths[0] != "Bearer "+key {
+		t.Errorf("Authorization headers %q, want [Bearer <key>]", auths)
+	}
+	f.done()
+	// a key a header cannot carry is refused before anything runs
+	g := newSchedFix(t)
+	cmd = exec.Command(g.bash, abs, "llm-scheduler:v1", g.api, "llama/b")
+	cmd.Env = append(os.Environ(), "PATH="+g.bin+":"+os.Getenv("PATH"), "FAKE_DIR="+g.fake, "FAKE_IMG="+g.img, "TMPDIR="+g.tmp, "POTLUCK_KEY=a\nX-Evil: 1")
+	out, _ = cmd.CombinedOutput()
+	if !strings.Contains(string(out), "VERDICT: ERROR") || strings.Contains(string(out), "X-Evil") {
+		t.Errorf("a key with a newline was not refused:\n%s", out)
+	}
+}
+
+// TestReadinessStopsOnSchedulerPlatform: readiness.sh keeps the check's
+// exit code. STALE (1) and ERROR (2) stop it before it makes anything.
+func TestReadinessStopsOnSchedulerPlatform(t *testing.T) {
+	b := findBash()
+	if b == "" || runtime.GOOS == "windows" {
+		t.Skip("runs on Linux under bash")
+	}
+	for _, c := range []struct {
+		rc   int
+		says string
+	}{{1, "STALE"}, {2, "ERROR"}} {
+		t.Run(c.says, func(t *testing.T) {
+			e := newEnv(t)
+			dir := t.TempDir()
+			body, err := os.ReadFile("readiness.sh")
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, "readiness.sh"), string(body), 0o755)
+			// the check, stubbed: prints a verdict and exits with the case's code
+			write(t, filepath.Join(dir, "scheduler-platform-check.sh"), "#!/bin/sh\necho \"VERDICT: "+c.says+"\"\nexit "+strconv.Itoa(c.rc)+"\n", 0o755)
+			home := t.TempDir()
+			e.run(filepath.Join(dir, "readiness.sh"), []string{"HOME=" + shPath(home), "SCHED_PLATFORM_BUILDS=llama/b"}, "img:1", shPath(t.TempDir()), shPath(t.TempDir()))
+			if e.code != c.rc {
+				t.Errorf("readiness exit %d, want %d\n%s", e.code, c.rc, e.out)
+			}
+			if !strings.Contains(e.out, "VERDICT: "+c.says) || !strings.Contains(e.out, "readiness: STOP") {
+				t.Errorf("output:\n%s", e.out)
+			}
+			if log := e.log("docker.log"); len(log) != 0 {
+				t.Errorf("readiness went on after the check stopped it: docker %v", log)
+			}
+			if es, _ := os.ReadDir(home); len(es) != 0 {
+				t.Errorf("readiness made %s", es[0].Name())
+			}
+		})
+	}
 }

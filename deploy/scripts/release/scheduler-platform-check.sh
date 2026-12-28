@@ -17,6 +17,18 @@
 # path and sha256. An unreachable scheduler, a non-200 answer (an unknown
 # build is 404) or an answer that is not a manifest is ERROR, never CURRENT.
 # env: POTLUCK_KEY, an API key with the agents scope, when the scheduler wants one.
+#      It reaches curl only through a mode-600 header file in the work folder
+#      (curl -H @file), never on a command line.
+#
+# Fail closed: any parse problem, unexpected shape or tool failure is ERROR
+# (exit 2), never CURRENT. Before any comparison the manifest must have
+# schema 1, and the platform (when present) a non-empty files array whose
+# every entry has a string path (not empty, not absolute, no ".." segment,
+# no control character) and a sha256 of 64 lower-case hex digits. The file
+# list is written by jq into a file whose exit status is checked (no process
+# substitution), and the number of files compared must equal the number
+# listed. Build refs must be <engine>/<build>, each the store's name rule
+# [a-z0-9][a-z0-9._-]{0,63}, checked before any container or request.
 #
 # For each build, the platform's files are
 # compared with the image's: "llama-server" with the image's server binary
@@ -68,13 +80,23 @@ done
 [ $# -ge 3 ] || usage
 IMG=$1; API=${2%/}; shift 2
 fail() { echo "scheduler-platform-check: $*" >&2; echo "VERDICT: ERROR"; exit 2; }
+NAME_RE='^[a-z0-9][a-z0-9._-]{0,63}$'
+for ref in "$@"; do
+  [[ $ref == */* ]] || fail "build '$ref' is not <engine>/<build>"
+  e=${ref%%/*}; b=${ref#*/}
+  [[ $e =~ $NAME_RE && $b =~ $NAME_RE ]] || fail "build '$ref': engine and build must each match the store's name rule [a-z0-9][a-z0-9._-]{0,63}"
+done
+if [ -n "${POTLUCK_KEY:-}" ]; then
+  [[ $POTLUCK_KEY =~ ^[!-~]+$ ]] || fail "POTLUCK_KEY holds a character a header cannot carry"
+fi
 for tool in docker curl jq sha256sum awk mktemp; do command -v "$tool" >/dev/null || fail "$tool is not on PATH"; done
 case $API in http://?*|https://?*) ;; *) fail "the scheduler URL must be http(s)://host[:port], not '$API'" ;; esac
 case $SERVER_BIN in /*) ;; *) fail "--server-bin must be an absolute path in the image" ;; esac
 
 ID=$(docker image inspect --format '{{.Id}}' "$IMG" 2>/dev/null) || fail "no image $IMG"
 [ -n "$ID" ] || fail "no image $IMG"
-echo "image $IMG id $ID repo digests $(docker image inspect --format '{{json .RepoDigests}}' "$ID" 2>/dev/null)"
+RD=$(docker image inspect --format '{{json .RepoDigests}}' "$ID" 2>/dev/null) || fail "docker image inspect $ID failed"
+echo "image $IMG id $ID repo digests $RD"
 
 RUNID=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 [[ $RUNID =~ ^[0-9a-f]{12}$ ]] || fail "no run id"
@@ -88,7 +110,7 @@ cleanup() {
   local n
   for n in "$C" "$L"; do
     if [ "$(docker container inspect --format '{{index .Config.Labels "potluck.schedcheck"}}' "$n" 2>/dev/null)" = "$RUNID" ]; then
-      docker rm -f "$n" >/dev/null 2>&1
+      docker rm -f -v "$n" >/dev/null 2>&1
     fi
   done
   rm -rf -- "$WORK"
@@ -98,8 +120,16 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 docker create --name "$C" --label "$LABEL" "$ID" >/dev/null || fail "docker create $ID failed"
 DIR=$(dirname -- "$SERVER_BIN")
 docker cp -L "$C:$SERVER_BIN" "$WORK/llama-server" >/dev/null || fail "the image has no $SERVER_BIN"
-sha_of() { sha256sum -- "$1" | awk '{print $1}'; }
-echo "image llama-server $SERVER_BIN sha256 $(sha_of "$WORK/llama-server")"
+# sha_of prints a file's sha256, or fails (the caller must check its status).
+sha_of() {
+  local out
+  out=$(sha256sum -- "$1") || return 1
+  out=${out%% *}
+  [[ $out =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$out"
+}
+SERVER_SHA=$(sha_of "$WORK/llama-server") || fail "sha256sum of the image's llama-server failed"
+echo "image llama-server $SERVER_BIN sha256 $SERVER_SHA"
 
 # The libraries the binary loads, and which of them it must find in its own folder.
 # ldd runs with the environment a local role gets (R4: nothing inherited, LD_LIBRARY_PATH
@@ -111,11 +141,11 @@ LDD=$(docker run --rm --name "$L" --label "$LABEL" --network none --memory 256m 
   *) fail "ldd of $SERVER_BIN in the image failed: $LDD" ;;
 esac
 OWN=()
-while read -r line; do
-  name=$(echo "$line" | awk '{print $1}'); where=$(echo "$line" | awk '$2 == "=>" {print $3}')
+while read -r name arrow where _; do
   [ -n "$name" ] || continue
+  [ "$arrow" = "=>" ] || where=
   case $where in
-    "$DIR"/*) OWN+=("$(basename -- "$where")"); echo "library $name => $where (the program's folder: must be in the platform)" ;;
+    "$DIR"/*) OWN+=("${where##*/}"); echo "library $name => $where (the program's folder: must be in the platform)" ;;
     not) if [ "$name" = libcuda.so.1 ]; then echo "library $name: not found here (the GPU driver's, injected by the container runtime; never packed)"
          else OWN+=("$name"); echo "library $name: not found in the image (must be in the platform)"; fi ;;
     "") echo "library $name (no path: the loader or vdso)" ;;
@@ -123,33 +153,66 @@ while read -r line; do
   esac
 done <<< "$LDD"
 
+# The manifest's shape, checked before anything is compared. Prints
+# "absent" or "present" for the platform; exit status non-zero otherwise.
+# shellcheck disable=SC2016 # a jq program: $p and \(...) are jq's, not the shell's
+VALID='
+  def okpath: type == "string" and length > 0 and (startswith("/") | not)
+    and (test("(^|/)\\.\\.(/|$)") | not) and (explode | all(.[]; . >= 32 and . != 127));
+  def oksum: type == "string" and test("^[0-9a-f]{64}$");
+  if .schema != 1 then error("schema is \(.schema | tojson), not 1")
+  elif (.platforms | type) != "object" then error("platforms is not an object")
+  elif .platforms[$p] == null then "absent"
+  elif (.platforms[$p] | type) != "object" then error("platform \($p) is not an object")
+  elif (.platforms[$p].files | type) != "array" then error("platform \($p) files is not an array")
+  elif (.platforms[$p].files | length) == 0 then error("platform \($p) lists no files")
+  elif all(.platforms[$p].files[]; type == "object" and (.path | okpath) and (.sha256 | oksum)) | not
+    then error("platform \($p) has a file entry without a safe string path and a 64 lower-case hex sha256")
+  else "present" end'
+
 stale=0
 for ref in "$@"; do
-  case $ref in */*) ;; *) fail "build '$ref' is not <engine>/<build>" ;; esac
   m=$WORK/manifest.json
-  auth=(); [ -n "${POTLUCK_KEY:-}" ] && auth=(-H "Authorization: Bearer $POTLUCK_KEY")
+  auth=()
+  if [ -n "${POTLUCK_KEY:-}" ]; then
+    ( umask 077; printf 'Authorization: Bearer %s\n' "$POTLUCK_KEY" > "$WORK/auth" ) || fail "no header file"
+    auth=(-H "@$WORK/auth")
+  fi
   code=$(curl -sS --max-time 30 "${auth[@]+"${auth[@]}"}" -o "$m" -w '%{http_code}' "$API/api/pool/engines/$ref/manifest") || fail "the scheduler at $API did not answer"
   [ "$code" = 200 ] || fail "GET $API/api/pool/engines/$ref/manifest answered $code (is $ref in the store?)"
-  jq -e '.platforms | type == "object"' "$m" >/dev/null 2>&1 || fail "the manifest of $ref is not a manifest"
-  if ! jq -e --arg p "$PLATFORM" '.platforms[$p]' "$m" >/dev/null; then
-    stale=1; echo "$ref: STALE"; echo "  $PLATFORM: not in the build's manifest (a local role of this build cannot start on the scheduler's machine)"
-    continue
-  fi
-  bad=()
-  while read -r path sum; do
-    [ -n "$path" ] || continue
+  shape=$(jq -r --arg p "$PLATFORM" "$VALID" "$m" 2>&1) || fail "the manifest of $ref is not a valid manifest: $shape"
+  case $shape in
+    absent)
+      stale=1; echo "$ref: STALE"; echo "  $PLATFORM: not in the build's manifest (a local role of this build cannot start on the scheduler's machine)"
+      continue ;;
+    present) ;;
+    *) fail "the manifest check of $ref said '$shape'" ;;
+  esac
+  list=$WORK/files.tsv
+  jq -r --arg p "$PLATFORM" '.platforms[$p].files[] | "\(.path)\t\(.sha256)"' "$m" > "$list" || fail "jq could not list the files of $ref"
+  listed=$(jq -r --arg p "$PLATFORM" '.platforms[$p].files | length' "$m") || fail "jq could not count the files of $ref"
+  [[ $listed =~ ^[1-9][0-9]*$ ]] || fail "the file count of $ref is '$listed'"
+  bad=(); compared=0; n=0
+  declare -A have=()
+  while IFS=$'\t' read -r path sum; do
+    n=$((n + 1)); have[$path]=1
     if [ "$path" = llama-server ]; then src=$WORK/llama-server
     else
-      src=$WORK/f-$(basename -- "$path")
-      docker cp -L "$C:$DIR/$path" "$src" >/dev/null 2>&1 || { bad+=("$path: not in the image's $DIR"); continue; }
+      src=$WORK/f-$n
+      if ! docker cp -L "$C:$DIR/$path" "$src" >/dev/null 2>&1; then
+        bad+=("$path: not in the image's $DIR"); compared=$((compared + 1)); continue
+      fi
     fi
-    got=$(sha_of "$src")
+    got=$(sha_of "$src") || fail "sha256sum of $path failed"
     [ "$got" = "$sum" ] || bad+=("$path: image $got, platform $sum")
-  done < <(jq -r --arg p "$PLATFORM" '.platforms[$p].files[] | "\(.path) \(.sha256 | ascii_downcase)"' "$m")
-  jq -e --arg p "$PLATFORM" '.platforms[$p].files | any(.path == "llama-server")' "$m" >/dev/null || bad+=("llama-server: not in the platform")
+    compared=$((compared + 1))
+  done < "$list"
+  [ "$compared" = "$listed" ] || fail "$ref: compared $compared files, the manifest lists $listed"
+  [ -n "${have[llama-server]:-}" ] || bad+=("llama-server: not in the platform")
   for lib in "${OWN[@]+"${OWN[@]}"}"; do
-    jq -e --arg p "$PLATFORM" --arg l "$lib" '.platforms[$p].files | any(.path == $l)' "$m" >/dev/null || bad+=("$lib: the binary needs it from its own folder, the platform lacks it")
+    [ -n "${have[$lib]:-}" ] || bad+=("$lib: the binary needs it from its own folder, the platform lacks it")
   done
+  unset have
   if [ ${#bad[@]} = 0 ]; then echo "$ref: CURRENT ($PLATFORM equals the image's llama-server and its own libraries)"
   else stale=1; echo "$ref: STALE"; printf '  %s\n' "${bad[@]}"; fi
 done

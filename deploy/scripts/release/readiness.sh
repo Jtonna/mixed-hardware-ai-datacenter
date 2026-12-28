@@ -34,6 +34,18 @@ drop_copy() {
   echo "readiness: not removing '$W'" >&2
   return 1
 }
+# The scheduler-machine platform check runs first, before anything is made:
+# STALE (1) or ERROR (2) stops readiness with that code.
+if [ -n "${SCHED_PLATFORM_BUILDS:-}" ]; then
+  read -ra builds <<< "$SCHED_PLATFORM_BUILDS"
+  echo "-- scheduler platform"
+  "$HERE/scheduler-platform-check.sh" "$IMG" "$LIVE" "${builds[@]}" 2>&1; rc=$?
+  case $rc in
+    0) ;;
+    1) echo "readiness: STOP: the scheduler-machine platform is STALE (exit 1)" >&2; exit 1 ;;
+    *) echo "readiness: STOP: the scheduler-machine platform check gave ERROR (exit $rc)" >&2; exit "$rc" ;;
+  esac
+fi
 docker rm -f "$NAME" "$FK" >/dev/null 2>&1
 drop_copy || exit 1
 mkdir -p "$W/data" "$W/history" "$W/child-logs" "$W/fakes"
@@ -69,10 +81,6 @@ for m in ${PLAN_MODELS:-}; do
 done
 echo "-- /ui/ $(curl -s -o /dev/null -w '%{http_code}' "http://$IP:8080/ui/")"
 echo "-- served UI"; NODE_DOCKER_NET=$NET UI_EXEC=$SRC/scripts/ui-exec.mjs "$HERE/ui-served.sh" "http://$IP:8080" 2>&1 | tail -15
-if [ -n "${SCHED_PLATFORM_BUILDS:-}" ]; then
-  read -ra builds <<< "$SCHED_PLATFORM_BUILDS"
-  echo "-- scheduler platform"; "$HERE/scheduler-platform-check.sh" "$IMG" "$LIVE" "${builds[@]}" 2>&1 | tail -20
-fi
 echo "-- ERROR lines: $(docker logs "$NAME" 2>&1 | grep -c "level=ERROR")"; docker logs "$NAME" 2>&1 | grep -E "level=(ERROR|WARN)" | cut -c1-260 | head -15
 docker rm -f "$FK" "$NAME" >/dev/null; docker network rm "$NET" >/dev/null 2>&1
 drop_copy

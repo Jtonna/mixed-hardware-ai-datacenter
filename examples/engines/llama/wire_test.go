@@ -1,0 +1,201 @@
+package llama_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/tailreplay"
+)
+
+// The library's REQUEST_DEFAULTS and USAGE (lib/llama.star) against the
+// scheduler's built-in llama handling of requests (proxy
+// AddTimingsPerToken) and responses (extractUsage, extractTimings), and
+// profiles/single.star's plans before and after it began to use them.
+
+var updateSingleGolden = flag.Bool("update-single-plans-golden", false, "rewrite testdata/single_plans_golden.json from this build")
+
+const singlePlansGolden = "testdata/single_plans_golden.json"
+
+// singlePlan is single.star's plan for the twin profile: its
+// request_defaults and usage are the library's.
+func singlePlan(t *testing.T) script.Plan {
+	t.Helper()
+	_, _, facts, _ := singleFleet()
+	pl, err := runSingle(t, singleScript(t, nil), singleOptions(twinProfile(t), 6841), facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.RequestDefaults == nil || pl.Usage == nil {
+		t.Fatalf("single.star's plan has no request_defaults or usage: %+v", pl)
+	}
+	return pl
+}
+
+// The same recorded tails through the built-in reader (a kind: llama
+// profile's requests) and through the library's usage mapping (its script
+// twin's): every request-log field, after every chunk, the same. The one
+// tail that differs is the shape the library notes llama-server never
+// sends.
+func TestLibraryUsageMatchesTheBuiltInReader(t *testing.T) {
+	pl := singlePlan(t)
+	knownApart := map[string]bool{"json usage without prompt tokens, timings with cache": true}
+	same, apart := 0, 0
+	for _, tail := range tailreplay.Corpus() {
+		req := `{"model":"m","messages":[]}`
+		if tail.SSE() {
+			req = `{"model":"m","stream":true,"messages":[]}`
+		}
+		builtIn := tailreplay.Replay(t, tail, req, proxy.Options{})
+		mapped := tailreplay.Replay(t, tail, req, proxy.Options{Usage: pl.Usage})
+		switch {
+		case reflect.DeepEqual(builtIn, mapped):
+			same++
+			if knownApart[tail.Name] {
+				t.Errorf("%s: no longer apart; drop it from knownApart", tail.Name)
+			}
+		case knownApart[tail.Name]:
+			apart++
+			builtIn.InputTokens, mapped.InputTokens = 0, 0 // the one field apart
+			if !reflect.DeepEqual(builtIn, mapped) {
+				t.Errorf("%s: more than tokens_in apart:\n built-in %+v\n mapped   %+v", tail.Name, builtIn, mapped)
+			}
+		default:
+			t.Errorf("%s:\n built-in %+v\n mapped   %+v", tail.Name, builtIn, mapped)
+		}
+	}
+	t.Logf("%d tails the same, %d known apart", same, apart)
+	if same < 35 || apart != len(knownApart) {
+		t.Fatalf("%d tails the same (want at least 35), %d known apart (want %d): the corpus shrank", same, apart, len(knownApart))
+	}
+}
+
+// The library's request defaults rewrite a request body exactly as the
+// built-in live-timings rewrite does, byte for byte, and leave alone what
+// it leaves alone.
+func TestLibraryRequestDefaultsMatchTheBuiltInRewrite(t *testing.T) {
+	pl := singlePlan(t)
+	bodies := []string{
+		`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		"  \n{ \"model\" : \"m\", \"stream\" : true , \"n\": 1.50}",
+		`{"model":"m","stream":false,"messages":[]}`,
+		`{"model":"m","messages":[]}`,
+		`{"model":"m","stream":"true","messages":[]}`,
+		`{"model":"m","stream":true,"timings_per_token":false}`,
+		`{"model":"m","stream":true,"timings_per_token":true}`,
+		`{"model":"m","stream":true,"stream_options":{"include_usage":true},"messages":[]}`,
+		`{"model":"m","messages":[{"stream":true}]}`,
+		`{"model":"m","stream":true,"stream":false}`,
+		`{"model":"m","stream":true}  x`,
+	}
+	same := 0
+	for _, b := range bodies {
+		read := func(rewrite func(*proxy.Extracted) bool) (string, bool) {
+			r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(b))
+			r.Header.Set("Content-Type", "application/json")
+			ex, err := proxy.Extract(r, proxy.Limits{})
+			if err != nil {
+				return "refused: " + err.Error(), false
+			}
+			ok := rewrite(ex)
+			var out bytes.Buffer
+			out.ReadFrom(ex.Body)
+			if ok && ex.BufferedBytes() != int64(out.Len()) {
+				t.Fatalf("%q: %d bytes buffered, %d in the body", b, ex.BufferedBytes(), out.Len())
+			}
+			return out.String(), ok
+		}
+		want, wantOK := read(func(e *proxy.Extracted) bool { return e.AddTimingsPerToken() })
+		got, gotOK := read(func(e *proxy.Extracted) bool { return e.ApplyDefaults(pl.RequestDefaults) })
+		if got != want || gotOK != wantOK {
+			t.Errorf("%q: library %q %v, built-in %q %v", b, got, gotOK, want, wantOK)
+			continue
+		}
+		same++
+	}
+	if same != len(bodies) {
+		t.Fatalf("%d of %d bodies the same", same, len(bodies))
+	}
+}
+
+// single.star's plans for every profile of the committed fixtures, under
+// every settings variant, against the golden written before it used the
+// library's request_defaults and usage: everything else identical, and
+// those two are the library's.
+func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
+	cases, _ := profileCases(t)
+	_, _, facts, _ := singleFleet()
+	type rec struct {
+		Case string         `json:"case"`
+		Plan map[string]any `json:"plan,omitempty"`
+		Err  string         `json:"err,omitempty"`
+	}
+	var got []rec
+	var wantDefaults, wantUsage []byte
+	for _, c := range cases {
+		if c.input == "export" {
+			continue // the golden holds the committed fixtures only
+		}
+		pl, err := runSingle(t, singleScript(t, c.cfg), singleOptions(c.p, 6841), facts)
+		if err != nil {
+			got = append(got, rec{Case: c.String(), Err: err.Error()})
+			continue
+		}
+		b, _ := json.Marshal(pl)
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := json.Marshal(m["request_defaults"])
+		u, _ := json.Marshal(m["usage"])
+		if wantDefaults == nil {
+			wantDefaults, wantUsage = d, u
+		}
+		if !bytes.Equal(d, wantDefaults) || !bytes.Equal(u, wantUsage) {
+			t.Errorf("%s: request_defaults %s usage %s, not the library's", c, d, u)
+		}
+		delete(m, "request_defaults")
+		delete(m, "usage")
+		got = append(got, rec{Case: c.String(), Plan: m})
+	}
+	if *updateSingleGolden {
+		b, _ := json.MarshalIndent(got, "", "  ")
+		if err := os.WriteFile(singlePlansGolden, append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if string(wantDefaults) != `{"/timings_per_token":true}` || !strings.Contains(string(wantUsage), `"decode_tps":["/timings/predicted_per_second"]`) {
+		t.Fatalf("request_defaults %s, usage %s", wantDefaults, wantUsage)
+	}
+	b, err := os.ReadFile(singlePlansGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []rec
+	if err := json.Unmarshal(b, &want); err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != len(got) || len(got) < 90 {
+		t.Fatalf("%d plans, golden has %d (want at least 90)", len(got), len(want))
+	}
+	planned := 0
+	for i := range got {
+		g, _ := json.Marshal(got[i])
+		w, _ := json.Marshal(want[i])
+		if !bytes.Equal(g, w) {
+			t.Errorf("%s:\n got  %s\n want %s", got[i].Case, g, w)
+		}
+		if got[i].Err == "" {
+			planned++
+		}
+	}
+	t.Logf("%d plans, %d of them planned", len(got), planned)
+}

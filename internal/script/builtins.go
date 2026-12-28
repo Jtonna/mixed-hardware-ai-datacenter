@@ -627,8 +627,10 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	var api string
 	health, keep := "/health", "on_demand"
 	var timeout starlark.Value = starlark.MakeInt(600)
+	var defaultsV, usageV starlark.Value = starlark.None, starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
-		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout); err != nil {
+		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout,
+		"request_defaults?", &defaultsV, "usage?", &usageV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	it, ok := rolesV.(starlark.Iterable)
@@ -684,6 +686,9 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("plan: ready_timeout_s must be between 1 and 86400, got %d", t)
 	}
 	p.ReadyTimeoutS = int(t)
+	if p.RequestDefaults, p.Usage, err = wireOptions(api, defaultsV, usageV); err != nil {
+		return nil, err
+	}
 
 	serving := 0
 	for _, ro := range p.Roles {

@@ -47,7 +47,7 @@
 #
 # To change a twin, change its options. To change the cluster settings,
 # change CL below.
-load("@llama//llama.star", "atoi", "hosted_roles")
+load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "hosted_roles")
 
 # The cluster settings the llama path reads for a host on a node. A script
 # cannot read the scheduler's settings, so they are copied here as literals;
@@ -157,4 +157,7 @@ def plan(req, fleet):
 
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
-    return plan(roles, api = "chat", ready_timeout_s = timeout)
+    # The proxy treats the twin's requests as it treats the llama
+    # profile's: the same live-timings key, the same figures read.
+    return plan(roles, api = "chat", ready_timeout_s = timeout,
+                request_defaults = REQUEST_DEFAULTS, usage = USAGE)

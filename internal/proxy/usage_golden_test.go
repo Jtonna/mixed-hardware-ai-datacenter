@@ -25,47 +25,78 @@ func requestFor(tail tailreplay.Tail) string {
 	return `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
 }
 
+// firstTokenFixed is how issue #31's fix moves the first token in the
+// golden, which was written before it: the old figure was the first read
+// with a data event or with no event at all, so a keep-alive comment (or
+// an event with no generated text) set it. Every other figure of every
+// tail stays as it was.
+var firstTokenFixed = map[string]int{
+	"sse 1 keep-alive before the first token":                1,
+	"sse 4 keep-alives before the first token":               4,
+	"sse 19 bare comment keep-alives before the first token": 19,
+	"sse role-only event before the first token":             1,
+	"sse OpenAI shape: role chunk, usage chunk, no timings":  1,
+	"sse first token event split across writes":              2,
+	"sse truncated during the prompt":                        -1,
+	"sse error event only":                                   -1,
+}
+
 // The request-log figures of every recorded tail through the built-in
 // reader (no usage mapping), against the golden written before the usage
-// mapping and request defaults existed. Every field, after every chunk.
+// mapping and request defaults existed: every field, after every chunk,
+// identical, but for the first token moved by issue #31's fix
+// (firstTokenFixed).
 func TestUsageGoldenBuiltIn(t *testing.T) {
 	var got []tailreplay.Record
 	for _, tail := range tailreplay.Corpus() {
 		got = append(got, tailreplay.Replay(t, tail, requestFor(tail), proxy.Options{}))
 	}
-	b, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b = append(b, '\n')
 	if *updateUsageGolden {
+		b, err := json.MarshalIndent(got, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := os.MkdirAll(filepath.Dir(usageGolden), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(usageGolden, b, 0o644); err != nil {
+		if err := os.WriteFile(usageGolden, append(b, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	want, err := os.ReadFile(usageGolden)
-	if err != nil {
-		t.Fatal(err)
+	want := readUsageGolden(t)
+	if len(want) != len(got) {
+		t.Fatalf("%d records, golden has %d", len(got), len(want))
 	}
-	if bytes.Equal(b, want) {
-		return
-	}
-	var old []tailreplay.Record
-	if err := json.Unmarshal(want, &old); err != nil {
-		t.Fatal(err)
-	}
-	if len(old) != len(got) {
-		t.Fatalf("%d records, golden has %d", len(got), len(old))
-	}
-	for i := range got {
+	moved := 0
+	for i := range want {
+		if v, ok := firstTokenFixed[want[i].Name]; ok {
+			if want[i].FirstTokenAtChunk == v {
+				t.Errorf("%s: the golden already has the first token at chunk %d", want[i].Name, v)
+			}
+			want[i].FirstTokenAtChunk = v
+			moved++
+		}
 		g, _ := json.Marshal(got[i])
-		w, _ := json.Marshal(old[i])
+		w, _ := json.Marshal(want[i])
 		if !bytes.Equal(g, w) {
 			t.Errorf("%s:\n got  %s\n want %s", got[i].Name, g, w)
 		}
 	}
+	if moved != len(firstTokenFixed) {
+		t.Fatalf("%d of %d first-token changes matched a golden record", moved, len(firstTokenFixed))
+	}
+}
+
+func readUsageGolden(t *testing.T) []tailreplay.Record {
+	t.Helper()
+	b, err := os.ReadFile(usageGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []tailreplay.Record
+	if err := json.Unmarshal(b, &recs); err != nil {
+		t.Fatal(err)
+	}
+	return recs
 }

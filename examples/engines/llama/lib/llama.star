@@ -30,7 +30,7 @@
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
 # and what they call (the split, the profile's arguments, the flag
-# helpers). Part 2 holds the rest of the Go code's ports (llama on the
+# helpers), and REQUEST_DEFAULTS and USAGE for plan(). Part 2 holds the rest of the Go code's ports (llama on the
 # scheduler's own machine, memory projections), which no script role can
 # use yet; it is kept, and tested, for the next steps.
 
@@ -461,6 +461,33 @@ def fmt_float(f):
     if s == "-0":
         s = "0"
     return s
+
+# ---- the proxy: request defaults and usage (proxy/extract.go, forward.go) ----
+
+# REQUEST_DEFAULTS is plan(request_defaults=) for llama-server: what the
+# scheduler's built-in rewrite (proxy AddTimingsPerToken) inserts into a
+# streamed chat or completion request that lacks it, when the cluster
+# setting requests_live_timings is on. llama-server then sends its timings
+# on every event, so a running request shows tokens in and the prefill rate.
+REQUEST_DEFAULTS = {"/timings_per_token": True}
+
+# USAGE is plan(usage=) for llama-server: where the built-in reader
+# (proxy extractUsage and extractTimings) finds each request-log figure.
+# Prompt tokens are the whole prompt, reused ones included: usage's
+# prompt_tokens, else timings' prompt_n (the tokens read) plus cache_n (the
+# reused ones). One difference, on a shape llama-server never sends: an
+# answer whose usage object has no prompt_tokens and no input_tokens but
+# whose timings have cache_n > 0 reads prompt_n alone built in, and
+# prompt_n + cache_n here.
+USAGE = {
+    "tokens_in": ["/usage/prompt_tokens", "/usage/input_tokens", "/timings/prompt_n + /timings/cache_n"],
+    "tokens_out": ["/usage/completion_tokens", "/usage/output_tokens", "/timings/predicted_n"],
+    "tokens_reused": ["/timings/cache_n"],
+    "decode_tps": ["/timings/predicted_per_second"],
+    "prefill_tps": ["/timings/prompt_per_second"],
+    "prefill_ms": ["/timings/prompt_ms"],
+    "decode_ms": ["/timings/predicted_ms"],
+}
 
 # ======================================================================
 # Part 2: not used by hosted_roles. llama-server on the scheduler's own

@@ -149,7 +149,7 @@ func Replay(t testing.TB, tail Tail, request string, opts proxy.Options) Record 
 }
 
 // FirstToken is the request log's first token time as the proxy reports it.
-func FirstToken(l *proxy.Live) time.Time { return l.FirstByte() }
+func FirstToken(l *proxy.Live) time.Time { return l.FirstToken() }
 
 func prefillOf(l *proxy.Live) string {
 	total, reused, done, tps, ok := l.Prefill()

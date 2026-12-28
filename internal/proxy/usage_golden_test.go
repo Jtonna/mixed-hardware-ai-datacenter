@@ -41,6 +41,18 @@ var firstTokenFixed = map[string]int{
 	"sse error event only":                                   -1,
 }
 
+// addedAfterGolden are tails added to the corpus after the golden was
+// written: answers with no generated text before their end, or only a
+// refusal. Only a refusal (generated text) sets the first token; an empty
+// completion or an error mid-stream leaves it unset, whatever keep-alives
+// came first, so the request log has no first_token_at for them.
+var addedAfterGolden = map[string]int{
+	"sse refusal only":                       1,
+	"sse empty completion":                   -1,
+	"sse empty completion after keep-alives": -1,
+	"sse error mid-stream after keep-alives": -1,
+}
+
 // The request-log figures of every recorded tail through the built-in
 // reader (no usage mapping), against the golden written before the usage
 // mapping and request defaults existed: every field, after every chunk,
@@ -65,8 +77,31 @@ func TestUsageGoldenBuiltIn(t *testing.T) {
 		return
 	}
 	want := readUsageGolden(t)
-	if len(want) != len(got) {
-		t.Fatalf("%d records, golden has %d", len(got), len(want))
+	byName := map[string]tailreplay.Record{}
+	for _, r := range got {
+		byName[r.Name] = r
+	}
+	added := 0
+	for _, r := range got {
+		v, ok := addedAfterGolden[r.Name]
+		if !ok {
+			continue
+		}
+		added++
+		if r.FirstTokenAtChunk != v {
+			t.Errorf("%s: first token at chunk %d, want %d", r.Name, r.FirstTokenAtChunk, v)
+		}
+	}
+	if added != len(addedAfterGolden) || len(got)-added != len(want) {
+		t.Fatalf("%d records (%d added after the golden), golden has %d", len(got), added, len(want))
+	}
+	got = got[:0]
+	for _, w := range want {
+		g, ok := byName[w.Name]
+		if !ok {
+			t.Fatalf("%s: in the golden, not in the corpus", w.Name)
+		}
+		got = append(got, g)
 	}
 	moved := 0
 	for i := range want {

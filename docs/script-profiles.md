@@ -267,20 +267,10 @@ This applies to every profile, of any kind. The request log's `first_token_at` i
 - **In an event stream:** the first `data:` event that carries generated text. That is content, reasoning, a tool call, a refusal, a completion's `text`, or a Responses-style `delta`.
 - **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events and `[DONE]`.
 - **For a JSON answer:** its first byte.
+- **No generated text at all** (an empty completion, an error before any token): the row has no `first_token_at`, whatever keep-alives came first.
 
-Before this release, the first byte of the stream counted, so a prompt read for longer than about 30 s showed a time to first token of about 30 s (the first keep-alive; issue #31). From this release such requests show their real prefill time, and the live decode rate, which is counted from the first token, is higher for them.
-
-## Seeing it
-
-- `POST /api/plan {"model": ...}` runs the script and shows `script`: the plan's roles (engine, build, runtime, node, args, `device_mib`, `ram_mib`, and the node's free figures with the fit check), or the script's error with its position. The action is `start`, `evict`, `queue` or `reject` as for any profile.
-- `GET /running` and `GET /api/status` show `script` for a loaded script instance: engine, build, runtime, node and needs, and `measured_peak_mib`, the most the node gave up for it after it was ready (kept for this run of the scheduler only, per profile, node kind and build; shown, never used in place of the stated need).
-
-## Settings and environment
-
-| Name | Default | Does |
-|---|---|---|
-| `defaults.images_request_timeout` | `0` (30 min) | Longest time one images request may run. |
-| `LLM_SCHEDULER_ENGINES_DIR` | `<data-dir>/engines` | The engine store. Opened before the scheduler starts. |
-| `LLM_SCHEDULER_TOOLS_PLATFORM` | this machine's, e.g. `linux-x86_64` | Which `tools/<platform>/` of a package `probe` runs. |
-| `LLM_SCHEDULER_ENGINE_IMPORT` | `on` | `off` turns `POST /api/engines/import`, `POST /api/engines/rescan` and `DELETE /api/engines/{engine}/{build}` off (403). Any other value is off. |
-| `LLM_SCHEDULER_ENGINE_IMPORT_MAX_BYTES`, `_MAX_FILES`, `_MAX_FILE_BYTES`, `_MIN_FREE_BYTES` | 16 GiB, 10,000, 8 GiB, 1 GiB | The limits of one import ([engine-packages.md](engine-packages.md#import)). |
+The field keeps its name everywhere (the `first_token_at` column of `usage.db`, `/api/requests`, the observability record's `ttft_ms` and `ttft_from_queued_ms`); only what it measures changes. Rows written before this release keep the old meaning: the time of the first byte of the stream, so a prompt read for longer than about 30 s shows about 30 s (the first keep-alive; issue #31). From this release on:
+- `first_token_at`, and the `ttft_ms` and `ttft_from_queued_ms` derived from it, give the real prefill time on such requests.
+- The decode rate counted from the stream since the first token is higher for them. That is a live row's `decode_tps`, and the stored `decode_tps` of a request cut short before the server's own figure came.
+- A stream that ends with no generated text no longer gets a first-token time (before, the first event of any kind set one).
+- Nothing else changes: the server's own figures (`tokens_*`, `prefill_tps`, a finished request's `decode_tps`) are read as before.

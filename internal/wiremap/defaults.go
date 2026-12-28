@@ -18,15 +18,19 @@ import (
 // each is inserted only with the value true and only into a streamed
 // request. Adding a key is a reviewed change to this list.
 var Insertable = map[string]string{
-	// OpenAI's standard request for the token usage of a stream: a last
-	// event with empty choices carries the usage object. Without it a
-	// stream from an OpenAI-style server (vLLM and others) has no token
-	// counts at all.
-	"/stream_options/include_usage": "the final usage event of a stream (OpenAI)",
-	// llama-server's request for its timings on every streamed event,
-	// not only the last one: the request log shows tokens in and the
-	// prefill rate while the request runs.
-	"/timings_per_token": "timings on every streamed event (llama-server)",
+	// Sent by: OpenAI-style servers (vLLM, and llama-server too). The
+	// OpenAI API's standard request for a stream's token usage: one last
+	// event with empty choices carries the usage object. It cannot change
+	// generation: it only adds that event after the answer is complete.
+	// Without it such a stream carries no token counts at all.
+	"/stream_options/include_usage": "the final usage event of a stream",
+	// Sent by: llama-server. This is the one key here that a single engine
+	// defines: the one place an engine's wire key lives in core. It asks
+	// for the server's timings on every streamed event, not only the last
+	// one, so the request log shows tokens in and the prefill rate while
+	// the request runs. It cannot change generation: the server adds a
+	// "timings" object to each event and samples exactly as before.
+	"/timings_per_token": "timings on every streamed event",
 }
 
 // Defaults are the keys a plan inserts into the requests it serves.

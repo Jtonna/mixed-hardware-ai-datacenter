@@ -2,6 +2,7 @@ package wiremap
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -100,34 +101,87 @@ func TestDefaultsApply(t *testing.T) {
 	}
 }
 
-// What the client set is never changed: for any body, every member the
-// client sent is still there with the same value.
+// What the client set is never changed: for any body, every value the
+// client sent, at every depth (objects inside objects, false, null, 0,
+// arrays), is still there and equal; the only difference is the keys that
+// were absent, each set to true.
 func TestDefaultsNeverOverrideAClientKey(t *testing.T) {
 	d := mustDefaults(t, "/stream_options/include_usage", "/timings_per_token")
 	for _, in := range []string{
-		`{"stream":true,"timings_per_token":false,"stream_options":{"include_usage":false,"continuous_usage_stats":true}}`,
-		`{"stream":true,"temperature":0.2,"stream_options":{"include_usage":false}}`,
-		`{"stream":true,"stream_options":{"continuous_usage_stats":true},"seed":42}`,
+		`{"stream":true,"timings_per_token":false}`,
+		`{"stream":true,"timings_per_token":null}`,
+		`{"stream":true,"timings_per_token":0,"stream_options":{"include_usage":false}}`,
+		`{"stream":true,"stream_options":{"include_usage":false,"continuous_usage_stats":true}}`,
+		`{"stream":true,"stream_options":{"include_usage":null}}`,
+		`{"stream":true,"stream_options":{"include_usage":{"deep":{"deeper":false}}}}`,
+		`{"stream":true,"stream_options":{"nested":{"include_usage":false},"x":[false,{"y":null}]}}`,
+		`{"stream":true,"stream_options":false}`,
+		`{"stream":true,"stream_options":[]}`,
+		`{"stream":true,"temperature":0.2,"seed":42,"top_k":0,"min_p":0,"messages":[{"role":"user","content":"\"timings_per_token\":false"}]}`,
+		`{"stream":true,"chat_template_kwargs":{"enable_thinking":false},"stream_options":{}}`,
 	} {
 		out, _ := d.Apply([]byte(in))
 		var before, after map[string]any
 		if json.Unmarshal([]byte(in), &before) != nil || json.Unmarshal(out, &after) != nil {
 			t.Fatalf("%s -> %s", in, out)
 		}
-		var check func(path string, b, a map[string]any)
-		check = func(path string, b, a map[string]any) {
-			for k, v := range b {
-				if bm, ok := v.(map[string]any); ok {
-					am, _ := a[k].(map[string]any)
-					check(path+"/"+k, bm, am)
-					continue
-				}
-				if av, ok := a[k]; !ok || av != v {
-					t.Errorf("%s: %s%s/%s was %v, now %v", in, path, "", k, v, av)
-				}
+		keepsAll(t, in, "", before, after)
+		// what was added is only the absent keys, each true
+		added := map[string]any{}
+		addedKeys(before, after, "", added)
+		for k, v := range added {
+			if _, ok := Insertable[k]; !ok || v != true {
+				t.Errorf("%s: added %s = %v", in, k, v)
 			}
 		}
-		check("", before, after)
+	}
+}
+
+// keepsAll: every member of before is in after, equal; objects are walked.
+func keepsAll(t *testing.T, in, path string, before, after map[string]any) {
+	t.Helper()
+	for k, v := range before {
+		av, ok := after[k]
+		if !ok {
+			t.Errorf("%s: %s/%s is gone", in, path, k)
+			continue
+		}
+		bm, bok := v.(map[string]any)
+		am, aok := av.(map[string]any)
+		if bok && aok {
+			keepsAll(t, in, path+"/"+k, bm, am)
+			for ak := range am { // a key added inside a client object must be absent from it before
+				if _, was := bm[ak]; !was && am[ak] != true {
+					t.Errorf("%s: %s/%s/%s added as %v", in, path, k, ak, am[ak])
+				}
+			}
+			continue
+		}
+		if !reflect.DeepEqual(av, v) {
+			t.Errorf("%s: %s/%s was %v, now %v", in, path, k, v, av)
+		}
+	}
+}
+
+// addedKeys collects the pointers present in after but not in before.
+func addedKeys(before, after map[string]any, path string, out map[string]any) {
+	for k, av := range after {
+		bv, ok := before[k]
+		if !ok {
+			if m, isObj := av.(map[string]any); isObj {
+				for kk, vv := range m {
+					out[path+"/"+k+"/"+kk] = vv
+				}
+				continue
+			}
+			out[path+"/"+k] = av
+			continue
+		}
+		bm, bok := bv.(map[string]any)
+		am, aok := av.(map[string]any)
+		if bok && aok {
+			addedKeys(bm, am, path+"/"+k, out)
+		}
 	}
 }
 

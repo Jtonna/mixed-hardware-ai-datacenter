@@ -46,6 +46,13 @@ func singlePlan(t *testing.T) script.Plan {
 // sends.
 func TestLibraryUsageMatchesTheBuiltInReader(t *testing.T) {
 	pl := singlePlan(t)
+	// The one excluded case, synthetic: a usage object with neither
+	// prompt_tokens nor input_tokens beside timings with cache_n > 0. The
+	// built-in reader adds cache_n only when there is no usage object at
+	// all (prompt_n alone here); a pointer mapping cannot express "only when
+	// that object is absent", so USAGE gives prompt_n + cache_n. llama-server
+	// never sends this shape (its usage always has prompt_tokens), so no
+	// figure on live differs; only tokens_in is apart, checked below.
 	knownApart := map[string]bool{"json usage without prompt tokens, timings with cache": true}
 	same, apart := 0, 0
 	for _, tail := range tailreplay.Corpus() {
@@ -72,8 +79,8 @@ func TestLibraryUsageMatchesTheBuiltInReader(t *testing.T) {
 		}
 	}
 	t.Logf("%d tails the same, %d known apart", same, apart)
-	if same < 35 || apart != len(knownApart) {
-		t.Fatalf("%d tails the same (want at least 35), %d known apart (want %d): the corpus shrank", same, apart, len(knownApart))
+	if same < 39 || apart != len(knownApart) {
+		t.Fatalf("%d tails the same (want at least 39), %d known apart (want %d): the corpus shrank", same, apart, len(knownApart))
 	}
 }
 

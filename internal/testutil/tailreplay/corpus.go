@@ -170,5 +170,18 @@ func Corpus() []Tail {
 		{Name: "sse error event only", ContentType: SSE, Chunks: []string{`data: {"error":{"code":500,"message":"Input prompt is too big compared to KV size","type":"server_error"}}` + "\n\n"}},
 		{Name: "sse error event after tokens", ContentType: SSE, Chunks: cat(tokens(2), []string{`data: {"error":{"code":500,"message":"slot unavailable","type":"server_error"}}` + "\n\n"})},
 		{Name: "sse longer than the tail buffer", ContentType: SSE, Chunks: cat(tokens(400), []string{streamUsageEnd(timingsLong, usageLong)})},
+
+		// added after the golden (issue #31's answers without content)
+		{Name: "sse refusal only", ContentType: SSE, Chunks: cat([]string{keepAlive,
+			`data: {"choices":[{"delta":{"refusal":"I can't help with that."},"finish_reason":null,"index":0}],` + fp + "}\n\n"},
+			[]string{streamUsageEnd(timingsWarm, usageWarm)})},
+		{Name: "sse empty completion", ContentType: SSE, Chunks: []string{
+			`data: {"choices":[{"delta":{"content":null,"role":"assistant"},"finish_reason":null,"index":0}],` + fp + "}\n\n",
+			streamEnd(`"timings":{"cache_n":0,"predicted_ms":0,"predicted_n":0,"predicted_per_second":0,"prompt_ms":40.2,"prompt_n":26,"prompt_per_second":646.8}`)}},
+		{Name: "sse empty completion after keep-alives", ContentType: SSE, Chunks: cat(repeat(keepAlive, 3), []string{
+			streamUsageEnd(`"timings":{"cache_n":0,"predicted_ms":0,"predicted_n":0,"predicted_per_second":0,"prompt_ms":95210.0,"prompt_n":3100,"prompt_per_second":32.56}`,
+				`"usage":{"completion_tokens":0,"prompt_tokens":3100,"total_tokens":3100}`)})},
+		{Name: "sse error mid-stream after keep-alives", ContentType: SSE, Chunks: cat(repeat(keepAlive, 3), []string{
+			`data: {"error":{"code":500,"message":"slot unavailable","type":"server_error"}}` + "\n\n"})},
 	}
 }

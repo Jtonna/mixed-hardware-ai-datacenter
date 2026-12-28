@@ -105,6 +105,9 @@ type ImportResult struct {
 	Archive   int64    `json:"archive_bytes"` // bytes of the archive as received
 	SHA256    string   `json:"archive_sha256"`
 	Manifest  string   `json:"manifest_sha256"` // of the build's engine.json now
+	// LabelsCarried are the tags and note a merge carried over to the
+	// merged build (labels.go putMerged); nil when it carried none.
+	LabelsCarried *Labels `json:"labels_carried,omitempty"`
 }
 
 // Errors of an archive import, besides ErrInvalid, ErrVerify and ErrExists.

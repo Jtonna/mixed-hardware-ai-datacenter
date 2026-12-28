@@ -1,6 +1,7 @@
 package enginestore
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -129,6 +130,7 @@ func TestLabelsLifecycle(t *testing.T) {
 
 	// removed with the build
 	d.EditLabels(b1, LabelEdit{Add: []string{"doomed"}})
+	pkgB1, _ := d.Get(b1)
 	if _, _, err := d.Remove(b1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -139,9 +141,10 @@ func TestLabelsLifecycle(t *testing.T) {
 		t.Fatalf("labels for a removed build: %v", err)
 	}
 	// a label file left behind (by a scheduler that did not know labels
-	// removing the build) is not inherited by a new build of that name
+	// removing the build), even one bound to the same bytes, is dropped by
+	// an import of a new build of that name
 	os.MkdirAll(filepath.Dir(d.labelsPath(b1)), 0o755)
-	os.WriteFile(d.labelsPath(b1), []byte(`{"schema":1,"tags":["stale"]}`), 0o644)
+	os.WriteFile(d.labelsPath(b1), []byte(`{"schema":1,"digest":"`+BuildDigest(pkgB1)+`","tags":["stale"]}`), 0o644)
 	if _, err := d.Import(programPkg(t, "alpha", "b1")); err != nil {
 		t.Fatal(err)
 	}
@@ -247,5 +250,112 @@ func TestLabelledStoreReadsAsBefore(t *testing.T) {
 	again := Open(root)
 	if len(again.List()) != 2 || len(again.Problems()) != 0 {
 		t.Fatalf("list %d problems %v", len(again.List()), again.Problems())
+	}
+}
+
+// replaceByHand does what a scheduler from before labels does to remove a
+// build and import another under its name (merge.go Remove, source.go
+// Import at a46e28e: the folder and its stamp go, the label file stays;
+// the new folder is put in place), or what a person does who copies a
+// package folder in: the store's code is not told.
+func replaceByHand(t *testing.T, root string, ref Ref, pkgDir string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(root, ref.Engine, ref.Build)); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(root, stampDir, ref.Engine, ref.Build+".json"))
+	os.MkdirAll(filepath.Join(root, ref.Engine, ref.Build), 0o755)
+	if err := LocalFolder(pkgDir).Materialize(context.Background(), filepath.Join(root, ref.Engine, ref.Build)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// otherBytes is alpha/<build> with a server of other bytes.
+func otherBytes(t *testing.T, build string) string {
+	t.Helper()
+	dir := programPkg(t, "alpha", build)
+	srv := filepath.Join(dir, "linux-x86_64-cuda", "engine-server")
+	old, _ := os.ReadFile(srv)
+	other := []byte(strings.Repeat("Z", len(old)))
+	os.WriteFile(srv, other, 0o755)
+	b, _ := os.ReadFile(filepath.Join(dir, "engine.json"))
+	os.WriteFile(filepath.Join(dir, "engine.json"), []byte(strings.ReplaceAll(string(b), sum(old), sum(other))), 0o644)
+	return dir
+}
+
+// Labels are bound to the bytes they were set on (review M1): a build put
+// under the name by code that does not know labels, with other bytes, does
+// not show them, at a start or at a rescan, and their file is removed; the
+// same bytes put back keep them.
+func TestLabelsBoundToContent(t *testing.T) {
+	root, d := storeWithB1(t) // alpha b1, b2 (b2 active)
+	b1 := Ref{"alpha", "b1"}
+	tag := func() {
+		t.Helper()
+		if _, _, err := d.EditLabels(b1, LabelEdit{Add: []string{"stable"}, Note: strp("passed the canary")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(when string) {
+		t.Helper()
+		if l := d.Labels(b1); len(l.Tags) != 0 || l.Note != "" {
+			t.Fatalf("%s: other bytes under b1 show %+v", when, l)
+		}
+		if exists(d.labelsPath(b1)) {
+			t.Fatalf("%s: the stale label file was kept", when)
+		}
+	}
+	tag()
+	before, _ := d.Get(b1)
+
+	// 1. the previous scheduler removes b1 and imports other bytes as b1;
+	// this code starts on the store
+	replaceByHand(t, root, b1, otherBytes(t, "b1"))
+	d = Open(root)
+	if now, ok := d.Get(b1); !ok || BuildDigest(now) == BuildDigest(before) {
+		t.Fatalf("the replacement did not load as other bytes: %v", ok)
+	}
+	gone("after a restart")
+
+	// 2. a folder copied in by hand, then a rescan of the running store
+	tag()
+	replaceByHand(t, root, b1, programPkg(t, "alpha", "b1"))
+	d.Rescan()
+	gone("after a rescan")
+
+	// 3. the same bytes put back keep their labels
+	tag()
+	replaceByHand(t, root, b1, programPkg(t, "alpha", "b1"))
+	d.Rescan()
+	if l := d.Labels(b1); !l.HasTag("stable") || l.Note != "passed the canary" {
+		t.Fatalf("the same bytes lost their labels: %+v", l)
+	}
+	if len(d.Problems()) != 0 {
+		t.Fatalf("problems: %v", d.Problems())
+	}
+}
+
+// A merge by this code moves the labels to the merged digest and says so.
+func TestLabelsCarriedOverAMerge(t *testing.T) {
+	_, d := storeWithB1(t)
+	b1 := Ref{"alpha", "b1"}
+	d.EditLabels(b1, LabelEdit{Add: []string{"stable"}})
+	res, err := importBytes(d, mergeArchive(t, "linux-arm64"), ImportOptions{Merge: true})
+	if err != nil || res.LabelsCarried == nil || !res.LabelsCarried.HasTag("stable") {
+		t.Fatalf("merge: %+v %v", res, err)
+	}
+	merged, _ := d.Get(b1)
+	f, ok := d.readLabelsFile(b1)
+	if !ok || f.Digest != BuildDigest(merged) || !d.Labels(b1).HasTag("stable") {
+		t.Fatalf("label file %+v %v, merged digest %s", f, ok, BuildDigest(merged))
+	}
+	// a merge of a build with no labels carries none
+	res, err = importBytes(d, mergeArchive(t, "linux-riscv64"), ImportOptions{Merge: true})
+	if err != nil || res.LabelsCarried == nil {
+		t.Fatalf("second merge, still labelled: %+v %v", res, err)
+	}
+	d.EditLabels(b1, LabelEdit{Remove: []string{"stable"}})
+	if res, err = importBytes(d, mergeArchive(t, "linux-ppc64"), ImportOptions{Merge: true}); err != nil || res.LabelsCarried != nil {
+		t.Fatalf("a merge of an unlabelled build: %+v %v", res, err)
 	}
 }

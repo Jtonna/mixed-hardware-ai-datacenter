@@ -255,6 +255,9 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 		"merge": merge, "created": res.Created, "unchanged": res.Unchanged}
 	digests := s.engineDigests(res.Ref)
 	maps.Copy(after, digests)
+	if res.LabelsCarried != nil {
+		after["labels_carried"] = res.LabelsCarried // the merge moved them to the new digest
+	}
 	id := s.recordAuditWith(r, comment, audit.ActionImport, SectionEngines, "engine:"+res.Ref.String(), nil, after)
 	if !res.Unchanged {
 		s.announce(r, SectionEngines, res.Engine, id)

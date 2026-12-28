@@ -23,9 +23,13 @@ import (
 // They live outside the package folders, at <root>/.labels/<engine>/<build>.json,
 // beside the verification stamps (stamp.go): a name starting with a dot is
 // never an engine, so a scheduler that does not know labels skips the
-// folder and reads the store as before. They are kept by a merge, a
-// rescan and a restart, and removed with the build; a new build imported
-// under the name of one removed (by any scheduler) starts with none.
+// folder and reads the store as before. A label file records the
+// BuildDigest of the build it was set on, and labels show only on a build
+// with that digest: a build listed under the name with other bytes (from
+// any scheduler, or a folder put in by hand) starts with none, and the
+// stale file is removed. Labels are kept by a rescan and a restart of the
+// same bytes, and by a merge this code makes (it rebinds them to the
+// merged digest, putMerged); a removal drops them.
 type Labels struct {
 	Tags []string `json:"tags"`           // sorted, no duplicates; never nil
 	Note string   `json:"note,omitempty"` // one line
@@ -109,8 +113,14 @@ func (e LabelEdit) apply(l Labels) (Labels, error) {
 // HasTag reports whether l carries tag.
 func (l Labels) HasTag(tag string) bool { return slices.Contains(l.Tags, tag) }
 
+// labelsFile is a label file: the labels and the BuildDigest of the
+// build they were set on. Labels are bound to that content: a build listed
+// under the name with another digest (removed and imported again, or a
+// folder put in by hand and rescanned, by a scheduler that does not know
+// labels or by a person) does not get them.
 type labelsFile struct {
-	Schema int `json:"schema"`
+	Schema int    `json:"schema"`
+	Digest string `json:"digest"`
 	Labels
 }
 
@@ -118,58 +128,110 @@ func (d *Dir) labelsPath(ref Ref) string {
 	return filepath.Join(d.root, labelsDir, ref.Engine, ref.Build+".json")
 }
 
-// Labels returns the labels of ref (none when it has none, or when its
-// file is unreadable: labels never stop a build from being listed).
+// Labels returns the labels of a listed build. A label file that is
+// unreadable, invalid, or bound to other content than the build listed
+// now gives no labels; one bound to other content is removed, so the
+// labels of a build that is gone never come back.
 func (d *Dir) Labels(ref Ref) Labels {
-	none := Labels{Tags: []string{}}
+	d.labelMu.Lock()
+	defer d.labelMu.Unlock()
+	return d.labelsLocked(ref)
+}
+
+func noLabels() Labels { return Labels{Tags: []string{}} }
+
+func (d *Dir) labelsLocked(ref Ref) Labels {
+	pkg, listed := d.Get(ref)
+	if !listed {
+		return noLabels()
+	}
+	f, ok := d.readLabelsFile(ref)
+	if !ok {
+		return noLabels()
+	}
+	if f.Digest != d.digestOf(pkg) {
+		d.removeLabelsFile(ref) // set on other bytes under this name
+		return noLabels()
+	}
+	return f.Labels
+}
+
+// readLabelsFile reads ref's label file as far as it is valid (a file
+// edited by hand into something invalid counts as none).
+func (d *Dir) readLabelsFile(ref Ref) (labelsFile, bool) {
 	if d.root == "" || !ValidName(ref.Engine) || !ValidName(ref.Build) {
-		return none
+		return labelsFile{}, false
 	}
 	b, err := readLimited(d.labelsPath(ref), maxManifestBytes)
 	if err != nil {
-		return none
+		return labelsFile{}, false
 	}
 	var f labelsFile
-	if json.Unmarshal(b, &f) != nil || f.Schema != labelsSchema {
-		return none
+	if json.Unmarshal(b, &f) != nil || f.Schema != labelsSchema || f.Digest == "" {
+		return labelsFile{}, false
 	}
-	// a file edited by hand is shown only as far as it is valid
-	l, err := (LabelEdit{Tags: &f.Tags, Note: &f.Note}).apply(none)
+	l, err := (LabelEdit{Tags: &f.Tags, Note: &f.Note}).apply(noLabels())
 	if err != nil {
-		return none
+		return labelsFile{}, false
 	}
-	return l
+	f.Labels = l
+	return f, true
 }
 
-// EditLabels applies e to the labels of a loaded build and saves them;
-// before and after are the labels either side of the change. ErrNotFound
-// for a build the store does not list, ErrLabel for an invalid edit
-// (nothing changes).
+func (d *Dir) writeLabelsFile(ref Ref, l Labels, digest string) error {
+	if len(l.Tags) == 0 && l.Note == "" {
+		d.removeLabelsFile(ref)
+		return nil
+	}
+	b, err := json.MarshalIndent(labelsFile{Schema: labelsSchema, Digest: digest, Labels: l}, "", " ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(d.labelsPath(ref), append(b, '\n'), ".labels-*.tmp")
+}
+
+// EditLabels applies e to the labels of a listed build and saves them,
+// bound to the build's digest; before and after are the labels either
+// side of the change. ErrNotFound for a build the store does not list,
+// ErrLabel for an invalid edit (nothing changes).
 func (d *Dir) EditLabels(ref Ref, e LabelEdit) (before, after Labels, err error) {
 	if d.root == "" {
 		return before, after, ErrNoRoot
 	}
 	d.labelMu.Lock()
 	defer d.labelMu.Unlock()
-	if _, ok := d.Get(ref); !ok {
+	pkg, ok := d.Get(ref)
+	if !ok {
 		return before, after, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
-	before = d.Labels(ref)
+	before = d.labelsLocked(ref)
 	if after, err = e.apply(before); err != nil {
 		return before, before, err
 	}
-	if len(after.Tags) == 0 && after.Note == "" {
-		d.removeLabelsFile(ref)
-		return before, after, nil
-	}
-	b, err := json.MarshalIndent(labelsFile{Schema: labelsSchema, Labels: after}, "", " ")
-	if err != nil {
-		return before, before, err
-	}
-	if err := writeFileAtomic(d.labelsPath(ref), append(b, '\n'), ".labels-*.tmp"); err != nil {
+	if err := d.writeLabelsFile(ref, after, d.digestOf(pkg)); err != nil {
 		return before, before, err
 	}
 	return before, after, nil
+}
+
+// putMerged lists a build a merge made from old, and carries old's labels
+// over to it: the merge changed the digest on purpose, so the label file
+// is bound to the new one. Under labelMu, so no reader sees the labels
+// bound to neither build (it would drop them). It returns the labels
+// carried, nil when there were none or the label file could not be
+// written (the labels are then dropped at the next read, never kept on
+// content they were not set on).
+func (d *Dir) putMerged(old, merged Package) *Labels {
+	d.labelMu.Lock()
+	defer d.labelMu.Unlock()
+	var carried *Labels
+	if f, ok := d.readLabelsFile(old.Ref); ok && f.Digest == d.digestOf(old) {
+		if d.writeLabelsFile(merged.Ref, f.Labels, BuildDigest(merged)) == nil {
+			carried = &f.Labels
+		}
+	}
+	d.put(merged)
+	return carried
 }
 
 // dropLabels drops ref's labels: a removed build, or a new build under

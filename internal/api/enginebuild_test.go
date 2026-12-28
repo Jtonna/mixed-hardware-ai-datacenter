@@ -236,6 +236,9 @@ func TestEngineBuild_MergeDigestInTheAudit(t *testing.T) {
 	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "vk")), nil); st != 201 {
 		t.Fatalf("import: %d %v", st, m)
 	}
+	if st, m := e.cdo("PATCH", "/api/engines/gamma/v1", `{"add":["stable"]}`, nil); st != 200 {
+		t.Fatalf("tag: %d %v", st, m)
+	}
 	st, m := e.bdo("POST", "/api/engines/import?merge=platform", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-cuda", "cu")), nil)
 	if st != 200 || engToJSON(m["added"]) != `["linux-amd64-cuda"]` {
 		t.Fatalf("merge: %d %v", st, m)
@@ -252,5 +255,12 @@ func TestEngineBuild_MergeDigestInTheAudit(t *testing.T) {
 	p0, p1 := entries[0]["platform_digests"].(map[string]any), entries[1]["platform_digests"].(map[string]any)
 	if p0["linux-amd64-vulkan"] != p1["linux-amd64-vulkan"] || p1["linux-amd64-cuda"] == nil {
 		t.Fatalf("platform digests %v / %v", p0, p1)
+	}
+	// the merge says it carried the labels over to the new digest
+	if engToJSON(entries[1]["labels_carried"]) != `{"tags":["stable"]}` || entries[0]["labels_carried"] != nil {
+		t.Fatalf("labels_carried: %v / %v", entries[0]["labels_carried"], entries[1]["labels_carried"])
+	}
+	if _, m := e.cdo("GET", "/api/engines/gamma/v1", "", nil); engToJSON(m["tags"]) != `["stable"]` {
+		t.Fatalf("the merged build lost its tags: %v", m)
 	}
 }

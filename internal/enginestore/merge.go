@@ -171,7 +171,7 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 	}
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps)
 	d.seedStamps(pkg.Ref, stamps)
-	d.put(pkg)
+	res.LabelsCarried = d.putMerged(have, pkg)
 	res.Manifest = manifestSHA
 	res.Added = append(res.Added, addPlat...)
 	for _, t := range addTools {

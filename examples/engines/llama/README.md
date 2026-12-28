@@ -22,12 +22,34 @@ and a `kind: script` profile loads it with
   (`internal/testutil/agentrender`), which compares program, argv and
   environment per node.
 - `internal/e2e/script_llama_test.go`: the real scheduler and fake agents
-  run a `kind: llama` profile and the same model as a script profile. The
-  launches are identical.
+  run a `kind: llama` profile and the same model as a script profile. Each
+  node starts the same program with the same arguments and environment
+  (worker addresses compared by node, since their ports differ; see below).
 
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is
 written anywhere.
+
+## How it differs from a `kind: llama` profile
+
+What the tests show to be identical is the rendered launch: on every node,
+the program, its arguments and its environment, as the agent would start
+them. Around that launch, a script profile behaves differently:
+
+- **Ports.** Every role is a generic launch, so it gets a port from the
+  agent's engine range (50100-50199), not the fixed worker (50052) and host
+  (50061) ports. A firewall that allows only the fixed ports between nodes
+  blocks the split: let the serving node reach the engine range of the
+  other nodes. `rpc-server` has no authentication, so keep that range
+  reachable from the serving node only.
+- **The model file goes to every role.** Each worker's agent must be able
+  to read the model, and a node whose model source is `push` refuses the
+  role. A `kind: llama` worker needs no model file unless
+  `worker_model_dir` is on.
+- **No load handling yet.** There is no reading of llama-server's load log
+  (no load progress, no learned memory figures), no slot context check,
+  and one `ready_timeout_s` for the whole load in place of load timeouts
+  sized by each node's link speed.
 
 ## What the library does not do
 

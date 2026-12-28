@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,7 +17,7 @@ func capRole(role, node, program string) CaptureRole {
 
 // nodeCapture is profile's node capture with roles.
 func nodeCapture(profile string, roles ...CaptureRole) *Capture {
-	return &Capture{Format: captureFormat, Profile: profile, Kind: "node", Source: "node", NotExposed: []string{}, Roles: roles}
+	return &Capture{Format: captureFormat, Profile: profile, Kind: "node", Source: "node", NotExposed: []string{}, Roles: roles, Checked: true}
 }
 
 // compareAndRecord writes a and b, compares them with the tool and
@@ -88,4 +89,80 @@ func TestRecordPassesOnlyAnEqualCompare(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRecordRefusesAnotherCompare (review M2): record takes a compare
+// answer only when it compared P's capture (A) with its twin's (B), two
+// different files, both checked against the loaded instance, and both
+// files are still as compare read them.
+func TestRecordRefusesAnotherCompare(t *testing.T) {
+	_, url := fleet(t)
+	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
+		t.Fatal(errs)
+	}
+	host := capRole("host", "node-1", "llama-server")
+	dir := t.TempDir()
+	file := func(name string, c *Capture) string {
+		p := filepath.Join(dir, name)
+		writeJSON(t, p, c)
+		return p
+	}
+	a, b := file("a.cap", nodeCapture("alpha", host)), file("b.cap", nodeCapture("alpha--script", host))
+	unchecked := nodeCapture("alpha--script", host)
+	unchecked.Checked = false
+	sameAsA := file("a-copy.cap", nodeCapture("alpha", host))
+	record := func(fa, fb string, edit func(cmp string)) (int, string) {
+		_, out, _ := tool(t, "compare", "--a", fa, "--b", fb)
+		cmp := filepath.Join(t.TempDir(), "cmp.json")
+		if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			edit(cmp)
+		}
+		code, _, errs := tool(t, "record", "--api", url, "--file", filepath.Join(t.TempDir(), "r.jsonl"), "--profile", "alpha", "--compare", cmp)
+		return code, errs
+	}
+	if code, errs := record(a, b, nil); code != 0 {
+		t.Fatalf("P against its twin: exit %d: %s", code, errs)
+	}
+	for _, c := range []struct {
+		name   string
+		fa, fb string
+		edit   func(cmp string)
+		says   string
+	}{
+		{"a capture with itself", a, a, nil, "compared \"alpha\" with \"alpha\""},
+		{"the twin as A", b, a, nil, "compared \"alpha--script\" with \"alpha\""},
+		{"P twice in two files", a, sameAsA, nil, "compared \"alpha\" with \"alpha\""},
+		{"the same bytes under both names", a, b, func(cmp string) {
+			co := decode[CompareOut](t, readFile(t, cmp))
+			co.B.SHA256 = co.A.SHA256
+			writeJSON(t, cmp, co)
+		}, "a capture file with itself"},
+		{"B edited after the compare", a, b, func(string) {
+			writeJSON(t, b, nodeCapture("alpha--script", host, host))
+		}, "changed after the compare"},
+		{"B not checked against its instance", a, file("u.cap", unchecked), nil, "not checked against its loaded instance"},
+		{"an answer without files", a, b, func(cmp string) {
+			co := decode[CompareOut](t, readFile(t, cmp))
+			co.A, co.B = CompareSide{Profile: "alpha", Checked: true}, CompareSide{Profile: "alpha--script", Checked: true}
+			writeJSON(t, cmp, co)
+		}, "names no capture files"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if code, errs := record(c.fa, c.fb, c.edit); code != 1 || !strings.Contains(errs, c.says) {
+				t.Fatalf("exit %d: %s", code, errs)
+			}
+		})
+	}
+}
+
+func readFile(t *testing.T, file string) string {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

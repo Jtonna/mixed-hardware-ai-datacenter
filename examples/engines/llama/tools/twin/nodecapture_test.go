@@ -423,15 +423,21 @@ func TestNodeCaptureRefusals(t *testing.T) {
 // TestRecordFromNodeCaptures: with node captures env and programs are
 // the tool's proofs, and a statement cannot replace them.
 func TestRecordFromNodeCaptures(t *testing.T) {
-	_, url := fleet(t)
+	f, url := fleet(t)
 	dir := t.TempDir()
 	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
 		t.Fatal(errs)
 	}
 	ah, aw := nodeFiles(t, "programs/0.1.13/linux-amd64-vulkan", hostEnv)
 	bh, bw := nodeFiles(t, "programs/engines/llama/b1/linux-amd64-vulkan", hostEnv)
-	for _, x := range []struct{ out, h, w string }{{"a.cap", ah, aw}, {"b.cap", bh, bw}} {
-		if code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha", "--out", filepath.Join(dir, x.out), "--from-node-file", x.h, "--from-node-file", x.w); code != 0 {
+	// each read in while its profile is loaded, so both are checked
+	// against the instance
+	for _, x := range []struct{ profile, out, h, w, folder string }{
+		{"alpha", "a.cap", ah, aw, "/opt/rel"}, {"alpha--script", "b.cap", bh, bw, "/opt/b1"}} {
+		f.insts = map[string]map[string]any{x.profile: {"profile": x.profile, "state": "ready", "host_node": "node-1",
+			"nodes": []any{map[string]any{"id": "node-1"}, map[string]any{"id": "node-2"}},
+			"cmd":   renderCommand(append(hostArgv(x.folder)[:21], "--api-key", "{key}", hostArgv("")[23], hostArgv("")[24]))}}
+		if code, _, errs := tool(t, "capture", "--api", url, "--profile", x.profile, "--out", filepath.Join(dir, x.out), "--from-node-file", x.h, "--from-node-file", x.w); code != 0 {
 			t.Fatal(errs)
 		}
 	}

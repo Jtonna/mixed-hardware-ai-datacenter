@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +41,11 @@ type Capture struct {
 	CapturedAt string        `json:"captured_at"`
 	Roles      []CaptureRole `json:"roles"`
 	NotExposed []string      `json:"not_exposed"`
-	Notes      []string      `json:"notes,omitempty"`
+	// Checked: the capture was held against the instance loaded under
+	// Profile (an API capture always is; a node capture when it was read
+	// in while the profile was loaded, crossCheck).
+	Checked bool     `json:"checked_against_instance"`
+	Notes   []string `json:"notes,omitempty"`
 }
 
 // CaptureRole is one role's command line, and from a node capture its
@@ -89,7 +96,7 @@ func captureFrom(profile string, in map[string]any, now time.Time) (*Capture, er
 		r.Folder = d
 	}
 	r.Argv, r.Removed = normalize(argv[1:], r.Folder)
-	c := &Capture{Format: captureFormat, Profile: profile, Kind: "llama", Source: "api", CapturedAt: now.UTC().Format(time.RFC3339), NotExposed: []string{gapEnv}}
+	c := &Capture{Format: captureFormat, Profile: profile, Kind: "llama", Source: "api", CapturedAt: now.UTC().Format(time.RFC3339), NotExposed: []string{gapEnv}, Checked: true}
 	if sc := obj(in["script"]); sc != nil {
 		c.Kind = "script"
 		for _, role := range list(sc["roles"]) {
@@ -369,8 +376,12 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 // CompareOut is the compare subcommand's answer.
 type CompareOut struct {
-	Argv string `json:"argv"` // equal, differ
-	Env  string `json:"env"`  // equal, differ, not exposed
+	// A and B say what was compared, so record can tell P's capture and
+	// its twin's from any two files.
+	A    CompareSide `json:"a"`
+	B    CompareSide `json:"b"`
+	Argv string      `json:"argv"` // equal, differ
+	Env  string      `json:"env"`  // equal, differ, not exposed
 	// Program is the programs' names; Programs the sha256 of every role's
 	// program and libraries: equal, differ, or not measured (an API
 	// capture, or a file that could not be read).
@@ -384,10 +395,50 @@ type CompareOut struct {
 	Result string `json:"result"`
 }
 
+// CompareSide is one capture of a comparison: its profile and source,
+// whether it was checked against the loaded instance, and the file and
+// its sha256 when compare read it from a file.
+type CompareSide struct {
+	Profile string `json:"profile"`
+	Source  string `json:"source"`
+	Checked bool   `json:"checked_against_instance"`
+	File    string `json:"file,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+}
+
+// compareSides fills A and B from the capture files read.
+func (o *CompareOut) compareSides(fileA, fileB string) error {
+	for _, x := range []struct {
+		side *CompareSide
+		file string
+	}{{&o.A, fileA}, {&o.B, fileB}} {
+		abs, err := filepath.Abs(x.file)
+		if err != nil {
+			return err
+		}
+		h, err := fileSHA256(abs)
+		if err != nil {
+			return err
+		}
+		x.side.File, x.side.SHA256 = abs, h
+	}
+	return nil
+}
+
+func fileSHA256(file string) (string, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:]), nil
+}
+
 // compareCaptures compares two captures byte for byte, the port, the key
 // file and the program's folder excepted.
 func compareCaptures(a, b *Capture) CompareOut {
-	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{}}
+	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{},
+		A: CompareSide{Profile: a.Profile, Source: a.Source, Checked: a.Checked}, B: CompareSide{Profile: b.Profile, Source: b.Source, Checked: b.Checked}}
 	diff := func(f string, x ...any) { out.Differences = append(out.Differences, fmt.Sprintf(f, x...)) }
 	out.Argv, out.Program, out.Env, out.Programs = "equal", "equal", "equal", "equal"
 	if a.Source != b.Source {

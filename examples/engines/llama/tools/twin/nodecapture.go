@@ -275,6 +275,7 @@ func crossCheck(c *Capture, in map[string]any) error {
 			}
 		}
 		c.Notes = append(c.Notes, "host argv checked against the status command")
+		c.Checked = true
 		return nil
 	}
 	return fmt.Errorf("refused: no llama-server process in the node files")

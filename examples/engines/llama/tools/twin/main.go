@@ -274,6 +274,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		res := compareCaptures(ca, cb)
+		if err := res.compareSides(a, b); err != nil {
+			return fail(stderr, cmd, err)
+		}
 		emit(stdout, res)
 		fmt.Fprintf(stderr, "twin compare: %s: argv %s, env %s, programs %s, %d difference(s), %d allowed\n", res.Result, res.Argv, res.Env, res.Programs, len(res.Differences), len(res.Allowed))
 		switch res.Result {

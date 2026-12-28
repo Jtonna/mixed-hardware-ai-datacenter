@@ -102,6 +102,9 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
+		if err := compareOfTwin(co, in.Profile); err != nil {
+			return nil, err
+		}
 		compareProofs(co, tool)
 	}
 	if in.AskA != "" || in.AskB != "" {
@@ -141,6 +144,32 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		r.Pass = r.Pass && r.Proofs[n].Status == "pass"
 	}
 	return r, nil
+}
+
+// compareOfTwin refuses a compare answer that is not of P's capture (A)
+// and its twin's (B), both held against the loaded instance, from two
+// different files that are still as compare read them.
+func compareOfTwin(co CompareOut, p string) error {
+	switch {
+	case co.A.Profile != p || co.B.Profile != p+TwinSuffix:
+		return fmt.Errorf("refused: --compare compared %q with %q; it must compare %s's capture (--a) with %s%s's (--b)", co.A.Profile, co.B.Profile, p, p, TwinSuffix)
+	case co.A.SHA256 == "" || co.B.SHA256 == "":
+		return fmt.Errorf("refused: --compare names no capture files and hashes (made by an older twin compare?): compare again")
+	case co.A.SHA256 == co.B.SHA256:
+		return fmt.Errorf("refused: --compare compared a capture file with itself (sha256 %s)", short(co.A.SHA256))
+	case !co.A.Checked || !co.B.Checked:
+		return fmt.Errorf("refused: a capture of the comparison was not checked against its loaded instance (A %v, B %v): read node files in while the profile is loaded", co.A.Checked, co.B.Checked)
+	}
+	for _, s := range []CompareSide{co.A, co.B} {
+		h, err := fileSHA256(s.File)
+		if err != nil {
+			return fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
+		}
+		if h != s.SHA256 {
+			return fmt.Errorf("refused: the capture %s changed after the compare (sha256 %s, compared %s)", s.File, short(h), short(s.SHA256))
+		}
+	}
+	return nil
 }
 
 // compareProofs turns a compare answer into the argv, env and programs

@@ -99,8 +99,9 @@ type Request struct {
 	// own timing of the stream, the engine having reported none
 	// (docs/script-profiles.md, "Derived rates"). FirstTokenFromData: the first token's
 	// time is the stream's first data event (no recognised shape), so a
-	// derived rate leans on it. All three are read from the row's message
-	// (MessageDecodeDerived and the others), never stored apart.
+	// derived rate leans on it. All three are stored in the rates_derived
+	// column and read from it (readDerived); the row's message keeps a copy
+	// in words (MessageDecodeDerived and the others).
 	PrefillDerived     bool `json:"prefill_tps_derived,omitempty"`
 	DecodeDerived      bool `json:"decode_tps_derived,omitempty"`
 	FirstTokenFromData bool `json:"first_token_from_data,omitempty"`

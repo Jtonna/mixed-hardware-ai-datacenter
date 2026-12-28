@@ -29,10 +29,10 @@ import "time"
 //     queue and the first token's own step: the rate is a lower bound.
 //
 // Neither is derived for a JSON answer (its only time is its end), for an
-// answer that failed or was cut, below MinDecodeTokens, or over an
-// interval below its floor: a tiny interval gives a rate that is mostly
-// noise, and a short answer's count can hold a token the stream never
-// carried, so nothing is stored.
+// answer that failed or was cut, or over an interval below its floor: a
+// tiny interval gives a rate that is mostly noise. No decode is derived
+// below MinDecodeTokens (a short answer's count can hold a token the
+// stream never carried); prefill still is.
 
 // Floors below which no rate is derived.
 const (

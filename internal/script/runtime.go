@@ -64,6 +64,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 	defer cancel()
 
 	r := newRun(ctx, h)
+	r.pins = req.Engines
 	thread := &starlark.Thread{
 		Name:  "profile",
 		Print: func(*starlark.Thread, string) {}, // print is a no-op: no output anywhere
@@ -266,7 +267,8 @@ type loadEntry struct {
 	err     error
 }
 
-// load resolves @<engine>//<file>.star against the engine's active build.
+// load resolves @<engine>//<file>.star against the build the profile pins
+// for that engine (Request.Engines), else the engine's active build.
 // Each module is executed once per run, on the run's thread (so its steps
 // count against the same limit); a cycle is an error.
 func (r *run) load(thread *starlark.Thread, module string) (starlark.StringDict, error) {
@@ -280,8 +282,12 @@ func (r *run) load(thread *starlark.Thread, module string) (starlark.StringDict,
 	if m == nil {
 		return nil, invalidf("only @<engine>//<file>.star can be loaded")
 	}
-	eng, ok := r.engines().Engine(m[1], "")
-	if !ok {
+	build, pinned, _ := r.buildOf(m[1], "") // no explicit build: never refused
+	eng, ok := r.engines().Engine(m[1], build)
+	switch {
+	case !ok && pinned:
+		return nil, invalidf("no build %q of engine %q (the build the profile's engines pin names)", build, m[1])
+	case !ok:
 		return nil, invalidf("no engine %q", m[1])
 	}
 	src, ok := eng.Lib[m[2]]

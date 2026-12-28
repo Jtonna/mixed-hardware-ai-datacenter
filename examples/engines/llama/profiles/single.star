@@ -19,12 +19,15 @@
 #                    managed flags, exactly as the llama profile's do (a
 #                    profile option cannot hold a list, so each argument has
 #                    its own key).
-#   build            the engine build to run, pinned (required), for
-#                    engine("llama", build=...): the package's full build
-#                    name (for a package from the release programs, the
-#                    40-character commit of builds.llama). The load() below reads
-#                    the library from llama's active build, so llama must
-#                    have one
+#   build            OLD WAY, kept for twins made before profile pins:
+#                    the build for engine("llama", build=...). Pin the
+#                    build in the profile instead (engines: {llama: <build>},
+#                    the package's full name: for a package from the
+#                    release programs, the 40-character commit of
+#                    builds.llama). The pin decides the library this
+#                    script loads AND the programs; with this option alone
+#                    the library is the active build's. Given with a pin,
+#                    it must equal the pin.
 #   node             the node's name or id (required)
 #   device_mib       the device memory the role needs, in MiB (required):
 #                    copy the Go plan's figure for this placement
@@ -123,7 +126,8 @@ def plan(req, fleet):
         "flash_attn": _bool(opts, "flash_attn"),
         "extra_args": extra_args(opts),
     }
-    e = engine("llama", build = _str(opts, "build"))
+    # the profile's engines pin, else the build option, else the active build
+    e = engine("llama", build = opts.get("build"))
     need = mem(device_mib = _int(opts, "device_mib"), ram_mib = _int(opts, "ram_mib", 0))
     timeout = _int(opts, "ready_timeout_s")
 

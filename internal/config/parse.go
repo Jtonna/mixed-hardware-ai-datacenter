@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,9 +313,14 @@ type ProfileSpec struct {
 	// Script is the profile script (kind script): Starlark source with a
 	// def plan(req, fleet) (internal/script). Every change is a config
 	// revision like any profile field.
-	Script    string   `yaml:"script" json:"script,omitempty"`
-	Aliases   []string `yaml:"aliases" json:"aliases,omitempty"`
-	Generated *bool    `yaml:"generated" json:"generated,omitempty"`
+	Script string `yaml:"script" json:"script,omitempty"`
+	// Engines pins engine builds for a kind: script profile, engine name to
+	// build: the build load("@<engine>//...") reads and engine(<engine>)
+	// returns (see core.Profile.Engines). Only names are checked here; the
+	// store may change later, so a missing build fails the plan instead.
+	Engines   map[string]string `yaml:"engines" json:"engines,omitempty"`
+	Aliases   []string          `yaml:"aliases" json:"aliases,omitempty"`
+	Generated *bool             `yaml:"generated" json:"generated,omitempty"`
 	// MaxNodes: the most nodes one load may use, host and workers counted
 	// (see core.Profile.MaxNodes); nil means no cap of its own.
 	MaxNodes *int `yaml:"max_nodes" json:"max_nodes,omitempty"`
@@ -353,6 +359,7 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 	}
 	if p.Kind == core.KindScript {
 		p.Options, _ = scriptOptions(r.Options) // validateScript reports a bad value
+		p.Engines = maps.Clone(r.Engines)
 	}
 	if r.Ctx != nil {
 		p.Ctx = *r.Ctx

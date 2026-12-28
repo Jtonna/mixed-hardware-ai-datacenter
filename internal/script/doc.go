@@ -74,8 +74,10 @@
 //	    holds(engine_value) -> bool: the node already holds that engine build.
 //
 //	engine(name, build=None)
-//	    An engine build from Potluck's engine store; build None is the
-//	    engine's active build. Fields: name, build, runtime ("program" or
+//	    An engine build from Potluck's engine store. build None is the
+//	    build the profile pins for that engine (its engines field), else
+//	    the engine's active build. A build other than the profile's pin is
+//	    an error: a profile runs one build of each engine. Fields: name, build, runtime ("program" or
 //	    "container"), image (container digest ref, "" for programs),
 //	    platforms (sorted list of platform keys with files).
 //
@@ -151,7 +153,11 @@
 //
 //	load("@<engine>//<file>.star", "name", ...)
 //
-// which reads the file from the engine's active build. Nothing else can be
+// which reads the file from the build the profile pins for that engine (its
+// engines field), else from the engine's active build. Pin the build when
+// the script must not change with the active build: the pin decides both
+// the library and what engine(<engine>) returns, so the two always come
+// from one package. Nothing else can be
 // loaded: there is no file, network, clock or randomness access. Libraries
 // see the same built-ins (but not fleet or req: pass them in).
 //

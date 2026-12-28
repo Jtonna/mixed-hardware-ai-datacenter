@@ -54,6 +54,11 @@ type Request struct {
 	Profile string            // req.profile
 	Model   string            // req.model: the model name the client asked for
 	Options map[string]string // req.options: profile settings, presented as a dict in key order
+	// Engines are the profile's engine pins, engine name to build. A pinned
+	// engine's build is the one load("@<engine>//...") reads and the one
+	// engine(<engine>) returns; engine(<engine>, build=<another>) is an
+	// error. An engine without a pin is the store's active build, as before.
+	Engines map[string]string
 }
 
 // Device is one compute device of a node.

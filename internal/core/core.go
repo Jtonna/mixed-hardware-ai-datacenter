@@ -206,6 +206,11 @@ type Profile struct {
 	// script reads as req.options (kind script; nil when none).
 	Script  string            `json:",omitempty"`
 	Options map[string]string `json:",omitempty"`
+	// Engines are the engine builds the profile pins (kind script), engine
+	// name to build: for a pinned engine, load("@<engine>//...") reads that
+	// build's library and engine(<engine>) returns that build, whichever
+	// build is active. nil: every engine is its active build.
+	Engines map[string]string `json:",omitempty"`
 
 	NeedsMiB int      // measured memory need; 0 means estimate (required for command)
 	Aliases  []string // old names that resolve to this profile

@@ -54,6 +54,7 @@ type run struct {
 	loaded      map[string]*loadEntry
 	probes      map[string]starlark.Value
 	decode      starlark.Value
+	pins        map[string]string // Request.Engines
 }
 
 func newRun(ctx context.Context, h Host) *run {
@@ -253,9 +254,16 @@ func (r *run) engine(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tupl
 		}
 		bs = string(s)
 	}
+	bs, pinned, err := r.buildOf(name, bs)
+	if err != nil {
+		return nil, err
+	}
 	e, ok := r.engines().Engine(name, bs)
 	if !ok || e.Build == "" {
-		if bs != "" {
+		switch {
+		case pinned:
+			return nil, invalidf("engine: no build %q of engine %q (the build the profile's engines pin names)", bs, name)
+		case bs != "":
 			return nil, invalidf("engine: no build %q of engine %q", bs, name)
 		}
 		return nil, invalidf("engine: no engine %q (or it has no active build)", name)
@@ -264,6 +272,21 @@ func (r *run) engine(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tupl
 		return nil, invalidf("engine: %s build %s has unknown runtime %q", e.Name, e.Build, e.Runtime)
 	}
 	return newEngine(e), nil
+}
+
+// buildOf is the build of engine name a script gets: the profile's pin when
+// it has one, else build ("" is the active build). pinned says the pin
+// decided. An explicit build other than the pin is refused: a profile runs
+// one build of each engine, the one its library also comes from.
+func (r *run) buildOf(name, build string) (b string, pinned bool, err error) {
+	pin, ok := r.pins[name]
+	switch {
+	case !ok:
+		return build, false, nil
+	case build == "" || build == pin:
+		return pin, true, nil
+	}
+	return "", false, invalidf("engine: build %q of engine %q is not the build the profile pins (engines: %s: %s); a profile runs one build of each engine: drop build= or change the pin", build, name, name, pin)
 }
 
 func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

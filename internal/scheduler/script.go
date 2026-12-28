@@ -200,7 +200,7 @@ func scriptRequest(p *core.Profile) script.Request {
 	for k, v := range p.Options {
 		opts[k] = v
 	}
-	return script.Request{Profile: p.Name, Model: p.Name, Options: opts}
+	return script.Request{Profile: p.Name, Model: p.Name, Options: opts, Engines: maps.Clone(p.Engines)}
 }
 
 // scriptNodes are the nodes a script may use, as the placer sees them: every
@@ -1130,6 +1130,9 @@ type ScriptView struct {
 	ReadyTimeoutS int
 	Files         []string
 	Roles         []ScriptRoleView
+	// Engines are the builds the profile pins (core.Profile.Engines), shown
+	// so a plan check says which build the library came from.
+	Engines map[string]string `view:"omitempty"`
 	// Error is set when the script failed; the plan is then empty.
 	Error *ScriptError `view:"omitempty"`
 	// RunMS is how long the run took (plan).
@@ -1170,6 +1173,7 @@ func (c *schedCore) instScriptView(in *inst) *ScriptView {
 		return nil
 	}
 	v := planView(c, in.script.plan)
+	v.Engines = maps.Clone(in.prof.Engines)
 	for i := range v.Roles {
 		v.Roles[i].Addr = in.script.addrs[v.Roles[i].Name]
 	}
@@ -1209,11 +1213,12 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
-		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds()}
+		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds(), Engines: maps.Clone(p.Engines)}
 		return r
 	}
 	r.Script = planView(c, *plan)
 	r.Script.RunMS = took.Milliseconds()
+	r.Script.Engines = maps.Clone(p.Engines)
 	chk := c.checkPlan(p, *plan)
 	switch {
 	case chk.refuse != nil:

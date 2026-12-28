@@ -27,7 +27,9 @@ func TestDerivedRatesDocumented(t *testing.T) {
 		sec = sec[:j+1]
 	}
 	for _, want := range []string{MessageDecodeDerived, MessagePrefillDerived, MessageFirstTokenFromData,
-		"`decode_tps_derived`", "`prefill_tps_derived`", "`first_token_from_data`", "**Accuracy.**", "lower bound", "kind: llama"} {
+		"`decode_tps_derived`", "`prefill_tps_derived`", "`first_token_from_data`", "**Accuracy.**", "lower bound", "kind: llama",
+		"`rates_derived`", "(completion_tokens - 1) / (ended_at - first_token_at)", "(prompt_tokens - cached_tokens) / (first_token_at - sent_at)",
+		"never overwritten", "nothing is stored", "Expected error of a short answer", "Older schedulers"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the Derived rates section lacks %q", want)
 		}

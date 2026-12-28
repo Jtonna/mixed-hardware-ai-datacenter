@@ -32,7 +32,7 @@ func scanRows(rows *sql.Rows) ([]Request, error) {
 		var schedID, instID int64
 		var nodes string
 		var ctx sql.NullInt64
-		var clientName sql.NullString
+		var clientName, derived sql.NullString
 		dst := []any{&r.ID, &r.Status, &reason, &message, &r.HTTPStatus, &r.Kind, &path, &stream, &r.QueuedAt, &started, &first, &ended,
 			&r.Profile, &requested, &modelFile, &tin, &treused, &tout, &ptps, &dtps, &pms, &dms,
 			&schedID, &instID, &session, &host, &nodes, &r.Caller, &r.CallerKind, &source, &bench}
@@ -42,13 +42,16 @@ func scanRows(rows *sql.Rows) ([]Request, error) {
 		if extra >= 2 {
 			dst = append(dst, &clientName)
 		}
+		if extra >= 3 {
+			dst = append(dst, &derived)
+		}
 		if err := rows.Scan(dst...); err != nil {
 			return nil, err
 		}
 		r.Ctx = int(max(ctx.Int64, 0))
 		r.Client = clientName.String
 		r.Reason, r.Message, r.Path, r.Requested, r.ModelFile = reason.String, message.String, path.String, requested.String, modelFile.String
-		readMarks(&r)
+		readDerived(&r, derived.String)
 		r.Session, r.HostNode, r.SourceAddr, r.BenchRun = session.String, host.String, source.String, bench.String
 		r.Stream = stream != 0
 		r.StartedAt, r.FirstTokenAt, r.EndedAt = started.Int64, first.Int64, ended.Int64

@@ -43,13 +43,19 @@ type MeasurementView struct {
 	Kills         int
 	LastKill      string
 	UpdatedAt     time.Time
+	// ReducedBy and ReducedEndBy name the profiles whose on_ready and
+	// on_end wrote Reduced and ReducedEnd (the on_end result, as JSON text)
+	ReducedBy    string `view:"omitempty"`
+	ReducedEnd   string `view:"omitempty"`
+	ReducedEndBy string `view:"omitempty"`
 }
 
 func (c *schedCore) measurementView(r measure.Row) MeasurementView {
 	v := MeasurementView{Key: r.Key, Node: r.Node, NodeName: c.nodeName(core.NodeID(r.Node)), Engine: r.Engine, Digest: r.Digest, Build: r.Build,
 		Profile: r.Profile, Role: r.Role, Loads: r.Loads, NeedDeviceMiB: r.Need.DeviceMiB, NeedRAMMiB: r.Need.RAMMiB, ReadyAt: r.ReadyAt,
 		PeakMiB: r.PeakMiB, LastPeakMiB: r.LastPeakMiB, PeakAt: r.PeakAt, Reduced: string(r.Reduced), ReducedAt: r.ReducedAt,
-		ReduceError: r.ReduceError, Lines: r.Lines, LinesDropped: r.LinesDropped, Kills: len(r.Kills), UpdatedAt: r.UpdatedAt}
+		ReduceError: r.ReduceError, Lines: r.Lines, LinesDropped: r.LinesDropped, Kills: len(r.Kills), UpdatedAt: r.UpdatedAt,
+		ReducedBy: r.ReducedBy, ReducedEnd: string(r.ReducedEnd), ReducedEndBy: r.ReducedEndBy}
 	if n := len(r.Kills); n > 0 {
 		k := r.Kills[n-1]
 		v.LastKill = fmt.Sprintf("%s at %s, stated device %d MiB, RAM %d MiB", k.Reason, k.At.UTC().Format(time.RFC3339), k.Need.DeviceMiB, k.Need.RAMMiB)

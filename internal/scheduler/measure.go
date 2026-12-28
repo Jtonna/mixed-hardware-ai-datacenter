@@ -379,7 +379,7 @@ func (c *schedCore) scriptReduced(ev evScriptReduced) {
 			nodes, "", map[string]any{"measure": ev.id.String(), "reduce_error": msg})
 		return
 	}
-	row.Reduced, row.ReducedAt, row.ReduceError = ev.res.JSON, c.now, ""
+	row.Reduced, row.ReducedAt, row.ReducedBy, row.ReduceError = ev.res.JSON, c.now, ev.profile, ""
 	c.putMeasure(row)
 	c.log.Info("load log reduced", "profile", ev.profile, "row", ev.id.String(), "lines", ev.lines, "dropped", ev.dropped, "took", ev.took)
 	for _, w := range ev.res.Warnings {
@@ -403,7 +403,7 @@ func (c *schedCore) scriptReducedEnd(ev evScriptReduced, row measure.Row, nodes 
 			nodes, "", map[string]any{"measure": ev.id.String(), "reduce_end_error": msg})
 		return
 	}
-	row.ReducedEnd, row.ReducedEndAt, row.ReduceEndError = ev.res.JSON, c.now, ""
+	row.ReducedEnd, row.ReducedEndAt, row.ReducedEndBy, row.ReduceEndError = ev.res.JSON, c.now, ev.profile, ""
 	c.putMeasure(row)
 	c.log.Info("log since ready reduced", "profile", ev.profile, "row", ev.id.String(), "lines", ev.lines, "gave_way", ev.dropped, "took", ev.took)
 	for _, w := range ev.res.Warnings {
@@ -513,7 +513,7 @@ func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 		if e, ok := c.meas.rows[row.ID]; ok {
 			row = e.row
 		}
-		row.ReducedEnd, row.ReducedEndAt = ev.res.JSON, c.now
+		row.ReducedEnd, row.ReducedEndAt, row.ReducedEndBy = ev.res.JSON, c.now, ev.profile
 		c.putMeasure(row)
 	}
 }

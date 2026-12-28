@@ -355,7 +355,7 @@ def plan(req, fleet):
     n = fleet.node("gpu-node-1")
     args = {"placement": log_placement([{"node": n.id, "endpoint": "", "buffers_mib": 7000}], n.id)}
     m = fleet.measured("my-model", n, e)
-    need = mem(device_mib = learned_need(7812, m, args, peaks_in_use(CL)))
+    need = mem(device_mib = learned_need(7812, m, args, peaks_in_use(CL), req.profile))
     ...
     return plan(roles, api = "chat", log_match = LOG_MATCH, measure_key = "my-model", reduce_args = args)
 ```
@@ -390,14 +390,19 @@ library's. A strange row never makes a profile unplaceable.
   result) on a log that names no device or was cut.
 - `peaks_in_use(cl)`: whether the scheduler uses stored peaks (the fill
   reserve on: `fill_reserve_kib_per_token` above 0).
-- `learned_needs(stated, rows, log_row, args, peaks)` and the one-node
-  `learned_need(stated_mib, m, args, peaks)`: per node, the stated figure
+- `learned_needs(stated, rows, log_row, args, peaks, reader)` and the
+  one-node `learned_need(stated_mib, m, args, peaks, reader)`: per node,
+  the stated figure
   with the logged buffers in place of the projected once the self-check
   is marked, then, with peaks in use and a cycle peak on every node, a
   peak above that whole. The cycle peak (`cycle_peak_mib`) is kept by the
   scheduler's rule: a normal end sets it, other ends only raise it, a
   memory kill clears it. Kills raise nothing (no fit of the scheduler
-  uses its kill raise).
+  uses its kill raise). With `reader` (the planning profile,
+  `req.profile`), a mark that would lower the figure counts only when
+  that profile's own load wrote it (the row's `reduced_by`, set by the
+  scheduler): another profile on a shared key can raise this one's
+  reservation, never lower it.
 - `load_log_on_end(lines, need, info)`: ready to bind as `on_end`: the
   context checkpoints logged after ready, merged with the stored figures
   so that none goes down by itself (`largest_checkpoint_mib` the largest

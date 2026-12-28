@@ -125,6 +125,7 @@ type Row struct {
 	// for the last reduction.
 	Reduced      json.RawMessage `json:"reduced,omitempty"`
 	ReducedAt    time.Time       `json:"reduced_at,omitzero"`
+	ReducedBy    string          `json:"reduced_by,omitempty"` // the profile whose on_ready wrote Reduced
 	ReduceError  string          `json:"reduce_error,omitempty"`
 	Lines        int             `json:"lines,omitempty"`
 	LinesDropped int             `json:"lines_dropped,omitempty"`
@@ -138,6 +139,7 @@ type Row struct {
 	// lines it was given and the older ones that gave way.
 	ReducedEnd      json.RawMessage `json:"reduced_end,omitempty"`
 	ReducedEndAt    time.Time       `json:"reduced_end_at,omitzero"`
+	ReducedEndBy    string          `json:"reduced_end_by,omitempty"` // the profile whose on_end wrote ReducedEnd
 	ReduceEndError  string          `json:"reduce_end_error,omitempty"`
 	EndLines        int             `json:"end_lines,omitempty"`
 	EndLinesDropped int             `json:"end_lines_dropped,omitempty"`
@@ -213,10 +215,13 @@ func (r Row) ScriptDoc() []byte {
 		ReduceEndError  string          `json:"reduce_end_error"`
 		EndLines        int             `json:"end_lines"`
 		EndLinesDropped int             `json:"end_lines_dropped"`
+		// who wrote the results: the core sets them, a script cannot
+		ReducedBy    string `json:"reduced_by"`
+		ReducedEndBy string `json:"reduced_end_by"`
 	}{r.Key, r.Node, r.Engine, r.Digest, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
 		r.CyclePeakMiB, stamp(r.CyclePeakAt), r.PeaksFrom,
 		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills,
-		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped}
+		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped, r.ReducedBy, r.ReducedEndBy}
 	b, err := json.Marshal(doc)
 	if err != nil { // only a Reduced that is not JSON, which Put refuses
 		return []byte(`{}`)
@@ -319,7 +324,7 @@ func Check(r Row) error {
 		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
 	}
 	texts := []struct{ name, v string }{{"key", r.Key}, {"node", r.Node}, {"engine", r.Engine}, {"digest", r.Digest}, {"build", r.Build},
-		{"profile", r.Profile}, {"role", r.Role}, {"node_kind", r.NodeKind}, {"reduce_error", r.ReduceError}, {"reduce_end_error", r.ReduceEndError}}
+		{"profile", r.Profile}, {"reduced_by", r.ReducedBy}, {"reduced_end_by", r.ReducedEndBy}, {"role", r.Role}, {"node_kind", r.NodeKind}, {"reduce_error", r.ReduceError}, {"reduce_end_error", r.ReduceEndError}}
 	for _, k := range r.Kills {
 		texts = append(texts, struct{ name, v string }{"kill reason", k.Reason})
 	}

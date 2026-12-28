@@ -222,7 +222,7 @@ def plan(req, fleet):
                                 "device_mib": _int(opts, "buffers_device_mib", buffers)}], n.id)
     args = {"ckpt": ck, "parallel": prof["parallel"], "placement": placement,
             "live": live_args("host", stated, prof, cl, peaks_in_use(cl))}
-    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, cl, ck, m), m, args, peaks_in_use(cl)), ram_mib = ram)
+    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, cl, ck, m), m, args, peaks_in_use(cl), req.profile), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,
     # evict = False). On shared memory device and host RAM are one pool.

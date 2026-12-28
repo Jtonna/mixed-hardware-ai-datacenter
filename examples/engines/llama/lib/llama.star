@@ -1443,7 +1443,7 @@ def peaks_in_use(cl):
     (reserve.go reserveOn): cl's fill_reserve_kib_per_token above 0."""
     return _num(_dict(cl).get("fill_reserve_kib_per_token"), 0) > 0
 
-def learned_needs(stated, rows, log_row, args, peaks):
+def learned_needs(stated, rows, log_row, args, peaks, reader = None):
     """The device need of each node of a load, as the scheduler reserves a
     llama profile's (reserve.go reservedShares), from:
 
@@ -1455,6 +1455,7 @@ def learned_needs(stated, rows, log_row, args, peaks):
                llama-server)
       args     the plan's reduce_args (its "placement", log_placement)
       peaks    peaks_in_use(cl)
+      reader   the profile planning (req.profile), or None
 
     On a node whose log self-check is marked, the logged buffers replace
     the projected ones: stated - device_mib + the figure in force. With
@@ -1462,7 +1463,14 @@ def learned_needs(stated, rows, log_row, args, peaks):
     normal cycle's, raised by other ends, cleared by a memory kill) a peak
     above that figure counts whole. Kills raise nothing: no fit of the
     scheduler uses its kill raise. Nothing in a row that is not this
-    library's, or not of the shape it writes, counts."""
+    library's, or not of the shape it writes, counts.
+
+    A profile lowers only its own reservation: with reader given, a mark
+    that would lower the figure counts only when the reader's own on_ready
+    wrote it (the row's reduced_by, which the scheduler sets and no script
+    can); a mark another profile wrote on a shared key only raises. A
+    profile renamed (a twin's swap) reserves the higher figure until its
+    first load under the new name."""
     nodes, host = _placement(args)
     replaced = {}
     for n in nodes:
@@ -1474,7 +1482,10 @@ def learned_needs(stated, rows, log_row, args, peaks):
         out[node] = s
         f = _num(held.get(node), 0)
         if sc.get("marked") == True and f > 0 and replaced.get(node, 0) > 0:
-            out[node] = s - replaced[node] + int(f)
+            v = s - replaced[node] + int(f)
+            if v < s and reader != None and _text(_dict(log_row).get("reduced_by")) != reader:
+                v = s  # another profile's mark: it may raise, not lower
+            out[node] = v
     if peaks and len(stated) > 0:
         ps = {}
         for node in stated:
@@ -1484,14 +1495,14 @@ def learned_needs(stated, rows, log_row, args, peaks):
                 out[node] = max(out[node], ps[node])
     return out
 
-def learned_need(stated_mib, m, args = None, peaks = False):
+def learned_need(stated_mib, m, args = None, peaks = False, reader = None):
     """learned_needs for a load on one node: m is that node's row, which
     also holds its log."""
     node = _text(_dict(m).get("node"))
     nodes, _ = _placement(args)
     if len(nodes) > 0:
         node = nodes[0]["node"]
-    return learned_needs({node: stated_mib}, {node: m}, m, args, peaks)[node]
+    return learned_needs({node: stated_mib}, {node: m}, m, args, peaks, reader)[node]
 
 # ---- the measure key ----
 #

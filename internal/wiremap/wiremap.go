@@ -17,9 +17,7 @@ package wiremap
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 )
@@ -118,10 +116,8 @@ func LastObject(b []byte, key string) map[string]any {
 			continue
 		}
 		var m map[string]any
-		if err := json.NewDecoder(bytes.NewReader(rest)).Decode(&m); err == nil {
+		if json.NewDecoder(bytes.NewReader(rest)).Decode(&m) == nil {
 			return m
-		} else if errors.Is(err, io.EOF) {
-			continue
 		}
 	}
 	return nil

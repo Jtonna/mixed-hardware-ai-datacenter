@@ -43,6 +43,14 @@ type Usage struct {
 	alts map[string][][]pointer // field -> alternatives -> terms
 }
 
+// maxAltBytes bounds one alternative before it is split into terms: its
+// terms at their longest, with " + " between them.
+const maxAltBytes = MaxTerms*(MaxPointerBytes+3) - 3
+
+// maxCount bounds a token count read from an answer: a larger number (or
+// one that would not fit an int) is not a count, and reads as unknown.
+const maxCount = 1 << 40
+
 // ParseUsage checks a plan's usage mapping. Each field (one of the
 // request-log names above) maps to one alternative or a list of them: the
 // first that gives a number is the figure. An alternative is a JSON
@@ -73,6 +81,9 @@ func ParseUsage(m map[string][]string) (*Usage, error) {
 	u := &Usage{src: src, alts: map[string][][]pointer{}}
 	for _, f := range fields {
 		for _, alt := range src[f] {
+			if len(alt) > maxAltBytes {
+				return nil, fmt.Errorf("%s: an alternative of %d bytes, at most %d", f, len(alt), maxAltBytes)
+			}
 			terms := strings.Split(alt, "+")
 			if len(terms) > 1 && !isTokenField(f) {
 				return nil, fmt.Errorf("%s: %q: only a token count may be a sum", f, alt)
@@ -152,12 +163,12 @@ func (u *Usage) Read(tail []byte) Figures {
 	count := func(f string) int {
 		for _, terms := range u.alts[f] {
 			first, ok := value(terms[0])
-			if !ok || first < 0 {
+			if !ok || first < 0 || first > maxCount {
 				continue
 			}
 			n := int(first)
 			for _, t := range terms[1:] {
-				if v, ok := value(t); ok && int(v) > 0 {
+				if v, ok := value(t); ok && v > 0 && v <= maxCount {
 					n += int(v)
 				}
 			}

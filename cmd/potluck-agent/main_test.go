@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/agent"
 )
 
 // The last log line says what happens to a running launch: a systemd launch
@@ -211,5 +213,22 @@ func TestParseFlagsEngineSetDedupe(t *testing.T) {
 	}
 	if _, err := parseFlags(append(base, "--engine-set-dedupe", "yes"), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "on or off") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// The start line names the build's commit next to the dedupe switch, and
+// "unknown" when the build set none.
+func TestStartLineCommit(t *testing.T) {
+	for _, c := range []struct{ set, want string }{{"", "commit=unknown"}, {"0123456789ab", "commit=0123456789ab"}} {
+		old := Commit
+		if c.set != "" {
+			Commit = c.set
+		}
+		var buf bytes.Buffer
+		logStart(slog.New(slog.NewTextHandler(&buf, nil)), agent.Options{Release: "0.1.13", EngineSetDedupe: true})
+		Commit = old
+		if line := buf.String(); !strings.Contains(line, "engine_set_dedupe=true "+c.want) || strings.Count(line, "\n") != 1 {
+			t.Fatalf("%q", line)
+		}
 	}
 }

@@ -49,6 +49,13 @@ import (
 // build time with -ldflags "-X main.Release=0.1.13".
 var Release = agentproto.Release
 
+// Commit is the git commit the agent was built from, 12 hex digits, set by
+// the release build (deploy/scripts/release/build.sh) with
+// -ldflags "-X main.Commit=<commit>"; "unknown" in a plain go build. It is
+// only logged, in the start line: a rebuild of the same release keeps the
+// release number, so the commit tells which build a node runs.
+var Commit = "unknown"
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -406,7 +413,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	// and again while it is taken: under the starter's Restart=always an exit
 	// here would be an endless restart loop), resolves the identity and
 	// registers.
-	log.Info("potluck-agent starting", "release", opt.Release, "install", opt.Install, "ram_only", opt.RAMOnly, "engine_set_dedupe", opt.EngineSetDedupe)
+	logStart(log, opt)
 	a.Run(ctx)
 	log.Info(stoppedMessage(rn.Survives()))
 	return 0
@@ -437,4 +444,10 @@ func logLevel(o agent.Options) slog.Level {
 		return slog.LevelDebug
 	}
 	return slog.LevelInfo
+}
+
+// logStart writes the agent's start line.
+func logStart(log *slog.Logger, opt agent.Options) {
+	log.Info("potluck-agent starting", "release", opt.Release, "install", opt.Install, "ram_only", opt.RAMOnly,
+		"engine_set_dedupe", opt.EngineSetDedupe, "commit", Commit)
 }

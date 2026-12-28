@@ -290,6 +290,10 @@ type waiter struct {
 	pin       []string      // pin.go: load on these nodes only, for this load
 	scoped    *core.Profile // scoped.go: a scoped load; made current under its name on arrival
 	reqID     int64         // trace.go: the request log's id of the request; 0 for none
+	// scriptJudged: a script profile's queue pass has judged this waiter
+	// against a script result once; it is no longer an arrival
+	// (refusePausedArrivals).
+	scriptJudged bool
 }
 
 // grant is a successful admission.
@@ -313,6 +317,9 @@ type grant struct {
 	// Family is the API family of a script instance (script.go); "" for
 	// other kinds.
 	Family string
+	// Wire is the script instance's request defaults and usage mapping
+	// (wire.go).
+	Wire wire
 }
 
 type answer struct {
@@ -322,11 +329,18 @@ type answer struct {
 
 // entry is a profile's queue entry (design 8.3).
 type entry struct {
-	prof    *core.Profile
-	seq     uint64
-	created time.Time
-	clock   time.Duration // accumulated unclaimed time
-	waiters []*waiter
+	// notNowLogged is the state of a script's named node last logged for
+	// this entry (scriptnotnow.go): one INFO line per state, with the
+	// agent's detail message.
+	notNowLogged string
+	// longReadyLogged is the plan ready timeout last warned about as over a
+	// day (script.go warnLongReady): one WARN per value.
+	longReadyLogged int
+	prof            *core.Profile
+	seq             uint64
+	created         time.Time
+	clock           time.Duration // accumulated unclaimed time
+	waiters         []*waiter
 
 	claim      []core.NodeID   // nil when unclaimed
 	victims    []string        // profiles of victim instances
@@ -517,6 +531,10 @@ type schedCore struct {
 	unplaced       map[core.NodeID]string        // why a listed node takes no new load (NodeGate), read with the view
 	unplacedMsg    map[core.NodeID]string        // the message of that reason (NodeGateDetail), when it has one
 	forcedGone     map[string]time.Time          // force_nodes name -> when it was first seen absent or offline in a live view
+	scriptGone     map[core.NodeID]time.Time     // remote node or known machine -> when it was first seen absent or offline in a live view (scriptnotnow.go)
+	absent         []KnownAbsentNode             // KnownAbsentView, read with the view this step, before its nodes
+	scriptLeft     map[core.NodeID]leftNode      // remote nodes that left the view (removed, left) and when (scriptnotnow.go)
+	prevRemote     map[core.NodeID]string        // the remote nodes and known machines of the last live view, by name (trackScriptLeft)
 	health         map[core.NodeID]*workerHealth // worker health (workerhealth.go)
 	probeGen       uint64
 	recov          map[core.NodeID]*recoveryNode // recovery requests (recovery.go)
@@ -590,7 +608,7 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 		insts: map[string]*inst{}, entries: map[string]*entry{}, nodes: map[core.NodeID]*nodeState{},
 		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{}, pins: map[*core.Profile][]string{}, scoped: map[string]*core.Profile{},
 		needs_: map[string]NeedInfo{}, learned: map[string]map[int]*learnedNeed{}, warnedLow: map[string]bool{}, raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
-		forcedGone: map[string]time.Time{}, health: map[core.NodeID]*workerHealth{},
+		forcedGone: map[string]time.Time{}, scriptGone: map[core.NodeID]time.Time{}, health: map[core.NodeID]*workerHealth{},
 		recov: map[core.NodeID]*recoveryNode{}, scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
 		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad), keys: newKeySet(),
 	}

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +106,33 @@ def plan(req, fleet):
 	h.viewChanged()
 	if in := h.c.insts["s"]; in != nil && in.state == stStarting {
 		t.Fatalf("still starting past the role's own timeout")
+	}
+}
+
+// A serving role's own timeout shorter than the plan's is the load deadline
+// too: the load fails at the role's limit with the load-timeout message.
+func TestScript_ServingRoleShorterOwnTimeout(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", `
+def plan(req, fleet):
+    e = engine("fake")
+    r = role("a", e, program = "serve", name = "serve", args = ["--port", PORT], needs = mem(device_mib = 4000), ready_timeout_s = 30)
+    return plan([r], api = "chat", ready_timeout_s = 120)
+`)
+	h.viewChanged()
+	w := h.request("s")
+	if in := h.inst("s"); in.loadTimeout != 30*time.Second {
+		t.Fatalf("load timeout %v", in.loadTimeout)
+	}
+	h.advance(20 * time.Second)
+	h.viewChanged()
+	h.wantState("s", "starting")
+	h.advance(15 * time.Second)
+	h.viewChanged()
+	if in := h.c.insts["s"]; in != nil && in.state == stStarting {
+		t.Fatalf("still starting past the role's own timeout")
+	}
+	if a, ok := h.peek(w); !ok || a.err == nil || !strings.Contains(a.err.Message, "load timeout (30s) passed") {
+		t.Fatalf("want the load-timeout failure, got %+v %v", a.err, ok)
 	}
 }

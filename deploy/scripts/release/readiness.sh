@@ -9,7 +9,11 @@
 #
 # env: POTLUCK_ROOT (default /srv/potluck), LIVE (default http://127.0.0.1:3122),
 #      PLAN_MODELS (space-separated models to ask POST /api/plan for on the copy),
-#      COPY_SETTINGS (JSON PATCHed to the copy's settings before those plans, to try a change).
+#      COPY_SETTINGS (JSON PATCHed to the copy's settings before those plans, to try a change),
+#      SCHED_PLATFORM_BUILDS (space-separated <engine>/<build>: the builds the allowlist
+#      LLM_SCHEDULER_LOCAL_ENGINES names; their scheduler-machine platform is compared
+#      with this image's llama-server by scheduler-platform-check.sh, read only,
+#      the store read through live's API).
 set -u
 IMG=${1:?image}; PROG=${2:?programs root}; SRC=${3:?src tree}
 # absolute, existing folders: they are mounted into containers
@@ -30,6 +34,18 @@ drop_copy() {
   echo "readiness: not removing '$W'" >&2
   return 1
 }
+# The scheduler-machine platform check runs first, before anything is made:
+# STALE (1) or ERROR (2) stops readiness with that code.
+if [ -n "${SCHED_PLATFORM_BUILDS:-}" ]; then
+  read -ra builds <<< "$SCHED_PLATFORM_BUILDS"
+  echo "-- scheduler platform"
+  "$HERE/scheduler-platform-check.sh" "$IMG" "$LIVE" "${builds[@]}" 2>&1; rc=$?
+  case $rc in
+    0) ;;
+    1) echo "readiness: STOP: the scheduler-machine platform is STALE (exit 1)" >&2; exit 1 ;;
+    *) echo "readiness: STOP: the scheduler-machine platform check gave ERROR (exit $rc)" >&2; exit "$rc" ;;
+  esac
+fi
 docker rm -f "$NAME" "$FK" >/dev/null 2>&1
 drop_copy || exit 1
 mkdir -p "$W/data" "$W/history" "$W/child-logs" "$W/fakes"

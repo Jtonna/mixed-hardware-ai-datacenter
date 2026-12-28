@@ -266,6 +266,8 @@ type View struct {
 	NodeOverrides map[string]config.NodeOverrideSpec `json:"node_overrides"`
 	Recovery      map[string]any                     `json:"recovery"`
 	Fleet         map[string]any                     `json:"fleet"`
+	// EngineSettings is engine_settings as stored (engine to key to value).
+	EngineSettings map[string]map[string]any `json:"engine_settings"`
 }
 
 // View returns the effective configuration (defaults filled in).
@@ -285,7 +287,7 @@ func (s *Service) viewOf(rev, upd int64, doc *config.Document, cfg *config.Confi
 	v := View{Revision: rev, UpdatedAt: upd, Configured: rev > 0 && errText == "", Error: errText,
 		Settings: map[string]any{}, Recovery: map[string]any{}, Fleet: map[string]any{},
 		Tiers: doc.Tiers, Profiles: doc.Profiles, ExcludeNodes: doc.ExcludeNodes, NoAutoNodes: doc.NoAutoNodes,
-		NodeOverrides: doc.NodeOverrides, SettingsSet: []string{}}
+		NodeOverrides: doc.NodeOverrides, EngineSettings: doc.EngineSettings, SettingsSet: []string{}}
 	for _, f := range config.SettingFields(config.ScopeSettings) {
 		v.Settings[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
 	}

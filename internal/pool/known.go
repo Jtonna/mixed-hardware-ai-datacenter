@@ -255,16 +255,32 @@ func (p *Pool) absentKnownLocked(now time.Time) []KnownNode {
 
 var _ scheduler.KnownAbsentView = (*Pool)(nil)
 
+// KnownRecent bounds KnownAbsent: a known machine counts only when it was
+// last seen at most this long before the newest last seen of the known
+// machines, which is when the previous run ended (a machine active then is
+// last seen at the run's last event, KnownFrom). A machine lost long before
+// stays carried and listed lost, but a script that names it is refused
+// "no node" at once instead of waiting.
+const KnownRecent = 10 * time.Minute
+
 // KnownAbsent is the machines of the previous run whose agents have not
-// registered in this one and that the owner has not removed, within the
-// grace and after it, sorted by id (scheduler.KnownAbsentView: a script
-// that names one waits for it instead of being refused "no node").
+// registered in this one, that the owner has not removed and that were
+// seen within KnownRecent of the previous run's end, within the grace and
+// after it, sorted by id (scheduler.KnownAbsentView: a script that names
+// one waits for it, up to forced_node_grace, instead of being refused "no
+// node").
 func (p *Pool) KnownAbsent() []scheduler.KnownAbsentNode {
 	p.mu.Lock()
 	defer supervise.Unlocked("pool", p.unlock)
+	var newest time.Time
+	for _, k := range p.known {
+		if k.LastSeen.After(newest) {
+			newest = k.LastSeen
+		}
+	}
 	var out []scheduler.KnownAbsentNode
 	for id, k := range p.known {
-		if _, ok := p.agents[id]; ok || p.admin[id].Removed {
+		if _, ok := p.agents[id]; ok || p.admin[id].Removed || k.LastSeen.Before(newest.Add(-KnownRecent)) {
 			continue
 		}
 		out = append(out, scheduler.KnownAbsentNode{ID: core.NodeID(k.ID), Name: k.Name, Paused: p.admin[id].Paused})

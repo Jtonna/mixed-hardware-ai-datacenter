@@ -131,7 +131,6 @@ func TestLabelsLifecycle(t *testing.T) {
 
 	// removed with the build
 	d.EditLabels(b1, LabelEdit{Add: []string{"doomed"}})
-	pkgB1, _ := d.Get(b1)
 	if _, _, err := d.Remove(b1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -142,11 +141,18 @@ func TestLabelsLifecycle(t *testing.T) {
 		t.Fatalf("labels for a removed build: %v", err)
 	}
 	// a label file left behind (by a scheduler that did not know labels
-	// removing the build), even one bound to the same bytes, is dropped by
-	// an import of a new build of that name
+	// removing the build), even one bound to the very bytes imported next,
+	// is dropped by this code's import of a new build of that name
+	next := programPkg(t, "alpha", "b1")
+	scratch := Open(t.TempDir())
+	ref, err := scratch.Import(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextPkg, _ := scratch.Get(ref)
 	os.MkdirAll(filepath.Dir(d.labelsPath(b1)), 0o755)
-	os.WriteFile(d.labelsPath(b1), []byte(`{"schema":1,"digest":"`+BuildDigest(pkgB1)+`","tags":["stale"]}`), 0o644)
-	if _, err := d.Import(programPkg(t, "alpha", "b1")); err != nil {
+	os.WriteFile(d.labelsPath(b1), []byte(`{"schema":1,"digest":"`+BuildDigest(nextPkg)+`","tags":["stale"]}`), 0o644)
+	if _, err := d.Import(next); err != nil {
 		t.Fatal(err)
 	}
 	same("a new build under the old name", Labels{Tags: []string{}})

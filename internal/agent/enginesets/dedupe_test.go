@@ -411,7 +411,10 @@ func TestDedupeProgramsRefreshLeavesTheSet(t *testing.T) {
 
 // Golden: where dedupe does not apply (no identical file, a link error such
 // as another filesystem, the switch off) the set on disk and the requests
-// are exactly those of the copy path with dedupe off and nothing to share.
+// are exactly those of this branch's copy path with dedupe off and nothing
+// to share. That is a comparison within this branch, not against main; that
+// the dedupe-off path behaves as main's did is what the unchanged existing
+// tests of this package show.
 func TestDedupeCopyPathUnchanged(t *testing.T) {
 	files := map[string]string{"rpc-server": "the rpc-server bytes", "lib/own.so": "own library"}
 	run := func(dedupe bool, release map[string]string, linkErr bool) string {

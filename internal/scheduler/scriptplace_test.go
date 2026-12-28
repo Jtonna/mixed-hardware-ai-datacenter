@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"math/rand"
 	"net/http"
 	"reflect"
@@ -31,6 +32,18 @@ func placeFleet(h *harness) {
 	}
 	h.nodes(ps5("a", 11, 13580), ps5("b", 12, 13590), ps5("c", 13, 12000), ps5("e", 14, 9000), ps5("g", 15, 13600),
 		gpu("d", 21, 7000), gpu("f", 22, 6500))
+	placeAgents(h)
+}
+
+// placeAgents gives every node of the view an agent (scriptNodes lists
+// only agent nodes, and fleet.place places only on those).
+func placeAgents(h *harness) *scriptView {
+	sv := &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{}}
+	for _, n := range h.view.Nodes() {
+		sv.facts[n.ID] = EngineNodeFacts{Name: n.Hostname, Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}}
+	}
+	h.c.view = sv
+	return sv
 }
 
 // placeProfiles are the llama profiles of the differential.
@@ -140,7 +153,7 @@ func TestFleetPlaceMatchesGo(t *testing.T) {
 			for _, p := range profiles {
 				for _, evict := range []bool{false, true} {
 					want := goPlace(h.c, p, evict)
-					in := h.c.scriptPlaceInput(p, 0)
+					in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 					got, err := in.place(scriptPlaceOf(h.c, p, evict))
 					where := fmt.Sprintf("%s | instance %v | %s | evict %v", v.name, withInstance, p.Name, evict)
 					if err != nil {
@@ -186,7 +199,7 @@ func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
 	h.viewChanged()
 	steady, victims, forced := false, false, false
 	for _, p := range ps {
-		got, err := h.c.scriptPlaceInput(p, 0).place(scriptPlaceOf(h.c, p, true))
+		got, err := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes()).place(scriptPlaceOf(h.c, p, true))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,19 +219,20 @@ func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
 func TestFleetPlaceNeverTheLocalNode(t *testing.T) {
 	h := newHarness(t)
 	h.nodes(hostNode(7800), laptop("d", 3000))
+	placeAgents(h)
 	p := h.llama("m", 6000)
 	h.viewChanged()
 	if want := goPlace(h.c, p, true); !want.OK || want.Nodes[0].ID != "host-1" {
 		t.Fatalf("fixture: Go places %+v, want the local node", want)
 	}
-	got, err := h.c.scriptPlaceInput(p, 0).place(scriptPlaceOf(h.c, p, true))
+	got, err := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes()).place(scriptPlaceOf(h.c, p, true))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.OK || got.Reason != script.PlaceNoFit {
 		t.Fatalf("fleet.place %+v: want no_fit (only d, 2800 MiB live, is a candidate)", got)
 	}
-	got, _ = h.c.scriptPlaceInput(p, 0).place(script.PlaceRequest{NeedMiB: 6000, Nodes: []string{"host-1"}})
+	got, _ = h.c.scriptPlaceInput(p, 0, h.c.scriptNodes()).place(script.PlaceRequest{NeedMiB: 6000, Nodes: []string{"host-1"}})
 	if got.OK || got.Reason != script.PlaceForcedUnavailable {
 		t.Fatalf("forced on the local node: %+v, want forced_unavailable", got)
 	}
@@ -234,7 +248,7 @@ func TestFleetPlaceDeterministic(t *testing.T) {
 	h.viewChanged()
 	rng := rand.New(rand.NewSource(7))
 	for _, p := range ps {
-		in := h.c.scriptPlaceInput(p, 0)
+		in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 		req := scriptPlaceOf(h.c, p, true)
 		first, _ := in.place(req)
 		for i := 0; i < 20; i++ {
@@ -255,7 +269,7 @@ func TestFleetPlaceRequestRules(t *testing.T) {
 	placeFleet(h)
 	h.viewChanged()
 	p := h.llama("x", 1)
-	in := h.c.scriptPlaceInput(p, 0)
+	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	est := int64(50)
 	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, MarginPermille: &est, PerNodeMiB: 300})
 	if err != nil || r.Need.Measured || r.Need.WithMargin() != 10500 || r.DeviceOverheadMiB != 300 {
@@ -316,7 +330,7 @@ func TestFleetPlaceNeedTable(t *testing.T) {
 	placeFleet(h)
 	h.viewChanged()
 	p := h.llama("x", 1)
-	in := h.c.scriptPlaceInput(p, 0)
+	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	table := script.PlaceRequest{NeedMiB: 26000, ByCount: []int64{0, 12000, 26000}, MaxNodes: 4}
 	r, err := in.request(table)
 	if err != nil || len(r.ByCount) != 3 || r.ByCount[1].Need != placer.Measured(12000) || r.Need != placer.Measured(26000) {
@@ -356,7 +370,7 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 	placeFleet(h)
 	p := h.llama("fuzz", 1)
 	h.viewChanged()
-	in := h.c.scriptPlaceInput(p, 0)
+	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	f.Fuzz(func(t *testing.T, need, margin, perNode, reserve, minShare int64, count uint8) {
 		req := script.PlaceRequest{NeedMiB: need, PerNodeMiB: perNode, ReserveMiB: reserve, MinShareMiB: minShare, Evict: true}
 		if margin >= 0 {
@@ -387,4 +401,40 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 			t.Fatalf("%+v: placed %d MiB of need %d (raised %d) on %+v", req, sum, need, raised, res.Nodes)
 		}
 	})
+}
+
+// fleet.place answers only nodes the script sees (review M2: a probe got
+// node "a", which had no agent facts, with node=None, while the visible
+// "d" fitted). A forced name the script does not see is missing; a node
+// without an agent still counts in the capacity check, as in Go.
+func TestFleetPlaceOnlyNodesTheScriptSees(t *testing.T) {
+	h := newHarness(t)
+	placeFleet(h)
+	sv := h.c.view.(*scriptView)
+	delete(sv.facts, "g") // the largest free node, 12600 MiB
+	p := h.llama("x", 1)
+	h.viewChanged()
+	nodes := h.c.scriptNodes()
+	for _, f := range nodes {
+		if f.ID == "g" {
+			t.Fatal("scriptNodes lists g, which has no agent")
+		}
+	}
+	in := h.c.scriptPlaceInput(p, 0, nodes)
+	got, err := in.place(script.PlaceRequest{NeedMiB: 12590})
+	if err != nil || !got.OK || len(got.Nodes) != 1 || got.Nodes[0].ID != "b" {
+		t.Fatalf("12590 MiB: %+v %v, want b alone (g is not the script's)", got, err)
+	}
+	for _, need := range []int64{1000, 20000, 40000} {
+		got, _ := in.place(script.PlaceRequest{NeedMiB: need, Evict: true})
+		for _, n := range got.Nodes {
+			if n.ID == "g" {
+				t.Fatalf("need %d placed on g: %+v", need, got)
+			}
+		}
+	}
+	got, _ = in.place(script.PlaceRequest{NeedMiB: 1000, Nodes: []string{"g"}})
+	if got.OK || got.Reason != script.PlaceForcedUnavailable || len(got.Missing) != 1 || got.Missing[0] != "g" {
+		t.Fatalf("forced g: %+v", got)
+	}
 }

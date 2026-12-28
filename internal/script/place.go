@@ -191,6 +191,14 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	if req.Nodes, err = r.nodeNames("nodes", nodesV); err != nil {
 		return nil, err
 	}
+	for i, s := range req.Nodes {
+		// a name the script sees resolves by its rule (fleet.node), as
+		// exclude and prefer do; any other is passed as written and the
+		// scheduler reports it missing
+		if n, err := r.lookupNode("fleet.place: nodes", s); err == nil {
+			req.Nodes[i] = n.f.ID
+		}
+	}
 	count, err := optNonNeg("count", countV)
 	if err != nil {
 		return nil, err

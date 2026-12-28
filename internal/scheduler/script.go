@@ -616,8 +616,9 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: c.scriptNodes(),
-		place: c.scriptPlaceInput(e.prof, e.clock)})
+	nodes := c.scriptNodes()
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: nodes,
+		place: c.scriptPlaceInput(e.prof, e.clock, nodes)})
 	c.changed = true
 	return r, have
 }
@@ -1282,7 +1283,8 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 		inst  bool
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptNodes(), place: c.scriptPlaceInput(p, 0), inst: c.insts[p.Name] != nil}
+		nodes := c.scriptNodes()
+		return facts{nodes: nodes, place: c.scriptPlaceInput(p, 0, nodes), inst: c.insts[p.Name] != nil}
 	})
 	if err != nil {
 		return PlanReport{}, err

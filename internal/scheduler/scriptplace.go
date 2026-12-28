@@ -21,7 +21,10 @@ import (
 // The facts are copied on the loop at the same moment as the script's node
 // facts (scriptNodes), into a placeInput; the script runs off the loop and
 // fleet.place works on that copy only, so one run always gets one answer.
-// The scheduler's machine is never a candidate, as in scriptNodes.
+// Only the nodes the script itself sees (scriptNodes of the same moment)
+// are candidates, free or evictable, so fleet.place never answers a node
+// the script cannot name in a role; a forced name outside them is missing.
+// The scheduler's machine is never one of them.
 
 // placeCand is a free node with the flags the request filters on.
 type placeCand struct {
@@ -55,8 +58,21 @@ type placeInput struct {
 }
 
 // scriptPlaceInput copies the placement facts for a run of p's script whose
-// entry has waited clock (0 for a plan check).
-func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration) *placeInput {
+// entry has waited clock (0 for a plan check); visible are the run's node
+// facts (scriptNodes).
+func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visible []script.NodeFacts) *placeInput {
+	seen := map[core.NodeID]bool{}
+	for _, f := range visible {
+		seen[core.NodeID(f.ID)] = true
+	}
+	ev, _ := c.view.(EngineFactsView)
+	hasAgent := func(id core.NodeID) bool {
+		if ev == nil {
+			return false
+		}
+		_, ok := ev.EngineFacts(id)
+		return ok
+	}
 	d := c.cfg.Defaults
 	in := &placeInput{fresh: c.fresh, ids: map[string]core.NodeID{}, names: map[string]core.NodeID{}, lastFile: map[core.NodeID]string{},
 		equalMiB:       d.PlacementToleranceMiB,
@@ -71,7 +87,7 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration) *plac
 		autoFree[cd.ID] = true
 	}
 	for _, cd := range c.freeCandidates(forced) {
-		if cd.Local {
+		if cd.Local || !seen[cd.ID] {
 			continue
 		}
 		cd.Warm, cd.Measured, cd.HostReading = false, false, false // the request's (see place)
@@ -84,7 +100,7 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration) *plac
 	for _, ev := range c.evictables(forced, clock) {
 		var nodes []placer.Candidate
 		for _, cd := range ev.Nodes {
-			if !cd.Local {
+			if !cd.Local && seen[cd.ID] {
 				cd.Warm, cd.Measured, cd.HostReading = false, false, false
 				nodes = append(nodes, cd)
 			}
@@ -110,7 +126,9 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration) *plac
 		if f := c.lastFileOn(id); f != "" {
 			in.lastFile[id] = f
 		}
-		if n.Local || !c.reachable(n) {
+		// capacity: every reachable agent node, also one that takes no new
+		// load now (paused, held by its agent), as the Go path counts it
+		if n.Local || !c.reachable(n) || !hasAgent(id) {
 			continue
 		}
 		in.capacity = append(in.capacity, placeCand{cd: placer.FromNode(n, c.planBudget(id, n)), noAuto: c.noAuto(n)})

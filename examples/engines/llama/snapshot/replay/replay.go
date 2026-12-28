@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/snapshot"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -210,6 +211,19 @@ func (v *view) FetchNode(_ context.Context, id core.NodeID) (core.Node, error) {
 		}
 	}
 	return core.Node{}, fmt.Errorf("replay: no node %s", id)
+}
+
+// EngineFacts gives every node but the scheduler's machine an agent that
+// takes generic launches, so a script profile sees the snapshot's nodes
+// (scheduler.EngineFactsView; only script plans read it). Agent facts are
+// not recorded yet (the snapshot's missing list), so these are generic.
+func (v *view) EngineFacts(id core.NodeID) (scheduler.EngineNodeFacts, bool) {
+	for _, n := range v.nodes {
+		if n.ID == id && !n.Local {
+			return scheduler.EngineNodeFacts{Name: n.Hostname, Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}}, true
+		}
+	}
+	return scheduler.EngineNodeFacts{}, false
 }
 
 // Resolve: an id, else the host name of exactly one node (the pool's rule).

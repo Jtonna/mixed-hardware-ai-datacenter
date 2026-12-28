@@ -73,8 +73,9 @@ func engineCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cmds := map[string]func([]string, io.Writer, io.Writer) int{
+		"show": engineShowCmd, "tag": engineTagCmd, // one build (enginetag.go)
 		"manifest": engineManifestCmd, "pack": enginePackCmd, "import": engineImportCmd,
-		"list": engineListCmd, "show": engineShowCmd, "tag": engineTagCmd, "activate": engineActivateCmd, "rm": engineRmCmd, "rescan": engineRescanCmd,
+		"list": engineListCmd, "activate": engineActivateCmd, "rm": engineRmCmd, "rescan": engineRescanCmd,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {

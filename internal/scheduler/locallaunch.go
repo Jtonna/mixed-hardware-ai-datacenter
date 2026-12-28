@@ -18,6 +18,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Script roles on the scheduler's own machine (R4, docs/script-profiles.md
@@ -135,35 +136,52 @@ func (l *LocalLaunch) roleStarting() (func(), error) {
 		return func() {}, nil
 	}
 	uid := l.RunAs.UID
+	if err := l.countIn(uid); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if l.countOut(uid) {
+				// the exit is reported meanwhile; a new start waits for the reap
+				go supervise.Once("locallaunch.reap", func() { l.reapIfNone(uid) }, nil)
+			}
+		})
+	}, nil
+}
+
+// countIn counts a role of uid in, reaping uid first when none runs.
+func (l *LocalLaunch) countIn(uid uint32) error {
 	localLive.mu.Lock()
-	defer localLive.mu.Unlock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
 	if localLive.n == nil {
 		localLive.n = map[uint32]int{}
 	}
 	if localLive.n[uid] == 0 {
 		if err := l.reapRoles(); err != nil {
-			return nil, fmt.Errorf("the roles' user cannot be cleared before a start: %v", err)
+			return fmt.Errorf("the roles' user cannot be cleared before a start: %v", err)
 		}
 	}
 	localLive.n[uid]++
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			localLive.mu.Lock()
-			localLive.n[uid]--
-			last := localLive.n[uid] == 0
-			localLive.mu.Unlock()
-			if last {
-				go func() { // the exit is reported meanwhile; a new start waits for the reap
-					localLive.mu.Lock()
-					defer localLive.mu.Unlock()
-					if localLive.n[uid] == 0 {
-						l.reapRoles() // an error here is found again by the next start, which refuses
-					}
-				}()
-			}
-		})
-	}, nil
+	return nil
+}
+
+// countOut counts a role of uid out and says whether it was the last.
+func (l *LocalLaunch) countOut(uid uint32) bool {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	localLive.n[uid]--
+	return localLive.n[uid] == 0
+}
+
+// reapIfNone reaps uid when still no role of it runs. An error is found
+// again by the next start, which then refuses.
+func (l *LocalLaunch) reapIfNone(uid uint32) {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	if localLive.n[uid] == 0 {
+		l.reapRoles()
+	}
 }
 
 var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)

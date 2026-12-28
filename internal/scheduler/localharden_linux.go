@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // How a role on the scheduler's machine is held on Linux: it starts through
@@ -91,7 +92,8 @@ func (l *LocalLaunch) wrap(dir string) func(argv, env []string) (instance.Wrappe
 					w.Close()
 					return
 				}
-				go func() { w.Write(b); w.Close() }() // a helper that dies early gets EPIPE here, harmlessly
+				// a helper that dies early gets EPIPE here, harmlessly
+				go supervise.Once("locallaunch.spec", func() { w.Write(b); w.Close() }, nil)
 			}}, nil
 	}
 }

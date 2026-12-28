@@ -47,11 +47,25 @@
 # in usage (prompt_tokens_details.cached_tokens). It only adds that field to
 # the usage object ("If set to True, enable prompt_tokens_details in usage.",
 # https://docs.vllm.ai/en/v0.36.0/cli/serve.html); generation is unchanged.
-# The request log reads it as tokens_reused, so a prefill rate can be told
-# from the prompt tokens vLLM really read.
+#
+# Token figures: vLLM reports no rates, and a stream's token counts only when
+# the request asks for them (stream_options.include_usage). REQUEST_DEFAULTS
+# asks for them on every streamed chat or completion request that does not
+# say otherwise, so the request log gets the counts and Potluck derives the
+# rates from the stream's timing (docs/script-profiles.md, "Request defaults
+# and usage" and "Derived rates"). The scheduler inserts it only while its
+# setting requests_live_timings is on; a client's own value is kept.
+# Streaming clients then get one more event at the end, "choices": [] with
+# the usage. USAGE = {} selects the OpenAI places of the usage mapping, which
+# read prompt_tokens_details.cached_tokens as tokens_reused (the built-in
+# reader of a plan without usage reads llama-server's cache_n instead), so a
+# prefill rate is derived from the prompt tokens vLLM really read.
 
 OPTIONS = ["node", "model", "gpu_util", "max_model_len", "device_mib", "ram_mib",
            "shm_mib", "cache_dir", "ready_timeout_s"]
+REQUEST_DEFAULTS = {"/stream_options/include_usage": True}
+USAGE = {}
+
 DEFAULTS = {
     "model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     "gpu_util": "0.5",
@@ -130,4 +144,5 @@ def plan(req, fleet):
         # A program binds where the agent says; inside a container image the
         # node's address is the only interface besides loopback.
         r = role(n, v, program = "vllm-serve", args = ["--host", BIND] + args, env = env, needs = need)
-    return plan([r], api = "chat", health = "/health", ready_timeout_s = ready)
+    return plan([r], api = "chat", health = "/health", ready_timeout_s = ready,
+                request_defaults = REQUEST_DEFAULTS, usage = USAGE)

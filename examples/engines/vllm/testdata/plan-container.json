@@ -36,5 +36,26 @@
   "health": "/health",
   "keep": "on_demand",
   "ready_timeout_s": 600,
-  "files": []
+  "files": [],
+  "request_defaults": {
+    "/stream_options/include_usage": true
+  },
+  "usage": {
+    "decode_ms": [],
+    "decode_tps": [],
+    "prefill_ms": [],
+    "prefill_tps": [],
+    "tokens_in": [
+      "/usage/prompt_tokens",
+      "/usage/input_tokens"
+    ],
+    "tokens_out": [
+      "/usage/completion_tokens",
+      "/usage/output_tokens"
+    ],
+    "tokens_reused": [
+      "/usage/prompt_tokens_details/cached_tokens",
+      "/usage/input_tokens_details/cached_tokens"
+    ]
+  }
 }

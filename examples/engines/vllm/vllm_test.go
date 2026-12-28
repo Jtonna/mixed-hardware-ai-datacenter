@@ -222,6 +222,30 @@ func TestPlanProgramGolden(t *testing.T) {
 	golden(t, "plan-program.json", pl)
 }
 
+// Both packages ask vLLM for a stream's usage (include_usage), and only that,
+// and read it in the OpenAI places (usage = {}): the request log needs the
+// counts and the cached tokens, and Potluck derives both rates.
+func TestPlanAsksForStreamUsage(t *testing.T) {
+	for _, build := range []string{containerBuild, programBuild} {
+		pl, err := run(t, baseOptions(), map[string]string{"vllm": build}, []script.NodeFacts{node()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pl.RequestDefaults == nil {
+			t.Fatalf("%s: no request_defaults", build)
+		}
+		if got := pl.RequestDefaults.Map(); len(got) != 1 || !got["/stream_options/include_usage"] {
+			t.Fatalf("%s: request_defaults %v, want only /stream_options/include_usage", build, got)
+		}
+		if pl.Usage == nil {
+			t.Fatalf("%s: no usage mapping (usage = {} for the OpenAI places)", build)
+		}
+		if got := pl.Usage.Map()["tokens_reused"]; len(got) == 0 || got[0] != "/usage/prompt_tokens_details/cached_tokens" {
+			t.Fatalf("%s: tokens_reused read from %v, want /usage/prompt_tokens_details/cached_tokens first", build, got)
+		}
+	}
+}
+
 // The key never reaches a command line; the GPU is never fully claimed by
 // default; the defaults are the documented ones.
 func TestPlanDefaults(t *testing.T) {

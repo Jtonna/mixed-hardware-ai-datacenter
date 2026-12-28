@@ -239,15 +239,37 @@ func normalizeValue(s, folder, keyfile string) string {
 	}
 }
 
+// localNodeID is the scheduler's own machine in a status document (the
+// view's node marked local), "" when it has none.
+func localNodeID(st map[string]any) string {
+	for _, n := range list(obj(st["view"])["nodes"]) {
+		if obj(n)["local"] == true {
+			return str(obj(n)["id"])
+		}
+	}
+	return ""
+}
+
 // crossCheck holds a node capture against the loaded instance's status:
 // the nodes must be the instance's, and the host's argv the command the
-// status reports. With the instance not loaded it says so in a note.
-func crossCheck(c *Capture, in map[string]any) error {
+// status reports. An instance hosted on the scheduler's machine (host:
+// server) lists only its workers: its host's node file comes from that
+// machine, labelled with its node id (local), as a script twin's local
+// role is. With the instance not loaded it says so in a note.
+func crossCheck(c *Capture, in map[string]any, local string) error {
 	if in == nil {
 		c.Notes = append(c.Notes, "not checked against the status: the profile was not loaded when the files were read in")
 		return nil
 	}
 	want := instanceNodes(in)
+	if str(in["host"]) == "server" && str(in["host_node"]) == "" {
+		if local == "" {
+			return fmt.Errorf("refused: %s runs llama-server on the scheduler's machine, and the status names no local node to hold its node file against", str(in["profile"]))
+		}
+		if !slices.Contains(want, local) {
+			want = append(want, local)
+		}
+	}
 	var got []string
 	for _, r := range c.Roles {
 		if !slices.Contains(got, r.Node) {

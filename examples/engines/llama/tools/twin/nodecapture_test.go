@@ -412,10 +412,16 @@ func sysDir(t *testing.T) string {
 // node: the host on node-1, the worker on node-2.
 func nodeFiles(t *testing.T, folder string, envOf func(string) []string) (host, worker string) {
 	t.Helper()
+	return nodeFilesOn(t, folder, envOf, "node-1", "node-2")
+}
+
+// nodeFilesOn is nodeFiles with the host's and the worker's node ids.
+func nodeFilesOn(t *testing.T, folder string, envOf func(string) []string, hostNode, workerNode string) (host, worker string) {
+	t.Helper()
 	sh := shells(t)
 	dir := t.TempDir()
 	f := writeProc(t, dir, sysDir(t), folder, envOf, false)
-	for _, n := range []struct{ pid, label, file string }{{"4242", "node-1", "host.json"}, {"4243", "node-2", "worker.json"}} {
+	for _, n := range []struct{ pid, label, file string }{{"4242", hostNode, "host.json"}, {"4243", workerNode, "worker.json"}} {
 		out, err := runScript(t, sh[0], "-r", f.root, "-l", n.label, n.pid)
 		if err != nil {
 			t.Fatal(err)

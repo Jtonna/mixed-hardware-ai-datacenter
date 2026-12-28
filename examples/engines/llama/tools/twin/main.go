@@ -245,7 +245,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 					if in != nil && str(in["state"]) != "ready" {
 						in = nil
 					}
-					err = crossCheck(capt, in)
+					err = crossCheck(capt, in, localNodeID(st))
 				}
 			}
 		} else {

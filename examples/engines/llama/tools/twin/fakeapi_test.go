@@ -36,6 +36,7 @@ type fakeAPI struct {
 	calls          []string                    // "METHOD /path?query" of every request
 	imports        int                         // imports that wrote
 	loads          int                         // loads served (each instance's created time)
+	viewNodes      []map[string]any            // the status view's nodes
 	// bumpBeforeImport makes another writer change the configuration
 	// between the tool's read and its import (a revision conflict).
 	bumpBeforeImport bool
@@ -130,7 +131,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, v := range f.insts {
 			insts = append(insts, v)
 		}
-		reply(200, map[string]any{"instances": insts, "queue": f.queue, "config_revision": f.revision})
+		reply(200, map[string]any{"instances": insts, "queue": f.queue, "config_revision": f.revision, "view": map[string]any{"nodes": f.viewNodes}})
 	case "POST /api/load":
 		m := str(in["model"])
 		cmd, ok := f.cmds[m]

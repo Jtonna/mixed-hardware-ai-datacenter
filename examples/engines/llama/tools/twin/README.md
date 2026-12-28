@@ -227,7 +227,12 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
 ```
 
 - Use the scheduler's node id as the label (`-l`), as `GET /api/status`
-  shows it.
+  shows it. For a `host: server` profile, run it on the scheduler's
+  machine too, for llama-server, labelled with that machine's node id (the
+  status view's node marked `local`, the node of the twin's local role).
+  A Go instance hosted there lists only its workers; the capture adds the
+  local node for its host, so compare measures the host's environment and
+  programs as well.
 - `twin capture --from-node-file` reads the files in, one per node, one
   role per process.
 - Read the files in while the profile is still loaded: the capture is

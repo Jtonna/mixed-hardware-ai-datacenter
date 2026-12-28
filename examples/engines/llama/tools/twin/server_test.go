@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -214,5 +215,39 @@ func TestSwapServerHostedNeedsGate(t *testing.T) {
 	var r SwapResult
 	if err := staticNeedsGate(context.Background(), c, ex, "alpha", true, &r); err != nil || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "scheduler's machine") {
 		t.Fatalf("%v %v", err, r.Notes)
+	}
+}
+
+// TestNodeCaptureOfAServerHost (finding a): a Go instance hosted on the
+// scheduler's machine lists only its workers; its host's node file, from
+// that machine and labelled with its node id, is read in and checked
+// against the status command, so compare measures the host too.
+func TestNodeCaptureOfAServerHost(t *testing.T) {
+	f, url := fleet(t)
+	dir := t.TempDir()
+	hf, wf := nodeFilesOn(t, "programs/0.1.13/linux-amd64-vulkan", hostEnv, "scheduler", "node-1")
+	f.insts["alpha"] = map[string]any{"profile": "alpha", "state": "ready", "host": "server",
+		"nodes": []any{map[string]any{"id": "node-1"}},
+		"cmd":   renderCommand(append(hostArgv("/opt/rel")[:21], "--api-key", "{key}", hostArgv("")[23], hostArgv("")[24]))}
+	capture := func() (int, string) {
+		code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha", "--out", filepath.Join(dir, "a.cap"), "--from-node-file", hf, "--from-node-file", wf)
+		return code, errs
+	}
+	if code, errs := capture(); code != 1 || !strings.Contains(errs, "names no local node") {
+		t.Fatalf("no local node in the status: exit %d: %s", code, errs)
+	}
+	f.viewNodes = []map[string]any{{"id": "node-1", "local": false}, {"id": "scheduler", "local": true}}
+	if code, errs := capture(); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	c, _ := readCapture(filepath.Join(dir, "a.cap"))
+	if !c.Checked || len(c.Roles) != 2 || c.Roles[1].Node != "scheduler" || c.Roles[1].Role != "host" || c.Roles[1].Env == nil {
+		t.Fatalf("capture %+v", c)
+	}
+	// a host file from another machine is still refused
+	hf2, _ := nodeFilesOn(t, "programs/0.1.13/linux-amd64-vulkan", hostEnv, "node-7", "node-1")
+	code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha", "--out", filepath.Join(dir, "b.cap"), "--from-node-file", hf2, "--from-node-file", wf)
+	if code != 1 || !strings.Contains(errs, "the instance runs on node-1, scheduler") {
+		t.Fatalf("exit %d: %s", code, errs)
 	}
 }

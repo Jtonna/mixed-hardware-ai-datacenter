@@ -517,6 +517,7 @@ type schedCore struct {
 	unplaced       map[core.NodeID]string        // why a listed node takes no new load (NodeGate), read with the view
 	unplacedMsg    map[core.NodeID]string        // the message of that reason (NodeGateDetail), when it has one
 	forcedGone     map[string]time.Time          // force_nodes name -> when it was first seen absent or offline in a live view
+	scriptGone     map[core.NodeID]time.Time     // remote node or known machine -> when it was first seen absent or offline in a live view (scriptnotnow.go)
 	health         map[core.NodeID]*workerHealth // worker health (workerhealth.go)
 	probeGen       uint64
 	recov          map[core.NodeID]*recoveryNode // recovery requests (recovery.go)
@@ -590,7 +591,7 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvide
 		insts: map[string]*inst{}, entries: map[string]*entry{}, nodes: map[core.NodeID]*nodeState{},
 		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{}, pins: map[*core.Profile][]string{}, scoped: map[string]*core.Profile{},
 		needs_: map[string]NeedInfo{}, learned: map[string]map[int]*learnedNeed{}, warnedLow: map[string]bool{}, raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
-		forcedGone: map[string]time.Time{}, health: map[core.NodeID]*workerHealth{},
+		forcedGone: map[string]time.Time{}, scriptGone: map[core.NodeID]time.Time{}, health: map[core.NodeID]*workerHealth{},
 		recov: map[core.NodeID]*recoveryNode{}, scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
 		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad), keys: newKeySet(),
 	}

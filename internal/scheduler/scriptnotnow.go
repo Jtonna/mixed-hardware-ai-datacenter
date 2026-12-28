@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
@@ -193,6 +194,11 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 		c.scriptTimeout(e, "the profile script is running")
 	case final:
 		c.refuseScript(e, c.notNowRefusal(e.prof, id, why), r)
+	case c.scriptGoneErr(e.prof, id) != nil:
+		err := c.scriptGoneErr(e.prof, id)
+		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
+			"state", why, "for", c.now.Sub(c.scriptGone[id]).Round(time.Second), "waiters", len(e.waiters))
+		c.refuseScript(e, err, r)
 	default:
 		if c.now.Sub(r.at) >= scriptReplan {
 			e.script = nil // the script may choose another node now
@@ -229,4 +235,58 @@ func (c *schedCore) notNowName(id core.NodeID) string {
 		return k.Name + " (" + string(id) + ")"
 	}
 	return string(id)
+}
+
+// trackScriptGone keeps, for every remote node of the view and every known
+// machine not registered again, since when it has been continuously
+// offline or absent in a live view: the timer of a forced node
+// (trackForced, design 8.4), so a script that names a node fails after
+// forced_node_grace exactly as a kind llama profile that forces it. Stale
+// time never counts; a feed reconnect restarts the clock.
+func (c *schedCore) trackScriptGone(reconnected bool) {
+	if c.scriptGone == nil {
+		c.scriptGone = map[core.NodeID]time.Time{}
+	}
+	gone := map[core.NodeID]bool{}
+	if c.fresh {
+		for id, n := range c.raw {
+			if !n.Local && !n.Online {
+				gone[id] = true
+			}
+		}
+		if kv, _ := c.view.(KnownAbsentView); kv != nil {
+			for _, k := range kv.KnownAbsent() {
+				if _, ok := c.raw[k.ID]; !ok {
+					gone[k.ID] = true
+				}
+			}
+		}
+	}
+	for id := range c.scriptGone {
+		if !gone[id] {
+			delete(c.scriptGone, id)
+		}
+	}
+	for id := range gone {
+		if since, ok := c.scriptGone[id]; !ok || since.IsZero() || reconnected {
+			c.scriptGone[id] = c.now
+		}
+	}
+}
+
+// scriptGoneErr is the fail-fast of a script's named node that has been
+// offline or absent for forced_node_grace: the error a forced node gets
+// (forcedGoneErr), with the node named. Nil when the grace has not passed.
+func (c *schedCore) scriptGoneErr(p *core.Profile, id core.NodeID) *Error {
+	since, ok := c.scriptGone[id]
+	if !ok || !c.fresh || c.now.Sub(since) < c.cfg.Defaults.ForcedNodeGrace {
+		return nil
+	}
+	state := forcedOffline
+	if _, inView := c.node(id); !inView {
+		state = forcedAbsent
+	}
+	return err503(ReasonForcedUnavailable,
+		fmt.Sprintf("node %s named by the script is %s (for %v); profile %s cannot start until it is back, so this fails now instead of waiting for queue_timeout",
+			c.notNowName(id), c.say(state), c.now.Sub(since).Round(time.Second), p.Name), queueRetryAfter)
 }

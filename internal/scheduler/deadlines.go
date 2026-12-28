@@ -70,6 +70,15 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 		}
 	}
 
+	// A script's named node gone: its fail-fast is due when the grace ends.
+	for _, e := range c.entries {
+		if r := e.script; r != nil && r.notNowNode != "" {
+			if since, ok := c.scriptGone[r.notNowNode]; ok {
+				add(since.Add(d.ForcedNodeGrace))
+			}
+		}
+	}
+
 	// Forced nodes gone: the fail-fast of design 8.4 is due when the grace ends.
 	for _, e := range c.entries {
 		for _, name := range e.prof.ForceNodes {

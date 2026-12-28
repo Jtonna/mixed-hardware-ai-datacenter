@@ -132,7 +132,8 @@ func (c *schedCore) refreshView() {
 		}
 	}
 	c.trackForced(reconnected)
-	c.trackSteady() // stable.go
+	c.trackScriptGone(reconnected) // scriptnotnow.go
+	c.trackSteady()                // stable.go
 }
 
 // forcedState says whether the node a force_nodes name points at is gone:

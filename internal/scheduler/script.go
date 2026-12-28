@@ -146,7 +146,8 @@ type scriptRun struct {
 	took    time.Duration
 	// notNowWhy: err is a script.KindNotNow error and this was the named
 	// node's state when the result came (scriptnotnow.go).
-	notNowWhy string
+	notNowWhy  string
+	notNowNode core.NodeID
 }
 
 // scriptInst is what a script instance runs.
@@ -652,10 +653,11 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	}
 	r := e.script
 	r.running, r.at, r.took = false, c.now, ev.took
-	r.notNowWhy = ""
+	r.notNowWhy, r.notNowNode = "", ""
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
 		if id, ok := notNowNode(ev.err); ok {
+			r.notNowNode = id
 			r.notNowWhy, _, _ = c.scriptNodeState(id)
 		}
 	} else {
@@ -1289,6 +1291,8 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 			if why, final, gone := c.scriptNodeState(id); !gone && why != "" {
 				if final {
 					r.Reason = c.notNowRefusal(p, id, why).Message
+				} else if ge := c.scriptGoneErr(p, id); ge != nil {
+					r.Reason = ge.Message
 				} else {
 					r.Action, r.Reason = PlanQueue, fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
 				}

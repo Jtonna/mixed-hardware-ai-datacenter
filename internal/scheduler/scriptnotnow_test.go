@@ -163,20 +163,91 @@ func TestScriptNotNow_NodeRemovedWhileWaiting(t *testing.T) {
 	}
 }
 
-// A node that stays offline never makes the request hang: it waits until
-// queue_timeout and is answered with d's state.
-func TestScriptNotNow_OfflineEndsAtQueueTimeout(t *testing.T) {
-	h, _ := scriptHarness(t)
-	h.view.modify("d", func(n *core.Node) { n.Online = false })
-	h.viewChanged()
-	h.scripted("s", pinnedScript)
-	w := h.request("s")
-	notNowWaits(t, h, w, "offline")
-	h.advance(h.cfg.Defaults.QueueTimeout + time.Second)
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
-	if !strings.Contains(e.Message, "takes no new load now: offline") {
-		t.Fatalf("%s", e.Message)
+// A named node that is offline, or goes offline while the request waits,
+// ends the wait after forced_node_grace with the forced-node fail-fast of
+// kind llama (503 forced_unavailable, Retry-After, the node named, a
+// refusal in the history), never a silent queue_timeout; one back within
+// the grace is used. A forced kind llama profile on the same node fails
+// at the same moment with the same status and reason.
+func TestScriptNotNow_OfflineFailsAfterTheForcedGrace(t *testing.T) {
+	grace := func(h *harness) time.Duration { return h.cfg.Defaults.ForcedNodeGrace }
+	offline := func(h *harness, on bool) {
+		h.view.modify("d", func(n *core.Node) { n.Online = !on })
+		h.viewChanged()
 	}
+	goneErr := func(t *testing.T, h *harness, w *waiter) {
+		t.Helper()
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if !strings.Contains(e.Message, "node d named by the script is offline") || !strings.Contains(e.Message, "instead of waiting for queue_timeout") || e.RetryAfter == 0 {
+			t.Fatalf("%s (retry %v)", e.Message, e.RetryAfter)
+		}
+		if r, ok := h.c.lastRefusal["s"]; !ok || r.Reason != string(ReasonForcedUnavailable) {
+			t.Fatalf("no refusal recorded: %+v", h.c.lastRefusal)
+		}
+	}
+	t.Run("offline before the request", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		offline(h, true)
+		w, wf := h.request("s"), h.request("forced")
+		notNowWaits(t, h, w, "offline")
+		h.pending(wf)
+		h.advance(grace(h) - time.Second)
+		h.pending(w)
+		h.pending(wf)
+		h.advance(time.Second)
+		goneErr(t, h, w)
+		ef := h.failed(wf, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if ef.RetryAfter == 0 {
+			t.Fatal("kind llama: no Retry-After")
+		}
+		// offline for longer than the grace: refused as soon as the script ran
+		w = h.request("s")
+		goneErr(t, h, w)
+	})
+	t.Run("goes offline while the request waits", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.c.ns("d").agentHold = h.clk.Now().Add(time.Hour) // takes no new load: waits
+		w := h.request("s")
+		notNowWaits(t, h, w, "held after")
+		h.advance(10 * time.Second)
+		offline(h, true)
+		notNowWaits(t, h, w, "offline")
+		h.advance(grace(h) - time.Second)
+		h.pending(w)
+		h.advance(time.Second)
+		goneErr(t, h, w)
+	})
+	t.Run("back within the grace", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		offline(h, true)
+		w := h.request("s")
+		notNowWaits(t, h, w, "offline")
+		h.advance(grace(h) / 2)
+		offline(h, false)
+		if !launchedOn(h, "d") {
+			t.Fatalf("no launch on d once it was back\ntrace:\n%s", strings.Join(h.trace, "\n"))
+		}
+		h.pending(w) // loading, not refused
+	})
+	t.Run("a known machine that does not register again", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		h.view.remove("d")
+		delete(sv.facts, "d")
+		h.c.view = &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d"}}}
+		h.viewChanged()
+		h.scripted("s", pinnedScript)
+		w := h.request("s")
+		notNowWaits(t, h, w, notNowAbsent)
+		h.advance(grace(h))
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if !strings.Contains(e.Message, "named by the script is absent") {
+			t.Fatalf("%s", e.Message)
+		}
+	})
 }
 
 // Paused and excluded do not pass by themselves: refused at once, each

@@ -71,6 +71,13 @@ type splitCluster struct {
 // at .3, ps5-c at .4) that run it.
 func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *splitCluster {
 	t.Helper()
+	return startSplitClusterOf(t, profiles, fit, []map[string]any{
+		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)})
+}
+
+// startSplitClusterOf is startSplitCluster with the three nodes given.
+func startSplitClusterOf(t *testing.T, profiles string, fit map[string]string, nodes []map[string]any) *splitCluster {
+	t.Helper()
 	src := t.TempDir()
 	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b1",
 		Platforms: map[string]map[string][]byte{scriptPlatform: {toyProgram(): buildToyEngine(t)}}}); err != nil {
@@ -96,8 +103,6 @@ func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *sp
 		fit:      fit,
 	})
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
-	nodes := []map[string]any{
-		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)}
 	nf := filepath.Join(t.TempDir(), "nodes.json")
 	b, _ := json.Marshal(map[string]any{"nodes": nodes})
 	if err := os.WriteFile(nf, b, 0o644); err != nil {

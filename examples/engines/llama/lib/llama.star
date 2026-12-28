@@ -98,6 +98,16 @@ def worker_args(cl):
         args += ["--model-dir", MODELS]
     return args
 
+def worker_files(cl):
+    """The model files an rpc-server worker's launch gets: the plan's files
+    (None) only with worker_model_dir, as the Go path sends the worker the
+    model dir only then (pool workers.go WorkerSpec.ModelDir, and the agent
+    wants the model source only for such a worker); else none, so a node
+    without the model source can be a worker."""
+    if _opt(cl, "worker_model_dir", False):
+        return None
+    return []
+
 def host_args(prof, cl, pl, model, own_device, worker_addrs, n_layer = 0):
     """(args, env, error) of llama-server hosting on pl's first node, its
     workers at worker_addrs (pl's other nodes, in order)."""
@@ -124,7 +134,8 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
     """The roles of prof placed on pl with its host on pl's first node: the
     host (serves) and one rpc-server worker per other node, named w1, w2,
     ... in placement order. model is files.path(prof["model"]). needs maps
-    a node id to its mem(); a node without one gets mem()."""
+    a node id to its mem(); a node without one gets mem(). The workers get
+    no model file unless worker_model_dir (worker_files)."""
     nodes = pl["nodes"]
     if len(nodes) == 0:
         fail("instance: placement has no nodes")
@@ -134,7 +145,8 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
         name = "w%d" % i
         n = nodes[i]
         roles.append(role(fleet.node(n["id"]), eng, program = worker, name = name,
-                          args = worker_args(cl), needs = needs.get(n["id"], mem())))
+                          args = worker_args(cl), needs = needs.get(n["id"], mem()),
+                          files = worker_files(cl)))
         addrs.append(addr(name))
     hn = fleet.node(nodes[0]["id"])
     own = ""

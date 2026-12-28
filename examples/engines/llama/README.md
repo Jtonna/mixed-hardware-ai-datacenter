@@ -168,12 +168,44 @@ handles it.
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
 
+- `draft_test.go`: profiles with speculative decoding (below).
+
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is
 written anywhere. To see one case of the plan test in full, set
 `LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
 `4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
 paths' program, argv and environment per node.
+
+## Draft models and MTP
+
+A `kind: llama` profile has no field for speculative decoding. It turns it
+on through `extra_args` only: a draft model (`-md`, `--spec-draft-model`,
+`-ngld`, `-cd`, `-devd`, ...) or the model's own multi-token prediction
+head (`--spec-type draft-mtp`, `--spec-draft-n-max`, `-ctkd`, `-ctvd`,
+...). The Go path has no launch logic of its own for these flags, and
+neither has the library:
+
+- They reach the command line byte for byte and in order, after the
+  managed flags, on the host on a node, on the scheduler's machine and in
+  the projection (there without the server-only flags). Workers get none
+  of them.
+- No managed flag takes them: the profile's `kv_quant` still gives one
+  `-ctk` and one `-ctv`, beside the draft's own `-ctkd` and `-ctvd`.
+- A profile that loads a separate draft model file gets no memory
+  projection, on both paths, with the same message.
+- `n_layer` (for `host_device_last`) is the model's
+  `<arch>.block_count`, MTP blocks included, as the scheduler reads it.
+
+`testdata/profiles.json` has profiles of these shapes (`mtp-*`,
+`draft-model-*`). `draft_test.go` checks the rules above on both paths,
+and the differential tests compare them like every other profile.
+
+What stays with the scheduler: the memory of the draft (the projection's
+draft figures, and the MTP draft context in the load log) is not computed
+by the library. A script copies the Go plan's need, as `single.star`
+does. A draft model file is not counted, checked or sent by the Go path
+either: the host reads it by the path in `extra_args`.
 
 ## How it differs from a `kind: llama` profile
 
@@ -193,9 +225,9 @@ them. Around that launch, a script profile behaves differently:
   `worker_model_dir` is on.
 - **Load handling.** The load log is read by the library's reducer at
   ready ([below](#measurements)), not by the scheduler while the load
-  runs: there is no load progress, no slot context check, and one
-  `ready_timeout_s` for the whole load in place of load timeouts sized by
-  each node's link speed.
+  runs: there is no load progress, no slot context check, and fixed
+  ready timeouts (the plan's `ready_timeout_s`, or a role's own) in place
+  of load timeouts sized by each node's link speed.
 
 ## Measurements
 

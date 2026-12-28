@@ -76,7 +76,7 @@ var (
 	}
 	// fixtureLlamaProfiles is the least number of kind: llama profiles each
 	// committed fixture holds.
-	fixtureLlamaProfiles = map[string]int{"golden-fixture": 28, "llama-fixture": 18}
+	fixtureLlamaProfiles = map[string]int{"golden-fixture": 28, "llama-fixture": 28}
 )
 
 // profileCases builds every profile of every input, each validated alone

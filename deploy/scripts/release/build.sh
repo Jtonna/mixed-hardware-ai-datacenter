@@ -28,6 +28,9 @@
 # env: REPO (clone URL), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above),
 #      EXPECT_LLAMA (the llama build live serves, e.g. bec9b8e0e: the staged
 #      release.json must name it; it is printed either way).
+# REPO stays https: this script runs on a build machine with no GitHub SSH key,
+# cloning a public repo. The SSH-only rule is for the owner's desktop, where an
+# https clone can open a login window; it does not apply here.
 set -euo pipefail
 S=${1:?commit}; LABEL=${2:?label}; BASE=${3:?base image}
 REPO=${REPO:-https://github.com/Jtonna/mixed-hardware-ai-datacenter.git}
@@ -37,6 +40,7 @@ rm -rf "$D" "$O"
 git clone -q "$REPO" "$D" </dev/null
 git -C "$D" checkout -q --detach "$S" </dev/null
 s=$(git -C "$D" rev-parse --short=7 HEAD)
+C=$(git -C "$D" rev-parse --short=12 HEAD) # the agent's main.Commit
 [ -z "$(git -C "$D" status --porcelain)" ] || { echo "dirty tree: stop"; exit 1; }
 mkdir -p "$O"
 date -u +"start %FT%TZ commit $(git -C "$D" rev-parse HEAD)"
@@ -49,7 +53,8 @@ docker image inspect "$IMG" --format "scheduler image $IMG {{.Id}}"
 
 docker run --rm -v "$D":/src:ro -v "$O":/out -v potluck-gocache:/root/.cache -v potluck-gomod:/go/pkg/mod \
   -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.25 \
-  go build -ldflags '-s -w' -o /out/potluck-agent-linux-amd64 ./cmd/potluck-agent </dev/null
+  go build -ldflags "-s -w -X main.Commit=$C" \
+  -o /out/potluck-agent-linux-amd64 ./cmd/potluck-agent </dev/null
 REL=$("$O/potluck-agent-linux-amd64" version | head -1)
 echo "agent release $REL sha256 $(sha256sum "$O/potluck-agent-linux-amd64" | cut -c1-64)"
 

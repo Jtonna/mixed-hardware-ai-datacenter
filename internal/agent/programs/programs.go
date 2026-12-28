@@ -168,6 +168,20 @@ func (m *Manager) Path(name string) (string, bool) {
 	return filepath.Join(m.Dir(), name), true
 }
 
+// VerifiedFiles maps the path of every verified program to its sha256: bytes
+// the agent checked, which an engine set may share by hard link (enginesets
+// Config.Shared). A program is replaced by renaming a new file over its name,
+// never rewritten in place, so a link keeps the bytes it was made with.
+func (m *Manager) VerifiedFiles() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]string, len(m.verified))
+	for name, e := range m.verified {
+		out[filepath.Join(m.Dir(), name)] = e.SHA256
+	}
+	return out
+}
+
 // Build returns a verified program's build string.
 func (m *Manager) Build(name string) string {
 	m.mu.Lock()

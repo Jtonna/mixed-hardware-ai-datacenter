@@ -161,16 +161,20 @@ func TestSingleMatchesGo(t *testing.T) {
 	}
 	t.Logf("%d profile x variant cases, started alike %d profiles; skipped %v", len(cases), len(started), skipped)
 	// the shapes this script exists for must have been compared and started
-	for _, name := range []string{"llama-fixture/twin-single-node", "llama-fixture/extra-managed-dup", "llama-fixture/extra-mixed"} {
+	names := []string{"llama-fixture/twin-single-node", "llama-fixture/extra-managed-dup", "llama-fixture/extra-mixed"}
+	for name := range draftCases {
+		names = append(names, "llama-fixture/"+name)
+	}
+	for _, name := range names {
 		if started[name] != len(variants) {
 			t.Errorf("%s started alike under %d of %d settings variants", name, started[name], len(variants))
 		}
 	}
 	// what the committed fixtures give: fewer means cases vanished
-	if least := 48; len(started) < least {
+	if least := 58; len(started) < least {
 		t.Fatalf("%d profiles started alike, want at least %d: the test's input shrank", len(started), least)
 	}
-	d.report(t, 384)
+	d.report(t, 464)
 }
 
 // The committed CL table is Potluck's defaults: with the default settings

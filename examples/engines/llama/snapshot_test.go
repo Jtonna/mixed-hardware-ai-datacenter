@@ -188,9 +188,10 @@ def plan(req, fleet):
 }
 
 func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
-	compared, kinds := 0, map[string]int{}
+	compared, kinds, skipped := 0, map[string]int{}, map[string]string{}
 	for file, s := range readSnapshots(t) {
 		if len(s.Busy) > 0 {
+			skipped[file] = "busy when recorded (R7.6)"
 			continue
 		}
 		doc, err := config.ParseDocument(s.Config)
@@ -205,8 +206,9 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 		for _, name := range sortedKeys(s.Plans) {
 			var rec map[string]any
 			_ = json.Unmarshal(s.Plans[name], &rec)
-			c, ok := placeCaseOf(name, doc, cfg.Defaults, rec)
-			if !ok {
+			c, skip := placeCaseOf(name, doc, cfg.Defaults, rec)
+			if skip != "" {
+				skipped[file+"/"+name] = skip
 				continue
 			}
 			cases = append(cases, c)
@@ -239,8 +241,17 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 		env.Close()
 	}
 	t.Logf("%d placements compared: %v", compared, kinds)
-	if compared == 0 || kinds["forced"] == 0 || kinds["automatic"] == 0 {
-		t.Fatalf("%d compared (%v): want forced and automatic cases", compared, kinds)
+	for _, k := range sortedKeys(skipped) {
+		t.Logf("skipped %s: %s", k, skipped[k])
+	}
+	// Pinned: the synthetic snapshots give 13 placements (3 forced, 10
+	// automatic) and nothing is skipped. A new snapshot, or a plan that
+	// stops being comparable, must change these on purpose. This is a
+	// self-consistency check on synthetic snapshots, not a reproduction of
+	// recorded live plans, until a live snapshot exists.
+	wantSkipped := map[string]string{}
+	if compared != 13 || kinds["forced"] != 3 || kinds["automatic"] != 10 || !reflect.DeepEqual(skipped, wantSkipped) {
+		t.Fatalf("%d compared (%v), skipped %v: want 13 (3 forced, 10 automatic), skipped %v", compared, kinds, skipped, wantSkipped)
 	}
 }
 
@@ -248,24 +259,24 @@ type placeCase struct {
 	profile, kind, call, want string
 }
 
-// placeCaseOf is the fleet.place call for a kind: llama profile's recorded
+// placeCaseOf (skip "" when there is one) is the fleet.place call for a kind: llama profile's recorded
 // plan, when the plan is a forced or a simple automatic one: the host runs
 // on the scheduler's machine or on a node of the placement, no stage
 // count was searched, no gate retry. The engine's tuned figures are passed
 // as the llama library will pass them (d: max_pool, min_share_mib,
 // device_overhead_mib); the fleet's rules are core's. want is the Go
 // answer in the PLACE line's terms.
-func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[string]any) (placeCase, bool) {
+func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[string]any) (placeCase, string) {
 	spec := doc.Profiles[name]
 	if spec == nil {
-		return placeCase{}, false
+		return placeCase{}, "no profile spec"
 	}
 	c := choiceOf(rec)
 	var args []string
 	need, _ := rec["need_mib"].(float64)
 	args = append(args, strconv.Itoa(int(need)))
 	if measured, _ := rec["measured"].(bool); !measured {
-		return placeCase{}, false // estimates come with R6's facts (R7.1)
+		return placeCase{}, "an estimated need (R6's facts, R7.1)"
 	}
 	kind := "automatic"
 	args = append(args, fmt.Sprintf("min_share_mib = %d", d.MinShareMiB))
@@ -303,11 +314,11 @@ func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[s
 	default:
 		r := refusalWord(c.Reason)
 		if r == "" {
-			return placeCase{}, false
+			return placeCase{}, "a refusal fleet.place does not make: " + c.Reason
 		}
 		want = fmt.Sprintf("ok=False reason=%s ids=- budgets=-", r)
 	}
-	return placeCase{profile: name, kind: kind, call: strings.Join(args, ", "), want: want}, true
+	return placeCase{profile: name, kind: kind, call: strings.Join(args, ", "), want: want}, ""
 }
 
 // refusalWord is fleet.place's reason for a Go plan's refusal text.

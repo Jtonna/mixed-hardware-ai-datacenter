@@ -91,9 +91,9 @@ func TestRoleReadyTimeout(t *testing.T) {
 		t.Fatalf("%v %+v", err, p.Roles)
 	}
 	for _, c := range []struct{ kw, want string }{
-		{", ready_timeout_s = 0", "role w1: ready_timeout_s must be between 1 and 86400, got 0"},
-		{", ready_timeout_s = -3", "role w1: ready_timeout_s must be between 1 and 86400, got -3"},
-		{", ready_timeout_s = 86401", "role w1: ready_timeout_s must be between 1 and 86400, got 86401"},
+		{", ready_timeout_s = 0", "role w1: ready_timeout_s must be between 1 and 9223372036, got 0"},
+		{", ready_timeout_s = -3", "role w1: ready_timeout_s must be between 1 and 9223372036, got -3"},
+		{", ready_timeout_s = 9223372037", "role w1: ready_timeout_s must be between 1 and 9223372036, got 9223372037"},
 		{`, ready_timeout_s = "60"`, "role w1: ready_timeout_s must be an int, got string"},
 	} {
 		_, err := runScript(t, newHost(), roleSrc(c.kw))

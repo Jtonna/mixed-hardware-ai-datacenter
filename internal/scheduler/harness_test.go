@@ -35,6 +35,7 @@ type harness struct {
 	// (engineuse_test.go: a script that is running)
 	holdScripts bool
 	heldScripts []effScriptRun
+	scriptRuns  int // script runs issued (effScriptRun), held or run
 
 	window   map[string]int // deriveHarness: a model's sliding window (derive_test.go)
 	t        fatalT
@@ -275,6 +276,7 @@ func (h *harness) drain() {
 		case effHelperRun:
 			h.helperRuns = append(h.helperRuns, ef)
 		case effScriptRun:
+			h.scriptRuns++
 			if h.holdScripts {
 				h.heldScripts = append(h.heldScripts, ef)
 				continue

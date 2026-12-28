@@ -58,6 +58,9 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		add("default_model_source must be empty, share:<host>:/<path>, dir:/<path> or push, got %q", c.DefaultModelSource)
 	}
 	c.validateTiers(add)
+	for _, p := range c.engineSettingsProblems {
+		add("%s", p)
+	}
 	for _, l := range []struct {
 		key  string
 		list []string

@@ -60,7 +60,7 @@ func Load() (*Lib, error) {
 			"BIND": starlark.String("{bind}"), "PORT": starlark.String("{port}"), "KEYFILE": starlark.String("{keyfile}"),
 			"MODELS": starlark.String("{models}"), "KEY": starlark.String("{key}"), "ENGINE_DIR": starlark.String("{engine_dir}"),
 		}
-		for _, n := range []string{"fail", "role", "addr", "mem", "engine", "probe", "plan", "role_key", "files"} {
+		for _, n := range []string{"fail", "role", "addr", "mem", "engine", "probe", "plan", "role_key", "files", "engine_settings"} {
 			pre[n] = unused(n)
 		}
 		th := &starlark.Thread{Name: "llamalib"}

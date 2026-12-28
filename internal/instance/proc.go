@@ -118,6 +118,9 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	if base == nil {
 		base = os.Environ()
 	}
+	if spec.Environ != nil {
+		base = spec.Environ
+	}
 	tail := l.TailLines
 	if tail <= 0 {
 		tail = DefaultTailLines

@@ -75,6 +75,22 @@ var localEnvSuffixRE = regexp.MustCompile(`(PATH|LIB|LIBS|DIR|DIRS)$|PRELOAD|PLU
 // its xtrace prompt).
 var localEnvPromptRE = regexp.MustCompile(`^PS[0-9]$`)
 
+// localBaseEnv is the whole environment a role on the scheduler's machine
+// starts with, before its own env (as a probe tool's, probeEnv): nothing of
+// the scheduler's environment is inherited, so neither its settings nor
+// anything an operator put there reaches a role. CUDA_VISIBLE_DEVICES is
+// empty because a role there has no device memory (needs.device_mib 0);
+// a script may set it.
+func localBaseEnv() []string {
+	return []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=/nonexistent",
+		"LANG=C.UTF-8",
+		"TMPDIR=/tmp",
+		"CUDA_VISIBLE_DEVICES=",
+	}
+}
+
 // localEnvRefusal says why a role on the scheduler's machine may not set
 // env name k ("" when it may). Names compare upper-cased.
 func localEnvRefusal(k string) string {

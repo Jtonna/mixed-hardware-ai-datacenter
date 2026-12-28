@@ -79,6 +79,11 @@ type StartSpec struct {
 	// supplementary groups (Linux and other Unix only; refused elsewhere).
 	// Unset (every kind llama child): the scheduler's own user.
 	RunAs *Credential
+	// Environ, when non-nil, is the child's whole base environment in place
+	// of the launcher's (Env, else the scheduler's own): nothing of the
+	// scheduler's environment is inherited. Env and BuildEnv are set over
+	// it. nil for llama and command children: they inherit as before.
+	Environ []string
 }
 
 // StopMode selects how Stop ends a child.

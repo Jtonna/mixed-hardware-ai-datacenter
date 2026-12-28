@@ -344,7 +344,8 @@ func (l *LocalLaunch) storeRoot() string {
 
 // Rendered is a local launch's command: the program file, its argv
 // (program first) and its env entries (KEY=VALUE, sorted), set over the
-// scheduler's own scrubbed environment as a llama child's are.
+// fixed base environment (localBaseEnv): nothing of the scheduler's own
+// environment is inherited.
 type Rendered struct {
 	Program, EngineDir string
 	Argv, Env          []string
@@ -456,6 +457,7 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 			rendered = r
 			return r.Argv, nil
 		},
+		Environ:   localBaseEnv(),
 		BuildEnv:  func(int) ([]string, error) { return rendered.Env, nil },
 		AfterExit: func() { os.Remove(kf) },
 		MaskLine:  mask,

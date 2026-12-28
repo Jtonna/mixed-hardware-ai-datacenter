@@ -211,10 +211,12 @@ func TestLocalLaunch_Refusals(t *testing.T) {
 
 // A role on the scheduler's machine: the store's verified program, bound
 // to 127.0.0.1 on the shared port range, its key only in a 0600 file and
-// env, ready only with the key, the key file gone once it ends.
+// env, ready only with the key, the key file gone once it ends. It
+// inherits nothing of the scheduler's environment (R4 pre-review finding
+// 1c): only the base environment and its own env.
 func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "start.jsonl")
-	t.Setenv("FAKELLAMA_START_LOG", logPath)
+	t.Setenv("FAKELLAMA_SCHEDULER_SECRET", "s3cret") // in the scheduler's env: never the role's
 	st := localStore(t)
 	l := newLocalLaunch(t, st)
 	os.WriteFile(filepath.Join(l.KeyDir, "stale.key"), []byte("old"), 0o600)
@@ -225,6 +227,7 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 		t.Fatal("Prepare left a stale key file")
 	}
 	g := localSpec()
+	g.Env["FAKELLAMA_START_LOG"] = logPath
 	ch, err := l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 42, Profile: "p", Role: "host", Local: true, Spec: g,
 		MaskKeys: map[string]string{"host": g.APIKey}})
 	if err != nil {
@@ -266,6 +269,9 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	}
 	if rec.Env["FAKELLAMA_HEALTH_KEY"] != g.APIKey || rec.Env["FAKELLAMA_MODELS"] != l.ModelsDir {
 		t.Fatalf("env %v", rec.Env)
+	}
+	if _, ok := rec.Env["FAKELLAMA_SCHEDULER_SECRET"]; ok {
+		t.Fatalf("the role inherited the scheduler's environment: %v", rec.Env)
 	}
 	if v, ok := rec.Env["CUDA_VISIBLE_DEVICES"]; !ok || v != "" {
 		t.Fatalf("CUDA_VISIBLE_DEVICES %q %v", v, ok)

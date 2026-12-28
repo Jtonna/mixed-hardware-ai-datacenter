@@ -2,7 +2,6 @@ package api
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,12 +14,11 @@ import (
 // review of PR #56, S1). The client sends the start of its body, reads the
 // whole answer up to "[DONE]", and only then sends the rest of the body,
 // whose first bytes are a well-formed request (GET /smuggled-from-the-body),
-// followed on the same connection by a real next request (GET
-// /the-real-next-request, Connection: close). The only answer the server
-// may give after the stream is the one to that request (a 404 naming its
-// path), or none. An answer to the request inside the body (404) or to
-// its leftover bytes (400) means the body was cut and the connection
-// reused.
+// followed on the same connection by a real next request. The server
+// answers neither: a connection that carried a pass-through body is
+// closed after its answer (fullduplex.go, closeAfterPassThrough). An
+// answer to the request inside the body (404) or to its leftover bytes
+// (400) would mean the body was cut and the connection reused.
 func TestNoBodyByteIsParsedAsARequest(t *testing.T) {
 	smuggled := []byte("GET /smuggled-from-the-body HTTP/1.1\r\nHost: x\r\n\r\n")
 	pad := func(n int) []byte { return append(append([]byte{}, smuggled...), bodyBytes(n)...) }
@@ -61,27 +59,12 @@ func afterTheStream(t *testing.T, e *env, path, ctype string, head, rest []byte)
 		}
 	}
 	// the whole answer is in; now the rest of the body, then a real request
-	if _, err := c.Write(append(append([]byte{}, rest...), "GET /the-real-next-request HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"...)); err != nil {
+	if _, err := c.Write(append(append([]byte{}, rest...), realNext...)); err != nil {
 		// the server may already have closed the connection: nothing can be
 		// misread then
 		t.Logf("writing the rest: %v", err)
 	}
 	io.Copy(io.Discard, rd) // the first answer's end, if it has not come yet
 	resp.Body.Close()
-	var answers []string
-	for {
-		r, err := http.ReadResponse(br, nil)
-		if err != nil {
-			break // EOF or a closed connection: nothing more was answered
-		}
-		b, _ := io.ReadAll(r.Body)
-		r.Body.Close()
-		answers = append(answers, fmt.Sprintf("%d %s", r.StatusCode, bytes.TrimSpace(b)))
-	}
-	switch {
-	case len(answers) == 0:
-	case len(answers) == 1 && strings.Contains(answers[0], "/the-real-next-request"):
-	default:
-		t.Fatalf("after the stream the server answered %q: bytes of the first request's body were parsed as a request", answers)
-	}
+	wantClosedAfter(t, resp, br) // a pass-through request's connection is never reused
 }

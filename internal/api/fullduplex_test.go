@@ -35,8 +35,15 @@ const duplexEvents = 50
 
 // duplexUpstream answers every request under test at once with a stream
 // of duplexEvents events and "[DONE]", without reading the body.
-func duplexUpstream(t *testing.T) *env {
+func duplexUpstream(t *testing.T, mod ...func(*Options)) *env {
 	return newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// never reused, like the proxy's own connections that carried such a
+		// body: Go 1.25's server, under full duplex with the body left
+		// unread, can start a background read in the body's close and then
+		// panic at the idle Peek ("invalid concurrent Body.Read call"),
+		// closing a connection the proxy's transport still pools; the next
+		// POST there fails (502) or stalls
+		w.Header().Set("Connection", "close")
 		if notUnderTest(w, r) {
 			return
 		}
@@ -49,7 +56,7 @@ func duplexUpstream(t *testing.T) *env {
 			w.(http.Flusher).Flush()
 		}
 		io.WriteString(w, "data: [DONE]\n\n")
-	}))
+	}), mod...)
 }
 
 // heldBack sends a POST of head+rest with the rest held back until the

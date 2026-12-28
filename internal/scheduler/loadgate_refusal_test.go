@@ -1,0 +1,118 @@
+package scheduler
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// gateText is a closed load gate's error, as Pool.LoadGate gives it when
+// the host program is another llama build.
+const gateText = "the host program llama-server is llama build abc1234, but release 0.1.0 needs build a01665d30 on every member of a load"
+
+func closeGate(h *harness) {
+	h.c.loadGate = func() error { return errors.New(gateText) }
+}
+
+// wantGateRefusal checks the refusal of a closed gate: 503 same-build rule,
+// the gate's text and the profile in the message, no Retry-After (only a
+// restart with the right server_bin opens the gate).
+func wantGateRefusal(t *testing.T, h *harness, w *waiter, profile string) {
+	t.Helper()
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonSameBuild)
+	if !strings.Contains(e.Message, gateText) || !strings.Contains(e.Message, "profile "+profile) || e.RetryAfter != 0 {
+		t.Fatalf("refusal %+v", e)
+	}
+}
+
+// Issue #57: with llama.cpp's projection in use, a closed gate made
+// projectionWanted skip the pass and projectionRefused never refused, so
+// the request waited the whole queue_timeout and its 503 said "a placement
+// is available". It is refused at once now, with the gate's reason, and no
+// pass or launch runs.
+func TestLoadGate_ProjectionRequestRefusedAtOnce(t *testing.T) {
+	h := loopTight(t)
+	closeGate(h)
+	w := h.request("loop")
+	wantGateRefusal(t, h, w, "loop")
+	if len(h.projects) != 0 || len(h.wlaunches) != 0 {
+		t.Fatalf("passes %d launches %d", len(h.projects), len(h.wlaunches))
+	}
+	// /api/plan and the why output say the same, not "a placement is available"
+	if rep := h.c.dryPlan("loop"); rep.Action != PlanReject || !strings.Contains(rep.Reason, gateText) {
+		t.Fatalf("plan %+v", rep)
+	}
+	if r, why := h.c.waitWhy(h.cfg.Profiles["loop"]); r != ReasonSameBuild || !strings.Contains(why, gateText) {
+		t.Fatalf("why %q %q", r, why)
+	}
+}
+
+// Without the projection the gate refused in startInstance, as a failed
+// load (502) that backed the profile off, so the next request got
+// "backed off" instead of the reason. Both requests now get the gate's
+// refusal, and the profile is not backed off.
+func TestLoadGate_RefusalIsNotAFailedLoad(t *testing.T) {
+	h := agentsHarness(t)
+	closeGate(h)
+	wantGateRefusal(t, h, h.request("m"), "m")
+	if _, on := h.c.backoffActive("m"); on {
+		t.Fatal("the profile was backed off")
+	}
+	wantGateRefusal(t, h, h.request("m"), "m")
+	if len(h.wlaunches) != 0 {
+		t.Fatalf("%d launches", len(h.wlaunches))
+	}
+}
+
+// Point 1: the gate is set once at the scheduler's start and is the same
+// for every node (Pool.LoadGate: the served release and the host
+// program's build). A node that is merely not ready yet is not the gate:
+// with the gate open, a request for a node held after its agent's restart
+// still waits, and loads when the node is ready.
+func TestLoadGate_ANodeNotReadyStillWaits(t *testing.T) {
+	h := agentsHarness(t)
+	h.c.loadGate = func() error { return nil }
+	h.c.ns("a").agentHold = h.clk.Now().Add(30 * time.Second)
+	w := h.request("m")
+	h.pending(w)
+	if r, _ := h.c.waitWhy(h.cfg.Profiles["m"]); r == ReasonSameBuild {
+		t.Fatal("an open gate named as the reason")
+	}
+	h.advance(31 * time.Second)
+	if len(h.wlaunches) != 1 {
+		t.Fatalf("%d launches after the hold", len(h.wlaunches))
+	}
+}
+
+// Point 2 and 4: the gate covers the launches it covered before (kind
+// llama loads, in startInstance) and no others. A script profile's generic
+// launch, which the gate never checked, is still placed with the gate
+// closed.
+func TestLoadGate_ScriptProfilesUnchanged(t *testing.T) {
+	h, _ := scriptHarness(t)
+	closeGate(h)
+	h.scripted("s", pinnedScript)
+	w := h.request("s")
+	h.advance(scriptReplan)
+	if !launchedOn(h, "d") {
+		t.Fatalf("no launch on d\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+	if a, ok := h.peek(w); ok && a.err != nil {
+		t.Fatalf("refused: %v", a.err)
+	}
+}
+
+// Point 3: a loaded model keeps serving with the gate closed: its requests
+// are admitted, and /api/plan says serve.
+func TestLoadGate_LoadedModelStillServes(t *testing.T) {
+	h := agentsHarness(t)
+	h.agentReady("m")
+	closeGate(h)
+	w := h.request("m")
+	h.granted(w)
+	if rep := h.c.dryPlan("m"); rep.Action != PlanServe {
+		t.Fatalf("plan %+v", rep)
+	}
+}

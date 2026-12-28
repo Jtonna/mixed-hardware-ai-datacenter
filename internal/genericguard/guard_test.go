@@ -58,6 +58,8 @@ func TestGenericCheck(t *testing.T) {
 		{"deploy/seed-config.yaml", "  - match: { hostname: \"alienware*\" }", true},
 		{"configs/example.yaml", "force_nodes: [node-1, laptop-1]", false},
 		{"deploy/Dockerfile", "# from the ps5 fork", true},
+		{"examples/engines/llama/lib/llama.star", "# split over the PS5s", true},
+		{"examples/engines/llama/README.md", "split over node-a and node-b", false},
 	} {
 		checked, goStrings := Checked(c.path)
 		if !checked {
@@ -69,7 +71,8 @@ func TestGenericCheck(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"internal/bench/inputs_test.go", "cmd/devcluster/main.go", "internal/testutil/fakefleet/fakefleet.go",
-		"docs/runbook.md", "internal/agent/stats/testdata/x.prom", "scripts/ui-exec.mjs", "deploy/compose_test.go"} {
+		"docs/runbook.md", "internal/agent/stats/testdata/x.prom", "scripts/ui-exec.mjs", "deploy/compose_test.go",
+		"examples/engines/llama/lib_diff_test.go", "examples/engines/llama/testdata/profiles.json"} {
 		if checked, _ := Checked(p); checked {
 			t.Errorf("%s is checked; it holds tests, fixtures or history", p)
 		}

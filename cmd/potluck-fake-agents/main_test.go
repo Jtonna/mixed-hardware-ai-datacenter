@@ -239,6 +239,9 @@ func TestAcceptLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.Close)
+	// the scheduler did not make this launch: keep heartbeats from naming
+	// it, or it is stopped as an orphan (see TestAcceptLaunchesTakesAProbe)
+	f.Agents[0].SilentFor(time.Minute)
 	resp, err := http.Post("http://"+net.JoinHostPort("127.0.0.2", strconv.Itoa(agentPort))+"/launch", "application/json",
 		strings.NewReader(`{"launch_id":"l1","role":"worker","lease_ttl_s":30}`))
 	if err != nil {
@@ -279,6 +282,13 @@ func TestAcceptLaunchesTakesAProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.Close)
+	// The launch is posted straight to the agent, so the scheduler did not
+	// make it: the first heartbeat that names it gets it stopped as an
+	// orphan (pool checkOrphanLocked), and under load that heartbeat can
+	// come before the checks below. Withhold the reports from here on: a
+	// heartbeat reads the launch under the same lock as the silence, so
+	// none can name it.
+	f.Agents[0].SilentFor(time.Minute)
 	at := "http://" + net.JoinHostPort("127.0.0.2", strconv.Itoa(agentPort))
 	for _, path := range []string{agentproto.PathLaunch, agentproto.PathProbe} {
 		resp, err := http.Post(at+path, "application/json",

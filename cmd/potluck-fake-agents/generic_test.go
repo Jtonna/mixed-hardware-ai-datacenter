@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,8 +46,9 @@ func TestAcceptGeneric(t *testing.T) {
 	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a"}}
 	fillDefaults(&nodes[0])
 	assignAddrs(nodes, "127.0.0.2")
+	launchLog := filepath.Join(t.TempDir(), "launches.jsonl")
 	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
-		AcceptLaunches: true, AcceptGeneric: true, Heartbeat: 100 * time.Millisecond}, nodes, io.Discard)
+		AcceptLaunches: true, AcceptGeneric: true, LaunchLog: launchLog, Heartbeat: 100 * time.Millisecond}, nodes, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +124,25 @@ func TestAcceptGeneric(t *testing.T) {
 	}
 	if st := getState(t, at); st.LaunchID != "w2" || st.Role != agentproto.RoleWorker {
 		t.Fatalf("%+v", st)
+	}
+	// --launch-log: every launch request the front received, of any role,
+	// refused or not, in order, with the node's name.
+	b, err := os.ReadFile(launchLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var l struct {
+			Node    string                   `json:"node"`
+			Request agentproto.LaunchRequest `json:"request"`
+		}
+		if err := json.Unmarshal([]byte(line), &l); err != nil || l.Node != "ps5-a" {
+			t.Fatalf("launch log line %q: %v", line, err)
+		}
+		ids = append(ids, l.Request.LaunchID+"/"+string(l.Request.Role))
+	}
+	if want := []string{"g1/engine", "w1/worker", "g1/engine", "g1/engine", "w2/worker"}; !slices.Equal(ids, want) {
+		t.Fatalf("launch log %v, want %v", ids, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,8 +28,9 @@ import (
 // key is the one the node registers with (linux-amd64-vulkan by default),
 // so a test package lists its program under that key whatever the machine
 // the fake agents run on: the program must run HERE. Ready is the first
-// 2xx answer of the health path; the end is the process's exit. This is a
-// test tool: no sandbox, no memory limit.
+// 2xx answer of the launch's health path, or without one the first
+// connection its port takes, as on a real agent; the end is the process's
+// exit. This is a test tool: no sandbox, no memory limit.
 
 // fetchSet makes sure the engine set's files for platform are under dir and
 // returns the folder that holds them.
@@ -108,7 +110,8 @@ func (w logWriter) Write(p []byte) (int, error) {
 }
 
 // startProgram starts run's program from dir with argv (expanded) and env,
-// and follows it: ready on the first 2xx of health, exited when it ends.
+// and follows it: ready on the first 2xx of health (health "": the first
+// connection to its port), exited when it ends.
 func (f *genericFront) startProgram(run *engineRun, dir string, argv []string, env map[string]string, health string) error {
 	prog := filepath.Join(dir, filepath.FromSlash(argv[0]))
 	cmd := exec.Command(prog, argv[1:]...)
@@ -146,24 +149,31 @@ func (f *genericFront) startProgram(run *engineRun, dir string, argv []string, e
 		run.exit = &agentproto.ExitInfo{Code: &code, Reason: reason, LogTail: strings.Split(strings.TrimSpace(run.log.String()), "\n")}
 	}()
 	go func() {
-		url := "http://" + f.addr + ":" + fmt.Sprint(run.port) + health
+		hostPort := net.JoinHostPort(f.addr, fmt.Sprint(run.port))
+		url := "http://" + hostPort + health
 		for {
 			select {
 			case <-done:
 				return
 			case <-time.After(100 * time.Millisecond):
 			}
-			resp, err := http.Get(url)
-			if err == nil {
-				resp.Body.Close()
-				if resp.StatusCode/100 == 2 {
-					f.mu.Lock()
-					if run.state == agentproto.StateStarting {
-						run.state = agentproto.StateReady
-					}
-					f.mu.Unlock()
-					return
+			ok := false
+			if health == "" {
+				if conn, err := net.DialTimeout("tcp", hostPort, time.Second); err == nil {
+					conn.Close()
+					ok = true
 				}
+			} else if resp, err := http.Get(url); err == nil {
+				resp.Body.Close()
+				ok = resp.StatusCode/100 == 2
+			}
+			if ok {
+				f.mu.Lock()
+				if run.state == agentproto.StateStarting {
+					run.state = agentproto.StateReady
+				}
+				f.mu.Unlock()
+				return
 			}
 		}
 	}()

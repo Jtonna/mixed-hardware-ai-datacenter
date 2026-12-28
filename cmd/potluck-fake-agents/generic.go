@@ -55,6 +55,8 @@ type genericFront struct {
 	potluck     string
 	platform    string
 	cache       string
+	// launchLog is Options.LaunchLog.
+	launchLog string
 
 	// inflight counts the requests the in-process fake engine is answering
 	// now (its answers say how many, so a test sees one job at a time).
@@ -215,6 +217,9 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		f.refuse(w, agentproto.ReasonInvalidRequest, "body: %v", err)
 		return
 	}
+	if f.launchLog != "" {
+		logLaunch(f.launchLog, f.agent.Name, body)
+	}
 	setDir := ""
 	if g := req.Generic; f.runPrograms && req.Role == agentproto.RoleEngine && g != nil && g.Runtime == agentproto.RuntimeProgram {
 		// programs.go: fetched before the lock (the scheduler serves the files)
@@ -365,7 +370,9 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusAccepted, f.stateLocked())
 			return
 		}
-		if err := f.startProgram(run, setDir, argv, env, health); err != nil {
+		// the real agent's readiness: the launch's own health path, or
+		// without one its port taking a connection (agent contract 6.17)
+		if err := f.startProgram(run, setDir, argv, env, g.HealthPath); err != nil {
 			f.refuse(w, agentproto.ReasonInvalidRequest, "start %s: %v", g.Program, err)
 			return
 		}

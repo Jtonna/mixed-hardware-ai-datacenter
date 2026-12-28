@@ -283,26 +283,26 @@ func (k fakeKLog) OOMKilled(pid int) bool { return k.oom[pid] }
 
 // env is one test's manager with all its fakes.
 type env struct {
-	t       *testing.T
-	m       *Manager
-	clock   *osx.FakeClock
-	runner  *fakeRunner
-	sockets *fakeSockets
-	mem     *fakeMem
-	gate    *fakeGate
-	procs   *fakeProcs
-	klog    fakeKLog
-	cfg     Config
-	portErr error
-	device  *agentproto.Device // the device a worker serves; nil: none known
-	probeOK map[string]bool
-	healthy bool
+	t          *testing.T
+	m          *Manager
+	clock      *osx.FakeClock
+	runner     *fakeRunner
+	sockets    *fakeSockets
+	mem        *fakeMem
+	gate       *fakeGate
+	procs      *fakeProcs
+	klog       fakeKLog
+	cfg        Config
+	portErr    error
+	device     *agentproto.Device // the device a worker serves; nil: none known
+	probeOK    map[string]bool
+	healthy    bool
 	healthKeys []string // the key each generic health GET carried
-	exits   chan agentproto.LaunchState
-	errs    []string
-	mu      sync.Mutex
-	cancel  context.CancelFunc
-	done    chan struct{}
+	exits      chan agentproto.LaunchState
+	errs       []string
+	mu         sync.Mutex
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 func newEnv(t *testing.T, survives bool) *env {

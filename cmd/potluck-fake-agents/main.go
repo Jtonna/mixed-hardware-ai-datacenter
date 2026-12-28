@@ -10,8 +10,8 @@
 //
 //	potluck-fake-agents --scheduler URL (--nodes FILE | --from-status URL-or-FILE)
 //	    [--addr-base 127.0.0.2] [--agent-port 50060] [--worker-port 50052] [--probe-port 50053]
-//	    [--release auto] [--accept-launches] [--accept-generic] [--engine-ports 50100-50199]
-//	    [--heartbeat 2s] [--print]
+//	    [--release auto] [--accept-launches] [--accept-host] [--accept-generic] [--engine-ports 50100-50199]
+//	    [--run-programs] [--launch-log FILE] [--heartbeat 2s] [--print]
 //
 // The scheduler calls every agent back on one agent port (50060), so each fake
 // agent needs an address of its own: agent i listens on --addr-base + i (a
@@ -142,6 +142,14 @@ type Options struct {
 	// (programs.go).
 	RunPrograms bool
 	EngineCache string
+	// LaunchLog (with AcceptGeneric), when set, gets one JSON line per
+	// launch request an agent receives, of any role:
+	// {"node": <name>, "request": <the request>} (launchlog.go).
+	LaunchLog string
+	// AcceptHost (with AcceptLaunches): a node that lists host_launch in
+	// its capabilities takes host launches, served by the fake agent's
+	// in-process fake llama-server on a port it binds at the launch.
+	AcceptHost bool
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -168,6 +176,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.EngineCache, "engine-cache", "", "where --run-programs keeps engine sets (default: a temporary folder)")
 	var enginePorts string
 	fs.StringVar(&enginePorts, "engine-ports", "50100-50199", "ports a generic launch without a port of its own gets, MIN-MAX (with --accept-generic)")
+	fs.BoolVar(&o.AcceptHost, "accept-host", false, "with --accept-launches: a node listing the host_launch capability takes host launches (an in-process fake llama-server); without it they are refused")
+	fs.StringVar(&o.LaunchLog, "launch-log", "", "with --accept-generic: append every launch request an agent receives to this file, one JSON line {node, request} each (requests carry their per-launch keys: a test tool)")
 	fs.StringVar(&o.MemFile, "mem-file", "", "a JSON file of node id or name to MemAvailable MiB, read every heartbeat: a listed node reports that figure (scripted memory drop); a key silent:<id or name> with N withholds that agent's reports for N s (at most 8)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -258,6 +268,9 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 		if n.Capabilities != nil {
 			a.Capabilities = *n.Capabilities
 		}
+		if o.AcceptHost && o.AcceptLaunches && slices.Contains(a.Capabilities, agentproto.CapHostLaunch) {
+			a.HostPort = fakeagent.AutoPort
+		}
 		a.ProbePort = cmp.Or(o.ProbePort, agentproto.PortProbe)
 		a.CacheEvict = func(agentproto.CacheEvictRequest) (int, any) {
 			return http.StatusNotImplemented, agentproto.LaunchRefusal{Reason: agentproto.ReasonUnsupported,
@@ -301,6 +314,7 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 				return nil, fmt.Errorf("agent %s at %s: %w", n.Name, net.JoinHostPort(n.Addr, fmt.Sprint(o.AgentPort)), err)
 			}
 			front = fr
+			fr.launchLog = o.LaunchLog
 			if o.RunPrograms {
 				fr.runPrograms, fr.potluck, fr.platform, fr.cache = true, base, nodePlatform, nodeCache
 			}

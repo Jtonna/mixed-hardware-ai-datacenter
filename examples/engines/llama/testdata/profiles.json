@@ -1,0 +1,41 @@
+{
+  "format": "fixture",
+  "settings": {
+    "membership": "agents",
+    "cache_ram_mib": 1024,
+    "node_host_cache_ram_mib": 128,
+    "ctx_checkpoints": 4,
+    "checkpoint_near_min_step": 48,
+    "ctx_checkpoints_device": 1,
+    "worker_model_dir": true,
+    "host_no_mmap": true,
+    "server_bin": "/opt/llama/llama-server",
+    "local_device": "Vulkan0",
+    "fit_params_bin": "/opt/llama/llama-fit-params"
+  },
+  "tiers": [
+    {"match": {"platform": "linux-amd64-vulkan"}, "priority": 1, "shared_memory": true, "link_mb_s": 110},
+    {"match": {"platform": "linux-amd64-cuda"}, "priority": 2},
+    {"match": {"local": true}, "priority": 3}
+  ],
+  "profiles": {
+    "plain": {"model": "plain.gguf", "ctx": 8192},
+    "parallel-3": {"model": "dir/p3.gguf", "ctx": 4096, "parallel": 3, "kv_quant": "q8_0", "flash_attn": true},
+    "q4-parallel-2": {"model": "q4.gguf", "ctx": 2048, "parallel": 2, "kv_quant": "q4_0", "flash_attn": true},
+    "f16-explicit": {"model": "f16.gguf", "ctx": 2048, "kv_quant": "f16", "flash_attn": true},
+    "split-3-explicit": {"model": "big.gguf", "ctx": 32768, "force_nodes": ["node-a", "node-b", "node-c"], "tensor_split": [5, 3, 2]},
+    "split-2-host-first": {"model": "big.gguf", "ctx": 16384, "force_nodes": ["node-a", "node-b"], "tensor_split": [1, 1], "host_device_first": true},
+    "host-node": {"model": "big.gguf", "ctx": 65536, "host": "node", "kv_quant": "q8_0", "flash_attn": true},
+    "extra-spaces": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--chat-template-kwargs", "{\"enable_thinking\": false}", "--temp", "0.6"]},
+    "extra-cram-negative": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--cache-ram", "-1", "--top-k", "5"]},
+    "extra-cram-plus": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--cache-ram", "+64", "--min-p", "0.05"]},
+    "extra-ctxcp-underscore": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--swa_checkpoints", "6", "--ctx-checkpoints-device", "3"]},
+    "extra-ckpt-cost-one": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--checkpoint-near-min-step", "16"]},
+    "extra-server-only": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--alias", "x", "--metrics", "--slots", "--timeout", "600", "--log-file", "/tmp/l", "--threads", "6"]},
+    "extra-lora": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--lora", "adapter.gguf"]},
+    "extra-fit-ctx": {"model": "m.gguf", "ctx": 4096, "extra_args": ["-fitc", "4096"]},
+    "extra-mixed": {"model": "m.gguf", "ctx": 8192, "parallel": 2, "kv_quant": "q8_0", "flash_attn": true, "extra_args": ["-ub", "1024", "-b", "2048", "--no-mmap", "-ctxcp", "0", "--jinja"]},
+    "extra-override-kv": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--override-kv", "qwen3.context_length=int:65536"]},
+    "big-ctx": {"model": "m.gguf", "ctx": 131072, "parallel": 1, "kv_quant": "q4_0", "flash_attn": true}
+  }
+}

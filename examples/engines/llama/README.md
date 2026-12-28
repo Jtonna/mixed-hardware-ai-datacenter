@@ -1,0 +1,89 @@
+# llama engine package: launch logic as a script library
+
+`lib/llama.star` is Potluck's built-in llama.cpp launch logic written as a
+Starlark library. Put it in an engine package (`engine.json` `lib` entry)
+and a `kind: script` profile loads it with
+`load("@llama//llama.star", ...)`.
+
+- `profiles/split3.star`: an example profile that splits a model over
+  three nodes (llama-server on the first, rpc-server on the others).
+- `hosted_roles(...)`: the roles of a host on a node and its RPC workers,
+  with the argv and environment the agent's own host launch would use.
+- Part 1 of the file is `hosted_roles`, `placement_from_fleet` and what
+  they call (`split_weights`, `host_launch_args`, ...): what a script can
+  use today.
+- Part 2 is the rest of the ports of `internal/engine/llama`,
+  `internal/llamaflags` and `internal/modelpath` (`build_args`,
+  `project_args`, `device_order`, ...): llama on the scheduler's own
+  machine and memory projections, which no script role can run yet. They
+  are tested and kept for the next steps.
+
+## Putting it in an engine package
+
+This folder is not a package itself (it has no `engine.json`, and Go tests
+sit beside `lib/`). Make one from the library and the llama.cpp programs
+of one build ([engine packages](../../../docs/engine-packages.md)):
+
+```sh
+mkdir -p llama-pkg/lib llama-pkg/linux-amd64-vulkan
+cp lib/llama.star llama-pkg/lib/
+cp <your build>/llama-server <your build>/rpc-server <your build>/*.so* llama-pkg/linux-amd64-vulkan/
+llm-scheduler engine manifest llama-pkg --engine llama --build <build> \
+    --exec llama-server --exec rpc-server --exec '*.so*'
+llm-scheduler engine pack llama-pkg -o llama-<build>.tgz
+llm-scheduler engine import llama-<build>.tgz
+llm-scheduler engine activate llama <build>
+```
+
+Then add a `kind: script` profile whose `script` is
+`profiles/split3.star` (or your own). Other platforms of the same build go
+in with `engine import --merge`.
+
+## Tests
+
+- `lib_diff_test.go`: every library function against its Go counterpart,
+  over the golden fixture, `testdata/profiles.json` and many placements.
+- `plan_diff_test.go`: whole plans. The Go host and worker launches and
+  the script's roles both go through the real agent launch manager
+  (`internal/testutil/agentrender`), which compares program, argv and
+  environment per node.
+- `internal/e2e/script_llama_test.go`: the real scheduler and fake agents
+  run a `kind: llama` profile and the same model as a script profile. Each
+  node starts the same program with the same arguments and environment
+  (worker addresses compared by node, since their ports differ; see below).
+
+Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
+differential tests over your own profiles as well. Nothing from it is
+written anywhere. To see one case of the plan test in full, set
+`LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
+`4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
+paths' program, argv and environment per node.
+
+## How it differs from a `kind: llama` profile
+
+What the tests show to be identical is the rendered launch: on every node,
+the program, its arguments and its environment, as the agent would start
+them. Around that launch, a script profile behaves differently:
+
+- **Ports.** Every role is a generic launch, so it gets a port from the
+  agent's engine range (50100-50199), not the fixed worker (50052) and host
+  (50061) ports. A firewall that allows only the fixed ports between nodes
+  blocks the split: let the serving node reach the engine range of the
+  other nodes. `rpc-server` has no authentication, so keep that range
+  reachable from the serving node only.
+- **The model file goes to every role.** Each worker's agent must be able
+  to read the model, and a node whose model source is `push` refuses the
+  role. A `kind: llama` worker needs no model file unless
+  `worker_model_dir` is on.
+- **No load handling yet.** There is no reading of llama-server's load log
+  (no load progress, no learned memory figures), no slot context check,
+  and one `ready_timeout_s` for the whole load in place of load timeouts
+  sized by each node's link speed.
+
+## What the library does not do
+
+The library does not choose nodes. It takes the placement as data.
+`placement_from_fleet` is only a simple stand-in for the scheduler's
+placer. Memory projections (llama-fit-params) and the GGUF layer count
+are also inputs. Cluster settings are copied into the script as literals,
+because a script cannot read them.

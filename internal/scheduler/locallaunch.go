@@ -420,11 +420,6 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 	if err != nil {
 		return Rendered{}, fmt.Errorf("%s/%s for the scheduler's platform %s: %w", g.Engine, g.Build, l.Platform, err)
 	}
-	if l.RunAs != nil {
-		if err := openBuildDir(dir); err != nil {
-			return Rendered{}, err
-		}
-	}
 	vals := placeholder.Values{Port: strconv.Itoa(port), Bind: "127.0.0.1", Key: g.APIKey, KeyFile: keyFile, EngineDir: dir}
 	if l.ModelsDir != "" && l.FilePath != nil {
 		vals.Models = l.ModelsDir
@@ -457,20 +452,30 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 	return r, nil
 }
 
-// openBuildDir lets other users traverse and read the build folder that
-// holds engine dir dir (the store makes it 0700, as its staging folder
-// was), so a role run as RunAs can reach its program: the folders and
-// files below it are 0755 and 0644 or engine.json's modes already. Only
-// read and search bits are added; nothing is made writable.
-func openBuildDir(dir string) error {
+// shareBuildDir gives the roles' group (gid) read and search on the build
+// folder that holds engine dir dir, and takes them from everyone else: the
+// store makes a build folder 0700 root (its staging folder's mode), so a
+// role run as RunAs could not reach its program. The folder becomes
+// root:<gid> 0750 (its owner unchanged; any bit for others removed); the
+// folders and files below it are 0755 and 0644, or engine.json's modes,
+// already. Done when a role starts (StartGeneric), never while rendering
+// or planning; nothing is made writable. The kind llama path and the
+// release tooling read the store as root and are not affected.
+func shareBuildDir(dir string, gid uint32) error {
 	build := filepath.Dir(dir)
-	fi, err := os.Stat(build)
+	fi, err := os.Lstat(build)
 	if err != nil {
 		return err
 	}
-	if m := fi.Mode().Perm(); m&0o055 != 0o055 {
-		if err := os.Chmod(build, m|0o055); err != nil {
-			return fmt.Errorf("the build folder cannot be opened to the roles' user: %v", err)
+	if !fi.IsDir() {
+		return fmt.Errorf("the build folder %s is not a folder", build)
+	}
+	if err := os.Lchown(build, -1, int(gid)); err != nil {
+		return fmt.Errorf("the build folder cannot be given to the roles' group: %v", err)
+	}
+	if m := fi.Mode().Perm(); m != (m&^0o077)|0o050 {
+		if err := os.Chmod(build, (m&^0o077)|0o050); err != nil {
+			return fmt.Errorf("the build folder cannot be opened to the roles' group: %v", err)
 		}
 	}
 	return nil
@@ -499,6 +504,12 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		if err := os.Chown(kf, int(l.RunAs.UID), int(l.RunAs.GID)); err != nil {
 			os.Remove(kf)
 			return nil, fmt.Errorf("key file: %v", err)
+		}
+	}
+	if l.RunAs != nil {
+		if err := l.shareProgram(g); err != nil {
+			os.Remove(kf)
+			return nil, err
 		}
 	}
 	ended, err := l.roleStarting()
@@ -535,6 +546,19 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		return nil, errors.New(mask(err.Error()))
 	}
 	return ch, nil
+}
+
+// shareProgram opens the build folder of g's program to the roles' group
+// (shareBuildDir), before the start.
+func (l *LocalLaunch) shareProgram(g agentproto.GenericSpec) error {
+	if l.Engines == nil {
+		return errors.New("no engine store")
+	}
+	_, dir, err := l.Engines.ProgramPath(enginestore.Ref{Engine: g.Engine, Build: g.Build}, l.Platform, g.Program)
+	if err != nil {
+		return fmt.Errorf("%s/%s for the scheduler's platform %s: %w", g.Engine, g.Build, l.Platform, err)
+	}
+	return shareBuildDir(dir, l.RunAs.GID)
 }
 
 // writeKeyFile writes key to path, mode 0600, replacing nothing.

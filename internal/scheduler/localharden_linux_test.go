@@ -190,3 +190,37 @@ func TestLocalLaunch_RoleDiesWithScheduler(t *testing.T) {
 	syscall.Kill(pid, syscall.SIGKILL)
 	t.Fatalf("the role (pid %d) outlived the scheduler", pid)
 }
+
+// The build folder is opened to the roles' group only when a role starts
+// (R4 pre-review finding 4): a plan check or a render leaves the store as
+// it is, and the folder is never opened to everyone.
+func TestLocalLaunch_BuildFolderOpenedOnlyAtStart(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root: run this test as root inside a container")
+	}
+	st := localStoreIn(t, openTempDir(t))
+	l := newLocalLaunchIn(t, st, openTempDir(t))
+	l.RunAs = testRunAs
+	if err := l.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	build := filepath.Join(st.Root(), "toy", "l1")
+	g := localSpec()
+	if err := l.Check(g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Render(g, 5800, filepath.Join(l.KeyDir, "x.key")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(build); fi.Mode().Perm() != 0o700 || fi.Sys().(*syscall.Stat_t).Gid != 0 {
+		t.Fatalf("a render changed the build folder: %v gid %d", fi.Mode().Perm(), fi.Sys().(*syscall.Stat_t).Gid)
+	}
+	ch, err := l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 12, Profile: "p", Role: "host", Local: true, Spec: g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Stop(instance.StopKill)
+	if fi, _ := os.Stat(build); fi.Mode().Perm()&0o007 != 0 || fi.Mode().Perm() != 0o750 {
+		t.Fatalf("build folder %v after the start", fi.Mode().Perm())
+	}
+}

@@ -54,7 +54,10 @@ in with `engine import --merge`.
 
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is
-written anywhere.
+written anywhere. To see one case of the plan test in full, set
+`LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
+`4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
+paths' program, argv and environment per node.
 
 ## How it differs from a `kind: llama` profile
 

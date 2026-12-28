@@ -48,8 +48,10 @@ func (d *diffs) report(t *testing.T, least int) {
 	t.Fatalf("the library differs from the Go code:\n%s", strings.Join(l, "\n"))
 }
 
-// norm makes Go and Starlark results comparable: every list is []any (nil
-// and empty alike), every int an int64.
+// norm makes Go and Starlark results comparable: every list is []any, every
+// int an int64. nil, None and an empty list are all the empty list: right
+// for argv and env, where Go returns nil for none; it also means a library
+// function that returns None where Go returns an empty list passes.
 func norm(v any) any {
 	switch x := v.(type) {
 	case nil:
@@ -177,7 +179,7 @@ func TestQuantizeSplitMatchesGo(t *testing.T) {
 				w[j] = next(20000)
 			}
 		}
-		want := quantizeSplit(append([]int(nil), w...))
+		want := llama.QuantizeSplit(append([]int(nil), w...))
 		d.check(fmt.Sprint(w), "quantize_split", want, call(t, g, th, "quantize_split", w))
 	}
 	d.report(t, 3000)
@@ -195,7 +197,7 @@ func TestFmtFloatMatchesAgent(t *testing.T) {
 		}
 	}
 	for _, v := range vals {
-		d.check(fmt.Sprint(v), "fmt_float", formatFloat(v), call(t, g, th, "fmt_float", v))
+		d.check(fmt.Sprint(v), "fmt_float", strconv.FormatFloat(v, 'f', -1, 64), call(t, g, th, "fmt_float", v))
 	}
 	d.report(t, len(vals))
 }
@@ -206,7 +208,7 @@ func TestAtoiMatchesGo(t *testing.T) {
 	var d diffs
 	for _, s := range []string{"", "0", "7", "+7", "-7", "-", "+", "007", "1e3", "0x10", "1_000", " 1", "1 ", "3.5",
 		"9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "99999999999999999999"} {
-		v, err := atoi(s)
+		v, err := strconv.Atoi(s)
 		if err != nil {
 			v = 0 // Atoi's value beside a range error is not used
 		}
@@ -215,10 +217,3 @@ func TestAtoiMatchesGo(t *testing.T) {
 	}
 	d.report(t, 19)
 }
-
-var (
-	quantizeSplit = llama.QuantizeSplit
-	atoi          = strconv.Atoi
-)
-
-func formatFloat(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }

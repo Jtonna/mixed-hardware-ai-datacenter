@@ -25,6 +25,10 @@ import (
 // does and run through the real agent launch manager of each node; the
 // program, argv and environment each node would start must be identical.
 
+// envShow, set to <placement>/<profile>/<variant> (for example
+// 4-host-node-rpc/plain/configured), logs both paths' launches of that case.
+const envShow = "LLAMA_DIFF_SHOW"
+
 // apiKey is every launch's key (the scheduler makes a new one per launch;
 // both paths only ever write it to a key file).
 const apiKey = "diffkeydiffkeydiffkey0123"
@@ -229,10 +233,8 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			for i, n := range pl.Nodes {
 				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
 				addrOf[string(n.ID)] = pl.Nodes[i].Addr
-				if i < len(an) {
-					if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
-						t.Fatal(err)
-					}
+				if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
+					t.Fatal(err)
 				}
 			}
 
@@ -281,7 +283,7 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				if wantOut == gotOut {
 					outcomes[gotOut]++
 				}
-				if os.Getenv("LLAMA_DIFF_SHOW") == pc.Name+"/"+c.name+"/"+c.variant {
+				if os.Getenv(envShow) == pc.Name+"/"+c.name+"/"+c.variant {
 					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.Name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
 				}
 				d.check(where+" | "+a.ID, "refusal", wantRef[a.ID], ref)

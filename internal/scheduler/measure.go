@@ -279,7 +279,11 @@ func reduceInfo(in *inst, row measure.Row, dropped int) script.ReduceInfo {
 	if err != nil { // both are checked JSON
 		prior = nil
 	}
-	return script.ReduceInfo{LinesDropped: dropped, Args: []byte(in.script.plan.ReduceArgs), Prior: prior}
+	roles := make([]script.ReduceRole, 0, len(in.script.plan.Roles))
+	for _, r := range in.script.plan.Roles {
+		roles = append(roles, script.ReduceRole{Name: r.Name, Node: r.Node, Addr: in.script.addrs[r.Name]})
+	}
+	return script.ReduceInfo{LinesDropped: dropped, Args: []byte(in.script.plan.ReduceArgs), Prior: prior, Roles: roles}
 }
 
 type (

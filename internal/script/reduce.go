@@ -33,7 +33,8 @@ type Reduced struct {
 // ReduceInfo is what a reducer is told beside its lines and need: its
 // optional third parameter, info, a frozen dict
 //
-//	{"lines_dropped": n, "args": {...}, "prior": {"reduced": {...}, "reduced_end": {...}}}
+//	{"lines_dropped": n, "args": {...}, "prior": {"reduced": {...}, "reduced_end": {...}},
+//	 "roles": [{"name": ..., "node": ..., "addr": "host:port"}, ...]}
 type ReduceInfo struct {
 	// LinesDropped counts the matching lines not given: past the cap for
 	// on_ready, the older ones that gave way for on_end.
@@ -43,6 +44,15 @@ type ReduceInfo struct {
 	// Prior is {"reduced": ..., "reduced_end": ...} of the row as it was
 	// (a JSON object; empty: both {}).
 	Prior []byte
+	// Roles are the plan's roles as launched: the address each role that
+	// does not serve reported ("" for the serving role), so a reducer can
+	// tell which node a log line about a peer is about.
+	Roles []ReduceRole
+}
+
+// ReduceRole is one role in ReduceInfo.
+type ReduceRole struct {
+	Name, Node, Addr string
 }
 
 // Reduce runs src's on_ready(lines, need) or on_ready(lines, need, info)
@@ -85,10 +95,19 @@ func infoValue(thread *starlark.Thread, info ReduceInfo) (*starlark.Dict, error)
 	if err != nil {
 		return nil, err
 	}
-	d := starlark.NewDict(3)
+	roles := make([]starlark.Value, 0, len(info.Roles))
+	for _, r := range info.Roles {
+		rd := starlark.NewDict(3)
+		_ = rd.SetKey(starlark.String("name"), starlark.String(r.Name))
+		_ = rd.SetKey(starlark.String("node"), starlark.String(r.Node))
+		_ = rd.SetKey(starlark.String("addr"), starlark.String(r.Addr))
+		roles = append(roles, rd)
+	}
+	d := starlark.NewDict(4)
 	_ = d.SetKey(starlark.String("lines_dropped"), starlark.MakeInt(info.LinesDropped))
 	_ = d.SetKey(starlark.String("args"), args)
 	_ = d.SetKey(starlark.String("prior"), prior)
+	_ = d.SetKey(starlark.String("roles"), starlark.NewList(roles))
 	d.Freeze()
 	return d, nil
 }

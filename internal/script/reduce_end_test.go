@@ -73,14 +73,15 @@ func TestOnEnd_Refusals(t *testing.T) {
 func TestOnReady_Info(t *testing.T) {
 	src := `
 def on_ready(lines, need, info):
-    return {"dropped": info["lines_dropped"], "cell": info["args"]["cell"], "had": info["prior"]["reduced"].get("total", 0)}
+    return {"dropped": info["lines_dropped"], "cell": info["args"]["cell"], "had": info["prior"]["reduced"].get("total", 0), "roles": info["roles"]}
 ` + planWith("    dev = 1", `, log_match = ["x"], reduce_args = {"cell": 5}`)
 	if _, err := Run(context.Background(), src, Request{}, newHost(), Limits{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Reduce(context.Background(), src, Request{}, newHost(), Limits{}, []string{"x"}, Need{},
-		ReduceInfo{LinesDropped: 2, Args: []byte(`{"cell":5}`), Prior: []byte(`{"reduced":{"total":9},"reduced_end":{}}`)})
-	if err != nil || string(got.JSON) != `{"cell":5,"dropped":2,"had":9}` {
+		ReduceInfo{LinesDropped: 2, Args: []byte(`{"cell":5}`), Prior: []byte(`{"reduced":{"total":9},"reduced_end":{}}`),
+			Roles: []ReduceRole{{Name: "w", Node: "b", Addr: "192.0.2.4:50052"}, {Name: "host", Node: "a"}}})
+	if err != nil || string(got.JSON) != `{"cell":5,"dropped":2,"had":9,"roles":[{"addr":"192.0.2.4:50052","name":"w","node":"b"},{"addr":"","name":"host","node":"a"}]}` {
 		t.Fatalf("%s %v", got.JSON, err)
 	}
 	// the info is frozen

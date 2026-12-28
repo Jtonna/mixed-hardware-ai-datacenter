@@ -44,15 +44,17 @@ func strList(ss []string) *starlark.List {
 type nodeValue struct {
 	attrs
 	f NodeFacts
+	// linkRead is set when the script reads link_mbs (Plan.LinkRead).
+	linkRead *bool
 }
 
 var _ starlark.HasAttrs = (*nodeValue)(nil)
 
-func newNode(f NodeFacts) *nodeValue {
+func newNode(f NodeFacts, linkRead *bool) *nodeValue {
 	if f.HeldBy == "" {
 		f.FreeDeviceMiBIfEvicted, f.FreeRAMMiBIfEvicted = f.FreeDeviceMiB, f.FreeRAMMiB
 	}
-	n := &nodeValue{f: f}
+	n := &nodeValue{f: f, linkRead: linkRead}
 	devs := make([]starlark.Value, len(f.Devices))
 	for i, d := range f.Devices {
 		devs[i] = starlarkstruct.FromStringDict(starlark.String("device"), starlark.StringDict{
@@ -82,6 +84,15 @@ func newNode(f NodeFacts) *nodeValue {
 		"holds":                      starlark.NewBuiltin("holds", nodeHolds).BindReceiver(n),
 	})
 	return n
+}
+
+// Attr is attrs.Attr that notes a read of link_mbs: a plan that read it
+// depends on the tiers' link speeds (Plan.LinkRead).
+func (n *nodeValue) Attr(name string) (starlark.Value, error) {
+	if name == "link_mbs" && n.linkRead != nil {
+		*n.linkRead = true
+	}
+	return n.attrs.Attr(name)
 }
 
 func (n *nodeValue) String() string        { return fmt.Sprintf("node(%q)", n.f.ID) }

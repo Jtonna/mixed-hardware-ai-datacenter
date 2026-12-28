@@ -76,6 +76,9 @@ type Plan struct {
 	// SettingsRead are the engines whose engine_settings() the run read,
 	// sorted: a change of their settings makes a cached plan stale.
 	SettingsRead []string `json:"-"`
+	// LinkRead: the run read a node's link_mbs, so a change of the tiers'
+	// link speeds makes a cached plan stale.
+	LinkRead bool `json:"-"`
 }
 
 // Request is what the load is for, as the script sees it in req.

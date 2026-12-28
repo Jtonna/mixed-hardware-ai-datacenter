@@ -111,6 +111,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 		p.SettingsRead = append(p.SettingsRead, e)
 	}
 	sort.Strings(p.SettingsRead)
+	p.LinkRead = r.linkRead
 	return p, nil
 }
 

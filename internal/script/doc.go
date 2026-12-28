@@ -61,7 +61,9 @@
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
 //	    link_mbs: the link speed of the node's tier in MB/s (10^6 bytes
-//	        per second), a float; 0.0 when the tier gives none,
+//	        per second), a float; 0.0 when the tier gives none; a tier
+//	        edit makes a waiting plan that read it run again
+//	        (Plan.LinkRead),
 //	    free_device_mib, free_ram_mib: free now, after everything on the
 //	        node, Potluck's own loaded models and reservations included
 //	        (free_ram_mib -1 when not known),

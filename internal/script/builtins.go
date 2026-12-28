@@ -57,13 +57,14 @@ type run struct {
 	pins         map[string]string         // Request.Engines
 	settings     map[string]map[string]any // Request.EngineSettings
 	settingsRead map[string]bool           // engines whose settings the run read
+	linkRead     bool                      // the run read a node's link_mbs
 }
 
 func newRun(ctx context.Context, h Host) *run {
 	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{}, settingsRead: map[string]bool{},
 		probes: map[string]starlark.Value{}, decode: starlarkjson.Module.Members["decode"]}
 	for _, f := range h.Nodes() {
-		r.nodes = append(r.nodes, newNode(f))
+		r.nodes = append(r.nodes, newNode(f, &r.linkRead))
 	}
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),

@@ -145,7 +145,7 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    - `held_by`: the profile of Potluck's instance on the node (holding or claiming it), `""` when none.
    - `free_device_mib_if_evicted`, `free_ram_mib_if_evicted`: **free if Potluck's instance there were evicted** (the node with nothing of ours on it). A load may evict it, under the hold rules, so it may wait for it. Equal to the free-now figures when `held_by` is `""`.
 
-   Each node also shows `link_mbs`, the link speed of its tier (`link_mb_s`) in MB/s (10^6 bytes per second) as a float, the figure the scheduler sizes a `kind: llama` load timeout with; `0.0` when the tier gives none (unknown). The llama library's `load_timeout_s` uses it.
+   Each node also shows `link_mbs`, the link speed of its tier (`link_mb_s`) in MB/s (10^6 bytes per second) as a float, the figure the scheduler sizes a `kind: llama` load timeout with; `0.0` when the tier gives none (unknown). The llama library's `load_timeout_s` uses it. An edit of the tiers that may change a node's link (a tier's `link_mb_s` or match, or the tiers' order) drops a waiting request's plan that read `link_mbs`, and any run still under way, so the script runs again with the new speed; a loaded model is not touched.
 
    `held_by`'s instance is evicted only when that frees enough: the if-evicted system memory is MemAvailable above the floor plus what our instance there uses (a script role's `ram_mib`; not known, so 0, for other instances), never the machine's whole memory, because memory used by something that is not ours stays used.
 

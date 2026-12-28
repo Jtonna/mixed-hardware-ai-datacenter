@@ -1,0 +1,1813 @@
+[
+ {
+  "name": "llama pass then load",
+  "trace": [
+   "0s scheduler.evViewChanged",
+   "0s acquire loop",
+   "0s scheduler.evProjected",
+   "0s scheduler.evViewChanged"
+  ],
+  "projects": [
+   {
+    "argv": [
+     "llama-fit-params",
+     "--model",
+     "/models/loop.gguf",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off",
+     "--ctx-size",
+     "4096",
+     "--parallel",
+     "1",
+     "--rpc",
+     "192.0.2.2:50052,192.0.2.4:50052",
+     "--device",
+     "RPC0,RPC1",
+     "--tensor-split",
+     "6,43",
+     "--fit-print",
+     "json"
+    ],
+    "env": [
+     "CUDA_VISIBLE_DEVICES=",
+     "LLAMA_RPC_FILE_LOAD=0"
+    ],
+    "job": 3,
+    "spec": {
+     "IID": 3,
+     "Profile": "loop",
+     "InstanceKey": "",
+     "Label": "projection: loop.gguf",
+     "Workers": [
+      {
+       "Node": "a",
+       "Addr": "192.0.2.2:50052",
+       "MinMemAvailableMiB": 1000,
+       "ExpectMiB": 0,
+       "Probe": false,
+       "Generic": null,
+       "Role": ""
+      },
+      {
+       "Node": "b",
+       "Addr": "192.0.2.4:50052",
+       "MinMemAvailableMiB": 1000,
+       "ExpectMiB": 0,
+       "Probe": false,
+       "Generic": null,
+       "Role": ""
+      }
+     ],
+     "StartTimeout": 0
+    }
+   }
+  ],
+  "launches": [
+   {
+    "IID": 4,
+    "Profile": "loop",
+    "InstanceKey": "in-1794909600000-4",
+    "Label": "loop.gguf",
+    "Workers": [
+     {
+      "Node": "a",
+      "Addr": "192.0.2.2:50052",
+      "MinMemAvailableMiB": 4545,
+      "ExpectMiB": 3545,
+      "Probe": false,
+      "Generic": null,
+      "Role": ""
+     },
+     {
+      "Node": "b",
+      "Addr": "192.0.2.4:50052",
+      "MinMemAvailableMiB": 12854,
+      "ExpectMiB": 11854,
+      "Probe": false,
+      "Generic": null,
+      "Role": ""
+     }
+    ],
+    "StartTimeout": 0
+   }
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemoryProjection",
+    "severity": "info",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "summary": "Projecting the memory of loop on a, b with llama-fit-params before its first load there.",
+    "data": {
+     "argv": [
+      "--model",
+      "loop.gguf",
+      "--n-gpu-layers",
+      "999",
+      "--fit",
+      "off",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--rpc",
+      "vulkan-16000,vulkan-16000",
+      "--device",
+      "RPC0,RPC1",
+      "--tensor-split",
+      "6,43",
+      "--fit-print",
+      "json"
+     ],
+     "env": [
+      "CUDA_VISIBLE_DEVICES=",
+      "LLAMA_RPC_FILE_LOAD=0"
+     ],
+     "key": "890649000059dc71b8fc97e66ca16a9482f5ad377c53eb93f5f2dab7b49d4f18"
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemoryProjection",
+    "severity": "info",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "summary": "Projected the memory of loop on a, b with llama-fit-params; its loads on nodes of these device kinds are planned with these figures.",
+    "data": {
+     "host": {
+      "model_mib": 316,
+      "context_mib": 0,
+      "compute_mib": 12,
+      "self_mib": 328
+     },
+     "key": "890649000059dc71b8fc97e66ca16a9482f5ad377c53eb93f5f2dab7b49d4f18",
+     "llama_build": "aaaaaaa1",
+     "per_node": [
+      {
+       "compute_mib": 111,
+       "context_mib": 150,
+       "device": "RPC0",
+       "kind": "vulkan-16000",
+       "model_mib": 2684,
+       "node": "a"
+      },
+      {
+       "compute_mib": 203,
+       "context_mib": 1051,
+       "device": "RPC1",
+       "kind": "vulkan-16000",
+       "model_mib": 10000,
+       "node": "b"
+      }
+     ],
+     "tool_ms": 900
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "placementChosen",
+    "severity": "info",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "instance_key": "in-1794909600000-4",
+    "summary": "Placement chosen for loop: a, b.",
+    "data": {
+     "budgets_mib": [
+      14000,
+      12000
+     ],
+     "measured": true,
+     "need_mib": 14199,
+     "nodes": [
+      "a",
+      "b"
+     ]
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "loop",
+    "Ctx": 4096,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "start",
+    "Instance": "",
+    "Placement": [
+     {
+      "ID": "a",
+      "Addr": "192.0.2.2:50052",
+      "Local": false,
+      "BudgetMiB": 14000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     },
+     {
+      "ID": "b",
+      "Addr": "192.0.2.4:50052",
+      "Local": false,
+      "BudgetMiB": 12000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     }
+    ],
+    "Victims": null,
+    "Reason": "placed before llama.cpp's projection of these nodes: a request runs llama-fit-params first and starts the load only if its figures fit",
+    "ExcludedBy": "",
+    "NeedMiB": 13000,
+    "Measured": false,
+    "FitNeedMiB": 13650,
+    "NeedBasis": "the model file's size, until llama.cpp projects it",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "pushed",
+    "ReloadFromCache": [
+     {
+      "ID": "a",
+      "Verdict": "unknown",
+      "Shared": true,
+      "FileMiB": 1592,
+      "ModelMiB": 0,
+      "MemoryMiB": 16000,
+      "MarginMiB": 1000,
+      "CachedPct": null,
+      "CachedNowMiB": null,
+      "CacheRoomMiB": null,
+      "CacheOccupied": false,
+      "CacheLastFile": "",
+      "CacheNote": ""
+     },
+     {
+      "ID": "b",
+      "Verdict": "unknown",
+      "Shared": true,
+      "FileMiB": 11409,
+      "ModelMiB": 0,
+      "MemoryMiB": 16000,
+      "MarginMiB": 1000,
+      "CachedPct": null,
+      "CachedNowMiB": null,
+      "CacheRoomMiB": null,
+      "CacheOccupied": false,
+      "CacheLastFile": "",
+      "CacheNote": ""
+     }
+    ],
+    "Memory": {
+     "Nodes": [],
+     "Fits": false,
+     "ShortNode": "",
+     "ShortfallMiB": 0,
+     "Hypothetical": false,
+     "PlacementUsesReserved": false,
+     "TightFit": false,
+     "Decides": false,
+     "Note": "no per-node figures until llama.cpp has projected this placement",
+     "Projection": {
+      "State": "not_run",
+      "Reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
+      "MeasuredAt": "0001-01-01T00:00:00Z",
+      "LlamaBuild": "",
+      "ToolMS": 0,
+      "HostModelMiB": 0,
+      "HostLazyMiB": 0,
+      "SelfCheck": "",
+      "SelfCheckAt": "0001-01-01T00:00:00Z"
+     }
+    },
+    "TightFit": false,
+    "Host": "server",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": null
+   },
+   {
+    "Profile": "loop",
+    "Ctx": 4096,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "wait",
+    "Instance": "starting",
+    "Placement": [
+     {
+      "ID": "a",
+      "Addr": "192.0.2.2:50052",
+      "Local": false,
+      "BudgetMiB": 14000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     },
+     {
+      "ID": "b",
+      "Addr": "192.0.2.4:50052",
+      "Local": false,
+      "BudgetMiB": 12000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     }
+    ],
+    "Victims": null,
+    "Reason": "",
+    "ExcludedBy": "",
+    "NeedMiB": 14199,
+    "Measured": true,
+    "FitNeedMiB": 14199,
+    "NeedBasis": "projected by llama.cpp on 2026-11-17",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "pushed",
+    "ReloadFromCache": [
+     {
+      "ID": "a",
+      "Verdict": "unknown",
+      "Shared": true,
+      "FileMiB": 1592,
+      "ModelMiB": 3545,
+      "MemoryMiB": 16000,
+      "MarginMiB": 1000,
+      "CachedPct": null,
+      "CachedNowMiB": null,
+      "CacheRoomMiB": null,
+      "CacheOccupied": false,
+      "CacheLastFile": "",
+      "CacheNote": ""
+     },
+     {
+      "ID": "b",
+      "Verdict": "unknown",
+      "Shared": true,
+      "FileMiB": 11409,
+      "ModelMiB": 11854,
+      "MemoryMiB": 16000,
+      "MarginMiB": 1000,
+      "CachedPct": null,
+      "CachedNowMiB": null,
+      "CacheRoomMiB": null,
+      "CacheOccupied": false,
+      "CacheLastFile": "",
+      "CacheNote": ""
+     }
+    ],
+    "Memory": {
+     "Nodes": [
+      {
+       "ID": "a",
+       "Node": "a",
+       "Shared": true,
+       "TotalMiB": 16000,
+       "WeightsMiB": 2684,
+       "ContextMiB": 861,
+       "FillReserveMiB": 0,
+       "WillTakeMiB": 3545,
+       "Basis": "projected",
+       "FreeNowMiB": 15000,
+       "FreeAvgMiB": 15000,
+       "FreeAvgKnown": false,
+       "ReservedBy": [
+        {
+         "Profile": "loop",
+         "MiB": 3545,
+         "State": "starting"
+        }
+       ],
+       "HeadroomMiB": 1000,
+       "AvailableMiB": 14000,
+       "MarginMiB": 0,
+       "MarginRule": "margin_measured_mib",
+       "RemainsMiB": 10455,
+       "HostOverheadMiB": 0,
+       "HostMemoryMiB": 0,
+       "HostOverheadSource": "",
+       "ProjectedHostMiB": 0,
+       "ProjectedModelMiB": 2684,
+       "ProjectedContextMiB": 150,
+       "ProjectedComputeMiB": 111,
+       "ProjectedOutputMiB": 0,
+       "ProjectedSelfMiB": 0,
+       "RuntimeMiB": 600,
+       "RuntimeSource": "setting",
+       "SpareMiB": 10455,
+       "Tight": false,
+       "MarginShortMiB": 0,
+       "PlaceableMiB": 14000,
+       "MemAvailableMiB": null,
+       "MemAvailableAvgMiB": null,
+       "MemAvailableReading": null,
+       "WatchdogFloorMiB": null,
+       "PlaceableAdjustMiB": null,
+       "PlaceableAdjustWhy": null,
+       "PredictedLowestAvailableMiB": null
+      },
+      {
+       "ID": "b",
+       "Node": "b",
+       "Shared": true,
+       "TotalMiB": 16000,
+       "WeightsMiB": 10000,
+       "ContextMiB": 1854,
+       "FillReserveMiB": 0,
+       "WillTakeMiB": 11854,
+       "Basis": "projected",
+       "FreeNowMiB": 13000,
+       "FreeAvgMiB": 13000,
+       "FreeAvgKnown": false,
+       "ReservedBy": [
+        {
+         "Profile": "loop",
+         "MiB": 11854,
+         "State": "starting"
+        }
+       ],
+       "HeadroomMiB": 1000,
+       "AvailableMiB": 12000,
+       "MarginMiB": 0,
+       "MarginRule": "margin_measured_mib",
+       "RemainsMiB": 146,
+       "HostOverheadMiB": 0,
+       "HostMemoryMiB": 0,
+       "HostOverheadSource": "",
+       "ProjectedHostMiB": 0,
+       "ProjectedModelMiB": 10000,
+       "ProjectedContextMiB": 1051,
+       "ProjectedComputeMiB": 203,
+       "ProjectedOutputMiB": 0,
+       "ProjectedSelfMiB": 0,
+       "RuntimeMiB": 600,
+       "RuntimeSource": "setting",
+       "SpareMiB": 146,
+       "Tight": false,
+       "MarginShortMiB": 0,
+       "PlaceableMiB": 12000,
+       "MemAvailableMiB": null,
+       "MemAvailableAvgMiB": null,
+       "MemAvailableReading": null,
+       "WatchdogFloorMiB": null,
+       "PlaceableAdjustMiB": null,
+       "PlaceableAdjustWhy": null,
+       "PredictedLowestAvailableMiB": null
+      }
+     ],
+     "Fits": true,
+     "ShortNode": "",
+     "ShortfallMiB": 0,
+     "Hypothetical": false,
+     "PlacementUsesReserved": false,
+     "TightFit": false,
+     "Decides": true,
+     "Note": "the profile is loaded: fits says whether it would fit again if reloaded on its nodes; weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher",
+     "Projection": {
+      "State": "used",
+      "Reason": "",
+      "MeasuredAt": "2026-11-17T10:00:00Z",
+      "LlamaBuild": "aaaaaaa1",
+      "ToolMS": 900,
+      "HostModelMiB": 316,
+      "HostLazyMiB": 0,
+      "SelfCheck": "",
+      "SelfCheckAt": "0001-01-01T00:00:00Z"
+     }
+    },
+    "TightFit": false,
+    "Host": "server",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": null
+   }
+  ]
+ },
+ {
+  "name": "llama pass output unreadable",
+  "trace": [
+   "0s scheduler.evViewChanged",
+   "0s acquire loop",
+   "0s scheduler.evProjected",
+   "0s scheduler.evViewChanged"
+  ],
+  "projects": [
+   {
+    "argv": [
+     "llama-fit-params",
+     "--model",
+     "/models/loop.gguf",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off",
+     "--ctx-size",
+     "4096",
+     "--parallel",
+     "1",
+     "--rpc",
+     "192.0.2.2:50052,192.0.2.4:50052",
+     "--device",
+     "RPC0,RPC1",
+     "--tensor-split",
+     "6,43",
+     "--fit-print",
+     "json"
+    ],
+    "env": [
+     "CUDA_VISIBLE_DEVICES=",
+     "LLAMA_RPC_FILE_LOAD=0"
+    ],
+    "job": 3,
+    "spec": {
+     "IID": 3,
+     "Profile": "loop",
+     "InstanceKey": "",
+     "Label": "projection: loop.gguf",
+     "Workers": [
+      {
+       "Node": "a",
+       "Addr": "192.0.2.2:50052",
+       "MinMemAvailableMiB": 1000,
+       "ExpectMiB": 0,
+       "Probe": false,
+       "Generic": null,
+       "Role": ""
+      },
+      {
+       "Node": "b",
+       "Addr": "192.0.2.4:50052",
+       "MinMemAvailableMiB": 1000,
+       "ExpectMiB": 0,
+       "Probe": false,
+       "Generic": null,
+       "Role": ""
+      }
+     ],
+     "StartTimeout": 0
+    }
+   }
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemoryProjection",
+    "severity": "info",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "summary": "Projecting the memory of loop on a, b with llama-fit-params before its first load there.",
+    "data": {
+     "argv": [
+      "--model",
+      "loop.gguf",
+      "--n-gpu-layers",
+      "999",
+      "--fit",
+      "off",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--rpc",
+      "vulkan-16000,vulkan-16000",
+      "--device",
+      "RPC0,RPC1",
+      "--tensor-split",
+      "6,43",
+      "--fit-print",
+      "json"
+     ],
+     "env": [
+      "CUDA_VISIBLE_DEVICES=",
+      "LLAMA_RPC_FILE_LOAD=0"
+     ],
+     "key": "890649000059dc71b8fc97e66ca16a9482f5ad377c53eb93f5f2dab7b49d4f18"
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemoryProjection",
+    "severity": "warn",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "summary": "The memory projection of loop on a, b failed (line 1 \"garbage\": expected a name and three whole numbers, found 1 fields); loads of it are refused, and the projection is not run again for these device kinds, split, model file and llama build.",
+    "data": {
+     "argv": [
+      "--model",
+      "loop.gguf",
+      "--n-gpu-layers",
+      "999",
+      "--fit",
+      "off",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--rpc",
+      "vulkan-16000,vulkan-16000",
+      "--device",
+      "RPC0,RPC1",
+      "--tensor-split",
+      "6,43",
+      "--fit-print",
+      "json"
+     ],
+     "key": "890649000059dc71b8fc97e66ca16a9482f5ad377c53eb93f5f2dab7b49d4f18",
+     "reason": "line 1 \"garbage\": expected a name and three whole numbers, found 1 fields"
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "requestRefused",
+    "severity": "warn",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [],
+    "summary": "Request for loop refused before start (no memory projection): profile loop: llama.cpp's memory projection of its placement on a, b failed on 2026-11-17 (line 1 \"garbage\": expected a name and three whole numbers, found 1 fields); it is not run again until the llama build, the model file or the profile's arguments change.",
+    "data": {
+     "message": "profile loop: llama.cpp's memory projection of its placement on a, b failed on 2026-11-17 (line 1 \"garbage\": expected a name and three whole numbers, found 1 fields); it is not run again until the llama build, the model file or the profile's arguments change",
+     "reason": "no memory projection",
+     "retry_after_s": 30,
+     "status": 503,
+     "waiters": 1
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "loop",
+    "Ctx": 4096,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "queue",
+    "Instance": "",
+    "Placement": null,
+    "Victims": null,
+    "Reason": "the projection failed on 2026-11-17: line 1 \"garbage\": expected a name and three whole numbers, found 1 fields",
+    "ExcludedBy": "",
+    "NeedMiB": 13000,
+    "Measured": false,
+    "FitNeedMiB": 13650,
+    "NeedBasis": "the model file's size, until llama.cpp projects it",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "",
+    "ReloadFromCache": null,
+    "Memory": {
+     "Nodes": [],
+     "Fits": false,
+     "ShortNode": "",
+     "ShortfallMiB": 0,
+     "Hypothetical": true,
+     "PlacementUsesReserved": false,
+     "TightFit": false,
+     "Decides": false,
+     "Note": "no per-node figures until llama.cpp has projected this placement",
+     "Projection": {
+      "State": "failed",
+      "Reason": "line 1 \"garbage\": expected a name and three whole numbers, found 1 fields; the load is refused until the llama build, the model file or the arguments change",
+      "MeasuredAt": "2026-11-17T10:00:00Z",
+      "LlamaBuild": "",
+      "ToolMS": 0,
+      "HostModelMiB": 0,
+      "HostLazyMiB": 0,
+      "SelfCheck": "",
+      "SelfCheckAt": "0001-01-01T00:00:00Z"
+     }
+    },
+    "TightFit": false,
+    "Host": "server",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": null
+   }
+  ]
+ },
+ {
+  "name": "llama pass tool failed",
+  "trace": [
+   "0s scheduler.evViewChanged",
+   "0s acquire loop",
+   "0s scheduler.evProjected",
+   "0s scheduler.evViewChanged"
+  ],
+  "projects": [
+   {
+    "argv": [
+     "llama-fit-params",
+     "--model",
+     "/models/loop.gguf",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off",
+     "--ctx-size",
+     "4096",
+     "--parallel",
+     "1",
+     "--rpc",
+     "192.0.2.2:50052,192.0.2.4:50052",
+     "--device",
+     "RPC0,RPC1",
+     "--tensor-split",
+     "6,43",
+     "--fit-print",
+     "json"
+    ],
+    "env": [
+     "CUDA_VISIBLE_DEVICES=",
+     "LLAMA_RPC_FILE_LOAD=0"
+    ],
+    "job": 3,
+    "spec": {
+     "IID": 3,
+     "Profile": "loop",
+     "InstanceKey": "",
+     "Label": "projection: loop.gguf",
+     "Workers": [
+      {
+       "Node": "a",
+       "Addr": "192.0.2.2:50052",
+       "MinMemAvailableMiB": 1000,
+       "ExpectMiB": 0,
+       "Probe": false,
+       "Generic": null,
+       "Role": ""
+      },
+      {
+       "Node": "b",
+       "Addr": "192.0.2.4:50052",
+       "MinMemAvailableMiB": 1000,
+       "ExpectMiB": 0,
+       "Probe": false,
+       "Generic": null,
+       "Role": ""
+      }
+     ],
+     "StartTimeout": 0
+    }
+   }
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemoryProjection",
+    "severity": "info",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "summary": "Projecting the memory of loop on a, b with llama-fit-params before its first load there.",
+    "data": {
+     "argv": [
+      "--model",
+      "loop.gguf",
+      "--n-gpu-layers",
+      "999",
+      "--fit",
+      "off",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--rpc",
+      "vulkan-16000,vulkan-16000",
+      "--device",
+      "RPC0,RPC1",
+      "--tensor-split",
+      "6,43",
+      "--fit-print",
+      "json"
+     ],
+     "env": [
+      "CUDA_VISIBLE_DEVICES=",
+      "LLAMA_RPC_FILE_LOAD=0"
+     ],
+     "key": "890649000059dc71b8fc97e66ca16a9482f5ad377c53eb93f5f2dab7b49d4f18"
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemoryProjection",
+    "severity": "warn",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "summary": "The memory projection of loop on a, b failed (exit status 1); loads of it are refused, and the projection is not run again for these device kinds, split, model file and llama build.",
+    "data": {
+     "argv": [
+      "--model",
+      "loop.gguf",
+      "--n-gpu-layers",
+      "999",
+      "--fit",
+      "off",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--rpc",
+      "vulkan-16000,vulkan-16000",
+      "--device",
+      "RPC0,RPC1",
+      "--tensor-split",
+      "6,43",
+      "--fit-print",
+      "json"
+     ],
+     "key": "890649000059dc71b8fc97e66ca16a9482f5ad377c53eb93f5f2dab7b49d4f18",
+     "reason": "exit status 1"
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "requestRefused",
+    "severity": "warn",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [],
+    "summary": "Request for loop refused before start (no memory projection): profile loop: llama.cpp's memory projection of its placement on a, b failed on 2026-11-17 (exit status 1); it is not run again until the llama build, the model file or the profile's arguments change.",
+    "data": {
+     "message": "profile loop: llama.cpp's memory projection of its placement on a, b failed on 2026-11-17 (exit status 1); it is not run again until the llama build, the model file or the profile's arguments change",
+     "reason": "no memory projection",
+     "retry_after_s": 30,
+     "status": 503,
+     "waiters": 1
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "loop",
+    "Ctx": 4096,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "queue",
+    "Instance": "",
+    "Placement": null,
+    "Victims": null,
+    "Reason": "the projection failed on 2026-11-17: exit status 1",
+    "ExcludedBy": "",
+    "NeedMiB": 13000,
+    "Measured": false,
+    "FitNeedMiB": 13650,
+    "NeedBasis": "the model file's size, until llama.cpp projects it",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "",
+    "ReloadFromCache": null,
+    "Memory": {
+     "Nodes": [],
+     "Fits": false,
+     "ShortNode": "",
+     "ShortfallMiB": 0,
+     "Hypothetical": true,
+     "PlacementUsesReserved": false,
+     "TightFit": false,
+     "Decides": false,
+     "Note": "no per-node figures until llama.cpp has projected this placement",
+     "Projection": {
+      "State": "failed",
+      "Reason": "exit status 1; the load is refused until the llama build, the model file or the arguments change",
+      "MeasuredAt": "2026-11-17T10:00:00Z",
+      "LlamaBuild": "",
+      "ToolMS": 0,
+      "HostModelMiB": 0,
+      "HostLazyMiB": 0,
+      "SelfCheck": "",
+      "SelfCheckAt": "0001-01-01T00:00:00Z"
+     }
+    },
+    "TightFit": false,
+    "Host": "server",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": null
+   }
+  ]
+ },
+ {
+  "name": "llama projected already",
+  "trace": [
+   "0s scheduler.evViewChanged",
+   "0s acquire loop"
+  ],
+  "launches": [
+   {
+    "IID": 3,
+    "Profile": "loop",
+    "InstanceKey": "in-1794909600000-3",
+    "Label": "loop.gguf",
+    "Workers": [
+     {
+      "Node": "a",
+      "Addr": "192.0.2.2:50052",
+      "MinMemAvailableMiB": 4545,
+      "ExpectMiB": 3545,
+      "Probe": false,
+      "Generic": null,
+      "Role": ""
+     },
+     {
+      "Node": "b",
+      "Addr": "192.0.2.4:50052",
+      "MinMemAvailableMiB": 12854,
+      "ExpectMiB": 11854,
+      "Probe": false,
+      "Generic": null,
+      "Role": ""
+     }
+    ],
+    "StartTimeout": 0
+   }
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "placementChosen",
+    "severity": "info",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "instance_key": "in-1794909600000-3",
+    "summary": "Placement chosen for loop: a, b.",
+    "data": {
+     "budgets_mib": [
+      14000,
+      12000
+     ],
+     "measured": true,
+     "need_mib": 14199,
+     "nodes": [
+      "a",
+      "b"
+     ]
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "loop",
+    "Ctx": 4096,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "start",
+    "Instance": "",
+    "Placement": [
+     {
+      "ID": "a",
+      "Addr": "192.0.2.2:50052",
+      "Local": false,
+      "BudgetMiB": 14000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     },
+     {
+      "ID": "b",
+      "Addr": "192.0.2.4:50052",
+      "Local": false,
+      "BudgetMiB": 12000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     }
+    ],
+    "Victims": null,
+    "Reason": "",
+    "ExcludedBy": "",
+    "NeedMiB": 14199,
+    "Measured": true,
+    "FitNeedMiB": 14199,
+    "NeedBasis": "projected by llama.cpp on 2026-11-17",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "pushed",
+    "ReloadFromCache": [
+     {
+      "ID": "a",
+      "Verdict": "unknown",
+      "Shared": true,
+      "FileMiB": 1592,
+      "ModelMiB": 3545,
+      "MemoryMiB": 16000,
+      "MarginMiB": 1000,
+      "CachedPct": null,
+      "CachedNowMiB": null,
+      "CacheRoomMiB": null,
+      "CacheOccupied": false,
+      "CacheLastFile": "",
+      "CacheNote": ""
+     },
+     {
+      "ID": "b",
+      "Verdict": "unknown",
+      "Shared": true,
+      "FileMiB": 11409,
+      "ModelMiB": 11854,
+      "MemoryMiB": 16000,
+      "MarginMiB": 1000,
+      "CachedPct": null,
+      "CachedNowMiB": null,
+      "CacheRoomMiB": null,
+      "CacheOccupied": false,
+      "CacheLastFile": "",
+      "CacheNote": ""
+     }
+    ],
+    "Memory": {
+     "Nodes": [
+      {
+       "ID": "a",
+       "Node": "a",
+       "Shared": true,
+       "TotalMiB": 16000,
+       "WeightsMiB": 2684,
+       "ContextMiB": 861,
+       "FillReserveMiB": 0,
+       "WillTakeMiB": 3545,
+       "Basis": "projected",
+       "FreeNowMiB": 15000,
+       "FreeAvgMiB": 15000,
+       "FreeAvgKnown": false,
+       "ReservedBy": [],
+       "HeadroomMiB": 1000,
+       "AvailableMiB": 14000,
+       "MarginMiB": 0,
+       "MarginRule": "margin_measured_mib",
+       "RemainsMiB": 10455,
+       "HostOverheadMiB": 0,
+       "HostMemoryMiB": 0,
+       "HostOverheadSource": "",
+       "ProjectedHostMiB": 0,
+       "ProjectedModelMiB": 2684,
+       "ProjectedContextMiB": 150,
+       "ProjectedComputeMiB": 111,
+       "ProjectedOutputMiB": 0,
+       "ProjectedSelfMiB": 0,
+       "RuntimeMiB": 600,
+       "RuntimeSource": "setting",
+       "SpareMiB": 10455,
+       "Tight": false,
+       "MarginShortMiB": 0,
+       "PlaceableMiB": 14000,
+       "MemAvailableMiB": null,
+       "MemAvailableAvgMiB": null,
+       "MemAvailableReading": null,
+       "WatchdogFloorMiB": null,
+       "PlaceableAdjustMiB": null,
+       "PlaceableAdjustWhy": null,
+       "PredictedLowestAvailableMiB": null
+      },
+      {
+       "ID": "b",
+       "Node": "b",
+       "Shared": true,
+       "TotalMiB": 16000,
+       "WeightsMiB": 10000,
+       "ContextMiB": 1854,
+       "FillReserveMiB": 0,
+       "WillTakeMiB": 11854,
+       "Basis": "projected",
+       "FreeNowMiB": 13000,
+       "FreeAvgMiB": 13000,
+       "FreeAvgKnown": false,
+       "ReservedBy": [],
+       "HeadroomMiB": 1000,
+       "AvailableMiB": 12000,
+       "MarginMiB": 0,
+       "MarginRule": "margin_measured_mib",
+       "RemainsMiB": 146,
+       "HostOverheadMiB": 0,
+       "HostMemoryMiB": 0,
+       "HostOverheadSource": "",
+       "ProjectedHostMiB": 0,
+       "ProjectedModelMiB": 10000,
+       "ProjectedContextMiB": 1051,
+       "ProjectedComputeMiB": 203,
+       "ProjectedOutputMiB": 0,
+       "ProjectedSelfMiB": 0,
+       "RuntimeMiB": 600,
+       "RuntimeSource": "setting",
+       "SpareMiB": 146,
+       "Tight": false,
+       "MarginShortMiB": 0,
+       "PlaceableMiB": 12000,
+       "MemAvailableMiB": null,
+       "MemAvailableAvgMiB": null,
+       "MemAvailableReading": null,
+       "WatchdogFloorMiB": null,
+       "PlaceableAdjustMiB": null,
+       "PlaceableAdjustWhy": null,
+       "PredictedLowestAvailableMiB": null
+      }
+     ],
+     "Fits": true,
+     "ShortNode": "",
+     "ShortfallMiB": 0,
+     "Hypothetical": false,
+     "PlacementUsesReserved": false,
+     "TightFit": false,
+     "Decides": true,
+     "Note": "weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher",
+     "Projection": {
+      "State": "used",
+      "Reason": "",
+      "MeasuredAt": "2026-11-17T10:00:00Z",
+      "LlamaBuild": "aaaaaaa1",
+      "ToolMS": 0,
+      "HostModelMiB": 303,
+      "HostLazyMiB": 0,
+      "SelfCheck": "",
+      "SelfCheckAt": "0001-01-01T00:00:00Z"
+     }
+    },
+    "TightFit": false,
+    "Host": "server",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": null
+   }
+  ]
+ },
+ {
+  "name": "llama projection does not fit",
+  "trace": [
+   "0s scheduler.evViewChanged",
+   "0s acquire loop"
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "requestRefused",
+    "severity": "warn",
+    "profile": "loop",
+    "model_file": "loop.gguf",
+    "nodes": [],
+    "summary": "Request for loop refused before start (forced nodes do not fit): profile loop does not fit the nodes it is forced onto by the memory reservation rule: node b would take 13103 MiB (projected model 10000 + context 2300 + compute 203 + runtime 600 (device_overhead_mib) + fill reserve 0) but has 12000 MiB available (headroom kept); short by 1103 MiB on b even without the margin; nothing of ours is loaded, loading or claimed there and no node can come back, so waiting cannot help.",
+    "data": {
+     "message": "profile loop does not fit the nodes it is forced onto by the memory reservation rule: node b would take 13103 MiB (projected model 10000 + context 2300 + compute 203 + runtime 600 (device_overhead_mib) + fill reserve 0) but has 12000 MiB available (headroom kept); short by 1103 MiB on b even without the margin; nothing of ours is loaded, loading or claimed there and no node can come back, so waiting cannot help",
+     "reason": "forced nodes do not fit",
+     "retry_after_s": 30,
+     "status": 503,
+     "waiters": 1
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "loop",
+    "Ctx": 4096,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "reject",
+    "Instance": "",
+    "Placement": [
+     {
+      "ID": "a",
+      "Addr": "192.0.2.2:50052",
+      "Local": false,
+      "BudgetMiB": 14000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     },
+     {
+      "ID": "b",
+      "Addr": "192.0.2.4:50052",
+      "Local": false,
+      "BudgetMiB": 12000,
+      "Memory": null,
+      "Role": "",
+      "Share": 0
+     }
+    ],
+    "Victims": null,
+    "Reason": "profile loop does not fit the nodes it is forced onto by the memory reservation rule: node b would take 13103 MiB (projected model 10000 + context 2300 + compute 203 + runtime 600 (device_overhead_mib) + fill reserve 0) but has 12000 MiB available (headroom kept); short by 1103 MiB on b even without the margin; nothing of ours is loaded, loading or claimed there and no node can come back, so waiting cannot help",
+    "ExcludedBy": "",
+    "NeedMiB": 15448,
+    "Measured": true,
+    "FitNeedMiB": 15448,
+    "NeedBasis": "projected by llama.cpp on 2026-11-17",
+    "Warning": "",
+    "RequiredMiB": 16648,
+    "CapacityMiB": 26000,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "",
+    "ReloadFromCache": null,
+    "Memory": {
+     "Nodes": [
+      {
+       "ID": "a",
+       "Node": "a",
+       "Shared": true,
+       "TotalMiB": 16000,
+       "WeightsMiB": 2684,
+       "ContextMiB": 861,
+       "FillReserveMiB": 0,
+       "WillTakeMiB": 3545,
+       "Basis": "projected",
+       "FreeNowMiB": 15000,
+       "FreeAvgMiB": 15000,
+       "FreeAvgKnown": false,
+       "ReservedBy": [],
+       "HeadroomMiB": 1000,
+       "AvailableMiB": 14000,
+       "MarginMiB": 0,
+       "MarginRule": "margin_measured_mib",
+       "RemainsMiB": 10455,
+       "HostOverheadMiB": 0,
+       "HostMemoryMiB": 0,
+       "HostOverheadSource": "",
+       "ProjectedHostMiB": 0,
+       "ProjectedModelMiB": 2684,
+       "ProjectedContextMiB": 150,
+       "ProjectedComputeMiB": 111,
+       "ProjectedOutputMiB": 0,
+       "ProjectedSelfMiB": 0,
+       "RuntimeMiB": 600,
+       "RuntimeSource": "setting",
+       "SpareMiB": 10455,
+       "Tight": false,
+       "MarginShortMiB": 0,
+       "PlaceableMiB": 14000,
+       "MemAvailableMiB": null,
+       "MemAvailableAvgMiB": null,
+       "MemAvailableReading": null,
+       "WatchdogFloorMiB": null,
+       "PlaceableAdjustMiB": null,
+       "PlaceableAdjustWhy": null,
+       "PredictedLowestAvailableMiB": null
+      },
+      {
+       "ID": "b",
+       "Node": "b",
+       "Shared": true,
+       "TotalMiB": 16000,
+       "WeightsMiB": 10000,
+       "ContextMiB": 3103,
+       "FillReserveMiB": 0,
+       "WillTakeMiB": 13103,
+       "Basis": "projected",
+       "FreeNowMiB": 13000,
+       "FreeAvgMiB": 13000,
+       "FreeAvgKnown": false,
+       "ReservedBy": [],
+       "HeadroomMiB": 1000,
+       "AvailableMiB": 12000,
+       "MarginMiB": 0,
+       "MarginRule": "margin_measured_mib",
+       "RemainsMiB": -1103,
+       "HostOverheadMiB": 0,
+       "HostMemoryMiB": 0,
+       "HostOverheadSource": "",
+       "ProjectedHostMiB": 0,
+       "ProjectedModelMiB": 10000,
+       "ProjectedContextMiB": 2300,
+       "ProjectedComputeMiB": 203,
+       "ProjectedOutputMiB": 0,
+       "ProjectedSelfMiB": 0,
+       "RuntimeMiB": 600,
+       "RuntimeSource": "setting",
+       "SpareMiB": -1103,
+       "Tight": false,
+       "MarginShortMiB": 0,
+       "PlaceableMiB": 12000,
+       "MemAvailableMiB": null,
+       "MemAvailableAvgMiB": null,
+       "MemAvailableReading": null,
+       "WatchdogFloorMiB": null,
+       "PlaceableAdjustMiB": null,
+       "PlaceableAdjustWhy": null,
+       "PredictedLowestAvailableMiB": null
+      }
+     ],
+     "Fits": false,
+     "ShortNode": "b",
+     "ShortfallMiB": 1103,
+     "Hypothetical": true,
+     "PlacementUsesReserved": false,
+     "TightFit": false,
+     "Decides": true,
+     "Note": "weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher",
+     "Projection": {
+      "State": "used",
+      "Reason": "",
+      "MeasuredAt": "2026-11-17T10:00:00Z",
+      "LlamaBuild": "aaaaaaa1",
+      "ToolMS": 0,
+      "HostModelMiB": 303,
+      "HostLazyMiB": 0,
+      "SelfCheck": "",
+      "SelfCheckAt": "0001-01-01T00:00:00Z"
+     }
+    },
+    "TightFit": false,
+    "Host": "server",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": null
+   }
+  ]
+ },
+ {
+  "name": "script one role",
+  "trace": [
+   "0s acquire s",
+   "0s scheduler.evScriptPlanned",
+   "0s child-started iid=4 err=\u003cnil\u003e",
+   "0s healthy iid=4 err=\u003cnil\u003e",
+   "0s release 5",
+   "0s exited iid=4",
+   "0s scheduler.evViewChanged"
+  ],
+  "generics": [
+   {
+    "IID": 4,
+    "Profile": "s",
+    "InstanceKey": "in-1794909600000-4",
+    "Label": "s (fake/b1)",
+    "Node": "a",
+    "Role": "serve",
+    "Spec": {
+     "engine": "fake",
+     "build": "b1",
+     "runtime": "program",
+     "program": "serve",
+     "args": [
+      "--port",
+      "{port}"
+     ],
+     "env": {
+      "API_KEY": "{key}"
+     },
+     "health_path": "/health",
+     "expect_mib": 4000,
+     "expect_ram_mib": 500
+    },
+    "MinMemAvailableMiB": 5500,
+    "MaskKeys": null
+   }
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "placementChosen",
+    "severity": "info",
+    "profile": "s",
+    "nodes": [
+     "a"
+    ],
+    "instance_key": "in-1794909600000-4",
+    "summary": "Placement chosen for s: a.",
+    "data": {
+     "budgets_mib": [
+      14000
+     ],
+     "measured": false,
+     "need_mib": 4500,
+     "nodes": [
+      "a"
+     ],
+     "script_plan": {
+      "api": "chat",
+      "files": [],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 120,
+      "roles": [
+       {
+        "build": "b1",
+        "engine": "fake",
+        "image": "",
+        "name": "serve",
+        "needs": {
+         "device_mib": 4000,
+         "ram_mib": 500
+        },
+        "node": "a",
+        "program": "serve",
+        "runtime": "program",
+        "serves": true
+       }
+      ]
+     }
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "loadStarted",
+    "severity": "info",
+    "profile": "s",
+    "nodes": [
+     "a"
+    ],
+    "session_id": "ld-1794909600000-4",
+    "instance_key": "in-1794909600000-4",
+    "summary": "Loading s onto a.",
+    "data": {
+     "bytes_total": 0,
+     "cache_verdict": [
+      {
+       "file_mib": 0,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the script's plan",
+     "need_mib": 4500,
+     "workers": []
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemory",
+    "severity": "info",
+    "profile": "s",
+    "nodes": [
+     "a"
+    ],
+    "summary": "Memory on a: 15000 MiB available of 16000 MiB (load start).",
+    "data": {
+     "available_mib": 15000,
+     "budget_mib": 14000,
+     "reason": "load_start",
+     "total_mib": 16000,
+     "used_mib": 1000
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "loadFinished",
+    "severity": "info",
+    "profile": "s",
+    "nodes": [
+     "a"
+    ],
+    "session_id": "ld-1794909600000-4",
+    "instance_key": "in-1794909600000-4",
+    "summary": "s finished loading in 0.0 s.",
+    "data": {
+     "bytes": 0,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "node": "a"
+      }
+     ],
+     "outcome": "ready",
+     "reason": ""
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "nodeMemory",
+    "severity": "info",
+    "profile": "s",
+    "nodes": [
+     "a"
+    ],
+    "summary": "Memory on a: 15000 MiB available of 16000 MiB (load end).",
+    "data": {
+     "available_mib": 15000,
+     "budget_mib": 14000,
+     "reason": "load_end",
+     "total_mib": 16000,
+     "used_mib": 1000
+    }
+   },
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "instanceUnloaded",
+    "severity": "info",
+    "profile": "s",
+    "nodes": [
+     "a"
+    ],
+    "session_id": "ld-1794909600000-4",
+    "instance_key": "in-1794909600000-4",
+    "summary": "s was unloaded (api) after 0s loaded and 1 requests served.",
+    "data": {
+     "cycle_peaks": [
+      {
+       "basis": null,
+       "no_settle": "unloaded before one free_average_window after ready",
+       "node": "a",
+       "node_id": "a",
+       "peak_mib": 0,
+       "reserved_mib": null,
+       "settle_use_mib": null,
+       "share_mib": null
+      }
+     ],
+     "ended_normally": true,
+     "exit": "killed by signal (terminated), stop requested",
+     "loaded_for_s": 0,
+     "profile_ctx": 0,
+     "profile_kind": "script",
+     "profile_parallel": 1,
+     "reason": "api",
+     "requests_served": 1,
+     "shape": "[\"script\",\"\",0,1,\"f16\",false,[]]"
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "s",
+    "Ctx": 0,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "queue",
+    "Instance": "",
+    "Placement": [
+     {
+      "ID": "a",
+      "Addr": "",
+      "Local": false,
+      "BudgetMiB": 15000,
+      "Memory": null,
+      "Role": "host",
+      "Share": 1
+     }
+    ],
+    "Victims": null,
+    "Reason": "node a is not free (settling)",
+    "ExcludedBy": "",
+    "NeedMiB": 4500,
+    "Measured": true,
+    "FitNeedMiB": 4500,
+    "NeedBasis": "the script's plan",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "",
+    "ReloadFromCache": null,
+    "Memory": null,
+    "TightFit": false,
+    "Host": "node",
+    "HostNode": "a",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": {
+     "API": "chat",
+     "Keep": "on_demand",
+     "Health": "/health",
+     "ReadyTimeoutS": 120,
+     "Files": [],
+     "Roles": [
+      {
+       "Name": "serve",
+       "Node": "a",
+       "NodeName": "a",
+       "Engine": "fake",
+       "Build": "b1",
+       "Runtime": "program",
+       "Program": "serve",
+       "Image": "",
+       "Args": [
+        "--port",
+        "{port}"
+       ],
+       "Env": {
+        "API_KEY": "{key}"
+       },
+       "DeviceMiB": 4000,
+       "RAMMiB": 500,
+       "ShmMiB": 0,
+       "Health": "",
+       "Serves": true,
+       "Addr": "",
+       "FreeDeviceMiB": 15000,
+       "FreeRAMMiB": 15000,
+       "Fits": true,
+       "Why": ""
+      }
+     ],
+     "Engines": null,
+     "Error": null,
+     "RunMS": 1,
+     "MeasuredPeakMiB": 0,
+     "KnownPeakMiB": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "script refused for room",
+  "trace": [
+   "0s acquire big",
+   "0s scheduler.evScriptPlanned"
+  ],
+  "history": [
+   {
+    "ts": 1794909600000,
+    "seq": 0,
+    "type": "requestRefused",
+    "severity": "warn",
+    "profile": "big",
+    "nodes": [],
+    "summary": "Request for big refused before start (does not fit): profile big: role serve can never fit node d, even with nothing of ours on it: needs 90000 MiB of device memory, 7800 MiB free.",
+    "data": {
+     "capacity_mib": 7800,
+     "message": "profile big: role serve can never fit node d, even with nothing of ours on it: needs 90000 MiB of device memory, 7800 MiB free",
+     "need_mib": 90000,
+     "reason": "does not fit",
+     "required_mib": 0,
+     "status": 503,
+     "waiters": 1
+    }
+   }
+  ],
+  "plans": [
+   {
+    "Profile": "big",
+    "Ctx": 0,
+    "CtxNote": "",
+    "Alias": false,
+    "Action": "reject",
+    "Instance": "",
+    "Placement": null,
+    "Victims": null,
+    "Reason": "profile big: role serve can never fit node d, even with nothing of ours on it: needs 90000 MiB of device memory, 7800 MiB free",
+    "ExcludedBy": "",
+    "NeedMiB": 0,
+    "Measured": false,
+    "FitNeedMiB": 0,
+    "NeedBasis": "",
+    "Warning": "",
+    "RequiredMiB": 0,
+    "CapacityMiB": 0,
+    "MaxNodes": 0,
+    "MaxNodesNote": "",
+    "LoadMode": "",
+    "ReloadFromCache": null,
+    "Memory": null,
+    "TightFit": false,
+    "Host": "node",
+    "HostNode": "",
+    "HostOverheadMiB": 0,
+    "HostOverheadSource": "",
+    "HostProblem": "",
+    "HostAuto": false,
+    "HostChoice": "",
+    "HostMemory": null,
+    "HostMemoryNote": "",
+    "HostRoom": null,
+    "Script": {
+     "API": "chat",
+     "Keep": "on_demand",
+     "Health": "/health",
+     "ReadyTimeoutS": 120,
+     "Files": [],
+     "Roles": [
+      {
+       "Name": "serve",
+       "Node": "d",
+       "NodeName": "d",
+       "Engine": "fake",
+       "Build": "b1",
+       "Runtime": "program",
+       "Program": "serve",
+       "Image": "",
+       "Args": [
+        "--port",
+        "{port}"
+       ],
+       "Env": {
+        "API_KEY": "{key}"
+       },
+       "DeviceMiB": 90000,
+       "RAMMiB": 0,
+       "ShmMiB": 0,
+       "Health": "",
+       "Serves": true,
+       "Addr": "",
+       "FreeDeviceMiB": 0,
+       "FreeRAMMiB": 0,
+       "Fits": false,
+       "Why": ""
+      }
+     ],
+     "Engines": null,
+     "Error": null,
+     "RunMS": 1,
+     "MeasuredPeakMiB": 0,
+     "KnownPeakMiB": 0
+    }
+   }
+  ]
+ }
+]

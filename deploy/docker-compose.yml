@@ -24,6 +24,12 @@ services:
         max-size: 50m
         max-file: "5"
     init: true                        # reaps children; each child has its own process group
+    # No process in the container can gain privileges by exec (setuid programs, file
+    # capabilities). The scheduler itself runs as root; its children (llama-server as root,
+    # probe tools and script roles dropped to their own users) need nothing more. The full
+    # test suite and a packaged llama-server were run under this option.
+    security_opt:
+      - no-new-privileges:true
     # The default protects the host from a runaway child (probe tools, llama-server). A deployment whose
     # scheduler machine hosts model layers in RAM must raise POTLUCK_MEM_LIMIT to fit those children.
     mem_limit: ${POTLUCK_MEM_LIMIT:-8g}

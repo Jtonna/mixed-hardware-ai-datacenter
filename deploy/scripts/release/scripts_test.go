@@ -409,7 +409,7 @@ func TestScriptsParse(t *testing.T) {
 	if b == "" {
 		t.Skip("no bash")
 	}
-	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh", "readiness.sh", "ui-served.sh", "llama-engine-package.sh"} {
+	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh", "readiness.sh", "ui-served.sh", "llama-engine-package.sh", "scheduler-platform-check.sh"} {
 		abs, _ := filepath.Abs(s)
 		if out, err := exec.Command(b, "-n", shPath(abs)).CombinedOutput(); err != nil {
 			t.Errorf("bash -n %s: %v %s", s, err, out)

@@ -320,7 +320,8 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	}
 	p.log.Info("worker launches sent", "profile", spec.Profile, "launches", ids)
 
-	// Wait until every launch is ready.
+	// Wait until every launch is ready, each within its limit: its own
+	// (a script role's ready_timeout_s), else the load's.
 	limit := p.o.Config().Defaults.WorkerStartTimeout
 	if limit <= 0 {
 		limit = config.DefaultDefaults().WorkerStartTimeout
@@ -328,7 +329,17 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	if spec.StartTimeout > 0 {
 		limit = spec.StartTimeout
 	}
-	deadline := time.NewTimer(limit)
+	limits := make([]time.Duration, len(ls))
+	longest := time.Duration(0)
+	for i := range ls {
+		limits[i] = limit
+		if own := spec.Workers[i].StartTimeout; own > 0 {
+			limits[i] = own
+		}
+		longest = max(longest, limits[i])
+	}
+	waitStart := time.Now()
+	deadline := time.NewTimer(longest)
 	defer deadline.Stop()
 	for {
 		ready := 0
@@ -344,22 +355,22 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		if ready == len(ls) {
 			break
 		}
+		// a launch past its own limit fails the load, before the others'
+		waited := time.Since(waitStart)
+		for i, l := range ls {
+			if l.stateName() != agentproto.StateReady && waited >= limits[i] {
+				return p.lateResult(ids, l, limits[i], spec.Workers[i].StartTimeout > 0)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return scheduler.WorkerResult{LaunchIDs: ids, Reason: ReasonAgentUnreachable, Message: "the scheduler is stopping"}
 		case <-deadline.C:
-			late := ls[0]
-			for _, l := range ls {
+			for i, l := range ls {
 				if l.stateName() != agentproto.StateReady {
-					late = l
-					break
+					return p.lateResult(ids, l, limits[i], spec.Workers[i].StartTimeout > 0)
 				}
 			}
-			msg := fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", late.node, limit)
-			if late.generic != nil {
-				msg = fmt.Sprintf("role %s on %s was not ready within %v (the plan's ready_timeout_s)", late.role, late.name, limit)
-			}
-			return scheduler.WorkerResult{LaunchIDs: ids, Node: late.node, Reason: ReasonWorkerStartTimeout, Message: msg}
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -390,6 +401,19 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		p.log.Info("script roles ready", "profile", spec.Profile, "addrs", addrs)
 	}
 	return scheduler.WorkerResult{LaunchIDs: ids, Addrs: addrs}
+}
+
+// lateResult fails a load whose launch l was not ready within limit (own:
+// the role's own ready_timeout_s, else the plan's or worker_start_timeout).
+func (p *Pool) lateResult(ids map[core.NodeID]string, l *launch, limit time.Duration, own bool) scheduler.WorkerResult {
+	msg := fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", l.node, limit)
+	switch {
+	case l.generic != nil && own:
+		msg = fmt.Sprintf("role %s on %s was not ready within %v (the role's ready_timeout_s)", l.role, l.name, limit)
+	case l.generic != nil:
+		msg = fmt.Sprintf("role %s on %s was not ready within %v (the plan's ready_timeout_s)", l.role, l.name, limit)
+	}
+	return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonWorkerStartTimeout, Message: msg}
 }
 
 func (p *Pool) dropLaunches(iid uint64, ls []*launch) {

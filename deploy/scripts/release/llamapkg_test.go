@@ -346,6 +346,32 @@ func TestLlamaEnginePackageRefuses(t *testing.T) {
 		{"tool of another build", func(e *pkgEnv) {
 			os.WriteFile(e.fit, []byte("#!/bin/sh\necho commit 000000000\n"), 0o755)
 		}, func(e *pkgEnv) []string { return []string{"--fit-params", e.fit} }, "does not carry llama build"},
+		// --build: only <builds.llama>-lib<7-40 lower-case hex>, within the
+		// store's name rule, so a package never claims programs it lacks.
+		{"build name of another llama build", nil, func(e *pkgEnv) []string {
+			return []string{"--build", "0123456789abcdef0123456789abcdef01234567-lib1a2b3c4"}
+		}, "does not start with this release's llama build"},
+		{"build name with a shortened llama build", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild[:9] + "-lib1a2b3c4"}
+		}, "does not start with this release's llama build"},
+		{"build name without -lib", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild + "-1a2b3c4"}
+		}, "does not start with this release's llama build"},
+		{"build name with 6 hex digits", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild + "-lib1a2b3c"}
+		}, "7 to 40 lower-case hex digits"},
+		{"build name with upper-case hex", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild + "-lib1A2B3C4"}
+		}, "7 to 40 lower-case hex digits"},
+		{"build name with a non-hex suffix", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild + "-lib1a2b3c4-x"}
+		}, "7 to 40 lower-case hex digits"},
+		{"build name with 41 hex digits", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild + "-lib" + strings.Repeat("a", 41)}
+		}, "7 to 40 lower-case hex digits"},
+		{"build name over the store's 64 characters", nil, func(e *pkgEnv) []string {
+			return []string{"--build", llamaBuild + "-lib" + strings.Repeat("a", 21)} // 40+4+21 = 65
+		}, "not a valid package build name"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -422,4 +448,77 @@ func TestLlamaEnginePackageMissingCommands(t *testing.T) {
 		t.Error("an archive was written")
 	}
 	e.noWorkLeft()
+}
+
+// TestLlamaEnginePackageBuildName: one run with --build packs every platform,
+// the scheduler-machine platform and the tools under the library release's
+// name; the programs are the release's bytes as without --build, and the
+// engine store takes the archive under that name. The longest name the
+// store's rule allows (64 characters) is taken too.
+func TestLlamaEnginePackageBuildName(t *testing.T) {
+	for _, suffix := range []string{"1a2b3c4", strings.Repeat("0123456789", 2)} {
+		name := llamaBuild + "-lib" + suffix
+		t.Run(fmt.Sprintf("%d chars", len(name)), func(t *testing.T) {
+			if !enginestore.ValidName(name) {
+				t.Fatalf("%s: the store's rule refuses it", name)
+			}
+			e := newPkgEnv(t)
+			const schedPlat = "scheduler-linux-x86_64"
+			e.run("--build", name, "--fit-params", e.fit, "--scheduler-server", e.sched, "--scheduler-platform", schedPlat)
+			if e.code != 0 {
+				t.Fatalf("exit %d\n%s", e.code, e.stdout)
+			}
+			e.noWorkLeft()
+			files := readArchive(t, e.out)
+			var m pkgManifest
+			if err := json.Unmarshal(files["engine.json"], &m); err != nil {
+				t.Fatalf("engine.json: %v", err)
+			}
+			if m.Engine != "llama" || m.Build != name {
+				t.Errorf("engine %q build %q, want llama %q", m.Engine, m.Build, name)
+			}
+			if got := keysOf(m.Platforms); len(got) != 3 || len(m.Tools) != 1 || len(m.Lib) != 1 {
+				t.Errorf("platforms %v tools %v lib %d", got, keysOf(m.Tools), len(m.Lib))
+			}
+			for _, plat := range []string{"linux-amd64-cuda", "linux-amd64-vulkan"} {
+				for _, f := range m.Platforms[plat].Files {
+					if want := e.sums[plat][f.Path]; f.SHA256 != want || sha(files[plat+"/"+f.Path]) != want {
+						t.Errorf("%s/%s: not the release's bytes", plat, f.Path)
+					}
+				}
+			}
+			if !strings.Contains(e.stdout, "package build "+name) || !strings.Contains(e.stdout, "(llama/"+name+",") {
+				t.Errorf("output does not name the package build:\n%s", e.stdout)
+			}
+			a, err := os.Open(e.out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			res, err := enginestore.Open(t.TempDir()).ImportArchive(context.Background(), a, enginestore.ImportOptions{})
+			if err != nil {
+				t.Fatalf("engine store import: %v", err)
+			}
+			if !res.Created || res.Build != name || len(res.Platforms) != 3 || len(res.Tools) != 1 {
+				t.Errorf("import: %+v", res)
+			}
+		})
+	}
+}
+
+// TestLlamaEnginePackageDefaultName: without --build the package keeps the
+// release's builds.llama, as before (the existing single-platform call).
+func TestLlamaEnginePackageDefaultName(t *testing.T) {
+	e := newPkgEnv(t)
+	e.run("--platform", "linux-amd64-cuda")
+	if e.code != 0 {
+		t.Fatalf("exit %d\n%s", e.code, e.stdout)
+	}
+	var m pkgManifest
+	if err := json.Unmarshal(readArchive(t, e.out)["engine.json"], &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Build != llamaBuild || len(m.Platforms) != 1 {
+		t.Errorf("build %q platforms %v", m.Build, keysOf(m.Platforms))
+	}
 }

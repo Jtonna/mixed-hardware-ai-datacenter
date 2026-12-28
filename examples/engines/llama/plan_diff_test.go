@@ -69,6 +69,17 @@ func goHostRequestsOn(p core.Profile, pl core.Placement, cfg *config.Config, nLa
 	return host, workers
 }
 
+// goFiles is the model files the Go path makes a node's launch need: the
+// host's model (HostSpec.Model, pool hostnode), a worker's only when it
+// gets the model dir (pool workers.go WorkerSpec.ModelDir =
+// worker_model_dir; agent/launch/manager.go needShare).
+func goFiles(p core.Profile, host bool, cfg *config.Config) []string {
+	if host || cfg.Defaults.WorkerModelDir {
+		return []string{p.Model}
+	}
+	return []string{}
+}
+
 // scriptHost is the script runtime's view of the fake fleet.
 type scriptHost struct {
 	nodes []script.NodeFacts
@@ -169,7 +180,7 @@ func scriptRequests(src string, req script.Request, h *scriptHost, addrOf map[st
 	out := map[string]agentproto.LaunchRequest{}
 	for _, r := range pl.Roles {
 		g := agentproto.GenericSpec{Engine: r.Engine, Build: r.Build, Runtime: r.Runtime, Program: r.Program,
-			Env: map[string]string{}, HealthPath: r.Health, APIKey: apiKey, Files: append([]string{}, pl.Files...),
+			Env: map[string]string{}, HealthPath: r.Health, APIKey: apiKey, Files: append([]string{}, pl.FilesOf(r)...),
 			ExpectMiB: r.Needs.DeviceMiB, ExpectRAMMiB: r.Needs.RAMMiB}
 		if g.HealthPath == "" && r.Serves {
 			g.HealthPath = pl.Health
@@ -214,6 +225,8 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 	eng := llamaEngine(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	var d diffs
+	filesCompared := 0
+	filesKinds := map[string]int{} // whose files were compared
 	refusedBoth := map[string]int{}
 	// outcomes counts the launches whose outcome both paths agree on
 	outcomes := map[string]int{}
@@ -292,13 +305,36 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				d.check(where+" | "+a.ID, "program", want[a.ID].Program, st.Program)
 				d.check(where+" | "+a.ID, "argv", want[a.ID].Args, st.Args)
 				d.check(where+" | "+a.ID, "env", want[a.ID].Env, st.Env)
+				// the model files the launch is sent: the Go host needs the
+				// model (HostSpec.Model), a Go worker the model source only
+				// with worker_model_dir (WorkerSpec.ModelDir); a script
+				// launch names the files it needs (GenericSpec.Files)
+				d.check(where+" | "+a.ID, "files", goFiles(c.p, a.ID == string(pl.Host), c.cfg), req.Generic.Files)
+				filesCompared++
+				switch {
+				case a.ID == string(pl.Host):
+					filesKinds["host"]++
+				case c.cfg.Defaults.WorkerModelDir:
+					filesKinds["worker, model dir"]++
+				default:
+					filesKinds["worker, no model dir"]++
+				}
 			}
 			if len(reqs) != len(an) {
 				d.check(where, "roles", len(an), len(reqs))
 			}
 		}
 	}
-	t.Logf("%d profile x variant cases, launch outcomes alike %v, plans refused alike %v; skipped %v", len(cases), outcomes, refusedBoth, skipped)
+	t.Logf("%d profile x variant cases, launch outcomes alike %v, plans refused alike %v, launches whose files were compared %d %v; skipped %v",
+		len(cases), outcomes, refusedBoth, filesCompared, filesKinds, skipped)
+	for _, k := range []string{"host", "worker, model dir", "worker, no model dir"} {
+		if filesKinds[k] == 0 {
+			t.Fatalf("no launch of a %s had its files compared", k)
+		}
+	}
+	if least := 3772; filesCompared < least {
+		t.Fatalf("%d launches had their files compared, want at least %d: the test's input shrank", filesCompared, least)
+	}
 	// every launch not refused on both paths must have started on both
 	if n := outcomes[startedNothing]; n > 0 {
 		t.Fatalf("%d launches started nothing on either path", n)

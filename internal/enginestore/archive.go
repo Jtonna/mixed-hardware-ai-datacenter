@@ -105,6 +105,9 @@ type ImportResult struct {
 	Archive   int64    `json:"archive_bytes"` // bytes of the archive as received
 	SHA256    string   `json:"archive_sha256"`
 	Manifest  string   `json:"manifest_sha256"` // of the build's engine.json now
+	// LabelsCarried are the tags and note a merge carried over to the
+	// merged build (labels.go putMerged); nil when it carried none.
+	LabelsCarried *Labels `json:"labels_carried,omitempty"`
 }
 
 // Errors of an archive import, besides ErrInvalid, ErrVerify and ErrExists.
@@ -222,6 +225,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	}
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
 	d.seedStamps(pkg.Ref, stamps)
+	d.dropLabels(pkg.Ref) // a new build starts with none (labels.go)
 	d.put(pkg)
 	res.Created, res.Manifest = true, manifestSHA
 	fillLists(&res, pkg)
@@ -254,10 +258,13 @@ func manifestSHAOf(pkgDir string) (string, error) {
 }
 
 // put makes a package visible to readers without touching the active build.
-func (d *Dir) put(pkg Package) {
+func (d *Dir) put(pkg Package) { d.putDigests(pkg, DigestsOf(pkg)) }
+
+// putDigests is put with pkg's digests already computed.
+func (d *Dir) putDigests(pkg Package, dg Digests) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs[pkg.Ref] = pkg
+	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
 	d.dropProblemsLocked(pkg.Ref)
 }
 

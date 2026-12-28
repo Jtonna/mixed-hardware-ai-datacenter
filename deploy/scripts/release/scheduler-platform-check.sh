@@ -4,13 +4,17 @@
 # that runs Potluck, for every build an allowlist entry names
 # (LLM_SCHEDULER_LOCAL_ENGINES). Reads only: the image is opened with docker
 # create/cp (never run, except one `ldd` in a --rm --network none container),
-# the store's engine.json is read, and the work folder is removed at the end.
+# the engine store is read through the scheduler's API only (never its data
+# folder), and the work folder is removed at the end.
 #
-#   usage: scheduler-platform-check.sh [options] <image> <engines dir> <engine>/<build>...
-#   e.g.   scheduler-platform-check.sh llm-scheduler:v120-abc1234 /srv/potluck/data/engines \
+#   usage: scheduler-platform-check.sh [options] <image> <scheduler URL> <engine>/<build>...
+#   e.g.   scheduler-platform-check.sh llm-scheduler:v120-abc1234 http://127.0.0.1:3122 \
 #              llama/bec9b8e0e69968f3625ffa74bb84ba968a9df383-lib1a2b3c4
 #
-# For each build, the platform's files (engine.json, path, sha256) are
+# env: POTLUCK_KEY, an API key with the agents scope, when the scheduler
+#      wants one (GET /api/pool/engines/{engine}/{build}/manifest).
+#
+# For each build, the platform's files (path, sha256, from the manifest route) are
 # compared with the image's: "llama-server" with the image's server binary
 # (--server-bin), every other file with the file of the same name in the
 # server binary's folder. A library that the binary loads from its own folder
@@ -36,7 +40,7 @@
 set -uo pipefail
 
 PLATFORM=scheduler-linux-x86_64; SERVER_BIN=/usr/local/bin/llama-server-rpc
-usage() { echo "usage: scheduler-platform-check.sh [--platform KEY] [--server-bin PATH] <image> <engines dir> <engine>/<build>..." >&2; exit 2; }
+usage() { echo "usage: scheduler-platform-check.sh [--platform KEY] [--server-bin PATH] <image> <scheduler URL> <engine>/<build>..." >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case $1 in
     --platform) PLATFORM=${2:?--platform needs a key}; shift 2 ;;
@@ -48,10 +52,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -ge 3 ] || usage
-IMG=$1; STORE=$2; shift 2
+IMG=$1; API=${2%/}; shift 2
 fail() { echo "scheduler-platform-check: $*" >&2; echo "VERDICT: ERROR"; exit 2; }
-for tool in docker jq sha256sum awk mktemp; do command -v "$tool" >/dev/null || fail "$tool is not on PATH"; done
-[ -d "$STORE" ] || fail "no engines dir $STORE"
+for tool in docker curl jq sha256sum awk mktemp; do command -v "$tool" >/dev/null || fail "$tool is not on PATH"; done
+case $API in http://?*|https://?*) ;; *) fail "the scheduler URL must be http(s)://host[:port], not '$API'" ;; esac
 case $SERVER_BIN in /*) ;; *) fail "--server-bin must be an absolute path in the image" ;; esac
 
 ID=$(docker image inspect --format '{{.Id}}' "$IMG" 2>/dev/null) || fail "no image $IMG"
@@ -93,8 +97,11 @@ done <<< "$LDD"
 stale=0
 for ref in "$@"; do
   case $ref in */*) ;; *) fail "build '$ref' is not <engine>/<build>" ;; esac
-  m=$STORE/$ref/engine.json
-  [ -f "$m" ] || fail "no $m (is $ref in the store?)"
+  m=$WORK/manifest.json
+  auth=(); [ -n "${POTLUCK_KEY:-}" ] && auth=(-H "Authorization: Bearer $POTLUCK_KEY")
+  code=$(curl -sS "${auth[@]+"${auth[@]}"}" -o "$m" -w '%{http_code}' "$API/api/pool/engines/$ref/manifest") || fail "the scheduler at $API did not answer"
+  [ "$code" = 200 ] || fail "GET $API/api/pool/engines/$ref/manifest answered $code (is $ref in the store?)"
+  jq -e '.platforms | type == "object"' "$m" >/dev/null 2>&1 || fail "the manifest of $ref is not a manifest"
   if ! jq -e --arg p "$PLATFORM" '.platforms[$p]' "$m" >/dev/null; then
     echo "$ref: NO $PLATFORM PLATFORM (it never runs on the scheduler's machine; nothing to compare)"
     continue

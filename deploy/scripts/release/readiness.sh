@@ -12,7 +12,8 @@
 #      COPY_SETTINGS (JSON PATCHed to the copy's settings before those plans, to try a change),
 #      SCHED_PLATFORM_BUILDS (space-separated <engine>/<build>: the builds the allowlist
 #      LLM_SCHEDULER_LOCAL_ENGINES names; their scheduler-machine platform is compared
-#      with this image's llama-server by scheduler-platform-check.sh, read only).
+#      with this image's llama-server by scheduler-platform-check.sh, read only,
+#      the store read through live's API).
 set -u
 IMG=${1:?image}; PROG=${2:?programs root}; SRC=${3:?src tree}
 # absolute, existing folders: they are mounted into containers
@@ -70,7 +71,7 @@ echo "-- /ui/ $(curl -s -o /dev/null -w '%{http_code}' "http://$IP:8080/ui/")"
 echo "-- served UI"; NODE_DOCKER_NET=$NET UI_EXEC=$SRC/scripts/ui-exec.mjs "$HERE/ui-served.sh" "http://$IP:8080" 2>&1 | tail -15
 if [ -n "${SCHED_PLATFORM_BUILDS:-}" ]; then
   read -ra builds <<< "$SCHED_PLATFORM_BUILDS"
-  echo "-- scheduler platform"; "$HERE/scheduler-platform-check.sh" "$IMG" "$ROOT/data/engines" "${builds[@]}" 2>&1 | tail -20
+  echo "-- scheduler platform"; "$HERE/scheduler-platform-check.sh" "$IMG" "$LIVE" "${builds[@]}" 2>&1 | tail -20
 fi
 echo "-- ERROR lines: $(docker logs "$NAME" 2>&1 | grep -c "level=ERROR")"; docker logs "$NAME" 2>&1 | grep -E "level=(ERROR|WARN)" | cut -c1-260 | head -15
 docker rm -f "$FK" "$NAME" >/dev/null; docker network rm "$NET" >/dev/null 2>&1

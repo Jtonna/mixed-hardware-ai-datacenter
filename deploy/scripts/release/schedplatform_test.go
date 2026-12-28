@@ -3,8 +3,10 @@ package releasescripts
 // scheduler-platform-check.sh at each release's readiness: the real script
 // under bash, with real jq and sha256sum and a fake docker whose "image" is a
 // folder (docker cp copies from it, `docker run ... ldd` prints a canned
-// answer). It reports CURRENT only when the platform's files equal the
-// image's llama-server and the libraries it loads from its own folder.
+// answer), and a fake curl that serves the manifest route from a folder: the
+// store is read through the API only. It reports CURRENT only when the
+// platform's files equal the image's llama-server and the libraries it loads
+// from its own folder.
 
 import (
 	"context"
@@ -31,6 +33,28 @@ case "$1" in
 	rm) touch "$FAKE_DIR/removed" ;;
 esac
 exit 0
+`
+
+// schedCurl answers GET <url>/api/pool/engines/<engine>/<build>/manifest
+// from $FAKE_DIR/api/<engine>/<build>.json (404 when absent), as curl -o file -w '%{http_code}'.
+const schedCurl = `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DIR/curl.log"
+out=; url=
+while [ $# -gt 0 ]; do
+	case $1 in
+		-o) out=$2; shift 2 ;;
+		-w|-H) shift 2 ;;
+		-*) shift ;;
+		*) url=$1; shift ;;
+	esac
+done
+case $url in
+	http://sched.test/api/pool/engines/*/manifest) ;;
+	*) exit 7 ;;
+esac
+ref=${url#http://sched.test/api/pool/engines/}; ref=${ref%/manifest}
+if [ -f "$FAKE_DIR/api/$ref.json" ]; then cp "$FAKE_DIR/api/$ref.json" "$out"; printf 200
+else echo '{"error":{"code":404}}' > "$out"; printf 404; fi
 `
 
 const systemLDD = `	linux-vdso.so.1 (0x00007ffc)
@@ -68,12 +92,13 @@ func newSchedFix(t *testing.T) *schedFix {
 		os.MkdirAll(p, 0o755)
 	}
 	write(t, filepath.Join(f.bin, "docker"), schedDocker, 0o755)
+	write(t, filepath.Join(f.bin, "curl"), schedCurl, 0o755)
 	write(t, filepath.Join(f.img, "usr/local/bin/llama-server-rpc"), "server v1\n", 0o755)
 	write(t, filepath.Join(f.fake, "ldd"), systemLDD, 0o644)
 	return f
 }
 
-// build writes engine.json of llama/<b> with the given scheduler-platform
+// build serves the manifest of llama/<b> with the given scheduler-platform
 // files (nil: no such platform). Upper-case sha256 proves the compare
 // ignores case.
 func (f *schedFix) build(b string, files map[string]string) {
@@ -87,7 +112,7 @@ func (f *schedFix) build(b string, files map[string]string) {
 		plats["scheduler-linux-x86_64"] = map[string]any{"files": fs}
 	}
 	j, _ := json.Marshal(map[string]any{"schema": 1, "engine": "llama", "build": b, "runtime": "program", "platforms": plats})
-	write(f.t, filepath.Join(f.store, "llama", b, "engine.json"), string(j), 0o644)
+	write(f.t, filepath.Join(f.fake, "api", "llama", b+".json"), string(j), 0o644)
 }
 
 func (f *schedFix) run(builds ...string) {
@@ -95,7 +120,7 @@ func (f *schedFix) run(builds ...string) {
 	abs, _ := filepath.Abs("scheduler-platform-check.sh")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, f.bash, append([]string{abs, "llm-scheduler:v1", f.store}, builds...)...)
+	cmd := exec.CommandContext(ctx, f.bash, append([]string{abs, "llm-scheduler:v1", "http://sched.test/"}, builds...)...)
 	cmd.Env = append(os.Environ(), "PATH="+f.bin+":"+os.Getenv("PATH"), "FAKE_DIR="+f.fake, "FAKE_IMG="+f.img, "TMPDIR="+f.tmp)
 	out, err := cmd.CombinedOutput()
 	f.out, f.code = string(out), 0
@@ -222,7 +247,7 @@ func TestSchedulerPlatformCheckStatic(t *testing.T) {
 func TestSchedulerPlatformCheckErrors(t *testing.T) {
 	f := newSchedFix(t)
 	f.run("llama/missing")
-	f.want(2, "no "+filepath.Join(f.store, "llama/missing/engine.json"), "VERDICT: ERROR")
+	f.want(2, "GET http://sched.test/api/pool/engines/llama/missing/manifest answered 404", "VERDICT: ERROR")
 	f.done()
 	g := newSchedFix(t)
 	g.build("b", map[string]string{"llama-server": "server v1\n"})

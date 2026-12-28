@@ -1,0 +1,252 @@
+// Package replay re-runs a snapshot's plans offline: a real scheduler and
+// its API over a view of the snapshot's nodes, the snapshot's
+// configuration, and the needs its plans report, with nothing launched.
+// A plan check (POST /api/plan) then answers from exactly the facts the
+// recording saw, so the Go placement must reproduce the recorded plans
+// (the self-check), and a script profile added to the configuration plans
+// against the same facts (the differential).
+package replay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/snapshot"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+)
+
+// Env is a replayed scheduler.
+type Env struct {
+	Cfg   *config.Config
+	Sched *scheduler.Scheduler
+	API   http.Handler
+	stop  func()
+}
+
+// Options change what is replayed.
+type Options struct {
+	// Edit changes the configuration document before it is built (say, a
+	// script profile added for the differential).
+	Edit func(doc *config.Document)
+	// Needs are the base needs by profile; nil takes them from the
+	// recorded plans (need_mib, measured, required_mib).
+	Needs map[string]placer.Need
+	// Projector stands in for llama-fit-params; nil is SplitProjector over
+	// the profiles' needs_mib (the fixtures' rule, see SplitProjector).
+	Projector scheduler.Projector
+}
+
+// New starts a replay of s. Close it when done.
+func New(s *snapshot.Snapshot, o Options) (*Env, error) {
+	doc, err := config.ParseDocument(s.Config)
+	if err != nil {
+		return nil, err
+	}
+	if o.Edit != nil {
+		o.Edit(doc)
+	}
+	cfg, err := config.Build(doc, config.Bootstrap{ModelsDir: "/models"}, config.Options{FileExists: func(string) bool { return true }})
+	if err != nil {
+		return nil, err
+	}
+	needs := o.Needs
+	if needs == nil {
+		if needs, err = NeedsOf(s); err != nil {
+			return nil, err
+		}
+	}
+	at, err := time.Parse(time.RFC3339, s.Source.RecordedAt)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot recorded_at: %w", err)
+	}
+	view := newView(s.Nodes, at)
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	so := scheduler.Options{View: view, Prober: noProber{}, Launcher: noLauncher{}, Logger: quiet,
+		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
+			if n, ok := needs[p.Name]; ok {
+				return scheduler.NeedInfo{Need: n, FileBytes: 1 << 30}, nil
+			}
+			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
+		})}
+	if cfg.AgentsMode() {
+		so.Workers = noWorkers{}
+	}
+	so.Projector = o.Projector
+	if so.Projector == nil {
+		so.Projector = SplitProjector(cfg)
+	}
+	so.LlamaBuild, so.FitParamsBin, so.FitParamsBuild = replayBuild, "llama-fit-params", replayBuild
+	sched, err := scheduler.New(cfg, so)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { sched.Run(ctx); close(done) }()
+	a := api.New(cfg, sched, api.Options{Logger: quiet})
+	e := &Env{Cfg: cfg, Sched: sched, API: a, stop: func() { cancel(); <-done; a.Close() }}
+	if err := e.waitView(len(s.Nodes)); err != nil {
+		e.Close()
+		return nil, err
+	}
+	return e, nil
+}
+
+// Close stops the scheduler.
+func (e *Env) Close() { e.stop() }
+
+// waitView waits until the scheduler's status shows every node, fresh.
+func (e *Env) waitView(n int) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := e.Sched.Status(context.Background())
+		if err == nil && !st.View.Stale && len(st.View.Nodes) == n {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return errors.New("replay: the scheduler never showed the snapshot's nodes")
+}
+
+// Plan is the API's POST /api/plan answer for profile, decoded. A plan
+// check never runs llama-fit-params: a placement not projected yet is
+// "placed before llama.cpp's projection", as on the live scheduler.
+func (e *Env) Plan(profile string) (map[string]any, error) {
+	b, _ := json.Marshal(map[string]string{"model": profile})
+	return e.call("POST", "/api/plan", string(b))
+}
+
+// Status is the API's GET /api/status answer, decoded.
+func (e *Env) Status() (map[string]any, error) { return e.call("GET", "/api/status", "") }
+
+func (e *Env) call(method, path, body string) (map[string]any, error) {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	e.API.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		return nil, fmt.Errorf("%s %s: %d %.300s", method, path, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// NeedsOf is the base need of every recorded plan: need_mib, measured or
+// an estimate whose margin is what required_mib adds.
+func NeedsOf(s *snapshot.Snapshot) (map[string]placer.Need, error) {
+	out := map[string]placer.Need{}
+	for name, raw := range s.Plans {
+		var p struct {
+			NeedMiB     int  `json:"need_mib"`
+			Measured    bool `json:"measured"`
+			RequiredMiB int  `json:"required_mib"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("plan %s: %w", name, err)
+		}
+		if p.Measured || p.NeedMiB == 0 {
+			out[name] = placer.Measured(p.NeedMiB)
+			continue
+		}
+		permille := 0
+		if p.RequiredMiB > p.NeedMiB {
+			permille = (p.RequiredMiB - p.NeedMiB) * 1000 / p.NeedMiB
+		}
+		out[name] = placer.EstimatedMargin(p.NeedMiB, permille)
+	}
+	return out, nil
+}
+
+// ---- the replayed machines ----
+
+// view is a fleet view of fixed nodes, always fresh.
+type view struct {
+	nodes   []core.Node
+	changed chan struct{}
+}
+
+func newView(ns []snapshot.Node, at time.Time) *view {
+	v := &view{changed: make(chan struct{}, 1)}
+	for _, n := range ns {
+		cn := core.Node{ID: core.NodeID(n.ID), Hostname: n.Hostname, Addr: n.Addr, Local: n.Local, Online: n.Online,
+			Priority: n.Priority, TotalMiB: n.TotalMiB, FreeMiB: n.FreeMiB, HeadroomMiB: n.HeadroomMiB,
+			SharedMemory: n.SharedMemory, LinkMBs: n.LinkMBs, Settle: time.Duration(n.SettleMS) * time.Millisecond, FigureAt: at}
+		if n.FreeAvgMiB != nil {
+			cn.FreeAvgMiB, cn.FreeAvgKnown = *n.FreeAvgMiB, true
+		}
+		v.nodes = append(v.nodes, cn)
+	}
+	v.changed <- struct{}{}
+	return v
+}
+
+func (v *view) Nodes() []core.Node       { return append([]core.Node(nil), v.nodes...) }
+func (v *view) Age() time.Duration       { return 0 }
+func (v *view) Connected() bool          { return true }
+func (v *view) LastReconnect() time.Time { return time.Time{} }
+func (v *view) Changed() <-chan struct{} { return v.changed }
+func (v *view) FetchNode(_ context.Context, id core.NodeID) (core.Node, error) {
+	for _, n := range v.nodes {
+		if n.ID == id {
+			return n, nil
+		}
+	}
+	return core.Node{}, fmt.Errorf("replay: no node %s", id)
+}
+
+// Resolve: an id, else the host name of exactly one node (the pool's rule).
+func (v *view) Resolve(name string) (core.NodeID, error) {
+	var found []core.NodeID
+	for _, n := range v.nodes {
+		if string(n.ID) == name {
+			return n.ID, nil
+		}
+		if strings.EqualFold(n.Hostname, name) {
+			found = append(found, n.ID)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	return "", fmt.Errorf("replay: %q names %d nodes", name, len(found))
+}
+
+// Nothing is ever started: a replay only plans.
+var errNoLaunch = errors.New("replay: nothing is launched")
+
+type noProber struct{}
+
+func (noProber) Probe(context.Context, string) (instance.ProbeResult, error) {
+	return instance.ProbeResult{}, errNoLaunch
+}
+
+type noLauncher struct{}
+
+func (noLauncher) Start(instance.StartSpec) (instance.Child, error) { return nil, errNoLaunch }
+
+type noWorkers struct{}
+
+func (noWorkers) Launch(context.Context, scheduler.WorkerLaunchSpec, func(scheduler.WorkerReport)) scheduler.WorkerResult {
+	return scheduler.WorkerResult{Reason: "replay", Message: errNoLaunch.Error()}
+}
+func (noWorkers) Stop(uint64, []core.NodeID) {}
+func (noWorkers) ForceNode(core.NodeID)      {}
+func (noWorkers) LoadDone(uint64)            {}

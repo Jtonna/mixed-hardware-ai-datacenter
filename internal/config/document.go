@@ -38,8 +38,11 @@ type Document struct {
 	Fleet         map[string]any              `json:"fleet"`
 	// EngineSettings is engine_settings (enginesettings.go). A document
 	// stored before the section existed has none, which is the same as an
-	// empty section.
-	EngineSettings map[string]map[string]any `json:"engine_settings"`
+	// empty section. An empty section is not written (omitempty), so a
+	// configuration that uses none is stored and exported exactly as before
+	// the section existed, and an older image takes it without an unknown
+	// field (docs/script-profiles.md, "Going back").
+	EngineSettings map[string]map[string]any `json:"engine_settings,omitempty"`
 }
 
 // NewDocument is an empty configuration: the defaults, no profiles, no tiers.

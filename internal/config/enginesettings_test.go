@@ -67,6 +67,46 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+// A document without engine settings is written (stored, cloned, exported)
+// byte for byte as before the section existed, so an older image reads it
+// with no unknown field; a document that has them writes the section
+// (pre-review finding 3). preR3Document is Document as it was at dad38bb.
+func TestEngineSettingsUnusedNotWritten(t *testing.T) {
+	type preR3Document struct {
+		Settings      map[string]any              `json:"settings"`
+		Tiers         []TierSpec                  `json:"tiers"`
+		Profiles      map[string]*ProfileSpec     `json:"profiles"`
+		ExcludeNodes  []string                    `json:"exclude_nodes"`
+		NoAutoNodes   []string                    `json:"no_auto_nodes"`
+		NodeOverrides map[string]NodeOverrideSpec `json:"node_overrides"`
+		Recovery      map[string]any              `json:"recovery"`
+		Fleet         map[string]any              `json:"fleet"`
+	}
+	empty, _ := json.Marshal(NewDocument())
+	if want := `{"settings":{},"tiers":[],"profiles":{},"exclude_nodes":[],"no_auto_nodes":[],"node_overrides":{},"recovery":{},"fleet":{}}`; string(empty) != want {
+		t.Fatalf("empty document\n got %s\nwant %s", empty, want)
+	}
+	doc, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "ps5-*"}, "priority": 1, "link_mb_s": 11}],
+		"profiles": {"m": {"model": "m.gguf", "ctx": 4096}}, "exclude_nodes": ["x"], "fleet": {}, "engine_settings": {}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*Document{doc, doc.Clone()} {
+		got, _ := json.Marshal(d)
+		old, _ := json.Marshal(preR3Document{d.Settings, d.Tiers, d.Profiles, d.ExcludeNodes, d.NoAutoNodes, d.NodeOverrides, d.Recovery, d.Fleet})
+		if string(got) != string(old) {
+			t.Fatalf("a document without engine settings\n got %s\nwant %s", got, old)
+		}
+		if _, unknown, err := ParseStoredDocument(got); err != nil || len(unknown) != 0 || d.EngineSettings == nil {
+			t.Fatalf("stored parse: unknown %v, %v; in memory %#v", unknown, err, d.EngineSettings)
+		}
+	}
+	doc.EngineSettings["llama"] = map[string]any{"ctx_checkpoints": 8}
+	if got, _ := json.Marshal(doc); !strings.Contains(string(got), `"engine_settings":{"llama":{"ctx_checkpoints":8}}`) {
+		t.Fatalf("a document with engine settings does not write them: %s", got)
+	}
+}
+
 // Validation is of the shape only: engine names, key spelling, scalar
 // values. Any key is allowed (the core never interprets one).
 func TestEngineSettingsValidation(t *testing.T) {

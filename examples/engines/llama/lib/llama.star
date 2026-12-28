@@ -28,8 +28,10 @@
 # hosted_roles calls fail() with the error.
 #
 # cluster_settings(defaults) is cl for a script: engine_settings("llama")
-# over the script's own table, key by key. remote_shares and load_timeout_s
-# port the Go load timeout (instance/timeout.go) for a ready_timeout_s.
+# over the script's own table, key by key. remote_shares, model_bytes and
+# load_timeout_s port the Go load timeout (instance/timeout.go, with the
+# model's size from scheduler/deps.go) for a ready_timeout_s; shard_names
+# ports gguf.ShardPaths, the naming rule of a model stored as several files.
 #
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
@@ -212,16 +214,64 @@ def remote_shares(prof, pl, link_mbs):
         links.append(link_mbs.get(n["id"], 0))
     return shares, links
 
-def load_timeout_s(file_mib, shares, link_mbs):
+def _digits(s):
+    """s is made of ASCII digits only (RE2's \\d), and is not empty."""
+    if s == "":
+        return False
+    for c in s.elems():
+        if c < "0" or c > "9":
+            return False
+    return True
+
+def _pad5(n):
+    s = str(n)
+    return "0" * (5 - len(s)) + s
+
+def shard_names(rel):
+    """gguf.ShardPaths on a catalog path: every file of the model rel names.
+    A file named <base>-<5 digits>-of-<5 digits>.gguf is shard i of a model
+    of that many files (1 to 999), whatever its own index: all of them are
+    returned, <base>-00001-of-<count>.gguf to the last, the count spelt as
+    in rel. Any other name (a line break in <base> too: Go's . does not
+    match one), or a count outside 1 to 999, is the file alone."""
+    i = rel.rfind("/")
+    d, name = rel[:i + 1], rel[i + 1:]
+    tail = len("-00000-of-00000.gguf")
+    if len(name) < tail or not name.endswith(".gguf"):
+        return [rel]
+    base, t = name[:len(name) - tail], name[len(name) - tail:]
+    idx, count = t[1:6], t[10:15]
+    if t[0] != "-" or t[6:10] != "-of-" or not _digits(idx) or not _digits(count) or "\n" in base:
+        return [rel]
+    n = int(count)
+    if n < 1 or n > 999:
+        return [rel]
+    return [d + base + "-" + _pad5(k) + "-of-" + count + ".gguf" for k in range(1, n + 1)]
+
+def model_bytes(model):
+    """The model's size in bytes as the Go path counts it for the load
+    timeout (scheduler/deps.go compute, FileBytes): the sum over every file
+    of shard_names(model.rel) that the catalog has (files.stat; a missing
+    one adds nothing), and never less than the named file itself
+    (model.size_bytes, model from files.path). The other shards are only
+    stat'ed: they do not join the plan's files."""
+    total = 0
+    for rel in shard_names(model.rel):
+        st = files.stat(rel)
+        if st != None:
+            total += st.size_bytes
+    return max(total, model.size_bytes)
+
+def load_timeout_s(file_bytes, shares, link_mbs):
     """LoadTimeoutFor (instance/timeout.go) in whole seconds, rounded up:
     120 s + 2 x the sum over the nodes of file bytes x share / link bytes
-    per second. file_mib is the model's size in MiB (files.path(...).size_mib);
+    per second. file_bytes is the model's size in bytes (model_bytes);
     shares and link_mbs are the lists remote_shares returns (MB = 10^6
     bytes). A node whose link speed is unknown (0) or whose share is 0
     adds nothing. Rounding up keeps it no shorter than Go's timeout."""
     if len(shares) != len(link_mbs):
         fail("load_timeout_s: %d shares but %d link speeds" % (len(shares), len(link_mbs)))
-    file_bytes = float(file_mib * 1048576)
+    file_bytes = float(file_bytes)
     secs = 0.0
     for i in range(len(shares)):
         f = float(shares[i])

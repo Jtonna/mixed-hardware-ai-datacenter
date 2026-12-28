@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.starlark.net/starlark"
+	"go.starlark.net/starlarkstruct"
 	"go.starlark.net/syntax"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
@@ -333,6 +334,7 @@ func loadLib(t *testing.T) (starlark.StringDict, *starlark.Thread) {
 		"MODELS": starlark.String("{models}"), "KEY": starlark.String("{key}"), "ENGINE_DIR": starlark.String("{engine_dir}"),
 		"fail": unused("fail"), "role": unused("role"), "addr": unused("addr"), "mem": unused("mem"),
 		"engine": unused("engine"), "probe": unused("probe"), "plan": unused("plan"), "engine_settings": unused("engine_settings"),
+		"files": starlarkstruct.FromStringDict(starlark.String("files"), starlark.StringDict{"path": unused("files.path"), "stat": unused("files.stat")}),
 	}
 	th := &starlark.Thread{Name: "lib", Print: func(*starlark.Thread, string) {}}
 	g, err := starlark.ExecFileOptions(dialect, th, "@llama//llama.star", src, pre)

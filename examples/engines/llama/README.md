@@ -132,7 +132,12 @@ profiles:
 - **`ready_timeout_s`.** Optional. Left out, the twin's timeout is the Go
   path's for its node: `load_timeout_s`, 120 s plus twice the model's
   transfer time over the node's `link_mbs` (its tier's `link_mb_s`; 0,
-  unknown, adds nothing), rounded up to a whole second. Given, it wins.
+  unknown, adds nothing), rounded up to a whole second. The model's size
+  is `model_bytes`: exact bytes, and for a model stored as several shard
+  files (`<base>-00001-of-0000N.gguf`, the library's `shard_names`, a port
+  of `gguf.ShardPaths`) every shard the catalog has, as Go counts it. The
+  other shards are only looked at (`files.stat`): the plan's files stay
+  the one named file, as the Go path sends one model path. Given, it wins.
 
 **Moving a live twin's settings.** A twin made before engine settings has
 its cluster settings edited into its copy of `CL` and a `ready_timeout_s`
@@ -182,7 +187,12 @@ handles it.
   over the golden fixture, `testdata/profiles.json` and many placements.
 - `timeout_diff_test.go`: `remote_shares` and `load_timeout_s` against
   `instance.RemoteShares` and `LoadTimeoutFor` on every golden placement,
-  several link speeds and model sizes.
+  several link speeds and model sizes in bytes (whole MiB and not).
+- `shard_diff_test.go`: `shard_names` against `gguf.ShardPaths`, and
+  `model_bytes` and single.star's timeout against the Go path's FileBytes
+  and timeout on real models folders, sharded and not, a shard missing.
+  Out of it: a folder named like a shard, or a shard that links out of the
+  models folder, which Go counts and the catalog does not show.
 - `single_settings_test.go`, `single_golden_test.go`: the twin with its
   settings in `engine_settings.llama` renders what Go renders, its default
   timeout is Go's, and the committed script plans as before

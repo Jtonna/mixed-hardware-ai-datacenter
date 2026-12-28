@@ -26,16 +26,24 @@
 #
 # Functions that can fail return (value, error) with error "" on success;
 # hosted_roles calls fail() with the error.
+#
+# The file has two parts. Part 1 is what a script can use today:
+# hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
+# and what they call (the split, the profile's arguments, the flag
+# helpers). Part 2 holds the rest of the Go code's ports (llama on the
+# scheduler's own machine, memory projections), which no script role can
+# use yet; it is kept, and tested, for the next steps.
 
 LOG_VERBOSITY = 4
 SPLIT_STEPS = 32
-FIT_PRINT_ARGS = ["--fit-print", "json"]
 
 CTX_CHECKPOINTS = "--ctx-checkpoints"
 CACHE_RAM = "--cache-ram"
 CHECKPOINT_NEAR_MIN_STEP = "--checkpoint-near-min-step"
 CTX_CHECKPOINTS_DEVICE = "--ctx-checkpoints-device"
 MAX_CTX_CHECKPOINTS = 1024
+
+RPC_FILE_LOAD_ENV = "LLAMA_RPC_FILE_LOAD"
 
 _SPELLINGS = {
     "-ctxcp": CTX_CHECKPOINTS,
@@ -45,299 +53,114 @@ _SPELLINGS = {
     "--cache-ram": CACHE_RAM,
 }
 
-# llamaflags serverOnly: flag -> takes a value
-_SERVER_ONLY = {
-    "--jinja": False, "--no-jinja": False,
-    "-lv": True, "--verbosity": True, "--log-verbosity": True,
-    "-ctxcp": True, "--ctx-checkpoints": True, "--swa-checkpoints": True,
-    "-cram": True, "--cache-ram": True,
-    CHECKPOINT_NEAR_MIN_STEP: True, CTX_CHECKPOINTS_DEVICE: True,
-    "--chat-template": True, "--chat-template-file": True, "--chat-template-kwargs": True,
-    "--reasoning-format": True, "--reasoning-budget": True,
-    "-a": True, "--alias": True,
-    "--host": True, "--port": True, "--path": True, "--api-prefix": True,
-    "--api-key": True, "--api-key-file": True,
-    "--ssl-key-file": True, "--ssl-cert-file": True,
-    "-to": True, "--timeout": True, "--threads-http": True,
-    "--metrics": False, "--slots": False, "--no-slots": False, "--props": False,
-    "--webui": False, "--no-webui": False,
-    "--slot-save-path": True, "--cache-reuse": True,
-    "-sps": True, "--slot-prompt-similarity": True,
-    "--log-file": True,
-}
-
-_OTHER_MODEL_FILE = [
-    "-mm", "--mmproj", "-mmu", "--mmproj-url",
-    "-md", "--model-draft", "--spec-draft-model",
-    "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf",
-    "--fim-qwen-7b-spec", "--fim-qwen-14b-spec",
-    "--lora", "--lora-scaled", "--control-vector", "--control-vector-scaled",
-    "-mv", "--model-vocoder", "-hfv", "--hf-repo-v",
-]
-
-_FIT_FLAGS = ["-fit", "--fit", "-fitp", "--fit-print", "-fitt", "--fit-target", "-fitc", "--fit-ctx"]
-
 _DIGITS = "0123456789"
 _INT64_MAX = 9223372036854775807
 
-# ---- small helpers ----
+# ======================================================================
+# Part 1: a host and its RPC workers on nodes. This is what a script uses
+# today: hosted_roles and everything it calls.
+# ======================================================================
 
-def atoi(s):
-    """strconv.Atoi on a 64-bit platform: (value, True) or (0, False)."""
-    if s == "":
-        return (0, False)
-    neg = False
-    body = s
-    if s[0] == "+" or s[0] == "-":
-        neg = s[0] == "-"
-        body = s[1:]
-    if body == "":
-        return (0, False)
-    v = 0
-    for c in body.elems():
-        d = _DIGITS.find(c)
-        if d < 0:
-            return (0, False)
-        v = v * 10 + d
-    if neg:
-        if v > _INT64_MAX + 1:
-            return (0, False)
-        return (-v, True)
-    if v > _INT64_MAX:
-        return (0, False)
-    return (v, True)
+# ---- a host and its RPC workers on nodes (a host launch, phase 6) ----
 
-def _opt(d, k, default):
-    v = d.get(k)
-    if v == None:
-        return default
-    return v
+def host_device_last(prof, cl, pl, n_layer):
+    """Whether the host's own device is named last (deviceorder.go
+    outputHostOf with an agent that can): wanted, a split, and the host's
+    share above 1/(n_layer+1). n_layer None: the layer count could not be
+    read (the old order is kept); 0: not known, no share check."""
+    nodes = pl["nodes"]
+    if _opt(prof, "kind", "llama") != "llama" or len(nodes) < 2:
+        return False
+    if not want_host_device_last(prof, _opt(cl, "host_device_first", False)):
+        return False
+    fr = split_fractions(prof, pl)
+    if fr[0] <= 0:
+        return False
+    if n_layer == None:
+        return False
+    if n_layer <= 0:
+        return True
+    return fr[0] > 1 / (n_layer + 1)
 
-def permute(v, order):
-    """engine.Permute: v in the order order gives; v unchanged when the lengths differ."""
-    if len(v) != len(order):
-        return v
-    return [v[j] for j in order]
+def host_devices(own, workers, split, last):
+    """agent hostDevices: (--device list, --tensor-split values, error)."""
+    if len(split) != workers + 1:
+        return (None, None, "tensor_split needs %d entries (host first), got %d" % (workers + 1, len(split)))
+    rpc = ["RPC" + str(i) for i in range(workers)]
+    if not last:
+        return ([own] + rpc, split, "")
+    return (rpc + [own], split[1:] + [split[0]], "")
 
-def fmt_float(f):
-    """strconv.FormatFloat(f, 'f', -1, 64) for a finite float."""
-    s = str(float(f))
-    if "e" in s:
-        mant, _, ex = s.partition("e")
-        neg = mant.startswith("-")
-        if neg:
-            mant = mant[1:]
-        e, _ = atoi(ex)
-        whole, _, frac = mant.partition(".")
-        digits = whole + frac
-        point = len(whole) + e  # digits before the point
-        if point <= 0:
-            out = "0." + "0" * (-point) + digits
-        elif point >= len(digits):
-            out = digits + "0" * (point - len(digits))
-        else:
-            out = digits[:point] + "." + digits[point:]
-        if "." in out:
-            out = out.rstrip("0").rstrip(".")
-        if neg:
-            out = "-" + out
-        return out
-    if s.endswith(".0"):
-        s = s[:-2]
-    if s == "-0":
-        s = "0"
-    return s
-
-# ---- modelpath ----
-
-def _is_letter(c):
-    return ("a" <= c and c <= "z") or ("A" <= c and c <= "Z")
-
-def model_path_check(model):
-    """modelpath.Check: "" or the problem."""
-    if model == "":
-        return "no model file named"
-    if "\x00" in model:
-        return "the model path has a NUL byte"
-    if len(model) >= 2 and model[1] == ":" and _is_letter(model[0]):
-        return "model path %r names a drive: name a file relative to models_dir" % model
-    if "\\" in model:
-        return "model path %r has a backslash: use forward slashes" % model
-    if model.startswith("/"):
-        return "model path %r is absolute: name a file relative to models_dir" % model
-    for part in model.split("/"):
-        if part == "":
-            return "model path %r has an empty part" % model
-        if part == "..":
-            return "model path %r has a \"..\" part: it would leave models_dir" % model
-        if part.startswith("."):
-            return "model path %r has a part that starts with a dot (%r): the dot-folders of models_dir are not for profiles" % (model, part)
-    return ""
-
-def model_path_join(dir, model):
-    """modelpath.Join: (path, error)."""
-    err = model_path_check(model)
-    if err:
-        return ("", err)
-    if dir == "":
-        return (model, "")
-    if "\\" in dir and "/" not in dir:
-        return (dir.rstrip("\\") + "\\" + model.replace("/", "\\"), "")
-    return (dir.rstrip("/\\") + "/" + model, "")
-
-# ---- llamaflags ----
-
-def _flag_of(arg):
-    name, sep, _ = arg.partition("=")
-    if name.startswith("--"):
-        name = name.replace("_", "-")
-    return (_SPELLINGS.get(name, ""), sep != "")
-
-def parse_host_memory(args):
-    """llamaflags.Parse without the problem texts: the profile's own
-    --ctx-checkpoints and --cache-ram."""
-    h = {"ctx": 0, "has_ctx": False, "cache": 0, "has_cache": False}
-    seen = {}
-    skip = False
-    for i in range(len(args)):
-        if skip:
-            skip = False
-            continue
-        a = args[i]
-        if not a.startswith("-"):
-            continue
-        flag, eq = _flag_of(a)
-        if flag == "":
-            continue
-        if eq:
-            continue
-        if i + 1 >= len(args):
-            continue
-        raw = args[i + 1]
-        skip = True
-        if flag in seen:
-            if flag == CTX_CHECKPOINTS:
-                h["ctx"], h["has_ctx"] = 0, False
-            else:
-                h["cache"], h["has_cache"] = 0, False
-            continue
-        seen[flag] = a
-        v, ok = atoi(raw)
-        if not ok or v < 0:
-            continue
-        if flag == CTX_CHECKPOINTS and v > MAX_CTX_CHECKPOINTS:
-            continue
-        if flag == CTX_CHECKPOINTS:
-            h["ctx"], h["has_ctx"] = v, True
-        else:
-            h["cache"], h["has_cache"] = v, True
-    return h
-
-def strip_host_memory(args):
-    """llamaflags.Strip: args without --ctx-checkpoints and --cache-ram (any spelling) and their values."""
-    out = []
-    skip = False
-    for i in range(len(args)):
-        if skip:
-            skip = False
-            continue
-        a = args[i]
-        if a.startswith("-"):
-            flag, eq = _flag_of(a)
-            if flag != "":
-                if not eq and i + 1 < len(args):
-                    _, ok = atoi(args[i + 1])
-                    if ok or not args[i + 1].startswith("-"):
-                        skip = True
-                continue
-        out.append(a)
-    return out
-
-def _spelling(arg):
-    name, _, _ = arg.partition("=")
-    if name.startswith("--"):
-        name = name.replace("_", "-")
-    return name
-
-def strip_server_only(args):
-    """llamaflags.StripServerOnly."""
-    out = []
-    skip = False
-    for i in range(len(args)):
-        if skip:
-            skip = False
-            continue
-        a = args[i]
-        if a.startswith("-"):
-            s = _spelling(a)
-            if s in _SERVER_ONLY:
-                if _SERVER_ONLY[s] and "=" not in a and i + 1 < len(args):
-                    skip = True
-                continue
-        out.append(a)
-    return out
-
-def _first_of(args, names):
-    for a in args:
-        if not a.startswith("-"):
-            continue
-        if _spelling(a) in names:
-            return a
-    return ""
-
-def other_model_file(args):
-    return _first_of(args, _OTHER_MODEL_FILE)
-
-def fit_flag(args):
-    return _first_of(args, _FIT_FLAGS)
-
-# ---- the profile's part of a command line (args.go) ----
-
-def want_host_device_last(prof, setting_first):
-    return not setting_first and not _opt(prof, "host_device_first", False)
-
-def checkpoint_args(cl, prof):
-    extra = _opt(prof, "extra_args", [])
-    args = []
-    near = _opt(cl, "checkpoint_near_min_step", 0)
-    dev = _opt(cl, "ctx_checkpoints_device", 0)
-    if near > 0 and CHECKPOINT_NEAR_MIN_STEP not in extra:
-        args += [CHECKPOINT_NEAR_MIN_STEP, str(near)]
-    if dev > 0 and CTX_CHECKPOINTS_DEVICE not in extra:
-        args += [CTX_CHECKPOINTS_DEVICE, str(dev)]
+def worker_args(cl):
+    """An rpc-server worker on a node: the agent's worker launch."""
+    args = ["--host", BIND, "--port", PORT]
+    if _opt(cl, "worker_model_dir", False):
+        args += ["--model-dir", MODELS]
     return args
 
-def host_memory_args(cache_ram_mib, ctx_checkpoints):
-    return [CACHE_RAM, str(cache_ram_mib), CTX_CHECKPOINTS, str(ctx_checkpoints)]
+def host_args(prof, cl, pl, model, own_device, worker_addrs, n_layer = 0):
+    """(args, env, error) of llama-server hosting on pl's first node, its
+    workers at worker_addrs (pl's other nodes, in order)."""
+    parallel = max(_opt(prof, "parallel", 0), 1)
+    args = ["--host", BIND, "--port", PORT, "-m", model,
+            "-c", str(_opt(prof, "ctx", 0) * parallel), "--parallel", str(parallel)]
+    if len(worker_addrs) > 0:
+        fr = split_fractions(prof, pl)
+        split = [fmt_float(f) for f in fr]
+        if own_device == "":
+            return (None, None, "no device of this node is known, so the host cannot name its own device first")
+        devs, ts, err = host_devices(own_device, len(worker_addrs), split, host_device_last(prof, cl, pl, n_layer))
+        if err:
+            return (None, None, err)
+        args += ["--rpc", ",".join(worker_addrs), "--device", ",".join(devs), "--tensor-split", ",".join(ts)]
+    args += ["--api-key-file", KEYFILE]
+    args += host_launch_args(prof, cl)
+    mode = "0"
+    if _opt(cl, "worker_model_dir", False):
+        mode = "required"
+    return (args, {RPC_FILE_LOAD_ENV: mode}, "")
 
-def _profile_host_memory(prof, cache_ram_mib, ctx_checkpoints):
-    h = parse_host_memory(_opt(prof, "extra_args", []))
-    if h["has_cache"]:
-        cache_ram_mib = h["cache"]
-    if h["has_ctx"]:
-        ctx_checkpoints = h["ctx"]
-    return (cache_ram_mib, ctx_checkpoints)
+def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, server = "llama-server", worker = "rpc-server"):
+    """The roles of prof placed on pl with its host on pl's first node: the
+    host (serves) and one rpc-server worker per other node, named w1, w2,
+    ... in placement order. model is files.path(prof["model"]). needs maps
+    a node id to its mem(); a node without one gets mem()."""
+    nodes = pl["nodes"]
+    if len(nodes) == 0:
+        fail("instance: placement has no nodes")
+    roles = []
+    addrs = []
+    for i in range(1, len(nodes)):
+        name = "w%d" % i
+        n = nodes[i]
+        roles.append(role(fleet.node(n["id"]), eng, program = worker, name = name,
+                          args = worker_args(cl), needs = needs.get(n["id"], mem())))
+        addrs.append(addr(name))
+    hn = fleet.node(nodes[0]["id"])
+    own = ""
+    if len(hn.devices) > 0:
+        own = hn.devices[0].name
+    args, env, err = host_args(prof, cl, pl, model, own, addrs, n_layer)
+    if err:
+        fail(err)
+    host = role(hn, eng, program = server, name = "host", serves = True, args = args, env = env,
+                needs = needs.get(nodes[0]["id"], mem()))
+    return [host] + roles
 
-def _profile_head(cache_ram_mib, ctx_checkpoints):
-    return ["--jinja"] + host_memory_args(cache_ram_mib, ctx_checkpoints) + ["-lv", str(LOG_VERBOSITY)]
-
-def _profile_tail(prof):
-    args = []
-    kv = _opt(prof, "kv_quant", "")
-    if kv != "" and kv != "f16":
-        args += ["-ctk", kv, "-ctv", kv]
-    if _opt(prof, "flash_attn", False):
-        args += ["--flash-attn", "on"]
-    return args + strip_host_memory(_opt(prof, "extra_args", []))
-
-def host_launch_args(prof, cl):
-    """HostLaunchArgs: the engine's part of a host launch on a node."""
-    cache, ck = _profile_host_memory(prof, _opt(cl, "node_host_cache_ram_mib", 0), _opt(cl, "ctx_checkpoints", 0))
-    args = ["--n-gpu-layers", "999", "--fit", "off"] + _profile_head(cache, ck)
-    args += checkpoint_args(cl, prof)
-    if _opt(cl, "host_no_mmap", False):
-        args.append("--no-mmap")
-    return args + _profile_tail(prof)
+def placement_from_fleet(fleet, eng, count, host_reserve_mib = 0):
+    """A simple placement for a profile script that chooses its own nodes:
+    the first count nodes that can run eng, in the placer's order, weighed
+    by their free device memory with ours evicted, host first. This is NOT
+    the scheduler's placer (no fit search, no tiers, no steady split)."""
+    nodes = fleet.nodes(can_run = eng)
+    if len(nodes) < count:
+        fail("need %d nodes that can run %s, have %d" % (count, eng.name, len(nodes)))
+    chosen = nodes[:count]
+    return {
+        "nodes": [{"id": n.id, "budget_mib": n.free_device_mib_if_evicted} for n in chosen],
+        "host": chosen[0].id,
+        "host_reserve_mib": host_reserve_mib,
+    }
 
 # ---- the split (args.go splitWeights, QuantizeSplit; split.go) ----
 #
@@ -454,9 +277,324 @@ def split_fractions(prof, pl):
         total += v
     return [w[i] / total for i in range(n)]
 
+# ---- the profile's part of a command line (args.go) ----
+
+def want_host_device_last(prof, setting_first):
+    """WantHostDeviceLast: whether the host's device should go last, as
+    neither the cluster setting (setting_first) nor the profile puts it
+    first."""
+    return not setting_first and not _opt(prof, "host_device_first", False)
+
+def checkpoint_args(cl, prof):
+    """CheckpointArgs: --checkpoint-near-min-step and
+    --ctx-checkpoints-device from the cluster settings, each unless the
+    profile's extra_args set it."""
+    extra = _opt(prof, "extra_args", [])
+    args = []
+    near = _opt(cl, "checkpoint_near_min_step", 0)
+    dev = _opt(cl, "ctx_checkpoints_device", 0)
+    if near > 0 and CHECKPOINT_NEAR_MIN_STEP not in extra:
+        args += [CHECKPOINT_NEAR_MIN_STEP, str(near)]
+    if dev > 0 and CTX_CHECKPOINTS_DEVICE not in extra:
+        args += [CTX_CHECKPOINTS_DEVICE, str(dev)]
+    return args
+
+def host_memory_args(cache_ram_mib, ctx_checkpoints):
+    """HostMemoryArgs: --cache-ram and --ctx-checkpoints with these values."""
+    return [CACHE_RAM, str(cache_ram_mib), CTX_CHECKPOINTS, str(ctx_checkpoints)]
+
+def _profile_host_memory(prof, cache_ram_mib, ctx_checkpoints):
+    h = parse_host_memory(_opt(prof, "extra_args", []))
+    if h["has_cache"]:
+        cache_ram_mib = h["cache"]
+    if h["has_ctx"]:
+        ctx_checkpoints = h["ctx"]
+    return (cache_ram_mib, ctx_checkpoints)
+
+def _profile_head(cache_ram_mib, ctx_checkpoints):
+    return ["--jinja"] + host_memory_args(cache_ram_mib, ctx_checkpoints) + ["-lv", str(LOG_VERBOSITY)]
+
+def _profile_tail(prof):
+    args = []
+    kv = _opt(prof, "kv_quant", "")
+    if kv != "" and kv != "f16":
+        args += ["-ctk", kv, "-ctv", kv]
+    if _opt(prof, "flash_attn", False):
+        args += ["--flash-attn", "on"]
+    return args + strip_host_memory(_opt(prof, "extra_args", []))
+
+def host_launch_args(prof, cl):
+    """HostLaunchArgs: the engine's part of a host launch on a node."""
+    cache, ck = _profile_host_memory(prof, _opt(cl, "node_host_cache_ram_mib", 0), _opt(cl, "ctx_checkpoints", 0))
+    args = ["--n-gpu-layers", "999", "--fit", "off"] + _profile_head(cache, ck)
+    args += checkpoint_args(cl, prof)
+    if _opt(cl, "host_no_mmap", False):
+        args.append("--no-mmap")
+    return args + _profile_tail(prof)
+
+# ---- llamaflags ----
+
+def _flag_of(arg):
+    name, sep, _ = arg.partition("=")
+    if name.startswith("--"):
+        name = name.replace("_", "-")
+    return (_SPELLINGS.get(name, ""), sep != "")
+
+def parse_host_memory(args):
+    """llamaflags.Parse without the problem texts: the profile's own
+    --ctx-checkpoints and --cache-ram."""
+    h = {"ctx": 0, "has_ctx": False, "cache": 0, "has_cache": False}
+    seen = {}
+    skip = False
+    for i in range(len(args)):
+        if skip:
+            skip = False
+            continue
+        a = args[i]
+        if not a.startswith("-"):
+            continue
+        flag, eq = _flag_of(a)
+        if flag == "":
+            continue
+        if eq:
+            continue
+        if i + 1 >= len(args):
+            continue
+        raw = args[i + 1]
+        skip = True
+        if flag in seen:
+            if flag == CTX_CHECKPOINTS:
+                h["ctx"], h["has_ctx"] = 0, False
+            else:
+                h["cache"], h["has_cache"] = 0, False
+            continue
+        seen[flag] = a
+        v, ok = atoi(raw)
+        if not ok or v < 0:
+            continue
+        if flag == CTX_CHECKPOINTS and v > MAX_CTX_CHECKPOINTS:
+            continue
+        if flag == CTX_CHECKPOINTS:
+            h["ctx"], h["has_ctx"] = v, True
+        else:
+            h["cache"], h["has_cache"] = v, True
+    return h
+
+def strip_host_memory(args):
+    """llamaflags.Strip: args without --ctx-checkpoints and --cache-ram (any spelling) and their values."""
+    out = []
+    skip = False
+    for i in range(len(args)):
+        if skip:
+            skip = False
+            continue
+        a = args[i]
+        if a.startswith("-"):
+            flag, eq = _flag_of(a)
+            if flag != "":
+                if not eq and i + 1 < len(args):
+                    _, ok = atoi(args[i + 1])
+                    if ok or not args[i + 1].startswith("-"):
+                        skip = True
+                continue
+        out.append(a)
+    return out
+
+# ---- small helpers ----
+
+def atoi(s):
+    """strconv.Atoi on a 64-bit platform: (value, True) or (0, False)."""
+    if s == "":
+        return (0, False)
+    neg = False
+    body = s
+    if s[0] == "+" or s[0] == "-":
+        neg = s[0] == "-"
+        body = s[1:]
+    if body == "":
+        return (0, False)
+    v = 0
+    for c in body.elems():
+        d = _DIGITS.find(c)
+        if d < 0:
+            return (0, False)
+        v = v * 10 + d
+    if neg:
+        if v > _INT64_MAX + 1:
+            return (0, False)
+        return (-v, True)
+    if v > _INT64_MAX:
+        return (0, False)
+    return (v, True)
+
+def _opt(d, k, default):
+    v = d.get(k)
+    if v == None:
+        return default
+    return v
+
+def fmt_float(f):
+    """strconv.FormatFloat(f, 'f', -1, 64) for a finite float."""
+    s = str(float(f))
+    if "e" in s:
+        mant, _, ex = s.partition("e")
+        neg = mant.startswith("-")
+        if neg:
+            mant = mant[1:]
+        e, _ = atoi(ex)
+        whole, _, frac = mant.partition(".")
+        digits = whole + frac
+        point = len(whole) + e  # digits before the point
+        if point <= 0:
+            out = "0." + "0" * (-point) + digits
+        elif point >= len(digits):
+            out = digits + "0" * (point - len(digits))
+        else:
+            out = digits[:point] + "." + digits[point:]
+        if "." in out:
+            out = out.rstrip("0").rstrip(".")
+        if neg:
+            out = "-" + out
+        return out
+    if s.endswith(".0"):
+        s = s[:-2]
+    if s == "-0":
+        s = "0"
+    return s
+
+# ======================================================================
+# Part 2: not used by hosted_roles. llama-server on the scheduler's own
+# machine (BuildArgs) and memory projections (llama-fit-params). No script
+# role runs there today; these are tested ports of the Go code, kept for
+# the next steps of moving the llama logic into this library.
+# ======================================================================
+
+FIT_PRINT_ARGS = ["--fit-print", "json"]
+
+# llamaflags serverOnly: flag -> takes a value
+_SERVER_ONLY = {
+    "--jinja": False, "--no-jinja": False,
+    "-lv": True, "--verbosity": True, "--log-verbosity": True,
+    "-ctxcp": True, "--ctx-checkpoints": True, "--swa-checkpoints": True,
+    "-cram": True, "--cache-ram": True,
+    CHECKPOINT_NEAR_MIN_STEP: True, CTX_CHECKPOINTS_DEVICE: True,
+    "--chat-template": True, "--chat-template-file": True, "--chat-template-kwargs": True,
+    "--reasoning-format": True, "--reasoning-budget": True,
+    "-a": True, "--alias": True,
+    "--host": True, "--port": True, "--path": True, "--api-prefix": True,
+    "--api-key": True, "--api-key-file": True,
+    "--ssl-key-file": True, "--ssl-cert-file": True,
+    "-to": True, "--timeout": True, "--threads-http": True,
+    "--metrics": False, "--slots": False, "--no-slots": False, "--props": False,
+    "--webui": False, "--no-webui": False,
+    "--slot-save-path": True, "--cache-reuse": True,
+    "-sps": True, "--slot-prompt-similarity": True,
+    "--log-file": True,
+}
+
+_OTHER_MODEL_FILE = [
+    "-mm", "--mmproj", "-mmu", "--mmproj-url",
+    "-md", "--model-draft", "--spec-draft-model",
+    "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf",
+    "--fim-qwen-7b-spec", "--fim-qwen-14b-spec",
+    "--lora", "--lora-scaled", "--control-vector", "--control-vector-scaled",
+    "-mv", "--model-vocoder", "-hfv", "--hf-repo-v",
+]
+
+_FIT_FLAGS = ["-fit", "--fit", "-fitp", "--fit-print", "-fitt", "--fit-target", "-fitc", "--fit-ctx"]
+
+def permute(v, order):
+    """engine.Permute: v in the order order gives; v unchanged when the lengths differ."""
+    if len(v) != len(order):
+        return v
+    return [v[j] for j in order]
+
+# ---- modelpath ----
+
+def _is_letter(c):
+    return ("a" <= c and c <= "z") or ("A" <= c and c <= "Z")
+
+def model_path_check(model):
+    """modelpath.Check: "" or the problem."""
+    if model == "":
+        return "no model file named"
+    if "\x00" in model:
+        return "the model path has a NUL byte"
+    if len(model) >= 2 and model[1] == ":" and _is_letter(model[0]):
+        return "model path %r names a drive: name a file relative to models_dir" % model
+    if "\\" in model:
+        return "model path %r has a backslash: use forward slashes" % model
+    if model.startswith("/"):
+        return "model path %r is absolute: name a file relative to models_dir" % model
+    for part in model.split("/"):
+        if part == "":
+            return "model path %r has an empty part" % model
+        if part == "..":
+            return "model path %r has a \"..\" part: it would leave models_dir" % model
+        if part.startswith("."):
+            return "model path %r has a part that starts with a dot (%r): the dot-folders of models_dir are not for profiles" % (model, part)
+    return ""
+
+def model_path_join(dir, model):
+    """modelpath.Join: (path, error)."""
+    err = model_path_check(model)
+    if err:
+        return ("", err)
+    if dir == "":
+        return (model, "")
+    if "\\" in dir and "/" not in dir:
+        return (dir.rstrip("\\") + "\\" + model.replace("/", "\\"), "")
+    return (dir.rstrip("/\\") + "/" + model, "")
+
+# ---- llamaflags (the rest) ----
+
+def _spelling(arg):
+    name, _, _ = arg.partition("=")
+    if name.startswith("--"):
+        name = name.replace("_", "-")
+    return name
+
+def strip_server_only(args):
+    """llamaflags.StripServerOnly."""
+    out = []
+    skip = False
+    for i in range(len(args)):
+        if skip:
+            skip = False
+            continue
+        a = args[i]
+        if a.startswith("-"):
+            s = _spelling(a)
+            if s in _SERVER_ONLY:
+                if _SERVER_ONLY[s] and "=" not in a and i + 1 < len(args):
+                    skip = True
+                continue
+        out.append(a)
+    return out
+
+def _first_of(args, names):
+    for a in args:
+        if not a.startswith("-"):
+            continue
+        if _spelling(a) in names:
+            return a
+    return ""
+
+def other_model_file(args):
+    """llamaflags.OtherModelFile: the first flag of args that loads a second
+    model file (mmproj, draft, lora, ...), "" for none."""
+    return _first_of(args, _OTHER_MODEL_FILE)
+
+def fit_flag(args):
+    """llamaflags.FitFlag: the first --fit* flag of args, "" for none."""
+    return _first_of(args, _FIT_FLAGS)
+
 # ---- device order (args.go) ----
 
 def local_device_last(prof, pl, cl):
+    """LocalDeviceLast: whether the scheduler's own device goes last on its
+    command line (a split with the local node, not put first by the
+    placement, the profile or the cluster setting)."""
     nodes = pl["nodes"]
     if len(nodes) < 2 or _opt(pl, "host_device_first", False) or not want_host_device_last(prof, _opt(cl, "host_device_first", False)):
         return False
@@ -466,6 +604,8 @@ def local_device_last(prof, pl, cl):
     return False
 
 def device_order(prof, pl, cl):
+    """DeviceOrder: the placement's node indexes in --device order (the
+    local node moved last when local_device_last)."""
     order = []
     last = local_device_last(prof, pl, cl)
     local = -1
@@ -536,8 +676,10 @@ def build_args(prof, pl, port, cl):
         return (None, err)
     return ([_opt(cl, "server_bin", ""), "--host", "127.0.0.1", "--port", str(port)] + args, "")
 
-def child_env(prof, pl):
-    """ChildEnvOverrides."""
+def child_env(pl):
+    """ChildEnvOverrides: CUDA_VISIBLE_DEVICES= (no CUDA device) when the
+    placement has no local node. The Go function also takes the profile,
+    which it does not read."""
     for n in pl["nodes"]:
         if _opt(n, "local", False):
             return []
@@ -595,106 +737,3 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
     if no_mmap:
         argv = argv + ["--no-mmap"]
     return (argv, devices, order, "")
-
-# ---- a host and its RPC workers on nodes (a host launch, phase 6) ----
-
-RPC_FILE_LOAD_ENV = "LLAMA_RPC_FILE_LOAD"
-
-def host_device_last(prof, cl, pl, n_layer):
-    """Whether the host's own device is named last (deviceorder.go
-    outputHostOf with an agent that can): wanted, a split, and the host's
-    share above 1/(n_layer+1). n_layer None: the layer count could not be
-    read (the old order is kept); 0: not known, no share check."""
-    nodes = pl["nodes"]
-    if _opt(prof, "kind", "llama") != "llama" or len(nodes) < 2:
-        return False
-    if not want_host_device_last(prof, _opt(cl, "host_device_first", False)):
-        return False
-    fr = split_fractions(prof, pl)
-    if fr[0] <= 0:
-        return False
-    if n_layer == None:
-        return False
-    if n_layer <= 0:
-        return True
-    return fr[0] > 1 / (n_layer + 1)
-
-def host_devices(own, workers, split, last):
-    """agent hostDevices: (--device list, --tensor-split values, error)."""
-    if len(split) != workers + 1:
-        return (None, None, "tensor_split needs %d entries (host first), got %d" % (workers + 1, len(split)))
-    rpc = ["RPC" + str(i) for i in range(workers)]
-    if not last:
-        return ([own] + rpc, split, "")
-    return (rpc + [own], split[1:] + [split[0]], "")
-
-def worker_args(cl):
-    """An rpc-server worker on a node: the agent's worker launch."""
-    args = ["--host", BIND, "--port", PORT]
-    if _opt(cl, "worker_model_dir", False):
-        args += ["--model-dir", MODELS]
-    return args
-
-def host_args(prof, cl, pl, model, own_device, worker_addrs, n_layer = 0):
-    """(args, env, error) of llama-server hosting on pl's first node, its
-    workers at worker_addrs (pl's other nodes, in order)."""
-    parallel = max(_opt(prof, "parallel", 0), 1)
-    args = ["--host", BIND, "--port", PORT, "-m", model,
-            "-c", str(_opt(prof, "ctx", 0) * parallel), "--parallel", str(parallel)]
-    if len(worker_addrs) > 0:
-        fr = split_fractions(prof, pl)
-        split = [fmt_float(f) for f in fr]
-        if own_device == "":
-            return (None, None, "no device of this node is known, so the host cannot name its own device first")
-        devs, ts, err = host_devices(own_device, len(worker_addrs), split, host_device_last(prof, cl, pl, n_layer))
-        if err:
-            return (None, None, err)
-        args += ["--rpc", ",".join(worker_addrs), "--device", ",".join(devs), "--tensor-split", ",".join(ts)]
-    args += ["--api-key-file", KEYFILE]
-    args += host_launch_args(prof, cl)
-    mode = "0"
-    if _opt(cl, "worker_model_dir", False):
-        mode = "required"
-    return (args, {RPC_FILE_LOAD_ENV: mode}, "")
-
-def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, server = "llama-server", worker = "rpc-server"):
-    """The roles of prof placed on pl with its host on pl's first node: the
-    host (serves) and one rpc-server worker per other node, named w1, w2,
-    ... in placement order. model is files.path(prof["model"]). needs maps
-    a node id to its mem(); a node without one gets mem()."""
-    nodes = pl["nodes"]
-    if len(nodes) == 0:
-        fail("instance: placement has no nodes")
-    roles = []
-    addrs = []
-    for i in range(1, len(nodes)):
-        name = "w%d" % i
-        n = nodes[i]
-        roles.append(role(fleet.node(n["id"]), eng, program = worker, name = name,
-                          args = worker_args(cl), needs = needs.get(n["id"], mem())))
-        addrs.append(addr(name))
-    hn = fleet.node(nodes[0]["id"])
-    own = ""
-    if len(hn.devices) > 0:
-        own = hn.devices[0].name
-    args, env, err = host_args(prof, cl, pl, model, own, addrs, n_layer)
-    if err:
-        fail(err)
-    host = role(hn, eng, program = server, name = "host", serves = True, args = args, env = env,
-                needs = needs.get(nodes[0]["id"], mem()))
-    return [host] + roles
-
-def placement_from_fleet(fleet, eng, count, host_reserve_mib = 0):
-    """A simple placement for a profile script that chooses its own nodes:
-    the first count nodes that can run eng, in the placer's order, weighed
-    by their free device memory with ours evicted, host first. This is NOT
-    the scheduler's placer (no fit search, no tiers, no steady split)."""
-    nodes = fleet.nodes(can_run = eng)
-    if len(nodes) < count:
-        fail("need %d nodes that can run %s, have %d" % (count, eng.name, len(nodes)))
-    chosen = nodes[:count]
-    return {
-        "nodes": [{"id": n.id, "budget_mib": n.free_device_mib_if_evicted} for n in chosen],
-        "host": chosen[0].id,
-        "host_reserve_mib": host_reserve_mib,
-    }

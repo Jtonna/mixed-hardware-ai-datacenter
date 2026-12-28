@@ -126,7 +126,7 @@ func TestLibraryMatchesGo(t *testing.T) {
 			d.check(w, "build_args", argv, r[0])
 			d.check(w, "build_args error", llamacases.ErrText(err), r[1])
 
-			d.check(w, "child_env", e.ChildEnv(p, pl), call(t, g, th, "child_env", prof, pd))
+			d.check(w, "child_env", e.ChildEnv(p, pl), call(t, g, th, "child_env", pd))
 			d.check(w, "local_device_last", engine.LocalDeviceLast(e, p, pl, o), call(t, g, th, "local_device_last", prof, pd, cl))
 			d.check(w, "device_order", engine.DeviceOrder(e, p, pl, o), call(t, g, th, "device_order", prof, pd, cl))
 			d.check(w, "split_fractions", engine.SplitFractions(e, p, pl), call(t, g, th, "split_fractions", prof, pd))

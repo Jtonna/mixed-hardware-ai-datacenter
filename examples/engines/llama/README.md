@@ -9,9 +9,14 @@ and a `kind: script` profile loads it with
   three nodes (llama-server on the first, rpc-server on the others).
 - `hosted_roles(...)`: the roles of a host on a node and its RPC workers,
   with the argv and environment the agent's own host launch would use.
-- `host_launch_args`, `build_args`, `project_args`, `split_fractions`,
-  `device_order` and the rest: ports of the Go functions in
-  `internal/engine/llama`, `internal/llamaflags` and `internal/modelpath`.
+- Part 1 of the file is `hosted_roles`, `placement_from_fleet` and what
+  they call (`split_weights`, `host_launch_args`, ...): what a script can
+  use today.
+- Part 2 is the rest of the ports of `internal/engine/llama`,
+  `internal/llamaflags` and `internal/modelpath` (`build_args`,
+  `project_args`, `device_order`, ...): llama on the scheduler's own
+  machine and memory projections, which no script role can run yet. They
+  are tested and kept for the next steps.
 
 ## Tests
 

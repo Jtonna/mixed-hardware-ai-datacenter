@@ -21,8 +21,40 @@ and a `kind: script` profile loads it with
 ## Putting it in an engine package
 
 This folder is not a package itself (it has no `engine.json`, and Go tests
-sit beside `lib/`). Make one from the library and the llama.cpp programs
-of one build ([engine packages](../../../docs/engine-packages.md)):
+sit beside `lib/`).
+
+### From the release programs (the production way)
+
+`deploy/scripts/release/llama-engine-package.sh` builds the package from
+a release folder (`programs/<release>/`), so that it holds the same bytes
+the agents run today:
+
+```sh
+deploy/scripts/release/llama-engine-package.sh --fit-params ./llama-fit-params \
+    /srv/potluck/programs/<release> llama-<build>.tgz
+llm-scheduler engine import llama-<build>.tgz
+```
+
+- Engine `llama`. The build is the release's `builds.llama`.
+- One platform per platform in `release.json`, under the same key the agent
+  of such a node is given (`linux-amd64-vulkan`, `linux-amd64-cuda`). Each
+  holds that folder's `llama-server`, `rpc-server` and shared libraries,
+  each equal to its `SHA256SUMS` entry.
+- `lib/llama.star` from this folder.
+- `tools/linux-x86_64/llama-fit-params`, the scheduler image's own tool,
+  when `--fit-params` is given.
+
+The script only writes the archive. Import is a separate command, and
+nothing reaches a node until a profile names the build. The exact
+runbook, and what this step (R0) leaves for later, is in
+[releases](../../../docs/releases.md) ("After a programs refresh: the llama
+engine package"). One later piece is the scheduler's own `llama-server` as a
+platform of its own, which waits for script roles on the scheduler's machine.
+
+### By hand (any build)
+
+Make one from the library and the llama.cpp programs of one build
+([engine packages](../../../docs/engine-packages.md)):
 
 ```sh
 mkdir -p llama-pkg/lib llama-pkg/linux-amd64-vulkan

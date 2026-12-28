@@ -176,8 +176,10 @@ type Deps struct {
 	// the agent binds nothing and the caller serves Handler and LocalHandler.
 	Listen func(addr string) (net.Listener, error)
 	// DevicesRun runs the llama program for --list-devices.
-	DevicesRun  devices.Runner
-	HostHealthy func(ctx context.Context, addr string) bool
+	DevicesRun devices.Runner
+	// DevicesTimeout bounds one device read; 0 means 30 s.
+	DevicesTimeout time.Duration
+	HostHealthy    func(ctx context.Context, addr string) bool
 	// ReadChars is a process's read count (launch.Deps.ReadChars); nil: none.
 	ReadChars func(pid int) (int64, error)
 	Updater   Updater
@@ -311,7 +313,8 @@ type Agent struct {
 	pipeCancel  context.CancelFunc
 	pipeGen     int
 	answerProgs []agentproto.ProgramEntry
-	devErr      string // set while llama-server lists no device (no access)
+	devErr      string // set while the last device read failed (no access, a timeout, any error)
+	devReading  bool   // a device read is running (programs_status)
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
@@ -377,6 +380,9 @@ func New(opt Options, deps Deps) (*Agent, error) {
 	}
 	if deps.DevicesRun == nil {
 		deps.DevicesRun = devices.ExecRunner
+	}
+	if deps.DevicesTimeout <= 0 {
+		deps.DevicesTimeout = 30 * time.Second
 	}
 	b := make([]byte, 3)
 	rand.Read(b)
@@ -1230,10 +1236,11 @@ func (a *Agent) pipeline(ctx context.Context, gen int, ans agentproto.RegisterAn
 		if len(srcs) > 0 {
 			a.mark(agentproto.StartupMarkExporterUp)
 		}
-		// 6. devices. An empty list (no access to the GPU device node) keeps
+		// 6. devices. A failed read (an empty list because the GPU device
+		// node cannot be opened, a timeout, or any other error) keeps
 		// programs_ready false, reports why in programs_error and is read
-		// again after ProgramsRetry; any other device error is only logged.
-		for errors.Is(a.readDevices(ctx), devices.ErrNoDevices) {
+		// again after ProgramsRetry.
+		for a.readDevices(ctx) != nil {
 			a.mu.Lock()
 			a.pipelineOK = false
 			a.mu.Unlock()
@@ -1276,10 +1283,18 @@ func (a *Agent) cuda() bool {
 func (a *Agent) readDevices(ctx context.Context) error {
 	path, ok := a.Programs.Path(agentproto.ProgramLlamaServer)
 	if !ok {
-		return errors.New("llama-server is not verified")
+		err := errors.New("devices: llama-server is not verified, so the devices cannot be read")
+		a.mu.Lock()
+		a.devErr = err.Error()
+		a.mu.Unlock()
+		return err
 	}
 	a.devRead.Lock()
 	defer a.devRead.Unlock()
+	a.mu.Lock()
+	a.devReading = true
+	a.mu.Unlock()
+	defer func() { a.mu.Lock(); a.devReading = false; a.mu.Unlock() }()
 	var env []string
 	if a.cuda() {
 		env = append(env, "CUDA_DEVICE_ORDER=PCI_BUS_ID")
@@ -1287,7 +1302,7 @@ func (a *Agent) readDevices(ctx context.Context) error {
 	a.mu.Lock()
 	gpus := a.gpus
 	a.mu.Unlock()
-	devs, err := devices.Read(ctx, a.deps.DevicesRun, path, env, hw.DeviceGPUs(gpus), 30*time.Second)
+	devs, err := devices.Read(ctx, a.deps.DevicesRun, path, env, hw.DeviceGPUs(gpus), a.deps.DevicesTimeout)
 	// shares_system_memory is reported as the launch check uses it (CR-9):
 	// true for every device that is held to MemAvailable, so Potluck's
 	// placement figure is min(device free, MemAvailable - floor) there too.
@@ -1303,7 +1318,13 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		return err
 	}
 	if err != nil {
-		a.setError("devices: " + err.Error())
+		// Kept the devices of an earlier read, if any; programs_error
+		// says the last read failed.
+		msg := "devices: " + err.Error()
+		a.mu.Lock()
+		a.devErr = msg
+		a.mu.Unlock()
+		a.setError(msg)
 		return err
 	}
 	a.mu.Lock()
@@ -1317,8 +1338,23 @@ func (a *Agent) readDevices(ctx context.Context) error {
 	return nil
 }
 
+// programsStatus is the heartbeat's programs_status: what the program
+// pipeline is doing right now (a download with its progress, the wait for
+// an idle node, the library check, the device read), "" when nothing.
+func (a *Agent) programsStatus() string {
+	if s := a.Programs.Status(); s != "" {
+		return s
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.devReading {
+		return "reading the devices with llama-server --list-devices"
+	}
+	return ""
+}
+
 // programsError is the heartbeat's programs_error: a program fault first,
-// else the no-device-access message.
+// else why the last device read failed.
 func (a *Agent) programsError() *string {
 	if e := a.Programs.Error(); e != nil {
 		return e
@@ -1359,6 +1395,7 @@ func (a *Agent) Heartbeat() agentproto.Heartbeat {
 		hb.StopReason, hb.StopMessage = ls.StopReason, ls.StopMessage
 	}
 	hb.ProgramsReady, hb.ProgramsError = a.ProgramsReady(), a.programsError()
+	hb.ProgramsStatus = a.programsStatus()
 	st := a.Stats.Snapshot()
 	hb.ModelSource, hb.Devices = a.Source.State(), liveDevices(devs, st) // livedev.go
 	if mi, err := a.deps.Mem.MemInfo(); err == nil {

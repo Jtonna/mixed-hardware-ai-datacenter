@@ -154,13 +154,16 @@ type Options struct {
 // object must never reject the heartbeat (4.3), which agentproto.Heartbeat's
 // typed Stats field cannot express.
 type heartbeat struct {
-	AgentStartID    string                      `json:"agent_start_id"`
-	Seq             uint64                      `json:"seq"`
-	UptimeS         float64                     `json:"uptime_s"`
-	Role            string                      `json:"role"`
-	LaunchID        *string                     `json:"launch_id"`
-	ProgramsReady   bool                        `json:"programs_ready"`
-	ProgramsError   *string                     `json:"programs_error"`
+	AgentStartID  string  `json:"agent_start_id"`
+	Seq           uint64  `json:"seq"`
+	UptimeS       float64 `json:"uptime_s"`
+	Role          string  `json:"role"`
+	LaunchID      *string `json:"launch_id"`
+	ProgramsReady bool    `json:"programs_ready"`
+	ProgramsError *string `json:"programs_error"`
+	// ProgramsStatus: what the agent's program pipeline is doing (optional;
+	// an agent built before it never sends it).
+	ProgramsStatus  string                      `json:"programs_status,omitempty"`
 	ModelSource     agentproto.ModelSourceState `json:"model_source"`
 	Devices         []agentproto.Device         `json:"devices"`
 	MemAvailableMiB int64                       `json:"mem_available_mib"`
@@ -185,7 +188,7 @@ type heartbeat struct {
 
 // optionalHeartbeatFields are dropped one by one when they do not decode;
 // the rest of the heartbeat is kept.
-var optionalHeartbeatFields = []string{"stats", "logs", "host_uptime_s", "boot_id", "startup", "watchdog_floor_mib", "stop_reason", "stop_message", "engine_sets"}
+var optionalHeartbeatFields = []string{"stats", "logs", "host_uptime_s", "boot_id", "startup", "watchdog_floor_mib", "stop_reason", "stop_message", "engine_sets", "programs_status"}
 
 // sanitize drops optional values that cannot be right.
 func (hb *heartbeat) sanitize() {
@@ -195,7 +198,13 @@ func (hb *heartbeat) sanitize() {
 	if !validBootID(hb.BootID) {
 		hb.BootID = ""
 	}
+	if len(hb.ProgramsStatus) > maxProgramsStatus {
+		hb.ProgramsStatus = hb.ProgramsStatus[:maxProgramsStatus]
+	}
 }
+
+// maxProgramsStatus bounds the programs_status kept from a heartbeat.
+const maxProgramsStatus = 300
 
 // validBootID: up to 64 hex digits or dashes (the kernel writes 32 hex digits
 // with dashes; the agent sends them without).

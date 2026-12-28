@@ -54,7 +54,8 @@ type run struct {
 	loaded      map[string]*loadEntry
 	probes      map[string]starlark.Value
 	decode      starlark.Value
-	pins        map[string]string // Request.Engines
+	pins        map[string]string         // Request.Engines
+	measures    map[string]starlark.Value // measured() results of this run (measure.go)
 }
 
 func newRun(ctx context.Context, h Host) *run {
@@ -83,6 +84,7 @@ func newRun(ctx context.Context, h Host) *run {
 		"role_key": starlark.NewBuiltin("role_key", roleKey),
 		"plan":     starlark.NewBuiltin("plan", r.plan),
 		"fail":     starlark.NewBuiltin("fail", fail),
+		"measured": starlark.NewBuiltin("measured", r.measured), // measure.go
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)
@@ -627,8 +629,11 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	var api string
 	health, keep := "/health", "on_demand"
 	var timeout starlark.Value = starlark.MakeInt(600)
+	var logMatch starlark.Value
+	var measureKey string
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
-		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout); err != nil {
+		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout,
+		"log_match?", &logMatch, "measure_key?", &measureKey); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	it, ok := rolesV.(starlark.Iterable)
@@ -684,6 +689,9 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("plan: ready_timeout_s must be between 1 and 86400, got %d", t)
 	}
 	p.ReadyTimeoutS = int(t)
+	if err := planMeasure(&p, logMatch, measureKey); err != nil { // measure.go
+		return nil, err
+	}
 
 	serving := 0
 	for _, ro := range p.Roles {

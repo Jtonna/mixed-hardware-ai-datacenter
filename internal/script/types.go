@@ -47,6 +47,11 @@ type Plan struct {
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`
 	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+	// LogMatch are the RE2 patterns of the serving role's log lines the
+	// scheduler keeps for on_ready (measure.go); MeasureKey keys what is
+	// measured ("": the profile's own key, DefaultKeyPrefix + profile).
+	LogMatch   []string `json:"log_match,omitempty"`
+	MeasureKey string   `json:"measure_key,omitempty"`
 }
 
 // Request is what the load is for, as the script sees it in req.

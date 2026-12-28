@@ -49,7 +49,10 @@ type Options struct {
 	// them for the life of the process only. Release is stored with each
 	// measurement.
 	NeedStore NeedStore
-	Release   string
+	// MeasureStore keeps script measurements across restarts (measure.go);
+	// nil keeps them for the life of the process only.
+	MeasureStore MeasureStore
+	Release      string
 	// LlamaBuild is the llama.cpp commit the loads run on (the host
 	// program's); stored with each measurement, and a restored measurement
 	// of another build is not trusted (needcount.go). "" when not known.
@@ -216,10 +219,14 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	s.core.buildRelease = o.Release
 	s.core.proj.bin, s.core.proj.build, s.core.proj.toolErr = o.FitParamsBin, o.FitParamsBuild, o.FitParamsErr
 	s.core.llamaBuild, s.core.releaseBuild = o.LlamaBuild, o.ReleaseBuild
-	if o.NeedStore != nil {
+	if o.NeedStore != nil || o.MeasureStore != nil {
 		// Read before Run, so the first request is planned with them.
-		s.core.restoreNeeds(o.NeedStore)
+		if o.NeedStore != nil {
+			s.core.restoreNeeds(o.NeedStore)
+		}
+		s.core.restoreMeasures(o.MeasureStore) // measure.go
 		s.needs = newNeedWriter(o.NeedStore, o.Logger)
+		s.needs.ms = o.MeasureStore
 		s.needs.queue(s.core.takeNeedOps())
 	}
 	s.cfg.Store(cfg)
@@ -453,6 +460,8 @@ func (s *Scheduler) exec(ef effect) {
 		})
 	case effScriptRun:
 		s.execScript(ef) // script.go: the profile script, off the loop
+	case effScriptReduce:
+		s.execReduce(ef) // measure.go: the plan's on_ready, off the loop
 	case effFetch:
 		s.goBg("scheduler.fetch", func(ctx context.Context) {
 			n, err := s.opts.View.FetchNode(ctx, ef.id)

@@ -19,6 +19,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
@@ -125,6 +126,9 @@ type GenericLaunchSpec struct {
 	// env may hold other roles' keys, role_key): the launcher masks them
 	// out of the launch's log before it keeps or writes it (MaskKeys).
 	MaskKeys map[string]string
+	// LogFilter, when the plan has log_match, is fed the launch's log
+	// lines (measure.go); nil: none are kept.
+	LogFilter *measure.Filter
 }
 
 // GenericLauncher is implemented by a WorkerLauncher that can start a
@@ -143,6 +147,7 @@ type scriptRun struct {
 	err     error
 	at      time.Time // when the result came
 	took    time.Duration
+	reads   measureReads // the measurements the run read (measure.go)
 }
 
 // scriptInst is what a script instance runs.
@@ -160,6 +165,8 @@ type scriptInst struct {
 	// peak is the most the node gave up for the instance after ready (its
 	// free figure at creation less its free figure), 0 until measured.
 	peak int
+	// filter keeps the serving role's log lines for on_ready (measure.go).
+	filter *measure.Filter
 }
 
 type (
@@ -169,6 +176,8 @@ type (
 		src     string
 		req     script.Request
 		nodes   []script.NodeFacts
+		// measures are the rows measured() reads (measure.go)
+		measures measureSnap
 	}
 	evScriptPlanned struct {
 		profile string
@@ -176,6 +185,7 @@ type (
 		plan    script.Plan
 		err     error
 		took    time.Duration
+		reads   measureReads
 	}
 )
 
@@ -615,7 +625,8 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: c.scriptNodes()})
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: c.scriptNodes(),
+		measures: c.measureSnapshot()})
 	c.changed = true
 	return r, have
 }
@@ -627,7 +638,8 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 		return // the entry went (answered, cancelled) or ran again meanwhile
 	}
 	r := e.script
-	r.running, r.at, r.took = false, c.now, ev.took
+	r.running, r.at, r.took, r.reads = false, c.now, ev.took, ev.reads
+	c.checkMeasureReads(e) // measure.go: a row it read changed meanwhile
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
 	} else {
@@ -965,6 +977,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 	c.keys.put(in.iid, role.Name, g.APIKey)
 	spec := GenericLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: p.Name + " (" + role.Engine + "/" + role.Build + ")",
 		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
+	spec.LogFilter = c.scriptLogFilter(in) // measure.go
 	in.phase = phLaunching
 	c.log.Info("starting generic launch", "profile", p.Name, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})
@@ -1275,11 +1288,12 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 // plan is judged on the loop again.
 func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (PlanReport, error) {
 	type facts struct {
-		nodes []script.NodeFacts
-		inst  bool
+		nodes    []script.NodeFacts
+		measures measureSnap
+		inst     bool
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptNodes(), inst: c.insts[p.Name] != nil}
+		return facts{nodes: c.scriptNodes(), measures: c.measureSnapshot(), inst: c.insts[p.Name] != nil}
 	})
 	if err != nil {
 		return PlanReport{}, err
@@ -1289,7 +1303,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	var took time.Duration
 	if !f.inst {
 		t0 := time.Now()
-		pl, err := s.runScript(ctx, p.Script, scriptRequest(p), f.nodes)
+		pl, _, err := s.runScript(ctx, p.Script, scriptRequest(p), f.nodes, f.measures)
 		took = time.Since(t0)
 		if err != nil {
 			runErr = err
@@ -1303,9 +1317,12 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	return askRead(s, ctx, "script plan of "+p.Name, func(c *schedCore) PlanReport { return c.scriptDryPlan(p, plan, runErr, took) })
 }
 
-// runScript runs a profile script against nodes (off the loop).
-func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts) (script.Plan, error) {
-	return script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost}, s.opts.Scripts.Limits)
+// runScript runs a profile script against nodes and the measurements ms
+// (off the loop); it returns the measurements the script read.
+func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap) (script.Plan, measureReads, error) {
+	reads := &readLog{}
+	pl, err := script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost, measures: ms, reads: reads}, s.opts.Scripts.Limits)
+	return pl, reads.take(), err
 }
 
 // noteFamily remembers the API family a profile's script last planned
@@ -1336,11 +1353,11 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, err := s.runScript(ctx, ef.src, ef.req, ef.nodes)
+		plan, reads, err := s.runScript(ctx, ef.src, ef.req, ef.nodes, ef.measures)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}
-		s.post(context.Background(), evScriptPlanned{profile: ef.profile, gen: ef.gen, plan: plan, err: err, took: time.Since(t0)})
+		s.post(context.Background(), evScriptPlanned{profile: ef.profile, gen: ef.gen, plan: plan, err: err, took: time.Since(t0), reads: reads})
 	}, func(p any) {
 		s.post(context.Background(), evScriptPlanned{profile: ef.profile, gen: ef.gen, err: internalErr(p)})
 	})

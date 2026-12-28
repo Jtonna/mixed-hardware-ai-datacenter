@@ -272,6 +272,8 @@ func (h *harness) drain() {
 				continue
 			}
 			h.queue = append(h.queue, h.runScript(ef)) // script_test.go
+		case effScriptReduce:
+			h.queue = append(h.queue, h.runReduce(ef)) // measure_test.go
 		default:
 			h.t.Fatalf("unknown effect %T", ef)
 		}

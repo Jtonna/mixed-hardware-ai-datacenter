@@ -47,6 +47,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logrelay"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
@@ -435,6 +436,12 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 			log.Warn("learned memory needs are kept in memory only", "err", err)
 		} else {
 			so.NeedStore = ns
+		}
+		// what script profiles' launches measured (measure_key rows)
+		if ms, err := measure.Open(dbStore); err != nil {
+			log.Warn("script measurements are kept in memory only", "err", err)
+		} else {
+			so.MeasureStore = ms
 		}
 	}
 	if pl != nil {

@@ -576,6 +576,8 @@ type schedCore struct {
 	engines interface {
 		Get(enginestore.Ref) (enginestore.Package, bool)
 	}
+	// meas is the script measurements (measure.go).
+	meas measureState
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {

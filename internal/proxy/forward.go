@@ -88,8 +88,11 @@ type Live struct {
 	// stands in for the first token (a stream of no recognised shape).
 	firstDataNS atomic.Int64
 	fromData    atomic.Bool
-	// sentNS is when the request went to the model server (derived.go).
+	// sentNS is when the request went to the model server; lastNS is the
+	// read that ended the last generated token, set only when rates are
+	// derived (derived.go).
 	sentNS  atomic.Int64
+	lastNS  atomic.Int64
 	chunks  atomic.Int64 // SSE data events seen (about one per output token)
 	prefill atomic.Pointer[prefill]
 }
@@ -175,12 +178,15 @@ func (l *Live) FirstTokenIsFirstData() bool { return l != nil && l.fromData.Load
 
 // note records what a piece of the stream held (firsttoken.go).
 func (l *Live) note(r scanResult) {
-	if !r.firstData && !r.token && !r.fromData {
+	if !r.firstData && !r.token && !r.fromData && !r.last {
 		return
 	}
 	now := time.Now().UnixNano()
 	if r.firstData {
 		l.firstDataNS.CompareAndSwap(0, now)
+	}
+	if r.last {
+		l.lastNS.Store(now)
 	}
 	switch {
 	case r.token:
@@ -373,6 +379,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 			}
 			body = &watchBody{rc: resp.Body, tail: tail, stall: stall, live: o.Live, cutBy: o.CutBy,
 				sse: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")}
+			body.scan.every = o.DeriveRates // the decode interval ends at the last token
 			resp.Body = body
 			if o.OnResponse != nil {
 				o.OnResponse()
@@ -425,7 +432,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
 		res.FirstData = o.Live.FirstTokenIsFirstData()
 		if o.DeriveRates && res.Stream && res.Reason() == "" && res.Status < 400 {
-			deriveRates(&res, o.Live, time.Now())
+			deriveRates(&res, o.Live)
 		}
 	}()
 	rp.ServeHTTP(sw, r)
@@ -632,7 +639,7 @@ func (b *watchBody) watchLive(p []byte) {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return
 	}
-	if b.live.firstNS.Load() == 0 {
+	if !b.scan.done {
 		b.live.note(b.scan.feed(p))
 	}
 	events := int64(bytes.Count(p, dataPrefix))
@@ -670,7 +677,7 @@ func (b *watchBody) Close() error {
 // has ended (or is closed), for a last line or event with no end and the
 // stand-in of a stream of no recognised shape.
 func (b *watchBody) endScan() {
-	if b.sse && b.live != nil && b.live.firstNS.Load() == 0 {
+	if b.sse && b.live != nil && !b.scan.done {
 		b.live.note(b.scan.finish())
 	}
 }

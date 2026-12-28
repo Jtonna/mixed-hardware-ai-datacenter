@@ -64,19 +64,28 @@ type derivedVsReported struct {
 func replayTimed(t *testing.T, s timedStream) derivedVsReported {
 	t.Helper()
 	sent := time.Unix(0, 0)
-	var first, last time.Time
-	var scan tokenScan
+	var first, last, end time.Time
+	scan := tokenScan{every: true}
 	var all bytes.Buffer
 	for _, r := range s.Reads {
 		at := time.Unix(0, r.AtNS)
-		if res := scan.feed([]byte(r.Data)); first.IsZero() && (res.token || res.fromData) {
+		res := scan.feed([]byte(r.Data))
+		if first.IsZero() && (res.token || res.fromData) {
 			first = at
 		}
-		last = at
+		if res.last {
+			last = at
+		}
+		end = at
 		all.WriteString(r.Data)
 	}
-	if res := scan.finish(); first.IsZero() && (res.token || res.fromData) {
-		first = last
+	if res := scan.finish(); res.token || res.fromData || res.last {
+		if first.IsZero() && (res.token || res.fromData) {
+			first = end
+		}
+		if res.last {
+			last = end
+		}
 	}
 	openai, err := wiremap.ParseUsage(nil)
 	if err != nil {
@@ -189,8 +198,8 @@ func TestDerivedRatesAgainstLlamaServer(t *testing.T) {
 	for _, b := range []string{"2 to 8", "9 to 16", "17 to 32", "33 and more"} {
 		t.Logf("decode by answer length, %s tokens (%d): %s", b, len(byTokens[b]), dist(byTokens[b]))
 	}
-	t.Logf("alternative decode completion/(ended-first), streams over %d tokens (%d): %s", longStream, len(altLong), dist(altLong))
-	t.Logf("alternative decode completion/(ended-first), shorter streams (%d): %s", len(altShort), dist(altShort))
+	t.Logf("alternative decode completion/(last-first), streams over %d tokens (%d): %s", longStream, len(altLong), dist(altLong))
+	t.Logf("alternative decode completion/(last-first), shorter streams (%d): %s", len(altShort), dist(altShort))
 	t.Logf("alternative prefill prompt/(first-sent), cached tokens counted as read, over reported (%d): %s", len(altPrefillRatio), distRatio(altPrefillRatio))
 	if len(long) < 20 {
 		t.Fatalf("only %d long streams", len(long))

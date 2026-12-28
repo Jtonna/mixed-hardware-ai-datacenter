@@ -242,11 +242,13 @@ func TestURLQueriesAreHidden(t *testing.T) {
 	sh := shells(t)
 	argv := []string{"-mu", "https://hf.co/x.gguf?token=QUERYSECRET3", "--model-url=https://h/x?token=TOK3",
 		"https://b.s3.example/m.gguf?X-Amz-Signature=SIG4&X-Amz-Credential=CRED5", "--alias", "https://h/y#FRAG6", "--port", "8080"}
-	env := []string{"LLAMA_ARG_MODEL_URL=https://hf.co/x?access_token=ENVQ10", "GGML_X=https://h/z#FRAG7", "PATH=/usr/bin"}
+	env := []string{"LLAMA_ARG_MODEL_URL=https://hf.co/x?access_token=ENVQ10", "GGML_X=https://h/z#FRAG7", "MESA_X=https://h/plain", "PATH=/usr/bin", "LD_LIBRARY_PATH=/opt/lib"}
 	root := writeOneProc(t, argv, env, "")
 	wantArgv := []string{"-mu", "https://hf.co/x.gguf" + hmacOf("?token=QUERYSECRET3"), "--model-url=https://h/x" + hmacOf("?token=TOK3"),
 		"https://b.s3.example/m.gguf" + hmacOf("?X-Amz-Signature=SIG4&X-Amz-Credential=CRED5"), "--alias", "https://h/y" + hmacOf("#FRAG6"), "--port", "8080"}
-	wantEnv := []string{"LLAMA_ARG_MODEL_URL=https://hf.co/x" + hmacOf("?access_token=ENVQ10"), "GGML_X=https://h/z" + hmacOf("#FRAG7"), "PATH=/usr/bin"}
+	// an allowed name holding a URL is hidden whole, credentials or not
+	wantEnv := []string{"LLAMA_ARG_MODEL_URL=" + hmacOf("https://hf.co/x?access_token=ENVQ10"), "GGML_X=" + hmacOf("https://h/z#FRAG7"),
+		"MESA_X=" + hmacOf("https://h/plain"), "PATH=/usr/bin", "LD_LIBRARY_PATH=/opt/lib"}
 	secrets := []string{"QUERYSECRET3", "TOK3", "SIG4", "CRED5", "FRAG6", "ENVQ10", "FRAG7"}
 	var doc string
 	for _, s := range sh {

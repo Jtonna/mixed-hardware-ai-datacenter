@@ -737,3 +737,370 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
     if no_mmap:
         argv = argv + ["--no-mmap"]
     return (argv, devices, order, "")
+
+# ---- Part 3: the projection's arithmetic (R6) ----
+#
+# fit_parse is a port of internal/fitparams (Parse, parseText, parseJSON);
+# projected_shares of the scheduler's share arithmetic
+# (internal/scheduler/projsharearith.go shareArith, devckpt.go
+# devCkptShares). A script that runs llama-fit-params through probe() with
+# helper roles reads its answer with fit_parse and charges each node with
+# projected_shares; the core-state terms (the node's measured runtime, a
+# self-checked line, the host process's buffers, the checkpoint total, the
+# dequant cell size) are inputs. The tests beside this folder check both
+# against the Go code over every call the Go tests make.
+
+FIT_SCHEMA = "potluck-fit/1"
+FIT_MAX_MIB = 1048576
+FIT_DUPLICATE_SHARE_PCT = 25
+FIT_HOST = "Host"
+CUDA_CONTEXT_MIB = 66
+_FP_INT_LIMIT = 9223372036854775808
+
+_FP_FIGS = {"model": "int", "context": "int", "compute": "int", "output": "int", "self": "int", "scratch": "int"}
+_FP_TOP = {"schema": "string", "unit": "string", "build": "dict", "devices": "list", "host": "dict",
+           "n_ctx": "int", "type_k": "string", "type_v": "string", "flash_attn": "string"}
+_FP_DEV = dict(_FP_FIGS, index = "int", name = "string", kind = "string", backend = "string", draft = "dict")
+_FP_HOSTF = dict(_FP_FIGS, name = "string", model_resident = "int", model_mapped_lazy = "int", draft = "dict")
+
+def fit_tolerance(file_mib):
+    """fitparams.Tolerance: 2% of the file, at least 128 MiB."""
+    t = file_mib * 2 // 100
+    if t < 128:
+        t = 128
+    return t
+
+def _fp_abs(n):
+    if n < 0:
+        return -n
+    return n
+
+def _fp_clip(s):
+    if len(s) > 120:
+        return s[:120] + "..."
+    return s
+
+def _fp_figs(model, context, compute, output, self, scratch):
+    return {"model_mib": model, "context_mib": context, "compute_mib": compute, "output_mib": output,
+            "self_mib": self, "scratch_mib": scratch}
+
+def _fp_atoi(s):
+    """strconv.Atoi for the text form: None when s is not a whole number."""
+    d = s
+    neg = False
+    if d.startswith("+") or d.startswith("-"):
+        neg = d.startswith("-")
+        d = d[1:]
+    if d == "" or len(d) > 19:
+        return None
+    n = 0
+    for c in d.elems():
+        k = "0123456789".find(c)
+        if k < 0:
+            return None
+        n = n * 10 + k
+    if neg:
+        n = -n
+    if n >= _FP_INT_LIMIT or n < -_FP_INT_LIMIT:
+        return None
+    return n
+
+def _fp_text(out):
+    devs = []
+    host = None
+    hosts = 0
+    lines = out.split("\n")
+    for n in range(len(lines)):
+        line = lines[n].strip()
+        if line == "":
+            continue
+        fields = line.split()
+        if len(fields) != 4:
+            return (None, "line %d %r: expected a name and three whole numbers, found %d fields" % (n + 1, _fp_clip(line), len(fields)))
+        v = []
+        for s in fields[1:]:
+            k = _fp_atoi(s)
+            if k == None or k < 0 or k > FIT_MAX_MIB:
+                return (None, "line %d %r: %r is not a whole number of MiB in 0..%d" % (n + 1, _fp_clip(line), s, FIT_MAX_MIB))
+            v.append(k)
+        f = _fp_figs(v[0], v[1], v[2], 0, v[0] + v[1] + v[2], 0)
+        if fields[0] == FIT_HOST:
+            hosts += 1
+            host = dict(f, resident_mib = 0, lazy_mib = 0, draft = None)
+            continue
+        devs.append(dict(f, name = fields[0], kind = "", backend = "", draft = None))
+    if hosts != 1:
+        return (None, "expected exactly one %s line, found %d" % (FIT_HOST, hosts))
+    return ({"devices": devs, "host": host, "lazy_split": False, "build": "", "scratch_known": False,
+             "n_ctx": 0, "flash_attn": False, "kv_quant": False}, "")
+
+def _fp_typed(obj, table, where):
+    """The decoded JSON's types as the Go decoder reads them: "" or the fault."""
+    if obj == None:
+        return ""
+    if type(obj) != "dict":
+        return "%s is a %s, not an object" % (where, type(obj))
+    for k in table:
+        v = obj.get(k)
+        if v == None:
+            continue
+        if type(v) != table[k]:
+            return "%s%s is a %s, not a %s" % (where, k, type(v), table[k])
+        if type(v) == "int" and (v >= _FP_INT_LIMIT or v < -_FP_INT_LIMIT):
+            return "%s%s %d does not fit an int" % (where, k, v)
+    return ""
+
+def _fp_types(o):
+    if type(o) != "dict":
+        return "the output is a %s, not an object" % type(o)
+    checks = [(o, _FP_TOP, "")]
+    if _fp_typed(o, _FP_TOP, ""):
+        return _fp_typed(o, _FP_TOP, "")
+    checks.append((o.get("build"), {"commit": "string"}, "build."))
+    for i, d in enumerate(o.get("devices") or []):
+        if d != None and type(d) != "dict":
+            return "devices[%d] is a %s, not an object" % (i, type(d))
+        checks.append((d, _FP_DEV, "devices[%d]." % i))
+        if d != None:
+            checks.append((d.get("draft"), _FP_FIGS, "devices[%d].draft." % i))
+    h = o.get("host")
+    checks.append((h, _FP_HOSTF, "host."))
+    if type(h) == "dict":
+        checks.append((h.get("draft"), _FP_FIGS, "host.draft."))
+    for obj, table, where in checks:
+        e = _fp_typed(obj, table, where)
+        if e:
+            return e
+    return ""
+
+def _fp_figure(what, name, v):
+    if v == None:
+        return (0, "%s: no %s figure" % (what, name))
+    if v < 0 or v > FIT_MAX_MIB:
+        return (0, "%s: %s %d is not a whole number of MiB in 0..%d" % (what, name, v, FIT_MAX_MIB))
+    return (v, "")
+
+def _fp_figures(what, j):
+    v = []
+    for name in ["model", "context", "compute", "output", "self"]:
+        n, err = _fp_figure(what, name, j.get(name))
+        if err:
+            return (None, err)
+        v.append(n)
+    scratch = 0
+    if j.get("scratch") != None:
+        n, err = _fp_figure(what, "scratch", j["scratch"])
+        if err:
+            return (None, err)
+        scratch = n
+    return (_fp_figs(v[0], v[1], v[2], v[3], v[4], scratch), "")
+
+def _fp_self_agrees(what, self, parts, draft):
+    total = 0
+    for x in parts:
+        total += x
+    n = len(parts)
+    if draft != None:
+        total += draft["self_mib"]
+        n += 1
+    if _fp_abs(self - total) > n:
+        return "%s: self %d MiB is not the sum of its parts (%d MiB, within %d)" % (what, self, total, n)
+    return ""
+
+def _fp_draft(what, j):
+    if j == None:
+        return (None, "")
+    what += " draft"
+    f, err = _fp_figures(what, j)
+    if err:
+        return (None, err)
+    err = _fp_self_agrees(what, f["self_mib"], [f["model_mib"], f["context_mib"], f["compute_mib"], f["output_mib"]], None)
+    if err:
+        return (None, err)
+    return (f, "")
+
+def _fp_commit(s):
+    if len(s) < 7 or len(s) > 40:
+        return False
+    for c in s.lower().elems():
+        if "0123456789abcdef".find(c) < 0:
+            return False
+    return True
+
+def _fp_quant(t):
+    return (t or "").strip().lower() not in ["", "f32", "f16", "bf16"]
+
+def _fp_json(o):
+    terr = _fp_types(o)
+    if terr:
+        return (None, "the JSON output cannot be read: " + terr)
+    schema = o.get("schema")
+    b = o.get("build") or {}
+    commit = b.get("commit")
+    if schema == None:
+        return (None, "the JSON output has no schema")
+    if schema != FIT_SCHEMA:
+        return (None, "the JSON output is schema %r, this build reads %r" % (_fp_clip(schema), FIT_SCHEMA))
+    if o.get("unit") != "MiB":
+        return (None, "the JSON output's unit is not MiB")
+    if commit == None or not _fp_commit(commit):
+        return (None, "the JSON output names no build commit")
+    if o.get("devices") == None:
+        return (None, "the JSON output has no devices")
+    h = o.get("host")
+    if h == None:
+        return (None, "the JSON output has no %s" % FIT_HOST)
+    known = h.get("scratch") != None
+    for d in o["devices"]:
+        known = known or (d != None and d.get("scratch") != None)
+    fa = o.get("flash_attn")
+    p = {"lazy_split": True, "build": commit, "n_ctx": max(o.get("n_ctx") or 0, 0), "flash_attn": fa == "enabled" or fa == "on",
+         "kv_quant": _fp_quant(o.get("type_k")) or _fp_quant(o.get("type_v")), "scratch_known": known}
+    devs = []
+    for i, d in enumerate(o["devices"]):
+        d = d or {}
+        what = "device %d" % (i + 1)
+        if d.get("index") == None or d["index"] != i:
+            return (None, "%s: index is not %d" % (what, i))
+        name = d.get("name")
+        if name == None or name.strip() == "":
+            return (None, "%s: no name" % what)
+        what = "device %d (%s)" % (i + 1, _fp_clip(name))
+        f, err = _fp_figures(what, d)
+        if err:
+            return (None, err)
+        dr, err = _fp_draft(what, d.get("draft"))
+        if err:
+            return (None, err)
+        err = _fp_self_agrees(what, f["self_mib"], [f["model_mib"], f["context_mib"], f["compute_mib"], f["output_mib"]], dr)
+        if err:
+            return (None, err)
+        devs.append(dict(f, name = name, kind = d.get("kind") or "", backend = d.get("backend") or "", draft = dr))
+    hn = h.get("name")
+    if hn != None and hn != FIT_HOST:
+        return (None, "the host entry is named %r, not %s" % (_fp_clip(hn), FIT_HOST))
+    resident, err = _fp_figure(FIT_HOST, "model_resident", h.get("model_resident"))
+    if err:
+        return (None, err)
+    lazy, err = _fp_figure(FIT_HOST, "model_mapped_lazy", h.get("model_mapped_lazy"))
+    if err:
+        return (None, err)
+    f, err = _fp_figures(FIT_HOST, h)
+    if err:
+        return (None, err)
+    if _fp_abs(f["model_mib"] - (resident + lazy)) > 2:
+        return (None, "%s: model %d MiB is not model_resident %d + model_mapped_lazy %d" % (FIT_HOST, f["model_mib"], resident, lazy))
+    dr, err = _fp_draft(FIT_HOST, h.get("draft"))
+    if err:
+        return (None, err)
+    err = _fp_self_agrees(FIT_HOST, f["self_mib"], [resident, f["context_mib"], f["compute_mib"], f["output_mib"]], dr)
+    if err:
+        return (None, err)
+    p["devices"] = devs
+    p["host"] = dict(f, resident_mib = resident, lazy_mib = lazy, draft = dr)
+    return (p, "")
+
+def fit_parse(out, devices, model_bytes):
+    """fitparams.Parse: (projection, error). out is the tool's text form as a
+    string, or the JSON form as probe() returns it (decoded). devices is the
+    run's --device list, model_bytes the model file's size. The projection
+    has devices (name, kind, backend, model_mib, context_mib, compute_mib,
+    output_mib, self_mib, scratch_mib, draft), host (the same figures with
+    resident_mib, lazy_mib, draft), lazy_split, build, scratch_known, n_ctx,
+    flash_attn and kv_quant; a draft has the six figures."""
+    if type(out) == "string":
+        if out.strip().startswith("{"):
+            return (None, "fit_parse: pass the JSON form as probe() returns it (decoded), not as text")
+        p, err = _fp_text(out)
+    else:
+        p, err = _fp_json(out)
+    if err:
+        return (None, err)
+    if len(p["devices"]) != len(devices):
+        return (None, "expected %d device lines (%s), found %d" % (len(devices), ",".join(devices), len(p["devices"])))
+    for i, d in enumerate(p["devices"]):
+        if d["name"].partition("[")[0] != devices[i]:
+            return (None, "device line %d is %s, expected %s" % (i + 1, d["name"], devices[i]))
+    if model_bytes <= 0:
+        return (None, "the model file's size is not known")
+    file_mib = (model_bytes + 524288) // 1048576
+    total = p["host"]["model_mib"]
+    for d in p["devices"]:
+        total += d["model_mib"]
+    tol = fit_tolerance(file_mib)
+    above = tol + file_mib * FIT_DUPLICATE_SHARE_PCT // 100
+    if total < file_mib - tol or total > file_mib + above:
+        return (None, "the model buffers sum to %d MiB but the model file is %d MiB (outside -%d/+%d MiB)" % (total, file_mib, tol, above))
+    return (p, "")
+
+def ckpt_shares(total, models):
+    """devCkptShares: each device line's part of total by its model buffers, rounded up."""
+    out = [0] * len(models)
+    s = 0
+    for m in models:
+        s += max(m, 0)
+    if total <= 0 or s == 0:
+        return out
+    for i, m in enumerate(models):
+        if m > 0:
+            v = float(total) * float(m) / float(s)
+            out[i] = int(v)
+            if float(out[i]) < v:
+                out[i] += 1
+    return out
+
+def projected_shares(proj, terms, ckpt_total_mib, dequant_cell_bytes):
+    """The scheduler's share arithmetic (shareArith): one share per device line
+    of proj (fit_parse's projection), in --device order. terms[i] is what the
+    core knows of line i's node: runtime_mib and runtime_src ("setting",
+    "measured", ...), host_mib (the host process's buffers when the node hosts
+    the load on shared memory, else 0) and logged (None, or the line's
+    model_mib, context_mib and compute_mib as a load logged them).
+    ckpt_total_mib is the device-held checkpoints over all devices;
+    dequant_cell_bytes a worker's flash-attention dequant bytes per KV cell.
+    A share has model_mib, context_mib, compute_mib, output_mib, self_mib,
+    device_mib, scratch_mib, dequant_mib, ckpt_mib, runtime_mib, runtime_src,
+    host_mib and share_mib (device + runtime + host)."""
+    devs = proj["devices"]
+    ckpts = ckpt_shares(ckpt_total_mib, [d["model_mib"] for d in devs])
+    out = []
+    for i, d in enumerate(devs):
+        t = terms[i]
+        dr = d.get("draft")
+        device = d["self_mib"]
+        if device <= 0:
+            device = d["model_mib"] + d["context_mib"] + d["compute_mib"]
+        s = {"model_mib": d["model_mib"], "context_mib": d["context_mib"], "compute_mib": d["compute_mib"],
+             "output_mib": d["output_mib"], "self_mib": 0, "device_mib": device, "scratch_mib": 0, "dequant_mib": 0,
+             "ckpt_mib": 0, "runtime_mib": t["runtime_mib"], "runtime_src": t["runtime_src"], "host_mib": 0}
+        if proj["scratch_known"]:
+            s["scratch_mib"] = d["scratch_mib"]
+            if dr != None:
+                s["scratch_mib"] += dr["scratch_mib"]
+            if d["backend"] == "RPC":
+                if proj["flash_attn"] and proj["kv_quant"] and proj["n_ctx"] > 0:
+                    s["dequant_mib"] = (proj["n_ctx"] * dequant_cell_bytes + 1048575) // 1048576 + 1
+            elif t["runtime_src"] == "setting":
+                # a device in the host process: its scratch is reported, so the
+                # setting gives way to what the scratch leaves out
+                s["runtime_mib"] = 0
+                s["runtime_src"] = "local_backend_default"
+                if d["backend"] == "CUDA":
+                    s["runtime_mib"] = CUDA_CONTEXT_MIB
+                    if dr != None:
+                        s["runtime_mib"] += CUDA_CONTEXT_MIB
+        if proj["lazy_split"]:
+            s["self_mib"] = d["self_mib"]
+        l = t.get("logged")
+        if l != None:
+            s["model_mib"] = l["model_mib"]
+            s["context_mib"] = l["context_mib"]
+            s["compute_mib"] = l["compute_mib"]
+            s["self_mib"] = 0
+            s["device_mib"] = l["model_mib"] + l["context_mib"] + l["compute_mib"] + d["output_mib"]
+        s["host_mib"] = t["host_mib"]
+        s["ckpt_mib"] = ckpts[i]
+        s["device_mib"] += s["scratch_mib"] + s["dequant_mib"] + s["ckpt_mib"]
+        s["share_mib"] = s["device_mib"] + s["runtime_mib"] + s["host_mib"]
+        out.append(s)
+    return out

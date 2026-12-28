@@ -554,7 +554,11 @@ var _ fatalT = testing.TB(nil)
 // TestMain gives every core of the package's tests the needs oracle.
 func TestMain(m *testing.M) {
 	testProjectionOracle = needOracle
-	os.Exit(m.Run())
+	code := m.Run()
+	if code == 0 {
+		code = libraryMatches()
+	}
+	os.Exit(code)
 }
 
 // needOracle is the tests' projection: the need (needs_mib, or the need

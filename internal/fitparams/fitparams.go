@@ -156,6 +156,18 @@ func SameBuild(a, b string) bool {
 // compared on its part before "["), and the model buffers must sum to the
 // file within Tolerance. Any fault rejects the run with a plain sentence.
 func Parse(stdout string, devices []string, modelBytes int64) (Projection, error) {
+	p, err := parse(stdout, devices, modelBytes)
+	if Recorder != nil {
+		Recorder(stdout, devices, modelBytes, p, err)
+	}
+	return p, err
+}
+
+// Recorder, when set (tests only), sees every Parse call and its result:
+// the llama library's fit_parse is checked against it.
+var Recorder func(stdout string, devices []string, modelBytes int64, p Projection, err error)
+
+func parse(stdout string, devices []string, modelBytes int64) (Projection, error) {
 	var p Projection
 	var err error
 	if strings.HasPrefix(strings.TrimSpace(stdout), "{") {

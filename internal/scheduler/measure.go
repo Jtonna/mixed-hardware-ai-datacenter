@@ -48,6 +48,10 @@ type measureState struct {
 	persist bool // a store is attached: changes are queued for it
 	rows    map[measure.ID]measureEntry
 	rev     uint64
+	// endPending counts, per profile, the on_end calls of ended instances
+	// whose result has not landed yet: a load of the profile waits for
+	// them (scriptAdmit), so it is planned with what they learn.
+	endPending map[string]int
 }
 
 // measureEntry is one row, its script view (measure.Row.ScriptDoc) and the
@@ -355,6 +359,12 @@ func (c *schedCore) scriptReduced(ev evScriptReduced) {
 	}
 	nodes := []string{c.nodeName(core.NodeID(ev.id.Node))}
 	if ev.end {
+		if n, ok := c.meas.endPending[ev.profile]; ok {
+			if c.meas.endPending[ev.profile] = n - 1; n <= 1 {
+				delete(c.meas.endPending, ev.profile)
+			}
+		}
+		c.changed = true // a load that waited for it can be planned now
 		c.scriptReducedEnd(ev, row, nodes)
 		return
 	}
@@ -415,6 +425,10 @@ func (c *schedCore) scriptEndReduce(in *inst) {
 	lines, gaveWay := f.TakeAfter()
 	role := in.script.role
 	row := c.measureRow(in, role)
+	if c.meas.endPending == nil {
+		c.meas.endPending = map[string]int{}
+	}
+	c.meas.endPending[in.prof.Name]++
 	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
 		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: role.Needs, id: row.ID,
 		end: true, info: reduceInfo(in, row, gaveWay)})
@@ -454,11 +468,14 @@ func (c *schedCore) scriptServingReduce() {
 // its needs raise the reservation of the roles they name, never lower it,
 // as the scheduler raises a serving llama instance's host-memory term
 // (hostmem.go: the term grows with the largest checkpoint logged, and
-// what is reserved on the node follows it). Nothing else changes: the
-// result is not stored (on_end at the end stores its own), its warnings
-// wait for that call, and the instance's processes are not touched. A
-// raise that no longer fits is not acted on, as in Go: the node is held
-// by the instance, the raised figure is what other placements see.
+// what is reserved on the node follows it). A result that raises is
+// stored as the row's reduced_end at once, so a plan made before the
+// instance's last on_end lands (another profile on the same key, or this
+// one after a restart) reads it; one that raises nothing is not stored
+// (on_end at the end stores its own). Its warnings wait for that call,
+// and the instance's processes are not touched. A raise that no longer
+// fits is not acted on, as in Go: the node is held by the instance, the
+// raised figure is what other placements see.
 func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 	in := c.instByIID(ev.iid)
 	if in == nil || in.script == nil {
@@ -492,6 +509,12 @@ func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 	}
 	if raised {
 		in.script.plan.Roles = roles
+		row := c.measureRow(in, in.script.role)
+		if e, ok := c.meas.rows[row.ID]; ok {
+			row = e.row
+		}
+		row.ReducedEnd, row.ReducedEndAt = ev.res.JSON, c.now
+		c.putMeasure(row)
 	}
 }
 

@@ -768,6 +768,12 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.deleteEntry(e)
 		return
 	}
+	if c.meas.endPending[p.Name] > 0 {
+		// measure.go: an ended instance's on_end is still reading its log;
+		// its result may raise what this load needs
+		c.scriptTimeout(e, "the last instance's on_end is reading its log")
+		return
+	}
 	r, ok := c.scriptPlan(e)
 	if !ok {
 		c.scriptTimeout(e, "the profile script is running")

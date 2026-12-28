@@ -199,3 +199,40 @@ func unloadSettledE(h *harness) {
 	h.advance(time.Minute)
 	h.viewChanged()
 }
+
+// Review S2 (second round), the bad order: the instance ends, a request for
+// the profile comes before its on_end has landed. The load waits for it and
+// is planned with what it learned (100 + 2 x 60 MiB of RAM), not before it
+// with the figure of before (100).
+func TestMeasure_NextLoadWaitsForThePendingEnd(t *testing.T) {
+	h := endHarness(t)
+	h.release(loadEnd(h, "ckpt = 60"))
+	h.holdReduces = true
+	unloadSettledE(h)
+	if len(h.heldReduces) != 1 || !h.heldReduces[0].end {
+		t.Fatalf("held %d", len(h.heldReduces))
+	}
+	launched := len(h.generics)
+	w := h.request("e")
+	h.step(evTick{})
+	if len(h.generics) != launched {
+		t.Fatalf("launched before the last on_end landed, expecting %d MiB of RAM", h.lastGeneric().Spec.ExpectRAMMiB)
+	}
+	if why := h.c.entries["e"]; why == nil {
+		t.Fatal("the request was dropped")
+	}
+	h.step(h.runReduce(h.heldReduces[0]))
+	h.holdReduces, h.heldReduces = false, nil
+	h.step(evTick{})
+	if len(h.generics) != launched+1 {
+		t.Fatalf("%d launches after the on_end landed, want 1", len(h.generics)-launched)
+	}
+	if n := h.lastGeneric().Spec.ExpectRAMMiB; n != 220 {
+		t.Fatalf("the next load expects %d MiB of RAM, want 100 + 2 x 60", n)
+	}
+	h.healthy("e")
+	h.release(h.granted(w))
+	if len(h.c.meas.endPending) != 0 {
+		t.Fatalf("pending left: %v", h.c.meas.endPending)
+	}
+}

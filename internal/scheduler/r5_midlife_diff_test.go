@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,8 +250,9 @@ func TestMeasure_ServingReduceIsBounded(t *testing.T) {
 }
 
 // A serving instance's on_end raises its reservation and never lowers it,
-// and the device and system figures each only go up; the row is not
-// written by it.
+// and the device and system figures each only go up; a result that raises
+// is stored as the row's reduced_end at once (review S2, second round),
+// one that raises nothing is not.
 func TestMeasure_ServingNeedsNeverLower(t *testing.T) {
 	h, _ := scriptHarness(t)
 	h.scripted("t", `
@@ -272,18 +274,40 @@ def plan(req, fleet):
 	f := h.lastGeneric().LogFilter
 	h.healthy("t")
 	h.release(h.granted(w))
-	want := [][2]int64{{5000, 200}, {5000, 300}, {6000, 300}}
+	stored := func() string {
+		for id, e := range h.c.meas.rows {
+			if id.Key == "live-k" {
+				return string(e.row.ReducedEnd)
+			}
+		}
+		return ""
+	}
+	want := []struct {
+		dev, ram int64
+		stored   string
+	}{
+		{5000, 200, `"device_mib":5000`}, // raised: stored
+		{5000, 300, `"ram_mib":300`},     // raised: stored
+		{6000, 300, `"device_mib":6000`}, // raised: stored
+	}
 	for i, n := range want {
 		f.Feed(fmt.Sprintf("x %d", i))
 		h.advance(ServingReduceEvery)
 		h.step(evTick{})
-		if got := h.inst("t").script.plan.Roles[0].Needs; got.DeviceMiB != n[0] || got.RAMMiB != n[1] {
-			t.Fatalf("after line %d: reserved at %+v, want device %d, RAM %d", i+1, got, n[0], n[1])
+		if got := h.inst("t").script.plan.Roles[0].Needs; got.DeviceMiB != n.dev || got.RAMMiB != n.ram {
+			t.Fatalf("after line %d: reserved at %+v, want device %d, RAM %d", i+1, got, n.dev, n.ram)
+		}
+		if s := stored(); !strings.Contains(s, n.stored) {
+			t.Fatalf("after line %d: the row's reduced_end is %s, want the raise (%s)", i+1, s, n.stored)
 		}
 	}
-	for id, e := range h.c.meas.rows {
-		if id.Key == "live-k" && len(e.row.ReducedEnd) > 0 {
-			t.Fatalf("a serving run wrote the row: %s", e.row.ReducedEnd)
-		}
+	// a fourth line: the script's table ends, so on_end fails; nothing
+	// raised, nothing stored
+	before := stored()
+	f.Feed("x 3")
+	h.advance(ServingReduceEvery)
+	h.step(evTick{})
+	if s := stored(); s != before {
+		t.Fatalf("a run that raised nothing stored %s", s)
 	}
 }

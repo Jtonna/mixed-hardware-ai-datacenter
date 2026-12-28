@@ -97,10 +97,35 @@ func (h runHost) Measured(key, node, engine, build string) []byte {
 	if h.reads != nil {
 		h.reads.add(id, e.rev)
 	}
+	if ok {
+		return e.doc
+	}
+	// no row for this build yet: the peaks of the newest row of another
+	// build, as the row will start with them (schedCore.measureRow)
+	o, ok := h.measures.otherBuild(id)
 	if !ok {
 		return nil
 	}
-	return e.doc
+	if h.reads != nil {
+		h.reads.add(o.row.ID, o.rev)
+	}
+	return o.row.PeaksOnly(id).ScriptDoc()
+}
+
+// otherBuild is the row of id's key, node and engine updated last, of
+// another build.
+func (s measureSnap) otherBuild(id measure.ID) (measureEntry, bool) {
+	var out measureEntry
+	found := false
+	for oid, e := range s {
+		if oid.Key != id.Key || oid.Node != id.Node || oid.Engine != id.Engine || oid.Build == id.Build {
+			continue
+		}
+		if !found || e.row.UpdatedAt.After(out.row.UpdatedAt) || e.row.UpdatedAt.Equal(out.row.UpdatedAt) && oid.Build > out.row.Build {
+			out, found = e, true
+		}
+	}
+	return out, found
 }
 
 // measureSnapshot is the rows for a script run.
@@ -202,13 +227,18 @@ func measureKey(p *core.Profile, plan script.Plan) string {
 	return script.DefaultKeyPrefix + p.Name
 }
 
-// measureRow is the row of role r of in, as stored, or a new one.
+// measureRow is the row of role r of in, as stored, or a new one: with
+// the peaks of the key's row of another build when there is one (a build
+// change keeps the peaks, measure.Row.PeaksOnly).
 func (c *schedCore) measureRow(in *inst, r script.Role) measure.Row {
 	id := measure.ID{Key: measureKey(in.prof, in.script.plan), Node: r.Node, Engine: r.Engine, Build: r.Build}
 	row, ok := c.meas.rows[id]
 	out := row.row
 	if !ok {
 		out = measure.Row{ID: id}
+		if o, ok := measureSnap(c.meas.rows).otherBuild(id); ok {
+			out = o.row.PeaksOnly(id)
+		}
 	}
 	out.Profile, out.Role, out.Serves = in.prof.Name, r.Name, r.Serves
 	if k := c.kinds[core.NodeID(r.Node)]; k != "" {
@@ -415,6 +445,7 @@ func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.Ex
 		need := measure.Need{DeviceMiB: r.Needs.DeviceMiB, RAMMiB: r.Needs.RAMMiB}
 		row.AddKill(measure.Kill{Reason: measure.Cut(ex.Reason), At: c.now, Need: need})
 		c.putMeasure(row)
+		c.killClearsCyclePeaks(in)
 		c.log.Warn("script role killed for memory; recorded in its measurement", "profile", in.prof.Name, "role", r.Name, "node", node,
 			"exit", ex.Reason, "device_mib", need.DeviceMiB, "ram_mib", need.RAMMiB, "row", row.ID.String())
 		c.recordInst(in, history.TLearnedNeed, history.Warn,
@@ -425,25 +456,57 @@ func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.Ex
 	}
 }
 
+// killClearsCyclePeaks: a memory kill of in clears the cycle peak of
+// every role's row, and the cycle it ends adds none, as a kill drops a
+// llama profile's learned peaks (agents.go raiseNeedOnKill replaces the
+// learned need).
+func (c *schedCore) killClearsCyclePeaks(in *inst) {
+	in.script.killed = true
+	for _, r := range in.script.plan.Roles {
+		row := c.measureRow(in, r)
+		if row.CyclePeakMiB == 0 {
+			continue
+		}
+		row.CyclePeakMiB, row.CyclePeakAt = 0, c.now
+		c.putMeasure(row)
+	}
+}
+
 // endScriptCycle stores the peak each role's node gave up for in after it
-// was ready (endPeakCycle calls it when the instance ends).
+// was ready (endPeakCycle calls it when the instance ends): peak_mib (the
+// highest), last_peak_mib, and cycle_peak_mib by the scheduler's rule
+// (measure.Row.CyclePeakMiB: as endPeakCycle keeps a llama profile's).
 func (c *schedCore) endScriptCycle(in *inst) {
 	if in.script == nil || in.readyAt.IsZero() {
 		return
 	}
 	c.scriptEndReduce(in)
+	cycle := len(in.cyclePeak) > 0 && !in.script.killed // endPeakCycle: no cycle peaks, nothing changes
+	normal := normalStop(in)
 	for _, r := range in.script.plan.Roles {
 		id := core.NodeID(r.Node)
 		peak := in.cyclePeak[id]
 		if r.Name == in.script.role.Name {
 			peak = max(peak, in.script.peak)
 		}
-		if peak <= 0 {
-			continue
-		}
 		row := c.measureRow(in, r)
-		row.LastPeakMiB, row.PeakMiB, row.PeakAt = peak, max(row.PeakMiB, peak), c.now
-		c.putMeasure(row)
+		changed := false
+		if peak > 0 {
+			row.LastPeakMiB, row.PeakMiB, row.PeakAt = peak, max(row.PeakMiB, peak), c.now
+			changed = true
+		}
+		if cycle {
+			cp := in.cyclePeak[id]
+			if !normal {
+				cp = max(cp, row.CyclePeakMiB)
+			}
+			if cp != row.CyclePeakMiB {
+				row.CyclePeakMiB, row.CyclePeakAt, changed = cp, c.now, true
+			}
+		}
+		if changed {
+			c.putMeasure(row)
+		}
 	}
 }
 

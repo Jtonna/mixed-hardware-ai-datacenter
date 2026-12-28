@@ -67,7 +67,7 @@ func TestScriptDoc(t *testing.T) {
 	r.AddKill(Kill{Reason: "watchdog", At: t0, Need: Need{DeviceMiB: 900, RAMMiB: 10}})
 	got := string(r.ScriptDoc())
 	want := `{"key":"k","node":"n1","engine":"e","build":"b1","profile":"p","role":"main","need":{"device_mib":1000,"ram_mib":200},` +
-		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","reduced":{},"reduced_at":"",` +
+		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","cycle_peak_mib":0,"cycle_peak_at":"","peaks_from_build":"","reduced":{},"reduced_at":"",` +
 		`"reduce_error":"","lines":0,"lines_dropped":0,"kills":[{"reason":"watchdog","at":"2026-12-01T10:00:00Z","device_mib":900,"ram_mib":10}],` +
 		`"reduced_end":{},"reduced_end_at":"","reduce_end_error":"","end_lines":0,"end_lines_dropped":0}`
 	if got != want {

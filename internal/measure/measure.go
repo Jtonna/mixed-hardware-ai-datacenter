@@ -98,6 +98,19 @@ type Row struct {
 	LastPeakMiB int       `json:"last_peak_mib,omitempty"`
 	PeakAt      time.Time `json:"peak_at,omitzero"`
 
+	// CyclePeakMiB is the peak by the rule the scheduler keeps its own
+	// profiles' peaks by (kind llama, reserve.go endPeakCycle), so that a
+	// script can follow it: a cycle that ends normally (an unload, a ttl,
+	// an eviction, a shutdown) sets it to that cycle's peak, one that ends
+	// otherwise only raises it, and a memory kill of the instance clears
+	// it on every node of the instance (the cycle the kill ends adds
+	// nothing). CyclePeakAt is when it was set.
+	CyclePeakMiB int       `json:"cycle_peak_mib,omitempty"`
+	CyclePeakAt  time.Time `json:"cycle_peak_at,omitzero"`
+	// PeaksFromBuild names the build a row's peaks came from when the row
+	// was made for a new build (PeaksOnly).
+	PeaksFromBuild string `json:"peaks_from_build,omitempty"`
+
 	// Reduced is the last result of the script's log reducer (a JSON
 	// object), ReduceError the last failure (the result before it stays).
 	// Lines and LinesDropped are the log lines the filter kept and dropped
@@ -132,6 +145,15 @@ func (r *Row) AddKill(k Kill) {
 	}
 }
 
+// PeaksOnly is a new row for id that keeps r's peaks and nothing else:
+// the start of a row for another build of r's key, node and engine. The
+// peaks carry over a build change as the scheduler's own do; the log
+// results and kills belong to r's build and start empty.
+func (r Row) PeaksOnly(id ID) Row {
+	return Row{ID: id, PeakMiB: r.PeakMiB, LastPeakMiB: r.LastPeakMiB, PeakAt: r.PeakAt,
+		CyclePeakMiB: r.CyclePeakMiB, CyclePeakAt: r.CyclePeakAt, PeaksFromBuild: r.Build}
+}
+
 // ScriptDoc is the row as a profile script reads it: a JSON object whose
 // keys keep this order, times as RFC 3339 strings ("" when not set).
 func (r Row) ScriptDoc() []byte {
@@ -153,24 +175,28 @@ func (r Row) ScriptDoc() []byte {
 		reducedEnd = json.RawMessage(`{}`)
 	}
 	doc := struct {
-		Key          string          `json:"key"`
-		Node         string          `json:"node"`
-		Engine       string          `json:"engine"`
-		Build        string          `json:"build"`
-		Profile      string          `json:"profile"`
-		Role         string          `json:"role"`
-		Need         Need            `json:"need"`
-		Loads        int             `json:"loads"`
-		ReadyAt      string          `json:"ready_at"`
-		PeakMiB      int             `json:"peak_mib"`
-		LastPeakMiB  int             `json:"last_peak_mib"`
-		PeakAt       string          `json:"peak_at"`
-		Reduced      json.RawMessage `json:"reduced"`
-		ReducedAt    string          `json:"reduced_at"`
-		ReduceError  string          `json:"reduce_error"`
-		Lines        int             `json:"lines"`
-		LinesDropped int             `json:"lines_dropped"`
-		Kills        []kill          `json:"kills"`
+		Key         string `json:"key"`
+		Node        string `json:"node"`
+		Engine      string `json:"engine"`
+		Build       string `json:"build"`
+		Profile     string `json:"profile"`
+		Role        string `json:"role"`
+		Need        Need   `json:"need"`
+		Loads       int    `json:"loads"`
+		ReadyAt     string `json:"ready_at"`
+		PeakMiB     int    `json:"peak_mib"`
+		LastPeakMiB int    `json:"last_peak_mib"`
+		PeakAt      string `json:"peak_at"`
+		// the peak by the scheduler's rule, and the build peaks came from
+		CyclePeakMiB   int             `json:"cycle_peak_mib"`
+		CyclePeakAt    string          `json:"cycle_peak_at"`
+		PeaksFromBuild string          `json:"peaks_from_build"`
+		Reduced        json.RawMessage `json:"reduced"`
+		ReducedAt      string          `json:"reduced_at"`
+		ReduceError    string          `json:"reduce_error"`
+		Lines          int             `json:"lines"`
+		LinesDropped   int             `json:"lines_dropped"`
+		Kills          []kill          `json:"kills"`
 		// the end reduction (on_end)
 		ReducedEnd      json.RawMessage `json:"reduced_end"`
 		ReducedEndAt    string          `json:"reduced_end_at"`
@@ -178,6 +204,7 @@ func (r Row) ScriptDoc() []byte {
 		EndLines        int             `json:"end_lines"`
 		EndLinesDropped int             `json:"end_lines_dropped"`
 	}{r.Key, r.Node, r.Engine, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
+		r.CyclePeakMiB, stamp(r.CyclePeakAt), r.PeaksFromBuild,
 		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills,
 		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped}
 	b, err := json.Marshal(doc)

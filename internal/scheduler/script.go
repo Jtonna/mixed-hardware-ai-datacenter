@@ -156,8 +156,11 @@ type scriptRun struct {
 
 // scriptInst is what a script instance runs.
 type scriptInst struct {
-	plan script.Plan
-	role script.Role // the serving role, as planned ({addr:} not filled in)
+	// killed: a memory kill ended a role (measure.go
+	// killClearsCyclePeaks): the cycle adds no cycle peak.
+	killed bool
+	plan   script.Plan
+	role   script.Role // the serving role, as planned ({addr:} not filled in)
 	// addrs is the host:port each role that does not serve reported, by
 	// role name, once they are ready (multi-role plans).
 	addrs map[string]string

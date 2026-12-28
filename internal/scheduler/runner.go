@@ -18,6 +18,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
 )
 
 // Options are the scheduler's collaborators. View, Prober and Launcher are
@@ -576,6 +577,13 @@ type Lease struct {
 	// Ctx is the context per slot the instance runs with (the server's own
 	// figure once read, else the planned one): the request log's ctx.
 	Ctx int
+	// RequestDefaults and Usage are a script instance's plan request_defaults
+	// and usage mapping (package wiremap): the keys the proxy inserts into
+	// a streamed request that lacks them, and where the answer keeps the
+	// request log's figures. nil for other kinds: none, and the built-in
+	// reader.
+	RequestDefaults *wiremap.Defaults
+	Usage           *wiremap.Usage
 
 	once sync.Once
 	s    *Scheduler
@@ -658,7 +666,8 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 		stall = 0 // script.go: an image answer is not streamed; the request timeout bounds it
 	}
 	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall, Family: g.Family,
-		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx, s: s}, nil
+		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx,
+		RequestDefaults: g.Wire.defaults, Usage: g.Wire.usage, s: s}, nil
 }
 
 // Load is POST /api/load: a waiter that never disconnects (8.2 step 6).

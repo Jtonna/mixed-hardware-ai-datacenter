@@ -60,18 +60,43 @@ func TestRoleFiles(t *testing.T) {
 
 func TestRoleFilesRefused(t *testing.T) {
 	for _, c := range []struct{ name, kw, want string }{
-		{"unknown path", `, files = ["models/none.gguf"]`, `role w1: files[0]: files.path: the catalog has no file "models/none.gguf"`},
+		{"unknown path", `, files = ["models/none.gguf"]`, `role w1: files[0]: the catalog has no file "models/none.gguf"`},
+		{"traversal", `, files = ["models/../models/qwen.gguf"]`, `role w1: files[0]: the catalog has no file "models/../models/qwen.gguf"`},
+		{"absolute", `, files = ["/models/qwen.gguf"]`, `role w1: files[0]: the catalog has no file "/models/qwen.gguf"`},
+		{"wrong case", `, files = ["models/Qwen.gguf"]`, `role w1: files[0]: the catalog has no file "models/Qwen.gguf"`},
 		{"a string, not a list", `, files = "models/qwen.gguf"`, "role w1: files must be a list of files (files.path) or catalog paths, got string"},
 		{"a dict", `, files = {}`, "role w1: files must be a list"},
 		{"an int in the list", `, files = [3]`, "role w1: files[0] is a int, not a file (files.path) or a catalog path"},
-		{"a bad name", `, files = ["a{b}"]`, `files.path: bad file name "a{b}"`},
+		{"a bad name", `, files = ["a{b}"]`, `role w1: files[0]: bad file name "a{b}"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := runScript(t, newHost(), roleSrc(c.kw))
 			if se, ok := err.(*Error); !ok || se.Kind != KindInvalid || !strings.Contains(se.Msg, c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
+			if strings.Contains(err.Error(), "files.path:") {
+				t.Fatalf("the script called role(files=), not files.path: %v", err)
+			}
 		})
+	}
+}
+
+// A bad catalog path names the builtin the script called: files.path for
+// files.path, the role for role(files=) and for a {file:} placeholder.
+func TestCatalogPathErrorNamesItsBuiltin(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`files.path("models/none")`, `files.path: the catalog has no file "models/none"`},
+		{`files.path("a{b}")`, `files.path: bad file name "a{b}"`},
+		{`role("n1", engine("llama"), program = "server", name = "w", files = ["models/none"])`, `role w: files[0]: the catalog has no file "models/none"`},
+		{`role("n1", engine("llama"), program = "server", name = "w", args = ["{file:models/none}"])`, `role w: {file:models/none}: the catalog has no file "models/none"`},
+	} {
+		_, err := runScript(t, newHost(), "def plan(req, fleet):\n    "+c.body+"\n")
+		if se, ok := err.(*Error); !ok || se.Kind != KindInvalid || !strings.Contains(se.Msg, c.want) {
+			t.Errorf("%s: got %v, want %q", c.body, err, c.want)
+		}
+		if strings.HasPrefix(c.body, "role") && strings.Contains(err.Error(), "files.path:") {
+			t.Errorf("%s: %v names files.path", c.body, err)
+		}
 	}
 }
 
@@ -91,9 +116,9 @@ func TestRoleReadyTimeout(t *testing.T) {
 		t.Fatalf("%v %+v", err, p.Roles)
 	}
 	for _, c := range []struct{ kw, want string }{
-		{", ready_timeout_s = 0", "role w1: ready_timeout_s must be between 1 and 86400, got 0"},
-		{", ready_timeout_s = -3", "role w1: ready_timeout_s must be between 1 and 86400, got -3"},
-		{", ready_timeout_s = 86401", "role w1: ready_timeout_s must be between 1 and 86400, got 86401"},
+		{", ready_timeout_s = 0", "role w1: ready_timeout_s must be between 1 and 9223372036, got 0"},
+		{", ready_timeout_s = -3", "role w1: ready_timeout_s must be between 1 and 9223372036, got -3"},
+		{", ready_timeout_s = 9223372037", "role w1: ready_timeout_s must be between 1 and 9223372036, got 9223372037"},
 		{`, ready_timeout_s = "60"`, "role w1: ready_timeout_s must be an int, got string"},
 	} {
 		_, err := runScript(t, newHost(), roleSrc(c.kw))
@@ -103,6 +128,19 @@ func TestRoleReadyTimeout(t *testing.T) {
 	}
 	if p, err := runScript(t, newHost(), roleSrc(", ready_timeout_s = 86400")); err != nil || p.Roles[0].ReadyTimeoutS != 86400 {
 		t.Fatalf("the upper bound is allowed: %v", err)
+	}
+}
+
+// A role's own limit with the plan's left out: the role has its own, the
+// other role the plan's default (600).
+func TestRoleReadyTimeoutWithThePlanDefault(t *testing.T) {
+	src := strings.Replace(roleSrc(", ready_timeout_s = 45"), `, ready_timeout_s = 120)`, `)`, 1)
+	p, err := runScript(t, newHost(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ReadyTimeoutS != 600 || p.ReadyTimeoutOf(p.Roles[0]) != 45 || p.ReadyTimeoutOf(p.Roles[1]) != 600 {
+		t.Fatalf("plan %d, worker %d, host %d", p.ReadyTimeoutS, p.ReadyTimeoutOf(p.Roles[0]), p.ReadyTimeoutOf(p.Roles[1]))
 	}
 }
 

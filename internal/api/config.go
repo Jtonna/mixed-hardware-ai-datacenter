@@ -45,6 +45,8 @@ func (s *Server) configRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/config/no-auto-nodes", s.cfgNoAutoPut)
 	m.HandleFunc("GET /api/config/node-overrides", s.cfgSectionGet("node_overrides"))
 	m.HandleFunc("PUT /api/config/node-overrides", s.cfgOverridesPut)
+	// engine_settings is read-only here; it changes by POST /api/config/import
+	m.HandleFunc("GET /api/config/engine-settings", s.cfgSectionGet("engine_settings"))
 	m.HandleFunc("GET /api/config/recovery", s.cfgSectionGet("recovery"))
 	m.HandleFunc("PUT /api/config/recovery", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.ReplaceRecovery }))
 	m.HandleFunc("PATCH /api/config/recovery", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.PatchRecovery }))
@@ -195,6 +197,8 @@ func (s *Server) cfgSectionGet(section string) http.HandlerFunc {
 			out["no_auto_nodes"] = v.NoAutoNodes
 		case "node_overrides":
 			out["node_overrides"] = v.NodeOverrides
+		case "engine_settings":
+			out["engine_settings"] = v.EngineSettings
 		case "recovery":
 			out["recovery"] = v.Recovery
 		case "fleet":

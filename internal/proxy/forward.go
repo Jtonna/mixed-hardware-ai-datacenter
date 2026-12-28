@@ -16,7 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"runtime/debug"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -421,23 +421,21 @@ var figuresPanicHook func()
 // response: through the plan's usage mapping, or the built-in readers. A
 // panic while reading them (a bug: the readers are meant never to panic)
 // must not end a live request that has already been answered: it is
-// logged and the figures stay unread (-1). In a test binary it crashes the
-// binary instead (from a goroutine of its own, which net/http cannot
-// recover), so the bug fails the tests instead of hiding.
+// reported (supervise.GuardRead: logged with its stack, counted, never
+// escalated) and the figures stay unread (-1). In a test binary the
+// process exits instead, so the bug fails the tests instead of hiding.
 func readFigures(res *Result, u *wiremap.Usage, tail []byte) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			if inTestBinary() {
-				msg := fmt.Sprintf("proxy: reading the request-log figures panicked: %v\n%s", rec, debug.Stack())
-				done := make(chan struct{})
-				go func() { defer close(done); panic(msg) }()
-				<-done
-			}
-			log.Printf("proxy: reading the request-log figures failed, left unread: %v", rec)
-			res.InputTokens, res.OutputTokens, res.TokensPerSecond = -1, -1, -1
-			res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = -1, -1, -1, -1
+	supervise.GuardRead("proxy.read_figures", func() { readFiguresOnce(res, u, tail) }, func(p any) {
+		if inTestBinary() {
+			fmt.Fprintf(os.Stderr, "proxy: reading the request-log figures panicked: %v\n", p)
+			os.Exit(2)
 		}
-	}()
+		res.InputTokens, res.OutputTokens, res.TokensPerSecond = -1, -1, -1
+		res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = -1, -1, -1, -1
+	})
+}
+
+func readFiguresOnce(res *Result, u *wiremap.Usage, tail []byte) {
 	if figuresPanicHook != nil {
 		figuresPanicHook()
 	}

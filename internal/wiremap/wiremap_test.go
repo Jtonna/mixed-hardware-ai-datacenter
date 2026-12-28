@@ -40,7 +40,7 @@ func TestParseDefaultsAllowsOnlyReportingKeysSetToTrue(t *testing.T) {
 	}
 }
 
-func mustDefaults(t *testing.T, keys ...string) *Defaults {
+func mustDefaults(t testing.TB, keys ...string) *Defaults {
 	t.Helper()
 	m := map[string]any{}
 	for _, k := range keys {
@@ -78,8 +78,8 @@ func TestDefaultsApply(t *testing.T) {
 		{usage, `not json {"stream":true}`, ""},
 		{usage, `{"stream":true`, ""},
 		{usage, ``, ""},
-		// a repeated key: the last one is the one JSON readers use
-		{usage, `{"stream":true,"stream_options":5,"stream_options":{"a":1}}`, `{"stream":true,"stream_options":5,"stream_options":{"include_usage":true,"a":1}}`},
+		// a repeated key: which one a reader takes is its choice, so no insert
+		{usage, `{"stream":true,"stream_options":5,"stream_options":{"a":1}}`, ""},
 		{both, "  \n{ \"stream\" : true , \"n\": 1.50}", "  \n{\"timings_per_token\":true,\"stream_options\":{\"include_usage\":true}, \"stream\" : true , \"n\": 1.50}"},
 		{both, `{"stream":true,"timings_per_token":false}`, `{"stream_options":{"include_usage":true},"stream":true,"timings_per_token":false}`},
 		{both, `{"stream":true,"timings_per_token":true,"stream_options":{"include_usage":true}}`, ""},

@@ -84,50 +84,158 @@ func (d *Defaults) MarshalJSON() ([]byte, error) { return json.Marshal(d.Map()) 
 // comma when the object has other members; every other byte stays as
 // sent. A nested key whose parent object is absent gets that object
 // ("stream_options":{"include_usage":true}); a parent that is not an
-// object is left alone. Anything else (no stream, not a JSON object) is
-// untouched. It reports whether the body changed.
+// object is left alone. It reports whether the body changed.
+//
+// Only a plain body is changed. Anything else is passed on as it is: not
+// one JSON object (with JSON whitespace around it at most; a BOM is not
+// whitespace), no top-level "stream": true, or an object the insert
+// decides on (the top level, and each parent of a nested key) that names
+// a key twice or spells a key with an escape. For those, which member a
+// reader takes is the reader's choice, so no insert is safe.
+//
+// The cost is one validation and one scan of the body that skips the
+// values it does not need (a long prompt string is passed over with
+// IndexByte), and one copy per inserted key.
 func (d *Defaults) Apply(body []byte) ([]byte, bool) {
-	if d == nil || !streamed(body) {
+	if d == nil {
+		return body, false
+	}
+	at := skipSpace(body, 0) // the top-level '{'
+	if at >= len(body) || body[at] != '{' || !json.Valid(body) {
+		return body, false
+	}
+	top, ok := members(body, at)
+	if !ok {
+		return body, false
+	}
+	if s, set := top["stream"]; !set || string(body[s.val:s.end]) != "true" {
 		return body, false
 	}
 	changed := false
 	for _, k := range d.keys {
-		if out, ok := insert(body, k.segs); ok {
-			body, changed = out, true
+		if out, ok := insert(body, at, k.segs, top); ok {
+			body, changed, top = out, true, nil // the offsets moved
 		}
 	}
 	return body, changed
 }
 
-// streamed: body is a JSON object whose top-level "stream" is true.
-func streamed(body []byte) bool {
-	trimmed := bytes.TrimLeft(body, " \t\r\n")
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return false
-	}
-	var top map[string]json.RawMessage
-	if json.Unmarshal(body, &top) != nil {
-		return false
-	}
-	stream, ok := top["stream"]
-	return ok && string(bytes.TrimSpace(stream)) == "true"
-}
-
-// insert puts segs (the last one set to true) into the object that starts
-// body's top level, creating missing parent objects.
-func insert(body []byte, segs []string) ([]byte, bool) {
-	at := len(body) - len(bytes.TrimLeft(body, " \t\r\n")) // the top-level '{'
+// insert puts segs (the last one set to true) into the object at body[at],
+// creating missing parent objects. body is valid JSON; top, when not nil,
+// is that object's members.
+func insert(body []byte, at int, segs []string, top map[string]member) ([]byte, bool) {
 	for i, seg := range segs {
-		start, found := member(body, at, seg)
+		ms, ok := top, top != nil
+		if i > 0 || !ok {
+			ms, ok = members(body, at)
+		}
+		if !ok {
+			return body, false // not plain
+		}
+		m, found := ms[seg]
 		if !found {
 			return insertAfterBrace(body, at, nested(segs[i:])), true
 		}
-		if i == len(segs)-1 || start >= len(body) || body[start] != '{' {
+		if i == len(segs)-1 || body[m.val] != '{' {
 			return body, false // set already, or a parent that is not an object
 		}
-		at = start
+		at = m.val
 	}
 	return body, false
+}
+
+// member is where one member's value lies in the body: body[val:end].
+type member struct{ val, end int }
+
+// members reads the object whose '{' is body[at], in a body json.Valid
+// accepted, skipping over the values. ok is false when the object is not
+// plain: a key spelt with an escape, or a key that appears twice.
+func members(body []byte, at int) (map[string]member, bool) {
+	ms := map[string]member{}
+	i := skipSpace(body, at+1)
+	if body[i] == '}' {
+		return ms, true
+	}
+	for {
+		end := skipString(body, i) // body[i] is the key's '"'
+		key := body[i+1 : end-1]
+		if bytes.IndexByte(key, '\\') >= 0 {
+			return nil, false
+		}
+		if _, dup := ms[string(key)]; dup {
+			return nil, false
+		}
+		i = skipSpace(body, skipSpace(body, end)+1) // past the ':'
+		v := member{val: i, end: skipValue(body, i)}
+		ms[string(key)] = v
+		i = skipSpace(body, v.end)
+		if body[i] == '}' {
+			return ms, true
+		}
+		i = skipSpace(body, i+1) // past the ','
+	}
+}
+
+func skipSpace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
+		i++
+	}
+	return i
+}
+
+// skipString returns the offset just past the string whose '"' is b[i].
+func skipString(b []byte, i int) int {
+	i++
+	for {
+		q := bytes.IndexByte(b[i:], '"')
+		if q < 0 {
+			return len(b) // not reached in valid JSON
+		}
+		i += q
+		bs := 0 // backslashes right before the quote: odd means escaped
+		for j := i - 1; j >= 0 && b[j] == '\\'; j-- {
+			bs++
+		}
+		i++
+		if bs%2 == 0 {
+			return i
+		}
+	}
+}
+
+// skipValue returns the offset just past the value that starts at b[i], in
+// valid JSON.
+func skipValue(b []byte, i int) int {
+	switch b[i] {
+	case '"':
+		return skipString(b, i)
+	case '{', '[':
+		depth := 0
+		for i < len(b) {
+			switch b[i] {
+			case '"':
+				i = skipString(b, i)
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1
+				}
+			}
+			i++
+		}
+		return len(b)
+	}
+	for i < len(b) { // a number, true, false or null
+		switch b[i] {
+		case ',', '}', ']', ' ', '\t', '\r', '\n':
+			return i
+		}
+		i++
+	}
+	return i
 }
 
 // nested is `"a":{"b":true}` for a, b.
@@ -150,35 +258,4 @@ func insertAfterBrace(body []byte, at int, member string) []byte {
 	out = append(out, body[:at+1]...)
 	out = append(out, member...)
 	return append(out, body[at+1:]...)
-}
-
-// member finds key in the JSON object starting at body[at] and returns
-// the offset of its value (of the last one, when the key repeats, as
-// encoding/json reads it).
-func member(body []byte, at int, key string) (start int, found bool) {
-	dec := json.NewDecoder(bytes.NewReader(body[at:]))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return 0, false
-	}
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return 0, false
-		}
-		name, _ := t.(string)
-		off := at + int(dec.InputOffset())
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return 0, false
-		}
-		if name == key {
-			v := bytes.TrimLeft(body[off:], " \t\r\n")
-			if len(v) == 0 || v[0] != ':' {
-				return 0, false
-			}
-			v = bytes.TrimLeft(v[1:], " \t\r\n")
-			start, found = len(body)-len(v), true
-		}
-	}
-	return start, found
 }

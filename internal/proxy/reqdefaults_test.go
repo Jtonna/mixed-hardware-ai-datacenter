@@ -28,7 +28,6 @@ func TestDefaultsTimingsPerTokenMatchTheBuiltInRewrite(t *testing.T) {
 		`{"model":"m","messages":[{"stream":true}]}`,
 		`{"model":"m","stream":true,"stream_options":{"include_usage":true}}`,
 		`{"model":"m","stream":true,"stream":false}`,
-		`{"model":"m","stream":false,"stream":true}`,
 		`{"model":"m","stream": true }`,
 		`[{"stream":true}]`,
 		`not json {"stream":true}`,
@@ -36,7 +35,22 @@ func TestDefaultsTimingsPerTokenMatchTheBuiltInRewrite(t *testing.T) {
 		`{"stream":true}  trailing`,
 		``,
 	}
+	// Bodies that are not plain JSON, where the defaults insert nothing on
+	// purpose (which member a reader takes is its own choice): the
+	// built-in rewrite reads them as encoding/json does.
+	notPlain := []string{
+		`{"model":"m","stream":false,"stream":true}`,
+		`{"model":"m","stre\u0061m":true}`,
+	}
 	same := 0
+	for _, b := range notPlain {
+		if _, ok := addTimingsPerToken([]byte(b)); !ok {
+			t.Errorf("%q: the built-in rewrite left it alone", b)
+		}
+		if out, ok := d.Apply([]byte(b)); ok || string(out) != b {
+			t.Errorf("%q: defaults rewrote it to %q", b, out)
+		}
+	}
 	for _, b := range bodies {
 		want, wantOK := addTimingsPerToken([]byte(b))
 		if !wantOK {
@@ -49,7 +63,7 @@ func TestDefaultsTimingsPerTokenMatchTheBuiltInRewrite(t *testing.T) {
 		}
 		same++
 	}
-	if same != len(bodies) || same < 19 {
+	if same != len(bodies) || same < 18 {
 		t.Fatalf("%d of %d bodies the same", same, len(bodies))
 	}
 

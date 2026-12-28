@@ -52,6 +52,25 @@ type DerivedRates struct {
 	Prefill, Decode bool
 }
 
+// ratesFromEngineTimes fills a rate the answer did not report from the
+// engine's own time for it, when the usage mapping read one (decode_ms,
+// prefill_ms): decode is completion_tokens / decode_ms, prefill the tokens
+// read (prompt_tokens - cached_tokens, so only with a cached count) /
+// prefill_ms. That is the engine's figure, as llama-server's own rates and
+// the hourly totals (decode_tokens / decode_ms) count it, so it is not
+// marked derived, and a rate filled here keeps the proxy from deriving
+// the other one from its timing: engine data wins (first review,
+// should-fix 5).
+func ratesFromEngineTimes(res *Result) {
+	if res.TokensPerSecond < 0 && res.PredictedMS > 0 && res.OutputTokens > 0 {
+		res.TokensPerSecond = float64(res.OutputTokens) * 1000 / res.PredictedMS
+	}
+	if read := res.InputTokens - res.CachedTokens; res.PromptPerSecond < 0 && res.PromptMS > 0 &&
+		res.InputTokens >= 0 && res.CachedTokens >= 0 && read > 0 {
+		res.PromptPerSecond = float64(read) * 1000 / res.PromptMS
+	}
+}
+
 // deriveRates fills res's rates from live's timing when the answer
 // reported counts and no rate.
 func deriveRates(res *Result, live *Live) {

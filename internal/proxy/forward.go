@@ -431,8 +431,11 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Stalled = body != nil && body.stalled.Load()
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
 		res.FirstData = o.Live.FirstTokenIsFirstData()
-		if o.DeriveRates && res.Stream && res.Reason() == "" && res.Status < 400 {
-			deriveRates(&res, o.Live)
+		if o.DeriveRates && res.Reason() == "" && res.Status < 400 {
+			ratesFromEngineTimes(&res) // the engine's own times first
+			if res.Stream {
+				deriveRates(&res, o.Live)
+			}
 		}
 	}()
 	rp.ServeHTTP(sw, r)

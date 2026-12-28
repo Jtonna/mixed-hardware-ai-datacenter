@@ -246,6 +246,7 @@ return plan(roles, api = "chat",
   - when `requests_live_timings` is on, the same switch and the same requests as the built-in rewrite of a `kind: llama` profile.
 - **Families.** Only an `api = "chat"` plan may have request defaults. The images and audio families have no streamed text to report on, and audio bodies are multipart, which is never rewritten.
 - **Byte for byte.** The key goes in right after the opening brace of its object, and every other byte stays. A nested key whose parent is missing gets that parent (`"stream_options":{"include_usage":true}`). A parent that is not an object is left alone.
+- **Plain bodies only.** A body is passed on unchanged when the object an insert decides on (the top level, or the parent of a nested key) names a key twice or spells a key with an escape (`"stre\u0061m"`): which member an engine reads is then its own choice, so no insert is safe. A body with a byte-order mark, or anything but one JSON object (JSON whitespace around it is fine), is passed on unchanged too.
 
 **`usage`** maps a request-log field to where the answer keeps it:
 - **Fields.** `tokens_in`, `tokens_reused`, `tokens_out`, `prefill_tps`, `decode_tps`, `prefill_ms` and `decode_ms`.
@@ -254,7 +255,7 @@ return plan(roles, api = "chat",
   - For a token count, a sum such as `"/timings/prompt_n + /timings/cache_n"`. The first term must be there; each further term is added when it is.
   - An empty list leaves the field unread.
 - **The OpenAI default.** A field the mapping does not name is read from the OpenAI `usage` object: `prompt_tokens`/`input_tokens`, `completion_tokens`/`output_tokens`, and `prompt_tokens_details`/`input_tokens_details.cached_tokens`. Rates and times have no OpenAI place.
-- **How a pointer is read.** The first segment names an object key. The object read is the last complete one under that key at the end of the answer, then the pointer walks into it. A stream's end holds many events, so the pointer is not anchored at one document's root. A pointer therefore has at least two segments, for example `/usage/prompt_tokens`. A digit-only segment indexes an array.
+- **How a pointer is read.** The first segment names an object key. The object read is the last complete one under that key at the end of the answer, then the pointer walks into it. A stream's end holds many events, so the pointer is not anchored at one document's root. A pointer therefore has at least two segments, for example `/usage/prompt_tokens`. A digit-only segment indexes an array (on an object it is a key). A segment that could only be a bad index is refused: `-` alone, a signed number such as `-1`, or a leading zero such as `01`.
 - **Bounds.** Segments use letters, digits, `_` and `-`. At most 128 bytes and 8 segments per pointer, 4 alternatives per field, 3 terms per sum.
 
 **A plan without `usage`** gets the built-in reader. It reads the OpenAI `usage` object and llama-server's `timings`, as for a `kind: llama` profile. **A plan without `request_defaults`** gets nothing inserted. The llama library's `REQUEST_DEFAULTS` and `USAGE` reproduce the built-in handling exactly ([examples/engines/llama](../examples/engines/llama/README.md)); a later step makes the OpenAI mapping the default and moves the llama one out of core.

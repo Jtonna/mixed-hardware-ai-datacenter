@@ -536,14 +536,12 @@ func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {
 	return pkg, loaded, d.active[ref.Engine] == ref.Build
 }
 
-// lastBuild reports whether no other build of ref's engine is listed.
+// lastBuild reports whether no other build of ref's engine is listed. The
+// caller holds importMu, under which every change to the list is made
+// (imports, rescans, removals), so the answer holds until it lets go.
 func (d *Dir) lastBuild(ref Ref) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.lastBuildLocked(ref)
-}
-
-func (d *Dir) lastBuildLocked(ref Ref) bool {
 	for r := range d.pkgs {
 		if r.Engine == ref.Engine && r != ref {
 			return false
@@ -555,12 +553,13 @@ func (d *Dir) lastBuildLocked(ref Ref) bool {
 // unlistUnlessActive takes ref off the list unless it is now its engine's
 // active build (ErrActive): read and unlisted under one hold of d.mu, so an
 // activation either lands before (and refuses the removal) or finds the
-// build gone (ErrNotFound). lastOK lets the active build go when it is still
-// its engine's last build (RemoveBuild).
+// build gone (ErrNotFound). lastOK lets the active build go: it is its
+// engine's last build, which cannot change while the caller holds importMu
+// (lastBuild).
 func (d *Dir) unlistUnlessActive(ref Ref, lastOK bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.active[ref.Engine] == ref.Build && !(lastOK && d.lastBuildLocked(ref)) {
+	if d.active[ref.Engine] == ref.Build && !lastOK {
 		return fmt.Errorf("%w: %s (it was made active meanwhile); make another build active first", ErrActive, ref)
 	}
 	delete(d.pkgs, ref)

@@ -147,9 +147,26 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    - `held_by`: the profile of Potluck's instance on the node (holding or claiming it), `""` when none.
    - `free_device_mib_if_evicted`, `free_ram_mib_if_evicted`: **free if Potluck's instance there were evicted** (the node with nothing of ours on it). A load may evict it, under the hold rules, so it may wait for it. Equal to the free-now figures when `held_by` is `""`.
 
+   Each node also shows `link_mbs`, the link speed of its tier (`link_mb_s`) in MB/s (10^6 bytes per second) as a float, the figure the scheduler sizes a `kind: llama` load timeout with; `0.0` when the tier gives none (unknown). The llama library's `load_timeout_s` uses it. An edit of the tiers that may change a node's link (a tier's `link_mb_s` or match, or the tiers' order) drops a waiting request's plan that read `link_mbs`, and any run still under way, so the script runs again with the new speed; a loaded model is not touched.
+
    `held_by`'s instance is evicted only when that frees enough: the if-evicted system memory is MemAvailable above the floor plus what our instance there uses (a script role's `ram_mib`; not known, so 0, for other instances), never the machine's whole memory, because memory used by something that is not ours stays used.
 
    A node in `no_auto_nodes` is not listed by `fleet.nodes()` (field `no_auto`): a script uses it only by naming it (`fleet.node("<name>")` or the name or id as a role's node), as a profile names one in `force_nodes`. A role on an automatic node never evicts an instance that runs on a no_auto node; a role on a named no_auto node may.
+
+   **A named node that takes no new load now.** `fleet.nodes()` lists only nodes that take new load. `fleet.node("<name>")`, and a role's node given by name or id, also find every other remote node the scheduler knows, and the machines of its previous run whose agents have not registered again since a restart. Naming such a node does not return it: the run ends with a `not_now` error that names the node and its state, and the scheduler decides what happens to the request:
+
+   | The node's state | What the request gets |
+   |---|---|
+   | Takes new load: in a projection pass, holding or claimed by an instance of ours, settling (`settle`) | the node is returned with its figures and `held_by`; the plan waits, evicts or starts as for any node |
+   | Settling after a projection pass (its figures are read again after the pass's launch ended), held for a few seconds after a refused or unconfirmed launch there, quarantined, its settle check failed, its unpause not yet at its agent, unplaced for a reason that passes (`programs_not_ready`, `model_source_unreachable`, `orphan_launch`, `silent`, `agent_unreachable`), no address or no active agent yet, or a stale node view | **waits** in the queue, as a request for a busy placement does. The script runs again as soon as the node's state changes, and at least every 5 s; once the node takes load the plan runs and the load starts. The wait ends at `queue_timeout` (`503 cluster_busy`, the message names the node and its state), or at once with `no node` if the node is removed meanwhile |
+| Offline (its agent lost), or a machine of the previous run whose agent has not registered again since the restart | **waits** as above, but no longer than `defaults.forced_node_grace` (30 s) of the node being offline or absent in a live view, the timer of a node in a kind llama profile's `force_nodes`: then `503 forced_unavailable` with Retry-After, "node <name> named by the script is offline in the pool (for 30s); profile <p> cannot start until it is back...", recorded as a refusal in the history. A node back within the grace is used. A machine of the previous run counts only when it was last seen within 10 minutes of that run's end; one lost long before is `no node` at once. The grace runs from the scheduler's start, and 30 s is shorter than the 65 s an agent may take to register again after a restart, so in the first minute after a restart a request can be refused for a machine on its way back: kind llama has the same rule for a forced node |
+   | Paused by an operator | as a node in a kind llama profile's `force_nodes`: a request that arrives while the node is paused is refused at once, `503 forced_unavailable` with Retry-After, "...takes no new load: paused by an operator"; a request that was already waiting when the node was paused keeps waiting and is served after the unpause (a roll-out canary pauses a node for minutes), up to `queue_timeout`. A pause does not stop the offline or absent grace: a node that is paused and also offline or absent fails a waiting request at `forced_node_grace` from when it went, whichever came first, as kind llama's fail-fast ignores a pause; a new request for such a node is refused "paused" at once, as kind llama's |
+   | Excluded by `exclude_nodes` | refused at once: `503 node_excluded`, no Retry-After |
+   | Matches no tier (`no_tier_match`), or its agent reports a bad watchdog floor (`bad_floor`) | refused at once: `503 forced_unavailable`, no Retry-After |
+   | Left the fleet in the last hour: removed by the owner, or its agent left | as an absent node in a kind llama profile's `force_nodes`: waits until `forced_node_grace` from when it left (or from when it went offline or absent, if it was already), then `503 forced_unavailable` with Retry-After, "node <name> named by the script is absent from the pool (for 30s)..."; a node back within the grace is used. Never "the script failed (invalid)" for a node that existed |
+   | Not known: never registered, left more than an hour ago, or a machine of the previous run lost more than 10 minutes before that run ended | `fleet.node: no node "<name>"` (`invalid`), refused at once |
+
+   A usable node wins a name it shares with a node that takes no new load. Among same-named nodes that all take no new load, one that is online and in the view wins over one that is offline or absent (a reinstalled machine registered under its old name beside its old entry), and a tie among equals waits on the first by id: never `ambiguous`, which is kept for two usable nodes of one name. `POST /api/plan` gives the answer a request arriving now would get (`queue`, or `reject` for a paused, excluded or tierless node and for one gone past the grace), never "the script failed" for these states; when the node changed state while the script ran, it answers `queue` (a request runs the script again). Before this, a known node in any state of the second row was missing from the script's facts, so naming it gave `no node` and an `invalid` refusal.
 
    `fleet.nodes(fits = mem(...))` compares with the if-evicted figures by default (`evict = True`), because the scheduler evicts to make room; `evict = False` keeps only nodes where the need fits free now. The node order uses the if-evicted device figure. The scheduler's own fit check (step 4) is what decides.
 
@@ -194,7 +211,8 @@ def plan(req, fleet):
 
 - **Order.** The roles that do not serve start first, together. A role is ready when its agent says so: when its `role(health=)` path answers 2xx, or, without one, when its port takes a connection. Then `addr("<role>")` in the serving role's args and env becomes that role's address as its agent reported it (the agent's address and the role's port), and the serving role starts. Only the serving role may use `addr()`.
 - **One role per node.** An agent runs one launch at a time, so two roles on one node are refused.
-- **Time.** The roles that do not serve must be ready within `ready_timeout_s`; the serving role then has `ready_timeout_s` of its own. A role can set its own, `role(..., ready_timeout_s = N)` (1 to 86400, as for the plan): the role wins, whether its value is longer or shorter than the plan's. Each role that does not serve is held to its own limit (or the plan's), counted from when the launches were sent; the serving role's counts from its own start. A role that misses its limit fails the load with `role <name> on <node> was not ready within <limit> (the role's ready_timeout_s)` (or `the plan's`).
+- **Time.** The roles that do not serve must be ready within `ready_timeout_s`; the serving role then has `ready_timeout_s` of its own. A role can set its own, `role(..., ready_timeout_s = N)` (1 to 9223372036 seconds, as for the plan: the longest wait the scheduler holds, so a script can return any timeout the Go path computes): the role wins, whether its value is longer or shorter than the plan's. Each role that does not serve is held to its own limit (or the plan's), counted from when the launches were sent; the serving role's counts from its own start. A role that does not serve and misses its limit fails the load with `role <name> on <node> was not ready within <limit> (the role's ready_timeout_s)` (or `(the plan's ready_timeout_s)`). The serving role that misses its limit fails the load with `load timeout (<limit>) passed`, the message of any load past its deadline: it names neither the role nor whose limit it was (the serving role's own, else the plan's). There is no ceiling below that bound, as for the Go load timeout: while any instance is starting, every queue clock stops (queue_timeout does not count, design 8.3), so a plan with a very long timeout whose engine hangs without exiting holds its nodes and suspends queue_timeout for every profile until the timeout or an unload. Keep a script's timeout to what its load needs (the llama library's `load_timeout_s` is the Go formula). A plan whose longest ready timeout (the plan's or a role's own) passes a day (86400 s) gets one WARN line, `script plan ready timeout is over a day`, per profile entry and value; the plan is still used as returned. That is a warning and not a cap on purpose: the Go load timeout has the same gap, and a cap would break parity with it.
+- **File facts.** `files.path(rel)` gives the file's `size_bytes` (exact) and `size_mib` (rounded up). `files.stat(rel)` gives a frozen struct with `size_bytes`, or `None` when the catalog has no such file, under the same name and path rules, and the file does **not** join the plan's files: use it to size something by files the launch does not name, such as the other shards of a model. At most 1024 `files.stat` calls per run. Both are read when the script runs; a file that changes on disk does not make a plan stale (a waiting plan runs again every few seconds anyway, and a loaded model keeps its plan), as for `files.path`. Nothing watches model files: the Go path keeps a profile's file size from its first plan until the next configuration change, so a script sees a changed file sooner, at its next run.
 - **Files.** Every role's launch is sent the plan's model files (every `files.path()` the script named) unless the role names its own: `role(..., files = [model])` sends only those, and `files = []` sends none. A node whose model source is `push`, or that has no model source, refuses a launch that names a file, so give a role that does not read the model, such as an RPC worker, `files = []`. A `{file:<rel>}` or `MODELS` in the role's own args or env still needs the model source, whatever `files` says. Leaving `files` out keeps the plan's files, as before. `POST /api/plan` and `GET /running` show each role's `files` and `ready_timeout_s`, after the role's own values are applied.
 - **Failure.** A role that is refused, fails to start, or exits (while loading or while serving) ends the whole instance: every other role is stopped, the waiting requests get the failure, and a failed load backs off as any failed load. A role's node that is lost ends the instance at once, as for any load.
 - **Unload.** The serving role is stopped first; the others once it has exited. Eviction, `ttl`, drain and a force unload of any of the nodes do the same.
@@ -224,11 +242,96 @@ The plan's `api` says which `/v1` routes the instance serves; any other `/v1` ro
 
 | Family | Routes | Notes |
 |---|---|---|
-| `chat` | every `/v1` route except `/v1/images/*` and `/v1/audio/*` | Usage from the answer's OpenAI `usage` object. Nothing llama-specific is added (no `timings_per_token`, no `/props`). |
+| `chat` | every `/v1` route except `/v1/images/*` and `/v1/audio/*` | The request log's figures come from the answer as the plan's `usage` says (below). The request gets only the plan's `request_defaults`, nothing else (no `/props` read). |
 | `images` | `/v1/images/generations`, `/v1/images/edits` | One request at a time per instance; the others wait in the profile's queue. No stall rule (the answer is not streamed); each request is bounded by `defaults.images_request_timeout` (0, the default, means 30 minutes). The request log records kind `images` with the number of images as `tokens_out`. |
 | `audio` | `/v1/audio/*` | Passed through. |
 
 `GET /v1/models` adds `family` to each script profile's entry (`unknown` until its script has run once).
+
+## Engine settings
+
+`engine_settings` is a configuration section of values for an engine's scripts: per engine, keys to plain values.
+
+```yaml
+engine_settings:
+  llama:
+    ctx_checkpoints: 32
+    host_no_mmap: true
+```
+
+- **Shape only.** An engine name is spelled as in the engine store; a key is a lower-case letter then lower-case letters, digits or `_` (at most 64 characters, 64 keys per engine); a value is a string (one line, at most 1024 bytes), a number or a boolean. Lists, objects and `null` are refused. Potluck never reads a key: what it means is up to the scripts.
+- **Read here, changed by import.** It lives in the stored configuration and shows in `GET /api/config`, `GET /api/config/engine-settings` (read-only: there is no route that writes it alone) and the export. To change it, export the configuration, edit its `engine_settings`, and import it back with the export's revision in `If-Match`, so a change made meanwhile is not overwritten (the import needs the `settings` permission). Every import that changes it is a revision with one audit entry per engine whose settings changed (section `engine_settings`, action `import`), and it rolls back with the rest. A bad shape is refused at import and nothing is written.
+
+  ```sh
+  curl -s $H/api/config/export > cfg.json
+  rev=$(jq .revision cfg.json)
+  jq '.engine_settings.llama = {"ctx_checkpoints": 32, "host_no_mmap": true}' cfg.json > new.json
+  curl -s -X POST "$H/api/config/import?replace=1" -H "If-Match: $rev" \
+       -H "X-Comment: llama settings for the twins" -d @new.json
+  ```
+- **In a script.** `engine_settings("<engine>")` returns that engine's settings as a frozen dict in key order, `{}` when there are none. A whole number is an `int` however it was written, other numbers are `float`s: a setting written `1.0` arrives as the `int` `1`, so `str(v)` is `"1"`, not `"1.0"` (a library that prints a setting for an engine flag gets the whole number). A library loaded with `load()` can call it too.
+- **A change re-runs waiting plans only.** A waiting request's plan that read the changed engine's settings is dropped and the script runs again with the new ones, as after a profile edit; a run still under way when any engine's settings change is run again too (what it will read is not known yet). A model that is already loaded is **not** marked stale and is **not** reloaded: it keeps running with the plan it was launched with. This is the same as for a `kind: llama` instance when the `defaults` settings change today (the stale mark compares the profile only). To apply new settings to a loaded model, unload it (`POST /api/unload`) and load it again.
+- **Going back to an image without engine settings.** An empty section is not written: a configuration that never set `engine_settings` is stored and exported exactly as before, and an older image reads it as before. With the section set, an older image ignores it, lists it under `stored_config.unknown_fields` in `GET /api/system` (one WARN at start), and answers every configuration write with `409 unknown_stored_fields` until a write is forced (`?force=1`), which drops the settings; its strict import also refuses an export that carries the section. Its scripts have no `engine_settings()` and no node `link_mbs`, so the plan of a profile whose script or library uses either fails (`undefined: engine_settings`, or no `.link_mbs` field). So, on the newer image before switching: export the configuration, delete its `engine_settings` key and import it back with the export's revision in `If-Match`; and give each such profile a script and a library that do not use them. For the llama twins that is the `single.star` of before this step, with the settings back in its `CL` table and `ready_timeout_s` set in its options, and an `engines` pin on a llama build whose `lib/llama.star` predates `cluster_settings`.
+
+## Request defaults and usage
+
+Two optional arguments of `plan()` tell the proxy how to talk to the engine about token figures. Both are checked when the plan is made, so a bad one refuses the load with its reason, and `POST /api/plan` shows both under `script`.
+
+```python
+return plan(roles, api = "chat",
+            request_defaults = {"/stream_options/include_usage": True},
+            usage = {"tokens_reused": "/usage/prompt_tokens_details/cached_tokens"})
+```
+
+**`request_defaults`** maps a JSON pointer to `True`. The proxy inserts the key into a request body that does not have it. Rules:
+- **Allowlist.** Only keys from a fixed list in core (`internal/wiremap`, `Insertable`) are accepted, and only with the value `True`. Each key only asks the engine to report more: `/stream_options/include_usage` (OpenAI's final usage event of a stream) and `/timings_per_token` (llama-server's timings on every event). Anything else is refused. That includes every sampling or output setting (temperature, seed, min_p and so on), so a profile can never change what a client gets through this argument.
+- **Never overrides.** A key the client sent stays exactly as sent, whatever its value.
+- **What the client sees.** Neither key changes the generated text, but both change what the client receives:
+  - `/stream_options/include_usage` makes the engine send one more event at the end of the stream, after the last text and before `[DONE]`: `"choices": []` with the `usage` object. A profile that sets it hands that event to every streaming client that did not ask for it. A client that reads `choices[0]` of every event without checking fails on it. Clients that want a stream's token counts already send the key themselves, and for them nothing changes: an OpenAI SDK caller passing `stream_options={"include_usage": True}`, or LangChain's `ChatOpenAI(stream_usage=True)`. A client that sent `false` keeps `false` and gets no extra event.
+  - `/timings_per_token` adds a `timings` object to each event the client receives. The events and their text are otherwise the same.
+- **Only when they apply.** A key is inserted only in these cases:
+  - into a JSON object with `"stream": true`;
+  - on `/v1/chat/completions` and `/v1/completions`;
+  - not for a benchmark's requests (`X-Bench-Run`);
+  - when `requests_live_timings` is on, the same switch and the same requests as the built-in rewrite of a `kind: llama` profile.
+- **Families.** Only an `api = "chat"` plan may have request defaults. The images and audio families have no streamed text to report on, and audio bodies are multipart, which is never rewritten.
+- **Byte for byte.** The key goes in right after the opening brace of its object, and every other byte stays. A nested key whose parent is missing gets that parent (`"stream_options":{"include_usage":true}`). A parent that is not an object is left alone.
+- **Plain bodies only.** A body is passed on unchanged when the object an insert decides on (the top level, or the parent of a nested key) names a key twice or spells a key with an escape (`"stre\u0061m"`): which member an engine reads is then its own choice, so no insert is safe. A body with a byte-order mark, or anything but one JSON object (JSON whitespace around it is fine), is passed on unchanged too.
+
+**`usage`** maps a request-log field to where the answer keeps it:
+- **Fields.** `tokens_in`, `tokens_reused`, `tokens_out`, `prefill_tps`, `decode_tps`, `prefill_ms` and `decode_ms`.
+- **Values.**
+  - A JSON pointer, or a list of them: the first one that gives a number wins.
+  - For a token count, a sum such as `"/timings/prompt_n + /timings/cache_n"`. The first term must be there; each further term is added when it is.
+  - An empty list leaves the field unread.
+- **The OpenAI default.** A field the mapping does not name is read from the OpenAI `usage` object: `prompt_tokens`/`input_tokens`, `completion_tokens`/`output_tokens`, and `prompt_tokens_details`/`input_tokens_details.cached_tokens`. Rates and times have no OpenAI place.
+- **How a pointer is read.** The first segment names an object key. The object read is the last complete one under that key at the end of the answer, then the pointer walks into it. A stream's end holds many events, so the pointer is not anchored at one document's root. A pointer therefore has at least two segments, for example `/usage/prompt_tokens`. A digit-only segment indexes an array (on an object it is a key). A segment that could only be a bad index is refused: `-` alone, a signed number such as `-1`, or a leading zero such as `01`.
+- **Bounds.** Segments use letters, digits, `_` and `-`. At most 128 bytes and 8 segments per pointer, 4 alternatives per field, 3 terms per sum.
+
+**A plan without `usage`** gets the built-in reader. It reads the OpenAI `usage` object and llama-server's `timings`, as for a `kind: llama` profile. **A plan without `request_defaults`** gets nothing inserted. The llama library's `REQUEST_DEFAULTS` and `USAGE` reproduce the built-in handling exactly ([examples/engines/llama](../examples/engines/llama/README.md)); a later step makes the OpenAI mapping the default and moves the llama one out of core.
+
+The live figures of a running request are still read the built-in way: prompt progress, and the timings of each event when the request asked for them.
+
+### First token
+
+This applies to every profile, of any kind. The request log's `first_token_at` is when the first token arrived:
+- **In an event stream:** the first `data:` event that carries generated text, in one of the recognised shapes. These shapes are the contract (`internal/proxy/firsttoken.go`):
+  - OpenAI chat and completions: a choice's `delta` with `content`, `reasoning_content`, `reasoning`, `tool_calls`, the legacy `function_call`, `refusal` or `audio`; a completion choice's `text`.
+  - The Responses API: a `response.*.delta` event with a `delta`, or a partial image.
+  - Anthropic messages: a `content_block_delta` with `text`, `thinking` or `partial_json`.
+  - llama-server's native completion: `content`. Ollama's shape: `message.content`, `thinking` or `tool_calls`, or `response`.
+  - Audio and images: `speech.audio.delta`, `transcript.text.delta`, and `image_generation.*` or `image_edit.*` events with an image.
+- **Event framing.** Lines end in LF, CRLF or a bare CR. An event's data may span several `data:` lines. A last line with no line end still counts when the stream ends.
+- **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events, events that only end the answer (a finish or stop reason, usage) and `[DONE]`.
+- **A stream of no recognised shape** (another engine's events): once it ends, or has sent 8 such data events, `first_token_at` is the time of its first data event, never of a comment. That is the first data, not proof of a token. The request log has no column to mark it; the proxy knows it (`Live.FirstTokenIsFirstData`). It is never set by a stream that has any recognised event.
+- **For a JSON answer:** its first byte.
+- **No generated text at all** in a recognised stream (an empty completion, an error before any token): the row has no `first_token_at`, whatever keep-alives came first.
+
+The field keeps its name everywhere (the `first_token_at` column of `usage.db`, `/api/requests`, the observability record's `ttft_ms` and `ttft_from_queued_ms`); only what it measures changes. This holds from the release that carries this change, v119.5 (see [releases.md](releases.md), "First token is the first generated text"; see the release record for the switch time). Medians or charts over the request log across the v119.5 release mix first-byte and first-text figures. Rows written before that release keep the old meaning: the time of the first byte of the stream, so a prompt read for longer than about 30 s shows about 30 s (the first keep-alive; issue #31). From that release on:
+- `first_token_at`, and the `ttft_ms` and `ttft_from_queued_ms` derived from it, give the real prefill time on such requests.
+- The decode rate counted from the stream since the first token is higher for them. That is a live row's `decode_tps`, and the stored `decode_tps` of a request cut short before the server's own figure came.
+- A stream that ends with no generated text no longer gets a first-token time (before, the first event of any kind set one).
+- Nothing else changes: the server's own figures (`tokens_*`, `prefill_tps`, a finished request's `decode_tps`) are read as before.
 
 ## Seeing it
 
@@ -240,6 +343,7 @@ The plan's `api` says which `/v1` routes the instance serves; any other `/v1` ro
 | Name | Default | Does |
 |---|---|---|
 | `defaults.images_request_timeout` | `0` (30 min) | Longest time one images request may run. |
+| `engine_settings.<engine>.<key>` | none | Values for an engine's scripts, read with `engine_settings("<engine>")` (above). |
 | `LLM_SCHEDULER_ENGINES_DIR` | `<data-dir>/engines` | The engine store. Opened before the scheduler starts. |
 | `LLM_SCHEDULER_TOOLS_PLATFORM` | this machine's, e.g. `linux-x86_64` | Which `tools/<platform>/` of a package `probe` runs. |
 | `LLM_SCHEDULER_ENGINE_IMPORT` | `on` | `off` turns `POST /api/engines/import`, `POST /api/engines/rescan` and `DELETE /api/engines/{engine}/{build}` off (403). Any other value is off. |

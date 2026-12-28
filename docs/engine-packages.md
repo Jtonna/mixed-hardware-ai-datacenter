@@ -1,6 +1,6 @@
 # Engine packages
 
-An engine package is a versioned set of files Potluck stores and hands to agents: programs for each platform, or a container image reference, plus an optional script library and tools. Potluck's core does not know what the engine is; it stores, verifies and serves the package.
+An engine package is a versioned set of files Potluck stores and hands to agents: programs for each platform, or a container image reference, plus an optional script library and tools. Potluck's core does not know what the engine is; it stores, verifies and serves the package. Values a package's scripts need from the cluster (an engine's own settings) go in the configuration's `engine_settings.<engine>` section, which scripts read with `engine_settings("<engine>")`, not in the package ([script-profiles.md](script-profiles.md#engine-settings)).
 
 ## Where they live
 

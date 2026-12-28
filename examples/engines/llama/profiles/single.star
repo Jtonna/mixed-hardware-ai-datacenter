@@ -53,12 +53,15 @@
 #   ckpt_family, ckpt_cell_mib, ckpt_unknown
 #                    the model's context checkpoint as the Go plan check
 #                    shows it under host_memory (family, cell_mib,
-#                    size_unknown). Leave them out for a model without
-#                    checkpoints. With ckpt_unknown true, the largest
-#                    checkpoint the twin's own loads log is added to its
-#                    need when host memory is counted (CL
-#                    count_host_memory, or the model's own
-#                    --ctx-checkpoints / --cache-ram), as Go adds it
+#                    size_unknown), always written by the twin tool.
+#                    Leave them out for a model without checkpoints.
+#                    When host memory is counted (CL count_host_memory,
+#                    read when the twin plans, or the model's own
+#                    --ctx-checkpoints / --cache-ram) the host-memory
+#                    term is added to device_mib, which holds none of it,
+#                    as Go adds it; with ckpt_unknown true its
+#                    checkpoints are the largest the twin's own loads
+#                    logged
 #   ready_timeout_s  how long the load may take before it fails, in
 #                    seconds. Leave it out to get the Go path's timeout
 #                    (load_timeout_s: 120 s plus twice the model's transfer
@@ -76,7 +79,7 @@
 # To change a twin, change its options. To change the cluster settings,
 # set them in the configuration's engine_settings.llama (one key per name in
 # CL below, same type); a key that is not there takes its value from CL.
-load("@llama//llama.star", "LOG_MATCH", "REQUEST_DEFAULTS", "USAGE", "atoi", "cluster_settings", "host_memory_raise_mib",
+load("@llama//llama.star", "LOG_MATCH", "REQUEST_DEFAULTS", "USAGE", "atoi", "cluster_settings", "host_memory_raise_mib", "host_memory_term",
      "hosted_args", "hosted_roles", "learned_need", "live_args", "load_log_on_end", "load_log_on_ready", "load_timeout_s",
      "log_placement", "measure_key", "model_bytes", "peaks_in_use", "remote_shares")
 
@@ -220,9 +223,13 @@ def plan(req, fleet):
     buffers = _int(opts, "buffers_mib", 0)
     placement = log_placement([{"node": n.id, "endpoint": "", "buffers_mib": buffers,
                                 "device_mib": _int(opts, "buffers_device_mib", buffers)}], n.id)
+    # device_mib holds no host-memory term (the tool copies it only while
+    # Go counts none): the term counted now, read from cl at plan time, is
+    # added here, so turning count_host_memory on later needs no new twin
+    counted = stated + host_memory_term(prof, cl, ck, {}, True)["counted_mib"]
     args = {"ckpt": ck, "parallel": prof["parallel"], "placement": placement,
-            "live": live_args("host", stated, prof, cl, peaks_in_use(cl))}
-    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, cl, ck, m), m, args, peaks_in_use(cl), req.profile), ram_mib = ram)
+            "live": live_args("host", counted, prof, cl, peaks_in_use(cl))}
+    need = mem(device_mib = learned_need(counted + host_memory_raise_mib(prof, cl, ck, m), m, args, peaks_in_use(cl), req.profile), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,
     # evict = False). On shared memory device and host RAM are one pool.

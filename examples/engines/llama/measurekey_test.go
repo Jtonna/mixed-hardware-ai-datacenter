@@ -241,13 +241,14 @@ func TestTwinLearnedNeed(t *testing.T) {
 	}
 }
 
-// A twin of a host-memory profile reserves what Go reserves: for a
-// checkpoint size Go had no rule for when device_mib was copied, the
-// largest checkpoint its own loads logged (reduced_end) adds slots x
-// ctx-checkpoints x that size, as Go's hostTermOn adds it to the host
-// node's share once a load has logged it (the term itself is compared
-// with Go in internal/scheduler r5_hostterm_diff_test.go); a known size,
-// or host memory not counted, adds nothing.
+// A twin of a host-memory profile reserves what Go reserves: device_mib
+// holds no host-memory term (the twin tool copies it only while Go counts
+// none), and when host memory is counted the term is added: slots x
+// ctx-checkpoints x the checkpoint (the known size, or for a size Go has
+// no rule for the largest its own loads logged, 0 until one is) plus the
+// prompt cache, as Go's hostTermOn adds it to the host node's share (the
+// term itself is compared with Go in internal/scheduler
+// r5_hostterm_diff_test.go); host memory not counted adds nothing.
 func TestTwinHostMemory(t *testing.T) {
 	_, _, facts, _ := singleFleet()
 	counted := strings.Replace(singleScript(t, nil), `"count_host_memory": False,`, `"count_host_memory": True,`, 1)
@@ -265,7 +266,8 @@ func TestTwinHostMemory(t *testing.T) {
 		{"unknown, counted, logged", counted, map[string]string{"ckpt_family": "windowed", "ckpt_unknown": "true"}, row, 4000 + 2*32*405/10},
 		{"unknown, counted, nothing logged yet", counted, map[string]string{"ckpt_family": "windowed", "ckpt_unknown": "true"}, "", 4000},
 		{"unknown, not counted", singleScript(t, nil), map[string]string{"ckpt_family": "windowed", "ckpt_unknown": "true"}, row, 4000},
-		{"known size, counted", counted, map[string]string{"ckpt_family": "recurrent", "ckpt_cell_mib": "50.25"}, row, 4000},
+		{"known size, counted", counted, map[string]string{"ckpt_family": "recurrent", "ckpt_cell_mib": "50.25"}, row, 4000 + 3216}, // ceil(2 x 32 x 50.25)
+		{"known size, not counted", singleScript(t, nil), map[string]string{"ckpt_family": "recurrent", "ckpt_cell_mib": "50.25"}, row, 4000},
 		{"no checkpoints", counted, nil, row, 4000},
 	} {
 		opts := singleOptions(p, 4000)

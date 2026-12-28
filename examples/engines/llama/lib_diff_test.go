@@ -106,7 +106,9 @@ func TestLibraryMatchesGo(t *testing.T) {
 	cases, skipped := profileCases(t)
 	t.Logf("%d profile x variant cases; skipped %v", len(cases), skipped)
 	var d diffs
+	draft := map[string]int{} // comparisons per draft profile (draft_test.go)
 	for _, c := range cases {
+		before := d.n
 		p, cfg := c.p, c.cfg
 		e := engine.For(p)
 		o := instance.OptionsFromConfig(cfg)
@@ -155,8 +157,12 @@ func TestLibraryMatchesGo(t *testing.T) {
 				d.check(hw, "project_args_hosted error", llamacases.ErrText(err), r[3])
 			}
 		}
+		if isDraft(c) {
+			draft[c.name] += d.n - before
+		}
 	}
-	d.report(t, 62284) // what the committed fixtures give
+	requireDraftCompared(t, draft, 1354)
+	d.report(t, 78532) // what the committed fixtures give
 }
 
 // TestQuantizeSplitMatchesGo runs QuantizeSplit and the library's

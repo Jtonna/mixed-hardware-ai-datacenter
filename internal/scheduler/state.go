@@ -527,6 +527,8 @@ type schedCore struct {
 	forcedGone     map[string]time.Time          // force_nodes name -> when it was first seen absent or offline in a live view
 	scriptGone     map[core.NodeID]time.Time     // remote node or known machine -> when it was first seen absent or offline in a live view (scriptnotnow.go)
 	absent         []KnownAbsentNode             // KnownAbsentView, read with the view this step, before its nodes
+	scriptLeft     map[core.NodeID]leftNode      // remote nodes that left the view (removed, left) and when (scriptnotnow.go)
+	prevRemote     map[core.NodeID]string        // the remote nodes and known machines of the last live view, by name (trackScriptLeft)
 	health         map[core.NodeID]*workerHealth // worker health (workerhealth.go)
 	probeGen       uint64
 	recov          map[core.NodeID]*recoveryNode // recovery requests (recovery.go)

@@ -143,25 +143,76 @@ func TestScriptNotNow_ReRegisterAfterRestart(t *testing.T) {
 	}
 }
 
-// The wait ends when the node goes away for good: the owner removes the
-// machine while the request waits for it. The script runs again on its
-// own (advance's ticks; the deadline is TestScriptNotNow_ReplanIsADeadline).
+// A node that leaves the fleet while a request waits for it (the owner
+// removes it, its agent leaves) is answered as kind llama answers an
+// absent forced node: it waits until forced_node_grace from the leaving,
+// then 503 forced_unavailable "absent", the node named, never "the script
+// failed (invalid): no node". One back within the grace is used. A name
+// never known is "no node" at once (TestScriptNotNow_UnknownNameRefused).
 func TestScriptNotNow_NodeRemovedWhileWaiting(t *testing.T) {
-	h, sv := scriptHarness(t)
-	h.view.remove("d")
-	delete(sv.facts, "d")
-	kv := &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d"}}}
-	h.c.view = kv
-	h.viewChanged()
-	h.scripted("s", pinnedScript)
-	w := h.request("s")
-	notNowWaits(t, h, w, notNowAbsent)
-	kv.absent = nil // removed
-	h.advance(scriptReplan + time.Second)
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonScriptRefused)
-	if !strings.Contains(e.Message, `fleet.node: no node "d"`) {
-		t.Fatalf("%s", e.Message)
+	grace := func(h *harness) time.Duration { return h.cfg.Defaults.ForcedNodeGrace }
+	absentErr := func(t *testing.T, h *harness, w *waiter) {
+		t.Helper()
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if !strings.Contains(e.Message, "node d named by the script is absent") || strings.Contains(e.Message, "invalid") || e.RetryAfter == 0 {
+			t.Fatalf("%s (retry %v)", e.Message, e.RetryAfter)
+		}
 	}
+	t.Run("a known machine removed", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		h.view.remove("d")
+		delete(sv.facts, "d")
+		kv := &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d"}}}
+		h.c.view = kv
+		h.viewChanged()
+		h.scripted("s", pinnedScript)
+		h.advance(10 * time.Second)
+		w := h.request("s")
+		notNowWaits(t, h, w, notNowAbsent)
+		kv.absent = nil // removed: its clock runs on from the start
+		h.viewChanged()
+		h.advance(grace(h) - 10*time.Second - time.Second)
+		h.pending(w)
+		h.advance(time.Second)
+		absentErr(t, h, w)
+	})
+	t.Run("a registered node removed while held", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.c.ns("d").agentHold = h.clk.Now().Add(time.Hour)
+		w := h.request("s")
+		notNowWaits(t, h, w, "held after")
+		h.view.remove("d")
+		delete(sv.facts, "d")
+		h.viewChanged()
+		h.advance(grace(h) - time.Second)
+		h.pending(w)
+		// a request that arrives now waits the rest of the same grace
+		w2 := h.request("s")
+		h.pending(w2)
+		h.advance(time.Second)
+		absentErr(t, h, w)
+		absentErr(t, h, w2)
+	})
+	t.Run("back within the grace", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		d, _ := h.view.get("d")
+		df := sv.facts["d"]
+		h.c.ns("d").agentHold = h.clk.Now().Add(time.Second)
+		w := h.request("s")
+		h.view.remove("d")
+		delete(sv.facts, "d")
+		h.viewChanged()
+		h.advance(grace(h) / 2)
+		h.pending(w)
+		sv.facts["d"] = df
+		h.view.set(d)
+		h.viewChanged()
+		if !launchedOn(h, "d") {
+			t.Fatalf("no launch on d once it was back\ntrace:\n%s", strings.Join(h.trace, "\n"))
+		}
+	})
 }
 
 // A named node that is offline, or goes offline while the request waits,

@@ -161,7 +161,8 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    | Paused by an operator | as a node in a kind llama profile's `force_nodes`: a request that arrives while the node is paused is refused at once, `503 forced_unavailable` with Retry-After, "...takes no new load: paused by an operator"; a request that was already waiting when the node was paused keeps waiting and is served after the unpause (a roll-out canary pauses a node for minutes), up to `queue_timeout` |
    | Excluded by `exclude_nodes` | refused at once: `503 node_excluded`, no Retry-After |
    | Matches no tier (`no_tier_match`), or its agent reports a bad watchdog floor (`bad_floor`) | refused at once: `503 forced_unavailable`, no Retry-After |
-   | Not known: never registered, or removed by the owner (or `left`) | `fleet.node: no node "<name>"` (`invalid`), refused at once |
+   | Left the fleet in the last hour: removed by the owner, or its agent left | as an absent node in a kind llama profile's `force_nodes`: waits until `forced_node_grace` from when it left (or from when it went offline or absent, if it was already), then `503 forced_unavailable` with Retry-After, "node <name> named by the script is absent from the pool (for 30s)..."; a node back within the grace is used. Never "the script failed (invalid)" for a node that existed |
+   | Not known: never registered, left more than an hour ago, or a machine of the previous run lost more than 10 minutes before that run ended | `fleet.node: no node "<name>"` (`invalid`), refused at once |
 
    A usable node wins a name it shares with a node that takes no new load. `GET /api/profiles/<name>/plan` gives the same answer (`queue` or `reject`). Before this, a known node in any state of the second row was missing from the script's facts, so naming it gave `no node` and an `invalid` refusal.
 

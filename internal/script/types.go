@@ -237,6 +237,10 @@ type Error struct {
 	Backtrace string // Starlark backtrace, "" when none
 	// Node is the id of the node a KindNotNow error names; "" otherwise.
 	Node string
+	// Missing is the name or id a KindInvalid "no node" error looked up
+	// (fleet.node, a role's node): the scheduler tells a node that left
+	// the fleet while a request waited from a name it never had.
+	Missing string
 }
 
 func (e *Error) Error() string {

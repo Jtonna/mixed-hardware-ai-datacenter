@@ -241,10 +241,16 @@ func (c *schedCore) notNowName(id core.NodeID) string {
 	if _, ok := c.node(id); ok {
 		return c.nodeName(id)
 	}
-	if k, ok := c.knownAbsent(id); ok && k.Name != "" {
-		return k.Name + " (" + string(id) + ")"
+	name := ""
+	if k, ok := c.knownAbsent(id); ok {
+		name = k.Name
+	} else if l, ok := c.scriptLeft[id]; ok {
+		name = l.name
 	}
-	return string(id)
+	if name == "" || name == string(id) {
+		return string(id)
+	}
+	return name + " (" + string(id) + ")"
 }
 
 // trackScriptGone keeps, for every remote node of the view and every known
@@ -270,6 +276,7 @@ func (c *schedCore) trackScriptGone(reconnected bool) {
 			}
 		}
 	}
+	c.trackScriptLeft() // before the clocks of nodes no longer offline or absent go
 	for id := range c.scriptGone {
 		if !gone[id] {
 			delete(c.scriptGone, id)
@@ -287,6 +294,9 @@ func (c *schedCore) trackScriptGone(reconnected bool) {
 // (forcedGoneErr), with the node named. Nil when the grace has not passed.
 func (c *schedCore) scriptGoneErr(p *core.Profile, id core.NodeID) *Error {
 	since, ok := c.scriptGone[id]
+	if l, left := c.scriptLeft[id]; !ok && left {
+		since, ok = l.at, true
+	}
 	if !ok || !c.fresh || c.now.Sub(since) < c.cfg.Defaults.ForcedNodeGrace {
 		return nil
 	}
@@ -328,4 +338,110 @@ func (c *schedCore) refusePausedArrivals(e *entry, id core.NodeID, r *scriptRun)
 	e.waiters = keep
 	c.failAll(arrived, err)
 	return false
+}
+
+// leftNode is a remote node that left the view: its name and when.
+type leftNode struct {
+	name string
+	at   time.Time
+}
+
+// scriptLeftKeep is how long a node that left the view is remembered: a
+// script that names it meanwhile is answered as for an absent forced node
+// (waits until forced_node_grace from its leaving, then 503
+// forced_unavailable "absent"), never "the script failed (invalid): no
+// node" for a node that existed. After it, the name is unknown again.
+const scriptLeftKeep = time.Hour
+
+// trackScriptLeft records, in a live view, the remote nodes and known
+// machines of the last live view that are in neither list now (removed by
+// the owner, left), and forgets one that is back or older than
+// scriptLeftKeep.
+func (c *schedCore) trackScriptLeft() {
+	if c.scriptLeft == nil {
+		c.scriptLeft = map[core.NodeID]leftNode{}
+	}
+	if !c.fresh {
+		return // a stale view says nothing about who left
+	}
+	now := map[core.NodeID]string{}
+	for id, n := range c.raw {
+		if !n.Local {
+			now[id] = n.Hostname
+		}
+	}
+	for _, k := range c.absent {
+		if _, ok := now[k.ID]; !ok {
+			now[k.ID] = k.Name
+		}
+	}
+	for id, name := range c.prevRemote {
+		if _, ok := now[id]; !ok {
+			if _, seen := c.scriptLeft[id]; !seen {
+				// one already offline or absent keeps its clock: it has
+				// been gone since then, as a forced name's timer runs on
+				// through its removal
+				at := c.now
+				if since, ok := c.scriptGone[id]; ok {
+					at = since
+				}
+				c.scriptLeft[id] = leftNode{name: name, at: at}
+			}
+		}
+	}
+	for id, l := range c.scriptLeft {
+		if _, back := now[id]; back || c.now.Sub(l.at) > scriptLeftKeep {
+			delete(c.scriptLeft, id)
+		}
+	}
+	c.prevRemote = now
+}
+
+// leftNamed is the node that left the view a script run's "no node" error
+// names (by id, else by name; "" when none).
+func (c *schedCore) leftNamed(err error) core.NodeID {
+	var se *script.Error
+	if !errors.As(err, &se) || se.Kind != script.KindInvalid || se.Missing == "" {
+		return ""
+	}
+	if _, ok := c.scriptLeft[core.NodeID(se.Missing)]; ok {
+		return core.NodeID(se.Missing)
+	}
+	var found core.NodeID
+	for id, l := range c.scriptLeft {
+		if l.name == se.Missing && (found == "" || id < found) {
+			found = id
+		}
+	}
+	return found
+}
+
+// scriptLeftWait is the queue's answer to a run that named a node which
+// left the view: as kind llama for an absent forced node, wait until
+// forced_node_grace from its leaving, then refuse with the forced-node
+// error; run again at once when it is back. False when r's error is not
+// such a "no node".
+func (c *schedCore) scriptLeftWait(e *entry, r *scriptRun) bool {
+	id := r.leftNode
+	if id == "" {
+		return false
+	}
+	if _, left := c.scriptLeft[id]; !left {
+		if !r.running { // back (or forgotten): the script decides again
+			e.script = nil
+			c.scriptPlan(e)
+		}
+		c.scriptTimeout(e, "the profile script is running")
+		return true
+	}
+	if err := c.scriptGoneErr(e.prof, id); err != nil {
+		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
+			"state", c.say(forcedAbsent), "for", c.now.Sub(c.scriptLeft[id].at).Round(time.Second), "waiters", len(e.waiters))
+		c.refuseScript(e, err, r)
+		return true
+	}
+	w := fmt.Sprintf("the script named node %s, which is %s", c.notNowName(id), c.say(forcedAbsent))
+	c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
+	c.scriptTimeout(e, w)
+	return true
 }

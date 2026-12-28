@@ -41,4 +41,8 @@ func TestNodeNotNow(t *testing.T) {
 	}
 	_, err = runScript(t, h, src(`fleet.node("nowhere")`))
 	wantErr(t, err, KindInvalid, `fleet.node: no node "nowhere"`)
+	var se *Error
+	if !errors.As(err, &se) || se.Missing != "nowhere" {
+		t.Fatalf("Missing of %v: %+v", err, se)
+	}
 }

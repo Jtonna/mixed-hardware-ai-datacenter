@@ -203,7 +203,7 @@ func syntaxError(err error) error {
 
 // ---- errors raised by built-ins ----
 
-type invalidError struct{ msg string }
+type invalidError struct{ msg, missing string }
 
 func (e *invalidError) Error() string { return e.msg }
 
@@ -264,7 +264,7 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 		e.Msg = fe.msg
 	case errors.As(err, &ie):
 		e.Kind = KindInvalid
-		e.Msg = ie.msg
+		e.Msg, e.Missing = ie.msg, ie.missing
 	case errors.As(err, &pe):
 		e.Kind = KindProbe
 		e.Msg = pe.msg

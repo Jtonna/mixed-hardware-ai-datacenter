@@ -256,7 +256,7 @@ func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
 			return r.usable(fn, name, found)
 		}
 	}
-	return nil, invalidf("%s: no node %q", fn, name)
+	return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
 }
 
 // usable returns n, or the KindNotNow error of a node that takes no new

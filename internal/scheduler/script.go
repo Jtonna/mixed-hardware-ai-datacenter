@@ -148,6 +148,10 @@ type scriptRun struct {
 	// node's state when the result came (scriptnotnow.go).
 	notNowWhy  string
 	notNowNode core.NodeID
+	// leftNode: err is "no node" for a node that left the view while the
+	// request could wait for it (scriptLeft); it waits as for an absent
+	// forced node.
+	leftNode core.NodeID
 }
 
 // scriptInst is what a script instance runs.
@@ -653,13 +657,14 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	}
 	r := e.script
 	r.running, r.at, r.took = false, c.now, ev.took
-	r.notNowWhy, r.notNowNode = "", ""
+	r.notNowWhy, r.notNowNode, r.leftNode = "", "", ""
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
 		if id, ok := notNowNode(ev.err); ok {
 			r.notNowNode = id
 			r.notNowWhy, _, _ = c.scriptNodeState(id)
 		}
+		r.leftNode = c.leftNamed(ev.err)
 	} else {
 		pl := ev.plan
 		r.plan, r.err = &pl, nil
@@ -724,7 +729,7 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		}
 	}()
 	if r.err != nil {
-		if c.scriptNotNow(e, r) {
+		if c.scriptNotNow(e, r) || c.scriptLeftWait(e, r) {
 			return
 		}
 		c.refuseScript(e, scriptErr(p, r.err), r)

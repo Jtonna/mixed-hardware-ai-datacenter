@@ -579,8 +579,10 @@ func (l *LocalLaunch) StartGeneric(ctx context.Context, spec GenericLaunchSpec) 
 // programLibraryPath is the one LD_LIBRARY_PATH a role gets, set by core
 // (a role's own env may not set it, localEnvRefusal): the program's own
 // folder, inside the pinned build, so a packaged program finds the
-// libraries next to it (llama-server's libllama-server-impl.so and
-// libggml*.so) and nothing outside the build.
+// libraries next to it and nothing outside the build. A core rule for every
+// engine (docs/script-profiles.md "Core rule: LD_LIBRARY_PATH"): every file
+// there is listed in engine.json, covered by the digest, and not writable
+// by the roles' user.
 func programLibraryPath(prog string) string {
 	return "LD_LIBRARY_PATH=" + filepath.Dir(prog)
 }

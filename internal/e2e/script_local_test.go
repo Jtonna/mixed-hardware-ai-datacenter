@@ -62,8 +62,7 @@ func startLocalClusterWith(t *testing.T, profiles string, allowed string, more f
 	}
 	if allowed == "pin" {
 		pkg, _ := st.Get(ref)
-		d, _ := enginestore.PlatformDigest(pkg, localPlatform)
-		allowed = "toy/b1@sha256:" + d
+		allowed = "toy/b1@sha256:" + enginestore.BuildDigest(pkg)
 	}
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -279,7 +278,7 @@ func TestScriptLocal_RefusedWithoutAllowlist(t *testing.T) {
 		// dropped at start: the store does not hold them as pinned
 		"other bytes": {"toy/b1@sha256:" + strings.Repeat("0", 64), "local launches are off: no engine build is allowed"},
 		"other build": {"toy/b2@sha256:" + strings.Repeat("0", 64), "local launches are off: no engine build is allowed"},
-		"malformed":   {"toy/*", "local launches are off: no engine build is allowed"},
+		"malformed":   {"toy/*", "local launches are off: the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) is malformed: "},
 	} {
 		t.Run(name, func(t *testing.T) { refusedLocally(t, tc.allowed, tc.want) })
 	}

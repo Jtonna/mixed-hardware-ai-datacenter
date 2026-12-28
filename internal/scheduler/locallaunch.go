@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/placeholder"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -17,6 +18,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Script roles on the scheduler's own machine (R4, docs/script-profiles.md
@@ -45,11 +47,12 @@ import (
 // files the operator pinned in a static allowlist (EnvLocalEngines), read
 // once at start from the scheduler's environment, never from the API, the
 // config document or a config import, and never changed at run time. An
-// entry pins a build by name AND by the digest of its files for the
-// scheduler's platform (enginestore.PlatformDigest): a build name alone
+// entry pins a build by name AND by the digest of the whole build, every
+// platform, tools and lib (enginestore.BuildDigest): a build name alone
 // pins nothing, since a build that is neither active nor in use can be
-// removed and imported again with other bytes under the same name (two
-// keyless API writes). Every plan check and every start compares the
+// removed and imported again with other bytes under the same name, and a
+// merge adds a platform to a build in use (keyless API writes); a digest of
+// one platform alone would not see the merge. Every plan check and every start compares the
 // build in the store now with the entry, and ProgramPath checks the
 // program file against the manifest's sha256 as it is opened.
 
@@ -108,8 +111,77 @@ type LocalLaunch struct {
 	// scheduler's own; kind llama children are not affected): their key
 	// files are given to it, KeyDir is only traversable (0711).
 	RunAs *instance.Credential
+	// Helper is the probe helper's command line roles start through on
+	// Linux (nil: /proc/self/exe ProbeHelperArg, the scheduler binary;
+	// localharden_linux.go). Tests set it.
+	Helper []string
 
 	dropped []LocalStatusEntry // KeepMatching's, for the status
+}
+
+// localLive counts the running roles of each roles' uid, so the uid is
+// reaped when its last role has ended and before its first starts
+// (reapRoles). Per uid, not per launcher: the reap reaches every process
+// of the uid.
+var localLive struct {
+	mu sync.Mutex
+	n  map[uint32]int
+}
+
+// roleStarting counts a role of RunAs in before it starts; the first one
+// reaps the uid first (what an earlier run left). The returned function
+// counts it out again: after its exit, or at once when its start failed.
+func (l *LocalLaunch) roleStarting() (func(), error) {
+	if l.RunAs == nil {
+		return func() {}, nil
+	}
+	uid := l.RunAs.UID
+	if err := l.countIn(uid); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if l.countOut(uid) {
+				// the exit is reported meanwhile; a new start waits for the reap
+				go supervise.Once("locallaunch.reap", func() { l.reapIfNone(uid) }, nil)
+			}
+		})
+	}, nil
+}
+
+// countIn counts a role of uid in, reaping uid first when none runs.
+func (l *LocalLaunch) countIn(uid uint32) error {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	if localLive.n == nil {
+		localLive.n = map[uint32]int{}
+	}
+	if localLive.n[uid] == 0 {
+		if err := l.reapRoles(); err != nil {
+			return fmt.Errorf("the roles' user cannot be cleared before a start: %v", err)
+		}
+	}
+	localLive.n[uid]++
+	return nil
+}
+
+// countOut counts a role of uid out and says whether it was the last.
+func (l *LocalLaunch) countOut(uid uint32) bool {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	localLive.n[uid]--
+	return localLive.n[uid] == 0
+}
+
+// reapIfNone reaps uid when still no role of it runs. An error is found
+// again by the next start, which then refuses.
+func (l *LocalLaunch) reapIfNone(uid uint32) {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	if localLive.n[uid] == 0 {
+		l.reapRoles()
+	}
 }
 
 var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -137,7 +209,7 @@ func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
 }
 
 // LocalEntry is the allowlist entry that pins ref as the store holds it
-// now for platform ("engine/build@sha256:<hex>"); ok is false when the
+// now (its whole build), when it has files for platform ("engine/build@sha256:<hex>"); ok is false when the
 // store has no files of ref for platform.
 func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (string, bool) {
 	if st == nil {
@@ -147,11 +219,10 @@ func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (str
 	if !ok {
 		return "", false
 	}
-	d, ok := enginestore.PlatformDigest(p, platform)
-	if !ok {
+	if _, ok := p.Platforms[platform]; !ok {
 		return "", false
 	}
-	return ref.Engine + "/" + ref.Build + "@sha256:" + d, true
+	return ref.Engine + "/" + ref.Build + "@sha256:" + enginestore.BuildDigest(p), true
 }
 
 // KeepMatching drops from Allowed, once at start, every entry the store
@@ -193,6 +264,9 @@ func (l *LocalLaunch) Prepare() error {
 	for _, e := range ents {
 		os.Remove(filepath.Join(l.KeyDir, e.Name()))
 	}
+	if err := l.reapRoles(); err != nil { // what a scheduler that died left of its roles
+		return err
+	}
 	mode := os.FileMode(0o700)
 	if l.RunAs != nil {
 		mode = 0o711 // the roles' user opens its own key file, lists nothing
@@ -203,17 +277,17 @@ func (l *LocalLaunch) Prepare() error {
 // offWords says why no launch may run here at all ("" when some may).
 func (l *LocalLaunch) offWords() string {
 	switch {
+	case l != nil && l.Off != "": // first: a malformed list must not read as an empty one
+		return "local launches are off: " + l.Off
 	case l == nil || len(l.Allowed) == 0:
 		return fmt.Sprintf("local launches are off: no engine build is allowed on the scheduler's machine; see %s (%s)", LocalDocs, EnvLocalEngines)
-	case l.Off != "":
-		return "local launches are off: " + l.Off
 	}
 	return ""
 }
 
 // allows says why ref may not run here ("" when it may): it must be in
-// the allowlist, and the store's files of ref for Platform must be the
-// ones its entry pins.
+// the allowlist, have files for Platform, and the whole build in the store
+// must be the one its entry pins (BuildDigest).
 func (l *LocalLaunch) allows(ref enginestore.Ref) string {
 	if why := l.offWords(); why != "" {
 		return why
@@ -222,13 +296,16 @@ func (l *LocalLaunch) allows(ref enginestore.Ref) string {
 	if !ok {
 		return fmt.Sprintf("engine build %s/%s is not in the scheduler machine's allowlist (%s)", ref.Engine, ref.Build, EnvLocalEngines)
 	}
-	have, ok := LocalEntry(l.Engines, ref, l.Platform)
-	if !ok {
+	var pkg enginestore.Package
+	if l.Engines != nil {
+		pkg, ok = l.Engines.Get(ref)
+	}
+	if _, has := pkg.Platforms[l.Platform]; !ok || !has {
 		return fmt.Sprintf("engine build %s/%s is allowed on the scheduler's machine, but the store has no files of it for %s", ref.Engine, ref.Build, l.Platform)
 	}
-	if _, got, _ := strings.Cut(have, "@"); got != want {
-		return fmt.Sprintf("engine build %s/%s in the store is not the one the allowlist (%s) pins: its files for %s are %s, the entry says %s (removed and imported again with other content, or the entry is out of date)",
-			ref.Engine, ref.Build, EnvLocalEngines, l.Platform, got, want)
+	if got := "sha256:" + enginestore.BuildDigest(pkg); got != want {
+		return fmt.Sprintf("engine build %s/%s in the store is not the one the allowlist (%s) pins: the build is %s, the entry says %s (a platform merged into it, removed and imported again with other content, or the entry is out of date)",
+			ref.Engine, ref.Build, EnvLocalEngines, got, want)
 	}
 	return ""
 }
@@ -312,10 +389,8 @@ func (l *LocalLaunch) Check(g agentproto.GenericSpec) error {
 	if err := agentproto.CheckRelPath(g.Program); err != nil {
 		return fmt.Errorf("program: %v", err)
 	}
-	for k := range g.Env {
-		if !envNameRE.MatchString(k) {
-			return fmt.Errorf("env name %q is not a variable name", k)
-		}
+	if why := localSpecRefusal(g.Args, g.Env, l.storeRoot()); why != "" {
+		return errors.New(why)
 	}
 	if err := placeholder.Check(g.Args, g.Env); err != nil {
 		return err
@@ -330,9 +405,21 @@ func (l *LocalLaunch) Check(g agentproto.GenericSpec) error {
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// storeRoot is the engine store's folder ("" without a store).
+func (l *LocalLaunch) storeRoot() string {
+	if l == nil || l.Engines == nil {
+		return ""
+	}
+	if r, ok := l.Engines.(interface{ Root() string }); ok {
+		return r.Root()
+	}
+	return ""
+}
+
 // Rendered is a local launch's command: the program file, its argv
 // (program first) and its env entries (KEY=VALUE, sorted), set over the
-// scheduler's own scrubbed environment as a llama child's are.
+// fixed base environment (localBaseEnv): nothing of the scheduler's own
+// environment is inherited.
 type Rendered struct {
 	Program, EngineDir string
 	Argv, Env          []string
@@ -350,11 +437,6 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 	prog, dir, err := l.Engines.ProgramPath(enginestore.Ref{Engine: g.Engine, Build: g.Build}, l.Platform, g.Program)
 	if err != nil {
 		return Rendered{}, fmt.Errorf("%s/%s for the scheduler's platform %s: %w", g.Engine, g.Build, l.Platform, err)
-	}
-	if l.RunAs != nil {
-		if err := openBuildDir(dir); err != nil {
-			return Rendered{}, err
-		}
 	}
 	vals := placeholder.Values{Port: strconv.Itoa(port), Bind: "127.0.0.1", Key: g.APIKey, KeyFile: keyFile, EngineDir: dir}
 	if l.ModelsDir != "" && l.FilePath != nil {
@@ -388,20 +470,30 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 	return r, nil
 }
 
-// openBuildDir lets other users traverse and read the build folder that
-// holds engine dir dir (the store makes it 0700, as its staging folder
-// was), so a role run as RunAs can reach its program: the folders and
-// files below it are 0755 and 0644 or engine.json's modes already. Only
-// read and search bits are added; nothing is made writable.
-func openBuildDir(dir string) error {
+// shareBuildDir gives the roles' group (gid) read and search on the build
+// folder that holds engine dir dir, and takes them from everyone else: the
+// store makes a build folder 0700 root (its staging folder's mode), so a
+// role run as RunAs could not reach its program. The folder becomes
+// root:<gid> 0750 (its owner unchanged; any bit for others removed); the
+// folders and files below it are 0755 and 0644, or engine.json's modes,
+// already. Done when a role starts (StartGeneric), never while rendering
+// or planning; nothing is made writable. The kind llama path and the
+// release tooling read the store as root and are not affected.
+func shareBuildDir(dir string, gid uint32) error {
 	build := filepath.Dir(dir)
-	fi, err := os.Stat(build)
+	fi, err := os.Lstat(build)
 	if err != nil {
 		return err
 	}
-	if m := fi.Mode().Perm(); m&0o055 != 0o055 {
-		if err := os.Chmod(build, m|0o055); err != nil {
-			return fmt.Errorf("the build folder cannot be opened to the roles' user: %v", err)
+	if !fi.IsDir() {
+		return fmt.Errorf("the build folder %s is not a folder", build)
+	}
+	if err := os.Lchown(build, -1, int(gid)); err != nil {
+		return fmt.Errorf("the build folder cannot be given to the roles' group: %v", err)
+	}
+	if m := fi.Mode().Perm(); m != (m&^0o077)|0o050 {
+		if err := os.Chmod(build, (m&^0o077)|0o050); err != nil {
+			return fmt.Errorf("the build folder cannot be opened to the roles' group: %v", err)
 		}
 	}
 	return nil
@@ -414,7 +506,7 @@ func (l *LocalLaunch) keyFile(spec GenericLaunchSpec) string {
 
 // StartGeneric starts spec's role here and returns its child: ready when
 // its health path answers 200 with the launch key.
-func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (instance.Child, error) {
+func (l *LocalLaunch) StartGeneric(ctx context.Context, spec GenericLaunchSpec) (_ instance.Child, err error) {
 	g := spec.Spec
 	if err := l.Check(g); err != nil {
 		return nil, fmt.Errorf("%s: %v", ReasonNotCapable, err)
@@ -422,18 +514,44 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 	if l.Launcher == nil || l.KeyDir == "" {
 		return nil, fmt.Errorf("%s: this scheduler cannot start roles on its own machine", ReasonNotCapable)
 	}
+	if err := ctx.Err(); err != nil { // the load was given up before anything was written
+		return nil, err
+	}
 	kf := l.keyFile(spec)
 	if err := writeKeyFile(kf, g.APIKey); err != nil {
 		return nil, fmt.Errorf("key file: %v", err)
 	}
+	// From here on every way out but a started child (an error or a panic)
+	// removes the key file and counts the role out again.
+	var ended func()
+	started := false
+	defer func() {
+		if !started {
+			os.Remove(kf)
+			if ended != nil {
+				ended()
+			}
+		}
+	}()
 	if l.RunAs != nil {
 		if err := os.Chown(kf, int(l.RunAs.UID), int(l.RunAs.GID)); err != nil {
-			os.Remove(kf)
 			return nil, fmt.Errorf("key file: %v", err)
 		}
+		if err := l.shareProgram(g); err != nil {
+			return nil, err
+		}
+	}
+	if ended, err = l.roleStarting(); err != nil {
+		ended = nil
+		return nil, err
 	}
 	var rendered Rendered
+	var wrap func(argv, env []string) (instance.Wrapped, error)
+	if l.wrap("") != nil {
+		wrap = func(argv, env []string) (instance.Wrapped, error) { return l.wrap(rendered.EngineDir)(argv, env) }
+	}
 	mask := func(s string) string { return MaskKeys(s, spec.MaskKeys) }
+	done := ended
 	ch, err := l.Launcher.Start(instance.StartSpec{
 		Profile: spec.Profile, InstanceID: spec.IID, HealthPath: g.HealthPath, HealthKey: g.APIKey,
 		Build: func(port int) ([]string, error) {
@@ -444,16 +562,40 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 			rendered = r
 			return r.Argv, nil
 		},
-		BuildEnv:  func(int) ([]string, error) { return rendered.Env, nil },
-		AfterExit: func() { os.Remove(kf) },
+		Environ:   localBaseEnv(),
+		BuildEnv:  func(int) ([]string, error) { return append(rendered.Env, programLibraryPath(rendered.Program)), nil },
+		AfterExit: func() { os.Remove(kf); done() },
 		MaskLine:  mask,
-		RunAs:     l.RunAs,
+		RunAs:     l.startRunAs(),
+		Wrap:      wrap,
 	})
 	if err != nil {
-		os.Remove(kf)
 		return nil, errors.New(mask(err.Error()))
 	}
+	started = true
 	return ch, nil
+}
+
+// programLibraryPath is the one LD_LIBRARY_PATH a role gets, set by core
+// (a role's own env may not set it, localEnvRefusal): the program's own
+// folder, inside the pinned build, so a packaged program finds the
+// libraries next to it (llama-server's libllama-server-impl.so and
+// libggml*.so) and nothing outside the build.
+func programLibraryPath(prog string) string {
+	return "LD_LIBRARY_PATH=" + filepath.Dir(prog)
+}
+
+// shareProgram opens the build folder of g's program to the roles' group
+// (shareBuildDir), before the start.
+func (l *LocalLaunch) shareProgram(g agentproto.GenericSpec) error {
+	if l.Engines == nil {
+		return errors.New("no engine store")
+	}
+	_, dir, err := l.Engines.ProgramPath(enginestore.Ref{Engine: g.Engine, Build: g.Build}, l.Platform, g.Program)
+	if err != nil {
+		return fmt.Errorf("%s/%s for the scheduler's platform %s: %w", g.Engine, g.Build, l.Platform, err)
+	}
+	return shareBuildDir(dir, l.RunAs.GID)
 }
 
 // writeKeyFile writes key to path, mode 0600, replacing nothing.
@@ -510,6 +652,10 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 		return "it runs programs only, never containers"
 	case role.Needs.DeviceMiB > 0:
 		return "it takes only roles without device memory (needs.device_mib 0)"
+	case role.Needs.RAMMiB <= 0:
+		// the machine's budget counts a role by its ram_mib (hostbudget.go),
+		// so a role without one would count as nothing
+		return "a role there must state its memory (needs.ram_mib above 0): the machine's budget counts it by that figure"
 	case !role.Serves:
 		return "only the serving role of a plan may run there"
 	case len(plan.Roles) < 2:
@@ -518,7 +664,7 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 	if why := c.local.allows(enginestore.Ref{Engine: role.Engine, Build: role.Build}); why != "" {
 		return why
 	}
-	return ""
+	return localSpecRefusal(role.Args, role.Env, c.local.storeRoot())
 }
 
 // roleShortWords is the plan's sentence for a role that does not fit the

@@ -35,7 +35,7 @@ func (locStore) List() []enginestore.Package                       { return []en
 // locAllowed is a local launcher whose allowlist pins loc/b1 as locStore
 // holds it.
 func locAllowed() *LocalLaunch {
-	d, _ := enginestore.PlatformDigest(locPkg, "scheduler-test")
+	d := enginestore.BuildDigest(locPkg)
 	return &LocalLaunch{Platform: "scheduler-test", Engines: locStore{}, Allowed: map[enginestore.Ref]string{locPkg.Ref: "sha256:" + d}}
 }
 
@@ -125,8 +125,10 @@ func TestLocalRole_TwoInstancesShareTheMachineBesideLlama(t *testing.T) {
 	if v := h.c.instScriptView(h.inst("s1")); v == nil || len(v.Roles) != 2 {
 		t.Fatalf("view %+v", v)
 	}
-	if r := h.scriptReport("s2"); r.HostNode != "host-1" || r.Action != PlanServe {
-		t.Fatalf("plan of a loaded one: %s %s", r.Action, r.HostNode)
+	// a local serving role is reported as kind llama host: server is: host
+	// "server", no host node, the machine in no placement entry
+	if r := h.scriptReport("s2"); r.Host != "server" || r.HostNode != "" || r.Action != PlanServe {
+		t.Fatalf("plan of a loaded one: %s %q %q", r.Action, r.Host, r.HostNode)
 	}
 	// both count in the machine's budget: 18,800 - 2 x 3,000
 	room := h.c.localRoom("x", 0, nil)

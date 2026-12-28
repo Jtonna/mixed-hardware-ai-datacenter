@@ -131,7 +131,7 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 // Run as root (the scheduler's container), the roles run as their own
 // user and group (LLM_SCHEDULER_LOCAL_UID and _GID, default 64998), never
 // the probe sandbox's (probeUID); otherwise as this process's user.
-func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID int, log *slog.Logger) *scheduler.LocalLaunch {
+func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger) *scheduler.LocalLaunch {
 	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
 		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
 	if os.Geteuid() == 0 {
@@ -148,14 +148,21 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 			return uint32(n)
 		}
 		l.RunAs = &instance.Credential{UID: id(scheduler.EnvLocalUID), GID: id(scheduler.EnvLocalGID)}
-		if int(l.RunAs.UID) == probeUID {
+		switch {
+		case int(l.RunAs.UID) == probeUID:
 			log.Error("the roles' user is the probe sandbox's; local launches are off", "env", scheduler.EnvLocalUID, "uid", l.RunAs.UID)
 			l.Off = "the roles' user (" + scheduler.EnvLocalUID + ") is the probe sandbox's"
+		case int(l.RunAs.GID) == probeGID:
+			// a shared group would let a role reach what the probe's group may
+			log.Error("the roles' group is the probe sandbox's; local launches are off", "env", scheduler.EnvLocalGID, "gid", l.RunAs.GID)
+			l.Off = "the roles' group (" + scheduler.EnvLocalGID + ") is the probe sandbox's"
 		}
 	}
 	allowed, err := scheduler.ParseLocalEngines(os.Getenv(scheduler.EnvLocalEngines))
 	if err != nil {
 		log.Error("the allowlist of engine builds for this machine is malformed; local launches are off", "env", scheduler.EnvLocalEngines, "err", err)
+		// Off, not an empty list: the status must say malformed, not "none allowed"
+		l.Off = "the allowlist (" + scheduler.EnvLocalEngines + ") is malformed: " + err.Error()
 		return l
 	}
 	if len(allowed) == 0 {

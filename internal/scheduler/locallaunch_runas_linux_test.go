@@ -95,8 +95,8 @@ func TestLocalLaunch_RunAsUnprivileged(t *testing.T) {
 	if uid, gid, groups := procIDs(t, ch.PID()); uid != "64998" || gid != "64998" || groups != "" {
 		t.Fatalf("runs as uid %s gid %s groups %q", uid, gid, groups)
 	}
-	if fi, _ := os.Stat(build); fi.Mode().Perm() != 0o755 {
-		t.Fatalf("build folder %v after the start, want 0755 (read and search added, nothing writable)", fi.Mode().Perm())
+	if fi, _ := os.Stat(build); fi.Mode().Perm() != 0o750 || fi.Sys().(*syscall.Stat_t).Gid != 64998 || fileUID(fi) != 0 {
+		t.Fatalf("build folder %v gid %d after the start, want root:64998 0750 (the roles' group may read and search, others nothing)", fi.Mode().Perm(), fi.Sys().(*syscall.Stat_t).Gid)
 	}
 	kf := filepath.Join(l.KeyDir, "7-host.key")
 	fi, err := os.Stat(kf)
@@ -160,7 +160,6 @@ func TestLocalLaunch_RealLlamaServerRunAs(t *testing.T) {
 	}
 	g := agentproto.GenericSpec{Engine: "llama", Build: "real", Runtime: agentproto.RuntimeProgram, Program: "bin/llama-server",
 		Args:       []string{"--host", "{bind}", "--port", "{port}", "-m", "{file:m.gguf}", "--api-key-file", "{keyfile}", "-c", "256", "-t", "2"},
-		Env:        map[string]string{"LD_LIBRARY_PATH": "{engine_dir}/bin"},
 		HealthPath: "/health", APIKey: "k-0123456789abcdefXYZ"}
 	ch, err := l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 1, Profile: "real", Role: "host", Local: true, Spec: g})
 	if err != nil {

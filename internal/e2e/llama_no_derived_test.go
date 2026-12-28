@@ -14,8 +14,8 @@ import (
 // rates"; first review, must-fix 2: deriving for every profile passed
 // every test, because the fake llama-server reported its own rates).
 func TestKindLlamaGetsNoDerivedRates(t *testing.T) {
-	// 21 chunks 20 ms apart: 400 ms of decode, over every floor
-	c := withPS5(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "21", "FAKELLAMA_STREAM_DELAY": "20ms", "FAKELLAMA_NO_TIMINGS": "1"})
+	// 41 chunks 20 ms apart: 800 ms of decode, over every floor
+	c := withPS5(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "41", "FAKELLAMA_STREAM_DELAY": "20ms", "FAKELLAMA_NO_TIMINGS": "1"})
 	status, body := c.chat("tiny:2k", true)
 	if status != 200 || !strings.Contains(body, "data: [DONE]") {
 		t.Fatalf("stream: %d %s", status, body)
@@ -38,8 +38,8 @@ func TestKindLlamaGetsNoDerivedRates(t *testing.T) {
 		}
 		return false
 	})
-	if n, _ := row["tokens_out"].(float64); n != 21 {
-		t.Fatalf("tokens_out %v, want the reported 21 (row %v)", row["tokens_out"], row)
+	if n, _ := row["tokens_out"].(float64); n != 41 {
+		t.Fatalf("tokens_out %v, want the reported 41 (row %v)", row["tokens_out"], row)
 	}
 	for _, k := range []string{"decode_tps", "prefill_tps", "decode_tps_derived", "prefill_tps_derived", "first_token_from_data", "message"} {
 		if v := row[k]; v != nil { // absent or null

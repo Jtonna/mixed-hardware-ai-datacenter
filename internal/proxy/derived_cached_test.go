@@ -14,7 +14,7 @@ import (
 // OpenAI-style prompt_tokens_details.cached_tokens (or the Responses API's
 // input_tokens_details.cached_tokens) by the wire mapping's OpenAI places.
 func TestForwardDerivedPrefillNeedsTheCachedCount(t *testing.T) {
-	const prefill, gap, n = 300 * time.Millisecond, 20 * time.Millisecond, 21
+	const prefill, gap, n = 300 * time.Millisecond, 20 * time.Millisecond, 41
 	zero := forwardDerived(t, derivedUpstream(t, prefill, gap, n, tokenEvent, usageTail(1000, 0, n)), true)
 	if !zero.Derived.Prefill || zero.CachedTokens != 0 || zero.PromptPerSecond <= 1000 || zero.PromptPerSecond > 3334 {
 		t.Errorf("cached_tokens 0: %+v, want a prefill rate of the 1000 tokens over at least 300 ms", zero)

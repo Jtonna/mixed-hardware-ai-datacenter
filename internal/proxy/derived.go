@@ -31,11 +31,17 @@ import "time"
 // Neither is derived for a JSON answer (its only time is its end), for an
 // answer that failed or was cut, below MinDecodeTokens, or over an
 // interval below its floor: a tiny interval gives a rate that is mostly
-// noise, so nothing is stored.
+// noise, and a short answer's count can hold a token the stream never
+// carried, so nothing is stored.
 
 // Floors below which no rate is derived.
 const (
-	MinDecodeTokens   = 2 // one token has no decode interval
+	// Below 32 completion tokens no decode rate is stored: an answer that
+	// ends at a stop token the engine counts but does not stream misses
+	// that step (and any slow end of the engine's) from the interval, and
+	// on the recorded 21-token answers that was up to +47 %; from 32
+	// tokens on the worst was +0.6 % (derived_test.go).
+	MinDecodeTokens   = 32
 	MinDecodeInterval = 100 * time.Millisecond
 	MinPrefillTokens  = 1
 	MinPrefillSpan    = 50 * time.Millisecond

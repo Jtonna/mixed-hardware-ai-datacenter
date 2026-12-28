@@ -14,7 +14,7 @@ import (
 // that failed (an error status) or broke off (aborted), even when it
 // carried counts (first review, mutations M4 and M9 survived).
 func TestForwardDerivesNothingForJSONOrFailedStreams(t *testing.T) {
-	const n, gap = 21, 20 * time.Millisecond
+	const n, gap = 41, 20 * time.Millisecond
 	tokens := func(w io.Writer, fl http.Flusher) {
 		for i := 0; i < n; i++ {
 			if i > 0 {
@@ -37,7 +37,7 @@ func TestForwardDerivesNothingForJSONOrFailedStreams(t *testing.T) {
 			fl := w.(http.Flusher)
 			time.Sleep(300 * time.Millisecond) // a prefill span over its floor
 			body := `{"choices":[{"index":0,"message":{"role":"assistant","content":"aaaaaaaaaaaaaaaaaaaaa"}}],` +
-				`"usage":{"prompt_tokens":1000,"completion_tokens":21,"prompt_tokens_details":{"cached_tokens":0}}}`
+				`"usage":{"prompt_tokens":1000,"completion_tokens":41,"prompt_tokens_details":{"cached_tokens":0}}}`
 			for i := 0; i < len(body); i += 8 {
 				io.WriteString(w, body[i:min(i+8, len(body))])
 				fl.Flush()

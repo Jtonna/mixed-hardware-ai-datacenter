@@ -56,6 +56,9 @@ type derivedVsReported struct {
 	// completion / (ended - first), prefill as every prompt token, cached
 	// ones included, over (first - sent); 0 where the floors leave none
 	altDecode, altPrefill float64
+	// raw decode with no token floor, (n-1) and, after finish_reason
+	// "stop", (n-2): the short-answer choice (0: under the interval floor)
+	rawDecode, stopDecode float64
 }
 
 // replayTimed runs the proxy's first-token scan over a recorded stream at
@@ -103,6 +106,14 @@ func replayTimed(t *testing.T, s timedStream) derivedVsReported {
 	}
 	if d.decode > 0 {
 		d.altDecode = float64(f.TokensOut) / last.Sub(first).Seconds()
+	}
+	if span := last.Sub(first); !first.IsZero() && !last.IsZero() && span >= MinDecodeInterval && f.TokensOut >= 2 {
+		d.rawDecode = float64(f.TokensOut-1) / span.Seconds()
+		n := f.TokensOut - 1
+		if bytes.Contains(all.Bytes(), []byte(`"finish_reason":"stop"`)) && n > 1 {
+			n--
+		}
+		d.stopDecode = float64(n) / span.Seconds()
 	}
 	if !first.IsZero() && first.Sub(sent) >= MinPrefillSpan && f.TokensIn > 0 {
 		d.altPrefill = float64(f.TokensIn) / first.Sub(sent).Seconds()
@@ -197,6 +208,18 @@ func TestDerivedRatesAgainstLlamaServer(t *testing.T) {
 	t.Logf("prefill derived/reported (%d): %s; not derived: %d", len(prefillRatio), distRatio(prefillRatio), noPrefill)
 	for _, b := range []string{"2 to 8", "9 to 16", "17 to 32", "33 and more"} {
 		t.Logf("decode by answer length, %s tokens (%d): %s", b, len(byTokens[b]), dist(byTokens[b]))
+	}
+	// the short-answer choice: worst error with no token floor, by answer
+	// length, with (n-1) and with (n-2) after a "stop"
+	for _, lo := range []int{2, 4, 8, 16, 32} {
+		var raw, stop []float64
+		for _, s := range ss {
+			d := replayTimed(t, s)
+			if d.rawDecode > 0 && d.reportedDec > 0 && d.out >= lo && d.out < 2*lo {
+				raw, stop = append(raw, d.rawDecode/d.reportedDec-1), append(stop, d.stopDecode/d.reportedDec-1)
+			}
+		}
+		t.Logf("no token floor, %d to %d tokens (%d): (n-1) %s; (n-2) after stop %s", lo, 2*lo-1, len(raw), dist(raw), dist(stop))
 	}
 	t.Logf("alternative decode completion/(last-first), streams over %d tokens (%d): %s", longStream, len(altLong), dist(altLong))
 	t.Logf("alternative decode completion/(last-first), shorter streams (%d): %s", len(altShort), dist(altShort))

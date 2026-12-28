@@ -65,7 +65,7 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 
 	// A waiting script load runs its script again (script.go).
 	for _, e := range c.entries {
-		if r := e.script; r != nil && !r.running && r.plan != nil && !e.claimed() {
+		if r := e.script; r != nil && !r.running && (r.plan != nil || r.notNowWhy != "") && !e.claimed() {
 			add(r.at.Add(scriptReplan))
 		}
 	}

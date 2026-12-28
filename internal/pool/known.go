@@ -9,6 +9,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -247,6 +248,26 @@ func (p *Pool) absentKnownLocked(now time.Time) []KnownNode {
 			continue
 		}
 		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+var _ scheduler.KnownAbsentView = (*Pool)(nil)
+
+// KnownAbsent is the machines of the previous run whose agents have not
+// registered in this one and that the owner has not removed, within the
+// grace and after it, sorted by id (scheduler.KnownAbsentView: a script
+// that names one waits for it instead of being refused "no node").
+func (p *Pool) KnownAbsent() []scheduler.KnownAbsentNode {
+	p.mu.Lock()
+	defer supervise.Unlocked("pool", p.unlock)
+	var out []scheduler.KnownAbsentNode
+	for id, k := range p.known {
+		if _, ok := p.agents[id]; ok || p.admin[id].Removed {
+			continue
+		}
+		out = append(out, scheduler.KnownAbsentNode{ID: core.NodeID(k.ID), Name: k.Name, Paused: p.admin[id].Paused})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

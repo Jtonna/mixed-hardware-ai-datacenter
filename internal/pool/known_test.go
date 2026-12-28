@@ -3,12 +3,14 @@ package pool
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // scanOf reads a list of events back, as history.Store.Scan does.
@@ -421,4 +423,29 @@ func TestKnown_DroppedByAnOlderRunStaysUnlisted(t *testing.T) {
 	if f, n := knownFact(r.p, "02:00:00:00:00:01"); n != 1 || f.State != StateLost || f.LastSeenAt.UnixMilli() != 29000 {
 		t.Fatalf("node-1: %d %+v", n, f)
 	}
+}
+
+// KnownAbsent gives the scheduler the machines of the previous run that
+// have not registered again, within the grace and after it, with their
+// pause; not a removed one, not one that registered.
+func TestKnown_KnownAbsentForScripts(t *testing.T) {
+	r := newRig(t)
+	r.store.m["02:00:00:00:00:07"] = cfgstore.NodeAdmin{Removed: true}
+	r.start()
+	r.p.SetKnown([]KnownNode{{ID: "02:00:00:00:00:01", Name: "node-1", LastSeen: r.clk.now().Add(-time.Hour)},
+		{ID: "02:00:00:00:00:07", Name: "node-7", LastSeen: r.clk.now().Add(-time.Hour)},
+		{ID: "02:00:00:00:00:08", Name: "node-8", LastSeen: r.clk.now().Add(-time.Hour)}})
+	want := []scheduler.KnownAbsentNode{{ID: "02:00:00:00:00:01", Name: "node-1"}, {ID: "02:00:00:00:00:08", Name: "node-8"}}
+	if got := r.p.KnownAbsent(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("within the grace: %+v", got)
+	}
+	if _, err := r.p.SetPaused("02:00:00:00:00:08", true); err != nil {
+		t.Fatal(err)
+	}
+	r.clk.advance(KnownGrace)
+	r.agent(1)
+	eventually(t, 5*time.Second, func() bool {
+		got := r.p.KnownAbsent()
+		return len(got) == 1 && got[0].ID == "02:00:00:00:00:08" && got[0].Paused
+	}, "node-1 registered, node-8 still absent and paused")
 }

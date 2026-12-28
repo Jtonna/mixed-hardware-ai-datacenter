@@ -1,0 +1,286 @@
+package scheduler
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+)
+
+// knownView is a scriptView that also knows machines of the previous run
+// whose agents have not registered again (the pool's KnownAbsent).
+type knownView struct {
+	*scriptView
+	absent []KnownAbsentNode
+}
+
+func (v *knownView) KnownAbsent() []KnownAbsentNode { return v.absent }
+
+// pinnedScript names node d with fleet.node, as profiles/single.star does
+// with a pinned node.
+const pinnedScript = `
+def plan(req, fleet):
+    n = fleet.node("d")
+    r = role(n, engine("fake"), program = "serve", args = ["--port", PORT],
+             needs = mem(device_mib = 2000, ram_mib = 500), name = "serve")
+    return plan([r], api = "chat", health = "/health", ready_timeout_s = 120)
+`
+
+// launchedOn says whether a generic launch went to node id.
+func launchedOn(h *harness, id core.NodeID) bool {
+	for _, g := range h.generics {
+		if g.Node == id {
+			return true
+		}
+	}
+	return false
+}
+
+// notNowWaits: the request is not answered, nothing is launched on d, and
+// the entry waits with a reason that names d's state.
+func notNowWaits(t *testing.T, h *harness, w *waiter, state string) {
+	t.Helper()
+	h.pending(w)
+	if launchedOn(h, "d") {
+		t.Fatalf("launched on d while it takes no new load")
+	}
+	e := h.entry("s")
+	if e.script == nil || e.script.running || !strings.Contains(e.script.notNowWhy, state) {
+		t.Fatalf("entry script %+v, want a not-now wait on %q", e.script, state)
+	}
+}
+
+// The live finding: node d is in a projection pass when the request
+// comes, the pass ends (d settles: its figures are read again after the
+// pass's launch ended), and the plan's re-run names d while it settles.
+// The request waits (it was refused "no node" before), and once d's
+// figures come the plan runs and the load starts.
+func TestScriptNotNow_ProjectionPassThenSettling(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", pinnedScript)
+	if h.c.proj.passes == nil {
+		h.c.proj.passes = map[uint64]*projPass{}
+	}
+	h.c.proj.passes[7] = &projPass{job: 7, profile: "other", nodes: []core.NodeID{"d"}, started: h.clk.Now()}
+	h.c.ns("d").projecting = 7
+	w := h.request("s")
+	h.pending(w)
+	if launchedOn(h, "d") {
+		t.Fatal("launched on d during the pass")
+	}
+	// the pass ends: released by the pass, its launch's stop not seen yet
+	ns := h.c.ns("d")
+	ns.projecting = 0
+	delete(h.c.proj.passes, 7)
+	ns.passEnded, ns.releasedAt, ns.expectStop, ns.heldChanged = h.clk.Now(), h.clk.Now(), true, h.clk.Now()
+	h.viewChanged()
+	if !h.c.passSettling("d") {
+		t.Fatal("d is not settling after the pass")
+	}
+	h.advance(scriptReplan + time.Second) // the plan is run again while d settles
+	notNowWaits(t, h, w, "settling after a projection pass")
+	// fleet.nodes() leaves d out, fleet.node("d") says why: the same facts
+	var listed, notNow bool
+	for _, f := range h.c.scriptHostNodes() {
+		if f.ID == "d" {
+			listed, notNow = true, f.NotNow != ""
+		}
+	}
+	if !listed || !notNow {
+		t.Fatalf("d in the script's facts: listed %v not now %v", listed, notNow)
+	}
+	// the pass's launch is seen ended and two readings follow
+	h.view.modify("d", func(n *core.Node) { n.StopSeenAt, n.FiguresSinceStop = h.clk.Now(), 2 })
+	h.viewChanged()
+	if h.c.passSettling("d") {
+		t.Fatal("d still settling")
+	}
+	if !launchedOn(h, "d") {
+		t.Fatalf("no launch on d once it settled\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+}
+
+// After a launch there was refused, d is held for a few seconds
+// (agentHold): the request waits and starts when the hold ends.
+func TestScriptNotNow_HeldAfterALaunch(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", pinnedScript)
+	h.c.ns("d").agentHold = h.clk.Now().Add(pausedRefusalHold)
+	w := h.request("s")
+	notNowWaits(t, h, w, "held after a refused or unconfirmed launch")
+	h.advance(pausedRefusalHold + scriptReplan)
+	if !launchedOn(h, "d") {
+		t.Fatalf("no launch on d after the hold\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+}
+
+// After a scheduler restart, d's agent has not registered again: d is a
+// machine of the previous run (KnownAbsent), not a node of the view. The
+// request waits; d registers; the load starts.
+func TestScriptNotNow_ReRegisterAfterRestart(t *testing.T) {
+	h, sv := scriptHarness(t)
+	d, _ := h.view.get("d")
+	df := sv.facts["d"]
+	h.view.remove("d")
+	delete(sv.facts, "d")
+	kv := &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d"}}}
+	h.c.view = kv
+	h.viewChanged()
+	h.scripted("s", pinnedScript)
+	w := h.request("s")
+	notNowWaits(t, h, w, notNowAbsent)
+	// the agent registers again
+	kv.absent = nil
+	sv.facts["d"] = df
+	h.view.set(d)
+	h.viewChanged()
+	if !launchedOn(h, "d") {
+		t.Fatalf("no launch on d after it registered\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+}
+
+// The wait ends when the node goes away for good: the owner removes the
+// machine while the request waits for it. The script runs again on its
+// own (no view change needed) and the request is refused "no node".
+func TestScriptNotNow_NodeRemovedWhileWaiting(t *testing.T) {
+	h, sv := scriptHarness(t)
+	h.view.remove("d")
+	delete(sv.facts, "d")
+	kv := &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d"}}}
+	h.c.view = kv
+	h.viewChanged()
+	h.scripted("s", pinnedScript)
+	w := h.request("s")
+	notNowWaits(t, h, w, notNowAbsent)
+	kv.absent = nil // removed
+	h.advance(scriptReplan + time.Second)
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonScriptRefused)
+	if !strings.Contains(e.Message, `fleet.node: no node "d"`) {
+		t.Fatalf("%s", e.Message)
+	}
+}
+
+// A node that stays offline never makes the request hang: it waits until
+// queue_timeout and is answered with d's state.
+func TestScriptNotNow_OfflineEndsAtQueueTimeout(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.view.modify("d", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.scripted("s", pinnedScript)
+	w := h.request("s")
+	notNowWaits(t, h, w, "offline")
+	h.advance(h.cfg.Defaults.QueueTimeout + time.Second)
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
+	if !strings.Contains(e.Message, "takes no new load now: offline") {
+		t.Fatalf("%s", e.Message)
+	}
+}
+
+// Paused and excluded do not pass by themselves: refused at once, each
+// with its reason, never "no node".
+func TestScriptNotNow_PausedAndExcludedRefused(t *testing.T) {
+	t.Run("paused", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.view.modify("d", func(n *core.Node) { n.Paused = true })
+		h.viewChanged()
+		h.scripted("s", pinnedScript)
+		w := h.request("s")
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if !strings.Contains(e.Message, "node d, which takes no new load: paused by an operator") || e.RetryAfter == 0 {
+			t.Fatalf("%s (retry %v)", e.Message, e.RetryAfter)
+		}
+	})
+	t.Run("excluded", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.cfg.ExcludeNodes = []string{"d"}
+		h.viewChanged()
+		h.scripted("s", pinnedScript)
+		w := h.request("s")
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonNodeExcluded)
+		if !strings.Contains(e.Message, `excluded by config (exclude_nodes entry "d")`) || e.RetryAfter != 0 {
+			t.Fatalf("%s (retry %v)", e.Message, e.RetryAfter)
+		}
+	})
+}
+
+// A machine of the previous run that an operator paused, or that config
+// excludes, is refused with that reason, not waited for.
+func TestScriptNotNow_KnownAbsentPausedOrExcluded(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		paused bool
+		reason Reason
+		text   string
+	}{
+		{"paused", true, ReasonForcedUnavailable, "paused by an operator"},
+		{"excluded", false, ReasonNodeExcluded, "excluded by config"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, sv := scriptHarness(t)
+			h.view.remove("d")
+			delete(sv.facts, "d")
+			h.c.view = &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d", Paused: c.paused}}}
+			if !c.paused {
+				h.cfg.ExcludeNodes = []string{"d"}
+			}
+			h.viewChanged()
+			h.scripted("s", pinnedScript)
+			w := h.request("s")
+			if e := h.failed(w, http.StatusServiceUnavailable, c.reason); !strings.Contains(e.Message, c.text) {
+				t.Fatalf("%s", e.Message)
+			}
+		})
+	}
+}
+
+// A name no node has, now or in the previous run, is still "no node".
+func TestScriptNotNow_UnknownNameRefused(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", strings.Replace(pinnedScript, `fleet.node("d")`, `fleet.node("zz")`, 1))
+	w := h.request("s")
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonScriptRefused)
+	if !strings.Contains(e.Message, `fleet.node: no node "zz"`) {
+		t.Fatalf("%s", e.Message)
+	}
+}
+
+// A free node's facts are unchanged: scriptHostNodes adds nothing when
+// every node takes new load.
+func TestScriptNotNow_FreeNodesUnchanged(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.viewChanged()
+	got, want := h.c.scriptHostNodes(), h.c.scriptNodes()
+	if len(got) != 2 || len(got) != len(want) {
+		t.Fatalf("%d facts, want %d", len(got), len(want))
+	}
+	for _, f := range got {
+		if f.NotNow != "" {
+			t.Fatalf("%+v", f)
+		}
+	}
+}
+
+// GET plan says the same as the queue: queue for a passing state, reject
+// with the reason for a lasting one.
+func TestScriptNotNow_PlanReport(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", pinnedScript)
+	p := h.cfg.Profiles["s"]
+	run := func() PlanReport {
+		_, err := script.Run(t.Context(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptHostNodes(), shared: testScriptHost}, script.Limits{})
+		return h.c.scriptDryPlan(p, nil, err, 0)
+	}
+	h.view.modify("d", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	if r := run(); r.Action != PlanQueue || !strings.Contains(r.Reason, "takes no new load now: offline") {
+		t.Fatalf("offline: %s %q", r.Action, r.Reason)
+	}
+	h.view.modify("d", func(n *core.Node) { n.Online, n.Paused = true, true })
+	h.viewChanged()
+	if r := run(); r.Action != PlanReject || !strings.Contains(r.Reason, "paused by an operator") {
+		t.Fatalf("paused: %s %q", r.Action, r.Reason)
+	}
+}

@@ -144,6 +144,9 @@ type scriptRun struct {
 	err     error
 	at      time.Time // when the result came
 	took    time.Duration
+	// notNowWhy: err is a script.KindNotNow error and this was the named
+	// node's state when the result came (scriptnotnow.go).
+	notNowWhy string
 }
 
 // scriptInst is what a script instance runs.
@@ -636,7 +639,7 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptNodes()})
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes()})
 	c.changed = true
 	return r, have
 }
@@ -649,8 +652,12 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	}
 	r := e.script
 	r.running, r.at, r.took = false, c.now, ev.took
+	r.notNowWhy = ""
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
+		if id, ok := notNowNode(ev.err); ok {
+			r.notNowWhy, _, _ = c.scriptNodeState(id)
+		}
 	} else {
 		pl := ev.plan
 		r.plan, r.err = &pl, nil
@@ -710,6 +717,9 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		return
 	}
 	if r.err != nil {
+		if c.scriptNotNow(e, r) {
+			return
+		}
 		c.refuseScript(e, scriptErr(p, r.err), r)
 		return
 	}
@@ -1274,6 +1284,16 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
+		if id, ok := notNowNode(runErr); ok {
+			// as the queue (scriptNotNow): wait unless the state lasts
+			if why, final, gone := c.scriptNodeState(id); !gone && why != "" {
+				if final {
+					r.Reason = c.notNowRefusal(p, id, why).Message
+				} else {
+					r.Action, r.Reason = PlanQueue, fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
+				}
+			}
+		}
 		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds(), Engines: maps.Clone(p.Engines)}
 		return r
 	}
@@ -1334,7 +1354,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 		req   script.Request
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptNodes(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
+		return facts{nodes: c.scriptHostNodes(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
 	})
 	if err != nil {
 		return PlanReport{}, err

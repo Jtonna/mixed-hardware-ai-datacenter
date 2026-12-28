@@ -1,0 +1,232 @@
+package scheduler
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+)
+
+// Script nodes that take no new load now.
+//
+// A script sees every remote node the scheduler knows. One that takes no
+// new load now is given with NodeFacts.NotNow (why) and nothing else:
+// fleet.nodes() leaves it out, and naming it ends the run with a
+// script.KindNotNow error. The request then waits, as a request for a busy
+// placement waits, and the script runs again when the node's state changes
+// (or after scriptReplan); or it is refused at once when the state does not
+// pass by itself (excluded by config, paused by an operator, outside every
+// tier), since waiting would end only at queue_timeout. "no node" is a name
+// no node of the scheduler has, now or (pool) in its previous run.
+
+// KnownAbsentView is implemented by a view that knows the machines of the
+// scheduler's previous run whose agents have not registered again in this
+// one (the pool, KnownFrom): they are not nodes of the view, but a script
+// that names one waits for it instead of being refused.
+type KnownAbsentView interface {
+	KnownAbsent() []KnownAbsentNode
+}
+
+// KnownAbsentNode is a machine of the previous run not registered again.
+type KnownAbsentNode struct {
+	ID     core.NodeID
+	Name   string
+	Paused bool // paused by an operator
+}
+
+// The states of scriptNodeState that the queue and its tests tell apart.
+const (
+	notNowAbsent   = "its agent has not registered again since the scheduler started"
+	notNowPaused   = "paused by an operator"
+	notNowExcluded = "excluded by config"
+)
+
+// scriptNodeState says why node id takes no new script load now ("" when
+// it does: it is listed in fleet.nodes()) and whether that state passes by
+// itself (final: it does not). gone is true when the scheduler does not know
+// the node at all.
+func (c *schedCore) scriptNodeState(id core.NodeID) (why string, final, gone bool) {
+	n, ok := c.node(id)
+	if !ok {
+		k, known := c.knownAbsent(id)
+		switch {
+		case !known:
+			return "", false, true
+		case k.Paused:
+			return notNowPaused, true, false
+		}
+		if e, ex := c.cfg.ExcludedBy(id, k.Name); ex {
+			return fmt.Sprintf("%s (exclude_nodes entry %q)", notNowExcluded, e), true, false
+		}
+		return notNowAbsent, false, false
+	}
+	if n.Local {
+		return "", false, true // never a script node
+	}
+	if e, ex := c.cfg.ExcludedBy(n.ID, n.Hostname); ex {
+		return fmt.Sprintf("%s (exclude_nodes entry %q)", notNowExcluded, e), true, false
+	}
+	switch c.unplaced[id] {
+	case UnplacedNoTierMatch:
+		return "it matches no tier (no_tier_match): it is outside the pool until a tier matches it", true, false
+	case UnplacedBadFloor:
+		return "its agent reports a bad watchdog floor (bad_floor): it is outside the pool until the agent reports another", true, false
+	}
+	if c.pausedNode(n) {
+		return notNowPaused, true, false
+	}
+	ns := c.nodes[id]
+	switch {
+	case !c.fresh:
+		return "the node view is not fresh", false, false
+	case !n.Online:
+		return "offline (its agent is lost)", false, false
+	case n.Addr == "":
+		return "it has no address yet", false, false
+	case c.quarantined(id):
+		return "quarantined after a failure", false, false
+	case ns != nil && ns.settle == setFailed:
+		return "its settle check failed", false, false
+	case n.Paused:
+		return "its unpause has not reached its agent yet", false, false
+	case c.agentHeld(id):
+		return "held after a refused or unconfirmed launch there", false, false
+	case c.unplaced[id] != "":
+		why := "unplaced: " + c.unplaced[id]
+		if m := c.unplacedMsg[id]; m != "" {
+			why += " (" + m + ")"
+		}
+		return why, false, false
+	case c.passSettling(id):
+		return "settling after a projection pass (its memory figures are read again after the pass's launch ended)", false, false
+	case !c.eligible(id) || c.noNewLoad(id):
+		return "it takes no new load now", false, false // a rule above does not name
+	}
+	if ev, _ := c.view.(EngineFactsView); ev != nil {
+		if _, ok := ev.EngineFacts(id); !ok {
+			return "it has no active agent", false, false
+		}
+	}
+	return "", false, false
+}
+
+// knownAbsent finds id among the machines of the previous run not
+// registered again.
+func (c *schedCore) knownAbsent(id core.NodeID) (KnownAbsentNode, bool) {
+	kv, _ := c.view.(KnownAbsentView)
+	if kv == nil {
+		return KnownAbsentNode{}, false
+	}
+	for _, k := range kv.KnownAbsent() {
+		if k.ID == id {
+			return k, true
+		}
+	}
+	return KnownAbsentNode{}, false
+}
+
+// scriptHostNodes is what a script run is given: the nodes that take new
+// load (scriptNodes), then the known ones that do not (scriptNotNowNodes).
+func (c *schedCore) scriptHostNodes() []script.NodeFacts {
+	return append(c.scriptNodes(), c.scriptNotNowNodes()...)
+}
+
+// scriptNotNowNodes are the facts of the remote nodes the scheduler knows
+// that take no new load now (NotNow set), sorted by id.
+func (c *schedCore) scriptNotNowNodes() []script.NodeFacts {
+	var out []script.NodeFacts
+	for _, id := range c.sortedNodeIDs() {
+		n, ok := c.node(id)
+		if !ok || n.Local {
+			continue
+		}
+		why, _, _ := c.scriptNodeState(id)
+		if why == "" {
+			continue
+		}
+		name := n.Hostname // as scriptNodes names it
+		if ev, _ := c.view.(EngineFactsView); ev != nil {
+			if f, ok := ev.EngineFacts(id); ok && f.Name != "" {
+				name = f.Name
+			}
+		}
+		out = append(out, script.NodeFacts{ID: string(id), Name: name, NotNow: why})
+	}
+	if kv, _ := c.view.(KnownAbsentView); kv != nil {
+		for _, k := range kv.KnownAbsent() {
+			if _, ok := c.node(k.ID); !ok {
+				why, _, _ := c.scriptNodeState(k.ID)
+				out = append(out, script.NodeFacts{ID: string(k.ID), Name: k.Name, NotNow: why})
+			}
+		}
+	}
+	return out
+}
+
+// notNowNode is the node a script run's KindNotNow error names.
+func notNowNode(err error) (core.NodeID, bool) {
+	var se *script.Error
+	if errors.As(err, &se) && se.Kind == script.KindNotNow && se.Node != "" {
+		return core.NodeID(se.Node), true
+	}
+	return "", false
+}
+
+// scriptNotNow is the queue's answer to a run that named a node taking no
+// new load: run again (the node's state changed since the run, or
+// scriptReplan has passed), refuse (a state that does not pass by itself),
+// or wait. It reports false when r's error is not KindNotNow.
+func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
+	id, ok := notNowNode(r.err)
+	if !ok {
+		return false
+	}
+	why, final, gone := c.scriptNodeState(id)
+	w := fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
+	switch {
+	case gone || why == "" || why != r.notNowWhy:
+		e.script = nil // the node's state changed: run the script again now
+		c.scriptPlan(e)
+		c.scriptTimeout(e, "the profile script is running")
+	case final:
+		c.refuseScript(e, c.notNowRefusal(e.prof, id, why), r)
+	default:
+		if c.now.Sub(r.at) >= scriptReplan {
+			e.script = nil // the script may choose another node now
+			c.scriptPlan(e)
+		}
+		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
+		c.scriptTimeout(e, w)
+	}
+	return true
+}
+
+// notNowRefusal is the refusal for a named node whose state does not pass
+// by itself: a pause lasts until the operator unpauses (as forcedPausedErr,
+// with Retry-After), an exclusion or a missing tier until a config or
+// agent change (as excludedForcedErr: no Retry-After).
+func (c *schedCore) notNowRefusal(p *core.Profile, id core.NodeID, why string) *Error {
+	msg := fmt.Sprintf("profile %s: the script named node %s, which takes no new load: %s; it cannot start until that changes, so this fails now instead of waiting for queue_timeout",
+		p.Name, c.notNowName(id), why)
+	if why == notNowPaused {
+		return err503(ReasonForcedUnavailable, msg, queueRetryAfter)
+	}
+	if strings.HasPrefix(why, notNowExcluded) {
+		return &Error{Status: http.StatusServiceUnavailable, Reason: ReasonNodeExcluded, Message: msg}
+	}
+	return &Error{Status: http.StatusServiceUnavailable, Reason: ReasonForcedUnavailable, Message: msg}
+}
+
+// notNowName is node id's name for a message.
+func (c *schedCore) notNowName(id core.NodeID) string {
+	if _, ok := c.node(id); ok {
+		return c.nodeName(id)
+	}
+	if k, ok := c.knownAbsent(id); ok && k.Name != "" {
+		return k.Name + " (" + string(id) + ")"
+	}
+	return string(id)
+}

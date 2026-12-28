@@ -158,6 +158,8 @@ def plan(req, fleet):
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
     # The proxy treats the twin's requests as it treats the llama
-    # profile's: the same live-timings key, the same figures read.
+    # profile's with requests_live_timings off: sent as they came
+    # (REQUEST_DEFAULTS is empty), the same figures read. For timings on
+    # every event, pass request_defaults = LIVE_TIMINGS instead.
     return plan(roles, api = "chat", ready_timeout_s = timeout,
                 request_defaults = REQUEST_DEFAULTS, usage = USAGE)

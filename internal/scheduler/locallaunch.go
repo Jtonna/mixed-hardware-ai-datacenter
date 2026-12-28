@@ -45,11 +45,12 @@ import (
 // files the operator pinned in a static allowlist (EnvLocalEngines), read
 // once at start from the scheduler's environment, never from the API, the
 // config document or a config import, and never changed at run time. An
-// entry pins a build by name AND by the digest of its files for the
-// scheduler's platform (enginestore.PlatformDigest): a build name alone
+// entry pins a build by name AND by the digest of the whole build, every
+// platform, tools and lib (enginestore.BuildDigest): a build name alone
 // pins nothing, since a build that is neither active nor in use can be
-// removed and imported again with other bytes under the same name (two
-// keyless API writes). Every plan check and every start compares the
+// removed and imported again with other bytes under the same name, and a
+// merge adds a platform to a build in use (keyless API writes); a digest of
+// one platform alone would not see the merge. Every plan check and every start compares the
 // build in the store now with the entry, and ProgramPath checks the
 // program file against the manifest's sha256 as it is opened.
 
@@ -137,7 +138,7 @@ func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
 }
 
 // LocalEntry is the allowlist entry that pins ref as the store holds it
-// now for platform ("engine/build@sha256:<hex>"); ok is false when the
+// now (its whole build), when it has files for platform ("engine/build@sha256:<hex>"); ok is false when the
 // store has no files of ref for platform.
 func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (string, bool) {
 	if st == nil {
@@ -147,11 +148,10 @@ func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (str
 	if !ok {
 		return "", false
 	}
-	d, ok := enginestore.PlatformDigest(p, platform)
-	if !ok {
+	if _, ok := p.Platforms[platform]; !ok {
 		return "", false
 	}
-	return ref.Engine + "/" + ref.Build + "@sha256:" + d, true
+	return ref.Engine + "/" + ref.Build + "@sha256:" + enginestore.BuildDigest(p), true
 }
 
 // KeepMatching drops from Allowed, once at start, every entry the store
@@ -212,8 +212,8 @@ func (l *LocalLaunch) offWords() string {
 }
 
 // allows says why ref may not run here ("" when it may): it must be in
-// the allowlist, and the store's files of ref for Platform must be the
-// ones its entry pins.
+// the allowlist, have files for Platform, and the whole build in the store
+// must be the one its entry pins (BuildDigest).
 func (l *LocalLaunch) allows(ref enginestore.Ref) string {
 	if why := l.offWords(); why != "" {
 		return why
@@ -222,13 +222,16 @@ func (l *LocalLaunch) allows(ref enginestore.Ref) string {
 	if !ok {
 		return fmt.Sprintf("engine build %s/%s is not in the scheduler machine's allowlist (%s)", ref.Engine, ref.Build, EnvLocalEngines)
 	}
-	have, ok := LocalEntry(l.Engines, ref, l.Platform)
-	if !ok {
+	var pkg enginestore.Package
+	if l.Engines != nil {
+		pkg, ok = l.Engines.Get(ref)
+	}
+	if _, has := pkg.Platforms[l.Platform]; !ok || !has {
 		return fmt.Sprintf("engine build %s/%s is allowed on the scheduler's machine, but the store has no files of it for %s", ref.Engine, ref.Build, l.Platform)
 	}
-	if _, got, _ := strings.Cut(have, "@"); got != want {
-		return fmt.Sprintf("engine build %s/%s in the store is not the one the allowlist (%s) pins: its files for %s are %s, the entry says %s (removed and imported again with other content, or the entry is out of date)",
-			ref.Engine, ref.Build, EnvLocalEngines, l.Platform, got, want)
+	if got := "sha256:" + enginestore.BuildDigest(pkg); got != want {
+		return fmt.Sprintf("engine build %s/%s in the store is not the one the allowlist (%s) pins: the build is %s, the entry says %s (a platform merged into it, removed and imported again with other content, or the entry is out of date)",
+			ref.Engine, ref.Build, EnvLocalEngines, got, want)
 	}
 	return ""
 }

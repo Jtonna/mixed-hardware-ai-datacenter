@@ -35,7 +35,7 @@ func (locStore) List() []enginestore.Package                       { return []en
 // locAllowed is a local launcher whose allowlist pins loc/b1 as locStore
 // holds it.
 func locAllowed() *LocalLaunch {
-	d, _ := enginestore.PlatformDigest(locPkg, "scheduler-test")
+	d := enginestore.BuildDigest(locPkg)
 	return &LocalLaunch{Platform: "scheduler-test", Engines: locStore{}, Allowed: map[enginestore.Ref]string{locPkg.Ref: "sha256:" + d}}
 }
 

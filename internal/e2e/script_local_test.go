@@ -62,8 +62,7 @@ func startLocalClusterWith(t *testing.T, profiles string, allowed string, more f
 	}
 	if allowed == "pin" {
 		pkg, _ := st.Get(ref)
-		d, _ := enginestore.PlatformDigest(pkg, localPlatform)
-		allowed = "toy/b1@sha256:" + d
+		allowed = "toy/b1@sha256:" + enginestore.BuildDigest(pkg)
 	}
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,

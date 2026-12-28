@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -347,5 +348,40 @@ func TestLocalLaunch_PinnedBytes(t *testing.T) {
 		if s.On || !strings.Contains(s.Off, "local launches are off") || s.Env != EnvLocalEngines || len(s.Allowed) != 0 {
 			t.Fatalf("off status %+v", s)
 		}
+	}
+}
+
+// The R4 pre-review's bypass (finding 1): a keyless merge adds a platform
+// to the allowed build (allowed while it is in use, the files already there
+// untouched), and a role then loads a file of it. The entry pins the whole
+// build, so after the merge the build is refused at the plan check and at
+// the start.
+func TestLocalLaunch_MergedPlatformIsRefused(t *testing.T) {
+	st := localStore(t)
+	l := newLocalLaunch(t, st)
+	if why := l.allows(localRef); why != "" {
+		t.Fatal(why)
+	}
+	src := filepath.Join(t.TempDir(), "merge")
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "l1", Platforms: map[string]map[string][]byte{
+		"zz-any": {"hook.so": []byte("not a library")}}}); err != nil {
+		t.Fatal(err)
+	}
+	var arch bytes.Buffer
+	if _, err := enginestore.Pack(src, &arch, enginestore.PackOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.ImportArchive(context.Background(), &arch, enginestore.ImportOptions{Merge: true})
+	if err != nil || !slices.Equal(res.Added, []string{"zz-any"}) {
+		t.Fatalf("merge: %v %+v", err, res)
+	}
+	want := "engine build toy/l1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"
+	if why := l.allows(localRef); !strings.Contains(why, want) || !strings.Contains(why, "a platform merged into it") {
+		t.Fatalf("after the merge: %q", why)
+	}
+	g := localSpec()
+	g.Env["LD_PRELOAD"] = "{engine_dir}/../zz-any/hook.so"
+	if _, err := l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 5, Profile: "p", Role: "host", Local: true, Spec: g}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("start after the merge: %v", err)
 	}
 }

@@ -306,18 +306,21 @@ func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 	}
 	size, err := r.catalogFile(rel)
 	if err != nil {
-		return nil, err
+		return nil, invalidf("files.path: %v", err)
 	}
 	return newFile(rel, size), nil
 }
 
+// catalogFile checks rel against the catalog and records it as a plan file.
+// Its error names no builtin: the caller (files.path, role(files=), a
+// {file:} placeholder) prefixes its own.
 func (r *run) catalogFile(rel string) (int64, error) {
 	if rel == "" || strings.ContainsAny(rel, "{}\x00") {
-		return 0, invalidf("files.path: bad file name %q", rel)
+		return 0, invalidf("bad file name %q", rel)
 	}
 	size, ok := r.host.FileSizeMiB(rel)
 	if !ok {
-		return 0, invalidf("files.path: the catalog has no file %q", rel)
+		return 0, invalidf("the catalog has no file %q", rel)
 	}
 	r.files[rel] = true
 	return size, nil

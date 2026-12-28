@@ -43,7 +43,10 @@ llm-scheduler engine import llama-<build>.tgz
   of such a node is given (`linux-amd64-vulkan`, `linux-amd64-cuda`). Each
   holds that folder's `llama-server`, `rpc-server` and shared libraries,
   each equal to its `SHA256SUMS` entry.
-- `lib/llama.star` from this folder.
+- `lib/llama.star` from this folder. It calls `role(files=...)`, so a package
+  built from this tree needs scheduler v119.3 (R2) or later: switch the
+  image first, and before going back to an older image re-activate or
+  re-pin the older package build ([releases](../../../docs/releases.md)).
 - `tools/linux-x86_64/llama-fit-params`, the scheduler image's own tool,
   when `--fit-params` is given.
 

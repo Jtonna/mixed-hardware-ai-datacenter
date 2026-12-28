@@ -242,10 +242,11 @@ def plan(req, fleet):
   measured peak and the logged device total; after each memory kill at
   least that kill's need plus a tenth (at least 256 MiB). It never lowers
   the stated figure.
-- `measure_key(prof, pl)`: the key to plan with,
+- `measure_key(prof, pl, cl, model_mib)`: the key to plan with,
   `llama/<model file>/c<ctx>/<hash>`, the hash over what decides the
-  memory (model, ctx, parallel, kv_quant, flash_attn, extra_args, the node
-  count, and on more than one node the split and device order). It never
+  memory (model and its file size, ctx, parallel, kv_quant, flash_attn,
+  extra_args, the node count, and on more than one node the split and
+  device order; from `cl` ctx_checkpoints_device and host_no_mmap). It never
   holds the profile's name, so a twin and the profile it later replaces
   keep the same figures through a swap of names.
 

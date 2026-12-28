@@ -196,7 +196,8 @@ def plan(req, fleet):
     if n.held_by != "":
         fail("node %s holds %s; not evicting anything" % (n.name, n.held_by))
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
-    key = measure_key(prof, pl)
+    model = files.path(prof["model"])
+    key = measure_key(prof, pl, CL, model.size_mib)
 
     # device_mib with nothing measured; what was measured changes it as
     # the Go reservation changes
@@ -218,6 +219,6 @@ def plan(req, fleet):
         fail("node %s has no room now: needs device %d MiB and RAM %d MiB, has device %d MiB and RAM %d MiB free; not evicting anything" %
              (n.name, need.device_mib, need.ram_mib, n.free_device_mib, n.free_ram_mib))
 
-    roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
+    roles = hosted_roles(e, fleet, prof, CL, pl, model, n_layer = 0, needs = {n.id: need})
     return plan(roles, api = "chat", ready_timeout_s = timeout, log_match = LOG_MATCH, measure_key = key,
                 reduce_args = args)

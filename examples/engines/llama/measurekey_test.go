@@ -40,6 +40,9 @@ func (h *measuringHost) Measured(key, node, engine, build string) []byte {
 	return nil
 }
 
+// twinCL is the part of single.star's CL its measure key reads.
+var twinCL = map[string]any{"ctx_checkpoints_device": int64(2), "host_no_mmap": false}
+
 func TestTwinMeasureKey(t *testing.T) {
 	g, th := loadLib(t)
 	cases, _ := profileCases(t)
@@ -68,9 +71,11 @@ func TestTwinMeasureKey(t *testing.T) {
 			t.Fatalf("%s: the key follows the profile's name: %v", c, got)
 		}
 		// the library's own key for the same settings is the twin's
+		// (single.star's CL and the test catalog's file size, 4096 MiB)
 		prof := profDict(c.p)
-		text := callGo(t, g, th, "measure_key_text", prof, map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}).(string)
-		if lib := callGo(t, g, th, "measure_key", prof, map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}); lib != got[0] {
+		one := map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}
+		text := callGo(t, g, th, "measure_key_text", prof, one, twinCL, int64(4096)).(string)
+		if lib := callGo(t, g, th, "measure_key", prof, one, twinCL, int64(4096)); lib != got[0] {
 			t.Fatalf("%s: library key %v, twin key %s", c, lib, got[0])
 		}
 		if prev, ok := keys[got[0]]; ok && prev != text {
@@ -98,6 +103,17 @@ func TestTwinMeasureKey(t *testing.T) {
 	}
 	if k := callGo(t, g, th, "measure_key", base, map[string]any{"nodes": []any{map[string]any{}, map[string]any{}}, "tensor_split": []any{int64(1), int64(2)}}); k == k0 {
 		t.Error("the split does not change the key")
+	}
+	// review S2: the checkpoints on the device, the host's mapping and the
+	// model file's size
+	for name, c := range map[string][]any{
+		"ctx_checkpoints_device": {map[string]any{"ctx_checkpoints_device": int64(3)}, int64(0)},
+		"host_no_mmap":           {map[string]any{"host_no_mmap": true}, int64(0)},
+		"model file size":        {map[string]any{}, int64(5120)},
+	} {
+		if k := callGo(t, g, th, "measure_key", base, map[string]any{}, c[0], c[1]); k == k0 {
+			t.Errorf("%s does not change the key %v", name, k0)
+		}
 	}
 }
 

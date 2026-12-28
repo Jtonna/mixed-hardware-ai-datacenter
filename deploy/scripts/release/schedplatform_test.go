@@ -3,19 +3,23 @@ package releasescripts
 // scheduler-platform-check.sh at each release's readiness: the real script
 // under bash, with real jq and sha256sum and a fake docker whose "image" is a
 // folder (docker cp copies from it, `docker run ... ldd` prints a canned
-// answer), and a fake curl that serves the manifest route from a folder: the
-// store is read through the API only. It reports CURRENT only when the
-// platform's files equal the image's llama-server and the libraries it loads
-// from its own folder.
+// answer), and real curl against a stub HTTP server that serves only the
+// manifest route (the store is read through the API only; no store folder
+// exists in these tests). It reports CURRENT only when the platform's files
+// equal the image's llama-server and the libraries it loads from its own
+// folder.
 
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -35,28 +39,6 @@ esac
 exit 0
 `
 
-// schedCurl answers GET <url>/api/pool/engines/<engine>/<build>/manifest
-// from $FAKE_DIR/api/<engine>/<build>.json (404 when absent), as curl -o file -w '%{http_code}'.
-const schedCurl = `#!/bin/sh
-printf '%s\n' "$*" >> "$FAKE_DIR/curl.log"
-out=; url=
-while [ $# -gt 0 ]; do
-	case $1 in
-		-o) out=$2; shift 2 ;;
-		-w|-H) shift 2 ;;
-		-*) shift ;;
-		*) url=$1; shift ;;
-	esac
-done
-case $url in
-	http://sched.test/api/pool/engines/*/manifest) ;;
-	*) exit 7 ;;
-esac
-ref=${url#http://sched.test/api/pool/engines/}; ref=${ref%/manifest}
-if [ -f "$FAKE_DIR/api/$ref.json" ]; then cp "$FAKE_DIR/api/$ref.json" "$out"; printf 200
-else echo '{"error":{"code":404}}' > "$out"; printf 404; fi
-`
-
 const systemLDD = `	linux-vdso.so.1 (0x00007ffc)
 	libcuda.so.1 => not found
 	libcudart.so.13 => /usr/local/cuda/lib64/libcudart.so.13 (0x00007f01)
@@ -70,8 +52,13 @@ const systemLDD = `	linux-vdso.so.1 (0x00007ffc)
 type schedFix struct {
 	t                    *testing.T
 	bash, bin, fake, img string
-	store, tmp, out      string
+	tmp, out             string
 	code                 int
+	api                  string // the stub scheduler's base URL
+
+	mu        sync.Mutex
+	manifests map[string][]byte // "<engine>/<build>" -> the manifest route's answer
+	requests  []string          // every request the stub saw: "METHOD path"
 }
 
 func newSchedFix(t *testing.T) *schedFix {
@@ -80,19 +67,41 @@ func newSchedFix(t *testing.T) *schedFix {
 	if b == "" || runtime.GOOS == "windows" {
 		t.Skip("runs on Linux under bash (tested in a Linux container)")
 	}
-	for _, tool := range []string{"jq", "sha256sum"} {
+	for _, tool := range []string{"jq", "sha256sum", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("no %s on this machine", tool)
 		}
 	}
 	d := t.TempDir()
 	f := &schedFix{t: t, bash: b, bin: filepath.Join(d, "bin"), fake: filepath.Join(d, "fake"), img: filepath.Join(d, "img"),
-		store: filepath.Join(d, "engines"), tmp: t.TempDir()}
-	for _, p := range []string{f.bin, f.fake, f.img, f.store} {
+		tmp: t.TempDir(), manifests: map[string][]byte{}}
+	for _, p := range []string{f.bin, f.fake, f.img} {
 		os.MkdirAll(p, 0o755)
 	}
+	// The stub scheduler: GET /api/pool/engines/{engine}/{build}/manifest only.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+		f.mu.Unlock()
+		http.Error(w, `{"error":{"code":404}}`, http.StatusNotFound)
+	})
+	mux.HandleFunc("GET /api/pool/engines/{engine}/{build}/manifest", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+		m, ok := f.manifests[r.PathValue("engine")+"/"+r.PathValue("build")]
+		f.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"error":{"code":404,"message":"no engine build"}}`, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(m)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	f.api = srv.URL + "/"
 	write(t, filepath.Join(f.bin, "docker"), schedDocker, 0o755)
-	write(t, filepath.Join(f.bin, "curl"), schedCurl, 0o755)
 	write(t, filepath.Join(f.img, "usr/local/bin/llama-server-rpc"), "server v1\n", 0o755)
 	write(t, filepath.Join(f.fake, "ldd"), systemLDD, 0o644)
 	return f
@@ -112,7 +121,9 @@ func (f *schedFix) build(b string, files map[string]string) {
 		plats["scheduler-linux-x86_64"] = map[string]any{"files": fs}
 	}
 	j, _ := json.Marshal(map[string]any{"schema": 1, "engine": "llama", "build": b, "runtime": "program", "platforms": plats})
-	write(f.t, filepath.Join(f.fake, "api", "llama", b+".json"), string(j), 0o644)
+	f.mu.Lock()
+	f.manifests["llama/"+b] = j
+	f.mu.Unlock()
 }
 
 func (f *schedFix) run(builds ...string) {
@@ -120,7 +131,7 @@ func (f *schedFix) run(builds ...string) {
 	abs, _ := filepath.Abs("scheduler-platform-check.sh")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, f.bash, append([]string{abs, "llm-scheduler:v1", "http://sched.test/"}, builds...)...)
+	cmd := exec.CommandContext(ctx, f.bash, append([]string{abs, "llm-scheduler:v1", f.api}, builds...)...)
 	cmd.Env = append(os.Environ(), "PATH="+f.bin+":"+os.Getenv("PATH"), "FAKE_DIR="+f.fake, "FAKE_IMG="+f.img, "TMPDIR="+f.tmp)
 	out, err := cmd.CombinedOutput()
 	f.out, f.code = string(out), 0
@@ -132,9 +143,17 @@ func (f *schedFix) run(builds ...string) {
 }
 
 // done: the container made by docker create is removed, no work folder is
-// left, and docker was only read from.
+// left, docker was only read from, and the scheduler was asked only GETs of
+// the manifest route.
 func (f *schedFix) done() {
 	f.t.Helper()
+	f.mu.Lock()
+	for _, r := range f.requests {
+		if !strings.HasPrefix(r, "GET /api/pool/engines/") || !strings.HasSuffix(r, "/manifest") {
+			f.t.Errorf("the check asked the scheduler %q: only GET of the manifest route is allowed", r)
+		}
+	}
+	f.mu.Unlock()
 	if _, err := os.Stat(filepath.Join(f.fake, "removed")); err != nil {
 		f.t.Error("docker rm of the created container was not run")
 	}
@@ -170,9 +189,8 @@ func (f *schedFix) want(code int, says ...string) {
 func TestSchedulerPlatformCheckCurrent(t *testing.T) {
 	f := newSchedFix(t)
 	f.build("b-lib1111111", map[string]string{"llama-server": "server v1\n"})
-	f.build("b-other", nil)
-	f.run("llama/b-lib1111111", "llama/b-other")
-	f.want(0, "llama/b-lib1111111: CURRENT", "llama/b-other: NO scheduler-linux-x86_64 PLATFORM", "VERDICT: CURRENT",
+	f.run("llama/b-lib1111111")
+	f.want(0, "llama/b-lib1111111: CURRENT", "VERDICT: CURRENT",
 		"image llm-scheduler:v1 id sha256:feedface", "libcuda.so.1: not found here (the GPU driver's",
 		"libcudart.so.13 => /usr/local/cuda/lib64/libcudart.so.13 (the image's own system or CUDA library")
 	f.done()
@@ -206,6 +224,9 @@ func TestSchedulerPlatformCheckStale(t *testing.T) {
 			write(t, filepath.Join(f.img, "usr/local/bin/libggml.so"), "new\n", 0o644)
 			write(t, filepath.Join(f.fake, "ldd"), ownLib, 0o644)
 		}, "libggml.so: image " + sha([]byte("new\n"))},
+		{"the platform is missing from the manifest", func(f *schedFix) {
+			f.build("b", nil)
+		}, "scheduler-linux-x86_64: not in the build's manifest"},
 		{"a packed file the image no longer has", func(f *schedFix) {
 			f.build("b", map[string]string{"llama-server": "server v1\n", "libold.so": "old\n"})
 		}, "libold.so: not in the image's /usr/local/bin"},
@@ -244,14 +265,54 @@ func TestSchedulerPlatformCheckStatic(t *testing.T) {
 	f.done()
 }
 
+// TestSchedulerPlatformCheckErrors: the check could not run, so the verdict
+// is ERROR (exit 2), never CURRENT.
 func TestSchedulerPlatformCheckErrors(t *testing.T) {
-	f := newSchedFix(t)
-	f.run("llama/missing")
-	f.want(2, "GET http://sched.test/api/pool/engines/llama/missing/manifest answered 404", "VERDICT: ERROR")
-	f.done()
-	g := newSchedFix(t)
-	g.build("b", map[string]string{"llama-server": "server v1\n"})
-	write(t, filepath.Join(g.fake, "no-image"), "", 0o644)
-	g.run("llama/b")
-	g.want(2, "no image llm-scheduler:v1", "VERDICT: ERROR")
+	t.Run("build unknown to the scheduler", func(t *testing.T) {
+		f := newSchedFix(t)
+		f.run("llama/missing")
+		f.want(2, "/api/pool/engines/llama/missing/manifest answered 404", "VERDICT: ERROR")
+		f.done()
+	})
+	t.Run("one build unknown among known ones", func(t *testing.T) {
+		f := newSchedFix(t)
+		f.build("b", map[string]string{"llama-server": "server v1\n"})
+		f.run("llama/b", "llama/missing")
+		f.want(2, "answered 404", "VERDICT: ERROR")
+		if strings.Contains(f.out, "VERDICT: CURRENT") {
+			t.Errorf("CURRENT with an unknown build:\n%s", f.out)
+		}
+		f.done()
+	})
+	t.Run("API unreachable", func(t *testing.T) {
+		f := newSchedFix(t)
+		dead := httptest.NewServer(http.NotFoundHandler())
+		f.api = dead.URL
+		dead.Close()
+		f.run("llama/b")
+		f.want(2, "did not answer", "VERDICT: ERROR")
+		f.done()
+	})
+	t.Run("answer is not a manifest", func(t *testing.T) {
+		f := newSchedFix(t)
+		f.mu.Lock()
+		f.manifests["llama/b"] = []byte(`{"error":"nope"}`)
+		f.mu.Unlock()
+		f.run("llama/b")
+		f.want(2, "is not a manifest", "VERDICT: ERROR")
+		f.done()
+	})
+	t.Run("not an http URL", func(t *testing.T) {
+		f := newSchedFix(t)
+		f.api = "/srv/potluck/data/engines"
+		f.run("llama/b")
+		f.want(2, "the scheduler URL must be http(s)", "VERDICT: ERROR")
+	})
+	t.Run("no image", func(t *testing.T) {
+		f := newSchedFix(t)
+		f.build("b", map[string]string{"llama-server": "server v1\n"})
+		write(t, filepath.Join(f.fake, "no-image"), "", 0o644)
+		f.run("llama/b")
+		f.want(2, "no image llm-scheduler:v1", "VERDICT: ERROR")
+	})
 }

@@ -11,10 +11,14 @@
 #   e.g.   scheduler-platform-check.sh llm-scheduler:v120-abc1234 http://127.0.0.1:3122 \
 #              llama/bec9b8e0e69968f3625ffa74bb84ba968a9df383-lib1a2b3c4
 #
-# env: POTLUCK_KEY, an API key with the agents scope, when the scheduler
-#      wants one (GET /api/pool/engines/{engine}/{build}/manifest).
+# The store is read from one route: GET <scheduler URL>/api/pool/engines/{engine}/{build}/manifest
+# (internal/api/engines.go:140-159, scope agents). It answers every platform's
+# files with path, size, sha256 and mode; this script uses the platform's
+# path and sha256. An unreachable scheduler, a non-200 answer (an unknown
+# build is 404) or an answer that is not a manifest is ERROR, never CURRENT.
+# env: POTLUCK_KEY, an API key with the agents scope, when the scheduler wants one.
 #
-# For each build, the platform's files (path, sha256, from the manifest route) are
+# For each build, the platform's files are
 # compared with the image's: "llama-server" with the image's server binary
 # (--server-bin), every other file with the file of the same name in the
 # server binary's folder. A library that the binary loads from its own folder
@@ -26,7 +30,8 @@
 #
 # One line per build, then the verdict line:
 #   VERDICT: CURRENT   every build's platform equals the image (exit 0)
-#   VERDICT: STALE     some file differs or is missing (exit 1): cut a new build
+#   VERDICT: STALE     some file differs or is missing, or the build has no such
+#                      platform (exit 1): cut a new build
 #                      from this image before the switch, or keep the old image
 # Exit 2: the check could not run (no image, no build, no tool).
 # ldd runs in the image under the role's environment (env -i, LD_LIBRARY_PATH =
@@ -99,11 +104,11 @@ for ref in "$@"; do
   case $ref in */*) ;; *) fail "build '$ref' is not <engine>/<build>" ;; esac
   m=$WORK/manifest.json
   auth=(); [ -n "${POTLUCK_KEY:-}" ] && auth=(-H "Authorization: Bearer $POTLUCK_KEY")
-  code=$(curl -sS "${auth[@]+"${auth[@]}"}" -o "$m" -w '%{http_code}' "$API/api/pool/engines/$ref/manifest") || fail "the scheduler at $API did not answer"
+  code=$(curl -sS --max-time 30 "${auth[@]+"${auth[@]}"}" -o "$m" -w '%{http_code}' "$API/api/pool/engines/$ref/manifest") || fail "the scheduler at $API did not answer"
   [ "$code" = 200 ] || fail "GET $API/api/pool/engines/$ref/manifest answered $code (is $ref in the store?)"
   jq -e '.platforms | type == "object"' "$m" >/dev/null 2>&1 || fail "the manifest of $ref is not a manifest"
   if ! jq -e --arg p "$PLATFORM" '.platforms[$p]' "$m" >/dev/null; then
-    echo "$ref: NO $PLATFORM PLATFORM (it never runs on the scheduler's machine; nothing to compare)"
+    stale=1; echo "$ref: STALE"; echo "  $PLATFORM: not in the build's manifest (a local role of this build cannot start on the scheduler's machine)"
     continue
   fi
   bad=()

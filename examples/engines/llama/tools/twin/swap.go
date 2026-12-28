@@ -106,7 +106,14 @@ func setStage(p map[string]any, stage any) {
 
 // Swap swaps (or with undo, unswaps) the names of every profile in one
 // config import. A swap needs a passing record line per profile, made on
-// the bodies in force now.
+// the bodies in force now, and a plan comparison run again just before
+// the import, on the same revision, with no difference: Go's figures may
+// have moved since the record (a higher learned need), and the twin's
+// static figures would not follow. Neither runs while any of P, P--script
+// or P--llama is loaded, loading or queued: the import renames them under
+// the scheduler's feet. Nothing is unloaded to make room for a swap. The
+// swap takes effect at P's next load: an instance keeps the body it
+// started with.
 func Swap(ctx context.Context, c *Client, names []string, recordFile string, undo, apply, acceptStatic bool) (*SwapOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
@@ -146,6 +153,12 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		}
 		out.Profiles = append(out.Profiles, r)
 	}
+	if !refusedAny {
+		refusedAny, err = recheck(ctx, c, ex.Revision, names, undo, out)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if refusedAny {
 		return out, nil
 	}
@@ -163,6 +176,66 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		out.NewRevision = res.Revision
 	}
 	return out, nil
+}
+
+// recheck runs the last checks of a swap or unswap, just before its
+// import, into out's results: none of the three names loaded, loading or
+// queued, and (swap) the plans compared again on the revision read, equal.
+// An unswap reports the plan comparison in its notes but goes ahead: a
+// difference there is a reason to unswap, not to keep the twin.
+func recheck(ctx context.Context, c *Client, rev int64, names []string, undo bool, out *SwapOut) (refused bool, err error) {
+	st, err := c.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i, n := range names {
+		r := &out.Profiles[i]
+		for _, x := range []string{n, n + TwinSuffix, n + LlamaSuffix} {
+			if in := instanceOf(st, x); in != nil {
+				r.Action, r.Refused, refused = "refused", fmt.Sprintf("%s is %s: swap and unswap run only while none of %s, %s%s, %s%s is loaded, loading or queued (the tool never unloads to make room)", x, str(in["state"]), n, n, TwinSuffix, n, LlamaSuffix), true
+				break
+			}
+			if queued(st, x) {
+				r.Action, r.Refused, refused = "refused", fmt.Sprintf("%s is queued: swap and unswap wait for its queue entries to finish", x), true
+				break
+			}
+		}
+	}
+	if refused {
+		return true, nil
+	}
+	po, err := Plans(ctx, c, names)
+	if err != nil {
+		if undo {
+			for i := range out.Profiles {
+				out.Profiles[i].Notes = append(out.Profiles[i].Notes, "plan comparison not run: "+err.Error())
+			}
+			return false, nil
+		}
+		return false, err
+	}
+	for i, pc := range po.Profiles {
+		r := &out.Profiles[i]
+		switch {
+		case po.Revision != rev && !undo:
+			r.Action, r.Refused, refused = "refused", fmt.Sprintf("the configuration moved from revision %d to %d during the swap: run it again", rev, po.Revision), true
+		case pc.Equal:
+			r.Notes = append(r.Notes, fmt.Sprintf("plans compared again on revision %d: %d fields equal", po.Revision, pc.Compared))
+		case undo:
+			r.Notes = append(r.Notes, fmt.Sprintf("plans of %s and %s differ in %d field(s): %s", pc.Go, pc.Twin, len(pc.Differences), planFields(pc)))
+		default:
+			r.Action, r.Refused, refused = "refused", fmt.Sprintf("the plans of %s and %s differ now (%s): Go's figures moved since the record; make the twin again and prove it", pc.Go, pc.Twin, planFields(pc)), true
+		}
+	}
+	return refused, nil
+}
+
+func planFields(pc PlanCompare) string {
+	var f []string
+	for _, d := range pc.Differences {
+		f = append(f, fmt.Sprintf("%s %v vs %v", d.Field, d.Go, d.Twin))
+	}
+	return strings.Join(f, "; ")
 }
 
 // staticNeedsGate refuses the swap of n when its twin has a role on a

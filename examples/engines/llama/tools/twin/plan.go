@@ -118,6 +118,7 @@ func round9(f float64) float64 { return math.Round(f*1e9) / 1e9 }
 
 // PlanOut is the plan subcommand's answer.
 type PlanOut struct {
+	Revision int64         `json:"revision"` // the configuration revision the plans were made on
 	Profiles []PlanCompare `json:"profiles"`
 	Equal    bool          `json:"equal"`
 }
@@ -127,11 +128,11 @@ type PlanOut struct {
 // plan with P's: the drift check, since Go's figures may move on (a higher
 // learned need, a settings change) while the twin's stay as made.
 func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
-	out := &PlanOut{Equal: true}
 	ex, err := c.Export(ctx)
 	if err != nil {
 		return nil, err
 	}
+	out := &PlanOut{Equal: true, Revision: ex.Revision}
 	for _, n := range names {
 		goName, twinName := n, n+TwinSuffix
 		if _, swapped := ex.Profiles[n+LlamaSuffix]; swapped && kindOf(ex.Profiles[n]) == "script" {

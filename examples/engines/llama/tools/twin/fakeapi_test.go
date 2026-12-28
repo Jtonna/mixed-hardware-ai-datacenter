@@ -1,0 +1,245 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeAPI is a scheduler API with the tool's routes only: a configuration
+// with revisions, settings, plan answers per profile, a status with
+// instances and a queue, load and unload, and chat completions.
+type fakeAPI struct {
+	t  *testing.T
+	mu sync.Mutex
+
+	revision int64
+	profiles map[string]map[string]any
+	settings map[string]any
+	plans    map[string]map[string]any   // profile -> plan answer
+	cmds     map[string]string           // profile -> the command a load of it reports
+	insts    map[string]map[string]any   // loaded profile -> status instance
+	queue    []map[string]any            // queue entries
+	answers  map[string]func(int) string // model -> content of the n-th request
+	chats    []map[string]any            // every chat request body
+	calls    []string                    // "METHOD /path?query" of every request
+	imports  int                         // imports that wrote
+	loads    int                         // loads served (each instance's created time)
+	// bumpBeforeImport makes another writer change the configuration
+	// between the tool's read and its import (a revision conflict).
+	bumpBeforeImport bool
+}
+
+func newFake(t *testing.T) *fakeAPI {
+	f := &fakeAPI{t: t, revision: 100, profiles: map[string]map[string]any{}, plans: map[string]map[string]any{},
+		cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
+		settings: map[string]any{"node_host_cache_ram_mib": 0, "ctx_checkpoints": 32, "checkpoint_near_min_step": 2048,
+			"ctx_checkpoints_device": 2, "host_no_mmap": false, "worker_model_dir": true, "host_device_first": false, "cache_ram_mib": 2048}}
+	return f
+}
+
+func (f *fakeAPI) start(t *testing.T) string {
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	call := r.Method + " " + r.URL.Path
+	if r.URL.RawQuery != "" {
+		call += "?" + r.URL.RawQuery
+	}
+	f.calls = append(f.calls, call)
+	body, _ := io.ReadAll(r.Body)
+	var in map[string]any
+	if len(body) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	}
+	reply := func(status int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/config/export":
+		reply(200, map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
+			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles})
+	case "GET /api/config/settings":
+		reply(200, map[string]any{"revision": f.revision, "settings": f.settings, "settings_set": []string{"worker_model_dir"}})
+	case "POST /api/config/import":
+		if f.bumpBeforeImport {
+			f.revision++
+		}
+		if m := r.Header.Get("If-Match"); m != strconv.FormatInt(f.revision, 10) {
+			reply(409, map[string]any{"error": map[string]any{"type": "stale_revision", "message": "stale", "current_revision": f.revision}})
+			return
+		}
+		if r.URL.Query().Get("replace") != "1" {
+			reply(409, map[string]any{"error": map[string]any{"type": "conflict", "message": "a configuration exists"}})
+			return
+		}
+		var doc struct {
+			Profiles map[string]map[string]any `json:"profiles"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
+			reply(400, map[string]any{"error": map[string]any{"type": "invalid", "message": err.Error()}})
+			return
+		}
+		changed := !sameProfiles(f.profiles, doc.Profiles)
+		if r.URL.Query().Get("dry_run") == "1" {
+			reply(200, map[string]any{"revision": f.revision, "changed": changed, "dry_run": true, "diff": []any{}})
+			return
+		}
+		f.profiles = doc.Profiles
+		f.revision++
+		f.imports++
+		reply(200, map[string]any{"revision": f.revision, "changed": changed, "dry_run": false, "diff": []any{}})
+	case "POST /api/plan":
+		p, ok := f.plans[str(in["model"])]
+		if !ok {
+			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no profile"}})
+			return
+		}
+		reply(200, p)
+	case "GET /api/status":
+		var insts []any
+		for _, v := range f.insts {
+			insts = append(insts, v)
+		}
+		reply(200, map[string]any{"instances": insts, "queue": f.queue, "config_revision": f.revision})
+	case "POST /api/load":
+		m := str(in["model"])
+		cmd, ok := f.cmds[m]
+		if !ok {
+			reply(404, map[string]any{"error": map[string]any{"message": "no profile"}})
+			return
+		}
+		f.loads++
+		in := f.instance(m, cmd)
+		in["created"] = fmt.Sprintf("2026-12-28T09:%02d:00Z", f.loads)
+		f.insts[m] = in
+		reply(200, map[string]any{"msg": "loading", "model": m})
+	case "POST /api/unload":
+		delete(f.insts, str(in["model"]))
+		reply(200, map[string]any{"msg": "ok"})
+	case "POST /v1/chat/completions":
+		f.chats = append(f.chats, in)
+		m := str(in["model"])
+		if _, ok := f.insts[m]; !ok {
+			reply(503, map[string]any{"error": map[string]any{"message": "not loaded in this fake"}})
+			return
+		}
+		n := 0
+		for _, c := range f.chats {
+			if str(c["model"]) == m {
+				n++
+			}
+		}
+		content := "the same answer"
+		if a, ok := f.answers[m]; ok {
+			content = a(n)
+		}
+		reply(200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content, "reasoning_content": "thought"}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 26, "completion_tokens": len(strings.Fields(content))},
+			"timings": map[string]any{"predicted_per_second": 18.25, "prompt_per_second": 24.7}})
+	default:
+		f.t.Errorf("the tool called a route the fake does not serve: %s", call)
+		reply(404, map[string]any{"error": map[string]any{"message": "no route"}})
+	}
+}
+
+// instance is a ready status instance of profile m with command cmd; a
+// script profile's instance carries its script view.
+func (f *fakeAPI) instance(m, cmd string) map[string]any {
+	in := map[string]any{"profile": m, "state": "ready", "cmd": cmd, "host_node": "node-1", "host": "node",
+		"created": "2026-12-28T08:00:00Z", "in_flight": 0, "waiters": 0,
+		"nodes": []any{map[string]any{"id": "node-1", "role": "host", "share": 1}}}
+	if p := f.profiles[m]; p != nil && str(p["kind"]) == "script" {
+		in["script"] = map[string]any{"roles": []any{map[string]any{"name": "host", "node": "node-1", "build": "b1", "serves": true,
+			"env": map[string]any{"LLAMA_RPC_FILE_LOAD": "required"}}}, "measured_peak_mib": 6095}
+	}
+	return in
+}
+
+func sameProfiles(a, b map[string]map[string]any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	var u, v any
+	_ = json.Unmarshal(x, &u)
+	_ = json.Unmarshal(y, &v)
+	return fmt.Sprint(u) == fmt.Sprint(v)
+}
+
+// ---- the fixtures: one profile on one node, as the first twin was ----
+
+const (
+	goCmd   = "llama-server --host 192.0.2.50 --port 50061 -m /models/example.gguf -c 65536 --parallel 1 --api-key-file /run/potluck/launch/ln-1.key --n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 -ctk q4_0 -ctv q4_0 --flash-attn on --chat-template-kwargs '{\"enable_thinking\": false}' -t 6 --ctx-checkpoints-device 0"
+	twinCmd = "llama-server --host 192.0.2.50 --port 50100 -m /models/example.gguf -c 65536 --parallel 1 --api-key-file /run/potluck/launch/ln-2.key --n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 -ctk q4_0 -ctv q4_0 --flash-attn on --chat-template-kwargs '{\"enable_thinking\": false}' -t 6 --ctx-checkpoints-device 0"
+)
+
+func llamaProfile() map[string]any {
+	return map[string]any{"model": "example.gguf", "ctx": 65536, "kv_quant": "q4_0", "flash_attn": true, "needs_mib": 5953,
+		"force_nodes": []any{"node-1"}, "host": "node", "load_timeout": "7m15s", "stage": "production",
+		"aliases": []any{"example"}, "description": "An example model on one node.",
+		"extra_args": []any{"--chat-template-kwargs", `{"enable_thinking": false}`, "-t", "6", "--ctx-checkpoints-device", "0"}}
+}
+
+func goPlan() map[string]any {
+	return map[string]any{"action": "start", "ctx": 65536, "host": "node", "host_node": "node-1", "victims": []any{},
+		"placement": []any{map[string]any{"id": "node-1", "role": "host", "share": 1, "budget_mib": 7518}},
+		"memory":    map[string]any{"nodes": []any{map[string]any{"id": "node-1", "will_take_mib": 6841}}}}
+}
+
+func twinPlan(build string) map[string]any {
+	p := goPlan()
+	p["script"] = map[string]any{"engines": map[string]any{"llama": build}, "ready_timeout_s": 435,
+		"roles": []any{map[string]any{"name": "host", "node": "node-1", "build": build, "device_mib": 6841, "ram_mib": 0, "serves": true}}}
+	return p
+}
+
+// fleet sets up the fake with profile "alpha" (and its plans and command).
+func fleet(t *testing.T) (*fakeAPI, string) {
+	f := newFake(t)
+	f.profiles["alpha"] = llamaProfile()
+	f.profiles["other"] = map[string]any{"model": "other.gguf", "ctx": 8192, "force_nodes": []any{"node-2"}, "host": "node"}
+	f.plans["alpha"] = goPlan()
+	f.plans["alpha--script"] = twinPlan("b1")
+	f.cmds["alpha"], f.cmds["alpha--script"] = goCmd, twinCmd
+	return f, f.start(t)
+}
+
+// tool runs the tool and returns its exit code, stdout and stderr.
+func tool(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	now := func() time.Time { return time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC) }
+	code := run(context.Background(), args, &out, &errb, now)
+	return code, out.String(), errb.String()
+}
+
+func decode[T any](t *testing.T, s string) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, s)
+	}
+	return v
+}

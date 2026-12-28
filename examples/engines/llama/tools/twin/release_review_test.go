@@ -419,7 +419,7 @@ func TestStaticNeedsAcceptedPerProfile(t *testing.T) {
 		return code, errs, f
 	}
 	commented := func(s string) string {
-		return s + "\n# load(\"@llama//llama.star\", \"learned_need\")\nX = \"load(\\\"@llama//llama.star\\\", \\\"learned_need\\\")\"\n"
+		return withoutLearnedNeed(s) + "\n# load(\"@llama//llama.star\", \"learned_need\")\nX = \"load(\\\"@llama//llama.star\\\", \\\"learned_need\\\")\"\n"
 	}
 	if code, errs, f := swap(t, commented); code != 1 || !strings.Contains(errs, "static needs") || f.profiles["alpha--llama"] != nil {
 		t.Fatalf("a commented-out load counted: exit %d: %s", code, errs)

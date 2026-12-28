@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/inforce"
 )
 
 // TwinSuffix and LlamaSuffix name a profile's twin and, after the swap,
@@ -139,10 +140,10 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	if hm := obj(plan["host_memory"]); hm != nil && hm["counted"] == true {
 		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); single.star cannot copy that figure")
 	}
-	willTake := map[string]int64{}
+	willTake, rows := map[string]int64{}, map[string]map[string]any{}
 	for _, n := range list(obj(plan["memory"])["nodes"]) {
 		w, _ := num(obj(n)["will_take_mib"])
-		willTake[str(obj(n)["id"])] = w
+		willTake[str(obj(n)["id"])], rows[str(obj(n)["id"])] = w, obj(n)
 	}
 	for _, n := range nodes {
 		if willTake[n] <= 0 {
@@ -154,6 +155,21 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	script := profiles.Single
 	if !split {
 		opts["node"], opts["device_mib"] = node, willTake[node]
+		if draftArgs(list(p["extra_args"])) {
+			return nil, nil, refuse("a draft model (extra_args -md): its buffers are in Go's self-check but not in the plan check's rows, so the twin's buffers_mib cannot be copied")
+		}
+		failed := str(obj(obj(plan["memory"])["projection"])["self_check"]) == "failed"
+		if buf, dev, ok := inforce.Buffers(rowOf(rows[node]), failed); ok {
+			opts["buffers_mib"], opts["buffers_device_mib"] = buf, dev
+		} else {
+			notes = append(notes, "buffers_mib not written: the Go plan's row for "+node+" has no projected figures, so the twin has nothing to check its load log against (twin swap refuses it)")
+		}
+		hm := obj(plan["host_memory"])
+		cell, _ := fnum(hm["cell_mib"])
+		if fam, cellMiB, unknown, ok := inforce.Options(inforce.Checkpoint{Family: str(hm["family"]), CellMiB: cell,
+			SizeUnknown: hm["size_unknown"] == true, FromLog: hm["from_log"] == true}); ok {
+			opts["ckpt_family"], opts["ckpt_cell_mib"], opts["ckpt_unknown"] = fam, cellMiB, unknown
+		}
 	} else {
 		script = profiles.Split
 		var weights []int64
@@ -433,4 +449,24 @@ func batchSize(names []string) error {
 		seen[n] = true
 	}
 	return nil
+}
+
+// rowOf is a plan check memory row as inforce reads it.
+func rowOf(row map[string]any) inforce.Row {
+	m, ok := num(row["projected_model_mib"])
+	c, _ := num(row["projected_context_mib"])
+	k, _ := num(row["projected_compute_mib"])
+	o, _ := num(row["projected_output_mib"])
+	self, _ := num(row["projected_self_mib"])
+	return inforce.Row{ModelMiB: m, ContextMiB: c, ComputeMiB: k, OutputMiB: o, SelfMiB: self, Projected: ok}
+}
+
+// draftArgs: the arguments name a draft model.
+func draftArgs(args []any) bool {
+	for _, a := range args {
+		if s := str(a); s == "-md" || s == "--model-draft" || strings.HasPrefix(s, "--model-draft=") {
+			return true
+		}
+	}
+	return false
 }

@@ -170,23 +170,23 @@ func TestMakeSplitRefusals(t *testing.T) {
 // unless its script uses the library's learned needs or the operator
 // accepts static needs.
 func TestSwapStaticNeedsGate(t *testing.T) {
+	buffers := func(tw map[string]any) { obj(tw["options"])["buffers_mib"] = "7000" }
 	for _, c := range []struct {
 		name   string
 		shared bool
 		script func(string) string
+		twin   func(map[string]any)
 		args   []string
 		ok     bool
 		says   string
 	}{
-		{"dedicated memory", false, nil, nil, true, ""},
-		{"shared memory, static needs", true, nil, nil, false, "static needs: after the swap nothing learns a higher need"},
-		{"shared memory, accepted", true, nil, []string{"--accept-static-needs", "alpha"}, true, ""},
-		{"shared memory, learned needs", true, func(s string) string {
-			i := strings.Index(s, `load("@llama//llama.star"`)
-			j := i + strings.Index(s[i:], ")")
-			return s[:j] + `, "learned_need"` + s[j:]
-		}, nil, true, ""},
-		{"a learned_need elsewhere does not count", true, func(s string) string { return s + "\n# learned_need\n" }, nil, false, "static needs"},
+		{"dedicated memory", false, nil, nil, nil, true, ""},
+		{"shared memory, no buffers_mib", true, nil, nil, nil, false, "static needs (no buffers_mib): after the swap it keeps its copied figures"},
+		{"shared memory, no learned_need", true, withoutLearnedNeed, buffers, nil, false, "static needs (the script does not load learned_need)"},
+		{"shared memory, accepted", true, nil, nil, []string{"--accept-static-needs", "alpha"}, true, ""},
+		{"shared memory, learned needs and buffers", true, nil, buffers, nil, true, ""},
+		{"buffers_mib 0", true, nil, func(tw map[string]any) { obj(tw["options"])["buffers_mib"] = "0" }, nil, false, "no buffers_mib"},
+		{"a learned_need elsewhere does not count", true, func(s string) string { return withoutLearnedNeed(s) + "\n# learned_need\n" }, buffers, nil, false, "static needs"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url := fleet(t)
@@ -194,9 +194,14 @@ func TestSwapStaticNeedsGate(t *testing.T) {
 			if c.shared {
 				obj(list(obj(f.plans["alpha"]["memory"])["nodes"])[0])["shared"] = true
 			}
-			if c.script != nil {
+			if c.script != nil || c.twin != nil {
 				tw := f.profiles["alpha--script"]
-				tw["script"] = c.script(str(tw["script"]))
+				if c.script != nil {
+					tw["script"] = c.script(str(tw["script"]))
+				}
+				if c.twin != nil {
+					c.twin(tw)
+				}
 				// the record holds the twin's hash: the same proof, on the new body
 				recs, err := latestRecords(rec)
 				if err != nil {
@@ -241,4 +246,14 @@ func TestPlanDriftAfterSwap(t *testing.T) {
 	if res = decode[PlanOut](t, out); code != 1 || res.Profiles[0].Differences[0].Field != "need on node-1 (device MiB)" {
 		t.Fatalf("exit %d %+v", code, res.Profiles[0].Differences)
 	}
+}
+
+// withoutLearnedNeed is a twin script whose library load does not name
+// learned_need (the gate parses the script; nothing runs it here).
+func withoutLearnedNeed(s string) string {
+	out := strings.Replace(s, `"learned_need", `, "", 1)
+	if out == s || usesLearnedNeeds(out) {
+		panic("withoutLearnedNeed: the twin's load names learned_need otherwise")
+	}
+	return out
 }

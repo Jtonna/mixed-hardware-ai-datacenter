@@ -107,6 +107,7 @@ type polGo struct {
 	st             *needstore.Store
 	split, reserve bool
 	build          string
+	output         int // the projection's output buffer per device (JSON form), 0 in the text form
 }
 
 func newPolGo(t *testing.T, st *needstore.Store, split, reserve bool, build string, restore bool) *polGo {
@@ -155,7 +156,7 @@ func (g *polGo) setBuild(b string) {
 		return
 	}
 	nodes := polNodes(g.split)
-	fig := needstore.ProjectionFigures{ModelMiB: int(polModel), ContextMiB: int(polKV), ComputeMiB: int(polCompute)}
+	fig := needstore.ProjectionFigures{ModelMiB: int(polModel), ContextMiB: int(polKV), ComputeMiB: int(polCompute), OutputMiB: g.output}
 	var devs []needstore.ProjectionDevice
 	for i := range in.devices {
 		devs = append(devs, needstore.ProjectionDevice{Name: in.devices[i], Kind: in.kinds[i], Node: nodes[i], ProjectionFigures: fig})
@@ -287,7 +288,7 @@ func withLlamaLib(t *testing.T) {
 	eng := maps.Clone(old)
 	for _, b := range []string{"b1", "b2"} {
 		eng["llama/"+b] = script.Engine{Name: "llama", Build: b, Runtime: agentproto.RuntimeProgram,
-			Platforms: map[string][]string{"linux-x86_64": {"serve"}}, Lib: map[string][]byte{"llama.star": src}}
+			Platforms: map[string][]string{"linux-x86_64": {"serve", "llama-server", "rpc-server"}}, Lib: map[string][]byte{"llama.star": src}}
 	}
 	testScriptHost.engines = eng
 	t.Cleanup(func() { testScriptHost.engines = old })
@@ -301,6 +302,10 @@ type polTwin struct {
 }
 
 func newPolTwin(t *testing.T, st *measure.Store, split bool, opts map[string]string, build string, restore bool) *polTwin {
+	return newPolTwinFrom(t, st, split, opts, build, restore, polTwinScript)
+}
+
+func newPolTwinFrom(t *testing.T, st *measure.Store, split bool, opts map[string]string, build string, restore bool, src string) *polTwin {
 	h, _ := scriptHarness(t)
 	h.nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 	sv := h.c.view.(*scriptView)
@@ -308,7 +313,7 @@ func newPolTwin(t *testing.T, st *measure.Store, split bool, opts map[string]str
 	for _, id := range []core.NodeID{"a", "b"} {
 		sv.facts[id] = EngineNodeFacts{Name: string(id), Platform: "linux-x86_64", Capabilities: caps, MemAvailableMiB: 15000}
 	}
-	p := h.scripted("t", polTwinScript)
+	p := h.scripted("t", src)
 	p.Options = maps.Clone(opts)
 	p.Engines = map[string]string{"llama": build}
 	p.TTL = ptrDur(0)

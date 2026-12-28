@@ -34,6 +34,8 @@ come from `P` and from P's Go plan:
 | extra_arg_1 ... extra_arg_N | extra_args, byte for byte, in order |
 | node (single) | force_nodes[0] (the node id) |
 | device_mib (single) | the Go plan's `will_take_mib` on that node |
+| buffers_mib, buffers_device_mib (single) | the Go plan row's buffers in force: `projected_model_mib + projected_context_mib + projected_compute_mib`, which are the logged figures once a load's log disagreed with the projection (`memory.projection.self_check: failed`); buffers_device_mib is the device figure a logged one replaces (`projected_self_mib`, else the buffers, less `projected_output_mib`; the logged buffers themselves when marked). Left out, with a note, when the row is not projected; then `swap` refuses the twin. A draft model (`-md`) is refused: its buffers are not in the rows |
+| ckpt_family, ckpt_cell_mib, ckpt_unknown (single) | the Go plan's `host_memory` (family, cell_mib, size_unknown), always, whatever `count_host_memory` says now: the twin reads that setting when it plans. A size the scheduler read from a log this run is written as unknown (Go forgets it at a restart; the twin learns it from its own loads) |
 | node_1 ... node_N (split) | force_nodes, in order, the host first |
 | weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
 | device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
@@ -92,12 +94,22 @@ raises one, or a setting or the build changes.
   with P's. That is the drift check.
 - `swap` refuses a twin with a role on a shared-memory node unless its
   script loads the library's learned-need function (`learned_need`, step
-  R5), or `--accept-static-needs` names that profile. Static needs never
-  rise, so a role on a shared-memory node killed for memory would fail the
-  same way at every load. Name a profile there only with the release
-  reviewer's agreement for that profile: the flag takes names
-  (`--accept-static-needs alpha,beta`), never the whole batch. The script
-  is parsed: a `load` of `learned_need` in a comment does not count.
+  R5) and every node option has its buffers (`buffers_mib`, or
+  `buffers_mib_N` for `node_N`, above 0), or `--accept-static-needs` names
+  that profile. Without them the twin keeps its copied figures, where Go
+  plans with what its loads log (the self-check) and, with the fill
+  reserve on, the peaks its nodes give up; a load that takes more than
+  copied is then reserved too little. (A kill for memory raises nothing on
+  either path.) Make a twin of before this check again with `make`. Name a
+  profile there only with the release reviewer's agreement for that
+  profile: the flag takes names (`--accept-static-needs alpha,beta`), never
+  the whole batch. The script is parsed: a `load` of `learned_need` in a
+  comment does not count.
+- `device_mib` and the buffers are a snapshot of the build's projection,
+  and of the mark a disagreeing log left on it. Go's mark is per llama
+  build, so after a build change `twin plan` finds a twin made on a marked
+  projection drifted even when the new build projects the same: make it
+  again.
 
 ## Which profiles can have a twin
 

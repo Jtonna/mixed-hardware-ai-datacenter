@@ -230,7 +230,7 @@ def plan(req, fleet):
     return plan([role(fleet.local(), engine("loc"), program = "server", serves = True, needs = mem(ram_mib = 10))], api = "chat")
 `, want: "the plan needs a role on a node besides it"},
 		"not allowed": {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local.Allowed = nil }, want: "local launches are off: no engine build is allowed on the scheduler's machine; see docs/script-profiles.md"},
-		"no launcher": {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local = nil }, want: `has no files for platform "scheduler-`},
+		"no launcher": {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local = nil }, want: "node must be a node or a node name, got NoneType"},
 		"other bytes": {src: serverShaped("a", 1000), mod: func(h *harness) {
 			h.c.local.Allowed[locPkg.Ref] = "sha256:" + strings.Repeat("0", 64)
 		}, want: "engine build loc@b1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"},
@@ -273,8 +273,9 @@ func TestLocalRole_NodeFacts(t *testing.T) {
 			t.Fatalf("unread memory: %+v", f)
 		}
 	}
-	// launches off (no allowlist, or no launcher): still reported, saying so
-	for name, off := range map[string]*LocalLaunch{"empty": {Platform: "scheduler-test", Engines: locStore{}}, "nil": nil} {
+	// launches off (the allowlist empty or unusable): still reported, saying so
+	for name, off := range map[string]*LocalLaunch{"empty": {Platform: "scheduler-test", Engines: locStore{}},
+		"off": {Platform: "scheduler-test", Engines: locStore{}, Allowed: locAllowed().Allowed, Off: "no key folder"}} {
 		h2.c.local = off
 		var got *script.NodeFacts
 		for _, f := range h2.c.scriptNodes() {
@@ -283,9 +284,15 @@ func TestLocalRole_NodeFacts(t *testing.T) {
 				got = &f
 			}
 		}
-		if got == nil || !strings.HasPrefix(got.LaunchesOff, "local launches are off: no engine build is allowed on the scheduler's machine") ||
+		if got == nil || !strings.HasPrefix(got.LaunchesOff, "local launches are off: ") ||
 			len(got.EngineSets) != 0 || len(got.Capabilities) != 0 {
 			t.Fatalf("%s: launches off facts %+v", name, got)
+		}
+	}
+	h2.c.local = nil // no local launcher (no agents in cmd/llm-scheduler): no such node, as before R4
+	for _, f := range h2.c.scriptNodes() {
+		if f.Local {
+			t.Fatal("no local launcher: the machine is no script node")
 		}
 	}
 	// a script reads the fact and fails with its own words

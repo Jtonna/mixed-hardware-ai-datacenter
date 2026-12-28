@@ -521,7 +521,8 @@ func (r HostRoom) roleNeverWords() string {
 }
 
 // localFacts is the scheduler's own machine as a script sees it (R4),
-// while it is not switched off. Its platform is the scheduler's key, its
+// while the scheduler has a local launcher (Options.Local: always with
+// agents, cmd/llm-scheduler) and the machine is not switched off. Its platform is the scheduler's key, its
 // engine sets the allowed builds of the store whose files for that key are
 // the pinned ones, its free_ram_mib the memory budget there less what the
 // loads hosted there may still take (-1 when not read); it has no device
@@ -529,7 +530,7 @@ func (r HostRoom) roleNeverWords() string {
 // the same, with launches_off saying why and no engine sets.
 func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	id, n, ok := c.localMachine()
-	if !ok || c.serverOff() {
+	if !ok || c.local == nil || c.serverOff() {
 		return script.NodeFacts{}, false
 	}
 	room := c.localRoom("", 0, nil)
@@ -537,11 +538,7 @@ func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	if room.Known {
 		free = int64(max(room.BudgetMiB-room.HeldMiB, 0))
 	}
-	plat := DefaultLocalPlatform()
-	if c.local != nil {
-		plat = c.local.Platform
-	}
-	f := script.NodeFacts{ID: string(id), Name: c.serverName(), Platform: plat, Tier: strconv.Itoa(n.Priority), Local: true,
+	f := script.NodeFacts{ID: string(id), Name: c.serverName(), Platform: c.local.Platform, Tier: strconv.Itoa(n.Priority), Local: true,
 		FreeRAMMiB: free, FreeRAMMiBIfEvicted: free, LinkMBs: n.LinkMBs, LaunchesOff: c.local.offWords()}
 	if f.LaunchesOff != "" {
 		return f, true

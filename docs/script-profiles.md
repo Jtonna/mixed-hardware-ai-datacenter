@@ -224,7 +224,7 @@ Lifting it for generic launches is therefore not a small change; it stays for th
 
 ## Roles on the scheduler's machine
 
-The serving role of a plan may run on the scheduler's own machine, as a `kind: llama` load's llama-server does with `host: server`. **This ships off.** It runs only builds the operator pins in `LLM_SCHEDULER_LOCAL_ENGINES` (see the threat model above). Take the node with `fleet.local()`, or name it. `fleet.nodes()` never lists it, and it is `None` only when the scheduler has neither agents nor a local node, or the machine is switched off (excluded or paused). Its facts:
+The serving role of a plan may run on the scheduler's own machine, as a `kind: llama` load's llama-server does with `host: server`. **This ships off.** It runs only builds the operator pins in `LLM_SCHEDULER_LOCAL_ENGINES` (see the threat model above). Take the node with `fleet.local()`, or name it. `fleet.nodes()` never lists it, and it is `None` only when the scheduler runs without agents, or the machine is switched off (excluded or paused). Its facts:
 
 - `launches_off` says why no role may run there, for example "local launches are off: no engine build is allowed on the scheduler's machine; see …" (the default). It is `""` when some build may. A script can fail with its own words: `if fleet.local().launches_off: fail("needs the scheduler's machine: " + fleet.local().launches_off)`;
 

@@ -62,7 +62,8 @@ const (
 	helperStartsMax    = 6
 	helperScopeMax     = 2
 	// helperCooldown: no helper goes to a node whose helper failed for this
-	// long (the key is not marked failed: the node was the cause).
+	// long (the key is not marked failed: the node was the cause). A helper
+	// that exits at start fails the key instead (its args are the script's).
 	helperCooldown = 10 * time.Minute
 	// helperHoldFor is how long a refused job's reason is answered before
 	// the next run asks again (the script's replan period).
@@ -651,9 +652,18 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		}
 	})
 	cancel()
+	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
 	if lr.Reason != "" {
-		ev.failedNodes = []core.NodeID{lr.Node}
 		ev.err = fmt.Errorf("helper on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+		switch {
+		case lr.Reason == ReasonWorkerExited:
+			// the helper's program exited at start: most likely its args,
+			// which are the script's. The key keeps the failure; the node
+			// gets no cooldown that would keep every script off it (S5)
+			s.probes.noteFailure(fkey, ev.err)
+		case lr.Node != "":
+			ev.failedNodes = []core.NodeID{lr.Node} // refused, not ready, unreachable: the node
+		}
 		return ev
 	}
 	addrs := map[string]string{}
@@ -672,7 +682,6 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			return addrs[strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")]
 		})
 	}
-	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
 	out, ran, err := s.probes.probeRun(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
 	if err != nil {
 		gone := func() map[core.NodeID]bool {

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +102,31 @@ func TestProbe_HelperJobSlotWaitApartFromTheToolsLimit(t *testing.T) {
 	}
 	if _, ok := s.async.get("k"); !ok {
 		t.Fatal("no answer")
+	}
+}
+
+// Review S5: a helper whose program exits at start (worker_exited) most
+// likely has bad args from its script: the failure is kept against the
+// probe's key, and the node gets no cooldown that would keep every other
+// script's helpers off it. A refusal by the agent still cools the node.
+func TestHelpers_ExitAtStartFailsTheKeyNotTheNode(t *testing.T) {
+	s, ph := asyncScheduler(t)
+	fl := &fakeHelperLauncher{res: WorkerResult{Node: "a", Reason: ReasonWorkerExited, Message: "exit status 2: unknown flag -x"}}
+	s.opts.Workers = fl
+	req := helperReq("a")
+	s.async.begin("k")
+	ev := s.runHelperJob(context.Background(), effHelperRun{job: 7, key: "k", scope: "sc", req: req, spec: helperJobSpec()})
+	if ev.err == nil || len(ev.failedNodes) != 0 {
+		t.Fatalf("%+v", ev)
+	}
+	fkey := failureKey("sc", req.Engine, req.Build, req.Tool, "async", []string{"k"})
+	if err := ph.recentFailure(fkey); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("the key does not keep the failure: %v", err)
+	}
+	// an empty node in a result blames no node
+	fl.res = WorkerResult{Reason: "internal_error", Message: "x"}
+	s.async.begin("k2")
+	if ev := s.runHelperJob(context.Background(), effHelperRun{job: 8, key: "k2", scope: "sc", req: req, spec: helperJobSpec()}); slices.Contains(ev.failedNodes, "") {
+		t.Fatalf("an empty node was blamed: %+v", ev)
 	}
 }

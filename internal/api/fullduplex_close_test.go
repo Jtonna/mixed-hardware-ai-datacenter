@@ -93,8 +93,13 @@ func TestFailedMultipartForwardClosesTheConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no answer to the failed forward: %v", err)
 	}
-	io.Copy(io.Discard, resp.Body)
+	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	// the forward's failure, not an empty 200: the prefetch's own read cut
+	// cancelled the context, which is not the client leaving (#65)
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(b), "upstream request failed") {
+		t.Errorf("status %d %q, want the 502 of the failed forward", resp.StatusCode, b)
+	}
 	c.Write(append(rest, realNext...)) // may fail: the server may have closed already
 	wantClosedAfter(t, resp, br)
 }

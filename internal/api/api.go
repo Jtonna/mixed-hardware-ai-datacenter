@@ -637,7 +637,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	// this request causes names it (scheduler/trace.go).
 	actx, cancelWait := context.WithCancelCause(scheduler.WithRequestID(r.Context(), track.ID()))
 	defer cancelWait(nil)
+	var readCut atomic.Bool // our own cut, not the client leaving (proxy.Options.ReadCut)
 	ex.Prefetch(func(err error) { cancelWait(err) }, func() {
+		readCut.Store(true)
 		http.NewResponseController(w).SetReadDeadline(time.Now())
 	})
 	lease, err := s.sched.AcquireFor(actx, ex.Model, benchRun)
@@ -710,7 +712,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if ex.Rewritten() {
 		bodyLen = ex.BufferedBytes()
 	}
-	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
+	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, ReadCut: readCut.Load, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
 		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage})
 	s.noteDuplex(res.DuplexErr)

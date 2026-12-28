@@ -36,6 +36,13 @@ type Options struct {
 	Path, RawPath string
 	// Body replaces the request body (the replay body from Extract).
 	Body io.ReadCloser
+	// ReadCut, when set, reports whether the caller cut its own read of
+	// the client's body (the multipart prefetch's interrupt sets a read
+	// deadline in the past). Go's server cancels the request's context on
+	// that timeout, so the context alone would take it for the client
+	// leaving; with ReadCut true a cancelled context is not the client
+	// leaving, and a failed forward is answered (502) instead (#65).
+	ReadCut func() bool
 	// StallTimeout is the longest gap between bytes of a streaming response
 	// after its first chunk; 0 disables the check (design 8.4).
 	StallTimeout time.Duration
@@ -319,6 +326,10 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	tail := &tailBuf{}
 	var body *watchBody
 	client := r.Context() // the client's own context: did the client leave?
+	// left: the client left. Not when only our own cut of its body read
+	// cancelled the context (Options.ReadCut); a client that is really
+	// gone then shows as a failed write.
+	left := func() bool { return client.Err() != nil && (o.ReadCut == nil || !o.ReadCut()) }
 	var cut atomic.Bool
 	if o.Gone != nil {
 		ctx, cancel := context.WithCancel(client)
@@ -375,7 +386,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			res.Err = err
-			if client.Err() != nil {
+			if left() {
 				return // the client left; nobody to answer
 			}
 			if o.CutBy != nil {
@@ -405,9 +416,9 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		// context ended or a write to it failed, and the copy was cut
 		// short (or never began). A client that hangs up just after the
 		// last byte got the whole answer: that is done.
-		res.ClientLeft = (client.Err() != nil || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
+		res.ClientLeft = (left() || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
 		if res.Status == 0 {
-			if client.Err() != nil {
+			if left() {
 				res.Status = 499
 			} else {
 				res.Status = http.StatusOK

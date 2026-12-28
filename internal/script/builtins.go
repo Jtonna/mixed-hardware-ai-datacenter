@@ -209,6 +209,9 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	}
 	var out []starlark.Value
 	for _, n := range r.nodes {
+		if n.f.NotNow != "" {
+			continue // takes no new load now: fleet.node(name) says so
+		}
 		if n.f.NoAuto {
 			continue // no_auto_nodes: only by name (fleet.node, a role's node)
 		}
@@ -229,25 +232,40 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	return starlark.NewList(out), nil
 }
 
+// lookupNode finds a node by id, else by name: first among the nodes that
+// take new load now, then among the ones that do not (NodeFacts.NotNow),
+// which end the run with a KindNotNow error instead of returning. "no
+// node" is a name no node of the scheduler has.
 func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
 	for _, n := range r.nodes {
 		if n.f.ID == name {
-			return n, nil
+			return r.usable(fn, name, n)
 		}
 	}
-	var found *nodeValue
-	for _, n := range r.nodes {
-		if n.f.Name == name {
-			if found != nil {
-				return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
+	for _, notNow := range []bool{false, true} {
+		var found *nodeValue
+		for _, n := range r.nodes {
+			if n.f.Name == name && (n.f.NotNow != "") == notNow {
+				if found != nil {
+					return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
+				}
+				found = n
 			}
-			found = n
+		}
+		if found != nil {
+			return r.usable(fn, name, found)
 		}
 	}
-	if found == nil {
-		return nil, invalidf("%s: no node %q", fn, name)
+	return nil, invalidf("%s: no node %q", fn, name)
+}
+
+// usable returns n, or the KindNotNow error of a node that takes no new
+// load now.
+func (r *run) usable(fn, name string, n *nodeValue) (*nodeValue, error) {
+	if n.f.NotNow == "" {
+		return n, nil
 	}
-	return found, nil
+	return nil, &notNowError{node: n.f.ID, msg: fmt.Sprintf("%s: node %q takes no new load now: %s", fn, name, n.f.NotNow)}
 }
 
 func (r *run) fleetNode(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

@@ -148,6 +148,17 @@ type NodeFacts struct {
 	Devices      []Device
 	Capabilities []string    // agent capabilities, e.g. "generic_launch", "container_launch"
 	EngineSets   []EngineRef // engine sets the node holds now (heartbeat engine_sets)
+
+	// NotNow, when not "", is why a node the scheduler knows takes no new
+	// load now (settling after a projection pass, its agent not registered
+	// again since the scheduler started, paused, offline, ...); its other
+	// facts are not filled in. fleet.nodes() never lists it. Naming it
+	// (fleet.node(name), a role's node by name or id) ends the run with a
+	// KindNotNow error naming the node: the scheduler makes the request
+	// wait and runs the script again when the node's state changes, or
+	// refuses it when the state does not pass by itself (paused, excluded).
+	// A name no node of the scheduler has is "no node", as before.
+	NotNow string
 }
 
 // Engine is one engine build as the script sees it.
@@ -212,6 +223,7 @@ const (
 	KindTimeout  ErrorKind = "timeout"  // the wall-clock limit or the caller's context ended the run
 	KindSteps    ErrorKind = "steps"    // the step limit was hit
 	KindProbe    ErrorKind = "probe"    // a probe failed or printed something that is not JSON
+	KindNotNow   ErrorKind = "not_now"  // the script named a node that takes no new load now (Error.Node)
 	KindInternal ErrorKind = "internal" // a bug in the runtime (a recovered panic)
 )
 
@@ -223,6 +235,8 @@ type Error struct {
 	// The main script is "profile.star"; a library is "@<engine>//<file>".
 	Pos       string
 	Backtrace string // Starlark backtrace, "" when none
+	// Node is the id of the node a KindNotNow error names; "" otherwise.
+	Node string
 }
 
 func (e *Error) Error() string {

@@ -219,6 +219,11 @@ type probeError struct{ msg string }
 
 func (e *probeError) Error() string { return e.msg }
 
+// notNowError: the script named a node that takes no new load now.
+type notNowError struct{ node, msg string }
+
+func (e *notNowError) Error() string { return e.msg }
+
 // classify turns any error out of the interpreter into an *Error.
 func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits, err error) error {
 	var out *Error
@@ -246,6 +251,7 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 	var fe *failError
 	var ie *invalidError
 	var pe *probeError
+	var ne *notNowError
 	switch {
 	case ctx.Err() != nil:
 		e.Kind = KindTimeout
@@ -262,6 +268,9 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 	case errors.As(err, &pe):
 		e.Kind = KindProbe
 		e.Msg = pe.msg
+	case errors.As(err, &ne):
+		e.Kind = KindNotNow
+		e.Msg, e.Node = ne.msg, ne.node
 	}
 	return e
 }

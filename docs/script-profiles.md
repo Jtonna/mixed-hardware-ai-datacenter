@@ -278,7 +278,7 @@ This applies to every profile, of any kind. The request log's `first_token_at` i
   - Audio and images: `speech.audio.delta`, `transcript.text.delta`, and `image_generation.*` or `image_edit.*` events with an image.
 - **Event framing.** Lines end in LF, CRLF or a bare CR. An event's data may span several `data:` lines. A last line with no line end still counts when the stream ends.
 - **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events, events that only end the answer (a finish or stop reason, usage) and `[DONE]`.
-- **A stream of no recognised shape** (another engine's events): once it ends, or has sent 8 such data events, `first_token_at` is the time of its first data event, never of a comment. That is the first data, not proof of a token. The request log has no column to mark it; the proxy knows it (`Live.FirstTokenIsFirstData`). It is never set by a stream that has any recognised event.
+- **A stream of no recognised shape** (another engine's events): once it ends, or has sent 8 such data events, `first_token_at` is the time of its first data event, never of a comment. That is the first data, not proof of a token. The request log has no column to mark it; the proxy knows it (`Live.FirstTokenIsFirstData`), and a row whose rates Potluck derived says so ([derived rates](#derived-rates)). It is never set by a stream that has any recognised event.
 - **For a JSON answer:** its first byte.
 - **No generated text at all** in a recognised stream (an empty completion, an error before any token): the row has no `first_token_at`, whatever keep-alives came first.
 
@@ -287,6 +287,24 @@ The field keeps its name everywhere (the `first_token_at` column of `usage.db`, 
 - The decode rate counted from the stream since the first token is higher for them. That is a live row's `decode_tps`, and the stored `decode_tps` of a request cut short before the server's own figure came.
 - A stream that ends with no generated text no longer gets a first-token time (before, the first event of any kind set one).
 - Nothing else changes: the server's own figures (`tokens_*`, `prefill_tps`, a finished request's `decode_tps`) are read as before.
+
+### Derived rates
+
+An engine that reports token counts but no rates (vLLM and most OpenAI-style servers) would leave a finished request's `prefill_tps` and `decode_tps` empty. For a script profile, Potluck fills each rate the answer did not report from its own timing of the stream (`internal/proxy/derived.go`). A `kind: llama` profile is left as it was: llama-server reports its own rates.
+
+- **Decode:** `(tokens_out - 1) / (last read - first token)`. The first token closes the prompt; each of the others took one decode step between the first token and the stream's last read. `tokens_out` is the engine's own count.
+- **Prefill:** `(tokens_in - tokens_reused) / (first token - request sent)`: the prompt tokens the engine read, over the time from sending the request to the model server until the first token.
+- **The engine's rate always wins.** A rate the answer reported (through the plan's `usage` mapping or the built-in reader) is kept; only a missing one is derived. A plan may report one and leave the other to Potluck.
+- **Only a stream that ended well.** No rate is derived for a JSON answer: its only time is its end, so decode cannot be told from prefill. Nor for a request that failed or was cut short (those keep the figures counted from the stream, as before), nor for `/upstream` requests.
+- **Floors.** No decode rate under 2 tokens, or over less than 100 ms between the first token and the last read: a one-token answer has none. No prefill rate over less than 50 ms, or when no prompt token was read. A rate over a tiny interval is mostly noise, so none is stored.
+- **Cached tokens** are not counted as read. A prefill rate is derived only when the engine reports that count, 0 included (OpenAI's `prompt_tokens_details.cached_tokens`, read by the OpenAI places of `usage`). Without it a prompt served from the cache would count as read, and the rate could be many times too high. The built-in reader (a plan without `usage`) reads llama-server's `cache_n`, not `cached_tokens`: give such a plan `usage = {}` for the OpenAI places.
+- **Reasoning tokens** are in `tokens_out` as the engine counts them (OpenAI's `completion_tokens` includes them), and they stream as tokens (`reasoning_content`, `reasoning`), so decode covers them.
+- **Marked.** The rate is stored in the same `prefill_tps` and `decode_tps` columns, and the row's `message` says what was derived: `decode tok/s derived by Potluck from the stream's timing`, `prefill tok/s derived by Potluck from the stream's timing`, and `first token time is the stream's first data event` when the first token came from a stream of no recognised shape ([first token](#first-token)). `usage.db` gains no column, so an older scheduler opening the file reads the rates and shows the marks as the message's text. `GET /api/requests`, a request's own page and the live channel read the marks back as `decode_tps_derived`, `prefill_tps_derived` and `first_token_from_data` (each `true`, or left out). The Requests page and the Overview give a derived rate's cell a title that says so. The hourly and daily totals sum derived rates with reported ones.
+
+**Accuracy.** Measured against llama-server, which reports its own rates, on 66 recorded streams (`internal/proxy/testdata/timed`, `TestDerivedRatesAgainstLlamaServer`: prompts of 38 to 1550 tokens, answers of 1 to 256 tokens, with and without a cached prompt, a 135M model on CPU, over a local link):
+- **Decode** is within 0.5 % of the reported rate on every stream of more than 32 tokens (24 streams: min -0.2 %, median 0.0 %, max +0.5 %; two of them were slowed to under 4 tok/s by load on the machine and still agree within 0.1 %). The test's tolerance is 10 %. On the shorter streams that clear the floors it is within 4.2 % (13 streams: min -1.1 %, median 0.0 %, max +4.2 %). 29 streams got no decode rate from the floors (1 to 7 tokens, or under 100 ms).
+- **Prefill is a lower bound,** never above the reported rate: the time to the first token also holds the network, the engine's queue and the first token's own step. On the 4 streams whose prompt took over 0.5 s it is within 1 %; on a short one it can be a fraction of the true rate (19 streams with a rate: derived over reported min 0.19, median 0.95, max 1.00; 47 got none from the floors).
+- A slower link between Potluck and the engine adds to the prefill interval, and reaches decode only through how the stream is buffered.
 
 ## Seeing it
 

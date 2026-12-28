@@ -153,7 +153,8 @@ What that gives:
 
 **After the removal.**
 
-- `.active.json` no longer names the engine, and the answer and the audit entry say `"dropped_active": true, "engine_removed": true`. `engine rm` prints that the engine is no longer in the store.
+- `.active.json` no longer names the engine, and the answer and the audit entry say `"dropped_active": true, "last_build": true, "engine_removed": true`. `engine rm` prints that the engine is no longer in the store.
+- If a folder of the engine that failed its check is still on disk, the engine is not gone. That folder is listed nowhere and resolves nothing, and `engine list` shows it under `problems`. The answer then says `"last_build": true, "engine_removed": false`, and `engine rm` says the folders are still there. Remove each with `DELETE` of its build.
 - An engine with the same name can be imported again later.
 
 **Sets on nodes.** No node can still hold the set when the removal goes ahead: a node that reports it is a use.

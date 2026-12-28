@@ -291,3 +291,37 @@ func TestEngineDelete_ARegisteredEngineKeepsItsLastBuild(t *testing.T) {
 		}
 	}
 }
+
+// The answer says what is true: when the engine's last listed build goes
+// but a folder of the engine that failed its check stays on disk, the
+// engine is not gone (engine_removed false, last_build true), and the CLI
+// says so (r49 review, probe P3).
+func TestEngineDelete_LastBuildBesideABrokenFolder(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	bad := filepath.Join(d.Root(), "gamma", "broken")
+	os.MkdirAll(bad, 0o755)
+	os.WriteFile(filepath.Join(bad, "engine.json"), []byte("{not json"), 0o644)
+	d.Rescan()
+	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+	if st != 200 || m["engine_removed"] != false || m["last_build"] != true {
+		t.Fatalf("delete beside a broken folder: %d %v", st, m)
+	}
+	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "broken"}) {
+		t.Fatal("the broken folder went")
+	}
+	_, a := e.cdo("GET", "/api/audit?section=engines&action=delete&limit=10", "", nil)
+	if s := engToJSON(a["entries"]); !strings.Contains(s, `"last_build":true`) || strings.Contains(s, `"engine_removed":true`) {
+		t.Fatalf("audit: %s", s)
+	}
+}

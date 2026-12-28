@@ -127,6 +127,7 @@ type engineManager interface {
 	ImportArchive(ctx context.Context, r io.Reader, o enginestore.ImportOptions) (enginestore.ImportResult, error)
 	Rescan() []enginestore.Problem
 	RemoveBuild(ref enginestore.Ref, inUse func(ref enginestore.Ref, last bool) []string) ([]string, bool, error)
+	EngineOnDisk(engine string) bool
 }
 
 func (s *Server) engineImportState() string {
@@ -399,13 +400,21 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "%v", err)
 		return
 	}
+	// The engine's last listed build: the engine is gone from the store
+	// unless a folder of it that failed its check is still on disk (listed
+	// nowhere, resolved by nothing; engine list shows it under problems).
+	engineRemoved := wasLast && !mgr.EngineOnDisk(ref.Engine)
 	after := map[string]any{"removed": true, "dropped_active": droppedActive}
 	if wasLast {
-		after["engine_removed"] = true // the engine's last build: the engine is no longer in the store
+		after["last_build"] = true
+	}
+	if engineRemoved {
+		after["engine_removed"] = true
 	}
 	id := s.recordAuditWith(r, audit.FromRequest(r).Comment, audit.ActionDelete, SectionEngines, "engine:"+ref.String(), before, after)
 	s.announce(r, SectionEngines, ref.Engine, id)
-	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive, "engine_removed": wasLast})
+	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive,
+		"last_build": wasLast, "engine_removed": engineRemoved})
 }
 
 // committedConfig is the configuration service's committed configuration

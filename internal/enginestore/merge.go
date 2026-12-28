@@ -602,6 +602,16 @@ func (d *Dir) forgetStamps(dir string) {
 	}
 }
 
+// EngineOnDisk reports whether any folder of engine is in the store, listed
+// or not (a build that failed its check).
+func (d *Dir) EngineOnDisk(engine string) bool {
+	if d.root == "" || !ValidName(engine) {
+		return false
+	}
+	fi, err := os.Lstat(filepath.Join(d.root, engine))
+	return err == nil && fi.IsDir()
+}
+
 // OnDisk reports whether a folder for ref is in the store (loaded or not).
 func (d *Dir) OnDisk(ref Ref) bool {
 	if d.root == "" || !ValidName(ref.Engine) || !ValidName(ref.Build) {

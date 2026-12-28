@@ -549,10 +549,15 @@ func engineRmCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	var r struct {
 		EngineRemoved bool `json:"engine_removed"`
+		LastBuild     bool `json:"last_build"`
 	}
-	json.Unmarshal(b, &r)
-	if r.EngineRemoved {
+	json.Unmarshal(b, &r) // an older scheduler answers neither field: the plain line below
+	switch {
+	case r.EngineRemoved:
 		fmt.Fprintf(stdout, "removed %s/%s, the last build of engine %s: the engine is no longer in the store\n", pos[0], pos[1], pos[0])
+		return 0
+	case r.LastBuild:
+		fmt.Fprintf(stdout, "removed %s/%s, the last listed build of engine %s; folders of the engine that failed their check are still on disk (engine list shows them under problems)\n", pos[0], pos[1], pos[0])
 		return 0
 	}
 	fmt.Fprintf(stdout, "removed %s/%s\n", pos[0], pos[1])

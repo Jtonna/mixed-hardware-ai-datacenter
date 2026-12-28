@@ -47,6 +47,9 @@ func TestProbe_SlotWaitIsNotAKeptFailure_Background(t *testing.T) {
 		t.Fatal("no answer event")
 	}
 	release()
+	// the tool's own limit back to a normal one: what follows is the run,
+	// which must not time out under -race on a loaded machine
+	ph.deps.ProbeTimeout = 20 * time.Second
 	// asked again: it runs again, not "failed 0s ago"
 	if _, pending, err := h.ProbeAsync(ctx, req); err != nil || pending != "it runs now (started)" {
 		t.Fatalf("after a slot wait: %q %v", pending, err)
@@ -88,13 +91,18 @@ func TestProbe_SlotWaitIsNotAKeptFailure_HelperJob(t *testing.T) {
 // tool's limit still lets the job's tool run once it is free.
 func TestProbe_HelperJobSlotWaitApartFromTheToolsLimit(t *testing.T) {
 	s, ph := asyncScheduler(t)
-	ph.deps.ProbeTimeout = 1 * time.Second
+	// a first run with a normal limit keeps the sandbox check (probeCheckEvery),
+	// so the limit below is the tool's run only
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	ph.deps.ProbeTimeout = 3 * time.Second
 	defer func(d time.Duration) { helperSlotWait = d }(helperSlotWait)
-	helperSlotWait = 20 * time.Second
+	helperSlotWait = 30 * time.Second
 	fl := &fakeHelperLauncher{res: WorkerResult{Addrs: map[core.NodeID]string{"a": "192.0.2.1:50100"}}}
 	s.opts.Workers = fl
 	release := holdSlot(t)
-	go func() { time.Sleep(1500 * time.Millisecond); release() }()
+	go func() { time.Sleep(4 * time.Second); release() }() // longer than the tool's limit
 	s.async.begin("k")
 	ev := s.runHelperJob(context.Background(), effHelperRun{job: 7, key: "k", scope: "sc", req: helperReq("a"), spec: helperJobSpec()})
 	if ev.err != nil {

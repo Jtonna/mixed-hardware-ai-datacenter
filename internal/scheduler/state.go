@@ -322,11 +322,15 @@ type answer struct {
 
 // entry is a profile's queue entry (design 8.3).
 type entry struct {
-	prof    *core.Profile
-	seq     uint64
-	created time.Time
-	clock   time.Duration // accumulated unclaimed time
-	waiters []*waiter
+	// notNowLogged is the state of a script's named node last logged for
+	// this entry (scriptnotnow.go): one INFO line per state, with the
+	// agent's detail message.
+	notNowLogged string
+	prof         *core.Profile
+	seq          uint64
+	created      time.Time
+	clock        time.Duration // accumulated unclaimed time
+	waiters      []*waiter
 
 	claim      []core.NodeID   // nil when unclaimed
 	victims    []string        // profiles of victim instances

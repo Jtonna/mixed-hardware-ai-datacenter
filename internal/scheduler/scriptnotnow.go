@@ -96,11 +96,11 @@ func (c *schedCore) scriptNodeState(id core.NodeID) (why string, final, gone boo
 	case c.agentHeld(id):
 		return "held after a refused or unconfirmed launch there", false, false
 	case c.unplaced[id] != "":
-		why := "unplaced: " + c.unplaced[id]
-		if m := c.unplacedMsg[id]; m != "" {
-			why += " (" + m + ")"
-		}
-		return why, false, false
+		// the reason only: the agent's message (an address, a dial error
+		// that changes every attempt) is for the operator's node list and
+		// the log (scriptNotNow), not for a client's answer, and must not
+		// make an unchanged state look changed
+		return "unplaced: " + c.unplaced[id], false, false
 	case c.passSettling(id):
 		return "settling after a projection pass (its memory figures are read again after the pass's launch ended)", false, false
 	case !c.eligible(id) || c.noNewLoad(id):
@@ -181,6 +181,11 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 	}
 	why, final, gone := c.scriptNodeState(id)
 	w := fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
+	if why != "" && e.notNowLogged != why {
+		e.notNowLogged = why
+		c.log.Info("script load waits for a node that takes no new load now", "profile", e.prof.Name, "node", c.notNowName(id),
+			"state", why, "detail", c.unplacedMsg[id])
+	}
 	switch {
 	case gone || why == "" || why != r.notNowWhy:
 		// the node's state changed: run the script again now, unless a run

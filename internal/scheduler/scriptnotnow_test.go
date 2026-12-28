@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -416,5 +417,33 @@ func TestScriptNotNow_OneRunPerReplan(t *testing.T) {
 			t.Fatalf("tick %d: %d script runs, want 1", i, got)
 		}
 		notNowWaits(t, h, w, "held after")
+	}
+}
+
+// An unplaced node's detail message (for agent_unreachable: the agent's
+// address and firewall advice, with a dial error that changes every
+// attempt) stays out of the client's answer and out of the state that
+// decides "changed": the reason alone is shown, and a new message alone
+// does not re-run the script.
+func TestScriptNotNow_UnplacedDetailNotShown(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", pinnedScript)
+	h.view.setUnplaced("d", UnplacedAgentUnreachable)
+	h.view.setUnplacedMsg("d", "Potluck cannot reach the agent of d at 192.0.2.3:7070 (dial tcp: i/o timeout 1). The usual cause is a firewall")
+	h.viewChanged()
+	w := h.request("s")
+	notNowWaits(t, h, w, "unplaced: "+UnplacedAgentUnreachable)
+	before := h.scriptRuns
+	for i := 2; i < 5; i++ {
+		h.view.setUnplacedMsg("d", fmt.Sprintf("Potluck cannot reach the agent of d at 192.0.2.3:7070 (dial tcp: i/o timeout %d). The usual cause is a firewall", i))
+		h.viewChanged()
+	}
+	if got := h.scriptRuns - before; got != 0 {
+		t.Fatalf("%d script runs for a new detail message alone", got)
+	}
+	h.advance(h.cfg.Defaults.QueueTimeout + time.Second)
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
+	if strings.Contains(e.Message, "192.0.2") || strings.Contains(e.Message, "firewall") || !strings.Contains(e.Message, "unplaced: "+UnplacedAgentUnreachable) {
+		t.Fatalf("%s", e.Message)
 	}
 }

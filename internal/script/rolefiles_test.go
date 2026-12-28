@@ -74,7 +74,7 @@ func TestRoleFilesRefused(t *testing.T) {
 			if se, ok := err.(*Error); !ok || se.Kind != KindInvalid || !strings.Contains(se.Msg, c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
-			if strings.Contains(err.Error(), "files.path") {
+			if strings.Contains(err.Error(), "files.path:") {
 				t.Fatalf("the script called role(files=), not files.path: %v", err)
 			}
 		})

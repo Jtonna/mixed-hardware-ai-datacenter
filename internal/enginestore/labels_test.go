@@ -183,6 +183,14 @@ func TestLabelsRefused(t *testing.T) {
 		{"a newline in the note", LabelEdit{Note: strp("one\ntwo")}},
 		{"a tab in the note", LabelEdit{Note: strp("one\ttwo")}},
 		{"a note that is not UTF-8", LabelEdit{Note: strp("\xff")}},
+		{"a right-to-left override", LabelEdit{Note: strp("ok\u202eevil")}},
+		{"a left-to-right isolate", LabelEdit{Note: strp("ok\u2066x")}},
+		{"a line separator", LabelEdit{Note: strp("a\u2028b")}},
+		{"a paragraph separator", LabelEdit{Note: strp("a\u2029b")}},
+		{"a zero-width space", LabelEdit{Note: strp("a\u200bb")}},
+		{"a byte-order mark", LabelEdit{Note: strp("\ufeffa")}},
+		{"a no-break space", LabelEdit{Note: strp("a\u00a0b")}},
+		{"a private-use character", LabelEdit{Note: strp("a\ue000")}},
 	} {
 		if _, _, err := d.EditLabels(b1, c.e); !errors.Is(err, ErrLabel) {
 			t.Errorf("%s: %v, want ErrLabel", c.name, err)

@@ -66,8 +66,20 @@ func checkNote(s string) error {
 		if unicode.IsControl(r) {
 			return fmt.Errorf("%w: the note has a control character (%U); it is one line", ErrLabel, r)
 		}
+		if invisible(r) {
+			return fmt.Errorf("%w: the note has an invisible or direction-changing character (%U)", ErrLabel, r)
+		}
 	}
 	return nil
+}
+
+// invisible reports characters a person cannot see, or that change how the
+// text around them is shown (a note is printed in terminals and the audit
+// log): format characters (bidirectional overrides and isolates, zero
+// width spaces and joiners, the byte-order mark), line and paragraph
+// separators, private-use characters, and every space but U+0020.
+func invisible(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co) || (unicode.Is(unicode.Zs, r) && r != ' ')
 }
 
 // LabelEdit is one change of a build's labels. Tags, when set, replaces the

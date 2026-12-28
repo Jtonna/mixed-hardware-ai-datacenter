@@ -2,6 +2,7 @@ package script
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -140,5 +141,35 @@ func TestProbeAsync_HelperRefusesModelsAndFiles(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) || len(h.reqs) != 0 {
 			t.Errorf("%s: %v (host asked %d times), want %q", name, err, len(h.reqs), tc.want)
 		}
+	}
+}
+
+// Mutation 4 of the R6a review: at most MaxProbeHelpers helpers.
+func TestProbeAsync_HelperBound(t *testing.T) {
+	src := func(n int) string {
+		var b strings.Builder
+		b.WriteString("def plan(req, fleet):\n    e = engine(\"llama\")\n    hs = []\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "    hs.append(role(\"h%d\", e, program = \"rpc-server\", name = \"w%d\"))\n", i, i)
+		}
+		b.WriteString("    probe(e, \"fit\", [], helpers = hs, wait = False)\n    fail(\"ran\")\n")
+		return b.String()
+	}
+	host := func() *asyncHost {
+		h := &asyncHost{fakeHost: newHost()}
+		for i := 0; i <= MaxProbeHelpers; i++ {
+			f := h.nodes[1]
+			f.ID, f.Name = fmt.Sprintf("h%d", i), fmt.Sprintf("h%d", i)
+			h.nodes = append(h.nodes, f)
+		}
+		return h
+	}
+	h := host()
+	if _, err := runScript(t, h, src(MaxProbeHelpers)); len(h.reqs) != 1 {
+		t.Fatalf("%d helpers: %v (asked %d)", MaxProbeHelpers, err, len(h.reqs))
+	}
+	h = host()
+	if _, err := runScript(t, h, src(MaxProbeHelpers+1)); err == nil || !strings.Contains(err.Error(), "at most 16") || len(h.reqs) != 0 {
+		t.Fatalf("%d helpers: %v (asked %d)", MaxProbeHelpers+1, err, len(h.reqs))
 	}
 }

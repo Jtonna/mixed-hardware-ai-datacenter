@@ -846,3 +846,71 @@ def dev_ckpt_shares(total, models):
             if float(out[i]) < v:
                 out[i] += 1
     return out
+
+# ---- host memory terms (scheduler lazyinput.go) ----
+#
+# A projection doc is the stored llama-fit-params row as a dict: host (a
+# dict of model_mib, context_mib, compute_mib, output_mib, self_mib,
+# resident_mib, lazy_mib, scratch_mib, draft: a dict with scratch_mib, or
+# None) and lazy_split.
+
+def lazy_reads(prof, no_mmap):
+    """lazyReads: a host of prof reads the large per-layer token tables on
+    demand; not with --no-mmap (host_no_mmap or the profile's), a load mode
+    without the mapping (-lm none or dio) or lazy reading off (-lzm off)."""
+    if no_mmap:
+        return False
+    args = _opt(prof, "extra_args", [])
+    for i in range(len(args)):
+        name, eq, val = args[i].partition("=")
+        if name == "--no-mmap":
+            return False
+        if eq == "" and i + 1 < len(args):
+            val = args[i + 1]
+        if (name == "-lm" or name == "--load-mode") and (val == "none" or val == "dio"):
+            return False
+        if (name == "-lzm" or name == "--lazy-mode") and val == "off":
+            return False
+    return True
+
+def lazy_allowance(prof, cl, lazy_input_mib, host_model_mib):
+    """lazyAllowance: (the part of the host line's model read on demand,
+    the charge in its place); (0, 0) when the host does not read lazily or
+    the lazily read MiB of the model (lazy_input_mib, from its tensor list)
+    is not known (0 or less)."""
+    if not lazy_reads(prof, _opt(cl, "host_no_mmap", False)) or lazy_input_mib <= 0:
+        return (0, 0)
+    lazy = min(lazy_input_mib, host_model_mib)
+    return (lazy, min(max(_opt(cl, "host_lazy_resident_mib", 0), 0), lazy))
+
+def _fig(h, k):
+    return _opt(h, k, 0)
+
+def host_self_mib(h):
+    """hostSelfMiB: a split host line's resident part, its self, else
+    model_resident + context + compute + output."""
+    if _fig(h, "self_mib") > 0:
+        return _fig(h, "self_mib")
+    return _fig(h, "resident_mib") + _fig(h, "context_mib") + _fig(h, "compute_mib") + _fig(h, "output_mib")
+
+def projected_host_mib_on(prof, cl, doc, shared, lazy_input_mib):
+    """projectedHostMiBOn: what the host process takes beside its device.
+    On a shared-memory node (shared) the lazily read tensors are charged
+    whole; else a lazy-split row charges self + min(lazy,
+    host_lazy_resident_mib) when the host reads lazily, and a row without
+    the split is charged with lazy_allowance."""
+    h = doc["host"]
+    draft = _opt(h, "draft", None)
+    ds = _fig(draft, "scratch_mib") if draft else 0
+    split = _opt(doc, "lazy_split", False)
+    if shared:
+        if split:
+            return host_self_mib(h) + max(_fig(h, "lazy_mib"), 0) + _fig(h, "scratch_mib") + ds
+        return _fig(h, "model_mib") + _fig(h, "context_mib") + _fig(h, "compute_mib")
+    if split:
+        lazy = max(_fig(h, "lazy_mib"), 0)
+        if lazy_reads(prof, _opt(cl, "host_no_mmap", False)):
+            lazy = min(lazy, max(_opt(cl, "host_lazy_resident_mib", 0), 0))
+        return host_self_mib(h) + lazy + _fig(h, "scratch_mib") + ds
+    lazy, allow = lazy_allowance(prof, cl, lazy_input_mib, _fig(h, "model_mib"))
+    return _fig(h, "model_mib") - lazy + allow + _fig(h, "context_mib") + _fig(h, "compute_mib")

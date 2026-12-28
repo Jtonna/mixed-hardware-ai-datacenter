@@ -914,3 +914,39 @@ def projected_host_mib_on(prof, cl, doc, shared, lazy_input_mib):
         return host_self_mib(h) + lazy + _fig(h, "scratch_mib") + ds
     lazy, allow = lazy_allowance(prof, cl, lazy_input_mib, _fig(h, "model_mib"))
     return _fig(h, "model_mib") - lazy + allow + _fig(h, "context_mib") + _fig(h, "compute_mib")
+
+# ---- host memory terms (scheduler hostmem.go) ----
+
+_MIB = 1024 * 1024
+
+def host_memory_term(prof, cl, cell_bytes):
+    """hostMemoryOf without the run's log memory: what a llama-server host
+    keeps in the RAM of its machine, as a dict: checkpoints (per slot x
+    slots), checkpoints_mib (that many cells of cell_bytes, the model's
+    checkpoint from its GGUF facts, rounded up), prompt_cache_mib (the
+    --cache-ram of the path it is launched on: cache_ram_mib, or
+    node_host_cache_ram_mib for host: node), counted (count_host_memory,
+    or the profile's own --ctx-checkpoints or --cache-ram) and term_mib.
+    prof here also has host; cl has ctx_checkpoints, cache_ram_mib,
+    node_host_cache_ram_mib and count_host_memory."""
+    cache = _opt(cl, "cache_ram_mib", 0)
+    if _opt(prof, "host", "") == "node":
+        cache = _opt(cl, "node_host_cache_ram_mib", 0)
+    per_slot = _opt(cl, "ctx_checkpoints", 0)
+    h = parse_host_memory(_opt(prof, "extra_args", []))
+    if h["has_ctx"]:
+        per_slot = h["ctx"]
+    if h["has_cache"]:
+        cache = h["cache"]
+    n = max(per_slot, 0) * max(_opt(prof, "parallel", 0), 1)
+    ck = 0
+    if n > 0 and cell_bytes > 0:
+        ck = (n * cell_bytes + _MIB - 1) // _MIB
+    cache = max(cache, 0)
+    return {
+        "checkpoints": n,
+        "checkpoints_mib": ck,
+        "prompt_cache_mib": cache,
+        "counted": _opt(cl, "count_host_memory", False) or h["has_ctx"] or h["has_cache"],
+        "term_mib": ck + cache,
+    }

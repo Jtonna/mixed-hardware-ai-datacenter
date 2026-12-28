@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // Environment of the live-snapshot run (see doc.go).
@@ -40,7 +41,7 @@ func TestGoldenLive(t *testing.T) {
 
 func runGolden(t *testing.T, input, golden string) {
 	t.Helper()
-	doc, unknown, err := readInput(input)
+	doc, unknown, err := llamacases.ReadProfiles(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,48 +79,6 @@ func runGolden(t *testing.T, input, golden string) {
 		diffs = append(diffs[:60], fmt.Sprintf("... and %d more", len(diffs)-60))
 	}
 	t.Fatalf("output differs from %s:\n%s", golden, strings.Join(diffs, "\n"))
-}
-
-// readInput reads a profiles input: a configuration export (GET
-// /api/config/export), the configuration view (GET /api/config), the
-// profile list (GET /api/config/profiles) or one profile (GET
-// /api/config/profiles/{id}). unknown names the fields this version does
-// not know (config.ParseStoredDocument drops them).
-func readInput(path string) (*config.Document, []string, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(b, &top); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if prof, ok := top["profile"]; ok {
-		var id string
-		if err := json.Unmarshal(top["id"], &id); err != nil || id == "" {
-			return nil, nil, fmt.Errorf("%s: a single profile needs its id", path)
-		}
-		top = map[string]json.RawMessage{"profiles": json.RawMessage(fmt.Sprintf(`{%q:%s}`, id, prof))}
-	}
-	// the view lists every setting; only the ones set are the document's
-	if set, ok := top["settings_set"]; ok {
-		var keys []string
-		var all map[string]json.RawMessage
-		if json.Unmarshal(set, &keys) == nil && json.Unmarshal(top["settings"], &all) == nil {
-			only := map[string]json.RawMessage{}
-			for _, k := range keys {
-				if v, ok := all[k]; ok {
-					only[k] = v
-				}
-			}
-			top["settings"], _ = json.Marshal(only)
-		}
-	}
-	for _, k := range []string{"format", "revision", "exported_at", "updated_at", "configured", "error", "settings_set"} {
-		delete(top, k)
-	}
-	b, _ = json.Marshal(top)
-	return config.ParseStoredDocument(b)
 }
 
 // Output, one per input.
@@ -257,25 +216,7 @@ var variants = []struct {
 	apply func(*config.Defaults)
 }{
 	{"configured", func(*config.Defaults) {}},
-	{"alt", func(d *config.Defaults) {
-		d.HostDeviceFirst = !d.HostDeviceFirst
-		d.HostNoMmap = !d.HostNoMmap
-		d.CheckpointNearMinStep = flip(d.CheckpointNearMinStep, 64)
-		d.CtxCheckpointsDevice = flip(d.CtxCheckpointsDevice, 1)
-		d.CacheRAMMiB += 1000
-		d.NodeHostCacheRAMMiB += 256
-		d.CtxCheckpoints += 3
-		d.ServerBin = "/opt/llama/bin/llama-server"
-		d.LocalDevice = "Vulkan0"
-		d.FitParamsBin = "/opt/llama/bin/llama-fit-params"
-	}},
-}
-
-func flip(v, to int) int {
-	if v == 0 {
-		return to
-	}
-	return 0
+	{"alt", llamacases.AltSettings},
 }
 
 // runVariant runs p on every placement. A kind: command profile is run
@@ -294,11 +235,11 @@ func runVariant(p core.Profile, cfg *config.Config) *variantOut {
 		vo.WantHostDeviceLast = &w
 		vo.HostLaunchArgs = hostLaunchArgs(p, hostOptionsFromConfig(cfg))
 	}
-	for _, pc := range placements() {
-		if command && pc.name != "1-local" {
+	for _, pc := range llamacases.Placements() {
+		if command && pc.Name != "1-local" {
 			continue
 		}
-		vo.Cases[pc.name] = runCase(p, pc.pl, o, cfg, !command)
+		vo.Cases[pc.Name] = runCase(p, pc.Placement, o, cfg, !command)
 	}
 	return vo
 }
@@ -318,7 +259,7 @@ func runCase(p core.Profile, pl core.Placement, o buildOptions, cfg *config.Conf
 	if llama {
 		bin := cfg.Defaults.FitParamsBin
 		pa, pd, err := projectArgs(p, pl, o, bin)
-		co.Project = &projOut{Argv: pa, Devices: pd, Err: errText(err)}
+		co.Project = &projOut{Argv: pa, Devices: pd, Err: llamacases.ErrText(err)}
 		co.Hosted = map[string]*projOut{}
 		last := len(pl.Nodes) - 1
 		for _, h := range []struct {
@@ -327,7 +268,7 @@ func runCase(p core.Profile, pl core.Placement, o buildOptions, cfg *config.Conf
 			hostLast bool
 		}{{"host0-first", 0, false}, {"host0-last", 0, true}, {"hostN-last", last, true}, {"host-out-of-range", len(pl.Nodes), false}} {
 			a, d, ord, err := projectArgsHosted(p, pl, h.host, h.hostLast, cfg.Defaults.HostNoMmap, o, bin)
-			co.Hosted[h.name] = &projOut{Argv: a, Devices: d, Order: ord, Err: errText(err)}
+			co.Hosted[h.name] = &projOut{Argv: a, Devices: d, Order: ord, Err: llamacases.ErrText(err)}
 		}
 	}
 	co.SplitFractions = splitFractions(p, pl)
@@ -335,51 +276,6 @@ func runCase(p core.Profile, pl core.Placement, o buildOptions, cfg *config.Conf
 	shares, lt := loadTimeout(p, pl, cfg.Defaults.CommandLoadTimeout, 10_000_000_000, func(id core.NodeID) float64 { return links[id] })
 	co.Shares, co.LoadTimeout = shares, lt.String()
 	return co
-}
-
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
-type placementCase struct {
-	name string
-	pl   core.Placement
-}
-
-// placements are the synthetic placements every profile is run on. The
-// addresses are documentation addresses (RFC 5737).
-func placements() []placementCase {
-	local := func(budget int) core.PlacedNode { return core.PlacedNode{ID: "local", Local: true, BudgetMiB: budget} }
-	remote := func(id string, n, budget int) core.PlacedNode {
-		return core.PlacedNode{ID: core.NodeID(id), Addr: fmt.Sprintf("192.0.2.%d:50052", n), BudgetMiB: budget}
-	}
-	steady := func(pn core.PlacedNode, split int) core.PlacedNode { pn.SplitMiB = split; return pn }
-	return []placementCase{
-		{"1-local", core.Placement{Nodes: []core.PlacedNode{local(8000)}}},
-		{"1-remote", core.Placement{Nodes: []core.PlacedNode{remote("node-a", 11, 6000)}}},
-		{"2-local-remote", core.Placement{Nodes: []core.PlacedNode{local(8000), remote("node-a", 11, 6000)}}},
-		{"2-local-remote-hostfirst", core.Placement{Nodes: []core.PlacedNode{local(8000), remote("node-a", 11, 6000)}, HostDeviceFirst: true}},
-		{"2-remote-remote", core.Placement{Nodes: []core.PlacedNode{remote("node-a", 11, 6000), remote("node-b", 12, 3000)}}},
-		{"2-explicit-split", core.Placement{Nodes: []core.PlacedNode{local(8000), remote("node-a", 11, 6000)}, TensorSplit: []int{5, 3}}},
-		{"2-bad-split", core.Placement{Nodes: []core.PlacedNode{local(8000), remote("node-a", 11, 6000)}, TensorSplit: []int{1}}},
-		{"2-zero-budgets", core.Placement{Nodes: []core.PlacedNode{local(-5), remote("node-a", 11, 0)}}},
-		{"2-no-addr", core.Placement{Nodes: []core.PlacedNode{local(8000), {ID: "node-x", BudgetMiB: 4000}}}},
-		{"3-local-2rpc-split", core.Placement{Nodes: []core.PlacedNode{local(8000), remote("node-a", 11, 6000), remote("node-b", 12, 5000)}, TensorSplit: []int{2, 1, 1}}},
-		{"3-local-2rpc-budgets", core.Placement{Nodes: []core.PlacedNode{local(9000), remote("node-a", 11, 6000), remote("node-b", 12, 5000)}}},
-		{"3-steady", core.Placement{Nodes: []core.PlacedNode{steady(local(9000), 7000), steady(remote("node-a", 11, 6100), 5000), steady(remote("node-b", 12, 5900), 5000)}}},
-		{"3-steady-partial", core.Placement{Nodes: []core.PlacedNode{steady(local(9000), 7000), remote("node-a", 11, 6100), steady(remote("node-b", 12, 5900), 5000)}}},
-		{"3-remote-explicit", core.Placement{Nodes: []core.PlacedNode{remote("node-a", 11, 1), remote("node-b", 12, 1), remote("node-c", 13, 1)}, TensorSplit: []int{1, 2, 3}}},
-		{"4-host-node-rpc", core.Placement{Host: "node-a", HostReserveMiB: 700, Nodes: []core.PlacedNode{
-			remote("node-a", 11, 6000), remote("node-b", 12, 5000), remote("node-c", 13, 4000), remote("node-d", 14, 3000)}}},
-		{"4-host-node-steady", core.Placement{Host: "node-a", HostReserveMiB: 900, Nodes: []core.PlacedNode{
-			steady(remote("node-a", 11, 6000), 5200), steady(remote("node-b", 12, 5000), 5200), steady(remote("node-c", 13, 4000), 5200), steady(remote("node-d", 14, 3000), 5200)}}},
-		{"4-local-3rpc", core.Placement{HostReserveMiB: 500, Nodes: []core.PlacedNode{
-			local(12000), remote("node-a", 11, 6000), remote("node-b", 12, 5000), remote("node-c", 13, 4000)}}},
-		{"empty", core.Placement{}},
-	}
 }
 
 // diff appends the paths where got differs from want.

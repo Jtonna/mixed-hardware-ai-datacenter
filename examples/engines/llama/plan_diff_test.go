@@ -15,6 +15,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // The plan-level differential: a kind: llama profile hosted on a node
@@ -184,20 +185,20 @@ func scriptRequests(src string, h *scriptHost, addrOf map[string]string) (map[st
 
 // hostedPlacements are the placements a host on a node can have: no local
 // node, the host first.
-func hostedPlacements() []placementCase {
-	var out []placementCase
+func hostedPlacements() []llamacases.Placement {
+	var out []llamacases.Placement
 	for _, pc := range placements() {
-		if len(pc.pl.Nodes) == 0 {
+		if len(pc.Placement.Nodes) == 0 {
 			continue
 		}
 		local := false
-		for _, n := range pc.pl.Nodes {
+		for _, n := range pc.Placement.Nodes {
 			local = local || n.Local || n.Addr == ""
 		}
 		if local {
 			continue
 		}
-		pc.pl.Host = pc.pl.Nodes[0].ID
+		pc.Placement.Host = pc.Placement.Nodes[0].ID
 		out = append(out, pc)
 	}
 	return out
@@ -217,10 +218,10 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 	layers := []*int{intp(40), intp(0), nil}
 	for ci, c := range cases {
 		for pi, pc := range hostedPlacements() {
-			pl := pc.pl
+			pl := pc.Placement
 			nLayer := layers[(ci+pi)%len(layers)]
 			an, facts := fleetOf(pl, (ci+pi)%2 == 0)
-			where := fmt.Sprintf("%s | %s | n_layer %v", c, pc.name, deref(nLayer))
+			where := fmt.Sprintf("%s | %s | n_layer %v", c, pc.Name, deref(nLayer))
 			// every node's worker address is the one its agent reports: its
 			// address and the launch's port (the same on both paths here)
 			pl.Nodes = append([]core.PlacedNode(nil), pl.Nodes...)
@@ -280,8 +281,8 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				if wantOut == gotOut {
 					outcomes[gotOut]++
 				}
-				if os.Getenv("LLAMA_DIFF_SHOW") == pc.name+"/"+c.name+"/"+c.variant {
-					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
+				if os.Getenv("LLAMA_DIFF_SHOW") == pc.Name+"/"+c.name+"/"+c.variant {
+					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.Name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
 				}
 				d.check(where+" | "+a.ID, "refusal", wantRef[a.ID], ref)
 				d.check(where+" | "+a.ID, "program", want[a.ID].Program, st.Program)

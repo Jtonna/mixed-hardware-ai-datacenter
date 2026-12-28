@@ -11,6 +11,7 @@ import (
 	_ "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/builtin"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // diffs collects the differences of one test.
@@ -91,13 +92,6 @@ func show(v any) string {
 	return s
 }
 
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
 // tuple splits a library (value..., error) result.
 func tuple(v any) []any { return v.([]any) }
 
@@ -123,14 +117,14 @@ func TestLibraryMatchesGo(t *testing.T) {
 			call(t, g, th, "want_host_device_last", prof, cfg.Defaults.HostDeviceFirst))
 
 		for _, pc := range placements() {
-			pl := pc.pl
-			w := where + " | " + pc.name
+			pl := pc.Placement
+			w := where + " | " + pc.Name
 			pd := plDict(pl)
 
 			argv, err := e.LaunchArgs(p, pl, 41000, o)
 			r := tuple(call(t, g, th, "build_args", prof, pd, 41000, cl))
 			d.check(w, "build_args", argv, r[0])
-			d.check(w, "build_args error", errText(err), r[1])
+			d.check(w, "build_args error", llamacases.ErrText(err), r[1])
 
 			d.check(w, "child_env", e.ChildEnv(p, pl), call(t, g, th, "child_env", prof, pd))
 			d.check(w, "local_device_last", engine.LocalDeviceLast(e, p, pl, o), call(t, g, th, "local_device_last", prof, pd, cl))
@@ -142,7 +136,7 @@ func TestLibraryMatchesGo(t *testing.T) {
 			r = tuple(call(t, g, th, "project_args", prof, pd, cl, bin))
 			d.check(w, "project_args", pa, r[0])
 			d.check(w, "project_args devices", pdv, r[1])
-			d.check(w, "project_args error", errText(err), r[2])
+			d.check(w, "project_args error", llamacases.ErrText(err), r[2])
 
 			last := len(pl.Nodes) - 1
 			for _, h := range []struct {
@@ -156,7 +150,7 @@ func TestLibraryMatchesGo(t *testing.T) {
 				d.check(hw, "project_args_hosted", a, r[0])
 				d.check(hw, "project_args_hosted devices", dv, r[1])
 				d.check(hw, "project_args_hosted order", ord, r[2])
-				d.check(hw, "project_args_hosted error", errText(err), r[3])
+				d.check(hw, "project_args_hosted error", llamacases.ErrText(err), r[3])
 			}
 		}
 	}

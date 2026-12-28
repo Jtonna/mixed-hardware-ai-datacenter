@@ -166,6 +166,8 @@ func TestMakeServerHostedRefusals(t *testing.T) {
 			pl[0], pl[1] = pl[1], pl[0]
 		}, "does not place the profile on its forced nodes in order, hosted on the scheduler's machine"},
 		{"a share not the weight", func(f *fakeAPI) { obj(list(f.plans["gamma"]["placement"])[0])["share"] = 0.5 }, "gives node-1 a share of 0.5"},
+		// review M7: Go's host figure would rise after the first load
+		{"Go's host figure not known yet", func(f *fakeAPI) { f.plans["gamma"]["host_memory"] = map[string]any{"size_unknown": true} }, "load gamma once under Go, then make"},
 		{"engine_settings differ", func(f *fakeAPI) {
 			f.engineSettings = map[string]any{"llama": map[string]any{"ctx_checkpoints": 8}}
 		}, "engine_settings.llama.ctx_checkpoints is 8, the setting the Go path reads is 32"},

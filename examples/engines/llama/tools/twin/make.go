@@ -228,6 +228,10 @@ func twinBody(name string, p, plan, settings, engineSettings map[string]any, in 
 		notes = append(notes, "needs are the Go plan's figures at make time, a snapshot: twin plan compares them again before the swap")
 	}
 	switch {
+	case pl.server && hm["size_unknown"] == true:
+		// the checkpoint size is learned at the first load: Go's host
+		// figure then rises, and a twin made now would keep the low one
+		return nil, nil, refuse("host_memory.size_unknown: Go's host memory figure for %s is not known until a load logs the checkpoint size, and a twin made now would keep the low figure while Go's rises; load %s once under Go, then make", name, name)
 	case pl.server:
 		// llama-server's RAM on the scheduler's machine: what Go's budget
 		// rule counts there for this profile (hostbudget.go), or nothing
@@ -238,9 +242,6 @@ func twinBody(name string, p, plan, settings, engineSettings map[string]any, in 
 			notes = append(notes, "host_ram_mib 0: the Go plan counts no host memory on the scheduler's machine for this profile (no host_room)")
 		}
 		opts["host_ram_mib"] = ram
-		if hm["size_unknown"] == true {
-			notes = append(notes, "the checkpoint size is not known yet: Go's host figure rises after a load logs it; the drift check after the swap shows it")
-		}
 	case hm["counted"] == true:
 		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); %s cannot copy that figure", pl.file)
 	}

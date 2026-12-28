@@ -62,6 +62,9 @@ come from `P` and from P's Go plan:
 it the way Go does:
 - `host: server` when the Go plan does not host there, or places layers
   on the scheduler's machine (`local_device`);
+- `host: server` while the Go plan's `host_memory.size_unknown` is true:
+  Go's host figure rises once a load logs the checkpoint size, and the
+  twin would keep the low one. Load P once under Go, then make;
 - no force_nodes: the placer chooses the nodes (step R7);
 - a split with an empty host word: Go chooses the host at load time among
   the forced nodes (`hostauto.go` chooseHostAs). That choice needs figures

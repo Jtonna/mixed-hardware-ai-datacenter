@@ -170,11 +170,23 @@ func (e *Extracted) BufferedBytes() int64 { return e.buffered }
 // OpenAI audio clients do) therefore costs a few hundred bytes of memory.
 func Extract(r *http.Request, lim Limits) (*Extracted, error) {
 	lim = lim.withDefaults()
-	mt, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if strings.HasPrefix(mt, "multipart/") && params["boundary"] != "" {
-		return extractMultipart(r, params["boundary"], lim)
+	if boundary := multipartBoundary(r); boundary != "" {
+		return extractMultipart(r, boundary, lim)
 	}
 	return extractJSON(r, lim)
+}
+
+// IsMultipart reports whether Extract reads r as a multipart upload, whose
+// body past its prefix is then passed through as it arrives
+// (Extracted.PassThrough).
+func IsMultipart(r *http.Request) bool { return multipartBoundary(r) != "" }
+
+func multipartBoundary(r *http.Request) string {
+	mt, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if strings.HasPrefix(mt, "multipart/") {
+		return params["boundary"]
+	}
+	return ""
 }
 
 func tooLarge(what string, limit int64) error {

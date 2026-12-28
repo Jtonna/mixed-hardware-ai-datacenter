@@ -145,7 +145,7 @@ func TestScriptNotNow_ReRegisterAfterRestart(t *testing.T) {
 
 // The wait ends when the node goes away for good: the owner removes the
 // machine while the request waits for it. The script runs again on its
-// own (no view change needed) and the request is refused "no node".
+// own (advance's ticks; the deadline is TestScriptNotNow_ReplanIsADeadline).
 func TestScriptNotNow_NodeRemovedWhileWaiting(t *testing.T) {
 	h, sv := scriptHarness(t)
 	h.view.remove("d")
@@ -445,5 +445,32 @@ func TestScriptNotNow_UnplacedDetailNotShown(t *testing.T) {
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
 	if strings.Contains(e.Message, "192.0.2") || strings.Contains(e.Message, "firewall") || !strings.Contains(e.Message, "unplaced: "+UnplacedAgentUnreachable) {
 		t.Fatalf("%s", e.Message)
+	}
+}
+
+// The re-run of a not-now wait is a deadline of its own: with d offline
+// (no deadline of its own before the grace) the next tick is the result's
+// time plus scriptReplan, and driving only those ticks re-runs the script
+// once each.
+func TestScriptNotNow_ReplanIsADeadline(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", pinnedScript)
+	h.view.modify("d", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	w := h.request("s")
+	notNowWaits(t, h, w, "offline")
+	for i := 0; i < 3; i++ {
+		r := h.entry("s").script
+		dl, ok := h.c.nextDeadline()
+		if !ok || !dl.Equal(r.at.Add(scriptReplan)) {
+			t.Fatalf("tick %d: next deadline %v (%v), want the re-run at %v", i, dl, ok, r.at.Add(scriptReplan))
+		}
+		before := h.scriptRuns
+		h.clk.Set(dl)
+		h.step(evTick{})
+		if h.scriptRuns-before != 1 {
+			t.Fatalf("tick %d: %d runs", i, h.scriptRuns-before)
+		}
+		notNowWaits(t, h, w, "offline")
 	}
 }

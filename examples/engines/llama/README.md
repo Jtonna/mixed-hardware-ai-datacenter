@@ -8,8 +8,18 @@ and a `kind: script` profile loads it with
 - `profiles/single.star`: one model on one named node, llama-server
   hosting itself there, driven by the profile's options. This is the
   script twin of a `kind: llama` profile on one node (below).
+- `profiles/split.star`: one model split over a fixed, named set of
+  nodes in order: llama-server on the first, rpc-server on the others,
+  the weights, needs and layer count from the profile's options. This is
+  the script twin of a `kind: llama` profile with `force_nodes` and
+  `tensor_split` hosted on its first node. `split_test.go` proves its
+  launch equal to Go's over the production split shapes.
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
+- `tools/twin`: a command-line tool that makes `single.star` and
+  `split.star` twins of
+  `kind: llama` profiles, proves them equal and swaps the names, a
+  batch at a time ([its README](tools/twin/README.md)).
 - `hosted_roles(...)`: the roles of a host on a node and its RPC workers,
   with the argv and environment the agent's own host launch would use.
 - Part 1 of the file is `hosted_roles`, `placement_from_fleet` and what
@@ -209,12 +219,44 @@ handles it.
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
 
+- `draft_test.go`: profiles with speculative decoding (below).
+
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is
 written anywhere. To see one case of the plan test in full, set
 `LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
 `4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
 paths' program, argv and environment per node.
+
+## Draft models and MTP
+
+A `kind: llama` profile has no field for speculative decoding. It turns it
+on through `extra_args` only: a draft model (`-md`, `--spec-draft-model`,
+`-ngld`, `-cd`, `-devd`, ...) or the model's own multi-token prediction
+head (`--spec-type draft-mtp`, `--spec-draft-n-max`, `-ctkd`, `-ctvd`,
+...). The Go path has no launch logic of its own for these flags, and
+neither has the library:
+
+- They reach the command line byte for byte and in order, after the
+  managed flags, on the host on a node, on the scheduler's machine and in
+  the projection (there without the server-only flags). Workers get none
+  of them.
+- No managed flag takes them: the profile's `kv_quant` still gives one
+  `-ctk` and one `-ctv`, beside the draft's own `-ctkd` and `-ctvd`.
+- A profile that loads a separate draft model file gets no memory
+  projection, on both paths, with the same message.
+- `n_layer` (for `host_device_last`) is the model's
+  `<arch>.block_count`, MTP blocks included, as the scheduler reads it.
+
+`testdata/profiles.json` has profiles of these shapes (`mtp-*`,
+`draft-model-*`). `draft_test.go` checks the rules above on both paths,
+and the differential tests compare them like every other profile.
+
+What stays with the scheduler: the memory of the draft (the projection's
+draft figures, and the MTP draft context in the load log) is not computed
+by the library. A script copies the Go plan's need, as `single.star`
+does. A draft model file is not counted, checked or sent by the Go path
+either: the host reads it by the path in `extra_args`.
 
 ## How it differs from a `kind: llama` profile
 

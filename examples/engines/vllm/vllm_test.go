@@ -46,7 +46,7 @@ func (h *host) Engine(name, build string) (script.Engine, bool) {
 	}
 	return script.Engine{}, false
 }
-func (h *host) FileSizeMiB(string) (int64, bool) { return 0, false }
+func (h *host) FileSize(string) (int64, bool) { return 0, false }
 func (h *host) Probe(context.Context, string, string, string, []string) ([]byte, error) {
 	return nil, errors.New("no probes here")
 }

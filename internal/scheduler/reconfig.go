@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"reflect"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
@@ -36,12 +37,20 @@ func (c *schedCore) staleProfile(in *inst) bool {
 	if _, ok := c.pins[in.asked()]; ok { // pin.go: its nodes were chosen for this load
 		b.ForceNodes, b.TensorSplit = a.ForceNodes, a.TensorSplit
 	}
-	a.Description, b.Description = "", "" // words for people, not the load
-	a.Stage, b.Stage = "", ""             // marks for people and lists, not the load
-	a.DisplayName, b.DisplayName = "", ""
 	if a.MaxNodes == 0 || len(in.placement.Nodes) <= a.MaxNodes {
 		a.MaxNodes, b.MaxNodes = 0, 0 // a cap the running load keeps within changes nothing for it (maxnodes.go)
 	}
+	return loadChanged(a, b)
+}
+
+// loadChanged reports that two definitions of a profile load differently:
+// they differ in anything but the fields for people. It is the one notion
+// of "the profile changed" for a loaded instance (staleProfile) and for a
+// script plan made for a queued request (applyConfig).
+func loadChanged(a, b core.Profile) bool {
+	a.Description, b.Description = "", "" // words for people, not the load
+	a.Stage, b.Stage = "", ""             // marks for people and lists, not the load
+	a.DisplayName, b.DisplayName = "", ""
 	return !reflect.DeepEqual(a, b)
 }
 
@@ -92,6 +101,14 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 			err.Message = fmt.Sprintf("profile %q was deleted by a configuration change", name)
 			c.failAll(ws, err)
 			continue
+		}
+		if op := old.Profiles[name]; e.script != nil && (op == nil || loadChanged(*op, *np)) {
+			// a script plan, cached or still being made, belongs to the old
+			// definition (its script, options and engines pins): drop it, so
+			// the next pass runs the new script and a late result of the old
+			// run is ignored (scriptPlanned: no run to match)
+			e.script = nil
+			c.changed = true
 		}
 		if pin, ok := c.pins[e.prof]; ok { // pin.go: a queued load on chosen nodes keeps them
 			np = c.pinned(np, pin)

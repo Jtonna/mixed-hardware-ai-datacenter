@@ -214,6 +214,7 @@ func TestProbe_RechecksShaBeforeExec(t *testing.T) {
 // A tool that runs too long is killed at the timeout; one that writes too
 // much is killed at the cap; a failing tool's stderr is in the error.
 func TestProbe_TimeoutOutputCapAndFailure(t *testing.T) {
+	skipUnderRace(t)
 	_, h := probeStore(t, nil, nil)
 	h.deps.ProbeTimeout = 500 * time.Millisecond
 	start := time.Now()

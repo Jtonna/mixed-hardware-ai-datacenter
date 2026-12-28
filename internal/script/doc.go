@@ -22,6 +22,7 @@
 //	req.profile   the profile name
 //	req.model     the model name the client asked for
 //	req.options   dict of the profile's string settings, in key order
+//	req.engines   dict of the profile's engine pins (engine to build), in key order
 //
 // fleet is the fleet view, passed in (not a global): pass it on to library
 // functions that need it.

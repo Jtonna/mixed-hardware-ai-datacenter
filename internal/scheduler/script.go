@@ -473,6 +473,13 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 			return refuse(ReasonScriptRefused, "role %s uses role_key() but does not serve; only the serving role may hold another role's key", r.Name)
 		}
 	}
+	for _, r := range plan.Roles {
+		// a plan made before the profile's engines pin changed (applyConfig
+		// drops such plans; this is the last check before a launch)
+		if pin, ok := p.Engines[r.Engine]; ok && pin != r.Build {
+			return refuse(ReasonScriptRefused, "role %s names engine build %s/%s, but the profile pins %s to build %s (the plan was made before the pin changed)", r.Name, r.Engine, r.Build, r.Engine, pin)
+		}
+	}
 	if c.engines != nil {
 		// the script resolved its builds when it ran; one may have been
 		// removed from the store since (DELETE /api/engines/...)

@@ -115,7 +115,8 @@ profiles:
   `options: {build: <build>}` and still work, but then their library comes
   from llama's active build (below). To move one, put the build under
   `engines: {llama: ...}` and drop the option. A `build` option next to a
-  pin must equal it.
+  pin must equal it. A twin with neither is refused (`pin the llama
+  build: ...`), so it never follows the active build silently.
 - **`ram_mib`.** Add it only when the Go plan counts host RAM for this
   placement, so that the twin counts exactly what Go counts.
 - **Cluster settings.** Set the `CL` table at the top of the script to the
@@ -125,7 +126,7 @@ profiles:
   build B (`engines: {llama: B}`), `load("@llama//llama.star", ...)` reads
   B's library and `engine("llama")` returns B, whichever build is active.
   Activating another build changes neither, so the twin keeps comparing the
-  same package. Without a pin, both follow llama's active build. With only
+  same package. With only
   the old `build` option, the programs are that build's but the library is
   the active build's, because `load` runs before the script's options are
   read. With no active build that load fails (`no engine "llama"`).

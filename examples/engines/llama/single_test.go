@@ -102,7 +102,7 @@ func TestSingleBuildFromThePin(t *testing.T) {
 		{"pin only", "", pinned, ""},
 		{"build option only", "b1", nil, ""},
 		{"both, equal", "b1", pinned, ""},
-		{"neither: the active build", "", nil, ""},
+		{"neither: refused, never the active build", "", nil, "pin the llama build: engines: {llama: <build>} in the profile (or the old build option)"},
 		{"both, unequal", "b2", pinned, `build "b2" of engine "llama" is not the build the profile pins`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

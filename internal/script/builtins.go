@@ -101,10 +101,20 @@ func (r *run) requestValue(req Request) starlark.Value {
 	for _, k := range keys {
 		_ = opts.SetKey(starlark.String(k), starlark.String(req.Options[k]))
 	}
+	names := make([]string, 0, len(req.Engines))
+	for k := range req.Engines {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	pins := starlark.NewDict(len(names))
+	for _, k := range names {
+		_ = pins.SetKey(starlark.String(k), starlark.String(req.Engines[k]))
+	}
 	v := starlarkstruct.FromStringDict(starlark.String("request"), starlark.StringDict{
 		"profile": starlark.String(req.Profile),
 		"model":   starlark.String(req.Model),
 		"options": opts,
+		"engines": pins,
 	})
 	v.Freeze()
 	return v

@@ -760,8 +760,10 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
 # ======================================================================
 # Part 3: what a load measured. The scheduler keeps the log lines a plan's
 # log_match names (LOG_MATCH), calls the script's on_ready(lines, need,
-# info) once the load is ready and on_end(lines, need, info) when it ends;
-# what they return is stored with the launch's measurements, and
+# info) once the load is ready and on_end(lines, need, info) while it serves
+# (its needs may raise the serving instance's reservation) and when it ends;
+# what they return at ready and at the end is stored with the launch's
+# measurements, and
 # measured(key, node, engine) reads it back on the next plan. A profile
 # script binds them at the top level:
 #

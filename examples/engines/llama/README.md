@@ -100,7 +100,8 @@ profiles:
       extra_arg_2: -t
       extra_arg_3: "6"
       node: gpu-node-1             # the node's name or id
-      device_mib: 6841             # the Go plan's device need on that node
+      device_mib: 6841             # the Go plan's reserved figure there, with nothing learned
+      buffers_mib: 6100            # the projection's model + context + compute there
       ready_timeout_s: 435         # the Go load timeout for that placement
 ```
 
@@ -232,37 +233,73 @@ them. Around that launch, a script profile behaves differently:
 ## Measurements
 
 Part 3 of the library reads what a load measured ([script profiles:
-measurements](../../../docs/script-profiles.md#measurements)):
+measurements](../../../docs/script-profiles.md#measurements)) and plans
+with it as the scheduler reserves a `kind: llama` profile
+(`reserve.go reservedShares`), node by node. `profiles/single.star` is
+the full use; the core of it:
 
 ```python
-load("@llama//llama.star", "LOG_MATCH", "learned_need", "load_log_on_ready")
+load("@llama//llama.star", "LOG_MATCH", "learned_need", "load_log_on_ready", "log_placement", "peaks_in_use")
 
 on_ready = load_log_on_ready
 
 def plan(req, fleet):
     e = engine("llama")
     n = fleet.node("gpu-node-1")
+    args = {"placement": log_placement([{"node": n.id, "endpoint": "", "buffers_mib": 7000}], n.id)}
     m = measured("my-model", n, e)
-    need = mem(device_mib = learned_need(6841, m))
+    need = mem(device_mib = learned_need(7812, m, args, peaks_in_use(CL)))
     ...
-    return plan(roles, api = "chat", log_match = LOG_MATCH, measure_key = "my-model")
+    return plan(roles, api = "chat", log_match = LOG_MATCH, measure_key = "my-model", reduce_args = args)
 ```
+
+Every reader of a stored row is defensive: a row of another version
+(results carry `"v": 1`) or shape, a figure of the wrong type, counts as
+nothing; the plan goes on with the stated figure and the next load's
+reducer warns once that it replaced a result that was not this
+library's. A strange row never makes a profile unplaceable.
 
 - `load_log_reduce(lines)`: the devices (`name`, `host`, `model_mib`,
   `kv_mib`, `compute_mib`, first seen first) and `host_mem` (recurrent
   state and context checkpoints) of a llama-server load log, as the
-  scheduler's `LoadLog` reads it: compute per scheduler reservation, a
-  re-reserve replacing its scheduler's previous round.
-- `self_check(reduced, need_mib)`: a warning when the logged device total
-  differs from the stated need by more than max(1 %, 32 MiB).
-- `load_log_on_ready(lines, need)`: both, ready to bind as `on_ready`.
-- `load_log_on_end(lines, need, info)`: ready to bind as `on_end`:
-  the context checkpoints logged after ready, merged with the stored
-  figures so that none goes down by itself (`largest_checkpoint_mib`
-  the largest ever, `first_checkpoint_mib` the first ever), and the
-  scheduler's checkpoint drift warnings (`checkpoint_warnings`: over
-  1 % from the formula's size) for `args = {"ckpt": ..., "parallel":
-  ...}`.
+  scheduler's `LoadLog` reads it.
+- `log_placement(nodes, host)`: the placement the reducers need, for
+  `reduce_args["placement"]`: each node's id, its worker's endpoint
+  (`""`: the host node, or the address its role reports), and the
+  projected buffers (`buffers_mib`, model + context + compute, what the
+  scheduler's self-check compares) and the part of the stated figure
+  they make up (`device_mib`, by default the same).
+- `logged_by_node(reduced, nodes, host)`: the log's buffers per node and
+  kind, as `memfit.go loadPartsByNode` sums them (a worker's devices by
+  its endpoint, the rest the host node's) and `selfcheck.go` rounds them.
+- `self_check(logged, all_seen, in_force, nodes)`: the scheduler's
+  self-check: on any node off by more than max(1 % of the figure in
+  force, 32 MiB), the logged figures replace the projected ones on every
+  node; a log that does not name every node is not checked.
+- `load_log_on_ready(lines, need, info)`: ready to bind as `on_ready`:
+  the reduction, and the self-check mark and its figures, kept across
+  loads as the scheduler keeps its mark. It warns only when a load
+  disagrees with the figures in force, and fails (keeping the last
+  result) on a log that names no device or was cut.
+- `peaks_in_use(cl)`: whether the scheduler uses stored peaks (the fill
+  reserve on: `fill_reserve_kib_per_token` above 0).
+- `learned_needs(stated, rows, log_row, args, peaks)` and the one-node
+  `learned_need(stated_mib, m, args, peaks)`: per node, the stated figure
+  with the logged buffers in place of the projected once the self-check
+  is marked, then, with peaks in use and a cycle peak on every node, a
+  peak above that whole. The cycle peak (`cycle_peak_mib`) is kept by the
+  scheduler's rule: a normal end sets it, other ends only raise it, a
+  memory kill clears it. Kills raise nothing (no fit of the scheduler
+  uses its kill raise).
+- `load_log_on_end(lines, need, info)`: ready to bind as `on_end`: the
+  context checkpoints logged after ready, merged with the stored figures
+  so that none goes down by itself (`largest_checkpoint_mib` the largest
+  ever, `first_checkpoint_mib` the first ever), and the scheduler's
+  checkpoint drift warnings (`checkpoint_warnings`) for `args = {"ckpt":
+  ..., "parallel": ...}`. Called while the instance serves, with
+  `args["live"] = live_args(role, stated_mib, prof, cl, peaks)`, it also
+  gives the host role's need now, so the serving instance's reservation
+  grows with the checkpoints as the scheduler's does.
 - `host_memory_term(prof, cl, ck, m, on_node)`: the host process's
   context checkpoints and prompt cache in MiB, as the scheduler's host
   memory check counts them on the host node (`counted_mib`); a
@@ -270,36 +307,60 @@ def plan(req, fleet):
   (`m.reduced_end`), 0 until one is. `host_memory_raise_mib(prof, cl,
   ck, m)` is what the measured checkpoints add to a need stated before
   they were known.
-- `learned_need(stated_mib, m)`: the largest of the stated need, the
-  measured peak and the logged device total; after each memory kill at
-  least that kill's need plus a tenth (at least 256 MiB). It never lowers
-  the stated figure.
-- `measure_key(prof, pl, cl, model_mib)`: the key to plan with,
+- `measure_key(prof, pl, cl, model_mib, argv)`: the key to plan with,
   `llama/<model file>/c<ctx>/<hash>`, the hash over what decides the
   memory (model and its file size, ctx, parallel, kv_quant, flash_attn,
   extra_args, the node count, and on more than one node the split and
-  device order; from `cl` ctx_checkpoints_device and host_no_mmap). It never
-  holds the profile's name, so a twin and the profile it later replaces
-  keep the same figures through a swap of names.
+  device order; from `cl` ctx_checkpoints_device and host_no_mmap; and
+  llama-server's arguments, `hosted_args`). It never holds the profile's
+  name, so a twin and the profile it later replaces keep the same figures
+  through a swap of names, nor the library's version, so a library-only
+  release reads the same rows; a library that launches llama-server
+  differently starts a new key.
 
-`profiles/single.star` uses all of it: its `device_mib` option is the
-floor, and what is measured only raises it. With the options
-`ckpt_family`, `ckpt_cell_mib` and `ckpt_unknown` (the plan check's
-`host_memory` of the profile it copies) and host memory counted, a
-checkpoint size the scheduler did not know adds the largest one its
-loads logged, as the scheduler adds it to the host node's reservation
-(compared with it in `internal/scheduler/r5_hostterm_diff_test.go`).
+`profiles/single.star` uses all of it, with the options `device_mib`
+(the stated figure: the Go plan's reserved total with nothing learned)
+and `buffers_mib` (the projected model + context + compute). With the
+options `ckpt_family`, `ckpt_cell_mib` and `ckpt_unknown` (the plan
+check's `host_memory` of the profile it copies) and host memory
+counted, a checkpoint size the scheduler did not know adds the largest
+one its loads logged. The policy is compared with the scheduler's own
+path in `internal/scheduler/r5_policy_diff_test.go` (the figure reserved
+at the next load, per node, after every event) and
+`r5_midlife_diff_test.go` (while the instance serves).
+
+**Profiles that share a key share their figures.** Two profiles of the
+same load under one key learn together, which is the point, but each
+one's loads change what the other plans with: a normal end of either
+sets the cycle peak (so a light run of one can lower a peak the other
+set, as a light run lowers a `kind: llama` profile's own), and a
+heavier run of either raises it for both. Give a profile its own key
+(another `measure_key`) when its load differs.
 
 ### Switch day
 
-The twin's `device_mib` is copied from the Go plan, which already holds
-what the `kind: llama` profile had learned at the copy (a stored peak, a
-raise after a kill). The first load after the switch reserves that, not a
-cold figure. What Go learns after the copy does not reach the twin, so
-just before the swap re-read the Go plan check (`POST /api/plan`, the
-node's reserved total) and `GET /api/needs`, and raise `device_mib` if
-the figure went up. After the switch the twin's own records only raise
-it. `GET /api/measurements?key=<key>` and the twin's plan check show them.
+The twin plans from its `device_mib` and `buffers_mib` options, copied
+from the Go plan check of the profile it replaces (`POST /api/plan`):
+the reserved total of its node with nothing learned (basis `projected`:
+projection, host buffers and fill reserve) and the projection's model +
+context + compute. What the `kind: llama` profile learned does not move:
+its self-check mark comes back on the twin's first load (the same log
+gives the same mark), but a stored peak (basis `peak`, only with the
+fill reserve on) does not, and the twin's first load reserves the
+projected figure until a cycle of its own ends. A kill leaves nothing
+to copy: in Go it clears the learned peaks and its raise reaches no fit.
+So, just before the swap, read the plan check again; if its basis is
+`peak` and the twin must not start below it, set `device_mib` to that
+figure for the first loads and back to the projected one after a normal
+end. `GET /api/measurements?key=<key>` and the twin's plan check show
+the twin's records.
+
+**After a new llama build.** A row is keyed by the digest of the files
+the role runs, so re-pinning to a build that only changes the library
+keeps everything. A build with other binaries starts new rows: its
+peaks carry over (as Go keeps a profile's learned peaks across builds),
+its load log and self-check mark start again with its first load, as
+Go's projection rows and self-check marks do for a new build.
 
 ## What the library does not do
 

@@ -516,6 +516,9 @@ func reduceErrText(err error) string {
 // killer) of in's role on node: the kill and the role's stated need at the
 // time go into the role's row (raiseNeedOnKill calls it for a script
 // instance). Whether the next plan asks for more is the script's decision.
+// The node names the role: a plan runs at most one role per node
+// (script.go checkPlan), so a row's kills and peaks, kept per node,
+// are its role's (review S3).
 func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.ExitInfo) {
 	if in.script == nil {
 		return

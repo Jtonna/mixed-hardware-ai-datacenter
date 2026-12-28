@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -57,8 +58,8 @@ Manage a running scheduler's store (through its API):
   rm <engine> <build>         remove a build (not the active one, not one in use or held by a node)
   rescan                      read the store's folder again
 
-Read a store's folder (on the scheduler's machine, no API):
-  entry <engine> <build>      print the LLM_SCHEDULER_LOCAL_ENGINES entry that pins the build as the folder holds it
+Pin a package (offline, from your own package, no scheduler):
+  entry <package>             print the LLM_SCHEDULER_LOCAL_ENGINES entry that pins the package (a folder or an archive)
 
 Run "llm-scheduler engine <command> -h" for a command's flags.
 `)
@@ -589,43 +590,54 @@ func listOrNone(s []string) string {
 }
 
 // engineEntryCmd prints the allowlist entry (LLM_SCHEDULER_LOCAL_ENGINES)
-// that pins engine build <engine> <build> as the store's folder holds it
-// now, for the scheduler's platform. It reads the folder itself, never a
-// running scheduler, so that what is pinned is what is on this machine's
-// disk: check that it is the build you mean before you set it.
+// that pins a package, computed offline from the operator's own package
+// (a folder with engine.json, or an archive from engine pack): never from
+// a scheduler's store or API, which keyless writes could have changed
+// before the entry is taken. The package is verified as an import would
+// verify it, in a temporary folder that is removed after.
 func engineEntryCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("engine entry", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	def := os.Getenv(envEnginesDir)
-	if def == "" {
-		dd := os.Getenv(envDataDir)
-		if dd == "" {
-			dd = defaultDataDir
-		}
-		def = filepath.Join(dd, "engines")
-	}
-	dir := fs.String("dir", def, "the engine store's folder ("+envEnginesDir+", else <"+envDataDir+">/engines)")
-	plat := fs.String("platform", envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()), "the scheduler's platform key ("+scheduler.EnvLocalPlatform+")")
+	plat := fs.String("platform", envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()), "the scheduler's platform key ("+scheduler.EnvLocalPlatform+"): the package must have files for it")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: llm-scheduler engine entry <engine> <build> [--dir DIR] [--platform KEY]")
+		fmt.Fprintln(stderr, "usage: llm-scheduler engine entry <package folder or archive> [--platform KEY]")
 		fs.PrintDefaults()
 	}
 	pos, err := parseAll(fs, args)
 	if err != nil {
 		return flagExit(err)
 	}
-	if len(pos) != 2 {
+	if len(pos) != 1 {
 		fs.Usage()
 		return 2
 	}
-	st := enginestore.Open(*dir)
-	ref := enginestore.Ref{Engine: pos[0], Build: pos[1]}
-	if _, ok := st.Get(ref); !ok {
-		fmt.Fprintf(stderr, "engine entry: %s is not in the store at %s\n", ref, *dir)
-		for _, p := range st.Problems() {
-			fmt.Fprintf(stderr, "problem: %s: %s\n", p.Path, p.Reason)
-		}
+	tmp, err := os.MkdirTemp("", "potluck-engine-entry-")
+	if err != nil {
+		fmt.Fprintf(stderr, "engine entry: %v\n", err)
 		return 1
+	}
+	defer os.RemoveAll(tmp)
+	st := enginestore.Open(filepath.Join(tmp, "engines"))
+	var ref enginestore.Ref
+	if fi, err := os.Stat(pos[0]); err == nil && fi.IsDir() {
+		ref, err = st.Import(pos[0])
+		if err != nil {
+			fmt.Fprintf(stderr, "engine entry: %s: %v\n", pos[0], err)
+			return 1
+		}
+	} else {
+		f, err := os.Open(pos[0])
+		if err != nil {
+			fmt.Fprintf(stderr, "engine entry: %v\n", err)
+			return 1
+		}
+		res, err := st.ImportArchive(context.Background(), f, enginestore.ImportOptions{})
+		f.Close()
+		if err != nil {
+			fmt.Fprintf(stderr, "engine entry: %s: %v\n", pos[0], err)
+			return 1
+		}
+		ref = res.Ref
 	}
 	e, ok := scheduler.LocalEntry(st, ref, *plat)
 	if !ok {

@@ -1,0 +1,692 @@
+{
+  "broken-0": {
+    "error": {
+      "Kind": "syntax",
+      "Msg": "the script has no top-level def plan(req, fleet)",
+      "Pos": "profile.star:1:1",
+      "Backtrace": ""
+    }
+  },
+  "broken-1": {
+    "error": {
+      "Kind": "syntax",
+      "Msg": "not an identifier",
+      "Pos": "profile.star:1:4",
+      "Backtrace": ""
+    }
+  },
+  "broken-10": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "fleet.node: got 0 arguments, want 1",
+      "Pos": "profile.star:2:22",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in fleet.node: fleet.node: got 0 arguments, want 1"
+    }
+  },
+  "broken-11": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "files.path: for parameter 1: got int, want string",
+      "Pos": "profile.star:2:22",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: for parameter 1: got int, want string"
+    }
+  },
+  "broken-12": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "files.path: bad file name \"\"",
+      "Pos": "profile.star:2:22",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: bad file name \"\""
+    }
+  },
+  "broken-13": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "files.path: bad file name \"{x}\"",
+      "Pos": "profile.star:2:22",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: bad file name \"{x}\""
+    }
+  },
+  "broken-14": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "mem: got 3 arguments, want at most 2",
+      "Pos": "profile.star:2:15",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:15: in plan entry\nError in mem: mem: got 3 arguments, want at most 2"
+    }
+  },
+  "broken-15": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "mem: device_mib is out of range",
+      "Pos": "profile.star:2:15",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:15: in plan entry\nError in mem: mem: device_mib is out of range"
+    }
+  },
+  "broken-16": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "probe: missing argument for engine",
+      "Pos": "profile.star:2:17",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:17: in plan entry\nError in probe: probe: missing argument for engine"
+    }
+  },
+  "broken-17": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "role: missing argument for node",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in role: role: missing argument for node"
+    }
+  },
+  "broken-18": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "plan: missing argument for roles",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in plan: plan: missing argument for roles"
+    }
+  },
+  "broken-19": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "fail: got 0 arguments, want 1",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in fail: fail: got 0 arguments, want 1"
+    }
+  },
+  "broken-2": {
+    "error": {
+      "Kind": "syntax",
+      "Msg": "got end of file, want indent",
+      "Pos": "profile.star:2:1",
+      "Backtrace": ""
+    }
+  },
+  "broken-20": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "addr: bad role name \"\"",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in addr: addr: bad role name \"\""
+    }
+  },
+  "broken-21": {
+    "error": {
+      "Kind": "script",
+      "Msg": "dict has no .nope field or method",
+      "Pos": "profile.star:2:23",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError: dict has no .nope field or method"
+    }
+  },
+  "broken-22": {
+    "error": {
+      "Kind": "script",
+      "Msg": "cannot insert into frozen hash table",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError: cannot insert into frozen hash table"
+    }
+  },
+  "broken-23": {
+    "error": {
+      "Kind": "script",
+      "Msg": "append: cannot append to frozen list",
+      "Pos": "profile.star:2:41",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:41: in plan entry\nError in append: append: cannot append to frozen list"
+    }
+  },
+  "broken-24": {
+    "error": {
+      "Kind": "script",
+      "Msg": "append: cannot append to frozen list",
+      "Pos": "profile.star:2:44",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:44: in plan entry\nError in append: append: cannot append to frozen list"
+    }
+  },
+  "broken-25": {
+    "error": {
+      "Kind": "script",
+      "Msg": "unhashable type: list",
+      "Pos": "profile.star:2:98",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:98: in plan entry\nError: unhashable type: list"
+    }
+  },
+  "broken-26": {
+    "error": {
+      "Kind": "script",
+      "Msg": "unhashable type: role",
+      "Pos": "profile.star:2:60",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:60: in plan entry\nError: unhashable type: role"
+    }
+  },
+  "broken-27": {
+    "error": {
+      "Kind": "script",
+      "Msg": "unknown binary op: mem + int",
+      "Pos": "profile.star:2:18",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:18: in plan entry\nError: unknown binary op: mem + int"
+    }
+  },
+  "broken-28": {
+    "error": {
+      "Kind": "script",
+      "Msg": "unknown binary op: file * int",
+      "Pos": "profile.star:2:43",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:43: in plan entry\nError: unknown binary op: file * int"
+    }
+  },
+  "broken-29": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "engine: build must be a string or None, got int",
+      "Pos": "profile.star:2:18",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:18: in plan entry\nError in engine: engine: build must be a string or None, got int"
+    }
+  },
+  "broken-3": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "def plan must return the value of plan(...), got builtin_function_or_method",
+      "Pos": "profile.star:1:1",
+      "Backtrace": ""
+    }
+  },
+  "broken-30": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "plan: ready_timeout_s must be an int, got string",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in plan: plan: ready_timeout_s must be an int, got string"
+    }
+  },
+  "broken-31": {
+    "error": {
+      "Kind": "script",
+      "Msg": "repeat count 1099511627776 too large",
+      "Pos": "profile.star:2:16",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError: repeat count 1099511627776 too large"
+    }
+  },
+  "broken-32": {
+    "error": {
+      "Kind": "syntax",
+      "Msg": "the script has no top-level def plan(req, fleet)",
+      "Pos": "profile.star:1:1",
+      "Backtrace": ""
+    }
+  },
+  "broken-33": {
+    "error": {
+      "Kind": "syntax",
+      "Msg": "unindent does not match any outer indentation level",
+      "Pos": "profile.star:3:3",
+      "Backtrace": ""
+    }
+  },
+  "broken-4": {
+    "error": {
+      "Kind": "script",
+      "Msg": "floored division by zero",
+      "Pos": "profile.star:2:14",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:14: in plan entry\nError: floored division by zero"
+    }
+  },
+  "broken-5": {
+    "error": {
+      "Kind": "script",
+      "Msg": "index 1 out of range: empty list",
+      "Pos": "profile.star:2:14",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:14: in plan entry\nError: index 1 out of range: empty list"
+    }
+  },
+  "broken-6": {
+    "error": {
+      "Kind": "script",
+      "Msg": "node has no .nope field or method",
+      "Pos": "profile.star:2:28",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:28: in plan entry\nError: node has no .nope field or method"
+    }
+  },
+  "broken-7": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "fleet.nodes: can_run must be an engine, got int",
+      "Pos": "profile.star:2:23",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: can_run must be an engine, got int"
+    }
+  },
+  "broken-8": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "fleet.nodes: tier must be a string or a list of strings, got an element of type int",
+      "Pos": "profile.star:2:23",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: tier must be a string or a list of strings, got an element of type int"
+    }
+  },
+  "broken-9": {
+    "error": {
+      "Kind": "invalid",
+      "Msg": "fleet.nodes: fits must be mem(...), got int",
+      "Pos": "profile.star:2:23",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: fits must be mem(...), got int"
+    }
+  },
+  "example-container": {
+    "plan": {
+      "roles": [
+        {
+          "name": "main",
+          "node": "n1",
+          "engine": "vllm",
+          "build": "0.11",
+          "runtime": "container",
+          "image": "docker.io/vllm/vllm-openai@sha256:abc",
+          "args": [
+            "--model",
+            "{models}/m",
+            "--port",
+            "{port}",
+            "--host",
+            "{bind}",
+            "--max-model-len",
+            "8192"
+          ],
+          "env": {
+            "VLLM_API_KEY": "{key}"
+          },
+          "needs": {
+            "device_mib": 20000,
+            "ram_mib": 8000
+          },
+          "shm_mib": 2048,
+          "serves": true
+        }
+      ],
+      "api": "chat",
+      "health": "/health",
+      "keep": "always",
+      "ready_timeout_s": 600,
+      "files": []
+    }
+  },
+  "example-program": {
+    "plan": {
+      "roles": [
+        {
+          "name": "main",
+          "node": "n1",
+          "engine": "sdcpp",
+          "build": "master-1339",
+          "runtime": "program",
+          "program": "sd-server",
+          "args": [
+            "--model",
+            "{file:models/sdxl.safetensors}",
+            "--listen-ip",
+            "{bind}",
+            "--listen-port",
+            "{port}"
+          ],
+          "env": {
+            "API_KEY_FILE": "{keyfile}"
+          },
+          "needs": {
+            "device_mib": 8548,
+            "ram_mib": 1024
+          },
+          "serves": true
+        }
+      ],
+      "api": "images",
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 300,
+      "files": [
+        "models/sdxl.safetensors"
+      ]
+    }
+  },
+  "example-split": {
+    "plan": {
+      "roles": [
+        {
+          "name": "host",
+          "node": "n1",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "server",
+          "args": [
+            "-m",
+            "{file:models/qwen.gguf}",
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "--rpc",
+            "{addr:w0},{addr:w1}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 12000,
+            "ram_mib": 0
+          },
+          "serves": true
+        },
+        {
+          "name": "w0",
+          "node": "n2",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "rpc-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 4000,
+            "ram_mib": 0
+          },
+          "serves": false
+        },
+        {
+          "name": "w1",
+          "node": "n3",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "rpc-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 4000,
+            "ram_mib": 0
+          },
+          "serves": false
+        }
+      ],
+      "api": "chat",
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 600,
+      "files": [
+        "models/qwen.gguf"
+      ]
+    }
+  },
+  "held-figures": {
+    "error": {
+      "Kind": "fail",
+      "Msg": "n1 24000 24000 ;n2 12000 20000 other;n3 8000 8000 ;n4 4000 4000 ",
+      "Pos": "profile.star:6:9",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:6:9: in plan entry\nError in fail: n1 24000 24000 ;n2 12000 20000 other;n3 8000 8000 ;n4 4000 4000 "
+    }
+  },
+  "library-split": {
+    "plan": {
+      "roles": [
+        {
+          "name": "host",
+          "node": "n1",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "server",
+          "args": [
+            "-m",
+            "{file:models/qwen.gguf}",
+            "--port",
+            "{port}",
+            "--host",
+            "{bind}",
+            "--api-key-file",
+            "{keyfile}",
+            "--rpc",
+            "{addr:w1},{addr:w2}",
+            "--tensor-split",
+            "36,17,11"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 10692,
+            "ram_mib": 512
+          },
+          "serves": true
+        },
+        {
+          "name": "w1",
+          "node": "n2",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "rpc-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 5049,
+            "ram_mib": 0
+          },
+          "serves": false
+        },
+        {
+          "name": "w2",
+          "node": "n3",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "rpc-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 3267,
+            "ram_mib": 0
+          },
+          "serves": false
+        }
+      ],
+      "api": "chat",
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 600,
+      "files": [
+        "models/qwen.gguf"
+      ]
+    }
+  },
+  "llama-single": {
+    "plan": {
+      "roles": [
+        {
+          "name": "host",
+          "node": "n1",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "llama-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:models/qwen.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--temp",
+            "0.6"
+          ],
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "needs": {
+            "device_mib": 9000,
+            "ram_mib": 0
+          },
+          "serves": true
+        }
+      ],
+      "api": "chat",
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "files": [
+        "models/qwen.gguf"
+      ]
+    }
+  },
+  "llama-split3": {
+    "plan": {
+      "roles": [
+        {
+          "name": "host",
+          "node": "n1",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "llama-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:example.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--rpc",
+            "{addr:w1},{addr:w2}",
+            "--device",
+            "RPC0,RPC1,gpu0",
+            "--tensor-split",
+            "0.375,0.15625,0.46875",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "needs": {
+            "device_mib": 3000,
+            "ram_mib": 0
+          },
+          "serves": true
+        },
+        {
+          "name": "w1",
+          "node": "n2",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "rpc-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 3000,
+            "ram_mib": 0
+          },
+          "serves": false
+        },
+        {
+          "name": "w2",
+          "node": "n3",
+          "engine": "llama",
+          "build": "b100",
+          "runtime": "program",
+          "program": "rpc-server",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "env": {},
+          "needs": {
+            "device_mib": 3000,
+            "ram_mib": 0
+          },
+          "serves": false
+        }
+      ],
+      "api": "chat",
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 600,
+      "files": [
+        "example.gguf"
+      ]
+    }
+  }
+}

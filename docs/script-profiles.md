@@ -274,3 +274,18 @@ The field keeps its name everywhere (the `first_token_at` column of `usage.db`, 
 - The decode rate counted from the stream since the first token is higher for them. That is a live row's `decode_tps`, and the stored `decode_tps` of a request cut short before the server's own figure came.
 - A stream that ends with no generated text no longer gets a first-token time (before, the first event of any kind set one).
 - Nothing else changes: the server's own figures (`tokens_*`, `prefill_tps`, a finished request's `decode_tps`) are read as before.
+
+## Seeing it
+
+- `POST /api/plan {"model": ...}` runs the script and shows `script`: the plan's roles (engine, build, runtime, node, args, `device_mib`, `ram_mib`, and the node's free figures with the fit check), or the script's error with its position. The action is `start`, `evict`, `queue` or `reject` as for any profile.
+- `GET /running` and `GET /api/status` show `script` for a loaded script instance: engine, build, runtime, node and needs, and `measured_peak_mib`, the most the node gave up for it after it was ready (kept for this run of the scheduler only, per profile, node kind and build; shown, never used in place of the stated need).
+
+## Settings and environment
+
+| Name | Default | Does |
+|---|---|---|
+| `defaults.images_request_timeout` | `0` (30 min) | Longest time one images request may run. |
+| `LLM_SCHEDULER_ENGINES_DIR` | `<data-dir>/engines` | The engine store. Opened before the scheduler starts. |
+| `LLM_SCHEDULER_TOOLS_PLATFORM` | this machine's, e.g. `linux-x86_64` | Which `tools/<platform>/` of a package `probe` runs. |
+| `LLM_SCHEDULER_ENGINE_IMPORT` | `on` | `off` turns `POST /api/engines/import`, `POST /api/engines/rescan` and `DELETE /api/engines/{engine}/{build}` off (403). Any other value is off. |
+| `LLM_SCHEDULER_ENGINE_IMPORT_MAX_BYTES`, `_MAX_FILES`, `_MAX_FILE_BYTES`, `_MIN_FREE_BYTES` | 16 GiB, 10,000, 8 GiB, 1 GiB | The limits of one import ([engine-packages.md](engine-packages.md#import)). |

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.starlark.net/starlark"
+	"go.starlark.net/starlarkjson"
 )
 
 // Measurements: what the scheduler measured about earlier launches, read
@@ -131,7 +132,20 @@ func planMeasure(p *Plan, logMatch starlark.Value, key string) error {
 
 // checkReducer says why a plan with log_match cannot be reduced ("" when
 // it can): it needs a top-level on_ready(lines, need).
-func checkReducer(p Plan, globals starlark.StringDict) string {
+func checkReducer(p *Plan, globals starlark.StringDict) string {
+	end, hasEnd := globals[EndReducerName]
+	if hasEnd {
+		fn, ok := end.(*starlark.Function)
+		switch {
+		case !ok:
+			return fmt.Sprintf("plan: %s must be a function %s", EndReducerName, reducerShape(EndReducerName))
+		case fn.NumParams() != 4:
+			return fmt.Sprintf("plan: %s must take four parameters (lines, need, prior, args), takes %d", EndReducerName, fn.NumParams())
+		case len(p.LogMatch) == 0:
+			return fmt.Sprintf("plan: %s reads the log lines log_match keeps; give the plan a log_match", EndReducerName)
+		}
+		p.OnEnd = true
+	}
 	if len(p.LogMatch) == 0 {
 		return ""
 	}
@@ -143,6 +157,28 @@ func checkReducer(p Plan, globals starlark.StringDict) string {
 		return fmt.Sprintf("plan: %s must take two parameters (lines, need), takes %d", ReducerName, fn.NumParams())
 	}
 	return ""
+}
+
+// planReduceArgs sets p.ReduceArgs from plan(reduce_args=): a dict that
+// json.encode accepts, at most MaxReduceArgBytes encoded.
+func planReduceArgs(thread *starlark.Thread, p *Plan, v starlark.Value) error {
+	if v == nil || v == starlark.None {
+		return nil
+	}
+	d, ok := v.(*starlark.Dict)
+	if !ok {
+		return invalidf("plan: reduce_args must be a dict, got %s", v.Type())
+	}
+	enc, err := starlark.Call(thread, starlarkjson.Module.Members["encode"], starlark.Tuple{d}, nil)
+	if err != nil {
+		return invalidf("plan: reduce_args must be JSON-encodable: %v", err)
+	}
+	s := string(enc.(starlark.String))
+	if len(s) > MaxReduceArgBytes {
+		return invalidf("plan: reduce_args is %d bytes of JSON, more than %d", len(s), MaxReduceArgBytes)
+	}
+	p.ReduceArgs = s
+	return nil
 }
 
 // CompileLogMatch compiles a plan's log_match (already checked by plan()).

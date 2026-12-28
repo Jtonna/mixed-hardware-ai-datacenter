@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -252,6 +253,9 @@ type (
 		dropped  int
 		need     script.Need
 		id       measure.ID
+		// end: on_end at the instance's end, with prior and args (JSON)
+		end         bool
+		prior, args []byte
 	}
 	evScriptReduced struct {
 		iid     uint64
@@ -262,6 +266,7 @@ type (
 		res     script.Reduced
 		err     error
 		took    time.Duration
+		end     bool
 	}
 )
 
@@ -273,7 +278,13 @@ func (s *Scheduler) execReduce(ef effScriptReduce) {
 	s.goBg("scheduler.script_reduce", func(ctx context.Context) {
 		t0 := time.Now()
 		h := runHost{nodes: ef.nodes, shared: s.scriptHost, measures: ef.measures}
-		res, err := script.Reduce(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need)
+		var res script.Reduced
+		var err error
+		if ef.end {
+			res, err = script.ReduceEnd(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need, ef.prior, ef.args)
+		} else {
+			res, err = script.Reduce(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need)
+		}
 		s.post(context.Background(), ef.reduced(res, err, time.Since(t0)))
 	}, func(p any) {
 		s.post(context.Background(), ef.reduced(script.Reduced{}, internalErr(p), 0))
@@ -281,7 +292,7 @@ func (s *Scheduler) execReduce(ef effScriptReduce) {
 }
 
 func (ef effScriptReduce) reduced(res script.Reduced, err error, took time.Duration) evScriptReduced {
-	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.dropped, res: res, err: err, took: took}
+	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.dropped, res: res, err: err, took: took, end: ef.end}
 }
 
 // scriptReduced keeps what on_ready made of the log. A failure keeps the
@@ -293,8 +304,12 @@ func (c *schedCore) scriptReduced(ev evScriptReduced) {
 	if !ok {
 		row = measure.Row{ID: ev.id, Profile: ev.profile}
 	}
-	row.Lines, row.LinesDropped = ev.lines, ev.dropped
 	nodes := []string{c.nodeName(core.NodeID(ev.id.Node))}
+	if ev.end {
+		c.scriptReducedEnd(ev, row, nodes)
+		return
+	}
+	row.Lines, row.LinesDropped = ev.lines, ev.dropped
 	if ev.err != nil {
 		msg := reduceErrText(ev.err)
 		row.ReduceError = msg
@@ -313,6 +328,58 @@ func (c *schedCore) scriptReduced(ev evScriptReduced) {
 		c.record(history.TLearnedNeed, history.Warn, ev.profile, fmt.Sprintf("%s: %s", ev.profile, w), nodes, "",
 			map[string]any{"measure": ev.id.String(), "warning": w})
 	}
+}
+
+// scriptReducedEnd keeps what on_end made of the lines logged after
+// ready, as scriptReduced keeps on_ready's: a failure keeps the last result.
+func (c *schedCore) scriptReducedEnd(ev evScriptReduced, row measure.Row, nodes []string) {
+	row.EndLines, row.EndLinesDropped = ev.lines, ev.dropped
+	if ev.err != nil {
+		msg := reduceErrText(ev.err)
+		row.ReduceEndError = msg
+		c.putMeasure(row)
+		c.log.Warn("the script's on_end failed; the measurement keeps its last result", "profile", ev.profile, "row", ev.id.String(), "err", msg)
+		c.record(history.TLearnedNeed, history.Warn, ev.profile,
+			fmt.Sprintf("The on_end of %s failed on its log (%s); the measurement keeps its last result.", ev.profile, msg),
+			nodes, "", map[string]any{"measure": ev.id.String(), "reduce_end_error": msg})
+		return
+	}
+	row.ReducedEnd, row.ReducedEndAt, row.ReduceEndError = ev.res.JSON, c.now, ""
+	c.putMeasure(row)
+	c.log.Info("log since ready reduced", "profile", ev.profile, "row", ev.id.String(), "lines", ev.lines, "gave_way", ev.dropped, "took", ev.took)
+	for _, w := range ev.res.Warnings {
+		c.log.Warn("the script's on_end warns", "profile", ev.profile, "row", ev.id.String(), "warning", w)
+		c.record(history.TLearnedNeed, history.Warn, ev.profile, fmt.Sprintf("%s: %s", ev.profile, w), nodes, "",
+			map[string]any{"measure": ev.id.String(), "warning": w})
+	}
+}
+
+// scriptEndReduce hands the lines the serving role logged after ready to
+// the plan's on_end, off the loop (endScriptCycle calls it when the
+// instance ends, before the peaks are written; the nodes are released
+// without waiting for it). Nothing when the plan has no on_end.
+func (c *schedCore) scriptEndReduce(in *inst) {
+	f := in.script.filter
+	if f == nil || !in.script.plan.OnEnd {
+		return
+	}
+	lines, gaveWay := f.TakeAfter()
+	role := in.script.role
+	row := c.measureRow(in, role)
+	prior, err := json.Marshal(map[string]json.RawMessage{"reduced": orEmptyJSON(row.Reduced), "reduced_end": orEmptyJSON(row.ReducedEnd)})
+	if err != nil { // both are checked JSON
+		prior = []byte("{}")
+	}
+	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
+		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, dropped: gaveWay, need: role.Needs, id: row.ID,
+		end: true, prior: prior, args: []byte(in.script.plan.ReduceArgs)})
+}
+
+func orEmptyJSON(b json.RawMessage) json.RawMessage {
+	if len(b) == 0 {
+		return json.RawMessage("{}")
+	}
+	return b
 }
 
 // reduceErrText is a reducer failure as stored: the script's position and
@@ -357,6 +424,7 @@ func (c *schedCore) endScriptCycle(in *inst) {
 	if in.script == nil || in.readyAt.IsZero() {
 		return
 	}
+	c.scriptEndReduce(in)
 	for _, r := range in.script.plan.Roles {
 		id := core.NodeID(r.Node)
 		peak := in.cyclePeak[id]
@@ -401,6 +469,10 @@ func (c *schedCore) scriptLogFilter(in *inst) *measure.Filter {
 		c.log.Warn("the plan's log_match does not compile; its log is not kept", "profile", in.prof.Name, "err", err)
 		return nil
 	}
-	in.script.filter = measure.NewFilter(pats)
+	if in.script.plan.OnEnd {
+		in.script.filter = measure.NewFilterAfter(pats) // the newest lines after ready, for on_end
+	} else {
+		in.script.filter = measure.NewFilter(pats)
+	}
 	return in.script.filter
 }

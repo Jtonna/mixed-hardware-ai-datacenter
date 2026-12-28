@@ -105,6 +105,16 @@ type Row struct {
 	// Kills are the newest memory kills, oldest first (at most MaxKills).
 	Kills []Kill `json:"kills,omitempty"`
 
+	// ReducedEnd is the last result of the script's on_end over the lines
+	// logged after ready (a JSON object), ReduceEndError its last failure
+	// (the result before it stays); EndLines and EndLinesDropped are the
+	// lines it was given and the older ones that gave way.
+	ReducedEnd      json.RawMessage `json:"reduced_end,omitempty"`
+	ReducedEndAt    time.Time       `json:"reduced_end_at,omitzero"`
+	ReduceEndError  string          `json:"reduce_end_error,omitempty"`
+	EndLines        int             `json:"end_lines,omitempty"`
+	EndLinesDropped int             `json:"end_lines_dropped,omitempty"`
+
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -129,9 +139,12 @@ func (r Row) ScriptDoc() []byte {
 	for _, k := range r.Kills {
 		kills = append(kills, kill{Reason: k.Reason, At: stamp(k.At), DeviceMiB: k.Need.DeviceMiB, RAMMiB: k.Need.RAMMiB})
 	}
-	reduced := r.Reduced
+	reduced, reducedEnd := r.Reduced, r.ReducedEnd
 	if len(reduced) == 0 {
 		reduced = json.RawMessage(`{}`)
+	}
+	if len(reducedEnd) == 0 {
+		reducedEnd = json.RawMessage(`{}`)
 	}
 	doc := struct {
 		Key          string          `json:"key"`
@@ -152,8 +165,15 @@ func (r Row) ScriptDoc() []byte {
 		Lines        int             `json:"lines"`
 		LinesDropped int             `json:"lines_dropped"`
 		Kills        []kill          `json:"kills"`
+		// the end reduction (on_end)
+		ReducedEnd      json.RawMessage `json:"reduced_end"`
+		ReducedEndAt    string          `json:"reduced_end_at"`
+		ReduceEndError  string          `json:"reduce_end_error"`
+		EndLines        int             `json:"end_lines"`
+		EndLinesDropped int             `json:"end_lines_dropped"`
 	}{r.Key, r.Node, r.Engine, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
-		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills}
+		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills,
+		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped}
 	b, err := json.Marshal(doc)
 	if err != nil { // only a Reduced that is not JSON, which Put refuses
 		return []byte(`{}`)
@@ -248,6 +268,10 @@ func Check(r Row) error {
 		return fmt.Errorf("measurement %s: the reduced result is %d bytes, more than %d", r.ID, len(r.Reduced), MaxReducedBytes)
 	case len(r.Reduced) > 0 && !json.Valid(r.Reduced):
 		return fmt.Errorf("measurement %s: the reduced result is not JSON", r.ID)
+	case len(r.ReducedEnd) > MaxReducedBytes:
+		return fmt.Errorf("measurement %s: the end result is %d bytes, more than %d", r.ID, len(r.ReducedEnd), MaxReducedBytes)
+	case len(r.ReducedEnd) > 0 && !json.Valid(r.ReducedEnd):
+		return fmt.Errorf("measurement %s: the end result is not JSON", r.ID)
 	case len(r.Kills) > MaxKills:
 		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
 	}

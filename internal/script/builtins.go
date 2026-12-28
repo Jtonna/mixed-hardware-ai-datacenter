@@ -624,16 +624,17 @@ func fail(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	return nil, &failError{msg: msg}
 }
 
-func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (r *run) plan(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var rolesV starlark.Value
 	var api string
 	health, keep := "/health", "on_demand"
 	var timeout starlark.Value = starlark.MakeInt(600)
 	var logMatch starlark.Value
 	var measureKey string
+	var reduceArgs starlark.Value
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
 		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout,
-		"log_match?", &logMatch, "measure_key?", &measureKey); err != nil {
+		"log_match?", &logMatch, "measure_key?", &measureKey, "reduce_args?", &reduceArgs); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	it, ok := rolesV.(starlark.Iterable)
@@ -690,6 +691,9 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	}
 	p.ReadyTimeoutS = int(t)
 	if err := planMeasure(&p, logMatch, measureKey); err != nil { // measure.go
+		return nil, err
+	}
+	if err := planReduceArgs(thread, &p, reduceArgs); err != nil { // measure.go
 		return nil, err
 	}
 

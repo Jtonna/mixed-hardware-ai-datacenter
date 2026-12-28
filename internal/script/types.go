@@ -52,6 +52,11 @@ type Plan struct {
 	// measured ("": the profile's own key, DefaultKeyPrefix + profile).
 	LogMatch   []string `json:"log_match,omitempty"`
 	MeasureKey string   `json:"measure_key,omitempty"`
+	// OnEnd: the script defines on_end, run when an instance ends over the
+	// lines logged after ready; ReduceArgs is plan(reduce_args=) as JSON,
+	// handed to on_end ("" when none).
+	OnEnd      bool   `json:"on_end,omitempty"`
+	ReduceArgs string `json:"reduce_args,omitempty"`
 }
 
 // Request is what the load is for, as the script sees it in req.

@@ -20,8 +20,12 @@ import (
 // filtered log, kills, peaks, stale plans and a restart.
 
 func (h *harness) runReduce(ef effScriptReduce) event {
-	res, err := script.Reduce(context.Background(), ef.src, ef.req, runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures},
-		script.Limits{}, ef.lines, ef.need)
+	host := runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures}
+	if ef.end {
+		res, err := script.ReduceEnd(context.Background(), ef.src, ef.req, host, script.Limits{}, ef.lines, ef.need, ef.prior, ef.args)
+		return ef.reduced(res, err, 0)
+	}
+	res, err := script.Reduce(context.Background(), ef.src, ef.req, host, script.Limits{}, ef.lines, ef.need)
 	return ef.reduced(res, err, 0)
 }
 

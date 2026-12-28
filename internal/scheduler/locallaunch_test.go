@@ -78,7 +78,7 @@ func newLocalLaunchIn(t *testing.T, st enginestore.Store, dir string) *LocalLaun
 		},
 		KeyDir: filepath.Join(dir, "local-launch")}
 	if e, ok := LocalEntry(st, localRef, localTestPlatform); ok {
-		_, l.Allowed[localRef], _ = strings.Cut(e, "=")
+		_, l.Allowed[localRef], _ = strings.Cut(e, "@")
 	}
 	if err := l.Prepare(); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func localPin(t *testing.T, st enginestore.Store, ref enginestore.Ref) string {
 	if !ok {
 		t.Fatalf("%v has no files for %s", ref, localTestPlatform)
 	}
-	_, d, _ := strings.Cut(e, "=")
+	_, d, _ := strings.Cut(e, "@")
 	return d
 }
 
@@ -105,7 +105,7 @@ func localSpec() agentproto.GenericSpec {
 }
 
 func TestParseLocalEngines(t *testing.T) {
-	got, err := ParseLocalEngines("llama@abc=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, toy@l1=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n  vllm@0.9=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\n")
+	got, err := ParseLocalEngines("llama/abc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, toy/l1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n  vllm/0.9@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,18 +113,43 @@ func TestParseLocalEngines(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Fatalf("got %v", got)
 	}
-	for _, bad := range []string{"llama", "llama@", "@b=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x", "llama/x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x=sha256:abc",
-		"llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + "0", "llama@x=SHA256:" + strings.Repeat("a", 64), "llama@*=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "*@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@b*=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,llama@x=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"llama@x@y=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "# llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+	for _, bad := range []string{"llama", "llama/", "llama/x", "/b@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama/x@sha256:abc", "llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + "0", "llama/x@SHA256:" + strings.Repeat("a", 64), "llama/*@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "*/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama/b*@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,llama/x@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"llama/x/y@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "# llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
 		if _, err := ParseLocalEngines(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if m, err := ParseLocalEngines("llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa llama@x=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil || len(m) != 1 {
+	if m, err := ParseLocalEngines("llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil || len(m) != 1 {
 		t.Fatalf("the same entry twice: %v %v", m, err)
 	}
 	if m, err := ParseLocalEngines(" , \n"); err != nil || len(m) != 0 {
 		t.Fatalf("empty: %v %v", m, err)
+	}
+}
+
+// At start, entries the store cannot run as pinned are dropped (with why);
+// the matching one stays.
+func TestLocalLaunch_KeepMatching(t *testing.T) {
+	st := localStore(t)
+	l := newLocalLaunch(t, st)
+	pin := l.Allowed[localRef]
+	l.Allowed[enginestore.Ref{Engine: "toy", Build: "gone"}] = pin
+	l.Allowed[enginestore.Ref{Engine: "llama", Build: "x"}] = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	got := l.KeepMatching()
+	if len(got) != 2 || !strings.HasPrefix(got[0], "llama/x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: ") || !strings.HasPrefix(got[1], "toy/gone@"+pin+": ") ||
+		!strings.Contains(got[1], "the store has no files of it") || len(l.Allowed) != 1 || l.Allowed[localRef] != pin {
+		t.Fatalf("dropped %q, kept %v", got, l.Allowed)
+	}
+	l.Allowed[localRef] = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if got := l.KeepMatching(); len(got) != 1 || !strings.Contains(got[0], "is not the one the allowlist") || len(l.Allowed) != 0 {
+		t.Fatalf("other bytes: dropped %q, kept %v", got, l.Allowed)
+	}
+	if why := l.allows(localRef); !strings.HasPrefix(why, "local launches are off") {
+		t.Fatalf("all dropped: %q", why)
+	}
+	if s := l.Status(); s.On || len(s.Dropped) != 3 || !strings.HasPrefix(s.Dropped[2].Refused, "dropped at start: engine build toy/l1 in the store is not the one") {
+		t.Fatalf("status %+v", s)
 	}
 }
 
@@ -265,7 +290,7 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 func TestLocalLaunch_PinnedBytes(t *testing.T) {
 	st := localStore(t)
 	l := newLocalLaunch(t, st)
-	if s := l.Status(); !s.On || len(s.Allowed) != 1 || s.Allowed[0].Refused != "" || s.Allowed[0].Entry != "toy@l1="+localPin(t, st, localRef) {
+	if s := l.Status(); !s.On || len(s.Allowed) != 1 || s.Allowed[0].Refused != "" || s.Allowed[0].Entry != "toy/l1@"+localPin(t, st, localRef) {
 		t.Fatalf("status %+v", s)
 	}
 	// another build of the listed engine
@@ -280,7 +305,7 @@ func TestLocalLaunch_PinnedBytes(t *testing.T) {
 	}
 	g := localSpec()
 	g.Build = "l2"
-	if err := l.Check(g); err == nil || !strings.Contains(err.Error(), "engine build toy@l2 is not in the scheduler machine's allowlist (LLM_SCHEDULER_LOCAL_ENGINES)") {
+	if err := l.Check(g); err == nil || !strings.Contains(err.Error(), "engine build toy/l2 is not in the scheduler machine's allowlist (LLM_SCHEDULER_LOCAL_ENGINES)") {
 		t.Fatalf("another build of the engine: %v", err)
 	}
 	// the allowed name with other bytes: make l2 active, remove l1, import other bytes as l1
@@ -302,7 +327,7 @@ func TestLocalLaunch_PinnedBytes(t *testing.T) {
 		t.Fatalf("the store refuses the same name again after a removal (then the name alone would do): %v", err)
 	}
 	why := l.allows(localRef)
-	if !strings.Contains(why, "engine build toy@l1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins") {
+	if !strings.Contains(why, "engine build toy/l1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins") {
 		t.Fatalf("swapped bytes allowed: %q", why)
 	}
 	_, err = l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 9, Profile: "p", Role: "host", Local: true, Spec: localSpec()})

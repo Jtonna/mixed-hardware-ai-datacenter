@@ -42,7 +42,7 @@ func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 	}
 	ll := &scheduler.LocalLaunch{Engines: st, Platform: plat, Allowed: map[enginestore.Ref]string{}}
 	if e, ok := scheduler.LocalEntry(st, ref, plat); ok {
-		_, ll.Allowed[ref], _ = strings.Cut(e, "=")
+		_, ll.Allowed[ref], _ = strings.Cut(e, "@")
 	}
 	fn := g["server_args"]
 	var d diffs

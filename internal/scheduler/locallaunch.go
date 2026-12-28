@@ -64,7 +64,7 @@ const (
 	EnvLocalUID = "LLM_SCHEDULER_LOCAL_UID"
 	EnvLocalGID = "LLM_SCHEDULER_LOCAL_GID"
 	// EnvLocalEngines is the allowlist: entries
-	// "engine@build=sha256:<64 hex>", separated by commas or white space.
+	// "engine/build@sha256:<64 hex>", separated by commas or white space.
 	// Empty or unset: no launch here (the default).
 	EnvLocalEngines = "LLM_SCHEDULER_LOCAL_ENGINES"
 )
@@ -108,26 +108,28 @@ type LocalLaunch struct {
 	// scheduler's own; kind llama children are not affected): their key
 	// files are given to it, KeyDir is only traversable (0711).
 	RunAs *instance.Credential
+
+	dropped []LocalStatusEntry // KeepMatching's, for the status
 }
 
 var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // ParseLocalEngines reads an allowlist (EnvLocalEngines): entries
-// "engine@build=sha256:<64 lower-case hex>" separated by commas or white
+// "engine/build@sha256:<64 lower-case hex>" separated by commas or white
 // space. Names are full engine and build names (enginestore.ValidName):
 // no wildcard of any kind. A malformed entry, or one build named twice
 // with two digests, is an error; the caller then allows nothing.
 func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
 	out := map[enginestore.Ref]string{}
 	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }) {
-		name, digest, ok := strings.Cut(f, "=")
-		eng, build, ok2 := strings.Cut(name, "@")
+		name, digest, ok := strings.Cut(f, "@")
+		eng, build, ok2 := strings.Cut(name, "/")
 		if !ok || !ok2 || !enginestore.ValidName(eng) || !enginestore.ValidName(build) || !localDigestRE.MatchString(digest) {
-			return nil, fmt.Errorf("%q is not engine@build=sha256:<64 hex> (full names, no wildcards)", f)
+			return nil, fmt.Errorf("%q is not engine/build@sha256:<64 hex> (full names, no wildcards)", f)
 		}
 		r := enginestore.Ref{Engine: eng, Build: build}
 		if d, dup := out[r]; dup && d != digest {
-			return nil, fmt.Errorf("%s@%s is listed with two digests", eng, build)
+			return nil, fmt.Errorf("%s/%s is listed with two digests", eng, build)
 		}
 		out[r] = digest
 	}
@@ -135,7 +137,7 @@ func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
 }
 
 // LocalEntry is the allowlist entry that pins ref as the store holds it
-// now for platform ("engine@build=sha256:<hex>"); ok is false when the
+// now for platform ("engine/build@sha256:<hex>"); ok is false when the
 // store has no files of ref for platform.
 func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (string, bool) {
 	if st == nil {
@@ -149,7 +151,31 @@ func LocalEntry(st enginestore.Store, ref enginestore.Ref, platform string) (str
 	if !ok {
 		return "", false
 	}
-	return ref.Engine + "@" + ref.Build + "=sha256:" + d, true
+	return ref.Engine + "/" + ref.Build + "@sha256:" + d, true
+}
+
+// KeepMatching drops from Allowed, once at start, every entry the store
+// cannot run now: its build missing, without files for Platform, or with
+// files other than the ones the entry pins. It returns them with why
+// ("entry: reason"), for a warning. The checks at every plan and start
+// stay: a build removed and imported again later is refused then too.
+func (l *LocalLaunch) KeepMatching() []string {
+	var dropped []string
+	for r, d := range l.Allowed {
+		if why := l.allows(r); why != "" {
+			dropped = append(dropped, r.Engine+"/"+r.Build+"@"+d+": "+why)
+		}
+	}
+	for _, e := range dropped {
+		entry, why, _ := strings.Cut(e, ": ")
+		l.dropped = append(l.dropped, LocalStatusEntry{Entry: entry, Refused: "dropped at start: " + why})
+		name, _, _ := strings.Cut(e, "@")
+		eng, build, _ := strings.Cut(name, "/")
+		delete(l.Allowed, enginestore.Ref{Engine: eng, Build: build})
+	}
+	sort.Strings(dropped)
+	sort.Slice(l.dropped, func(i, j int) bool { return l.dropped[i].Entry < l.dropped[j].Entry })
+	return dropped
 }
 
 // Prepare makes KeyDir and removes what a previous run left in it.
@@ -194,14 +220,14 @@ func (l *LocalLaunch) allows(ref enginestore.Ref) string {
 	}
 	want, ok := l.Allowed[ref]
 	if !ok {
-		return fmt.Sprintf("engine build %s@%s is not in the scheduler machine's allowlist (%s)", ref.Engine, ref.Build, EnvLocalEngines)
+		return fmt.Sprintf("engine build %s/%s is not in the scheduler machine's allowlist (%s)", ref.Engine, ref.Build, EnvLocalEngines)
 	}
 	have, ok := LocalEntry(l.Engines, ref, l.Platform)
 	if !ok {
-		return fmt.Sprintf("engine build %s@%s is allowed on the scheduler's machine, but the store has no files of it for %s", ref.Engine, ref.Build, l.Platform)
+		return fmt.Sprintf("engine build %s/%s is allowed on the scheduler's machine, but the store has no files of it for %s", ref.Engine, ref.Build, l.Platform)
 	}
-	if _, got, _ := strings.Cut(have, "="); got != want {
-		return fmt.Sprintf("engine build %s@%s in the store is not the one the allowlist (%s) pins: its files for %s are %s, the entry says %s (removed and imported again with other content, or the entry is out of date)",
+	if _, got, _ := strings.Cut(have, "@"); got != want {
+		return fmt.Sprintf("engine build %s/%s in the store is not the one the allowlist (%s) pins: its files for %s are %s, the entry says %s (removed and imported again with other content, or the entry is out of date)",
 			ref.Engine, ref.Build, EnvLocalEngines, l.Platform, got, want)
 	}
 	return ""
@@ -217,6 +243,8 @@ type LocalStatus struct {
 	Docs     string `json:"docs"`
 	// Allowed: each entry, with what stops it now ("" when it may run).
 	Allowed []LocalStatusEntry `json:"allowed"`
+	// Dropped: the entries dropped at start, with why (KeepMatching).
+	Dropped []LocalStatusEntry `json:"dropped"`
 	// Entries: for each build of the store with files for Platform, the
 	// entry that would allow it as it is now (to copy into the allowlist).
 	Entries []string `json:"entries"`
@@ -230,15 +258,16 @@ type LocalStatusEntry struct {
 
 // Status is the allowlist and what it allows now. Safe on nil.
 func (l *LocalLaunch) Status() LocalStatus {
-	s := LocalStatus{Env: EnvLocalEngines, Docs: LocalDocs, Allowed: []LocalStatusEntry{}, Entries: []string{}}
+	s := LocalStatus{Env: EnvLocalEngines, Docs: LocalDocs, Allowed: []LocalStatusEntry{}, Dropped: []LocalStatusEntry{}, Entries: []string{}}
 	s.Off = l.offWords()
 	s.On = s.Off == ""
 	if l == nil {
 		return s
 	}
 	s.Platform = l.Platform
+	s.Dropped = append(s.Dropped, l.dropped...)
 	for r, d := range l.Allowed {
-		e := LocalStatusEntry{Entry: r.Engine + "@" + r.Build + "=" + d}
+		e := LocalStatusEntry{Entry: r.Engine + "/" + r.Build + "@" + d}
 		if l.Off == "" {
 			e.Refused = l.allows(r)
 		} else {

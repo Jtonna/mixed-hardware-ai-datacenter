@@ -233,7 +233,7 @@ def plan(req, fleet):
 		"no launcher": {src: serverShaped("a", 1000), mod: func(h *harness) { h.c.local = nil }, want: "node must be a node or a node name, got NoneType"},
 		"other bytes": {src: serverShaped("a", 1000), mod: func(h *harness) {
 			h.c.local.Allowed[locPkg.Ref] = "sha256:" + strings.Repeat("0", 64)
-		}, want: "engine build loc@b1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"},
+		}, want: "engine build loc/b1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"},
 		"switched off": {src: serverShaped("a", 1000), mod: func(h *harness) { h.cfg.ExcludeNodes = []string{"host-1"}; h.viewChanged() }, want: "node must be a node or a node name, got NoneType"},
 	}
 	for name, tc := range cases {

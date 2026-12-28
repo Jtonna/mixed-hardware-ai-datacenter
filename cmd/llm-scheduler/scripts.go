@@ -167,6 +167,13 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		l.Off = "the key folder for roles there is not usable"
 	}
 	l.Allowed = allowed
+	if dropped := l.KeepMatching(); len(dropped) > 0 {
+		log.Warn("allowlist entries dropped at start: the store does not hold them as pinned", "env", scheduler.EnvLocalEngines, "platform", l.Platform, "entries", strings.Join(dropped, "; "))
+	}
+	if len(l.Allowed) == 0 {
+		log.Warn("local launches are off: no allowlist entry matches the store", "env", scheduler.EnvLocalEngines)
+		return l
+	}
 	st := l.Status()
 	var on, refused []string
 	for _, e := range st.Allowed {

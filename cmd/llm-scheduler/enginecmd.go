@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // `llm-scheduler engine ...` (docs/engine-packages.md): make engine
@@ -56,6 +57,9 @@ Manage a running scheduler's store (through its API):
   rm <engine> <build>         remove a build (not the active one, not one in use or held by a node)
   rescan                      read the store's folder again
 
+Read a store's folder (on the scheduler's machine, no API):
+  entry <engine> <build>      print the LLM_SCHEDULER_LOCAL_ENGINES entry that pins the build as the folder holds it
+
 Run "llm-scheduler engine <command> -h" for a command's flags.
 `)
 }
@@ -71,6 +75,7 @@ func engineCmd(args []string, stdout, stderr io.Writer) int {
 	cmds := map[string]func([]string, io.Writer, io.Writer) int{
 		"manifest": engineManifestCmd, "pack": enginePackCmd, "import": engineImportCmd,
 		"list": engineListCmd, "activate": engineActivateCmd, "rm": engineRmCmd, "rescan": engineRescanCmd,
+		"entry": engineEntryCmd,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
@@ -581,4 +586,52 @@ func listOrNone(s []string) string {
 		return "none"
 	}
 	return strings.Join(s, ", ")
+}
+
+// engineEntryCmd prints the allowlist entry (LLM_SCHEDULER_LOCAL_ENGINES)
+// that pins engine build <engine> <build> as the store's folder holds it
+// now, for the scheduler's platform. It reads the folder itself, never a
+// running scheduler, so that what is pinned is what is on this machine's
+// disk: check that it is the build you mean before you set it.
+func engineEntryCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("engine entry", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	def := os.Getenv(envEnginesDir)
+	if def == "" {
+		dd := os.Getenv(envDataDir)
+		if dd == "" {
+			dd = defaultDataDir
+		}
+		def = filepath.Join(dd, "engines")
+	}
+	dir := fs.String("dir", def, "the engine store's folder ("+envEnginesDir+", else <"+envDataDir+">/engines)")
+	plat := fs.String("platform", envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()), "the scheduler's platform key ("+scheduler.EnvLocalPlatform+")")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: llm-scheduler engine entry <engine> <build> [--dir DIR] [--platform KEY]")
+		fs.PrintDefaults()
+	}
+	pos, err := parseAll(fs, args)
+	if err != nil {
+		return flagExit(err)
+	}
+	if len(pos) != 2 {
+		fs.Usage()
+		return 2
+	}
+	st := enginestore.Open(*dir)
+	ref := enginestore.Ref{Engine: pos[0], Build: pos[1]}
+	if _, ok := st.Get(ref); !ok {
+		fmt.Fprintf(stderr, "engine entry: %s is not in the store at %s\n", ref, *dir)
+		for _, p := range st.Problems() {
+			fmt.Fprintf(stderr, "problem: %s: %s\n", p.Path, p.Reason)
+		}
+		return 1
+	}
+	e, ok := scheduler.LocalEntry(st, ref, *plat)
+	if !ok {
+		fmt.Fprintf(stderr, "engine entry: %s has no files for the platform %s\n", ref, *plat)
+		return 1
+	}
+	fmt.Fprintln(stdout, e)
+	return 0
 }

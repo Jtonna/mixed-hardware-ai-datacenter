@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -32,6 +33,13 @@ const localPlatform = "scheduler-e2e"
 // is the variable's value.
 func startLocalCluster(t *testing.T, profiles string, allowed string) *splitCluster {
 	t.Helper()
+	return startLocalClusterWith(t, profiles, allowed, nil)
+}
+
+// startLocalClusterWith is startLocalCluster with more done to the store
+// before the scheduler opens it.
+func startLocalClusterWith(t *testing.T, profiles string, allowed string, more func(*enginestore.Dir)) *splitCluster {
+	t.Helper()
 	src := t.TempDir()
 	bin := buildToyEngine(t)
 	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b1",
@@ -49,10 +57,13 @@ func startLocalCluster(t *testing.T, profiles string, allowed string) *splitClus
 	if err != nil {
 		t.Fatal(err)
 	}
+	if more != nil {
+		more(st)
+	}
 	if allowed == "pin" {
 		pkg, _ := st.Get(ref)
 		d, _ := enginestore.PlatformDigest(pkg, localPlatform)
-		allowed = "toy@b1=sha256:" + d
+		allowed = "toy/b1@sha256:" + d
 	}
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
@@ -265,10 +276,10 @@ func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
 func TestScriptLocal_RefusedWithoutAllowlist(t *testing.T) {
 	for name, tc := range map[string]struct{ allowed, want string }{
 		"unset": {"", "local launches are off: no engine build is allowed on the scheduler's machine; see docs/script-profiles.md"},
-		"other bytes": {"toy@b1=sha256:" + strings.Repeat("0", 64),
-			"engine build toy@b1 in the store is not the one the allowlist (LLM_SCHEDULER_LOCAL_ENGINES) pins"},
-		"other build": {"toy@b2=sha256:" + strings.Repeat("0", 64), "engine build toy@b1 is not in the scheduler machine's allowlist"},
-		"malformed":   {"toy@*", "local launches are off: no engine build is allowed"},
+		// dropped at start: the store does not hold them as pinned
+		"other bytes": {"toy/b1@sha256:" + strings.Repeat("0", 64), "local launches are off: no engine build is allowed"},
+		"other build": {"toy/b2@sha256:" + strings.Repeat("0", 64), "local launches are off: no engine build is allowed"},
+		"malformed":   {"toy/*", "local launches are off: no engine build is allowed"},
 	} {
 		t.Run(name, func(t *testing.T) { refusedLocally(t, tc.allowed, tc.want) })
 	}
@@ -287,6 +298,7 @@ func refusedLocally(t *testing.T, allowed, want string) {
 			Off     string
 			Env     string
 			Allowed []struct{ Entry, Refused string }
+			Dropped []struct{ Entry, Refused string }
 			Entries []string
 		} `json:"local_launches"`
 	}
@@ -294,12 +306,12 @@ func refusedLocally(t *testing.T, allowed, want string) {
 		t.Fatal(err)
 	}
 	ll := st.LocalLaunches
-	if ll.Env != "LLM_SCHEDULER_LOCAL_ENGINES" || len(ll.Entries) != 1 || !strings.HasPrefix(ll.Entries[0], "toy@b1=sha256:") ||
-		(allowed == "" || allowed == "toy@*") != !ll.On {
+	if ll.Env != "LLM_SCHEDULER_LOCAL_ENGINES" || len(ll.Entries) != 1 || !strings.HasPrefix(ll.Entries[0], "toy/b1@sha256:") || ll.On || len(ll.Allowed) != 0 {
 		t.Fatalf("status local_launches %+v", ll)
 	}
-	if ll.On && (len(ll.Allowed) != 1 || ll.Allowed[0].Entry != allowed || ll.Allowed[0].Refused == "") {
-		t.Fatalf("status allowed %+v", ll.Allowed)
+	if wellFormed := strings.Contains(allowed, "@"); wellFormed != (len(ll.Dropped) == 1) ||
+		wellFormed && (ll.Dropped[0].Entry != allowed || !strings.HasPrefix(ll.Dropped[0].Refused, "dropped at start: ")) {
+		t.Fatalf("status dropped %+v", ll.Dropped)
 	}
 	if got := c.runningModels(); len(got) != 0 {
 		t.Fatalf("running %v", got)
@@ -411,4 +423,73 @@ func llamaChildren(t *testing.T) []int {
 		t.Fatal("no llama-server process found")
 	}
 	return out
+}
+
+// toyArchive is a package archive of toy/<build> with program bytes bin
+// for every platform the cluster uses.
+func toyArchive(t *testing.T, build string, bin []byte) []byte {
+	t.Helper()
+	src := t.TempDir()
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: build,
+		Platforms: map[string]map[string][]byte{scriptPlatform: {toyProgram(): bin}, localPlatform: {toyProgram(): bin}}}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := enginestore.Pack(src, &buf, enginestore.PackOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// No window between the launch-time check and the exec: while a local
+// role of the allowed build is starting (and after, while it runs), its
+// instance is a use of the build, so the store refuses to remove it (and an
+// import under its name is refused while it exists). The build is not
+// active (toy/b2 is), so only the use protects it.
+func TestScriptLocal_NoSwapWhileStarting(t *testing.T) {
+	slow := strings.Replace(serverShapedScript("ps5-b"), `e = engine("toy")`, `e = engine("toy", "b1")`, 1)
+	slow = strings.Replace(slow, `"--peers", addr("w1")]`, `"--peers", addr("w1"), "--start-delay", "4s"]`, 1)
+	other := append(append([]byte(nil), buildToyEngine(t)...), []byte("other bytes")...)
+	c := startLocalClusterWith(t, fmt.Sprintf(localProfiles, slow, serverShapedScript("ps5-c")), "pin", func(st *enginestore.Dir) {
+		src := t.TempDir()
+		if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b2",
+			Platforms: map[string]map[string][]byte{scriptPlatform: {toyProgram(): other}, localPlatform: {toyProgram(): other}}}); err != nil {
+			t.Fatal(err)
+		}
+		b2, err := st.Import(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetActive(b2); err != nil {
+			t.Fatal(err)
+		}
+	})
+	done := make(chan int, 1)
+	go func() { s, _ := c.chat("toy-b", false); done <- s }()
+	c.waitFor("the local role starting", 20*time.Second, func() bool { return strings.Contains(c.stderr.String(), "node=host-1 role=host") })
+	swap := toyArchive(t, "b1", other)
+	for i := 0; i < 3; i++ { // during the start delay
+		if s, body, _ := c.do("DELETE", "/api/engines/toy/b1", ""); s != 409 || !strings.Contains(body, "profile toy-b (instance") {
+			t.Fatalf("delete while starting: %d %s", s, body)
+		}
+		if s, body, _ := c.do("POST", "/api/engines/import", string(swap)); s == 200 || !strings.Contains(body, "holds other content") {
+			t.Fatalf("import over it while starting: %d %s", s, body)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if s := <-done; s != 200 {
+		t.Fatalf("toy-b: %d", s)
+	}
+	if s, body, _ := c.do("DELETE", "/api/engines/toy/b1", ""); s != 409 || !strings.Contains(body, "profile toy-b (instance") {
+		t.Fatalf("delete while it runs: %d %s", s, body)
+	}
+	// unloaded, the build is still a use while a node holds its set (the
+	// worker's node, here): the removal waits for the node too. The swap
+	// once nothing uses it, and its refusal at the next plan by the digest,
+	// is TestLocalLaunch_PinnedBytes (internal/scheduler).
+	c.post("/api/unload", `{"model":"toy-b"}`)
+	c.waitFor("toy-b unloaded", 20*time.Second, func() bool { return len(c.runningModels()) == 0 })
+	if s, body, _ := c.do("DELETE", "/api/engines/toy/b1", ""); s != 409 || strings.Contains(body, "profile toy-b") || !strings.Contains(body, "holds the set") {
+		t.Fatalf("delete once unloaded: %d %s", s, body)
+	}
 }

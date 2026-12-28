@@ -66,25 +66,45 @@ var (
 )
 
 // localEnvDevice are the device-visibility names: which GPUs a runtime
-// shows the process. A role on the scheduler's machine has no device
-// memory (needs.device_mib 0, localRoleRefusal), so it may set one only to
-// the empty value, which hides every device as the base env does; any
-// other value would let it take device memory the machine's budget does
-// not see. Any name ending in _VISIBLE_DEVICES counts too.
-var localEnvDevice = map[string]bool{
-	"CUDA_VISIBLE_DEVICES": true, "HIP_VISIBLE_DEVICES": true, "ROCR_VISIBLE_DEVICES": true,
-	"GPU_DEVICE_ORDINAL": true, "NVIDIA_VISIBLE_DEVICES": true, "ZE_AFFINITY_MASK": true,
-	"ONEAPI_DEVICE_SELECTOR": true, "SYCL_DEVICE_FILTER": true,
+// shows the process. The list is by variable name, not by engine. A role
+// on the scheduler's machine has no device memory (needs.device_mib above
+// 0 is refused there, localRoleRefusal), so it may not make a device
+// visible: any value is refused, and the empty one only where the vendor
+// documents that an empty value hides every device (for some runtimes
+// empty or unset means all devices). Any other name ending in
+// _VISIBLE_DEVICES is refused at any value too.
+var localEnvDevice = map[string]localDeviceVar{
+	"CUDA_VISIBLE_DEVICES":   {true, "NVIDIA CUDA Programming Guide, CUDA Environment Variables, CUDA_VISIBLE_DEVICES: \"If the variable is set to an empty string, no GPU devices are visible.\" (docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html)"},
+	"HIP_VISIBLE_DEVICES":    {false, "no vendor source found that empty hides every device"},
+	"ROCR_VISIBLE_DEVICES":   {false, "no vendor source found that empty hides every device"},
+	"GPU_DEVICE_ORDINAL":     {false, "no vendor source found that empty hides every device"},
+	"NVIDIA_VISIBLE_DEVICES": {false, "container runtime variable; empty and unset differ by runtime version"},
+	"ZE_AFFINITY_MASK":       {false, "no vendor source found that empty hides every device (empty reads as no mask)"},
+	"ONEAPI_DEVICE_SELECTOR": {false, "no vendor source found that empty hides every device"},
+	"SYCL_DEVICE_FILTER":     {false, "no vendor source found that empty hides every device"},
+}
+
+// localDeviceVar is one row of localEnvDevice.
+type localDeviceVar struct {
+	emptyHidesAll bool   // the vendor documents that an empty value shows no device
+	source        string // where that is documented, or why it is not assumed
 }
 
 // localDeviceRefusal says why a role there may not set env k to v ("" when
 // it may).
 func localDeviceRefusal(k, v string) string {
 	u := strings.ToUpper(k)
-	if v == "" || !(localEnvDevice[u] || strings.HasSuffix(u, "_VISIBLE_DEVICES")) {
+	d, listed := localEnvDevice[u]
+	if !listed && !strings.HasSuffix(u, "_VISIBLE_DEVICES") {
 		return ""
 	}
-	return fmt.Sprintf("env %s: a role on the scheduler's machine has no device memory (needs.device_mib 0), so it may not make a device visible; leave it unset or empty", k)
+	if v == "" && d.emptyHidesAll {
+		return ""
+	}
+	if v == "" {
+		return fmt.Sprintf("env %s: a role on the scheduler's machine has no device memory (needs.device_mib 0), and an empty %s is not documented to hide every device; leave it unset", k, k)
+	}
+	return fmt.Sprintf("env %s: a role on the scheduler's machine has no device memory (needs.device_mib 0), so it may not make a device visible; leave it unset", k)
 }
 
 // localEnvSuffixRE: a name ending in PATH, LIB, LIBS, DIR or DIRS or holding
@@ -102,7 +122,8 @@ var localEnvPromptRE = regexp.MustCompile(`^PS[0-9]$`)
 // the scheduler's environment is inherited, so neither its settings nor
 // anything an operator put there reaches a role. CUDA_VISIBLE_DEVICES is
 // empty because a role there has no device memory (needs.device_mib 0);
-// a script may set it only to the empty value (localDeviceRefusal).
+// a script may set it only to the empty value (localDeviceRefusal, by
+// the vendor's documentation).
 func localBaseEnv() []string {
 	return []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",

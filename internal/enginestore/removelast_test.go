@@ -248,3 +248,40 @@ func TestRemoveBuild_AnUnlistedFolderIsNotTheLast(t *testing.T) {
 		t.Fatal("the folder is still there")
 	}
 }
+
+// An engine's last build takes its labels with it: RemoveBuild's last-build
+// path drops the label file and the engine's then empty .labels folder, and
+// the same bytes imported again under the same name (so the same
+// BuildDigest, which a left-behind file would still match) get no labels.
+func TestRemoveBuild_TheLastBuildTakesItsLabels(t *testing.T) {
+	d := Open(t.TempDir())
+	ref, err := d.Import(programPkg(t, "alpha", "b1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.EditLabels(ref, LabelEdit{Add: []string{"stable"}, Note: strp("good")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.labelsPath(ref)); err != nil {
+		t.Fatalf("no label file to start with: %v", err)
+	}
+	if _, removedActive, err := d.RemoveBuild(ref, func(Ref, bool) []string { return nil }); err != nil || !removedActive {
+		t.Fatalf("RemoveBuild: %v %v", removedActive, err)
+	}
+	if _, err := os.Stat(d.labelsPath(ref)); !os.IsNotExist(err) {
+		t.Fatalf("the label file outlived the engine's last build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(d.labelsPath(ref))); !os.IsNotExist(err) {
+		t.Fatalf("the engine's .labels folder is left: %v", err)
+	}
+	ref2, err := d.Import(programPkg(t, "alpha", "b1"))
+	if err != nil || ref2 != ref {
+		t.Fatalf("re-import: %v %v", ref2, err)
+	}
+	if l := d.Labels(ref2); len(l.Tags) != 0 || l.Note != "" {
+		t.Fatalf("the re-imported build has the old labels: %+v", l)
+	}
+	if d2 := Open(d.root); len(d2.Labels(ref2).Tags) != 0 {
+		t.Fatal("a reopened store finds the old labels")
+	}
+}

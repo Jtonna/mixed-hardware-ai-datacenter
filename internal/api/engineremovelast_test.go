@@ -353,3 +353,43 @@ func TestEngineDelete_LastBuildBesideABrokenFolder(t *testing.T) {
 		t.Fatalf("audit: %s", s)
 	}
 }
+
+// The labels go with an engine's last build, and the audit keeps them: the
+// delete entry's before carries the build's tags and note, and the engine
+// imported again under that name shows none.
+func TestEngineDelete_LastBuildAuditsItsLabels(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	arc := packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1"))
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("PATCH", "/api/engines/gamma/v1", `{"add":["stable","canary"],"note":"good on every node"}`, nil); st != 200 {
+		t.Fatalf("label: %d %v", st, m)
+	}
+	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+	if st != 200 || m["engine_removed"] != true {
+		t.Fatalf("delete: %d %v", st, m)
+	}
+	_, a := e.cdo("GET", "/api/audit?section=engines&action=delete&limit=10", "", nil)
+	entries, _ := a["entries"].([]any)
+	if len(entries) != 1 {
+		t.Fatalf("audit: %v", a)
+	}
+	entry, _ := entries[0].(map[string]any)
+	before, _ := entry["before"].(map[string]any)
+	if engToJSON(before["tags"]) != `["canary","stable"]` || before["note"] != "good on every node" {
+		t.Fatalf("the delete entry's before: %v", entry["before"])
+	}
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 201 {
+		t.Fatalf("re-import: %d %v", st, m)
+	}
+	_, b := e.cdo("GET", "/api/engines/gamma/v1", "", nil)
+	if tags := engToJSON(b["tags"]); tags != `[]` || b["note"] != nil && b["note"] != "" {
+		t.Fatalf("the re-imported build has the old labels: %v", b)
+	}
+}

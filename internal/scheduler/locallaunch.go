@@ -534,7 +534,7 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 			return r.Argv, nil
 		},
 		Environ:   localBaseEnv(),
-		BuildEnv:  func(int) ([]string, error) { return rendered.Env, nil },
+		BuildEnv:  func(int) ([]string, error) { return append(rendered.Env, programLibraryPath(rendered.Program)), nil },
 		AfterExit: func() { os.Remove(kf); ended() },
 		MaskLine:  mask,
 		RunAs:     l.startRunAs(),
@@ -546,6 +546,15 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		return nil, errors.New(mask(err.Error()))
 	}
 	return ch, nil
+}
+
+// programLibraryPath is the one LD_LIBRARY_PATH a role gets, set by core
+// (a role's own env may not set it, localEnvRefusal): the program's own
+// folder, inside the pinned build, so a packaged program finds the
+// libraries next to it (llama-server's libllama-server-impl.so and
+// libggml*.so) and nothing outside the build.
+func programLibraryPath(prog string) string {
+	return "LD_LIBRARY_PATH=" + filepath.Dir(prog)
 }
 
 // shareProgram opens the build folder of g's program to the roles' group

@@ -90,6 +90,9 @@ func TestProbeAsync_PlanNeverStartsHelpersARequestAsksOnce(t *testing.T) {
 			t.Fatalf("cached: %q %q %v", out, pending, err)
 		}
 	}
+	if _, ok := takeWanted(t, s); ok || s.async.isRunning(w.key) {
+		t.Fatal("a cached answer started helpers") // when-parity: cached, no helper started
+	}
 }
 
 // A refusal of the core is answered as pending, with its reason, until it

@@ -85,6 +85,9 @@ const LocalDocs = `docs/script-profiles.md, "Roles on the scheduler's machine"`
 // for it are only ever run here.
 func DefaultLocalPlatform() string { return "scheduler-" + DefaultToolsPlatform() }
 
+// localGeteuid is os.Geteuid (a test sets another).
+var localGeteuid = os.Geteuid
+
 // LocalLaunch starts a script plan's serving role on the scheduler's
 // machine (Options.Local).
 type LocalLaunch struct {
@@ -111,6 +114,11 @@ type LocalLaunch struct {
 	// scheduler's own; kind llama children are not affected): their key
 	// files are given to it, KeyDir is only traversable (0711).
 	RunAs *instance.Credential
+	// rootAsRoot lets a root scheduler without RunAs start roles as root,
+	// as this package's tests do (run as root in a container, with test
+	// folders the roles' user could not reach). Nothing outside the
+	// package can set it: there StartGeneric refuses that combination.
+	rootAsRoot bool
 	// Helper is the probe helper's command line roles start through on
 	// Linux (nil: /proc/self/exe ProbeHelperArg, the scheduler binary;
 	// localharden_linux.go). Tests set it.
@@ -543,6 +551,10 @@ func (l *LocalLaunch) StartGeneric(ctx context.Context, spec GenericLaunchSpec) 
 	}
 	if l.Launcher == nil || l.KeyDir == "" {
 		return nil, fmt.Errorf("%s: this scheduler cannot start roles on its own machine", ReasonNotCapable)
+	}
+	if l.RunAs == nil && localGeteuid() == 0 && !l.rootAsRoot {
+		// no helper on that path (wrap): no drop, no no_new_privs, no limits
+		return nil, fmt.Errorf("%s: the scheduler runs as root with no user for its roles, so a role would run as root", ReasonNotCapable)
 	}
 	if err := ctx.Err(); err != nil { // the load was given up before anything was written
 		return nil, err

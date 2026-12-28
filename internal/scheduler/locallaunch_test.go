@@ -78,6 +78,7 @@ func newLocalLaunchIn(t *testing.T, st enginestore.Store, dir string) *LocalLaun
 			return p, err == nil && !strings.Contains(rel, "..")
 		},
 		KeyDir: filepath.Join(dir, "local-launch")}
+	l.rootAsRoot = true // run as root in a container, the tests start roles as root unless they set RunAs
 	if e, ok := LocalEntry(st, localRef, localTestPlatform); ok {
 		_, l.Allowed[localRef], _ = strings.Cut(e, "@")
 	}

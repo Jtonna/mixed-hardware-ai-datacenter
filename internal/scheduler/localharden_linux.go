@@ -67,9 +67,9 @@ func (l *LocalLaunch) helperSpec(mode string) probeHelperSpec {
 // wrap starts the role's argv through the helper, in dir (its platform
 // folder), with env as its whole environment. The roles' user comes from
 // the spec, so StartSpec.RunAs stays unset. nil (no helper) only for a
-// scheduler running as root without RunAs, which cmd/llm-scheduler never
-// configures (as root it always sets RunAs): the helper refuses to run a
-// program as root.
+// scheduler running as root without RunAs, which StartGeneric refuses
+// outside this package's tests (cmd/llm-scheduler always sets RunAs as
+// root).
 func (l *LocalLaunch) wrap(dir string) func(argv, env []string) (instance.Wrapped, error) {
 	if l.RunAs == nil && os.Geteuid() == 0 {
 		return nil

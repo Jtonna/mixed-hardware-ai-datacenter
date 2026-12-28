@@ -823,6 +823,13 @@ The scheduler forwards a client's request to llama-server with most of its heade
 - **Set by the scheduler**: `X-Forwarded-For` (the address of the connection the request came from: behind a published Docker port that is the bridge gateway, not the client), `X-Forwarded-Host` (the host name the client used) and `X-Forwarded-Proto`; and, for a server hosted on a zone, `Authorization: Bearer <launch key>`.
 - **Passed on as sent**, including ones a person might take for identifying: `User-Agent`, `Origin`, `Referer`, `X-Real-Ip`, `Via`, `X-Client-Ip`, `True-Client-Ip`, `Cf-Connecting-Ip`, `X-Request-Id`, `Accept-Language`, and any other header the client adds. llama-server does not log request headers; a `command` profile's server might.
 
+### Bodies passed through as they arrive
+
+Two kinds of request have their body passed on to the model server as it arrives, never buffered whole: `/upstream/{model}` with a body, and a multipart upload to `/v1/...` (past the part that names the model). The answer may start before the client has sent all of it (`internal/proxy/fullduplex.go`, issue #50). Every answer to such a request carries `Connection: close`, set before anything is written, and the scheduler closes the connection after it: a connection that carried such a body is never used for another request, because a body that ended early (the forward failed, a malformed chunk) could otherwise leave bytes that are read as the next request (`internal/api/fullduplex.go`).
+
+- **The cost:** a client opens a new connection for its next request after such a request (one TCP handshake on the LAN; Potluck serves plain HTTP). A client that pipelines its next request behind such a body can lose the end of the answer, because the close resets a connection with unread bytes on it; HTTP clients wait for the answer before reusing a connection.
+- **Not affected:** JSON routes (the body is read whole and replayed) and requests with no body keep their connection (keep-alive). HTTP/2 is not served, and nothing is set for an HTTP/2 request (the code checks `r.ProtoMajor`).
+
 ### AI agents (MCP)
 
 The MCP server is at `http://<host>:3122/mcp` (Streamable HTTP). Each tool runs the REST request of the same name, with the same audit trail (source `mcp`). Give every agent its own access key (web UI, MCP page, "New key"); the key is shown once, with the settings to paste:

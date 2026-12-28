@@ -114,12 +114,29 @@ profiles:
 - **Cluster settings.** Set the `CL` table at the top of the script to the
   live settings of the same names. Every twin made from that copy shares
   them.
-- **The active build.** `load("@llama//llama.star", ...)` reads the
-  library from the llama engine's *active* build, whatever `build` the
-  twin pins for its programs. So llama needs an active build (`engine
-  activate llama <build>`; this changes nothing for `kind: llama`
-  profiles). With one llama build in the store, the library and the
-  programs come from the same package.
+- **The active build: library and programs can come from different
+  builds.** In a script that pins build B while build A is llama's active
+  build:
+  - the **programs** are B's. `engine("llama", build = "B")` returns B, and
+    each role records that engine's build (`internal/script/builtins.go:432`),
+    so the nodes fetch and run B's `llama-server`;
+  - the **library** is A's. `load("@llama//llama.star", ...)` always reads
+    the file from the active build (`internal/script/runtime.go:283`, which
+    asks for the engine with no build), whatever the script pins;
+  - with **no active build**, the load fails (`no engine "llama"`,
+    `runtime.go:285`), so a twin cannot plan until `engine activate llama
+    <build>` has been run once.
+
+  Activating a llama build changes nothing for `kind: llama` profiles: they
+  never use the store. For script profiles it decides the library of every
+  script that loads `@llama//`, and the build of every `engine("llama")`
+  call that names no build.
+
+  When you compare a twin against its `kind: llama` profile, keep exactly
+  one llama build in the store and make it active, or make the twin's
+  pinned build the active one. Then the library and the programs come from
+  the same package. Activating another build changes the library of every
+  twin at its next plan, even of twins that pin their programs.
 - **Refusals.** The script never evicts. It refuses the load, with the
   reason, when the node is unknown, cannot run the build, holds another of
   Potluck's instances, or lacks room now. An unknown option or a gap in the

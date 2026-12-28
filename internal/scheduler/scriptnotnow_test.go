@@ -355,3 +355,49 @@ func TestScriptNotNow_PlanReport(t *testing.T) {
 		t.Fatalf("paused: %s %q", r.Action, r.Reason)
 	}
 }
+
+// registeringView registers d (its agent comes back, under the pool lock)
+// at the moment the known machines are read: the old order (nodes first,
+// known machines later in the step) then sees d in neither list.
+type registeringView struct {
+	*knownView
+	register func()
+}
+
+func (v *registeringView) KnownAbsent() []KnownAbsentNode {
+	if f := v.register; f != nil {
+		v.register = nil
+		f()
+	}
+	return v.knownView.KnownAbsent()
+}
+
+// A known machine that registers between the step's two reads is in both
+// lists (the view wins), never in neither: the request is not refused "no
+// node" and the load starts.
+func TestScriptNotNow_RegisterBetweenTheReads(t *testing.T) {
+	h, sv := scriptHarness(t)
+	d, _ := h.view.get("d")
+	df := sv.facts["d"]
+	h.view.remove("d")
+	delete(sv.facts, "d")
+	kv := &knownView{scriptView: sv, absent: []KnownAbsentNode{{ID: "d", Name: "d"}}}
+	rv := &registeringView{knownView: kv}
+	h.c.view = rv
+	h.viewChanged()
+	h.scripted("s", pinnedScript)
+	rv.register = func() {
+		kv.absent = nil
+		sv.facts["d"] = df
+		h.view.mu.Lock()
+		h.view.nodes["d"] = d
+		h.view.mu.Unlock()
+	}
+	w := h.request("s")
+	if a, ok := h.peek(w); ok && a.err != nil {
+		t.Fatalf("refused: %v", a.err)
+	}
+	if !launchedOn(h, "d") {
+		t.Fatalf("no launch on d\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+}

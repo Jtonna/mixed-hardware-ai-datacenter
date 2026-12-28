@@ -117,11 +117,7 @@ func (c *schedCore) scriptNodeState(id core.NodeID) (why string, final, gone boo
 // knownAbsent finds id among the machines of the previous run not
 // registered again.
 func (c *schedCore) knownAbsent(id core.NodeID) (KnownAbsentNode, bool) {
-	kv, _ := c.view.(KnownAbsentView)
-	if kv == nil {
-		return KnownAbsentNode{}, false
-	}
-	for _, k := range kv.KnownAbsent() {
+	for _, k := range c.absent {
 		if k.ID == id {
 			return k, true
 		}
@@ -156,12 +152,10 @@ func (c *schedCore) scriptNotNowNodes() []script.NodeFacts {
 		}
 		out = append(out, script.NodeFacts{ID: string(id), Name: name, NotNow: why})
 	}
-	if kv, _ := c.view.(KnownAbsentView); kv != nil {
-		for _, k := range kv.KnownAbsent() {
-			if _, ok := c.node(k.ID); !ok {
-				why, _, _ := c.scriptNodeState(k.ID)
-				out = append(out, script.NodeFacts{ID: string(k.ID), Name: k.Name, NotNow: why})
-			}
+	for _, k := range c.absent {
+		if _, ok := c.node(k.ID); !ok {
+			why, _, _ := c.scriptNodeState(k.ID)
+			out = append(out, script.NodeFacts{ID: string(k.ID), Name: k.Name, NotNow: why})
 		}
 	}
 	return out
@@ -254,11 +248,9 @@ func (c *schedCore) trackScriptGone(reconnected bool) {
 				gone[id] = true
 			}
 		}
-		if kv, _ := c.view.(KnownAbsentView); kv != nil {
-			for _, k := range kv.KnownAbsent() {
-				if _, ok := c.raw[k.ID]; !ok {
-					gone[k.ID] = true
-				}
+		for _, k := range c.absent {
+			if _, ok := c.raw[k.ID]; !ok {
+				gone[k.ID] = true
 			}
 		}
 	}

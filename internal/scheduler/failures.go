@@ -57,6 +57,13 @@ func (c *schedCore) startBackoff(profile string) {
 // refreshView reads the node view for this step and runs the node-loss
 // bookkeeping of design 8.4.
 func (c *schedCore) refreshView() {
+	// The known machines not registered again are read BEFORE the nodes: a
+	// machine that registers between the two reads is then in both lists
+	// (the view wins), never in neither (scriptnotnow.go).
+	c.absent = nil
+	if kv, ok := c.view.(KnownAbsentView); ok {
+		c.absent = kv.KnownAbsent()
+	}
 	raw := map[core.NodeID]core.Node{}
 	for _, n := range c.view.Nodes() {
 		raw[n.ID] = n

@@ -518,6 +518,7 @@ type schedCore struct {
 	unplacedMsg    map[core.NodeID]string        // the message of that reason (NodeGateDetail), when it has one
 	forcedGone     map[string]time.Time          // force_nodes name -> when it was first seen absent or offline in a live view
 	scriptGone     map[core.NodeID]time.Time     // remote node or known machine -> when it was first seen absent or offline in a live view (scriptnotnow.go)
+	absent         []KnownAbsentNode             // KnownAbsentView, read with the view this step, before its nodes
 	health         map[core.NodeID]*workerHealth // worker health (workerhealth.go)
 	probeGen       uint64
 	recov          map[core.NodeID]*recoveryNode // recovery requests (recovery.go)

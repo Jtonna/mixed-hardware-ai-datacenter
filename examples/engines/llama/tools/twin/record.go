@@ -102,30 +102,7 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
-		switch {
-		case co.Argv == "equal" && slices.Contains(co.NotExposed, gapWorkers):
-			tool("argv", "not exposed", "the host's argv is equal; "+gapWorkers+": capture the nodes")
-		case co.Argv == "equal":
-			tool("argv", "pass", fmt.Sprintf("byte-identical apart from %d allowed difference(s)", len(co.Allowed)))
-		default:
-			tool("argv", "fail", strings.Join(co.Differences, "; "))
-		}
-		switch co.Env {
-		case "equal":
-			tool("env", "pass", "every role's environment equal in the node captures")
-		case "not exposed":
-			tool("env", "not exposed", gapEnv)
-		default:
-			tool("env", "fail", "the environments differ")
-		}
-		switch co.Programs {
-		case "equal":
-			tool("programs", "pass", "every role's program and library sha256 equal in the node captures")
-		case "not measured":
-			tool("programs", "not measured", "no node capture hashed every program and library")
-		default:
-			tool("programs", "fail", "a program or library sha256 differs")
-		}
+		compareProofs(co, tool)
 	}
 	if in.AskA != "" || in.AskB != "" {
 		var a, b AskOut
@@ -164,6 +141,48 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		r.Pass = r.Pass && r.Proofs[n].Status == "pass"
 	}
 	return r, nil
+}
+
+// compareProofs turns a compare answer into the argv, env and programs
+// proofs. Only an answer without differences can pass any of them: missing
+// or extra roles, a node or role mismatch, another program or another
+// capture source fail all three, since the parts compare did measure may
+// then belong to other processes.
+func compareProofs(co CompareOut, tool func(name, status, ev string)) {
+	if co.Result != "equal" && co.Result != "incomplete" {
+		ev := strings.Join(co.Differences, "; ")
+		if co.Result != "differ" {
+			ev = fmt.Sprintf("compare's result is %q, not equal or incomplete", co.Result)
+		}
+		for _, n := range []string{"argv", "env", "programs"} {
+			tool(n, "fail", ev)
+		}
+		return
+	}
+	switch {
+	case co.Argv != "equal" || co.Program != "equal":
+		tool("argv", "fail", strings.Join(co.Differences, "; "))
+	case slices.Contains(co.NotExposed, gapWorkers):
+		tool("argv", "not exposed", "the host's argv is equal; "+gapWorkers+": capture the nodes")
+	default:
+		tool("argv", "pass", fmt.Sprintf("byte-identical apart from %d allowed difference(s)", len(co.Allowed)))
+	}
+	switch co.Env {
+	case "equal":
+		tool("env", "pass", "every role's environment equal in the node captures")
+	case "not exposed":
+		tool("env", "not exposed", gapEnv)
+	default:
+		tool("env", "fail", "the environments differ")
+	}
+	switch co.Programs {
+	case "equal":
+		tool("programs", "pass", "every role's program and library sha256 equal in the node captures")
+	case "not measured":
+		tool("programs", "not measured", "no node capture hashed every program and library")
+	default:
+		tool("programs", "fail", "a program or library sha256 differs")
+	}
 }
 
 // memoryProof: the twin's peak (B) against Go's (A): the medians within

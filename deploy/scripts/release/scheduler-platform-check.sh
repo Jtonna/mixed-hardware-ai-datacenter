@@ -37,6 +37,15 @@
 # ldd runs in the image under the role's environment (env -i, LD_LIBRARY_PATH =
 # the server's folder), so what it resolves is what a local role resolves.
 #
+# Containers: each run makes a run id (12 hex, printed as "run id ...") and at
+# most two containers, both named with it and labelled potluck.schedcheck=<run id>:
+#   plk-schedcheck-<run id>-c     docker create of the image (never started; files are copied out)
+#   plk-schedcheck-<run id>-ldd   docker run --rm --network none --memory 256m --memory-swap 256m
+#                                 --pids-limit 64 --cpus 1, running only ldd
+# On every exit (normal, error, INT/TERM/HUP) the trap removes exactly those
+# two names, each only if its label carries this run id. It never removes
+# a container it did not make, e.g. one left by another run.
+#
 # options:
 #   --platform KEY      the scheduler's platform key (default scheduler-linux-x86_64,
 #                       LLM_SCHEDULER_LOCAL_PLATFORM's default)
@@ -67,12 +76,26 @@ ID=$(docker image inspect --format '{{.Id}}' "$IMG" 2>/dev/null) || fail "no ima
 [ -n "$ID" ] || fail "no image $IMG"
 echo "image $IMG id $ID repo digests $(docker image inspect --format '{{json .RepoDigests}}' "$ID" 2>/dev/null)"
 
+RUNID=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+[[ $RUNID =~ ^[0-9a-f]{12}$ ]] || fail "no run id"
+LABEL=potluck.schedcheck=$RUNID
+C=plk-schedcheck-$RUNID-c; L=plk-schedcheck-$RUNID-ldd
+echo "run id $RUNID (containers $C, $L; label $LABEL)"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/sched-platform-check.XXXXXX") || fail "no work folder"
-C=
-# shellcheck disable=SC2317 # run by the EXIT trap
-cleanup() { [ -n "$C" ] && docker rm "$C" >/dev/null 2>&1; rm -rf -- "$WORK"; }
+# cleanup removes this run's two containers by name, each only if its label is this run's.
+# shellcheck disable=SC2317 # run by the traps
+cleanup() {
+  local n
+  for n in "$C" "$L"; do
+    if [ "$(docker container inspect --format '{{index .Config.Labels "potluck.schedcheck"}}' "$n" 2>/dev/null)" = "$RUNID" ]; then
+      docker rm -f "$n" >/dev/null 2>&1
+    fi
+  done
+  rm -rf -- "$WORK"
+}
 trap cleanup EXIT
-C=$(docker create "$ID") || fail "docker create $ID failed"
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+docker create --name "$C" --label "$LABEL" "$ID" >/dev/null || fail "docker create $ID failed"
 DIR=$(dirname -- "$SERVER_BIN")
 docker cp -L "$C:$SERVER_BIN" "$WORK/llama-server" >/dev/null || fail "the image has no $SERVER_BIN"
 sha_of() { sha256sum -- "$1" | awk '{print $1}'; }
@@ -82,7 +105,8 @@ echo "image llama-server $SERVER_BIN sha256 $(sha_of "$WORK/llama-server")"
 # ldd runs with the environment a local role gets (R4: nothing inherited, LD_LIBRARY_PATH
 # only the program's own folder), so a library found only through the image's
 # LD_LIBRARY_PATH (nvidia/cuda images set one) shows as "not found": the platform must carry it.
-LDD=$(docker run --rm --network none --entrypoint env "$ID" -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH="$DIR" ldd "$SERVER_BIN" 2>&1) || case $LDD in
+LDD=$(docker run --rm --name "$L" --label "$LABEL" --network none --memory 256m --memory-swap 256m --pids-limit 64 --cpus 1 \
+  --entrypoint env "$ID" -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LD_LIBRARY_PATH="$DIR" ldd "$SERVER_BIN" 2>&1) || case $LDD in
   *"not a dynamic executable"*) LDD= ; echo "library: none ($SERVER_BIN is static)" ;;
   *) fail "ldd of $SERVER_BIN in the image failed: $LDD" ;;
 esac

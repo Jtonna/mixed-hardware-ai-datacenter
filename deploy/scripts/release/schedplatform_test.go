@@ -17,24 +17,46 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
 
+// schedDocker keeps containers as files $FAKE_DIR/containers/<name>
+// holding their potluck.schedcheck label; rm logs each name it removes.
 const schedDocker = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_DIR/docker.log"
+mkdir -p "$FAKE_DIR/containers"
+label_of() { # --label potluck.schedcheck=<id> among the args
+	l=; while [ $# -gt 0 ]; do [ "$1" = --label ] && l=${2#potluck.schedcheck=}; shift; done; printf %s "$l"
+}
+name_of() { n=; while [ $# -gt 0 ]; do [ "$1" = --name ] && n=$2; shift; done; printf %s "$n"; }
 case "$1" in
 	image)
 		[ -f "$FAKE_DIR/no-image" ] && exit 1
 		case "$*" in *RepoDigests*) echo '[]' ;; *) echo sha256:feedface ;; esac ;;
-	create) echo cid1 ;;
+	create)
+		n=$(name_of "$@"); [ -n "$n" ] || { echo "create without --name" >&2; exit 3; }
+		[ -e "$FAKE_DIR/containers/$n" ] && { echo "name in use" >&2; exit 1; }
+		label_of "$@" > "$FAKE_DIR/containers/$n"; echo cid-$n ;;
 	cp) [ "$2" = -L ] || { echo "docker cp without -L copies a symlink, not the library" >&2; exit 3; }
-		src=${3#cid1:}; [ -f "$FAKE_IMG$src" ] || exit 1; cp "$FAKE_IMG$src" "$4" ;;
-	run) cat "$FAKE_DIR/ldd" ;;
-	rm) touch "$FAKE_DIR/removed" ;;
+		c=${3%%:*}; [ -e "$FAKE_DIR/containers/$c" ] || { echo "no container $c" >&2; exit 1; }
+		src=${3#*:}; [ -f "$FAKE_IMG$src" ] || exit 1; cp "$FAKE_IMG$src" "$4" ;;
+	run)
+		n=$(name_of "$@"); [ -n "$n" ] && label_of "$@" > "$FAKE_DIR/containers/$n"
+		if [ -n "${FAKE_SLOW:-}" ]; then touch "$FAKE_DIR/in-ldd"; sleep "$FAKE_SLOW"; fi
+		cat "$FAKE_DIR/ldd"; rc=$?
+		[ -n "$n" ] && rm -f "$FAKE_DIR/containers/$n" # --rm
+		exit $rc ;;
+	container)
+		[ "$2" = inspect ] || exit 1
+		for n; do :; done; [ -e "$FAKE_DIR/containers/$n" ] || exit 1; cat "$FAKE_DIR/containers/$n"; echo ;;
+	rm) shift; [ "$1" = -f ] && shift
+		for n; do [ -e "$FAKE_DIR/containers/$n" ] || exit 1; rm -f "$FAKE_DIR/containers/$n"; echo "$n" >> "$FAKE_DIR/removed"; done ;;
 esac
 exit 0
 `
@@ -154,24 +176,79 @@ func (f *schedFix) done() {
 		}
 	}
 	f.mu.Unlock()
-	if _, err := os.Stat(filepath.Join(f.fake, "removed")); err != nil {
-		f.t.Error("docker rm of the created container was not run")
+	id := f.runID()
+	own := "plk-schedcheck-" + id + "-c"
+	// Removed: exactly this run's create container (the ldd one removes itself, --rm).
+	if got := f.removed(); len(got) != 1 || got[0] != own {
+		f.t.Errorf("docker rm removed %v, want exactly [%s]", got, own)
+	}
+	if left := f.containers(); len(left) != 0 {
+		for _, n := range left {
+			if strings.Contains(n, id) {
+				f.t.Errorf("container %s of this run left behind", n)
+			}
+		}
 	}
 	if left, _ := os.ReadDir(f.tmp); len(left) != 0 {
 		f.t.Errorf("work folder left: %s", left[0].Name())
 	}
 	log, _ := os.ReadFile(filepath.Join(f.fake, "docker.log"))
+	label := "--label potluck.schedcheck=" + id
 	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 		switch w := strings.Fields(l); w[0] {
-		case "image", "create", "cp", "rm":
+		case "image", "cp", "container":
+		case "rm":
+			if l != "rm -f "+own {
+				f.t.Errorf("docker %s: only rm -f %s is allowed", l, own)
+			}
+		case "create":
+			if !strings.Contains(l, "--name "+own+" ") || !strings.Contains(l, label+" ") {
+				f.t.Errorf("docker create without this run's name and label: %s", l)
+			}
 		case "run":
-			if !strings.Contains(l, "--rm") || !strings.Contains(l, "--network none") || !strings.Contains(l, "ldd") || !strings.Contains(l, "env sha256:feedface -i ") {
-				f.t.Errorf("docker run is not a --rm --network none ldd under env -i: %s", l)
+			for _, flag := range []string{"--rm", "--name plk-schedcheck-" + id + "-ldd", label, "--network none",
+				"--memory 256m", "--memory-swap 256m", "--pids-limit 64", "--cpus 1", "--entrypoint env sha256:feedface -i ", " ldd "} {
+				if !strings.Contains(l, flag) {
+					f.t.Errorf("docker run lacks %q: %s", flag, l)
+				}
 			}
 		default:
 			f.t.Errorf("docker %s: the check only reads", w[0])
 		}
 	}
+}
+
+var runIDRe = regexp.MustCompile(`(?m)^run id ([0-9a-f]{12}) `)
+
+// runID is the run id the script printed.
+func (f *schedFix) runID() string {
+	f.t.Helper()
+	m := runIDRe.FindStringSubmatch(f.out)
+	if m == nil {
+		f.t.Fatalf("no run id in the output:\n%s", f.out)
+	}
+	return m[1]
+}
+
+func (f *schedFix) removed() []string {
+	b, _ := os.ReadFile(filepath.Join(f.fake, "removed"))
+	return strings.Fields(string(b))
+}
+
+func (f *schedFix) containers() []string {
+	es, _ := os.ReadDir(filepath.Join(f.fake, "containers"))
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// leftover is a container another run left: same name form, another run id.
+func (f *schedFix) leftover(id string) string {
+	n := "plk-schedcheck-" + id + "-c"
+	write(f.t, filepath.Join(f.fake, "containers", n), id, 0o644)
+	return n
 }
 
 func (f *schedFix) want(code int, says ...string) {
@@ -258,7 +335,7 @@ func TestSchedulerPlatformCheckOwnLibrary(t *testing.T) {
 // dynamic executable", exit 1) needs no library.
 func TestSchedulerPlatformCheckStatic(t *testing.T) {
 	f := newSchedFix(t)
-	write(t, filepath.Join(f.bin, "docker"), strings.Replace(schedDocker, `run) cat "$FAKE_DIR/ldd" ;;`, `run) echo "	not a dynamic executable"; exit 1 ;;`, 1), 0o755)
+	write(t, filepath.Join(f.bin, "docker"), strings.Replace(schedDocker, `cat "$FAKE_DIR/ldd"; rc=$?`, `echo "	not a dynamic executable"; rc=1`, 1), 0o755)
 	f.build("b", map[string]string{"llama-server": "server v1\n"})
 	f.run("llama/b")
 	f.want(0, "is static", "llama/b: CURRENT", "VERDICT: CURRENT")
@@ -314,5 +391,102 @@ func TestSchedulerPlatformCheckErrors(t *testing.T) {
 		write(t, filepath.Join(f.fake, "no-image"), "", 0o644)
 		f.run("llama/b")
 		f.want(2, "no image llm-scheduler:v1", "VERDICT: ERROR")
+	})
+}
+
+// TestSchedulerPlatformCheckContainers: the check removes only what it made.
+// A leftover of another run id (same name form, its own label) survives a
+// CURRENT run, a STALE run and a failed run; on a failure after docker create
+// the run's own container is still removed.
+func TestSchedulerPlatformCheckContainers(t *testing.T) {
+	t.Run("CURRENT leaves another run's container", func(t *testing.T) {
+		f := newSchedFix(t)
+		other := f.leftover("aaaaaaaaaaaa")
+		f.build("b", map[string]string{"llama-server": "server v1\n"})
+		f.run("llama/b")
+		f.want(0, "VERDICT: CURRENT")
+		f.done()
+		if got := f.containers(); len(got) != 1 || got[0] != other {
+			t.Errorf("containers after the run %v, want only %s", got, other)
+		}
+	})
+	t.Run("STALE leaves another run's container", func(t *testing.T) {
+		f := newSchedFix(t)
+		other := f.leftover("bbbbbbbbbbbb")
+		f.build("b", map[string]string{"llama-server": "server v0\n"})
+		f.run("llama/b")
+		f.want(1, "VERDICT: STALE")
+		f.done()
+		if got := f.containers(); len(got) != 1 || got[0] != other {
+			t.Errorf("containers after the run %v, want only %s", got, other)
+		}
+	})
+	t.Run("error after create removes its own container only", func(t *testing.T) {
+		f := newSchedFix(t)
+		other := f.leftover("cccccccccccc")
+		os.Remove(filepath.Join(f.img, "usr/local/bin/llama-server-rpc"))
+		f.run("llama/b")
+		f.want(2, "the image has no /usr/local/bin/llama-server-rpc", "VERDICT: ERROR")
+		id := f.runID()
+		if got := f.removed(); len(got) != 1 || got[0] != "plk-schedcheck-"+id+"-c" {
+			t.Errorf("removed %v, want only this run's create container", got)
+		}
+		if got := f.containers(); len(got) != 1 || got[0] != other {
+			t.Errorf("containers after the run %v, want only %s", got, other)
+		}
+	})
+	t.Run("two runs get two run ids", func(t *testing.T) {
+		f := newSchedFix(t)
+		f.build("b", map[string]string{"llama-server": "server v1\n"})
+		f.run("llama/b")
+		first := f.runID()
+		f.run("llama/b")
+		if f.runID() == first {
+			t.Errorf("two runs got the same run id %s", first)
+		}
+	})
+	t.Run("TERM during ldd removes its own container", func(t *testing.T) {
+		f := newSchedFix(t)
+		other := f.leftover("eeeeeeeeeeee")
+		f.build("b", map[string]string{"llama-server": "server v1\n"})
+		abs, _ := filepath.Abs("scheduler-platform-check.sh")
+		cmd := exec.Command(f.bash, abs, "llm-scheduler:v1", f.api, "llama/b")
+		cmd.Env = append(os.Environ(), "PATH="+f.bin+":"+os.Getenv("PATH"), "FAKE_DIR="+f.fake, "FAKE_IMG="+f.img, "TMPDIR="+f.tmp, "FAKE_SLOW=2")
+		var out strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			if _, err := os.Stat(filepath.Join(f.fake, "in-ldd")); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				cmd.Process.Kill()
+				t.Fatalf("ldd never started:\n%s", out.String())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cmd.Process.Signal(syscall.SIGTERM)
+		err := cmd.Wait()
+		f.out = out.String()
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 143 {
+			t.Errorf("exit %v, want 143 (TERM)\n%s", err, f.out)
+		}
+		if strings.Contains(f.out, "VERDICT: CURRENT") {
+			t.Errorf("a stopped run said CURRENT:\n%s", f.out)
+		}
+		id := f.runID()
+		if got := f.removed(); len(got) != 1 || got[0] != "plk-schedcheck-"+id+"-c" {
+			t.Errorf("removed %v, want only this run's create container", got)
+		}
+		if got := f.containers(); len(got) != 1 || got[0] != other {
+			t.Errorf("containers after the run %v, want only %s", got, other)
+		}
+		if left, _ := os.ReadDir(f.tmp); len(left) != 0 {
+			t.Errorf("work folder left: %s", left[0].Name())
+		}
 	})
 }

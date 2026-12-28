@@ -11,7 +11,7 @@ import (
 // request_defaults reach its engine with requests_live_timings off (the
 // default here): the setting is the built-in kind: llama rewrite's alone
 // (docs/script-profiles.md, "Request defaults"). Only a stream is
-// rewritten, and a benchmark's request is left as sent. The fake engine
+// rewritten; a benchmark's request gets them too. The fake engine
 // marks its usage event when the request asked for include_usage.
 func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 	script := strings.Replace(toyScript("ps5-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
@@ -34,7 +34,8 @@ func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 	if status != 200 || strings.Contains(body, "fake_include_usage") {
 		t.Errorf("the client's include_usage false was overridden: %d %s", status, body)
 	}
-	// a benchmark's request is left as sent
+	// a benchmark's request gets them too: it measures what every client
+	// of the profile gets
 	req, _ := http.NewRequest("POST", c.url+"/v1/chat/completions", strings.NewReader(stream))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Bench-Run", "run-1")
@@ -44,7 +45,7 @@ func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if code, b := resp.StatusCode, string(raw); code != 200 || strings.Contains(b, "fake_include_usage") {
-		t.Errorf("a benchmark request was rewritten: %d %s", code, b)
+	if code, b := resp.StatusCode, string(raw); code != 200 || !strings.Contains(b, `"fake_include_usage":true`) {
+		t.Errorf("a benchmark request did not get the profile's request default: %d %s", code, b)
 	}
 }

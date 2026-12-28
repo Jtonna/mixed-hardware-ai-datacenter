@@ -247,7 +247,7 @@ return plan(roles, api = "chat",
 - **Only when they apply.** A key is inserted only in these cases:
   - into a JSON object with `"stream": true`;
   - on `/v1/chat/completions` and `/v1/completions`;
-  - not for a benchmark's requests (`X-Bench-Run`), as for the built-in rewrite of a `kind: llama` profile: a benchmark's request is left as sent, so it measures the server as a client sees it (the reason given when `requests_live_timings` came in, 01ab0131).
+  - for a benchmark's requests (`X-Bench-Run`) too: the defaults are part of the profile, so a benchmark measures what every client of the profile gets. (The built-in `kind: llama` rewrite of `requests_live_timings` still leaves a benchmark's request as sent, so it measures the server as a client sees it.) The benchmark's stream reader skips the extra usage event: it is not a token or the first token, and only adds the counts, which a tasks phase then uses for its decode rate when the engine reports no rate.
   - Whatever `requests_live_timings` says. That setting is the built-in `kind: llama` rewrite's alone (`"timings_per_token": true`) and keeps exactly its meaning; a script profile's defaults are part of its plan, so its author decides them. Before this change they went in only while the setting was on ([releases.md](releases.md)).
 - **Families.** Only an `api = "chat"` plan may have request defaults. The images and audio families have no streamed text to report on, and audio bodies are multipart, which is never rewritten.
 - **Byte for byte.** The key goes in right after the opening brace of its object, and every other byte stays. A nested key whose parent is missing gets that parent (`"stream_options":{"include_usage":true}`). A parent that is not an object is left alone.

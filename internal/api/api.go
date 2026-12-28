@@ -585,10 +585,10 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	// measures the server as a client sees it (01ab0131). A script
 	// profile's engine is not a llama server: its request gets its plan's
 	// request_defaults instead, whatever the setting, once the lease says
-	// which instance serves it (below); benchmark requests are left out of
-	// those too.
-	insertable := benchRun == "" && liveTimingsPath(r.URL.Path)
-	if s.conf().RequestsLiveTimings && insertable && !scripted {
+	// which instance serves it (below). Those are part of the profile, so a
+	// benchmark's request gets them too: every client of the profile does.
+	insertable := liveTimingsPath(r.URL.Path)
+	if s.conf().RequestsLiveTimings && benchRun == "" && insertable && !scripted {
 		ex.AddTimingsPerToken()
 	}
 	if !ok {

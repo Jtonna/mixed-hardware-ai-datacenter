@@ -112,8 +112,14 @@ func TestMeasure_EndResultMakesAPlanStale(t *testing.T) {
 	if len(h.generics) != 0 {
 		t.Fatal("launched from a plan made before the end result")
 	}
-	if runHeld(h, 1) != 1 {
+	// The new run was issued while node a was out of the view, so it can
+	// name no node a; when a is back the script decides again (the
+	// left-node wait, scriptLeftWait), and that run places.
+	if runHeld(h, 1) < 1 {
 		t.Fatal("no new run")
+	}
+	if len(h.generics) != 1 {
+		t.Fatalf("%d launches after the new run, want 1", len(h.generics))
 	}
 }
 

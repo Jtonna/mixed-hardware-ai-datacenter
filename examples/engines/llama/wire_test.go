@@ -146,6 +146,7 @@ func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
 	}
 	var got []rec
 	var wantDefaults, wantUsage []byte
+	var r5 r5Fields
 	for _, c := range cases {
 		if c.input == "export" {
 			continue // the golden holds the committed fixtures only
@@ -170,6 +171,7 @@ func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
 		}
 		delete(m, "request_defaults")
 		delete(m, "usage")
+		r5.checkMap(t, c.String(), m) // r5fields_test.go
 		got = append(got, rec{Case: c.String(), Plan: m})
 	}
 	if *updateSingleGolden {

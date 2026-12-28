@@ -14,6 +14,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkjson"
+	"go.starlark.net/starlarkstruct"
 	"go.starlark.net/syntax"
 )
 
@@ -48,9 +49,10 @@ func loadR5Lib(t *testing.T) r5Lib {
 	}
 	pre := starlark.StringDict{"BIND": starlark.String("b"), "PORT": starlark.String("p"), "KEYFILE": starlark.String("k"),
 		"MODELS": starlark.String("m"), "KEY": starlark.String("k"), "ENGINE_DIR": starlark.String("e")}
-	for _, n := range []string{"fail", "role", "addr", "mem", "engine", "probe", "plan"} {
+	for _, n := range []string{"fail", "role", "addr", "mem", "engine", "probe", "plan", "engine_settings"} {
 		pre[n] = stub(n)
 	}
+	pre["files"] = starlarkstruct.FromStringDict(starlark.String("files"), starlark.StringDict{"path": stub("files.path"), "stat": stub("files.stat")})
 	th := &starlark.Thread{Name: "lib"}
 	dialect := &syntax.FileOptions{Set: true, TopLevelControl: true}
 	g, err := starlark.ExecFileOptions(dialect, th, "@llama//llama.star", src, pre)

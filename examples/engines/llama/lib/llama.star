@@ -175,7 +175,12 @@ def hosted_args(fleet, prof, cl, pl, model, n_layer = 0):
 # The cluster settings the Go path refuses below zero (config validateDefaults:
 # "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
 # have no rule beyond their type.
-NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device"]
+NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
+                "fill_reserve_kib_per_token"]
+
+# The upper bounds of validateDefaults ("defaults: <key>: must be at most
+# <n>, got <v>").
+AT_MOST = {"fill_reserve_kib_per_token": 1024}
 
 def cluster_settings(defaults):
     """The cluster settings a script uses: for each key of defaults (the
@@ -183,7 +188,8 @@ def cluster_settings(defaults):
     has the key, else the default. A value of the wrong type fails (a bool
     for a bool, a whole number for an int, a string for a string), and so
     does a value the Go settings refuse (a negative value of a key in
-    NOT_NEGATIVE: --cache-ram -1 would mean no limit). Keys of
+    NOT_NEGATIVE: --cache-ram -1 would mean no limit; one above its bound
+    in AT_MOST). Keys of
     engine_settings("llama") that defaults lacks are left alone: other
     scripts may use them."""
     es = engine_settings("llama")
@@ -197,6 +203,8 @@ def cluster_settings(defaults):
             fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
         if k in NOT_NEGATIVE and v < 0:
             fail("engine_settings llama %s: must not be negative, got %d" % (k, v))
+        if k in AT_MOST and v > AT_MOST[k]:
+            fail("engine_settings llama %s: must be at most %d, got %d" % (k, AT_MOST[k], v))
         out[k] = v
     return out
 

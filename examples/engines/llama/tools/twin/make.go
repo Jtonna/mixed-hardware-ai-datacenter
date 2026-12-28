@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -35,12 +36,6 @@ var (
 		"display_name": true, "kind": true, "engine": true, "generated": true}
 )
 
-// clKeys are the CL table of single.star and split.star, in the files'
-// order. When engine settings (step R3) reach scripts, the scripts read
-// them and this copy goes.
-var clKeys = []string{"node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
-	"host_no_mmap", "worker_model_dir", "host_device_first"}
-
 // TwinResult is what make says about one profile.
 type TwinResult struct {
 	Profile string         `json:"profile"`
@@ -65,12 +60,105 @@ type MakeIn struct {
 	NLayer   int64 // --n-layer (-1: none)
 }
 
+// placement is how a kind: llama profile is placed, and which script twins
+// it: single.star (one node hosting itself), split.star (a forced split
+// hosted on its first node) or server_hosted.star (host: server, the
+// forced nodes as rpc-server workers).
+type placement struct {
+	file    string // the script's file name
+	script  string // its source
+	server  bool   // llama-server on the scheduler's machine
+	nodes   []string
+	weights []int64 // tensor_split; nil for one node
+	total   int64
+	// goTimeout: the script computes Go's load timeout itself when
+	// ready_timeout_s is left out (load_timeout_s, link_mbs)
+	goTimeout bool
+}
+
+// placementOf is p's placement, or the refusal that says why no script
+// twins it yet.
+func placementOf(p map[string]any) (placement, error) {
+	var pl placement
+	for _, f := range list(p["force_nodes"]) {
+		pl.nodes = append(pl.nodes, str(f))
+	}
+	n := len(pl.nodes)
+	if n == 0 {
+		return pl, refuse("no force_nodes: an automatic placement is chosen at load time by the placer; it waits for library placement (step R7)")
+	}
+	switch h := str(p["host"]); {
+	case h == "server":
+		pl.file, pl.script, pl.server, pl.goTimeout = "server_hosted.star", profiles.ServerHosted, true, true
+	case h == "node" && n == 1:
+		pl.file, pl.script = "single.star", profiles.Single
+	case h == "node":
+		pl.file, pl.script = "split.star", profiles.Split
+	case n > 1:
+		return pl, refuse("host %q (empty: chosen at load time): Go chooses the host among the forced nodes (hostauto.go chooseHostAs) from figures no script can see yet: each node's memory rows when IT hosts (the projection of that order and the measured peaks), host RAM on a discrete GPU, and the fallback hosts; the twin would fix one choice", h)
+	default:
+		return pl, refuse("host %q: single.star hosts on the named node only (host: node)", h)
+	}
+	ts := list(p["tensor_split"])
+	switch {
+	case n == 1 && len(ts) > 0:
+		return pl, refuse("tensor_split on a one-node profile")
+	case n > 1 && len(ts) != n:
+		return pl, refuse("tensor_split has %d weights for %d forced nodes: without one weight per node Go splits by budgets or the steady split, live state a twin cannot copy (step R7)", len(ts), n)
+	}
+	for i, w := range ts {
+		v, ok := num(w)
+		if !ok || v < 0 {
+			return pl, refuse("tensor_split[%d] %v is not a whole number of 0 or more", i, w)
+		}
+		pl.weights, pl.total = append(pl.weights, v), pl.total+v
+	}
+	if n > 1 && pl.total <= 0 {
+		return pl, refuse("tensor_split adds up to 0")
+	}
+	return pl, nil
+}
+
+// checkGoPlan refuses a Go plan the twin cannot copy: one that does not
+// start, evicts, places other nodes or in another order, hosts elsewhere,
+// or splits other than the weights say.
+func checkGoPlan(plan map[string]any, pl placement) error {
+	if a := str(plan["action"]); a != "start" {
+		return refuse("the Go plan says %q, not start: make the twin while the profile could start (%s)", a, str(plan["reason"]))
+	}
+	if v := list(plan["victims"]); len(v) > 0 {
+		return refuse("the Go plan evicts %d instance(s): make the twin on an idle node", len(v))
+	}
+	pls := list(plan["placement"])
+	var placed []string
+	for _, n := range pls {
+		placed = append(placed, str(obj(n)["id"]))
+		if obj(n)["local"] == true {
+			return refuse("the Go plan places layers on the scheduler's machine (local_device): a script role there takes no device memory")
+		}
+	}
+	host, where := pl.nodes[0], "hosted on the first"
+	if pl.server {
+		host, where = "", "hosted on the scheduler's machine"
+		if h := str(plan["host"]); h != "server" {
+			return refuse("the Go plan hosts on %q, not the scheduler's machine", h)
+		}
+	}
+	if strings.Join(placed, "\x00") != strings.Join(pl.nodes, "\x00") || str(plan["host_node"]) != host {
+		return refuse("the Go plan does not place the profile on its forced nodes in order, %s (placement %v, host %s)", where, placed, str(plan["host_node"]))
+	}
+	for i, w := range pl.weights {
+		if sh, ok := fnum(obj(pls[i])["share"]); ok && math.Abs(sh-float64(w)/float64(pl.total)) > 1e-9 {
+			return refuse("the Go plan gives %s a share of %v, tensor_split gives %d/%d", pl.nodes[i], sh, w, pl.total)
+		}
+	}
+	return nil
+}
+
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
-// of p and the settings in force: single.star for a profile forced to one
-// node, split.star for a forced split hosted on its first node.
-func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[string]any, []string, error) {
+// of p, the settings in force and the configuration's engine_settings.
+func twinBody(name string, p, plan, settings, engineSettings map[string]any, in MakeIn) (map[string]any, []string, error) {
 	var notes []string
-	build, timeoutS := in.Build, in.TimeoutS
 	if k := str(p["kind"]); k != "" && k != "llama" {
 		return nil, nil, refuse("kind %s: only a kind: llama profile has a twin", k)
 	}
@@ -87,109 +175,32 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !carried[k] && !notCarried[k] {
-			return nil, nil, refuse("setting %s cannot be expressed by single.star or split.star", k)
+			return nil, nil, refuse("setting %s cannot be expressed by the twin scripts", k)
 		}
 	}
-	fn := list(p["force_nodes"])
-	if len(fn) == 0 {
-		return nil, nil, refuse("no force_nodes: an automatic placement is chosen at load time by the placer; it waits for library placement (step R7)")
+	pl, err := placementOf(p)
+	if err != nil {
+		return nil, nil, err
 	}
-	split := len(fn) > 1
-	switch h := str(p["host"]); {
-	case h == "node":
-	case h == "server":
-		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, which no script role can use yet (step R4)")
-	case split:
-		return nil, nil, refuse("host %q (empty: chosen at load time): Go chooses the host among the forced nodes (hostauto.go chooseHostAs) from figures no script can see yet: each node's memory rows when IT hosts (the projection of that order and the measured peaks), host RAM on a discrete GPU, and the fallback hosts; the twin would fix one choice", h)
-	default:
-		return nil, nil, refuse("host %q: single.star hosts on the named node only (host: node)", h)
-	}
-	ts := list(p["tensor_split"])
-	if split && len(ts) != len(fn) {
-		return nil, nil, refuse("tensor_split has %d weights for %d forced nodes: without one weight per node Go splits by budgets or the steady split, live state a twin cannot copy (step R7)", len(ts), len(fn))
-	}
-	if !split && len(ts) > 0 {
-		return nil, nil, refuse("tensor_split on a one-node profile")
-	}
-	node := str(fn[0])
-	var nodes []string
-	for _, f := range fn {
-		nodes = append(nodes, str(f))
-	}
-
-	// the Go plan: the forced nodes in order, no eviction, the figures copied
-	if a := str(plan["action"]); a != "start" {
-		return nil, nil, refuse("the Go plan says %q, not start: make the twin while the profile could start (%s)", a, str(plan["reason"]))
-	}
-	if v := list(plan["victims"]); len(v) > 0 {
-		return nil, nil, refuse("the Go plan evicts %d instance(s): make the twin on an idle node", len(v))
-	}
-	pls := list(plan["placement"])
-	var placed []string
-	for _, n := range pls {
-		placed = append(placed, str(obj(n)["id"]))
-	}
-	if strings.Join(placed, "\x00") != strings.Join(nodes, "\x00") || str(plan["host_node"]) != node {
-		return nil, nil, refuse("the Go plan does not place the profile on its forced nodes in order, hosted on the first (placement %v, host %s)", placed, str(plan["host_node"]))
+	if err := checkGoPlan(plan, pl); err != nil {
+		return nil, nil, err
 	}
 	ctx, _ := num(p["ctx"])
 	if pc, ok := num(plan["ctx"]); ok && pc != ctx {
 		return nil, nil, refuse("ctx: the Go plan runs ctx %d, the profile says %d (trained-context cap)", pc, ctx)
-	}
-	if hm := obj(plan["host_memory"]); hm != nil && hm["counted"] == true {
-		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); single.star cannot copy that figure")
 	}
 	willTake := map[string]int64{}
 	for _, n := range list(obj(plan["memory"])["nodes"]) {
 		w, _ := num(obj(n)["will_take_mib"])
 		willTake[str(obj(n)["id"])] = w
 	}
-	for _, n := range nodes {
+	for _, n := range pl.nodes {
 		if willTake[n] <= 0 {
 			return nil, nil, refuse("the Go plan has no memory row (will_take_mib) for %s: its need is not known yet", n)
 		}
 	}
 
 	opts := map[string]any{"model": str(p["model"]), "ctx": ctx}
-	script := profiles.Single
-	if !split {
-		opts["node"], opts["device_mib"] = node, willTake[node]
-	} else {
-		script = profiles.Split
-		var weights []int64
-		var total int64
-		for i, w := range ts {
-			v, ok := num(w)
-			if !ok || v < 0 {
-				return nil, nil, refuse("tensor_split[%d] %v is not a whole number of 0 or more", i, w)
-			}
-			weights, total = append(weights, v), total+v
-		}
-		if total <= 0 {
-			return nil, nil, refuse("tensor_split adds up to 0")
-		}
-		for i, n := range nodes {
-			opts[fmt.Sprintf("node_%d", i+1)] = n
-			opts[fmt.Sprintf("weight_%d", i+1)] = weights[i]
-			opts[fmt.Sprintf("device_mib_%d", i+1)] = willTake[n]
-			// the Go plan's share of each node must be the weight's
-			if sh, ok := fnum(obj(pls[i])["share"]); ok && math.Abs(sh-float64(weights[i])/float64(total)) > 1e-9 {
-				return nil, nil, refuse("the Go plan gives %s a share of %v, tensor_split gives %d/%d", n, sh, weights[i], total)
-			}
-		}
-		// n_layer: the device order's share rule (above 1/(n_layer+1));
-		// with the host above one half any layer count gives the same order
-		switch {
-		case in.NLayer >= 0:
-			opts["n_layer"] = in.NLayer
-		case 2*weights[0] > total:
-			opts["n_layer"] = int64(0)
-			notes = append(notes, "n_layer 0: the host's share is above one half, so the device order needs no layer count")
-		default:
-			return nil, nil, refuse("n_layer: the host's share %d/%d is at most one half, so the device order depends on the model's layer count, which no allowed route gives: pass --n-layer %s=<GGUF block_count>", weights[0], total, name)
-		}
-		notes = append(notes, "needs are the Go plan's will_take per node at make time, a snapshot: twin plan compares them again before the swap")
-	}
 	for _, k := range []string{"parallel", "kv_quant", "flash_attn"} {
 		if v, ok := p[k]; ok {
 			opts[k] = v
@@ -202,6 +213,50 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		}
 		opts[fmt.Sprintf("extra_arg_%d", i+1)] = s
 	}
+	hm := obj(plan["host_memory"])
+	switch {
+	case pl.file == "single.star":
+		opts["node"], opts["device_mib"] = pl.nodes[0], willTake[pl.nodes[0]]
+	default:
+		for i, n := range pl.nodes {
+			opts[fmt.Sprintf("node_%d", i+1)] = n
+			opts[fmt.Sprintf("device_mib_%d", i+1)] = willTake[n]
+			if pl.weights != nil {
+				opts[fmt.Sprintf("weight_%d", i+1)] = pl.weights[i]
+			}
+		}
+		notes = append(notes, "needs are the Go plan's figures at make time, a snapshot: twin plan compares them again before the swap")
+	}
+	switch {
+	case pl.server:
+		// llama-server's RAM on the scheduler's machine: what Go's budget
+		// rule counts there for this profile (hostbudget.go), or nothing
+		ram := int64(0)
+		if hr := obj(plan["host_room"]); hr != nil {
+			ram, _ = num(hr["this_mib"])
+		} else {
+			notes = append(notes, "host_ram_mib 0: the Go plan counts no host memory on the scheduler's machine for this profile (no host_room)")
+		}
+		opts["host_ram_mib"] = ram
+		if hm["size_unknown"] == true {
+			notes = append(notes, "the checkpoint size is not known yet: Go's host figure rises after a load logs it; the drift check after the swap shows it")
+		}
+	case hm["counted"] == true:
+		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); %s cannot copy that figure", pl.file)
+	}
+	if pl.file == "split.star" {
+		// n_layer: the device order's share rule (above 1/(n_layer+1));
+		// with the host above one half any layer count gives the same order
+		switch {
+		case in.NLayer >= 0:
+			opts["n_layer"] = in.NLayer
+		case 2*pl.weights[0] > pl.total:
+			opts["n_layer"] = int64(0)
+			notes = append(notes, "n_layer 0: the host's share is above one half, so the device order needs no layer count")
+		default:
+			return nil, nil, refuse("n_layer: the host's share %d/%d is at most one half, so the device order depends on the model's layer count, which no allowed route gives: pass --n-layer %s=<GGUF block_count>", pl.weights[0], pl.total, name)
+		}
+	}
 	switch lt := str(p["load_timeout"]); {
 	case lt != "":
 		d, err := time.ParseDuration(lt)
@@ -209,9 +264,11 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 			return nil, nil, refuse("load_timeout %q is not a duration", lt)
 		}
 		opts["ready_timeout_s"] = int64(math.Ceil(d.Seconds()))
-	case timeoutS > 0:
-		opts["ready_timeout_s"] = timeoutS
-		notes = append(notes, fmt.Sprintf("ready_timeout_s %d from --ready-timeout", timeoutS))
+	case in.TimeoutS > 0:
+		opts["ready_timeout_s"] = in.TimeoutS
+		notes = append(notes, fmt.Sprintf("ready_timeout_s %d from --ready-timeout", in.TimeoutS))
+	case pl.goTimeout:
+		notes = append(notes, "ready_timeout_s left out: the script computes Go's load timeout from the model size and the nodes' link_mbs")
 	default:
 		return nil, nil, refuse("load timeout: the profile has no load_timeout, and Go's formula (120 s + 2 x file bytes x share / link speed) reads figures no allowed route gives: pass --ready-timeout %s=<seconds>", name)
 	}
@@ -219,13 +276,16 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		notes = append(notes, "needs_mib not carried: the device needs are the Go plan's will_take")
 	}
 
-	src, err := scriptWithCL(script, settings)
+	src, err := scriptWithCL(pl.script, settings)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkEngineSettings(src, settings, engineSettings); err != nil {
+		return nil, nil, err
+	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
-		"engines":     map[string]any{"llama": build},
-		"description": fmt.Sprintf("Script twin of %s (%s, llama build %s), made by the twin tool.", name, map[bool]string{false: "single.star", true: "split.star"}[split], short(build))}
+		"engines":     map[string]any{"llama": in.Build},
+		"description": fmt.Sprintf("Script twin of %s (%s, llama build %s), made by the twin tool.", name, pl.file, short(in.Build))}
 	for _, k := range []string{"ttl", "stall_timeout"} {
 		if v, ok := p[k]; ok {
 			body[k] = v
@@ -234,41 +294,90 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	return body, notes, nil
 }
 
-// scriptWithCL is a profile script with its CL table set to the settings
-// in force.
+// clLine is one entry of a script's CL table: `    "key": value,`.
+var clLine = regexp.MustCompile(`^(\s*)"([a-z0-9_]+)":\s*(.*?),\s*$`)
+
+// clSetting: a CL value that is a literal (True, False, a whole number) is
+// a copy of the setting of the same name; any other (MODELS) is not.
+var clSetting = regexp.MustCompile(`^(True|False|-?[0-9]+)$`)
+
+// scriptWithCL is a profile script with the literal entries of its CL
+// table set to the settings in force (GET /api/config/settings).
 func scriptWithCL(src string, settings map[string]any) (string, error) {
-	i := strings.Index(src, "\nCL = {\n")
-	if i < 0 {
-		return "", fmt.Errorf("the profile script has no CL table")
+	lines := strings.Split(src, "\n")
+	in, seen := false, false
+	for i, line := range lines {
+		switch {
+		case line == "CL = {":
+			in, seen = true, true
+			continue
+		case in && line == "}":
+			in = false
+			continue
+		case !in:
+			continue
+		}
+		m := clLine.FindStringSubmatch(line)
+		if m == nil {
+			return "", fmt.Errorf("the profile script's CL line %d is not \"key\": value,", i+1)
+		}
+		if !clSetting.MatchString(m[3]) {
+			continue
+		}
+		v, ok := settings[m[2]]
+		if !ok {
+			return "", refuse("setting %s is not in GET /api/config/settings", m[2])
+		}
+		lit, err := starLiteral(m[2], v)
+		if err != nil {
+			return "", err
+		}
+		lines[i] = fmt.Sprintf("%s%q: %s,", m[1], m[2], lit)
 	}
-	j := strings.Index(src[i+1:], "\n}\n")
-	if j < 0 {
+	switch {
+	case !seen:
+		return "", fmt.Errorf("the profile script has no CL table")
+	case in:
 		return "", fmt.Errorf("the profile script's CL table has no end")
 	}
-	var b strings.Builder
-	b.WriteString("CL = {\n")
-	for _, k := range clKeys {
-		v, ok := settings[k]
-		if !ok {
-			return "", refuse("setting %s is not in GET /api/config/settings", k)
+	return strings.Join(lines, "\n"), nil
+}
+
+// starLiteral is setting k's value v as a Starlark literal.
+func starLiteral(k string, v any) (string, error) {
+	if b, ok := v.(bool); ok {
+		return map[bool]string{true: "True", false: "False"}[b], nil
+	}
+	n, ok := num(v)
+	if !ok {
+		return "", refuse("setting %s is %v, not a whole number", k, v)
+	}
+	return fmt.Sprint(n), nil
+}
+
+// checkEngineSettings refuses a twin whose script reads
+// engine_settings("llama") (cluster_settings) while the configuration
+// sets a key of its CL table there to another value than Go reads: the
+// twin would launch with it, the Go path does not.
+func checkEngineSettings(src string, settings, engineSettings map[string]any) error {
+	es := obj(engineSettings["llama"])
+	if !strings.Contains(src, "cluster_settings(CL)") || len(es) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(es))
+	for k := range es {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !strings.Contains(src, fmt.Sprintf("    %q: ", k)) {
+			continue // not in the CL table: the script does not read it
 		}
-		switch x := v.(type) {
-		case bool:
-			if x {
-				fmt.Fprintf(&b, "    %q: True,\n", k)
-			} else {
-				fmt.Fprintf(&b, "    %q: False,\n", k)
-			}
-		default:
-			n, ok := num(x)
-			if !ok {
-				return "", refuse("setting %s is %v, not a whole number", k, v)
-			}
-			fmt.Fprintf(&b, "    %q: %d,\n", k, n)
+		if s, ok := settings[k]; !ok || fmt.Sprint(canon(s)) != fmt.Sprint(canon(es[k])) {
+			return refuse("engine_settings.llama.%s is %v, the setting the Go path reads is %v: the twin would launch with another value", k, es[k], settings[k])
 		}
 	}
-	b.WriteString("}")
-	return src[:i+1] + b.String() + src[i+1+j+2:], nil
+	return nil
 }
 
 func short(build string) string {
@@ -385,7 +494,13 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	if err != nil {
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)
 	}
-	body, notes, err := twinBody(name, p, plan, settings, in)
+	var es map[string]any
+	if raw, ok := ex.Doc["engine_settings"]; ok {
+		if err := json.Unmarshal(raw, &es); err != nil {
+			return madeTwin{}, fmt.Errorf("engine_settings: %w", err)
+		}
+	}
+	body, notes, err := twinBody(name, p, plan, settings, es, in)
 	if err != nil {
 		return madeTwin{}, err
 	}

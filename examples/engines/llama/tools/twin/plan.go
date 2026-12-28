@@ -28,6 +28,9 @@ type PlanCompare struct {
 // share, the host, the need per node and the pinned build. A script plan
 // reports no model shares (the serving role 1, the others 0), so a split
 // twin's shares are its weight options (twinOpts), which its launch uses.
+// A host: server twin's plan has the scheduler's machine first, as its
+// serving role's node, where the Go plan lists only the forced nodes; its
+// RAM there is compared with Go's host_room.this_mib.
 func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
@@ -39,13 +42,33 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	check("action", str(gp["action"]), str(tp["action"]))
 	check("victims", len(list(gp["victims"])), len(list(tp["victims"])))
 	gn, tn := list(gp["placement"]), list(tp["placement"])
+	_, server := twinOpts["host_ram_mib"]
+	check("Go host", map[bool]string{false: "node", true: "server"}[server], str(gp["host"]))
+	goHost, twinHost := str(gp["host_node"]), str(tp["host_node"])
+	if server && len(tn) > 0 {
+		// the twin's first placement entry is the scheduler's machine
+		t := obj(tn[0])
+		check("placement[0] (the scheduler's machine).role", "host", str(t["role"]))
+		check("placement[0] (the scheduler's machine).id", twinHost, str(t["id"]))
+		goHost, tn = twinHost, tn[1:]
+		forced := false
+		for _, g := range gn {
+			forced = forced || str(obj(g)["id"]) == twinHost
+		}
+		check("the serving role on a forced node", false, forced)
+	}
 	check("placement nodes", len(gn), len(tn))
 	weights, total := twinWeights(twinOpts)
+	if server && len(weights) == 0 {
+		weights, total = []int64{1}, 1 // one node holds the whole model
+	}
 	for i := 0; i < len(gn) && i < len(tn); i++ {
 		g, t := obj(gn[i]), obj(tn[i])
 		f := fmt.Sprintf("placement[%d].", i)
 		check(f+"id", str(g["id"]), str(t["id"]))
-		check(f+"role", str(g["role"]), str(t["role"]))
+		if !server { // a host: server Go plan gives its nodes no role
+			check(f+"role", str(g["role"]), str(t["role"]))
+		}
 		gs, _ := fnum(g["share"])
 		ts, _ := fnum(t["share"])
 		if len(weights) > 0 {
@@ -59,7 +82,7 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 		}
 		check(f, round9(gs), round9(ts))
 	}
-	check("host_node", str(gp["host_node"]), str(tp["host_node"]))
+	check("host_node", goHost, twinHost)
 
 	sc := obj(tp["script"])
 	roles := list(sc["roles"])
@@ -69,7 +92,19 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 			serving = str(obj(r)["node"])
 		}
 	}
-	check("serving role's node", str(gp["host_node"]), serving)
+	check("serving role's node", goHost, serving)
+	if server {
+		var goRAM, twinRAM int64
+		if hr := obj(gp["host_room"]); hr != nil {
+			goRAM, _ = num(hr["this_mib"])
+		}
+		for _, r := range roles {
+			if obj(r)["serves"] == true {
+				twinRAM, _ = num(obj(r)["ram_mib"])
+			}
+		}
+		check("host RAM on the scheduler's machine (MiB)", goRAM, twinRAM)
+	}
 
 	// the need per node: Go's will_take against what the twin's roles there
 	// say they need (device; host RAM, which Go does not count for a twin

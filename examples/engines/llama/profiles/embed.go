@@ -15,3 +15,10 @@ var Single string
 //
 //go:embed split.star
 var Split string
+
+// ServerHosted is server_hosted.star: one llama.cpp model with llama-server
+// on the scheduler's machine and rpc-server on a fixed, named list of
+// nodes (host: server).
+//
+//go:embed server_hosted.star
+var ServerHosted string

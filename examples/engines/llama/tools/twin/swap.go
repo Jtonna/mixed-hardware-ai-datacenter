@@ -24,9 +24,14 @@ var loadsLearnedNeed = regexp.MustCompile(`load\(\s*"@llama//llama\.star"[^)]*"`
 // from the library.
 func usesLearnedNeeds(src string) bool { return loadsLearnedNeed.MatchString(src) }
 
-// sharedNodes are the nodes of a plan's memory rows whose device memory is
-// system memory; ok is false when the plan has no rows.
+// sharedNodes are the machines of a Go plan whose roles need system
+// memory: the nodes of its memory rows whose device memory is system
+// memory, and the scheduler's machine when it hosts (host: server, RAM
+// only); ok is false when the plan has no rows.
 func sharedNodes(plan map[string]any) (out []string, ok bool) {
+	if str(plan["host"]) == "server" {
+		out = append(out, "the scheduler's machine (RAM only)")
+	}
 	rows := list(obj(plan["memory"])["nodes"])
 	for _, r := range rows {
 		if obj(r)["shared"] == true {
@@ -182,10 +187,10 @@ func staticNeedsGate(ctx context.Context, c *Client, ex *Export, n string, accep
 	case len(shared) == 0:
 		return nil
 	case accept:
-		r.Notes = append(r.Notes, fmt.Sprintf("static needs accepted (--accept-static-needs) on shared-memory node(s) %s", strings.Join(shared, ", ")))
+		r.Notes = append(r.Notes, fmt.Sprintf("static needs accepted (--accept-static-needs) on %s", strings.Join(shared, ", ")))
 		return nil
 	}
-	return fmt.Errorf("%s%s has roles on shared-memory node(s) %s with static needs: after the swap nothing learns a higher need, so a role killed for memory there would fail at every load; the twin's script must use the library's %s (step R5), or give --accept-static-needs (only with the release reviewer's agreement)",
+	return fmt.Errorf("%s%s has roles needing system memory on %s with static needs: after the swap nothing learns a higher need, so a role killed for memory there would fail at every load; the twin's script must use the library's %s (step R5), or give --accept-static-needs (only with the release reviewer's agreement)",
 		n, TwinSuffix, strings.Join(shared, ", "), LearnedNeedFunc)
 }
 

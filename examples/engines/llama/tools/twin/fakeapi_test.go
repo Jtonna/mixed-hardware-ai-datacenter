@@ -25,14 +25,16 @@ type fakeAPI struct {
 	revision int64
 	profiles map[string]map[string]any
 	settings map[string]any
-	plans    map[string]map[string]any   // profile -> plan answer
-	cmds     map[string]string           // profile -> the command a load of it reports
-	insts    map[string]map[string]any   // loaded profile -> status instance
-	queue    []map[string]any            // queue entries
-	answers  map[string]func(int) string // model -> content of the n-th request
-	chats    []map[string]any            // every chat request body
-	calls    []string                    // "METHOD /path?query" of every request
-	imports  int                         // imports that wrote
+	// engineSettings is the configuration's engine_settings (nil: none)
+	engineSettings map[string]any
+	plans          map[string]map[string]any   // profile -> plan answer
+	cmds           map[string]string           // profile -> the command a load of it reports
+	insts          map[string]map[string]any   // loaded profile -> status instance
+	queue          []map[string]any            // queue entries
+	answers        map[string]func(int) string // model -> content of the n-th request
+	chats          []map[string]any            // every chat request body
+	calls          []string                    // "METHOD /path?query" of every request
+	imports        int                         // imports that wrote
 	// bumpBeforeImport makes another writer change the configuration
 	// between the tool's read and its import (a revision conflict).
 	bumpBeforeImport bool
@@ -77,8 +79,12 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/config/export":
-		reply(200, map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
-			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles})
+		doc := map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
+			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles}
+		if f.engineSettings != nil {
+			doc["engine_settings"] = f.engineSettings
+		}
+		reply(200, doc)
 	case "GET /api/config/settings":
 		reply(200, map[string]any{"revision": f.revision, "settings": f.settings, "settings_set": []string{"worker_model_dir"}})
 	case "POST /api/config/import":

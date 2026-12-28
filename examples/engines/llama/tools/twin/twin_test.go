@@ -99,7 +99,7 @@ func TestMakeRefusals(t *testing.T) {
 		args  []string
 		says  string
 	}{
-		{"host server", func(f *fakeAPI) { f.profiles["alpha"]["host"] = "server" }, nil, "host server: llama-server runs on the scheduler's machine"},
+		{"host server, Go hosts on the node", func(f *fakeAPI) { f.profiles["alpha"]["host"] = "server" }, nil, `the Go plan hosts on "node", not the scheduler's machine`},
 		{"host empty", func(f *fakeAPI) { delete(f.profiles["alpha"], "host") }, nil, `host "": single.star hosts on the named node only`},
 		{"no force_nodes", func(f *fakeAPI) { delete(f.profiles["alpha"], "force_nodes") }, nil, "an automatic placement is chosen at load time"},
 		{"two nodes, no tensor_split", func(f *fakeAPI) { f.profiles["alpha"]["force_nodes"] = []any{"node-1", "node-2"} }, nil, "tensor_split has 0 weights for 2 forced nodes"},

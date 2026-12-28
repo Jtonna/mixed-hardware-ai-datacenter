@@ -182,7 +182,9 @@ func TestSwapStaticNeedsGate(t *testing.T) {
 		{"shared memory, static needs", true, nil, nil, false, "static needs: after the swap nothing learns a higher need"},
 		{"shared memory, accepted", true, nil, []string{"--accept-static-needs"}, true, ""},
 		{"shared memory, learned needs", true, func(s string) string {
-			return strings.Replace(s, `load("@llama//llama.star", "atoi", "hosted_roles")`, `load("@llama//llama.star", "atoi", "hosted_roles", "learned_need")`, 1)
+			i := strings.Index(s, `load("@llama//llama.star"`)
+			j := i + strings.Index(s[i:], ")")
+			return s[:j] + `, "learned_need"` + s[j:]
 		}, nil, true, ""},
 		{"a learned_need elsewhere does not count", true, func(s string) string { return s + "\n# learned_need\n" }, nil, false, "static needs"},
 	} {

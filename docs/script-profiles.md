@@ -131,7 +131,7 @@ Who and how often:
 - **Failures:**
   - A node whose helper was refused or did not get ready gets no helper for 10 minutes.
   - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
-  - A tool failure is answered with the failure for 5 minutes (the key backoff above). Only a tool that ran keeps its failure; a wait for the probe slot is tried again. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
+  - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; a wait for the probe slot is tried again. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
   - A probe that cannot run here (memory_mib above the ceiling, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
 - **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
 

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -233,15 +235,18 @@ type keyDoc struct {
 }
 
 type helperDoc struct {
-	Name       string            `json:"name"`
-	Runtime    string            `json:"runtime"`
-	Program    string            `json:"program,omitempty"`
-	ProgramSHA string            `json:"program_sha256,omitempty"`
-	Image      string            `json:"image,omitempty"`
-	Args       []string          `json:"args"`
-	Env        map[string]string `json:"env"`
-	Health     string            `json:"health,omitempty"`
-	Facts      factsDoc          `json:"facts"`
+	Name       string `json:"name"`
+	Runtime    string `json:"runtime"`
+	Program    string `json:"program,omitempty"`
+	ProgramSHA string `json:"program_sha256,omitempty"`
+	// SetSHA is the hash of every file the helper's build lists for the
+	// node's platform: a library beside the program changes the answer too
+	SetSHA string            `json:"set_sha256,omitempty"`
+	Image  string            `json:"image,omitempty"`
+	Args   []string          `json:"args"`
+	Env    map[string]string `json:"env"`
+	Health string            `json:"health,omitempty"`
+	Facts  factsDoc          `json:"facts"`
 }
 
 // factsDoc is a node's facts that a tool's answer may depend on: not its
@@ -283,15 +288,7 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 	doc := keyDoc{Engine: req.Engine, Build: req.Build, Tool: req.Tool, ToolSHA: listed.SHA256, MemoryMiB: req.MemoryMiB}
 	for _, a := range req.Args {
 		doc.Args = append(doc.Args, fileToken.ReplaceAllStringFunc(a, func(tok string) string {
-			rel := fileToken.FindStringSubmatch(tok)[1]
-			if h.deps.FilePath != nil {
-				if p, ok := h.deps.FilePath(rel); ok {
-					if st, err := os.Stat(p); err == nil {
-						return fmt.Sprintf("{file:%s@%d@%d}", rel, st.Size(), st.ModTime().UnixNano())
-					}
-				}
-			}
-			return tok
+			return "{file:" + h.fileStamp(fileToken.FindStringSubmatch(tok)[1]) + "}"
 		}))
 	}
 	var nodes []core.NodeID
@@ -316,6 +313,7 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 			}
 			hd.ProgramSHA = pf.SHA256
 		}
+		hd.SetSHA = setSHA(pkgH.Platforms[f.Platform])
 		doc.Helpers = append(doc.Helpers, hd)
 		nodes = append(nodes, core.NodeID(r.Node))
 	}
@@ -325,6 +323,50 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nodes, nil
+}
+
+// setSHA hashes a build's file list for one platform (path, sha256, size,
+// sorted by path).
+func setSHA(files []enginestore.File) string {
+	fs := slices.Clone(files)
+	slices.SortFunc(fs, func(a, b enginestore.File) int { return strings.Compare(a.Path, b.Path) })
+	h := sha256.New()
+	for _, f := range fs {
+		fmt.Fprintf(h, "%s\x00%s\x00%d\n", f.Path, f.SHA256, f.Size)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// shardName matches a split model's shard: <base>-00001-of-00003.gguf.
+var shardName = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})(\.gguf)$`)
+
+// fileStamp is rel with its size and modification time, and for a shard of
+// a split model those of every shard of the set: a file replaced under the
+// same name, or another shard replaced, makes a new key.
+func (h *probeHost) fileStamp(rel string) string {
+	stamp := func(r string) string {
+		if h.deps.FilePath != nil {
+			if p, ok := h.deps.FilePath(r); ok {
+				if st, err := os.Stat(p); err == nil {
+					return fmt.Sprintf("%s@%d@%d", r, st.Size(), st.ModTime().UnixNano())
+				}
+			}
+		}
+		return r
+	}
+	m := shardName.FindStringSubmatch(rel)
+	n := 0
+	if m != nil {
+		n, _ = strconv.Atoi(m[3])
+	}
+	if n < 1 || n > 512 {
+		return stamp(rel)
+	}
+	parts := make([]string, 0, n)
+	for i := 1; i <= n; i++ {
+		parts = append(parts, stamp(fmt.Sprintf("%s-%05d-of-%s%s", m[1], i, m[3], m[4])))
+	}
+	return rel + "#" + strings.Join(parts, "+")
 }
 
 // pendingErr is a reason to answer pending, not to fail: it may pass.

@@ -386,8 +386,10 @@ func TestScriptNotNow_FreeNodesUnchanged(t *testing.T) {
 	}
 }
 
-// GET plan says the same as the queue: queue for a passing state, reject
-// with the reason for a lasting one.
+// POST /api/plan says what the queue would say for a request arriving now:
+// queue for a passing state, reject with the reason for a lasting one; and
+// queue, not "the script failed (not_now)", when the node came back while
+// the script ran.
 func TestScriptNotNow_PlanReport(t *testing.T) {
 	h, _ := scriptHarness(t)
 	h.scripted("s", pinnedScript)
@@ -405,6 +407,30 @@ func TestScriptNotNow_PlanReport(t *testing.T) {
 	h.viewChanged()
 	if r := run(); r.Action != PlanReject || !strings.Contains(r.Reason, "paused by an operator") {
 		t.Fatalf("paused: %s %q", r.Action, r.Reason)
+	}
+	// the script ran with d offline; d is back when the plan is judged
+	h.view.modify("d", func(n *core.Node) { n.Online, n.Paused = false, false })
+	h.viewChanged()
+	_, err := script.Run(t.Context(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptHostNodes(), shared: testScriptHost}, script.Limits{})
+	h.view.modify("d", func(n *core.Node) { n.Online = true })
+	h.viewChanged()
+	if r := h.c.scriptDryPlan(p, nil, err, 0); r.Action != PlanQueue || strings.Contains(r.Reason, "script failed") {
+		t.Fatalf("back during the run: %s %q", r.Action, r.Reason)
+	}
+	// a node that left: queue within the grace, the absent refusal after
+	_, err = script.Run(t.Context(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptHostNodes(), shared: testScriptHost}, script.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.view.remove("d")
+	h.viewChanged()
+	_, err = script.Run(t.Context(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptHostNodes(), shared: testScriptHost}, script.Limits{})
+	if r := h.c.scriptDryPlan(p, nil, err, 0); r.Action != PlanQueue || !strings.Contains(r.Reason, "absent") {
+		t.Fatalf("left: %s %q", r.Action, r.Reason)
+	}
+	h.advance(h.cfg.Defaults.ForcedNodeGrace)
+	if r := h.c.scriptDryPlan(p, nil, err, 0); r.Action != PlanReject || !strings.Contains(r.Reason, "named by the script is absent") {
+		t.Fatalf("left past the grace: %s %q", r.Action, r.Reason)
 	}
 }
 

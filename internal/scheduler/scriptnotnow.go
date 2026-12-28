@@ -445,3 +445,35 @@ func (c *schedCore) scriptLeftWait(e *entry, r *scriptRun) bool {
 	c.scriptTimeout(e, w)
 	return true
 }
+
+// planNotNow is the plan check's answer to a run that named a node taking
+// no new load (not_now) or a node that left the view, as the queue would
+// answer a request arriving now (scriptNotNow, scriptLeftWait): reject for
+// a state that refuses at arrival (paused, excluded, outside every tier)
+// and for a node gone past forced_node_grace, queue otherwise; also queue
+// when the node's state changed since the run (it takes new load again, or
+// left), since a request would run the script again. ok is false for any
+// other error, which stays the script's failure.
+func (c *schedCore) planNotNow(p *core.Profile, runErr error) (PlanAction, string, bool) {
+	id, ok := notNowNode(runErr)
+	if !ok {
+		if id = c.leftNamed(runErr); id == "" {
+			return "", "", false
+		}
+		if ge := c.scriptGoneErr(p, id); ge != nil {
+			return PlanReject, ge.Message, true
+		}
+		return PlanQueue, fmt.Sprintf("the script named node %s, which is %s", c.notNowName(id), c.say(forcedAbsent)), true
+	}
+	why, final, gone := c.scriptNodeState(id)
+	switch {
+	case gone || why == "":
+		return PlanQueue, fmt.Sprintf("node %s changed state while the script ran (it said: takes no new load now); a request runs the script again", c.notNowName(id)), true
+	case final:
+		return PlanReject, c.notNowRefusal(p, id, why).Message, true
+	}
+	if ge := c.scriptGoneErr(p, id); ge != nil {
+		return PlanReject, ge.Message, true
+	}
+	return PlanQueue, fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why), true
+}

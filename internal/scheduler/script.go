@@ -1301,17 +1301,8 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
-		if id, ok := notNowNode(runErr); ok {
-			// as the queue (scriptNotNow): wait unless the state lasts
-			if why, final, gone := c.scriptNodeState(id); !gone && why != "" {
-				if final {
-					r.Reason = c.notNowRefusal(p, id, why).Message
-				} else if ge := c.scriptGoneErr(p, id); ge != nil {
-					r.Reason = ge.Message
-				} else {
-					r.Action, r.Reason = PlanQueue, fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
-				}
-			}
+		if act, why, ok := c.planNotNow(p, runErr); ok {
+			r.Action, r.Reason = act, why // a wait or a node's refusal, never "the script failed"
 		}
 		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds(), Engines: maps.Clone(p.Engines)}
 		return r

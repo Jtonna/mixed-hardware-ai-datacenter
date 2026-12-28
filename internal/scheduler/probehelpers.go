@@ -472,7 +472,10 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 		}
 		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {
 			e := c.entries[pname]
-			if pname == ev.profile || e.script == nil || e.script.plan == nil {
+			// a pending plan is never launched (checkPlan): it keeps no node
+			// from another probe's helpers, or two pending profiles would
+			// block each other until queue_timeout (review S4)
+			if pname == ev.profile || e.script == nil || e.script.plan == nil || len(e.script.plan.Pending) > 0 {
 				continue
 			}
 			for _, r := range e.script.plan.Roles {

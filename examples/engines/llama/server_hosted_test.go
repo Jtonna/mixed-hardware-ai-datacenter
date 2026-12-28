@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
@@ -233,10 +233,9 @@ func TestServerHostedMatchesGo(t *testing.T) {
 			if slices.Equal(argv[1:], out.Argv[1:]) {
 				hosts++
 			}
-			// rpc-server on each node, as pool workers.go asks for it
+			// rpc-server on each node, as the pool asks for it
 			for i, a := range an {
-				wreq := agentproto.LaunchRequest{LaunchID: "ln-diff", Role: agentproto.RoleWorker, Label: p.Model,
-					Worker: &agentproto.WorkerSpec{ModelDir: c.cfg.Defaults.WorkerModelDir, ExtraArgs: []string{}}}
+				wreq := pool.WorkerLaunchRequest("ln-diff", "", p.Model, scheduler.WorkerTarget{}, c.cfg.Defaults.WorkerModelDir)
 				wantL, wantRef := root.Launch(a, wreq)
 				gotL, ref := root.Launch(a, reqs[a.ID])
 				w := fmt.Sprintf("%s | w%d", where, i+1)

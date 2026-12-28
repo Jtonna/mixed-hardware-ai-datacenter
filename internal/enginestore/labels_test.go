@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -365,5 +366,54 @@ func TestLabelsCarriedOverAMerge(t *testing.T) {
 	d.EditLabels(b1, LabelEdit{Remove: []string{"stable"}})
 	if res, err = importBytes(d, mergeArchive(t, "linux-ppc64"), ImportOptions{Merge: true}); err != nil || res.LabelsCarried != nil {
 		t.Fatalf("a merge of an unlabelled build: %+v %v", res, err)
+	}
+}
+
+// The cached digests (digestcache.go) are always those of the build listed
+// now: after an import, a merge, a hand replacement and a rescan, and a
+// removal.
+func TestDigestsCacheFollowsTheStore(t *testing.T) {
+	root, d := storeWithB1(t)
+	b1 := Ref{"alpha", "b1"}
+	current := func(when string) {
+		t.Helper()
+		p, listed := d.Get(b1)
+		dg, cached := d.Digests(b1)
+		if listed != cached {
+			t.Fatalf("%s: listed %v, cached %v", when, listed, cached)
+		}
+		if !listed {
+			return
+		}
+		want := DigestsOf(p)
+		if dg.Build != want.Build || !maps.Equal(dg.Platforms, want.Platforms) || !maps.Equal(dg.Tools, want.Tools) {
+			t.Fatalf("%s: cached %+v, want %+v", when, dg, want)
+		}
+	}
+	current("after an import")
+	if _, err := importBytes(d, mergeArchive(t, "linux-arm64"), ImportOptions{Merge: true}); err != nil {
+		t.Fatal(err)
+	}
+	current("after a merge")
+	replaceByHand(t, root, b1, otherBytes(t, "b1"))
+	d.Rescan()
+	current("after a rescan of other bytes")
+	if _, err := importBytes(d, packDir(t, programPkg(t, "alpha", "b7"), true), ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.Digests(Ref{"alpha", "b7"}); !ok {
+		t.Fatal("an archive import is not cached")
+	}
+	if _, _, err := d.Remove(b1, nil); err != nil {
+		t.Fatal(err)
+	}
+	current("after a removal")
+	// a caller cannot change the cache through what it is given
+	dg, _ := d.Digests(Ref{"alpha", "b2"})
+	for k := range dg.Platforms {
+		dg.Platforms[k] = "x"
+	}
+	if again, _ := d.Digests(Ref{"alpha", "b2"}); again.Platforms["linux-x86_64-cuda"] == "x" {
+		t.Fatal("the cache was changed through a returned map")
 	}
 }

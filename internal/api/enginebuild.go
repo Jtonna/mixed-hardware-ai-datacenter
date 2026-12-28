@@ -50,13 +50,26 @@ func (s *Server) engineLabels(ref enginestore.Ref) enginestore.Labels {
 	return enginestore.Labels{Tags: []string{}}
 }
 
+// buildDigests are p's digests: the store's, computed when it listed the
+// build (enginestore.Dir), or computed now for a store that keeps none.
+func (s *Server) buildDigests(p enginestore.Package) enginestore.Digests {
+	if c, ok := s.opts.Engines.(interface {
+		Digests(enginestore.Ref) (enginestore.Digests, bool)
+	}); ok {
+		if dg, ok := c.Digests(p.Ref); ok {
+			return dg
+		}
+	}
+	return enginestore.DigestsOf(p)
+}
+
 // engineDigest is ref's content digest, "" for a build the store does not list.
 func (s *Server) engineDigest(ref enginestore.Ref) string {
 	p, ok := s.opts.Engines.Get(ref)
 	if !ok {
 		return ""
 	}
-	return enginestore.BuildDigest(p)
+	return s.buildDigests(p).Build
 }
 
 // engineDigests are the digest fields of an audit entry: the build's and
@@ -66,7 +79,8 @@ func (s *Server) engineDigests(ref enginestore.Ref) map[string]any {
 	if !ok {
 		return map[string]any{}
 	}
-	return map[string]any{"digest": enginestore.BuildDigest(p), "platform_digests": enginestore.PlatformDigests(p)}
+	dg := s.buildDigests(p)
+	return map[string]any{"digest": dg.Build, "platform_digests": dg.Platforms}
 }
 
 type engineFilesView struct {
@@ -120,9 +134,10 @@ func (s *Server) handleEngineBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	a, _ := s.opts.Engines.Active(ref.Engine)
 	labels := s.engineLabels(ref)
+	dg := s.buildDigests(p)
 	out := engineBuildDetail{Engine: p.Engine, Build: p.Build, Runtime: p.Runtime, Active: a == ref, Image: p.Image,
-		Digest: enginestore.BuildDigest(p), Platforms: filesViews(p.Platforms, enginestore.PlatformDigests(p)),
-		Tools: filesViews(p.Tools, enginestore.ToolsDigests(p)), Lib: []engineLibView{},
+		Digest: dg.Build, Platforms: filesViews(p.Platforms, dg.Platforms),
+		Tools: filesViews(p.Tools, dg.Tools), Lib: []engineLibView{},
 		Tags: labels.Tags, Note: labels.Note, PinnedBy: s.profilesPinning(ref)}
 	for _, name := range sortedPlatforms(p.Lib) {
 		sum := sha256.Sum256(p.Lib[name])

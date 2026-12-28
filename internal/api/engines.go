@@ -106,8 +106,9 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 			engines = append(engines, v)
 		}
 		v := &engines[len(engines)-1]
+		dg := s.buildDigests(p)
 		bv := engineBuildView{Build: p.Build, Runtime: p.Runtime, Active: v.Active == p.Build, Platforms: sortedPlatforms(p.Platforms),
-			Image: p.Image, Tools: sortedPlatforms(p.Tools), Digest: enginestore.BuildDigest(p), PlatformDigests: enginestore.PlatformDigests(p),
+			Image: p.Image, Tools: sortedPlatforms(p.Tools), Digest: dg.Build, PlatformDigests: dg.Platforms,
 			Tags: labels.Tags, Note: labels.Note}
 		for _, name := range sortedPlatforms(p.Lib) {
 			bv.Lib = append(bv.Lib, name)

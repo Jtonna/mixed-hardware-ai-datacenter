@@ -132,9 +132,10 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 
 // publish makes an imported package visible to readers.
 func (d *Dir) publish(pkg Package) {
+	dg := DigestsOf(pkg)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs[pkg.Ref] = pkg
+	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
 	if _, has := d.active[pkg.Engine]; !has {
 		// best effort: the package is in; the operator can set the active build again
 		_ = d.setActiveLocked(pkg.Ref)

@@ -522,6 +522,7 @@ func (d *Dir) unlistUnlessActive(ref Ref) error {
 		return fmt.Errorf("%w: %s (it was made active meanwhile); make another build active first", ErrActive, ref)
 	}
 	delete(d.pkgs, ref)
+	delete(d.digests, ref)
 	return nil
 }
 

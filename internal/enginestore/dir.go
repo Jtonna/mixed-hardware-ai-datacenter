@@ -32,6 +32,7 @@ type Dir struct {
 
 	mu       sync.RWMutex
 	pkgs     map[Ref]Package
+	digests  map[Ref]Digests   // of pkgs, written with them (digestcache.go)
 	active   map[string]string // engine -> build, as stored
 	problems []Problem
 
@@ -61,7 +62,7 @@ var _ Store = (*Dir)(nil)
 // gives an empty store; a package that cannot be loaded is skipped and listed
 // by Problems. Open never fails: with root "" the store is empty and refuses imports.
 func Open(root string) *Dir {
-	d := &Dir{root: root, pkgs: map[Ref]Package{}, active: map[string]string{}, verified: map[string]verifiedStamp{},
+	d := &Dir{root: root, pkgs: map[Ref]Package{}, digests: map[Ref]Digests{}, active: map[string]string{}, verified: map[string]verifiedStamp{},
 		stages: map[string]bool{}, claims: map[Ref]bool{}}
 	d.Rescan()
 	return d
@@ -81,14 +82,14 @@ func (d *Dir) Rescan() []Problem {
 	if aerr != nil {
 		problems = append(problems, Problem{Path: activeFile, Reason: aerr.Error()})
 	}
-	d.swap(pkgs, active, problems)
+	d.swap(pkgs, digestsOfAll(pkgs), active, problems)
 	return append([]Problem(nil), problems...)
 }
 
-func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Problem) {
+func (d *Dir) swap(pkgs map[Ref]Package, digests map[Ref]Digests, active map[string]string, problems []Problem) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs, d.active, d.problems = pkgs, active, problems
+	d.pkgs, d.digests, d.active, d.problems = pkgs, digests, active, problems
 }
 
 // Staging folders and what a scan does with each (settleStaging). A

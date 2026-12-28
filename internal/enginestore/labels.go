@@ -153,7 +153,7 @@ func (d *Dir) Labels(ref Ref) Labels {
 func noLabels() Labels { return Labels{Tags: []string{}} }
 
 func (d *Dir) labelsLocked(ref Ref) Labels {
-	pkg, listed := d.Get(ref)
+	_, digest, listed := d.getWithDigest(ref)
 	if !listed {
 		return noLabels()
 	}
@@ -161,7 +161,7 @@ func (d *Dir) labelsLocked(ref Ref) Labels {
 	if !ok {
 		return noLabels()
 	}
-	if f.Digest != d.digestOf(pkg) {
+	if f.Digest != digest {
 		d.removeLabelsFile(ref) // set on other bytes under this name
 		return noLabels()
 	}
@@ -212,7 +212,7 @@ func (d *Dir) EditLabels(ref Ref, e LabelEdit) (before, after Labels, err error)
 	}
 	d.labelMu.Lock()
 	defer d.labelMu.Unlock()
-	pkg, ok := d.Get(ref)
+	_, digest, ok := d.getWithDigest(ref)
 	if !ok {
 		return before, after, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
@@ -220,7 +220,7 @@ func (d *Dir) EditLabels(ref Ref, e LabelEdit) (before, after Labels, err error)
 	if after, err = e.apply(before); err != nil {
 		return before, before, err
 	}
-	if err := d.writeLabelsFile(ref, after, d.digestOf(pkg)); err != nil {
+	if err := d.writeLabelsFile(ref, after, digest); err != nil {
 		return before, before, err
 	}
 	return before, after, nil
@@ -237,12 +237,14 @@ func (d *Dir) putMerged(old, merged Package) *Labels {
 	d.labelMu.Lock()
 	defer d.labelMu.Unlock()
 	var carried *Labels
-	if f, ok := d.readLabelsFile(old.Ref); ok && f.Digest == d.digestOf(old) {
-		if d.writeLabelsFile(merged.Ref, f.Labels, BuildDigest(merged)) == nil {
+	_, oldDigest, _ := d.getWithDigest(old.Ref)
+	dg := DigestsOf(merged)
+	if f, ok := d.readLabelsFile(old.Ref); ok && f.Digest == oldDigest {
+		if d.writeLabelsFile(merged.Ref, f.Labels, dg.Build) == nil {
 			carried = &f.Labels
 		}
 	}
-	d.put(merged)
+	d.putDigests(merged, dg)
 	return carried
 }
 

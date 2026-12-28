@@ -258,10 +258,13 @@ func manifestSHAOf(pkgDir string) (string, error) {
 }
 
 // put makes a package visible to readers without touching the active build.
-func (d *Dir) put(pkg Package) {
+func (d *Dir) put(pkg Package) { d.putDigests(pkg, DigestsOf(pkg)) }
+
+// putDigests is put with pkg's digests already computed.
+func (d *Dir) putDigests(pkg Package, dg Digests) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs[pkg.Ref] = pkg
+	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
 	d.dropProblemsLocked(pkg.Ref)
 }
 

@@ -154,3 +154,15 @@ func TestLoadGate_ExclusionFirstInQueueAndPlan(t *testing.T) {
 		t.Fatalf("plan %+v, queue %q", rep, e.Message)
 	}
 }
+
+// NIT-2: a profile whose instance is still there (draining after an
+// unload while a request waits for it) times out with the instance's
+// reason, not the gate's: the gate only stops new loads.
+func TestLoadGate_WaitWhyWithAnInstanceIsNotTheGate(t *testing.T) {
+	h := agentsHarness(t)
+	h.agentReady("m")
+	closeGate(h)
+	if r, why := h.c.waitWhy(h.cfg.Profiles["m"]); r == ReasonSameBuild || strings.Contains(why, gateText) {
+		t.Fatalf("why %q %q", r, why)
+	}
+}

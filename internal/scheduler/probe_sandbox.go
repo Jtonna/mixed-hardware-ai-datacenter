@@ -86,6 +86,10 @@ type ProbeSandbox struct {
 	Helper []string
 	// Logger gets the sandbox's mode and refusals (nil: slog.Default()).
 	Logger *slog.Logger
+	// MemoryMaxMiB is the most a probe call may ask for as its memory cap
+	// (probe(..., memory_mib=)); zero or less: MemoryMiB, so no call can
+	// raise it. Read only from the environment at start.
+	MemoryMaxMiB int64
 }
 
 func (sb ProbeSandbox) withDefaults() ProbeSandbox {
@@ -97,6 +101,9 @@ func (sb ProbeSandbox) withDefaults() ProbeSandbox {
 	}
 	if sb.MemoryMiB <= 0 {
 		sb.MemoryMiB = DefaultProbeMemoryMiB
+	}
+	if sb.MemoryMaxMiB <= 0 {
+		sb.MemoryMaxMiB = sb.MemoryMiB
 	}
 	if len(sb.Helper) == 0 {
 		sb.Helper = []string{"/proc/self/exe", ProbeHelperArg}

@@ -116,6 +116,12 @@ func (h *probeHost) FileSizeMiB(rel string) (int64, bool) {
 type runHost struct {
 	nodes  []script.NodeFacts
 	shared script.Host
+	// s runs asynchronous and helper probes (probehelpers.go; nil: none);
+	// mayStart: this run is a request's, which may start helpers (a plan's
+	// never does); profile is the profile whose script runs.
+	s        *Scheduler
+	mayStart bool
+	profile  string
 }
 
 func (h runHost) Nodes() []script.NodeFacts            { return h.nodes }

@@ -71,6 +71,10 @@ type harness struct {
 	wloaded   []uint64 // effWorkersLoaded
 	projects  []effProject
 
+	// Probes with helpers (probehelpers_test.go).
+	helperHeld []effHelperHeld
+	helperRuns []effHelperRun
+
 	// Host launches on a node (hostnode_test.go).
 	hosts    []HostLaunchSpec
 	hostFail error // the next host start fails with it
@@ -266,6 +270,10 @@ func (h *harness) drain() {
 			h.wloaded = append(h.wloaded, ef.iid)
 		case effProject:
 			h.projects = append(h.projects, ef)
+		case effHelperHeld:
+			h.helperHeld = append(h.helperHeld, ef)
+		case effHelperRun:
+			h.helperRuns = append(h.helperRuns, ef)
 		case effScriptRun:
 			if h.holdScripts {
 				h.heldScripts = append(h.heldScripts, ef)

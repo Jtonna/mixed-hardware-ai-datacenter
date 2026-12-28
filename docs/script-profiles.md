@@ -81,6 +81,7 @@ The probe's folder is root-owned and only traversable (0711), the tool's copy ro
 |---|---|---|
 | `LLM_SCHEDULER_PROBE_UID`, `LLM_SCHEDULER_PROBE_GID` | `64999` | The uid and gid probe tools run as. Above 0; unused on the whole host (see below). |
 | `LLM_SCHEDULER_PROBE_MEMORY_MIB` | `2048` | The tool's `RLIMIT_DATA` in MiB. |
+| `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` | the value above | The most one call may ask for with `probe(..., memory_mib=N)`. Read only from the environment at start, never from the API or a config import; by default no call can raise the cap. |
 | `LLM_SCHEDULER_PROBE_UNSANDBOXED_DEV` | off | `1` lets probe run where the sandbox is not available (development machines only). |
 
 **The sandbox uid must be unused on the whole host, not only in the container.** `RLIMIT_NPROC` counts every process and thread of the real uid across the host, Docker runs the scheduler without a user-namespace remap (uid 64999 in the container is uid 64999 on the host), and the scheduler's own check for strangers of the uid (`sandboxUIDFree`) sees only the container's processes. A host service running as the same uid would make probes fail with `EAGAIN` once it has 64 threads, and could share the uid's files in `/dev/shm`. The default 64999 is a dedicated id that no distribution assigns (65534 is `nobody`, which host services use). Before each release, on the host:
@@ -96,6 +97,57 @@ If it does not, pick another unused id with `LLM_SCHEDULER_PROBE_UID` / `LLM_SCH
 - After the switch: `docker inspect --format '{{.HostConfig.Memory}}' potluck` prints a non-zero byte count (the container's memory limit, `mem_limit` in `deploy/docker-compose.yml`); 0 means no limit.
 
 **What a probe tool can still do** (residual risk, also with the sandbox): read any file that is readable by every user (world-readable) and return it in its stdout, which reaches the script and through `fail()` messages and plan reports the API; write to world-writable places outside the protected folders (what it owns in `/tmp`, `/var/tmp` and `/dev/shm` is removed after the probe; elsewhere it stays); use the network as the sandbox uid, including the scheduler's own keyless API on the LAN; use CPU (all cores) for up to 30 s per probe; use shared memory past the cap (above); fill the disk under `/tmp` with files of up to 64 MiB each for up to 30 s (its working folder is removed afterwards, files elsewhere are not); and send signals to other processes of the sandbox uid (only probes, one at a time).
+
+### Probes with helpers, asynchronous probes
+
+`probe(engine, tool, args, helpers=[role(...)], wait=False, memory_mib=N)` (`internal/script/probeasync.go`, `internal/scheduler/probehelpers.go`). A **helper** is a `role(...)` value. The scheduler starts it on its node for the probe only, as a generic launch ([agent contract 6.17](agent-contract.md)). The tool's args name a helper with `addr("<helper>")`, which is filled with the address the helper reported. A second engine uses this for the same purpose, measuring memory against processes on the nodes without loading anything: for example a profiling tool against workers on the nodes, or a dry run over a remote backend.
+
+What runs where:
+- **On the node:** the helper's program from the engine set, started by the agent like any role: the agent's user, its runner (OOM score, watchdog floor, a lease that ends the launch if the scheduler goes away), a port from the engine range.
+  - No `expect_mib`/`expect_ram_mib`: the agent makes no fit check.
+  - `files` is empty: nothing is loaded.
+  - A helper has no needs, does not serve, names no model file, gets no key and names no other address. All of these are refused when the script runs.
+- **On the scheduler machine:** the tool, in the probe sandbox above.
+- **Order:** the helpers are stopped, and their end waited for, before the answer counts.
+
+Which nodes:
+- A helper goes only to a node that is all of the following, at the moment the job starts:
+  - free: eligible, not paused, held, claimed, settling or in a projection pass;
+  - not the scheduler's own machine;
+  - taking generic launches;
+  - not cooling down after a helper failure;
+  - not named by another waiting script's current plan.
+  
+  Otherwise the probe stays pending, with the reason.
+- **A probe never evicts or waits beside a load:** a busy node is never used.
+- **During the job:** the node is marked as the job's, so no load, claim or other pass goes there.
+- **Afterwards:** the node is released as after a projection pass, so the next load starts from settled figures.
+
+Who and how often:
+- **Who can start one:** only a *request's* script run. A plan (`POST /api/plan`) answers from the cache, or pending with "a plan never starts them".
+- **Concurrency:** one job with helpers at a time.
+- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking script.
+- **Failures:**
+  - A node whose helper failed gets no helper for 10 minutes.
+  - A tool failure is answered with the failure for 5 minutes (the key backoff above).
+- **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
+
+Pending:
+- With `wait=False`, `probe` returns `None` until the answer is there.
+- A run that saw a pending probe is **never launched**, whatever plan it returns (`Plan.Pending`; a script error caused by the `None` counts as pending too).
+- The entry waits, and the script runs again when the answer comes (or every 5 s).
+- Helpers need `wait=False`. `wait=False` without helpers runs the tool in the background.
+
+Caching and staleness:
+- **Key.** Answers are cached in memory (512, least recently used goes) by a key of:
+  - the engine, the build and the tool's listed sha256;
+  - the args, with each `{file:<rel>}` as its path, size and modification time;
+  - the memory cap;
+  - per helper: its program's listed sha256, its args, env and health, and its node's facts (platform, device kinds, names and totals, shared memory).
+- **Node facts, not ids:** two nodes with the same facts share answers.
+- **Staleness.** Each of the following is a new key: a new build, bytes replaced under the same build name, a replaced model file, other node hardware. Nothing is persisted: after a restart each key runs once more.
+
+`memory_mib`: the tool's `RLIMIT_DATA` for this call, refused above `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` (default: the normal cap, so none can raise it). The operator sets the ceiling. For llama-fit-params it should be set from its measured peak on the largest production model.
 
 ## Threat model
 

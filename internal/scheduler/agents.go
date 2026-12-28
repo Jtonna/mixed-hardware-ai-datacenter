@@ -585,6 +585,9 @@ func (s *Scheduler) ForceUnloadNode(ctx context.Context, id core.NodeID) (string
 // execAgents performs the agent effects.
 func (s *Scheduler) execAgents(ef effect) bool {
 	w := s.opts.Workers
+	if s.execHelpers(ef) { // probehelpers.go
+		return true
+	}
 	if ef, ok := ef.(effProject); ok {
 		// every llama load is projected first, in fleet membership too
 		// (its rpc-servers are up already: the pass launches nothing)
@@ -628,6 +631,9 @@ func (s *Scheduler) execAgents(ef effect) bool {
 
 // handleAgents applies the agent events.
 func (c *schedCore) handleAgents(ev event) bool {
+	if c.handleHelpers(ev) { // probehelpers.go
+		return true
+	}
 	switch e := ev.(type) {
 	case evWorkersLaunched:
 		c.workersLaunched(e.iid, e.res)

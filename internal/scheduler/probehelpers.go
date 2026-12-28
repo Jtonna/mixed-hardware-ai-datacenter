@@ -1,0 +1,672 @@
+package scheduler
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+)
+
+// Asynchronous probes and probes with helper roles (docs/script-profiles.md
+// "Probes with helpers"; design llama-r6-design.md). Nothing here knows an
+// engine: a helper is a program of an engine set that a profile script names
+// with role(...), started on a node for the probe only, and the tool is a
+// package tool run in the probe sandbox on this machine.
+//
+// A probe with helpers runs as a background job, never inside a script run:
+//
+//	script run (off the loop) -> runHost.ProbeAsync: cached answer, or pending
+//	                          -> evHelperWanted (only from a request's run)
+//	core: helperAdmit         -> refused: effHelperHeld (pending with the reason)
+//	                          -> admitted: every helper node marked as the job's
+//	                             (a projection pass of its own, c.proj.passes:
+//	                             not free, no load, claim or other pass there),
+//	                             effHelperRun
+//	job (off the loop)        -> the helpers' generic launches (no expect, no
+//	                             files), the tool against their addresses, the
+//	                             launches stopped and waited for; the answer is
+//	                             cached; evHelperProbed
+//	core: helperProbed        -> the nodes are released as after a pass, a node
+//	                             whose helper failed gets helperCooldown, the
+//	                             waiting script entries run again.
+//
+// Rules (tested in probehelpers_test.go):
+//   - a helper runs only on a node that is free now (isFree: eligible, not
+//     paused, not held, claimed, settling or in another pass), not local, whose
+//     agent takes generic launches, not in a helper cooldown, and that no
+//     other script entry's current plan names. A busy node is never used: a
+//     probe never evicts or disturbs a load;
+//   - a plan (POST /api/plan, any read) never starts helpers: it answers from
+//     the cache, or pending;
+//   - one helper job at a time; at most helperStartsMax starts per
+//     helperStartsWindow over the fleet and helperScopeMax per asking script;
+//   - the tool runs in the probe sandbox, one at a time, as every probe.
+
+const (
+	helperStartsWindow = 10 * time.Minute
+	helperStartsMax    = 6
+	helperScopeMax     = 2
+	// helperCooldown: no helper goes to a node whose helper failed for this
+	// long (the key is not marked failed: the node was the cause).
+	helperCooldown = 10 * time.Minute
+	// helperHoldFor is how long a refused job's reason is answered before
+	// the next run asks again (the script's replan period).
+	helperHoldFor = scriptReplan
+	// asyncCacheMax bounds the cached answers (least recently used goes).
+	asyncCacheMax = 512
+)
+
+type (
+	evHelperWanted struct {
+		key, scope, profile string
+		req                 script.ProbeRequest
+		nodes               []core.NodeID // helper i runs on nodes[i]
+	}
+	effHelperHeld struct {
+		key, why string
+	}
+	effHelperRun struct {
+		job     uint64
+		key     string
+		scope   string
+		req     script.ProbeRequest
+		spec    WorkerLaunchSpec
+		profile string
+	}
+	evHelperProbed struct {
+		job         uint64
+		err         error
+		failedNodes []core.NodeID // nodes whose helper failed (refused, not ready, gone)
+		unstopped   []core.NodeID
+		stopUnknown bool
+		stopFrom    time.Time
+	}
+)
+
+func (evHelperWanted) isEvent() {}
+func (effHelperHeld) isEffect() {}
+func (effHelperRun) isEffect()  {}
+func (evHelperProbed) isEvent() {}
+func (evAsyncProbed) isEvent()  {}
+
+// evAsyncProbed: an asynchronous probe without helpers has its answer; the
+// waiting script entries run again.
+type evAsyncProbed struct{}
+
+// helperState is what the core keeps about helper jobs.
+type helperState struct {
+	starts []helperStart // within helperStartsWindow
+}
+
+type helperStart struct {
+	at    time.Time
+	scope string
+}
+
+// asyncProbes is the off-loop part: cached answers, running keys and held
+// reasons. Safe for concurrent use.
+type asyncProbes struct {
+	mu      sync.Mutex
+	done    map[string][]byte
+	order   []string // least recently used first
+	running map[string]bool
+	held    map[string]heldWhy
+}
+
+type heldWhy struct {
+	why   string
+	until time.Time
+}
+
+func newAsyncProbes() *asyncProbes {
+	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}}
+}
+
+func (a *asyncProbes) get(key string) ([]byte, bool) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	out, ok := a.done[key]
+	if ok {
+		a.touch(key)
+	}
+	return slices.Clone(out), ok
+}
+
+func (a *asyncProbes) touch(key string) {
+	if i := slices.Index(a.order, key); i >= 0 {
+		a.order = slices.Delete(a.order, i, i+1)
+	}
+	a.order = append(a.order, key)
+}
+
+func (a *asyncProbes) put(key string, out []byte) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	a.done[key] = slices.Clone(out)
+	a.touch(key)
+	for len(a.order) > asyncCacheMax {
+		delete(a.done, a.order[0])
+		a.order = a.order[1:]
+	}
+}
+
+// begin marks key running; false when it was already.
+func (a *asyncProbes) begin(key string) bool {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	if a.running[key] {
+		return false
+	}
+	a.running[key] = true
+	return true
+}
+
+func (a *asyncProbes) end(key string) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	delete(a.running, key)
+}
+
+func (a *asyncProbes) isRunning(key string) bool {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	return a.running[key]
+}
+
+func (a *asyncProbes) hold(key, why string, until time.Time) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	delete(a.running, key)
+	a.held[key] = heldWhy{why: why, until: until}
+	for k, h := range a.held {
+		if !until.Before(h.until.Add(helperHoldFor)) {
+			delete(a.held, k)
+		}
+	}
+	a.held[key] = heldWhy{why: why, until: until}
+}
+
+func (a *asyncProbes) heldReason(key string, now time.Time) string {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	h, ok := a.held[key]
+	if !ok || !now.Before(h.until) {
+		return ""
+	}
+	return h.why
+}
+
+// keyDoc is everything that changes a probe's answer; the key is its hash.
+// Nodes are named by their facts, not their ids: helpers on nodes of the same
+// facts give the same answer. A script that wants a per-node answer puts the
+// node in args.
+type keyDoc struct {
+	Engine    string      `json:"engine"`
+	Build     string      `json:"build"`
+	Tool      string      `json:"tool"`
+	ToolSHA   string      `json:"tool_sha256"`
+	Args      []string    `json:"args"` // {file:<rel>} as rel, size and mtime
+	MemoryMiB int64       `json:"memory_mib,omitempty"`
+	Helpers   []helperDoc `json:"helpers,omitempty"`
+}
+
+type helperDoc struct {
+	Name       string            `json:"name"`
+	Runtime    string            `json:"runtime"`
+	Program    string            `json:"program,omitempty"`
+	ProgramSHA string            `json:"program_sha256,omitempty"`
+	Image      string            `json:"image,omitempty"`
+	Args       []string          `json:"args"`
+	Env        map[string]string `json:"env"`
+	Health     string            `json:"health,omitempty"`
+	Facts      factsDoc          `json:"facts"`
+}
+
+// factsDoc is a node's facts that a tool's answer may depend on: not its
+// free figures, its name or id.
+type factsDoc struct {
+	Platform     string          `json:"platform"`
+	TotalMiB     int64           `json:"total_device_mib"`
+	SharedMemory bool            `json:"shared_memory"`
+	Devices      []script.Device `json:"devices"`
+}
+
+func factsOf(f script.NodeFacts) factsDoc {
+	d := factsDoc{Platform: f.Platform, TotalMiB: f.TotalDeviceMiB, SharedMemory: f.SharedMemory}
+	for _, dv := range f.Devices {
+		d.Devices = append(d.Devices, script.Device{Kind: dv.Kind, Name: dv.Name, TotalMiB: dv.TotalMiB})
+	}
+	return d
+}
+
+// asyncKey is req's cache key, with the helpers' nodes in order; an error
+// says why the probe cannot run at all.
+func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.NodeFacts) (string, []core.NodeID, error) {
+	if h.deps.Engines == nil {
+		return "", nil, errors.New("no engine store is configured")
+	}
+	ref := enginestore.Ref{Engine: req.Engine, Build: req.Build}
+	pkg, ok := h.deps.Engines.Get(ref)
+	if !ok {
+		return "", nil, fmt.Errorf("engine build %s/%s is not in the store", req.Engine, req.Build)
+	}
+	plat := h.deps.ToolsPlatform
+	if plat == "" {
+		plat = DefaultToolsPlatform()
+	}
+	listed, ok := listedTool(pkg.Tools[plat], req.Tool)
+	if !ok {
+		return "", nil, fmt.Errorf("tool %s is not listed by %s/%s for platform %s", req.Tool, req.Engine, req.Build, plat)
+	}
+	doc := keyDoc{Engine: req.Engine, Build: req.Build, Tool: req.Tool, ToolSHA: listed.SHA256, MemoryMiB: req.MemoryMiB}
+	for _, a := range req.Args {
+		doc.Args = append(doc.Args, fileToken.ReplaceAllStringFunc(a, func(tok string) string {
+			rel := fileToken.FindStringSubmatch(tok)[1]
+			if h.deps.FilePath != nil {
+				if p, ok := h.deps.FilePath(rel); ok {
+					if st, err := os.Stat(p); err == nil {
+						return fmt.Sprintf("{file:%s@%d@%d}", rel, st.Size(), st.ModTime().UnixNano())
+					}
+				}
+			}
+			return tok
+		}))
+	}
+	var nodes []core.NodeID
+	for _, r := range req.Helpers {
+		f, ok := facts[r.Node]
+		if !ok {
+			return "", nil, &pendingErr{fmt.Sprintf("node %s of helper %s takes no new load now (paused, excluded, settling or not reporting)", r.Node, r.Name)}
+		}
+		hd := helperDoc{Name: r.Name, Runtime: r.Runtime, Program: r.Program, Image: r.Image, Args: r.Args, Env: r.Env, Health: r.Health, Facts: factsOf(f)}
+		if r.Program != "" {
+			pf, ok := listedTool(pkg.Platforms[f.Platform], r.Program)
+			if !ok {
+				return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, req.Engine, req.Build, r.Program, f.Platform)
+			}
+			hd.ProgramSHA = pf.SHA256
+		}
+		if r.Engine != req.Engine || r.Build != req.Build {
+			pkgH, ok := h.deps.Engines.Get(enginestore.Ref{Engine: r.Engine, Build: r.Build})
+			if !ok {
+				return "", nil, fmt.Errorf("helper %s: engine build %s/%s is not in the store", r.Name, r.Engine, r.Build)
+			}
+			if r.Program != "" {
+				pf, ok := listedTool(pkgH.Platforms[f.Platform], r.Program)
+				if !ok {
+					return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, r.Engine, r.Build, r.Program, f.Platform)
+				}
+				hd.ProgramSHA = pf.SHA256
+			}
+		}
+		doc.Helpers = append(doc.Helpers, hd)
+		nodes = append(nodes, core.NodeID(r.Node))
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return "", nil, err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nodes, nil
+}
+
+// pendingErr is a reason to answer pending, not to fail: it may pass.
+type pendingErr struct{ why string }
+
+func (e *pendingErr) Error() string { return e.why }
+
+// ProbeAsync implements script.AsyncProber for one run.
+func (h runHost) ProbeAsync(ctx context.Context, req script.ProbeRequest) ([]byte, string, error) {
+	if h.s == nil {
+		return nil, "", errors.New("this scheduler runs no probes with helpers, wait or memory_mib")
+	}
+	return h.s.probeAsync(ctx, req, h)
+}
+
+func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h runHost) ([]byte, string, error) {
+	ph := s.probes
+	facts := map[string]script.NodeFacts{}
+	for _, f := range h.nodes {
+		facts[f.ID] = f
+	}
+	key, nodes, err := ph.asyncKey(req, facts)
+	var pe *pendingErr
+	switch {
+	case errors.As(err, &pe):
+		if req.Wait {
+			return nil, "", err
+		}
+		return nil, pe.why, nil
+	case err != nil:
+		return nil, "", err
+	}
+	if out, ok := s.async.get(key); ok {
+		return out, "", nil
+	}
+	scope := probeScope(ctx)
+	fkey := failureKey(scope, req.Engine, req.Build, req.Tool, "async", []string{key})
+	if err := ph.recentFailure(fkey); err != nil {
+		return nil, "", err
+	}
+	if len(req.Helpers) == 0 {
+		if req.Wait {
+			out, err := ph.probeWith(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			if err != nil {
+				return nil, "", err
+			}
+			s.async.put(key, out)
+			return out, "", nil
+		}
+		if !s.async.begin(key) {
+			return nil, "it runs now", nil
+		}
+		s.goBg("scheduler.probe_async", func(bctx context.Context) {
+			defer s.async.end(key)
+			out, err := ph.probeWith(withProbeScope(bctx, ""), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			if err == nil {
+				s.async.put(key, out)
+			} else {
+				ph.noteFailure(fkey, err)
+			}
+			s.post(context.Background(), evAsyncProbed{})
+		}, func(p any) {
+			s.async.end(key)
+			ph.noteFailure(fkey, internalErr(p))
+		})
+		return nil, "it runs now (started)", nil
+	}
+	if s.async.isRunning(key) {
+		return nil, "its helpers run now", nil
+	}
+	if why := s.async.heldReason(key, s.opts.Clock.Now()); why != "" {
+		return nil, why, nil
+	}
+	if !h.mayStart {
+		return nil, "a request for the profile starts its helpers first; a plan never starts them", nil
+	}
+	if !s.async.begin(key) {
+		return nil, "its helpers run now", nil
+	}
+	if !s.post(ctx, evHelperWanted{key: key, scope: scope, profile: h.profile, req: req, nodes: nodes}) {
+		s.async.end(key)
+		return nil, "", errShutting()
+	}
+	return nil, "starting its helpers", nil
+}
+
+// helperAdmit says why the helper job for ev cannot start now, or "".
+func (c *schedCore) helperAdmit(ev evHelperWanted) string {
+	if !c.agents {
+		return "helpers need agents membership"
+	}
+	for _, ps := range c.proj.passes {
+		if ps.helper {
+			return "another probe's helpers run now (one at a time)"
+		}
+	}
+	c.helpers.starts = slices.DeleteFunc(c.helpers.starts, func(s helperStart) bool { return c.now.Sub(s.at) >= helperStartsWindow })
+	if len(c.helpers.starts) >= helperStartsMax {
+		return fmt.Sprintf("at most %d probes with helpers start per %v over the fleet", helperStartsMax, helperStartsWindow)
+	}
+	mine := 0
+	for _, s := range c.helpers.starts {
+		if s.scope == ev.scope {
+			mine++
+		}
+	}
+	if mine >= helperScopeMax {
+		return fmt.Sprintf("at most %d probes with helpers start per %v for one script", helperScopeMax, helperStartsWindow)
+	}
+	ef, _ := c.view.(EngineFactsView)
+	for i, id := range ev.nodes {
+		name := ev.req.Helpers[i].Name
+		n, ok := c.node(id)
+		switch {
+		case !ok:
+			return fmt.Sprintf("helper %s: node %s is not known", name, id)
+		case n.Local:
+			return fmt.Sprintf("helper %s: node %s is the scheduler's own machine", name, c.nodeName(id))
+		case !c.isFree(id):
+			return fmt.Sprintf("helper %s: node %s is not free (%s); a probe never evicts or waits beside a load", name, c.nodeName(id), c.notFreeWhy(id))
+		}
+		if ns := c.nodes[id]; ns != nil {
+			if ns.probing != 0 {
+				return fmt.Sprintf("helper %s: node %s runs a projection probe", name, c.nodeName(id))
+			}
+			if c.now.Before(ns.helperCool) {
+				return fmt.Sprintf("helper %s: node %s had a helper fail (%s); none goes there until %s", name, c.nodeName(id), ns.helperCoolWhy, ns.helperCool.UTC().Format(time.RFC3339))
+			}
+		}
+		if ef == nil {
+			return "no node reports agent facts"
+		}
+		f, ok := ef.EngineFacts(id)
+		if !ok || !slices.Contains(f.Capabilities, agentproto.CapGenericLaunch) {
+			return fmt.Sprintf("helper %s: node %s does not take generic launches", name, c.nodeName(id))
+		}
+		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {
+			e := c.entries[pname]
+			if pname == ev.profile || e.script == nil || e.script.plan == nil {
+				continue
+			}
+			for _, r := range e.script.plan.Roles {
+				if r.Node == string(id) {
+					return fmt.Sprintf("helper %s: node %s is planned for %s, which waits", name, c.nodeName(id), pname)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// helperWanted takes a request for a helper job.
+func (c *schedCore) helperWanted(ev evHelperWanted) {
+	if why := c.helperAdmit(ev); why != "" {
+		c.effects = append(c.effects, effHelperHeld{key: ev.key, why: why})
+		return
+	}
+	job := c.next()
+	ps := &projPass{job: job, profile: ev.profile, nodes: slices.Clone(ev.nodes), started: c.now, helper: true}
+	if c.proj.passes == nil {
+		c.proj.passes = map[uint64]*projPass{}
+	}
+	c.proj.passes[job] = ps
+	c.helpers.starts = append(c.helpers.starts, helperStart{at: c.now, scope: ev.scope})
+	spec := WorkerLaunchSpec{IID: job, Profile: ev.profile, Label: "probe helpers: " + ev.req.Engine + " " + ev.req.Tool}
+	var helpers []map[string]any
+	for i, id := range ev.nodes {
+		c.ns(id).projecting = job
+		r := ev.req.Helpers[i]
+		n, _ := c.node(id)
+		g := agentproto.GenericSpec{Engine: r.Engine, Build: r.Build, Runtime: r.Runtime, Program: r.Program, Image: r.Image,
+			Args: slices.Clone(r.Args), Env: cloneEnv(r.Env), HealthPath: r.Health, APIKey: newAPIKey(), Files: []string{}}
+		c.keys.put(job, r.Name, g.APIKey)
+		// no expect figures: the agent makes no fit check, and nothing is loaded
+		spec.Workers = append(spec.Workers, WorkerTarget{Node: id, MinMemAvailableMiB: c.floorOf(n), Generic: &g, Role: r.Name})
+		helpers = append(helpers, map[string]any{"name": r.Name, "node": c.nodeName(id), "program": scriptProgram(r)})
+	}
+	c.changed = true
+	names := c.nodeNames(ev.nodes)
+	c.log.Info("probe with helpers started", "profile", ev.profile, "tool", ev.req.Tool, "engine", ev.req.Engine, "build", ev.req.Build, "nodes", names, "key", shortBuild(ev.key))
+	c.record(history.TProbeHelpers, history.Info, ev.profile,
+		fmt.Sprintf("Probe %s of %s started helpers on %s; nothing is loaded there, and they stop when the tool ends.", ev.req.Tool, ev.req.Engine, strings.Join(names, ", ")),
+		names, "", map[string]any{"key": ev.key, "tool": ev.req.Tool, "engine": ev.req.Engine, "build": ev.req.Build, "helpers": helpers, "state": "started"})
+	c.effects = append(c.effects, effHelperRun{job: job, key: ev.key, scope: ev.scope, req: ev.req, spec: spec, profile: ev.profile})
+}
+
+// helperProbed takes a helper job's end: its nodes are released as after a
+// projection pass, a failed helper's node cools down, and the waiting script
+// entries run again.
+func (c *schedCore) helperProbed(e evHelperProbed) {
+	ps := c.proj.passes[e.job]
+	if ps == nil || !ps.helper {
+		return
+	}
+	delete(c.proj.passes, e.job)
+	c.keys.retire(e.job, c.now)
+	for _, id := range ps.nodes {
+		ns := c.nodes[id]
+		if ns == nil || ns.projecting != e.job {
+			continue
+		}
+		n, _ := c.node(id)
+		ns.projecting = 0
+		ns.passEnded = c.now
+		ns.releasedAt, ns.expectStop, ns.heldChanged = c.now, !n.Local, c.now
+		if !e.stopFrom.IsZero() && e.stopFrom.Before(c.now) {
+			ns.releasedAt, ns.passEnded = e.stopFrom, e.stopFrom
+		}
+		if e.stopUnknown || slices.Contains(e.unstopped, id) {
+			ns.agentHold = c.now.Add(passStopHold)
+		}
+	}
+	for _, id := range e.failedNodes {
+		ns := c.ns(id)
+		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), errText(e.err)
+	}
+	names := c.nodeNames(ps.nodes)
+	if e.err != nil {
+		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "err", e.err)
+		c.record(history.TProbeHelpers, history.Warn, ps.profile,
+			fmt.Sprintf("A probe with helpers on %s failed: %v.", strings.Join(names, ", "), e.err), names, "",
+			map[string]any{"state": "failed", "reason": e.err.Error(), "failed_nodes": c.nodeNames(e.failedNodes)})
+	} else {
+		c.record(history.TProbeHelpers, history.Info, ps.profile,
+			fmt.Sprintf("A probe with helpers on %s finished; its helpers are stopped.", strings.Join(names, ", ")), names, "",
+			map[string]any{"state": "done"})
+	}
+	c.replanScripts()
+}
+
+// replanScripts makes every waiting script entry run its script again at
+// the next pass (an asynchronous probe it waited for has its answer).
+func (c *schedCore) replanScripts() {
+	for _, e := range c.entries {
+		if e.script != nil && !e.script.running {
+			e.script.at = time.Time{}
+		}
+	}
+	c.changed = true
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// handleHelpers applies the helper events; false for any other event.
+func (c *schedCore) handleHelpers(ev event) bool {
+	switch e := ev.(type) {
+	case evHelperWanted:
+		c.helperWanted(e)
+	case evHelperProbed:
+		c.helperProbed(e)
+	case evAsyncProbed:
+		c.replanScripts()
+	default:
+		return false
+	}
+	return true
+}
+
+// execHelpers performs the helper effects; false for any other effect.
+func (s *Scheduler) execHelpers(ef effect) bool {
+	switch ef := ef.(type) {
+	case effHelperHeld:
+		s.async.hold(ef.key, ef.why, s.opts.Clock.Now().Add(helperHoldFor))
+	case effHelperRun:
+		s.goBg("scheduler.probe_helpers", func(ctx context.Context) {
+			s.post(context.Background(), s.runHelperJob(ctx, ef))
+		}, func(p any) {
+			s.async.end(ef.key)
+			s.post(context.Background(), evHelperProbed{job: ef.job, err: internalErr(p), stopUnknown: true})
+		})
+	default:
+		return false
+	}
+	return true
+}
+
+// runHelperJob launches the helpers, runs the tool against them and stops
+// them; the answer is cached (or the failure kept) before the event is made.
+func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHelperProbed) {
+	ev.job = ef.job
+	defer s.async.end(ef.key)
+	w := s.opts.Workers
+	if w == nil {
+		ev.err = errors.New("helpers need agents membership")
+		return ev
+	}
+	var exitMu sync.Mutex
+	exited := map[core.NodeID]bool{}
+	defer func() {
+		if s.opts.Clock != nil {
+			ev.stopFrom = s.opts.Clock.Now()
+		}
+		ev.unstopped = stopPass(w, effProject{job: ef.job, spec: ef.spec})
+	}()
+	lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
+	lr := w.Launch(lctx, ef.spec, func(r WorkerReport) {
+		if r.Exit != nil {
+			exitMu.Lock()
+			defer supervise.Unlocked("scheduler", exitMu.Unlock)
+			exited[r.Node] = true
+		}
+	})
+	cancel()
+	if lr.Reason != "" {
+		ev.failedNodes = []core.NodeID{lr.Node}
+		ev.err = fmt.Errorf("helper on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+		return ev
+	}
+	addrs := map[string]string{}
+	for _, wt := range ef.spec.Workers {
+		a, ok := lr.Addrs[wt.Node]
+		if !ok {
+			ev.failedNodes = []core.NodeID{wt.Node}
+			ev.err = fmt.Errorf("helper %s on %s reported no address", wt.Role, wt.Node)
+			return ev
+		}
+		addrs[wt.Role] = a
+	}
+	args := make([]string, len(ef.req.Args))
+	for i, a := range ef.req.Args {
+		args[i] = addrRef.ReplaceAllStringFunc(a, func(tok string) string {
+			return addrs[strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")]
+		})
+	}
+	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
+	out, err := s.probes.probeWith(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, 0)
+	if err != nil {
+		exitMu.Lock()
+		gone := maps.Clone(exited)
+		exitMu.Unlock()
+		for _, id := range slices.Sorted(maps.Keys(gone)) {
+			ev.failedNodes = append(ev.failedNodes, id) // the helper ended under the tool: its node is the cause
+		}
+		if len(ev.failedNodes) == 0 {
+			s.probes.noteFailure(fkey, err)
+		}
+		ev.err = err
+		return ev
+	}
+	s.async.put(ef.key, out)
+	return ev
+}

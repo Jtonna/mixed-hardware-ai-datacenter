@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -168,6 +169,12 @@ func probeScope(ctx context.Context) string {
 // Probe runs tool of the engine build on this machine with args (file
 // tokens replaced by the files' real paths) and returns its stdout.
 func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error) {
+	return h.probeWith(ctx, engine, build, tool, args, 0, 0)
+}
+
+// probeWith is Probe with the tool's memory cap memMiB (0: the sandbox's)
+// and its timeout limit (0: ProbeTimeout); probehelpers.go uses both.
+func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, args []string, memMiB int64, limit time.Duration) ([]byte, error) {
 	if h.deps.Engines == nil {
 		return nil, errors.New("no engine store is configured")
 	}
@@ -201,12 +208,22 @@ func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args 
 	if mode == probeRefused {
 		return nil, fmt.Errorf("tool %s: probe refused: %s", tool, why)
 	}
-	key := failureKey(probeScope(ctx), engine, build, tool, listed.SHA256, args)
+	keyArgs := args
+	if memMiB > 0 {
+		if memMiB > sb.MemoryMaxMiB {
+			return nil, fmt.Errorf("tool %s: memory_mib %d is above this scheduler's ceiling of %d MiB (%s)", tool, memMiB, sb.MemoryMaxMiB, "LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB")
+		}
+		sb.MemoryMiB = memMiB
+		keyArgs = append(slices.Clone(args), fmt.Sprintf("memory_mib=%d", memMiB))
+	}
+	key := failureKey(probeScope(ctx), engine, build, tool, listed.SHA256, keyArgs)
 	if err := h.recentFailure(key); err != nil {
 		return nil, err
 	}
 
-	limit := h.deps.ProbeTimeout
+	if limit <= 0 {
+		limit = h.deps.ProbeTimeout
+	}
 	if limit <= 0 {
 		limit = 30 * time.Second
 	}

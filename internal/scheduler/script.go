@@ -444,6 +444,10 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 	refuse := func(r Reason, format string, a ...any) scriptCheck {
 		return scriptCheck{refuse: err503(r, fmt.Sprintf("profile %s: ", p.Name)+fmt.Sprintf(format, a...), queueRetryAfter)}
 	}
+	if len(plan.Pending) > 0 {
+		// a probe of the run has no answer yet: never launched, run again
+		return scriptCheck{wait: "waiting for " + strings.Join(plan.Pending, "; ")}
+	}
 	if len(plan.Roles) == 0 {
 		return refuse(ReasonScriptRefused, "the plan has no roles")
 	}
@@ -729,6 +733,9 @@ func (c *schedCore) notFreeWhy(id core.NodeID) string {
 	case ns.settle != setNone:
 		return ns.settle.String()
 	case ns.projecting != 0:
+		if ps := c.proj.passes[ns.projecting]; ps != nil && ps.helper {
+			return "a probe's helpers run there"
+		}
 		return "a projection pass runs there"
 	}
 	return "it takes no new load now"
@@ -1303,9 +1310,17 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	return askRead(s, ctx, "script plan of "+p.Name, func(c *schedCore) PlanReport { return c.scriptDryPlan(p, plan, runErr, took) })
 }
 
-// runScript runs a profile script against nodes (off the loop).
+// runScript runs a profile script against nodes (off the loop); a plan's
+// run, which never starts probe helpers.
 func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts) (script.Plan, error) {
-	return script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost}, s.opts.Scripts.Limits)
+	return s.runScriptAs(ctx, src, req, nodes, false)
+}
+
+// runScriptAs is runScript; mayStart: a request's run, which may start probe
+// helpers (probehelpers.go).
+func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, mayStart bool) (script.Plan, error) {
+	h := runHost{nodes: nodes, shared: s.scriptHost, s: s, mayStart: mayStart, profile: req.Profile}
+	return script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
 }
 
 // noteFamily remembers the API family a profile's script last planned
@@ -1336,7 +1351,7 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, err := s.runScript(ctx, ef.src, ef.req, ef.nodes)
+		plan, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, true)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}

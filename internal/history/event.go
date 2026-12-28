@@ -117,6 +117,12 @@ const (
 	// carries the instance key, so a load that fails before its child starts
 	// still has its decision and its cause on record.
 	TPlacementChosen = "placementChosen"
+
+	// TProbeHelpers: a profile script's probe started helper roles on nodes
+	// and ran its tool against them (scheduler/probehelpers.go): started,
+	// done or failed. Data: key, tool, engine, build, helpers (name, node,
+	// program), and the reason of a failure.
+	TProbeHelpers = "probeHelpers"
 )
 
 // Event is one history record. Ts is unix milliseconds; Seq is monotonic per

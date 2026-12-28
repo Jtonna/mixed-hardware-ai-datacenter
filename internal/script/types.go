@@ -47,6 +47,9 @@ type Plan struct {
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`
 	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+	// Pending are the asynchronous probes of the run that had no answer yet
+	// (probeasync.go): a plan with any is never launched; it is run again.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // Request is what the load is for, as the script sees it in req.

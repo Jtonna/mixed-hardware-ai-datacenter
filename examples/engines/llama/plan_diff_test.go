@@ -219,6 +219,7 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 	refusedBoth := map[string]int{}
 	// outcomes counts the launches whose outcome both paths agree on
 	outcomes := map[string]int{}
+	draft := map[string]int{} // launches started alike per draft profile (draft_test.go)
 	layers := []*int{intp(40), intp(0), nil}
 	for ci, c := range cases {
 		for pi, pc := range hostedPlacements() {
@@ -282,6 +283,9 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				d.check(where+" | "+a.ID, "outcome", wantOut, gotOut)
 				if wantOut == gotOut {
 					outcomes[gotOut]++
+					if gotOut == started && isDraft(c) {
+						draft[c.name]++
+					}
 				}
 				if os.Getenv(envShow) == pc.Name+"/"+c.name+"/"+c.variant {
 					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.Name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
@@ -301,11 +305,12 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 	if n := outcomes[startedNothing]; n > 0 {
 		t.Fatalf("%d launches started nothing on either path", n)
 	}
+	requireDraftCompared(t, draft, 82)
 	// what the committed fixtures give: a smaller number means cases vanished
-	if least := 3772; outcomes[started] < least {
+	if least := 4756; outcomes[started] < least {
 		t.Fatalf("%d launches started on both paths, want at least %d: the test's input shrank", outcomes[started], least)
 	}
-	d.report(t, 18860)
+	d.report(t, 23780)
 }
 
 // The outcome of one launch on one path.

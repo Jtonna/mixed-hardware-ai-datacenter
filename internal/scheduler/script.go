@@ -169,6 +169,7 @@ type (
 		src     string
 		req     script.Request
 		nodes   []script.NodeFacts
+		place   *placeInput // scriptplace.go
 	}
 	evScriptPlanned struct {
 		profile string
@@ -615,7 +616,8 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: c.scriptNodes()})
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: c.scriptNodes(),
+		place: c.scriptPlaceInput(e.prof, e.clock)})
 	c.changed = true
 	return r, have
 }
@@ -1276,10 +1278,11 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (PlanReport, error) {
 	type facts struct {
 		nodes []script.NodeFacts
+		place *placeInput
 		inst  bool
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptNodes(), inst: c.insts[p.Name] != nil}
+		return facts{nodes: c.scriptNodes(), place: c.scriptPlaceInput(p, 0), inst: c.insts[p.Name] != nil}
 	})
 	if err != nil {
 		return PlanReport{}, err
@@ -1289,7 +1292,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	var took time.Duration
 	if !f.inst {
 		t0 := time.Now()
-		pl, err := s.runScript(ctx, p.Script, scriptRequest(p), f.nodes)
+		pl, err := s.runScript(ctx, p.Script, scriptRequest(p), f.nodes, f.place)
 		took = time.Since(t0)
 		if err != nil {
 			runErr = err
@@ -1304,8 +1307,8 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 }
 
 // runScript runs a profile script against nodes (off the loop).
-func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts) (script.Plan, error) {
-	return script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost}, s.opts.Scripts.Limits)
+func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, place *placeInput) (script.Plan, error) {
+	return script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost, place: place}, s.opts.Scripts.Limits)
 }
 
 // noteFamily remembers the API family a profile's script last planned
@@ -1336,7 +1339,7 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, err := s.runScript(ctx, ef.src, ef.req, ef.nodes)
+		plan, err := s.runScript(ctx, ef.src, ef.req, ef.nodes, ef.place)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}

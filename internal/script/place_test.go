@@ -1,0 +1,164 @@
+package script
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// placeHost is the fake host with a placer that records what it was asked
+// and answers with a fixed result.
+type placeHost struct {
+	*fakeHost
+	got []PlaceRequest
+	res PlaceResult
+	err error
+}
+
+func (h *placeHost) Place(req PlaceRequest) (PlaceResult, error) {
+	h.got = append(h.got, req)
+	return h.res, h.err
+}
+
+func newPlaceHost() *placeHost {
+	return &placeHost{fakeHost: newHost(), res: PlaceResult{OK: true,
+		Nodes:   []PlacedNode{{ID: "n1", BudgetMiB: 23000, SplitMiB: 22000}, {ID: "n3", BudgetMiB: 7000, SplitMiB: 7000}},
+		Victims: []string{"old"}, TensorSplit: []int64{}, Missing: []string{}, NeedMiB: 20000, RequiredMiB: 20000}}
+}
+
+// reportPlace is a script that places and fails with the answer as JSON.
+func reportPlace(call string) string {
+	return `
+def plan(req, fleet):
+    p = ` + call + `
+    fail(str({"ok": p.ok, "ids": [n.id for n in p.nodes], "budgets": [n.budget_mib for n in p.nodes],
+        "splits": [n.split_mib for n in p.nodes], "names": [n.node.name for n in p.nodes if n.node != None],
+        "victims": p.victims, "reason": p.reason, "message": p.message, "split": p.tensor_split,
+        "need": p.need_mib, "required": p.required_mib, "capacity": p.capacity_mib, "missing": p.missing}))
+`
+}
+
+func TestPlaceArguments(t *testing.T) {
+	cases := []struct {
+		call string
+		want PlaceRequest
+	}{
+		{`fleet.place(20000)`, PlaceRequest{NeedMiB: 20000, Evict: true}},
+		{`fleet.place(need_mib = 1000, estimate_permille = 50, device_mib = 300, fill_reserve_mib = 64, evict = False)`,
+			PlaceRequest{NeedMiB: 1000, EstimatePermille: ptr64(50), DeviceMiB: 300, FillReserveMiB: 64}},
+		{`fleet.place(1000, nodes = ["console", fleet.node("big"), "gone"], split = [1, 2, 3])`,
+			PlaceRequest{NeedMiB: 1000, Nodes: []string{"console", "n1", "gone"}, Split: []int64{1, 2, 3}, Evict: true}},
+		{`fleet.place(1000, count = 2)`, PlaceRequest{NeedMiB: 1000, MinNodes: 2, MaxNodes: 2, Evict: true}},
+		{`fleet.place(1000, min_nodes = 2, max_nodes = 3, tiers = ["shared", "gpu"])`,
+			PlaceRequest{NeedMiB: 1000, MinNodes: 2, MaxNodes: 3, Tiers: []string{"gpu", "shared"}, Evict: true}},
+		{`fleet.place(1000, tiers = "gpu", exclude = ["big", fleet.node("mid")], measured = ["n3"])`,
+			PlaceRequest{NeedMiB: 1000, Tiers: []string{"gpu"}, Exclude: []string{"n1", "n2"}, Measured: []string{"n3"}, Evict: true}},
+		{`fleet.place(1000, warm_file = files.path("models/qwen.gguf"))`, PlaceRequest{NeedMiB: 1000, WarmFile: "models/qwen.gguf", Evict: true}},
+		{`fleet.place(1000, warm_file = "models/qwen.gguf")`, PlaceRequest{NeedMiB: 1000, WarmFile: "models/qwen.gguf", Evict: true}},
+	}
+	for _, c := range cases {
+		h := newPlaceHost()
+		_, err := runScript(t, h, reportPlace(c.call))
+		wantErr(t, err, KindFail, `"ok": True`)
+		if len(h.got) != 1 || !reflect.DeepEqual(h.got[0], c.want) {
+			t.Fatalf("%s: asked %+v, want %+v", c.call, h.got, c.want)
+		}
+	}
+}
+
+func ptr64(v int64) *int64 { return &v }
+
+func TestPlaceResultValue(t *testing.T) {
+	h := newPlaceHost()
+	_, err := runScript(t, h, reportPlace(`fleet.place(20000)`))
+	e := wantErr(t, err, KindFail, "")
+	want := `{"ok": True, "ids": ["n1", "n3"], "budgets": [23000, 7000], "splits": [22000, 7000], "names": ["big", "console"], ` +
+		`"victims": ["old"], "reason": "", "message": "", "split": [], "need": 20000, "required": 20000, "capacity": 0, "missing": []}`
+	if e.Msg != want {
+		t.Fatalf("got  %s\nwant %s", e.Msg, want)
+	}
+	// a node the script does not see (forced, offline) has node None
+	h.res = PlaceResult{OK: false, Reason: PlaceForcedUnavailable, Message: "placer: forced nodes unavailable: gone", Missing: []string{"gone"},
+		Nodes: []PlacedNode{{ID: "unseen"}}}
+	_, err = runScript(t, h, reportPlace(`fleet.place(1, nodes = ["gone"])`))
+	wantErr(t, err, KindFail, `"missing": ["gone"]`)
+	wantErr(t, err, KindFail, `"names": []`)
+	wantErr(t, err, KindFail, `"reason": "forced_unavailable"`)
+}
+
+func TestPlaceResultFrozen(t *testing.T) {
+	h := newPlaceHost()
+	for _, src := range []string{
+		"def plan(req, fleet):\n    fleet.place(1).nodes.append(1)\n",
+		"def plan(req, fleet):\n    fleet.place(1).victims.append(\"x\")\n",
+		"def plan(req, fleet):\n    fleet.place(1).tensor_split.append(1)\n",
+	} {
+		_, err := runScript(t, h, src)
+		wantErr(t, err, KindScript, "frozen")
+	}
+}
+
+func TestPlaceRefusedArguments(t *testing.T) {
+	cases := map[string]string{
+		`fleet.place()`:                                     "missing argument for need_mib",
+		`fleet.place(-1)`:                                   "need_mib must not be negative",
+		`fleet.place("1")`:                                  "need_mib",
+		`fleet.place(1, estimate_permille = -5)`:            "estimate_permille must not be negative",
+		`fleet.place(1, nodes = [])`:                        "nodes is empty",
+		`fleet.place(1, nodes = "big")`:                     "nodes must be a list",
+		`fleet.place(1, nodes = [1])`:                       "nodes[0] must be a node or a node name",
+		`fleet.place(1, nodes = ["big"], split = [1, 2])`:   "split has 2 weights for 1 forced nodes",
+		`fleet.place(1, split = [1])`:                       "split has 1 weights for 0 forced nodes",
+		`fleet.place(1, nodes = ["big"], count = 1)`:        "nodes= forces the placement",
+		`fleet.place(1, nodes = ["big"], exclude = ["n2"])`: "nodes= forces the placement",
+		`fleet.place(1, count = 2, max_nodes = 3)`:          "count sets both bounds",
+		`fleet.place(1, min_nodes = 3, max_nodes = 2)`:      "min_nodes 3 is above max_nodes 2",
+		`fleet.place(1, tiers = [1])`:                       "tiers must be a string or a list of strings",
+		`fleet.place(1, exclude = ["nope"])`:                `no node "nope"`,
+		`fleet.place(1, exclude = ["console"])`:             "ambiguous",
+		`fleet.place(1, warm_file = 3)`:                     "warm_file must be a file",
+		`fleet.place(1, split = [-1])`:                      "split[0] must not be negative",
+		`fleet.place(1, frobnicate = 1)`:                    "unexpected keyword argument",
+	}
+	for call, sub := range cases {
+		h := newPlaceHost()
+		_, err := runScript(t, h, reportPlace(call))
+		wantErr(t, err, KindInvalid, sub)
+		if len(h.got) != 0 {
+			t.Fatalf("%s: the placer was asked: %+v", call, h.got)
+		}
+	}
+}
+
+// A host without a placer refuses fleet.place; a placer error is the
+// script's invalid error.
+func TestPlaceUnavailable(t *testing.T) {
+	_, err := runScript(t, newHost(), reportPlace(`fleet.place(1)`))
+	wantErr(t, err, KindInvalid, "fleet.place is not available here")
+	h := newPlaceHost()
+	h.err = errNoFacts
+	_, err = runScript(t, h, reportPlace(`fleet.place(1)`))
+	wantErr(t, err, KindInvalid, "fleet.place: no facts")
+}
+
+var errNoFacts = &invalidError{msg: "no facts"}
+
+// The same run asks the same question twice and gets the same answer; the
+// script runtime adds nothing of its own.
+func TestPlaceDeterministic(t *testing.T) {
+	var first string
+	for i := 0; i < 5; i++ {
+		h := newPlaceHost()
+		_, err := Run(context.Background(), reportPlace(`fleet.place(20000, count = 2)`), Request{Profile: "p", Model: "m"}, h, Limits{})
+		e := wantErr(t, err, KindFail, "")
+		if i == 0 {
+			first = e.Msg
+		} else if e.Msg != first {
+			t.Fatalf("run %d: %s, first %s", i, e.Msg, first)
+		}
+	}
+	if !strings.Contains(first, `"ids": ["n1", "n3"]`) {
+		t.Fatalf("answer %s", first)
+	}
+}

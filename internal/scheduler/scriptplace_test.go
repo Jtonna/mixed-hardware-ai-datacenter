@@ -1,0 +1,293 @@
+package scheduler
+
+import (
+	"fmt"
+	"math/rand"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+)
+
+// fleet.place against the Go path: for a kind: llama profile, the script
+// request that says the same need (its needs_mib, its fill reserve, its
+// force_nodes, tensor_split, max_nodes and allow_tiers) must get exactly
+// the node set, order, budgets, steady split, victims and refusal that the
+// Go path's placer call gets (capacity, then Place or Plan, state.go
+// request), under the settings that change the placer's answer.
+
+// placeFleet is five consoles and two discrete GPUs, no scheduler machine.
+func placeFleet(h *harness) {
+	gpu := func(id string, n, free int) core.Node {
+		l := laptop(id, free)
+		l.Addr = fmt.Sprintf("192.0.2.%d:50052", n)
+		return l
+	}
+	h.nodes(ps5("a", 11, 13580), ps5("b", 12, 13590), ps5("c", 13, 12000), ps5("e", 14, 9000), ps5("g", 15, 13600),
+		gpu("d", 21, 7000), gpu("f", 22, 6500))
+}
+
+// placeProfiles are the llama profiles of the differential.
+func placeProfiles(h *harness) []*core.Profile {
+	return []*core.Profile{
+		h.llama("single", 5000),
+		h.llama("pair", 20000),
+		h.llama("triple", 30000),
+		h.llama("four", 42000),
+		h.llama("evicts", 48000),
+		h.llama("capped", 30000, func(p *core.Profile) { p.MaxNodes = 2 }),
+		h.llama("huge", 200000),
+		h.llama("gpus", 9000, func(p *core.Profile) { p.AllowTiers = []int{2} }),
+		h.llama("consoles", 22000, func(p *core.Profile) { p.AllowTiers = []int{1} }),
+		h.llama("forced", 9000, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"c", "a", "d"}, []int{5, 3, 2} }),
+		h.llama("forced-one", 4000, func(p *core.Profile) { p.ForceNodes = []string{"f"} }),
+		h.llama("forced-missing", 4000, func(p *core.Profile) { p.ForceNodes = []string{"a", "nowhere"} }),
+	}
+}
+
+// goPlace is the Go path's placer answer for p, as fleet.place reports it.
+func goPlace(c *schedCore, p *core.Profile, evict bool) script.PlaceResult {
+	conv := &placeInput{}
+	if len(p.ForceNodes) == 0 {
+		if err := c.capacity(p); err != nil {
+			return conv.refusal(err)
+		}
+	}
+	req, _, err := c.request(p)
+	if err != nil {
+		panic(err)
+	}
+	var pl core.Placement
+	var victims []string
+	if evict {
+		res, err := placer.Plan(req, c.freeCandidates(p), c.evictables(p, 0))
+		if err != nil {
+			return conv.refusal(err)
+		}
+		pl, victims = res.Placement, res.Victims
+	} else if pl, err = placer.Place(req, c.freeCandidates(p)); err != nil {
+		return conv.refusal(err)
+	}
+	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), TensorSplit: []int64{}, Missing: []string{},
+		NeedMiB: int64(req.Need.MiB), RequiredMiB: int64(req.Need.WithMargin()), MaxNodes: req.MaxNodes}
+	for _, pn := range pl.Nodes {
+		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
+	}
+	for _, w := range pl.TensorSplit {
+		out.TensorSplit = append(out.TensorSplit, int64(w))
+	}
+	return out
+}
+
+// scriptPlaceOf is the fleet.place request that says what p says.
+func scriptPlaceOf(c *schedCore, p *core.Profile, evict bool) script.PlaceRequest {
+	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), FillReserveMiB: int64(c.fillReserveMiB(p)), Nodes: p.ForceNodes,
+		MaxNodes: p.MaxNodes, Evict: evict, WarmFile: p.Model}
+	for _, w := range p.TensorSplit {
+		req.Split = append(req.Split, int64(w))
+	}
+	for _, t := range p.AllowTiers {
+		req.Tiers = append(req.Tiers, strconv.Itoa(t))
+	}
+	return req
+}
+
+// placeVariants are the settings the differential runs under.
+var placeVariants = []struct {
+	name string
+	set  func(h *harness)
+}{
+	{"defaults", func(*harness) {}},
+	{"tolerance", func(h *harness) { h.cfg.Defaults.PlacementToleranceMiB = 256 }},
+	{"margins", func(h *harness) {
+		h.cfg.Defaults.MarginMeasuredMiB, h.cfg.Defaults.FillReserveKiBPerToken = 400, 64
+		h.cfg.Defaults.PlacementToleranceMiB = 256
+	}},
+	{"max-pool-3-min-share", func(h *harness) { h.cfg.Defaults.MaxPool, h.cfg.Defaults.MinShareMiB = 3, 8000 }},
+	{"no-auto-b", func(h *harness) { h.cfg.NoAutoNodes = []string{"b"} }},
+}
+
+func TestFleetPlaceMatchesGo(t *testing.T) {
+	compared, refusedAlike := 0, map[string]int{}
+	for _, v := range placeVariants {
+		for _, withInstance := range []bool{false, true} {
+			h := newHarness(t)
+			placeFleet(h)
+			v.set(h)
+			profiles := placeProfiles(h)
+			if withInstance {
+				// an idle instance on b, past its hold: Plan may evict it
+				h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+				h.release(h.ready("old"))
+				h.advance(time.Minute)
+			}
+			h.viewChanged()
+			for _, p := range profiles {
+				for _, evict := range []bool{false, true} {
+					want := goPlace(h.c, p, evict)
+					in := h.c.scriptPlaceInput(p, 0)
+					got, err := in.place(scriptPlaceOf(h.c, p, evict))
+					where := fmt.Sprintf("%s | instance %v | %s | evict %v", v.name, withInstance, p.Name, evict)
+					if err != nil {
+						t.Fatalf("%s: %v", where, err)
+					}
+					if !reflect.DeepEqual(got, want) {
+						t.Errorf("%s:\n script %+v\n go     %+v", where, got, want)
+					}
+					compared++
+					if !want.OK {
+						refusedAlike[want.Reason]++
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d placements compared, refusals alike %v", compared, refusedAlike)
+	// what the fixture gives: fewer means cases vanished
+	if compared < 200 || refusedAlike[script.PlaceExceedsCapacity] == 0 || refusedAlike[script.PlaceForcedUnavailable] == 0 || refusedAlike[script.PlaceNoFit] == 0 {
+		t.Fatalf("%d compared, refusals %v: the differential lost cases", compared, refusedAlike)
+	}
+}
+
+// The differential must see the features it claims to compare: a steady
+// split under the tolerance, victims when an instance may be evicted, and
+// the forced split copied.
+func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
+	h := newHarness(t)
+	placeFleet(h)
+	h.cfg.Defaults.PlacementToleranceMiB = 256
+	ps := placeProfiles(h)
+	h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+	h.release(h.ready("old"))
+	h.advance(time.Minute)
+	h.viewChanged()
+	steady, victims, forced := false, false, false
+	for _, p := range ps {
+		got, err := h.c.scriptPlaceInput(p, 0).place(scriptPlaceOf(h.c, p, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range got.Nodes {
+			steady = steady || n.SplitMiB > 0
+		}
+		victims = victims || len(got.Victims) > 0
+		forced = forced || reflect.DeepEqual(got.TensorSplit, []int64{5, 3, 2})
+	}
+	if !steady || !victims || !forced {
+		t.Fatalf("steady split %v, victims %v, forced split %v: want all", steady, victims, forced)
+	}
+}
+
+// The scheduler's machine is never a candidate, even when the Go path
+// would place a llama load there.
+func TestFleetPlaceNeverTheLocalNode(t *testing.T) {
+	h := newHarness(t)
+	h.nodes(hostNode(7800), laptop("d", 3000))
+	p := h.llama("m", 6000)
+	h.viewChanged()
+	if want := goPlace(h.c, p, true); !want.OK || want.Nodes[0].ID != "host-1" {
+		t.Fatalf("fixture: Go places %+v, want the local node", want)
+	}
+	got, err := h.c.scriptPlaceInput(p, 0).place(scriptPlaceOf(h.c, p, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OK || got.Reason != script.PlaceNoFit {
+		t.Fatalf("fleet.place %+v: want no_fit (only d, 2800 MiB live, is a candidate)", got)
+	}
+	got, _ = h.c.scriptPlaceInput(p, 0).place(script.PlaceRequest{NeedMiB: 6000, Nodes: []string{"host-1"}})
+	if got.OK || got.Reason != script.PlaceForcedUnavailable {
+		t.Fatalf("forced on the local node: %+v, want forced_unavailable", got)
+	}
+}
+
+// Same facts, same request: same answer, whatever the order the facts were
+// copied in.
+func TestFleetPlaceDeterministic(t *testing.T) {
+	h := newHarness(t)
+	placeFleet(h)
+	h.cfg.Defaults.PlacementToleranceMiB = 256
+	ps := placeProfiles(h)
+	h.viewChanged()
+	rng := rand.New(rand.NewSource(7))
+	for _, p := range ps {
+		in := h.c.scriptPlaceInput(p, 0)
+		req := scriptPlaceOf(h.c, p, true)
+		first, _ := in.place(req)
+		for i := 0; i < 20; i++ {
+			rng.Shuffle(len(in.free), func(a, b int) { in.free[a], in.free[b] = in.free[b], in.free[a] })
+			rng.Shuffle(len(in.capacity), func(a, b int) { in.capacity[a], in.capacity[b] = in.capacity[b], in.capacity[a] })
+			got, _ := in.place(req)
+			if !reflect.DeepEqual(got, first) {
+				t.Fatalf("%s: shuffled facts gave %+v, first %+v", p.Name, got, first)
+			}
+		}
+	}
+}
+
+// The request's own settings: an estimate takes its margin and the device
+// cost; exclude leaves nodes out; tiers that are not a priority are refused.
+func TestFleetPlaceRequestRules(t *testing.T) {
+	h := newHarness(t)
+	placeFleet(h)
+	h.viewChanged()
+	p := h.llama("x", 1)
+	in := h.c.scriptPlaceInput(p, 0)
+	est := int64(50)
+	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, EstimatePermille: &est, DeviceMiB: 300})
+	if err != nil || r.Need.Measured || r.Need.WithMargin() != 10500 || r.DeviceOverheadMiB != 300 {
+		t.Fatalf("request %+v %v", r, err)
+	}
+	got, _ := in.place(script.PlaceRequest{NeedMiB: 5000, Exclude: []string{"a", "b", "c", "e", "g", "d"}})
+	if !got.OK || len(got.Nodes) != 1 || got.Nodes[0].ID != "f" {
+		t.Fatalf("exclude: %+v", got)
+	}
+	if _, err := in.place(script.PlaceRequest{NeedMiB: 1, Tiers: []string{"gpu"}}); err == nil {
+		t.Fatal("tier gpu: want an error")
+	}
+	// a host name resolves case-insensitively, as force_nodes does
+	got, _ = in.place(script.PlaceRequest{NeedMiB: 1, Nodes: []string{"A"}})
+	if !got.OK || got.Nodes[0].ID != "a" {
+		t.Fatalf("forced A: %+v", got)
+	}
+}
+
+// A script profile that places with fleet.place loads on the nodes it got:
+// the queue's run carries the copied facts (effScriptRun.place).
+func TestScript_FleetPlaceLoadsWhereThePlacerSays(t *testing.T) {
+	h, _ := scriptHarness(t)
+	src := `
+def plan(req, fleet):
+    e = engine("fake")
+    p = fleet.place(5000, evict = False)
+    if not p.ok:
+        fail(p.reason + ": " + p.message)
+    n = p.nodes[0]
+    r = role(n.node, e, program = "serve", args = ["--port", PORT], needs = mem(device_mib = 5000), name = "serve")
+    return plan([r], api = "chat", ready_timeout_s = 120)
+`
+	h.scripted("s", src)
+	w := h.request("s")
+	// a (shared, budget 15000 - headroom) and d (6800): the placer takes
+	// the smallest single node that fits in the best tier, a
+	if g := h.lastGeneric(); g.Node != "a" {
+		t.Fatalf("launched on %s, want a", g.Node)
+	}
+	h.healthy("s")
+	h.release(h.granted(w))
+	// a need no node holds is the placer's refusal, as the script says it
+	h.scripted("t", `
+def plan(req, fleet):
+    p = fleet.place(90000)
+    fail(p.reason)
+`)
+	if e := h.failed(h.request("t"), http.StatusServiceUnavailable, ReasonScriptRefused); !strings.Contains(e.Message, ": exceeds_capacity") {
+		t.Fatalf("refusal %q", e.Message)
+	}
+}

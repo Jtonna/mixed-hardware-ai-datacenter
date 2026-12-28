@@ -66,6 +66,7 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+		"place": starlark.NewBuiltin("fleet.place", r.fleetPlace), // place.go
 	})
 	fleet.Freeze()
 	r.fleet = fleet

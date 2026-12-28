@@ -164,6 +164,26 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
            args = ["--listen-ip", BIND, "--listen-port", PORT], needs = need)
        return plan([r], api = "images")
    ```
+   **Asking the scheduler's placer: `fleet.place`.** Instead of choosing nodes itself, a script can ask the placer that places Potluck's own profiles. It works on the same copy of the facts, so one run always gets one answer. The script says how much memory the whole placement needs. The scheduler picks the nodes: free ones first, and evictable ones when `evict = True` (the default). It uses its own budgets and settings (`max_pool`, `min_share_mib`, `placement_tolerance_mib`, the shared-node margins) and returns the nodes in device order:
+
+   ```python
+   def plan(req, fleet):
+       e = engine("llama")
+       p = fleet.place(20000, max_nodes = 3, warm_file = "qwen.gguf")
+       if not p.ok:
+           fail("%s: %s" % (p.reason, p.message))     # no_fit, exceeds_capacity, forced_unavailable, invalid
+       # p.nodes: device order, each with .node, .id, .budget_mib and .split_mib
+       # (the steady split weight, 0 when the split is by budget); p.victims: the
+       # profiles a load would evict
+       ...
+   ```
+
+   - `nodes = [...]` with an optional `split = [...]` forces the placement, as `force_nodes` and `tensor_split` do. There is no fit check, and a node that cannot be used is listed in `missing`.
+   - `estimate_permille`, `device_mib` and `fill_reserve_mib` give the need the rules of an estimated need and of the fill reserve.
+   - `count`, `min_nodes`, `max_nodes`, `tiers` and `exclude` bound an automatic placement.
+   - The scheduler's own machine is never one of the nodes.
+   - The roles' needs are still checked in step 4, like any plan's.
+
 2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
 3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a node is the scheduler's own machine, when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
 4. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.

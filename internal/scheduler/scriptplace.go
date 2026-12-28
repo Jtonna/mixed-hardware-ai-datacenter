@@ -1,0 +1,269 @@
+package scheduler
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+)
+
+// fleet.place (internal/script place.go) over the placer and the stable
+// order: the same candidates, budgets, evictables and settings a profile
+// placed by Go gets, so a script that asks for the same need gets the same
+// nodes. Nothing here knows an engine: the need is the script's.
+//
+// The facts are copied on the loop at the same moment as the script's node
+// facts (scriptNodes), into a placeInput; the script runs off the loop and
+// fleet.place works on that copy only, so one run always gets one answer.
+// The scheduler's machine is never a candidate, as in scriptNodes.
+
+// placeCand is a free node with the flags the request filters on.
+type placeCand struct {
+	cd     placer.Candidate
+	noAuto bool // in no_auto_nodes: only a forced placement may use it
+}
+
+// placeEvict is an evictable instance with the flag the request filters on.
+type placeEvict struct {
+	ev     placer.Evictable
+	noAuto bool // runs on a no_auto node: an automatic placement never evicts it
+}
+
+// placeInput is what fleet.place decides on.
+type placeInput struct {
+	free     []placeCand
+	evict    []placeEvict
+	capacity []placeCand // every reachable node at its plan budget
+	// fresh: the view is fresh (the capacity check is skipped otherwise).
+	fresh bool
+	// ids and names resolve force_nodes as the view does: a node id, else a
+	// host name (in lower case) to its id ("" for an ambiguous name).
+	ids, names map[string]core.NodeID
+	lastFile   map[core.NodeID]string
+	// settings: max_pool, min_share_mib, placement_tolerance_mib, the
+	// shared-node margins and whether they count (tight.go).
+	maxPool, minShare, equalMiB                        int
+	marginMeasured, marginEstPermille, marginEstMinMiB int
+	marginCounts                                       bool
+}
+
+// scriptPlaceInput copies the placement facts for a run of p's script whose
+// entry has waited clock (0 for a plan check).
+func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration) *placeInput {
+	d := c.cfg.Defaults
+	in := &placeInput{fresh: c.fresh, ids: map[string]core.NodeID{}, names: map[string]core.NodeID{}, lastFile: map[core.NodeID]string{},
+		maxPool: max(d.MaxPool, 1), minShare: d.MinShareMiB, equalMiB: d.PlacementToleranceMiB,
+		marginMeasured: d.MarginMeasuredMiB, marginEstPermille: d.MarginEstimatedPercent * 10, marginEstMinMiB: d.MarginEstimatedMinMiB,
+		marginCounts: c.marginCounts()}
+	// An automatic and a forced copy of p: they differ only in what
+	// no_auto_nodes allows (autoOff, onNoAuto).
+	auto := &core.Profile{Name: p.Name, Kind: p.Kind, Model: p.Model}
+	forced := &core.Profile{Name: p.Name, Kind: p.Kind, Model: p.Model, ForceNodes: []string{"(fleet.place)"}}
+	autoFree := map[core.NodeID]bool{}
+	for _, cd := range c.freeCandidates(auto) {
+		autoFree[cd.ID] = true
+	}
+	for _, cd := range c.freeCandidates(forced) {
+		if cd.Local {
+			continue
+		}
+		cd.Warm, cd.Measured, cd.HostReading = false, false, false // the request's (see place)
+		in.free = append(in.free, placeCand{cd: cd, noAuto: !autoFree[cd.ID]})
+	}
+	autoEv := map[string]bool{}
+	for _, ev := range c.evictables(auto, clock) {
+		autoEv[ev.Instance] = true
+	}
+	for _, ev := range c.evictables(forced, clock) {
+		var nodes []placer.Candidate
+		for _, cd := range ev.Nodes {
+			if !cd.Local {
+				cd.Warm, cd.Measured, cd.HostReading = false, false, false
+				nodes = append(nodes, cd)
+			}
+		}
+		if len(nodes) > 0 {
+			ev.Nodes = nodes
+			in.evict = append(in.evict, placeEvict{ev: ev, noAuto: !autoEv[ev.Instance]})
+		}
+	}
+	for _, id := range c.sortedNodeIDs() {
+		n, ok := c.node(id)
+		if !ok {
+			continue
+		}
+		in.ids[string(id)] = id
+		if h := strings.ToLower(n.Hostname); h != "" {
+			if r, err := c.view.Resolve(n.Hostname); err == nil {
+				in.names[h] = r
+			} else {
+				in.names[h] = ""
+			}
+		}
+		if f := c.lastFileOn(id); f != "" {
+			in.lastFile[id] = f
+		}
+		if n.Local || !c.reachable(n) {
+			continue
+		}
+		in.capacity = append(in.capacity, placeCand{cd: placer.FromNode(n, c.planBudget(id, n)), noAuto: c.noAuto(n)})
+	}
+	return in
+}
+
+// Place answers one fleet.place call of a run (script.Placer).
+func (h runHost) Place(req script.PlaceRequest) (script.PlaceResult, error) {
+	if h.place == nil {
+		return script.PlaceResult{}, errors.New("no placement facts in this run")
+	}
+	return h.place.place(req)
+}
+
+// request is the placer request of req, with the settings applied as the
+// Go path applies them (state.go request, reserve.go applyReserve and
+// countReserve without a stored peak: a peak is the script's to add).
+func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
+	r := placer.Request{MaxPool: in.maxPool, MinShareMiB: in.minShare, EqualMiB: in.equalMiB,
+		DeviceOverheadMiB: int(req.DeviceMiB), PerNodeReserveMiB: int(req.FillReserveMiB),
+		MinNodes: req.MinNodes, MaxNodes: req.MaxNodes}
+	if req.EstimatePermille == nil {
+		r.Need = placer.Measured(int(req.NeedMiB))
+	} else {
+		r.Need = placer.EstimatedMargin(int(req.NeedMiB), int(*req.EstimatePermille))
+	}
+	switch {
+	case !in.marginCounts:
+	case r.Need.Measured && in.marginMeasured > 0:
+		r.MarginMiB = in.marginMeasured
+	case !r.Need.Measured && in.marginEstPermille > 0:
+		r.MarginPermille, r.MarginMinMiB = in.marginEstPermille, in.marginEstMinMiB
+	}
+	for _, t := range req.Tiers {
+		v, err := strconv.Atoi(t)
+		if err != nil {
+			return r, fmt.Errorf("tier %q is not a tier of this fleet (tiers are named by their priority, as node.tier says)", t)
+		}
+		r.AllowTiers = append(r.AllowTiers, v)
+	}
+	for _, name := range req.Nodes {
+		id, ok := in.ids[name]
+		if !ok {
+			id = in.names[strings.ToLower(name)]
+		}
+		r.Force = append(r.Force, placer.ForcedNode{Name: name, ID: id})
+	}
+	for _, w := range req.Split {
+		r.TensorSplit = append(r.TensorSplit, int(w))
+	}
+	return r, nil
+}
+
+// place is fleet.place on the copied facts.
+func (in *placeInput) place(req script.PlaceRequest) (script.PlaceResult, error) {
+	r, err := in.request(req)
+	if err != nil {
+		return script.PlaceResult{}, err
+	}
+	forced := len(r.Force) > 0
+	excl := map[core.NodeID]bool{}
+	for _, id := range req.Exclude {
+		excl[core.NodeID(id)] = true
+	}
+	measured := map[core.NodeID]bool{}
+	for _, id := range req.Measured {
+		measured[core.NodeID(id)] = true
+	}
+	mark := func(cd placer.Candidate) placer.Candidate {
+		cd.Warm = req.WarmFile != "" && in.lastFile[cd.ID] == req.WarmFile
+		cd.Measured = measured[cd.ID]
+		return cd
+	}
+	if !forced && in.fresh {
+		var cands []placer.Candidate
+		for _, pc := range in.capacity {
+			if !pc.noAuto {
+				cands = append(cands, pc.cd)
+			}
+		}
+		if err := placer.CheckCapacity(r, cands); err != nil {
+			res := in.refusal(err)
+			var np *placer.NoPlacement
+			if errors.As(err, &np) && np.Reason == placer.ExceedsCapacity && !in.marginCounts && np.RequiredMiB > np.CapacityMiB {
+				// as capacity() says it with the margin not counted (tight.go)
+				res.Message += fmt.Sprintf("; short by %d MiB even without the margin", np.RequiredMiB-np.CapacityMiB)
+			}
+			return res, nil
+		}
+	}
+	var free []placer.Candidate
+	for _, pc := range in.free {
+		if (pc.noAuto && !forced) || excl[pc.cd.ID] {
+			continue
+		}
+		free = append(free, mark(pc.cd))
+	}
+	var pl core.Placement
+	var victims []string
+	if req.Evict {
+		var ev []placer.Evictable
+		for _, pe := range in.evict {
+			if pe.noAuto && !forced {
+				continue
+			}
+			e := pe.ev
+			e.Nodes = nil
+			for _, cd := range pe.ev.Nodes {
+				if !excl[cd.ID] {
+					e.Nodes = append(e.Nodes, mark(cd))
+				}
+			}
+			if len(e.Nodes) > 0 {
+				ev = append(ev, e)
+			}
+		}
+		res, err := placer.Plan(r, free, ev)
+		if err != nil {
+			return in.refusal(err), nil
+		}
+		pl, victims = res.Placement, res.Victims
+	} else {
+		if pl, err = placer.Place(r, free); err != nil {
+			return in.refusal(err), nil
+		}
+	}
+	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), TensorSplit: []int64{},
+		NeedMiB: int64(r.Need.MiB), RequiredMiB: int64(r.Need.WithMargin()), MaxNodes: r.MaxNodes, Missing: []string{}}
+	for _, pn := range pl.Nodes {
+		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
+	}
+	for _, w := range pl.TensorSplit {
+		out.TensorSplit = append(out.TensorSplit, int64(w))
+	}
+	return out, nil
+}
+
+// refusal is a placer error as fleet.place reports it.
+func (in *placeInput) refusal(err error) script.PlaceResult {
+	out := script.PlaceResult{Reason: script.PlaceInvalid, Message: err.Error(), Victims: []string{}, TensorSplit: []int64{}, Missing: []string{}}
+	var np *placer.NoPlacement
+	if !errors.As(err, &np) {
+		return out
+	}
+	switch np.Reason {
+	case placer.NoFit:
+		out.Reason = script.PlaceNoFit
+	case placer.ExceedsCapacity:
+		out.Reason = script.PlaceExceedsCapacity
+	case placer.ForcedUnavailable:
+		out.Reason = script.PlaceForcedUnavailable
+	}
+	out.NeedMiB, out.RequiredMiB, out.CapacityMiB, out.MaxNodes = int64(np.NeedMiB), int64(np.RequiredMiB), int64(np.CapacityMiB), np.MaxNodes
+	out.Missing = append(out.Missing, slices.Clone(np.Missing)...)
+	return out
+}

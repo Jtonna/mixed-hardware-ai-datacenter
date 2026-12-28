@@ -58,6 +58,39 @@
 //	    One node by id, else by name. An unknown name, or a name two nodes
 //	    share, is an error (use the id then).
 //
+//	fleet.place(need_mib, estimate_permille=None, device_mib=0, fill_reserve_mib=0,
+//	            nodes=None, split=None, count=None, min_nodes=None, max_nodes=None,
+//	            tiers=None, exclude=None, evict=True, warm_file=None, measured=None)
+//	    The scheduler's own placer (place.go): which nodes hold need_mib
+//	    together, in device order, as a profile placed by Potluck itself is
+//	    placed. The candidates, their budgets, what may be evicted and the
+//	    cluster's placement settings (max_pool, min_share_mib,
+//	    placement_tolerance_mib, the shared-node margins) are the
+//	    scheduler's; the script says only what it needs:
+//	    need_mib          the total over the placement; a measured need
+//	                      (the budgets' sum must reach it)
+//	    estimate_permille an estimate instead: raised by this margin, with
+//	                      device_mib taken off every node's budget first
+//	    fill_reserve_mib  kept free on every node besides its share
+//	    nodes, split      forced: exactly these nodes (nodes, names or ids)
+//	                      in this order, no fit check; split is copied
+//	    count, min_nodes, max_nodes, tiers, exclude
+//	                      bounds of an automatic placement (tiers are names
+//	                      as node.tier gives them; exclude lists nodes)
+//	    evict             True: nodes Potluck's instances hold may be used
+//	                      when the hold rules allow; their profiles are the
+//	                      victims. False: free nodes only
+//	    warm_file, measured
+//	                      first among equal nodes: the ones whose last
+//	                      load used this catalog file, then these nodes
+//	    The answer is a frozen struct: ok; nodes (each: node, id,
+//	    budget_mib, split_mib, the steady split weight or 0); victims;
+//	    tensor_split (a forced split, else []); and when not ok: reason
+//	    (no_fit, exceeds_capacity, forced_unavailable, invalid), message,
+//	    need_mib, required_mib, capacity_mib, max_nodes, missing. The
+//	    scheduler's machine is never one of the nodes. The facts are the
+//	    ones the node facts were read with: one run, one answer.
+//
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
 //	    free_device_mib, free_ram_mib: free now, after everything on the

@@ -116,6 +116,7 @@ func (h *probeHost) FileSizeMiB(rel string) (int64, bool) {
 type runHost struct {
 	nodes  []script.NodeFacts
 	shared script.Host
+	place  *placeInput // scriptplace.go: what fleet.place decides on
 }
 
 func (h runHost) Nodes() []script.NodeFacts            { return h.nodes }

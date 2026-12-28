@@ -82,6 +82,10 @@ func Replay(t testing.TB, tail Tail, request string, opts proxy.Options) Record 
 		b, _ := io.ReadAll(r.Body)
 		gotBody <- string(b)
 		w.Header().Set("Content-Type", tail.ContentType)
+		// No connection outlives its replay: the proxy's transport is shared
+		// by every replay, and a pooled connection to a server already
+		// closed, whose port a later replay's server got, would cross them.
+		w.Header().Set("Connection", "close")
 		if tail.Status != 0 {
 			w.WriteHeader(tail.Status)
 		}
@@ -112,7 +116,13 @@ func Replay(t testing.TB, tail Tail, request string, opts proxy.Options) Record 
 	}))
 	defer front.Close()
 
-	resp, err := http.Post(front.URL+"/v1/chat/completions", "application/json", strings.NewReader(request))
+	req, err := http.NewRequest("POST", front.URL+"/v1/chat/completions", strings.NewReader(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Close = true // the same for the client's own connection
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s: %v", tail.Name, err)
 	}

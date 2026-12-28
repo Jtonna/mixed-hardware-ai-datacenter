@@ -72,6 +72,10 @@ type Options struct {
 	// figures (a script plan's usage mapping); nil reads them the built-in
 	// way (extractUsage, extractTimings).
 	Usage *wiremap.Usage
+	// DeriveRates, when set, fills a rate the answer did not report from
+	// the proxy's own timing of the stream (derived.go): for engines that
+	// report token counts but no rates. Live must be set.
+	DeriveRates bool
 }
 
 // CutAnswer is what a request cut on purpose is told (Options.CutBy).
@@ -91,8 +95,13 @@ type Live struct {
 	// stands in for the first token (a stream of no recognised shape).
 	firstDataNS atomic.Int64
 	fromData    atomic.Bool
-	chunks      atomic.Int64 // SSE data events seen (about one per output token)
-	prefill     atomic.Pointer[prefill]
+	// sentNS is when the request went to the model server; lastNS is the
+	// read that ended the last generated token, set only when rates are
+	// derived (derived.go).
+	sentNS  atomic.Int64
+	lastNS  atomic.Int64
+	chunks  atomic.Int64 // SSE data events seen (about one per output token)
+	prefill atomic.Pointer[prefill]
 }
 
 // prefill is what the stream said about the prompt so far.
@@ -176,12 +185,15 @@ func (l *Live) FirstTokenIsFirstData() bool { return l != nil && l.fromData.Load
 
 // note records what a piece of the stream held (firsttoken.go).
 func (l *Live) note(r scanResult) {
-	if !r.firstData && !r.token && !r.fromData {
+	if !r.firstData && !r.token && !r.fromData && !r.last {
 		return
 	}
 	now := time.Now().UnixNano()
 	if r.firstData {
 		l.firstDataNS.CompareAndSwap(0, now)
+	}
+	if r.last {
+		l.lastNS.Store(now)
 	}
 	switch {
 	case r.token:
@@ -243,6 +255,11 @@ type Result struct {
 	// passed-through request body after the answer began (fullduplex.go);
 	// the request then went on as before. Nil otherwise.
 	DuplexErr error
+	// Derived says which rates the proxy derived from its own timing
+	// (Options.DeriveRates; derived.go), and FirstData that the first
+	// token time is the stream's first data event (no recognised shape).
+	Derived   DerivedRates
+	FirstData bool
 }
 
 // Reason names how the forwarded request failed, in the request log's words;
@@ -351,6 +368,9 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		Transport:     transport,
 		ErrorLog:      log.New(io.Discard, "", 0),
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			if o.Live != nil {
+				o.Live.sentNS.Store(time.Now().UnixNano())
+			}
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = o.Addr
 			pr.Out.Host = o.Addr
@@ -378,6 +398,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 			}
 			body = &watchBody{rc: resp.Body, tail: tail, stall: stall, live: o.Live, cutBy: o.CutBy,
 				sse: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")}
+			body.scan.every = o.DeriveRates // the decode interval ends at the last token
 			resp.Body = body
 			if o.OnResponse != nil {
 				o.OnResponse()
@@ -428,6 +449,13 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Stream = body != nil && body.sse
 		res.Stalled = body != nil && body.stalled.Load()
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
+		res.FirstData = o.Live.FirstTokenIsFirstData()
+		if o.DeriveRates && res.Reason() == "" && res.Status < 400 {
+			ratesFromEngineTimes(&res) // the engine's own times first
+			if res.Stream {
+				deriveRates(&res, o.Live)
+			}
+		}
 	}()
 	rp.ServeHTTP(sw, r)
 	sw.final() // nothing written (an implicit answer follows): a 1xx may still have cleared the header
@@ -654,7 +682,7 @@ func (b *watchBody) watchLive(p []byte) {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return
 	}
-	if b.live.firstNS.Load() == 0 {
+	if !b.scan.done {
 		b.live.note(b.scan.feed(p))
 	}
 	events := int64(bytes.Count(p, dataPrefix))
@@ -692,7 +720,7 @@ func (b *watchBody) Close() error {
 // has ended (or is closed), for a last line or event with no end and the
 // stand-in of a stream of no recognised shape.
 func (b *watchBody) endScan() {
-	if b.sse && b.live != nil && b.live.firstNS.Load() == 0 {
+	if b.sse && b.live != nil && !b.scan.done {
 		b.live.note(b.scan.finish())
 	}
 }

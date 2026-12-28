@@ -125,15 +125,17 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	// anyway is hashed again at the next open.
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
 	d.seedStamps(pkg.Ref, stamps)
+	d.dropLabels(pkg.Ref) // a new build starts with none (labels.go)
 	d.publish(pkg)
 	return pkg.Ref, nil
 }
 
 // publish makes an imported package visible to readers.
 func (d *Dir) publish(pkg Package) {
+	dg := DigestsOf(pkg)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs[pkg.Ref] = pkg
+	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
 	if _, has := d.active[pkg.Engine]; !has {
 		// best effort: the package is in; the operator can set the active build again
 		_ = d.setActiveLocked(pkg.Ref)

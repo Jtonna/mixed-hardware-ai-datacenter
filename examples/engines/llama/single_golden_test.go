@@ -73,9 +73,10 @@ func TestSingleGoldenPlans(t *testing.T) {
 
 // wantRequestDefaults and wantUsage are the request_defaults and usage
 // single.star's plans carry: REQUEST_DEFAULTS and USAGE of lib/llama.star,
-// as JSON. A change there must change these too.
+// as JSON. A change there must change these too. REQUEST_DEFAULTS is empty
+// (no request_defaults in the plan): a twin sends what kind llama sends.
 const (
-	wantRequestDefaults = `{"/timings_per_token":true}`
+	wantRequestDefaults = `null`
 	wantUsage           = `{"decode_ms":["/timings/predicted_ms"],"decode_tps":["/timings/predicted_per_second"],"prefill_ms":["/timings/prompt_ms"],"prefill_tps":["/timings/prompt_per_second"],"tokens_in":["/usage/prompt_tokens","/usage/input_tokens","/timings/prompt_n + /timings/cache_n"],"tokens_out":["/usage/completion_tokens","/usage/output_tokens","/timings/predicted_n"],"tokens_reused":["/timings/cache_n"]}`
 )
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"sort"
@@ -252,6 +253,11 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 	after := map[string]any{"engine": res.Engine, "build": res.Build, "platforms": res.Platforms, "tools": res.Tools, "added": res.Added,
 		"files": res.Files, "bytes": res.Bytes, "archive_bytes": res.Archive, "archive_sha256": res.SHA256, "manifest_sha256": res.Manifest,
 		"merge": merge, "created": res.Created, "unchanged": res.Unchanged}
+	digests := s.engineDigests(res.Ref)
+	maps.Copy(after, digests)
+	if res.LabelsCarried != nil {
+		after["labels_carried"] = res.LabelsCarried // the merge moved them to the new digest
+	}
 	id := s.recordAuditWith(r, comment, audit.ActionImport, SectionEngines, "engine:"+res.Ref.String(), nil, after)
 	if !res.Unchanged {
 		s.announce(r, SectionEngines, res.Engine, id)
@@ -261,6 +267,7 @@ func (s *Server) handleEngineImport(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"engine": res.Engine, "build": res.Build, "created": res.Created, "unchanged": res.Unchanged, "added": nonNil(res.Added),
 		"platforms": res.Platforms, "tools": nonNil(res.Tools), "files": res.Files, "bytes": res.Bytes, "archive_bytes": res.Archive,
 		"archive_sha256": res.SHA256, "manifest_sha256": res.Manifest, "activated": false, "took_ms": time.Since(start).Milliseconds()}
+	maps.Copy(out, digests)
 	if a, ok := s.opts.Engines.Active(res.Engine); ok {
 		out["active"] = a.Build
 	}
@@ -336,7 +343,12 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	ref := enginestore.Ref{Engine: r.PathValue("engine"), Build: r.PathValue("build")}
 	var before any
 	if p, ok := s.opts.Engines.Get(ref); ok {
-		before = map[string]any{"runtime": p.Runtime, "platforms": sortedPlatforms(p.Platforms), "tools": sortedPlatforms(p.Tools)}
+		b := map[string]any{"runtime": p.Runtime, "platforms": sortedPlatforms(p.Platforms), "tools": sortedPlatforms(p.Tools)}
+		maps.Copy(b, s.engineDigests(ref))
+		if l := s.engineLabels(ref); len(l.Tags) > 0 || l.Note != "" {
+			b["tags"], b["note"] = l.Tags, l.Note // the labels go with the build
+		}
+		before = b
 	}
 	retry := false
 	uses, droppedActive, err := mgr.Remove(ref, func(ref enginestore.Ref) []string {

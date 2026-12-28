@@ -752,6 +752,22 @@ def build_args(prof, pl, port, cl):
         return (None, err)
     return ([_opt(cl, "server_bin", ""), "--host", "127.0.0.1", "--port", str(port)] + args, "")
 
+def server_args(prof, pl, cl):
+    """(args, env, error) of llama-server hosted on the scheduler's machine
+    as a script role (fleet.local(), R4): build_args after the program,
+    with its --host and --port as {bind} and {port} (127.0.0.1 and a port
+    of the scheduler's child range there), and child_env as the role's env.
+    The local launcher renders exactly the Go path's argv and env from them
+    (server_render_test.go)."""
+    args, _, err = llama_args(prof, pl, cl)
+    if err:
+        return (None, None, err)
+    env = {}
+    for kv in child_env(pl):
+        k, v = kv.split("=", 1)
+        env[k] = v
+    return (["--host", BIND, "--port", PORT] + args, env, "")
+
 def child_env(pl):
     """ChildEnvOverrides: CUDA_VISIBLE_DEVICES= (no CUDA device) when the
     placement has no local node. The Go function also takes the profile,

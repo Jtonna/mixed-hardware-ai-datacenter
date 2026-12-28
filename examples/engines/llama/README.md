@@ -184,6 +184,13 @@ handles it.
   settings in `engine_settings.llama` renders what Go renders, its default
   timeout is Go's, and the committed script plans as before
   (`testdata/single_plans.golden.json`).
+- `server_render_test.go`: llama-server hosted on the scheduler's machine
+  (`host: server`). `server_args` gives the role on `fleet.local()`, and
+  the scheduler's local launcher renders it (placeholders expanded, the
+  program a verified file of the store). The result is compared with the
+  Go path's local child (`LaunchArgs`, `ChildEnv`) on every profile,
+  variant and placement: the same argv after the program, the same env
+  and the same errors.
 - `plan_diff_test.go`: whole plans. The Go host and worker launches and
   the script's roles both go through the real agent launch manager
   (`internal/testutil/agentrender`), which compares program, argv and

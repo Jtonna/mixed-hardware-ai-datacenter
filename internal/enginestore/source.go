@@ -140,6 +140,30 @@ func (d *Dir) publish(pkg Package) {
 	}
 }
 
+// applyModesWhere is applyModes for the files where keep(top, rel) holds:
+// top is the platform ("<plat>" or "tools/<plat>"), rel the package path.
+func applyModesWhere(root string, p Package, keep func(top, rel string) bool) error {
+	for plat, files := range p.Platforms {
+		for _, f := range files {
+			if keep(plat, plat+"/"+f.Path) {
+				if err := os.Chmod(diskPath(root, "program", plat, f.Path), f.Perm()); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for plat, files := range p.Tools {
+		for _, f := range files {
+			if keep("tools/"+plat, "tools/"+plat+"/"+f.Path) {
+				if err := os.Chmod(diskPath(root, "tool", plat, f.Path), f.Perm()); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // applyModes sets each listed file's mode as engine.json says.
 func applyModes(root string, p Package) error {
 	for plat, files := range p.Platforms {

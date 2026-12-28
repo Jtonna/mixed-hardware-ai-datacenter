@@ -55,11 +55,138 @@ Profiles of `kind: script` name engines from this store ([script-profiles.md](sc
 
 ## Import
 
-`Dir.Import(folder)` (package `internal/enginestore`) copies a package folder into a staging folder inside the store, verifies every file there, and moves it into place with one rename, so readers never see a half-written package. A build that already exists is refused (`ErrExists`); import it under a new build name. The first build imported for an engine becomes its active build; later ones do not change it. Other sources (a GitHub release) implement the `Source` interface; none exists yet.
+Potluck imports packages while it runs; nothing needs a restart and no running model is touched. A package build travels as **one archive**: a tar, or a gzip-compressed tar (`.tar.gz`, `.tgz`), whose root holds `engine.json` and the platform, `tools` and `lib` folders (or one top folder that holds them, as `tar -czf x.tgz mybuild/` makes). Zip is not taken: a zip is read from its end, so it cannot be checked as it streams in; `llm-scheduler engine pack` makes the tar from an unpacked folder.
 
-Every file is hashed in full at import. That full check leaves a stamp at `<store>/.verified/<engine>/<build>.json`: for each program and tool file, the size and modification time it had when its sha256 matched, and the sha256 of the `engine.json` it was checked against. When the store is opened (every scheduler start) a file whose size and modification time still match its stamp, under the same `engine.json`, is trusted without reading it, so a start does not read the whole store. Any other file is hashed again; a package with a file that fails is refused whole and listed with the reason, and its stamp is removed. A missing or unreadable stamp means a full check, which writes a new one. Everything else (the `engine.json` rules, file types, no unlisted file, the `lib` files, which are small) is checked at every open.
+`POST /api/engines/import` (or `llm-scheduler engine import`, below):
+
+1. The archive is streamed into a staging folder **inside the store** (`<store>/.staging-*`), never held in memory. Each entry is checked as it arrives: only regular files and folders (a symbolic link, hard link, device or FIFO is refused with its name; replace a link by a copy of its target, which `engine pack --follow-links` does); names must be clean relative paths (no leading `/`, no `..`, no `\`, `:` or control characters; a leading `./` is dropped, nothing else is rewritten); a name may appear once; and the limits below hold.
+2. The staged tree gets the **same full verification as at open**, every file hashed: the `engine.json` rules, every listed file present as a regular file with its size and sha256, and no unlisted file.
+3. It is moved into `<store>/<engine>/<build>/` with one rename, its verification stamp is written, and it is listed by `GET /api/engines` at once.
+
+Import **never changes the active build**: activation is always `POST /api/engines/{engine}/active` (`engine activate`). (The Go function `Dir.Import(folder)`, used by tests and tools, still makes the first build of an engine active.)
+
+| Case | Answer |
+|---|---|
+| a new build | 201 |
+| the build is in the store with exactly this content (same `engine.json` sha256; both were fully verified) | 200, `"unchanged": true`, nothing written |
+| the build is in the store with other content | 409; import it under a new build name, or add platforms with merge |
+| another import is under way (the store takes **one at a time**, so the free-space reserve is never raced past) | 429 with `Retry-After: 30`: "another engine import is under way" |
+| the client sends nothing for the idle timeout, or the whole upload takes longer than its timeout | 408 with which limit ran out |
+| the client's stream breaks off | 400 ("the archive's stream broke off") |
+| an unsafe entry, not a tar, no `engine.json`, a failed check | 400 with the reason |
+| over a limit | 413 |
+| the store's disk would keep less than its reserve, or is full | 507 |
+| `engine_import` is off | 403 |
+
+A failed or cancelled import (a client that disconnects included) removes its staging folder; staging folders left by a crash are removed when the store is opened. A rescan does not touch the staging folder of an import that is under way.
+
+**Limits** (environment of the scheduler, read at start, shown in `/api/system` under `engines.limits`):
+
+| Variable | Default | Bounds |
+|---|---|---|
+| `LLM_SCHEDULER_ENGINE_IMPORT_MAX_BYTES` | 16 GiB | the sum of the files' sizes; the archive itself may be that plus tar's overhead (`max_archive_bytes`) |
+| `LLM_SCHEDULER_ENGINE_IMPORT_MAX_FILES` | 10,000 | file entries |
+| `LLM_SCHEDULER_ENGINE_IMPORT_MAX_FILE_BYTES` | 8 GiB | one file |
+| `LLM_SCHEDULER_ENGINE_IMPORT_MIN_FREE_BYTES` | 1 GiB | free space the store's disk keeps: a file that would leave less is refused (507). Read with statfs, on Linux only |
+| `LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT` | 60m | the whole upload, from the request to the archive's last byte (Go duration: `90s`, `30m`); 16 GiB at 11 MB/s takes about 26 minutes. Verifying what was received (every file hashed) may take 15 minutes more and stops if the client goes away; the whole import is bounded by this timeout plus those 15 minutes |
+| `LLM_SCHEDULER_ENGINE_IMPORT_IDLE_TIMEOUT` | 2m | the longest wait for the client's next bytes |
+
+A CUDA build of about 2 GB is well inside them.
+
+### Adding a platform to a build (merge)
+
+A script names one build of an engine, and every node it places a role on takes that build's folder for its own platform. So the Vulkan and CUDA programs of one upstream release belong under one build, even when they are packed at different times. `POST /api/engines/import?merge=platform` (`engine import --merge`) takes an archive that is a complete package on its own, with the same engine, build and `runtime: program`, and:
+
+- adds the platforms and tools platforms the build does not have;
+- accepts a platform the build already has only with exactly the same file list (path, size, sha256, mode), and leaves it alone;
+- accepts a `lib` only if it is exactly the build's `lib`;
+- refuses (409) anything that would change a file the build already holds.
+
+The merged build is assembled beside the old one (the old files hard-linked, or copied where links are not possible after a check that the copy leaves the free-space reserve; never rewritten, and their modes never changed, since a link shares the live build's file), a merged `engine.json` is written, the **whole** build is verified again with every file hashed, and the new folder takes the old one's place in one step (`renameat2` with `RENAME_EXCHANGE` on Linux; two renames elsewhere). Where the two renames are used, the old build sits in `<store>/.staging-aside-*` between them: if the second rename and the way back both fail, the error says where it is, and the next rescan or start puts it back; after a crash between them the next start puts it back too. Until then the build is listed with no folder, and an import, merge or removal of it is refused (409, "rescan"), so a merge cannot build on a missing folder and drop the old platforms; a merge also checks, before it builds anything, that every file the build lists is in its folder at its listed size (409, "rescan", otherwise). Only a whole aside is ever put back: an old copy is deleted by renaming it to `.staging-removed-*` first, and a removal deletes any aside of its build first, so a build removed on purpose never comes back. The active build does not change. A merge of a build that is not in the store is a plain import.
+
+**What a merge changes without an activate.** A merge into the build that is **active** (or that a profile names) ships the added platform's programs at once: the next placement on a node of that platform fetches and runs them, with no `engine activate` step and no profile edit; nodes of the platforms the build already had keep getting the same bytes. A merge can also add `tools/<platform>` for the scheduler's own platform to a build that a profile's script already calls `probe()` on: that profile's next plan then runs the new tool on the scheduler's machine (in the probe sandbox, [script-profiles.md](script-profiles.md#what-runs-on-the-scheduler-machine)), again with no profile edit. Treat a merge into a build in use like an activation.
+
+### Rescan and removal
+
+`POST /api/engines/rescan` (`engine rescan`) reads the store's folder again, for packages placed or removed by hand: a build that now passes is listed, a build that fails is listed under `problems` and not served, and the answer names what was added and removed. Files unchanged since their stamp are not hashed again. Loaded instances keep running; the active choice is read from `.active.json` as stored and never changed by a rescan.
+
+`DELETE /api/engines/{engine}/{build}` (`engine rm`) removes a build. It is refused (409) while it is the active build of its engine, and while anything uses it, which the answer lists under `uses`: an instance of a script profile whose plan names it (starting, ready or stopping), a queued request's plan that names it, a profile script that is running (it may have picked the build already; the answer says to try again when it has planned), or a node that holds its engine set. A plan whose build was removed after its script ran is refused at the scheduler ("no longer in the engine store") before anything is sent to a node. The uses are read once before anything changes and again once the build is no longer listed (so no new plan can pick it in between); if the scheduler does not answer, the removal is refused. A refusal whose every reason passes by itself (a running script, a scheduler that did not answer) carries `Retry-After: 5`; one with any other reason (the active build, an instance, a queued plan, a node) does not. A refusal gives every reason that applies in one answer: `reasons` lists them, the active build first, then the uses (also under `uses`), and the message names them all.
+
+Which nodes hold a set is what their agents report: every heartbeat of a 0.1.13 agent carries `engine_sets`, the sets it has fetched and keeps (agent contract 6.17), and the pool keeps each agent's last heartbeat (`pool.EngineSetHolders`). Removal fails closed on what it cannot know:
+
+| Node | Counts as holding the build |
+|---|---|
+| Online, its last heartbeat lists the set | yes: `node <name> (holds the set)` |
+| Lost (offline), its last heartbeat listed the set | yes: `node <name> (offline since <UTC>; its last report lists the set)`, until it comes back and reports otherwise, or is removed |
+| Registered, no heartbeat yet (the first seconds) | yes, for every build: `node <name> (registered, no report yet: what it holds is not known)` |
+| Known from the previous run, not registered since this start | yes, for every build: `node <name> (not back since the restart: what it holds is not known)` |
+| Left the pool (its agent deregistered at uninstall), or removed by the owner | no |
+
+A node lets go of a set by evicting it (the agent's LRU under its `--engine-budget-mib`); its next heartbeat says so and the removal goes ahead. For a machine that is gone for good, `DELETE /api/nodes/{id}` removes it from the pool, after which it no longer counts. In fleet membership (no agents) no node holds anything. An agent whose heartbeat has no `engine_sets` holds none. The folder is then renamed out of place in one step and deleted, with its stamp. A build that is on disk but failed its check can be removed too (if `.active.json` names it, that stale choice is dropped). A profile that names a removed build fails at its next plan with the script's error.
+
+### Who may, and the switch
+
+The three routes need the `settings` permission, as every other configuration write; a request without a key is the default user (the API is keyless on the LAN by design). **`LLM_SCHEDULER_ENGINE_IMPORT`** (`on`, the default by the owner's choice: keyless like the rest of the API, or `off`) turns all three off (403); any other value turns them off and logs why. It is an environment setting of the scheduler's machine on purpose: a switch the keyless API could flip would guard nothing. `GET /api/system` shows it as `engines.engine_import`, and `GET /api/engines` as `engine_import`. What import adds to what a LAN client could already do is in [script-profiles.md](script-profiles.md#threat-model).
+
+Every import is audited in section `engines` (action `import`, target `engine:<engine>/<build>`): who, when, the platforms and tools after, what a merge added, file count, bytes, the archive's size and sha256, the `engine.json` sha256, and the comment (`?comment=` or `X-Comment`). A refused import is audited as `import_refused` with the reason and what was read of the archive. A removal is `delete`, a rescan that changed the list `update` (target `engines:rescan`). File contents are never logged.
+
+## Verification stamps
+
+Every file is hashed in full at import (and again by a merge). That full check leaves a stamp at `<store>/.verified/<engine>/<build>.json`: for each program and tool file, the size and modification time it had when its sha256 matched, and the sha256 of the `engine.json` it was checked against. When the store is opened (every scheduler start) a file whose size and modification time still match its stamp, under the same `engine.json`, is trusted without reading it, so a start does not read the whole store. Any other file is hashed again; a package with a file that fails is refused whole and listed with the reason, and its stamp is removed. A missing or unreadable stamp means a full check, which writes a new one. Everything else (the `engine.json` rules, file types, no unlisted file, the `lib` files, which are small) is checked at every open.
 
 A stamp guards against what a store suffers in practice (a truncated copy, a replaced file, a restore from elsewhere); it is not a defence against someone who can write the store folder, who could rewrite `engine.json` as well. Agents check every file's sha256 again when they fetch it, whatever the store trusted. A file changed on disk since it was verified is not served (409).
+
+## Making packages: `llm-scheduler engine`
+
+The `llm-scheduler` binary makes packages on any machine and manages a running scheduler's store through its API. It never writes into a scheduler's data folder.
+
+| Command | Does |
+|---|---|
+| `engine manifest <dir> [--engine E --build B] [--exec PATTERN]... [--follow-links] [--image REF]` | Writes `<dir>/engine.json`: every file under `<dir>/<platform>/`, `<dir>/tools/<platform>/` and `<dir>/lib/` with its sha256, size and mode. A file matching an `--exec` pattern (its path in the platform folder, or its base name; `path.Match` syntax) or with an executable bit gets `0755`, any other `0644`. Names and modes already in `engine.json` are kept unless a flag says otherwise, so it also refreshes a manifest after files changed. A file at the top other than `engine.json` is refused. `--image` makes a `runtime: container` manifest. |
+| `engine pack <dir> -o <archive> [--manifest ...] [--follow-links]` | Writes `engine.json` first and then every listed file, each checked against its listed size and sha256 as it is written; an unlisted, missing or changed file is an error and no archive is left. `--follow-links` (for `manifest` and `pack`) takes a link as a copy of its target only when the target is inside the folder; a link to an absolute path or out of the folder is refused. `.tar.gz`/`.tgz` is gzip, `.tar` plain. `--manifest` runs `engine manifest` first (with the same flags). The same folder always gives the same archive. |
+| `engine import <archive> [--merge] [--comment TEXT]` | `POST /api/engines/import` (`--merge`: `?merge=platform`). Prints what was imported and how to activate it. |
+| `engine list [--json]` | `GET /api/engines` as a table, with problems. |
+| `engine activate <engine> <build> [--comment TEXT]` | `POST /api/engines/{engine}/active`. |
+| `engine rm <engine> <build>` | `DELETE /api/engines/{engine}/{build}`; a refusal lists the uses. |
+| `engine rescan` | `POST /api/engines/rescan`. |
+
+The API commands take `--url` (default `$LLM_SCHEDULER_URL`, else `http://127.0.0.1:8080`) and `--key` (default `$LLM_SCHEDULER_KEY`; needed only where access keys are in use).
+
+### Example: an upstream release to a served package
+
+sd.cpp publishes its builds as zips. On the operator's machine (any OS; on Windows the zip's files have no executable bit, which `--exec` supplies):
+
+```sh
+# 1. the Vulkan build: unpack its programs into the platform folder
+mkdir -p sdcpp/linux-amd64-vulkan
+unzip sd-master-75c49f8-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip -d sdcpp/linux-amd64-vulkan
+rm sdcpp/linux-amd64-vulkan/start-server.bat sdcpp/linux-amd64-vulkan/sd-cli   # whatever the nodes do not need
+# (if the zip holds one top folder, move its files up: the platform folder holds the programs)
+
+# 2. the manifest and the archive
+llm-scheduler engine manifest sdcpp --engine sdcpp --build 75c49f8 --exec sd-server --exec '*.so*' --exec '*.sh'
+llm-scheduler engine pack sdcpp -o sdcpp-75c49f8-vulkan.tgz
+
+# 3. import while Potluck runs, then make it the build scripts get from engine("sdcpp")
+export LLM_SCHEDULER_URL=http://<scheduler>:<port>
+llm-scheduler engine import sdcpp-75c49f8-vulkan.tgz --comment "sd.cpp 75c49f8, Vulkan"
+llm-scheduler engine activate sdcpp 75c49f8
+
+# 4. later, the CUDA build into the same build; its zip has symbolic links for the .so names
+mkdir -p sdcpp-cuda/linux-amd64-cuda
+unzip sd-master-75c49f8-bin-Linux-Ubuntu-24.04-x86_64-cuda12.zip -d sdcpp-cuda/linux-amd64-cuda
+rm sdcpp-cuda/linux-amd64-cuda/start-server.bat sdcpp-cuda/linux-amd64-cuda/sd-cli
+llm-scheduler engine pack sdcpp-cuda -o sdcpp-75c49f8-cuda.tgz --manifest --engine sdcpp --build 75c49f8 \
+    --exec sd-server --exec '*.so*' --follow-links
+llm-scheduler engine import sdcpp-75c49f8-cuda.tgz --merge
+llm-scheduler engine list
+#   ENGINE  BUILD    ACTIVE  RUNTIME  PLATFORMS                            TOOLS
+#   sdcpp   75c49f8  yes     program  linux-amd64-cuda,linux-amd64-vulkan
+```
+
+This block is run as written (only the `export` line set to a real scheduler) by `TestEngineImportRealPackages` in `internal/e2e` against the real upstream zips, while another instance keeps serving. Measured on 27 Dec 2026 in a Linux container (Docker Desktop, loopback): the Vulkan archive (38 MB, 30 files, 99 MiB) imported in 0.6 s; the CUDA archive (1.78 GB, 40 files, 2.36 GiB) merged in 17 s; the scheduler's memory stayed at 31 to 36 MiB throughout (the archive is streamed, never held); the store's disk use never went above its final size, 2.65 GB for the build with both platforms (the staging folder is inside the store and becomes the build; a merge hard-links the files the build already holds), so an import needs the package's size free plus the 1 GiB reserve. `--follow-links` stores each link as a copy of its target, so this CUDA build holds `libcublasLt` (752 MB) twice, as `libcublasLt.so.12` and `libcublasLt.so.12.8.5.5`: 2.36 GiB for a 1.67 GB zip, fetched in full by each CUDA node. The Vulkan manifest it writes equals the hand-built one of the script canary file for file (sha256, size and mode).
+
+Without the CLI the import is one request: `curl --data-binary @sdcpp-75c49f8-vulkan.tgz -H 'Content-Type: application/gzip' "$LLM_SCHEDULER_URL/api/engines/import?comment=sd.cpp%2075c49f8"`. A profile then names the engine as in [script-profiles.md](script-profiles.md); a node fetches the files of its own platform from `/api/pool/engines/...` when a plan first places a role on it.
 
 ## The active build
 
@@ -69,9 +196,12 @@ Each engine has at most one active build, the one a profile gets when it asks fo
 
 | Route | Auth | Does |
 |---|---|---|
-| `GET /api/engines` | observe | Engines, builds, active build, platforms, runtime, and `problems`. |
+| `GET /api/engines` | observe | Engines, builds, active build, platforms, runtime, `problems`, and `engine_import`. |
 | `POST /api/engines/{engine}/active` | settings | Body `{"build": "...", "comment": "..."}`. Audited in section `engines`. 404 for an unknown build. |
+| `POST /api/engines/import[?merge=platform][&comment=...]` | settings | Body: one package archive (tar or tar.gz). See Import. Never activates. |
+| `POST /api/engines/rescan` | settings | Reads the store's folder again; answers `packages`, `added`, `removed`, `problems`. |
+| `DELETE /api/engines/{engine}/{build}` | settings | Removes a build that is not active, not in use and not held by any node (409 with `uses` otherwise). |
 | `GET /api/pool/engines/{engine}/{build}/manifest` | agents (no key) | Runtime, image and the platform files with sha256, size and mode. |
 | `GET /api/pool/engines/{engine}/{build}/files/{platform}/{path...}` | agents (no key) | One verified file. 404 for an unknown platform or unlisted path. |
 
-The four routes answer 503 only when the server has no store at all, which Potluck never does by default (the store is always configured, at `<data-dir>/engines` unless `LLM_SCHEDULER_ENGINES_DIR` says otherwise). With a store that is missing or empty, `GET /api/engines` answers 200 with an empty list, the two `/api/pool/engines/...` routes answer 404 for an unknown engine or build, and `POST /api/engines/{engine}/active` answers 404 for an unknown engine or build and 500 only when the store has no root directory at all (a valid switch cannot be saved).
+The import, rescan and delete routes answer 403 while `engine_import` is off. Every route answers 503 only when the server has no store at all, which Potluck never does by default (the store is always configured, at `<data-dir>/engines` unless `LLM_SCHEDULER_ENGINES_DIR` says otherwise; a missing folder is made at the first import). With a store that is missing or empty, `GET /api/engines` answers 200 with an empty list, the two `/api/pool/engines/...` routes answer 404 for an unknown engine or build, and `POST /api/engines/{engine}/active` answers 404 for an unknown engine or build and 500 only when the store has no root directory at all (a valid switch cannot be saved).

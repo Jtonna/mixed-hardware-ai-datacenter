@@ -293,6 +293,13 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 			}
 			a.AgentPort = inner // the front takes the agent port
 		}
+		// one folder per node, as each real agent has its own: two nodes of a
+		// plan must not share (or, on Windows, lock) the same program file
+		nodeCache, nodePlatform := "", cmp.Or(n.Platform, defaultPlatform)
+		if o.AcceptGeneric && o.RunPrograms {
+			nodeCache = filepath.Join(cmp.Or(o.EngineCache, filepath.Join(os.TempDir(), "potluck-fake-agents-engines")), n.Name)
+			a.EngineSets = func() []agentproto.EngineSet { return heldSets(nodeCache, nodePlatform) }
+		}
 		if err := a.Start(); err != nil {
 			f.Close()
 			return nil, fmt.Errorf("agent %s at %s: %w (with the default loopback addresses, run in the scheduler's network namespace)",
@@ -309,12 +316,7 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 			front = fr
 			fr.launchLog = o.LaunchLog
 			if o.RunPrograms {
-				fr.runPrograms, fr.potluck, fr.platform = true, base, cmp.Or(n.Platform, defaultPlatform)
-				// one folder per node, as each real agent has its own: two
-				// nodes of a plan must not share (or, on Windows, lock) the
-				// same program file
-				cache := cmp.Or(o.EngineCache, filepath.Join(os.TempDir(), "potluck-fake-agents-engines"))
-				fr.cache = filepath.Join(cache, n.Name)
+				fr.runPrograms, fr.potluck, fr.platform, fr.cache = true, base, nodePlatform, nodeCache
 			}
 		}
 		f.fronts = append(f.fronts, front)

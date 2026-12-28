@@ -41,6 +41,10 @@ const (
 	// test (section profiles; a required comment).
 	ActionPromote = "promote"
 	ActionDemote  = "demote"
+	// ActionImportRefused: an engine package import was refused (section
+	// engines). After has the reason and the archive's size and sha256 as
+	// far as it was read.
+	ActionImportRefused = "import_refused"
 )
 
 // Sections of an entry. Configuration sections are the keys of the configuration document.

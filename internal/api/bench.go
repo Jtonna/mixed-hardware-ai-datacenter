@@ -39,6 +39,8 @@ type SystemInfo struct {
 	Bench       map[string]any
 	// Programs is the program release served to agents (nil: not reported).
 	Programs func() map[string]any
+	// EnginesDir is the engine store's folder ("" when none).
+	EnginesDir string
 }
 
 // AuditHook records who changed what in the benchmark section. The audit log
@@ -860,6 +862,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	if sys.Programs != nil {
 		out["programs"] = sys.Programs()
 	}
+	out["engines"] = s.engineSystem() // engines.go: the store's folder, engine_import and its limits
 	// Background-task isolation: the supervised tasks with their restarts
 	// and failures (the About page's "Background tasks" card).
 	out["tasks"] = supervise.Stats()

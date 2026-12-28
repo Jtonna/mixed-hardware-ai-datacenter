@@ -179,3 +179,37 @@ func (f *genericFront) startProgram(run *engineRun, dir string, argv []string, e
 	}()
 	return nil
 }
+
+// heldSets is what the node's cache folder holds, for the heartbeat's
+// engine_sets: every <engine>/<build> with a folder for platform, sorted by
+// engine then build (os.ReadDir sorts), with the bytes of its files.
+func heldSets(cache, platform string) []agentproto.EngineSet {
+	var out []agentproto.EngineSet
+	engines, _ := os.ReadDir(cache)
+	for _, e := range engines {
+		if !e.IsDir() || !agentproto.ValidEngineName(e.Name()) {
+			continue
+		}
+		builds, _ := os.ReadDir(filepath.Join(cache, e.Name()))
+		for _, b := range builds {
+			dir := filepath.Join(cache, e.Name(), b.Name(), platform)
+			if !b.IsDir() || !agentproto.ValidEngineName(b.Name()) {
+				continue
+			}
+			if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+				continue
+			}
+			var n int64
+			filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					if fi, err := d.Info(); err == nil {
+						n += fi.Size()
+					}
+				}
+				return nil
+			})
+			out = append(out, agentproto.EngineSet{Engine: e.Name(), Build: b.Name(), Bytes: n})
+		}
+	}
+	return out
+}

@@ -46,6 +46,12 @@
 //	             with that instance unloaded (the *_if_evicted figures), as
 //	             the load may evict it; False: only memory free now
 //	             (free_device_mib, free_ram_mib), so no eviction is needed.
+//	             A node runs one script instance at a time: a node that
+//	             holds one of Potluck's instances (held_by != "") is
+//	             evicted when a script role lands on it, even when the
+//	             memory beside that instance would fit. A script that must
+//	             never evict anything also requires held_by == "" (the
+//	             example "never evict" below).
 //
 //	fleet.node(name)
 //	    One node by id, else by name. An unknown name, or a name two nodes
@@ -172,6 +178,23 @@
 //	        env = {"API_KEY_FILE": KEYFILE},
 //	        needs = need)
 //	    return plan([r], api = "images", ready_timeout_s = 300)
+//
+// # Example: never evict
+//
+// evict = False keeps nodes where the need fits beside what is loaded, but
+// a node that holds one of Potluck's instances is still evicted when the
+// role lands on it (one script instance per node); held_by == "" keeps
+// only nodes with nothing of ours on them.
+//
+//	def plan(req, fleet):
+//	    sd = engine("sdcpp")
+//	    need = mem(device_mib = 6144, ram_mib = 1024)
+//	    nodes = [n for n in fleet.nodes(can_run = sd, fits = need, evict = False) if n.held_by == ""]
+//	    if not nodes:
+//	        fail("no free node has room; not evicting anything")
+//	    r = role(nodes[0], sd, program = "sd-server",
+//	        args = ["--listen-ip", BIND, "--listen-port", PORT], needs = need)
+//	    return plan([r], api = "images")
 //
 // # Example: one node, container engine
 //

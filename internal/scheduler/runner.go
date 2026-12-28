@@ -208,6 +208,9 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 		families: map[string]string{},
 	}
 	s.scriptHost = script.CacheProbes(&probeHost{deps: o.Scripts})
+	if o.Scripts.Engines != nil {
+		s.core.engines = o.Scripts.Engines
+	}
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
 	s.core.buildRelease = o.Release

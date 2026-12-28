@@ -98,6 +98,7 @@ cp "$src" "$FAKE_NODE/$dst"
 type env struct {
 	t                     *testing.T
 	bash, bin, fake, node string
+	dir                   string // the scripts' working folder ("" : the test's)
 	out                   string
 	code                  int
 }
@@ -136,6 +137,7 @@ func (e *env) run(script string, extra []string, args ...string) {
 	}
 	cmd.Env = append(cmd.Env, "FAKE_BIN="+shPath(e.bin), "FAKE_DIR="+shPath(e.fake), "FAKE_NODE="+shPath(e.node))
 	cmd.Env = append(cmd.Env, extra...)
+	cmd.Dir = e.dir
 	out, err := cmd.CombinedOutput()
 	e.out = string(out)
 	e.code = 0
@@ -407,10 +409,157 @@ func TestScriptsParse(t *testing.T) {
 	if b == "" {
 		t.Skip("no bash")
 	}
-	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh"} {
+	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh", "readiness.sh", "ui-served.sh"} {
 		abs, _ := filepath.Abs(s)
 		if out, err := exec.Command(b, "-n", shPath(abs)).CombinedOutput(); err != nil {
 			t.Errorf("bash -n %s: %v %s", s, err, out)
 		}
+	}
+}
+
+// uiDocker is the fake docker for ui-served.sh: it logs, and for the node
+// runs it does what the real container would do to the work folder (the
+// mirror writes one module; a FAKE_KILL run stops the script with TERM, an
+// early exit with the folder made).
+const uiDocker = `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DIR/docker.log"
+w=
+for a; do case $a in *:/w) w=${a%:/w} ;; esac; done
+case "$*" in
+	*mirror.mjs*)
+		[ -n "${FAKE_KILL:-}" ] && kill -TERM $PPID
+		[ -n "$w" ] && mkdir -p "$w/internal/api/ui" && echo 'export const a = 1;' > "$w/internal/api/ui/app.js" ;;
+esac
+exit 0
+`
+
+// TestUIServedLeavesNoFolder: ui-served.sh removes its work folder on every
+// exit, from inside a container under NODE_DOCKER_NET (where the node
+// container could have made root-owned files), runs node as this user, and
+// checks the modules in the container too.
+func TestUIServedLeavesNoFolder(t *testing.T) {
+	e := newEnv(t)
+	write(t, filepath.Join(e.bin, "docker"), uiDocker, 0o755)
+	tmp := t.TempDir()
+	uiExec := filepath.Join(t.TempDir(), "ui-exec.mjs")
+	write(t, uiExec, "// fake\n", 0o644)
+	for _, extra := range [][]string{
+		{"NODE_DOCKER_NET=copy-net"},
+		{"NODE_DOCKER_NET=copy-net", "FAKE_KILL=1"}, // an early exit, the folder made
+	} {
+		os.Remove(filepath.Join(e.fake, "docker.log"))
+		env := append([]string{"TMPDIR=" + shPath(tmp), "UI_EXEC=" + shPath(uiExec)}, extra...)
+		e.run("ui-served.sh", env, "http://192.0.2.9:8080")
+		left, _ := filepath.Glob(filepath.Join(tmp, "uiserved.*"))
+		if len(left) != 0 {
+			t.Fatalf("%v: left behind %v\n%s", extra, left, e.out)
+		}
+		log := strings.Join(e.log("docker.log"), "\n")
+		if !strings.Contains(log, "rm -rf -- /t/uiserved.") {
+			t.Errorf("%v: no removal inside a container:\n%s", extra, log)
+		}
+		if !strings.Contains(log, "--network copy-net --user ") {
+			t.Errorf("node does not run as this user:\n%s", log)
+		}
+		if len(extra) == 1 && (!strings.Contains(log, "node --check check.mjs") || !strings.Contains(e.out, "modules that do not parse: 0")) {
+			t.Errorf("modules not checked in the container:\n%s\n%s", log, e.out)
+		}
+		if len(extra) == 2 && e.code != 130 {
+			t.Errorf("TERM: exit %d\n%s", e.code, e.out)
+		}
+	}
+}
+
+// TestUIServedRemovesNothingWithoutItsFolder: when mktemp fails, or gives
+// anything but a fresh uiserved.* folder (empty, ".", a relative path, an
+// existing folder of another name, a path with "..", a link), the script
+// stops before it sets its trap: it removes nothing (the folder it runs in
+// is untouched) and mounts nothing into a container. Missing settings
+// stop it before mktemp.
+func TestUIServedRemovesNothingWithoutItsFolder(t *testing.T) {
+	uiExec := filepath.Join(t.TempDir(), "ui-exec.mjs")
+	write(t, uiExec, "// fake\n", 0o644)
+	other := t.TempDir()
+	linkTarget := t.TempDir()
+	link := filepath.Join(t.TempDir(), "uiserved.link")
+	if err := os.Symlink(linkTarget, link); err != nil {
+		t.Skip("no symlinks here")
+	}
+	for _, c := range []struct {
+		name   string
+		mktemp *string // nil: the real mktemp
+		extra  []string
+	}{
+		{"mktemp fails", nil, []string{"TMPDIR=/does-not-exist"}},
+		{"empty", ptr(""), nil},
+		{"dot", ptr("."), nil},
+		{"relative", ptr("uiserved.abc"), nil},
+		{"another folder", ptr(shPath(other)), nil},
+		{"dot-dot", ptr(shPath(other) + "/uiserved.x/.."), nil},
+		{"a link", ptr(shPath(link)), nil},
+		{"no UI_EXEC", nil, []string{"UI_EXEC="}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			write(t, filepath.Join(e.bin, "docker"), uiDocker, 0o755)
+			if c.mktemp != nil {
+				write(t, filepath.Join(e.bin, "mktemp"), "#!/bin/sh\nprintf '%s\\n' \"$FAKE_MKTEMP\"\n", 0o755)
+			}
+			cwd := t.TempDir() // the caller's folder: must survive
+			write(t, filepath.Join(cwd, "keep.txt"), "keep", 0o644)
+			os.MkdirAll(filepath.Join(cwd, "sub"), 0o755)
+			write(t, filepath.Join(cwd, "uiserved.abc", "keep.txt"), "keep", 0o644)
+			write(t, filepath.Join(other, "keep.txt"), "keep", 0o644)
+			write(t, filepath.Join(linkTarget, "keep.txt"), "keep", 0o644)
+			e.dir = cwd
+			env := []string{"NODE_DOCKER_NET=copy-net", "UI_EXEC=" + shPath(uiExec)}
+			if c.mktemp != nil {
+				env = append(env, "FAKE_MKTEMP="+*c.mktemp)
+			}
+			e.run("ui-served.sh", append(env, c.extra...), "http://192.0.2.9:8080")
+			if e.code == 0 {
+				t.Fatalf("exit 0:\n%s", e.out)
+			}
+			for _, p := range []string{filepath.Join(cwd, "keep.txt"), filepath.Join(cwd, "sub"), filepath.Join(cwd, "uiserved.abc", "keep.txt"),
+				filepath.Join(other, "keep.txt"), filepath.Join(linkTarget, "keep.txt")} {
+				if _, err := os.Stat(p); err != nil {
+					t.Fatalf("%s was removed:\n%s", p, e.out)
+				}
+			}
+			if log := e.log("docker.log"); len(log) != 0 {
+				t.Fatalf("docker ran: %v", log)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+// TestReadinessRefusesUnsafeFolders: readiness.sh stops before any docker
+// command when HOME (where the copy's folder goes, removed as root) is
+// empty or relative, or a folder it mounts does not exist.
+func TestReadinessRefusesUnsafeFolders(t *testing.T) {
+	prog, src := t.TempDir(), t.TempDir()
+	for _, c := range []struct {
+		name      string
+		home      string
+		prog, src string
+	}{
+		{"empty HOME", "", prog, src},
+		{"relative HOME", "home", prog, src},
+		{"no src tree", "/home/x", prog, filepath.Join(src, "missing")},
+		{"no programs root", "/home/x", filepath.Join(prog, "missing"), src},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.dir = t.TempDir()
+			e.run("readiness.sh", []string{"HOME=" + c.home}, "img:1", shPath(c.prog), shPath(c.src))
+			if e.code == 0 {
+				t.Fatalf("exit 0:\n%s", e.out)
+			}
+			if log := e.log("docker.log"); len(log) != 0 {
+				t.Fatalf("docker ran: %v\n%s", log, e.out)
+			}
+		})
 	}
 }

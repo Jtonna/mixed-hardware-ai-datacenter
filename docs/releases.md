@@ -2,16 +2,23 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
-## Next scheduler release (feat/engine-integration) — multi-role script plans, probe sandbox
+## Next scheduler release
 
-A scheduler release on top of the engine store and script runtime (v116.10), with agent 0.1.13. Details: [script profiles](script-profiles.md).
+- **Engine packages imported while running** (feat/engine-import): `POST /api/engines/import` takes one tar or tar.gz of a package build, streamed into the store, checked entry by entry and verified in full, never activated; `?merge=platform` adds platforms to a build without changing what it holds; `POST /api/engines/rescan`; `DELETE /api/engines/{engine}/{build}`, refused for the active build, for builds a script instance or queued plan uses, and while any node holds the build's engine set by its agent's last heartbeat (`engine_sets`); an offline node counts by its last report, and a node with no report yet or a machine of the previous run not back yet counts as holding every build, until it reports or the owner removes it. The CLI `llm-scheduler engine manifest|pack|import|list|activate|rm|rescan` makes packages and calls those routes. The switch `LLM_SCHEDULER_ENGINE_IMPORT` (default `on`, the owner's choice: keyless like the rest of the API) and the import limits are environment settings ([engine packages](engine-packages.md#import); what import adds for a keyless LAN: [script profiles](script-profiles.md#threat-model)). Imports run one at a time (a second gets 429 with `Retry-After`) and under upload deadlines (`LLM_SCHEDULER_ENGINE_IMPORT_TIMEOUT`, default 60m, and `_IDLE_TIMEOUT`, default 2m; 408). A removal is also refused while a profile script is running, and a plan naming a removed build is refused at the scheduler. A merge into the active build ships the added platform without an activate. The fake agents (`potluck-fake-agents --run-programs`) report the sets in their cache folder as `engine_sets`. No agent, wire or table change.
 
-### What is new
+## 0.1.13 scheduler (v118) — script profiles: plan, fit check, generic launch, multi-role plans, API families, probe sandbox, key masking
+
+- Live 27 Dec 2026 20:20 UTC: `llm-scheduler:v118-bedf733` (feat/engine-integration at bedf733, merged to main as #21), with `programs/0.1.13` and agents 0.1.13 as served with v117. Release stays 0.1.13: scheduler image only; no agent, programs, wire, table or llama change (llama bec9b8e). Going back: `POTLUCK_IMAGE=llm-scheduler:v117-ad9c18e` in Dokploy and deploy, with `programs/0.1.13-pre-v118` and `data.bak-pre-v118`; then remove the rule that admitted the scheduler to the engine port range on the Docker nodes (`ufw delete allow proto tcp from <scheduler address> to any port 50100:50199`).
+- **Script profiles** (`kind: script`, [script profiles](script-profiles.md)): a Starlark script names an engine build from the store (`engine(name, build=None)`) and returns a plan; the scheduler checks the plan's fit against the nodes' memory before anything starts, then sends it as a generic launch (agent contract 6.17) to the planned nodes. `POST /api/plan` shows a script profile's plan and its fit check without starting anything. A plan names the API family it serves (`api = "chat"`, `"images"`, ...), which decides the routes it answers.
+- Existing `llama` and `command` profiles load as before.
+
+### What is new, in detail
 
 - **Multi-role script plans**: the roles that do not serve start first, then the serving role gets their addresses through `addr()` and, for roles that want a key, their keys through `role_key()` (env only). All roles fit or nothing starts, and any role ending ends the instance. Unload stops the serving role first. One role per node; a node runs one script instance at a time ("One script instance per node").
 - **The memory figures a script sees**: `free_device_mib` / `free_ram_mib` are free now (Potluck's own models counted); `held_by` and `free_*_if_evicted` are new; `fleet.nodes(fits=, evict=)`. On a node one of ours holds, `free_device_mib` used to be the if-evicted figure.
 - **probe() sandbox** (Linux, scheduler as root): a re-exec helper with rlimits, a dedicated uid (64999), `oom_score_adj` 1000, failure backoff and cleanup ("What runs on the scheduler machine").
 - **Engine store start-up** trusts verification stamps instead of hashing every file.
+- **Launch keys masked**: every launch key of a script instance is masked in agent text, in the pool's launch log (per complete line, a key split between two fetches masked whole) and in node log lines before the log relay stores them; only the agent's own local log stays unmasked.
 
 ### What to do at the roll-out
 
@@ -21,7 +28,9 @@ A scheduler release on top of the engine store and script runtime (v116.10), wit
 - **Optional, after the switch: one probe in the live container.** A plan check of a profile whose script calls `probe()` runs the probe in the live scheduler container: `curl -s -X POST $H/api/plan -d '{"model":"<that profile>"}' | jq '{action, reason, error: .script.error}'` shows no probe error, and `docker logs potluck 2>&1 | grep 'probe sandbox active'` shows `mode=sandboxed` with uid 64999. A plan check starts nothing.
 - **Before the first multi-role profile: the firewalls.** The serving role's node must reach the other roles' ports, 50100-50199 on their nodes. Today only the scheduler may reach that range ("Several roles", Network). Widening the rules needs the owner's yes.
 
-## 0.1.13 — the agent gains generic launches, engine sets and a container runner
+## 0.1.13 scheduler and agent (v117) — the agent gains generic launches, engine sets and a container runner (off by default)
+
+- Live 27 Dec 2026 20:10 UTC: `llm-scheduler:v117-ad9c18e` with the new `programs/0.1.13`, and `potluck-agent:0.1.13-ad9c18e` on the Docker agent nodes (bare and RAM-only nodes updated themselves). `programs/0.1.12/` stayed in place. Going back: `POTLUCK_IMAGE=llm-scheduler:v116.10-ebccd89` in Dokploy (the compose file has lived there since v116.3) and deploy, with `programs/0.1.12` and `data.bak-pre-v117`, nothing loaded or queued. Agents never downgrade by themselves, so every agent goes back by hand: on the Docker nodes, rename the kept `potluck-agent-pre-0.1.13-ad9c18e` container back; the RAM-only nodes are rebooted and fetch whatever the scheduler serves.
 
 An agent release. The scheduler's wire and tables do not change from this release's own code; the llama programs are those served as 0.1.12: llama build `bec9b8e0e` (potluck-llama-v0.4.7, the 0.1.12 folder was refreshed to it with v116.5; `deploy/rpc-build.Dockerfile` pins the same commit). **0.1.13 changes no llama program**: `build.sh` copies the served 0.1.12 folder, changes only `agent/` and the `release` field of `release.json` (`builds.llama` stays `bec9b8e0e`, checked with jq), and checks every other file byte for byte; it prints the staged `builds.llama`, and `EXPECT_LLAMA=bec9b8e0e` makes it stop on any other. The agent and Potluck move to 0.1.13 together (agent contract 5.1).
 
@@ -52,6 +61,15 @@ An agent release. The scheduler's wire and tables do not change from this releas
 - Before the real runs: `switch.sh --dry-run` (or `DRY_RUN=1`) on the scheduler machine checks the staged folder's sums and prints the override and every command it would run, changing nothing (exit 1 when a check fails); `docker-agent-update.sh --dry-run` on one Docker node runs only reads over ssh and prints the mkdir, the copy and the remote script.
 - Check: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, release, programs_ready}'` shows 0.1.13 everywhere and `programs_ready: true`; `GET /api/system` shows `programs` served with release 0.1.13 and no error.
 - **The way back for a bare node** (0.1.13 to 0.1.12): agents never downgrade by themselves. `deploy/agent/potluck-agent-downgrade --binary <0.1.12 agent> --release 0.1.12 [--sha256 <sum>] [--set-potluck <0.1.12 Potluck>] [--dry-run]`, as root on the node: refuses while a launch unit is active, and on a RAM-only node's transient unit (it prints what to do there); stops the agent, keeps the current binary as `.pre-downgrade`, installs the given one, removes the `update-attempt` markers, starts it and checks its version. Tested in a container with a stand-in systemctl; not tested under real systemd or on a RAM-only root.
+
+## 0.1.12 scheduler (v116.10) — engine package store and profile script runtime (not wired into loads)
+
+- Release stays 0.1.12: scheduler image only. No agent, programs, wire, table or llama change; llama stays as served with v116.9 (bec9b8e), the served `programs/0.1.12` ships byte-identical. Built on v116.9 (f4f1967) plus #17. Nothing here changes how a model loads.
+- #17: `internal/enginestore`, an on-disk store of engine packages (`<store>/<engine>/<build>/engine.json` plus its files) with strict validation (sha256 of every listed file, container images by digest only, no path escapes, no unlisted files, no symlinks). The store is `LLM_SCHEDULER_ENGINES_DIR`, default `<data-dir>/engines`; a missing or empty store is normal and a broken package is skipped and reported, never a start-up failure. Start-up only reads the folder (and clears leftover `.staging-*` folders inside it); it does not create it.
+- New routes: `GET /api/engines` (observe; an empty list on an empty store), `POST /api/engines/{engine}/active` (settings, audited; 404 for an unknown engine), `GET /api/pool/engines/{engine}/{build}/manifest` and `.../files/{platform}/{path}` (agents class, like `/api/pool/programs`; 404 for an unknown engine).
+- #17: `internal/script`, a Starlark runtime for profile scripts (`Run`, `Check`, built-ins, plan validation, step and time limits). Nothing calls it in this release. New dependency `go.starlark.net`.
+- UI: the shared form builder gives every nullable choice field an empty first option ("Not set", or the field's placeholder), chosen while the value is unset. The profile editor's Engine field shows "Default for this kind (llama/generic)" when no `engine` is set (v116.9 showed "llama", also on command profiles).
+- Live image: `llm-scheduler:v116.10-<commit of this entry>` with `programs/0.1.12` unchanged. Going back: `llm-scheduler:v116.9-f4f1967` with `programs/0.1.12-pre-v116.10` and `data.bak-pre-v116.10`. v116.9 ignores `<data-dir>/engines` and its `.active.json`.
 
 ## 0.1.12 scheduler (v116.9) — engine seam
 

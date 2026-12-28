@@ -94,6 +94,9 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "import-config" {
 		return importConfig(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "engine" {
+		return engineCmd(args[1:], stdout, stderr) // enginecmd.go
+	}
 	fs := flag.NewFlagSet("llm-scheduler", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	bf := bindBootstrap(fs)
@@ -491,6 +494,10 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 
 	ao.Engines = engines
+	ao.System.EnginesDir = engDir
+	ao.EngineImport = engineImportSettings(os.Getenv, log)
+	log.Info("engine import", "engine_import", map[bool]string{false: "on", true: "off"}[ao.EngineImport.Off], "max_bytes", ao.EngineImport.Limits.MaxBytes,
+		"max_files", ao.EngineImport.Limits.MaxFiles, "max_file_bytes", ao.EngineImport.Limits.MaxFileBytes, "timeout", ao.EngineImport.Timeout, "idle_timeout", ao.EngineImport.IdleTimeout)
 	if cs != nil {
 		ao.Audit = cs
 	}

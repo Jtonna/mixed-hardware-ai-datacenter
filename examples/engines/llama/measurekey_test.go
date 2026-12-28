@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -140,5 +141,64 @@ func TestTwinLearnedNeed(t *testing.T) {
 		if got := pl.Roles[0].Needs.DeviceMiB; got != c.want {
 			t.Errorf("row %s: need %d, want %d", c.row, got, c.want)
 		}
+	}
+}
+
+// A twin of a host-memory profile reserves what Go reserves: for a
+// checkpoint size Go had no rule for when device_mib was copied, the
+// largest checkpoint its own loads logged (reduced_end) adds slots x
+// ctx-checkpoints x that size, as Go's hostTermOn adds it to the host
+// node's share once a load has logged it (the term itself is compared
+// with Go in internal/scheduler r5_hostterm_diff_test.go); a known size,
+// or host memory not counted, adds nothing.
+func TestTwinHostMemory(t *testing.T) {
+	_, _, facts, _ := singleFleet()
+	counted := strings.Replace(singleScript(t, nil), `"count_host_memory": False,`, `"count_host_memory": True,`, 1)
+	if counted == singleScript(t, nil) {
+		t.Fatal("no count_host_memory in CL")
+	}
+	p := core.Profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
+	row := `{"peak_mib": 0, "reduced": {}, "kills": [], "reduced_end": {"host_mem": {"largest_checkpoint_mib": 40.5}}}`
+	for _, c := range []struct {
+		name, src string
+		ck        map[string]string
+		row       string
+		want      int64
+	}{
+		{"unknown, counted, logged", counted, map[string]string{"ckpt_family": "windowed", "ckpt_unknown": "true"}, row, 4000 + 2*32*405/10},
+		{"unknown, counted, nothing logged yet", counted, map[string]string{"ckpt_family": "windowed", "ckpt_unknown": "true"}, "", 4000},
+		{"unknown, not counted", singleScript(t, nil), map[string]string{"ckpt_family": "windowed", "ckpt_unknown": "true"}, row, 4000},
+		{"known size, counted", counted, map[string]string{"ckpt_family": "recurrent", "ckpt_cell_mib": "50.25"}, row, 4000},
+		{"no checkpoints", counted, nil, row, 4000},
+	} {
+		opts := singleOptions(p, 4000)
+		for k, v := range c.ck {
+			opts[k] = v
+		}
+		base := &scriptHost{nodes: facts, eng: llamaEngine(t)}
+		first, err := script.Run(context.Background(), c.src, script.Request{Profile: "twin", Options: opts}, base, script.Limits{})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		rows := map[string]string{}
+		if c.row != "" {
+			rows[first.MeasureKey+"|"+singleNode+"|llama|b1"] = c.row
+		}
+		pl, err := script.Run(context.Background(), c.src, script.Request{Profile: "twin", Options: opts}, &measuringHost{scriptHost: base, rows: rows}, script.Limits{})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := pl.Roles[0].Needs.DeviceMiB; got != c.want {
+			t.Errorf("%s: need %d, want %d", c.name, got, c.want)
+		}
+		if !pl.OnEnd || !strings.Contains(pl.ReduceArgs, `"ckpt"`) {
+			t.Errorf("%s: on_end %v, reduce_args %s", c.name, pl.OnEnd, pl.ReduceArgs)
+		}
+	}
+	// a bad checkpoint option is refused
+	opts := singleOptions(p, 4000)
+	opts["ckpt_cell_mib"] = "5x"
+	if _, err := script.Run(context.Background(), counted, script.Request{Profile: "twin", Options: opts}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{}); err == nil || !strings.Contains(err.Error(), "ckpt_cell_mib") {
+		t.Fatalf("%v", err)
 	}
 }

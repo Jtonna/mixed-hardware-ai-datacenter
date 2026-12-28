@@ -38,6 +38,15 @@
 #   ram_mib          host RAM the role needs, in MiB. Leave it out unless
 #                    the Go plan counts host RAM for this placement: the
 #                    twin must count exactly what Go counts
+#   ckpt_family, ckpt_cell_mib, ckpt_unknown
+#                    the model's context checkpoint as the Go plan check
+#                    shows it under host_memory (family, cell_mib,
+#                    size_unknown). Leave them out for a model without
+#                    checkpoints. With ckpt_unknown true, the largest
+#                    checkpoint the twin's own loads log is added to its
+#                    need when host memory is counted (CL
+#                    count_host_memory, or the model's own
+#                    --ctx-checkpoints / --cache-ram), as Go adds it
 #   ready_timeout_s  how long the load may take before it fails (required):
 #                    copy the Go load timeout for this placement
 #
@@ -49,12 +58,19 @@
 #
 # To change a twin, change its options. To change the cluster settings,
 # change CL below.
-load("@llama//llama.star", "LOG_MATCH", "atoi", "hosted_roles", "learned_need", "load_log_on_ready", "measure_key")
+load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_roles", "learned_need", "load_log_on_end",
+     "load_log_on_ready", "measure_key")
 
 # The load log is read at ready (llama.star Part 3). Its figures, the node's
 # peak and any memory kill are kept under measure_key, which a twin and the
 # profile it replaces share; they only ever raise device_mib.
 on_ready = load_log_on_ready
+
+# The checkpoint lines logged after ready are read when the instance ends;
+# for a checkpoint size the Go code did not know when device_mib was
+# copied, the largest one logged is added to the host's need, as the Go
+# path adds it to the host node's reservation.
+on_end = load_log_on_end
 
 # The cluster settings the llama path reads for a host on a node. A script
 # cannot read the scheduler's settings, so they are copied here as literals;
@@ -69,9 +85,10 @@ CL = {
     "host_no_mmap": False,
     "worker_model_dir": False,
     "host_device_first": False,
+    "count_host_memory": False,
 }
 
-KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "node",
+KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "node", "ckpt_family", "ckpt_cell_mib", "ckpt_unknown",
          "device_mib", "ram_mib", "ready_timeout_s"]
 EXTRA_ARG = "extra_arg_"
 
@@ -113,6 +130,19 @@ def extra_args(opts):
             fail("options extra_arg_1 to extra_arg_%d must all be set (%s is missing)" % (n, k))
         out.append(opts[k])
     return out
+
+def checkpoint_of(opts):
+    """The model's checkpoint as the Go plan check shows it (host_memory:
+    family, cell_mib, size_unknown); none when ckpt_family is not set."""
+    fam = opts.get("ckpt_family", "")
+    if fam not in ("", "plain", "recurrent", "windowed"):
+        fail("option ckpt_family must be plain, recurrent or windowed, got %r" % fam)
+    raw = opts.get("ckpt_cell_mib", "0")
+    parts = raw.split(".")
+    ok = len(parts) <= 2 and all([p != "" and atoi(p)[1] and atoi(p)[0] >= 0 and p[0] not in "+-" for p in parts])
+    if not ok:
+        fail("option ckpt_cell_mib must be a number of MiB like 50.25, got %r" % raw)
+    return {"family": fam, "cell_mib": float(raw), "unknown": _bool(opts, "ckpt_unknown")}
 
 def check_options(opts):
     for k in opts:
@@ -156,7 +186,9 @@ def plan(req, fleet):
     key = measure_key(prof, pl)
 
     # device_mib is the floor: what was measured only raises it
-    need = mem(device_mib = learned_need(stated, measured(key, n, e)), ram_mib = ram)
+    m = measured(key, n, e)
+    ck = checkpoint_of(opts)
+    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, CL, ck, m), m), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,
     # evict = False). On shared memory device and host RAM are one pool.
@@ -169,4 +201,5 @@ def plan(req, fleet):
              (n.name, need.device_mib, need.ram_mib, n.free_device_mib, n.free_ram_mib))
 
     roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
-    return plan(roles, api = "chat", ready_timeout_s = timeout, log_match = LOG_MATCH, measure_key = key)
+    return plan(roles, api = "chat", ready_timeout_s = timeout, log_match = LOG_MATCH, measure_key = key,
+                reduce_args = {"ckpt": ck, "parallel": prof["parallel"]})

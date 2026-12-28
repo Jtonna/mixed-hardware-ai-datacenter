@@ -909,7 +909,7 @@ def _ll_round_key(r):
 def _ll_new():
     return {"index": {}, "devs": [], "ctxs": [[]], "open": None,
             "host": {"recurrent_mib": 0.0, "checkpoint_mib": 0.0, "checkpoints_created": 0, "checkpoints_held": 0,
-                     "largest_checkpoint_mib": 0.0}}
+                     "largest_checkpoint_mib": 0.0, "first_checkpoint_mib": 0.0}}
 
 def _ll_contains_all(compute, names):
     for n in names:
@@ -955,6 +955,8 @@ def _ll_host(st, line):
         num = _ll_checkpoint_mib(line)
         if num != "":
             v = float(num)
+            if h["first_checkpoint_mib"] == 0:
+                h["first_checkpoint_mib"] = v  # not in LoadLog: what checkHostMemorySizes compares
             h["checkpoint_mib"] = v
             h["largest_checkpoint_mib"] = max(h["largest_checkpoint_mib"], v)
         h["checkpoints_created"] += 1
@@ -1160,3 +1162,128 @@ def measure_key(prof, pl):
     of measure_key_text>. It never holds the profile's name."""
     base = prof["model"].rpartition("/")[2]
     return "%s%s/c%d/%s" % (MEASURE_KEY_PREFIX, _key_safe(base, 64), _opt(prof, "ctx", 0), _hex16(fnv1a64(measure_key_text(prof, pl))))
+
+# ---- the lines after ready: checkpoints and the host-memory term ----
+#
+# llama-server logs a line for every context checkpoint it creates or
+# erases while it serves. The Go path reads them all the time
+# (scheduler/hostmem.go checkHostMemorySizes): for a model whose
+# checkpoint size it has no rule for, the largest one logged becomes the
+# size the next load's host-memory term counts (hostMemoryOf, hostTermOn);
+# for a known size, a logged size more than 1 % off warns. A script gets
+# the same lines in on_end, when the instance ends:
+#
+#     load("@llama//llama.star", "load_log_on_end", ...)
+#     on_end = load_log_on_end
+#
+# with plan(..., reduce_args = {"ckpt": ck, "parallel": slots}) and plans
+# the term with host_memory_term(prof, cl, ck, measured(...), True).
+#
+# ck is the model's checkpoint as the Go plan check shows it
+# (host_memory): {"family": "recurrent" | "windowed" | "" (none),
+# "cell_mib": one checkpoint in MiB (exact, or the bound of a window
+# model), "unknown": True when there is no rule for its size}.
+
+CKPT_DRIFT_PCT = 1.0
+
+def load_log_on_end(lines, need, prior, args):
+    """An on_end: the checkpoints logged after ready (load_log_reduce's
+    host_mem), merged with the stored figures so that none goes down by
+    itself: largest_checkpoint_mib is the largest ever logged,
+    first_checkpoint_mib the first ever, checkpoints_created a sum. Its
+    warnings are checkpoint_warnings for this instance."""
+    hm = load_log_reduce(lines)["host_mem"]
+    prev = _opt(_opt(prior, "reduced_end", {}), "host_mem", {})
+    first = _opt(prev, "first_checkpoint_mib", 0.0)
+    if first <= 0:
+        first = hm["first_checkpoint_mib"]
+    out = {"host_mem": {
+        "largest_checkpoint_mib": max(_opt(prev, "largest_checkpoint_mib", 0.0), hm["largest_checkpoint_mib"], hm["checkpoint_mib"]),
+        "first_checkpoint_mib": first,
+        "checkpoints_created": _opt(prev, "checkpoints_created", 0) + hm["checkpoints_created"],
+    }}
+    ready = _opt(_opt(prior, "reduced", {}), "host_mem", {})
+    w = checkpoint_warnings(_opt(args, "ckpt", {}), _opt(ready, "recurrent_mib", 0.0), hm, _opt(args, "parallel", 1))
+    if w:
+        out["warnings"] = w
+    return out
+
+def checkpoint_warnings(ck, recurrent_mib, hm, parallel):
+    """hostmem.go checkHostMemorySizes for one instance: the recurrent
+    state per slot (logged at load) and the first checkpoint created,
+    against an exact size, more than CKPT_DRIFT_PCT apart either way; for
+    a window model's bound, the largest checkpoint above it by more than
+    CKPT_DRIFT_PCT. Nothing for an unknown size or no checkpoint family."""
+    family, cell = _opt(ck, "family", ""), _opt(ck, "cell_mib", 0.0)
+    largest = max(hm["largest_checkpoint_mib"], hm["checkpoint_mib"])
+    first = hm["first_checkpoint_mib"]
+    if family == "" or _opt(ck, "unknown", False) or (recurrent_mib == 0 and first == 0 and largest == 0):
+        return []
+    out = []
+    if family == "windowed":
+        if cell > 0 and largest > cell * (1 + CKPT_DRIFT_PCT / 100):
+            out.append("the largest context checkpoint is %s MiB in the server log; the window bound says at most %s MiB" % (fmt_float(largest), fmt_float(cell)))
+        return out
+    if cell == 0:
+        return out
+    checks = [("context checkpoint", first)]
+    if family == "recurrent":
+        checks = [("recurrent state per slot", recurrent_mib / max(parallel, 1))] + checks
+    for what, logged in checks:
+        if logged == 0:
+            continue
+        d = logged - cell
+        if d < 0:
+            d = -d
+        if 100 * d / cell > CKPT_DRIFT_PCT:
+            out.append("the %s is %s MiB in the server log; the checkpoint formula says %s MiB" % (what, fmt_float(logged), fmt_float(cell)))
+    return out
+
+def _ceil(f):
+    i = int(f)
+    if f > i:
+        i += 1
+    return i
+
+def host_memory_term(prof, cl, ck, m, on_node):
+    """hostmem.go hostMemoryOf and hostTermOn for the host node: the host
+    process's context checkpoints (ctx-checkpoints per slot x slots x one
+    checkpoint) plus its prompt cache, and whether it is counted (cl
+    count_host_memory, or the profile's own --ctx-checkpoints or
+    --cache-ram). A size unknown to the Go code is the largest checkpoint
+    measured (m: a measured() row whose reduced_end came from
+    load_log_on_end), 0 until one is. counted_mib is what the host node's
+    reservation adds (0 when not counted)."""
+    if _opt(ck, "family", "") == "":
+        return {"checkpoints": 0, "checkpoints_mib": 0, "prompt_cache_mib": 0, "term_mib": 0, "counted": False, "counted_mib": 0, "from_log": False}
+    cache = _opt(cl, "cache_ram_mib", 0)
+    if on_node:
+        cache = _opt(cl, "node_host_cache_ram_mib", 0)
+    h = parse_host_memory(_opt(prof, "extra_args", []))
+    per_slot = _opt(cl, "ctx_checkpoints", 0)
+    if h["has_ctx"]:
+        per_slot = h["ctx"]
+    if h["has_cache"]:
+        cache = h["cache"]
+    n = max(per_slot, 0) * max(_opt(prof, "parallel", 1), 1)
+    ckpt_mib, from_log = 0, False
+    if _opt(ck, "unknown", False):
+        seen = _opt(_opt(_opt(m, "reduced_end", {}), "host_mem", {}), "largest_checkpoint_mib", 0.0)
+        if seen > 0:
+            ckpt_mib, from_log = _ceil(n * seen - 0.000000001), True
+    elif n > 0 and _opt(ck, "cell_mib", 0.0) > 0:
+        ckpt_mib = _ceil(n * ck["cell_mib"])
+    counted = _opt(cl, "count_host_memory", False) or h["has_ctx"] or h["has_cache"]
+    term = ckpt_mib + max(cache, 0)
+    counted_mib = 0
+    if counted:
+        counted_mib = term
+    return {"checkpoints": n, "checkpoints_mib": ckpt_mib, "prompt_cache_mib": max(cache, 0), "term_mib": term, "counted": counted,
+            "counted_mib": counted_mib, "from_log": from_log}
+
+def host_memory_raise_mib(prof, cl, ck, m):
+    """What the measured checkpoints add to a host node's need stated
+    before anything was measured (a twin's device_mib, copied from the Go
+    plan when the size was not yet known): the counted term now less the
+    counted term with nothing measured. 0 for a known size."""
+    return host_memory_term(prof, cl, ck, m, True)["counted_mib"] - host_memory_term(prof, cl, ck, {}, True)["counted_mib"]

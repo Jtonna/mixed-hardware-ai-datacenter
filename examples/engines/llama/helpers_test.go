@@ -283,7 +283,8 @@ func clDict(c *config.Config) kv {
 		with("cache_ram_mib", d.CacheRAMMiB).with("ctx_checkpoints", d.CtxCheckpoints).
 		with("checkpoint_near_min_step", d.CheckpointNearMinStep).with("ctx_checkpoints_device", d.CtxCheckpointsDevice).
 		with("host_device_first", d.HostDeviceFirst).with("host_no_mmap", d.HostNoMmap).
-		with("node_host_cache_ram_mib", d.NodeHostCacheRAMMiB).with("worker_model_dir", d.WorkerModelDir)
+		with("node_host_cache_ram_mib", d.NodeHostCacheRAMMiB).with("worker_model_dir", d.WorkerModelDir).
+		with("count_host_memory", d.CountHostMemory)
 }
 
 func plDict(pl core.Placement) kv {

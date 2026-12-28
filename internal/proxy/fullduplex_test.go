@@ -34,25 +34,38 @@ func TestFullDuplexReachesThroughTheStatusWriter(t *testing.T) {
 }
 
 func TestPassesBodyThrough(t *testing.T) {
-	post := httptest.NewRequest("POST", "/x", strings.NewReader("abc"))
-	get := httptest.NewRequest("GET", "/x", nil)
-	chunked := httptest.NewRequest("POST", "/x", strings.NewReader("abc"))
+	post := func() *http.Request { return httptest.NewRequest("POST", "/x", strings.NewReader("abc")) }
+	chunked := post()
 	chunked.ContentLength = -1
-	replay := io.NopCloser(strings.NewReader("{}"))
+	empty := httptest.NewRequest("POST", "/x", strings.NewReader(""))
+	get := httptest.NewRequest("GET", "/x", nil)
+	upload := post()
+	upload.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+	noBoundary := post()
+	noBoundary.Header.Set("Content-Type", "multipart/form-data")
+	h2 := post()
+	h2.ProtoMajor, h2.ProtoMinor = 2, 0
 	for _, c := range []struct {
-		name string
-		r    *http.Request
-		o    Options
-		want bool
+		name    string
+		r       *http.Request
+		rawBody bool
+		want    bool
 	}{
-		{"own body", post, Options{}, true},
-		{"chunked own body", chunked, Options{}, true},
-		{"no body", get, Options{}, false},
-		{"JSON replayed from memory", post, Options{Body: replay}, false},
-		{"multipart past its prefix", post, Options{Body: replay, PassThrough: true}, true},
+		{"own body on a raw route", post(), true, true},
+		{"chunked own body on a raw route", chunked, true, true},
+		{"Content-Length 0", empty, true, false},
+		{"no body", get, true, false},
+		{"JSON on an uploads route (replayed from memory)", post(), false, false},
+		{"multipart upload", upload, false, true},
+		{"multipart without a boundary", noBoundary, false, false},
+		{"HTTP/2", h2, true, false},
 	} {
-		if got := passesBodyThrough(c.r, c.o); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		got := PassesBodyThrough(c.r, c.rawBody)
+		w := httptest.NewRecorder()
+		marked := markedPassThrough(MarkPassThrough(w, c.r, c.rawBody))
+		closes := w.Header().Get("Connection") == "close"
+		if got != c.want || marked != got || closes != got {
+			t.Errorf("%s: passes %v (want %v), marked %v, Connection: close %v", c.name, got, c.want, marked, closes)
 		}
 	}
 }
@@ -79,7 +92,10 @@ func TestForwardBodyStillArrivingWhenTheAnswerStarts(t *testing.T) {
 	}))
 	defer up.Close()
 	res := make(chan Result, 1)
-	f := front(t, Options{Addr: upstreamAddr(up)}, res)
+	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		res <- Forward(w, MarkPassThrough(w, r, true), Options{Addr: upstreamAddr(up)})
+	}))
+	defer f.Close()
 	c, err := net.Dial("tcp", strings.TrimPrefix(f.URL, "http://"))
 	if err != nil {
 		t.Fatal(err)
@@ -149,21 +165,18 @@ func TestForwardConnectionCloseSurvivesA1xx(t *testing.T) {
 	addr := strings.TrimPrefix(up.URL, "http://")
 	for _, c := range []struct {
 		name, path string
+		rawBody    bool
 		o          Options
 		status     int
 		close      bool
 	}{
-		{"own body, 200", "/ok", Options{}, 200, true},
-		{"own body, 502", "/fail", Options{}, http.StatusBadGateway, true},
-		{"JSON replayed from memory", "/ok", Options{Body: io.NopCloser(strings.NewReader("{}")), BodyLen: 2}, 200, false},
+		{"own body, 200", "/ok", true, Options{}, 200, true},
+		{"own body, 502", "/fail", true, Options{}, http.StatusBadGateway, true},
+		{"JSON replayed from memory", "/ok", false, Options{Body: io.NopCloser(strings.NewReader("{}")), BodyLen: 2}, 200, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", c.path, strings.NewReader("abc"))
 			w := &infoRecorder{ResponseRecorder: httptest.NewRecorder()}
-			w.Header().Set("Connection", "close") // what the api sets first, for every case alike here
-			if !c.close {
-				w.Header().Del("Connection")
-			}
+			r := MarkPassThrough(w, httptest.NewRequest("POST", c.path, strings.NewReader("abc")), c.rawBody)
 			o := c.o
 			o.Addr = addr
 			Forward(w, r, o)

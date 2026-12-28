@@ -292,7 +292,7 @@ func New(cfg *config.Config, sched *scheduler.Scheduler, o Options) *Server {
 // (agents.go) and may do only what its key allows (scopes.go); a request
 // without one is the default user.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	closeAfterPassThrough(w, r) // before anything can write (fullduplex.go)
+	r = markPassThrough(w, r) // before anything can write (fullduplex.go)
 	r = r.WithContext(audit.WithDefaultUser(r.Context(), s.defaultUser()))
 	if r, ok := s.identify(w, r); ok && s.authorize(w, r) {
 		// a write may change what the status shows: look now, not at the
@@ -710,7 +710,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if ex.Rewritten() {
 		bodyLen = ex.BufferedBytes()
 	}
-	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, PassThrough: ex.PassThrough(), BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
+	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
 		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage})
 	s.noteDuplex(res.DuplexErr)

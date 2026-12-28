@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"regexp"
+	"slices"
 	"strings"
+
+	"go.starlark.net/syntax"
 )
 
 // LearnedNeedFunc is the library function a twin's script calls to size
@@ -14,15 +16,34 @@ import (
 // copied never raises them: after the swap nothing learns, and a role
 // killed for memory on a shared-memory node would fail the same way at
 // every load. So swap refuses a twin with a role on a shared-memory node
-// unless its script loads this function, or --accept-static-needs is
-// given (only with the release reviewer's agreement).
+// unless its script loads this function, or --accept-static-needs names
+// that profile (only with the release reviewer's agreement for it: the
+// agreement is per profile, never for a batch).
 const LearnedNeedFunc = "learned_need"
 
-var loadsLearnedNeed = regexp.MustCompile(`load\(\s*"@llama//llama\.star"[^)]*"` + LearnedNeedFunc + `"`)
+// libraryModule is the module a twin's script loads the library from.
+const libraryModule = "@llama//llama.star"
 
 // usesLearnedNeeds reports whether a twin's script loads LearnedNeedFunc
-// from the library.
-func usesLearnedNeeds(src string) bool { return loadsLearnedNeed.MatchString(src) }
+// from the library: a load statement of the parsed script, so a comment
+// or a string that merely mentions it does not count. A script that does
+// not parse does not.
+func usesLearnedNeeds(src string) bool {
+	f, err := (&syntax.FileOptions{Set: true, TopLevelControl: true}).Parse("twin.star", src, 0)
+	if err != nil {
+		return false
+	}
+	for _, st := range f.Stmts {
+		if ld, ok := st.(*syntax.LoadStmt); ok && ld.ModuleName() == libraryModule {
+			for _, id := range ld.From {
+				if id.Name == LearnedNeedFunc {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 // sharedNodes are the nodes of a plan's memory rows whose device memory is
 // system memory; ok is false when the plan has no rows.
@@ -73,7 +94,9 @@ func swapped(p, twin map[string]any) (newP, llama map[string]any) {
 }
 
 // unswapped reverses swapped: P (now the script) back to P--script at
-// stage test, P--llama back to P.
+// stage test, P--llama back to P. The twin's description is made again
+// from its body, as make wrote it: split.star when its options carry
+// weights.
 func unswapped(p, llama map[string]any, name string) (newP, twin map[string]any) {
 	newP = maps.Clone(llama)
 	twin = maps.Clone(p)
@@ -82,7 +105,8 @@ func unswapped(p, llama map[string]any, name string) (newP, twin map[string]any)
 	for _, f := range nameFields[:2] {
 		delete(twin, f)
 	}
-	twin["description"] = fmt.Sprintf("Script twin of %s (single.star), back at stage test after twin unswap.", name)
+	weights, _ := twinWeights(obj(p["options"]))
+	twin["description"] = twinDescription(name, len(weights) > 0, str(obj(p["engines"])["llama"])) + " Back at stage test after twin unswap."
 	twin["stage"] = "test"
 	return newP, twin
 }
@@ -114,9 +138,14 @@ func setStage(p map[string]any, stage any) {
 // the scheduler's feet. Nothing is unloaded to make room for a swap. The
 // swap takes effect at P's next load: an instance keeps the body it
 // started with.
-func Swap(ctx context.Context, c *Client, names []string, recordFile string, undo, apply, acceptStatic bool) (*SwapOut, error) {
+func Swap(ctx context.Context, c *Client, names []string, recordFile string, undo, apply bool, acceptStatic []string) (*SwapOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
+	}
+	for _, a := range acceptStatic {
+		if undo || !slices.Contains(names, a) {
+			return nil, fmt.Errorf("--accept-static-needs names %s, which this swap does not take: name only profiles of --profiles, each with the release reviewer's agreement", a)
+		}
 	}
 	var recs map[string]Record
 	if !undo {
@@ -144,7 +173,7 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		} else {
 			err = swapOne(ex, next, n, recs)
 			if err == nil {
-				err = staticNeedsGate(ctx, c, ex, n, acceptStatic, &r)
+				err = staticNeedsGate(ctx, c, ex, n, slices.Contains(acceptStatic, n), &r)
 			}
 			r.Action = "swap"
 		}
@@ -182,7 +211,11 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 // import, into out's results: none of the three names loaded, loading or
 // queued, and (swap) the plans compared again on the revision read, equal.
 // An unswap reports the plan comparison in its notes but goes ahead: a
-// difference there is a reason to unswap, not to keep the twin.
+// difference there is a reason to unswap, not to keep the twin. The import
+// is guarded by If-Match on the configuration revision, not on the
+// status: a load or queue entry of one of the names that lands between
+// this status read and the import still meets the renamed profiles (its
+// queue entries fail). Run swaps at a quiet moment.
 func recheck(ctx context.Context, c *Client, rev int64, names []string, undo bool, out *SwapOut) (refused bool, err error) {
 	st, err := c.Status(ctx)
 	if err != nil {
@@ -255,11 +288,11 @@ func staticNeedsGate(ctx context.Context, c *Client, ex *Export, n string, accep
 	case len(shared) == 0:
 		return nil
 	case accept:
-		r.Notes = append(r.Notes, fmt.Sprintf("static needs accepted (--accept-static-needs) on shared-memory node(s) %s", strings.Join(shared, ", ")))
+		r.Notes = append(r.Notes, fmt.Sprintf("static needs accepted for %s by name (--accept-static-needs %s) on shared-memory node(s) %s", n, n, strings.Join(shared, ", ")))
 		return nil
 	}
-	return fmt.Errorf("%s%s has roles on shared-memory node(s) %s with static needs: after the swap nothing learns a higher need, so a role killed for memory there would fail at every load; the twin's script must use the library's %s (step R5), or give --accept-static-needs (only with the release reviewer's agreement)",
-		n, TwinSuffix, strings.Join(shared, ", "), LearnedNeedFunc)
+	return fmt.Errorf("%s%s has roles on shared-memory node(s) %s with static needs: after the swap nothing learns a higher need, so a role killed for memory there would fail at every load; the twin's script must use the library's %s (step R5), or give --accept-static-needs %s (only with the release reviewer's agreement for this profile)",
+		n, TwinSuffix, strings.Join(shared, ", "), LearnedNeedFunc, n)
 }
 
 func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[string]Record) error {

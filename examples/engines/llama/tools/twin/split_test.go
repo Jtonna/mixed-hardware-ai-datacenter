@@ -180,7 +180,7 @@ func TestSwapStaticNeedsGate(t *testing.T) {
 	}{
 		{"dedicated memory", false, nil, nil, true, ""},
 		{"shared memory, static needs", true, nil, nil, false, "static needs: after the swap nothing learns a higher need"},
-		{"shared memory, accepted", true, nil, []string{"--accept-static-needs"}, true, ""},
+		{"shared memory, accepted", true, nil, []string{"--accept-static-needs", "alpha"}, true, ""},
 		{"shared memory, learned needs", true, func(s string) string {
 			i := strings.Index(s, `load("@llama//llama.star"`)
 			j := i + strings.Index(s[i:], ")")

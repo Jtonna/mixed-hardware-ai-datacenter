@@ -48,8 +48,11 @@ type Capture struct {
 	// Checked: the capture was held against the instance loaded under
 	// Profile (an API capture always is; a node capture when it was read
 	// in while the profile was loaded, crossCheck).
-	Checked bool     `json:"checked_against_instance"`
-	Notes   []string `json:"notes,omitempty"`
+	Checked bool `json:"checked_against_instance"`
+	// Bodies are the bodies of P and its twin when the capture was made:
+	// record takes it only while they are unchanged (bodies.go).
+	Bodies *BodyStamp `json:"bodies"`
+	Notes  []string   `json:"notes,omitempty"`
 }
 
 // CaptureRole is one role's command line, and from a node capture its
@@ -66,7 +69,10 @@ type CaptureRole struct {
 	ExeSHA256 string            `json:"exe_sha256,omitempty"`
 	Libs      []CaptureLib      `json:"libs,omitempty"`
 	Files     []CaptureFile     `json:"files,omitempty"` // node captures: the model files mapped (nil from the API)
-	Notes     []string          `json:"notes,omitempty"`
+	// MapsError: the process's maps could not be read, so its libraries
+	// and model files are not known (compare: programs not measured).
+	MapsError string   `json:"maps_error,omitempty"`
+	Notes     []string `json:"notes,omitempty"`
 }
 
 const captureFormat = "twin-capture/1"
@@ -88,6 +94,9 @@ func captureFrom(profile string, in map[string]any, now time.Time) (*Capture, er
 	}
 	if s := str(in["state"]); s != "ready" {
 		return nil, fmt.Errorf("refused: %s is %s, not ready", profile, s)
+	}
+	if err := notStale(profile, in); err != nil {
+		return nil, err
 	}
 	argv, err := splitCommand(str(in["cmd"]))
 	if err != nil {
@@ -169,10 +178,24 @@ func secretFlag(f string) bool {
 // urlCredentials matches a URL with a user part (scheme://user:pw@...).
 var urlCredentials = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#@]*@`)
 
+// urlQuery matches a URL up to its query or fragment: a tokened or
+// presigned URL (?token=..., ?X-Amz-Signature=...) carries its secret
+// there, so everything from the "?" or "#" on is hidden.
+var urlQuery = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^?#]*[?#]`)
+
+// urlQueryAt is the index of the "?" or "#" that starts a URL's query or
+// fragment in s, -1 when s holds no URL with one.
+func urlQueryAt(s string) int {
+	if loc := urlQuery.FindStringIndex(s); loc != nil {
+		return loc[1] - 1
+	}
+	return -1
+}
+
 // redactArgv hides in an API capture what capture-proc.sh hides on a
-// node: secret flags' values and arguments holding URL credentials. Both
-// sides of a comparison are redacted alike, so equal stays equal; a
-// difference in a secret is not seen.
+// node: secret flags' values, arguments holding URL credentials, and the
+// query and fragment of any URL. Both sides of a comparison are redacted
+// alike, so equal stays equal; a difference in a secret is not seen.
 func redactArgv(args []string) []string {
 	out := slices.Clone(args)
 	for i := 0; i < len(out); i++ {
@@ -188,6 +211,8 @@ func redactArgv(args []string) []string {
 			out[i] = flag + "=" + redacted
 		case urlCredentials.MatchString(a):
 			out[i] = redacted
+		case urlQueryAt(a) >= 0:
+			out[i] = a[:urlQueryAt(a)] + redacted
 		}
 	}
 	return out
@@ -605,7 +630,7 @@ func compareCaptures(a, b *Capture) CompareOut {
 				}
 			}
 		}
-		if ra.ExeSHA256 == "" || rb.ExeSHA256 == "" || hasUnread(ra.Libs) || hasUnread(rb.Libs) {
+		if ra.ExeSHA256 == "" || rb.ExeSHA256 == "" || hasUnread(ra.Libs) || hasUnread(rb.Libs) || ra.MapsError != "" || rb.MapsError != "" {
 			if out.Programs == "equal" {
 				out.Programs = "not measured"
 			}

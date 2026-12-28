@@ -225,7 +225,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
 		"engines":     map[string]any{"llama": build},
-		"description": fmt.Sprintf("Script twin of %s (%s, llama build %s), made by the twin tool.", name, map[bool]string{false: "single.star", true: "split.star"}[split], short(build))}
+		"description": twinDescription(name, split, build) + " Made by the twin tool."}
 	for _, k := range []string{"ttl", "stall_timeout"} {
 		if v, ok := p[k]; ok {
 			body[k] = v
@@ -269,6 +269,11 @@ func scriptWithCL(src string, settings map[string]any) (string, error) {
 	}
 	b.WriteString("}")
 	return src[:i+1] + b.String() + src[i+1+j+2:], nil
+}
+
+// twinDescription names a twin's profile, script and build.
+func twinDescription(name string, split bool, build string) string {
+	return fmt.Sprintf("Script twin of %s (%s, llama build %s).", name, map[bool]string{false: "single.star", true: "split.star"}[split], short(build))
 }
 
 func short(build string) string {

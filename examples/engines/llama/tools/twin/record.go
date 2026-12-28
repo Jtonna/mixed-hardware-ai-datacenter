@@ -50,12 +50,16 @@ type RecordIn struct {
 	PlanFile         string
 	CompareFile      string
 	AskA, AskB       string
+	PromptFile       string // the agreed prompt both asks must have sent
 	PeaksA, PeaksB   []float64
 	NeedMiB          float64
 	OperatorEvidence map[string]Proof
 }
 
-// MakeRecord builds a profile's record line from the tool's outputs.
+// MakeRecord builds a profile's record line from the tool's outputs. Every
+// output must carry the bodies of P and its twin as they are now (MF1):
+// a measurement of an earlier body is refused, so a swap never puts the
+// twin of an old P in place of an edited one.
 func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Record, error) {
 	ex, err := c.Export(ctx)
 	if err != nil {
@@ -66,8 +70,9 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 	if !ok || !tok {
 		return nil, fmt.Errorf("refused: %s and %s%s must both exist to be recorded", in.Profile, in.Profile, TwinSuffix)
 	}
+	ph, th := bodyHash(p), bodyHash(t)
 	r := &Record{Format: recordFormat, Profile: in.Profile, Twin: in.Profile + TwinSuffix, At: now.UTC().Format(time.RFC3339),
-		Revision: ex.Revision, ProfileSHA256: bodyHash(p), TwinSHA256: bodyHash(t), Proofs: map[string]Proof{}}
+		Revision: ex.Revision, ProfileSHA256: ph, TwinSHA256: th, Proofs: map[string]Proof{}}
 	for _, n := range proofNames {
 		r.Proofs[n] = Proof{Status: "missing", Source: "tool"}
 	}
@@ -86,6 +91,9 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		for _, pc := range po.Profiles {
 			if pc.Profile == in.Profile {
 				found = true
+				if err := pc.Bodies.checkBodies("--plan "+in.PlanFile, in.Profile, ph, th); err != nil {
+					return nil, err
+				}
 				if pc.Equal {
 					tool("plan", "pass", fmt.Sprintf("%d fields equal", pc.Compared))
 				} else {
@@ -102,10 +110,11 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
-		if err := compareOfTwin(co, in.Profile); err != nil {
+		fresh, err := compareAgain(co, in.Profile, ph, th)
+		if err != nil {
 			return nil, err
 		}
-		compareProofs(co, tool)
+		compareProofs(fresh, tool)
 	}
 	if in.AskA != "" || in.AskB != "" {
 		var a, b AskOut
@@ -118,7 +127,22 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if a.Profile != in.Profile || b.Profile != in.Profile+TwinSuffix {
 			return nil, fmt.Errorf("refused: --ask-a must be %s's record and --ask-b %s%s's (got %s and %s)", in.Profile, in.Profile, TwinSuffix, a.Profile, b.Profile)
 		}
-		st, ev := tokensProof(&a, &b)
+		for _, x := range []struct {
+			flag, file string
+			b          *BodyStamp
+		}{{"--ask-a", in.AskA, a.Bodies}, {"--ask-b", in.AskB, b.Bodies}} {
+			if err := x.b.checkBodies(x.flag+" "+x.file, in.Profile, ph, th); err != nil {
+				return nil, err
+			}
+		}
+		if in.PromptFile == "" {
+			return nil, fmt.Errorf("refused: --ask-a and --ask-b need --prompt-file, the agreed prompt both asks must have sent")
+		}
+		prompt, err := fileSHA256(in.PromptFile)
+		if err != nil {
+			return nil, err
+		}
+		st, ev := tokensProof(&a, &b, prompt)
 		tool("tokens", st, ev)
 	}
 	if len(in.PeaksA) > 0 || len(in.PeaksB) > 0 {
@@ -170,6 +194,40 @@ func compareOfTwin(co CompareOut, p string) error {
 		}
 	}
 	return nil
+}
+
+// compareAgain takes a compare answer only as the names of the two
+// capture files: it compares the captures itself and uses that result,
+// never the answer's own verdict fields, which nothing authenticates
+// (release review SF3). The answer must be of P's capture and its twin's
+// (compareOfTwin), the files unchanged since, both captures made on the
+// bodies of P and its twin as they are now, and the answer's result the
+// one the captures give.
+func compareAgain(co CompareOut, p, ph, th string) (CompareOut, error) {
+	if err := compareOfTwin(co, p); err != nil {
+		return CompareOut{}, err
+	}
+	var caps [2]*Capture
+	for i, s := range []CompareSide{co.A, co.B} {
+		c, err := readCapture(s.File)
+		if err != nil {
+			return CompareOut{}, fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
+		}
+		if err := c.Bodies.checkBodies("the capture "+s.File, p, ph, th); err != nil {
+			return CompareOut{}, err
+		}
+		caps[i] = c
+	}
+	fresh := compareCaptures(caps[0], caps[1])
+	fresh.A.File, fresh.A.SHA256, fresh.B.File, fresh.B.SHA256 = co.A.File, co.A.SHA256, co.B.File, co.B.SHA256
+	if err := compareOfTwin(fresh, p); err != nil {
+		return CompareOut{}, err
+	}
+	if fresh.Result != co.Result || fresh.Argv != co.Argv || fresh.Env != co.Env || fresh.Programs != co.Programs || fresh.Program != co.Program {
+		return CompareOut{}, fmt.Errorf("refused: --compare says %s (argv %s, env %s, programs %s), the captures it names compare %s (argv %s, env %s, programs %s): compare again",
+			co.Result, co.Argv, co.Env, co.Programs, fresh.Result, fresh.Argv, fresh.Env, fresh.Programs)
+	}
+	return fresh, nil
 }
 
 // compareProofs turns a compare answer into the argv, env and programs
@@ -259,7 +317,7 @@ func appendRecord(file string, r *Record) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

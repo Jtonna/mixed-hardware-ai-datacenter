@@ -92,9 +92,12 @@ raises one, or a setting or the build changes.
   with P's. That is the drift check.
 - `swap` refuses a twin with a role on a shared-memory node unless its
   script loads the library's learned-need function (`learned_need`, step
-  R5) or `--accept-static-needs` is given. Static needs never rise, so a
-  role on a shared-memory node killed for memory would fail the same way at every load.
-  Give the flag only with the release reviewer's agreement.
+  R5), or `--accept-static-needs` names that profile. Static needs never
+  rise, so a role on a shared-memory node killed for memory would fail the
+  same way at every load. Name a profile there only with the release
+  reviewer's agreement for that profile: the flag takes names
+  (`--accept-static-needs alpha,beta`), never the whole batch. The script
+  is parsed: a `load` of `learned_need` in a comment does not count.
 
 ## Which profiles can have a twin
 
@@ -119,7 +122,7 @@ survey, because the scheduler's machine was switched off. `make` needs a
 Go plan that starts.
 
 Every one of the 70 profiles has a role on a shared-memory node. The swap
-therefore needs the library's learned needs (R5) or
+therefore needs the library's learned needs (R5) or the profile named in
 `--accept-static-needs`.
 
 ## The proof
@@ -132,7 +135,7 @@ The proof has six parts, and the record keeps one line per profile:
 | argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
 | env | the same node captures: every role's environment | tool |
 | programs | the same node captures: sha256 of every role's program and of each library it maps | tool |
-| tokens | `twin ask` on each: one seeded request, sent twice | tool |
+| tokens | `twin ask` on each: one seeded request, sent twice, of the agreed prompt (`record --prompt-file`) with the same `--max-tokens`, at least 256 or none | tool |
 | memory | measured peaks: medians within max(2 %, twice Go's spread), none above the stated need | tool, from `--peaks-a/--peaks-b/--need` |
 
 - **What the API does not expose.** `GET /api/status` gives the serving
@@ -150,14 +153,24 @@ The proof has six parts, and the record keeps one line per profile:
   the result is "not comparable". The tool never changes a sampling
   setting: the request carries only the model, the messages, the seed,
   `stream: false` and, if given, `max_tokens`.
-- **What record takes from compare.** argv, env and programs pass only
-  when compare found no difference (result "equal", or "incomplete" for
-  the stated gaps): missing or extra roles, a node or role mismatch,
-  another program or another source fail all three. compare's answer
-  names both sides (profile, source, the capture file and its sha256,
-  whether it was checked against the loaded instance), and record refuses
-  unless A is `P` and B `P--script`, the files differ and still hash as
-  compared, and both captures were checked against their instance.
+- **Every measurement names the bodies it measured.** The plan
+  comparison, each capture and each ask carry `bodies`: the sha256 of `P`'s
+  and `P--script`'s bodies and the configuration revision, read when the
+  measurement was made. `record` refuses a measurement unless both bodies
+  are still the ones it names: a profile edited after its capture (a flag
+  added to `extra_args`, say) would otherwise be swapped for the twin of
+  its old body, and the edit dropped. A capture, a node read-in and an ask
+  refuse an instance the status marks `stale_profile` (it started before
+  its profile was changed, so it runs the old body).
+- **What record takes from compare.** record uses a compare answer only
+  for the names and hashes of its two capture files: it compares the
+  captures again itself, and refuses when the answer's verdict is not the
+  one the captures give. argv, env and programs pass only when there is
+  no difference (result "equal", or "incomplete" for the stated gaps):
+  missing or extra roles, a node or role mismatch, another program or
+  another source fail all three. record refuses unless A is `P` and B
+  `P--script`, the files differ and still hash as compared, and both
+  captures were checked against their instance.
 - **Swap safety.** `swap` needs the newest record line of each profile to
   pass all six proofs. The line must also have been made on the bodies of
   `P` and `P--script` in force now (sha256 in the line). Just before its
@@ -188,25 +201,31 @@ HMAC-SHA256 under the batch's salt:
   the script's header has the list), and an empty value;
 - even in clear, a name with key, token, secret, pass, auth or credential,
   and a value with URL credentials (`scheme://user:pw@...`);
+- of a URL in a value shown in clear, its query and fragment (from the
+  `?` or `#` on: `?token=...`, a presigned `?X-Amz-Signature=...`);
 - in argv, the value of a flag whose name has token, key, secret or pass
-  (not `*-file`), and of `-hft`; any argument with URL credentials.
+  (not `*-file`), and of `-hft`; any argument with URL credentials; the
+  query and fragment of any other URL (`-mu`, `--model-url`).
 
 **The salt.** One per batch: 32 random bytes as 64 hex digits, made on the
-operator's machine (`od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >
-batch.salt`). Every node capture of the batch, `P`'s and its twin's, gets
+operator's machine and readable by the operator only (`(umask 077; od -An
+-N32 -tx1 /dev/urandom | tr -d ' \n' > batch.salt)`). Every node capture of the batch, `P`'s and its twin's, gets
 the same salt (`-s batch.salt`, or `-s -` to read it from stdin so it is
 never copied to the node). Equal values then give equal HMACs, so compare
 still sees a difference, and a short secret cannot be found by hashing
 guesses without the salt. The document carries only `salt_id` (the
 first 16 hex digits of the salt's sha256), never the salt; compare
 reports two captures under different salts as a difference. API
-captures hide the same flags and URL credentials as `{redacted}`. The
-folder's `.gitignore` keeps captures, node files, salts and records out
-of git.
+captures hide the same flags, URL credentials and URL queries as
+`{redacted}`. The folder's `.gitignore` keeps captures, node files, salts
+and records out of git, and the tool writes its captures, markers and
+records readable by the operator only (0600).
 
-It is read-only and needs nothing but a POSIX shell. dash, bash and
-busybox sh all run it, and it is shellcheck clean. Run it as the
-processes' user or root.
+It is read-only and needs nothing but a POSIX shell and awk: dash, bash
+and busybox sh, with mawk, gawk or busybox awk, all run it, and it is
+shellcheck clean. Run it as the processes' user or root. A process whose
+maps cannot be read gets `maps_error`, and compare then reports its
+programs as not measured.
 
 ```sh
 # on each node of the profile (copy the script over; it writes only to stdout)
@@ -220,9 +239,12 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
 - `twin capture --from-node-file` reads the files in, one per node, one
   role per process.
 - Read the files in while the profile is still loaded: the capture is
-  then checked against the status (the nodes must be the instance's, and
-  the host's argv the status command) and marked so. `record` takes only
-  checked captures.
+  then checked against the status and marked so. The instance must run
+  the current body (not `stale_profile`), the nodes must be the
+  instance's, each node's processes exactly the roles the status reports
+  there (a script's roles; for `P`, llama-server on the host and one
+  rpc-server on every other node), and the host's argv the status
+  command. `record` takes only checked captures.
 - The capture normalizes only what differs by design between the two
   launches:
   - the program's folder (`{folder}`): as the start of a library's path
@@ -250,7 +272,7 @@ instance by the same rules.
 B=<llama engine build, the full name>        # as GET /api/engines lists it
 P=alpha,beta                                 # the batch
 export POTLUCK_API_KEY=...                   # or --key-file
-od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > batch.salt   # the batch's salt, on this machine only
+(umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > batch.salt)   # the batch's salt, on this machine only
 
 # 1. the twins: look at the dry run, then import (one revision)
 twin make --profiles $P --build $B [--n-layer p=N,...] > make-dry.json
@@ -273,11 +295,13 @@ twin compare --a $p.a.cap --b $p.b.cap > $p.cmp.json         # must exit 0
 twin ask --profile $p         --seed 42 --prompt-file prompt.txt --max-tokens 512 --load --apply > $p.ask-a.json
 twin ask --profile $p--script --seed 42 --prompt-file prompt.txt --max-tokens 512 --load --apply > $p.ask-b.json
 twin record --file batch.jsonl --profile $p \
-    --plan $p.plan.json --compare $p.cmp.json --ask-a $p.ask-a.json --ask-b $p.ask-b.json \
+    --plan $p.plan.json --compare $p.cmp.json --ask-a $p.ask-a.json --ask-b $p.ask-b.json --prompt-file prompt.txt \
     --peaks-a <Go peaks, MiB> --peaks-b <twin peaks, MiB> --need <the twin's device_mib>
 
 # 3. the swap: a dry run, then one import for the batch (each compares the
-#    plans again and refuses while any of the names is loaded or queued)
+#    plans again and refuses while any of the names is loaded or queued);
+#    a twin with static needs on a shared-memory node swaps only when named:
+#    --accept-static-needs alpha (the release reviewer's agreement for alpha)
 twin swap --profiles $P --record batch.jsonl
 twin swap --profiles $P --record batch.jsonl --apply
 
@@ -295,6 +319,9 @@ twin unswap --profiles $p --apply
   - `make` reports a twin with the same body as `unchanged`;
   - `swap` refuses a profile that is already swapped;
   - `record` appends a newer line, and a swap reads the newest.
+- **A profile edited during the batch.** Every measurement of `p` made
+  before the edit is refused by `record`: make the twin again if needed
+  and measure again.
 
 ## Tests
 
@@ -312,12 +339,20 @@ twin unswap --profiles $p --apply
   flight;
 - an eviction;
 - a record that does not pass, or that was made on other bodies;
+- a capture or ask of a body edited since (MF1), and an instance loaded
+  before an edit (`stale_profile`);
+- a compare answer whose verdict the captures do not give;
 - more than 8 profiles;
 - a route off the list.
 
 `nodecapture_test.go` covers the node captures:
-- It runs `capture-proc.sh` with sh, bash and busybox sh. For busybox,
-  set `TWIN_TEST_BUSYBOX` to a busybox binary, or put one on PATH.
+- It runs `capture-proc.sh` with sh and bash (with the system's awk),
+  with busybox alone (a PATH holding only busybox's applets, so its sh,
+  awk and the rest are busybox's), and with mawk and with gawk as awk,
+  each when installed. For busybox, set `TWIN_TEST_BUSYBOX` to a busybox
+  binary, or put one on PATH. (`busybox sh` alone would run the PATH's
+  awk, not busybox's: that is how a script busybox awk refuses passed
+  before.)
 - The script runs over `/proc` fixtures shaped like a split launch. The
   fixtures hold quotes, a tab, a newline, bytes above 0x7f, secrets in the
   environment and in argv, a library mapped twice and one deleted on disk.
@@ -327,5 +362,6 @@ twin unswap --profiles $p --apply
   clear or as a plain sha256, and that the salt is not printed.
 - It also runs over a real child process.
 - It reads the files in and compares them, with these refusals: other
-  nodes than the instance's, a host that is not the instance's, two hosts
-  on one node, no label, a statement in place of a measurement.
+  nodes than the instance's, a node's processes other than its roles, a
+  host that is not the instance's, two hosts on one node, no label, a
+  statement in place of a measurement.

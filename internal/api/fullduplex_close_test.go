@@ -227,7 +227,13 @@ func TestBodylessAndJSONRequestsKeepTheConnection(t *testing.T) {
 // It returns the answer's status.
 func passThroughExit(t *testing.T, e *env, path, ctype string, body []byte) int {
 	t.Helper()
-	c, br := rawPost(t, e, path, ctype, len(body), "", nil)
+	return passThroughExitWith(t, e, path, ctype, "", body)
+}
+
+// passThroughExitWith is passThroughExit with extra header lines.
+func passThroughExitWith(t *testing.T, e *env, path, ctype, extra string, body []byte) int {
+	t.Helper()
+	c, br := rawPost(t, e, path, ctype, len(body), extra, nil)
 	go c.Write(body) // the server may answer before it has read it all
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -290,4 +296,35 @@ func TestEveryExitOfAPassThroughRequestClosesTheConnection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The exits before any handler of the route and in the queue: a key
+// refused at identify, the shutdown refusal, a queue timeout.
+func TestEarlierExitsOfAPassThroughRequestCloseTheConnection(t *testing.T) {
+	t.Run("a key refused at identify", func(t *testing.T) {
+		e := duplexUpstream(t) // no database: any key is refused
+		ctype, body := multipartFor("alpha", 32<<10)
+		if got := passThroughExitWith(t, e, "/v1/audio/transcriptions", ctype, "X-Agent-Key: plk_not-a-key\r\n", body); got != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503 (database_unavailable at identify)", got)
+		}
+	})
+	t.Run("shutting down", func(t *testing.T) {
+		e := duplexUpstream(t)
+		e.api.BeginShutdown()
+		ctype, body := multipartFor("alpha", 32<<10)
+		if got := passThroughExit(t, e, "/v1/audio/transcriptions", ctype, body); got != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503 (shutting down)", got)
+		}
+	})
+	t.Run("queue timeout", func(t *testing.T) {
+		q := newQueuedEnv(t)
+		short := *q.cfg
+		short.Defaults.QueueTimeout = time.Second
+		q.sched.ApplyConfig(&short)
+		q.busyAlpha() // beta:64k must wait
+		ctype, body := multipartFor("beta:64k", 32<<10)
+		if got := passThroughExit(t, q.env, "/v1/audio/transcriptions", ctype, body); got != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503 (queue_timeout)", got)
+		}
+	})
 }

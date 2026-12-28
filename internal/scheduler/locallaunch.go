@@ -33,9 +33,11 @@ import (
 //     KillAll on the fatal path, its output in child_log_dir and the
 //     central log store (the launcher's Tap), nothing adopted across a
 //     restart (the children die with the scheduler's container);
-//   - bound to 127.0.0.1 ({bind}), as the local llama-server is: nothing on
-//     the network reaches it, no container is started and no port is
-//     published, so the machine's firewall is never involved;
+//   - bound to 127.0.0.1 when its script passes {bind}, as the local
+//     llama-server is (core fills {bind} but does not force it: a role
+//     that binds 0.0.0.0 is reachable from the compose network and the
+//     host); no container is started and no port is published, so the
+//     machine's firewall is never involved;
 //   - the program is a verified file of the scheduler's own engine store,
 //     for the scheduler's own platform key (LocalPlatform), never fetched;
 //   - its placeholders are expanded by the agent's own package
@@ -97,15 +99,15 @@ type LocalLaunch struct {
 	Engines  enginestore.Store
 	Platform string
 	// Allowed are the engine builds roles may run from here, each with the
-	// digest of its files for Platform ("sha256:<hex>"). Set once, at
-	// start (ParseLocalEngines).
+	// digest of the whole build (enginestore.BuildDigest, "sha256:<hex>").
+	// Set once, at start (ParseLocalEngines).
 	Allowed map[enginestore.Ref]string
 	// ModelsDir is the scheduler's models folder ({models}); FilePath
 	// resolves {file:<rel>} inside it (ScriptDeps.FilePath).
 	ModelsDir string
 	FilePath  func(rel string) (string, bool)
-	// KeyDir holds the key files ({keyfile}), mode 0700; emptied by
-	// Prepare.
+	// KeyDir holds the key files ({keyfile}), mode 0700 (0711 with RunAs,
+	// so the roles' user can reach its own file); emptied by Prepare.
 	KeyDir string
 	// Off, when set, is why no launch may run here whatever Allowed says
 	// (for example a key folder that could not be made).
@@ -361,7 +363,9 @@ type LocalStatus struct {
 	// Dropped: the entries dropped at start, with why (KeepMatching).
 	Dropped []LocalStatusEntry `json:"dropped"`
 	// Entries: for each build of the store with files for Platform, the
-	// entry that would allow it as it is now (to copy into the allowlist).
+	// entry that would allow it as it is now, for comparison only: an
+	// entry comes from the operator's own package (engine entry), never
+	// from the store a keyless user can import into.
 	Entries []string `json:"entries"`
 }
 

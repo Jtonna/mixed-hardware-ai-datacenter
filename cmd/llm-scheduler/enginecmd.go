@@ -601,6 +601,7 @@ func engineEntryCmd(args []string, stdout, stderr io.Writer) int {
 	plat := fs.String("platform", envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()), "the scheduler's platform key ("+scheduler.EnvLocalPlatform+"): the package must have files for it")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: llm-scheduler engine entry <package folder or archive> [--platform KEY]")
+		fmt.Fprintln(stderr, "  the default KEY is this machine's scheduler-<tools platform>: on another OS than the scheduler's (Windows, macOS) pass --platform")
 		fs.PrintDefaults()
 	}
 	pos, err := parseAll(fs, args)

@@ -223,4 +223,7 @@ func TestLocalLaunch_BuildFolderOpenedOnlyAtStart(t *testing.T) {
 	if fi, _ := os.Stat(build); fi.Mode().Perm()&0o007 != 0 || fi.Mode().Perm() != 0o750 {
 		t.Fatalf("build folder %v after the start", fi.Mode().Perm())
 	}
+	if fi, _ := os.Stat(build); fi.Sys().(*syscall.Stat_t).Gid != testRunAs.GID {
+		t.Fatalf("build folder gid %d after the start, want the roles' group %d", fi.Sys().(*syscall.Stat_t).Gid, testRunAs.GID)
+	}
 }

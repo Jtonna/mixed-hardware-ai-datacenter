@@ -181,10 +181,10 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    |---|---|
    | `need_mib` | The total the nodes must hold together. A dict of node count to total (`{1: 9000, 2: 9800}`) gives the total for each size of placement; a count between entries takes the entry below it. |
    | `margin_permille` | Left out: the need is measured, and the budgets' sum must reach it. A number: the need is an estimate. It is raised by this margin, and the fleet's estimate margins apply on shared-memory nodes. |
-   | `per_node_mib` | What running on a node costs besides its share of an estimated need. It is taken off each chosen node's budget. A measured need already contains it. |
+   | `per_node_mib` | What running on a node costs besides its share of an estimated need. It is taken off each chosen node's budget. It is refused on a measured need, which already contains it. |
    | `reserve_mib` | Kept free on each chosen node besides its share, for growth while the load runs. |
    | `min_share_mib` | A node whose share would be smaller is not used. |
-   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. |
+   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `per_node_mib`, `reserve_mib` and the prefer arguments are refused with it. |
    | `count`, `min_nodes`, `max_nodes`, `tiers`, `exclude` | Bound an automatic placement. Nothing is bounded when they are left out. |
    | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow. Their profiles are listed in `victims`. |
    | `prefer_last_loaded`, `prefer` | Among nodes the scheduler counts as equal, these come first: nodes whose last ready load read this catalog file (likely still cached), then the listed nodes. |

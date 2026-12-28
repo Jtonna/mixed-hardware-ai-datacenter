@@ -125,6 +125,12 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place(1, prefer_last_loaded = 3)`:            "prefer_last_loaded must be a file",
 		`fleet.place(1, prefer = ["nope"])`:                 `no node "nope"`,
 		`fleet.place(1, frobnicate = 1)`:                    "unexpected keyword argument",
+		// M6: nothing passed is silently ignored
+		`fleet.place(12000, per_node_mib = 5000)`:                                "per_node_mib is for an estimate",
+		`fleet.place(1, nodes = ["big"], reserve_mib = 5)`:                       "reserve_mib is for an automatic one",
+		`fleet.place(1, nodes = ["big"], per_node_mib = 5, margin_permille = 0)`: "per_node_mib is for an automatic one",
+		`fleet.place(1, nodes = ["big"], prefer = ["big"])`:                      "prefer is for an automatic one",
+		`fleet.place(1, nodes = ["big"], prefer_last_loaded = "m.bin")`:          "prefer_last_loaded is for an automatic one",
 		// M1: figures are bounded, so nothing the placer forms can wrap
 		`fleet.place(4 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024, margin_permille = 1000)`: "need_mib must be 0 to 4294967296 MiB",
 		`fleet.place(10000000000000000, margin_permille = 50)`:                             "need_mib must be 0 to 4294967296 MiB",

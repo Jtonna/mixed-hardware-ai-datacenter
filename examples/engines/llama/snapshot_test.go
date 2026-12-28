@@ -267,31 +267,34 @@ func placeCaseOf(name string, doc *config.Document, d config.Defaults, rec map[s
 	if measured, _ := rec["measured"].(bool); !measured {
 		return placeCase{}, false // estimates come with R6's facts (R7.1)
 	}
-	fill := 0
-	for _, r := range c.Memory {
-		fill = max(fill, r.Fill)
-	}
-	if fill > 0 {
-		args = append(args, fmt.Sprintf("reserve_mib = %d", fill))
-	}
-	args = append(args, fmt.Sprintf("min_share_mib = %d", d.MinShareMiB), fmt.Sprintf("per_node_mib = %d", d.DeviceOverheadMiB))
 	kind := "automatic"
+	args = append(args, fmt.Sprintf("min_share_mib = %d", d.MinShareMiB))
+	if len(spec.AllowTiers) > 0 {
+		var ts []string
+		for _, t := range spec.AllowTiers {
+			ts = append(ts, strconv.Itoa(t))
+		}
+		args = append(args, "tiers = "+starList(ts))
+	}
 	if len(spec.ForceNodes) > 0 {
+		// forced: no fit check, the order given; tiers and min_share
+		// still decide which forced nodes are usable
 		kind = "forced"
 		args = append(args, "nodes = "+starList(spec.ForceNodes))
 	} else {
+		// a measured need contains the per-node cost: no per_node_mib
+		fill := 0
+		for _, r := range c.Memory {
+			fill = max(fill, r.Fill)
+		}
+		if fill > 0 {
+			args = append(args, fmt.Sprintf("reserve_mib = %d", fill))
+		}
 		limit := max(d.MaxPool, 1)
 		if spec.MaxNodes != nil && *spec.MaxNodes > 0 && *spec.MaxNodes < limit {
 			limit = *spec.MaxNodes
 		}
 		args = append(args, fmt.Sprintf("max_nodes = %d", limit))
-		if len(spec.AllowTiers) > 0 {
-			var ts []string
-			for _, t := range spec.AllowTiers {
-				ts = append(ts, strconv.Itoa(t))
-			}
-			args = append(args, "tiers = "+starList(ts))
-		}
 	}
 	want := ""
 	switch {

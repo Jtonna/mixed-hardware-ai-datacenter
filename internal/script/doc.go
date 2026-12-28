@@ -78,12 +78,16 @@
 //	                       fleet's estimate margins apply
 //	    per_node_mib       what running on a node costs besides its share
 //	                       of an estimated need, taken off every chosen
-//	                       node's budget (a measured need contains it)
+//	                       node's budget; refused on a measured need,
+//	                       which contains it
 //	    reserve_mib        kept free on every chosen node besides its share
 //	                       (growth while the load runs)
 //	    min_share_mib      a node whose share would be smaller is not used
 //	    nodes              forced: exactly these nodes (nodes, names or
-//	                       ids) in this order, no fit check
+//	                       ids) in this order, no fit check; tiers and
+//	                       min_share_mib still apply (a node outside them
+//	                       is missing); per_node_mib, reserve_mib and the
+//	                       prefer arguments are refused with it
 //	    count, min_nodes, max_nodes, tiers, exclude
 //	                       bounds of an automatic placement (no bound when
 //	                       left out; tiers are names as node.tier gives

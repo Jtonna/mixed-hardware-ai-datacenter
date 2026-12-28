@@ -117,7 +117,8 @@ const (
 	MaxPlaceMarginPermille = 100_000 // a margin of 100 times the need
 )
 
-// Check refuses a request whose figures are out of bounds. fleet.place
+// Check refuses a request whose figures are out of bounds, or that passes
+// an argument the placement would not use. fleet.place
 // checks every call; the host checks again (it may be called without the
 // builtin).
 func (q PlaceRequest) Check() error {
@@ -149,7 +150,7 @@ func (q PlaceRequest) Check() error {
 	if q.MinNodes < 0 || q.MinNodes > maxCount || q.MaxNodes < 0 || q.MaxNodes > maxCount {
 		return invalidf("fleet.place: node counts must be 0 to %d, got min_nodes %d, max_nodes %d", maxCount, q.MinNodes, q.MaxNodes)
 	}
-	return nil
+	return q.unused()
 }
 
 func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -244,6 +245,29 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		return nil, invalidf("fleet.place: %v", err)
 	}
 	return r.placementValue(res), nil
+}
+
+// unused refuses an argument the placement would not use, so nothing a
+// script passes is silently ignored (review M6).
+func (q PlaceRequest) unused() error {
+	if q.PerNodeMiB > 0 && q.MarginPermille == nil {
+		return invalidf("fleet.place: per_node_mib is for an estimate (margin_permille set); a measured need already contains what a node costs, so pass the measured total alone")
+	}
+	if len(q.Nodes) == 0 {
+		return nil
+	}
+	for _, a := range []struct {
+		name string
+		set  bool
+	}{{"per_node_mib", q.PerNodeMiB > 0}, {"reserve_mib", q.ReserveMiB > 0},
+		{"prefer_last_loaded", q.PreferLastLoaded != ""}, {"prefer", len(q.Prefer) > 0}} {
+		if a.set {
+			// tiers and min_share_mib do apply: a forced node outside them
+			// is missing
+			return invalidf("fleet.place: nodes= forces the placement in the order given, with no fit check; %s is for an automatic one", a.name)
+		}
+	}
+	return nil
 }
 
 // needOf unpacks need_mib: an int, or a dict of node count to int (the

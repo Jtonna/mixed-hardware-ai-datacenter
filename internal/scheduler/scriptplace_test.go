@@ -84,20 +84,25 @@ func goPlace(c *schedCore, p *core.Profile, evict bool) script.PlaceResult {
 
 // scriptPlaceOf is the fleet.place request that says what p says, as the
 // llama library will pass it: the engine's tuned figures (max_pool,
-// min_share_mib, device_overhead_mib) are the library's parameters, the
-// fleet's rules are core's. A forced placement takes no size bound.
+// min_share_mib) are the library's parameters, the fleet's rules are
+// core's. The profiles' needs are measured (needs_mib), so no per-node
+// cost is passed (a measured need contains it). A forced placement takes
+// its nodes, tiers and min_share_mib (a forced node outside them is
+// missing): it has no fit check and keeps the order given.
 func scriptPlaceOf(c *schedCore, p *core.Profile, evict bool) script.PlaceRequest {
 	d := c.cfg.Defaults
-	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), ReserveMiB: int64(c.fillReserveMiB(p)), Nodes: p.ForceNodes,
-		MinShareMiB: int64(d.MinShareMiB), PerNodeMiB: int64(d.DeviceOverheadMiB), Evict: evict, PreferLastLoaded: p.Model}
-	if len(p.ForceNodes) == 0 {
-		req.MaxNodes = max(d.MaxPool, 1)
-		if p.MaxNodes > 0 && p.MaxNodes < req.MaxNodes {
-			req.MaxNodes = p.MaxNodes
-		}
-	}
+	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), Evict: evict, MinShareMiB: int64(d.MinShareMiB)}
 	for _, t := range p.AllowTiers {
 		req.Tiers = append(req.Tiers, strconv.Itoa(t))
+	}
+	if len(p.ForceNodes) > 0 {
+		req.Nodes = p.ForceNodes
+		return req
+	}
+	req.ReserveMiB, req.PreferLastLoaded = int64(c.fillReserveMiB(p)), p.Model
+	req.MaxNodes = max(d.MaxPool, 1)
+	if p.MaxNodes > 0 && p.MaxNodes < req.MaxNodes {
+		req.MaxNodes = p.MaxNodes
 	}
 	return req
 }

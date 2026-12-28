@@ -25,12 +25,14 @@ import (
 // `llm-scheduler engine ...` (docs/engine-packages.md): make engine
 // packages on any machine and manage a running scheduler's engine store
 // through its API. Nothing here writes into a scheduler's data folder:
-// import, list, activate, rm and rescan are HTTP calls.
+// import, list, show, tag, activate, rm and rescan are HTTP calls.
 //
 //	engine manifest <dir> [--engine E --build B] [--exec PATTERN]... [--follow-links] [--image REF]
 //	engine pack <dir> -o <archive.tar.gz|.tgz|.tar> [--manifest ...] [--follow-links]
 //	engine import <archive> [--merge] [--comment TEXT]
-//	engine list [--json]
+//	engine list [--tag T] [--json]
+//	engine show <engine>/<build> [--json]
+//	engine tag <engine>/<build> [+TAG]... [-TAG]... [--note TEXT | --clear-note] [--comment TEXT]
 //	engine activate <engine> <build> [--comment TEXT]
 //	engine rm <engine> <build>
 //	engine rescan
@@ -53,7 +55,9 @@ Make packages (on any machine):
 
 Manage a running scheduler's store (through its API):
   import <archive>            import a package archive (--merge adds platforms to an existing build)
-  list                        list engines, builds and problems
+  list                        list engines, builds (digest, tags) and problems (--tag T: only builds tagged T)
+  show <engine>/<build>       one build: platforms and files with sha256, digests, tags, note, the profiles that pin it
+  tag <engine>/<build> +T -T  add (+) and remove (-) tags, set the note (--note); tags are labels, never resolved to builds
   activate <engine> <build>   make a build the engine's active build
   rm <engine> <build>         remove a build (not the active one, not one in use or held by a node)
   rescan                      read the store's folder again
@@ -74,6 +78,7 @@ func engineCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cmds := map[string]func([]string, io.Writer, io.Writer) int{
+		"show": engineShowCmd, "tag": engineTagCmd, // one build (enginetag.go)
 		"manifest": engineManifestCmd, "pack": enginePackCmd, "import": engineImportCmd,
 		"list": engineListCmd, "activate": engineActivateCmd, "rm": engineRmCmd, "rescan": engineRescanCmd,
 		"entry": engineEntryCmd,
@@ -459,10 +464,15 @@ func engineListCmd(args []string, stdout, stderr io.Writer) int {
 	var af apiFlags
 	af.bind(fs)
 	asJSON := fs.Bool("json", false, "print GET /api/engines as it is")
+	tag := fs.String("tag", "", "only the builds that carry this tag")
 	if _, err := parseAll(fs, args); err != nil {
 		return flagExit(err)
 	}
-	code, b, err := af.call("GET", "/api/engines", nil, -1, "", 60*time.Second)
+	path := "/api/engines"
+	if *tag != "" {
+		path += "?tag=" + url.QueryEscape(*tag)
+	}
+	code, b, err := af.call("GET", path, nil, -1, "", 60*time.Second)
 	if err != nil || code != 200 {
 		return apiFail(stderr, "engine list", code, b, err)
 	}
@@ -476,9 +486,10 @@ func engineListCmd(args []string, stdout, stderr io.Writer) int {
 		Engines []struct {
 			Engine, Active string
 			Builds         []struct {
-				Build, Runtime, Image string
-				Active                bool
-				Platforms, Tools      []string
+				Build, Runtime, Image, Digest string
+				Active                        bool
+				Platforms, Tools, Tags        []string
+				PlatformDigests               map[string]string `json:"platform_digests"`
 			}
 		}
 		Problems     []enginestore.Problem
@@ -489,18 +500,22 @@ func engineListCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ENGINE\tBUILD\tACTIVE\tRUNTIME\tPLATFORMS\tTOOLS")
+	fmt.Fprintln(tw, "ENGINE\tBUILD\tACTIVE\tDIGEST\tTAGS\tRUNTIME\tPLATFORMS\tTOOLS")
 	for _, e := range doc.Engines {
 		for _, bd := range e.Builds {
 			act := ""
 			if bd.Active {
 				act = "yes"
 			}
-			plats := strings.Join(bd.Platforms, ",")
-			if bd.Image != "" {
-				plats = bd.Image
+			var plats []string
+			for _, p := range bd.Platforms {
+				plats = append(plats, p+"@"+shortDigest(bd.PlatformDigests[p]))
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Engine, bd.Build, act, bd.Runtime, plats, strings.Join(bd.Tools, ","))
+			if bd.Image != "" {
+				plats = []string{bd.Image}
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Engine, bd.Build, act, shortDigest(bd.Digest), strings.Join(bd.Tags, ","),
+				bd.Runtime, strings.Join(plats, ","), strings.Join(bd.Tools, ","))
 		}
 	}
 	tw.Flush()

@@ -14,7 +14,9 @@
 //     MemAvailable minus the set and the launch's own need must stay at or
 //     above the watchdog floor. Nothing is written anywhere else.
 //   - when the folder is in RAM (EvictIdle) a set is removed as soon as no
-//     launch uses it, and at start every set no re-adopted launch holds.
+//     launch uses it, and at start every set no re-adopted launch holds;
+//   - with Dedupe, a file whose bytes the agent already holds is a hard link
+//     to them, not a second copy (dedupe.go).
 package enginesets
 
 import (
@@ -73,6 +75,13 @@ type Config struct {
 	Logger       *slog.Logger
 	// Now orders the sets by use; default time.Now.
 	Now func() time.Time
+	// Dedupe: a set file whose sha256, size and mode match a file the agent
+	// already holds (Shared, or a file of another held set) is a hard link
+	// to that file instead of a fetched copy (dedupe.go).
+	Dedupe bool
+	// Shared returns files outside the store whose bytes the agent verified,
+	// path to sha256 (the release programs); nil: none.
+	Shared func() map[string]string
 }
 
 // Set is one verified, held engine set.
@@ -98,6 +107,7 @@ func (s Set) Program(rel string) (string, bool) {
 
 type held struct {
 	set   Set
+	files []agentproto.EngineFile // as verified, for Dedupe
 	used  time.Time
 	inUse int
 }
@@ -110,6 +120,8 @@ type Store struct {
 	mu       sync.Mutex
 	sets     map[string]*held // key engine/build
 	fetching map[string]*sync.Mutex
+
+	link func(oldname, newname string) error // os.Link; tests replace it
 }
 
 // ErrNotHeld wraps every failure to get a set (engine_not_held).
@@ -134,7 +146,7 @@ func New(cfg Config) *Store {
 	if l == nil {
 		l = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Store{cfg: cfg, log: l, sets: map[string]*held{}, fetching: map[string]*sync.Mutex{}}
+	return &Store{cfg: cfg, log: l, sets: map[string]*held{}, fetching: map[string]*sync.Mutex{}, link: os.Link}
 }
 
 func key(engine, build string) string { return engine + "/" + build }
@@ -167,7 +179,7 @@ func (s *Store) Prepare() error {
 				os.RemoveAll(bdir) // *.part and anything else
 				continue
 			}
-			set, err := s.verifyHeld(e.Name(), b.Name())
+			set, files, err := s.verifyHeld(e.Name(), b.Name())
 			if err != nil {
 				s.log.Warn("engine set dropped at start", "engine", e.Name(), "build", b.Name(), "err", err)
 				os.RemoveAll(bdir)
@@ -177,7 +189,7 @@ func (s *Store) Prepare() error {
 			if fi, err := os.Stat(filepath.Join(bdir, ManifestFile)); err == nil {
 				used = fi.ModTime()
 			}
-			found[key(set.Engine, set.Build)] = &held{set: set, used: used}
+			found[key(set.Engine, set.Build)] = &held{set: set, files: files, used: used}
 		}
 	}
 	s.mu.Lock()
@@ -205,34 +217,34 @@ func (s *Store) Prepare() error {
 }
 
 // verifyHeld re-hashes a held set from its manifest copy.
-func (s *Store) verifyHeld(engine, build string) (Set, error) {
+func (s *Store) verifyHeld(engine, build string) (Set, []agentproto.EngineFile, error) {
 	dir := s.setDir(engine, build)
 	b, err := os.ReadFile(filepath.Join(dir, ManifestFile))
 	if err != nil {
-		return Set{}, err
+		return Set{}, nil, err
 	}
 	var m agentproto.EngineManifest
 	if err := json.Unmarshal(b, &m); err != nil {
-		return Set{}, err
+		return Set{}, nil, err
 	}
 	if m.Engine != engine || m.Build != build {
-		return Set{}, fmt.Errorf("manifest names %s/%s", m.Engine, m.Build)
+		return Set{}, nil, fmt.Errorf("manifest names %s/%s", m.Engine, m.Build)
 	}
 	set, files, err := s.planSet(m)
 	if err != nil {
-		return Set{}, err
+		return Set{}, nil, err
 	}
 	for _, f := range files {
 		p := filepath.Join(set.Dir, filepath.FromSlash(f.Path))
 		sum, n, err := hashFile(p)
 		if err != nil {
-			return Set{}, err
+			return Set{}, nil, err
 		}
 		if !strings.EqualFold(sum, f.SHA256) || (f.Size > 0 && n != f.Size) {
-			return Set{}, fmt.Errorf("%s does not verify", f.Path)
+			return Set{}, nil, fmt.Errorf("%s does not verify", f.Path)
 		}
 	}
-	return set, nil
+	return set, files, nil
 }
 
 // planSet checks a manifest for this node and returns the set it makes
@@ -331,12 +343,12 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 		return set, nil
 	}
 	s.mu.Unlock()
-	set, err := s.fetch(ctx, engine, build, reserveMiB)
+	set, files, err := s.fetch(ctx, engine, build, reserveMiB)
 	if err != nil {
 		return Set{}, err
 	}
 	s.mu.Lock()
-	s.sets[k] = &held{set: set, used: s.cfg.Now(), inUse: 1}
+	s.sets[k] = &held{set: set, files: files, used: s.cfg.Now(), inUse: 1}
 	s.mu.Unlock()
 	return set, nil
 }
@@ -358,7 +370,7 @@ func (s *Store) Hold(engine, build string) bool {
 	if !agentproto.ValidEngineName(engine) || !agentproto.ValidEngineName(build) {
 		return false
 	}
-	set, err := s.verifyHeld(engine, build)
+	set, files, err := s.verifyHeld(engine, build)
 	if err != nil {
 		return false
 	}
@@ -368,7 +380,7 @@ func (s *Store) Hold(engine, build string) bool {
 		h.inUse++
 		return true
 	}
-	s.sets[k] = &held{set: set, used: s.cfg.Now(), inUse: 1}
+	s.sets[k] = &held{set: set, files: files, used: s.cfg.Now(), inUse: 1}
 	return true
 }
 
@@ -460,41 +472,38 @@ func (s *Store) get(ctx context.Context, p string) (*http.Response, error) {
 	return resp, nil
 }
 
-func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int64) (Set, error) {
+func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int64) (Set, []agentproto.EngineFile, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.FetchTimeout)
 	defer cancel()
 	began := time.Now()
 	resp, err := s.get(ctx, agentproto.EngineManifestPath(url.PathEscape(engine), url.PathEscape(build)))
 	if err != nil {
-		return Set{}, s.notHeld("manifest: %v", err)
+		return Set{}, nil, s.notHeld("manifest: %v", err)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
 	if err != nil {
-		return Set{}, s.notHeld("manifest: %v", err)
+		return Set{}, nil, s.notHeld("manifest: %v", err)
 	}
 	var m agentproto.EngineManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return Set{}, s.notHeld("manifest: %v", err)
+		return Set{}, nil, s.notHeld("manifest: %v", err)
 	}
 	if m.Engine != engine || m.Build != build {
-		return Set{}, s.notHeld("the manifest names %s/%s, not %s/%s", m.Engine, m.Build, engine, build)
+		return Set{}, nil, s.notHeld("the manifest names %s/%s, not %s/%s", m.Engine, m.Build, engine, build)
 	}
 	set, files, err := s.planSet(m)
 	if errors.Is(err, ErrNoPlatform) {
-		return Set{}, fmt.Errorf("%w: %s/%s has %v", ErrNoPlatform, engine, build, err)
+		return Set{}, nil, fmt.Errorf("%w: %s/%s has %v", ErrNoPlatform, engine, build, err)
 	}
 	if err != nil {
-		return Set{}, s.notHeld("%v", err)
-	}
-	if err := s.makeRoom(set.Bytes, reserveMiB); err != nil {
-		return Set{}, s.notHeld("%v", err)
+		return Set{}, nil, s.notHeld("%v", err)
 	}
 	final := s.setDir(engine, build)
 	part := final + ".part"
 	os.RemoveAll(part)
 	if err := os.MkdirAll(filepath.Join(part, filesDir), 0o755); err != nil {
-		return Set{}, s.notHeld("%v", err)
+		return Set{}, nil, s.notHeld("%v", err)
 	}
 	ok := false
 	defer func() {
@@ -502,26 +511,35 @@ func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int6
 			os.RemoveAll(part)
 		}
 	}()
+	// Files already held are linked first: they need no room and no fetch.
+	linked, toFetch := s.linkHeld(part, files)
+	var fetchBytes int64
+	for _, f := range toFetch {
+		fetchBytes += f.Size
+	}
+	if err := s.makeRoom(fetchBytes, linked, reserveMiB); err != nil {
+		return Set{}, nil, s.notHeld("%v", err)
+	}
 	plat := ""
 	if s.cfg.Platform != nil {
 		plat = s.cfg.Platform()
 	}
-	for _, f := range files {
+	for _, f := range toFetch {
 		if err := s.fetchFile(ctx, engine, build, plat, part, f); err != nil {
-			return Set{}, s.notHeld("%s: %v", f.Path, err)
+			return Set{}, nil, s.notHeld("%s: %v", f.Path, err)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(part, ManifestFile), raw, 0o644); err != nil {
-		return Set{}, s.notHeld("%v", err)
+		return Set{}, nil, s.notHeld("%v", err)
 	}
 	os.RemoveAll(final)
 	if err := os.Rename(part, final); err != nil {
-		return Set{}, s.notHeld("%v", err)
+		return Set{}, nil, s.notHeld("%v", err)
 	}
 	ok = true
 	s.log.Info("engine set fetched and verified", "engine", engine, "build", build, "runtime", set.Runtime,
-		"files", len(files), "bytes", set.Bytes, "seconds", time.Since(began).Round(100*time.Millisecond).Seconds())
-	return set, nil
+		"files", len(files), "linked", len(linked), "bytes", set.Bytes, "seconds", time.Since(began).Round(100*time.Millisecond).Seconds())
+	return set, files, nil
 }
 
 func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string, f agentproto.EngineFile) error {
@@ -560,30 +578,39 @@ func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string,
 	if sum := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(sum, f.SHA256) {
 		return fmt.Errorf("sha256 mismatch: got %s, want %s", sum, f.SHA256)
 	}
-	mode := os.FileMode(0o644)
-	if f.Mode != "" {
-		v, err := strconv.ParseUint(f.Mode, 8, 32)
-		if err != nil {
-			return fmt.Errorf("mode %q: %v", f.Mode, err)
-		}
-		mode = os.FileMode(v) & 0o755 // never setuid, never world-writable
+	mode, err := fileMode(f)
+	if err != nil {
+		return err
 	}
 	return os.Chmod(dst, mode)
 }
 
-// makeRoom evicts the least recently used sets not in use until bytes fit
-// the budget, then checks free space (disk) or free memory (RAM-only).
-func (s *Store) makeRoom(bytes, reserveMiB int64) error {
+// fileMode is the mode a set file gets from its manifest entry.
+func fileMode(f agentproto.EngineFile) (os.FileMode, error) {
+	if f.Mode == "" {
+		return 0o644, nil
+	}
+	v, err := strconv.ParseUint(f.Mode, 8, 32)
+	if err != nil {
+		return 0, fmt.Errorf("mode %q: %v", f.Mode, err)
+	}
+	return os.FileMode(v) & 0o755, nil // never setuid, never world-writable
+}
+
+// makeRoom evicts the least recently used sets not in use until bytes (the
+// files still to fetch) fit the budget beside what the held sets and the
+// files already linked into the new set take (heldBytesLocked), then checks
+// free space (disk) or free memory (RAM-only) for bytes.
+func (s *Store) makeRoom(bytes int64, linked []string, reserveMiB int64) error {
 	if b := s.cfg.BudgetBytes; b > 0 {
 		if bytes > b {
 			return fmt.Errorf("the set is %d MiB, more than the engine set budget of %d MiB", bytes>>20, b>>20)
 		}
 		for {
 			s.mu.Lock()
-			var total int64
+			total := s.heldBytesLocked(linked)
 			var victim *held
 			for _, h := range s.sets {
-				total += h.set.Bytes
 				if h.inUse == 0 && (victim == nil || h.used.Before(victim.used)) {
 					victim = h
 				}

@@ -137,7 +137,7 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	var o agent.Options
 	var allow multiFlag
 	var hostMap multiFlag
-	var source, logs, enginePorts, containerLaunch string
+	var source, logs, enginePorts, containerLaunch, engineDedupe string
 	var bufMiB int
 	host, _ := os.Hostname()
 	fs.StringVar(&o.Potluck, "potluck", "", "Potluck address <ip>:<port> (required)")
@@ -159,6 +159,7 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.StringVar(&o.BusyFile, "busy-file", "auto", "file that exists while a launch runs, for other software on the node (auto: "+busyfile.DefaultPath+" on a bare Linux install, else none; off: none)")
 	fs.StringVar(&o.JournalDir, "journal-dir", "", "a journal folder to ship (Docker install: the host's journal, mounted read-only); a bare install ships its own journal")
 	fs.Int64Var(&o.EngineBudgetMiB, "engine-budget-mib", 0, fmt.Sprintf("MiB of engine sets kept under the program folder; the least recently used go first, never one in use (0: %d on a disk, %d when the folder is in RAM: --ram-only or tmpfs, where a set is also removed once no launch uses it)", agent.DefaultEngineBudgetMiB, agent.DefaultRAMEngineBudgetMiB))
+	fs.StringVar(&engineDedupe, "engine-set-dedupe", "on", "on or off: an engine set file whose bytes the agent already holds (a release program, a file of another set) is a hard link to them, not a second copy")
 	fs.StringVar(&enginePorts, "engine-ports", fmt.Sprintf("%d-%d", launch.DefaultEnginePortMin, launch.DefaultEnginePortMax), "ports a generic launch without a port of its own is given, MIN-MAX")
 	fs.StringVar(&containerLaunch, "container-launch", "off", "on or off: run generic launches of runtime container on the machine's container engine (advertised only while its socket answers)")
 	fs.StringVar(&o.ContainerSocket, "container-socket", runner.DefaultDockerSocket, "the container engine's socket (Docker HTTP API)")
@@ -186,6 +187,13 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	case "off":
 	default:
 		return o, fmt.Errorf("--container-launch %q: want on or off", containerLaunch)
+	}
+	switch engineDedupe {
+	case "on":
+		o.EngineSetDedupe = true
+	case "off":
+	default:
+		return o, fmt.Errorf("--engine-set-dedupe %q: want on or off", engineDedupe)
 	}
 	if o.EngineBudgetMiB < 0 {
 		return o, errors.New("--engine-budget-mib must not be negative (0: the default)")
@@ -398,7 +406,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	// and again while it is taken: under the starter's Restart=always an exit
 	// here would be an endless restart loop), resolves the identity and
 	// registers.
-	log.Info("potluck-agent starting", "release", opt.Release, "install", opt.Install, "ram_only", opt.RAMOnly)
+	log.Info("potluck-agent starting", "release", opt.Release, "install", opt.Install, "ram_only", opt.RAMOnly, "engine_set_dedupe", opt.EngineSetDedupe)
 	a.Run(ctx)
 	log.Info(stoppedMessage(rn.Survives()))
 	return 0

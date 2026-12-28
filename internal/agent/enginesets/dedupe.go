@@ -1,0 +1,166 @@
+package enginesets
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+)
+
+// Dedupe (Config.Dedupe): a set file whose bytes the agent already holds is
+// a hard link to them, not a second copy. On a RAM-only node the llama
+// engine set is built from the same bytes as the release programs, so
+// without this the node would hold rpc-server and llama-server twice in RAM.
+//
+// Rules:
+//   - a source is a file the agent already verified by sha256: a release
+//     program (Config.Shared, checked against the registration's sums) or a
+//     file of a held set (checked against its manifest). A name alone is
+//     never trusted;
+//   - a source is used only when it is a regular file with the size and the
+//     mode the manifest gives the set's file (a link shares the inode's mode,
+//     and nothing chmods a linked file);
+//   - after linking, the link is hashed and checked exactly as a fetched file
+//     is; a link that does not verify is removed and the file fetched;
+//   - a link that fails (another filesystem: EXDEV, a source just removed)
+//     falls back to the fetch, with one debug line;
+//   - nothing writes into a held file: sets are written in <build>.part/ and
+//     renamed, release programs are written as <name>.part and renamed over
+//     the old name (a new inode), so a link keeps the bytes it was made with;
+//   - eviction removes names only (os.RemoveAll), never the bytes another
+//     name still holds.
+
+// linkHeld links into part every file of the set whose bytes the agent
+// already holds. It returns the linked paths and the files still to fetch.
+func (s *Store) linkHeld(part string, files []agentproto.EngineFile) (linked []string, toFetch []agentproto.EngineFile) {
+	if !s.cfg.Dedupe {
+		return nil, files
+	}
+	sources := s.heldSources()
+	for _, f := range files {
+		dst := filepath.Join(part, filesDir, filepath.FromSlash(f.Path))
+		if s.linkOne(sources[strings.ToLower(f.SHA256)], dst, f) {
+			linked = append(linked, dst)
+			continue
+		}
+		toFetch = append(toFetch, f)
+	}
+	return linked, toFetch
+}
+
+// heldSources maps a lower-case sha256 to the verified files that have it:
+// the release programs first, then the files of the held sets.
+func (s *Store) heldSources() map[string][]string {
+	out := map[string][]string{}
+	if s.cfg.Shared != nil {
+		shared := s.cfg.Shared()
+		paths := make([]string, 0, len(shared))
+		for p := range shared {
+			paths = append(paths, p)
+		}
+		slices.Sort(paths)
+		for _, p := range paths {
+			sum := strings.ToLower(shared[p])
+			out[sum] = append(out[sum], p)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.sets {
+		for _, f := range h.files {
+			sum := strings.ToLower(f.SHA256)
+			out[sum] = append(out[sum], filepath.Join(h.set.Dir, filepath.FromSlash(f.Path)))
+		}
+	}
+	return out
+}
+
+// linkOne makes dst a hard link to the first source that matches f and
+// verifies after linking. It reports false when the file must be fetched.
+func (s *Store) linkOne(sources []string, dst string, f agentproto.EngineFile) bool {
+	if len(sources) == 0 {
+		return false
+	}
+	mode, err := fileMode(f)
+	if err != nil {
+		return false // the fetch reports the bad mode
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return false
+	}
+	for _, src := range sources {
+		fi, err := os.Lstat(src)
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != mode || (f.Size > 0 && fi.Size() != f.Size) {
+			continue
+		}
+		if err := s.link(src, dst); err != nil {
+			s.log.Debug("engine set file not linked, fetched instead", "file", f.Path, "source", src, "err", err)
+			continue
+		}
+		if sum, n, err := hashFile(dst); err == nil && strings.EqualFold(sum, f.SHA256) && (f.Size <= 0 || n == f.Size) {
+			return true
+		}
+		os.Remove(dst) // the source changed since it was verified: fetch
+	}
+	return false
+}
+
+// heldBytesLocked is what the store takes from the budget: the held sets
+// plus the files already linked into a set being fetched. Without Dedupe it
+// is the sum of the sets' manifest bytes. With Dedupe each file (inode)
+// counts once however many sets name it, and not at all while a name
+// outside the store also holds it (a release program): removing the sets
+// would not free those bytes. Called with s.mu held.
+func (s *Store) heldBytesLocked(linked []string) int64 {
+	if !s.cfg.Dedupe {
+		var total int64
+		for _, h := range s.sets {
+			total += h.set.Bytes
+		}
+		return total
+	}
+	paths := slices.Clone(linked)
+	for _, h := range s.sets {
+		for _, f := range h.files {
+			paths = append(paths, filepath.Join(h.set.Dir, filepath.FromSlash(f.Path)))
+		}
+	}
+	return storeBytes(paths)
+}
+
+// storeBytes is the bytes that removing every one of paths would free: a
+// file whose names are all in paths counts once, one with a name elsewhere
+// not at all. Where file identity is unknown every path counts.
+func storeBytes(paths []string) int64 {
+	type inode struct {
+		size         int64
+		nlink, names uint64
+	}
+	byID := map[fileID]*inode{}
+	var total int64
+	for _, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		id, nlink, ok := identify(fi)
+		if !ok {
+			total += fi.Size()
+			continue
+		}
+		in := byID[id]
+		if in == nil {
+			in = &inode{size: fi.Size(), nlink: nlink}
+			byID[id] = in
+		}
+		in.names++
+	}
+	for _, in := range byID {
+		if in.names >= in.nlink {
+			total += in.size
+		}
+	}
+	return total
+}

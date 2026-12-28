@@ -114,6 +114,10 @@ type Options struct {
 	// into the container engine machine's paths (--container-host-path-map
 	// inner=outer); they come before what the agent reads of its own mounts.
 	ContainerHostPathMap []runner.PathPair
+	// EngineSetDedupe is --engine-set-dedupe: an engine set file whose bytes
+	// the agent already holds (a release program, a file of another set) is
+	// a hard link to them, not a second copy (enginesets Config.Dedupe).
+	EngineSetDedupe bool
 }
 
 // DefaultEngineBudgetMiB is the default byte budget of the engine sets on a
@@ -439,6 +443,7 @@ func New(opt Options, deps Deps) (*Agent, error) {
 	a.Engines = enginesets.New(enginesets.Config{Root: enginesRoot, BaseURL: a.base, EvictIdle: inRAM,
 		Platform:    func() string { a.mu.Lock(); defer a.mu.Unlock(); return a.platform },
 		BudgetBytes: budget << 20, RAMOnly: inRAM, FloorMiB: floor, DiskFree: deps.DiskFree, Logger: deps.Logger,
+		Dedupe: opt.EngineSetDedupe, Shared: a.Programs.VerifiedFiles,
 		MemAvailableMiB: func() (int64, error) {
 			mi, err := deps.Mem.MemInfo()
 			return mi.AvailableMiB, err

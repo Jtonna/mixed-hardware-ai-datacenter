@@ -169,6 +169,18 @@ func (s *Service) SetNodeOverrides(ctx context.Context, o WriteOpts, m map[strin
 	}})
 }
 
+// SetEngineSettings replaces engine_settings (engine to key to scalar).
+func (s *Service) SetEngineSettings(ctx context.Context, o WriteOpts, m map[string]map[string]any) (*Result, error) {
+	return s.mutate(ctx, o, mutation{fn: func(d *config.Document) error {
+		if m == nil {
+			m = map[string]map[string]any{}
+		}
+		d.EngineSettings = m
+		d.Normalize()
+		return nil
+	}})
+}
+
 // PatchSettings sets keys of the settings scope; a nil value resets a key to its default.
 func (s *Service) PatchSettings(ctx context.Context, o WriteOpts, patch map[string]any) (*Result, error) {
 	return s.patchScope(ctx, o, config.ScopeSettings, patch)

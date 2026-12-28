@@ -145,6 +145,8 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    - `held_by`: the profile of Potluck's instance on the node (holding or claiming it), `""` when none.
    - `free_device_mib_if_evicted`, `free_ram_mib_if_evicted`: **free if Potluck's instance there were evicted** (the node with nothing of ours on it). A load may evict it, under the hold rules, so it may wait for it. Equal to the free-now figures when `held_by` is `""`.
 
+   Each node also shows `link_mbs`, the link speed of its tier (`link_mb_s`) in MB/s (10^6 bytes per second) as a float, the figure the scheduler sizes a `kind: llama` load timeout with; `0.0` when the tier gives none (unknown). The llama library's `load_timeout_s` uses it.
+
    `held_by`'s instance is evicted only when that frees enough: the if-evicted system memory is MemAvailable above the floor plus what our instance there uses (a script role's `ram_mib`; not known, so 0, for other instances), never the machine's whole memory, because memory used by something that is not ours stays used.
 
    A node in `no_auto_nodes` is not listed by `fleet.nodes()` (field `no_auto`): a script uses it only by naming it (`fleet.node("<name>")` or the name or id as a role's node), as a profile names one in `force_nodes`. A role on an automatic node never evicts an instance that runs on a no_auto node; a role on a named no_auto node may.
@@ -228,6 +230,22 @@ The plan's `api` says which `/v1` routes the instance serves; any other `/v1` ro
 
 `GET /v1/models` adds `family` to each script profile's entry (`unknown` until its script has run once).
 
+## Engine settings
+
+`engine_settings` is a configuration section of values for an engine's scripts: per engine, keys to plain values.
+
+```yaml
+engine_settings:
+  llama:
+    ctx_checkpoints: 32
+    host_no_mmap: true
+```
+
+- **Shape only.** An engine name is spelled as in the engine store; a key is a lower-case letter then lower-case letters, digits or `_` (at most 64 characters, 64 keys per engine); a value is a string (one line, at most 1024 bytes), a number or a boolean. Lists, objects and `null` are refused. Potluck never reads a key: what it means is up to the scripts.
+- **Like any setting.** It lives in the stored configuration: every change is a revision with an audit entry per engine (section `engine_settings`), shows in `GET /api/config`, the export and the import, and rolls back with the rest. `GET /api/config/engine-settings` reads it; `PUT /api/config/engine-settings` (the `settings` permission, or the MCP `set_engine_settings`) replaces the whole section, as `{"engine_settings": {...}, "comment": "..."}` or the bare map.
+- **In a script.** `engine_settings("<engine>")` returns that engine's settings as a frozen dict in key order, `{}` when there are none. A whole number is an `int` however it was written, other numbers are `float`s. A library loaded with `load()` can call it too.
+- **A change.** A waiting request's plan that read the changed engine's settings is dropped and the script runs again with the new ones, as after a profile edit; a run still under way when any engine's settings change is run again too (what it will read is not known yet). A loaded instance is not marked stale and keeps its plan until its next load, the same as a `kind: llama` instance after a change of the `defaults` settings it was launched with.
+
 ## Seeing it
 
 - `POST /api/plan {"model": ...}` runs the script and shows `script`: the plan's roles (engine, build, runtime, node, args, `device_mib`, `ram_mib`, and the node's free figures with the fit check), or the script's error with its position. The action is `start`, `evict`, `queue` or `reject` as for any profile.
@@ -238,6 +256,7 @@ The plan's `api` says which `/v1` routes the instance serves; any other `/v1` ro
 | Name | Default | Does |
 |---|---|---|
 | `defaults.images_request_timeout` | `0` (30 min) | Longest time one images request may run. |
+| `engine_settings.<engine>.<key>` | none | Values for an engine's scripts, read with `engine_settings("<engine>")` (above). |
 | `LLM_SCHEDULER_ENGINES_DIR` | `<data-dir>/engines` | The engine store. Opened before the scheduler starts. |
 | `LLM_SCHEDULER_TOOLS_PLATFORM` | this machine's, e.g. `linux-x86_64` | Which `tools/<platform>/` of a package `probe` runs. |
 | `LLM_SCHEDULER_ENGINE_IMPORT` | `on` | `off` turns `POST /api/engines/import`, `POST /api/engines/rescan` and `DELETE /api/engines/{engine}/{build}` off (403). Any other value is off. |

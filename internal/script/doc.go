@@ -60,6 +60,8 @@
 //
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
+//	    link_mbs: the link speed of the node's tier in MB/s (10^6 bytes
+//	        per second), a float; 0.0 when the tier gives none,
 //	    free_device_mib, free_ram_mib: free now, after everything on the
 //	        node, Potluck's own loaded models and reservations included
 //	        (free_ram_mib -1 when not known),
@@ -120,6 +122,14 @@
 //	    needs the model source. None (the default): the plan's files.
 //	    ready_timeout_s, when given (1 to 86400), is this role's own ready
 //	    timeout in place of the plan's: the role wins.
+//
+//	engine_settings(engine_name)
+//	    The configuration's settings for that engine (engine_settings:
+//	    {<engine>: {<key>: <value>}}) as a frozen dict in key order, empty
+//	    when there are none. Values are strings, bools, ints (a whole
+//	    number, however it was written) and floats. The core never
+//	    interprets them; a change of an engine's settings makes a waiting
+//	    request's plan run again when the script read them.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.

@@ -101,7 +101,7 @@ profiles:
       extra_arg_3: "6"
       node: gpu-node-1             # the node's name or id
       device_mib: 6841             # the Go plan's device need on that node
-      ready_timeout_s: 435         # the Go load timeout for that placement
+      # ready_timeout_s: 435       # optional: left out, the Go formula is used
 ```
 
 - **`engines: {llama: <build>}`.** A package made by
@@ -119,9 +119,35 @@ profiles:
   build: ...`), so it never follows the active build silently.
 - **`ram_mib`.** Add it only when the Go plan counts host RAM for this
   placement, so that the twin counts exactly what Go counts.
-- **Cluster settings.** Set the `CL` table at the top of the script to the
-  live settings of the same names. Every twin made from that copy shares
-  them.
+- **Cluster settings.** The script reads them from the configuration's
+  `engine_settings.llama` (`engine_settings("llama")`, through the
+  library's `cluster_settings`), key by key; a key that is not there takes
+  the value of the `CL` table at the top of the script, which holds
+  Potluck's defaults. A value of the wrong type (a string for a number, say)
+  is refused, naming the key. Other keys under `engine_settings.llama` are
+  left for other scripts.
+- **`ready_timeout_s`.** Optional. Left out, the twin's timeout is the Go
+  path's for its node: `load_timeout_s`, 120 s plus twice the model's
+  transfer time over the node's `link_mbs` (its tier's `link_mb_s`; 0,
+  unknown, adds nothing), rounded up to a whole second. Given, it wins.
+
+**Moving a live twin's settings.** A twin made before engine settings has
+its cluster settings edited into its copy of `CL` and a `ready_timeout_s`
+option copied from Go. Put each of the seven `CL` keys
+(`node_host_cache_ram_mib`, `ctx_checkpoints`, `checkpoint_near_min_step`,
+`ctx_checkpoints_device`, `host_no_mmap`, `worker_model_dir`,
+`host_device_first`; the values are those of the settings of the same
+names in `GET /api/config/settings`, with the same types) under
+`engine_settings.llama` with `PUT /api/config/engine-settings` (or the MCP
+`set_engine_settings`). Then replace the profile's script with the
+committed `single.star`, whose `CL` is the defaults: the plan stays byte
+for byte the same (`single_settings_test.go` shows it for every profile and
+settings variant). The `ready_timeout_s` option becomes optional: drop it
+to get Go's formula from the node's link speed, or keep it to go on using
+the copied figure. Until the script is replaced, the old copy keeps its own
+`CL` and the section changes nothing for it; `single_golden_test.go` pins
+the plans of the committed script, as it was before engine settings, for
+the fixtures.
 - **The pin decides the library and the programs.** For a twin that pins
   build B (`engines: {llama: B}`), `load("@llama//llama.star", ...)` reads
   B's library and `engine("llama")` returns B, whichever build is active.
@@ -149,6 +175,13 @@ handles it.
 
 - `lib_diff_test.go`: every library function against its Go counterpart,
   over the golden fixture, `testdata/profiles.json` and many placements.
+- `timeout_diff_test.go`: `remote_shares` and `load_timeout_s` against
+  `instance.RemoteShares` and `LoadTimeoutFor` on every golden placement,
+  several link speeds and model sizes.
+- `single_settings_test.go`, `single_golden_test.go`: the twin with its
+  settings in `engine_settings.llama` renders what Go renders, its default
+  timeout is Go's, and the committed script plans as before
+  (`testdata/single_plans.golden.json`).
 - `plan_diff_test.go`: whole plans. The Go host and worker launches and
   the script's roles both go through the real agent launch manager
   (`internal/testutil/agentrender`), which compares program, argv and
@@ -178,14 +211,16 @@ them. Around that launch, a script profile behaves differently:
   other nodes. `rpc-server` has no authentication, so keep that range
   reachable from the serving node only.
 - **No load handling yet.** There is no reading of llama-server's load log
-  (no load progress, no learned memory figures), no slot context check,
-  and fixed ready timeouts (the plan's `ready_timeout_s`, or a role's own)
-  in place of load timeouts sized by each node's link speed.
+  (no load progress, no learned memory figures) and no slot context check.
+  The ready timeout is the plan's `ready_timeout_s` (or a role's own),
+  fixed when the script runs; `load_timeout_s` sizes it as Go does, from
+  the nodes' link speeds, when the script asks for it.
 
 ## What the library does not do
 
 The library does not choose nodes. It takes the placement as data.
 `placement_from_fleet` is only a simple stand-in for the scheduler's
 placer. Memory projections (llama-fit-params) and the GGUF layer count
-are also inputs. Cluster settings are copied into the script as literals,
-because a script cannot read them.
+are also inputs. Cluster settings come from `engine_settings.llama`, with
+the script's own table as the fallback: a script cannot read the
+scheduler's `defaults` settings themselves.

@@ -26,7 +26,7 @@ var placeholders = map[string]string{
 // without a host).
 var predeclaredNames = func() map[string]bool {
 	m := map[string]bool{"engine": true, "files": true, "mem": true, "probe": true, "role": true,
-		"addr": true, "role_key": true, "plan": true, "fail": true}
+		"addr": true, "role_key": true, "plan": true, "fail": true, "engine_settings": true}
 	for k := range placeholders {
 		m[k] = true
 	}
@@ -44,21 +44,23 @@ var (
 
 // run is the state of one Run.
 type run struct {
-	ctx         context.Context
-	host        Host
-	eng         Engines
-	nodes       []*nodeValue
-	fleet       starlark.Value
-	predeclared starlark.StringDict
-	files       map[string]bool
-	loaded      map[string]*loadEntry
-	probes      map[string]starlark.Value
-	decode      starlark.Value
-	pins        map[string]string // Request.Engines
+	ctx          context.Context
+	host         Host
+	eng          Engines
+	nodes        []*nodeValue
+	fleet        starlark.Value
+	predeclared  starlark.StringDict
+	files        map[string]bool
+	loaded       map[string]*loadEntry
+	probes       map[string]starlark.Value
+	decode       starlark.Value
+	pins         map[string]string         // Request.Engines
+	settings     map[string]map[string]any // Request.EngineSettings
+	settingsRead map[string]bool           // engines whose settings the run read
 }
 
 func newRun(ctx context.Context, h Host) *run {
-	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{},
+	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{}, settingsRead: map[string]bool{},
 		probes: map[string]starlark.Value{}, decode: starlarkjson.Module.Members["decode"]}
 	for _, f := range h.Nodes() {
 		r.nodes = append(r.nodes, newNode(f))
@@ -74,15 +76,16 @@ func newRun(ctx context.Context, h Host) *run {
 	}}
 	filesMod.Freeze()
 	r.predeclared = starlark.StringDict{
-		"engine":   starlark.NewBuiltin("engine", r.engine),
-		"files":    filesMod,
-		"mem":      starlark.NewBuiltin("mem", mem),
-		"probe":    starlark.NewBuiltin("probe", r.probe),
-		"role":     starlark.NewBuiltin("role", r.role),
-		"addr":     starlark.NewBuiltin("addr", addr),
-		"role_key": starlark.NewBuiltin("role_key", roleKey),
-		"plan":     starlark.NewBuiltin("plan", r.plan),
-		"fail":     starlark.NewBuiltin("fail", fail),
+		"engine":          starlark.NewBuiltin("engine", r.engine),
+		"files":           filesMod,
+		"mem":             starlark.NewBuiltin("mem", mem),
+		"probe":           starlark.NewBuiltin("probe", r.probe),
+		"role":            starlark.NewBuiltin("role", r.role),
+		"addr":            starlark.NewBuiltin("addr", addr),
+		"role_key":        starlark.NewBuiltin("role_key", roleKey),
+		"plan":            starlark.NewBuiltin("plan", r.plan),
+		"fail":            starlark.NewBuiltin("fail", fail),
+		"engine_settings": starlark.NewBuiltin("engine_settings", r.engineSettings),
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)
@@ -297,6 +300,49 @@ func (r *run) buildOf(name, build string) (b string, pinned bool, err error) {
 		return pin, true, nil
 	}
 	return "", false, invalidf("engine: build %q of engine %q is not the build the profile pins (engines: %s: %s); a profile runs one build of each engine: drop build= or change the pin", build, name, name, pin)
+}
+
+// engineSettings is engine_settings(name): the configuration's settings for
+// engine name (engine_settings: {<name>: {...}}) as a frozen dict in key
+// order, empty when there are none. Values are strings, bools, ints and
+// floats. The run notes the engine, so a change of its settings makes the
+// plan run again (Plan.SettingsRead).
+func (r *run) engineSettings(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &name); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if name == "" {
+		return nil, invalidf("engine_settings: no engine name")
+	}
+	r.settingsRead[name] = true
+	kv := r.settings[name]
+	keys := make([]string, 0, len(kv))
+	for k := range kv {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	d := starlark.NewDict(len(keys))
+	for _, k := range keys {
+		var v starlark.Value
+		switch x := kv[k].(type) {
+		case string:
+			v = starlark.String(x)
+		case bool:
+			v = starlark.Bool(x)
+		case int64:
+			v = starlark.MakeInt64(x)
+		case int:
+			v = starlark.MakeInt(x)
+		case float64:
+			v = starlark.Float(x)
+		default:
+			return nil, invalidf("engine_settings: %s: %s has a value of type %T", name, k, kv[k])
+		}
+		_ = d.SetKey(starlark.String(k), v)
+	}
+	d.Freeze()
+	return d, nil
 }
 
 func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

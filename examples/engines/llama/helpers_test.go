@@ -332,7 +332,7 @@ func loadLib(t *testing.T) (starlark.StringDict, *starlark.Thread) {
 		"BIND": starlark.String("{bind}"), "PORT": starlark.String("{port}"), "KEYFILE": starlark.String("{keyfile}"),
 		"MODELS": starlark.String("{models}"), "KEY": starlark.String("{key}"), "ENGINE_DIR": starlark.String("{engine_dir}"),
 		"fail": unused("fail"), "role": unused("role"), "addr": unused("addr"), "mem": unused("mem"),
-		"engine": unused("engine"), "probe": unused("probe"), "plan": unused("plan"),
+		"engine": unused("engine"), "probe": unused("probe"), "plan": unused("plan"), "engine_settings": unused("engine_settings"),
 	}
 	th := &starlark.Thread{Name: "lib", Print: func(*starlark.Thread, string) {}}
 	g, err := starlark.ExecFileOptions(dialect, th, "@llama//llama.star", src, pre)

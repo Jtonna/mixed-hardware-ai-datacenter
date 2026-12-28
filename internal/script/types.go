@@ -73,6 +73,9 @@ type Plan struct {
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`
 	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+	// SettingsRead are the engines whose engine_settings() the run read,
+	// sorted: a change of their settings makes a cached plan stale.
+	SettingsRead []string `json:"-"`
 }
 
 // Request is what the load is for, as the script sees it in req.
@@ -86,6 +89,10 @@ type Request struct {
 	// engine(<engine>) returns; engine(<engine>, build=<another>) is an
 	// error. An engine without a pin is the store's active build, as before.
 	Engines map[string]string
+	// EngineSettings are the configuration's engine_settings, engine to
+	// key to scalar (string, bool, int64, float64): what
+	// engine_settings(name) returns. nil: none.
+	EngineSettings map[string]map[string]any
 }
 
 // Device is one compute device of a node.
@@ -130,6 +137,10 @@ type NodeFacts struct {
 	// SharedMemory: device memory is system RAM. FreeDeviceMiB is then the
 	// one pool both kinds of need draw on (fits= adds them up).
 	SharedMemory bool
+	// LinkMBs is the node's link speed in MB/s (10^6 bytes per second), the
+	// link_mb_s of its tier, which the Go path sizes load timeouts with;
+	// 0 when the tier gives none (unknown).
+	LinkMBs float64
 
 	Devices      []Device
 	Capabilities []string    // agent capabilities, e.g. "generic_launch", "container_launch"

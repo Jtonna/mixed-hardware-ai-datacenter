@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -203,6 +204,20 @@ func scriptRequest(p *core.Profile) script.Request {
 	return script.Request{Profile: p.Name, Model: p.Name, Options: opts, Engines: maps.Clone(p.Engines)}
 }
 
+// scriptRequestOf is scriptRequest with the configuration's engine_settings
+// (what engine_settings(name) returns), copied so a run never shares a map
+// with a later snapshot.
+func scriptRequestOf(p *core.Profile, cfg *config.Config) script.Request {
+	req := scriptRequest(p)
+	if cfg != nil && len(cfg.EngineSettings) > 0 {
+		req.EngineSettings = make(map[string]map[string]any, len(cfg.EngineSettings))
+		for e := range cfg.EngineSettings {
+			req.EngineSettings[e] = cfg.EngineSettingsFor(e)
+		}
+	}
+	return req
+}
+
 // scriptNodes are the nodes a script may use, as the placer sees them: every
 // agent node that is eligible and takes new load, in preference order (tier
 // priority, then memory with ours unloaded, then id). Each shows its live
@@ -243,7 +258,7 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 		f := script.NodeFacts{ID: string(id), Name: name, Platform: facts.Platform, Tier: strconv.Itoa(n.Priority),
 			FreeDeviceMiB: max(dev, 0), FreeRAMMiB: max(ram, -1), HeldBy: held, NoAuto: c.noAuto(n),
 			FreeDeviceMiBIfEvicted: max(edev, 0), FreeRAMMiBIfEvicted: max(eram, -1),
-			TotalDeviceMiB: int64(n.TotalMiB), SharedMemory: n.SharedMemory,
+			TotalDeviceMiB: int64(n.TotalMiB), SharedMemory: n.SharedMemory, LinkMBs: n.LinkMBs,
 			Devices: slices.Clone(facts.Devices), Capabilities: slices.Clone(facts.Capabilities), EngineSets: slices.Clone(facts.EngineSets)}
 		out = append(out, ranked{f: f, prio: n.Priority})
 	}
@@ -621,7 +636,7 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequest(e.prof), nodes: c.scriptNodes()})
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptNodes()})
 	c.changed = true
 	return r, have
 }
@@ -1316,9 +1331,10 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	type facts struct {
 		nodes []script.NodeFacts
 		inst  bool
+		req   script.Request
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptNodes(), inst: c.insts[p.Name] != nil}
+		return facts{nodes: c.scriptNodes(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
 	})
 	if err != nil {
 		return PlanReport{}, err
@@ -1328,7 +1344,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	var took time.Duration
 	if !f.inst {
 		t0 := time.Now()
-		pl, err := s.runScript(ctx, p.Script, scriptRequest(p), f.nodes)
+		pl, err := s.runScript(ctx, p.Script, f.req, f.nodes)
 		took = time.Since(t0)
 		if err != nil {
 			runErr = err

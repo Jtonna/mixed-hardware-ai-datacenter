@@ -27,6 +27,10 @@
 # Functions that can fail return (value, error) with error "" on success;
 # hosted_roles calls fail() with the error.
 #
+# cluster_settings(defaults) is cl for a script: engine_settings("llama")
+# over the script's own table, key by key. remote_shares and load_timeout_s
+# port the Go load timeout (instance/timeout.go) for a ready_timeout_s.
+#
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
 # and what they call (the split, the profile's arguments, the flag
@@ -158,6 +162,66 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
     host = role(hn, eng, program = server, name = "host", serves = True, args = args, env = env,
                 needs = needs.get(nodes[0]["id"], mem()))
     return [host] + roles
+
+def cluster_settings(defaults):
+    """The cluster settings a script uses: for each key of defaults (the
+    script's own table, CL), the value of engine_settings("llama") when it
+    has the key, else the default. A value of the wrong type fails (a bool
+    for a bool, a whole number for an int, a string for a string). Keys of
+    engine_settings("llama") that defaults lacks are left alone: other
+    scripts may use them."""
+    es = engine_settings("llama")
+    out = {}
+    for k, d in defaults.items():
+        if k not in es:
+            out[k] = d
+            continue
+        v = es[k]
+        if type(v) != type(d):
+            fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
+        out[k] = v
+    return out
+
+BASE_LOAD_TIMEOUT_S = 120
+
+def remote_shares(prof, pl, link_mbs):
+    """RemoteShares (instance/timeout.go): the split fraction and link speed
+    of every node of pl that is not the scheduler's own (local), in
+    placement order, as two lists. link_mbs maps a node id to its link
+    speed in MB/s (fleet.node(id).link_mbs; a missing id is 0, unknown)."""
+    fr = split_fractions(prof, pl)
+    shares = []
+    links = []
+    if fr == None:
+        return shares, links
+    nodes = pl["nodes"]
+    for i in range(len(nodes)):
+        n = nodes[i]
+        if n.get("local", False):
+            continue
+        shares.append(fr[i])
+        links.append(link_mbs.get(n["id"], 0))
+    return shares, links
+
+def load_timeout_s(file_mib, shares, link_mbs):
+    """LoadTimeoutFor (instance/timeout.go) in whole seconds, rounded up:
+    120 s + 2 x the sum over the nodes of file bytes x share / link bytes
+    per second. file_mib is the model's size in MiB (files.path(...).size_mib);
+    shares and link_mbs are the lists remote_shares returns (MB = 10^6
+    bytes). A node whose link speed is unknown (0) or whose share is 0
+    adds nothing. Rounding up keeps it no shorter than Go's timeout."""
+    if len(shares) != len(link_mbs):
+        fail("load_timeout_s: %d shares but %d link speeds" % (len(shares), len(link_mbs)))
+    file_bytes = float(file_mib * 1048576)
+    secs = 0.0
+    for i in range(len(shares)):
+        f = float(shares[i])
+        l = float(link_mbs[i])
+        if l <= 0 or f <= 0:
+            continue
+        secs += file_bytes * f / (l * 1e6)
+    ns = BASE_LOAD_TIMEOUT_S * 1000000000 + int(2 * secs * 1e9)
+    return (ns + 999999999) // 1000000000
 
 def placement_from_fleet(fleet, eng, count, host_reserve_mib = 0):
     """A simple placement for a profile script that chooses its own nodes:

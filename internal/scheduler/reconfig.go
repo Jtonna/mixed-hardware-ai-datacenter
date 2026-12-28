@@ -102,7 +102,7 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 			c.failAll(ws, err)
 			continue
 		}
-		if op := old.Profiles[name]; e.script != nil && (op == nil || loadChanged(*op, *np)) {
+		if op := old.Profiles[name]; e.script != nil && (op == nil || loadChanged(*op, *np) || settingsChanged(e.script, old, nc)) {
 			// a script plan, cached or still being made, belongs to the old
 			// definition (its script, options and engines pins): drop it, so
 			// the next pass runs the new script and a late result of the old
@@ -118,6 +118,55 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 	c.prewarmConfig(old) // prewarm.go
 	c.log.Info("configuration applied", "revision", nc.Revision, "profiles", len(nc.Profiles))
 	c.changed = true
+}
+
+// settingsChanged reports that a script plan, cached or still being made,
+// may depend on engine settings that changed between two snapshots: a
+// finished plan when an engine whose engine_settings() it read changed
+// (script.Plan.SettingsRead); a run still under way, or one that failed,
+// when any engine's settings changed (what it reads is not known yet).
+// Loaded instances are not marked stale by it, the same as for a change of
+// the other settings: staleProfile compares the profile only.
+func settingsChanged(r *scriptRun, old, nc *config.Config) bool {
+	if r == nil {
+		return false
+	}
+	if r.plan == nil {
+		for _, e := range engineNames(old, nc) {
+			if !sameSettings(old.EngineSettings[e], nc.EngineSettings[e]) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, e := range r.plan.SettingsRead {
+		if !sameSettings(old.EngineSettings[e], nc.EngineSettings[e]) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameSettings: none and an empty map are the same (engine_settings(name)
+// returns an empty dict for both).
+func sameSettings(a, b map[string]any) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func engineNames(a, b *config.Config) []string {
+	var out []string
+	for e := range a.EngineSettings {
+		out = append(out, e)
+	}
+	for e := range b.EngineSettings {
+		if _, ok := a.EngineSettings[e]; !ok {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func removeWaiter(ws []*waiter, w *waiter) []*waiter {

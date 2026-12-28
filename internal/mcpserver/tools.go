@@ -225,7 +225,7 @@ func (t *tool) build(args map[string]any) (restReq, error) {
 
 const (
 	cfgNote = " Configuration changes are audited and can be rolled back with rollback_config."
-	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs; node_overrides: an object of node id to override; recovery and fleet: an object). Sent as the request body."
+	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs; node_overrides: an object of node id to override; engine_settings: an object of engine to an object of key to value; recovery and fleet: an object). Sent as the request body."
 )
 
 // zoneAction is a tool for POST /api/zone-actions/<action> (one route per
@@ -288,14 +288,14 @@ func allTools() []*tool {
 			[]string{"query"}, "GET", "/api/logs/query", "query", "limit", "start", "end"),
 		rd("get_system_health", "The judged health summary, as the System health popup shows it: one row each for zones (reachable, down = lost or set aside), runs failed in the last hour, the scheduler (release, uptime, task failures, read panics, core-loop health), the MCP server (keys active), storage (the fullest disk; models_disk_budget_gb), the queue and alerts, each with state ok, attention, problem or unknown, its sentence, count and link; the warnings of the last 2 hours in short sentences; and the overall state, colour and issue count. Answers while the core loop is stalled.", nil, nil, "GET", "/api/health"),
 		rd("get_system_info", "Scheduler version, uptime, listen address, safety settings, benchmark settings and storage locations with sizes.", nil, nil, "GET", "/api/system"),
-		rd("get_config", "The full current configuration (profiles, tiers, settings, exclude_nodes, no_auto_nodes, node_overrides, recovery, fleet) with its revision number.", nil, nil, "GET", "/api/config"),
+		rd("get_config", "The full current configuration (profiles, tiers, settings, exclude_nodes, no_auto_nodes, node_overrides, engine_settings, recovery, fleet) with its revision number.", nil, nil, "GET", "/api/config"),
 		rd("get_config_schema", "The schema of the settings: {\"fields\":[...]} with each key, type, default, limits and whether a change needs a restart. Read it before update_settings.", nil, nil, "GET", "/api/config/schema"),
 		rd("list_config_revisions", "List the saved configuration revisions, newest first, with time, source, actor and comment, and the current revision.", P{"limit": i("Maximum revisions.")}, nil, "GET", "/api/config/revisions", "limit"),
 		rd("get_config_revision", "Get one saved configuration revision by number.", P{"revision": i("Revision number.")}, []string{"revision"}, "GET", "/api/config/revisions/{revision}"),
 		rd("query_audit", "Search the audit log of configuration and control changes (who changed what, through REST or MCP).", P{
 			"since": s("Start time, unix milliseconds or RFC 3339."), "until": s("End time, unix milliseconds or RFC 3339."),
 			"source": en("Where the change came from: ui (the web page), rest, mcp, import (import-config or /api/config/import) or system (the scheduler itself, for example a benchmark run's loads).", "ui", "rest", "mcp", "import", "system"),
-			"actor":  s("Who made it (the MCP client name, or the X-Actor of a REST call)."), "section": s("A configuration section (profiles, tiers, settings, exclude_nodes, no_auto_nodes, node_overrides, recovery, fleet), bench (benchmarks, suites, runs) or runtime (load and unload)."),
+			"actor":  s("Who made it (the MCP client name, or the X-Actor of a REST call)."), "section": s("A configuration section (profiles, tiers, settings, exclude_nodes, no_auto_nodes, node_overrides, engine_settings, recovery, fleet), bench (benchmarks, suites, runs) or runtime (load and unload)."),
 			"target": s("The item changed, for example a profile id, benchmark:<id>, suite:<id> or run:<id>."), "action": s("create, update, delete, rollback, import, load, unload, run_start or run_cancel."),
 			"q": s("Free-text search."), "limit": i("Maximum entries (newest first by default)."), "order": en("Sort order.", "desc", "asc")},
 			nil, "GET", "/api/audit", "since", "until", "source", "actor", "section", "target", "action", "q", "limit", "order"),
@@ -377,6 +377,8 @@ func allTools() []*tool {
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/no-auto-nodes", BodyArg: "value"},
 		{Name: "set_node_overrides", Desc: "Replace the per-node overrides (address, port and similar for nodes the fleet reports incompletely)." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/node-overrides", BodyArg: "value"},
+		{Name: "set_engine_settings", Desc: "Replace engine_settings: per engine, keys to plain values (string, number or boolean) that the engine's profile scripts read with engine_settings(name). Potluck checks the shape only. A change makes waiting script plans that read them run again." + cfgNote,
+			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/engine-settings", BodyArg: "value"},
 		{Name: "set_recovery_settings", Desc: "Replace the worker-health and recovery-request settings. Not used with membership agents." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/recovery", BodyArg: "value"},
 		{Name: "set_fleet_settings", Desc: "Replace the fleet-manager connection settings. Not used with membership agents (the scheduler's own node name is the local_node setting)." + cfgNote,

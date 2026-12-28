@@ -65,6 +65,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 
 	r := newRun(ctx, h)
 	r.pins = req.Engines
+	r.settings = req.EngineSettings
 	thread := &starlark.Thread{
 		Name:  "profile",
 		Print: func(*starlark.Thread, string) {}, // print is a no-op: no output anywhere
@@ -106,6 +107,10 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 	}
 	p = pv.p
 	p.Files = r.fileList()
+	for e := range r.settingsRead {
+		p.SettingsRead = append(p.SettingsRead, e)
+	}
+	sort.Strings(p.SettingsRead)
 	return p, nil
 }
 

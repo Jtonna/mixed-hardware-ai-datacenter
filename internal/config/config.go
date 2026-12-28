@@ -67,6 +67,14 @@ type Config struct {
 	// Recovery is the optional recovery-request feature (design 8.4b).
 	Recovery Recovery
 	Profiles map[string]*core.Profile
+	// EngineSettings are engine_settings: per engine, keys to scalars
+	// (string, bool, int64 or float64) that its profile scripts read with
+	// engine_settings(name). The core never interprets them
+	// (enginesettings.go).
+	EngineSettings map[string]map[string]any
+	// engineSettingsProblems are what Build found wrong with the section,
+	// reported by validate.
+	engineSettingsProblems []string
 
 	// Logs are the central logging settings (CR-10).
 	Logs Logs

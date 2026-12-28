@@ -157,13 +157,60 @@ func (s *Store) heldBytesLocked(linked []string) int64 {
 		}
 		return total
 	}
+	return storeBytes(s.pathsLocked(linked, nil))
+}
+
+// pathsLocked lists linked and the files of every held set but skip.
+func (s *Store) pathsLocked(linked []string, skip *held) []string {
 	paths := slices.Clone(linked)
 	for _, h := range s.sets {
+		if h == skip {
+			continue
+		}
 		for _, f := range h.files {
 			paths = append(paths, filepath.Join(h.set.Dir, filepath.FromSlash(f.Path)))
 		}
 	}
-	return storeBytes(paths)
+	return paths
+}
+
+// victimLocked returns the set to evict next so that bytes fit the budget
+// beside linked, or nil when no eviction can make room; inUse is what the
+// sets in use (and linked) take. Without Dedupe: the least recently used
+// set not in use, as before. With Dedupe: nil at once when the sets in use
+// alone leave no room; else the least recently used idle set whose removal
+// frees bytes, and only when none does the least recently used idle set
+// (sets that share a file free it only together). Called with s.mu held.
+func (s *Store) victimLocked(linked []string, bytes, budget, total int64) (victim *held, inUse int64) {
+	lru := func(ok func(*held) bool) *held {
+		var v *held
+		for _, h := range s.sets {
+			if h.inUse == 0 && ok(h) && (v == nil || h.used.Before(v.used)) {
+				v = h
+			}
+		}
+		return v
+	}
+	all := func(*held) bool { return true }
+	if !s.cfg.Dedupe {
+		return lru(all), total
+	}
+	inUsePaths := slices.Clone(linked)
+	for _, h := range s.sets {
+		if h.inUse > 0 {
+			for _, f := range h.files {
+				inUsePaths = append(inUsePaths, filepath.Join(h.set.Dir, filepath.FromSlash(f.Path)))
+			}
+		}
+	}
+	inUse = storeBytes(inUsePaths)
+	if inUse+bytes > budget {
+		return nil, inUse
+	}
+	if v := lru(func(h *held) bool { return storeBytes(s.pathsLocked(linked, h)) < total }); v != nil {
+		return v, inUse
+	}
+	return lru(all), inUse
 }
 
 // storeBytes is the bytes that removing every one of paths would free: a

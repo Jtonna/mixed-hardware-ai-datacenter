@@ -612,19 +612,14 @@ func (s *Store) makeRoom(bytes int64, linked []string, reserveMiB int64) error {
 		for {
 			s.mu.Lock()
 			total := s.heldBytesLocked(linked)
-			var victim *held
-			for _, h := range s.sets {
-				if h.inUse == 0 && (victim == nil || h.used.Before(victim.used)) {
-					victim = h
-				}
-			}
 			if total+bytes <= b {
 				s.mu.Unlock()
 				break
 			}
+			victim, inUse := s.victimLocked(linked, bytes, b, total)
 			if victim == nil {
 				s.mu.Unlock()
-				return fmt.Errorf("the set (%d MiB) does not fit the engine set budget of %d MiB: %d MiB are held by sets in use", bytes>>20, b>>20, total>>20)
+				return fmt.Errorf("the set (%d MiB) does not fit the engine set budget of %d MiB: %d MiB are held by sets in use", bytes>>20, b>>20, inUse>>20)
 			}
 			delete(s.sets, key(victim.set.Engine, victim.set.Build))
 			s.mu.Unlock()

@@ -63,8 +63,11 @@ type Request struct {
 	Path       string `json:"path,omitempty"`
 	Stream     bool   `json:"stream"`
 
-	QueuedAt     int64 `json:"queued_at"`
-	StartedAt    int64 `json:"started_at,omitempty"`
+	QueuedAt  int64 `json:"queued_at"`
+	StartedAt int64 `json:"started_at,omitempty"`
+	// FirstTokenAt is when the first token arrived: in a stream the first
+	// event carrying generated text (keep-alive comments sent while a long
+	// prompt is read do not count), for a JSON answer its first byte.
 	FirstTokenAt int64 `json:"first_token_at,omitempty"`
 	EndedAt      int64 `json:"ended_at,omitempty"`
 	// WaitMS is the time queued (to the start, or to the end when it never
@@ -167,9 +170,11 @@ type End struct {
 }
 
 // LiveSource is what a running request's live figures come from (the
-// proxy's Live): first-byte time and the streamed event count.
+// proxy's Live): the first token's time (the first event carrying
+// generated text, never a keep-alive comment; for a JSON answer its first
+// byte) and the streamed event count.
 type LiveSource interface {
-	FirstByte() time.Time
+	FirstToken() time.Time
 	Chunks() int64
 }
 
@@ -441,7 +446,7 @@ func (t *Tracker) end(e End) (Request, bool) {
 	row.EndedAt = now
 	row.Stream = row.Stream || e.Stream
 	if t.src != nil {
-		if fb := t.src.FirstByte(); !fb.IsZero() {
+		if fb := t.src.FirstToken(); !fb.IsZero() {
 			row.FirstTokenAt = fb.UnixMilli()
 		}
 	}
@@ -533,7 +538,7 @@ func streamFigures(src LiveSource, row *Request, now int64, live bool) (counted 
 			counted = live
 		}
 	}
-	if fb := src.FirstByte(); !fb.IsZero() {
+	if fb := src.FirstToken(); !fb.IsZero() {
 		row.FirstTokenAt = fb.UnixMilli()
 	}
 	if n := src.Chunks(); n > 0 && (live || row.TokensOut == nil) {

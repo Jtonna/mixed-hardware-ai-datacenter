@@ -59,8 +59,13 @@
 #                    need when host memory is counted (CL
 #                    count_host_memory, or the model's own
 #                    --ctx-checkpoints / --cache-ram), as Go adds it
-#   ready_timeout_s  how long the load may take before it fails (required):
-#                    copy the Go load timeout for this placement
+#   ready_timeout_s  how long the load may take before it fails, in
+#                    seconds. Leave it out to get the Go path's timeout
+#                    (load_timeout_s: 120 s plus twice the model's transfer
+#                    time over the node's link_mbs, rounded up to a whole
+#                    second; the model's size is every shard's, in bytes,
+#                    as Go counts it: model_bytes); set it only to keep a
+#                    figure copied before.
 #
 # Any other option is refused, so a misspelt name never passes unnoticed.
 #
@@ -69,9 +74,11 @@
 # instances, or has no room for the need now.
 #
 # To change a twin, change its options. To change the cluster settings,
-# change CL below.
-load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_args", "hosted_roles", "learned_need", "live_args",
-     "load_log_on_end", "load_log_on_ready", "log_placement", "measure_key", "peaks_in_use")
+# set them in the configuration's engine_settings.llama (one key per name in
+# CL below, same type); a key that is not there takes its value from CL.
+load("@llama//llama.star", "LOG_MATCH", "REQUEST_DEFAULTS", "USAGE", "atoi", "cluster_settings", "host_memory_raise_mib",
+     "hosted_args", "hosted_roles", "learned_need", "live_args", "load_log_on_end", "load_log_on_ready", "load_timeout_s",
+     "log_placement", "measure_key", "model_bytes", "peaks_in_use", "remote_shares")
 
 # The load log is read at ready (llama.star Part 3). Its figures and the
 # node's peaks are kept under measure_key, which a twin and the profile it
@@ -84,11 +91,11 @@ on_ready = load_log_on_ready
 # path adds it to the host node's reservation.
 on_end = load_log_on_end
 
-# The cluster settings the llama path reads for a host on a node. A script
-# cannot read the scheduler's settings, so they are copied here as literals;
-# the values below are Potluck's defaults. Set each to the value of the
-# setting of the same name (GET /api/config/settings) before you use the
-# script. Every twin that uses this copy gets the same values.
+# The cluster settings the llama path reads for a host on a node, as
+# Potluck's defaults. engine_settings("llama") overrides them key by key
+# (cluster_settings): put the values of the settings of the same name
+# (GET /api/config/settings) there rather than editing this table, so every
+# twin and every build of the script gets them.
 CL = {
     "node_host_cache_ram_mib": 0,
     "ctx_checkpoints": 32,
@@ -185,7 +192,8 @@ def plan(req, fleet):
     e = engine("llama", build = opts.get("build"))
     stated = _int(opts, "device_mib")
     ram = _int(opts, "ram_mib", 0)
-    timeout = _int(opts, "ready_timeout_s")
+    timeout = _int(opts, "ready_timeout_s", -1)  # -1: the Go formula, below
+    cl = cluster_settings(CL)
 
     # The node is named, as a llama profile's force_nodes names it, so it may
     # be a no_auto node; fleet.node reaches those and fleet.nodes() does not.
@@ -197,7 +205,7 @@ def plan(req, fleet):
         fail("node %s holds %s; not evicting anything" % (n.name, n.held_by))
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     model = files.path(prof["model"])
-    key = measure_key(prof, pl, CL, model.size_mib, hosted_args(fleet, prof, CL, pl, model)[0])
+    key = measure_key(prof, pl, cl, model.size_mib, hosted_args(fleet, prof, cl, pl, model)[0])
 
     # device_mib with nothing measured; what was measured changes it as
     # the Go reservation changes
@@ -207,8 +215,8 @@ def plan(req, fleet):
     placement = log_placement([{"node": n.id, "endpoint": "", "buffers_mib": buffers,
                                 "device_mib": _int(opts, "buffers_device_mib", buffers)}], n.id)
     args = {"ckpt": ck, "parallel": prof["parallel"], "placement": placement,
-            "live": live_args("host", stated, prof, CL, peaks_in_use(CL))}
-    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, CL, ck, m), m, args, peaks_in_use(CL)), ram_mib = ram)
+            "live": live_args("host", stated, prof, cl, peaks_in_use(cl))}
+    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, cl, ck, m), m, args, peaks_in_use(cl)), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,
     # evict = False). On shared memory device and host RAM are one pool.
@@ -220,6 +228,12 @@ def plan(req, fleet):
         fail("node %s has no room now: needs device %d MiB and RAM %d MiB, has device %d MiB and RAM %d MiB free; not evicting anything" %
              (n.name, need.device_mib, need.ram_mib, n.free_device_mib, n.free_ram_mib))
 
-    roles = hosted_roles(e, fleet, prof, CL, pl, model, n_layer = 0, needs = {n.id: need})
-    return plan(roles, api = "chat", ready_timeout_s = timeout, log_match = LOG_MATCH, measure_key = key,
-                reduce_args = args)
+    if timeout < 0:
+        shares, links = remote_shares(prof, pl, {n.id: n.link_mbs})
+        timeout = load_timeout_s(model_bytes(model), shares, links)
+    roles = hosted_roles(e, fleet, prof, cl, pl, model, n_layer = 0, needs = {n.id: need})
+    # The proxy treats the twin's requests as it treats the llama
+    # profile's: the same live-timings key, the same figures read.
+    return plan(roles, api = "chat", ready_timeout_s = timeout,
+                request_defaults = REQUEST_DEFAULTS, usage = USAGE,
+                log_match = LOG_MATCH, measure_key = key, reduce_args = args)

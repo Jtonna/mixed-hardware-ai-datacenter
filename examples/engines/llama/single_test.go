@@ -280,7 +280,7 @@ func TestSingleRefuses(t *testing.T) {
 		{"gap in extra args", func(o map[string]string) { delete(o, "extra_arg_3") }, nil, "extra_arg_3 is missing"},
 		{"unknown build", func(o map[string]string) { o["build"] = "b2" }, nil, `no build "b2"`},
 		{"no device need", func(o map[string]string) { delete(o, "device_mib") }, nil, "option device_mib is required"},
-		{"no timeout", func(o map[string]string) { delete(o, "ready_timeout_s") }, nil, "option ready_timeout_s is required"},
+		{"bad timeout", func(o map[string]string) { o["ready_timeout_s"] = "soon" }, nil, "option ready_timeout_s must be a whole number"},
 		{"bad number", func(o map[string]string) { o["ctx"] = "64k" }, nil, "option ctx must be a whole number"},
 		{"bad boolean", func(o map[string]string) { o["flash_attn"] = "yes" }, nil, "option flash_attn must be true or false"},
 	}

@@ -62,7 +62,7 @@ func llamaScriptProfile() string {
 	return fmt.Sprintf(`  scripted:
     kind: script
     script: |
-      load("@llama//llama.star", "hosted_roles")
+      load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "hosted_roles")
       PROF = {"model": "split.gguf", "ctx": 4096, "parallel": 1, "kv_quant": "q8_0", "flash_attn": True,
               "extra_args": ["--temp", "0.6"], "tensor_split": [2, 1, 1]}
       CL = {"node_host_cache_ram_mib": 64, "ctx_checkpoints": 2, "checkpoint_near_min_step": 32,
@@ -74,7 +74,7 @@ func llamaScriptProfile() string {
           need = mem(device_mib = 1500)
           roles = hosted_roles(e, fleet, PROF, CL, pl, files.path(PROF["model"]), n_layer = 0,
                                needs = {i: need for i in ids}, server = %q, worker = %q)
-          return plan(roles, api = "chat", ready_timeout_s = 60)
+          return plan(roles, api = "chat", ready_timeout_s = 60, request_defaults = REQUEST_DEFAULTS, usage = USAGE)
 `, exe("llama-server"), exe("rpc-server"))
 }
 
@@ -151,6 +151,7 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 		}})
 	c := startCluster(t, options{
 		defaults:   "  membership: agents\n" + llamaSettings,
+		topLevel:   "requests_live_timings: true\n",
 		args:       []string{"--programs-dir", programs},
 		ggufModels: true,
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
@@ -171,13 +172,14 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	logDir := t.TempDir()
 	launchLog := filepath.Join(logDir, "launches.jsonl")
 	fakeStarts := filepath.Join(logDir, "fakellama-starts.jsonl")
+	fakeRequests := filepath.Join(logDir, "fakellama-requests.jsonl")
 	out := &syncBuf{}
 	ep := freeLoopbackPort(t)
 	cmd := exec.Command(buildFakeAgents(t), "--scheduler", c.url, "--nodes", nf, "--addr-base", "127.0.0.2",
 		"--agent-port", strconv.Itoa(agentPort), "--worker-port", strconv.Itoa(workerPort),
 		"--accept-launches", "--accept-host", "--accept-generic", "--run-programs", "--engine-cache", t.TempDir(),
 		"--launch-log", launchLog, "--heartbeat", "500ms", "--engine-ports", fmt.Sprintf("%d-%d", ep, ep+20))
-	cmd.Env = append(os.Environ(), "FAKELLAMA_START_LOG="+fakeStarts)
+	cmd.Env = append(os.Environ(), "FAKELLAMA_START_LOG="+fakeStarts, "FAKELLAMA_REQUEST_LOG="+fakeRequests)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -303,5 +305,54 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	}
 	if s := strings.Join(serve, " "); !strings.Contains(s, "--tensor-split 0.25,0.25,0.5") || !strings.Contains(s, "--host 127.0.0.2") {
 		t.Fatalf("fakellama ran with %q", serve)
+	}
+
+	// 5. the proxy: with requests_live_timings on, the library's
+	// request_defaults reach llama-server in a streamed request only, as the
+	// built-in rewrite of a kind: llama profile does, and the request log
+	// reads the answer through the library's usage mapping.
+	if status, body := c.chat("scripted", true); status != 200 {
+		t.Fatalf("scripted stream: %d %s", status, body)
+	}
+	b, err = os.ReadFile(fakeRequests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct{ Path, Body string }
+		if json.Unmarshal([]byte(line), &e) == nil && e.Path == "/v1/chat/completions" {
+			bodies = append(bodies, e.Body)
+		}
+	}
+	sent := func(stream bool) string {
+		return fmt.Sprintf(`{"model":%q,"stream":%v,"messages":[{"role":"user","content":"hi"}]}`, "scripted", stream)
+	}
+	if want := []string{sent(false), `{"timings_per_token":true,` + sent(true)[1:]}; !reflect.DeepEqual(bodies, want) {
+		t.Fatalf("llama-server received %q, want %q", bodies, want)
+	}
+	var row map[string]any
+	c.waitFor("the streamed request's row", 10*time.Second, func() bool {
+		var page struct{ Requests []map[string]any }
+		_, b := c.get("/api/requests?profile=scripted")
+		if json.Unmarshal([]byte(b), &page) != nil {
+			return false
+		}
+		for _, r := range page.Requests {
+			if r["profile"] == "scripted" && r["stream"] == true && r["status"] == "done" {
+				row = r
+				return true
+			}
+		}
+		return false
+	})
+	// fakellama's figures (testutil/fakellama/server.go timingsOf, usageOf)
+	for k, want := range map[string]float64{"tokens_in": 10, "tokens_reused": 0, "tokens_out": 5, "prefill_tps": 2000, "decode_tps": 100} {
+		if got, _ := row[k].(float64); got != want {
+			t.Errorf("request log %s = %v, want %v (row %v)", k, row[k], want, row)
+		}
+	}
+	if ft, _ := row["first_token_at"].(float64); ft == 0 {
+		t.Errorf("no first token time: %v", row)
 	}
 }

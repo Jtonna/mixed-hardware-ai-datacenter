@@ -23,11 +23,11 @@ import (
 type ScriptDeps struct {
 	// Engines is the engine store (enginestore.Dir). nil: no engines.
 	Engines enginestore.Store
-	// FileSizeMiB is a catalog model file's size in MiB, by its path
+	// FileSize is a catalog model file's size in bytes, by its path
 	// relative to the models folder; FilePath its path on this machine
 	// (for {file:<rel>} in probe arguments). nil: no files.
-	FileSizeMiB func(rel string) (int64, bool)
-	FilePath    func(rel string) (string, bool)
+	FileSize func(rel string) (int64, bool)
+	FilePath func(rel string) (string, bool)
 	// ToolsPlatform is the platform key of this machine's tools
 	// (tools/<platform>/ of a package); "" : DefaultToolsPlatform().
 	ToolsPlatform string
@@ -105,11 +105,11 @@ type probeHost struct {
 
 func (h *probeHost) Nodes() []script.NodeFacts { return nil }
 func (h *probeHost) Engines() script.Engines   { return storeEngines{st: h.deps.Engines} }
-func (h *probeHost) FileSizeMiB(rel string) (int64, bool) {
-	if h.deps.FileSizeMiB == nil {
+func (h *probeHost) FileSize(rel string) (int64, bool) {
+	if h.deps.FileSize == nil {
 		return 0, false
 	}
-	return h.deps.FileSizeMiB(rel)
+	return h.deps.FileSize(rel)
 }
 
 // runHost is the host of one run: its node facts, and the shared part
@@ -123,9 +123,9 @@ type runHost struct {
 	reads    *readLog
 }
 
-func (h runHost) Nodes() []script.NodeFacts            { return h.nodes }
-func (h runHost) Engines() script.Engines              { return h.shared.Engines() }
-func (h runHost) FileSizeMiB(rel string) (int64, bool) { return h.shared.FileSizeMiB(rel) }
+func (h runHost) Nodes() []script.NodeFacts         { return h.nodes }
+func (h runHost) Engines() script.Engines           { return h.shared.Engines() }
+func (h runHost) FileSize(rel string) (int64, bool) { return h.shared.FileSize(rel) }
 func (h runHost) Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error) {
 	return h.shared.Probe(ctx, engine, build, tool, args)
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,5 +27,28 @@ func TestEngineImportSettings(t *testing.T) {
 	got = engineImportSettings(env(map[string]string{envEngineImport: "maybe", envEngineImportIdle: "soon"}), log)
 	if !got.Off || got.IdleTimeout != api.DefaultEngineImportIdle || !strings.Contains(logs.String(), envEngineImportIdle) {
 		t.Fatalf("bad values: %+v %s", got, logs.String())
+	}
+}
+
+// docs/script-profiles.md keeps its table of the script and engine store
+// settings (491ed6c dropped it by mistake): every name this binary reads
+// for them, and the plan view's section.
+func TestScriptSettingsDocumented(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "script-profiles.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	for _, want := range []string{
+		"## Seeing it", "## Settings and environment", "`defaults.images_request_timeout`",
+		"`" + envEnginesDir + "`", "`" + envToolsPlatform + "`", "`" + envEngineImport + "`",
+		"`" + envEngineImportMaxBytes + "`",
+		"`_" + strings.TrimPrefix(envEngineImportMaxFiles, envEngineImport+"_") + "`",
+		"`_" + strings.TrimPrefix(envEngineImportMaxFile, envEngineImport+"_") + "`",
+		"`_" + strings.TrimPrefix(envEngineImportMinFree, envEngineImport+"_") + "`",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("docs/script-profiles.md does not name %s", want)
+		}
 	}
 }

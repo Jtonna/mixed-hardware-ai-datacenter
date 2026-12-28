@@ -35,6 +35,7 @@ type harness struct {
 	// (engineuse_test.go: a script that is running)
 	holdScripts bool
 	heldScripts []effScriptRun
+	scriptRuns  int // script runs issued (effScriptRun), held or run
 	// holdReduces: reducer runs wait in heldReduces (measure_end_test.go)
 	holdReduces bool
 	heldReduces []effScriptReduce
@@ -270,6 +271,7 @@ func (h *harness) drain() {
 		case effProject:
 			h.projects = append(h.projects, ef)
 		case effScriptRun:
+			h.scriptRuns++
 			if h.holdScripts {
 				h.heldScripts = append(h.heldScripts, ef)
 				continue

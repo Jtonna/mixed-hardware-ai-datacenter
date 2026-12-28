@@ -20,6 +20,10 @@ import (
 // that is merely not ready yet (an agent that has not registered or
 // reported its programs since a restart) is not the gate; such a request
 // still waits.
+//
+// The message carries the gate's own text, which names the cause (no
+// verified release, the host program's build not readable, or another
+// build), and a cause-neutral remedy: each cause is fixed differently.
 func (c *schedCore) gateRefusal(p *core.Profile) *Error {
 	if !c.agents || c.loadGate == nil || isScript(p) {
 		return nil
@@ -29,5 +33,5 @@ func (c *schedCore) gateRefusal(p *core.Profile) *Error {
 		return nil
 	}
 	return &Error{Status: http.StatusServiceUnavailable, Reason: ReasonSameBuild,
-		Message: fmt.Sprintf("profile %s cannot be loaded: the same-build rule refuses every load: %s; loads stay refused until the scheduler is restarted with the release's llama build as server_bin", p.Name, err)}
+		Message: fmt.Sprintf("profile %s cannot be loaded: the same-build rule refuses every load: %s; loads stay refused until the scheduler is restarted with that fixed (GET /api/system, programs, names the check's result)", p.Name, err)}
 }

@@ -116,3 +116,26 @@ func TestLoadGate_LoadedModelStillServes(t *testing.T) {
 		t.Fatalf("plan %+v", rep)
 	}
 }
+
+// The refusal carries the gate's own text for each of its causes (the
+// texts of Pool.LoadGate and cmd/llm-scheduler hostBuildCheck) and ends
+// cause-neutrally: a restart once the cause is fixed, with /api/system
+// naming it. It never tells to change server_bin when that is not the
+// cause.
+func TestLoadGate_RefusalTextFitsEachCause(t *testing.T) {
+	for name, text := range map[string]string{
+		"no verified release": "Potluck serves no verified program release: programs/0.1.0: llama-server: sha256 mismatch",
+		"build not readable":  "the build of the host program cannot be read, so the same-build rule cannot be checked: exec: \"llama-server\": executable file not found in $PATH",
+		"another build":       gateText,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := agentsHarness(t)
+			h.c.loadGate = func() error { return errors.New(text) }
+			e := h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonSameBuild)
+			if !strings.Contains(e.Message, text) || !strings.Contains(e.Message, "until the scheduler is restarted with that fixed") ||
+				!strings.Contains(e.Message, "/api/system") || strings.Contains(e.Message, "server_bin") {
+				t.Fatalf("%q", e.Message)
+			}
+		})
+	}
+}

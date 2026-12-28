@@ -48,6 +48,10 @@ const maxScanLine = 1 << 20
 // while the stream still runs (so the live row gets a decode rate).
 const unrecognisedAfter = 8
 
+// jsonValid is json.Valid; a test counts the bytes the scanner checks
+// (TestTokenScanLinearWork).
+var jsonValid = json.Valid
+
 // eventKind is what one data event is to the first-token rule.
 type eventKind int
 
@@ -152,13 +156,16 @@ func (s *tokenScan) endLine(r *scanResult) {
 		s.endEvent(r)
 	case bytes.HasPrefix(line, []byte("data:")):
 		payload := bytes.TrimSpace(line[len("data:"):])
-		if s.dataLines || s.dataSkip {
+		if s.dataSkip {
+			return // the event already went over maxScanLine
+		}
+		if s.dataLines {
+			// Joined, and read once at the event's end (endEvent), as SSE
+			// reads an event: checking the joined data after every line
+			// would cost the square of the event's size (PR #42 review).
 			s.data = append(append(s.data, '\n'), payload...)
 			if len(s.data) > maxScanLine {
 				s.data, s.dataLines, s.dataSkip = s.data[:0], false, true
-			} else if json.Valid(s.data) {
-				s.event(classify(s.data), r)
-				s.data, s.dataLines = s.data[:0], false
 			}
 			return
 		}
@@ -172,10 +179,16 @@ func (s *tokenScan) endLine(r *scanResult) {
 	// a comment, event:, id: or retry: line is nothing
 }
 
-// endEvent: a blank line (or the stream's end) ends the current event; its
-// data lines that never made a whole JSON value are one unrecognised event.
+// endEvent: a blank line (or the stream's end) ends the current event. Its
+// data lines, joined, are read once here: a whole JSON value is classified,
+// anything else (or an event over maxScanLine) is one unrecognised event.
 func (s *tokenScan) endEvent(r *scanResult) {
-	if s.dataLines || s.dataSkip {
+	switch {
+	case s.dataSkip:
+		s.event(eventUnknown, r)
+	case s.dataLines && jsonValid(s.data):
+		s.event(classify(s.data), r)
+	case s.dataLines:
 		s.event(eventUnknown, r)
 	}
 	s.data, s.dataLines, s.dataSkip = s.data[:0], false, false
@@ -206,7 +219,7 @@ func (s *tokenScan) event(k eventKind, r *scanResult) {
 // classifyLine classifies the payload of one data line; complete is false
 // for the start of a JSON object that the event's next data lines finish.
 func classifyLine(payload []byte) (eventKind, bool) {
-	if len(payload) > 0 && payload[0] == '{' && !json.Valid(payload) {
+	if len(payload) > 0 && payload[0] == '{' && !jsonValid(payload) {
 		return eventUnknown, false
 	}
 	return classify(payload), true

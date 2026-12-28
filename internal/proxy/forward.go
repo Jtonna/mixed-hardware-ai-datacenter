@@ -125,7 +125,7 @@ func (l *Live) Prefill() (total, reused, processed int, tps float64, ok bool) {
 // across two reads are skipped; the next event carries newer figures.
 func (l *Live) noteStream(b []byte) {
 	if bytes.Contains(b, timingsKey) {
-		if t := lastObject(b, string(timingsKey)); t != nil {
+		if t := wiremap.LastObject(b, "timings"); t != nil {
 			if n, c := firstInt(t, "prompt_n"), firstInt(t, "cache_n"); n >= 0 {
 				p := &prefill{total: n + max(c, 0), reused: max(c, 0)}
 				p.processed = p.total
@@ -138,7 +138,7 @@ func (l *Live) noteStream(b []byte) {
 		}
 	}
 	if bytes.Contains(b, progressKey) {
-		if t := lastObject(b, string(progressKey)); t != nil {
+		if t := wiremap.LastObject(b, "prompt_progress"); t != nil {
 			total, cache, done := firstInt(t, "total"), firstInt(t, "cache"), firstInt(t, "processed")
 			if total < 0 || done < 0 {
 				return
@@ -704,12 +704,12 @@ func WriteError(w http.ResponseWriter, status int, message, typ, reason string, 
 // JSON strings are escaped (\"usage\") and so never match.
 func extractUsage(tail []byte) (in, out int, tps float64) {
 	in, out, tps = -1, -1, -1
-	u := lastObject(tail, `"usage"`)
+	u := wiremap.LastObject(tail, "usage")
 	if u != nil {
 		in = firstInt(u, "prompt_tokens", "input_tokens")
 		out = firstInt(u, "completion_tokens", "output_tokens")
 	}
-	if t := lastObject(tail, `"timings"`); t != nil {
+	if t := wiremap.LastObject(tail, "timings"); t != nil {
 		if v, ok := num(t["predicted_per_second"]); ok {
 			tps = v
 		}
@@ -735,7 +735,7 @@ var dataPrefix = []byte("data: {")
 // the prefill rate; -1 for each that is absent.
 func extractTimings(tail []byte) (cached int, promptMS, predictedMS, promptTPS float64) {
 	cached, promptMS, predictedMS, promptTPS = -1, -1, -1, -1
-	t := lastObject(tail, `"timings"`)
+	t := wiremap.LastObject(tail, "timings")
 	if t == nil {
 		return
 	}
@@ -764,10 +764,4 @@ func firstInt(m map[string]any, keys ...string) int {
 		}
 	}
 	return -1
-}
-
-// lastObject is the last complete object under key (written with its
-// quotes, as the tail holds it) in b.
-func lastObject(b []byte, key string) map[string]any {
-	return wiremap.LastObject(b, strings.Trim(key, `"`))
 }

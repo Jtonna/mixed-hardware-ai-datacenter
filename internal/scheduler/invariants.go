@@ -40,6 +40,29 @@ func (c *schedCore) checkInvariants() error {
 			}
 		}
 	}
+	// A script role on the scheduler's machine (R4) takes no holder slot:
+	// that node is never in its placement, the serving role is the one on
+	// it, it has no device memory, and the placement has a node besides.
+	for _, in := range c.sortedInsts() {
+		if in.script == nil || !in.script.local {
+			continue
+		}
+		id := core.NodeID(in.script.role.Node)
+		if n, ok := c.raw[id]; !ok || !n.Local {
+			bad("instance %s runs its serving role on %s as the scheduler's machine, which is not the local node", in.prof.Name, id)
+		}
+		if in.script.role.Needs.DeviceMiB > 0 || !in.script.role.Serves {
+			bad("instance %s runs a role with device memory or that does not serve on the scheduler's machine", in.prof.Name)
+		}
+		if in.placement.Host != "" || len(in.placement.Nodes) == 0 {
+			bad("instance %s: a serving role on the scheduler's machine has host %q and %d placed nodes", in.prof.Name, in.placement.Host, len(in.placement.Nodes))
+		}
+		for _, pn := range in.placement.Nodes {
+			if pn.ID == id {
+				bad("instance %s holds the scheduler's machine %s for a role without device memory", in.prof.Name, id)
+			}
+		}
+	}
 	claims := map[core.NodeID]string{}
 	for _, e := range c.orderedEntries() {
 		for _, id := range e.claim {

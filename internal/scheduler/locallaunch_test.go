@@ -105,9 +105,11 @@ func TestLocalLaunch_Refusals(t *testing.T) {
 		mod  func(*agentproto.GenericSpec, *LocalLaunch)
 		want string
 	}{
-		"not allowed":    {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.Build = "l2" }, "not in the scheduler machine's allowlist"},
-		"empty list":     {func(g *agentproto.GenericSpec, l *LocalLaunch) { l.Allowed = nil }, "allowlist (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS or LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE) is empty"},
-		"container":      {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.Runtime, g.Program = agentproto.RuntimeContainer, "" }, "never containers"},
+		"not allowed": {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.Build = "l2" }, "not in the scheduler machine's allowlist"},
+		"empty list":  {func(g *agentproto.GenericSpec, l *LocalLaunch) { l.Allowed = nil }, "allowlist (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS or LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE) is empty"},
+		"container": {func(g *agentproto.GenericSpec, l *LocalLaunch) {
+			g.Runtime, g.Program = agentproto.RuntimeContainer, ""
+		}, "never containers"},
 		"port":           {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.Port = 9000 }, "is chosen there"},
 		"no health":      {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.HealthPath = "" }, "needs a path starting with /"},
 		"no key":         {func(g *agentproto.GenericSpec, l *LocalLaunch) { g.APIKey = "" }, "no valid api_key"},

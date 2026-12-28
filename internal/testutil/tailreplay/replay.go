@@ -64,6 +64,12 @@ type Record struct {
 	// FirstTokenAtChunk is the chunk after which the request log's first
 	// token time was set (-1: never).
 	FirstTokenAtChunk int `json:"first_token_at_chunk"`
+	// FirstTokenAtEnd: the first token time was set only when the stream
+	// ended (a last line with no line end, or the stand-in of a stream of
+	// no recognised shape). FirstData: it is the first data event's time,
+	// not a recognised token's (proxy.Live.FirstTokenIsFirstData).
+	FirstTokenAtEnd bool `json:"first_token_at_end,omitempty"`
+	FirstData       bool `json:"first_data,omitempty"`
 	// Events and Prefill are the live figures after each chunk: streamed
 	// events counted, and the prompt as the stream said it
 	// ("total/reused/processed/tps" or "-" before it is known).
@@ -151,6 +157,8 @@ func Replay(t testing.TB, tail Tail, request string, opts proxy.Options) Record 
 		t.Fatalf("%s: Forward did not return", tail.Name)
 	}
 	rec.Body = <-gotBody
+	rec.FirstTokenAtEnd = rec.FirstTokenAtChunk < 0 && !FirstToken(live).IsZero()
+	rec.FirstData = live.FirstTokenIsFirstData()
 	rec.Status, rec.InputTokens, rec.OutputTokens, rec.TokensPerSecond = r.Status, r.InputTokens, r.OutputTokens, r.TokensPerSecond
 	rec.CachedTokens, rec.PromptMS, rec.PredictedMS, rec.PromptPerSecond = r.CachedTokens, r.PromptMS, r.PredictedMS, r.PromptPerSecond
 	rec.Stream, rec.Stalled, rec.Aborted, rec.Cut, rec.Unloaded = r.Stream, r.Stalled, r.Aborted, r.Cut, r.Unloaded

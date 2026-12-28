@@ -265,10 +265,17 @@ The live figures of a running request are still read the built-in way: prompt pr
 ### First token
 
 This applies to every profile, of any kind. The request log's `first_token_at` is when the first token arrived:
-- **In an event stream:** the first `data:` event that carries generated text. That is content, reasoning, a tool call, a refusal, a completion's `text`, or a Responses-style `delta`.
-- **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events and `[DONE]`.
+- **In an event stream:** the first `data:` event that carries generated text, in one of the recognised shapes. These shapes are the contract (`internal/proxy/firsttoken.go`):
+  - OpenAI chat and completions: a choice's `delta` with `content`, `reasoning_content`, `reasoning`, `tool_calls`, the legacy `function_call`, `refusal` or `audio`; a completion choice's `text`.
+  - The Responses API: a `response.*.delta` event with a `delta`, or a partial image.
+  - Anthropic messages: a `content_block_delta` with `text`, `thinking` or `partial_json`.
+  - llama-server's native completion: `content`. Ollama's shape: `message.content`, `thinking` or `tool_calls`, or `response`.
+  - Audio and images: `speech.audio.delta`, `transcript.text.delta`, and `image_generation.*` or `image_edit.*` events with an image.
+- **Event framing.** Lines end in LF, CRLF or a bare CR. An event's data may span several `data:` lines. A last line with no line end still counts when the stream ends.
+- **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events, events that only end the answer (a finish or stop reason, usage) and `[DONE]`.
+- **A stream of no recognised shape** (another engine's events): once it ends, or has sent 8 such data events, `first_token_at` is the time of its first data event, never of a comment. That is the first data, not proof of a token. The request log has no column to mark it; the proxy knows it (`Live.FirstTokenIsFirstData`). It is never set by a stream that has any recognised event.
 - **For a JSON answer:** its first byte.
-- **No generated text at all** (an empty completion, an error before any token): the row has no `first_token_at`, whatever keep-alives came first.
+- **No generated text at all** in a recognised stream (an empty completion, an error before any token): the row has no `first_token_at`, whatever keep-alives came first.
 
 The field keeps its name everywhere (the `first_token_at` column of `usage.db`, `/api/requests`, the observability record's `ttft_ms` and `ttft_from_queued_ms`); only what it measures changes. Rows written before this release keep the old meaning: the time of the first byte of the stream, so a prompt read for longer than about 30 s shows about 30 s (the first keep-alive; issue #31). From this release on:
 - `first_token_at`, and the `ttft_ms` and `ttft_from_queued_ms` derived from it, give the real prefill time on such requests.

@@ -80,8 +80,12 @@ type CutAnswer struct {
 // methods from any goroutine.
 type Live struct {
 	firstNS atomic.Int64 // the first token, unix ns; 0 before (firsttoken.go)
-	chunks  atomic.Int64 // SSE data events seen (about one per output token)
-	prefill atomic.Pointer[prefill]
+	// firstDataNS is the first data event's time; fromData is set when it
+	// stands in for the first token (a stream of no recognised shape).
+	firstDataNS atomic.Int64
+	fromData    atomic.Bool
+	chunks      atomic.Int64 // SSE data events seen (about one per output token)
+	prefill     atomic.Pointer[prefill]
 }
 
 // prefill is what the stream said about the prompt so far.
@@ -148,12 +152,39 @@ var (
 
 // FirstToken is when the first token arrived (zero before): in an event
 // stream the first data event carrying generated text, never a comment or
-// keep-alive line; for a JSON answer the first body byte (firsttoken.go).
+// keep-alive line; for a JSON answer the first body byte. A stream with no
+// event of a recognised shape gets its first data event's time instead
+// (FirstTokenIsFirstData; firsttoken.go).
 func (l *Live) FirstToken() time.Time {
 	if l == nil || l.firstNS.Load() == 0 {
 		return time.Time{}
 	}
 	return time.Unix(0, l.firstNS.Load())
+}
+
+// FirstTokenIsFirstData reports whether FirstToken is the time of the
+// stream's first data event, not of a recognised token: the stream's
+// events had no shape the first-token rule knows.
+func (l *Live) FirstTokenIsFirstData() bool { return l != nil && l.fromData.Load() }
+
+// note records what a piece of the stream held (firsttoken.go).
+func (l *Live) note(r scanResult) {
+	if !r.firstData && !r.token && !r.fromData {
+		return
+	}
+	now := time.Now().UnixNano()
+	if r.firstData {
+		l.firstDataNS.CompareAndSwap(0, now)
+	}
+	switch {
+	case r.token:
+		l.firstNS.CompareAndSwap(0, now)
+	case r.fromData:
+		if at := l.firstDataNS.Load(); at != 0 && l.firstNS.Load() == 0 {
+			l.fromData.Store(true)
+			l.firstNS.CompareAndSwap(0, at)
+		}
+	}
 }
 
 // Chunks is the number of SSE data events streamed so far: an estimate of
@@ -541,6 +572,9 @@ func (b *watchBody) Read(p []byte) (int, error) {
 			b.watchLive(p[:n])
 		}
 	}
+	if err != nil {
+		b.endScan()
+	}
 	if b.stalled.Load() && n == 0 {
 		return b.emitStall(p)
 	}
@@ -582,8 +616,8 @@ func (b *watchBody) watchLive(p []byte) {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return
 	}
-	if b.live.firstNS.Load() == 0 && b.scan.feed(p) {
-		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
+	if b.live.firstNS.Load() == 0 {
+		b.live.note(b.scan.feed(p))
 	}
 	events := int64(bytes.Count(p, dataPrefix))
 	progress := int64(0)
@@ -612,7 +646,17 @@ func (b *watchBody) Close() error {
 	if b.timer != nil {
 		b.timer.Stop()
 	}
+	b.endScan()
 	return b.rc.Close()
+}
+
+// endScan ends the first-token scan of an event stream once the stream
+// has ended (or is closed), for a last line or event with no end and the
+// stand-in of a stream of no recognised shape.
+func (b *watchBody) endScan() {
+	if b.sse && b.live != nil && b.live.firstNS.Load() == 0 {
+		b.live.note(b.scan.finish())
+	}
 }
 
 // WriteError writes an OpenAI-format JSON error:

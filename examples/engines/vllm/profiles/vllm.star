@@ -42,6 +42,13 @@
 #
 # Any other option is refused. The script never evicts: it refuses when the
 # node holds another of Potluck's instances.
+#
+# --enable-prompt-tokens-details: vLLM then reports the cached prompt tokens
+# in usage (prompt_tokens_details.cached_tokens). It only adds that field to
+# the usage object ("If set to True, enable prompt_tokens_details in usage.",
+# https://docs.vllm.ai/en/v0.36.0/cli/serve.html); generation is unchanged.
+# The request log reads it as tokens_reused, so a prefill rate can be told
+# from the prompt tokens vLLM really read.
 
 OPTIONS = ["node", "model", "gpu_util", "max_model_len", "device_mib", "ram_mib",
            "shm_mib", "cache_dir", "ready_timeout_s"]
@@ -96,6 +103,7 @@ def plan(req, fleet):
             "--gpu-memory-utilization", gpu_util,
             "--max-model-len", str(need_int(o, "max_model_len")),
             "--enforce-eager",
+            "--enable-prompt-tokens-details",
             "--port", PORT]
     need = mem(device_mib = need_int(o, "device_mib"), ram_mib = need_int(o, "ram_mib"))
     env = {"VLLM_API_KEY": KEY}

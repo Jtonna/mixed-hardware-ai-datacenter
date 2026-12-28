@@ -19,6 +19,7 @@
         "--max-model-len",
         "2048",
         "--enforce-eager",
+        "--enable-prompt-tokens-details",
         "--port",
         "{port}"
       ],

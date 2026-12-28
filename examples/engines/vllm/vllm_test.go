@@ -233,7 +233,7 @@ func TestPlanDefaults(t *testing.T) {
 		r := pl.Roles[0]
 		args := strings.Join(r.Args, " ")
 		for _, want := range []string{"--model TinyLlama/TinyLlama-1.1B-Chat-v1.0", "--gpu-memory-utilization 0.5",
-			"--max-model-len 2048", "--enforce-eager", "--port {port}", "--served-model-name vllm-tinyllama"} {
+			"--max-model-len 2048", "--enforce-eager", "--enable-prompt-tokens-details", "--port {port}", "--served-model-name vllm-tinyllama"} {
 			if !strings.Contains(args, want) {
 				t.Errorf("%s: args %q lack %q", build, args, want)
 			}

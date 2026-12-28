@@ -125,13 +125,17 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 // finished plan when an engine whose engine_settings() it read changed
 // (script.Plan.SettingsRead); a run still under way, or one that failed,
 // when any engine's settings changed (what it reads is not known yet).
+// A run under way may sit beside a cached plan (scriptPlan runs a waiting
+// entry again and keeps the old plan until the new one comes): what the old
+// plan read says nothing about what the new run reads, so it counts as
+// under way.
 // Loaded instances are not marked stale by it, the same as for a change of
 // the other settings: staleProfile compares the profile only.
 func settingsChanged(r *scriptRun, old, nc *config.Config) bool {
 	if r == nil {
 		return false
 	}
-	if r.plan == nil {
+	if r.plan == nil || r.running {
 		for _, e := range engineNames(old, nc) {
 			if !sameSettings(old.EngineSettings[e], nc.EngineSettings[e]) {
 				return true

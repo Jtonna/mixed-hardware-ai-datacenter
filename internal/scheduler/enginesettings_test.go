@@ -3,8 +3,10 @@ package scheduler
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -159,6 +161,49 @@ func TestScriptReplan_EngineSettingsChange(t *testing.T) {
 		h.viewChanged()
 		if len(h.heldScripts) != 2 {
 			t.Fatalf("runs %d, want 2", len(h.heldScripts))
+		}
+	})
+	// A re-run under way beside a cached plan (scriptPlan keeps the old plan
+	// until the new one comes): the old plan read no settings, the run under
+	// way does (the script reads them only when a node fact is set). A
+	// settings change must drop the run, else it ends with the settings of
+	// before the change and its plan launches (pre-review finding 1).
+	t.Run("a re-run under way beside a cached plan", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		f := sv.facts["d"]
+		short := f
+		short.MemAvailableMiB = 1500
+		sv.facts["d"] = short
+		h.scripted("s", strings.Replace(scriptOn("d", "chat", 2000, 2000, "on_demand"), "device_mib = 2000",
+			`device_mib = engine_settings("fake").get("dev", 2000) if "x-read-settings" in fleet.node("d").capabilities else 2000`, 1))
+		h.viewChanged()
+		h.pending(h.request("s"))
+		r := h.entry("s").script
+		if r == nil || r.plan == nil || len(r.plan.SettingsRead) != 0 {
+			t.Fatalf("want a cached plan that read no settings: %+v", r)
+		}
+		short.Capabilities = append(slices.Clone(short.Capabilities), "x-read-settings")
+		sv.facts["d"] = short
+		h.holdScripts = true
+		h.advance(scriptReplan + time.Second)
+		h.viewChanged()
+		if r := h.entry("s").script; len(h.heldScripts) != 1 || r == nil || !r.running || r.plan == nil {
+			t.Fatalf("want one re-run under way beside the cached plan: runs %d, %+v", len(h.heldScripts), r)
+		}
+		h.setEngineSettings("fake", `{"dev": 1800}`)
+		h.viewChanged()
+		if len(h.heldScripts) != 2 {
+			t.Fatalf("runs %d, want the run under way dropped and the script run again", len(h.heldScripts))
+		}
+		runs := h.heldScripts
+		h.holdScripts, h.heldScripts = false, nil
+		h.step(h.runScript(runs[0])) // read the settings of before the change: ignored
+		h.step(h.runScript(runs[1]))
+		sv.facts["d"] = func() EngineNodeFacts { g := f; g.Capabilities = short.Capabilities; return g }()
+		h.viewChanged()
+		h.settleAll()
+		if _, dev := launched(t, h, "s"); dev != 1800 {
+			t.Fatalf("launched device need %d, want the new settings' 1800", dev)
 		}
 	})
 }

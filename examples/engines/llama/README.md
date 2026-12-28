@@ -124,7 +124,10 @@ profiles:
   library's `cluster_settings`), key by key; a key that is not there takes
   the value of the `CL` table at the top of the script, which holds
   Potluck's defaults. A value of the wrong type (a string for a number, say)
-  is refused, naming the key. Other keys under `engine_settings.llama` are
+  is refused, naming the key, and so is a value the Go settings refuse: a
+  negative `node_host_cache_ram_mib`, `ctx_checkpoints`,
+  `checkpoint_near_min_step` or `ctx_checkpoints_device` (0 is allowed for
+  each). Other keys under `engine_settings.llama` are
   left for other scripts.
 - **`ready_timeout_s`.** Optional. Left out, the twin's timeout is the Go
   path's for its node: `load_timeout_s`, 120 s plus twice the model's

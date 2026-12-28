@@ -118,4 +118,72 @@ func TestSingleEngineSettingsTypes(t *testing.T) {
 	if err := run(map[string]any{"some_other_scripts_key": 0.5}); err != nil {
 		t.Fatalf("an unknown key refused: %v", err)
 	}
+	if err := run(map[string]any{"node_host_cache_ram_mib": int64(-1)}); err == nil || !strings.Contains(err.Error(), "engine_settings llama node_host_cache_ram_mib: must not be negative") {
+		t.Fatalf("a negative cache size: %v", err)
+	}
+	if err := run(map[string]any{"ctx_checkpoints": int64(-5)}); err == nil || !strings.Contains(err.Error(), "engine_settings llama ctx_checkpoints: must not be negative") {
+		t.Fatalf("a negative checkpoint count: %v", err)
+	}
+}
+
+// Key by key, the library refuses a value of engine_settings.llama exactly
+// when the Go settings refuse the same value under defaults: (config
+// validateDefaults). Every key of single.star's CL is tried with values on
+// both sides of each rule (pre-review finding 2: the sign check was lost).
+func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
+	p := twinProfile(t)
+	_, _, facts, _ := singleFleet()
+	src := singleScript(t, nil)
+	ints := []int64{-1 << 31, -5, -1, 0, 1, 2, 32, 2048, 1 << 20}
+	keys, n, refused := 0, 0, 0
+	for _, e := range clDict(&config.Config{Defaults: config.DefaultDefaults()}) {
+		if !strings.Contains(src, "\n    \""+e.k+"\": ") {
+			continue // clDict has keys single.star's CL does not take
+		}
+		keys++
+		var values []any
+		switch e.v.(type) {
+		case int:
+			for _, v := range ints {
+				values = append(values, v)
+			}
+		case bool:
+			values = []any{true, false}
+		default:
+			t.Fatalf("%s: a %T in CL; add its values here", e.k, e.v)
+		}
+		for _, v := range values {
+			_, goErr := config.Parse([]byte("defaults:\n  " + e.k + ": " + fmtValue(v) + "\n"))
+			goRefused := goErr != nil && strings.Contains(goErr.Error(), "defaults: "+e.k+":")
+			if goErr != nil && !goRefused {
+				t.Fatalf("%s = %v: the Go settings fail for another reason: %v", e.k, v, goErr)
+			}
+			_, err := script.Run(t.Context(), src, script.Request{Profile: "twin", Model: "twin", Options: singleOptions(p, 6841),
+				EngineSettings: map[string]map[string]any{"llama": {e.k: v}}}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+			libRefused := err != nil && strings.Contains(err.Error(), "engine_settings llama "+e.k+":")
+			if err != nil && !libRefused {
+				t.Fatalf("%s = %v: the script fails for another reason: %v", e.k, v, err)
+			}
+			if goRefused != libRefused {
+				t.Errorf("%s = %v: Go refuses %v (%v), the library refuses %v (%v)", e.k, v, goRefused, goErr, libRefused, err)
+			}
+			n++
+			if goRefused {
+				refused++
+			}
+		}
+	}
+	if keys != 7 || refused < 4*3 {
+		t.Fatalf("%d keys, %d values tried, %d refused: want the 7 keys of CL and the 3 negative values of each of its 4 ints refused", keys, n, refused)
+	}
+}
+
+func fmtValue(v any) string {
+	switch v := v.(type) {
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case bool:
+		return strconv.FormatBool(v)
+	}
+	panic(v)
 }

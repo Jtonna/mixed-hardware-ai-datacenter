@@ -163,11 +163,18 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
                 needs = needs.get(nodes[0]["id"], mem()))
     return [host] + roles
 
+# The cluster settings the Go path refuses below zero (config validateDefaults:
+# "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
+# have no rule beyond their type.
+NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device"]
+
 def cluster_settings(defaults):
     """The cluster settings a script uses: for each key of defaults (the
     script's own table, CL), the value of engine_settings("llama") when it
     has the key, else the default. A value of the wrong type fails (a bool
-    for a bool, a whole number for an int, a string for a string). Keys of
+    for a bool, a whole number for an int, a string for a string), and so
+    does a value the Go settings refuse (a negative value of a key in
+    NOT_NEGATIVE: --cache-ram -1 would mean no limit). Keys of
     engine_settings("llama") that defaults lacks are left alone: other
     scripts may use them."""
     es = engine_settings("llama")
@@ -179,6 +186,8 @@ def cluster_settings(defaults):
         v = es[k]
         if type(v) != type(d):
             fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
+        if k in NOT_NEGATIVE and v < 0:
+            fail("engine_settings llama %s: must not be negative, got %d" % (k, v))
         out[k] = v
     return out
 

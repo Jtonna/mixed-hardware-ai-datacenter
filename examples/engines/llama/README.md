@@ -18,6 +18,27 @@ and a `kind: script` profile loads it with
   machine and memory projections, which no script role can run yet. They
   are tested and kept for the next steps.
 
+## Putting it in an engine package
+
+This folder is not a package itself (it has no `engine.json`, and Go tests
+sit beside `lib/`). Make one from the library and the llama.cpp programs
+of one build ([engine packages](../../../docs/engine-packages.md)):
+
+```sh
+mkdir -p llama-pkg/lib llama-pkg/linux-amd64-vulkan
+cp lib/llama.star llama-pkg/lib/
+cp <your build>/llama-server <your build>/rpc-server <your build>/*.so* llama-pkg/linux-amd64-vulkan/
+llm-scheduler engine manifest llama-pkg --engine llama --build <build> \
+    --exec llama-server --exec rpc-server --exec '*.so*'
+llm-scheduler engine pack llama-pkg -o llama-<build>.tgz
+llm-scheduler engine import llama-<build>.tgz
+llm-scheduler engine activate llama <build>
+```
+
+Then add a `kind: script` profile whose `script` is
+`profiles/split3.star` (or your own). Other platforms of the same build go
+in with `engine import --merge`.
+
 ## Tests
 
 - `lib_diff_test.go`: every library function against its Go counterpart,

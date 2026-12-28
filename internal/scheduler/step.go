@@ -301,6 +301,7 @@ func (c *schedCore) handle(ev event) {
 	c.timers()
 	c.trackPeaks()           // reserve.go
 	c.noteScriptPeaks()      // script.go
+	c.scriptServingReduce()  // measure.go
 	c.checkHostMemorySizes() // hostmem.go
 	c.measureResiduals()     // projresidual.go
 	c.pruneRecent()

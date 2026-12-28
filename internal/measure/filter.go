@@ -39,6 +39,8 @@ type Filter struct {
 	ring        []string
 	next        int
 	overwritten int
+	// kept counts the matches the second part took, for Kept.
+	kept uint64
 }
 
 // NewFilter returns a filter for pats (RE2, compiled by the caller) that
@@ -77,6 +79,7 @@ func (f *Filter) Feed(line string) {
 	switch {
 	case f.stopped.Load():
 	case f.taken:
+		f.kept++
 		if len(f.ring) < MaxLines {
 			f.ring = append(f.ring, line)
 			return
@@ -104,6 +107,29 @@ func (f *Filter) Take() ([]string, int) {
 	out, n := f.lines, f.dropped
 	f.lines = nil
 	return out, n
+}
+
+// Kept is how many matches the second part has taken so far: a new figure
+// says lines came since the last PeekAfter.
+func (f *Filter) Kept() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.kept
+}
+
+// PeekAfter is TakeAfter without taking: the second part's lines so far,
+// oldest first, how many older matches gave way, and Kept then. The filter
+// goes on.
+func (f *Filter) PeekAfter() ([]string, int, uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.taken || !f.after || f.stopped.Load() {
+		return nil, 0, f.kept
+	}
+	out := make([]string, 0, len(f.ring))
+	out = append(out, f.ring[f.next:]...)
+	out = append(out, f.ring[:f.next]...)
+	return out, f.overwritten, f.kept
 }
 
 // TakeAfter returns the second part's lines, oldest first, and how many

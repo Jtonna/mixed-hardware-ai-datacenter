@@ -28,13 +28,26 @@ type Reduced struct {
 	JSON []byte
 	// Warnings are the strings of the result's "warnings" list, if any.
 	Warnings []string
+	// Needs is the result's "needs" dict, if any: by role name, the need
+	// the role should be reserved at now ({"device_mib": n, "ram_mib": n},
+	// either left out: 0). The scheduler reads it from an on_end called
+	// while the instance serves (ReduceInfo.Serving) and only raises a
+	// role's reservation with it, never lowers it.
+	Needs map[string]Need
 }
+
+// MaxNeedMiB bounds a figure of a reducer's needs.
+const MaxNeedMiB = 1 << 24
+
+// MaxNeedRoles bounds the roles of a reducer's needs.
+const MaxNeedRoles = 64
 
 // ReduceInfo is what a reducer is told beside its lines and need: its
 // optional third parameter, info, a frozen dict
 //
-//	{"lines_dropped": n, "args": {...}, "prior": {"reduced": {...}, "reduced_end": {...}},
-//	 "roles": [{"name": ..., "node": ..., "addr": "host:port"}, ...]}
+//	{"lines_dropped": n, "args": {...}, "prior": <the row as measured() gives it>,
+//	 "roles": [{"name": ..., "node": ..., "addr": "host:port", "device_mib": n, "ram_mib": n}, ...],
+//	 "serving": bool}
 type ReduceInfo struct {
 	// LinesDropped counts the matching lines not given: past the cap for
 	// on_ready, the older ones that gave way for on_end.
@@ -46,13 +59,18 @@ type ReduceInfo struct {
 	Prior []byte
 	// Roles are the plan's roles as launched: the address each role that
 	// does not serve reported ("" for the serving role), so a reducer can
-	// tell which node a log line about a peer is about.
+	// tell which node a log line about a peer is about, and the need each
+	// is reserved at now.
 	Roles []ReduceRole
+	// Serving: on_end runs while the instance serves, over the lines so
+	// far (the scheduler's periodic call, ServingNeeds), not at its end.
+	Serving bool
 }
 
 // ReduceRole is one role in ReduceInfo.
 type ReduceRole struct {
 	Name, Node, Addr string
+	Need             Need
 }
 
 // Reduce runs src's on_ready(lines, need) or on_ready(lines, need, info)
@@ -97,17 +115,20 @@ func infoValue(thread *starlark.Thread, info ReduceInfo) (*starlark.Dict, error)
 	}
 	roles := make([]starlark.Value, 0, len(info.Roles))
 	for _, r := range info.Roles {
-		rd := starlark.NewDict(3)
+		rd := starlark.NewDict(5)
 		_ = rd.SetKey(starlark.String("name"), starlark.String(r.Name))
 		_ = rd.SetKey(starlark.String("node"), starlark.String(r.Node))
 		_ = rd.SetKey(starlark.String("addr"), starlark.String(r.Addr))
+		_ = rd.SetKey(starlark.String("device_mib"), starlark.MakeInt64(r.Need.DeviceMiB))
+		_ = rd.SetKey(starlark.String("ram_mib"), starlark.MakeInt64(r.Need.RAMMiB))
 		roles = append(roles, rd)
 	}
-	d := starlark.NewDict(4)
+	d := starlark.NewDict(5)
 	_ = d.SetKey(starlark.String("lines_dropped"), starlark.MakeInt(info.LinesDropped))
 	_ = d.SetKey(starlark.String("args"), args)
 	_ = d.SetKey(starlark.String("prior"), prior)
 	_ = d.SetKey(starlark.String("roles"), starlark.NewList(roles))
+	_ = d.SetKey(starlark.String("serving"), starlark.Bool(info.Serving))
 	d.Freeze()
 	return d, nil
 }
@@ -185,7 +206,53 @@ func reduce1(ctx context.Context, src string, req Request, h Host, lim Limits, n
 			res.Warnings = append(res.Warnings, s)
 		}
 	}
+	if v, found, _ := d.Get(starlark.String("needs")); found {
+		needs, err := reducedNeeds(v)
+		if err != nil {
+			return Reduced{}, &Error{Kind: KindInvalid, Msg: fmt.Sprintf("%s: needs %v", name, err)}
+		}
+		res.Needs = needs
+	}
 	return res, nil
+}
+
+// reducedNeeds reads a result's needs: {role name: {"device_mib": n,
+// "ram_mib": n}}.
+func reducedNeeds(v starlark.Value) (map[string]Need, error) {
+	d, ok := v.(*starlark.Dict)
+	if !ok || d.Len() > MaxNeedRoles {
+		return nil, fmt.Errorf("must be a dict of at most %d roles", MaxNeedRoles)
+	}
+	out := map[string]Need{}
+	for _, it := range d.Items() {
+		name, ok := starlark.AsString(it[0])
+		if !ok || !roleNameRE.MatchString(name) {
+			return nil, fmt.Errorf("has a key that is not a role name: %s", it[0])
+		}
+		nd, ok := it[1].(*starlark.Dict)
+		if !ok {
+			return nil, fmt.Errorf("[%q] must be a dict, got %s", name, it[1].Type())
+		}
+		var n Need
+		for _, f := range nd.Items() {
+			k, _ := starlark.AsString(f[0])
+			i, ok := f[1].(starlark.Int)
+			x, exact := i.Int64()
+			if !ok || !exact || x < 0 || x > MaxNeedMiB {
+				return nil, fmt.Errorf("[%q][%s] must be an int from 0 to %d", name, f[0], MaxNeedMiB)
+			}
+			switch k {
+			case "device_mib":
+				n.DeviceMiB = x
+			case "ram_mib":
+				n.RAMMiB = x
+			default:
+				return nil, fmt.Errorf("[%q] has %s; only device_mib and ram_mib", name, f[0])
+			}
+		}
+		out[name] = n
+	}
+	return out, nil
 }
 
 // reducerShape is a reducer's signature, for messages.

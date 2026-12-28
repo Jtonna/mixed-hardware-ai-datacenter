@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -273,17 +274,14 @@ func (c *schedCore) scriptMeasureReady(in *inst) {
 }
 
 // reduceInfo is the info a reducer of in is given: the lines dropped, the
-// plan's reduce_args and the row as it was.
+// plan's reduce_args, the row as it was (as measured() gives it) and the
+// roles with their addresses and the needs they are reserved at.
 func reduceInfo(in *inst, row measure.Row, dropped int) script.ReduceInfo {
-	prior, err := json.Marshal(map[string]json.RawMessage{"reduced": orEmptyJSON(row.Reduced), "reduced_end": orEmptyJSON(row.ReducedEnd)})
-	if err != nil { // both are checked JSON
-		prior = nil
-	}
 	roles := make([]script.ReduceRole, 0, len(in.script.plan.Roles))
 	for _, r := range in.script.plan.Roles {
-		roles = append(roles, script.ReduceRole{Name: r.Name, Node: r.Node, Addr: in.script.addrs[r.Name]})
+		roles = append(roles, script.ReduceRole{Name: r.Name, Node: r.Node, Addr: in.script.addrs[r.Name], Need: r.Needs})
 	}
-	return script.ReduceInfo{LinesDropped: dropped, Args: []byte(in.script.plan.ReduceArgs), Prior: prior, Roles: roles}
+	return script.ReduceInfo{LinesDropped: dropped, Args: []byte(in.script.plan.ReduceArgs), Prior: row.ScriptDoc(), Roles: roles}
 }
 
 type (
@@ -301,6 +299,7 @@ type (
 		id       measure.ID
 		info     script.ReduceInfo
 		end      bool // on_end at the instance's end, else on_ready
+		serving  bool // on_end while the instance serves (info.Serving)
 	}
 	evScriptReduced struct {
 		iid     uint64
@@ -312,6 +311,7 @@ type (
 		err     error
 		took    time.Duration
 		end     bool
+		serving bool
 	}
 )
 
@@ -337,13 +337,17 @@ func (s *Scheduler) execReduce(ef effScriptReduce) {
 }
 
 func (ef effScriptReduce) reduced(res script.Reduced, err error, took time.Duration) evScriptReduced {
-	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.info.LinesDropped, res: res, err: err, took: took, end: ef.end}
+	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.info.LinesDropped, res: res, err: err, took: took, end: ef.end, serving: ef.serving}
 }
 
 // scriptReduced keeps what on_ready made of the log. A failure keeps the
 // row's last result and records the error; the instance is not touched
 // either way. The row is kept even when the instance has gone meanwhile.
 func (c *schedCore) scriptReduced(ev evScriptReduced) {
+	if ev.serving {
+		c.scriptServingReduced(ev)
+		return
+	}
 	e, ok := c.meas.rows[ev.id]
 	row := e.row
 	if !ok {
@@ -414,6 +418,81 @@ func (c *schedCore) scriptEndReduce(in *inst) {
 	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
 		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: role.Needs, id: row.ID,
 		end: true, info: reduceInfo(in, row, gaveWay)})
+}
+
+// ServingReduceEvery is how often, at most, a serving instance's on_end
+// runs over the lines logged since ready (scriptServingReduce).
+const ServingReduceEvery = 30 * time.Second
+
+// scriptServingReduce runs the on_end of each ready instance whose plan has
+// one, over the lines logged after ready so far, off the loop, under the
+// same limits: when new lines matched since the last run, at most once per
+// ServingReduceEvery, one at a time per instance. Its needs may raise the
+// instance's reservation (scriptServingReduced). This is how a figure an
+// engine logs while it serves, such as llama-server's context checkpoints,
+// counts while the instance runs, as the scheduler's own host-memory term
+// does for a llama profile (hostmem.go checkHostMemorySizes).
+func (c *schedCore) scriptServingReduce() {
+	for _, in := range c.insts {
+		s := in.script
+		if s == nil || in.state != stReady || !s.plan.OnEnd || s.filter == nil || s.servingBusy ||
+			(!s.servingAt.IsZero() && c.now.Sub(s.servingAt) < ServingReduceEvery) || s.filter.Kept() == s.servingKept {
+			continue
+		}
+		lines, gaveWay, kept := s.filter.PeekAfter()
+		s.servingAt, s.servingKept, s.servingBusy = c.now, kept, true
+		row := c.measureRow(in, s.role)
+		info := reduceInfo(in, row, gaveWay)
+		info.Serving = true
+		c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
+			nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: s.role.Needs, id: row.ID,
+			end: true, serving: true, info: info})
+	}
+}
+
+// scriptServingReduced applies what a serving instance's on_end returned:
+// its needs raise the reservation of the roles they name, never lower it,
+// as the scheduler raises a serving llama instance's host-memory term
+// (hostmem.go: the term grows with the largest checkpoint logged, and
+// what is reserved on the node follows it). Nothing else changes: the
+// result is not stored (on_end at the end stores its own), its warnings
+// wait for that call, and the instance's processes are not touched. A
+// raise that no longer fits is not acted on, as in Go: the node is held
+// by the instance, the raised figure is what other placements see.
+func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
+	in := c.instByIID(ev.iid)
+	if in == nil || in.script == nil {
+		return
+	}
+	in.script.servingBusy = false
+	if ev.err != nil {
+		c.log.Warn("the script's on_end failed on the lines so far; the reservation is unchanged", "profile", ev.profile, "err", reduceErrText(ev.err))
+		return
+	}
+	if len(ev.res.Needs) == 0 || in.state != stReady {
+		return
+	}
+	roles := slices.Clone(in.script.plan.Roles)
+	raised := false
+	for i, r := range roles {
+		n, ok := ev.res.Needs[r.Name]
+		if !ok {
+			continue
+		}
+		if n.DeviceMiB > r.Needs.DeviceMiB || n.RAMMiB > r.Needs.RAMMiB {
+			old := r.Needs
+			roles[i].Needs = script.Need{DeviceMiB: max(n.DeviceMiB, old.DeviceMiB), RAMMiB: max(n.RAMMiB, old.RAMMiB)}
+			raised = true
+			c.log.Info("a serving instance's reservation raised by its on_end", "profile", ev.profile, "role", r.Name, "node", r.Node,
+				"device_mib", roles[i].Needs.DeviceMiB, "was_device_mib", old.DeviceMiB, "ram_mib", roles[i].Needs.RAMMiB, "was_ram_mib", old.RAMMiB)
+			if r.Name == in.script.role.Name {
+				in.script.role.Needs = roles[i].Needs
+			}
+		}
+	}
+	if raised {
+		in.script.plan.Roles = roles
+	}
 }
 
 func orEmptyJSON(b json.RawMessage) json.RawMessage {

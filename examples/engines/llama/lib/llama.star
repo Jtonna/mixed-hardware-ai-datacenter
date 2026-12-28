@@ -1433,7 +1433,16 @@ def load_log_on_end(lines, need, info):
     host_mem), merged with the stored figures so that none goes down by
     itself: largest_checkpoint_mib is the largest ever logged,
     first_checkpoint_mib the first ever, checkpoints_created a sum. Its
-    warnings are checkpoint_warnings for this instance."""
+    warnings are checkpoint_warnings for this instance.
+
+    Called while the instance serves (info's serving), it also gives the
+    need the host role should be reserved at now, as the scheduler's own
+    host-memory term grows with the largest checkpoint logged while a
+    llama instance serves (hostmem.go): needs = {role: {"device_mib":
+    learned_need(stated + host_memory_raise_mib(...), the row with this
+    result, ...)}}, from args' "live" (live_args). The scheduler only
+    raises the reservation with it, and stores only the result of the
+    call at the end."""
     info = _dict(info)
     prior, args = _dict(info.get("prior")), _dict(info.get("args"))
     hm = load_log_reduce(lines)["host_mem"]
@@ -1451,7 +1460,26 @@ def load_log_on_end(lines, need, info):
     warnings += checkpoint_warnings(_dict(args.get("ckpt")), _num(ready.get("recurrent_mib"), 0.0), hm, int(_num(args.get("parallel"), 1)))
     if warnings:
         out["warnings"] = warnings
+    if info.get("serving") == True:
+        live = _dict(args.get("live"))
+        role = _text(live.get("role"))
+        if role != "":
+            row = dict(prior)
+            row["reduced_end"] = out
+            raise_mib = host_memory_raise_mib(_dict(live.get("prof")), _dict(live.get("cl")), _dict(args.get("ckpt")), row)
+            need = learned_need(int(_num(live.get("stated_mib"), 0)) + raise_mib, row, args, live.get("peaks") == True)
+            out["needs"] = {role: {"device_mib": need}}
     return out
+
+def live_args(role, stated_mib, prof, cl, peaks):
+    """The "live" entry of reduce_args that lets load_log_on_end raise a
+    serving host role's reservation: the role's name, its stated need
+    before the measured checkpoints (learned_need's stated_mib less
+    host_memory_raise_mib), peaks as given to learned_need, and the parts
+    of the profile and CL the host-memory term reads."""
+    return {"role": role, "stated_mib": stated_mib, "peaks": peaks,
+            "prof": {"extra_args": _opt(prof, "extra_args", []), "parallel": _opt(prof, "parallel", 1)},
+            "cl": {k: _opt(cl, k, 0) for k in ["cache_ram_mib", "node_host_cache_ram_mib", "ctx_checkpoints", "count_host_memory"]}}
 
 def checkpoint_warnings(ck, recurrent_mib, hm, parallel):
     """hostmem.go checkHostMemorySizes for one instance: the recurrent

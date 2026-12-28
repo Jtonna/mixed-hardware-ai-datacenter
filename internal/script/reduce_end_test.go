@@ -80,13 +80,37 @@ def on_ready(lines, need, info):
 	}
 	got, err := Reduce(context.Background(), src, Request{}, newHost(), Limits{}, []string{"x"}, Need{},
 		ReduceInfo{LinesDropped: 2, Args: []byte(`{"cell":5}`), Prior: []byte(`{"reduced":{"total":9},"reduced_end":{}}`),
-			Roles: []ReduceRole{{Name: "w", Node: "b", Addr: "192.0.2.4:50052"}, {Name: "host", Node: "a"}}})
-	if err != nil || string(got.JSON) != `{"cell":5,"dropped":2,"had":9,"roles":[{"addr":"192.0.2.4:50052","name":"w","node":"b"},{"addr":"","name":"host","node":"a"}]}` {
+			Roles: []ReduceRole{{Name: "w", Node: "b", Addr: "192.0.2.4:50052", Need: Need{DeviceMiB: 3000, RAMMiB: 10}}, {Name: "host", Node: "a"}}})
+	if err != nil || string(got.JSON) != `{"cell":5,"dropped":2,"had":9,"roles":[{"addr":"192.0.2.4:50052","device_mib":3000,"name":"w","node":"b","ram_mib":10},{"addr":"","device_mib":0,"name":"host","node":"a","ram_mib":0}]}` {
 		t.Fatalf("%s %v", got.JSON, err)
 	}
 	// the info is frozen
 	frozen := strings.Replace(src, `    return {"dropped"`, "    info[\"x\"] = 1\n    return {\"dropped\"", 1)
 	if _, err := Reduce(context.Background(), frozen, Request{}, newHost(), Limits{}, nil, Need{}, ReduceInfo{}); err == nil || !strings.Contains(err.Error(), "frozen") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// An on_end called while the instance serves is told so (info's serving)
+// and may give needs by role; a needs value of another shape fails the
+// call.
+func TestOnEnd_ServingNeeds(t *testing.T) {
+	end := func(body string) string {
+		return reducerScript + "def on_end(lines, need, info):\n" + body + planWith("    dev = 1", `, log_match = ["x"]`)
+	}
+	src := end("    if not info[\"serving\"]:\n        return {}\n    return {\"needs\": {\"host\": {\"device_mib\": 5000}, \"w1\": {\"ram_mib\": 20, \"device_mib\": 0}}}\n")
+	got, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{}, nil, Need{}, ReduceInfo{Serving: true})
+	if err != nil || got.Needs["host"] != (Need{DeviceMiB: 5000}) || got.Needs["w1"] != (Need{RAMMiB: 20}) || len(got.Needs) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{}, nil, Need{}, ReduceInfo{}); err != nil || got.Needs != nil {
+		t.Fatalf("at the end: %+v %v", got, err)
+	}
+	for _, bad := range []string{`"x"`, `{"host": 5}`, `{"host": {"device_mib": -1}}`, `{"host": {"device_mib": 1.5}}`,
+		`{"host": {"vram": 1}}`, `{"bad name!": {}}`, `{"host": {"device_mib": 1 << 30}}`} {
+		_, err := ReduceEnd(context.Background(), end("    return {\"needs\": "+bad+"}\n"), Request{}, newHost(), Limits{}, nil, Need{}, ReduceInfo{Serving: true})
+		if err == nil || !strings.Contains(err.Error(), "needs") {
+			t.Errorf("needs %s: %v", bad, err)
+		}
 	}
 }

@@ -70,8 +70,8 @@
 #
 # To change a twin, change its options. To change the cluster settings,
 # change CL below.
-load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_args", "hosted_roles", "learned_need", "load_log_on_end",
-     "load_log_on_ready", "log_placement", "measure_key", "peaks_in_use")
+load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_args", "hosted_roles", "learned_need", "live_args",
+     "load_log_on_end", "load_log_on_ready", "log_placement", "measure_key", "peaks_in_use")
 
 # The load log is read at ready (llama.star Part 3). Its figures and the
 # node's peaks are kept under measure_key, which a twin and the profile it
@@ -206,7 +206,8 @@ def plan(req, fleet):
     buffers = _int(opts, "buffers_mib", 0)
     placement = log_placement([{"node": n.id, "endpoint": "", "buffers_mib": buffers,
                                 "device_mib": _int(opts, "buffers_device_mib", buffers)}], n.id)
-    args = {"ckpt": ck, "parallel": prof["parallel"], "placement": placement}
+    args = {"ckpt": ck, "parallel": prof["parallel"], "placement": placement,
+            "live": live_args("host", stated, prof, CL, peaks_in_use(CL))}
     need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, CL, ck, m), m, args, peaks_in_use(CL)), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,

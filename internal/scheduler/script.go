@@ -174,6 +174,12 @@ type scriptInst struct {
 	peak int
 	// filter keeps the serving role's log lines for on_ready (measure.go).
 	filter *measure.Filter
+	// serving: the periodic on_end while the instance serves
+	// (scriptServingReduce): when it last started, the filter's Kept
+	// then, and whether one is running.
+	servingAt   time.Time
+	servingKept uint64
+	servingBusy bool
 }
 
 type (

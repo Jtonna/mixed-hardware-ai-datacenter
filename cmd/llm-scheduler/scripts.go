@@ -33,7 +33,7 @@ func scriptDeps(engines enginestore.Store, modelsDir, toolsPlatform string) sche
 		Engines:       engines,
 		ToolsPlatform: toolsPlatform,
 		FilePath:      path,
-		FileSizeMiB: func(rel string) (int64, bool) {
+		FileSize: func(rel string) (int64, bool) {
 			full, ok := path(rel)
 			if !ok {
 				return 0, false
@@ -42,7 +42,7 @@ func scriptDeps(engines enginestore.Store, modelsDir, toolsPlatform string) sche
 			if err != nil {
 				return 0, false
 			}
-			return (st.Size() + (1<<20 - 1)) >> 20, true
+			return st.Size(), true
 		},
 	}
 }

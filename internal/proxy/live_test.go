@@ -35,8 +35,8 @@ func TestForwardLiveCountsChunksAndReadsTimings(t *testing.T) {
 	for live.Chunks() < 5 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if live.Chunks() != 5 || live.FirstByte().IsZero() {
-		t.Fatalf("live: %d chunks, first %v", live.Chunks(), live.FirstByte())
+	if live.Chunks() != 5 || live.FirstToken().IsZero() {
+		t.Fatalf("live: %d chunks, first %v", live.Chunks(), live.FirstToken())
 	}
 	close(gate)
 	io.Copy(io.Discard, resp.Body)
@@ -77,11 +77,11 @@ func TestForwardLiveIgnoresNonStreams(t *testing.T) {
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	r := <-res
-	if live.Chunks() != 0 || live.FirstByte().IsZero() || r.CachedTokens != -1 || r.PromptMS != -1 {
+	if live.Chunks() != 0 || live.FirstToken().IsZero() || r.CachedTokens != -1 || r.PromptMS != -1 {
 		t.Fatalf("live %d, result %+v", live.Chunks(), r)
 	}
 	var nilLive *Live
-	if nilLive.Chunks() != 0 || !nilLive.FirstByte().IsZero() {
+	if nilLive.Chunks() != 0 || !nilLive.FirstToken().IsZero() {
 		t.Fatal("nil Live")
 	}
 }

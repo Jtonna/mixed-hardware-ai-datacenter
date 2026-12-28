@@ -17,12 +17,17 @@ var ExecWaitDelay = 5 * time.Second
 //
 // The program leads its own process group (on Unix), and when ctx ends the
 // whole group is killed, so its children go with it. If the output pipe is
-// still open ExecWaitDelay after that, the wait gives up and the error
-// says so (exec.ErrWaitDelay, or the kill's error).
+// still open ExecWaitDelay after the program ended (killed or not), the wait
+// gives up and the error says so (exec.ErrWaitDelay, or the kill's error).
+// Whatever is left of the group afterwards (a child that kept the pipe after
+// the program exited by itself) is killed too: a device read leaves nothing
+// running.
 func ExecRunner(ctx context.Context, path string, args, env []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = append(os.Environ(), env...)
 	ownGroup(cmd)
 	cmd.WaitDelay = ExecWaitDelay
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	killGroup(cmd)
+	return out, err
 }

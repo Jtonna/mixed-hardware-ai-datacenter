@@ -96,6 +96,31 @@ func TestExecRunnerKillsTheChildrenAtTheTimeout(t *testing.T) {
 	}
 }
 
+// The program exits by itself and leaves a child holding stdout (a stand-in
+// llama-server did exactly that in the 28 Dec reproduction): the runner gives
+// up on the pipe ExecWaitDelay after the exit, and the child is killed.
+func TestExecRunnerReturnsWhenAnExitedProgramLeftAChild(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	script := "sleep 300 & echo $! > " + pidFile + "; echo started; exit 2"
+	began := time.Now()
+	r := runBounded(t, 60*time.Second, 20*time.Second, script)
+	if r.err == nil || !strings.Contains(string(r.out), "started") {
+		t.Fatalf("err %v, output %q", r.err, r.out)
+	}
+	if took := time.Since(began); took > 12*time.Second {
+		t.Errorf("returned after %s, want about the wait delay", took)
+	}
+	pid := readPid(t, pidFile)
+	deadline := time.Now().Add(3 * time.Second)
+	for !gone(pid) {
+		if time.Now().After(deadline) {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("the child %d of the exited program is still running", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // A child that left the program's process group (its own session) and holds
 // stdout cannot be killed with the group; the runner still gives up on the
 // pipe ExecWaitDelay after the kill.

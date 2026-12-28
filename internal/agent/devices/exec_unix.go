@@ -21,3 +21,12 @@ func ownGroup(cmd *exec.Cmd) {
 		return nil
 	}
 }
+
+// killGroup kills what is left of the program's group once it has been
+// waited for. Linux does not hand out a pid that is still in use as a
+// process group id, so -pid can only name this group (or nothing: ESRCH).
+func killGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil && cmd.ProcessState != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}

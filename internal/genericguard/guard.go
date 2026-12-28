@@ -6,7 +6,8 @@
 //
 // What is checked:
 //   - internal/api/ui/**: every line (text, code and comments);
-//   - deploy/** and configs/**: every line;
+//   - deploy/**, configs/** and examples/** (shipped example scripts and
+//     their docs): every line of every file but _test.go and testdata;
 //   - Go product code (not _test.go, not testdata, not the test helpers and
 //     dev harnesses listed in skipDirs): the string literals only.
 //
@@ -97,7 +98,7 @@ func Checked(path string) (checked, goStrings bool) {
 		return false, false
 	case strings.HasPrefix(path, "internal/api/ui/"):
 		return true, false
-	case strings.HasPrefix(path, "deploy/"), strings.HasPrefix(path, "configs/"):
+	case strings.HasPrefix(path, "deploy/"), strings.HasPrefix(path, "configs/"), strings.HasPrefix(path, "examples/"):
 		return !strings.HasSuffix(path, "_test.go"), false
 	case strings.HasSuffix(path, ".go") && (strings.HasPrefix(path, "internal/") || strings.HasPrefix(path, "cmd/")):
 		if strings.HasSuffix(path, "_test.go") {

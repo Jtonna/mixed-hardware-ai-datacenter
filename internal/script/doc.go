@@ -56,7 +56,12 @@
 //
 //	fleet.node(name)
 //	    One node by id, else by name. An unknown name, or a name two nodes
-//	    share, is an error (use the id then).
+//	    share, is an error (use the id then). A node the scheduler knows
+//	    that takes no new load now (Host NodeFacts.NotNow; not listed by
+//	    fleet.nodes()) is not returned: the run ends with a not_now error
+//	    naming it, and the scheduler makes the request wait or refuses it
+//	    (docs/script-profiles.md). A role's node given by name or id does
+//	    the same.
 //
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),

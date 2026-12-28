@@ -151,6 +151,19 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
 
    A node in `no_auto_nodes` is not listed by `fleet.nodes()` (field `no_auto`): a script uses it only by naming it (`fleet.node("<name>")` or the name or id as a role's node), as a profile names one in `force_nodes`. A role on an automatic node never evicts an instance that runs on a no_auto node; a role on a named no_auto node may.
 
+   **A named node that takes no new load now.** `fleet.nodes()` lists only nodes that take new load. `fleet.node("<name>")`, and a role's node given by name or id, also find every other remote node the scheduler knows, and the machines of its previous run whose agents have not registered again since a restart. Naming such a node does not return it: the run ends with a `not_now` error that names the node and its state, and the scheduler decides what happens to the request:
+
+   | The node's state | What the request gets |
+   |---|---|
+   | Takes new load: in a projection pass, holding or claimed by an instance of ours, settling (`settle`) | the node is returned with its figures and `held_by`; the plan waits, evicts or starts as for any node |
+   | Settling after a projection pass (its figures are read again after the pass's launch ended), held for a few seconds after a refused or unconfirmed launch there, quarantined, its settle check failed, its unpause not yet at its agent, unplaced for a reason that passes (`programs_not_ready`, `model_source_unreachable`, `orphan_launch`, `silent`, `agent_unreachable`), offline, no address or no active agent yet, a stale node view, or not registered again since the scheduler started | **waits** in the queue, as a request for a busy placement does. The script runs again as soon as the node's state changes, and at least every 5 s; once the node takes load the plan runs and the load starts. The wait ends at `queue_timeout` (`503 cluster_busy`, the message names the node and its state), or at once with `no node` if the node is removed meanwhile |
+   | Paused by an operator | refused at once: `503 forced_unavailable` with Retry-After, "...takes no new load: paused by an operator" |
+   | Excluded by `exclude_nodes` | refused at once: `503 node_excluded`, no Retry-After |
+   | Matches no tier (`no_tier_match`), or its agent reports a bad watchdog floor (`bad_floor`) | refused at once: `503 forced_unavailable`, no Retry-After |
+   | Not known: never registered, or removed by the owner (or `left`) | `fleet.node: no node "<name>"` (`invalid`), refused at once |
+
+   A usable node wins a name it shares with a node that takes no new load. `GET /api/profiles/<name>/plan` gives the same answer (`queue` or `reject`). Before this, a known node in any state of the second row was missing from the script's facts, so naming it gave `no node` and an `invalid` refusal.
+
    `fleet.nodes(fits = mem(...))` compares with the if-evicted figures by default (`evict = True`), because the scheduler evicts to make room; `evict = False` keeps only nodes where the need fits free now. The node order uses the if-evicted device figure. The scheduler's own fit check (step 4) is what decides.
 
    `evict = False` alone does not mean nothing is evicted: a node runs one script instance at a time ([below](#one-script-instance-per-node)), so a node that already holds one of our instances (`held_by != ""`) is evicted when a script role lands on it, even when the memory beside that instance would fit. A script that must never evict anything also requires `held_by == ""`:

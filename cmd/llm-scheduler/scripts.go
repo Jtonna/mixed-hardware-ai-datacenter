@@ -4,11 +4,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
@@ -116,4 +118,48 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 		log.Info("probe sandbox", "mode", mode, "uid", sb.UID, "gid", sb.GID, "memory_mib", sb.MemoryMiB)
 	}
 	return sb
+}
+
+// localLaunch is what runs a script plan's serving role on this machine
+// (scheduler/locallaunch.go): the same child launcher as kind llama
+// children, programs from the engine store for this machine's platform key
+// (LLM_SCHEDULER_LOCAL_PLATFORM, default scheduler-<tools platform>), and
+// only the engine builds of the allowlist in the environment
+// (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS) and the file it names
+// (LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE). An empty or unreadable
+// allowlist allows nothing; it is never read from the API.
+func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, log *slog.Logger) *scheduler.LocalLaunch {
+	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
+		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir,
+		Allowed: map[enginestore.Ref]bool{}}
+	text := os.Getenv(scheduler.EnvLocalEngineBuilds)
+	if f := os.Getenv(scheduler.EnvLocalEngineBuildsFile); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			log.Error("the allowlist of engine builds for this machine cannot be read; none is allowed", "env", scheduler.EnvLocalEngineBuildsFile, "file", f, "err", err)
+			return l
+		}
+		text += "\n" + string(b)
+	}
+	allowed, err := scheduler.ParseLocalBuilds(text)
+	if err != nil {
+		log.Error("the allowlist of engine builds for this machine is malformed; none is allowed", "env", scheduler.EnvLocalEngineBuilds, "err", err)
+		return l
+	}
+	if err := l.Prepare(); err != nil {
+		log.Error("the key folder for roles on this machine is not usable; none may run here", "dir", keyDir, "err", err)
+		return l
+	}
+	l.Allowed = allowed
+	var names []string
+	for r := range allowed {
+		names = append(names, r.Engine+"/"+r.Build)
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		log.Info("no engine build may run script roles on this machine (empty allowlist)", "env", scheduler.EnvLocalEngineBuilds)
+	} else {
+		log.Warn("script roles may run on this machine, as this process's user", "platform", l.Platform, "builds", strings.Join(names, ", "))
+	}
+	return l
 }

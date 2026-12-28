@@ -66,6 +66,12 @@ type StartSpec struct {
 	// (reaped), before its exit is reported; a script role's launch removes
 	// its key file there. nil for llama and command children.
 	AfterExit func()
+	// MaskLine, when set, rewrites every output line before it is kept
+	// anywhere (the tail, the load log reader, the log file, the tap): a
+	// script role's launch masks its keys there. The log file then gets the
+	// lines one by one instead of the raw output. nil for llama and command
+	// children.
+	MaskLine func(string) string
 }
 
 // StopMode selects how Stop ends a child.

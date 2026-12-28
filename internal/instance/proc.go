@@ -154,6 +154,12 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	}
 	sink := func(stream string) func(string) {
 		return func(line string) {
+			if spec.MaskLine != nil {
+				line = spec.MaskLine(line)
+				if p.logSink != nil {
+					p.logSink.Write([]byte(line + "\n"))
+				}
+			}
 			p.ring.Add(line)
 			p.load.Feed(line)
 			if tap != nil {
@@ -172,7 +178,9 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	cmd.Stdout, cmd.Stderr = p.stdout, p.stderr
 	if sink := l.openChildLog(spec.Profile, spec.InstanceID); sink != nil {
 		p.logSink = sink
-		cmd.Stdout, cmd.Stderr = io.MultiWriter(p.stdout, sink), io.MultiWriter(p.stderr, sink)
+		if spec.MaskLine == nil { // else the masked lines are written (sink above)
+			cmd.Stdout, cmd.Stderr = io.MultiWriter(p.stdout, sink), io.MultiWriter(p.stderr, sink)
+		}
 	}
 	cmd.WaitDelay = 2 * time.Second // never hang on pipes inherited by strays
 	prepare(cmd)

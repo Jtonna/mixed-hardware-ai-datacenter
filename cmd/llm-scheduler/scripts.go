@@ -130,11 +130,15 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 //
 // Run as root (the scheduler's container), the roles run as their own
 // user and group (LLM_SCHEDULER_LOCAL_UID and _GID, default 64998), never
-// the probe sandbox's (probeUID); otherwise as this process's user.
+// the probe sandbox's (probeUID). Not run as root, local launches are off:
+// a role could not be dropped to another user.
+// geteuid is os.Geteuid (a test sets another).
+var geteuid = os.Geteuid
+
 func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger) *scheduler.LocalLaunch {
 	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
 		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
-	if os.Geteuid() == 0 {
+	if geteuid() == 0 {
 		id := func(name string) uint32 {
 			v := os.Getenv(name)
 			if v == "" {
@@ -167,6 +171,13 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 	}
 	if len(allowed) == 0 {
 		log.Info("local launches are off: no engine build may run script roles on this machine", "env", scheduler.EnvLocalEngines)
+		return l
+	}
+	if geteuid() != 0 {
+		// without root there is no drop: a role would run as this process's
+		// user, able to write its database, key folder and logs
+		log.Error("local launches are off: the scheduler does not run as root, so it cannot run roles as their own user", "env", scheduler.EnvLocalEngines)
+		l.Off = "the scheduler does not run as root, so it cannot run roles as their own user (" + scheduler.EnvLocalUID + ")"
 		return l
 	}
 	if err := l.Prepare(); err != nil {

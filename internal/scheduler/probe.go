@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -172,11 +173,26 @@ func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args 
 	return h.probeWith(ctx, engine, build, tool, args, 0, 0)
 }
 
-// probeWith is Probe with the tool's memory cap memMiB (0: the sandbox's)
-// and its timeout limit (0: ProbeTimeout); probehelpers.go uses both.
-func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, args []string, memMiB int64, limit time.Duration) ([]byte, error) {
+// probePrep is a probe that passed preflight: what its run needs.
+type probePrep struct {
+	sb     ProbeSandbox
+	mode   probeMode
+	src    string
+	listed enginestore.File
+	real   []string
+	key    string // failureKey
+}
+
+// preflight checks everything about a probe that can be known on this
+// machine before it runs: the store, the tool's listing and file, a Windows
+// script, the {file:} arguments, the sandbox mode and a kept failed sandbox
+// check, the memory ceiling and the failure backoff. A probe with helpers
+// calls it before any helper starts (probehelpers.go), so a probe that
+// cannot run never cycles processes on the nodes.
+func (h *probeHost) preflight(ctx context.Context, engine, build, tool string, args []string, memMiB int64) (probePrep, error) {
+	var p probePrep
 	if h.deps.Engines == nil {
-		return nil, errors.New("no engine store is configured")
+		return p, errors.New("no engine store is configured")
 	}
 	plat := h.deps.ToolsPlatform
 	if plat == "" {
@@ -186,40 +202,59 @@ func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, a
 	// only a tool engine.json lists for this machine's platform
 	pkg, ok := h.deps.Engines.Get(ref)
 	if !ok {
-		return nil, fmt.Errorf("engine build %s/%s is not in the store", engine, build)
+		return p, fmt.Errorf("engine build %s/%s is not in the store", engine, build)
 	}
 	listed, ok := listedTool(pkg.Tools[plat], tool)
 	if !ok {
-		return nil, fmt.Errorf("tool %s is not listed by %s/%s for platform %s", tool, engine, build, plat)
+		return p, fmt.Errorf("tool %s is not listed by %s/%s for platform %s", tool, engine, build, plat)
 	}
 	if isWindowsScript(listed.Path) {
-		return nil, fmt.Errorf("tool %s is a Windows script, which runs through cmd.exe; probe runs programs only", tool)
+		return p, fmt.Errorf("tool %s is a Windows script, which runs through cmd.exe; probe runs programs only", tool)
 	}
 	src, err := h.deps.Engines.ToolPath(ref, plat, tool)
 	if err != nil {
-		return nil, fmt.Errorf("tool %s of %s/%s for platform %s: %v", tool, engine, build, plat, err)
+		return p, fmt.Errorf("tool %s of %s/%s for platform %s: %v", tool, engine, build, plat, err)
+	}
+	if _, err := os.Stat(src); err != nil {
+		return p, fmt.Errorf("tool %s of %s/%s for platform %s: %v", tool, engine, build, plat, err)
 	}
 	real, err := h.probeArgs(args)
 	if err != nil {
-		return nil, err
+		return p, err
 	}
 	sb := h.deps.Sandbox.withDefaults()
-	mode, why := probeModeOf(sb, runtime.GOOS, os.Geteuid())
+	mode, why := h.modeOf(sb)
 	if mode == probeRefused {
-		return nil, fmt.Errorf("tool %s: probe refused: %s", tool, why)
+		return p, fmt.Errorf("tool %s: probe refused: %s", tool, why)
+	}
+	if mode == probeSandboxed {
+		if c := h.lastCheck(); c != nil && c.err != nil && h.now().Sub(c.at) < probeCheckEvery {
+			return p, fmt.Errorf("tool %s: probe refused: the sandbox check failed earlier: %v", tool, c.err)
+		}
 	}
 	keyArgs := args
 	if memMiB > 0 {
 		if memMiB > sb.MemoryMaxMiB {
-			return nil, fmt.Errorf("tool %s: memory_mib %d is above this scheduler's ceiling of %d MiB (%s)", tool, memMiB, sb.MemoryMaxMiB, "LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB")
+			return p, fmt.Errorf("tool %s: memory_mib %d is above this scheduler's ceiling of %d MiB (%s)", tool, memMiB, sb.MemoryMaxMiB, "LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB")
 		}
 		sb.MemoryMiB = memMiB
 		keyArgs = append(slices.Clone(args), fmt.Sprintf("memory_mib=%d", memMiB))
 	}
 	key := failureKey(probeScope(ctx), engine, build, tool, listed.SHA256, keyArgs)
 	if err := h.recentFailure(key); err != nil {
+		return p, err
+	}
+	return probePrep{sb: sb, mode: mode, src: src, listed: listed, real: real, key: key}, nil
+}
+
+// probeWith is Probe with the tool's memory cap memMiB (0: the sandbox's)
+// and its timeout limit (0: ProbeTimeout); probehelpers.go uses both.
+func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, args []string, memMiB int64, limit time.Duration) ([]byte, error) {
+	p, err := h.preflight(ctx, engine, build, tool, args, memMiB)
+	if err != nil {
 		return nil, err
 	}
+	sb, mode, src, listed, real, key := p.sb, p.mode, p.src, p.listed, p.real, p.key
 
 	if limit <= 0 {
 		limit = h.deps.ProbeTimeout
@@ -487,4 +522,15 @@ type probeState struct {
 	failed map[string]probeFailure // failure backoff by failureKey
 	check  *sandboxCheck           // the last sandbox check
 	clock  func() time.Time        // nil: time.Now (tests)
+	goos   string                  // "": runtime.GOOS (tests)
+	euid   func() int              // nil: os.Geteuid (tests)
+}
+
+// modeOf is the probe mode of sb on this machine.
+func (h *probeHost) modeOf(sb ProbeSandbox) (probeMode, string) {
+	goos, euid := cmp.Or(h.goos, runtime.GOOS), os.Geteuid
+	if h.euid != nil {
+		euid = h.euid
+	}
+	return probeModeOf(sb, goos, euid())
 }

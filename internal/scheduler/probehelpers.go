@@ -363,6 +363,11 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	if err := ph.recentFailure(fkey); err != nil {
 		return nil, "", err
 	}
+	// what can be known here is checked before any helper starts or any
+	// background run is made (review M2): the script gets the error now
+	if _, err := ph.preflight(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB); err != nil {
+		return nil, "", err
+	}
 	if len(req.Helpers) == 0 {
 		if req.Wait {
 			out, err := ph.probeWith(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
@@ -622,6 +627,12 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		}
 		ev.unstopped = stopPass(w, effProject{job: ef.job, spec: ef.spec})
 	}()
+	// checked again: the store or the sandbox may have changed since the
+	// script's run; nothing is launched for a probe that cannot run
+	if _, err := s.probes.preflight(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, ef.req.Args, ef.req.MemoryMiB); err != nil {
+		ev.err = err
+		return ev
+	}
 	lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
 	lr := w.Launch(lctx, ef.spec, func(r WorkerReport) {
 		if r.Exit != nil {

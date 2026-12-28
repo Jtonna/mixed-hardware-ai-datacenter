@@ -105,6 +105,10 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	if err == nil && len(argv) == 0 {
 		err = errors.New("empty argv")
 	}
+	var extraEnv []string
+	if err == nil && spec.BuildEnv != nil {
+		extraEnv, err = spec.BuildEnv(port)
+	}
 	if err != nil {
 		l.Ports.Release(port)
 		return nil, fmt.Errorf("instance: building command: %w", err)
@@ -123,6 +127,8 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 		port:     port,
 		argv:     argv,
 		health:   spec.HealthPath,
+		key:      spec.HealthKey,
+		after:    spec.AfterExit,
 		interval: l.HealthInterval,
 		grace:    l.StopGrace,
 		ring:     newRing(tail),
@@ -160,6 +166,9 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = overrideEnv(scrubEnv(base), spec.Env)
+	if len(extraEnv) > 0 {
+		cmd.Env = overrideEnv(cmd.Env, extraEnv)
+	}
 	cmd.Stdout, cmd.Stderr = p.stdout, p.stderr
 	if sink := l.openChildLog(spec.Profile, spec.InstanceID); sink != nil {
 		p.logSink = sink
@@ -188,6 +197,9 @@ type proc struct {
 	port     int
 	argv     []string
 	health   string
+	key      string // StartSpec.HealthKey
+	after    func() // StartSpec.AfterExit
+	afterRun sync.Once
 	interval time.Duration
 	grace    time.Duration
 	ring     *ring
@@ -209,7 +221,11 @@ type proc struct {
 	exitCh chan ExitStatus
 }
 
-func (p *proc) Port() int      { return p.port }
+func (p *proc) Port() int { return p.port }
+
+// APIKey is instance.Keyed: StartSpec.HealthKey, "" for llama and command
+// children.
+func (p *proc) APIKey() string { return p.key }
 func (p *proc) PID() int       { return p.cmd.Process.Pid }
 func (p *proc) Argv() []string { return append([]string(nil), p.argv...) }
 func (p *proc) LogFile() string {
@@ -241,6 +257,7 @@ func (p *proc) wait() {
 			p.reaped = true
 		}()
 		p.status.Err = errors.New("internal error while reaping the child")
+		p.afterExit()
 		if p.untrack != nil {
 			p.untrack()
 		}
@@ -254,6 +271,7 @@ func (p *proc) wait() {
 		close(p.exitCh)
 	}()
 	err := p.cmd.Wait()
+	p.afterExit()
 	var requested bool
 	func() {
 		p.mu.Lock()
@@ -292,6 +310,13 @@ func (p *proc) wait() {
 	published = true
 	p.exitCh <- st
 	close(p.exitCh)
+}
+
+// afterExit runs StartSpec.AfterExit once.
+func (p *proc) afterExit() {
+	if p.after != nil {
+		p.afterRun.Do(p.after)
+	}
 }
 
 // Stop implements Child.
@@ -337,6 +362,9 @@ func (p *proc) WaitHealthy(ctx context.Context) error {
 		default:
 		}
 		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil); err == nil {
+			if p.key != "" {
+				req.Header.Set("Authorization", "Bearer "+p.key)
+			}
 			if resp, err := client.Do(req); err == nil {
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()

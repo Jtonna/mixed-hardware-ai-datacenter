@@ -29,6 +29,7 @@ loaded, every endpoint answers 503 `{"error":{"message":"Loading model",...}}`.
 | `FAKELLAMA_START_LOG` | File to which one JSON line is appended per start: time, pid, mode (`serve` or `list-devices`), full `argv`, and every `FAKELLAMA_*` and `LLAMA_ARG_*` env var, plus `CUDA_VISIBLE_DEVICES` when set (even empty). |
 | `FAKELLAMA_LOAD_DELAY` | Duration (e.g. `500ms`) before `/health` turns 200. Default 0. |
 | `FAKELLAMA_NEVER_HEALTHY` | Non-empty: stay in "loading" forever. |
+| `FAKELLAMA_HEALTH_KEY` | Non-empty: the health routes answer 401 unless the request has `Authorization: Bearer <value>`. |
 | `FAKELLAMA_EXIT_CODE` | Exit with this code, after `FAKELLAMA_EXIT_AFTER` (default 0s), printing a line on stderr. Simulates a load failure. |
 | `FAKELLAMA_EXIT_AFTER` | Delay for the above. |
 | `FAKELLAMA_DEVICES` | `--list-devices` list as `NAME:totalMiB:freeMiB,...`, or `none`. Default: `RPC<i>` per `--rpc` endpoint plus `CUDA0`. |

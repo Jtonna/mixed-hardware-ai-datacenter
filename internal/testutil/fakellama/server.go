@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 	"sync/atomic"
@@ -77,6 +78,10 @@ func (s *server) modelName() string {
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
+	if k := os.Getenv("FAKELLAMA_HEALTH_KEY"); k != "" && r.Header.Get("Authorization") != "Bearer "+k {
+		writeJSON(w, 401, map[string]any{"error": "no key"})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"status": "ok"})
 }
 

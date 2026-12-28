@@ -53,6 +53,19 @@ type StartSpec struct {
 	// a LogDir; they are not used otherwise.
 	Profile    string
 	InstanceID uint64
+	// BuildEnv, when set, is called after Build with the same port and its
+	// entries are set after Env's (a script role's env may name {port}).
+	// nil for llama and command children.
+	BuildEnv func(port int) ([]string, error)
+	// HealthKey, when set, is sent as "Authorization: Bearer <key>" on the
+	// health polls, and the child reports it as its APIKey (Keyed), so
+	// requests to it carry it too. "" for llama and command children: their
+	// polls and requests are unchanged.
+	HealthKey string
+	// AfterExit, when set, is called once the child's process has ended
+	// (reaped), before its exit is reported; a script role's launch removes
+	// its key file there. nil for llama and command children.
+	AfterExit func()
 }
 
 // StopMode selects how Stop ends a child.

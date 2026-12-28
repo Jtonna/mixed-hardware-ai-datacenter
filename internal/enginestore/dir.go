@@ -495,6 +495,15 @@ func (d *Dir) Open(ref Ref, platform, path string) (io.ReadCloser, File, error) 
 	return fh, f, nil
 }
 
+func (d *Dir) ProgramPath(ref Ref, platform, path string) (string, string, error) {
+	fh, f, err := d.Open(ref, platform, path)
+	if err != nil {
+		return "", "", err
+	}
+	fh.Close()
+	return diskPath(d.pkgRoot(ref), "program", platform, f.Path), filepath.Join(d.pkgRoot(ref), platform), nil
+}
+
 func (d *Dir) ToolPath(ref Ref, platform, name string) (string, error) {
 	pkg, ok := d.Get(ref)
 	if !ok {

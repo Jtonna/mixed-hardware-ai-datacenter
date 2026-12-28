@@ -225,7 +225,7 @@ func (t *tool) build(args map[string]any) (restReq, error) {
 
 const (
 	cfgNote = " Configuration changes are audited and can be rolled back with rollback_config."
-	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs; node_overrides: an object of node id to override; engine_settings: an object of engine to an object of key to value; recovery and fleet: an object). Sent as the request body."
+	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs; node_overrides: an object of node id to override; recovery and fleet: an object). Sent as the request body."
 )
 
 // zoneAction is a tool for POST /api/zone-actions/<action> (one route per
@@ -377,8 +377,6 @@ func allTools() []*tool {
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/no-auto-nodes", BodyArg: "value"},
 		{Name: "set_node_overrides", Desc: "Replace the per-node overrides (address, port and similar for nodes the fleet reports incompletely)." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/node-overrides", BodyArg: "value"},
-		{Name: "set_engine_settings", Desc: "Replace engine_settings: per engine, keys to plain values (string, number or boolean) that the engine's profile scripts read with engine_settings(name). Potluck checks the shape only. A change makes waiting script plans that read them run again." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/engine-settings", BodyArg: "value"},
 		{Name: "set_recovery_settings", Desc: "Replace the worker-health and recovery-request settings. Not used with membership agents." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/recovery", BodyArg: "value"},
 		{Name: "set_fleet_settings", Desc: "Replace the fleet-manager connection settings. Not used with membership agents (the scheduler's own node name is the local_node setting)." + cfgNote,

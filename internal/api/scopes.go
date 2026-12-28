@@ -117,7 +117,7 @@ var routeScopes = map[string]access.Scope{
 
 	// settings: configuration, profiles, benchmark definitions, scores
 	"PATCH /api/config/fleet": access.Settings, "PATCH /api/config/recovery": access.Settings, "PATCH /api/config/settings": access.Settings,
-	"PUT /api/config/fleet": access.Settings, "PUT /api/config/node-overrides": access.Settings, "PUT /api/config/engine-settings": access.Settings, "PUT /api/config/recovery": access.Settings,
+	"PUT /api/config/fleet": access.Settings, "PUT /api/config/node-overrides": access.Settings, "PUT /api/config/recovery": access.Settings,
 	"PUT /api/config/tiers": access.Settings, "POST /api/config/import": access.Settings, "POST /api/config/profiles": access.Settings,
 	"PUT /api/config/profiles/{id...}": access.Settings, "DELETE /api/config/profiles/{id...}": access.Settings,
 	"POST /api/config/profiles/{rest...}":     access.Settings, // {id}/promote and {id}/demote: a profile edit

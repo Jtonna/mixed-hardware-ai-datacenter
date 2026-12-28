@@ -128,8 +128,15 @@
 //	    {<engine>: {<key>: <value>}}) as a frozen dict in key order, empty
 //	    when there are none. Values are strings, bools, ints (a whole
 //	    number, however it was written) and floats. The core never
-//	    interprets them; a change of an engine's settings makes a waiting
-//	    request's plan run again when the script read them.
+//	    interprets them. They change by configuration import only.
+//	    Staleness: a change of an engine's settings makes a waiting
+//	    request's plan run again when the script read them (and any run
+//	    still under way), but it does NOT mark a loaded instance stale and
+//	    does NOT reload it; the instance keeps the plan it was launched
+//	    with, the same as a kind llama instance after a change of the
+//	    defaults settings (scheduler reconfig.go staleProfile compares the
+//	    profile only). To apply new settings to a loaded model, unload it
+//	    and load it again.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.

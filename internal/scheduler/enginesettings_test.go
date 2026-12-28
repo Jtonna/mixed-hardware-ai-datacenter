@@ -1,33 +1,48 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"maps"
 	"strings"
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // R3: engine_settings reach the script (engine_settings(name)), and a
-// change of an engine's settings while a request waits makes a plan that
-// read them run again, the same as a profile edit does (applyConfig,
+// change of an engine's settings (by an import) while a request waits
+// makes a plan that read them run again, the same as a profile edit does (applyConfig,
 // settingsChanged). A loaded instance is not marked stale by it, the same
 // as for any other setting (staleProfile compares the profile only).
 
-// setEngineSettings applies a new configuration snapshot whose
-// engine_settings of engine e are kv (nil: none).
-func (h *harness) setEngineSettings(e string, kv map[string]any) {
+// setEngineSettings applies what an import of a document whose
+// engine_settings.<e> is the JSON object js gives the scheduler (cfgsvc
+// Import, then Apply of the snapshot config.Build makes of the stored
+// document): the document is decoded from JSON as an import body is,
+// built, and its engine_settings applied as a new snapshot.
+func (h *harness) setEngineSettings(e string, js string) {
 	h.t.Helper()
-	nc := *h.cfg
-	nc.EngineSettings = map[string]map[string]any{}
+	doc := config.NewDocument()
 	for k, v := range h.cfg.EngineSettings {
-		nc.EngineSettings[k] = maps.Clone(v)
+		doc.EngineSettings[k] = maps.Clone(v)
 	}
-	if kv == nil {
-		delete(nc.EngineSettings, e)
-	} else {
-		nc.EngineSettings[e] = kv
+	var kv map[string]any
+	if err := json.Unmarshal([]byte(js), &kv); err != nil {
+		h.t.Fatalf("%v", err)
 	}
+	doc.EngineSettings[e] = kv
+	b, _ := json.Marshal(doc)
+	parsed, err := config.ParseDocument(b)
+	if err != nil {
+		h.t.Fatalf("%v", err)
+	}
+	built, err := config.Build(parsed, config.Bootstrap{ModelsDir: "/m"}, config.Options{FileExists: func(string) bool { return true }})
+	if err != nil {
+		h.t.Fatalf("%v", err)
+	}
+	nc := *h.cfg
+	nc.EngineSettings = built.EngineSettings
 	h.cfg = &nc
 	h.step(evConfig{cfg: &nc})
 }
@@ -67,7 +82,7 @@ func TestScriptReplan_EngineSettingsChange(t *testing.T) {
 		h.viewChanged()
 		h.holdScripts = true
 		h.request("s")
-		h.setEngineSettings("fake", map[string]any{"dev": int64(1800)})
+		h.setEngineSettings("fake", `{"dev": 1800}`)
 		h.viewChanged()
 		if len(h.heldScripts) != 2 {
 			t.Fatalf("runs %d, want the script run again", len(h.heldScripts))
@@ -101,7 +116,7 @@ func TestScriptReplan_EngineSettingsChange(t *testing.T) {
 		if r == nil || r.plan == nil || r.plan.Roles[0].Needs.DeviceMiB != 2000 {
 			t.Fatalf("no cached plan: %+v", r)
 		}
-		h.setEngineSettings("fake", map[string]any{"dev": int64(1800)})
+		h.setEngineSettings("fake", `{"dev": 1800}`)
 		if r2 := h.entry("s").script; r2 == r || r2 != nil && r2.plan != nil && r2.plan.Roles[0].Needs.DeviceMiB != 1800 {
 			t.Fatal("the cached plan survived a change of the settings it read")
 		}
@@ -124,12 +139,12 @@ func TestScriptReplan_EngineSettingsChange(t *testing.T) {
 		if r == nil || r.plan == nil {
 			t.Fatal("no cached plan")
 		}
-		h.setEngineSettings("other", map[string]any{"x": true})
+		h.setEngineSettings("other", `{"x": true}`)
 		if h.entry("s").script != r {
 			t.Fatal("a change of an engine the plan did not read dropped it")
 		}
 		// none and empty are the same: engine_settings returns {} for both
-		h.setEngineSettings("fake", map[string]any{})
+		h.setEngineSettings("fake", `{}`)
 		if h.entry("s").script != r {
 			t.Fatal("an empty settings map counted as a change")
 		}
@@ -140,7 +155,7 @@ func TestScriptReplan_EngineSettingsChange(t *testing.T) {
 		h.viewChanged()
 		h.holdScripts = true
 		h.request("s")
-		h.setEngineSettings("other", map[string]any{"x": true})
+		h.setEngineSettings("other", `{"x": true}`)
 		h.viewChanged()
 		if len(h.heldScripts) != 2 {
 			t.Fatalf("runs %d, want 2", len(h.heldScripts))
@@ -160,7 +175,7 @@ func TestScriptEngineSettings_LoadedInstanceNotStale(t *testing.T) {
 	if in == nil || in.script == nil {
 		t.Fatal("not loaded")
 	}
-	h.setEngineSettings("fake", map[string]any{"dev": int64(1800)})
+	h.setEngineSettings("fake", `{"dev": 1800}`)
 	if h.c.staleProfile(h.c.insts["s"]) {
 		t.Fatal("an engine settings change marked the loaded instance stale")
 	}

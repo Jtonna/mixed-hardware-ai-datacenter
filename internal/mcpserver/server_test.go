@@ -350,7 +350,6 @@ var expected = map[string]struct {
 	"set_exclude_nodes":     {`{"value":["ps5-1"]}`, "PUT", "/api/config/exclude-nodes", "", `["ps5-1"]`, nil},
 	"set_no_auto_nodes":     {`{"value":["laptop-1"]}`, "PUT", "/api/config/no-auto-nodes", "", `["laptop-1"]`, nil},
 	"set_node_overrides":    {`{"value":{"x":{"ip":"1.2.3.4"}}}`, "PUT", "/api/config/node-overrides", "", `{"x":{"ip":"1.2.3.4"}}`, nil},
-	"set_engine_settings":   {`{"value":{"llama":{"cache_ram_mib":0}}}`, "PUT", "/api/config/engine-settings", "", `{"llama":{"cache_ram_mib":0}}`, nil},
 	"set_recovery_settings": {`{"value":{"enabled":true}}`, "PUT", "/api/config/recovery", "", `{"enabled":true}`, nil},
 	"set_fleet_settings":    {`{"value":{"url":"u"},"dry_run":true}`, "PUT", "/api/config/fleet", "dry_run=1", `{"url":"u"}`, nil},
 	"rollback_config":       {`{"revision":3,"if_revision":9}`, "POST", "/api/config/revisions/3/rollback", "", "", map[string]string{"If-Match": "9"}},

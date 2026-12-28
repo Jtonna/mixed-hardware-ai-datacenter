@@ -242,9 +242,17 @@ engine_settings:
 ```
 
 - **Shape only.** An engine name is spelled as in the engine store; a key is a lower-case letter then lower-case letters, digits or `_` (at most 64 characters, 64 keys per engine); a value is a string (one line, at most 1024 bytes), a number or a boolean. Lists, objects and `null` are refused. Potluck never reads a key: what it means is up to the scripts.
-- **Like any setting.** It lives in the stored configuration: every change is a revision with an audit entry per engine (section `engine_settings`), shows in `GET /api/config`, the export and the import, and rolls back with the rest. `GET /api/config/engine-settings` reads it; `PUT /api/config/engine-settings` (the `settings` permission, or the MCP `set_engine_settings`) replaces the whole section, as `{"engine_settings": {...}, "comment": "..."}` or the bare map.
+- **Read here, changed by import.** It lives in the stored configuration and shows in `GET /api/config`, `GET /api/config/engine-settings` (read-only: there is no route that writes it alone) and the export. To change it, export the configuration, edit its `engine_settings`, and import it back with the export's revision in `If-Match`, so a change made meanwhile is not overwritten (the import needs the `settings` permission). Every import that changes it is a revision with one audit entry per engine whose settings changed (section `engine_settings`, action `import`), and it rolls back with the rest. A bad shape is refused at import and nothing is written.
+
+  ```sh
+  curl -s $H/api/config/export > cfg.json
+  rev=$(jq .revision cfg.json)
+  jq '.engine_settings.llama = {"ctx_checkpoints": 32, "host_no_mmap": true}' cfg.json > new.json
+  curl -s -X POST "$H/api/config/import?replace=1" -H "If-Match: $rev" \
+       -H "X-Comment: llama settings for the twins" -d @new.json
+  ```
 - **In a script.** `engine_settings("<engine>")` returns that engine's settings as a frozen dict in key order, `{}` when there are none. A whole number is an `int` however it was written, other numbers are `float`s. A library loaded with `load()` can call it too.
-- **A change.** A waiting request's plan that read the changed engine's settings is dropped and the script runs again with the new ones, as after a profile edit; a run still under way when any engine's settings change is run again too (what it will read is not known yet). A loaded instance is not marked stale and keeps its plan until its next load, the same as a `kind: llama` instance after a change of the `defaults` settings it was launched with.
+- **A change re-runs waiting plans only.** A waiting request's plan that read the changed engine's settings is dropped and the script runs again with the new ones, as after a profile edit; a run still under way when any engine's settings change is run again too (what it will read is not known yet). A model that is already loaded is **not** marked stale and is **not** reloaded: it keeps running with the plan it was launched with. This is the same as for a `kind: llama` instance when the `defaults` settings change today (the stale mark compares the profile only). To apply new settings to a loaded model, unload it (`POST /api/unload`) and load it again.
 
 ## Seeing it
 

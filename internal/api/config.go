@@ -45,8 +45,8 @@ func (s *Server) configRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/config/no-auto-nodes", s.cfgNoAutoPut)
 	m.HandleFunc("GET /api/config/node-overrides", s.cfgSectionGet("node_overrides"))
 	m.HandleFunc("PUT /api/config/node-overrides", s.cfgOverridesPut)
+	// engine_settings is read-only here; it changes by POST /api/config/import
 	m.HandleFunc("GET /api/config/engine-settings", s.cfgSectionGet("engine_settings"))
-	m.HandleFunc("PUT /api/config/engine-settings", s.cfgEngineSettingsPut)
 	m.HandleFunc("GET /api/config/recovery", s.cfgSectionGet("recovery"))
 	m.HandleFunc("PUT /api/config/recovery", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.ReplaceRecovery }))
 	m.HandleFunc("PATCH /api/config/recovery", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.PatchRecovery }))
@@ -333,7 +333,7 @@ func listBody(w http.ResponseWriter, r *http.Request, key string, into any) (com
 			_ = json.Unmarshal(c, &comment)
 		}
 		inner, has := m[key]
-		if !has && (key == "node_overrides" || key == "engine_settings") { // a bare map is accepted too
+		if !has && key == "node_overrides" { // a bare map of node to override is accepted too
 			delete(m, "comment")
 			inner, has = json.RawMessage(nil), true
 			inner, _ = json.Marshal(m)
@@ -436,30 +436,6 @@ func (s *Server) cfgOverridesPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := sv.SetNodeOverrides(r.Context(), o, m)
-	if err != nil {
-		s.cfgErr(w, err)
-		return
-	}
-	s.respondWrite(w, http.StatusOK, res, nil)
-}
-
-// cfgEngineSettingsPut replaces engine_settings: {"engine_settings": {<engine>:
-// {<key>: <scalar>}}, "comment": "..."} or the bare map.
-func (s *Server) cfgEngineSettingsPut(w http.ResponseWriter, r *http.Request) {
-	sv := s.svc(w)
-	if sv == nil {
-		return
-	}
-	var m map[string]map[string]any
-	comment, ok := listBody(w, r, "engine_settings", &m)
-	if !ok {
-		return
-	}
-	o, ok := s.writeOpts(w, r, comment)
-	if !ok {
-		return
-	}
-	res, err := sv.SetEngineSettings(r.Context(), o, m)
 	if err != nil {
 		s.cfgErr(w, err)
 		return

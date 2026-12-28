@@ -138,8 +138,9 @@ option copied from Go. Put each of the seven `CL` keys
 `ctx_checkpoints_device`, `host_no_mmap`, `worker_model_dir`,
 `host_device_first`; the values are those of the settings of the same
 names in `GET /api/config/settings`, with the same types) under
-`engine_settings.llama` with `PUT /api/config/engine-settings` (or the MCP
-`set_engine_settings`). Then replace the profile's script with the
+`engine_settings.llama`: export the configuration, add the section, import
+it back with `If-Match` ([script-profiles.md](../../../docs/script-profiles.md#engine-settings)
+shows the commands). Then replace the profile's script with the
 committed `single.star`, whose `CL` is the defaults: the plan stays byte
 for byte the same (`single_settings_test.go` shows it for every profile and
 settings variant). The `ready_timeout_s` option becomes optional: drop it
@@ -147,7 +148,8 @@ to get Go's formula from the node's link speed, or keep it to go on using
 the copied figure. Until the script is replaced, the old copy keeps its own
 `CL` and the section changes nothing for it; `single_golden_test.go` pins
 the plans of the committed script, as it was before engine settings, for
-the fixtures.
+the fixtures. A twin that is loaded keeps its old plan: unload and load it
+to start it with the new script and settings.
 - **The pin decides the library and the programs.** For a twin that pins
   build B (`engines: {llama: B}`), `load("@llama//llama.star", ...)` reads
   B's library and `engine("llama")` returns B, whichever build is active.

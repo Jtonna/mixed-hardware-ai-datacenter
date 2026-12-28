@@ -2,12 +2,14 @@ package api
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
+	"strings"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
 // Removing an engine's last build (DELETE /api/engines/{engine}/{build} when
@@ -21,16 +23,18 @@ import (
 //     onto its package; before this route allowed the active build to go,
 //     the active build rule kept it, and this rule keeps it the same;
 //   - any profile, of any kind and stage (test profiles too), whose engines
-//     field names the engine with another build (a pin of this build is a
-//     use of the build, which the scheduler names);
-//   - any kind: script profile whose script names the engine: an unpinned
-//     load("@<engine>//...") or engine("<engine>") resolves the engine's
-//     active build, so the profile would lose it. The script is read as
-//     text: the engine's name as a quoted string, or after "@" in a load.
-//     A name the script computes is not seen here; such a script is a use
-//     while it runs (engineUses: "script running"), and once the engine is
-//     gone its next load fails with "no engine".
+//     field pins the engine to another build (a pin of this build is a use
+//     of the build, which the scheduler names);
+//   - any kind: script profile whose script names the engine with a
+//     literal: load("@<engine>//...") or engine("<engine>", ...)
+//     (script.EngineMentions, read from the syntax tree: comments and data
+//     strings are not mentions). Not seen: a name the script computes, and
+//     an engine a library of another engine names. Such a script is a use
+//     while it runs (engineUses: "script running"); once the engine is gone
+//     its next plan fails with "engine: no engine ..." or, for a load,
+//     "no engine ...".
 //
+// Each reason names the profile and its stage and says what to change.
 // lastBuildUses is that list for the configuration at hand.
 func lastBuildUses(cfgProfiles map[string]*core.Profile, ref enginestore.Ref) []string {
 	var out []string
@@ -42,30 +46,36 @@ func lastBuildUses(cfgProfiles map[string]*core.Profile, ref enginestore.Ref) []
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	mention := scriptNamesEngine(ref.Engine)
 	for _, name := range names {
 		p := cfgProfiles[name]
 		if p == nil {
 			continue
 		}
-		// a pin of this very build is a use of the build already (the
-		// scheduler's EngineUses: "pinned by its engines field")
+		stage, _ := config.EffectiveStage(p)
+		who := fmt.Sprintf("profile %s (stage %s)", name, stage)
 		if b, ok := p.Engines[ref.Engine]; ok {
 			if b != ref.Build {
-				out = append(out, fmt.Sprintf("profile %s (its engines field names engine %s, build %s)", name, ref.Engine, b))
+				out = append(out, fmt.Sprintf("%s: its engines field pins engine %s to build %s; remove %s from its engines field, or delete the profile", who, ref.Engine, b, ref.Engine))
 			}
 			continue
 		}
-		if p.Kind == core.KindScript && mention.MatchString(p.Script) {
-			out = append(out, fmt.Sprintf("profile %s (its script names engine %s, which reads the engine's active build)", name, ref.Engine))
+		if p.Kind != core.KindScript {
+			continue
+		}
+		ms, err := script.EngineMentions(p.Script)
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s: its script cannot be read (%v), so it may name engine %s; fix or delete the profile", who, err, ref.Engine))
+			continue
+		}
+		var at []string
+		for _, m := range ms {
+			if m.Engine == ref.Engine {
+				at = append(at, fmt.Sprintf("line %d: %s", m.Line, m.Call))
+			}
+		}
+		if len(at) > 0 {
+			out = append(out, fmt.Sprintf("%s: its script names engine %s at %s; change or remove those lines, or delete the profile", who, ref.Engine, strings.Join(at, ", ")))
 		}
 	}
 	return out
-}
-
-// scriptNamesEngine matches a script text that names the engine: "name",
-// 'name' or @name followed by "/" or ":".
-func scriptNamesEngine(name string) *regexp.Regexp {
-	q := regexp.QuoteMeta(name)
-	return regexp.MustCompile(`["']` + q + `["']|@` + q + `[/:]`)
 }

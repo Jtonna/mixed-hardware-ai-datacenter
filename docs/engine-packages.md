@@ -133,11 +133,16 @@ Since the engine itself goes, it is refused (409, every reason in `reasons`) whi
 | Use | Reason in the answer |
 |---|---|
 | An engine the registry knows (`engine.Lookup`, the check that decides which engines a non-script profile may name; today `llama` and `generic`): a profile can name it without a script, and the built-in kinds move onto its package. Before this, the active-build rule kept it; this rule keeps it the same. | `engine <engine> is a registered engine (profiles may name it without a script): its last build is not removed through the API` |
-| A profile, of any kind or stage (test profiles too), whose `engines` field names the engine with another build | `profile <name> (its engines field names engine <engine>, build <build>)` |
-| A `kind: script` profile whose script names the engine: an unpinned `load("@<engine>//...")` or `engine("<engine>")` reads the engine's active build | `profile <name> (its script names engine <engine>, which reads the engine's active build)` |
+| A profile, of any kind or stage (test profiles too), whose `engines` field pins the engine to another build | `profile <name> (stage <stage>): its engines field pins engine <engine> to build <build>; remove <engine> from its engines field, or delete the profile` |
+| A `kind: script` profile whose script names the engine with a literal: `load("@<engine>//<file>.star")` or `engine("<engine>", ...)` | `profile <name> (stage <stage>): its script names engine <engine> at line 2: load("@<engine>//split.star"), line 6: engine("<engine>"); change or remove those lines, or delete the profile` |
 | A configuration write between the two reads of the uses (below) | `the configuration changed while the engine's last build was being removed (revision R, now R2); try again`, with `Retry-After: 5` |
 
-**How the script check works.** The script is read as text: the engine's name in quotes, or after `@` in a load. A script that computes the name is not seen there. Such a script is a use while it runs (`script running`), and after the removal its next load fails with "no engine".
+**How the script check works.** The script is read from its syntax tree, with the same Starlark dialect that runs it (`script.EngineMentions`). Two things count: every `load` of `@<engine>//...`, and every call `engine("<engine>", ...)` whose name is a string literal (positional or `name=`). A comment or a string that is only data is not a mention, and neither is another engine whose name starts the same (`@<engine>ray//`). Two misses remain:
+
+- **A name the script computes,** for example `engine(N)` with `N` a variable or `"gam" + "ma"`.
+- **An engine named only by a library of another engine** that the profile loads.
+
+Both are caught only at run time. Such a script is a use while it runs (`script running`). Once the engine is gone, its next plan fails with the script error `engine: no engine "<engine>" (or it has no active build)`, or for a load `no engine "<engine>"`. Either way the load is refused before anything is sent to a node.
 
 **Atomic.** The uses are read under the store's import lock, so no import or removal runs at the same time and "last build" cannot change. The configuration is read as the configuration service has **committed** it, which is before the scheduler applies a write, and at one revision. The reads happen twice:
 

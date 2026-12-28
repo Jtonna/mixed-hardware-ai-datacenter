@@ -39,23 +39,36 @@ func TestEngineDelete_LastBuild(t *testing.T) {
 			t.Fatalf("activate %s: %d %v", eng, st, m)
 		}
 	}
-	refused := func(what, want string) {
+	// refused: a 409 with a reason containing want, Retry-After only when
+	// every reason passes by itself, and the build still active
+	refused := func(what, want, retryAfter string) []any {
 		t.Helper()
-		st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
-		if st != 409 || !strings.Contains(engToJSON(m["reasons"]), want) {
-			t.Fatalf("%s: %d %v, want a reason %q", what, st, m, want)
+		req, _ := http.NewRequest("DELETE", e.front.URL+"/api/engines/gamma/v1", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(body(t, resp)), &m)
+		if resp.StatusCode != 409 || !strings.Contains(engToJSON(m["reasons"]), want) {
+			t.Fatalf("%s: %d %v, want a reason %q", what, resp.StatusCode, m, want)
+		}
+		if got := resp.Header.Get("Retry-After"); got != retryAfter {
+			t.Fatalf("%s: Retry-After %q, want %q", what, got, retryAfter)
 		}
 		if _, ok := d.Active("gamma"); !ok {
 			t.Fatalf("%s: the refused removal changed the active build", what)
 		}
+		r, _ := m["reasons"].([]any)
+		return r
 	}
 	holders = []string{"node n1 (holds the set)"}
-	refused("a node holds the set", "node n1 (holds the set)")
+	refused("a node holds the set", "node n1 (holds the set)", "")
 	holders = nil
 	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v1", Profile: "sd-a", What: "instance loaded"}}
-	refused("an instance", "profile sd-a (instance loaded)")
+	refused("an instance", "profile sd-a (instance loaded)", "")
 	uses = []scheduler.EngineUse{{Profile: "sd-b", What: "script running", Unknown: true}}
-	refused("a script running", "profile sd-b (its script is running")
+	refused("a script running", "profile sd-b (its script is running", "5")
 	uses = nil
 
 	profile := func(id string, fields map[string]any) {
@@ -72,17 +85,32 @@ func TestEngineDelete_LastBuild(t *testing.T) {
 		}
 	}
 	src := "def plan(req, fleet):\n    fail(\"x\")\n"
+	// each message says which profile, its stage, and what to change; a
+	// profile refusal does not pass by itself, so no Retry-After, also
+	// beside a running script
 	profile("pin-other", map[string]any{"id": "pin-other", "kind": "script", "script": src, "engines": map[string]string{"gamma": "v9"}})
-	refused("a pin of another build", "profile pin-other (its engines field names engine gamma, build v9)")
+	refused("a pin of another build", "profile pin-other (stage production): its engines field pins engine gamma to build v9; remove gamma from its engines field, or delete the profile", "")
+	uses = []scheduler.EngineUse{{Profile: "sd-b", What: "script running", Unknown: true}}
+	refused("a pin beside a running script", "profile pin-other (stage production)", "")
+	uses = nil
 	drop("pin-other")
 	profile("twin", map[string]any{"id": "twin", "kind": "script", "script": "load(\"@gamma//split.star\", \"x\")\n" + src})
-	refused("an unpinned load of the engine", "profile twin (its script names engine gamma")
+	refused("an unpinned load of the engine", `profile twin (stage production): its script names engine gamma at line 1: load(\"@gamma//split.star\"); change or remove those lines, or delete the profile`, "")
 	drop("twin")
-	profile("probe", map[string]any{"id": "probe", "kind": "script", "stage": "test", "script": "def plan(req, fleet):\n    e = engine('gamma')\n    fail(\"x\")\n"})
-	refused("a test profile's engine() call", "profile probe (its script names engine gamma")
+	profile("probe", map[string]any{"id": "probe", "kind": "script", "stage": "test", "script": "def plan(req, fleet):\n    e = engine('gamma')\n    b = engine('gamma', build='v1')\n    fail(\"x\")\n"})
+	refused("a test profile's engine() calls", `profile probe (stage test): its script names engine gamma at line 2: engine(\"gamma\"), line 3: engine(\"gamma\", build=\"v1\")`, "")
 	drop("probe")
-	// another engine's name in a script is not a use of this one
-	profile("elsewhere", map[string]any{"id": "elsewhere", "kind": "script", "script": "def plan(req, fleet):\n    e = engine('gammaray')\n    fail(\"gamma/v1\")\n"})
+	// a pin of this very build is one reason (the scheduler's), not two
+	profile("pinself", map[string]any{"id": "pinself", "kind": "script", "script": src, "engines": map[string]string{"gamma": "v1"}})
+	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v1", Profile: "pinself", What: "pinned by its engines field"}}
+	if rs := refused("a pin of this build", "profile pinself (pinned by its engines field)", ""); len(rs) != 1 {
+		t.Fatalf("a pin of this build: reasons %v, want one", rs)
+	}
+	uses = nil
+	drop("pinself")
+	// not a mention of gamma: another engine with the same prefix, a
+	// comment, a string that is only data
+	profile("elsewhere", map[string]any{"id": "elsewhere", "kind": "script", "script": "# old: load(\"@gamma//x.star\", \"y\")\nload(\"@gammaray//x.star\", \"y\")\nROLE = \"gamma\"\ndef plan(req, fleet):\n    e = engine('gammaray')\n    fail(\"gamma/v1\" + ROLE)\n"})
 
 	// nothing uses gamma any more: the build and the engine go
 	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)

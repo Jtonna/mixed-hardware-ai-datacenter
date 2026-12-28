@@ -292,6 +292,7 @@ func New(cfg *config.Config, sched *scheduler.Scheduler, o Options) *Server {
 // (agents.go) and may do only what its key allows (scopes.go); a request
 // without one is the default user.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	closeAfterPassThrough(w, r) // before anything can write (fullduplex.go)
 	r = r.WithContext(audit.WithDefaultUser(r.Context(), s.defaultUser()))
 	if r, ok := s.identify(w, r); ok && s.authorize(w, r) {
 		// a write may change what the status shows: look now, not at the

@@ -84,6 +84,11 @@ type Node struct {
 	GPUs             []agentproto.GPU    `json:"gpus,omitempty"`    // default: one integrated AMD GPU; with cuda one NVIDIA GPU
 	Capabilities     *[]string           `json:"capabilities,omitempty"`
 	WatchdogFloorMiB int64               `json:"watchdog_floor_mib,omitempty"` // default 1000
+	// ModelSource "push" (with --accept-generic): the node has no model
+	// source, so a generic launch that names a model file (files,
+	// {file:<rel>} or {models}) is refused file_outside_sources, as the
+	// real agent of a push node refuses it. Default: a reachable share.
+	ModelSource string `json:"model_source,omitempty"`
 
 	// HeadlineTempC is the temperature its stats report (stats contract
 	// 4.6); default 50, mirrored by --from-status.
@@ -315,6 +320,7 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 			}
 			front = fr
 			fr.launchLog = o.LaunchLog
+			fr.pushOnly = n.ModelSource == agentproto.ModelSourcePush
 			if o.RunPrograms {
 				fr.runPrograms, fr.potluck, fr.platform, fr.cache = true, base, nodePlatform, nodeCache
 			}

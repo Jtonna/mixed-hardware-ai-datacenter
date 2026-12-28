@@ -52,6 +52,10 @@ func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 		e := engine.For(p)
 		o := instance.OptionsFromConfig(cfg)
 		prof, cl := profDict(p), clDict(cfg)
+		// the scheduler's models folder is the launcher's, never the script's
+		// (server_args passes MODELS): the Go path's models_dir here
+		ll.ModelsDir = cfg.ModelsDir
+		ll.FilePath = func(rel string) (string, bool) { return filepath.Join(cfg.ModelsDir, rel), true }
 		for _, pc := range placements() {
 			pl := pc.Placement
 			w := c.String() + " | " + pc.Name

@@ -757,8 +757,13 @@ def server_args(prof, pl, cl):
     as a script role (fleet.local(), R4): build_args after the program,
     with its --host and --port as {bind} and {port} (127.0.0.1 and a port
     of the scheduler's child range there), and child_env as the role's env.
-    The local launcher renders exactly the Go path's argv and env from them
-    (server_render_test.go)."""
+    The model file is MODELS + "/" + the profile's model: the local launcher
+    fills {models} with the scheduler's own models folder, which a script
+    cannot read (no fact or route gives it), so cl's models_dir is not used
+    here. The local launcher renders exactly the Go path's argv and env from
+    them (server_render_test.go)."""
+    cl = dict(cl)
+    cl["models_dir"] = MODELS
     args, _, err = llama_args(prof, pl, cl)
     if err:
         return (None, None, err)

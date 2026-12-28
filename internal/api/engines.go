@@ -15,8 +15,10 @@ import (
 // Engine packages (docs/engine-packages.md). The store itself is
 // Options.Engines; nil answers 503 on every route.
 //
-//	GET  /api/engines                                              what the store holds and which build is active
+//	GET  /api/engines[?tag=T]                                      what the store holds and which build is active
 //	POST /api/engines/{engine}/active                              {"build": "..."} makes a build active
+//	GET  /api/engines/{engine}/{build}                             one build: files, digests, labels, pins (enginebuild.go)
+//	PATCH /api/engines/{engine}/{build}                            its tags and note (enginebuild.go)
 //	GET  /api/pool/engines/{engine}/{build}/manifest               what an agent needs to fetch a build
 //	GET  /api/pool/engines/{engine}/{build}/files/{platform}/{path...}  one verified file
 
@@ -36,6 +38,7 @@ func (s *Server) engineRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/engines/{engine}/active", s.handleEngineActive)
 	m.HandleFunc("GET /api/pool/engines/{engine}/{build}/manifest", s.agentEngineManifest)
 	m.HandleFunc("GET /api/pool/engines/{engine}/{build}/files/{platform}/{path...}", s.agentEngineFile)
+	s.engineBuildRoutes(m) // one build: read, labels (enginebuild.go)
 }
 
 func (s *Server) enginesOn(w http.ResponseWriter) bool {
@@ -54,6 +57,14 @@ type engineBuildView struct {
 	Image     string   `json:"image,omitempty"`
 	Tools     []string `json:"tools,omitempty"`
 	Lib       []string `json:"lib,omitempty"`
+	// Digest is the build's content digest (enginestore.BuildDigest);
+	// PlatformDigests each platform's (enginestore.PlatformDigest).
+	Digest          string            `json:"digest"`
+	PlatformDigests map[string]string `json:"platform_digests"`
+	// Tags and Note are labels for people (enginestore.Labels): nothing
+	// resolves a build from them.
+	Tags []string `json:"tags"`
+	Note string   `json:"note,omitempty"`
 }
 
 type engineView struct {
@@ -76,8 +87,17 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.opts.Engines
+	tag := r.URL.Query().Get("tag")
+	if tag != "" && !enginestore.ValidTag(tag) {
+		apiErr(w, http.StatusBadRequest, "tag=%q is not a valid tag (1 to 32 of a-z 0-9 . _ -, starting with a letter or digit)", tag)
+		return
+	}
 	engines := []engineView{}
 	for _, p := range st.List() { // sorted by engine, then build
+		labels := s.engineLabels(p.Ref)
+		if tag != "" && !labels.HasTag(tag) {
+			continue
+		}
 		if len(engines) == 0 || engines[len(engines)-1].Engine != p.Engine {
 			v := engineView{Engine: p.Engine, Builds: []engineBuildView{}}
 			if a, ok := st.Active(p.Engine); ok {
@@ -87,7 +107,8 @@ func (s *Server) handleEngines(w http.ResponseWriter, r *http.Request) {
 		}
 		v := &engines[len(engines)-1]
 		bv := engineBuildView{Build: p.Build, Runtime: p.Runtime, Active: v.Active == p.Build, Platforms: sortedPlatforms(p.Platforms),
-			Image: p.Image, Tools: sortedPlatforms(p.Tools)}
+			Image: p.Image, Tools: sortedPlatforms(p.Tools), Digest: enginestore.BuildDigest(p), PlatformDigests: enginestore.PlatformDigests(p),
+			Tags: labels.Tags, Note: labels.Note}
 		for _, name := range sortedPlatforms(p.Lib) {
 			bv.Lib = append(bv.Lib, name)
 		}
@@ -119,7 +140,7 @@ func (s *Server) handleEngineActive(w http.ResponseWriter, r *http.Request) {
 	ref := enginestore.Ref{Engine: r.PathValue("engine"), Build: build}
 	var before any
 	if a, ok := s.opts.Engines.Active(ref.Engine); ok {
-		before = map[string]string{"build": a.Build}
+		before = map[string]string{"build": a.Build, "digest": s.engineDigest(a)}
 	}
 	if err := s.opts.Engines.SetActive(ref); err != nil {
 		if errors.Is(err, enginestore.ErrNotFound) {
@@ -129,7 +150,8 @@ func (s *Server) handleEngineActive(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusInternalServerError, "the active build could not be saved: %v", err)
 		return
 	}
-	id := s.recordAuditWith(r, comment, audit.ActionUpdate, SectionEngines, "engine:"+ref.Engine, before, map[string]string{"build": ref.Build})
+	id := s.recordAuditWith(r, comment, audit.ActionUpdate, SectionEngines, "engine:"+ref.Engine, before,
+		map[string]string{"build": ref.Build, "digest": s.engineDigest(ref)})
 	s.announce(r, SectionEngines, ref.Engine, id)
 	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "active": ref.Build})
 }

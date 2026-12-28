@@ -106,7 +106,7 @@ What runs where:
 - **On the node:** the helper's program from the engine set, started by the agent like any role: the agent's user, its runner (OOM score, watchdog floor, a lease that ends the launch if the scheduler goes away), a port from the engine range.
   - No `expect_mib`/`expect_ram_mib`: the agent makes no fit check.
   - `files` is empty: nothing is loaded.
-  - A helper has no needs, does not serve, names no model file, gets no key and names no other address. All of these are refused when the script runs.
+  - A helper has no needs, does not serve, names no model file and not MODELS, has no `files=`, gets no key and names no other address. All of these are refused when the script runs.
 - **On the scheduler machine:** the tool, in the probe sandbox above.
 - **Order:** the helpers are stopped, and their end waited for, before the answer counts.
 

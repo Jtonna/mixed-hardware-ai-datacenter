@@ -125,3 +125,20 @@ def plan(req, fleet):
 		t.Fatalf("%+v %v reqs %d probes %d", p, err, len(ah.reqs), ah.probes)
 	}
 }
+
+// Review M4: a helper loads no model. MODELS (the models folder) in its
+// args or env and a role(files=) of its own are refused like {file:}.
+func TestProbeAsync_HelperRefusesModelsAndFiles(t *testing.T) {
+	for name, tc := range map[string]struct{ src, want string }{
+		"models arg":    {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", args = ["-m", MODELS + "/big.gguf"])], wait = False)`, "names the models folder"},
+		"models env":    {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", env = {"M": MODELS})], wait = False)`, "names the models folder"},
+		"files":         {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", files = [files.path("models/qwen.gguf")])], wait = False)`, "gets no model files"},
+		"files, empty":  {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", files = [])], wait = False)`, "gets no model files"},
+	} {
+		h := &asyncHost{fakeHost: newHost()}
+		_, err := runScript(t, h, "def plan(req, fleet):\n    e = engine(\"llama\")\n    "+tc.src+"\n    fail(\"ran\")\n")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || len(h.reqs) != 0 {
+			t.Errorf("%s: %v (host asked %d times), want %q", name, err, len(h.reqs), tc.want)
+		}
+	}
+}

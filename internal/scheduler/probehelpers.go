@@ -511,6 +511,14 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 		if !ok || !slices.Contains(f.Capabilities, agentproto.CapGenericLaunch) {
 			return fmt.Sprintf("helper %s: node %s does not take generic launches", name, c.nodeName(id))
 		}
+		// the helper memory rule: a helper states no needs, so on a node
+		// whose device memory is its system memory it goes only where the
+		// free figures leave room above the watchdog floor
+		if n.SharedMemory {
+			if dev, _ := c.scriptRoom(id, n, f, roomNow); dev <= 0 {
+				return fmt.Sprintf("helper %s: node %s has no free memory above its watchdog floor", name, c.nodeName(id))
+			}
+		}
 		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {
 			e := c.entries[pname]
 			// a pending plan is never launched (checkPlan): it keeps no node

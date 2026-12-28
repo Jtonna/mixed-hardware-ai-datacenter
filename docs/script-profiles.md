@@ -117,6 +117,7 @@ Which nodes:
   - not the scheduler's own machine;
   - taking generic launches;
   - not cooling down after a helper failure;
+  - on a node whose device memory is its system memory, with free memory above its watchdog floor (a helper states no needs);
   - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched).
   
   Otherwise the probe stays pending, with the reason.

@@ -78,3 +78,22 @@ func TestHelpers_NeverWhereAProjectionProbeRuns(t *testing.T) {
 		t.Fatalf("%q", why)
 	}
 }
+
+// The helper memory rule (llama-r6b-design.md): a helper on a shared-memory
+// node whose free figures leave nothing above its watchdog floor is
+// refused; the job does not start there to be refused by the agent.
+func TestHelpers_SharedMemoryNodeAtItsFloorRefused(t *testing.T) {
+	for _, free := range []int{100, 9000} {
+		h, _ := scriptHarness(t)
+		h.view.modify("a", func(n *core.Node) { n.SharedMemory, n.FreeMiB = true, free })
+		h.viewChanged()
+		h.step(helperWantedOn("k", "s1", "a"))
+		refused := len(h.helperRuns) == 0
+		if refused != (free == 100) {
+			t.Fatalf("free %d: refused=%v %v", free, refused, h.helperHeld)
+		}
+		if refused && !strings.Contains(h.lastHeld(), "watchdog floor") {
+			t.Fatalf("free %d: %q", free, h.lastHeld())
+		}
+	}
+}

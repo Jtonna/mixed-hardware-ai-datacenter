@@ -125,11 +125,14 @@ func TestForwardDerivesMissingRates(t *testing.T) {
 			t.Errorf("mapping %v: the engine's rates must win: %+v", u != nil, rr)
 		}
 	}
-	// one rate reported, the other derived
-	onlyDecode, _ := wiremap.ParseUsage(map[string][]string{wiremap.DecodeTPS: {"/timings/predicted_per_second"}})
-	if rr := forwardWith(t, reported, Options{Usage: onlyDecode, DeriveRates: true}); rr.Derived != (DerivedRates{Prefill: true}) ||
-		rr.TokensPerSecond != 77.5 || rr.PromptPerSecond <= 0 || rr.PromptPerSecond == 4321.5 {
-		t.Errorf("decode reported, prefill derived: %+v", rr)
+	// one rate reported: nothing is derived (only an answer with counts
+	// and no rate at all gets derived rates)
+	for _, m := range []map[string][]string{{wiremap.DecodeTPS: {"/timings/predicted_per_second"}}, {wiremap.PrefillTPS: {"/timings/prompt_per_second"}}} {
+		u, _ := wiremap.ParseUsage(m)
+		rr := forwardWith(t, reported, Options{Usage: u, DeriveRates: true})
+		if rr.Derived != (DerivedRates{}) || (rr.TokensPerSecond != 77.5 && rr.TokensPerSecond != -1) || (rr.PromptPerSecond != 4321.5 && rr.PromptPerSecond != -1) {
+			t.Errorf("one rate reported (%v): %+v", m, rr)
+		}
 	}
 }
 

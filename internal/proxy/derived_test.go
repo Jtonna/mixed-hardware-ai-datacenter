@@ -52,6 +52,10 @@ type derivedVsReported struct {
 	prefill, decode               float64 // derived; 0: not derived
 	reportedPrefill, reportedDec  float64
 	firstMS, decodeMS, prefillSpn float64
+	// the alternatives the release review asked to weigh: decode as
+	// completion / (ended - first), prefill as every prompt token, cached
+	// ones included, over (first - sent); 0 where the floors leave none
+	altDecode, altPrefill float64
 }
 
 // replayTimed runs the proxy's first-token scan over a recorded stream at
@@ -88,6 +92,12 @@ func replayTimed(t *testing.T, s timedStream) derivedVsReported {
 	if !first.IsZero() {
 		d.firstMS, d.decodeMS = float64(first.Sub(sent).Microseconds())/1000, float64(last.Sub(first).Microseconds())/1000
 	}
+	if d.decode > 0 {
+		d.altDecode = float64(f.TokensOut) / last.Sub(first).Seconds()
+	}
+	if !first.IsZero() && first.Sub(sent) >= MinPrefillSpan && f.TokensIn > 0 {
+		d.altPrefill = float64(f.TokensIn) / first.Sub(sent).Seconds()
+	}
 	return d
 }
 
@@ -109,7 +119,9 @@ func TestDerivedRatesAgainstLlamaServer(t *testing.T) {
 		t.Fatalf("%d recorded streams", len(ss))
 	}
 	var long, short []float64 // decode: derived / reported - 1
-	var prefillRatio []float64
+	var altLong, altShort []float64
+	byTokens := map[string][]float64{} // decode error by answer length
+	var prefillRatio, altPrefillRatio []float64
 	var lines []string
 	noDecode, noPrefill := 0, 0
 	for _, s := range ss {
@@ -134,10 +146,27 @@ func TestDerivedRatesAgainstLlamaServer(t *testing.T) {
 			line += " (not derived)"
 		case d.out > longStream:
 			long = append(long, d.decode/d.reportedDec-1)
+			altLong = append(altLong, d.altDecode/d.reportedDec-1)
 			line += fmt.Sprintf(" %+.1f%%", 100*(d.decode/d.reportedDec-1))
 		default:
 			short = append(short, d.decode/d.reportedDec-1)
+			altShort = append(altShort, d.altDecode/d.reportedDec-1)
 			line += fmt.Sprintf(" %+.1f%% (short)", 100*(d.decode/d.reportedDec-1))
+		}
+		if d.decode > 0 {
+			b := "33 and more"
+			switch {
+			case d.out <= 8:
+				b = "2 to 8"
+			case d.out <= 16:
+				b = "9 to 16"
+			case d.out <= 32:
+				b = "17 to 32"
+			}
+			byTokens[b] = append(byTokens[b], d.decode/d.reportedDec-1)
+		}
+		if d.altPrefill > 0 && d.reportedPrefill > 0 {
+			altPrefillRatio = append(altPrefillRatio, d.altPrefill/d.reportedPrefill)
 		}
 		if d.prefill == 0 {
 			noPrefill++
@@ -157,6 +186,12 @@ func TestDerivedRatesAgainstLlamaServer(t *testing.T) {
 	t.Logf("decode, shorter streams with a rate (%d): %s", len(short), dist(short))
 	t.Logf("decode not derived: %d streams (fewer than %d tokens or a span under %s)", noDecode, MinDecodeTokens, MinDecodeInterval)
 	t.Logf("prefill derived/reported (%d): %s; not derived: %d", len(prefillRatio), distRatio(prefillRatio), noPrefill)
+	for _, b := range []string{"2 to 8", "9 to 16", "17 to 32", "33 and more"} {
+		t.Logf("decode by answer length, %s tokens (%d): %s", b, len(byTokens[b]), dist(byTokens[b]))
+	}
+	t.Logf("alternative decode completion/(ended-first), streams over %d tokens (%d): %s", longStream, len(altLong), dist(altLong))
+	t.Logf("alternative decode completion/(ended-first), shorter streams (%d): %s", len(altShort), dist(altShort))
+	t.Logf("alternative prefill prompt/(first-sent), cached tokens counted as read, over reported (%d): %s", len(altPrefillRatio), distRatio(altPrefillRatio))
 	if len(long) < 20 {
 		t.Fatalf("only %d long streams", len(long))
 	}

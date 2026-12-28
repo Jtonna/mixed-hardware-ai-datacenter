@@ -88,11 +88,10 @@ type Live struct {
 	// stands in for the first token (a stream of no recognised shape).
 	firstDataNS atomic.Int64
 	fromData    atomic.Bool
-	// sentNS is when the request went to the model server; lastNS the
-	// last read of the answer (derived.go).
-	sentNS, lastNS atomic.Int64
-	chunks         atomic.Int64 // SSE data events seen (about one per output token)
-	prefill        atomic.Pointer[prefill]
+	// sentNS is when the request went to the model server (derived.go).
+	sentNS  atomic.Int64
+	chunks  atomic.Int64 // SSE data events seen (about one per output token)
+	prefill atomic.Pointer[prefill]
 }
 
 // prefill is what the stream said about the prompt so far.
@@ -426,7 +425,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
 		res.FirstData = o.Live.FirstTokenIsFirstData()
 		if o.DeriveRates && res.Stream && res.Reason() == "" && res.Status < 400 {
-			deriveRates(&res, o.Live)
+			deriveRates(&res, o.Live, time.Now())
 		}
 	}()
 	rp.ServeHTTP(sw, r)
@@ -629,7 +628,6 @@ func (b *watchBody) emitCut(p []byte) (int, error) {
 // events (prompt_progress, sent while the prompt is read) are not counted
 // as tokens.
 func (b *watchBody) watchLive(p []byte) {
-	b.live.lastNS.Store(time.Now().UnixNano())
 	if !b.sse {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return

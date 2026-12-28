@@ -4,30 +4,33 @@ import "time"
 
 // Derived rates: an engine that reports token counts but no rates (most
 // OpenAI-style servers) still gets decode and prefill tok/s in the request
-// log, from the proxy's own timing of the stream. A rate the engine
-// reported always wins; these fill only what it left out, and only when
-// the caller asks (Options.DeriveRates, for profiles that are not
-// kind: llama). They are marked as derived all the way to the request log.
+// log, from the proxy's own timing of the stream (release review of the
+// derived-rates change; docs/script-profiles.md, "Derived rates"). Only
+// when the caller asks (Options.DeriveRates: script profiles, never kind
+// llama), and only when the answer reported token counts and no rate at
+// all: a rate the engine reported is never overwritten, and an answer
+// with one rate gets no other. They are marked as derived all the way to
+// the request log.
 //
-//   - Decode: the tokens after the first one, over the time from the first
-//     token to the last read of the stream: (tokens_out - 1) / (last -
-//     first). The first token closes the prompt; the other tokens_out - 1
-//     each took one decode step in that interval. tokens_out is the
-//     engine's own count, so reasoning tokens are in it as the engine
-//     counts them (OpenAI's completion_tokens includes them).
-//   - Prefill: the prompt tokens the engine read (tokens_in minus the
-//     reused ones it reported), over the time from sending the request to
-//     the first token. Only when the engine reports the reused (cached)
-//     count, 0 included: without it a prompt served from the cache would
-//     count as read, and the rate could be many times too high. That
-//     interval also holds the network, the engine's queue and the first
-//     token's own step, so the rate is a lower bound; on a short prompt
-//     those dominate, and the interval floor leaves it out.
+//   - Decode: (completion_tokens - 1) / (ended_at - first_token_at). The
+//     first token arrives at first_token_at, so the interval covers the
+//     tokens after it. ended_at is when the stream ended (the proxy's
+//     end of the forward). completion_tokens is the engine's own count,
+//     reasoning tokens included as it counts them (OpenAI's
+//     completion_tokens includes them).
+//   - Prefill: (prompt_tokens - cached_tokens) / (first_token_at -
+//     sent_at), sent_at being when the request went to the model server.
+//     The cached tokens are not read, so they are taken out; a prefill
+//     rate is derived only when the engine reports that count (0
+//     included): without it a prompt served from the cache would count as
+//     read, and the rate would be many times too high (the differential:
+//     derived_test.go). The interval also holds the network, the engine's
+//     queue and the first token's own step: the rate is a lower bound.
 //
-// Neither is derived for a JSON answer (it has no first-token time apart
-// from its end), for an answer that failed or was cut, below
-// MinDecodeTokens, or over an interval below its floor: a tiny interval
-// gives a rate that is mostly noise.
+// Neither is derived for a JSON answer (its only time is its end), for an
+// answer that failed or was cut, below MinDecodeTokens, or over an
+// interval below its floor: a tiny interval gives a rate that is mostly
+// noise, so nothing is stored.
 
 // Floors below which no rate is derived.
 const (
@@ -42,9 +45,10 @@ type DerivedRates struct {
 	Prefill, Decode bool
 }
 
-// deriveRates fills res's missing rates from live's timing.
-func deriveRates(res *Result, live *Live) {
-	if live == nil {
+// deriveRates fills res's rates from live's timing, ended being the
+// stream's end, when the answer reported counts and no rate.
+func deriveRates(res *Result, live *Live, ended time.Time) {
+	if live == nil || res.PromptPerSecond >= 0 || res.TokensPerSecond >= 0 {
 		return
 	}
 	at := func(ns int64) time.Time {
@@ -54,31 +58,30 @@ func deriveRates(res *Result, live *Live) {
 		return time.Unix(0, ns)
 	}
 	prefill, decode := DeriveRates(res.InputTokens, res.CachedTokens, res.OutputTokens,
-		at(live.sentNS.Load()), at(live.firstNS.Load()), at(live.lastNS.Load()))
-	if res.PromptPerSecond < 0 && prefill > 0 {
+		at(live.sentNS.Load()), at(live.firstNS.Load()), ended)
+	if prefill > 0 {
 		res.PromptPerSecond, res.Derived.Prefill = prefill, true
 	}
-	if res.TokensPerSecond < 0 && decode > 0 {
+	if decode > 0 {
 		res.TokensPerSecond, res.Derived.Decode = decode, true
 	}
 }
 
 // DeriveRates is the rule above on its own: the prompt tokens (every one),
-// the reused ones (below 0: not reported, so no prefill rate) and the
-// output tokens, the time
-// the request was sent, the first token's time and the last read's. A
-// rate that cannot be derived is 0.
-func DeriveRates(in, reused, out int, sent, first, last time.Time) (prefillTPS, decodeTPS float64) {
+// the cached ones (below 0: not reported, so no prefill rate), the
+// completion tokens, sent_at, first_token_at and ended_at. A rate that
+// cannot be derived is 0.
+func DeriveRates(prompt, cached, completion int, sent, first, ended time.Time) (prefillTPS, decodeTPS float64) {
 	if first.IsZero() {
 		return 0, 0
 	}
-	if out >= MinDecodeTokens && !last.IsZero() {
-		if d := last.Sub(first); d >= MinDecodeInterval {
-			decodeTPS = float64(out-1) / d.Seconds()
+	if completion >= MinDecodeTokens && !ended.IsZero() {
+		if d := ended.Sub(first); d >= MinDecodeInterval {
+			decodeTPS = float64(completion-1) / d.Seconds()
 		}
 	}
-	read := in - reused
-	if in >= 0 && reused >= 0 && read >= MinPrefillTokens && !sent.IsZero() {
+	read := prompt - cached
+	if prompt >= 0 && cached >= 0 && read >= MinPrefillTokens && !sent.IsZero() {
 		if d := first.Sub(sent); d >= MinPrefillSpan {
 			prefillTPS = float64(read) / d.Seconds()
 		}

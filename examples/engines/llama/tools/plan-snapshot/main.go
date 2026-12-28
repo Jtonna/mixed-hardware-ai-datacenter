@@ -25,9 +25,12 @@ const usage = `plan-snapshot records what a scheduler decided its llama plans fr
   plan-snapshot --api http://HOST:PORT --out SNAPSHOT.json --mapping PRIVATE.json [--token-file FILE] [--models-root /models]
   plan-snapshot --check SNAPSHOT.json [--mapping PRIVATE.json]
 
-Recording reads GET /api/config/export, GET /api/status and, for every
-kind: llama profile, POST /api/plan (the plan check: it computes a plan and
-changes nothing). It refuses every other call, before it is sent.
+Recording reads GET /api/config/export, GET /api/status, for every
+kind: llama profile POST /api/plan (the plan check: it computes a plan and
+changes nothing), then GET /api/debug/plan-inputs when the scheduler has it
+(exact tier settings, held figures, last files, base needs; without it the
+snapshot lists them as missing). It refuses every other call, before it is
+sent.
 
 The snapshot is anonymized: nodes become node-a, node-b, ... (by priority,
 then id), addresses addr-N, MAC-like ids mac-N, URL hosts host-N, paths

@@ -16,8 +16,17 @@ import (
 
 // Allowed are the only calls a recording makes: reads, and the plan check
 // (POST /api/plan computes a plan and changes nothing). Anything else is
-// refused before it leaves the process.
-var Allowed = []string{"GET /api/config/export", "GET /api/status", "POST /api/plan"}
+// refused before it leaves the process. GET /api/debug/plan-inputs is read
+// when the scheduler has it; an older one answers 404 and the recording
+// goes on without it.
+var Allowed = []string{"GET /api/config/export", "GET /api/status", "POST /api/plan", PlanInputsPath}
+
+// PlanInputsPath is the read-only route with the figures no other read
+// shows (tier settings per node, held figures, last files, base needs).
+const PlanInputsPath = "GET /api/debug/plan-inputs"
+
+// errAbsent: the route is not there (or not readable with this key).
+var errAbsent = errors.New("not available")
 
 // ErrRefused is the error of a call outside Allowed.
 var ErrRefused = errors.New("refused: a recording only reads (" + strings.Join(Allowed, ", ") + ")")
@@ -45,14 +54,21 @@ type Recorder struct {
 	Tool       string // Source.Tool (default plan-snapshot)
 }
 
-// Missing are the inputs no allowed call returns today (R7.0 adds a
-// read-only route for them); a replay that does not reproduce names them.
+// Missing are the inputs a recording without GET /api/debug/plan-inputs
+// cannot read; a replay that does not reproduce names them.
 var Missing = []string{
 	"nodes.shared_memory: not in any GET",
 	"nodes.link_mbs and nodes.settle_ms: not in any GET",
 	"nodes.headroom_mib: derived as free_mib - live_budget_mib (exact only on an idle discrete node)",
 	"needs: the provider's base figure (the plan shows the effective need only)",
 	"held figures (steady split) and last files per node",
+	"agent facts (platform, devices, engine sets)",
+}
+
+// MissingWithInputs are the inputs a recording cannot read even with
+// GET /api/debug/plan-inputs.
+var MissingWithInputs = []string{
+	"held figures, last files and base needs: recorded, not yet fed to the replay (R7.7)",
 	"agent facts (platform, devices, engine sets)",
 }
 
@@ -95,6 +111,9 @@ func (r *Recorder) Record(ctx context.Context) (*Snapshot, *Mapping, error) {
 		if err != nil {
 			return err
 		}
+		if path == "/api/debug/plan-inputs" && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden) {
+			return fmt.Errorf("%s %s: %s: %w", method, path, resp.Status, errAbsent)
+		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("%s %s: %s: %.300s", method, path, resp.Status, b)
 		}
@@ -121,6 +140,15 @@ func (r *Recorder) Record(ctx context.Context) (*Snapshot, *Mapping, error) {
 		}
 		plans[name] = p
 	}
+	// after the plans: a plan check sizes the profile's base need
+	var in *planInputsView
+	var v planInputsView
+	switch err := call("GET", "/api/debug/plan-inputs", nil, &v); {
+	case err == nil:
+		in = &v
+	case !errors.Is(err, errAbsent):
+		return nil, nil, err
+	}
 
 	now := time.Now
 	if r.Now != nil {
@@ -134,9 +162,12 @@ func (r *Recorder) Record(ctx context.Context) (*Snapshot, *Mapping, error) {
 	if root == "" {
 		root = "/models"
 	}
-	snap, m := build(st, doc, plans, root)
+	snap, m := build(st, doc, plans, root, in)
 	snap.Source = Source{RecordedAt: now().UTC().Format(time.RFC3339), ConfigRevision: int64(rev), Tool: tool}
 	snap.Missing = append([]string{}, Missing...)
+	if in != nil {
+		snap.Missing = append([]string{}, MissingWithInputs...)
+	}
 	return snap, m, nil
 }
 
@@ -164,6 +195,26 @@ type statusView struct {
 	} `json:"view"`
 }
 
+// planInputsView is the part of GET /api/debug/plan-inputs a snapshot
+// reads.
+type planInputsView struct {
+	Nodes []struct {
+		ID           string  `json:"id"`
+		HeadroomMiB  int     `json:"headroom_mib"`
+		SharedMemory bool    `json:"shared_memory"`
+		LinkMBs      float64 `json:"link_mbs"`
+		SettleMS     int64   `json:"settle_ms"`
+		HeldMiB      *int    `json:"held_mib"`
+		LastFile     string  `json:"last_file"`
+	} `json:"nodes"`
+	Needs []struct {
+		Profile   string `json:"profile"`
+		BaseMiB   int    `json:"base_mib"`
+		Measured  bool   `json:"measured"`
+		DeviceMiB int    `json:"device_mib"`
+	} `json:"needs"`
+}
+
 // llamaProfiles are the document's kind: llama profiles, sorted.
 func llamaProfiles(doc map[string]any) []string {
 	ps, _ := doc["profiles"].(map[string]any)
@@ -179,7 +230,7 @@ func llamaProfiles(doc map[string]any) []string {
 }
 
 // build anonymizes what was read into a snapshot.
-func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot string) (*Snapshot, *Mapping) {
+func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot string, in *planInputsView) (*Snapshot, *Mapping) {
 	var raw []rawNode
 	for _, n := range st.View.Nodes {
 		raw = append(raw, rawNode{ID: n.ID, Hostname: n.Hostname, Addr: n.Addr, Priority: n.Priority})
@@ -190,6 +241,27 @@ func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot s
 		snap.Nodes = append(snap.Nodes, Node{ID: a.str(n.ID), Hostname: a.str(n.Hostname), Addr: a.str(n.Addr), Local: n.Local, Online: n.Online,
 			Priority: n.Priority, TotalMiB: n.TotalMiB, FreeMiB: n.FreeMiB, FreeAvgMiB: n.FreeAvgMiB,
 			HeadroomMiB: max(n.FreeMiB-n.LiveBudgetMiB, 0), Derived: []string{"headroom_mib"}})
+	}
+	if in != nil {
+		byID := map[string]int{}
+		for i, n := range snap.Nodes {
+			byID[n.ID] = i
+		}
+		for _, f := range in.Nodes {
+			i, ok := byID[a.str(f.ID)]
+			if !ok {
+				continue
+			}
+			n := &snap.Nodes[i]
+			n.HeadroomMiB, n.SharedMemory, n.LinkMBs, n.SettleMS, n.Derived = f.HeadroomMiB, f.SharedMemory, f.LinkMBs, f.SettleMS, nil
+			n.HeldMiB, n.LastFile = f.HeldMiB, a.str(f.LastFile)
+		}
+		for _, f := range in.Needs {
+			if snap.Needs == nil {
+				snap.Needs = map[string]BaseNeed{}
+			}
+			snap.Needs[a.str(f.Profile)] = BaseNeed{MiB: f.BaseMiB, Measured: f.Measured, DeviceMiB: f.DeviceMiB}
+		}
 	}
 	sort.SliceStable(snap.Nodes, func(i, j int) bool { return snap.Nodes[i].ID < snap.Nodes[j].ID })
 	cfg, _ := json.Marshal(a.value(doc))

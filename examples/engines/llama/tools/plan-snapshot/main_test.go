@@ -26,6 +26,8 @@ func fake(calls *[]string) http.Handler {
 			io.WriteString(w, export)
 		case "/api/plan":
 			io.WriteString(w, `{"model": "m", "action": "start", "placement": [{"id": "garage-box", "addr": "192.0.2.7:50052", "budget_mib": 6800}]}`)
+		default:
+			http.NotFound(w, r)
 		}
 	})
 }
@@ -41,7 +43,7 @@ func TestRecordThenCheck(t *testing.T) {
 	if code := run([]string{"--api", srv.URL, "--out", out, "--mapping", mp}, &so, &se); code != 0 {
 		t.Fatalf("record: %d %s", code, se.String())
 	}
-	if len(calls) != 3 {
+	if len(calls) != 4 { // the last, plan-inputs, is answered 404: an older scheduler
 		t.Fatalf("calls %v", calls)
 	}
 	b, _ := os.ReadFile(out)

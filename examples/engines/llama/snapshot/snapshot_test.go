@@ -22,7 +22,17 @@ type fakeAPI struct {
 	mu    sync.Mutex
 	calls []string
 	token string
+	// inputs: the scheduler has GET /api/debug/plan-inputs
+	inputs bool
 }
+
+const fakePlanInputs = `{"placement_tolerance_mib": 128, "truncated": false,
+ "nodes": [
+  {"id": "console-attic", "hostname": "console-attic", "headroom_mib": 900, "shared_memory": true, "link_mbs": 11, "settle_ms": 3000,
+   "live_budget_mib": 12700, "plan_budget_mib": 15100, "held_mib": 12650, "last_file": "/models/qwen3-32b-q4.gguf", "free": true},
+  {"id": "kitchen-box", "hostname": "kitchen-box", "headroom_mib": 200, "shared_memory": false, "link_mbs": 0, "settle_ms": 2000,
+   "live_budget_mib": 300, "plan_budget_mib": 7800, "held_mib": null, "last_file": "/home/someone/kitchen-box.gguf", "free": true}],
+ "needs": [{"profile": "qwen-console-attic", "base_mib": 19000, "measured": true, "device_mib": 0, "file_bytes": 1}]}`
 
 const fakeStatus = `{
  "instances": [], "queue": [],
@@ -58,6 +68,12 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, fakeStatus)
 	case "GET /api/config/export":
 		io.WriteString(w, fakeExport)
+	case "GET /api/debug/plan-inputs":
+		if !f.inputs {
+			http.Error(w, "no such path", http.StatusNotFound)
+			return
+		}
+		io.WriteString(w, fakePlanInputs)
 	case "POST /api/plan":
 		var req struct{ Model string }
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -86,7 +102,7 @@ func TestRecordReadsOnlyAndAnonymizes(t *testing.T) {
 	s, m := record(t, f)
 	// only the allowed calls, one plan per llama profile (kind command and
 	// script are not llama)
-	want := []string{"GET /api/config/export", "GET /api/status", "POST /api/plan", "POST /api/plan"}
+	want := []string{"GET /api/config/export", "GET /api/status", "POST /api/plan", "POST /api/plan", "GET /api/debug/plan-inputs"}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("calls %v, want %v", f.calls, want)
 	}
@@ -136,6 +152,40 @@ func TestRecordReadsOnlyAndAnonymizes(t *testing.T) {
 		if !strings.Contains(real, r) {
 			t.Errorf("mapping lacks %q: %v", r, m.Names)
 		}
+	}
+}
+
+// With GET /api/debug/plan-inputs the tier settings are exact (not
+// derived), held figures, last files and base needs are recorded, all
+// anonymized; without it (404 above) they are listed as missing.
+func TestRecordReadsPlanInputsWhenPresent(t *testing.T) {
+	s, m := record(t, &fakeAPI{inputs: true})
+	b, _ := s.Encode()
+	if found, err := Check(b, m.Real()); err != nil || len(found) > 0 {
+		t.Fatalf("not clean: %v %v\n%s", err, found, b)
+	}
+	byHost := map[string]Node{}
+	for _, n := range s.Nodes {
+		byHost[n.ID] = n
+	}
+	attic, local := byHost["node-a"], byHost["node-d"]
+	if attic.HeadroomMiB != 900 || !attic.SharedMemory || attic.LinkMBs != 11 || attic.SettleMS != 3000 || len(attic.Derived) != 0 ||
+		attic.HeldMiB == nil || *attic.HeldMiB != 12650 || attic.LastFile != "/models/qwen3-32b-q4.gguf" {
+		t.Errorf("node-a %+v", attic)
+	}
+	if local.HeadroomMiB != 200 || local.HeldMiB != nil || strings.Contains(local.LastFile, "kitchen") || strings.Contains(local.LastFile, "/home/") {
+		t.Errorf("node-d %+v", local)
+	}
+	if nd, ok := s.Needs["qwen-node-a"]; !ok || nd.MiB != 19000 || !nd.Measured {
+		t.Errorf("needs %+v", s.Needs)
+	}
+	if strings.Join(s.Missing, "|") != strings.Join(MissingWithInputs, "|") {
+		t.Errorf("missing %v", s.Missing)
+	}
+
+	without, _ := record(t, &fakeAPI{})
+	if without.Needs != nil || strings.Join(without.Missing, "|") != strings.Join(Missing, "|") || len(without.Nodes[0].Derived) == 0 {
+		t.Errorf("without the route: needs %v missing %v node %+v", without.Needs, without.Missing, without.Nodes[0])
 	}
 }
 

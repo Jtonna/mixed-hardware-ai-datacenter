@@ -222,6 +222,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	}
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
 	d.seedStamps(pkg.Ref, stamps)
+	d.dropLabels(pkg.Ref) // a new build starts with none (labels.go)
 	d.put(pkg)
 	res.Created, res.Manifest = true, manifestSHA
 	fillLists(&res, pkg)

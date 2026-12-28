@@ -497,6 +497,7 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	}
 	d.removeStamp(ref)
 	d.forgetStamps(final)
+	d.dropLabels(ref)
 	removedActive = d.forgetRemoved(ref)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))

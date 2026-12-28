@@ -38,6 +38,8 @@ type Dir struct {
 	vmu      sync.Mutex
 	verified map[string]verifiedStamp // disk path -> what was last hashed
 
+	labelMu sync.Mutex // one label edit at a time (labels.go)
+
 	// smu guards the staging folders of imports under way (a rescan does
 	// not sweep them) and the builds being imported (archive.go claim).
 	smu    sync.Mutex

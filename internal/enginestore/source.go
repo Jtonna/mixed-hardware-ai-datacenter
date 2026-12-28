@@ -125,6 +125,7 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	// anyway is hashed again at the next open.
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
 	d.seedStamps(pkg.Ref, stamps)
+	d.dropLabels(pkg.Ref) // a new build starts with none (labels.go)
 	d.publish(pkg)
 	return pkg.Ref, nil
 }

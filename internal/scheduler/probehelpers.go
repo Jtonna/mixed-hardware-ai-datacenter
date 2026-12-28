@@ -655,9 +655,11 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
 	out, err := s.probes.probeWith(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, 0)
 	if err != nil {
-		exitMu.Lock()
-		gone := maps.Clone(exited)
-		exitMu.Unlock()
+		gone := func() map[core.NodeID]bool {
+			exitMu.Lock()
+			defer supervise.Unlocked("scheduler", exitMu.Unlock)
+			return maps.Clone(exited)
+		}()
 		for _, id := range slices.Sorted(maps.Keys(gone)) {
 			ev.failedNodes = append(ev.failedNodes, id) // the helper ended under the tool: its node is the cause
 		}

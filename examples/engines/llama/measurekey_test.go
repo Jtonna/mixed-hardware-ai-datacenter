@@ -3,6 +3,7 @@ package llama_test
 import (
 	"context"
 	"hash/fnv"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,11 +31,11 @@ func TestFNVMatchesGo(t *testing.T) {
 // measuringHost is the fake fleet with stored rows for measured().
 type measuringHost struct {
 	*scriptHost
-	rows map[string]string // key|node|engine|build -> row
+	rows map[string]string // key|node|engine|digest -> row
 }
 
-func (h *measuringHost) Measured(key, node, engine, build string) []byte {
-	if r, ok := h.rows[key+"|"+node+"|"+engine+"|"+build]; ok {
+func (h *measuringHost) Measured(key, node, engine, digest string) []byte {
+	if r, ok := h.rows[key+"|"+node+"|"+engine+"|"+digest]; ok {
 		return []byte(r)
 	}
 	return nil
@@ -70,14 +71,11 @@ func TestTwinMeasureKey(t *testing.T) {
 		if got[0] != got[1] || got[1] != got[2] {
 			t.Fatalf("%s: the key follows the profile's name: %v", c, got)
 		}
-		// the library's own key for the same settings is the twin's
-		// (single.star's CL and the test catalog's file size, 4096 MiB)
+		// two profiles of other settings never share a key (single.star's
+		// CL and the test catalog's file size, 4096 MiB)
 		prof := profDict(c.p)
 		one := map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}
 		text := callGo(t, g, th, "measure_key_text", prof, one, twinCL, int64(4096)).(string)
-		if lib := callGo(t, g, th, "measure_key", prof, one, twinCL, int64(4096)); lib != got[0] {
-			t.Fatalf("%s: library key %v, twin key %s", c, lib, got[0])
-		}
 		if prev, ok := keys[got[0]]; ok && prev != text {
 			t.Fatalf("two settings share key %s:\n%s\n--\n%s", got[0], prev, text)
 		}
@@ -115,7 +113,82 @@ func TestTwinMeasureKey(t *testing.T) {
 			t.Errorf("%s does not change the key %v", name, k0)
 		}
 	}
+	if k := callGo(t, g, th, "measure_key", base, map[string]any{}, map[string]any{}, int64(0), []any{"--no-warmup"}); k == k0 {
+		t.Error("the program's arguments do not change the key")
+	}
 }
+
+// Review M6: a twin re-pinned to a new build reads the rows of the old one
+// when the programs are the same bytes (the row is keyed by their digest,
+// not the build name) and the library gives the program the same
+// arguments; a library that changes the arguments starts a new key, and
+// other bytes are other rows.
+func TestTwinRepinKeepsWhatWasLearned(t *testing.T) {
+	p := twinProfile(t)
+	_, _, facts, _ := singleFleet()
+	src := singleScript(t, nil)
+	opts := singleOptions(p, 6000)
+	base := llamaEngine(t)
+	digests := map[string]string{}
+	for plat := range base.Platforms {
+		digests[plat] = "d1-" + plat
+	}
+	base.Digests = digests
+	build := func(name string, lib []byte, digest string) script.Engine {
+		e := base
+		e.Build = name
+		e.Lib = map[string][]byte{"llama.star": lib}
+		e.Digests = map[string]string{}
+		for plat := range base.Platforms {
+			e.Digests[plat] = digest + "-" + plat
+		}
+		return e
+	}
+	lib := base.Lib["llama.star"]
+	sameArgs := append(append([]byte{}, lib...), []byte("\n# a library-only release\n")...)
+	otherArgs := []byte(strings.Replace(string(lib), `args += ["--api-key-file", KEYFILE]`, `args += ["--api-key-file", KEYFILE, "--no-warmup"]`, 1))
+	if string(otherArgs) == string(lib) {
+		t.Fatal("the library changed: no --api-key-file line")
+	}
+	type read struct{ key, digest string }
+	run := func(e script.Engine) read {
+		t.Helper()
+		var got read
+		h := &recordingHost{scriptHost: &scriptHost{nodes: facts, eng: e}, saw: func(key, digest string) { got = read{key, digest} }}
+		o := maps.Clone(opts)
+		o["build"] = e.Build
+		if _, err := script.Run(context.Background(), src, script.Request{Profile: "twin", Options: o}, h, script.Limits{}); err != nil {
+			t.Fatalf("%s: %v", e.Build, err)
+		}
+		return got
+	}
+	old := run(build("b1", lib, "d1"))
+	if !strings.HasPrefix(old.digest, "files:d1-") {
+		t.Fatalf("the row is not keyed by the programs' digest: %+v", old)
+	}
+	if got := run(build("b1-lib7777777", sameArgs, "d1")); got != old {
+		t.Errorf("library-only re-pin reads %+v, want the old rows %+v", got, old)
+	}
+	if got := run(build("b1-lib8888888", otherArgs, "d1")); got.key == old.key || got.digest != old.digest {
+		t.Errorf("a library that changes the arguments reads %+v; want a new key, the same digest (old %+v)", got, old)
+	}
+	if got := run(build("b2", lib, "d2")); got.key != old.key || got.digest == old.digest {
+		t.Errorf("other programs read %+v; want the same key, another digest (old %+v)", got, old)
+	}
+}
+
+// recordingHost is the fake fleet, noting what measured() asked for.
+type recordingHost struct {
+	*scriptHost
+	saw func(key, digest string)
+}
+
+func (h *recordingHost) Measured(key, node, engine, digest string) []byte {
+	h.saw(key, digest)
+	return nil
+}
+
+var _ script.MeasureReader = (*recordingHost)(nil)
 
 // The twin plans with device_mib as the floor: a measured peak or logged
 // total above it raises the need, a kill raises it by a tenth, a lower
@@ -137,7 +210,7 @@ func TestTwinLearnedNeed(t *testing.T) {
 	if first.Roles[0].Needs.DeviceMiB != 6000 || !strings.Contains(first.ReduceArgs, `"buffers_mib":5000`) {
 		t.Fatalf("nothing measured: need %d, want the stated 6000; args %s", first.Roles[0].Needs.DeviceMiB, first.ReduceArgs)
 	}
-	id := first.MeasureKey + "|" + singleNode + "|llama|b1"
+	id := first.MeasureKey + "|" + singleNode + "|llama|build:b1"
 	marked := `{"v": 1, "self_check": {"marked": true, "in_force_mib": {"` + facts[0].ID + `": 5400}}}`
 	for _, c := range []struct {
 		name, src, row string
@@ -206,7 +279,7 @@ func TestTwinHostMemory(t *testing.T) {
 		}
 		rows := map[string]string{}
 		if c.row != "" {
-			rows[first.MeasureKey+"|"+singleNode+"|llama|b1"] = c.row
+			rows[first.MeasureKey+"|"+singleNode+"|llama|build:b1"] = c.row
 		}
 		pl, err := script.Run(context.Background(), c.src, script.Request{Profile: "twin", Options: opts}, &measuringHost{scriptHost: base, rows: rows}, script.Limits{})
 		if err != nil {

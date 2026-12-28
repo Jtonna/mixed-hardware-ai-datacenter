@@ -466,7 +466,8 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("role %s: needs must be mem(...), got %s", name, needsV.Type())
 	}
 	e := ev.e
-	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves}
+	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves,
+		Digest: e.DigestFor(n.f.Platform)}
 	if health != "" && (!strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n#")) {
 		return nil, invalidf("role %s: health must be a path starting with /, got %q", name, health)
 	}

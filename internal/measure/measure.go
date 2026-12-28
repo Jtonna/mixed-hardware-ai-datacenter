@@ -4,8 +4,11 @@
 // restart.
 //
 // A row is keyed by the plan's measure key (chosen by the script, or
-// "profile:<name>"), the node, the engine and its build: what one process
-// of that engine build took on that node. It holds the need the role
+// "profile:<name>"), the node, the engine and the digest of what the
+// process runs (the engine's files for the node's platform, or its
+// image): what one process of those bytes took on that node. Not the
+// build's name: a new build that differs only in its name or its script
+// library runs the same bytes and reads the same rows. It holds the need the role
 // stated, the highest memory the node gave up for it after it was ready,
 // what the script's log reducer made of its load log, and the last memory
 // kills. The package stores and reads rows; it knows no engine and decides
@@ -27,8 +30,8 @@ const (
 	// MaxReducedBytes is the largest reducer result a row keeps, as JSON.
 	MaxReducedBytes = 16 << 10
 	// MaxTextBytes bounds every text field of a row: the reducers' error
-	// texts, a kill's reason, and the names (key, node, engine, build,
-	// profile, role, node kind). Error texts and reasons are cut to it
+	// texts, a kill's reason, and the names (key, node, engine, digest,
+	// build, profile, role, node kind). Error texts and reasons are cut to it
 	// (Cut); a row with a longer text is refused (Check).
 	MaxTextBytes = 512
 	// MaxRowsPerKey and MaxRows bound the table; past them the rows
@@ -50,15 +53,17 @@ type DB interface {
 	Write(fn func(*sql.Tx) error) error
 }
 
-// ID names one row.
+// ID names one row. Digest is what the process runs (script.Engine
+// DigestFor): enginestore.PlatformDigest of the engine's files for the
+// node's platform, or the image digest of a container engine.
 type ID struct {
 	Key    string `json:"key"`
 	Node   string `json:"node"`
 	Engine string `json:"engine"`
-	Build  string `json:"build"`
+	Digest string `json:"digest"`
 }
 
-func (id ID) String() string { return id.Key + "|" + id.Node + "|" + id.Engine + "/" + id.Build }
+func (id ID) String() string { return id.Key + "|" + id.Node + "|" + id.Engine + "@" + id.Digest }
 
 // Need is a memory need in MiB.
 type Need struct {
@@ -85,6 +90,9 @@ type Row struct {
 	Role     string `json:"role"`
 	Serves   bool   `json:"serves"`
 	NodeKind string `json:"node_kind,omitempty"`
+	// Build is the name of the engine build that wrote the row last (for
+	// people: the row is keyed by Digest).
+	Build string `json:"build,omitempty"`
 
 	// Need is what the role stated at its last ready load; Loads counts
 	// the loads of this row that became ready.
@@ -107,9 +115,9 @@ type Row struct {
 	// nothing). CyclePeakAt is when it was set.
 	CyclePeakMiB int       `json:"cycle_peak_mib,omitempty"`
 	CyclePeakAt  time.Time `json:"cycle_peak_at,omitzero"`
-	// PeaksFromBuild names the build a row's peaks came from when the row
-	// was made for a new build (PeaksOnly).
-	PeaksFromBuild string `json:"peaks_from_build,omitempty"`
+	// PeaksFrom is the digest a row's peaks came from when the row was
+	// made for other bytes (PeaksOnly).
+	PeaksFrom string `json:"peaks_from,omitempty"`
 
 	// Reduced is the last result of the script's log reducer (a JSON
 	// object), ReduceError the last failure (the result before it stays).
@@ -146,12 +154,13 @@ func (r *Row) AddKill(k Kill) {
 }
 
 // PeaksOnly is a new row for id that keeps r's peaks and nothing else:
-// the start of a row for another build of r's key, node and engine. The
-// peaks carry over a build change as the scheduler's own do; the log
-// results and kills belong to r's build and start empty.
+// the start of a row for other bytes (a build whose programs differ) of
+// r's key, node and engine. The peaks carry over a build change as the
+// scheduler's own do; the log results and kills belong to r's bytes and
+// start empty.
 func (r Row) PeaksOnly(id ID) Row {
 	return Row{ID: id, PeakMiB: r.PeakMiB, LastPeakMiB: r.LastPeakMiB, PeakAt: r.PeakAt,
-		CyclePeakMiB: r.CyclePeakMiB, CyclePeakAt: r.CyclePeakAt, PeaksFromBuild: r.Build}
+		CyclePeakMiB: r.CyclePeakMiB, CyclePeakAt: r.CyclePeakAt, PeaksFrom: r.Digest}
 }
 
 // ScriptDoc is the row as a profile script reads it: a JSON object whose
@@ -178,6 +187,7 @@ func (r Row) ScriptDoc() []byte {
 		Key         string `json:"key"`
 		Node        string `json:"node"`
 		Engine      string `json:"engine"`
+		Digest      string `json:"digest"`
 		Build       string `json:"build"`
 		Profile     string `json:"profile"`
 		Role        string `json:"role"`
@@ -187,24 +197,24 @@ func (r Row) ScriptDoc() []byte {
 		PeakMiB     int    `json:"peak_mib"`
 		LastPeakMiB int    `json:"last_peak_mib"`
 		PeakAt      string `json:"peak_at"`
-		// the peak by the scheduler's rule, and the build peaks came from
-		CyclePeakMiB   int             `json:"cycle_peak_mib"`
-		CyclePeakAt    string          `json:"cycle_peak_at"`
-		PeaksFromBuild string          `json:"peaks_from_build"`
-		Reduced        json.RawMessage `json:"reduced"`
-		ReducedAt      string          `json:"reduced_at"`
-		ReduceError    string          `json:"reduce_error"`
-		Lines          int             `json:"lines"`
-		LinesDropped   int             `json:"lines_dropped"`
-		Kills          []kill          `json:"kills"`
+		// the peak by the scheduler's rule, and the digest peaks came from
+		CyclePeakMiB int             `json:"cycle_peak_mib"`
+		CyclePeakAt  string          `json:"cycle_peak_at"`
+		PeaksFrom    string          `json:"peaks_from"`
+		Reduced      json.RawMessage `json:"reduced"`
+		ReducedAt    string          `json:"reduced_at"`
+		ReduceError  string          `json:"reduce_error"`
+		Lines        int             `json:"lines"`
+		LinesDropped int             `json:"lines_dropped"`
+		Kills        []kill          `json:"kills"`
 		// the end reduction (on_end)
 		ReducedEnd      json.RawMessage `json:"reduced_end"`
 		ReducedEndAt    string          `json:"reduced_end_at"`
 		ReduceEndError  string          `json:"reduce_end_error"`
 		EndLines        int             `json:"end_lines"`
 		EndLinesDropped int             `json:"end_lines_dropped"`
-	}{r.Key, r.Node, r.Engine, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
-		r.CyclePeakMiB, stamp(r.CyclePeakAt), r.PeaksFromBuild,
+	}{r.Key, r.Node, r.Engine, r.Digest, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
+		r.CyclePeakMiB, stamp(r.CyclePeakAt), r.PeaksFrom,
 		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills,
 		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped}
 	b, err := json.Marshal(doc)
@@ -234,10 +244,10 @@ CREATE TABLE script_measurements (
   key        TEXT NOT NULL,
   node       TEXT NOT NULL,
   engine     TEXT NOT NULL,
-  build      TEXT NOT NULL,
+  digest     TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   doc        TEXT NOT NULL,
-  PRIMARY KEY (key, node, engine, build)
+  PRIMARY KEY (key, node, engine, digest)
 );
 CREATE INDEX script_measurements_updated ON script_measurements (updated_at);
 `)
@@ -295,8 +305,8 @@ func migrate(tx *sql.Tx) error {
 // Check says why r cannot be stored, or nil.
 func Check(r Row) error {
 	switch {
-	case r.Key == "" || r.Node == "" || r.Engine == "" || r.Build == "":
-		return fmt.Errorf("measurement %s: key, node, engine and build are required", r.ID)
+	case r.Key == "" || r.Node == "" || r.Engine == "" || r.Digest == "":
+		return fmt.Errorf("measurement %s: key, node, engine and digest are required", r.ID)
 	case len(r.Reduced) > MaxReducedBytes:
 		return fmt.Errorf("measurement %s: the reduced result is %d bytes, more than %d", r.ID, len(r.Reduced), MaxReducedBytes)
 	case len(r.Reduced) > 0 && !json.Valid(r.Reduced):
@@ -308,7 +318,7 @@ func Check(r Row) error {
 	case len(r.Kills) > MaxKills:
 		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
 	}
-	texts := []struct{ name, v string }{{"key", r.Key}, {"node", r.Node}, {"engine", r.Engine}, {"build", r.Build},
+	texts := []struct{ name, v string }{{"key", r.Key}, {"node", r.Node}, {"engine", r.Engine}, {"digest", r.Digest}, {"build", r.Build},
 		{"profile", r.Profile}, {"role", r.Role}, {"node_kind", r.NodeKind}, {"reduce_error", r.ReduceError}, {"reduce_end_error", r.ReduceEndError}}
 	for _, k := range r.Kills {
 		texts = append(texts, struct{ name, v string }{"kill reason", k.Reason})
@@ -350,9 +360,9 @@ func (s *Store) Put(r Row) error {
 		return err
 	}
 	return s.db.Write(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO script_measurements (key, node, engine, build, updated_at, doc) VALUES (?,?,?,?,?,?)
-			ON CONFLICT(key, node, engine, build) DO UPDATE SET updated_at = excluded.updated_at, doc = excluded.doc`,
-			r.Key, r.Node, r.Engine, r.Build, r.UpdatedAt.UnixMilli(), string(doc)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO script_measurements (key, node, engine, digest, updated_at, doc) VALUES (?,?,?,?,?,?)
+			ON CONFLICT(key, node, engine, digest) DO UPDATE SET updated_at = excluded.updated_at, doc = excluded.doc`,
+			r.Key, r.Node, r.Engine, r.Digest, r.UpdatedAt.UnixMilli(), string(doc)); err != nil {
 			return err
 		}
 		if err := s.prune(tx, `WHERE key = ?`, s.perKey, r.Key); err != nil {
@@ -374,10 +384,10 @@ func (s *Store) prune(tx *sql.Tx, where string, keep int, args ...any) error {
 	return err
 }
 
-// All returns every usable row, ordered by key, node, engine and build, and
+// All returns every usable row, ordered by key, node, engine and digest, and
 // the rows it skipped (left in place).
 func (s *Store) All() ([]Row, []Skipped, error) {
-	rows, err := s.db.DB().Query(`SELECT key, node, engine, build, doc FROM script_measurements ORDER BY key, node, engine, build`)
+	rows, err := s.db.DB().Query(`SELECT key, node, engine, digest, doc FROM script_measurements ORDER BY key, node, engine, digest`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -387,7 +397,7 @@ func (s *Store) All() ([]Row, []Skipped, error) {
 	for rows.Next() {
 		var id ID
 		var doc string
-		if err := rows.Scan(&id.Key, &id.Node, &id.Engine, &id.Build, &doc); err != nil {
+		if err := rows.Scan(&id.Key, &id.Node, &id.Engine, &id.Digest, &doc); err != nil {
 			return nil, nil, err
 		}
 		var r Row

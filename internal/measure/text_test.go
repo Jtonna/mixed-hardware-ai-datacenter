@@ -17,7 +17,7 @@ func TestTextsAreBounded(t *testing.T) {
 	if Cut("short") != "short" {
 		t.Fatal("cut a short text")
 	}
-	ok := Row{ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}}
+	ok := Row{ID: ID{Key: "k", Node: "n", Engine: "e", Digest: "b"}}
 	for name, mod := range map[string]func(*Row){
 		"reduce_error":     func(r *Row) { r.ReduceError = long },
 		"reduce_end_error": func(r *Row) { r.ReduceEndError = long },
@@ -29,6 +29,7 @@ func TestTextsAreBounded(t *testing.T) {
 		"node":             func(r *Row) { r.Node = long },
 		"engine":           func(r *Row) { r.Engine = long },
 		"build":            func(r *Row) { r.Build = long },
+		"digest":           func(r *Row) { r.Digest = long },
 	} {
 		r := ok
 		mod(&r)

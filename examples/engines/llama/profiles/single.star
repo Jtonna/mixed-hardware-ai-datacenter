@@ -70,7 +70,7 @@
 #
 # To change a twin, change its options. To change the cluster settings,
 # change CL below.
-load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_roles", "learned_need", "load_log_on_end",
+load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_args", "hosted_roles", "learned_need", "load_log_on_end",
      "load_log_on_ready", "log_placement", "measure_key", "peaks_in_use")
 
 # The load log is read at ready (llama.star Part 3). Its figures and the
@@ -197,7 +197,7 @@ def plan(req, fleet):
         fail("node %s holds %s; not evicting anything" % (n.name, n.held_by))
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     model = files.path(prof["model"])
-    key = measure_key(prof, pl, CL, model.size_mib)
+    key = measure_key(prof, pl, CL, model.size_mib, hosted_args(fleet, prof, CL, pl, model)[0])
 
     # device_mib with nothing measured; what was measured changes it as
     # the Go reservation changes

@@ -57,7 +57,7 @@ def plan(req, fleet):
     return plan([r], api = "chat", log_match = ["^x ="], measure_key = "fake-k")
 `
 
-var measuredID = measure.ID{Key: "fake-k", Node: "a", Engine: "fake", Build: "b1"}
+var measuredID = measure.ID{Key: "fake-k", Node: "a", Engine: "fake", Digest: "files:d1"}
 
 func measureHarness(t *testing.T) *harness {
 	h, _ := measureHarnessView(t)
@@ -233,7 +233,7 @@ func TestMeasure_ChangedRowMakesTheWaitingPlanOld(t *testing.T) {
 	}
 	n := len(h.heldScripts)
 	// an unrelated row changes nothing
-	h.c.putMeasure(measure.Row{ID: measure.ID{Key: "other", Node: "a", Engine: "fake", Build: "b1"}})
+	h.c.putMeasure(measure.Row{ID: measure.ID{Key: "other", Node: "a", Engine: "fake", Digest: "files:d1"}})
 	h.step(evTick{})
 	if len(h.heldScripts) != n {
 		t.Fatal("an unrelated row made the plan old")
@@ -318,7 +318,7 @@ def plan(req, fleet):
 	h.healthy("two")
 	h.release(h.granted(w))
 	for node, want := range map[string]int64{"a": 2000, "d": 1000} {
-		r := measuredRow(t, h, measure.ID{Key: "profile:two", Node: node, Engine: "fake", Build: "b1"})
+		r := measuredRow(t, h, measure.ID{Key: "profile:two", Node: node, Engine: "fake", Digest: "files:d1"})
 		if r.Need.DeviceMiB != want || r.Loads != 1 {
 			t.Fatalf("%s: %+v", node, r)
 		}
@@ -326,11 +326,11 @@ def plan(req, fleet):
 	// a kill of the worker goes into the worker's row
 	in := h.inst("two")
 	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Role: "w", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitWatchdog}}})
-	r := measuredRow(t, h, measure.ID{Key: "profile:two", Node: "d", Engine: "fake", Build: "b1"})
+	r := measuredRow(t, h, measure.ID{Key: "profile:two", Node: "d", Engine: "fake", Digest: "files:d1"})
 	if len(r.Kills) != 1 || r.Kills[0].Need.DeviceMiB != 1000 {
 		t.Fatalf("worker row %+v", r)
 	}
-	if r := measuredRow(t, h, measure.ID{Key: "profile:two", Node: "a", Engine: "fake", Build: "b1"}); len(r.Kills) != 0 {
+	if r := measuredRow(t, h, measure.ID{Key: "profile:two", Node: "a", Engine: "fake", Digest: "files:d1"}); len(r.Kills) != 0 {
 		t.Fatalf("serving row got the kill %+v", r)
 	}
 }

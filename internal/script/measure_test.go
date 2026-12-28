@@ -14,8 +14,8 @@ type measuringHost struct {
 	reads []string
 }
 
-func (h *measuringHost) Measured(key, node, engine, build string) []byte {
-	id := key + "|" + node + "|" + engine + "|" + build
+func (h *measuringHost) Measured(key, node, engine, digest string) []byte {
+	id := key + "|" + node + "|" + engine + "|" + digest
 	h.reads = append(h.reads, id)
 	if doc, ok := h.rows[id]; ok {
 		return []byte(doc)
@@ -38,7 +38,7 @@ def plan(req, fleet):
 
 func TestMeasured_RowAndNoRow(t *testing.T) {
 	h := &measuringHost{fakeHost: newHost(), rows: map[string]string{
-		"k|n1|llama|b100": `{"peak_mib": 7000, "kills": [{"reason": "oom_kill", "device_mib": 6500}]}`}}
+		"k|n1|llama|build:b100": `{"peak_mib": 7000, "kills": [{"reason": "oom_kill", "device_mib": 6500}]}`}}
 	src := planWith(`    dev = max(5000, m.get("peak_mib", 0))
     for k in m.get("kills", []):
         dev = max(dev, k["device_mib"] + max(k["device_mib"] // 10, 256))`, "")
@@ -46,7 +46,7 @@ func TestMeasured_RowAndNoRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Roles[0].Needs.DeviceMiB != 7150 || len(h.reads) != 1 || h.reads[0] != "k|n1|llama|b100" {
+	if p.Roles[0].Needs.DeviceMiB != 7150 || len(h.reads) != 1 || h.reads[0] != "k|n1|llama|build:b100" {
 		t.Fatalf("need %d reads %v", p.Roles[0].Needs.DeviceMiB, h.reads)
 	}
 	// no row: an empty dict
@@ -62,7 +62,7 @@ func TestMeasured_RowAndNoRow(t *testing.T) {
 
 // The result is frozen and read once per run.
 func TestMeasured_FrozenAndMemoized(t *testing.T) {
-	h := &measuringHost{fakeHost: newHost(), rows: map[string]string{"k|n1|llama|b100": `{"peak_mib": 1}`}}
+	h := &measuringHost{fakeHost: newHost(), rows: map[string]string{"k|n1|llama|build:b100": `{"peak_mib": 1}`}}
 	_, err := Run(context.Background(), planWith(`    m2 = measured("k", "n1", e)
     dev = 1
     m2["peak_mib"] = 2`, ""), Request{}, h, Limits{})

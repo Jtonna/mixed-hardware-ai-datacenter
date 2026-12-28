@@ -24,7 +24,7 @@ func openDB(t *testing.T) *bench.Store {
 var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 func row(key, node string, at time.Time) Row {
-	return Row{ID: ID{Key: key, Node: node, Engine: "e", Build: "b1"}, Profile: "p", Role: "main", Serves: true,
+	return Row{ID: ID{Key: key, Node: node, Engine: "e", Digest: "b1"}, Profile: "p", Role: "main", Serves: true,
 		Need: Need{DeviceMiB: 1000, RAMMiB: 200}, Loads: 1, ReadyAt: at, UpdatedAt: at}
 }
 
@@ -66,8 +66,8 @@ func TestScriptDoc(t *testing.T) {
 	r := row("k", "n1", t0)
 	r.AddKill(Kill{Reason: "watchdog", At: t0, Need: Need{DeviceMiB: 900, RAMMiB: 10}})
 	got := string(r.ScriptDoc())
-	want := `{"key":"k","node":"n1","engine":"e","build":"b1","profile":"p","role":"main","need":{"device_mib":1000,"ram_mib":200},` +
-		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","cycle_peak_mib":0,"cycle_peak_at":"","peaks_from_build":"","reduced":{},"reduced_at":"",` +
+	want := `{"key":"k","node":"n1","engine":"e","digest":"b1","build":"","profile":"p","role":"main","need":{"device_mib":1000,"ram_mib":200},` +
+		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","cycle_peak_mib":0,"cycle_peak_at":"","peaks_from":"","reduced":{},"reduced_at":"",` +
 		`"reduce_error":"","lines":0,"lines_dropped":0,"kills":[{"reason":"watchdog","at":"2026-12-01T10:00:00Z","device_mib":900,"ram_mib":10}],` +
 		`"reduced_end":{},"reduced_end_at":"","reduce_end_error":"","end_lines":0,"end_lines_dropped":0}`
 	if got != want {
@@ -91,10 +91,10 @@ func TestPutRefusesBadRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, r := range map[string]Row{
-		"no key":     {ID: ID{Node: "n", Engine: "e", Build: "b"}},
-		"not json":   {ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}, Reduced: json.RawMessage(`{`)},
-		"too large":  {ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}, Reduced: json.RawMessage(`"` + strings.Repeat("x", MaxReducedBytes) + `"`)},
-		"many kills": {ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}, Kills: make([]Kill, MaxKills+1)},
+		"no key":     {ID: ID{Node: "n", Engine: "e", Digest: "b"}},
+		"not json":   {ID: ID{Key: "k", Node: "n", Engine: "e", Digest: "b"}, Reduced: json.RawMessage(`{`)},
+		"too large":  {ID: ID{Key: "k", Node: "n", Engine: "e", Digest: "b"}, Reduced: json.RawMessage(`"` + strings.Repeat("x", MaxReducedBytes) + `"`)},
+		"many kills": {ID: ID{Key: "k", Node: "n", Engine: "e", Digest: "b"}, Kills: make([]Kill, MaxKills+1)},
 	} {
 		if err := st.Put(r); err == nil {
 			t.Errorf("%s: stored", name)
@@ -190,7 +190,7 @@ func TestUnusableRowsAreSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, doc := range []string{`{"schema":99}`, `not json`} {
-		if _, err := db.DB().Exec(`INSERT INTO script_measurements (key, node, engine, build, updated_at, doc) VALUES (?, 'n', 'e', 'b', 1, ?)`, doc, doc); err != nil {
+		if _, err := db.DB().Exec(`INSERT INTO script_measurements (key, node, engine, digest, updated_at, doc) VALUES (?, 'n', 'e', 'b', 1, ?)`, doc, doc); err != nil {
 			t.Fatal(err)
 		}
 	}

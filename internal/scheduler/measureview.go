@@ -24,7 +24,8 @@ type MeasurementView struct {
 	Node          string
 	NodeName      string
 	Engine        string
-	Build         string
+	Digest        string // what the role runs: the row's key (measure.ID)
+	Build         string // the build that wrote it last
 	Profile       string
 	Role          string
 	Loads         int
@@ -45,7 +46,7 @@ type MeasurementView struct {
 }
 
 func (c *schedCore) measurementView(r measure.Row) MeasurementView {
-	v := MeasurementView{Key: r.Key, Node: r.Node, NodeName: c.nodeName(core.NodeID(r.Node)), Engine: r.Engine, Build: r.Build,
+	v := MeasurementView{Key: r.Key, Node: r.Node, NodeName: c.nodeName(core.NodeID(r.Node)), Engine: r.Engine, Digest: r.Digest, Build: r.Build,
 		Profile: r.Profile, Role: r.Role, Loads: r.Loads, NeedDeviceMiB: r.Need.DeviceMiB, NeedRAMMiB: r.Need.RAMMiB, ReadyAt: r.ReadyAt,
 		PeakMiB: r.PeakMiB, LastPeakMiB: r.LastPeakMiB, PeakAt: r.PeakAt, Reduced: string(r.Reduced), ReducedAt: r.ReducedAt,
 		ReduceError: r.ReduceError, Lines: r.Lines, LinesDropped: r.LinesDropped, Kills: len(r.Kills), UpdatedAt: r.UpdatedAt}
@@ -82,7 +83,7 @@ func (c *schedCore) measurements(key string, limit int) MeasurementsDoc {
 		}
 	}
 	slices.SortFunc(ids, func(a, b measure.ID) int {
-		return cmp.Or(cmp.Compare(a.Key, b.Key), cmp.Compare(a.Node, b.Node), cmp.Compare(a.Engine, b.Engine), cmp.Compare(a.Build, b.Build))
+		return cmp.Or(cmp.Compare(a.Key, b.Key), cmp.Compare(a.Node, b.Node), cmp.Compare(a.Engine, b.Engine), cmp.Compare(a.Digest, b.Digest))
 	})
 	doc.Total = len(ids)
 	for _, id := range ids[:min(len(ids), limit)] {
@@ -99,7 +100,7 @@ func (c *schedCore) viewMeasurements(v *ScriptView, p *core.Profile, plan script
 		if i >= len(v.Roles) {
 			return
 		}
-		id := measure.ID{Key: v.MeasureKey, Node: r.Node, Engine: r.Engine, Build: r.Build}
+		id := measure.ID{Key: v.MeasureKey, Node: r.Node, Engine: r.Engine, Digest: r.Digest}
 		if e, ok := c.meas.rows[id]; ok {
 			mv := c.measurementView(e.row)
 			v.Roles[i].Measurement = &mv

@@ -63,7 +63,7 @@ func (h *fakeScriptHost) Probe(context.Context, string, string, string, []string
 
 var testScriptHost = &fakeScriptHost{
 	engines: fakeEngines{"fake/b1": {Name: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram,
-		Platforms: map[string][]string{"linux-x86_64": {"serve"}}},
+		Platforms: map[string][]string{"linux-x86_64": {"serve"}}, Digests: map[string]string{"linux-x86_64": "d1"}},
 		"box/b1": {Name: "box", Build: "b1", Runtime: agentproto.RuntimeContainer, Image: "example.invalid/box@sha256:00"}},
 	files: map[string]int64{"m/w.bin": 3000},
 }

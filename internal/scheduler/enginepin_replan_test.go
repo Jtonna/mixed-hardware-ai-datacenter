@@ -20,7 +20,8 @@ import (
 func withFakeB2(t *testing.T) {
 	old := testScriptHost.engines
 	eng := maps.Clone(old)
-	eng["fake/b2"] = script.Engine{Name: "fake", Build: "b2", Runtime: agentproto.RuntimeProgram, Platforms: map[string][]string{"linux-x86_64": {"serve"}}}
+	eng["fake/b2"] = script.Engine{Name: "fake", Build: "b2", Runtime: agentproto.RuntimeProgram, Platforms: map[string][]string{"linux-x86_64": {"serve"}},
+		Digests: map[string]string{"linux-x86_64": "d2"}}
 	testScriptHost.engines = eng
 	t.Cleanup(func() { testScriptHost.engines = old })
 }

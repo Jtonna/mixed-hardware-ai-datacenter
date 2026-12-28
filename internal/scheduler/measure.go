@@ -91,8 +91,8 @@ func (l *readLog) take() measureReads {
 
 // Measured is script.MeasureReader for one run: the row as of the run's
 // snapshot, its revision recorded.
-func (h runHost) Measured(key, node, engine, build string) []byte {
-	id := measure.ID{Key: key, Node: node, Engine: engine, Build: build}
+func (h runHost) Measured(key, node, engine, digest string) []byte {
+	id := measure.ID{Key: key, Node: node, Engine: engine, Digest: digest}
 	e, ok := h.measures[id]
 	if h.reads != nil {
 		h.reads.add(id, e.rev)
@@ -100,9 +100,9 @@ func (h runHost) Measured(key, node, engine, build string) []byte {
 	if ok {
 		return e.doc
 	}
-	// no row for this build yet: the peaks of the newest row of another
-	// build, as the row will start with them (schedCore.measureRow)
-	o, ok := h.measures.otherBuild(id)
+	// no row for these bytes yet: the peaks of the newest row of other
+	// bytes, as the row will start with them (schedCore.measureRow)
+	o, ok := h.measures.otherDigest(id)
 	if !ok {
 		return nil
 	}
@@ -112,16 +112,16 @@ func (h runHost) Measured(key, node, engine, build string) []byte {
 	return o.row.PeaksOnly(id).ScriptDoc()
 }
 
-// otherBuild is the row of id's key, node and engine updated last, of
-// another build.
-func (s measureSnap) otherBuild(id measure.ID) (measureEntry, bool) {
+// otherDigest is the row of id's key, node and engine updated last, of
+// other bytes (a build whose programs differ).
+func (s measureSnap) otherDigest(id measure.ID) (measureEntry, bool) {
 	var out measureEntry
 	found := false
 	for oid, e := range s {
-		if oid.Key != id.Key || oid.Node != id.Node || oid.Engine != id.Engine || oid.Build == id.Build {
+		if oid.Key != id.Key || oid.Node != id.Node || oid.Engine != id.Engine || oid.Digest == id.Digest {
 			continue
 		}
-		if !found || e.row.UpdatedAt.After(out.row.UpdatedAt) || e.row.UpdatedAt.Equal(out.row.UpdatedAt) && oid.Build > out.row.Build {
+		if !found || e.row.UpdatedAt.After(out.row.UpdatedAt) || e.row.UpdatedAt.Equal(out.row.UpdatedAt) && oid.Digest > out.row.Digest {
 			out, found = e, true
 		}
 	}
@@ -231,16 +231,16 @@ func measureKey(p *core.Profile, plan script.Plan) string {
 // the peaks of the key's row of another build when there is one (a build
 // change keeps the peaks, measure.Row.PeaksOnly).
 func (c *schedCore) measureRow(in *inst, r script.Role) measure.Row {
-	id := measure.ID{Key: measureKey(in.prof, in.script.plan), Node: r.Node, Engine: r.Engine, Build: r.Build}
+	id := measure.ID{Key: measureKey(in.prof, in.script.plan), Node: r.Node, Engine: r.Engine, Digest: r.Digest}
 	row, ok := c.meas.rows[id]
 	out := row.row
 	if !ok {
 		out = measure.Row{ID: id}
-		if o, ok := measureSnap(c.meas.rows).otherBuild(id); ok {
+		if o, ok := measureSnap(c.meas.rows).otherDigest(id); ok {
 			out = o.row.PeaksOnly(id)
 		}
 	}
-	out.Profile, out.Role, out.Serves = in.prof.Name, r.Name, r.Serves
+	out.Profile, out.Role, out.Serves, out.Build = in.prof.Name, r.Name, r.Serves, r.Build
 	if k := c.kinds[core.NodeID(r.Node)]; k != "" {
 		out.NodeKind = k
 	}
@@ -529,7 +529,7 @@ func applyMeasureOps(st MeasureStore, ops []needOp, log *slog.Logger) {
 
 // measureOpKey is what the needs writer merges a row's writes by.
 func measureOpKey(id measure.ID) string {
-	return "\x00measure\x00" + strings.Join([]string{id.Key, id.Node, id.Engine, id.Build}, "\x00")
+	return "\x00measure\x00" + strings.Join([]string{id.Key, id.Node, id.Engine, id.Digest}, "\x00")
 }
 
 // scriptLogFilter is the log filter of in's serving role: nil when the

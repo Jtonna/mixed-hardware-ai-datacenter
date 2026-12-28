@@ -15,11 +15,12 @@ import (
 // keeps the rows (internal/measure); the runtime only asks the host.
 
 // MeasureReader is implemented by a Host that has measurements. Measured
-// returns the row of (key, node id, engine, build) as a JSON object, or
-// nil when there is none. A Host without it answers every measured() with
+// returns the row of (key, node id, engine, digest) as a JSON object, or
+// nil when there is none; digest is what a role of the engine build runs
+// on the node (Engine.DigestFor). A Host without it answers every measured() with
 // an empty dict.
 type MeasureReader interface {
-	Measured(key, node, engine, build string) []byte
+	Measured(key, node, engine, digest string) []byte
 }
 
 // Bounds of a plan's log filter.
@@ -52,26 +53,27 @@ func (r *run) measured(thread *starlark.Thread, b *starlark.Builtin, args starla
 	if !measureKeyRE.MatchString(key) {
 		return nil, invalidf("measured: bad key %q (1 to 200 of A-Z a-z 0-9 . _ : / = + -, starting with a letter or digit)", key)
 	}
-	var node string
+	var node, platform string
 	switch n := nodeV.(type) {
 	case *nodeValue:
-		node = n.f.ID
+		node, platform = n.f.ID, n.f.Platform
 	case starlark.String:
 		nv, err := r.lookupNode("measured", string(n))
 		if err != nil {
 			return nil, err
 		}
-		node = nv.f.ID
+		node, platform = nv.f.ID, nv.f.Platform
 	default:
 		return nil, invalidf("measured: node must be a node or a node id or name, got %s", nodeV.Type())
 	}
-	memo := strings.Join([]string{key, node, ev.e.Name, ev.e.Build}, "\x00")
+	digest := ev.e.DigestFor(platform)
+	memo := strings.Join([]string{key, node, ev.e.Name, digest}, "\x00")
 	if v, ok := r.measures[memo]; ok {
 		return v, nil
 	}
 	var doc []byte
 	if mr, ok := r.host.(MeasureReader); ok {
-		doc = mr.Measured(key, node, ev.e.Name, ev.e.Build)
+		doc = mr.Measured(key, node, ev.e.Name, digest)
 	}
 	var v starlark.Value = starlark.NewDict(0)
 	if len(doc) > 0 {

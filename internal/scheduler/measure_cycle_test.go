@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -65,9 +66,9 @@ func TestMeasure_CyclePeakFollowsTheSchedulersRule(t *testing.T) {
 	}
 }
 
-// A new build starts with the peaks of the key's row of the old build
-// (peaks_from_build), as the scheduler keeps its own across builds; the
-// log result and the kills start empty.
+// A new build whose programs differ starts with the peaks of the key's
+// row of the old build (peaks_from), as the scheduler keeps its own
+// across builds; the log result and the kills start empty.
 func TestMeasure_PeaksCarryOverABuildChange(t *testing.T) {
 	withFakeB2(t)
 	h := measureHarness(t)
@@ -87,9 +88,52 @@ func TestMeasure_PeaksCarryOverABuildChange(t *testing.T) {
 	h.healthy("s")
 	h.release(h.granted(w))
 	b2 := measuredID
-	b2.Build = "b2"
+	b2.Digest = "files:d2"
 	r := measuredRow(t, h, b2)
-	if r.PeakMiB != 9000 || r.CyclePeakMiB != 9000 || r.PeaksFromBuild != "b1" || len(r.Kills) != 0 {
+	if r.PeakMiB != 9000 || r.CyclePeakMiB != 9000 || r.PeaksFrom != "files:d1" || r.Build != "b2" || len(r.Kills) != 0 {
 		t.Fatalf("b2 row %+v", r)
+	}
+}
+
+// Review M6: a re-pin to a build of the same programs (a library-only
+// release under a new name) reads and writes the same row: nothing
+// learned is lost, the kills included.
+func TestMeasure_LibraryOnlyRepinKeepsTheRow(t *testing.T) {
+	old := testScriptHost.engines
+	eng := maps.Clone(old)
+	b1 := eng["fake/b1"]
+	lib := b1
+	lib.Build, lib.Lib = "b1-lib7777777", map[string][]byte{"x.star": []byte("X = 1\n")}
+	eng["fake/"+lib.Build] = lib
+	testScriptHost.engines = eng
+	t.Cleanup(func() { testScriptHost.engines = old })
+
+	h := measureHarness(t)
+	h.cfg.Profiles["s"].Engines = map[string]string{"fake": "b1"}
+	cycleMeasured(h, 9000, "normal")
+	h.c.putMeasure(func() measure.Row {
+		r := measuredRow(t, h, measuredID)
+		r.Kills = []measure.Kill{{Reason: "oom_kill", At: time.Unix(1, 0), Need: measure.Need{DeviceMiB: 4000}}}
+		return r
+	}())
+	h.editProfile("s", func(p *core.Profile) { p.Engines["fake"] = lib.Build })
+	w := h.request("s")
+	if n := h.lastGeneric().Spec.ExpectMiB; n != 9000 {
+		t.Fatalf("the first load of the new build expects %d MiB, want the learned 9000", n)
+	}
+	h.healthy("s")
+	h.release(h.granted(w))
+	r := measuredRow(t, h, measuredID)
+	if r.Loads != 2 || len(r.Kills) != 1 || r.Build != lib.Build || r.PeaksFrom != "" {
+		t.Fatalf("row after the re-pin %+v", r)
+	}
+	n := 0
+	for id := range h.c.meas.rows {
+		if id.Key == measuredID.Key {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d rows for the key, want the one", n)
 	}
 }

@@ -44,7 +44,7 @@ def plan(req, fleet):
     return plan([r], api = "chat", log_match = ["^ckpt =", "^x ="], measure_key = "end-k", reduce_args = {"cell": 50})
 `
 
-var endID = measure.ID{Key: "end-k", Node: "a", Engine: "fake", Build: "b1"}
+var endID = measure.ID{Key: "end-k", Node: "a", Engine: "fake", Digest: "files:d1"}
 
 func endHarness(t *testing.T) *harness {
 	h, _ := scriptHarness(t)

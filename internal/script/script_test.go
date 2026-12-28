@@ -32,9 +32,9 @@ func (h *fakeHost) Engine(name, build string) (Engine, bool) {
 	e, ok := h.engines[name+"/"+build]
 	return e, ok
 }
-func (h *fakeHost) FileSizeMiB(rel string) (int64, bool) {
-	s, ok := h.files[rel]
-	return s, ok
+func (h *fakeHost) FileSize(rel string) (int64, bool) {
+	s, ok := h.files[rel] // MiB
+	return s << 20, ok
 }
 func (h *fakeHost) Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error) {
 	h.mu.Lock()
@@ -725,7 +725,7 @@ func TestBrokenScripts(t *testing.T) {
 // A host that panics is caught as an internal error, not a crash.
 type panicHost struct{ *fakeHost }
 
-func (panicHost) FileSizeMiB(string) (int64, bool) { panic("host bug") }
+func (panicHost) FileSize(string) (int64, bool) { panic("host bug") }
 
 func TestRecoverGuard(t *testing.T) {
 	_, err := runScript(t, panicHost{newHost()}, "def plan(req, fleet):\n    files.path(\"x\")\n")

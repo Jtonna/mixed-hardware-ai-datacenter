@@ -26,6 +26,7 @@ loaded, every endpoint answers 503 `{"error":{"message":"Loading model",...}}`.
 
 | Variable | Effect |
 |---|---|
+| `FAKELLAMA_REQUEST_LOG` | File to which one JSON line (`path`, `body`) is appended per POST request, the body byte for byte as it arrived. |
 | `FAKELLAMA_START_LOG` | File to which one JSON line is appended per start: time, pid, mode (`serve` or `list-devices`), full `argv`, and every `FAKELLAMA_*` and `LLAMA_ARG_*` env var, plus `CUDA_VISIBLE_DEVICES` when set (even empty). |
 | `FAKELLAMA_LOAD_DELAY` | Duration (e.g. `500ms`) before `/health` turns 200. Default 0. |
 | `FAKELLAMA_NEVER_HEALTHY` | Non-empty: stay in "loading" forever. |

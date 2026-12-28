@@ -74,8 +74,16 @@ type sectionChange struct {
 func sectionChanges(before, after *config.Document) []sectionChange {
 	a, b := toAny(before).(map[string]any), toAny(after).(map[string]any)
 	var out []sectionChange
-	for _, sec := range []string{"settings", "tiers", "profiles", "exclude_nodes", "no_auto_nodes", "node_overrides", "recovery", "fleet"} {
+	for _, sec := range []string{"settings", "tiers", "profiles", "exclude_nodes", "no_auto_nodes", "node_overrides", "engine_settings", "recovery", "fleet"} {
 		av, bv := a[sec], b[sec]
+		if sec == "engine_settings" { // omitempty (config.Document): no section is an empty one
+			if av == nil {
+				av = map[string]any{}
+			}
+			if bv == nil {
+				bv = map[string]any{}
+			}
+		}
 		am, aok := av.(map[string]any)
 		bm, bok := bv.(map[string]any)
 		if !aok || !bok {

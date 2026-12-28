@@ -2,6 +2,7 @@ package script
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -123,5 +124,52 @@ def plan(req, fleet):
 `)
 	if err != nil || len(ah.reqs) != 0 || ah.probes != 1 || p.Roles[0].Needs.DeviceMiB != 64 || p.Pending != nil {
 		t.Fatalf("%+v %v reqs %d probes %d", p, err, len(ah.reqs), ah.probes)
+	}
+}
+
+// Review M4: a helper loads no model. MODELS (the models folder) in its
+// args or env and a role(files=) of its own are refused like {file:}.
+func TestProbeAsync_HelperRefusesModelsAndFiles(t *testing.T) {
+	for name, tc := range map[string]struct{ src, want string }{
+		"models arg":   {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", args = ["-m", MODELS + "/big.gguf"])], wait = False)`, "names the models folder"},
+		"models env":   {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", env = {"M": MODELS})], wait = False)`, "names the models folder"},
+		"files":        {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", files = [files.path("models/qwen.gguf")])], wait = False)`, "gets no model files"},
+		"files, empty": {`probe(e, "fit", [], helpers = [role("n2", e, program = "rpc-server", name = "w", files = [])], wait = False)`, "gets no model files"},
+	} {
+		h := &asyncHost{fakeHost: newHost()}
+		_, err := runScript(t, h, "def plan(req, fleet):\n    e = engine(\"llama\")\n    "+tc.src+"\n    fail(\"ran\")\n")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || len(h.reqs) != 0 {
+			t.Errorf("%s: %v (host asked %d times), want %q", name, err, len(h.reqs), tc.want)
+		}
+	}
+}
+
+// Mutation 4 of the R6a review: at most MaxProbeHelpers helpers.
+func TestProbeAsync_HelperBound(t *testing.T) {
+	src := func(n int) string {
+		var b strings.Builder
+		b.WriteString("def plan(req, fleet):\n    e = engine(\"llama\")\n    hs = []\n")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "    hs.append(role(\"h%d\", e, program = \"rpc-server\", name = \"w%d\"))\n", i, i)
+		}
+		b.WriteString("    probe(e, \"fit\", [], helpers = hs, wait = False)\n    fail(\"ran\")\n")
+		return b.String()
+	}
+	host := func() *asyncHost {
+		h := &asyncHost{fakeHost: newHost()}
+		for i := 0; i <= MaxProbeHelpers; i++ {
+			f := h.nodes[1]
+			f.ID, f.Name = fmt.Sprintf("h%d", i), fmt.Sprintf("h%d", i)
+			h.nodes = append(h.nodes, f)
+		}
+		return h
+	}
+	h := host()
+	if _, err := runScript(t, h, src(MaxProbeHelpers)); len(h.reqs) != 1 {
+		t.Fatalf("%d helpers: %v (asked %d)", MaxProbeHelpers, err, len(h.reqs))
+	}
+	h = host()
+	if _, err := runScript(t, h, src(MaxProbeHelpers+1)); err == nil || !strings.Contains(err.Error(), "at most 16") || len(h.reqs) != 0 {
+		t.Fatalf("%d helpers: %v (asked %d)", MaxProbeHelpers+1, err, len(h.reqs))
 	}
 }

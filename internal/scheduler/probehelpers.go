@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +56,8 @@ import (
 //   - a plan (POST /api/plan, any read) never starts helpers: it answers from
 //     the cache, or pending;
 //   - one helper job at a time; at most helperStartsMax starts per
-//     helperStartsWindow over the fleet and helperScopeMax per asking script;
+//     helperStartsWindow over the fleet and helperScopeMax per asking profile
+//     and script text;
 //   - the tool runs in the probe sandbox, one at a time, as every probe.
 
 const (
@@ -62,7 +65,8 @@ const (
 	helperStartsMax    = 6
 	helperScopeMax     = 2
 	// helperCooldown: no helper goes to a node whose helper failed for this
-	// long (the key is not marked failed: the node was the cause).
+	// long (the key is not marked failed: the node was the cause). A helper
+	// that exits at start fails the key instead (its args are the script's).
 	helperCooldown = 10 * time.Minute
 	// helperHoldFor is how long a refused job's reason is answered before
 	// the next run asks again (the script's replan period).
@@ -70,6 +74,11 @@ const (
 	// asyncCacheMax bounds the cached answers (least recently used goes).
 	asyncCacheMax = 512
 )
+
+// helperSlotWait is how long a helper job's tool waits for the probe slot,
+// apart from the tool's own limit (ProbeTimeout): the helpers are already
+// up, and a slot taken by another probe is no failure of this one.
+var helperSlotWait = 2 * time.Minute
 
 type (
 	evHelperWanted struct {
@@ -95,6 +104,7 @@ type (
 		unstopped   []core.NodeID
 		stopUnknown bool
 		stopFrom    time.Time
+		peakKiB     int64 // the tool's measured peak (probe_peak.go); 0: not measured
 	}
 )
 
@@ -226,15 +236,18 @@ type keyDoc struct {
 }
 
 type helperDoc struct {
-	Name       string            `json:"name"`
-	Runtime    string            `json:"runtime"`
-	Program    string            `json:"program,omitempty"`
-	ProgramSHA string            `json:"program_sha256,omitempty"`
-	Image      string            `json:"image,omitempty"`
-	Args       []string          `json:"args"`
-	Env        map[string]string `json:"env"`
-	Health     string            `json:"health,omitempty"`
-	Facts      factsDoc          `json:"facts"`
+	Name       string `json:"name"`
+	Runtime    string `json:"runtime"`
+	Program    string `json:"program,omitempty"`
+	ProgramSHA string `json:"program_sha256,omitempty"`
+	// SetSHA is the hash of every file the helper's build lists for the
+	// node's platform: a library beside the program changes the answer too
+	SetSHA string            `json:"set_sha256,omitempty"`
+	Image  string            `json:"image,omitempty"`
+	Args   []string          `json:"args"`
+	Env    map[string]string `json:"env"`
+	Health string            `json:"health,omitempty"`
+	Facts  factsDoc          `json:"facts"`
 }
 
 // factsDoc is a node's facts that a tool's answer may depend on: not its
@@ -276,15 +289,7 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 	doc := keyDoc{Engine: req.Engine, Build: req.Build, Tool: req.Tool, ToolSHA: listed.SHA256, MemoryMiB: req.MemoryMiB}
 	for _, a := range req.Args {
 		doc.Args = append(doc.Args, fileToken.ReplaceAllStringFunc(a, func(tok string) string {
-			rel := fileToken.FindStringSubmatch(tok)[1]
-			if h.deps.FilePath != nil {
-				if p, ok := h.deps.FilePath(rel); ok {
-					if st, err := os.Stat(p); err == nil {
-						return fmt.Sprintf("{file:%s@%d@%d}", rel, st.Size(), st.ModTime().UnixNano())
-					}
-				}
-			}
-			return tok
+			return "{file:" + h.fileStamp(fileToken.FindStringSubmatch(tok)[1]) + "}"
 		}))
 	}
 	var nodes []core.NodeID
@@ -294,26 +299,22 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 			return "", nil, &pendingErr{fmt.Sprintf("node %s of helper %s takes no new load now (paused, excluded, settling or not reporting)", r.Node, r.Name)}
 		}
 		hd := helperDoc{Name: r.Name, Runtime: r.Runtime, Program: r.Program, Image: r.Image, Args: r.Args, Env: r.Env, Health: r.Health, Facts: factsOf(f)}
+		// a helper may be of another build than the tool (role() takes any
+		// imported build): its program is looked up in its own build only
+		pkgH := pkg
+		if r.Engine != req.Engine || r.Build != req.Build {
+			if pkgH, ok = h.deps.Engines.Get(enginestore.Ref{Engine: r.Engine, Build: r.Build}); !ok {
+				return "", nil, fmt.Errorf("helper %s: engine build %s/%s is not in the store", r.Name, r.Engine, r.Build)
+			}
+		}
 		if r.Program != "" {
-			pf, ok := listedTool(pkg.Platforms[f.Platform], r.Program)
+			pf, ok := listedTool(pkgH.Platforms[f.Platform], r.Program)
 			if !ok {
-				return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, req.Engine, req.Build, r.Program, f.Platform)
+				return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, r.Engine, r.Build, r.Program, f.Platform)
 			}
 			hd.ProgramSHA = pf.SHA256
 		}
-		if r.Engine != req.Engine || r.Build != req.Build {
-			pkgH, ok := h.deps.Engines.Get(enginestore.Ref{Engine: r.Engine, Build: r.Build})
-			if !ok {
-				return "", nil, fmt.Errorf("helper %s: engine build %s/%s is not in the store", r.Name, r.Engine, r.Build)
-			}
-			if r.Program != "" {
-				pf, ok := listedTool(pkgH.Platforms[f.Platform], r.Program)
-				if !ok {
-					return "", nil, fmt.Errorf("helper %s: %s/%s has no program %s for platform %s", r.Name, r.Engine, r.Build, r.Program, f.Platform)
-				}
-				hd.ProgramSHA = pf.SHA256
-			}
-		}
+		hd.SetSHA = setSHA(pkgH.Platforms[f.Platform])
 		doc.Helpers = append(doc.Helpers, hd)
 		nodes = append(nodes, core.NodeID(r.Node))
 	}
@@ -323,6 +324,50 @@ func (h *probeHost) asyncKey(req script.ProbeRequest, facts map[string]script.No
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nodes, nil
+}
+
+// setSHA hashes a build's file list for one platform (path, sha256, size,
+// sorted by path).
+func setSHA(files []enginestore.File) string {
+	fs := slices.Clone(files)
+	slices.SortFunc(fs, func(a, b enginestore.File) int { return strings.Compare(a.Path, b.Path) })
+	h := sha256.New()
+	for _, f := range fs {
+		fmt.Fprintf(h, "%s\x00%s\x00%d\n", f.Path, f.SHA256, f.Size)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// shardName matches a split model's shard: <base>-00001-of-00003.gguf.
+var shardName = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})(\.gguf)$`)
+
+// fileStamp is rel with its size and modification time, and for a shard of
+// a split model those of every shard of the set: a file replaced under the
+// same name, or another shard replaced, makes a new key.
+func (h *probeHost) fileStamp(rel string) string {
+	stamp := func(r string) string {
+		if h.deps.FilePath != nil {
+			if p, ok := h.deps.FilePath(r); ok {
+				if st, err := os.Stat(p); err == nil {
+					return fmt.Sprintf("%s@%d@%d", r, st.Size(), st.ModTime().UnixNano())
+				}
+			}
+		}
+		return r
+	}
+	m := shardName.FindStringSubmatch(rel)
+	n := 0
+	if m != nil {
+		n, _ = strconv.Atoi(m[3])
+	}
+	if n < 1 || n > 512 {
+		return stamp(rel)
+	}
+	parts := make([]string, 0, n)
+	for i := 1; i <= n; i++ {
+		parts = append(parts, stamp(fmt.Sprintf("%s-%05d-of-%s%s", m[1], i, m[3], m[4])))
+	}
+	return rel + "#" + strings.Join(parts, "+")
 }
 
 // pendingErr is a reason to answer pending, not to fail: it may pass.
@@ -358,14 +403,21 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	if out, ok := s.async.get(key); ok {
 		return out, "", nil
 	}
-	scope := probeScope(ctx)
+	// the bound per script and the failure backoff are per profile and
+	// script text: profiles sharing one script do not share them (S3)
+	scope := h.profile + "/" + probeScope(ctx)
 	fkey := failureKey(scope, req.Engine, req.Build, req.Tool, "async", []string{key})
 	if err := ph.recentFailure(fkey); err != nil {
 		return nil, "", err
 	}
+	// what can be known here is checked before any helper starts or any
+	// background run is made (review M2): the script gets the error now
+	if _, err := ph.preflight(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB); err != nil {
+		return nil, "", err
+	}
 	if len(req.Helpers) == 0 {
 		if req.Wait {
-			out, err := ph.probeWith(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			out, err := ph.probeWith(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB)
 			if err != nil {
 				return nil, "", err
 			}
@@ -377,10 +429,11 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 		}
 		s.goBg("scheduler.probe_async", func(bctx context.Context) {
 			defer s.async.end(key)
-			out, err := ph.probeWith(withProbeScope(bctx, ""), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
-			if err == nil {
+			out, ran, err := ph.probeRun(withProbeScope(bctx, ""), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			switch {
+			case err == nil:
 				s.async.put(key, out)
-			} else {
+			case ran: // only a tool that ran keeps its failure; a slot wait is tried again
 				ph.noteFailure(fkey, err)
 			}
 			s.post(context.Background(), evAsyncProbed{})
@@ -459,9 +512,20 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 		if !ok || !slices.Contains(f.Capabilities, agentproto.CapGenericLaunch) {
 			return fmt.Sprintf("helper %s: node %s does not take generic launches", name, c.nodeName(id))
 		}
+		// the helper memory rule: a helper states no needs, so on a node
+		// whose device memory is its system memory it goes only where the
+		// free figures leave room above the watchdog floor
+		if n.SharedMemory {
+			if dev, _ := c.scriptRoom(id, n, f, roomNow); dev <= 0 {
+				return fmt.Sprintf("helper %s: node %s has no free memory above its watchdog floor", name, c.nodeName(id))
+			}
+		}
 		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {
 			e := c.entries[pname]
-			if pname == ev.profile || e.script == nil || e.script.plan == nil {
+			// a pending plan is never launched (checkPlan): it keeps no node
+			// from another probe's helpers, or two pending profiles would
+			// block each other until queue_timeout (review S4)
+			if pname == ev.profile || e.script == nil || e.script.plan == nil || len(e.script.plan.Pending) > 0 {
 				continue
 			}
 			for _, r := range e.script.plan.Roles {
@@ -540,15 +604,17 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), errText(e.err)
 	}
 	names := c.nodeNames(ps.nodes)
+	peakMiB := (e.peakKiB + 1023) / 1024
 	if e.err != nil {
-		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "err", e.err)
+		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB, "err", e.err)
 		c.record(history.TProbeHelpers, history.Warn, ps.profile,
 			fmt.Sprintf("A probe with helpers on %s failed: %v.", strings.Join(names, ", "), e.err), names, "",
-			map[string]any{"state": "failed", "reason": e.err.Error(), "failed_nodes": c.nodeNames(e.failedNodes)})
+			map[string]any{"state": "failed", "reason": e.err.Error(), "failed_nodes": c.nodeNames(e.failedNodes), "peak_mib": peakMiB})
 	} else {
+		c.log.Info("probe with helpers finished", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB)
 		c.record(history.TProbeHelpers, history.Info, ps.profile,
-			fmt.Sprintf("A probe with helpers on %s finished; its helpers are stopped.", strings.Join(names, ", ")), names, "",
-			map[string]any{"state": "done"})
+			fmt.Sprintf("A probe with helpers on %s finished (the tool's peak was %d MiB); its helpers are stopped.", strings.Join(names, ", "), peakMiB), names, "",
+			map[string]any{"state": "done", "peak_mib": peakMiB})
 	}
 	c.replanScripts()
 }
@@ -622,6 +688,12 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		}
 		ev.unstopped = stopPass(w, effProject{job: ef.job, spec: ef.spec})
 	}()
+	// checked again: the store or the sandbox may have changed since the
+	// script's run; nothing is launched for a probe that cannot run
+	if _, err := s.probes.preflight(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, ef.req.Args, ef.req.MemoryMiB); err != nil {
+		ev.err = err
+		return ev
+	}
 	lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
 	lr := w.Launch(lctx, ef.spec, func(r WorkerReport) {
 		if r.Exit != nil {
@@ -631,9 +703,18 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		}
 	})
 	cancel()
+	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
 	if lr.Reason != "" {
-		ev.failedNodes = []core.NodeID{lr.Node}
 		ev.err = fmt.Errorf("helper on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+		switch {
+		case lr.Reason == ReasonWorkerExited:
+			// the helper's program exited at start: most likely its args,
+			// which are the script's. The key keeps the failure; the node
+			// gets no cooldown that would keep every script off it (S5)
+			s.probes.noteFailure(fkey, ev.err)
+		case lr.Node != "":
+			ev.failedNodes = []core.NodeID{lr.Node} // refused, not ready, unreachable: the node
+		}
 		return ev
 	}
 	addrs := map[string]string{}
@@ -652,8 +733,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			return addrs[strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")]
 		})
 	}
-	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
-	out, err := s.probes.probeWith(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, 0)
+	out, ran, err := s.probes.probeRun(withPeakSink(withProbeScope(ctx, ""), &ev.peakKiB), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
 	if err != nil {
 		gone := func() map[core.NodeID]bool {
 			exitMu.Lock()
@@ -663,7 +743,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		for _, id := range slices.Sorted(maps.Keys(gone)) {
 			ev.failedNodes = append(ev.failedNodes, id) // the helper ended under the tool: its node is the cause
 		}
-		if len(ev.failedNodes) == 0 {
+		if len(ev.failedNodes) == 0 && ran { // a slot wait is no failure of the key
 			s.probes.noteFailure(fkey, err)
 		}
 		ev.err = err

@@ -106,9 +106,11 @@ What runs where:
 - **On the node:** the helper's program from the engine set, started by the agent like any role: the agent's user, its runner (OOM score, watchdog floor, a lease that ends the launch if the scheduler goes away), a port from the engine range.
   - No `expect_mib`/`expect_ram_mib`: the agent makes no fit check.
   - `files` is empty: nothing is loaded.
-  - A helper has no needs, does not serve, names no model file, gets no key and names no other address. All of these are refused when the script runs.
+  - A helper has no needs, does not serve, names no model file and not MODELS, has no `files=`, gets no key and names no other address. All of these are refused when the script runs.
+- **Builds:** a helper may be of another engine build than the tool, as any `role()` may; its program must be listed by its own build for the node's platform.
 - **On the scheduler machine:** the tool, in the probe sandbox above.
 - **Order:** the helpers are stopped, and their end waited for, before the answer counts.
+- **Measured peak:** the job's log line and its `probe_helpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` from it.
 
 Which nodes:
 - A helper goes only to a node that is all of the following, at the moment the job starts:
@@ -116,7 +118,8 @@ Which nodes:
   - not the scheduler's own machine;
   - taking generic launches;
   - not cooling down after a helper failure;
-  - not named by another waiting script's current plan.
+  - on a node whose device memory is its system memory, with free memory above its watchdog floor (a helper states no needs);
+  - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched).
   
   Otherwise the probe stays pending, with the reason.
 - **A probe never evicts or waits beside a load:** a busy node is never used.
@@ -126,10 +129,12 @@ Which nodes:
 Who and how often:
 - **Who can start one:** only a *request's* script run. A plan (`POST /api/plan`) answers from the cache, or pending with "a plan never starts them".
 - **Concurrency:** one job with helpers at a time.
-- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking script.
+- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking profile and script text (profiles that share a script do not share its 2). The bounds and the cache are in memory, so a restart runs every key again.
 - **Failures:**
-  - A node whose helper failed gets no helper for 10 minutes.
-  - A tool failure is answered with the failure for 5 minutes (the key backoff above).
+  - A node whose helper was refused or did not get ready gets no helper for 10 minutes.
+  - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
+  - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; a wait for the probe slot is tried again. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
+  - A probe that cannot run here (memory_mib above the ceiling, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
 - **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
 
 Pending:

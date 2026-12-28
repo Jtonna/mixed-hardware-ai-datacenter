@@ -121,12 +121,16 @@ func helperShape(h Role) error {
 		return invalidf("probe: helper %s must not serve", h.Name)
 	case h.Needs.DeviceMiB != 0 || h.Needs.RAMMiB != 0:
 		return invalidf("probe: helper %s must not have needs (a helper loads nothing)", h.Name)
+	case h.Files != nil:
+		return invalidf("probe: helper %s has files=; a helper gets no model files", h.Name)
 	}
 	for _, s := range append(append([]string{}, h.Args...), mapValues(h.Env)...) {
 		for _, m := range tokenRE.FindAllStringSubmatch(s, -1) {
 			switch m[1] {
 			case "file":
 				return invalidf("probe: helper %s names a model file (%s); a helper loads nothing", h.Name, m[0])
+			case "models":
+				return invalidf("probe: helper %s names the models folder (MODELS); a helper loads nothing", h.Name)
 			case "key", "keyfile":
 				return invalidf("probe: helper %s uses a key (%s); a helper gets none", h.Name, m[0])
 			case "addr":

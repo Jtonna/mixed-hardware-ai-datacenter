@@ -1168,17 +1168,19 @@ def fit_parse(out, devices, model_bytes):
         return (None, "the model buffers sum to %d MiB but the model file is %d MiB (outside -%d/+%d MiB)" % (total, file_mib, tol, above))
     return (p, "")
 
-def ckpt_shares(total, models):
-    """devCkptShares: each device line's part of total by its model buffers, rounded up."""
-    out = [0] * len(models)
+def dev_ckpt_shares(total, models):
+    """devCkptShares: each device line's part of total (MiB, a float) by
+    its model buffers, rounded up; all 0 when there is nothing to share."""
+    out = [0 for _ in models]
     s = 0
     for m in models:
         s += max(m, 0)
     if total <= 0 or s == 0:
         return out
-    for i, m in enumerate(models):
+    for i in range(len(models)):
+        m = models[i]
         if m > 0:
-            v = float(total) * float(m) / float(s)
+            v = total * float(m) / float(s)
             out[i] = int(v)
             if float(out[i]) < v:
                 out[i] += 1
@@ -1197,7 +1199,7 @@ def projected_shares(proj, terms, ckpt_total_mib, dequant_cell_bytes):
     device_mib, scratch_mib, dequant_mib, ckpt_mib, runtime_mib, runtime_src,
     host_mib and share_mib (device + runtime + host)."""
     devs = proj["devices"]
-    ckpts = ckpt_shares(ckpt_total_mib, [d["model_mib"] for d in devs])
+    ckpts = dev_ckpt_shares(ckpt_total_mib, [d["model_mib"] for d in devs])
     out = []
     for i, d in enumerate(devs):
         t = terms[i]

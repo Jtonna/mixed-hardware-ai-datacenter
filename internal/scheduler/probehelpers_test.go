@@ -74,7 +74,7 @@ func TestProbeAsync_PlanNeverStartsHelpersARequestAsksOnce(t *testing.T) {
 		t.Fatalf("request run: %q %v", pending, err)
 	}
 	w, ok := takeWanted(t, s)
-	if !ok || w.profile != "p" || !slices.Equal(w.nodes, []core.NodeID{"a"}) || w.key == "" || w.scope != probeScope(ctx) {
+	if !ok || w.profile != "p" || !slices.Equal(w.nodes, []core.NodeID{"a"}) || w.key == "" || w.scope != "p/"+probeScope(ctx) {
 		t.Fatalf("wanted %+v", w)
 	}
 	if _, pending, _ = reqRun.ProbeAsync(ctx, helperReq("a")); pending != "its helpers run now" {
@@ -89,6 +89,9 @@ func TestProbeAsync_PlanNeverStartsHelpersARequestAsksOnce(t *testing.T) {
 		if out, pending, err = h.ProbeAsync(ctx, helperReq("a")); string(out) != `{"ok":1}` || pending != "" || err != nil {
 			t.Fatalf("cached: %q %q %v", out, pending, err)
 		}
+	}
+	if _, ok := takeWanted(t, s); ok || s.async.isRunning(w.key) {
+		t.Fatal("a cached answer started helpers") // when-parity: cached, no helper started
 	}
 }
 
@@ -478,14 +481,14 @@ func TestHelpers_JobRunsTheToolAgainstTheHelpersAndStopsThem(t *testing.T) {
 // probe(..., memory_mib=) sets the tool's cap up to the ceiling only.
 func TestProbe_MemoryCapUpToTheCeiling(t *testing.T) {
 	_, ph := probeStore(t, nil, nil)
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000, 0); err == nil || !strings.Contains(err.Error(), "above this scheduler's ceiling of 2048") {
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err == nil || !strings.Contains(err.Error(), "above this scheduler's ceiling of 2048") {
 		t.Fatalf("no ceiling set: %v", err)
 	}
 	ph.deps.Sandbox.MemoryMaxMiB = 4096
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000, 0); err != nil {
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err != nil {
 		t.Fatalf("within the ceiling: %v", err)
 	}
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 5000, 0); err == nil {
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 5000); err == nil {
 		t.Fatal("above the ceiling ran")
 	}
 }

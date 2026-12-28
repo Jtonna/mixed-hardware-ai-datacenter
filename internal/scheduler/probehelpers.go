@@ -71,6 +71,11 @@ const (
 	asyncCacheMax = 512
 )
 
+// helperSlotWait is how long a helper job's tool waits for the probe slot,
+// apart from the tool's own limit (ProbeTimeout): the helpers are already
+// up, and a slot taken by another probe is no failure of this one.
+var helperSlotWait = 2 * time.Minute
+
 type (
 	evHelperWanted struct {
 		key, scope, profile string
@@ -370,7 +375,7 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	}
 	if len(req.Helpers) == 0 {
 		if req.Wait {
-			out, err := ph.probeWith(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			out, err := ph.probeWith(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB)
 			if err != nil {
 				return nil, "", err
 			}
@@ -382,10 +387,11 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 		}
 		s.goBg("scheduler.probe_async", func(bctx context.Context) {
 			defer s.async.end(key)
-			out, err := ph.probeWith(withProbeScope(bctx, ""), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
-			if err == nil {
+			out, ran, err := ph.probeRun(withProbeScope(bctx, ""), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			switch {
+			case err == nil:
 				s.async.put(key, out)
-			} else {
+			case ran: // only a tool that ran keeps its failure; a slot wait is tried again
 				ph.noteFailure(fkey, err)
 			}
 			s.post(context.Background(), evAsyncProbed{})
@@ -664,7 +670,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		})
 	}
 	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
-	out, err := s.probes.probeWith(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, 0)
+	out, ran, err := s.probes.probeRun(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
 	if err != nil {
 		gone := func() map[core.NodeID]bool {
 			exitMu.Lock()
@@ -674,7 +680,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		for _, id := range slices.Sorted(maps.Keys(gone)) {
 			ev.failedNodes = append(ev.failedNodes, id) // the helper ended under the tool: its node is the cause
 		}
-		if len(ev.failedNodes) == 0 {
+		if len(ev.failedNodes) == 0 && ran { // a slot wait is no failure of the key
 			s.probes.noteFailure(fkey, err)
 		}
 		ev.err = err

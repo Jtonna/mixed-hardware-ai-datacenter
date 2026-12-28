@@ -170,7 +170,7 @@ func probeScope(ctx context.Context) string {
 // Probe runs tool of the engine build on this machine with args (file
 // tokens replaced by the files' real paths) and returns its stdout.
 func (h *probeHost) Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error) {
-	return h.probeWith(ctx, engine, build, tool, args, 0, 0)
+	return h.probeWith(ctx, engine, build, tool, args, 0)
 }
 
 // probePrep is a probe that passed preflight: what its run needs.
@@ -247,45 +247,64 @@ func (h *probeHost) preflight(ctx context.Context, engine, build, tool string, a
 	return probePrep{sb: sb, mode: mode, src: src, listed: listed, real: real, key: key}, nil
 }
 
-// probeWith is Probe with the tool's memory cap memMiB (0: the sandbox's)
-// and its timeout limit (0: ProbeTimeout); probehelpers.go uses both.
-func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, args []string, memMiB int64, limit time.Duration) ([]byte, error) {
+// probeWith is Probe with the tool's memory cap memMiB (0: the sandbox's).
+func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, args []string, memMiB int64) ([]byte, error) {
+	out, _, err := h.probeRun(ctx, engine, build, tool, args, memMiB, 0)
+	return out, err
+}
+
+// probeRun runs a probe. slotWait is how long it waits for the probe slot
+// (0: within the tool's limit, ProbeTimeout, as every plain probe; a helper
+// job passes its own, helperSlotWait). ran says whether the tool ran: only
+// then is a failure kept for the backoff (here and by the callers in
+// probehelpers.go); a probe that never got the slot is tried again.
+func (h *probeHost) probeRun(ctx context.Context, engine, build, tool string, args []string, memMiB int64, slotWait time.Duration) (out []byte, ran bool, err error) {
 	p, err := h.preflight(ctx, engine, build, tool, args, memMiB)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	sb, mode, src, listed, real, key := p.sb, p.mode, p.src, p.listed, p.real, p.key
-
-	if limit <= 0 {
-		limit = h.deps.ProbeTimeout
-	}
+	sb, mode := p.sb, p.mode
+	limit := h.deps.ProbeTimeout
 	if limit <= 0 {
 		limit = 30 * time.Second
 	}
+	if slotWait > 0 {
+		wctx, wcancel := context.WithTimeout(ctx, slotWait)
+		select {
+		case probeSem <- struct{}{}:
+			defer func() { <-probeSem }()
+			wcancel()
+		case <-wctx.Done():
+			wcancel()
+			return nil, false, fmt.Errorf("tool %s: no probe slot free within %s", tool, slotWait)
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	select {
-	case probeSem <- struct{}{}:
-		defer func() { <-probeSem }()
-	case <-ctx.Done():
-		return nil, fmt.Errorf("tool %s: no probe slot free within %s", tool, limit)
+	if slotWait <= 0 {
+		select {
+		case probeSem <- struct{}{}:
+			defer func() { <-probeSem }()
+		case <-ctx.Done():
+			return nil, false, fmt.Errorf("tool %s: no probe slot free within %s", tool, limit)
+		}
 	}
 	if mode == probeSandboxed {
 		if err := h.checkSandbox(ctx, sb, mode); err != nil {
-			return nil, fmt.Errorf("tool %s: %v", tool, err)
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
 		}
 		if err := sandboxUIDFree(sb); err != nil { // the uid-wide kill must hit only probes
-			return nil, fmt.Errorf("tool %s: %v", tool, err)
+			return nil, false, fmt.Errorf("tool %s: %v", tool, err)
 		}
 	} else {
 		sb.Logger.Warn("probe runs WITHOUT the sandbox: development switch "+EnvProbeUnsandboxedDev+" is on; never use it on a shared machine",
 			"mode", mode.String(), "engine", engine, "build", build, "tool", tool)
 	}
-	out, ran, err := h.runTool(ctx, sb, mode, tool, limit, src, listed, real)
+	out, ran, err = h.runTool(ctx, sb, mode, tool, limit, p.src, p.listed, p.real)
 	if err != nil && ran {
-		h.noteFailure(key, err)
+		h.noteFailure(p.key, err)
 	}
-	return out, err
+	return out, ran, err
 }
 
 // runTool copies, verifies and runs the tool under mode. ran reports

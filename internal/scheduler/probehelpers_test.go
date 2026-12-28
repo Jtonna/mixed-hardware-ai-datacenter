@@ -478,14 +478,14 @@ func TestHelpers_JobRunsTheToolAgainstTheHelpersAndStopsThem(t *testing.T) {
 // probe(..., memory_mib=) sets the tool's cap up to the ceiling only.
 func TestProbe_MemoryCapUpToTheCeiling(t *testing.T) {
 	_, ph := probeStore(t, nil, nil)
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000, 0); err == nil || !strings.Contains(err.Error(), "above this scheduler's ceiling of 2048") {
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err == nil || !strings.Contains(err.Error(), "above this scheduler's ceiling of 2048") {
 		t.Fatalf("no ceiling set: %v", err)
 	}
 	ph.deps.Sandbox.MemoryMaxMiB = 4096
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000, 0); err != nil {
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err != nil {
 		t.Fatalf("within the ceiling: %v", err)
 	}
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 5000, 0); err == nil {
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 5000); err == nil {
 		t.Fatal("above the ceiling ran")
 	}
 }

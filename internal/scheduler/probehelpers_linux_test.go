@@ -12,7 +12,7 @@ import (
 func TestProbe_MemoryCapIsTheToolsLimit(t *testing.T) {
 	_, ph := probeStore(t, nil, nil)
 	ph.deps.Sandbox.MemoryMaxMiB = 4096
-	out, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 3000, 0)
+	out, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 3000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestProbe_MemoryCapIsTheToolsLimit(t *testing.T) {
 	if l := limitOf(t, m, "data"); l[0] != 3000<<20 || l[1] != 3000<<20 {
 		t.Fatalf("data limit %v, want 3000 MiB", l)
 	}
-	out, _ = ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 0, 0)
+	out, _ = ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 0)
 	json.Unmarshal(out, &m)
 	if l := limitOf(t, m, "data"); l[0] != DefaultProbeMemoryMiB<<20 {
 		t.Fatalf("data limit without a cap %v, want the default", l)

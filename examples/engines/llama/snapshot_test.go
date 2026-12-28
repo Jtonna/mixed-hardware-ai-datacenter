@@ -206,12 +206,12 @@ var snapPlaceVariants = []struct {
 // For each snapshot and settings variant: the Go plan of every kind: llama
 // profile (the replay, which reproduces the recorded plans), against a
 // script that asks fleet.place with the arguments the llama library's
-// place_args gives (R7.2). The fill reserve the library computes is also
-// compared with the Go plan's memory rows.
+// place_args gives (R7.2). (The plans' memory rows need projections, R6,
+// so the fill reserve itself is compared in-package:
+// internal/scheduler/libplaceargs_test.go.)
 func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 	g, th := loadLib(t)
 	compared, kinds, skipped := map[string]int{}, map[string]int{}, map[string]string{}
-	fills := 0
 	for file, s := range readSnapshots(t) {
 		if len(s.Busy) > 0 {
 			skipped[file] = "busy when recorded (R7.6)"
@@ -262,15 +262,6 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 					skipped[v.name+"/"+file+"/"+name] = skip
 					continue
 				}
-				if c.kind == "automatic" {
-					want := call(t, g, th, "fill_reserve_mib", profPlaceDict(cfg.Profiles[name]), clPlaceDict(cfg)).(int64)
-					for _, r := range choiceOf(goPlan).Memory {
-						if int64(r.Fill) != want {
-							t.Errorf("%s %s %s: node %s fill reserve: go %d, library %d", file, v.name, name, r.ID, r.Fill, want)
-						}
-						fills++
-					}
-				}
 				got, err := env.Plan("place-" + name)
 				if err != nil {
 					t.Fatalf("%s %s %s: %v", file, v.name, name, err)
@@ -290,7 +281,7 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 			env.Close()
 		}
 	}
-	t.Logf("placements compared by variant: %v, by kind: %v; fill rows compared: %d", compared, kinds, fills)
+	t.Logf("placements compared by variant: %v, by kind: %v", compared, kinds)
 	for _, k := range sortedKeys(skipped) {
 		t.Logf("skipped %s: %s", k, skipped[k])
 	}
@@ -309,9 +300,6 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 		if compared[v.name] != 13 {
 			t.Errorf("variant %s: %d compared, want 13", v.name, compared[v.name])
 		}
-	}
-	if fills == 0 {
-		t.Error("no fill reserve row compared")
 	}
 }
 

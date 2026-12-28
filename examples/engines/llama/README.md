@@ -56,7 +56,12 @@ platform of its own (`scheduler-<tools platform>`, the key script roles on
 the scheduler's machine run from; see
 [script profiles](../../../docs/script-profiles.md#roles-on-the-schedulers-machine)).
 Pack it with `--scheduler-server <file> --scheduler-platform
-scheduler-<tools platform>`.
+scheduler-<tools platform>`. Packing it turns nothing on: local launches
+are off until the scheduler's operator pins the build in
+`LLM_SCHEDULER_LOCAL_ENGINES`. Only roles without device memory run there,
+each fitted by that machine's own memory budget (shared with the llama
+loads it hosts), so on a small scheduler machine read the memory rule in
+that section first.
 
 ### By hand (any build)
 

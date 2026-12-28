@@ -419,6 +419,10 @@ type roleCheck struct {
 // role's (role, id, node, facts).
 type scriptCheck struct {
 	refuse *Error
+	// offPin: refuse is a plan whose build is not the profile's engines pin
+	// (made before the pin changed); the queue runs the script again
+	// instead of failing the request.
+	offPin bool
 	wait   string
 	roles  []roleCheck
 	serve  int
@@ -477,7 +481,9 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		// a plan made before the profile's engines pin changed (applyConfig
 		// drops such plans; this is the last check before a launch)
 		if pin, ok := p.Engines[r.Engine]; ok && pin != r.Build {
-			return refuse(ReasonScriptRefused, "role %s names engine build %s/%s, but the profile pins %s to build %s (the plan was made before the pin changed)", r.Name, r.Engine, r.Build, r.Engine, pin)
+			chk := refuse(ReasonScriptRefused, "role %s names engine build %s/%s, but the profile pins %s to build %s (the plan was made before the pin changed)", r.Name, r.Engine, r.Build, r.Engine, pin)
+			chk.offPin = true
+			return chk
 		}
 	}
 	if c.engines != nil {
@@ -693,6 +699,15 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		return
 	}
 	chk := c.checkPlan(p, *r.plan)
+	if chk.offPin {
+		// a plan for an older pin: run the script again rather than fail
+		// the waiters (applyConfig normally drops such a plan first)
+		c.log.Warn("script plan dropped: not the profile's pinned build", "profile", p.Name, "message", chk.refuse.Message)
+		e.script = nil
+		c.scriptPlan(e)
+		c.scriptTimeout(e, "the profile script is running")
+		return
+	}
 	if chk.refuse != nil {
 		c.refuseScript(e, chk.refuse, r)
 		return

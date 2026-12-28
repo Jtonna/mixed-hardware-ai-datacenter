@@ -290,6 +290,10 @@ type waiter struct {
 	pin       []string      // pin.go: load on these nodes only, for this load
 	scoped    *core.Profile // scoped.go: a scoped load; made current under its name on arrival
 	reqID     int64         // trace.go: the request log's id of the request; 0 for none
+	// scriptJudged: a script profile's queue pass has judged this waiter
+	// against a script result once; it is no longer an arrival
+	// (refusePausedArrivals).
+	scriptJudged bool
 }
 
 // grant is a successful admission.

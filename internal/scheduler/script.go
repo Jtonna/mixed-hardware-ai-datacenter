@@ -718,6 +718,11 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.scriptTimeout(e, "the profile script is running")
 		return
 	}
+	defer func() { // judged against a result: no longer arrivals
+		for _, w := range e.waiters {
+			w.scriptJudged = true
+		}
+	}()
 	if r.err != nil {
 		if c.scriptNotNow(e, r) {
 			return
@@ -743,6 +748,11 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+chk.wait)
 		c.scriptTimeout(e, chk.wait)
 		return
+	}
+	for _, rc := range chk.roles {
+		if c.pausedNode(rc.node) && c.refusePausedArrivals(e, rc.id, r) {
+			return
+		}
 	}
 	v := c.scriptVerdict(chk, e.clock)
 	switch {

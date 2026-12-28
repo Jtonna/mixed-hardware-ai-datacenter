@@ -199,6 +199,13 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 		}
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
 		c.scriptTimeout(e, w)
+	case final && why == notNowPaused:
+		// as a forced node: refused at arrival, kept waiting once waiting
+		if c.refusePausedArrivals(e, id, r) {
+			return true
+		}
+		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
+		c.scriptTimeout(e, w)
 	case final:
 		c.refuseScript(e, c.notNowRefusal(e.prof, id, why), r)
 	case c.scriptGoneErr(e.prof, id) != nil:
@@ -290,4 +297,35 @@ func (c *schedCore) scriptGoneErr(p *core.Profile, id core.NodeID) *Error {
 	return err503(ReasonForcedUnavailable,
 		fmt.Sprintf("node %s named by the script is %s (for %v); profile %s cannot start until it is back, so this fails now instead of waiting for queue_timeout",
 			c.notNowName(id), c.say(state), c.now.Sub(since).Round(time.Second), p.Name), queueRetryAfter)
+}
+
+// refusePausedArrivals refuses the waiters of e that arrived since its last
+// queue pass when node id is paused by an operator, as forcedPausedErr
+// refuses a kind llama request for a paused forced node at arrival; a
+// waiter that was already waiting when the node was paused keeps waiting
+// and is served after the unpause (request.go:186-193; a roll-out canary
+// pauses a node for minutes). True when no waiter is left (the entry is
+// answered and gone).
+func (c *schedCore) refusePausedArrivals(e *entry, id core.NodeID, r *scriptRun) bool {
+	var keep, arrived []*waiter
+	for _, w := range e.waiters {
+		if w.scriptJudged {
+			keep = append(keep, w)
+		} else {
+			arrived = append(arrived, w)
+		}
+	}
+	if len(arrived) == 0 {
+		return false
+	}
+	err := c.notNowRefusal(e.prof, id, notNowPaused)
+	if len(keep) == 0 {
+		c.refuseScript(e, err, r)
+		return true
+	}
+	c.log.Warn("script node paused; refused the requests that arrived", "profile", e.prof.Name, "node", c.notNowName(id),
+		"refused", len(arrived), "waiting", len(keep))
+	e.waiters = keep
+	c.failAll(arrived, err)
+	return false
 }

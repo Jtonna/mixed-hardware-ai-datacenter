@@ -474,3 +474,51 @@ func TestScriptNotNow_ReplanIsADeadline(t *testing.T) {
 		notNowWaits(t, h, w, "offline")
 	}
 }
+
+// A pause refuses only the requests that arrive while the node is paused,
+// as a kind llama forced node (forcedPausedErr at arrival): a request that
+// was already waiting keeps waiting and is served after the unpause.
+func TestScriptNotNow_PauseKeepsWaitingRequests(t *testing.T) {
+	pause := func(h *harness, on bool) {
+		h.view.modify("d", func(n *core.Node) { n.Paused = on })
+		h.viewChanged()
+	}
+	t.Run("waiting on an offline node, then paused", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.view.modify("d", func(n *core.Node) { n.Online = false })
+		h.viewChanged()
+		w := h.request("s")
+		notNowWaits(t, h, w, "offline")
+		h.view.modify("d", func(n *core.Node) { n.Online = true })
+		pause(h, true)
+		h.advance(scriptReplan + time.Second)
+		notNowWaits(t, h, w, notNowPaused)
+		// a request that arrives now is refused, as at arrival for kind llama
+		w2 := h.request("s")
+		if e := h.failed(w2, http.StatusServiceUnavailable, ReasonForcedUnavailable); !strings.Contains(e.Message, notNowPaused) {
+			t.Fatalf("%s", e.Message)
+		}
+		h.pending(w)
+		pause(h, false)
+		if !launchedOn(h, "d") {
+			t.Fatalf("no launch on d after the unpause\ntrace:\n%s", strings.Join(h.trace, "\n"))
+		}
+		h.pending(w) // loading
+	})
+	t.Run("waiting on a busy plan, then paused", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.llama("big", 2000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		h.release(h.llamaUp("big", "d"))
+		h.scripted("s", pinnedScript)
+		w := h.request("s")
+		h.pending(w) // held by big, which cannot be evicted yet
+		pause(h, true)
+		h.advance(scriptReplan + time.Second)
+		h.pending(w)
+		w2 := h.request("s")
+		h.failed(w2, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		h.advance(scriptReplan + time.Second)
+		h.pending(w)
+	})
+}

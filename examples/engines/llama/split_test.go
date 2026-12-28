@@ -114,16 +114,12 @@ func splitOptions(p core.Profile, s splitShape, nLayer int) map[string]string {
 	return o
 }
 
-// goSplitRequests is the Go launch of p on pl: goHostRequests, with the
-// host's device named last only through an agent that can
-// (deviceorder.go:89 outputHostOf).
+// goSplitRequests is the Go launch of p on pl, the scheduler's own code
+// (goHostRequestsOn): the host's device named last only through an agent
+// that can (deviceorder.go outputHostOf).
 func goSplitRequests(p core.Profile, pl core.Placement, cfg *config.Config, nLayer int, lastCap bool) (agentproto.LaunchRequest, []agentproto.LaunchRequest) {
 	p.TensorSplit = slices.Clone(pl.TensorSplit)
-	h, w := goHostRequests(p, pl, cfg, &nLayer)
-	if !lastCap {
-		h.Host.HostDeviceLast = false
-	}
-	return h, w
+	return goHostRequestsOn(p, pl, cfg, &nLayer, lastCap)
 }
 
 func TestSplitMatchesGo(t *testing.T) {

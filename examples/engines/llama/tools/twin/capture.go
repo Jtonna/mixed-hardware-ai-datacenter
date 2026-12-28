@@ -65,6 +65,7 @@ type CaptureRole struct {
 	Build     string            `json:"build,omitempty"` // a script role's build
 	ExeSHA256 string            `json:"exe_sha256,omitempty"`
 	Libs      []CaptureLib      `json:"libs,omitempty"`
+	Files     []CaptureFile     `json:"files,omitempty"` // node captures: the model files mapped (nil from the API)
 	Notes     []string          `json:"notes,omitempty"`
 }
 
@@ -617,6 +618,11 @@ func compareCaptures(a, b *Capture) CompareOut {
 				out.Programs = "differ"
 				diff("%s: libraries %s vs %s", name, libList(ra.Libs), libList(rb.Libs))
 			}
+		}
+		// the model files, where both captures carry them: full path and size
+		if ra.Files != nil && rb.Files != nil && !slices.Equal(ra.Files, rb.Files) {
+			out.Argv = "differ"
+			diff("%s: model files %v vs %v", name, ra.Files, rb.Files)
 		}
 	}
 	for _, g := range append(slices.Clone(a.NotExposed), b.NotExposed...) {

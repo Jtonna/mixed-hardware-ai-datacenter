@@ -38,6 +38,15 @@ type NodeProc struct {
 	Env       []string  `json:"env"` // nil: not readable
 	EnvError  string    `json:"env_error,omitempty"`
 	Libs      []NodeLib `json:"libs"`
+	// Files are the model files (*.gguf) the process maps, with their
+	// sizes: their identity, where the argv gives only a path.
+	Files []NodeFile `json:"files"`
+}
+
+// NodeFile is one mapped model file.
+type NodeFile struct {
+	Path string `json:"path"`
+	Size *int64 `json:"size"` // nil: not read
 }
 
 // NodeLib is one mapped shared library file.
@@ -46,6 +55,13 @@ type NodeLib struct {
 	SHA256  *string `json:"sha256"`
 	Deleted bool    `json:"deleted,omitempty"`
 	Error   string  `json:"error,omitempty"`
+}
+
+// CaptureFile is a model file a captured role maps: its full path (never
+// normalized) and size (-1 when not read).
+type CaptureFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 // CaptureLib is one library of a captured role: its path with the
@@ -195,7 +211,7 @@ func nodeRole(node string, p NodeProc) (CaptureRole, error) {
 		if err != nil {
 			return CaptureRole{}, err
 		}
-		cl := CaptureLib{Path: normalizeValue(lp, r.Folder, "")}
+		cl := CaptureLib{Path: normalizeLibPath(lp, r.Folder)}
 		switch {
 		case l.SHA256 != nil:
 			cl.SHA256 = *l.SHA256
@@ -207,11 +223,45 @@ func nodeRole(node string, p NodeProc) (CaptureRole, error) {
 		r.Libs = append(r.Libs, cl)
 	}
 	slices.SortFunc(r.Libs, func(a, b CaptureLib) int { return strings.Compare(a.Path, b.Path) })
+	r.Files = []CaptureFile{}
+	for _, f := range p.Files {
+		fp, err := bytesOf(f.Path)
+		if err != nil {
+			return CaptureRole{}, err
+		}
+		cf := CaptureFile{Path: fp, Size: -1}
+		if f.Size != nil {
+			cf.Size = *f.Size
+		} else {
+			r.Notes = append(r.Notes, "model file size not read: "+fp)
+		}
+		r.Files = append(r.Files, cf)
+	}
+	slices.SortFunc(r.Files, func(a, b CaptureFile) int { return strings.Compare(a.Path, b.Path) })
 	return r, nil
 }
 
-// normalizeValue replaces the program folder (as a whole path: followed
-// by the end, "/" or ":") and the key-file path in s.
+// normalizeLibPath replaces the program folder at the start of a mapped
+// library's path: the folder is the one prefix that differs by design
+// between the release programs and an engine set, and a library carries
+// its sha256, so what follows the prefix and the file's content are still
+// compared exactly.
+func normalizeLibPath(p, folder string) string {
+	if folder == "" || folder == "/" {
+		return p
+	}
+	if rest, ok := strings.CutPrefix(p, folder+"/"); ok {
+		return normFolder + "/" + rest
+	}
+	return p
+}
+
+// normalizeValue replaces, in an argument or an environment value, the
+// key-file path, and the program folder where it stands as a whole value
+// or list element (after the start, ":", "=" or ",", before the end, ":"
+// or ","), as in LD_LIBRARY_PATH. A path under the folder is not
+// replaced: a model or any other file there compares by its full path, so
+// two different files never compare equal.
 func normalizeValue(s, folder, keyfile string) string {
 	if keyfile != "" {
 		s = strings.ReplaceAll(s, keyfile, normKeyFile)
@@ -228,7 +278,7 @@ func normalizeValue(s, folder, keyfile string) string {
 		}
 		end := i + len(folder)
 		whole := (i == 0 || s[i-1] == ':' || s[i-1] == '=' || s[i-1] == ',') &&
-			(end == len(s) || s[end] == '/' || s[end] == ':' || s[end] == ',')
+			(end == len(s) || s[end] == ':' || s[end] == ',')
 		b.WriteString(s[:i])
 		if whole {
 			b.WriteString(normFolder)

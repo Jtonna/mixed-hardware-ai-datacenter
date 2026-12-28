@@ -189,7 +189,9 @@ loaded. It prints one JSON document with, per process:
 - the argv (`/proc/<pid>/cmdline`);
 - the environment (`/proc/<pid>/environ`);
 - the sha256 of the program (`/proc/<pid>/exe`) and of every shared
-  library file it maps (`/proc/<pid>/maps`).
+  library file it maps (`/proc/<pid>/maps`);
+- the path and size of every model file (`*.gguf`) it maps. compare
+  checks both exactly when both captures have them.
 
 A value that may be a secret is replaced by `hmac:<hex>`, its
 HMAC-SHA256 under the batch's salt:
@@ -239,9 +241,14 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
   then checked against the status (the nodes must be the instance's, and
   the host's argv the status command) and marked so. `record` takes only
   checked captures.
-- The capture normalizes:
-  - the program's folder (`{folder}`), in argv, the environment and the
-    library paths;
+- The capture normalizes only what differs by design between the two
+  launches:
+  - the program's folder (`{folder}`): as the start of a library's path
+    (each library still compares by its sha256), and in argv and the
+    environment only where it stands as a whole value or list element (as
+    in LD_LIBRARY_PATH). A path under the folder, such as a model file
+    there, keeps its full path, so two different files never compare
+    equal;
   - the ports, of `--port` and of each `--rpc` worker address
     (`{port}`);
   - the key-file path (`{keyfile}`).

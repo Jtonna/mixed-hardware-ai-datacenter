@@ -11,8 +11,8 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
@@ -34,39 +34,37 @@ const envShow = "LLAMA_DIFF_SHOW"
 const apiKey = "diffkeydiffkeydiffkey0123"
 
 // goHostRequests is what the scheduler sends for a load of p on pl with
-// its host on pl.Nodes[0] (pl.Host): the host launch of hostnode.go
-// hostSpec / pool StartHost and the worker launches of pool workers.go.
-// hostLast is deviceorder.go outputHostOf with an agent that advertises
-// host_device_last: wanted, a split, the host's share above 1/(n_layer+1)
-// (nLayer nil: the model's layer count could not be read; 0: no sizer).
+// its host on pl.Nodes[0] (pl.Host), through an agent that advertises
+// host_device_last: goHostRequestsOn with the capability.
 func goHostRequests(p core.Profile, pl core.Placement, cfg *config.Config, nLayer *int) (host agentproto.LaunchRequest, workers []agentproto.LaunchRequest) {
-	e := engine.For(p)
-	spec := &agentproto.HostSpec{Model: p.Model, Ctx: p.Ctx, Parallel: max(p.Parallel, 1), Workers: []string{}, TensorSplit: []float64{},
-		ExtraArgs: engine.HostLaunchArgs(e, p, instance.HostOptionsFromConfig(cfg)), RPCFileLoad: agentproto.RPCFileLoadOff, APIKey: apiKey}
-	if cfg.Defaults.WorkerModelDir {
-		spec.RPCFileLoad = agentproto.RPCFileLoadRequired
+	return goHostRequestsOn(p, pl, cfg, nLayer, true)
+}
+
+// goHostRequestsOn is the scheduler's own code for that load, no copy of
+// it: scheduler.HostSpecFor (the device order of deviceorder.go and
+// hostnode.go hostSpec) sent as pool.HostLaunchRequest, and each worker as
+// pool.WorkerLaunchRequest. lastCap: the host's agent advertises
+// host_device_last. nLayer is the model's layer count as the scheduler's
+// sizer reads it: nil when the model cannot be read, 0 for a core without
+// a sizer.
+func goHostRequestsOn(p core.Profile, pl core.Placement, cfg *config.Config, nLayer *int, lastCap bool) (host agentproto.LaunchRequest, workers []agentproto.LaunchRequest) {
+	if pl.Host == "" {
+		pl.Host = pl.Nodes[0].ID
 	}
-	spec.StrictFileLoad = spec.RPCFileLoad == agentproto.RPCFileLoadRequired
-	for _, n := range pl.Nodes[1:] {
-		spec.Workers = append(spec.Workers, n.Addr)
-	}
-	fr := engine.SplitFractions(e, p, pl)
-	if len(pl.Nodes) > 1 {
-		spec.TensorSplit = append(spec.TensorSplit, fr...)
-	}
-	if p.Kind == core.KindLlama && len(pl.Nodes) >= 2 && engine.WantHostDeviceLast(e, p, cfg.Defaults.HostDeviceFirst) && fr[0] > 0 {
-		switch {
-		case nLayer == nil:
-		case *nLayer <= 0:
-			spec.HostDeviceLast = true
-		default:
-			spec.HostDeviceLast = fr[0] > 1/float64(*nLayer+1)
+	f := scheduler.HostSpecFacts{CanHostDeviceLast: func(core.NodeID) bool { return lastCap }}
+	switch {
+	case nLayer == nil:
+		f.OutputLayer = func(*core.Profile) (scheduler.OutputLayer, error) {
+			return scheduler.OutputLayer{}, errors.New("the model cannot be read")
 		}
+	case *nLayer > 0:
+		f.OutputLayer = func(*core.Profile) (scheduler.OutputLayer, error) { return scheduler.OutputLayer{Layers: *nLayer}, nil }
 	}
-	host = agentproto.LaunchRequest{LaunchID: "ln-diff", Role: agentproto.RoleHost, Label: p.Model, Host: spec}
+	spec := scheduler.HostSpecFor(cfg, p, pl, f)
+	spec.APIKey = apiKey
+	host = pool.HostLaunchRequest("ln-diff", "", spec)
 	for range pl.Nodes[1:] {
-		workers = append(workers, agentproto.LaunchRequest{LaunchID: "ln-diff", Role: agentproto.RoleWorker, Label: p.Model,
-			Worker: &agentproto.WorkerSpec{ModelDir: cfg.Defaults.WorkerModelDir, ExtraArgs: []string{}}})
+		workers = append(workers, pool.WorkerLaunchRequest("ln-diff", "", spec.Label, scheduler.WorkerTarget{}, cfg.Defaults.WorkerModelDir))
 	}
 	return host, workers
 }

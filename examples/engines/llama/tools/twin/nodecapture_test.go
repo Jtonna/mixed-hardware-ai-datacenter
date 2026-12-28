@@ -73,6 +73,7 @@ func writeProc(t *testing.T, dir, sys, folder string, envOf func(string) []strin
 	write(filepath.Join(f.folder, "libggml-vulkan.so"), []byte("vulkan backend"))
 	write(filepath.Join(f.folder, "libllama.so.0"), []byte("llama library"))
 	write(filepath.Join(f.sys, "libc.so.6"), []byte("c library"))
+	write(filepath.Join(f.sys, "example.gguf"), []byte("model bytes"))
 	for pid, p := range map[string]struct {
 		argv, env []string
 		prog      string
@@ -98,6 +99,9 @@ func writeProc(t *testing.T, dir, sys, folder string, envOf func(string) []strin
 			line(filepath.Join(f.folder, l))
 		}
 		line(filepath.Join(f.sys, "libc.so.6"))
+		if pid == "4242" {
+			line(filepath.Join(f.sys, "example.gguf")) // the model, mapped by the host
+		}
 		if deleted {
 			line(filepath.Join(f.sys, "libgone.so.1") + " (deleted)")
 		}
@@ -244,6 +248,10 @@ func TestCaptureProcScript(t *testing.T) {
 	slices.Sort(wantLibs)
 	if !slices.Equal(libs, wantLibs) {
 		t.Errorf("libs\n got %q\nwant %q", libs, wantLibs)
+	}
+
+	if len(h.Files) != 1 || h.Files[0].Path != filepath.Join(f.sys, "example.gguf") || h.Files[0].Size == nil || *h.Files[0].Size != 11 || len(d.Processes[1].Files) != 0 {
+		t.Errorf("model files %+v / %+v", h.Files, d.Processes[1].Files)
 	}
 
 	// by program name: only the worker; the kernel thread is skipped
@@ -587,9 +595,11 @@ func TestRecordFromNodeCaptures(t *testing.T) {
 func TestNormalizeValue(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"/p/rel", "{folder}"},
-		{"/p/rel/libx.so", "{folder}/libx.so"},
+		{"/p/rel/libx.so", "/p/rel/libx.so"}, // a file under the folder keeps its full path
+		{"/p/rel/model.gguf", "/p/rel/model.gguf"},
 		{"/a:/p/rel:/b", "/a:{folder}:/b"},
-		{"--x=/p/rel/y", "--x={folder}/y"},
+		{"--x=/p/rel", "--x={folder}"},
+		{"--x=/p/rel/y", "--x=/p/rel/y"},
 		{"/p/release/libx.so", "/p/release/libx.so"}, // not the folder, a longer name
 		{"/q/p/rel", "/q/p/rel"},                     // not at a path start
 		{"/run/k.key", "{keyfile}"},
@@ -597,6 +607,49 @@ func TestNormalizeValue(t *testing.T) {
 		if got := normalizeValue(c.in, "/p/rel", "/run/k.key"); got != c.want {
 			t.Errorf("%q: %q, want %q", c.in, got, c.want)
 		}
+	}
+	for _, c := range []struct{ in, want string }{
+		{"/p/rel/libx.so", "{folder}/libx.so"}, {"/p/release/libx.so", "/p/release/libx.so"}, {"/usr/lib/libc.so.6", "/usr/lib/libc.so.6"},
+	} {
+		if got := normalizeLibPath(c.in, "/p/rel"); got != c.want {
+			t.Errorf("library %q: %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestDifferentModelFilesDiffer (review N1): two launches whose -m names
+// different files under their program folders, or the same path with
+// another size, compare "differ"; normalizing the folder never hides a
+// model file.
+func TestDifferentModelFilesDiffer(t *testing.T) {
+	proc := func(folder, model string, size int64) NodeProc {
+		h := sha("llama-server program bytes")
+		return NodeProc{PID: 1, Exe: folder + "/llama-server", ExeSHA256: &h, Argv: []string{folder + "/llama-server", "-m", model, "--port", "1"},
+			Env: []string{"LD_LIBRARY_PATH=" + folder}, Libs: []NodeLib{}, Files: []NodeFile{{Path: model, Size: &size}}}
+	}
+	capture := func(p NodeProc) *Capture {
+		r, err := nodeRole("node-1", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &Capture{Source: "node", Roles: []CaptureRole{r}}
+	}
+	same := compareCaptures(capture(proc("/opt/a", "/models/m.gguf", 7)), capture(proc("/opt/b", "/models/m.gguf", 7)))
+	if same.Result != "equal" {
+		t.Fatalf("one model file in two program folders: %s %v", same.Result, same.Differences)
+	}
+	for _, c := range []struct {
+		name string
+		a, b NodeProc
+	}{
+		{"two files under the program folders", proc("/opt/a", "/opt/a/m.gguf", 7), proc("/opt/b", "/opt/b/m.gguf", 7)},
+		{"one path, another size", proc("/opt/a", "/models/m.gguf", 7), proc("/opt/b", "/models/m.gguf", 8)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if co := compareCaptures(capture(c.a), capture(c.b)); co.Result != "differ" || co.Argv != "differ" {
+				t.Fatalf("%s %s %v", co.Result, co.Argv, co.Differences)
+			}
+		})
 	}
 }
 

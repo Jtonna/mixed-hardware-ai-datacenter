@@ -5,7 +5,8 @@
 # For each process it prints the argv (/proc/<pid>/cmdline), the
 # environment (/proc/<pid>/environ), the sha256 of the program
 # (/proc/<pid>/exe) and of every shared library file the process maps
-# (/proc/<pid>/maps). A value that may be a secret is replaced by
+# (/proc/<pid>/maps), and the path and size of every model file (*.gguf)
+# it maps. A value that may be a secret is replaced by
 # "hmac:<hex>", its HMAC-SHA256 under the batch's salt, so two captures
 # made with the same salt can still be compared, and a short secret cannot
 # be found by hashing guesses without the salt:
@@ -34,8 +35,8 @@
 #
 # Read-only: it reads /proc and hashes files, writes only to stdout, and
 # starts or changes nothing. POSIX sh: dash, bash and busybox sh all run
-# it (od, awk, sed, sha256sum, readlink, sort, cat, tr and date are the
-# only commands it uses). Run it as the processes' user or as root, or the environment and
+# it (od, awk, sed, sha256sum, readlink, sort, cat, tr, ls and date are
+# the only commands it uses). Run it as the processes' user or as root, or the environment and
 # the program cannot be read (the document then says so).
 #
 # Strings in the document are bytes: printable ASCII as itself, every other
@@ -280,6 +281,27 @@ libs() {
 	done
 }
 
+# files prints the model files (*.gguf) pid maps, with their sizes, as JSON
+# array members.
+files() {
+	first=1
+	awk '$6 ~ /^\// { p = $6; for (i = 7; i <= NF; i++) p = p " " $i; print p }' "$proc/$1/maps" 2>/dev/null | sort -u | while IFS= read -r f; do
+		case $f in
+		*.gguf) ;;
+		*) continue ;;
+		esac
+		if [ $first = 1 ]; then first=0; else printf ','; fi
+		# the size is ls's fifth field, before the name, so the name's
+		# characters do not matter; wc -c would read a model of many GB
+		# shellcheck disable=SC2012
+		size=$(ls -lLn -- "$f" 2>/dev/null | awk '{ print $5 }')
+		case $size in
+		'' | *[!0-9]*) size=null ;;
+		esac
+		printf '{"path":%s,"size":%s}' "$(jstr "$f")" "$size"
+	done
+}
+
 # one prints the JSON object of pid.
 one() {
 	pid=$1
@@ -298,7 +320,8 @@ one() {
 	else
 		printf '"env":null,"env_error":"cannot read %s/%s/environ (run as the process user or root)",' "$proc" "$pid"
 	fi
-	printf '"libs":[%s]}' "$(libs "$exe" "$pid")"
+	printf '"libs":[%s],' "$(libs "$exe" "$pid")"
+	printf '"files":[%s]}' "$(files "$pid")"
 }
 
 if [ -n "$pattern" ]; then

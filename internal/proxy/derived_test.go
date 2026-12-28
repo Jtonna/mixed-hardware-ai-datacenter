@@ -204,6 +204,9 @@ func TestDerivedRatesAgainstLlamaServer(t *testing.T) {
 	if len(long) < 20 {
 		t.Fatalf("only %d long streams", len(long))
 	}
+	if len(prefillRatio) < 10 { // 19 in the recording: the prefill check must not pass empty
+		t.Fatalf("only %d streams compared on prefill", len(prefillRatio))
+	}
 	for _, e := range long {
 		if math.Abs(e) > decodeTolerance {
 			t.Errorf("a long stream's derived decode is %+.1f%% off the reported one (tolerance %.0f%%)", 100*e, 100*decodeTolerance)

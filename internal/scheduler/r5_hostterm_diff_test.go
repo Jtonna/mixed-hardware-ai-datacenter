@@ -193,6 +193,7 @@ func TestR5_HostTermAndCheckpointWarningsMatchGo(t *testing.T) {
 					goWarns := r5Warns(h) - warnsBefore
 					var ready map[string]any
 					lib.call(t, &ready, "load_log_reduce", append([]string{}, ld.before...))
+					ready["v"] = 1 // as load_log_on_ready stores it: the format the library reads back
 					prior := map[string]any{"reduced": ready, "reduced_end": row["reduced_end"]}
 					if prior["reduced_end"] == nil {
 						prior["reduced_end"] = map[string]any{}

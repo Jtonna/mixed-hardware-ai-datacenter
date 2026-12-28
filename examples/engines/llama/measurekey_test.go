@@ -107,39 +107,47 @@ func TestTwinMeasureKey(t *testing.T) {
 func TestTwinLearnedNeed(t *testing.T) {
 	p := twinProfile(t)
 	_, _, facts, _ := singleFleet()
-	src := singleScript(t, nil)
+	plain := singleScript(t, nil)
+	reserve := strings.Replace(plain, `"fill_reserve_kib_per_token": 0,`, `"fill_reserve_kib_per_token": 8,`, 1)
+	if reserve == plain {
+		t.Fatal("no fill_reserve_kib_per_token in CL")
+	}
 	opts := singleOptions(p, 6000)
-	first, err := script.Run(context.Background(), src, script.Request{Profile: "twin", Options: opts}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+	opts["buffers_mib"] = "5000"
+	first, err := script.Run(context.Background(), plain, script.Request{Profile: "twin", Options: opts}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Roles[0].Needs.DeviceMiB != 6000 {
-		t.Fatalf("nothing measured: need %d, want the stated 6000", first.Roles[0].Needs.DeviceMiB)
+	if first.Roles[0].Needs.DeviceMiB != 6000 || !strings.Contains(first.ReduceArgs, `"buffers_mib":5000`) {
+		t.Fatalf("nothing measured: need %d, want the stated 6000; args %s", first.Roles[0].Needs.DeviceMiB, first.ReduceArgs)
 	}
 	id := first.MeasureKey + "|" + singleNode + "|llama|b1"
+	marked := `{"v": 1, "self_check": {"marked": true, "in_force_mib": {"` + facts[0].ID + `": 5400}}}`
 	for _, c := range []struct {
-		row  string
-		want int64
+		name, src, row string
+		want           int64
 	}{
-		{`{"peak_mib": 5000, "reduced": {}, "kills": []}`, 6000},
-		{`{"peak_mib": 7000, "reduced": {}, "kills": []}`, 7000},
-		{`{"peak_mib": 0, "reduced": {"devices": [{"name": "CUDA0", "host": false, "model_mib": 6000.0, "kv_mib": 800.5, "compute_mib": 300.0}]}, "kills": []}`, 7101},
-		{`{"peak_mib": 0, "reduced": {}, "kills": [{"reason": "oom_kill", "at": "", "device_mib": 6000, "ram_mib": 0}]}`, 6600},
-		{`{"peak_mib": 8000, "reduced": {}, "kills": []}`, -1}, // more than the node has: refused, never squeezed
+		{"peak_mib is not the scheduler's peak", reserve, `{"peak_mib": 7000}`, 6000},
+		{"cycle peak, reserve off", plain, `{"cycle_peak_mib": 7000}`, 6000},
+		{"cycle peak, reserve on", reserve, `{"cycle_peak_mib": 7000}`, 7000},
+		{"logged buffers above the projection", plain, `{"reduced": ` + marked + `}`, 6400},
+		{"a kill raises nothing", reserve, `{"kills": [{"reason": "oom_kill", "at": "", "device_mib": 6000, "ram_mib": 0}]}`, 6000},
+		{"a row of another shape", reserve, `{"reduced": {"devices": "x"}, "kills": "x", "cycle_peak_mib": "x"}`, 6000},
+		{"more than the node has", reserve, `{"cycle_peak_mib": 8000}`, -1}, // refused, never squeezed
 	} {
 		h := &measuringHost{scriptHost: &scriptHost{nodes: facts, eng: llamaEngine(t)}, rows: map[string]string{id: c.row}}
-		pl, err := script.Run(context.Background(), src, script.Request{Profile: "twin", Options: opts}, h, script.Limits{})
+		pl, err := script.Run(context.Background(), c.src, script.Request{Profile: "twin", Options: opts}, h, script.Limits{})
 		if c.want < 0 {
 			if err == nil || !strings.Contains(err.Error(), "needs device 8000 MiB") {
-				t.Errorf("row %s: %v, want a refusal for room", c.row, err)
+				t.Errorf("%s: %v, want a refusal for room", c.name, err)
 			}
 			continue
 		}
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", c.name, err)
 		}
 		if got := pl.Roles[0].Needs.DeviceMiB; got != c.want {
-			t.Errorf("row %s: need %d, want %d", c.row, got, c.want)
+			t.Errorf("%s: need %d, want %d", c.name, got, c.want)
 		}
 	}
 }
@@ -158,7 +166,7 @@ func TestTwinHostMemory(t *testing.T) {
 		t.Fatal("no count_host_memory in CL")
 	}
 	p := core.Profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
-	row := `{"peak_mib": 0, "reduced": {}, "kills": [], "reduced_end": {"host_mem": {"largest_checkpoint_mib": 40.5}}}`
+	row := `{"peak_mib": 0, "reduced": {}, "kills": [], "reduced_end": {"v": 1, "host_mem": {"largest_checkpoint_mib": 40.5}}}`
 	for _, c := range []struct {
 		name, src string
 		ck        map[string]string

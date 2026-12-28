@@ -303,32 +303,6 @@ func TestLoadLogReduceMatchesGo(t *testing.T) {
 	d.report(t, 200000)
 }
 
-// The device total and the self-check against Go's figures.
-func TestLoggedTotalAndSelfCheck(t *testing.T) {
-	g, th := loadLib(t)
-	var d diffs
-	logs := fixtureLogs(t)
-	logs["mtp rounds"] = mtpRounds
-	for name, lines := range logs {
-		l := llama.NewLoadLog()
-		for _, s := range lines {
-			l.Feed(s)
-		}
-		s := l.Snapshot()
-		wantTotal := int64(ceil(s.TotalMiB()))
-		red := callStar(t, g, th, "load_log_reduce", lines)
-		d.check(name, "logged_device_mib", wantTotal, callGo(t, g, th, "logged_device_mib", red))
-		for _, need := range []int64{wantTotal, wantTotal + 32, wantTotal - 32, wantTotal + 33, wantTotal - 33, wantTotal * 102 / 100} {
-			tol := max(need/100, 32)
-			diff := wantTotal - need
-			wantWarn := diff > tol || -diff > tol
-			got := callGo(t, g, th, "self_check", red, need).([]any)
-			d.check(fmt.Sprintf("%s need %d", name, need), "warns", wantWarn, len(got) == 1)
-		}
-	}
-	d.report(t, 30)
-}
-
 func ceil(f float64) float64 {
 	f -= 1e-6
 	i := float64(int64(f))
@@ -336,29 +310,6 @@ func ceil(f float64) float64 {
 		i++
 	}
 	return max(i, 0)
-}
-
-// learned_need never lowers the stated figure and applies the kill raise.
-func TestLearnedNeed(t *testing.T) {
-	g, th := loadLib(t)
-	red := map[string]any{"devices": []any{map[string]any{"name": "CUDA0", "host": false, "model_mib": 5000.5, "kv_mib": 100.0, "compute_mib": 99.0}}}
-	for _, c := range []struct {
-		stated int64
-		m      map[string]any
-		want   int64
-	}{
-		{6000, map[string]any{}, 6000},
-		{6000, map[string]any{"peak_mib": int64(5000)}, 6000}, // lower figures never lower it
-		{5000, map[string]any{"peak_mib": int64(5500)}, 5500},
-		{5000, map[string]any{"reduced": red}, 5200},
-		{5000, map[string]any{"kills": []any{map[string]any{"device_mib": int64(5000)}}}, 5500},
-		{1000, map[string]any{"kills": []any{map[string]any{"device_mib": int64(1000)}}}, 1256},
-		{9000, map[string]any{"kills": []any{map[string]any{"device_mib": int64(1000)}}}, 9000},
-	} {
-		if got := callGo(t, g, th, "learned_need", c.stated, c.m); got != c.want {
-			t.Errorf("learned_need(%d, %v) = %v, want %d", c.stated, c.m, got, c.want)
-		}
-	}
 }
 
 // End to end in the script runtime: a profile that loads the library,
@@ -395,7 +346,7 @@ def plan(req, fleet):
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(res.JSON), `"devices":[`) || len(res.Warnings) != 1 {
+	if !strings.Contains(string(res.JSON), `"devices":[`) || !strings.Contains(string(res.JSON), `"v":1`) || len(res.Warnings) != 0 {
 		t.Fatalf("%s %q", res.JSON, res.Warnings)
 	}
 }

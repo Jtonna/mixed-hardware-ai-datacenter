@@ -32,9 +32,21 @@
 #                    build silently.
 #   node             the node's name or id (required)
 #   device_mib       the device memory the role needs, in MiB (required):
-#                    copy the Go plan's figure for this placement. It is
-#                    the floor: what is measured (measured()) only raises
-#                    it. See "switch day" in the package README
+#                    copy the Go plan's reserved figure for this placement
+#                    as it is with nothing measured (projection, host
+#                    buffers, fill reserve). What is measured changes it
+#                    as Go's reservation changes (llama.star
+#                    learned_needs): see "switch day" in the package README
+#   buffers_mib      the projection's model + context + compute buffers on
+#                    the node, from the Go plan check (what the
+#                    scheduler's self-check compares the load log with).
+#                    Without it the twin never plans with the logged
+#                    buffers, where Go does once a load disagrees
+#   buffers_device_mib
+#                    what a logged figure replaces in device_mib: the
+#                    projection's device figure less its output buffer;
+#                    buffers_mib when left out (they differ only with a
+#                    draft model or a JSON-form "self" figure)
 #   ram_mib          host RAM the role needs, in MiB. Leave it out unless
 #                    the Go plan counts host RAM for this placement: the
 #                    twin must count exactly what Go counts
@@ -59,11 +71,11 @@
 # To change a twin, change its options. To change the cluster settings,
 # change CL below.
 load("@llama//llama.star", "LOG_MATCH", "atoi", "host_memory_raise_mib", "hosted_roles", "learned_need", "load_log_on_end",
-     "load_log_on_ready", "measure_key")
+     "load_log_on_ready", "log_placement", "measure_key", "peaks_in_use")
 
-# The load log is read at ready (llama.star Part 3). Its figures, the node's
-# peak and any memory kill are kept under measure_key, which a twin and the
-# profile it replaces share; they only ever raise device_mib.
+# The load log is read at ready (llama.star Part 3). Its figures and the
+# node's peaks are kept under measure_key, which a twin and the profile it
+# replaces share, and the need follows them as Go's reservation does.
 on_ready = load_log_on_ready
 
 # The checkpoint lines logged after ready are read when the instance ends;
@@ -86,10 +98,11 @@ CL = {
     "worker_model_dir": False,
     "host_device_first": False,
     "count_host_memory": False,
+    "fill_reserve_kib_per_token": 0,
 }
 
 KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "node", "ckpt_family", "ckpt_cell_mib", "ckpt_unknown",
-         "device_mib", "ram_mib", "ready_timeout_s"]
+         "device_mib", "buffers_mib", "buffers_device_mib", "ram_mib", "ready_timeout_s"]
 EXTRA_ARG = "extra_arg_"
 
 def _int(opts, key, default = None):
@@ -185,10 +198,15 @@ def plan(req, fleet):
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     key = measure_key(prof, pl)
 
-    # device_mib is the floor: what was measured only raises it
+    # device_mib with nothing measured; what was measured changes it as
+    # the Go reservation changes
     m = measured(key, n, e)
     ck = checkpoint_of(opts)
-    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, CL, ck, m), m), ram_mib = ram)
+    buffers = _int(opts, "buffers_mib", 0)
+    placement = log_placement([{"node": n.id, "endpoint": "", "buffers_mib": buffers,
+                                "device_mib": _int(opts, "buffers_device_mib", buffers)}], n.id)
+    args = {"ckpt": ck, "parallel": prof["parallel"], "placement": placement}
+    need = mem(device_mib = learned_need(stated + host_memory_raise_mib(prof, CL, ck, m), m, args, peaks_in_use(CL)), ram_mib = ram)
 
     # Room now, with nothing evicted: the rule of fleet.nodes(fits = need,
     # evict = False). On shared memory device and host RAM are one pool.
@@ -202,4 +220,4 @@ def plan(req, fleet):
 
     roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
     return plan(roles, api = "chat", ready_timeout_s = timeout, log_match = LOG_MATCH, measure_key = key,
-                reduce_args = {"ckpt": ck, "parallel": prof["parallel"]})
+                reduce_args = args)

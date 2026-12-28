@@ -740,20 +740,24 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
 
 # ======================================================================
 # Part 3: what a load measured. The scheduler keeps the log lines a plan's
-# log_match names (LOG_MATCH) and calls the script's on_ready(lines, need)
-# once the load is ready; what it returns is stored with the launch's
-# measurements, and measured(key, node, engine) reads it back on the next
-# plan. A profile script binds it at the top level:
+# log_match names (LOG_MATCH), calls the script's on_ready(lines, need,
+# info) once the load is ready and on_end(lines, need, info) when it ends;
+# what they return is stored with the launch's measurements, and
+# measured(key, node, engine) reads it back on the next plan. A profile
+# script binds them at the top level:
 #
-#     load("@llama//llama.star", "load_log_on_ready", "LOG_MATCH", "learned_need")
+#     load("@llama//llama.star", "LOG_MATCH", "learned_need", "load_log_on_ready", "load_log_on_end")
 #     on_ready = load_log_on_ready
+#     on_end = load_log_on_end
 #
-# and plans with plan(..., log_match = LOG_MATCH). load_log_reduce is a
-# port of internal/engine/llama/loadlog.go (LoadLog.Feed and Snapshot),
-# self_check of the tolerance rule of internal/scheduler/selfcheck.go, and
-# learned_need of the rule that a measured figure only ever raises a need
-# (memfit.go learnNeed's max, agents.go raiseNeedOnKill's +10 %, at least
-# 256 MiB).
+# and plans with plan(..., log_match = LOG_MATCH, reduce_args = {...}).
+# load_log_reduce is a port of internal/engine/llama/loadlog.go (LoadLog.Feed
+# and Snapshot); logged_by_node of memfit.go loadPartsByNode; self_check of
+# selfcheck.go; learned_needs of what reserve.go reservedShares reserves for
+# a llama profile from what was measured: the logged buffers in place of the
+# projected ones once a load disagreed, a stored peak (with the fill reserve
+# on) above that. A memory kill raises nothing, as no fit of the scheduler
+# uses its kill raise (agents.go raiseNeedOnKill); it clears the peaks.
 # ======================================================================
 
 # The lines load_log_reduce reads (RE2, for plan(log_match=)): every line
@@ -767,11 +771,13 @@ LOG_MATCH = [
     "llama_memory_recurrent: size",
 ]
 
-# Kill raise: a memory kill raises the need by a tenth, at least this much.
-KILL_RAISE_MIN_MIB = 256
+# The version of what this library's reducers store (reduced and
+# reduced_end carry "v"): a row of another version, or of another shape,
+# is ignored, never fatal, and the next load's reducer warns about it.
+REDUCED_VERSION = 1
 
-# Self-check: a logged figure may differ from the need by
-# max(1 %, SELF_CHECK_FLOOR_MIB).
+# Self-check: a logged figure may differ from the figure in force by
+# max(1 %, SELF_CHECK_FLOOR_MIB) on every node.
 SELF_CHECK_FLOOR_MIB = 32
 
 _WS = " \t\n\f\r"  # RE2's \s
@@ -1052,49 +1058,251 @@ def _ceil_mib(f):
         i += 1
     return max(i, 0)
 
-def logged_device_mib(reduced):
-    """The device total of a load_log_reduce result (LoadStats.TotalMiB,
-    host buffers left out), rounded up to a whole MiB."""
-    t = 0.0
-    for d in reduced.get("devices", []):
-        if not d["host"]:
-            t += d["model_mib"] + d["kv_mib"] + d["compute_mib"]
-    return _ceil_mib(t)
+# ---- reading a measured() row: anything unexpected is "nothing" ----
 
-def self_check(reduced, need_mib):
-    """selfcheck.go's tolerance rule on the device total: one warning when
-    the logged figure differs from need_mib by more than
-    max(1 %, SELF_CHECK_FLOOR_MIB), else []."""
-    got = logged_device_mib(reduced)
-    tol = max(need_mib // 100, SELF_CHECK_FLOOR_MIB)
-    d = got - need_mib
-    if d > tol or -d > tol:
-        sign = "+"
-        if d < 0:
-            sign = ""
-        return ["the load log reported %d MiB on the devices, the plan stated %d (%s%d, tolerance %d)" % (got, need_mib, sign, d, tol)]
+def _dict(v):
+    if type(v) == "dict":
+        return v
+    return {}
+
+def _list(v):
+    if type(v) == "list":
+        return v
     return []
 
-def load_log_on_ready(lines, need):
-    """A profile's on_ready: the reduced load log, with the self-check of
-    the stated device need as its warnings."""
-    out = load_log_reduce(lines)
-    w = self_check(out, need.device_mib)
-    if w:
-        out["warnings"] = w
+def _num(v, default):
+    if type(v) == "int" or type(v) == "float":
+        return v
+    return default
+
+def _text(v):
+    if type(v) == "string":
+        return v
+    return ""
+
+def _ours(d):
+    """d (a stored reduced or reduced_end) when this library wrote it
+    (REDUCED_VERSION), else {}."""
+    d = _dict(d)
+    if d.get("v") == REDUCED_VERSION:
+        return d
+    return {}
+
+def _foreign_note(d, what):
+    """A warning when d is a stored result that is not this library's."""
+    d = _dict(d)
+    if len(d) == 0 or d.get("v") == REDUCED_VERSION:
+        return []
+    return ["the stored %s is not this llama library's (format %r, this library writes %d): it is ignored, and this load's figures replace it" %
+            (what, d.get("v"), REDUCED_VERSION)]
+
+# ---- the placement in reduce_args ----
+
+def log_placement(nodes, host):
+    """reduce_args' "placement" for the reducers and learned_needs: nodes
+    is a list of {"node": id, "endpoint": "host:port" of its worker ("":
+    the host node, or the address its role reports, from info's roles),
+    "buffers_mib": the projection's model + context + compute
+    buffers there (the plan check's figures, what the scheduler's
+    self-check compares), "device_mib": what a logged figure replaces there
+    (the projection's device figure less its output buffer; buffers_mib
+    when left out)}, host the node llama-server runs on. Without
+    buffers_mib on every node there is no self-check."""
+    return {"nodes": nodes, "host": host}
+
+def _placement(args, roles = None):
+    """The placement in args; a node's endpoint left out is the address
+    its role reported (info's roles), as a worker's is known only once it
+    runs."""
+    addr = {}
+    for r in _list(roles):
+        r = _dict(r)
+        if _text(r.get("addr")) != "":
+            addr[_text(r.get("node"))] = r["addr"]
+    p = _dict(_dict(args).get("placement"))
+    nodes = []
+    for n in _list(p.get("nodes")):
+        n = _dict(n)
+        if _text(n.get("node")) == "":
+            continue
+        b = int(_num(n.get("buffers_mib"), 0))
+        ep = _text(n.get("endpoint"))
+        if ep == "":
+            ep = addr.get(n["node"], "")
+        nodes.append({"node": n["node"], "endpoint": ep, "buffers_mib": b, "device_mib": int(_num(n.get("device_mib"), b))})
+    return nodes, _text(p.get("host"))
+
+def _endpoint(name):
+    """snapshot.go endpointOf: the host:port in "RPC0[host:port]"."""
+    i = name.find("[")
+    if i < 0 or not name.endswith("]"):
+        return ""
+    return name[i + 1:len(name) - 1]
+
+def logged_by_node(reduced, nodes, host):
+    """memfit.go loadPartsByNode and selfcheck.go's rounding: what a
+    load_log_reduce result put on each node of a placement (nodes and host
+    as in log_placement): {node: {model_mib, context_mib, compute_mib,
+    total_mib}}, each buffer kind rounded up per node, host buffers left
+    out; and whether the log named a device on every node. A worker's
+    device is the node whose endpoint it names; a device named without one
+    is the host node's."""
+    key_of = {}
+    for n in nodes:
+        if n["node"] == host:
+            key_of[host] = host
+        else:
+            key_of[n["endpoint"]] = n["node"]
+    parts = {}
+    for d in _list(_dict(reduced).get("devices")):
+        d = _dict(d)
+        if d.get("host") == True:
+            continue
+        name = _text(d.get("name"))
+        key = _endpoint(name)
+        if key == "":
+            key = name
+            if host != "":
+                key = host
+        node = key_of.get(key)
+        if node == None:
+            continue
+        p = parts.get(node, [0.0, 0.0, 0.0])
+        parts[node] = [p[0] + _num(d.get("model_mib"), 0.0), p[1] + _num(d.get("kv_mib"), 0.0), p[2] + _num(d.get("compute_mib"), 0.0)]
+    out = {}
+    for node, p in parts.items():
+        m, c, k = _ceil_mib(p[0]), _ceil_mib(p[1]), _ceil_mib(p[2])
+        out[node] = {"model_mib": m, "context_mib": c, "compute_mib": k, "total_mib": m + c + k}
+    return out, len(nodes) > 0 and len(out) == len(nodes)
+
+def _signed(d):
+    if d < 0:
+        return "%d" % d
+    return "+%d" % d
+
+def self_check(logged, all_seen, in_force, nodes):
+    """selfcheck.go: the logged total on each node against the figure in
+    force there (the projection's buffers, or the logged figures of the
+    load that last disagreed), within max(1 %, SELF_CHECK_FLOOR_MIB). When
+    a node is off by more, the logged figures of every node become the
+    figures in force: (new figures, [warning]); else (None, []). A log that
+    does not name every node is not checked."""
+    if not all_seen:
+        return None, []
+    bad = []
+    for n in nodes:
+        node = n["node"]
+        want, got = in_force[node], logged[node]["total_mib"]
+        tol = max(want // 100, SELF_CHECK_FLOOR_MIB)
+        d = got - want
+        if d > tol or -d > tol:
+            bad.append("%s logged %d MiB, projected %d (%s, tolerance %d)" % (node, got, want, _signed(d), tol))
+    if not bad:
+        return None, []
+    new = {}
+    for n in nodes:
+        new[n["node"]] = logged[n["node"]]["total_mib"]
+    return new, ["the load log disagrees with the memory llama.cpp projected (%s); loads are planned with the logged figures until the llama build changes" %
+                 "; ".join(bad)]
+
+def load_log_on_ready(lines, need, info = None):
+    """A profile's on_ready(lines, need, info): the reduced load log
+    (load_log_reduce) and, when reduce_args has a "placement" with every
+    node's buffers_mib (log_placement), the scheduler's self-check of it
+    ("self_check": {marked, in_force_mib, logged_mib}): the figures in
+    force are the projection's until a load disagrees, then that load's,
+    until another disagrees, as a projection's mark holds until the build
+    changes (the row is per build). It fails, keeping the last result as
+    the scheduler does, when the log names no device or was cut."""
+    info = _dict(info)
+    r = load_log_reduce(lines)
+    named = [d for d in r["devices"] if not d["host"]]
+    if len(named) == 0:
+        fail("the load log names no device (%d lines); the last result is kept" % len(lines))
+    dropped = int(_num(info.get("lines_dropped"), 0))
+    if dropped > 0:
+        fail("the load log was cut (%d matching lines dropped); the last result is kept" % dropped)
+    prior = _dict(info.get("prior"))
+    warnings = _foreign_note(prior.get("reduced"), "log result")
+    prev = _ours(prior.get("reduced"))
+    out = {"v": REDUCED_VERSION, "devices": r["devices"], "host_mem": r["host_mem"]}
+    nodes, host = _placement(info.get("args"), info.get("roles"))
+    if len(nodes) > 0 and all([n["buffers_mib"] > 0 for n in nodes]):
+        sc = _dict(prev.get("self_check"))
+        marked = sc.get("marked") == True
+        held = _dict(sc.get("in_force_mib"))
+        in_force = {}
+        for n in nodes:
+            in_force[n["node"]] = n["buffers_mib"]
+            if marked and _num(held.get(n["node"]), 0) > 0:
+                in_force[n["node"]] = int(held[n["node"]])
+        logged, all_seen = logged_by_node(r, nodes, host)
+        new, w = self_check(logged, all_seen, in_force, nodes)
+        if new != None:
+            marked, in_force = True, new
+        warnings += w
+        totals = {}
+        for node, l in logged.items():
+            totals[node] = l["total_mib"]
+        out["self_check"] = {"marked": marked, "in_force_mib": in_force, "logged_mib": totals}
+    if warnings:
+        out["warnings"] = warnings
     return out
 
-def learned_need(stated_mib, m):
-    """The device need to plan with, from the stated figure and a
-    measured() row m ({} when nothing was measured). A measurement never
-    lowers it: the largest of the stated figure, the peak the node gave up
-    and the logged device total, and after every memory kill at least the
-    need then plus a tenth (at least KILL_RAISE_MIN_MIB)."""
-    n = max(stated_mib, m.get("peak_mib", 0), logged_device_mib(m.get("reduced", {})))
-    for k in m.get("kills", []):
-        at = k["device_mib"]
-        n = max(n, at + max(at // 10, KILL_RAISE_MIN_MIB))
-    return n
+def peaks_in_use(cl):
+    """The scheduler uses stored peaks only with the fill reserve on
+    (reserve.go reserveOn): cl's fill_reserve_kib_per_token above 0."""
+    return _num(_dict(cl).get("fill_reserve_kib_per_token"), 0) > 0
+
+def learned_needs(stated, rows, log_row, args, peaks):
+    """The device need of each node of a load, as the scheduler reserves a
+    llama profile's (reserve.go reservedShares), from:
+
+      stated   {node: MiB}: the plan's figure there before anything was
+               measured (the Go plan's reserved total: projection, host
+               buffers, fill reserve)
+      rows     {node: measured() row of the role there} ({} when none)
+      log_row  the row whose reduced holds the load log (the role running
+               llama-server)
+      args     the plan's reduce_args (its "placement", log_placement)
+      peaks    peaks_in_use(cl)
+
+    On a node whose log self-check is marked, the logged buffers replace
+    the projected ones: stated - device_mib + the figure in force. With
+    peaks, when every node has a cycle peak (cycle_peak_mib: the last
+    normal cycle's, raised by other ends, cleared by a memory kill) a peak
+    above that figure counts whole. Kills raise nothing: no fit of the
+    scheduler uses its kill raise. Nothing in a row that is not this
+    library's, or not of the shape it writes, counts."""
+    nodes, host = _placement(args)
+    replaced = {}
+    for n in nodes:
+        replaced[n["node"]] = n["device_mib"]
+    sc = _dict(_ours(_dict(log_row).get("reduced")).get("self_check"))
+    held = _dict(sc.get("in_force_mib"))
+    out = {}
+    for node, s in stated.items():
+        out[node] = s
+        f = _num(held.get(node), 0)
+        if sc.get("marked") == True and f > 0 and replaced.get(node, 0) > 0:
+            out[node] = s - replaced[node] + int(f)
+    if peaks and len(stated) > 0:
+        ps = {}
+        for node in stated:
+            ps[node] = int(_num(_dict(_dict(rows).get(node)).get("cycle_peak_mib"), 0))
+        if all([p > 0 for p in ps.values()]):
+            for node in stated:
+                out[node] = max(out[node], ps[node])
+    return out
+
+def learned_need(stated_mib, m, args = None, peaks = False):
+    """learned_needs for a load on one node: m is that node's row, which
+    also holds its log."""
+    node = _text(_dict(m).get("node"))
+    nodes, _ = _placement(args)
+    if len(nodes) > 0:
+        node = nodes[0]["node"]
+    return learned_needs({node: stated_mib}, {node: m}, m, args, peaks)[node]
 
 # ---- the measure key ----
 #
@@ -1192,21 +1400,23 @@ def load_log_on_end(lines, need, info):
     itself: largest_checkpoint_mib is the largest ever logged,
     first_checkpoint_mib the first ever, checkpoints_created a sum. Its
     warnings are checkpoint_warnings for this instance."""
-    prior, args = _opt(info, "prior", {}), _opt(info, "args", {})
+    info = _dict(info)
+    prior, args = _dict(info.get("prior")), _dict(info.get("args"))
     hm = load_log_reduce(lines)["host_mem"]
-    prev = _opt(_opt(prior, "reduced_end", {}), "host_mem", {})
-    first = _opt(prev, "first_checkpoint_mib", 0.0)
+    warnings = _foreign_note(prior.get("reduced_end"), "result of the lines after ready")
+    prev = _dict(_ours(prior.get("reduced_end")).get("host_mem"))
+    first = _num(prev.get("first_checkpoint_mib"), 0.0)
     if first <= 0:
         first = hm["first_checkpoint_mib"]
-    out = {"host_mem": {
-        "largest_checkpoint_mib": max(_opt(prev, "largest_checkpoint_mib", 0.0), hm["largest_checkpoint_mib"], hm["checkpoint_mib"]),
+    out = {"v": REDUCED_VERSION, "host_mem": {
+        "largest_checkpoint_mib": max(_num(prev.get("largest_checkpoint_mib"), 0.0), hm["largest_checkpoint_mib"], hm["checkpoint_mib"]),
         "first_checkpoint_mib": first,
-        "checkpoints_created": _opt(prev, "checkpoints_created", 0) + hm["checkpoints_created"],
+        "checkpoints_created": int(_num(prev.get("checkpoints_created"), 0)) + hm["checkpoints_created"],
     }}
-    ready = _opt(_opt(prior, "reduced", {}), "host_mem", {})
-    w = checkpoint_warnings(_opt(args, "ckpt", {}), _opt(ready, "recurrent_mib", 0.0), hm, _opt(args, "parallel", 1))
-    if w:
-        out["warnings"] = w
+    ready = _dict(_ours(prior.get("reduced")).get("host_mem"))
+    warnings += checkpoint_warnings(_dict(args.get("ckpt")), _num(ready.get("recurrent_mib"), 0.0), hm, int(_num(args.get("parallel"), 1)))
+    if warnings:
+        out["warnings"] = warnings
     return out
 
 def checkpoint_warnings(ck, recurrent_mib, hm, parallel):
@@ -1269,7 +1479,7 @@ def host_memory_term(prof, cl, ck, m, on_node):
     n = max(per_slot, 0) * max(_opt(prof, "parallel", 1), 1)
     ckpt_mib, from_log = 0, False
     if _opt(ck, "unknown", False):
-        seen = _opt(_opt(_opt(m, "reduced_end", {}), "host_mem", {}), "largest_checkpoint_mib", 0.0)
+        seen = _num(_dict(_ours(_dict(m).get("reduced_end")).get("host_mem")).get("largest_checkpoint_mib"), 0.0)
         if seen > 0:
             ckpt_mib, from_log = _ceil(n * seen - 0.000000001), True
     elif n > 0 and _opt(ck, "cell_mib", 0.0) > 0:

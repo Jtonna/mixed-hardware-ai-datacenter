@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// A keyless merge (POST /api/engines/import?merge=platform) adds a platform
+// Beside TestBuildDigestSeesAMerge: a keyless merge (POST
+// /api/engines/import?merge=platform) adds a platform
 // to a build in use without touching the files already there: the whole
 // build's digest changes all the same, so an allowlist entry pinned before
 // the merge no longer matches (the R4 pre-review's bypass, finding 1). A

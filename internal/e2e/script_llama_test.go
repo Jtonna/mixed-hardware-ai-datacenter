@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,7 +153,6 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 		}})
 	c := startCluster(t, options{
 		defaults:   "  membership: agents\n" + llamaSettings,
-		topLevel:   "requests_live_timings: true\n",
 		args:       []string{"--programs-dir", programs},
 		ggufModels: true,
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
@@ -201,9 +202,16 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	sc := &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}
 	c.waitFor("the three fake agents in the pool", 20*time.Second, func() bool { return sc.activeAgents() >= 3 })
 
-	// 1. the kind: llama profile
+	// 1. the kind: llama profile: a plain, a streamed and a benchmark
+	// request (their bodies are compared with the twin's in 5)
 	if status, body := c.chat("ref", false); status != 200 {
 		t.Fatalf("ref: %d %s", status, body)
+	}
+	if status, body := c.chat("ref", true); status != 200 {
+		t.Fatalf("ref stream: %d %s", status, body)
+	}
+	if status, body := benchChat(c, "ref"); status != 200 {
+		t.Fatalf("ref benchmark: %d %s", status, body)
 	}
 	if status, body := c.post("/api/unload", `{"model":"ref"}`); status != 200 {
 		t.Fatalf("unload ref: %d %s", status, body)
@@ -307,29 +315,38 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 		t.Fatalf("fakellama ran with %q", serve)
 	}
 
-	// 5. the proxy: with requests_live_timings on, the library's
-	// request_defaults reach llama-server in a streamed request only, as the
-	// built-in rewrite of a kind: llama profile does, and the request log
-	// reads the answer through the library's usage mapping.
+	// 5. the proxy, with requests_live_timings off (the live state): the
+	// twin's plain, streamed and benchmark requests reach llama-server in
+	// exactly the bytes the kind: llama profile's did (the library sets no
+	// request_defaults), and the request log reads the answer through the
+	// library's usage mapping.
 	if status, body := c.chat("scripted", true); status != 200 {
 		t.Fatalf("scripted stream: %d %s", status, body)
+	}
+	if status, body := benchChat(c, "scripted"); status != 200 {
+		t.Fatalf("scripted benchmark: %d %s", status, body)
 	}
 	b, err = os.ReadFile(fakeRequests)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var bodies []string
+	bodies := map[string][]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 		var e struct{ Path, Body string }
 		if json.Unmarshal([]byte(line), &e) == nil && e.Path == "/v1/chat/completions" {
-			bodies = append(bodies, e.Body)
+			for _, m := range []string{"ref", "scripted"} {
+				if strings.Contains(e.Body, fmt.Sprintf(`"model":%q`, m)) {
+					// the model name is the one byte apart by design
+					bodies[m] = append(bodies[m], strings.Replace(e.Body, fmt.Sprintf(`"model":%q`, m), `"model":"M"`, 1))
+				}
+			}
 		}
 	}
 	sent := func(stream bool) string {
-		return fmt.Sprintf(`{"model":%q,"stream":%v,"messages":[{"role":"user","content":"hi"}]}`, "scripted", stream)
+		return fmt.Sprintf(`{"model":"M","stream":%v,"messages":[{"role":"user","content":"hi"}]}`, stream)
 	}
-	if want := []string{sent(false), `{"timings_per_token":true,` + sent(true)[1:]}; !reflect.DeepEqual(bodies, want) {
-		t.Fatalf("llama-server received %q, want %q", bodies, want)
+	if want := []string{sent(false), sent(true), sent(true)}; !reflect.DeepEqual(bodies["ref"], want) || !reflect.DeepEqual(bodies["scripted"], want) {
+		t.Fatalf("llama-server received (plain, stream, benchmark):\n kind: llama  %q\n kind: script %q\nwant both %q", bodies["ref"], bodies["scripted"], want)
 	}
 	var row map[string]any
 	c.waitFor("the streamed request's row", 10*time.Second, func() bool {
@@ -361,4 +378,23 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 			t.Errorf("request log %s = %v on a row whose engine reported its rates", k, v)
 		}
 	}
+}
+
+// benchChat is a streamed chat sent as a benchmark's request (X-Bench-Run).
+func benchChat(c *cluster, model string) (int, string) {
+	c.t.Helper()
+	req, err := http.NewRequest("POST", c.url+"/v1/chat/completions",
+		strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, model)))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Bench-Run", "run-twin")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
 }

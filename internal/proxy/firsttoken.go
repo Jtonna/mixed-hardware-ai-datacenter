@@ -95,6 +95,10 @@ type tokenScan struct {
 	// its stand-in is.
 	every bool
 	found bool
+	// tokens: a real token event was seen (not the stand-in). After one,
+	// an event of no recognised shape is not a token (a usage or metrics
+	// event with no choices, in a stream with no role chunk).
+	tokens bool
 }
 
 // feed reads one piece of the stream.
@@ -213,13 +217,15 @@ func (s *tokenScan) event(k eventKind, r *scanResult) {
 	switch k {
 	case eventToken:
 		r.token, r.last = r.token || !s.found, r.last || s.every
-		s.found = true
+		s.found, s.tokens = true, true
 		s.stop()
 	case eventOther:
 		s.known = true
 	case eventUnknown:
 		s.unknown++
-		r.last = r.last || s.every && !s.known
+		// in a stream of no recognised shape every data event counts as
+		// the last token; once a real token was seen, none does
+		r.last = r.last || s.every && !s.known && !s.tokens
 		if !s.found && !s.known && s.unknown >= unrecognisedAfter {
 			r.fromData, s.found = true, true
 			s.stop()

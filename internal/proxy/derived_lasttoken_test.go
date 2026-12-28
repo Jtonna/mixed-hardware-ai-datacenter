@@ -25,6 +25,13 @@ func TestForwardDerivedDecodeEndsAtLastToken(t *testing.T) {
 			}
 		}},
 		{"a late usage event", func(w io.Writer, fl http.Flusher) { time.Sleep(time.Second) }},
+		// no role chunk before the tokens (second look): an event of no
+		// recognised shape after them is not a token either
+		{"no role chunk, then a usage event with no choices", func(w io.Writer, fl http.Flusher) {
+			time.Sleep(time.Second)
+			io.WriteString(w, `data: {"usage":{"prompt_tokens":1000,"completion_tokens":51}}`+"\n\n")
+			fl.Flush()
+		}},
 		{"a finish event, then keep-alives", func(w io.Writer, fl http.Flusher) {
 			io.WriteString(w, `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n")
 			fl.Flush()
@@ -103,6 +110,15 @@ func TestTokenScanEveryReportsLastToken(t *testing.T) {
 	}
 	if from != 1 || last != unrecognisedAfter+3 {
 		t.Errorf("no recognised shape: stand-in %d times, last on %d of %d events", from, last, unrecognisedAfter+3)
+	}
+
+	// No role chunk: after a real token an unrecognised event is not last.
+	v := tokenScan{every: true}
+	if r := v.feed([]byte("data: " + tokenEvent + "\n\n")); !r.last {
+		t.Errorf("first token not last: %+v", r)
+	}
+	if r := v.feed([]byte("data: " + unknownEvent + "\n\n")); r.last {
+		t.Errorf("an unrecognised event after a token counted as the last token")
 	}
 
 	// Without every (kind llama), the scan stops at the first token.

@@ -9,6 +9,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
 // A plan made stale by a changed measurement is never used: not to place
@@ -91,6 +92,48 @@ func TestMeasure_ReduceErrorIsCut(t *testing.T) {
 	for _, l := range h.logs.all() {
 		if n := len(fmt.Sprint(l.Attrs)); n > 4*measure.MaxTextBytes {
 			t.Fatalf("a log line of %d bytes: %s", n, l.Msg)
+		}
+	}
+}
+
+// The reduced_end write (on_end at an instance's end) is a change like any
+// other (review M1 on the post-ready lines): a waiting plan that read the
+// row is stale and runs again before it places.
+func TestMeasure_EndResultMakesAPlanStale(t *testing.T) {
+	h, sv := measureHarnessView(t)
+	h.holdScripts = true
+	h.request("s")
+	facts := sv.facts["a"]
+	delete(sv.facts, "a")
+	h.step(h.runScript(h.heldScripts[0]))
+	h.step(evScriptReduced{profile: "s", id: measuredID, end: true, res: script.Reduced{JSON: []byte(`{"largest":1}`)}})
+	sv.facts["a"] = facts
+	h.step(evTick{})
+	if len(h.generics) != 0 {
+		t.Fatal("launched from a plan made before the end result")
+	}
+	if runHeld(h, 1) != 1 {
+		t.Fatal("no new run")
+	}
+}
+
+// An on_end failing with a huge message stores and records at most
+// measure.MaxTextBytes of it, as on_ready's (review M2 on reduced_end).
+func TestMeasure_ReduceEndErrorIsCut(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", measuredScript+"\ndef on_end(lines, need, info):\n    fail(\"y\" * 5000000)\n")
+	h.c.meas.persist = true
+	g := loadMeasured(h, "x = 1")
+	h.release(g)
+	h.unloadNow("s")
+	h.settleAll()
+	r := measuredRow(t, h, measuredID)
+	if r.ReduceEndError == "" || len(r.ReduceEndError) > measure.MaxTextBytes {
+		t.Fatalf("reduce_end_error is %d bytes", len(r.ReduceEndError))
+	}
+	for _, e := range h.histTypes(history.TLearnedNeed) {
+		if len(e.Summary) > 2*measure.MaxTextBytes {
+			t.Fatalf("a history summary of %d bytes", len(e.Summary))
 		}
 	}
 }

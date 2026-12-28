@@ -49,6 +49,11 @@ type Spec struct {
 	GPU              bool
 	// ShmBytes is the container's /dev/shm size (0: the engine's default).
 	ShmBytes int64
+	// NetworkMode "container:<id>" puts the container in that container's
+	// network namespace (the agent's own, --container-network self); then
+	// Ports must be empty: nothing is published. "": its own namespace,
+	// with Ports published on BindAddr.
+	NetworkMode string
 }
 
 // Exit is how a process ended.

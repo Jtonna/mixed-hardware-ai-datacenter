@@ -110,6 +110,12 @@ type Options struct {
 	// ContainerPublishIP is the address a container launch publishes its
 	// port on (--container-publish-ip). Empty: the node's own address.
 	ContainerPublishIP string
+	// ContainerNetwork is --container-network: ContainerNetworkPublish
+	// ("" means the same) publishes each container launch's port, as every
+	// agent before it did; ContainerNetworkSelf runs each container launch
+	// in the agent's own container's network namespace and publishes
+	// nothing (the agent must itself run in a container).
+	ContainerNetwork string
 	// ContainerHostPathMap are explicit translations of the agent's paths
 	// into the container engine machine's paths (--container-host-path-map
 	// inner=outer); they come before what the agent reads of its own mounts.
@@ -191,6 +197,9 @@ type Deps struct {
 	// HostPaths translates paths for container launches; nil: built from
 	// Options.ContainerHostPathMap and the agent's own container's mounts.
 	HostPaths *runner.HostPaths
+	// OwnContainerID is the id of the container the agent runs in, for
+	// --container-network self (nil: read from /proc/self/mountinfo).
+	OwnContainerID func() (string, error)
 	// HTTPHealthy asks a generic launch's health path with the launch's key
 	// (nil: a plain GET with the key).
 	HTTPHealthy func(ctx context.Context, url, key string) bool
@@ -287,6 +296,9 @@ type Agent struct {
 	containerOK      atomic.Bool
 	containerChecked atomic.Bool
 	containerSwept   atomic.Bool // the start-up sweep of orphan containers is done
+	// containerNetErr: --container-network self, and the agent's own
+	// container could not be found; container_launch is never advertised.
+	containerNetErr error
 
 	mu          sync.Mutex
 	ident       identity.Identity
@@ -445,9 +457,22 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		}})
 	var ctr runner.Runner
 	var hostPath func(context.Context, string) (string, error)
+	netMode := ""
 	if opt.ContainerLaunch && deps.ContainerEngine != nil {
 		a.Container = runner.NewContainer(deps.ContainerEngine, false, deps.Logger)
 		ctr = a.Container
+		if opt.ContainerNetwork == ContainerNetworkSelf {
+			own := deps.OwnContainerID
+			if own == nil {
+				own = func() (string, error) { return runner.OwnContainerID("") }
+			}
+			if id, err := own(); err != nil || id == "" {
+				a.containerNetErr = fmt.Errorf("--container-network self: the agent's own container is not known: %v", err)
+			} else {
+				netMode = "container:" + id
+				a.Container.NetworkMode = netMode
+			}
+		}
 		hp := deps.HostPaths
 		if hp == nil {
 			hp = &runner.HostPaths{Map: opt.ContainerHostPathMap,
@@ -467,6 +492,7 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
 		WorkerPort: deps.WorkerPort, HostPort: deps.HostPort,
 		EnginePortMin: opt.EnginePortMin, EnginePortMax: opt.EnginePortMax, ContainerMemMarginMiB: opt.ContainerMemMarginMiB, ContainerPublishIP: opt.ContainerPublishIP,
+		ContainerNetworkMode: netMode,
 	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
 		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
 		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,
@@ -1375,6 +1401,12 @@ func (a *Agent) Heartbeat() agentproto.Heartbeat {
 // advertised, and container launches taken, only while it does.
 func (a *Agent) checkContainer() bool {
 	if a.Container == nil {
+		return false
+	}
+	if a.containerNetErr != nil {
+		if !a.containerChecked.Swap(true) {
+			a.log.Error("container_launch is not advertised", "err", a.containerNetErr)
+		}
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

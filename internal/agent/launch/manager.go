@@ -98,6 +98,11 @@ type Config struct {
 	// ContainerPublishIP is the address a container launch publishes its
 	// port on; empty: the node's own address (BindAddr).
 	ContainerPublishIP string
+	// ContainerNetworkMode "container:<id>" runs every container launch in
+	// the agent's own container's network namespace (--container-network
+	// self): nothing is published, the engine's port is a port of the
+	// agent's own address, and ContainerPublishIP is not used. "": publish.
+	ContainerNetworkMode string
 }
 
 // Deps are the OS boundaries the manager uses.

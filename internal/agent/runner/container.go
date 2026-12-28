@@ -32,6 +32,12 @@ type Container struct {
 	// (read under mu; SetNvidia).
 	Nvidia bool
 	Logger *slog.Logger
+	// NetworkMode is the agent's --container-network self mode
+	// ("container:<the agent's own id>"; "": publish). Set before the first
+	// Start or Adopt. In that mode a container found at Adopt is in the
+	// namespace of an earlier run of the agent's container (a restart makes
+	// a new one), so nothing can reach it: Adopt removes it.
+	NetworkMode string
 
 	mu        sync.Mutex
 	node      string // LabelNode of this agent's containers (SetNode)
@@ -85,6 +91,9 @@ type ContainerSpec struct {
 	GPU         bool  // all Nvidia GPUs
 	ShmBytes    int64 // /dev/shm size; 0: the engine's default
 	OOMScoreAdj int
+	// NetworkMode "container:<id>": join that container's network
+	// namespace and publish nothing (Ports must be empty).
+	NetworkMode string
 }
 
 // File is one file written into a container before it starts. Path is
@@ -220,6 +229,9 @@ func (c *Container) Start(ctx context.Context, s Spec) (Proc, error) {
 	if s.MemoryLimitBytes <= 0 {
 		return nil, errors.New("a container needs a memory limit; none was given")
 	}
+	if s.NetworkMode != "" && len(s.Ports) > 0 {
+		return nil, fmt.Errorf("network mode %q publishes nothing; ports %v were asked for", s.NetworkMode, s.Ports)
+	}
 	name := ContainerName(s.Unit)
 	if st, err := c.Engine.Inspect(ctx, name); err == nil {
 		if st.Running {
@@ -248,7 +260,8 @@ func (c *Container) Start(ctx context.Context, s Spec) (Proc, error) {
 	}
 	spec := ContainerSpec{Name: name, Image: s.Image, Cmd: s.Args, Env: s.Env,
 		Labels: labels, Binds: s.Mounts, Files: s.Files, Ports: s.Ports, BindAddr: s.BindAddr,
-		MemoryBytes: s.MemoryLimitBytes, GPU: s.GPU && nvidia, ShmBytes: s.ShmBytes, OOMScoreAdj: s.OOMScoreAdjust}
+		MemoryBytes: s.MemoryLimitBytes, GPU: s.GPU && nvidia, ShmBytes: s.ShmBytes, OOMScoreAdj: s.OOMScoreAdjust,
+		NetworkMode: s.NetworkMode}
 	id, err := c.Engine.Create(ctx, spec)
 	if err != nil {
 		if logf != nil {
@@ -362,6 +375,23 @@ func (c *Container) Adopt(ctx context.Context, unit, exitPath string) (Proc, err
 	}
 	if st.Labels[LabelUnit] != unit {
 		return nil, nil // a container of that name that is not ours
+	}
+	if c.NetworkMode != "" {
+		// It joined the namespace of an earlier run of the agent's
+		// container: unreachable now. It is removed and ends unknown.
+		if st.Running {
+			if err := c.Engine.Kill(ctx, st.ID, "KILL"); err != nil && !errors.Is(err, ErrNoContainer) {
+				c.Logger.Warn("container kill", "unit", unit, "err", err)
+			}
+		}
+		if err := c.Engine.Remove(ctx, st.ID); err != nil && !errors.Is(err, ErrNoContainer) {
+			return nil, fmt.Errorf("remove %s, left in an earlier network namespace: %w", st.Name, err)
+		}
+		c.Logger.Warn("engine container removed: it was in the network namespace of an earlier run of this agent's container",
+			"unit", unit, "container", st.Name, "was_running", st.Running)
+		p := &containerProc{c: c, unit: unit, id: st.ID, exitPath: exitPath, done: make(chan struct{})}
+		close(p.done)
+		return p, nil
 	}
 	p := &containerProc{c: c, unit: unit, id: st.ID, exitPath: exitPath, pid: st.Pid, done: make(chan struct{})}
 	var logf *os.File

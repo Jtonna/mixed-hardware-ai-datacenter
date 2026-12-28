@@ -20,7 +20,9 @@
 #                    profile option cannot hold a list, so each argument has
 #                    its own key).
 #   build            the engine build to run, pinned (required), for
-#                    engine("llama", build=...). The load() below reads
+#                    engine("llama", build=...): the package's full build
+#                    name (for a package from the release programs, the
+#                    40-character commit of builds.llama). The load() below reads
 #                    the library from llama's active build, so llama must
 #                    have one
 #   node             the node's name or id (required)

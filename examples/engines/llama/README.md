@@ -97,12 +97,18 @@ profiles:
       extra_arg_1: --no-op-offload # the llama profile's extra_args, one per key, in order
       extra_arg_2: -t
       extra_arg_3: "6"
-      build: <llama build>         # the engine build, pinned
+      build: <40-character commit> # the engine build, pinned: the full name
       node: gpu-node-1             # the node's name or id
       device_mib: 6841             # the Go plan's device need on that node
       ready_timeout_s: 435         # the Go load timeout for that placement
 ```
 
+- **`build`.** A package made by `llama-engine-package.sh` is named by the
+  release's `builds.llama`, the full 40-character llama commit, and the twin
+  pins that full name: a short commit is not the same build name. `engine
+  list` shows the names the store has; an unknown name is refused as
+  `engine: no build "<name>" of engine "llama"` (the script cannot list the
+  store's builds itself).
 - **`ram_mib`.** Add it only when the Go plan counts host RAM for this
   placement, so that the twin counts exactly what Go counts.
 - **Cluster settings.** Set the `CL` table at the top of the script to the

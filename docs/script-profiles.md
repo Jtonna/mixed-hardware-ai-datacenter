@@ -220,11 +220,55 @@ The plan's `api` says which `/v1` routes the instance serves; any other `/v1` ro
 
 | Family | Routes | Notes |
 |---|---|---|
-| `chat` | every `/v1` route except `/v1/images/*` and `/v1/audio/*` | Usage from the answer's OpenAI `usage` object. Nothing llama-specific is added (no `timings_per_token`, no `/props`). |
+| `chat` | every `/v1` route except `/v1/images/*` and `/v1/audio/*` | The request log's figures come from the answer as the plan's `usage` says (below). The request gets only the plan's `request_defaults`, nothing else (no `/props` read). |
 | `images` | `/v1/images/generations`, `/v1/images/edits` | One request at a time per instance; the others wait in the profile's queue. No stall rule (the answer is not streamed); each request is bounded by `defaults.images_request_timeout` (0, the default, means 30 minutes). The request log records kind `images` with the number of images as `tokens_out`. |
 | `audio` | `/v1/audio/*` | Passed through. |
 
 `GET /v1/models` adds `family` to each script profile's entry (`unknown` until its script has run once).
+
+## Request defaults and usage
+
+Two optional arguments of `plan()` tell the proxy how to talk to the engine about token figures. Both are checked when the plan is made, so a bad one refuses the load with its reason, and `POST /api/plan` shows both under `script`.
+
+```python
+return plan(roles, api = "chat",
+            request_defaults = {"/stream_options/include_usage": True},
+            usage = {"tokens_reused": "/usage/prompt_tokens_details/cached_tokens"})
+```
+
+**`request_defaults`** maps a JSON pointer to `True`. The proxy inserts the key into a request body that does not have it. Rules:
+- **Allowlist.** Only keys from a fixed list in core (`internal/wiremap`, `Insertable`) are accepted, and only with the value `True`. Each key only asks the engine to report more: `/stream_options/include_usage` (OpenAI's final usage event of a stream) and `/timings_per_token` (llama-server's timings on every event). Anything else is refused. That includes every sampling or output setting (temperature, seed, min_p and so on), so a profile can never change what a client gets through this argument.
+- **Never overrides.** A key the client sent stays exactly as sent, whatever its value.
+- **Only when they apply.** A key is inserted only in these cases:
+  - into a JSON object with `"stream": true`;
+  - on `/v1/chat/completions` and `/v1/completions`;
+  - not for a benchmark's requests (`X-Bench-Run`);
+  - when `requests_live_timings` is on, the same switch and the same requests as the built-in rewrite of a `kind: llama` profile.
+- **Families.** Only an `api = "chat"` plan may have request defaults. The images and audio families have no streamed text to report on, and audio bodies are multipart, which is never rewritten.
+- **Byte for byte.** The key goes in right after the opening brace of its object, and every other byte stays. A nested key whose parent is missing gets that parent (`"stream_options":{"include_usage":true}`). A parent that is not an object is left alone.
+
+**`usage`** maps a request-log field to where the answer keeps it:
+- **Fields.** `tokens_in`, `tokens_reused`, `tokens_out`, `prefill_tps`, `decode_tps`, `prefill_ms` and `decode_ms`.
+- **Values.**
+  - A JSON pointer, or a list of them: the first one that gives a number wins.
+  - For a token count, a sum such as `"/timings/prompt_n + /timings/cache_n"`. The first term must be there; each further term is added when it is.
+  - An empty list leaves the field unread.
+- **The OpenAI default.** A field the mapping does not name is read from the OpenAI `usage` object: `prompt_tokens`/`input_tokens`, `completion_tokens`/`output_tokens`, and `prompt_tokens_details`/`input_tokens_details.cached_tokens`. Rates and times have no OpenAI place.
+- **How a pointer is read.** The first segment names an object key. The object read is the last complete one under that key at the end of the answer, then the pointer walks into it. A stream's end holds many events, so the pointer is not anchored at one document's root. A pointer therefore has at least two segments, for example `/usage/prompt_tokens`. A digit-only segment indexes an array.
+- **Bounds.** Segments use letters, digits, `_` and `-`. At most 128 bytes and 8 segments per pointer, 4 alternatives per field, 3 terms per sum.
+
+**A plan without `usage`** gets the built-in reader. It reads the OpenAI `usage` object and llama-server's `timings`, as for a `kind: llama` profile. **A plan without `request_defaults`** gets nothing inserted. The llama library's `REQUEST_DEFAULTS` and `USAGE` reproduce the built-in handling exactly ([examples/engines/llama](../examples/engines/llama/README.md)); a later step makes the OpenAI mapping the default and moves the llama one out of core.
+
+The live figures of a running request are still read the built-in way: prompt progress, and the timings of each event when the request asked for them.
+
+### First token
+
+This applies to every profile, of any kind. The request log's `first_token_at` is when the first token arrived:
+- **In an event stream:** the first `data:` event that carries generated text. That is content, reasoning, a tool call, a refusal, a completion's `text`, or a Responses-style `delta`.
+- **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events and `[DONE]`.
+- **For a JSON answer:** its first byte.
+
+Before this release, the first byte of the stream counted, so a prompt read for longer than about 30 s showed a time to first token of about 30 s (the first keep-alive; issue #31). From this release such requests show their real prefill time, and the live decode rate, which is counted from the first token, is higher for them.
 
 ## Seeing it
 

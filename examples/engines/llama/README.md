@@ -157,6 +157,18 @@ handles it.
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
+  The script's streamed request reaches llama-server with the library's
+  `timings_per_token`, and the request log reads the answer through its
+  `USAGE`.
+- `wire_test.go`: the proxy side.
+  - `REQUEST_DEFAULTS` rewrites every request body exactly as the
+    scheduler's built-in live-timings rewrite does.
+  - `USAGE` reads every recorded answer of `internal/testutil/tailreplay`
+    (streamed and not, with and without timings, cached tokens, errors,
+    truncated streams) into the same request-log figures as the built-in
+    reader. The one exception is noted below.
+  - `single.star`'s plans are unchanged from before it used the two, apart
+    from the two themselves.
 
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is
@@ -164,6 +176,26 @@ written anywhere. To see one case of the plan test in full, set
 `LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
 `4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
 paths' program, argv and environment per node.
+
+## The proxy: `REQUEST_DEFAULTS` and `USAGE`
+
+The library exports the two arguments a llama twin passes to `plan()`
+(see [script-profiles.md](../../../docs/script-profiles.md#request-defaults-and-usage)).
+`single.star` passes both.
+
+- `REQUEST_DEFAULTS = {"/timings_per_token": True}`. A streamed chat or
+  completion request without the key gets it, when `requests_live_timings`
+  is on, for the same requests and in the same bytes as a `kind: llama`
+  profile's. llama-server then sends its timings on every event.
+- `USAGE` maps each request-log field to where llama-server keeps it:
+  usage's token counts first, then `timings` (`prompt_n + cache_n`,
+  `predicted_n`, `cache_n`, the rates and the times).
+
+One answer shape reads differently from the built-in reader: a `usage`
+object with neither `prompt_tokens` nor `input_tokens`, beside `timings`
+with `cache_n` above 0. The built-in reader takes `prompt_n` alone there,
+`USAGE` takes `prompt_n + cache_n`. llama-server never sends that shape;
+the test names it.
 
 ## How it differs from a `kind: llama` profile
 

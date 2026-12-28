@@ -53,8 +53,8 @@
 # asks for them on every streamed chat or completion request that does not
 # say otherwise, so the request log gets the counts and Potluck derives the
 # rates from the stream's timing (docs/script-profiles.md, "Request defaults
-# and usage" and "Derived rates"). The scheduler inserts it only while its
-# setting requests_live_timings is on; a client's own value is kept.
+# and usage" and "Derived rates"). The scheduler inserts it whatever its
+# setting requests_live_timings says (benchmarks too); a client's own value is kept.
 # Streaming clients then get one more event at the end, "choices": [] with
 # the usage. USAGE = {} selects the OpenAI places of the usage mapping, which
 # read prompt_tokens_details.cached_tokens as tokens_reused (the built-in

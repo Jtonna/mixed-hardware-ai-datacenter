@@ -582,8 +582,11 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	scripted := ok && p.Kind == core.KindScript // family.go: an engine-agnostic profile
 	// Live prompt figures (requests_live_timings): a benchmark's requests
 	// are left as sent, so it measures the server as a client sees it. A
-	// script profile's engine is not a llama server: its request is left too.
-	if s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path) && !scripted {
+	// script profile's engine is not a llama server: its request gets its
+	// plan's request_defaults instead, once the lease says which instance
+	// serves it (below).
+	reportKeys := s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path)
+	if reportKeys && !scripted {
 		ex.AddTimingsPerToken()
 	}
 	if !ok {
@@ -661,6 +664,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 			proxy.WriteError(w, http.StatusBadRequest, why, "invalid_request_error", "wrong_family", nil)
 			return
 		}
+		if reportKeys && lease.RequestDefaults != nil {
+			ex.ApplyDefaults(lease.RequestDefaults)
+		}
 	}
 	images := lease.Family == scheduler.FamilyImages
 	var counter *imageCounter
@@ -701,7 +707,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	}
 	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
-		OnResponse: s.opts.proxyOnResponse})
+		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage})
 	if images && timedOut() && res.Status == statusClientClosed {
 		// nothing was sent yet: say why rather than leave the client hanging
 		proxy.WriteError(w, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout", "server_error", "timeout", nil)

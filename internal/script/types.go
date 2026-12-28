@@ -3,6 +3,8 @@ package script
 import (
 	"context"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
 )
 
 // Need is the memory one role asks for on its node, in MiB. The runtime
@@ -79,6 +81,12 @@ type Plan struct {
 	// LinkRead: the run read a node's link_mbs, so a change of the tiers'
 	// link speeds makes a cached plan stale.
 	LinkRead bool `json:"-"`
+	// RequestDefaults and Usage are the plan's request_defaults and usage
+	// (wire.go): reporting keys the proxy inserts into the requests the
+	// instance serves, and where its responses keep the request log's
+	// figures. nil: none inserted, and the built-in reader.
+	RequestDefaults *wiremap.Defaults `json:"request_defaults,omitempty"`
+	Usage           *wiremap.Usage    `json:"usage,omitempty"`
 }
 
 // Request is what the load is for, as the script sees it in req.

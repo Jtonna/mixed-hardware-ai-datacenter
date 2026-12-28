@@ -240,7 +240,7 @@ The plan's `api` says which `/v1` routes the instance serves; any other `/v1` ro
 
 | Family | Routes | Notes |
 |---|---|---|
-| `chat` | every `/v1` route except `/v1/images/*` and `/v1/audio/*` | Usage from the answer's OpenAI `usage` object. Nothing llama-specific is added (no `timings_per_token`, no `/props`). |
+| `chat` | every `/v1` route except `/v1/images/*` and `/v1/audio/*` | The request log's figures come from the answer as the plan's `usage` says (below). The request gets only the plan's `request_defaults`, nothing else (no `/props` read). |
 | `images` | `/v1/images/generations`, `/v1/images/edits` | One request at a time per instance; the others wait in the profile's queue. No stall rule (the answer is not streamed); each request is bounded by `defaults.images_request_timeout` (0, the default, means 30 minutes). The request log records kind `images` with the number of images as `tokens_out`. |
 | `audio` | `/v1/audio/*` | Passed through. |
 
@@ -270,6 +270,66 @@ engine_settings:
 - **In a script.** `engine_settings("<engine>")` returns that engine's settings as a frozen dict in key order, `{}` when there are none. A whole number is an `int` however it was written, other numbers are `float`s: a setting written `1.0` arrives as the `int` `1`, so `str(v)` is `"1"`, not `"1.0"` (a library that prints a setting for an engine flag gets the whole number). A library loaded with `load()` can call it too.
 - **A change re-runs waiting plans only.** A waiting request's plan that read the changed engine's settings is dropped and the script runs again with the new ones, as after a profile edit; a run still under way when any engine's settings change is run again too (what it will read is not known yet). A model that is already loaded is **not** marked stale and is **not** reloaded: it keeps running with the plan it was launched with. This is the same as for a `kind: llama` instance when the `defaults` settings change today (the stale mark compares the profile only). To apply new settings to a loaded model, unload it (`POST /api/unload`) and load it again.
 - **Going back to an image without engine settings.** An empty section is not written: a configuration that never set `engine_settings` is stored and exported exactly as before, and an older image reads it as before. With the section set, an older image ignores it, lists it under `stored_config.unknown_fields` in `GET /api/system` (one WARN at start), and answers every configuration write with `409 unknown_stored_fields` until a write is forced (`?force=1`), which drops the settings; its strict import also refuses an export that carries the section. Its scripts have no `engine_settings()` and no node `link_mbs`, so the plan of a profile whose script or library uses either fails (`undefined: engine_settings`, or no `.link_mbs` field). So, on the newer image before switching: export the configuration, delete its `engine_settings` key and import it back with the export's revision in `If-Match`; and give each such profile a script and a library that do not use them. For the llama twins that is the `single.star` of before this step, with the settings back in its `CL` table and `ready_timeout_s` set in its options, and an `engines` pin on a llama build whose `lib/llama.star` predates `cluster_settings`.
+
+## Request defaults and usage
+
+Two optional arguments of `plan()` tell the proxy how to talk to the engine about token figures. Both are checked when the plan is made, so a bad one refuses the load with its reason, and `POST /api/plan` shows both under `script`.
+
+```python
+return plan(roles, api = "chat",
+            request_defaults = {"/stream_options/include_usage": True},
+            usage = {"tokens_reused": "/usage/prompt_tokens_details/cached_tokens"})
+```
+
+**`request_defaults`** maps a JSON pointer to `True`. The proxy inserts the key into a request body that does not have it. Rules:
+- **Allowlist.** Only keys from a fixed list in core (`internal/wiremap`, `Insertable`) are accepted, and only with the value `True`. Each key only asks the engine to report more: `/stream_options/include_usage` (OpenAI's final usage event of a stream) and `/timings_per_token` (llama-server's timings on every event). Anything else is refused. That includes every sampling or output setting (temperature, seed, min_p and so on), so a profile can never change what a client gets through this argument.
+- **Never overrides.** A key the client sent stays exactly as sent, whatever its value.
+- **What the client sees.** Neither key changes the generated text, but both change what the client receives:
+  - `/stream_options/include_usage` makes the engine send one more event at the end of the stream, after the last text and before `[DONE]`: `"choices": []` with the `usage` object. A profile that sets it hands that event to every streaming client that did not ask for it. A client that reads `choices[0]` of every event without checking fails on it. Clients that want a stream's token counts already send the key themselves, and for them nothing changes: an OpenAI SDK caller passing `stream_options={"include_usage": True}`, or LangChain's `ChatOpenAI(stream_usage=True)`. A client that sent `false` keeps `false` and gets no extra event.
+  - `/timings_per_token` adds a `timings` object to each event the client receives. The events and their text are otherwise the same.
+- **Only when they apply.** A key is inserted only in these cases:
+  - into a JSON object with `"stream": true`;
+  - on `/v1/chat/completions` and `/v1/completions`;
+  - not for a benchmark's requests (`X-Bench-Run`);
+  - when `requests_live_timings` is on, the same switch and the same requests as the built-in rewrite of a `kind: llama` profile.
+- **Families.** Only an `api = "chat"` plan may have request defaults. The images and audio families have no streamed text to report on, and audio bodies are multipart, which is never rewritten.
+- **Byte for byte.** The key goes in right after the opening brace of its object, and every other byte stays. A nested key whose parent is missing gets that parent (`"stream_options":{"include_usage":true}`). A parent that is not an object is left alone.
+- **Plain bodies only.** A body is passed on unchanged when the object an insert decides on (the top level, or the parent of a nested key) names a key twice or spells a key with an escape (`"stre\u0061m"`): which member an engine reads is then its own choice, so no insert is safe. A body with a byte-order mark, or anything but one JSON object (JSON whitespace around it is fine), is passed on unchanged too.
+
+**`usage`** maps a request-log field to where the answer keeps it:
+- **Fields.** `tokens_in`, `tokens_reused`, `tokens_out`, `prefill_tps`, `decode_tps`, `prefill_ms` and `decode_ms`.
+- **Values.**
+  - A JSON pointer, or a list of them: the first one that gives a number wins.
+  - For a token count, a sum such as `"/timings/prompt_n + /timings/cache_n"`. The first term must be there; each further term is added when it is.
+  - An empty list leaves the field unread.
+- **The OpenAI default.** A field the mapping does not name is read from the OpenAI `usage` object: `prompt_tokens`/`input_tokens`, `completion_tokens`/`output_tokens`, and `prompt_tokens_details`/`input_tokens_details.cached_tokens`. Rates and times have no OpenAI place.
+- **How a pointer is read.** The first segment names an object key. The object read is the last complete one under that key at the end of the answer, then the pointer walks into it. A stream's end holds many events, so the pointer is not anchored at one document's root. A pointer therefore has at least two segments, for example `/usage/prompt_tokens`. A digit-only segment indexes an array (on an object it is a key). A segment that could only be a bad index is refused: `-` alone, a signed number such as `-1`, or a leading zero such as `01`.
+- **Bounds.** Segments use letters, digits, `_` and `-`. At most 128 bytes and 8 segments per pointer, 4 alternatives per field, 3 terms per sum.
+
+**A plan without `usage`** gets the built-in reader. It reads the OpenAI `usage` object and llama-server's `timings`, as for a `kind: llama` profile. **A plan without `request_defaults`** gets nothing inserted. The llama library's `REQUEST_DEFAULTS` and `USAGE` reproduce the built-in handling exactly ([examples/engines/llama](../examples/engines/llama/README.md)); a later step makes the OpenAI mapping the default and moves the llama one out of core.
+
+The live figures of a running request are still read the built-in way: prompt progress, and the timings of each event when the request asked for them.
+
+### First token
+
+This applies to every profile, of any kind. The request log's `first_token_at` is when the first token arrived:
+- **In an event stream:** the first `data:` event that carries generated text, in one of the recognised shapes. These shapes are the contract (`internal/proxy/firsttoken.go`):
+  - OpenAI chat and completions: a choice's `delta` with `content`, `reasoning_content`, `reasoning`, `tool_calls`, the legacy `function_call`, `refusal` or `audio`; a completion choice's `text`.
+  - The Responses API: a `response.*.delta` event with a `delta`, or a partial image.
+  - Anthropic messages: a `content_block_delta` with `text`, `thinking` or `partial_json`.
+  - llama-server's native completion: `content`. Ollama's shape: `message.content`, `thinking` or `tool_calls`, or `response`.
+  - Audio and images: `speech.audio.delta`, `transcript.text.delta`, and `image_generation.*` or `image_edit.*` events with an image.
+- **Event framing.** Lines end in LF, CRLF or a bare CR. An event's data may span several `data:` lines. A last line with no line end still counts when the stream ends.
+- **Not tokens:** comment lines (the keep-alives a server sends while it reads a long prompt), role-only events, prompt-progress events, error events, events that only end the answer (a finish or stop reason, usage) and `[DONE]`.
+- **A stream of no recognised shape** (another engine's events): once it ends, or has sent 8 such data events, `first_token_at` is the time of its first data event, never of a comment. That is the first data, not proof of a token. The request log has no column to mark it; the proxy knows it (`Live.FirstTokenIsFirstData`). It is never set by a stream that has any recognised event.
+- **For a JSON answer:** its first byte.
+- **No generated text at all** in a recognised stream (an empty completion, an error before any token): the row has no `first_token_at`, whatever keep-alives came first.
+
+The field keeps its name everywhere (the `first_token_at` column of `usage.db`, `/api/requests`, the observability record's `ttft_ms` and `ttft_from_queued_ms`); only what it measures changes. This holds from the release that carries this change, v119.5 (see [releases.md](releases.md), "First token is the first generated text"; see the release record for the switch time). Medians or charts over the request log across the v119.5 release mix first-byte and first-text figures. Rows written before that release keep the old meaning: the time of the first byte of the stream, so a prompt read for longer than about 30 s shows about 30 s (the first keep-alive; issue #31). From that release on:
+- `first_token_at`, and the `ttft_ms` and `ttft_from_queued_ms` derived from it, give the real prefill time on such requests.
+- The decode rate counted from the stream since the first token is higher for them. That is a live row's `decode_tps`, and the stored `decode_tps` of a request cut short before the server's own figure came.
+- A stream that ends with no generated text no longer gets a first-token time (before, the first event of any kind set one).
+- Nothing else changes: the server's own figures (`tokens_*`, `prefill_tps`, a finished request's `decode_tps`) are read as before.
 
 ## Seeing it
 

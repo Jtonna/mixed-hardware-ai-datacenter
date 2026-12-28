@@ -1250,6 +1250,11 @@ type ScriptView struct {
 	// only; the role's stated need is what fit decisions use.
 	MeasuredPeakMiB int `view:"omitempty"`
 	KnownPeakMiB    int `view:"omitempty"`
+	// RequestDefaults and Usage are the plan's request_defaults and usage
+	// mapping (wire.go), the OpenAI places included; absent when the plan
+	// has none.
+	RequestDefaults map[string]bool     `view:"omitempty"`
+	Usage           map[string][]string `view:"omitempty"`
 }
 
 func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
@@ -1264,6 +1269,7 @@ func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
 
 func planView(c *schedCore, p script.Plan) *ScriptView {
 	v := &ScriptView{API: p.API, Keep: p.Keep, Health: p.Health, ReadyTimeoutS: p.ReadyTimeoutS, Files: slices.Clone(p.Files)}
+	v.RequestDefaults, v.Usage = p.RequestDefaults.Map(), p.Usage.Map()
 	for _, r := range p.Roles {
 		v.Roles = append(v.Roles, roleView(c, p, r))
 	}

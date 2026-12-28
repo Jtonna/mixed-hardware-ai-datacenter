@@ -53,7 +53,7 @@
 # To change a twin, change its options. To change the cluster settings,
 # set them in the configuration's engine_settings.llama (one key per name in
 # CL below, same type); a key that is not there takes its value from CL.
-load("@llama//llama.star", "atoi", "cluster_settings", "hosted_roles", "load_timeout_s", "model_bytes", "remote_shares")
+load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "cluster_settings", "hosted_roles", "load_timeout_s", "model_bytes", "remote_shares")
 
 # The cluster settings the llama path reads for a host on a node, as
 # Potluck's defaults. engine_settings("llama") overrides them key by key
@@ -168,4 +168,7 @@ def plan(req, fleet):
         shares, links = remote_shares(prof, pl, {n.id: n.link_mbs})
         timeout = load_timeout_s(model_bytes(model), shares, links)
     roles = hosted_roles(e, fleet, prof, cl, pl, model, n_layer = 0, needs = {n.id: need})
-    return plan(roles, api = "chat", ready_timeout_s = timeout)
+    # The proxy treats the twin's requests as it treats the llama
+    # profile's: the same live-timings key, the same figures read.
+    return plan(roles, api = "chat", ready_timeout_s = timeout,
+                request_defaults = REQUEST_DEFAULTS, usage = USAGE)

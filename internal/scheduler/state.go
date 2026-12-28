@@ -317,6 +317,9 @@ type grant struct {
 	// Family is the API family of a script instance (script.go); "" for
 	// other kinds.
 	Family string
+	// Wire is the script instance's request defaults and usage mapping
+	// (wire.go).
+	Wire wire
 }
 
 type answer struct {

@@ -186,6 +186,14 @@
 //	    "audio"; health is the serving role's health path; keep is
 //	    "on_demand" or "always"; ready_timeout_s is 1 to 9223372036 (the longest
 //	    wait the scheduler holds; the Go load timeout has no bound).
+//	    request_defaults and usage (wire.go, package wiremap) are optional:
+//	    request_defaults = {"/stream_options/include_usage": True} inserts
+//	    reporting keys, from a fixed allowlist and only with True, into
+//	    streamed chat requests that lack them (api "chat" only; never a key
+//	    the client sent); usage = {"decode_tps": "/timings/predicted_per_second"}
+//	    says where a response keeps the request log's figures, as JSON
+//	    pointers (a list: the first that gives a number; "a + b": a sum of
+//	    token counts), the OpenAI usage object for the fields not named.
 //
 //	fail(msg)
 //	    Refuse the load with msg as the reason.

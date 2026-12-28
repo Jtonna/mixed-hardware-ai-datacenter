@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ type Capture struct {
 	CapturedAt string        `json:"captured_at"`
 	Roles      []CaptureRole `json:"roles"`
 	NotExposed []string      `json:"not_exposed"`
+	// SaltID names the salt of a node capture's hmac: values: two node
+	// captures compare only when made with the same salt.
+	SaltID string `json:"salt_id,omitempty"`
 	// Checked: the capture was held against the instance loaded under
 	// Profile (an API capture always is; a node capture when it was read
 	// in while the profile was loaded, crossCheck).
@@ -96,6 +100,7 @@ func captureFrom(profile string, in map[string]any, now time.Time) (*Capture, er
 		r.Folder = d
 	}
 	r.Argv, r.Removed = normalize(argv[1:], r.Folder)
+	r.Argv = redactArgv(r.Argv)
 	c := &Capture{Format: captureFormat, Profile: profile, Kind: "llama", Source: "api", CapturedAt: now.UTC().Format(time.RFC3339), NotExposed: []string{gapEnv}, Checked: true}
 	if sc := obj(in["script"]); sc != nil {
 		c.Kind = "script"
@@ -142,6 +147,49 @@ func normalize(args []string, folder string) ([]string, map[string]string) {
 		out[i] = normalizeValue(out[i], folder, "")
 	}
 	return out, removed
+}
+
+// hmacPrefix marks a value capture-proc.sh replaced by its HMAC.
+const hmacPrefix = "hmac:"
+
+// redacted replaces a secret in an API capture: the status reports a
+// profile's arguments in clear but for the launch key.
+const redacted = "{redacted}"
+
+// secretFlag reports whether a flag's value may be a secret, by the
+// rules of capture-proc.sh: a name with token, key, secret or pass (not
+// one ending in -file), and -hft.
+func secretFlag(f string) bool {
+	f = strings.ToLower(f)
+	return f == "-hft" || (strings.HasPrefix(f, "-") && !strings.HasSuffix(f, "-file") &&
+		(strings.Contains(f, "token") || strings.Contains(f, "key") || strings.Contains(f, "secret") || strings.Contains(f, "pass")))
+}
+
+// urlCredentials matches a URL with a user part (scheme://user:pw@...).
+var urlCredentials = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#@]*@`)
+
+// redactArgv hides in an API capture what capture-proc.sh hides on a
+// node: secret flags' values and arguments holding URL credentials. Both
+// sides of a comparison are redacted alike, so equal stays equal; a
+// difference in a secret is not seen.
+func redactArgv(args []string) []string {
+	out := slices.Clone(args)
+	for i := 0; i < len(out); i++ {
+		a := out[i]
+		flag, _, eq := strings.Cut(a, "=")
+		switch {
+		case secretFlag(flag) && eq:
+			out[i] = flag + "=" + redacted
+		case secretFlag(flag) && i+1 < len(out):
+			out[i+1] = redacted
+			i++
+		case urlCredentials.MatchString(a) && strings.HasPrefix(a, "-") && eq:
+			out[i] = flag + "=" + redacted
+		case urlCredentials.MatchString(a):
+			out[i] = redacted
+		}
+	}
+	return out
 }
 
 // splitCommand reverses the scheduler's command rendering: arguments
@@ -443,6 +491,9 @@ func compareCaptures(a, b *Capture) CompareOut {
 	out.Argv, out.Program, out.Env, out.Programs = "equal", "equal", "equal", "equal"
 	if a.Source != b.Source {
 		diff("sources: %s vs %s (compare two API captures or two node captures)", a.Source, b.Source)
+	}
+	if a.SaltID != b.SaltID {
+		diff("salts: %q vs %q (capture P and its twin with the same batch salt, or every hashed value differs)", a.SaltID, b.SaltID)
 	}
 	if len(a.Roles) != len(b.Roles) {
 		diff("roles: %d vs %d", len(a.Roles), len(b.Roles))

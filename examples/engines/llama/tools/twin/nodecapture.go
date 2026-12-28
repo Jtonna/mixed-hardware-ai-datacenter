@@ -22,6 +22,7 @@ const nodeCaptureFormat = "twin-node-capture/1"
 type NodeDoc struct {
 	Format     string     `json:"format"`
 	Label      string     `json:"label"`
+	SaltID     string     `json:"salt_id"` // which salt the hmac: values are under
 	CapturedAt string     `json:"captured_at"`
 	Processes  []NodeProc `json:"processes"`
 }
@@ -80,6 +81,9 @@ func readNodeDoc(file string) (*NodeDoc, error) {
 	if d.Label == "" {
 		return nil, fmt.Errorf("%s: no label: run capture-proc.sh with -l <the scheduler's node id>", file)
 	}
+	if d.SaltID == "" {
+		return nil, fmt.Errorf("%s: no salt_id: made by an older capture-proc.sh, whose hashes were unsalted; capture again with -s <the batch's salt>", file)
+	}
 	if len(d.Processes) == 0 {
 		return nil, fmt.Errorf("%s: no process captured", file)
 	}
@@ -119,6 +123,11 @@ func captureFromNodes(profile string, files []string, now time.Time) (*Capture, 
 		d, err := readNodeDoc(f)
 		if err != nil {
 			return nil, err
+		}
+		if c.SaltID == "" {
+			c.SaltID = d.SaltID
+		} else if d.SaltID != c.SaltID {
+			return nil, fmt.Errorf("%s: salt %s, the other node files %s: give every node capture of a batch the same salt file", f, d.SaltID, c.SaltID)
 		}
 		for _, p := range d.Processes {
 			r, err := nodeRole(d.Label, p)
@@ -264,10 +273,15 @@ func crossCheck(c *Capture, in map[string]any) error {
 		if r.Role != "host" {
 			continue
 		}
-		// the status redacts an --api-key value as {key}; the node file
-		// as a hash
+		// a value capture-proc.sh hid as an HMAC (the status shows an
+		// --api-key value as {key}, other secrets in clear) matches
+		// whatever the status has there after the same kept prefix
 		same := func(x, y string) bool {
-			return x == y || x == viaJSON(y) || (x == "{key}" && strings.HasPrefix(y, "sha256:"))
+			if x == y || x == viaJSON(y) {
+				return true
+			}
+			kept, _, hidden := strings.Cut(y, hmacPrefix)
+			return hidden && strings.HasPrefix(x, kept)
 		}
 		for j := 0; j < max(len(sa), len(r.Argv)); j++ {
 			if x, y := at(sa, j), at(r.Argv, j); !same(x, y) {

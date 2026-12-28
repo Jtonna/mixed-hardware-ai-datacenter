@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -137,9 +138,41 @@ func shells(t *testing.T) [][]string {
 	return out
 }
 
+// testSalt is the batch salt of the tests, with the bytes 0x36 and 0x5c
+// that make a NUL in the HMAC pads.
+const testSalt = "365c00ff0123456789abcdeffedcba9876543210a5a5a5a5a5a5a5a5a5a5a5a5"
+
+// saltFile writes testSalt to a file.
+func saltFile(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "batch.salt")
+	if err := os.WriteFile(p, []byte(testSalt+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// hmacOf is the HMAC-SHA256 of v under testSalt, as capture-proc.sh
+// prints it.
+func hmacOf(v string) string {
+	key, _ := hex.DecodeString(testSalt)
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(v))
+	return "hmac:" + hex.EncodeToString(m.Sum(nil))
+}
+
+// runScript runs capture-proc.sh with the test salt.
 func runScript(t *testing.T, shell []string, args ...string) (string, error) {
 	t.Helper()
+	return runScriptIn(t, shell, nil, append([]string{"-s", saltFile(t)}, args...)...)
+}
+
+func runScriptIn(t *testing.T, shell []string, stdin []byte, args ...string) (string, error) {
+	t.Helper()
 	cmd := exec.Command(shell[0], append(append(shell[1:], "capture-proc.sh"), args...)...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
@@ -175,7 +208,7 @@ func TestCaptureProcScript(t *testing.T) {
 	if err := json.Unmarshal([]byte(first), &d); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, first)
 	}
-	if d.Format != nodeCaptureFormat || d.Label != "node-1" || len(d.Processes) != 2 {
+	if d.Format != nodeCaptureFormat || d.Label != "node-1" || d.SaltID != sha(mustHex(testSalt))[:16] || len(d.Processes) != 2 {
 		t.Fatalf("document %+v", d)
 	}
 	h := d.Processes[0]
@@ -184,13 +217,13 @@ func TestCaptureProcScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := hostArgv(f.folder)
-	want[slices.Index(want, "hunter2")] = "sha256:" + sha("hunter2")
+	want[slices.Index(want, "hunter2")] = hmacOf("hunter2")
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv\n got %q\nwant %q", argv, want)
 	}
 	env, _ := bytesOfAll(h.Env)
 	wantEnv := hostEnv(f.folder)
-	wantEnv[2] = "POTLUCK_API_TOKEN=sha256:" + sha("abc123")
+	wantEnv[2] = "POTLUCK_API_TOKEN=" + hmacOf("abc123")
 	if !slices.Equal(env, wantEnv) {
 		t.Errorf("env\n got %q\nwant %q", env, wantEnv)
 	}
@@ -230,6 +263,99 @@ func TestCaptureProcScript(t *testing.T) {
 			t.Errorf("%v accepted", args)
 		}
 	}
+	// no salt, or a salt that is not 64 hex digits: refused
+	short := filepath.Join(t.TempDir(), "short.salt")
+	_ = os.WriteFile(short, []byte("abcd"), 0o600)
+	for _, args := range [][]string{{"-r", f.root, "4242"}, {"-s", short, "-r", f.root, "4242"}} {
+		if out, err := runScriptIn(t, sh[0], nil, args...); err == nil {
+			t.Errorf("%v accepted: %s", args, out)
+		}
+	}
+}
+
+func mustHex(s string) string {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// TestCaptureProcHidesSecrets (review M4): every leak the review found,
+// in argv and in the environment, comes out as an HMAC under the batch
+// salt (never in clear, never as a plain sha256 a guess could match), the
+// salt itself is not printed, and the names in clear stay readable. With
+// -s - the salt comes from stdin.
+func TestCaptureProcHidesSecrets(t *testing.T) {
+	sh := shells(t)
+	dir := t.TempDir()
+	root, exe := filepath.Join(dir, "proc"), filepath.Join(dir, "bin", "llama-server")
+	argv := []string{exe, "--hf-token", "hf_SECRETVALUE123", "-hft", "hf_SHORT", "--api-key-file", "/run/k.key",
+		"--secret-thing=s1", "--rpc", "192.0.2.51:50052", "--db=postgres://u:pa55w0rd@db/x", "https://tok9@host/x"}
+	env := []string{"DATABASE_URL=postgres://u:pa55w0rd@db/x", "DB_PASS=hunter2", "DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/1/abcSECRET",
+		"PGPASSWORD=pw1", "PATH=/usr/bin", "GGML_VK_VISIBLE_DEVICES=0", "LLAMA_ARG_HF_TOKEN=hf_X1", "LLAMA_ARG_MODEL_URL=https://u2:pw2@host/m"}
+	for p, b := range map[string]string{exe: "program", filepath.Join(root, "4244", "cmdline"): strings.Join(argv, "\x00") + "\x00",
+		filepath.Join(root, "4244", "environ"): strings.Join(env, "\x00") + "\x00", filepath.Join(root, "4244", "maps"): ""} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(exe, filepath.Join(root, "4244", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	wantArgv := []string{exe, "--hf-token", hmacOf("hf_SECRETVALUE123"), "-hft", hmacOf("hf_SHORT"), "--api-key-file", "/run/k.key",
+		"--secret-thing=" + hmacOf("s1"), "--rpc", "192.0.2.51:50052", "--db=" + hmacOf("postgres://u:pa55w0rd@db/x"), hmacOf("https://tok9@host/x")}
+	wantEnv := []string{"DATABASE_URL=" + hmacOf("postgres://u:pa55w0rd@db/x"), "DB_PASS=" + hmacOf("hunter2"),
+		"DISCORD_WEBHOOK_URL=" + hmacOf("https://discord.com/api/webhooks/1/abcSECRET"), "PGPASSWORD=" + hmacOf("pw1"),
+		"PATH=/usr/bin", "GGML_VK_VISIBLE_DEVICES=0", "LLAMA_ARG_HF_TOKEN=" + hmacOf("hf_X1"), "LLAMA_ARG_MODEL_URL=" + hmacOf("https://u2:pw2@host/m")}
+	secrets := []string{"SECRETVALUE123", "hf_SHORT", "s1\"", "pa55w0rd", "tok9", "hunter2", "abcSECRET", "pw1", "hf_X1", "pw2", testSalt}
+	for _, v := range []string{"hf_SECRETVALUE123", "hunter2", "pw1", "postgres://u:pa55w0rd@db/x", "https://discord.com/api/webhooks/1/abcSECRET"} {
+		secrets = append(secrets, sha(v)) // unsalted: pw1's is c592df4a...
+	}
+	for i, s := range sh {
+		var out string
+		var err error
+		if i == 0 {
+			out, err = runScriptIn(t, s, []byte(testSalt), "-s", "-", "-r", root, "-l", "node-1", "4244")
+		} else {
+			out, err = runScript(t, s, "-r", root, "-l", "node-1", "4244")
+		}
+		if err != nil {
+			t.Fatalf("%v: %v", s, err)
+		}
+		for _, x := range secrets {
+			if strings.Contains(out, x) {
+				t.Errorf("%v: %q is in the document:\n%s", s, x, out)
+			}
+		}
+		var d NodeDoc
+		if err := json.Unmarshal([]byte(out), &d); err != nil {
+			t.Fatalf("%v: %v", s, err)
+		}
+		gotArgv, _ := bytesOfAll(d.Processes[0].Argv)
+		gotEnv, _ := bytesOfAll(d.Processes[0].Env)
+		if !slices.Equal(gotArgv, wantArgv) || !slices.Equal(gotEnv, wantEnv) {
+			t.Errorf("%v:\nargv %q\nwant %q\nenv  %q\nwant %q", s, gotArgv, wantArgv, gotEnv, wantEnv)
+		}
+	}
+	// an API capture hides the same flags and URL credentials
+	got := redactArgv(argv[1:])
+	for _, x := range []int{1, 3, 6, 9, 10} {
+		if !strings.HasSuffix(got[x], redacted) {
+			t.Errorf("API capture argv[%d] %q not redacted", x, got[x])
+		}
+	}
+	if got[5] != "/run/k.key" || got[8] != "192.0.2.51:50052" {
+		t.Errorf("API capture redacted too much: %q", got)
+	}
+	// captures under two salts cannot be compared: every hidden value
+	// would differ
+	if co := compareCaptures(&Capture{Source: "node", SaltID: "a1"}, &Capture{Source: "node", SaltID: "b2"}); co.Result != "differ" {
+		t.Errorf("two salts compared %s", co.Result)
+	}
 }
 
 // TestCaptureProcOnARealProcess runs the script on a real child process.
@@ -262,7 +388,7 @@ func TestCaptureProcOnARealProcess(t *testing.T) {
 			t.Errorf("%v: exe sha %v", s, p.ExeSHA256)
 		}
 		if !slices.Equal(p.Argv, []string{sleep, "30"}) ||
-			!slices.Equal(p.Env, []string{"PATH=/usr/bin:/bin", "MY_SECRET=sha256:" + sha("s3cret"), "PLAIN=yes"}) {
+			!slices.Equal(p.Env, []string{"PATH=/usr/bin:/bin", "MY_SECRET=" + hmacOf("s3cret"), "PLAIN=" + hmacOf("yes")}) {
 			t.Errorf("%v: argv %q env %q", s, p.Argv, p.Env)
 		}
 	}

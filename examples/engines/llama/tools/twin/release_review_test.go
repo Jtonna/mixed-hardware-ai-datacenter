@@ -439,7 +439,7 @@ func TestStaticNeedsAcceptedPerProfile(t *testing.T) {
 // told from the script's text before its CL table (make sets only CL).
 func TestUnswapDescribesASplitTwin(t *testing.T) {
 	for _, c := range []struct{ file, src string }{{"single.star", profiles.Single}, {"split.star", profiles.Split}, {"server_hosted.star", profiles.ServerHosted}} {
-		src, err := scriptWithCL(c.src, map[string]any{"ctx_checkpoints": 7})
+		src, err := scriptWithCL(c.src, newFake(t).settings)
 		if err != nil {
 			t.Fatal(err)
 		}

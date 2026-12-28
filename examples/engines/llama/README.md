@@ -159,6 +159,10 @@ handles it.
   passed through the scheduler's log filter with `LOG_MATCH` (about 200 000
   comparisons, no difference allowed); `self_check`, `learned_need` and an
   `on_ready` run in the script runtime.
+- `measurekey_test.go`: `measure_key` over the fixture profiles under
+  several names (one key per settings, never the name), FNV-1a against
+  Go's, and the twin's need from stored records (the floor, a peak, the
+  logged total, a kill, a refusal when the node has no room).
 - `internal/e2e/script_llama_test.go`: the real scheduler and fake agents
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
@@ -224,6 +228,26 @@ def plan(req, fleet):
   measured peak and the logged device total; after each memory kill at
   least that kill's need plus a tenth (at least 256 MiB). It never lowers
   the stated figure.
+- `measure_key(prof, pl)`: the key to plan with,
+  `llama/<model file>/c<ctx>/<hash>`, the hash over what decides the
+  memory (model, ctx, parallel, kv_quant, flash_attn, extra_args, the node
+  count, and on more than one node the split and device order). It never
+  holds the profile's name, so a twin and the profile it later replaces
+  keep the same figures through a swap of names.
+
+`profiles/single.star` uses all of it: its `device_mib` option is the
+floor, and what is measured only raises it.
+
+### Switch day
+
+The twin's `device_mib` is copied from the Go plan, which already holds
+what the `kind: llama` profile had learned at the copy (a stored peak, a
+raise after a kill). The first load after the switch reserves that, not a
+cold figure. What Go learns after the copy does not reach the twin, so
+just before the swap re-read the Go plan check (`POST /api/plan`, the
+node's reserved total) and `GET /api/needs`, and raise `device_mib` if
+the figure went up. After the switch the twin's own records only raise
+it. `GET /api/measurements?key=<key>` and the twin's plan check show them.
 
 ## What the library does not do
 

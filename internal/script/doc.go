@@ -159,7 +159,9 @@
 // The scheduler keeps one record per (key, node, engine, build) and hands
 // it back through measured(). The key is plan(measure_key=) or, without
 // one, "profile:<profile name>"; a script may not choose a key that starts
-// with "profile:". A record is changed when an instance of the plan is
+// with "profile:". The default follows the profile's name: a profile that
+// will be renamed (a twin that swaps names with the profile it replaces),
+// or two profiles that run the same load, key by what decides the memory. A record is changed when an instance of the plan is
 // ready (loads, need, ready_at, one record per role), when the serving
 // role's log has been reduced (reduced, reduced_at, reduce_error, lines,
 // lines_dropped), when a role is killed for memory (kills: the newest 8,

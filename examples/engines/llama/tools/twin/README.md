@@ -23,9 +23,18 @@ depends on how `P` is placed:
 - a profile forced to one node gets `profiles/single.star`;
 - a profile with `force_nodes` and a `tensor_split`, hosted on its first
   node (`host: node`), gets `profiles/split.star`. llama-server runs on
-  the first node and rpc-server on the others, in the forced order.
+  the first node and rpc-server on the others, in the forced order;
+- a profile with `host: server` and `force_nodes` (with a `tensor_split`
+  when it has two nodes or more) gets `profiles/server_hosted.star`.
+  llama-server runs on the scheduler's machine (`fleet.local()`, RAM only)
+  and rpc-server on the forced nodes, in order. That machine must allow
+  the build (its local-launch allowlist, step R4).
 
-Each script has its CL table set to the settings in force. Its options
+Each script has its CL table set to the settings in force: every entry
+that is a literal is a copy of the setting of the same name. `make`
+refuses a profile when the configuration's `engine_settings.llama` sets
+one of those keys to another value, because the scripts read
+engine_settings over their table and Go does not. Its options
 come from `P` and from P's Go plan:
 
 | Twin option | From |
@@ -34,11 +43,12 @@ come from `P` and from P's Go plan:
 | extra_arg_1 ... extra_arg_N | extra_args, byte for byte, in order |
 | node (single) | force_nodes[0] (the node id) |
 | device_mib (single) | the Go plan's `will_take_mib` on that node |
-| node_1 ... node_N (split) | force_nodes, in order, the host first |
-| weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
-| device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
+| node_1 ... node_N (split, server) | force_nodes, in order (split: the host first) |
+| weight_1 ... weight_N (split, server) | tensor_split, in the same order; make checks the Go plan's shares against them; none for one node |
+| device_mib_1 ... device_mib_N (split, server) | the Go plan's `will_take_mib` per node |
+| host_ram_mib (server) | the Go plan's `host_room.this_mib`: what Go's budget on the scheduler's machine counts for the profile; 0 when it counts nothing |
 | n_layer (split) | `--n-layer P=<GGUF block_count>`; 0 when the host's share is above one half (any layer count gives the same device order then) |
-| ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
+| ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below); left out for server_hosted.star, which then computes Go's timeout itself |
 
 - `ttl` and `stall_timeout` are copied onto the twin.
 - `aliases`, `display_name` and `description` belong to the name and move
@@ -50,8 +60,8 @@ come from `P` and from P's Go plan:
 
 `make` refuses a profile, naming the reason, when the scripts cannot run
 it the way Go does:
-- `host: server`: no script role can run on the scheduler's machine yet
-  (step R4);
+- `host: server` when the Go plan does not host there, or places layers
+  on the scheduler's machine (`local_device`);
 - no force_nodes: the placer chooses the nodes (step R7);
 - a split with an empty host word: Go chooses the host at load time among
   the forced nodes (`hostauto.go` chooseHostAs). That choice needs figures
@@ -107,7 +117,7 @@ is the step a shape still needs before the tool can twin it.
 | forced split with tensor_split, `host: node` | 0 | split.star | nothing: today |
 | forced split with tensor_split, host chosen at load time, a forced node hosts | 8 | (refused) | R5 and R6: the script projects each candidate's need itself |
 | forced split, host chosen at load time, no node can host now (the scheduler's machine hosts) | 1 | (refused) | R5, R6 and R7 |
-| `host: server`, forced nodes (a tensor_split when two or more) | 8 | (refused) | R4: roles on the scheduler's machine |
+| `host: server`, forced nodes (a tensor_split when two or more) | 8 | server_hosted.star | R4 live (this branch builds on it) |
 | `host: server`, no forced nodes | 1 | (refused) | R7: library placement |
 | automatic placement, a node hosts | 36 | (refused) | R7 |
 | automatic placement, no node can host (the scheduler's machine hosts) | 5 | (refused) | R7 |
@@ -262,6 +272,11 @@ twin unswap --profiles $p --apply
 - a record that does not pass, or that was made on other bodies;
 - more than 8 profiles;
 - a route off the list.
+
+`split_test.go` and `server_test.go` cover the split and `host: server`
+twins: the options make writes, the plan comparison, the refusals, and
+the static-needs gate on swap (shared-memory nodes, and the RAM-only host
+on the scheduler's machine).
 
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh, bash and busybox sh. For busybox,

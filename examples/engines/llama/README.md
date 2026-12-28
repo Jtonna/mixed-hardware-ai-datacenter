@@ -14,6 +14,12 @@ and a `kind: script` profile loads it with
   the script twin of a `kind: llama` profile with `force_nodes` and
   `tensor_split` hosted on its first node. `split_test.go` proves its
   launch equal to Go's over the production split shapes.
+- `profiles/server_hosted.star`: one model with llama-server on the
+  scheduler's machine (`fleet.local()`, RAM only) and rpc-server on a
+  fixed, named list of nodes. This is the script twin of a `kind: llama`
+  profile with `host: server` and `force_nodes`. `server_hosted_test.go`
+  proves its launches equal to Go's local child and workers over the
+  production `host: server` shapes.
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
 - `tools/twin`: a command-line tool that makes `single.star` and

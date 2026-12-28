@@ -355,4 +355,10 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	if ft, _ := row["first_token_at"].(float64); ft == 0 {
 		t.Errorf("no first token time: %v", row)
 	}
+	// the engine reported its rates: they win, nothing is marked derived
+	for _, k := range []string{"decode_tps_derived", "prefill_tps_derived", "first_token_from_data", "message"} {
+		if v, ok := row[k]; ok {
+			t.Errorf("request log %s = %v on a row whose engine reported its rates", k, v)
+		}
+	}
 }

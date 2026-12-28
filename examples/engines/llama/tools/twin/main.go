@@ -45,18 +45,19 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
   compare  --a F --b F          compare two captures (port, key file, program folder allowed)
   ask      --profile P --seed N --prompt-file F [--max-tokens N] [--load --apply]
            one seeded request (sent twice), output hash, token counts, tok/s
-  record   --file F --profile P [--plan F] [--compare F] [--ask-a F --ask-b F]
+  record   --file F --profile P [--plan F] [--compare F] [--ask-a F --ask-b F --prompt-file F]
            [--peaks-a n,n --peaks-b n,n --need N]
            [--proof env|programs|memory=pass:<evidence>, only for what the tool did not measure]
-           append P's proof line to the record file F
+           append P's proof line to the record file F; every input must be
+           of P's and P--script's bodies as they are now
   load     --profile P --marker F --apply
            load P and wait until ready (for capture-proc.sh on the nodes),
            writing the instance to F; same refusals as --load; never evicts
   unload   --marker F --apply   unload the instance load wrote to F, once no
                                 request is in flight; never another instance
-  swap     --profiles a,b --record F [--apply] [--accept-static-needs]
+  swap     --profiles a,b --record F [--apply] [--accept-static-needs a,...]
            P -> P--llama (stage test), P--script -> P; refuses a twin with
-           static needs on a shared-memory node (see README)
+           static needs on a shared-memory node unless named (see README)
   unswap   --profiles a,b [--apply]              the way back
   help     this text
 
@@ -124,8 +125,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		planF, compareF, askA, askB, peaksA, peaksB, recordF                         string
 		seed, maxTokens                                                              int64
 		need                                                                         float64
-		load, acceptStatic                                                           bool
-		marker                                                                       string
+		load                                                                         bool
+		marker, acceptStaticF                                                        string
 		proofs, nodeFiles                                                            multi
 		wait                                                                         time.Duration
 	)
@@ -154,7 +155,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.StringVar(&marker, "marker", "", "load: the file to write the loaded instance to; unload: the file load wrote")
 	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
 	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
-	fs.BoolVar(&acceptStatic, "accept-static-needs", false, "swap a twin with static needs on a shared-memory node (only with the release reviewer's agreement)")
+	fs.StringVar(&acceptStaticF, "accept-static-needs", "", "P,...: the profiles whose twins may swap with static needs on a shared-memory node, each named (only with the release reviewer's agreement for that profile)")
 	if err := fs.Parse(rest); err != nil {
 		return exitUsage
 	}
@@ -237,8 +238,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			if load {
 				return usageErr(stderr, cmd, errors.New("--from-node-file reads files made while the profile was loaded: --load does not go with it"))
 			}
-			capt, err = captureFromNodes(profileF, nodeFiles, now())
+			// the bodies first, then the status: an edit in between makes
+			// the instance stale (refused) or the stamp old (record refuses)
+			var bodies *BodyStamp
+			if bodies, err = stampNow(ctx, c, profileF); err == nil {
+				capt, err = captureFromNodes(profileF, nodeFiles, now())
+			}
 			if err == nil {
+				capt.Bodies = bodies
 				var st map[string]any
 				if st, err = c.Status(ctx); err == nil {
 					in := instanceOf(st, profileF)
@@ -249,17 +256,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 				}
 			}
 		} else {
-			err = ld.With(ctx, profileF, load, func(in map[string]any) error {
-				var err error
-				capt, err = captureFrom(profileF, in, now())
-				return err
-			})
+			var bodies *BodyStamp
+			if bodies, err = stampNow(ctx, c, profileF); err == nil {
+				err = ld.With(ctx, profileF, load, func(in map[string]any) error {
+					var err error
+					if capt, err = captureFrom(profileF, in, now()); err == nil {
+						capt.Bodies = bodies
+					}
+					return err
+				})
+			}
 		}
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
 		bs, _ := json.MarshalIndent(capt, "", "  ")
-		if err := os.WriteFile(out, append(bs, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(out, append(bs, '\n'), 0o600); err != nil {
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, capt)
@@ -295,14 +307,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if profileF == "" || promptFile == "" || seed < 0 {
 			return usageErr(stderr, cmd, errors.New("--profile, --seed and --prompt-file are required"))
 		}
-		msgs, err := readPrompt(promptFile)
+		msgs, promptSHA, err := readPrompt(promptFile)
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		bodies, err := stampNow(ctx, c, profileF)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
 		var res *AskOut
-		err = ld.With(ctx, profileF, load, func(map[string]any) error {
+		err = ld.With(ctx, profileF, load, func(in map[string]any) error {
+			if err := notStale(profileF, in); err != nil {
+				return err
+			}
 			var err error
-			res, err = Ask(ctx, c, profileF, msgs, seed, maxTokens)
+			if res, err = Ask(ctx, c, profileF, msgs, promptSHA, seed, maxTokens); err == nil {
+				res.Bodies = bodies
+			}
 			return err
 		})
 		if err != nil {
@@ -319,7 +340,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if file == "" || profileF == "" {
 			return usageErr(stderr, cmd, errors.New("--file and --profile are required"))
 		}
-		in := RecordIn{Profile: profileF, PlanFile: planF, CompareFile: compareF, AskA: askA, AskB: askB, NeedMiB: need,
+		in := RecordIn{Profile: profileF, PlanFile: planF, CompareFile: compareF, AskA: askA, AskB: askB, PromptFile: promptFile, NeedMiB: need,
 			OperatorEvidence: map[string]Proof{}}
 		if in.PeaksA, err = floats(peaksA); err == nil {
 			in.PeaksB, err = floats(peaksB)
@@ -364,7 +385,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		m := LoadMarker{Format: loadMarkerFormat, Profile: profileF, Instance: id, API: cm.api, LoadedAt: now().UTC().Format(time.RFC3339)}
 		bs, _ := json.MarshalIndent(m, "", "  ")
-		if err := os.WriteFile(marker, append(bs, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(marker, append(bs, '\n'), 0o600); err != nil {
 			return fail(stderr, cmd, fmt.Errorf("%s is loaded (%s) but the marker could not be written: %v", profileF, id, err))
 		}
 		emit(stdout, m)
@@ -399,7 +420,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		fmt.Fprintf(stderr, "twin unload: %s (%s) unloaded, marker removed\n", m.Profile, m.Instance)
 		return exitOK
 	case "swap", "unswap":
-		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply, acceptStatic)
+		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply, splitList(acceptStaticF))
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}

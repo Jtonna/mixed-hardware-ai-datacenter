@@ -114,9 +114,13 @@ func writeProc(t *testing.T, dir, sys, folder string, envOf func(string) []strin
 	return f
 }
 
-// shells are the shells the script is run with: sh, bash when present,
-// and busybox sh when TWIN_TEST_BUSYBOX names a busybox binary or one is
-// on PATH.
+// shells are the ways the script is run: sh and bash when present, with
+// the system's awk; busybox alone when TWIN_TEST_BUSYBOX names a busybox
+// binary or one is on PATH; and sh with gawk as awk when gawk is
+// installed. "busybox sh" alone is not busybox: ash runs the awk, od and
+// sha256sum on PATH (mawk and coreutils in the test image), which is how
+// a script that busybox awk refuses (release review SF1) passed. So the
+// busybox run gets a PATH of busybox's applets only.
 func shells(t *testing.T) [][]string {
 	if runtime.GOOS != "linux" {
 		t.Skip("capture-proc.sh reads /proc: Linux only")
@@ -127,14 +131,38 @@ func shells(t *testing.T) [][]string {
 			out = append(out, []string{p})
 		}
 	}
+	env, _ := exec.LookPath("env")
 	bb := os.Getenv("TWIN_TEST_BUSYBOX")
 	if bb == "" {
 		bb, _ = exec.LookPath("busybox")
 	}
-	if bb != "" {
-		out = append(out, []string{bb, "sh"})
-	} else {
-		t.Log("no busybox: set TWIN_TEST_BUSYBOX to run the script with busybox sh too")
+	switch {
+	case bb == "" || env == "":
+		t.Log("no busybox: set TWIN_TEST_BUSYBOX to run the script with busybox alone too")
+	default:
+		dir := t.TempDir()
+		if b, err := exec.Command(bb, "--install", "-s", dir).CombinedOutput(); err != nil {
+			t.Fatalf("busybox --install: %v: %s", err, b)
+		}
+		for _, a := range []string{"sh", "awk", "od", "sed", "sha256sum", "readlink", "sort", "cat", "tr", "ls", "date"} {
+			if _, err := os.Lstat(filepath.Join(dir, a)); err != nil {
+				t.Fatalf("busybox has no %s applet: %v", a, err)
+			}
+		}
+		out = append(out, []string{env, "PATH=" + dir, filepath.Join(dir, "sh")})
+	}
+	// each awk by name, whichever the system's awk is
+	for _, awk := range []string{"mawk", "gawk"} {
+		bin, err := exec.LookPath(awk)
+		if err != nil || env == "" {
+			t.Logf("no %s: install it to run the script with %s as awk too", awk, awk)
+			continue
+		}
+		dir := t.TempDir()
+		if err := os.Symlink(bin, filepath.Join(dir, "awk")); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, []string{env, "PATH=" + dir + ":" + os.Getenv("PATH"), "sh"})
 	}
 	if len(out) == 0 {
 		t.Skip("no shell")

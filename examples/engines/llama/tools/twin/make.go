@@ -286,7 +286,7 @@ func twinBody(name string, p, plan, settings, engineSettings map[string]any, in 
 	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
 		"engines":     map[string]any{"llama": in.Build},
-		"description": fmt.Sprintf("Script twin of %s (%s, llama build %s), made by the twin tool.", name, pl.file, short(in.Build))}
+		"description": twinDescription(name, pl.file, in.Build) + " Made by the twin tool."}
 	for _, k := range []string{"ttl", "stall_timeout"} {
 		if v, ok := p[k]; ok {
 			body[k] = v
@@ -379,6 +379,27 @@ func checkEngineSettings(src string, settings, engineSettings map[string]any) er
 		}
 	}
 	return nil
+}
+
+// twinDescription names a twin's profile, script file and build.
+func twinDescription(name, file, build string) string {
+	return fmt.Sprintf("Script twin of %s (%s, llama build %s).", name, file, short(build))
+}
+
+// scriptFileOf names the profile script a twin's script was made from:
+// make changes only the script's CL table, so the text before it is the
+// script's own.
+func scriptFileOf(src string) string {
+	head := func(s string) string {
+		h, _, _ := strings.Cut(s, "\nCL = {\n")
+		return h
+	}
+	for _, s := range []struct{ file, src string }{{"single.star", profiles.Single}, {"split.star", profiles.Split}, {"server_hosted.star", profiles.ServerHosted}} {
+		if head(src) == head(s.src) {
+			return s.file
+		}
+	}
+	return "a profile script"
 }
 
 func short(build string) string {

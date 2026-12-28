@@ -395,7 +395,7 @@ func proven(t *testing.T, f *fakeAPI, url string, operator ...string) string {
 	askB := write("ask-b.json", "ask", "--api", url, "--profile", "alpha--script", "--seed", "42", "--prompt-file", prompt, "--load", "--apply")
 	rec := filepath.Join(dir, "record.jsonl")
 	args := []string{"record", "--api", url, "--file", rec, "--profile", "alpha", "--plan", plan, "--compare", cmp,
-		"--ask-a", askA, "--ask-b", askB, "--peaks-a", "5937,5940,5935", "--peaks-b", "5950,5948,5951", "--need", "6841"}
+		"--ask-a", askA, "--ask-b", askB, "--prompt-file", prompt, "--peaks-a", "5937,5940,5935", "--peaks-b", "5950,5948,5951", "--need", "6841"}
 	for _, o := range operator {
 		args = append(args, "--proof", o)
 	}

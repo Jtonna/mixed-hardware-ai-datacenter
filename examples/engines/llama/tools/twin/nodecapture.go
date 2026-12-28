@@ -37,10 +37,11 @@ type NodeProc struct {
 	Argv      []string  `json:"argv"`
 	Env       []string  `json:"env"` // nil: not readable
 	EnvError  string    `json:"env_error,omitempty"`
-	Libs      []NodeLib `json:"libs"`
+	Libs      []NodeLib `json:"libs"` // nil: maps not readable
 	// Files are the model files (*.gguf) the process maps, with their
 	// sizes: their identity, where the argv gives only a path.
-	Files []NodeFile `json:"files"`
+	Files     []NodeFile `json:"files"`
+	MapsError string     `json:"maps_error,omitempty"`
 }
 
 // NodeFile is one mapped model file.
@@ -206,6 +207,13 @@ func nodeRole(node string, p NodeProc) (CaptureRole, error) {
 	} else {
 		r.Notes = append(r.Notes, "program not hashed: "+p.ExeError)
 	}
+	if p.MapsError != "" {
+		// neither libraries nor model files are known: an empty list would
+		// compare equal to another empty list
+		r.MapsError = p.MapsError
+		r.Notes = append(r.Notes, "libraries and model files not read: "+p.MapsError)
+		return r, nil
+	}
 	for _, l := range p.Libs {
 		lp, err := bytesOf(l.Path)
 		if err != nil {
@@ -301,15 +309,20 @@ func localNodeID(st map[string]any) string {
 }
 
 // crossCheck holds a node capture against the loaded instance's status:
-// the nodes must be the instance's, and the host's argv the command the
-// status reports. An instance hosted on the scheduler's machine (host:
-// server) lists only its workers: its host's node file comes from that
-// machine, labelled with its node id (local), as a script twin's local
-// role is. With the instance not loaded it says so in a note.
+// the instance must run the profile's current body (not stale), the nodes
+// must be the instance's, each node's processes the roles the status
+// reports there, and the host's argv the command the status reports. An
+// instance hosted on the scheduler's machine (host: server) lists only
+// its workers: its host's node file comes from that machine, labelled
+// with its node id (local), as a script twin's local role is. With the
+// instance not loaded it says so in a note.
 func crossCheck(c *Capture, in map[string]any, local string) error {
 	if in == nil {
 		c.Notes = append(c.Notes, "not checked against the status: the profile was not loaded when the files were read in")
 		return nil
+	}
+	if err := notStale(c.Profile, in); err != nil {
+		return err
 	}
 	want := instanceNodes(in)
 	if str(in["host"]) == "server" && str(in["host_node"]) == "" {
@@ -331,6 +344,16 @@ func crossCheck(c *Capture, in map[string]any, local string) error {
 	if !slices.Equal(want, got) {
 		return fmt.Errorf("refused: the node files cover %s, the instance runs on %s", strings.Join(got, ", "), strings.Join(want, ", "))
 	}
+	wantRoles, gotRoles := rolesOf(in, local), map[string][]string{}
+	for _, r := range c.Roles {
+		gotRoles[r.Node] = append(gotRoles[r.Node], r.Program)
+	}
+	for _, n := range want {
+		slices.Sort(gotRoles[n])
+		if !slices.Equal(gotRoles[n], wantRoles[n]) {
+			return fmt.Errorf("refused: on %s the node files hold %v, the instance runs %v there: capture exactly the instance's processes", n, gotRoles[n], wantRoles[n])
+		}
+	}
 	argv, err := splitCommand(str(in["cmd"]))
 	if err != nil || len(argv) == 0 {
 		c.Notes = append(c.Notes, "the status has no command line to check the host against")
@@ -341,6 +364,7 @@ func crossCheck(c *Capture, in map[string]any, local string) error {
 		folder = ""
 	}
 	sa, _ := normalize(argv[1:], folder)
+	shown := redactArgv(sa) // an error never echoes a secret from the status
 	for _, r := range c.Roles {
 		if r.Role != "host" {
 			continue
@@ -357,7 +381,7 @@ func crossCheck(c *Capture, in map[string]any, local string) error {
 		}
 		for j := 0; j < max(len(sa), len(r.Argv)); j++ {
 			if x, y := at(sa, j), at(r.Argv, j); !same(x, y) {
-				return fmt.Errorf("refused: the host process in the node file of %s is not the instance's: argv[%d] is %q there and %q in the status command", r.Node, j+1, y, x)
+				return fmt.Errorf("refused: the host process in the node file of %s is not the instance's: argv[%d] is %q there and %q in the status command", r.Node, j+1, y, at(shown, j))
 			}
 		}
 		c.Notes = append(c.Notes, "host argv checked against the status command")
@@ -365,6 +389,42 @@ func crossCheck(c *Capture, in map[string]any, local string) error {
 		return nil
 	}
 	return fmt.Errorf("refused: no llama-server process in the node files")
+}
+
+// rolesOf is the programs the instance runs per node, sorted: a script
+// instance's roles (their program's name, else llama-server for the
+// serving role and rpc-server for the others), else llama-server on the
+// host node (the scheduler's machine, local, for host: server) and an
+// rpc-server on every other node it is placed on.
+func rolesOf(in map[string]any, local string) map[string][]string {
+	out := map[string][]string{}
+	if roles := list(obj(in["script"])["roles"]); len(roles) > 0 {
+		for _, r := range roles {
+			ro := obj(r)
+			prog := path.Base(str(ro["program"]))
+			if str(ro["program"]) == "" {
+				prog = map[bool]string{true: "llama-server", false: "rpc-server"}[ro["serves"] == true]
+			}
+			out[str(ro["node"])] = append(out[str(ro["node"])], prog)
+		}
+	} else {
+		host := str(in["host_node"])
+		if host == "" && str(in["host"]) == "server" {
+			host = local
+		}
+		if host != "" {
+			out[host] = append(out[host], "llama-server")
+		}
+		for _, n := range list(in["nodes"]) {
+			if id := str(obj(n)["id"]); id != "" && id != host {
+				out[id] = append(out[id], "rpc-server")
+			}
+		}
+	}
+	for k := range out {
+		slices.Sort(out[k])
+	}
+	return out
 }
 
 // viaJSON is s as it comes out of a JSON document (the status): bytes

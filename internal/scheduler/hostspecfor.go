@@ -39,7 +39,9 @@ func HostSpecFor(cfg *config.Config, p core.Profile, pl core.Placement, f HostSp
 }
 
 // hostSpecView answers only the host_device_last gate: hostSpec and the
-// device order read nothing else of the view.
+// device order read nothing else of the view. The embedded View is nil: if
+// hostSpec ever reads another view method, the differentials that call
+// HostSpecFor panic there, which is the signal to answer it here too.
 type hostSpecView struct {
 	fleet.View
 	can func(core.NodeID) bool

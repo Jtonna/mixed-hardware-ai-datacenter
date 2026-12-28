@@ -16,28 +16,33 @@
 #     MESA_*, RADV_*, NVIDIA_*, MALLOC_*), and an empty value;
 #   - even in clear, a name containing key, token, secret, pass, auth or
 #     credential (any case), and a value holding URL credentials
-#     (scheme://user:password@...);
+#     (scheme://user:password@...); of a URL in a value in clear, its query
+#     and fragment (from the "?" or "#" on: ?token=..., a presigned
+#     ?X-Amz-Signature=...);
 #   - in argv, the value of a flag whose name contains token, key, secret
 #     or pass (not one ending in -file, which names a file), as the next
-#     argument or after "=", and -hft's; and any argument holding URL
-#     credentials (after "=" for --flag=value).
+#     argument or after "=", and -hft's; any argument holding URL
+#     credentials (after "=" for --flag=value); and of any other URL, its
+#     query and fragment.
 # The salt is never printed: the document carries only salt_id, the first
 # 16 hex digits of the salt's sha256, so compare can tell that two
 # captures used the same salt.
 #
 # The salt: one per batch, 32 random bytes as 64 hex digits, made on the
-# operator's machine and kept out of the captures and out of git:
-#   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > batch.salt
+# operator's machine, readable by the operator only, and kept out of the
+# captures and out of git:
+#   (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > batch.salt)
 # Give the same salt to every node capture of the batch, P's and its
-# twin's: -s - reads it from stdin, so it need not be copied to the node:
-#   ssh <node> sh -s -- -s - -l <node id> <pid>... < batch.salt  (with the
-#   script itself sent first, or installed on the node)
+# twin's: -s - reads it from stdin, so it need not be copied to the node,
+# with the script installed on the node:
+#   ssh <node> /path/to/capture-proc.sh -s - -l <node id> <pid>... < batch.salt
 #
 # Read-only: it reads /proc and hashes files, writes only to stdout, and
-# starts or changes nothing. POSIX sh: dash, bash and busybox sh all run
-# it (od, awk, sed, sha256sum, readlink, sort, cat, tr, ls and date are
-# the only commands it uses). Run it as the processes' user or as root, or the environment and
-# the program cannot be read (the document then says so).
+# starts or changes nothing. POSIX sh and awk: dash, bash and busybox sh
+# run it, with mawk, gawk or busybox awk (od, awk, sed, sha256sum,
+# readlink, sort, cat, tr, ls and date are the only commands it uses). Run
+# it as the processes' user or as root, or the environment, the program
+# and the maps cannot be read (the document then says so).
 #
 # Strings in the document are bytes: printable ASCII as itself, every other
 # byte as \u00XX (so a byte above 0x7f is \u0080 to \u00ff, never UTF-8).
@@ -94,10 +99,11 @@ if [ ${#salt} -ne 64 ]; then
 	exit 2
 fi
 # The HMAC pads (the salt, zero-padded to 64 bytes, xor 0x36 and 0x5c) and
-# the salt's bytes, as printf %b octal escapes.
+# the salt's bytes, as printf %b octal escapes. The function is bxor, not
+# xor: gawk and busybox awk have a built-in xor and refuse to redefine it.
 # shellcheck disable=SC2016
 pads=$(printf '%s' "$salt" | awk -v hexd=0123456789abcdef '
-function xor(a, b,   r, bit, k) {
+function bxor(a, b,   r, bit, k) {
 	r = 0; bit = 1
 	for (k = 0; k < 8; k++) {
 		if (a % 2 != b % 2) r += bit
@@ -112,8 +118,8 @@ function xor(a, b,   r, bit, k) {
 			v = (index(hexd, substr($0, 2 * k - 1, 1)) - 1) * 16 + index(hexd, substr($0, 2 * k, 1)) - 1
 			key = key sprintf("\\0%03o", v)
 		}
-		ip = ip sprintf("\\0%03o", xor(v, 54))
-		op = op sprintf("\\0%03o", xor(v, 92))
+		ip = ip sprintf("\\0%03o", bxor(v, 54))
+		op = op sprintf("\\0%03o", bxor(v, 92))
 	}
 	print ip; print op; print key
 }')
@@ -148,6 +154,12 @@ function secretflag(f) {
 	return f == "-hft" || (f ~ /^-/ && f ~ /token|key|secret|pass/ && f !~ /-file$/)
 }
 function urlcred(v) { return v ~ /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/?#@]*@/ }
+# urlquery is the number of bytes of v before the "?" or "#" of a URL in
+# it, -1 when v holds no URL with a query or fragment.
+function urlquery(v) {
+	if (match(v, /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^?#]*[?#]/)) return RSTART + RLENGTH - 2
+	return -1
+}
 # put prints the string: keep < 0 all in clear, else its first keep bytes
 # in clear and the rest to hash.
 function put(keep,   k, s, o) {
@@ -165,6 +177,7 @@ function flush(   eq, name, f) {
 		name = substr(plain, 1, eq - 1)
 		if (eq == 0 || eq == n) put(-1)
 		else if (!clear(name) || secretname(name) || urlcred(substr(plain, eq + 1))) put(eq)
+		else if (urlquery(plain) >= 0) put(urlquery(plain))
 		else put(-1)
 	} else {
 		f = (eq > 0) ? substr(plain, 1, eq - 1) : plain
@@ -174,6 +187,7 @@ function flush(   eq, name, f) {
 			else { hashnext = 1; put(-1) }
 		}
 		else if (urlcred(plain)) put((substr(plain, 1, 1) == "-" && eq > 0) ? eq : 0)
+		else if (urlquery(plain) >= 0) put(urlquery(plain))
 		else put(-1)
 	}
 	n = 0; plain = ""
@@ -320,8 +334,13 @@ one() {
 	else
 		printf '"env":null,"env_error":"cannot read %s/%s/environ (run as the process user or root)",' "$proc" "$pid"
 	fi
-	printf '"libs":[%s],' "$(libs "$exe" "$pid")"
-	printf '"files":[%s]}' "$(files "$pid")"
+	if cat "$proc/$pid/maps" >/dev/null 2>&1; then
+		printf '"libs":[%s],' "$(libs "$exe" "$pid")"
+		printf '"files":[%s]}' "$(files "$pid")"
+	else
+		# not an empty list: two empty lists would compare equal
+		printf '"libs":null,"files":null,"maps_error":"cannot read %s/%s/maps (run as the process user or root)"}' "$proc" "$pid"
+	fi
 }
 
 if [ -n "$pattern" ]; then

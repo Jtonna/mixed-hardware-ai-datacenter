@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,12 +21,24 @@ func nodeCapture(profile string, roles ...CaptureRole) *Capture {
 	return &Capture{Format: captureFormat, Profile: profile, Kind: "node", Source: "node", NotExposed: []string{}, Roles: roles, Checked: true}
 }
 
+// bodiesNow is the stamp of alpha's pair in the fake as it is now: what a
+// capture made now carries.
+func bodiesNow(t *testing.T, url string) *BodyStamp {
+	t.Helper()
+	ex, err := (&Client{Base: url}).Export(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stampOf(ex, "alpha")
+}
+
 // compareAndRecord writes a and b, compares them with the tool and
 // records alpha from that answer.
 func compareAndRecord(t *testing.T, url string, a, b *Capture) (Record, CompareOut) {
 	t.Helper()
 	dir := t.TempDir()
 	fa, fb, cmp := filepath.Join(dir, "a.cap"), filepath.Join(dir, "b.cap"), filepath.Join(dir, "cmp.json")
+	a.Bodies, b.Bodies = bodiesNow(t, url), bodiesNow(t, url)
 	writeJSON(t, fa, a)
 	writeJSON(t, fb, b)
 	_, out, _ := tool(t, "compare", "--a", fa, "--b", fb)
@@ -104,6 +117,7 @@ func TestRecordRefusesAnotherCompare(t *testing.T) {
 	dir := t.TempDir()
 	file := func(name string, c *Capture) string {
 		p := filepath.Join(dir, name)
+		c.Bodies = bodiesNow(t, url)
 		writeJSON(t, p, c)
 		return p
 	}

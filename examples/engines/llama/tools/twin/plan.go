@@ -22,6 +22,9 @@ type PlanCompare struct {
 	Equal       bool       `json:"equal"`
 	Compared    int        `json:"compared"`
 	Differences []PlanDiff `json:"differences"`
+	// Bodies are the planned profiles' bodies (Go's as profile, the
+	// twin's as twin) on the revision the plans were made on.
+	Bodies *BodyStamp `json:"bodies"`
 }
 
 // comparePlans compares the plan report of P (kind llama) with its twin's
@@ -218,6 +221,7 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 		}
 		pc := comparePlans(n, gp, tp, obj(ex.Profiles[twinName]["options"]))
 		pc.Go, pc.Twin = goName, twinName
+		pc.Bodies = &BodyStamp{Revision: ex.Revision, Profile: n, ProfileSHA256: bodyHash(ex.Profiles[goName]), TwinSHA256: bodyHash(ex.Profiles[twinName])}
 		out.Equal = out.Equal && pc.Equal
 		out.Profiles = append(out.Profiles, pc)
 	}

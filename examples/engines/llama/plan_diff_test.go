@@ -86,6 +86,9 @@ func goFiles(p core.Profile, host bool, cfg *config.Config) []string {
 type scriptHost struct {
 	nodes []script.NodeFacts
 	eng   script.Engine
+	// files are the catalog's files by path, in bytes; nil: every file
+	// exists at 4096 MiB.
+	files map[string]int64
 }
 
 func (h *scriptHost) Nodes() []script.NodeFacts { return h.nodes }
@@ -96,7 +99,13 @@ func (h *scriptHost) Engine(name, build string) (script.Engine, bool) {
 	}
 	return h.eng, true
 }
-func (h *scriptHost) FileSizeMiB(string) (int64, bool) { return 4096, true }
+func (h *scriptHost) FileSize(rel string) (int64, bool) {
+	if h.files == nil {
+		return 4096 << 20, true
+	}
+	n, ok := h.files[rel]
+	return n, ok
+}
 func (h *scriptHost) Probe(context.Context, string, string, string, []string) ([]byte, error) {
 	return nil, errors.New("no probes here")
 }

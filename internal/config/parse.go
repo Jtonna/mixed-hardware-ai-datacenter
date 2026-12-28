@@ -165,6 +165,7 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	for k, v := range raw.NodeOverrides {
 		c.NodeOverrides[k] = NodeOverride{RPC: v.RPC}
 	}
+	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(raw.EngineSettings)
 	rawProfiles := map[string]*ProfileSpec{}
 	for name, rp := range raw.Profiles {
 		if rp == nil {
@@ -253,6 +254,7 @@ type rawConfig struct {
 	Recovery            rawRecovery                 `yaml:"recovery" json:"recovery,omitempty"`
 	Logs                rawLogs                     `yaml:"logs" json:"logs,omitempty"`
 	Profiles            map[string]*ProfileSpec     `yaml:"profiles" json:"profiles,omitempty"`
+	EngineSettings      map[string]map[string]any   `yaml:"engine_settings" json:"engine_settings,omitempty"`
 }
 
 type rawFleet struct {

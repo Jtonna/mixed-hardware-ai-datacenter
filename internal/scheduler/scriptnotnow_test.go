@@ -401,3 +401,20 @@ func TestScriptNotNow_RegisterBetweenTheReads(t *testing.T) {
 		t.Fatalf("no launch on d\ntrace:\n%s", strings.Join(h.trace, "\n"))
 	}
 }
+
+// A not-now wait re-runs its script once per scriptReplan, not twice.
+func TestScriptNotNow_OneRunPerReplan(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", pinnedScript)
+	h.c.ns("d").agentHold = h.clk.Now().Add(time.Hour)
+	w := h.request("s")
+	notNowWaits(t, h, w, "held after")
+	for i := 0; i < 3; i++ {
+		before := h.scriptRuns
+		h.advance(scriptReplan + time.Second)
+		if got := h.scriptRuns - before; got != 1 {
+			t.Fatalf("tick %d: %d script runs, want 1", i, got)
+		}
+		notNowWaits(t, h, w, "held after")
+	}
+}

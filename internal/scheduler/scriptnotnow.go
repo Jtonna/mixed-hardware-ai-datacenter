@@ -183,9 +183,17 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 	w := fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
 	switch {
 	case gone || why == "" || why != r.notNowWhy:
-		e.script = nil // the node's state changed: run the script again now
-		c.scriptPlan(e)
-		c.scriptTimeout(e, "the profile script is running")
+		// the node's state changed: run the script again now, unless a run
+		// is under way already (scriptPlan started it with newer facts)
+		if !r.running {
+			e.script = nil
+			c.scriptPlan(e)
+		}
+		if why == "" || gone {
+			w = "the profile script is running"
+		}
+		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
+		c.scriptTimeout(e, w)
 	case final:
 		c.refuseScript(e, c.notNowRefusal(e.prof, id, why), r)
 	case c.scriptGoneErr(e.prof, id) != nil:
@@ -193,11 +201,7 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
 			"state", why, "for", c.now.Sub(c.scriptGone[id]).Round(time.Second), "waiters", len(e.waiters))
 		c.refuseScript(e, err, r)
-	default:
-		if c.now.Sub(r.at) >= scriptReplan {
-			e.script = nil // the script may choose another node now
-			c.scriptPlan(e)
-		}
+	default: // scriptPlan re-runs the script every scriptReplan meanwhile
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
 		c.scriptTimeout(e, w)
 	}

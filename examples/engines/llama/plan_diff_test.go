@@ -212,7 +212,8 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 	root := agentrender.NewRoot(t.TempDir())
 	var d diffs
 	refusedBoth := map[string]int{}
-	launches, ran := 0, 0
+	// outcomes counts the launches whose outcome both paths agree on
+	outcomes := map[string]int{}
 	layers := []*int{intp(40), intp(0), nil}
 	for ci, c := range cases {
 		for pi, pc := range hostedPlacements() {
@@ -274,9 +275,10 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 					continue
 				}
 				st, ref := root.Launch(a, req)
-				launches += 2
-				if ref == "" && len(st.Args) > 0 {
-					ran++
+				wantOut, gotOut := outcome(want[a.ID], wantRef[a.ID]), outcome(st, ref)
+				d.check(where+" | "+a.ID, "outcome", wantOut, gotOut)
+				if wantOut == gotOut {
+					outcomes[gotOut]++
 				}
 				if os.Getenv("LLAMA_DIFF_SHOW") == pc.name+"/"+c.name+"/"+c.variant {
 					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
@@ -291,11 +293,33 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d profile x variant cases, %d launches run (%d script launches started), refused alike %v; skipped %v", len(cases), launches, ran, refusedBoth, skipped)
-	if ran == 0 {
-		t.Fatal("no launch started")
+	t.Logf("%d profile x variant cases, launch outcomes alike %v, plans refused alike %v; skipped %v", len(cases), outcomes, refusedBoth, skipped)
+	// every launch not refused on both paths must have started on both
+	if n := outcomes[startedNothing]; n > 0 {
+		t.Fatalf("%d launches started nothing on either path", n)
 	}
-	d.report(t)
+	// what the committed fixtures give: a smaller number means cases vanished
+	if least := 3772; outcomes[started] < least {
+		t.Fatalf("%d launches started on both paths, want at least %d: the test's input shrank", outcomes[started], least)
+	}
+	d.report(t, 18860)
+}
+
+// The outcome of one launch on one path.
+const (
+	started        = "started"
+	refused        = "refused"
+	startedNothing = "started nothing"
+)
+
+func outcome(st agentrender.Started, refusal string) string {
+	switch {
+	case refusal != "":
+		return refused
+	case len(st.Args) > 0:
+		return started
+	}
+	return startedNothing
 }
 
 func deref(p *int) any {

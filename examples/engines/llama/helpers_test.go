@@ -114,12 +114,34 @@ type profileCase struct {
 
 func (c profileCase) String() string { return c.input + " | " + c.name + " | " + c.variant }
 
+// The committed fixtures are the differential's floor: if a later config
+// rule starts refusing their profiles, or a fixture shrinks, the tests must
+// fail rather than compare less. Only the optional export may lose profiles
+// quietly (it is the owner's own file).
+var (
+	// fixtureRefused are the committed fixtures' profiles that are meant
+	// not to build (the engine golden records their errors). Any other
+	// profile of a committed fixture that does not build fails the test,
+	// and so does one of these that builds.
+	fixtureRefused = map[string]bool{
+		"golden-fixture/command-invalid-no-port": true,
+		"golden-fixture/invalid-kv":              true,
+		"golden-fixture/invalid-parallel":        true,
+	}
+	// fixtureLlamaProfiles is the least number of kind: llama profiles each
+	// committed fixture holds.
+	fixtureLlamaProfiles = map[string]int{"golden-fixture": 28, "llama-fixture": 18}
+)
+
 // profileCases builds every profile of every input, each validated alone
 // with its document's settings and tiers (as the engine golden does), under
-// every variant. Profiles that do not build are counted in skipped.
+// every variant. A committed fixture's profile that does not build fails
+// the test unless fixtureRefused lists it; the export's are counted in
+// skipped. Profiles of another kind are counted in skipped.
 func profileCases(t *testing.T) (out []profileCase, skipped map[string]int) {
 	t.Helper()
 	skipped = map[string]int{}
+	llamaProfiles, seenRefused := map[string]int{}, map[string]bool{}
 	ins := inputs(t)
 	names := make([]string, 0, len(ins))
 	for n := range ins {
@@ -148,7 +170,17 @@ func profileCases(t *testing.T) (out []profileCase, skipped map[string]int) {
 				KeepArgs:   map[string][]string{name: spec.ExtraArgs},
 				KeepPaths:  map[string]string{name: spec.Model},
 			})
-			if err != nil {
+			_, committed := fixtureLlamaProfiles[in]
+			refused := fixtureRefused[in+"/"+name]
+			switch {
+			case err != nil && committed && !refused:
+				t.Fatalf("%s: profile %s of a committed fixture does not build: %v", in, name, err)
+			case err == nil && refused:
+				t.Fatalf("%s: profile %s is listed in fixtureRefused but builds", in, name)
+			case err != nil:
+				if refused {
+					seenRefused[in+"/"+name] = true
+				}
 				skipped[in+": does not build"]++
 				continue
 			}
@@ -157,11 +189,22 @@ func profileCases(t *testing.T) (out []profileCase, skipped map[string]int) {
 				skipped[in+": kind "+string(p.Kind)]++
 				continue
 			}
+			llamaProfiles[in]++
 			for _, v := range variants {
 				vc := *cfg
 				v.apply(&vc.Defaults)
 				out = append(out, profileCase{input: in, name: name, variant: v.name, p: p, cfg: &vc})
 			}
+		}
+	}
+	for name := range fixtureRefused {
+		if !seenRefused[name] {
+			t.Fatalf("%s is listed in fixtureRefused but is not in its fixture", name)
+		}
+	}
+	for in, least := range fixtureLlamaProfiles {
+		if llamaProfiles[in] < least {
+			t.Fatalf("%s: %d kind: llama profiles, want at least %d (the fixture shrank)", in, llamaProfiles[in], least)
 		}
 	}
 	return out, skipped

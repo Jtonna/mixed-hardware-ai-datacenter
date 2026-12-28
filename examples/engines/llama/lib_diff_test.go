@@ -27,9 +27,16 @@ func (d *diffs) check(where, what string, want, got any) {
 	d.lines = append(d.lines, fmt.Sprintf("%s: %s: go %v, script %v", where, what, show(want), show(got)))
 }
 
-func (d *diffs) report(t *testing.T) {
+// report fails the test on any difference, and when it made fewer than
+// least comparisons: least is what the committed inputs are known to give,
+// so a test whose input shrank (or vanished) fails instead of passing on
+// less.
+func (d *diffs) report(t *testing.T, least int) {
 	t.Helper()
 	t.Logf("%d comparisons, %d differences", d.n, len(d.lines))
+	if d.n == 0 || d.n < least {
+		t.Fatalf("%d comparisons, want at least %d: the test's input shrank", d.n, least)
+	}
 	if len(d.lines) == 0 {
 		return
 	}
@@ -153,7 +160,7 @@ func TestLibraryMatchesGo(t *testing.T) {
 			}
 		}
 	}
-	d.report(t)
+	d.report(t, 62284) // what the committed fixtures give
 }
 
 // TestQuantizeSplitMatchesGo runs QuantizeSplit and the library's
@@ -179,7 +186,7 @@ func TestQuantizeSplitMatchesGo(t *testing.T) {
 		want := quantizeSplit(append([]int(nil), w...))
 		d.check(fmt.Sprint(w), "quantize_split", want, call(t, g, th, "quantize_split", w))
 	}
-	d.report(t)
+	d.report(t, 3000)
 }
 
 // TestFmtFloatMatchesAgent checks fmt_float against the agent's
@@ -196,7 +203,7 @@ func TestFmtFloatMatchesAgent(t *testing.T) {
 	for _, v := range vals {
 		d.check(fmt.Sprint(v), "fmt_float", formatFloat(v), call(t, g, th, "fmt_float", v))
 	}
-	d.report(t)
+	d.report(t, len(vals))
 }
 
 // TestAtoiMatchesGo checks atoi against strconv.Atoi.
@@ -212,7 +219,7 @@ func TestAtoiMatchesGo(t *testing.T) {
 		r := tuple(call(t, g, th, "atoi", s))
 		d.check(fmt.Sprintf("%q", s), "atoi", []any{int64(v), err == nil}, r)
 	}
-	d.report(t)
+	d.report(t, 19)
 }
 
 var (

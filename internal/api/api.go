@@ -188,6 +188,10 @@ type Server struct {
 	mux   *http.ServeMux
 	start time.Time
 
+	// duplexOnce: the debug line when a writer cannot do full duplex is
+	// logged once (fullduplex.go)
+	duplexOnce sync.Once
+
 	shutting atomic.Bool
 	bodyMu   sync.Mutex
 	bodyHeld int64 // buffered JSON bytes of requests that are waiting
@@ -705,9 +709,10 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if ex.Rewritten() {
 		bodyLen = ex.BufferedBytes()
 	}
-	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
+	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, PassThrough: ex.PassThrough(), BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
 		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage})
+	s.noteDuplex(res.DuplexErr)
 	if images && timedOut() && res.Status == statusClientClosed {
 		// nothing was sent yet: say why rather than leave the client hanging
 		proxy.WriteError(w, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout", "server_error", "timeout", nil)
@@ -954,6 +959,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	defer func() { track.Ended(resultEnd(res)) }() // also when Forward panics
 	res = proxy.Forward(w, r, proxy.Options{Addr: addr, Path: plain, RawPath: tail, StallTimeout: s.conf().EffectiveStallTimeout(p),
 		APIKey: s.sched.UpstreamKey(model), Live: live})
+	s.noteDuplex(res.DuplexErr)
 	if res.Aborted {
 		panic(http.ErrAbortHandler)
 	}

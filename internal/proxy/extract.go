@@ -99,6 +99,11 @@ func (e *Extracted) AddTimingsPerToken() bool {
 	return true
 }
 
+// PassThrough reports whether Body still reads from the client's request
+// body (a multipart upload past its prefix) rather than replaying it from
+// memory (JSON). Such a body may still be arriving when the answer begins.
+func (e *Extracted) PassThrough() bool { return e.data == nil }
+
 // Rewritten reports whether the body differs from the client's (its
 // length then is BufferedBytes).
 func (e *Extracted) Rewritten() bool { return e.rewrote }

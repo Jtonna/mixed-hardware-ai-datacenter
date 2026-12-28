@@ -36,6 +36,11 @@ type Options struct {
 	Path, RawPath string
 	// Body replaces the request body (the replay body from Extract).
 	Body io.ReadCloser
+	// PassThrough says Body still reads from the client's own request body
+	// (a multipart upload past its prefix, Extracted.PassThrough). Forward
+	// then lets the server keep reading that body after the answer has
+	// begun, as it does when Body is nil and the request has one (fullduplex.go).
+	PassThrough bool
 	// StallTimeout is the longest gap between bytes of a streaming response
 	// after its first chunk; 0 disables the check (design 8.4).
 	StallTimeout time.Duration
@@ -232,6 +237,10 @@ type Result struct {
 	PromptPerSecond       float64
 	// Stream is true when the response was an event stream.
 	Stream bool
+	// DuplexErr is why the server could not be asked to keep reading a
+	// passed-through request body after the answer began (fullduplex.go);
+	// the request then went on as before. Nil otherwise.
+	DuplexErr error
 }
 
 // Reason names how the forwarded request failed, in the request log's words;
@@ -308,6 +317,9 @@ var transport = &http.Transport{
 // the upstream through the request context.
 func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	sw := &statusWriter{ResponseWriter: w}
+	if passesBodyThrough(r, o) {
+		res.DuplexErr = fullDuplex(sw) // before the first write
+	}
 	tail := &tailBuf{}
 	var body *watchBody
 	client := r.Context() // the client's own context: did the client leave?

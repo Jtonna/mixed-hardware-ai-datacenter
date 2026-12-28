@@ -36,8 +36,13 @@
 #   ram_mib          host RAM the role needs, in MiB. Leave it out unless
 #                    the Go plan counts host RAM for this placement: the
 #                    twin must count exactly what Go counts
-#   ready_timeout_s  how long the load may take before it fails (required):
-#                    copy the Go load timeout for this placement
+#   ready_timeout_s  how long the load may take before it fails, in
+#                    seconds. Leave it out to get the Go path's timeout
+#                    (load_timeout_s: 120 s plus twice the model's transfer
+#                    time over the node's link_mbs, rounded up to a whole
+#                    second; the model's size is every shard's, in bytes,
+#                    as Go counts it: model_bytes); set it only to keep a
+#                    figure copied before.
 #
 # Any other option is refused, so a misspelt name never passes unnoticed.
 #
@@ -46,14 +51,15 @@
 # instances, or has no room for the need now.
 #
 # To change a twin, change its options. To change the cluster settings,
-# change CL below.
-load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "hosted_roles")
+# set them in the configuration's engine_settings.llama (one key per name in
+# CL below, same type); a key that is not there takes its value from CL.
+load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "cluster_settings", "hosted_roles", "load_timeout_s", "model_bytes", "remote_shares")
 
-# The cluster settings the llama path reads for a host on a node. A script
-# cannot read the scheduler's settings, so they are copied here as literals;
-# the values below are Potluck's defaults. Set each to the value of the
-# setting of the same name (GET /api/config/settings) before you use the
-# script. Every twin that uses this copy gets the same values.
+# The cluster settings the llama path reads for a host on a node, as
+# Potluck's defaults. engine_settings("llama") overrides them key by key
+# (cluster_settings): put the values of the settings of the same name
+# (GET /api/config/settings) there rather than editing this table, so every
+# twin and every build of the script gets them.
 CL = {
     "node_host_cache_ram_mib": 0,
     "ctx_checkpoints": 32,
@@ -134,7 +140,8 @@ def plan(req, fleet):
         fail("pin the llama build: engines: {llama: <build>} in the profile (or the old build option)")
     e = engine("llama", build = opts.get("build"))
     need = mem(device_mib = _int(opts, "device_mib"), ram_mib = _int(opts, "ram_mib", 0))
-    timeout = _int(opts, "ready_timeout_s")
+    timeout = _int(opts, "ready_timeout_s", -1)  # -1: the Go formula, below
+    cl = cluster_settings(CL)
 
     # The node is named, as a llama profile's force_nodes names it, so it may
     # be a no_auto node; fleet.node reaches those and fleet.nodes() does not.
@@ -156,7 +163,11 @@ def plan(req, fleet):
              (n.name, need.device_mib, need.ram_mib, n.free_device_mib, n.free_ram_mib))
 
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
-    roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = 0, needs = {n.id: need})
+    model = files.path(prof["model"])
+    if timeout < 0:
+        shares, links = remote_shares(prof, pl, {n.id: n.link_mbs})
+        timeout = load_timeout_s(model_bytes(model), shares, links)
+    roles = hosted_roles(e, fleet, prof, cl, pl, model, n_layer = 0, needs = {n.id: need})
     # The proxy treats the twin's requests as it treats the llama
     # profile's: the same live-timings key, the same figures read.
     return plan(roles, api = "chat", ready_timeout_s = timeout,

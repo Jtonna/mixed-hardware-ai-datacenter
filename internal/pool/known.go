@@ -9,6 +9,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -247,6 +248,49 @@ func (p *Pool) absentKnownLocked(now time.Time) []KnownNode {
 			continue
 		}
 		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+var _ scheduler.KnownAbsentView = (*Pool)(nil)
+
+// KnownRecent bounds KnownAbsent: a known machine counts only when it was
+// last seen at most this long before the newest last seen of the known
+// machines. That is when the previous run ended only if some machine was
+// active then (it is last seen at the run's last event, KnownFrom); when
+// every agent went before the end (a power cut an hour before the
+// scheduler stopped), the newest last seen is earlier and every machine
+// still counts. That is benign: a script naming one waits the forced-node
+// grace and gets 503 absent instead of "no node". A machine lost long
+// before stays carried and listed lost, but a script that names it is
+// refused "no node" at once instead of waiting.
+const KnownRecent = 10 * time.Minute
+
+// KnownAbsent is the machines of the previous run whose agents have not
+// registered in this one, that the owner has not removed and that were
+// seen within KnownRecent of the previous run's end, within the grace and
+// after it, sorted by id (scheduler.KnownAbsentView: a script that names
+// one waits for it, up to forced_node_grace, instead of being refused "no
+// node").
+func (p *Pool) KnownAbsent() []scheduler.KnownAbsentNode {
+	p.mu.Lock()
+	defer supervise.Unlocked("pool", p.unlock)
+	var newest time.Time
+	for _, k := range p.known {
+		if k.LastSeen.After(newest) {
+			newest = k.LastSeen
+		}
+	}
+	var out []scheduler.KnownAbsentNode
+	for id, k := range p.known {
+		if _, ok := p.agents[id]; ok || p.admin[id].Removed || k.LastSeen.Before(newest.Add(-KnownRecent)) {
+			continue
+		}
+		if p.isLocalNameLocked(k.ID) || p.isLocalNameLocked(k.Name) {
+			continue // a host agent: never a node of the view (rebuildLocked)
+		}
+		out = append(out, scheduler.KnownAbsentNode{ID: core.NodeID(k.ID), Name: k.Name, Paused: p.admin[id].Paused})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

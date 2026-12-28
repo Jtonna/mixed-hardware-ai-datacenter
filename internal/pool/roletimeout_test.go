@@ -52,4 +52,23 @@ func TestWorkerOwnStartTimeout(t *testing.T) {
 		r.p.Stop(4, nil)
 		r.p.WaitStops(10 * time.Second)
 	})
+	t.Run("a later launch with the shorter limit is the one named", func(t *testing.T) {
+		r := newRig(t)
+		a1 := r.agent(1, func(a *fakeagent.Agent) { a.ReadyAfter = time.Minute })
+		a2 := r.agent(2, func(a *fakeagent.Agent) { a.ReadyAfter = time.Minute })
+		a3 := r.agent(3, func(a *fakeagent.Agent) { a.ReadyAfter = time.Minute })
+		r.waitNode(a1.ID)
+		r.waitNode(a2.ID)
+		r.waitNode(a3.ID)
+		s := spec(5, a1, a2, a3)
+		s.StartTimeout = time.Minute
+		s.Workers[0].StartTimeout = 30 * time.Second
+		s.Workers[2].StartTimeout = 2 * time.Second
+		res := r.p.Launch(context.Background(), s, func(scheduler.WorkerReport) {})
+		if res.Reason != ReasonWorkerStartTimeout || res.Node != core.NodeID(a3.ID) || !strings.Contains(res.Message, "within 2s") {
+			t.Fatalf("%+v", res)
+		}
+		r.p.Stop(5, nil)
+		r.p.WaitStops(10 * time.Second)
+	})
 }

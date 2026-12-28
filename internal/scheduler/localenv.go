@@ -65,6 +65,28 @@ var (
 	}
 )
 
+// localEnvDevice are the device-visibility names: which GPUs a runtime
+// shows the process. A role on the scheduler's machine has no device
+// memory (needs.device_mib 0, localRoleRefusal), so it may set one only to
+// the empty value, which hides every device as the base env does; any
+// other value would let it take device memory the machine's budget does
+// not see. Any name ending in _VISIBLE_DEVICES counts too.
+var localEnvDevice = map[string]bool{
+	"CUDA_VISIBLE_DEVICES": true, "HIP_VISIBLE_DEVICES": true, "ROCR_VISIBLE_DEVICES": true,
+	"GPU_DEVICE_ORDINAL": true, "NVIDIA_VISIBLE_DEVICES": true, "ZE_AFFINITY_MASK": true,
+	"ONEAPI_DEVICE_SELECTOR": true, "SYCL_DEVICE_FILTER": true,
+}
+
+// localDeviceRefusal says why a role there may not set env k to v ("" when
+// it may).
+func localDeviceRefusal(k, v string) string {
+	u := strings.ToUpper(k)
+	if v == "" || !(localEnvDevice[u] || strings.HasSuffix(u, "_VISIBLE_DEVICES")) {
+		return ""
+	}
+	return fmt.Sprintf("env %s: a role on the scheduler's machine has no device memory (needs.device_mib 0), so it may not make a device visible; leave it unset or empty", k)
+}
+
 // localEnvSuffixRE: a name ending in PATH, LIB, LIBS, DIR or DIRS or holding
 // PRELOAD, PLUGIN, MODULE or LIBRARY names files a program looks things up
 // in (GCONV_PATH, PYTHONPATH, GI_TYPELIB_PATH, LIBGL_DRIVERS_PATH,
@@ -80,7 +102,7 @@ var localEnvPromptRE = regexp.MustCompile(`^PS[0-9]$`)
 // the scheduler's environment is inherited, so neither its settings nor
 // anything an operator put there reaches a role. CUDA_VISIBLE_DEVICES is
 // empty because a role there has no device memory (needs.device_mib 0);
-// a script may set it.
+// a script may set it only to the empty value (localDeviceRefusal).
 func localBaseEnv() []string {
 	return []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -154,6 +176,9 @@ func localSpecRefusal(args []string, env map[string]string, storeRoot string) st
 	sort.Strings(names)
 	for _, k := range names {
 		if why := localEnvRefusal(k); why != "" {
+			return why
+		}
+		if why := localDeviceRefusal(k, env[k]); why != "" {
 			return why
 		}
 		if why := localValueRefusal("env "+k, env[k], storeRoot); why != "" {

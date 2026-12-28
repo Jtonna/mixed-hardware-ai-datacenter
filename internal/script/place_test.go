@@ -125,6 +125,16 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place(1, prefer_last_loaded = 3)`:            "prefer_last_loaded must be a file",
 		`fleet.place(1, prefer = ["nope"])`:                 `no node "nope"`,
 		`fleet.place(1, frobnicate = 1)`:                    "unexpected keyword argument",
+		// M1: figures are bounded, so nothing the placer forms can wrap
+		`fleet.place(4 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024, margin_permille = 1000)`: "need_mib must be 0 to 4294967296 MiB",
+		`fleet.place(10000000000000000, margin_permille = 50)`:                             "need_mib must be 0 to 4294967296 MiB",
+		`fleet.place(1, margin_permille = 100001)`:                                         "margin_permille must be 0 to 100000",
+		`fleet.place({1: 4294967297, 2: 5})`:                                               "need_mib[1] must be 0 to",
+		`fleet.place(1, per_node_mib = 4294967297)`:                                        "per_node_mib must be 0 to",
+		`fleet.place(1, reserve_mib = 4294967297)`:                                         "reserve_mib must be 0 to",
+		`fleet.place(1, min_share_mib = 4294967297)`:                                       "min_share_mib must be 0 to",
+		`fleet.place(1, count = 65)`:                                                       "node counts must be 0 to 64",
+		`fleet.place(1, max_nodes = 1000000)`:                                              "node counts must be 0 to 64",
 	}
 	for call, sub := range cases {
 		h := newPlaceHost()

@@ -334,3 +334,52 @@ func TestFleetPlaceNeedTable(t *testing.T) {
 		t.Fatalf("table %+v, flat %+v: want 1 node and 2 or more", got.Nodes, flat.Nodes)
 	}
 }
+
+// FuzzFleetPlaceNeverOverplaces: whatever the figures, an automatic
+// placement that comes back ok holds the need: its budgets together reach
+// the need (and an estimate's raised need), and a single node is never given
+// more than its budget. Out-of-bound figures are refused, never wrapped
+// (review M1: 2**62 with a margin of 1000 came back ok on an 8000 MiB node).
+func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
+	f.Add(int64(1)<<62, int64(1000), int64(0), int64(0), int64(0), uint8(0))
+	f.Add(int64(10_000_000_000_000_000), int64(50), int64(0), int64(0), int64(0), uint8(0))
+	f.Add(int64(20000), int64(-1), int64(0), int64(256), int64(1024), uint8(0))
+	f.Add(int64(9000), int64(50), int64(128), int64(0), int64(1024), uint8(1))
+	f.Add(int64(13600), int64(-1), int64(1)<<40, int64(1)<<40, int64(0), uint8(2))
+	f.Add(int64(-5), int64(1)<<61, int64(-1), int64(0), int64(0), uint8(9))
+	h := newHarness(f)
+	placeFleet(h)
+	p := h.llama("fuzz", 1)
+	h.viewChanged()
+	in := h.c.scriptPlaceInput(p, 0)
+	f.Fuzz(func(t *testing.T, need, margin, perNode, reserve, minShare int64, count uint8) {
+		req := script.PlaceRequest{NeedMiB: need, PerNodeMiB: perNode, ReserveMiB: reserve, MinShareMiB: minShare, Evict: true}
+		if margin >= 0 {
+			req.MarginPermille = &margin
+		}
+		if count > 0 {
+			req.MinNodes, req.MaxNodes = int(count), int(count)
+		}
+		res, err := in.place(req)
+		if req.Check() != nil {
+			if err == nil {
+				t.Fatalf("%+v: out of bounds, answered %+v", req, res)
+			}
+			return
+		}
+		if err != nil || !res.OK {
+			return
+		}
+		sum := int64(0)
+		for _, n := range res.Nodes {
+			sum += n.BudgetMiB
+		}
+		raised := need
+		if req.MarginPermille != nil {
+			raised = need + need*margin/1000
+		}
+		if sum < raised || len(res.Nodes) == 1 && res.Nodes[0].BudgetMiB < raised {
+			t.Fatalf("%+v: placed %d MiB of need %d (raised %d) on %+v", req, sum, need, raised, res.Nodes)
+		}
+	})
+}

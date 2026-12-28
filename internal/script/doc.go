@@ -95,6 +95,8 @@
 //	                       first among nodes the scheduler counts as equal:
 //	                       those whose last ready load read this catalog
 //	                       file (likely still cached), then these nodes
+//	    Every figure is 0 to 2**32 MiB, margin_permille 0 to 100000 and
+//	    every node count 0 to 64; a call outside is refused (invalid).
 //	    The answer is a frozen struct: ok; nodes (each: node, id,
 //	    budget_mib, split_mib: the node's share in the steady split, or 0
 //	    when there is none and the shares are the budgets); victims; and

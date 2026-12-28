@@ -133,6 +133,9 @@ func (h runHost) Place(req script.PlaceRequest) (script.PlaceResult, error) {
 // set of this fleet's nodes, so only the script's max_nodes caps a
 // placement.
 func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
+	if err := req.Check(); err != nil { // bounded figures: no sum or product below can wrap
+		return placer.Request{}, err
+	}
 	r := placer.Request{MaxPool: len(in.ids) + 1, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
 		DeviceOverheadMiB: int(req.PerNodeMiB), PerNodeReserveMiB: int(req.ReserveMiB),
 		MinNodes: req.MinNodes, MaxNodes: req.MaxNodes}

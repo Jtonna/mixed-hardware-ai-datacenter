@@ -104,8 +104,53 @@ type Placer interface {
 	Place(req PlaceRequest) (PlaceResult, error)
 }
 
-// maxCount is the largest node count a need table may name.
+// maxCount is the largest node count a need table, count, min_nodes or
+// max_nodes may name.
 const maxCount = 64
+
+// Bounds on every figure fleet.place takes: far above any machine, and low
+// enough that no sum or product the placer forms can overflow (64 nodes of
+// MaxPlaceMiB each, a need raised by MaxPlaceMarginPermille). A figure
+// above them is refused, never wrapped.
+const (
+	MaxPlaceMiB            = 1 << 32 // 4 PiB
+	MaxPlaceMarginPermille = 100_000 // a margin of 100 times the need
+)
+
+// Check refuses a request whose figures are out of bounds. fleet.place
+// checks every call; the host checks again (it may be called without the
+// builtin).
+func (q PlaceRequest) Check() error {
+	figure := func(name string, v int64) error {
+		if v < 0 || v > MaxPlaceMiB {
+			return invalidf("fleet.place: %s must be 0 to %d MiB, got %d", name, int64(MaxPlaceMiB), v)
+		}
+		return nil
+	}
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{{"need_mib", q.NeedMiB}, {"per_node_mib", q.PerNodeMiB}, {"reserve_mib", q.ReserveMiB}, {"min_share_mib", q.MinShareMiB}} {
+		if err := figure(f.name, f.v); err != nil {
+			return err
+		}
+	}
+	if len(q.ByCount) > maxCount+1 {
+		return invalidf("fleet.place: need_mib table names more than %d nodes", maxCount)
+	}
+	for c, v := range q.ByCount {
+		if err := figure(fmt.Sprintf("need_mib[%d]", c), v); err != nil {
+			return err
+		}
+	}
+	if m := q.MarginPermille; m != nil && (*m < 0 || *m > MaxPlaceMarginPermille) {
+		return invalidf("fleet.place: margin_permille must be 0 to %d, got %d", MaxPlaceMarginPermille, *m)
+	}
+	if q.MinNodes < 0 || q.MinNodes > maxCount || q.MaxNodes < 0 || q.MaxNodes > maxCount {
+		return invalidf("fleet.place: node counts must be 0 to %d, got min_nodes %d, max_nodes %d", maxCount, q.MinNodes, q.MaxNodes)
+	}
+	return nil
+}
 
 func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	pl, ok := r.host.(Placer)
@@ -189,6 +234,9 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		}
 	}
 	if req.Prefer, err = r.nodeIDs("prefer", preferV); err != nil {
+		return nil, err
+	}
+	if err := req.Check(); err != nil {
 		return nil, err
 	}
 	res, err := pl.Place(req)

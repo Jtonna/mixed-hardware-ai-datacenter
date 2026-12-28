@@ -74,7 +74,7 @@ func TestProbeAsync_PlanNeverStartsHelpersARequestAsksOnce(t *testing.T) {
 		t.Fatalf("request run: %q %v", pending, err)
 	}
 	w, ok := takeWanted(t, s)
-	if !ok || w.profile != "p" || !slices.Equal(w.nodes, []core.NodeID{"a"}) || w.key == "" || w.scope != probeScope(ctx) {
+	if !ok || w.profile != "p" || !slices.Equal(w.nodes, []core.NodeID{"a"}) || w.key == "" || w.scope != "p/"+probeScope(ctx) {
 		t.Fatalf("wanted %+v", w)
 	}
 	if _, pending, _ = reqRun.ProbeAsync(ctx, helperReq("a")); pending != "its helpers run now" {

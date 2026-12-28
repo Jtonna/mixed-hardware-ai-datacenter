@@ -54,7 +54,8 @@ import (
 //   - a plan (POST /api/plan, any read) never starts helpers: it answers from
 //     the cache, or pending;
 //   - one helper job at a time; at most helperStartsMax starts per
-//     helperStartsWindow over the fleet and helperScopeMax per asking script;
+//     helperStartsWindow over the fleet and helperScopeMax per asking profile
+//     and script text;
 //   - the tool runs in the probe sandbox, one at a time, as every probe.
 
 const (
@@ -364,7 +365,9 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	if out, ok := s.async.get(key); ok {
 		return out, "", nil
 	}
-	scope := probeScope(ctx)
+	// the bound per script and the failure backoff are per profile and
+	// script text: profiles sharing one script do not share them (S3)
+	scope := h.profile + "/" + probeScope(ctx)
 	fkey := failureKey(scope, req.Engine, req.Build, req.Tool, "async", []string{key})
 	if err := ph.recentFailure(fkey); err != nil {
 		return nil, "", err

@@ -126,7 +126,7 @@ Which nodes:
 Who and how often:
 - **Who can start one:** only a *request's* script run. A plan (`POST /api/plan`) answers from the cache, or pending with "a plan never starts them".
 - **Concurrency:** one job with helpers at a time.
-- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking script.
+- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking profile and script text (profiles that share a script do not share its 2). The bounds and the cache are in memory, so a restart runs every key again.
 - **Failures:**
   - A node whose helper failed gets no helper for 10 minutes.
   - A tool failure is answered with the failure for 5 minutes (the key backoff above).

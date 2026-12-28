@@ -432,6 +432,28 @@ func encodeManifest(m *manifest) ([]byte, error) {
 // choice names it, that dangling choice is dropped (the engine had no
 // usable active build anyway). removedActive reports that.
 func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedActive bool, err error) {
+	var f func(Ref, bool) []string
+	if inUse != nil {
+		f = func(r Ref, _ bool) []string { return inUse(r) }
+	}
+	return d.remove(ref, f, false)
+}
+
+// RemoveBuild is Remove, except that an engine's last build may go even
+// when it is the engine's active build: the engine then leaves the store
+// with it, and the stored active choice for it is dropped (removedActive).
+// inUse is told whether ref is its engine's last build (no other build of
+// the engine is listed), so that the caller can ask about uses of the
+// engine and not only of the build: a profile script that names the engine
+// without a pin resolves its active build. Whether ref is the last build
+// cannot change while RemoveBuild runs: imports and removals take the same
+// lock. With another build listed, the active build is refused as by
+// Remove.
+func (d *Dir) RemoveBuild(ref Ref, inUse func(ref Ref, last bool) []string) (uses []string, removedActive bool, err error) {
+	return d.remove(ref, inUse, true)
+}
+
+func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (uses []string, removedActive bool, err error) {
 	if d.root == "" {
 		return nil, false, ErrNoRoot
 	}
@@ -448,26 +470,28 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	pkg, loaded, named := d.loadedAndNamed(ref)
-	if loaded && named {
+	last := d.lastBuild(ref)
+	lastOK := allowLast && last // the active build may go: no other build to make active
+	if loaded && named && !lastOK {
 		// every reason in one answer: the uses too (nothing changes)
 		if inUse != nil {
-			uses = inUse(ref)
+			uses = inUse(ref, last)
 		}
 		return uses, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
 	}
 	if inUse != nil {
-		if uses = inUse(ref); len(uses) > 0 {
+		if uses = inUse(ref, last); len(uses) > 0 {
 			return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 		}
 	}
 	if loaded {
 		// under d.mu: an activation since the check above refuses the
 		// removal; once unlisted, the build cannot be activated
-		if err := d.unlistUnlessActive(ref); err != nil {
+		if err := d.unlistUnlessActive(ref, lastOK); err != nil {
 			return nil, false, err
 		}
 		if inUse != nil {
-			if uses = inUse(ref); len(uses) > 0 {
+			if uses = inUse(ref, last); len(uses) > 0 {
 				d.put(pkg)
 				return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 			}
@@ -510,14 +534,31 @@ func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {
 	return pkg, loaded, d.active[ref.Engine] == ref.Build
 }
 
+// lastBuild reports whether no other build of ref's engine is listed.
+func (d *Dir) lastBuild(ref Ref) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.lastBuildLocked(ref)
+}
+
+func (d *Dir) lastBuildLocked(ref Ref) bool {
+	for r := range d.pkgs {
+		if r.Engine == ref.Engine && r != ref {
+			return false
+		}
+	}
+	return true
+}
+
 // unlistUnlessActive takes ref off the list unless it is now its engine's
 // active build (ErrActive): read and unlisted under one hold of d.mu, so an
 // activation either lands before (and refuses the removal) or finds the
-// build gone (ErrNotFound).
-func (d *Dir) unlistUnlessActive(ref Ref) error {
+// build gone (ErrNotFound). lastOK lets the active build go when it is still
+// its engine's last build (RemoveBuild).
+func (d *Dir) unlistUnlessActive(ref Ref, lastOK bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.active[ref.Engine] == ref.Build {
+	if d.active[ref.Engine] == ref.Build && !(lastOK && d.lastBuildLocked(ref)) {
 		return fmt.Errorf("%w: %s (it was made active meanwhile); make another build active first", ErrActive, ref)
 	}
 	delete(d.pkgs, ref)

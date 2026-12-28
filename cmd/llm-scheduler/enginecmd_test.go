@@ -83,6 +83,10 @@ func TestEngineCLI_ManifestPackAndAPICommands(t *testing.T) {
 			io.WriteString(w, `{"engines":[{"engine":"sdcpp","builds":[{"build":"75c49f8","runtime":"program","active":false,"platforms":["linux-amd64-vulkan"]}]}],"problems":[],"engine_import":"on"}`)
 		case r.Method == "POST" && r.URL.Path == "/api/engines/sdcpp/active":
 			io.WriteString(w, `{"engine":"sdcpp","active":"75c49f8"}`)
+		case r.Method == "DELETE" && r.URL.Path == "/api/engines/sdcpp/last":
+			io.WriteString(w, `{"engine":"sdcpp","build":"last","removed":true,"dropped_active":true,"engine_removed":true}`)
+		case r.Method == "DELETE" && r.URL.Path == "/api/engines/sdcpp/old":
+			io.WriteString(w, `{"engine":"sdcpp","build":"old","removed":true,"dropped_active":false,"engine_removed":false}`)
 		case r.Method == "DELETE":
 			w.WriteHeader(409)
 			io.WriteString(w, `{"error":{"message":"that build is in use"},"uses":["profile flux (instance ready)"]}`)
@@ -113,6 +117,12 @@ func TestEngineCLI_ManifestPackAndAPICommands(t *testing.T) {
 	}
 	if code, _, errs := runEngine(t, "rm", "sdcpp", "75c49f8"); code != 1 || !strings.Contains(errs, "in use by profile flux") {
 		t.Fatalf("rm: %d %s", code, errs)
+	}
+	if code, out, _ := runEngine(t, "rm", "sdcpp", "last"); code != 0 || !strings.Contains(out, "the last build of engine sdcpp: the engine is no longer in the store") {
+		t.Fatalf("rm of the last build: %d %s", code, out)
+	}
+	if code, out, _ := runEngine(t, "rm", "sdcpp", "old"); code != 0 || out != "removed sdcpp/old\n" {
+		t.Fatalf("rm of one build: %d %q", code, out)
 	}
 	if code, out, _ := runEngine(t, "rescan", "--url", srv.URL); code != 0 || !strings.Contains(out, "1 packages") {
 		t.Fatalf("rescan: %d %s", code, out)

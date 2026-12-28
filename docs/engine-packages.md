@@ -110,7 +110,7 @@ The merged build is assembled beside the old one (the old files hard-linked, or 
 
 `POST /api/engines/rescan` (`engine rescan`) reads the store's folder again, for packages placed or removed by hand: a build that now passes is listed, a build that fails is listed under `problems` and not served, and the answer names what was added and removed. Files unchanged since their stamp are not hashed again. Loaded instances keep running; the active choice is read from `.active.json` as stored and never changed by a rescan.
 
-`DELETE /api/engines/{engine}/{build}` (`engine rm`) removes a build. It is refused (409) while it is the active build of its engine, and while anything uses it, which the answer lists under `uses`: an instance of a script profile whose plan names it (starting, ready or stopping), a queued request's plan that names it, a script profile that pins it in its `engines` field (`profile <name> (pinned by its engines field)`, read from the configuration, loaded or not, until the profile changes), a profile script that is running (it may have picked the build already; the answer says to try again when it has planned), or a node that holds its engine set. A plan whose build was removed after its script ran is refused at the scheduler ("no longer in the engine store") before anything is sent to a node. The uses are read once before anything changes and again once the build is no longer listed (so no new plan can pick it in between); if the scheduler does not answer, the removal is refused. A refusal whose every reason passes by itself (a running script, a scheduler that did not answer) carries `Retry-After: 5`; one with any other reason (the active build, an instance, a queued plan, a node) does not. A refusal gives every reason that applies in one answer: `reasons` lists them, the active build first, then the uses (also under `uses`), and the message names them all.
+`DELETE /api/engines/{engine}/{build}` (`engine rm`) removes a build. It is refused (409) while it is the active build of its engine and the engine has another build to make active (an engine's last build: below), and while anything uses it, which the answer lists under `uses`: an instance of a script profile whose plan names it (starting, ready or stopping), a queued request's plan that names it, a script profile that pins it in its `engines` field (`profile <name> (pinned by its engines field)`, read from the configuration, loaded or not, until the profile changes), a profile script that is running (it may have picked the build already; the answer says to try again when it has planned), or a node that holds its engine set. A plan whose build was removed after its script ran is refused at the scheduler ("no longer in the engine store") before anything is sent to a node. The uses are read once before anything changes and again once the build is no longer listed (so no new plan can pick it in between); if the scheduler does not answer, the removal is refused. A refusal whose every reason passes by itself (a running script, a scheduler that did not answer) carries `Retry-After: 5`; one with any other reason (the active build, an instance, a queued plan, a node) does not. A refusal gives every reason that applies in one answer: `reasons` lists them, the active build first, then the uses (also under `uses`), and the message names them all.
 
 Which nodes hold a set is what their agents report: every heartbeat of a 0.1.13 agent carries `engine_sets`, the sets it has fetched and keeps (agent contract 6.17), and the pool keeps each agent's last heartbeat (`pool.EngineSetHolders`). Removal fails closed on what it cannot know:
 
@@ -123,6 +123,41 @@ Which nodes hold a set is what their agents report: every heartbeat of a 0.1.13 
 | Left the pool (its agent deregistered at uninstall), or removed by the owner | no |
 
 A node lets go of a set by evicting it (the agent's LRU under its `--engine-budget-mib`); its next heartbeat says so and the removal goes ahead. For a machine that is gone for good, `DELETE /api/nodes/{id}` removes it from the pool, after which it no longer counts. In fleet membership (no agents) no node holds anything. An agent whose heartbeat has no `engine_sets` holds none. The folder is then renamed out of place in one step and deleted, with its stamp. A build that is on disk but failed its check can be removed too (if `.active.json` names it, that stale choice is dropped). A profile that names a removed build fails at its next plan with the script's error.
+
+#### An engine's last build
+
+An engine's first build becomes its active build, and no route clears the active choice, so an engine with one build could not be removed before. `DELETE` of the engine's last build, the only one listed, is allowed even when it is active, and the engine leaves the store with it.
+
+Since the engine itself goes, it is refused (409, every reason in `reasons`) while anything may still use the engine at all. That covers the build's own uses above (instances, queued plans, running scripts, a pin of this build, nodes that hold its set), plus:
+
+| Use | Reason in the answer |
+|---|---|
+| A built-in engine (`llama`, `generic`): the built-in kinds move onto its package, and twins of `kind: llama` profiles load its library. Before this, the active-build rule kept it; this rule keeps it the same. | `engine llama is a built-in engine: its last build is not removed through the API` |
+| A profile, of any kind or stage (test profiles too), whose `engines` field names the engine with another build | `profile <name> (its engines field names engine <engine>, build <build>)` |
+| A `kind: script` profile whose script names the engine: an unpinned `load("@<engine>//...")` or `engine("<engine>")` reads the engine's active build | `profile <name> (its script names engine <engine>, which reads the engine's active build)` |
+| A configuration write between the two reads of the uses (below) | `the configuration changed while the engine's last build was being removed (revision R, now R2); try again`, with `Retry-After: 5` |
+
+**How the script check works.** The script is read as text: the engine's name in quotes, or after `@` in a load. A script that computes the name is not seen there. Such a script is a use while it runs (`script running`), and after the removal its next load fails with "no engine".
+
+**Atomic.** The uses are read under the store's import lock (no import or removal runs at the same time, so "last build" cannot change), with the configuration at one revision:
+
+1. Once before anything changes.
+2. Again once the build is no longer listed.
+
+A load that starts in between is a running script at the second read, and puts the build back. A load that starts after the unlisting finds no engine. A write to the configuration in between refuses the removal.
+
+**After the removal.**
+
+- `.active.json` no longer names the engine, and the answer and the audit entry say `"dropped_active": true, "engine_removed": true`. `engine rm` prints that the engine is no longer in the store.
+- An engine with the same name can be imported again later.
+
+**Sets on nodes.** No node can still hold the set when the removal goes ahead: a node that reports it is a use.
+
+- A RAM-only node drops a set as soon as no launch uses it (EvictIdle), so an idle set there never blocks the removal.
+- A node with a disk folder keeps idle sets until its LRU budget evicts them. Until then it is named as holding the set, and the removal waits for it (or for `DELETE /api/nodes/{id}` of a machine that is gone).
+- A node that left the pool and comes back with the set still on its disk holds files nothing can name any more: no plan can place a role on a removed build, and its LRU evicts them in time.
+
+**Going back to an older scheduler image.** The previous image reads the store unchanged: the engine's folder is gone and `.active.json` simply has no entry for it.
 
 ### Who may, and the switch
 
@@ -147,7 +182,7 @@ The `llm-scheduler` binary makes packages on any machine and manages a running s
 | `engine import <archive> [--merge] [--comment TEXT]` | `POST /api/engines/import` (`--merge`: `?merge=platform`). Prints what was imported and how to activate it. |
 | `engine list [--json]` | `GET /api/engines` as a table, with problems. |
 | `engine activate <engine> <build> [--comment TEXT]` | `POST /api/engines/{engine}/active`. |
-| `engine rm <engine> <build>` | `DELETE /api/engines/{engine}/{build}`; a refusal lists the uses. |
+| `engine rm <engine> <build>` | `DELETE /api/engines/{engine}/{build}`; a refusal lists the uses. It says so when it removed the engine's last build. |
 | `engine rescan` | `POST /api/engines/rescan`. |
 
 The API commands take `--url` (default `$LLM_SCHEDULER_URL`, else `http://127.0.0.1:8080`) and `--key` (default `$LLM_SCHEDULER_KEY`; needed only where access keys are in use).
@@ -200,7 +235,7 @@ Each engine has at most one active build, the one a profile gets when it asks fo
 | `POST /api/engines/{engine}/active` | settings | Body `{"build": "...", "comment": "..."}`. Audited in section `engines`. 404 for an unknown build. |
 | `POST /api/engines/import[?merge=platform][&comment=...]` | settings | Body: one package archive (tar or tar.gz). See Import. Never activates. |
 | `POST /api/engines/rescan` | settings | Reads the store's folder again; answers `packages`, `added`, `removed`, `problems`. |
-| `DELETE /api/engines/{engine}/{build}` | settings | Removes a build that is not active, not in use and not held by any node (409 with `uses` otherwise). |
+| `DELETE /api/engines/{engine}/{build}` | settings | Removes a build that is not active, not in use and not held by any node (409 with `uses` otherwise). An engine's last build may go while active, when nothing uses the engine (`engine_removed`; [An engine's last build](#an-engines-last-build)). |
 | `GET /api/pool/engines/{engine}/{build}/manifest` | agents (no key) | Runtime, image and the platform files with sha256, size and mode. |
 | `GET /api/pool/engines/{engine}/{build}/files/{platform}/{path...}` | agents (no key) | One verified file. 404 for an unknown platform or unlisted path. |
 

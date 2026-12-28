@@ -125,7 +125,7 @@ func (s *Server) engineWriteRoutes(m *http.ServeMux) {
 type engineManager interface {
 	ImportArchive(ctx context.Context, r io.Reader, o enginestore.ImportOptions) (enginestore.ImportResult, error)
 	Rescan() []enginestore.Problem
-	Remove(ref enginestore.Ref, inUse func(enginestore.Ref) []string) ([]string, bool, error)
+	RemoveBuild(ref enginestore.Ref, inUse func(ref enginestore.Ref, last bool) []string) ([]string, bool, error)
 }
 
 func (s *Server) engineImportState() string {
@@ -338,11 +338,33 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	if p, ok := s.opts.Engines.Get(ref); ok {
 		before = map[string]any{"runtime": p.Runtime, "platforms": sortedPlatforms(p.Platforms), "tools": sortedPlatforms(p.Tools)}
 	}
-	retry := false
-	uses, droppedActive, err := mgr.Remove(ref, func(ref enginestore.Ref) []string {
+	retry, wasLast := false, false
+	var rev int64
+	asked := 0
+	uses, droppedActive, err := mgr.RemoveBuild(ref, func(ref enginestore.Ref, last bool) []string {
+		asked++
 		out, passing := s.engineUses(r.Context(), ref)
 		retry = passing // the answer the removal acts on
-		return out
+		wasLast = last
+		if !last {
+			return out
+		}
+		// The engine's last build: the engine goes with it. The configuration
+		// is read at one revision for both answers (before and after the
+		// build is unlisted); a write in between is a reason to ask again,
+		// so a profile that names the engine cannot slip in unseen.
+		cfg := s.conf()
+		if asked == 1 {
+			rev = cfg.Revision
+		} else if cfg.Revision != rev {
+			retry = len(out) == 0 || passing
+			return append(out, fmt.Sprintf("the configuration changed while the engine's last build was being removed (revision %d, now %d); try again", rev, cfg.Revision))
+		}
+		cfgUses := lastBuildUses(cfg.Profiles, ref)
+		if len(cfgUses) > 0 {
+			retry = false // a profile or a built-in engine does not pass by itself
+		}
+		return append(out, cfgUses...)
 	})
 	switch {
 	case errors.Is(err, enginestore.ErrNotFound):
@@ -374,9 +396,12 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	after := map[string]any{"removed": true, "dropped_active": droppedActive}
+	if wasLast {
+		after["engine_removed"] = true // the engine's last build: the engine is no longer in the store
+	}
 	id := s.recordAuditWith(r, audit.FromRequest(r).Comment, audit.ActionDelete, SectionEngines, "engine:"+ref.String(), before, after)
 	s.announce(r, SectionEngines, ref.Engine, id)
-	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive})
+	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive, "engine_removed": wasLast})
 }
 
 // engineDeleteRetryAfter is the Retry-After of a removal refused only for

@@ -1,0 +1,170 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+)
+
+// TestEngineDelete_LastBuild: an engine's only build is its active build and
+// no route makes another one active, so DELETE takes it, and the engine,
+// once nothing uses the engine. Each use refuses it with a 409 that names
+// it: a node holding the set, an instance, a profile pinning another build
+// of the engine, a script that names the engine (test profiles too), and a
+// built-in engine. The removal is audited with engine_removed.
+func TestEngineDelete_LastBuild(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var uses []scheduler.EngineUse
+	var holders []string
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return uses, nil }
+		o.EngineHolders = func(string, string) []string { return holders }
+	})
+	for _, eng := range []string{"gamma", "llama"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, eng, "v1", "linux-amd64-vulkan", eng)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", eng, st, m)
+		}
+		if st, m := e.cdo("POST", "/api/engines/"+eng+"/active", `{"build":"v1"}`, nil); st != 200 {
+			t.Fatalf("activate %s: %d %v", eng, st, m)
+		}
+	}
+	refused := func(what, want string) {
+		t.Helper()
+		st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+		if st != 409 || !strings.Contains(engToJSON(m["reasons"]), want) {
+			t.Fatalf("%s: %d %v, want a reason %q", what, st, m, want)
+		}
+		if _, ok := d.Active("gamma"); !ok {
+			t.Fatalf("%s: the refused removal changed the active build", what)
+		}
+	}
+	holders = []string{"node n1 (holds the set)"}
+	refused("a node holds the set", "node n1 (holds the set)")
+	holders = nil
+	uses = []scheduler.EngineUse{{Engine: "gamma", Build: "v1", Profile: "sd-a", What: "instance loaded"}}
+	refused("an instance", "profile sd-a (instance loaded)")
+	uses = []scheduler.EngineUse{{Profile: "sd-b", What: "script running", Unknown: true}}
+	refused("a script running", "profile sd-b (its script is running")
+	uses = nil
+
+	profile := func(id string, fields map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(fields)
+		if st, m := e.cdo("POST", "/api/config/profiles", string(b), nil); st != 201 {
+			t.Fatalf("create %s: %d %v", id, st, m)
+		}
+	}
+	drop := func(id string) {
+		t.Helper()
+		if st, m := e.cdo("DELETE", "/api/config/profiles/"+id, "", nil); st != 200 {
+			t.Fatalf("delete profile %s: %d %v", id, st, m)
+		}
+	}
+	src := "def plan(req, fleet):\n    fail(\"x\")\n"
+	profile("pin-other", map[string]any{"id": "pin-other", "kind": "script", "script": src, "engines": map[string]string{"gamma": "v9"}})
+	refused("a pin of another build", "profile pin-other (its engines field names engine gamma, build v9)")
+	drop("pin-other")
+	profile("twin", map[string]any{"id": "twin", "kind": "script", "script": "load(\"@gamma//split.star\", \"x\")\n" + src})
+	refused("an unpinned load of the engine", "profile twin (its script names engine gamma")
+	drop("twin")
+	profile("probe", map[string]any{"id": "probe", "kind": "script", "stage": "test", "script": "def plan(req, fleet):\n    e = engine('gamma')\n    fail(\"x\")\n"})
+	refused("a test profile's engine() call", "profile probe (its script names engine gamma")
+	drop("probe")
+	// another engine's name in a script is not a use of this one
+	profile("elsewhere", map[string]any{"id": "elsewhere", "kind": "script", "script": "def plan(req, fleet):\n    e = engine('gammaray')\n    fail(\"gamma/v1\")\n"})
+
+	// the built-in engine's last build stays
+	st, m := e.cdo("DELETE", "/api/engines/llama/v1", "", nil)
+	if st != 409 || !strings.Contains(engToJSON(m), "engine llama is a built-in engine") {
+		t.Fatalf("built-in: %d %v", st, m)
+	}
+
+	// nothing uses gamma any more: the build and the engine go
+	st, m = e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+	if st != 200 || m["engine_removed"] != true || m["dropped_active"] != true {
+		t.Fatalf("delete: %d %v", st, m)
+	}
+	if _, ok := d.Active("gamma"); ok || d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
+		t.Fatal("gamma is still in the store")
+	}
+	_, list := e.cdo("GET", "/api/engines", "", nil)
+	if strings.Contains(engToJSON(list), `"gamma"`) {
+		t.Fatalf("gamma still listed: %v", list)
+	}
+	_, a := e.cdo("GET", "/api/audit?section=engines&action=delete&limit=10", "", nil)
+	entries, _ := a["entries"].([]any)
+	if len(entries) != 1 || !strings.Contains(engToJSON(entries[0]), `"engine_removed":true`) || !strings.Contains(engToJSON(entries[0]), "engine:gamma/v1") {
+		t.Fatalf("audit: %v", a)
+	}
+	// a removal that is not of the last build does not say engine_removed
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "delta", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import delta %s: %d %v", b, st, m)
+		}
+	}
+	if st, m := e.cdo("DELETE", "/api/engines/delta/v2", "", nil); st != 200 || m["engine_removed"] != false {
+		t.Fatalf("delete of one of two: %d %v", st, m)
+	}
+}
+
+// TestEngineDelete_LastBuildRacesAConfigWrite: the configuration is read
+// at one revision for both of the store's questions (before the build is
+// unlisted and after). A write in between, which could add a profile that
+// names the engine, refuses the removal with a reason to try again
+// (Retry-After), and the build is back as the active build.
+func TestEngineDelete_LastBuildRacesAConfigWrite(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var e *env
+	asked := 0
+	e, _, _ = cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) {
+			if asked++; asked == 2 {
+				// between the two questions: a configuration write lands
+				before := e.api.conf().Revision
+				b, _ := json.Marshal(map[string]any{"id": "late", "kind": "script", "script": "def plan(req, fleet):\n    fail(\"x\")\n"})
+				req, _ := http.NewRequest("POST", e.front.URL+"/api/config/profiles", strings.NewReader(string(b)))
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil || resp.StatusCode != 201 {
+					t.Errorf("config write: %v %v", err, resp)
+				} else {
+					resp.Body.Close()
+				}
+				for end := time.Now().Add(5 * time.Second); e.api.conf().Revision == before && time.Now().Before(end); {
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
+			return nil, nil
+		}
+	})
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	req, _ := http.NewRequest("DELETE", e.front.URL+"/api/engines/gamma/v1", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body(t, resp)), &m)
+	if resp.StatusCode != 409 || resp.Header.Get("Retry-After") != "5" || !strings.Contains(engToJSON(m), "the configuration changed while the engine's last build was being removed") {
+		t.Fatalf("delete across a config write: %d %v %v", resp.StatusCode, resp.Header, m)
+	}
+	if a, ok := d.Active("gamma"); !ok || a.Build != "v1" {
+		t.Fatal("the build is not back as the active build")
+	}
+	// asked again with no write in between: it goes
+	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 || m["engine_removed"] != true {
+		t.Fatalf("retry: %d %v", st, m)
+	}
+}

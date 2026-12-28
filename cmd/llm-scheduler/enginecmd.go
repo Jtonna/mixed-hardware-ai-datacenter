@@ -547,6 +547,14 @@ func engineRmCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil || code != 200 {
 		return apiFail(stderr, "engine rm", code, b, err)
 	}
+	var r struct {
+		EngineRemoved bool `json:"engine_removed"`
+	}
+	json.Unmarshal(b, &r)
+	if r.EngineRemoved {
+		fmt.Fprintf(stdout, "removed %s/%s, the last build of engine %s: the engine is no longer in the store\n", pos[0], pos[1], pos[0])
+		return 0
+	}
 	fmt.Fprintf(stdout, "removed %s/%s\n", pos[0], pos[1])
 	return 0
 }

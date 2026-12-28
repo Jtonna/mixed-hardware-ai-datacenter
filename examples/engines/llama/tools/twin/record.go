@@ -1,0 +1,242 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// The proofs of the "same commands" class, all of which must pass before
+// a swap.
+var proofNames = []string{"plan", "argv", "env", "programs", "tokens", "memory"}
+
+// operatorProofs are the proofs the tool cannot measure through its
+// routes; the operator states them with their evidence (--proof).
+var operatorProofs = []string{"env", "programs", "memory"}
+
+// Proof is one proof's result.
+type Proof struct {
+	Status   string `json:"status"` // pass, fail, missing, not exposed, not comparable
+	Evidence string `json:"evidence"`
+	Source   string `json:"source"` // tool or operator
+}
+
+// Record is one line of the record file.
+type Record struct {
+	Format        string           `json:"format"`
+	Profile       string           `json:"profile"`
+	Twin          string           `json:"twin"`
+	At            string           `json:"at"`
+	Revision      int64            `json:"revision"`
+	ProfileSHA256 string           `json:"profile_sha256"`
+	TwinSHA256    string           `json:"twin_sha256"`
+	Proofs        map[string]Proof `json:"proofs"`
+	Pass          bool             `json:"pass"`
+}
+
+const recordFormat = "twin-record/1"
+
+// RecordIn is what record reads besides the configuration.
+type RecordIn struct {
+	Profile          string
+	PlanFile         string
+	CompareFile      string
+	AskA, AskB       string
+	PeaksA, PeaksB   []float64
+	NeedMiB          float64
+	OperatorEvidence map[string]Proof
+}
+
+// MakeRecord builds a profile's record line from the tool's outputs.
+func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Record, error) {
+	ex, err := c.Export(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, ok := ex.Profiles[in.Profile]
+	t, tok := ex.Profiles[in.Profile+TwinSuffix]
+	if !ok || !tok {
+		return nil, fmt.Errorf("refused: %s and %s%s must both exist to be recorded", in.Profile, in.Profile, TwinSuffix)
+	}
+	r := &Record{Format: recordFormat, Profile: in.Profile, Twin: in.Profile + TwinSuffix, At: now.UTC().Format(time.RFC3339),
+		Revision: ex.Revision, ProfileSHA256: bodyHash(p), TwinSHA256: bodyHash(t), Proofs: map[string]Proof{}}
+	for _, n := range proofNames {
+		r.Proofs[n] = Proof{Status: "missing", Source: "tool"}
+	}
+	tool := func(name, status, ev string) { r.Proofs[name] = Proof{Status: status, Evidence: ev, Source: "tool"} }
+
+	if in.PlanFile != "" {
+		var po PlanOut
+		if err := readJSON(in.PlanFile, &po); err != nil {
+			return nil, err
+		}
+		found := false
+		for _, pc := range po.Profiles {
+			if pc.Profile == in.Profile {
+				found = true
+				if pc.Equal {
+					tool("plan", "pass", fmt.Sprintf("%d fields equal", pc.Compared))
+				} else {
+					tool("plan", "fail", fmt.Sprintf("%d of %d fields differ", len(pc.Differences), pc.Compared))
+				}
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("%s has no plan comparison of %s", in.PlanFile, in.Profile)
+		}
+	}
+	if in.CompareFile != "" {
+		var co CompareOut
+		if err := readJSON(in.CompareFile, &co); err != nil {
+			return nil, err
+		}
+		switch co.Argv {
+		case "equal":
+			tool("argv", "pass", fmt.Sprintf("byte-identical apart from %d allowed difference(s)", len(co.Allowed)))
+		default:
+			tool("argv", "fail", strings.Join(co.Differences, "; "))
+		}
+		switch co.Env {
+		case "equal":
+			tool("env", "pass", "equal in both captures")
+		case "not exposed":
+			tool("env", "not exposed", gapEnv)
+		default:
+			tool("env", "fail", "the environments differ")
+		}
+	}
+	if in.AskA != "" || in.AskB != "" {
+		var a, b AskOut
+		if err := readJSON(in.AskA, &a); err != nil {
+			return nil, err
+		}
+		if err := readJSON(in.AskB, &b); err != nil {
+			return nil, err
+		}
+		if a.Profile != in.Profile || b.Profile != in.Profile+TwinSuffix {
+			return nil, fmt.Errorf("refused: --ask-a must be %s's record and --ask-b %s%s's (got %s and %s)", in.Profile, in.Profile, TwinSuffix, a.Profile, b.Profile)
+		}
+		st, ev := tokensProof(&a, &b)
+		tool("tokens", st, ev)
+	}
+	if len(in.PeaksA) > 0 || len(in.PeaksB) > 0 {
+		st, ev := memoryProof(in.PeaksA, in.PeaksB, in.NeedMiB)
+		tool("memory", st, ev)
+	}
+	names := make([]string, 0, len(in.OperatorEvidence))
+	for n := range in.OperatorEvidence {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if !slices.Contains(operatorProofs, n) {
+			return nil, fmt.Errorf("refused: --proof %s: the tool measures that proof itself; only %s are stated by the operator", n, strings.Join(operatorProofs, ", "))
+		}
+		r.Proofs[n] = in.OperatorEvidence[n]
+	}
+	r.Pass = true
+	for _, n := range proofNames {
+		r.Pass = r.Pass && r.Proofs[n].Status == "pass"
+	}
+	return r, nil
+}
+
+// memoryProof: the twin's peak (B) against Go's (A): the medians within
+// max(2 %, twice A's spread), and no B peak above the stated need.
+func memoryProof(a, b []float64, need float64) (string, string) {
+	if len(a) == 0 || len(b) == 0 || need <= 0 {
+		return "fail", "give --peaks-a, --peaks-b and --need"
+	}
+	ma, mb := median(a), median(b)
+	spread := slices.Max(a) - slices.Min(a)
+	band := math.Max(0.02*ma, 2*spread)
+	ev := fmt.Sprintf("median %.0f vs %.0f MiB (band %.0f), highest %.0f, need %.0f", ma, mb, band, slices.Max(b), need)
+	switch {
+	case math.Abs(mb-ma) > band:
+		return "fail", ev + ": outside the band"
+	case slices.Max(b) > need:
+		return "fail", ev + ": above the stated need"
+	}
+	return "pass", ev
+}
+
+func median(v []float64) float64 {
+	s := slices.Clone(v)
+	slices.Sort(s)
+	n := len(s)
+	if n%2 == 1 {
+		return s[n/2]
+	}
+	return (s[n/2-1] + s[n/2]) / 2
+}
+
+// parseProof reads --proof name=status:evidence.
+func parseProof(s string) (string, Proof, error) {
+	name, rest, ok := strings.Cut(s, "=")
+	status, ev, _ := strings.Cut(rest, ":")
+	if !ok || (status != "pass" && status != "fail") || strings.TrimSpace(ev) == "" {
+		return "", Proof{}, fmt.Errorf("--proof %q: want name=pass:<evidence> or name=fail:<evidence>", s)
+	}
+	return name, Proof{Status: status, Evidence: strings.TrimSpace(ev), Source: "operator"}, nil
+}
+
+// appendRecord adds one line to the record file.
+func appendRecord(file string, r *Record) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// latestRecords is the newest line per profile of a record file.
+func latestRecords(file string) (map[string]Record, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	out := map[string]Record{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for line := 1; sc.Scan(); line++ {
+		if strings.TrimSpace(sc.Text()) == "" {
+			continue
+		}
+		var r Record
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil || r.Format != recordFormat {
+			return nil, fmt.Errorf("%s:%d: not a record line", file, line)
+		}
+		out[r.Profile] = r
+	}
+	return out, sc.Err()
+}
+
+func readJSON(file string, v any) error {
+	if file == "" {
+		return fmt.Errorf("a file is required")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s: %v", file, err)
+	}
+	return nil
+}

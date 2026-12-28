@@ -1,0 +1,429 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+// What the API does not expose for a running instance. A capture names
+// them, and compare cannot pass a proof that needs them.
+const (
+	gapEnv     = "the environment of every role (no route reports a launched process's environment)"
+	gapWorkers = "the argv of RPC workers (status reports only the serving role's command)"
+)
+
+// Normalized values: the parts of a command line that differ between two
+// loads by design.
+const (
+	normPort    = "{port}"
+	normKeyFile = "{keyfile}"
+)
+
+// Capture is one loaded profile's launch as the API reports it.
+type Capture struct {
+	Format     string        `json:"format"`
+	Profile    string        `json:"profile"`
+	Kind       string        `json:"kind"` // llama or script
+	CapturedAt string        `json:"captured_at"`
+	Roles      []CaptureRole `json:"roles"`
+	NotExposed []string      `json:"not_exposed"`
+}
+
+// CaptureRole is one role's command line.
+type CaptureRole struct {
+	Role    string            `json:"role"`
+	Node    string            `json:"node"`
+	Program string            `json:"program"`         // the program's file name
+	Folder  string            `json:"folder"`          // its folder when the command named one
+	Argv    []string          `json:"argv"`            // after the program, normalized
+	Removed map[string]string `json:"removed"`         // what normalizing replaced (port, key file)
+	Env     map[string]string `json:"env"`             // nil: not exposed
+	Build   string            `json:"build,omitempty"` // a script role's build
+}
+
+const captureFormat = "twin-capture/1"
+
+// instanceOf is profile's instance in a status document, nil when none.
+func instanceOf(st map[string]any, profile string) map[string]any {
+	for _, i := range list(st["instances"]) {
+		if str(obj(i)["profile"]) == profile {
+			return obj(i)
+		}
+	}
+	return nil
+}
+
+// captureFrom reads the capture of a ready instance.
+func captureFrom(profile string, in map[string]any, now time.Time) (*Capture, error) {
+	if in == nil {
+		return nil, fmt.Errorf("refused: %s is not loaded (give --load --apply to load it for the capture)", profile)
+	}
+	if s := str(in["state"]); s != "ready" {
+		return nil, fmt.Errorf("refused: %s is %s, not ready", profile, s)
+	}
+	argv, err := splitCommand(str(in["cmd"]))
+	if err != nil {
+		return nil, fmt.Errorf("%s: the status command line: %v", profile, err)
+	}
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("%s: the status has no command line for the instance", profile)
+	}
+	r := CaptureRole{Role: "host", Node: str(in["host_node"]), Program: path.Base(argv[0]), Removed: map[string]string{}}
+	if d := path.Dir(argv[0]); d != "." {
+		r.Folder = d
+	}
+	r.Argv, r.Removed = normalize(argv[1:])
+	c := &Capture{Format: captureFormat, Profile: profile, Kind: "llama", CapturedAt: now.UTC().Format(time.RFC3339), NotExposed: []string{gapEnv}}
+	if sc := obj(in["script"]); sc != nil {
+		c.Kind = "script"
+		for _, role := range list(sc["roles"]) {
+			if obj(role)["serves"] == true {
+				r.Role, r.Node, r.Build = str(obj(role)["name"]), str(obj(role)["node"]), str(obj(role)["build"])
+			}
+		}
+		if len(list(sc["roles"])) > 1 {
+			c.NotExposed = append(c.NotExposed, gapWorkers)
+		}
+	} else if len(list(in["nodes"])) > 1 {
+		c.NotExposed = append(c.NotExposed, gapWorkers)
+	}
+	c.Roles = []CaptureRole{r}
+	return c, nil
+}
+
+// normalize replaces the value of --port and --api-key-file.
+func normalize(args []string) ([]string, map[string]string) {
+	out := slices.Clone(args)
+	removed := map[string]string{}
+	for i := 0; i+1 < len(out); i++ {
+		switch out[i] {
+		case "--port":
+			removed["port"], out[i+1] = out[i+1], normPort
+		case "--api-key-file":
+			removed["keyfile"], out[i+1] = out[i+1], normKeyFile
+		}
+	}
+	return out, removed
+}
+
+// splitCommand reverses the scheduler's command rendering: arguments
+// separated by single spaces, an argument with other characters in single
+// quotes with ' written as '\”.
+func splitCommand(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	in, started := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case in && c == '\'':
+			in = false
+		case in:
+			cur.WriteByte(c)
+		case c == '\'':
+			in, started = true, true
+		case c == '\\' && i+1 < len(s):
+			i++
+			cur.WriteByte(s[i])
+			started = true
+		case c == ' ':
+			if started {
+				out = append(out, cur.String())
+				cur.Reset()
+				started = false
+			}
+		default:
+			cur.WriteByte(c)
+			started = true
+		}
+	}
+	if in {
+		return nil, fmt.Errorf("an unclosed quote")
+	}
+	if started {
+		out = append(out, cur.String())
+	}
+	return out, nil
+}
+
+// ---- loading for a capture or a request ----
+
+// loadGuard checks that profile may be loaded by the tool: it is not
+// loaded, nothing is queued, nothing else runs on the nodes its plan
+// takes, and the plan starts without evicting. It returns those nodes.
+func loadGuard(ctx context.Context, c *Client, profile string) ([]string, error) {
+	st, err := c.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if instanceOf(st, profile) != nil {
+		return nil, fmt.Errorf("refused: %s is already loaded; --load loads only what is not", profile)
+	}
+	if q := list(st["queue"]); len(q) > 0 {
+		return nil, fmt.Errorf("refused: %d request(s) are queued (%s first); --load waits for an idle fleet", len(q), str(obj(q[0])["profile"]))
+	}
+	plan, err := c.Plan(ctx, profile)
+	if err != nil {
+		return nil, err
+	}
+	if a := str(plan["action"]); a != "start" || len(list(plan["victims"])) > 0 {
+		return nil, fmt.Errorf("refused: the plan of %s is %q with %d victim(s); the tool never evicts", profile, a, len(list(plan["victims"])))
+	}
+	var nodes []string
+	for _, n := range list(plan["placement"]) {
+		nodes = append(nodes, str(obj(n)["id"]))
+	}
+	if h := str(plan["host_node"]); h != "" && !slices.Contains(nodes, h) {
+		nodes = append(nodes, h)
+	}
+	for _, i := range list(st["instances"]) {
+		im := obj(i)
+		for _, n := range instanceNodes(im) {
+			if slices.Contains(nodes, n) {
+				return nil, fmt.Errorf("refused: %s is loaded on %s, a node %s would use; the tool never evicts", str(im["profile"]), n, profile)
+			}
+		}
+	}
+	return nodes, nil
+}
+
+func instanceNodes(in map[string]any) []string {
+	var out []string
+	add := func(n string) {
+		if n != "" && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	add(str(in["host_node"]))
+	for _, n := range list(in["nodes"]) {
+		add(str(obj(n)["id"]))
+	}
+	for _, r := range list(obj(in["script"])["roles"]) {
+		add(str(obj(r)["node"]))
+	}
+	return out
+}
+
+// Loader loads a profile for one task and unloads it after.
+type Loader struct {
+	C    *Client
+	Wait time.Duration
+	Poll time.Duration
+}
+
+// With runs fn with profile loaded. load false: profile must be loaded
+// already and stays loaded. load true: the guard must pass; the tool
+// loads, waits for ready, runs fn and unloads, also when fn fails.
+func (l Loader) With(ctx context.Context, profile string, load bool, fn func(inst map[string]any) error) error {
+	if !load {
+		st, err := l.C.Status(ctx)
+		if err != nil {
+			return err
+		}
+		in := instanceOf(st, profile)
+		if in == nil || str(in["state"]) != "ready" {
+			return fmt.Errorf("refused: %s is not loaded and ready (give --load --apply to load it)", profile)
+		}
+		return fn(in)
+	}
+	if _, err := loadGuard(ctx, l.C, profile); err != nil {
+		return err
+	}
+	if err := l.C.Do(ctx, "POST", "/api/load", nil, nil, map[string]any{"model": profile}, nil); err != nil {
+		return fmt.Errorf("load %s: %w", profile, err)
+	}
+	ferr := func() error {
+		in, err := l.waitReady(ctx, profile)
+		if err != nil {
+			return err
+		}
+		return fn(in)
+	}()
+	uerr := l.unload(ctx, profile)
+	if ferr != nil {
+		return ferr
+	}
+	return uerr
+}
+
+func (l Loader) waitReady(ctx context.Context, profile string) (map[string]any, error) {
+	deadline := time.Now().Add(l.Wait)
+	for absent := 0; ; {
+		st, err := l.C.Status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		in := instanceOf(st, profile)
+		if in != nil && str(in["state"]) == "ready" {
+			return in, nil
+		}
+		if in == nil && !queued(st, profile) {
+			if absent++; absent >= 3 {
+				return nil, fmt.Errorf("%s did not load (no instance and not queued, three times)", profile)
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s was not ready within %s", profile, l.Wait)
+		}
+		if err := sleep(ctx, l.Poll); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (l Loader) unload(ctx context.Context, profile string) error {
+	if err := l.C.Do(ctx, "POST", "/api/unload", nil, nil, map[string]any{"model": profile}, nil); err != nil {
+		return fmt.Errorf("unload %s: %w", profile, err)
+	}
+	deadline := time.Now().Add(l.Wait)
+	for {
+		st, err := l.C.Status(ctx)
+		if err != nil {
+			return err
+		}
+		if instanceOf(st, profile) == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s was still loaded %s after the unload", profile, l.Wait)
+		}
+		if err := sleep(ctx, l.Poll); err != nil {
+			return err
+		}
+	}
+}
+
+func queued(st map[string]any, profile string) bool {
+	for _, q := range list(st["queue"]) {
+		if str(obj(q)["profile"]) == profile {
+			return true
+		}
+	}
+	return false
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// ---- compare ----
+
+// CompareOut is the compare subcommand's answer.
+type CompareOut struct {
+	Argv        string   `json:"argv"` // equal, differ
+	Env         string   `json:"env"`  // equal, differ, not exposed
+	Program     string   `json:"program"`
+	Differences []string `json:"differences"`
+	Allowed     []string `json:"allowed_differences"`
+	NotExposed  []string `json:"not_exposed"`
+	// Result: equal (exit 0), differ (exit 1), incomplete (exit 3: equal
+	// where compared, but a part was not exposed).
+	Result string `json:"result"`
+}
+
+// compareCaptures compares two captures byte for byte, the port, the key
+// file and the program's folder excepted.
+func compareCaptures(a, b *Capture) CompareOut {
+	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{}}
+	diff := func(f string, x ...any) { out.Differences = append(out.Differences, fmt.Sprintf(f, x...)) }
+	if len(a.Roles) != len(b.Roles) {
+		diff("roles: %d vs %d", len(a.Roles), len(b.Roles))
+	}
+	out.Argv, out.Program, out.Env = "equal", "equal", "equal"
+	for i := 0; i < len(a.Roles) && i < len(b.Roles); i++ {
+		ra, rb := a.Roles[i], b.Roles[i]
+		if ra.Node != rb.Node {
+			diff("role %d: node %s vs %s", i, ra.Node, rb.Node)
+		}
+		if ra.Program != rb.Program {
+			diff("role %d: program %s vs %s", i, ra.Program, rb.Program)
+			out.Program = "differ"
+		}
+		if ra.Folder != rb.Folder {
+			out.Allowed = append(out.Allowed, fmt.Sprintf("role %d: program folder %q vs %q", i, ra.Folder, rb.Folder))
+		}
+		for _, k := range []string{"port", "keyfile"} {
+			if ra.Removed[k] != rb.Removed[k] {
+				out.Allowed = append(out.Allowed, fmt.Sprintf("role %d: %s %s vs %s", i, k, ra.Removed[k], rb.Removed[k]))
+			}
+		}
+		if !slices.Equal(ra.Argv, rb.Argv) {
+			out.Argv = "differ"
+			n := max(len(ra.Argv), len(rb.Argv))
+			for j := 0; j < n; j++ {
+				x, y := at(ra.Argv, j), at(rb.Argv, j)
+				if x != y {
+					diff("role %d: argv[%d] %q vs %q", i, j+1, x, y)
+				}
+			}
+		}
+		switch {
+		case ra.Env == nil || rb.Env == nil:
+			out.Env = "not exposed"
+		case !mapsEqual(ra.Env, rb.Env):
+			out.Env = "differ"
+			diff("role %d: env differs", i)
+		}
+	}
+	for _, g := range append(slices.Clone(a.NotExposed), b.NotExposed...) {
+		if !slices.Contains(out.NotExposed, g) {
+			out.NotExposed = append(out.NotExposed, g)
+		}
+	}
+	switch {
+	case len(out.Differences) > 0:
+		out.Result = "differ"
+	case len(out.NotExposed) > 0 || out.Env != "equal":
+		out.Result = "incomplete"
+	default:
+		out.Result = "equal"
+	}
+	return out
+}
+
+func at(s []string, i int) string {
+	if i < len(s) {
+		return s[i]
+	}
+	return "(none)"
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+func readCapture(file string) (*Capture, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var c Capture
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("%s: %v", file, err)
+	}
+	if c.Format != captureFormat {
+		return nil, fmt.Errorf("%s: not a capture (format %q)", file, c.Format)
+	}
+	return &c, nil
+}

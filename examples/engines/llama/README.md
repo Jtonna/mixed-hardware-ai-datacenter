@@ -10,6 +10,9 @@ and a `kind: script` profile loads it with
   script twin of a `kind: llama` profile on one node (below).
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
+- `tools/twin`: a command-line tool that makes `single.star` twins of
+  `kind: llama` profiles, proves them equal and swaps the names, a
+  batch at a time ([its README](tools/twin/README.md)).
 - `hosted_roles(...)`: the roles of a host on a node and its RPC workers,
   with the argv and environment the agent's own host launch would use.
 - Part 1 of the file is `hosted_roles`, `placement_from_fleet` and what

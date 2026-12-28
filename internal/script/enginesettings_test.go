@@ -79,7 +79,33 @@ def plan(req, fleet):
         fail("link_mbs %r %r" % (a.link_mbs, b.link_mbs))
     return plan([role(a, engine("llama"), program = "server", serves = True, args = ["--port", PORT])], api = "chat")
 `
-	if _, err := runScript(t, h, src); err != nil {
-		t.Fatal(err)
+	p, err := runScript(t, h, src)
+	if err != nil || !p.LinkRead {
+		t.Fatalf("LinkRead %v, %v; want true for a script that reads link_mbs", p.LinkRead, err)
+	}
+	// a node's other fields, dir() and a library's read
+	p, err = runScript(t, h, `
+def plan(req, fleet):
+    a = fleet.node("n1")
+    if "link_mbs" not in dir(a) or a.free_device_mib < 0:
+        fail("fields")
+    return plan([role(a, engine("llama"), program = "server", serves = True, args = ["--port", PORT])], api = "chat")
+`)
+	if err != nil || p.LinkRead {
+		t.Fatalf("LinkRead %v, %v; want false for a script that does not read link_mbs", p.LinkRead, err)
+	}
+	lib := h.engines["llama/"]
+	lib.Lib = map[string][]byte{"link.star": []byte("def link(n):\n    return getattr(n, \"link_mbs\")\n")}
+	h.engines["llama/"], h.engines["llama/b100"] = lib, lib
+	p, err = runScript(t, h, `
+load("@llama//link.star", "link")
+
+def plan(req, fleet):
+    a = fleet.node("n1")
+    link(a)
+    return plan([role(a, engine("llama"), program = "server", serves = True, args = ["--port", PORT])], api = "chat")
+`)
+	if err != nil || !p.LinkRead {
+		t.Fatalf("LinkRead %v, %v; want true for a library's getattr", p.LinkRead, err)
 	}
 }

@@ -28,13 +28,15 @@
 # hosted_roles calls fail() with the error.
 #
 # cluster_settings(defaults) is cl for a script: engine_settings("llama")
-# over the script's own table, key by key. remote_shares and load_timeout_s
-# port the Go load timeout (instance/timeout.go) for a ready_timeout_s.
+# over the script's own table, key by key. remote_shares, model_bytes and
+# load_timeout_s port the Go load timeout (instance/timeout.go, with the
+# model's size from scheduler/deps.go) for a ready_timeout_s; shard_names
+# ports gguf.ShardPaths, the naming rule of a model stored as several files.
 #
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
 # and what they call (the split, the profile's arguments, the flag
-# helpers). Part 2 holds the rest of the Go code's ports (llama on the
+# helpers), and REQUEST_DEFAULTS and USAGE for plan(). Part 2 holds the rest of the Go code's ports (llama on the
 # scheduler's own machine, memory projections), which no script role can
 # use yet; it is kept, and tested, for the next steps.
 
@@ -163,11 +165,18 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
                 needs = needs.get(nodes[0]["id"], mem()))
     return [host] + roles
 
+# The cluster settings the Go path refuses below zero (config validateDefaults:
+# "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
+# have no rule beyond their type.
+NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device"]
+
 def cluster_settings(defaults):
     """The cluster settings a script uses: for each key of defaults (the
     script's own table, CL), the value of engine_settings("llama") when it
     has the key, else the default. A value of the wrong type fails (a bool
-    for a bool, a whole number for an int, a string for a string). Keys of
+    for a bool, a whole number for an int, a string for a string), and so
+    does a value the Go settings refuse (a negative value of a key in
+    NOT_NEGATIVE: --cache-ram -1 would mean no limit). Keys of
     engine_settings("llama") that defaults lacks are left alone: other
     scripts may use them."""
     es = engine_settings("llama")
@@ -179,6 +188,8 @@ def cluster_settings(defaults):
         v = es[k]
         if type(v) != type(d):
             fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
+        if k in NOT_NEGATIVE and v < 0:
+            fail("engine_settings llama %s: must not be negative, got %d" % (k, v))
         out[k] = v
     return out
 
@@ -203,16 +214,64 @@ def remote_shares(prof, pl, link_mbs):
         links.append(link_mbs.get(n["id"], 0))
     return shares, links
 
-def load_timeout_s(file_mib, shares, link_mbs):
+def _digits(s):
+    """s is made of ASCII digits only (RE2's \\d), and is not empty."""
+    if s == "":
+        return False
+    for c in s.elems():
+        if c < "0" or c > "9":
+            return False
+    return True
+
+def _pad5(n):
+    s = str(n)
+    return "0" * (5 - len(s)) + s
+
+def shard_names(rel):
+    """gguf.ShardPaths on a catalog path: every file of the model rel names.
+    A file named <base>-<5 digits>-of-<5 digits>.gguf is shard i of a model
+    of that many files (1 to 999), whatever its own index: all of them are
+    returned, <base>-00001-of-<count>.gguf to the last, the count spelt as
+    in rel. Any other name (a line break in <base> too: Go's . does not
+    match one), or a count outside 1 to 999, is the file alone."""
+    i = rel.rfind("/")
+    d, name = rel[:i + 1], rel[i + 1:]
+    tail = len("-00000-of-00000.gguf")
+    if len(name) < tail or not name.endswith(".gguf"):
+        return [rel]
+    base, t = name[:len(name) - tail], name[len(name) - tail:]
+    idx, count = t[1:6], t[10:15]
+    if t[0] != "-" or t[6:10] != "-of-" or not _digits(idx) or not _digits(count) or "\n" in base:
+        return [rel]
+    n = int(count)
+    if n < 1 or n > 999:
+        return [rel]
+    return [d + base + "-" + _pad5(k) + "-of-" + count + ".gguf" for k in range(1, n + 1)]
+
+def model_bytes(model):
+    """The model's size in bytes as the Go path counts it for the load
+    timeout (scheduler/deps.go compute, FileBytes): the sum over every file
+    of shard_names(model.rel) that the catalog has (files.stat; a missing
+    one adds nothing), and never less than the named file itself
+    (model.size_bytes, model from files.path). The other shards are only
+    stat'ed: they do not join the plan's files."""
+    total = 0
+    for rel in shard_names(model.rel):
+        st = files.stat(rel)
+        if st != None:
+            total += st.size_bytes
+    return max(total, model.size_bytes)
+
+def load_timeout_s(file_bytes, shares, link_mbs):
     """LoadTimeoutFor (instance/timeout.go) in whole seconds, rounded up:
     120 s + 2 x the sum over the nodes of file bytes x share / link bytes
-    per second. file_mib is the model's size in MiB (files.path(...).size_mib);
+    per second. file_bytes is the model's size in bytes (model_bytes);
     shares and link_mbs are the lists remote_shares returns (MB = 10^6
     bytes). A node whose link speed is unknown (0) or whose share is 0
     adds nothing. Rounding up keeps it no shorter than Go's timeout."""
     if len(shares) != len(link_mbs):
         fail("load_timeout_s: %d shares but %d link speeds" % (len(shares), len(link_mbs)))
-    file_bytes = float(file_mib * 1048576)
+    file_bytes = float(file_bytes)
     secs = 0.0
     for i in range(len(shares)):
         f = float(shares[i])
@@ -537,6 +596,33 @@ def fmt_float(f):
     if s == "-0":
         s = "0"
     return s
+
+# ---- the proxy: request defaults and usage (proxy/extract.go, forward.go) ----
+
+# REQUEST_DEFAULTS is plan(request_defaults=) for llama-server: what the
+# scheduler's built-in rewrite (proxy AddTimingsPerToken) inserts into a
+# streamed chat or completion request that lacks it, when the cluster
+# setting requests_live_timings is on. llama-server then sends its timings
+# on every event, so a running request shows tokens in and the prefill rate.
+REQUEST_DEFAULTS = {"/timings_per_token": True}
+
+# USAGE is plan(usage=) for llama-server: where the built-in reader
+# (proxy extractUsage and extractTimings) finds each request-log figure.
+# Prompt tokens are the whole prompt, reused ones included: usage's
+# prompt_tokens, else timings' prompt_n (the tokens read) plus cache_n (the
+# reused ones). One difference, on a shape llama-server never sends: an
+# answer whose usage object has no prompt_tokens and no input_tokens but
+# whose timings have cache_n > 0 reads prompt_n alone built in, and
+# prompt_n + cache_n here.
+USAGE = {
+    "tokens_in": ["/usage/prompt_tokens", "/usage/input_tokens", "/timings/prompt_n + /timings/cache_n"],
+    "tokens_out": ["/usage/completion_tokens", "/usage/output_tokens", "/timings/predicted_n"],
+    "tokens_reused": ["/timings/cache_n"],
+    "decode_tps": ["/timings/predicted_per_second"],
+    "prefill_tps": ["/timings/prompt_per_second"],
+    "prefill_ms": ["/timings/prompt_ms"],
+    "decode_ms": ["/timings/predicted_ms"],
+}
 
 # ======================================================================
 # Part 2: not used by hosted_roles. llama-server on the scheduler's own

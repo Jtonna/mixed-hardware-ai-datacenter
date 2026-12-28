@@ -14,8 +14,10 @@ import (
 // position, cycling: unknown speeds, console-like and fast links, a mix.
 var linkSets = [][]float64{{0}, {11}, {11, 117.5, 0, 1250, 0.5, 40}}
 
-// fileMiBs are the model sizes the timeout is compared on.
-var fileMiBs = []int{0, 1, 4096, 19000, 61234}
+// fileSizes are the model sizes in bytes the timeout is compared on:
+// whole MiB, sizes that are not (a byte over, a stray tail), and sums of
+// several shard files as model_bytes gives them.
+var fileSizes = []int64{0, 1, 4096 << 20, 4096<<20 + 1, 19000 << 20, 61234<<20 + 12345, 3*(4000<<20) + 7, 7*(9999<<20) + 6*511}
 
 // TestLoadTimeoutMatchesGo compares remote_shares and load_timeout_s with
 // instance.RemoteShares and LoadTimeoutFor (the Go path's load timeout,
@@ -54,20 +56,20 @@ func TestLoadTimeoutMatchesGo(t *testing.T) {
 				}
 				d.check(w, "remote_shares fractions", wantFr, r[0])
 				d.check(w, "remote_shares links", wantLk, r[1])
-				for _, mib := range fileMiBs {
-					dur := instance.LoadTimeoutFor(int64(mib)<<20, shares)
+				for _, size := range fileSizes {
+					dur := instance.LoadTimeoutFor(size, shares)
 					want := int64((dur + time.Second - 1) / time.Second)
 					if dur > instance.BaseLoadTimeout {
 						nonBase++
 					}
-					d.check(fmt.Sprintf("%s | %d MiB", w, mib), "load_timeout_s", want, call(t, g, th, "load_timeout_s", mib, r[0], r[1]))
+					d.check(fmt.Sprintf("%s | %d bytes", w, size), "load_timeout_s", want, call(t, g, th, "load_timeout_s", size, r[0], r[1]))
 				}
 			}
 		}
 	}
 	t.Logf("%d timeouts above the 120 s base", nonBase)
-	if nonBase < 800 {
+	if nonBase < 1400 {
 		t.Fatalf("only %d compared timeouts carry a transfer part: the test's input shrank", nonBase)
 	}
-	d.report(t, 2268) // what the committed fixtures give
+	d.report(t, 3240) // what the committed fixtures give
 }

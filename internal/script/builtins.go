@@ -3,9 +3,11 @@ package script
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkjson"
@@ -57,13 +59,15 @@ type run struct {
 	pins         map[string]string         // Request.Engines
 	settings     map[string]map[string]any // Request.EngineSettings
 	settingsRead map[string]bool           // engines whose settings the run read
+	linkRead     bool                      // the run read a node's link_mbs
+	stats        int                       // files.stat calls so far
 }
 
 func newRun(ctx context.Context, h Host) *run {
 	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{}, settingsRead: map[string]bool{},
 		probes: map[string]starlark.Value{}, decode: starlarkjson.Module.Members["decode"]}
 	for _, f := range h.Nodes() {
-		r.nodes = append(r.nodes, newNode(f))
+		r.nodes = append(r.nodes, newNode(f, &r.linkRead))
 	}
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
@@ -74,6 +78,7 @@ func newRun(ctx context.Context, h Host) *run {
 	r.fleet = fleet
 	filesMod := &starlarkstruct.Module{Name: "files", Members: starlark.StringDict{
 		"path": starlark.NewBuiltin("files.path", r.filesPath),
+		"stat": starlark.NewBuiltin("files.stat", r.filesStat),
 	}}
 	filesMod.Freeze()
 	r.predeclared = starlark.StringDict{
@@ -205,6 +210,9 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	}
 	var out []starlark.Value
 	for _, n := range r.nodes {
+		if n.f.NotNow != "" {
+			continue // takes no new load now: fleet.node(name) says so
+		}
 		if n.f.NoAuto || n.f.Local {
 			continue // no_auto_nodes and the scheduler's machine: only by name (fleet.node, fleet.local, a role's node)
 		}
@@ -225,25 +233,69 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	return starlark.NewList(out), nil
 }
 
+// lookupNode finds a node by id, else by name: first among the nodes that
+// take new load now, then among the ones that do not (NodeFacts.NotNow),
+// which end the run with a KindNotNow error instead of returning. "no
+// node" is a name no node of the scheduler has.
 func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
 	for _, n := range r.nodes {
 		if n.f.ID == name {
-			return n, nil
+			return r.usable(fn, name, n)
 		}
 	}
 	var found *nodeValue
 	for _, n := range r.nodes {
-		if n.f.Name == name {
+		if n.f.Name == name && n.f.NotNow == "" {
 			if found != nil {
 				return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
 			}
 			found = n
 		}
 	}
-	if found == nil {
-		return nil, invalidf("%s: no node %q", fn, name)
+	if found != nil {
+		return found, nil
 	}
-	return found, nil
+	// Only nodes that take no new load now have the name: never a refusal
+	// for that (it passes), but the run ends not_now on the one to wait for:
+	// one that is there over one that is away (a reinstalled machine beside
+	// its old entry), and among equals the first by id.
+	var there, away []*nodeValue
+	for _, n := range r.nodes {
+		if n.f.Name == name {
+			if n.f.Away {
+				away = append(away, n)
+			} else {
+				there = append(there, n)
+			}
+		}
+	}
+	pick := append(there, away...)
+	if len(pick) == 0 {
+		return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
+	}
+	if len(there) > 1 || len(there) == 0 && len(away) > 1 {
+		group := there
+		if len(group) == 0 {
+			group = away
+		}
+		first := group[0]
+		for _, n := range group[1:] {
+			if n.f.ID < first.f.ID {
+				first = n
+			}
+		}
+		pick = []*nodeValue{first}
+	}
+	return r.usable(fn, name, pick[0])
+}
+
+// usable returns n, or the KindNotNow error of a node that takes no new
+// load now.
+func (r *run) usable(fn, name string, n *nodeValue) (*nodeValue, error) {
+	if n.f.NotNow == "" {
+		return n, nil
+	}
+	return nil, &notNowError{node: n.f.ID, msg: fmt.Sprintf("%s: node %q takes no new load now: %s", fn, name, n.f.NotNow)}
 }
 
 func (r *run) fleetNode(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -367,18 +419,45 @@ func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 	}
 	size, err := r.catalogFile(rel)
 	if err != nil {
-		return nil, err
+		return nil, invalidf("files.path: %v", err)
 	}
 	return newFile(rel, size), nil
 }
 
-func (r *run) catalogFile(rel string) (int64, error) {
-	if rel == "" || strings.ContainsAny(rel, "{}\x00") {
-		return 0, invalidf("files.path: bad file name %q", rel)
+// filesStat is files.stat(rel): the catalog file's facts, or None when the
+// catalog has no such file. Same name and path rules as files.path, but the
+// file is not one the script named: it does not join the plan's files. At
+// most MaxFileStats calls per run.
+func (r *run) filesStat(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var rel string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &rel); err != nil {
+		return nil, invalidf("%v", err)
 	}
-	size, ok := r.host.FileSizeMiB(rel)
+	if !goodFileName(rel) {
+		return nil, invalidf("files.stat: bad file name %q", rel)
+	}
+	if r.stats++; r.stats > MaxFileStats {
+		return nil, invalidf("files.stat: more than %d calls in one run", MaxFileStats)
+	}
+	size, ok := r.host.FileSize(rel)
 	if !ok {
-		return 0, invalidf("files.path: the catalog has no file %q", rel)
+		return starlark.None, nil
+	}
+	return newStat(size), nil
+}
+
+func goodFileName(rel string) bool { return rel != "" && !strings.ContainsAny(rel, "{}\x00") }
+
+// catalogFile checks rel against the catalog, records it as a plan file
+// and gives its size in bytes. Its error names no builtin: the caller
+// (files.path, role(files=), a {file:} placeholder) prefixes its own.
+func (r *run) catalogFile(rel string) (int64, error) {
+	if !goodFileName(rel) {
+		return 0, invalidf("bad file name %q", rel)
+	}
+	size, ok := r.host.FileSize(rel)
+	if !ok {
+		return 0, invalidf("the catalog has no file %q", rel)
 	}
 	r.files[rel] = true
 	return size, nil
@@ -629,8 +708,13 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	return newRole(ro), nil
 }
 
-// maxReadyTimeoutS bounds ready_timeout_s, of a plan and of a role.
-const maxReadyTimeoutS = 86400
+// maxReadyTimeoutS bounds ready_timeout_s, of a plan and of a role: the
+// longest whole-second wait the scheduler can hold (a time.Duration, about
+// 292 years). The Go path's load timeout (instance.LoadTimeoutFor) has no
+// bound of its own, so a script that ports it (the llama library's
+// load_timeout_s) must be able to return any value it gives; a bound of a
+// day refused a slow link's plan that kind llama would wait for.
+const maxReadyTimeoutS = math.MaxInt64 / int64(time.Second)
 
 // roleFiles is role(files=...): None keeps the plan's files (nil); a list
 // of files.path() values or catalog paths is this role's own list, sorted
@@ -745,8 +829,10 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	var api string
 	health, keep := "/health", "on_demand"
 	var timeout starlark.Value = starlark.MakeInt(600)
+	var defaultsV, usageV starlark.Value = starlark.None, starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
-		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout); err != nil {
+		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout,
+		"request_defaults?", &defaultsV, "usage?", &usageV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	it, ok := rolesV.(starlark.Iterable)
@@ -805,6 +891,9 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("plan: ready_timeout_s must be between 1 and %d, got %d", maxReadyTimeoutS, t)
 	}
 	p.ReadyTimeoutS = int(t)
+	if p.RequestDefaults, p.Usage, err = wireOptions(api, defaultsV, usageV); err != nil {
+		return nil, err
+	}
 
 	serving := 0
 	for _, ro := range p.Roles {

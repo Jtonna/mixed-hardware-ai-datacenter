@@ -3,8 +3,10 @@ package scheduler
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -161,6 +163,49 @@ func TestScriptReplan_EngineSettingsChange(t *testing.T) {
 			t.Fatalf("runs %d, want 2", len(h.heldScripts))
 		}
 	})
+	// A re-run under way beside a cached plan (scriptPlan keeps the old plan
+	// until the new one comes): the old plan read no settings, the run under
+	// way does (the script reads them only when a node fact is set). A
+	// settings change must drop the run, else it ends with the settings of
+	// before the change and its plan launches (pre-review finding 1).
+	t.Run("a re-run under way beside a cached plan", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		f := sv.facts["d"]
+		short := f
+		short.MemAvailableMiB = 1500
+		sv.facts["d"] = short
+		h.scripted("s", strings.Replace(scriptOn("d", "chat", 2000, 2000, "on_demand"), "device_mib = 2000",
+			`device_mib = engine_settings("fake").get("dev", 2000) if "x-read-settings" in fleet.node("d").capabilities else 2000`, 1))
+		h.viewChanged()
+		h.pending(h.request("s"))
+		r := h.entry("s").script
+		if r == nil || r.plan == nil || len(r.plan.SettingsRead) != 0 {
+			t.Fatalf("want a cached plan that read no settings: %+v", r)
+		}
+		short.Capabilities = append(slices.Clone(short.Capabilities), "x-read-settings")
+		sv.facts["d"] = short
+		h.holdScripts = true
+		h.advance(scriptReplan + time.Second)
+		h.viewChanged()
+		if r := h.entry("s").script; len(h.heldScripts) != 1 || r == nil || !r.running || r.plan == nil {
+			t.Fatalf("want one re-run under way beside the cached plan: runs %d, %+v", len(h.heldScripts), r)
+		}
+		h.setEngineSettings("fake", `{"dev": 1800}`)
+		h.viewChanged()
+		if len(h.heldScripts) != 2 {
+			t.Fatalf("runs %d, want the run under way dropped and the script run again", len(h.heldScripts))
+		}
+		runs := h.heldScripts
+		h.holdScripts, h.heldScripts = false, nil
+		h.step(h.runScript(runs[0])) // read the settings of before the change: ignored
+		h.step(h.runScript(runs[1]))
+		sv.facts["d"] = func() EngineNodeFacts { g := f; g.Capabilities = short.Capabilities; return g }()
+		h.viewChanged()
+		h.settleAll()
+		if _, dev := launched(t, h, "s"); dev != 1800 {
+			t.Fatalf("launched device need %d, want the new settings' 1800", dev)
+		}
+	})
 }
 
 // Mirrors kind llama: a settings change does not mark a loaded instance
@@ -182,6 +227,120 @@ func TestScriptEngineSettings_LoadedInstanceNotStale(t *testing.T) {
 	if h.c.insts["s"].script.plan.Roles[0].Needs.DeviceMiB != 2000 {
 		t.Fatal("the loaded instance's plan changed")
 	}
+}
+
+// setTierLink applies a configuration whose tiers give node id the link
+// speed mbs, and the node view that follows from it (the pool reads the
+// tiers of the snapshot in force).
+func (h *harness) setTierLink(id string, mbs float64) {
+	h.t.Helper()
+	nc := *h.cfg
+	nc.Tiers = []config.TierRule{{Match: config.Match{Hostname: id}, Tier: core.Tier{Priority: 2, HeadroomMiB: 200, LinkMBs: mbs}},
+		{Match: config.Match{Hostname: "*"}, Tier: core.Tier{Priority: 1, HeadroomMiB: 1000, LinkMBs: 11}}}
+	n := h.view.nodes[core.NodeID(id)]
+	n.LinkMBs = mbs
+	h.view.nodes[core.NodeID(id)] = n
+	h.cfg = &nc
+	h.step(evConfig{cfg: &nc})
+}
+
+// linkScript is scriptOn("d", ...) whose device need depends on node d's
+// link_mbs (1800 above 50 MB/s, else 2000) when reads, else 2000.
+func linkScript(reads bool) string {
+	need := "2000"
+	if reads {
+		need = `1800 if fleet.node("d").link_mbs > 50 else 2000`
+	}
+	return strings.Replace(scriptOn("d", "chat", 2000, 2000, "on_demand"), "device_mib = 2000", "device_mib = "+need, 1)
+}
+
+// An edit of a tier's link_mb_s drops a waiting request's plan that read
+// link_mbs, as a settings change does (applyConfig, linkChanged); a plan
+// that did not read it is kept; a loaded instance is not touched
+// (pre-review nice-to-have 1: before, the plan kept the old link's figures
+// until its next re-run, or for as long as its entry held a claim).
+func TestScriptReplan_TierLinkChange(t *testing.T) {
+	t.Run("cached plan that read link_mbs", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		f := sv.facts["d"]
+		short := f
+		short.MemAvailableMiB = 1500
+		sv.facts["d"] = short
+		h.scripted("s", linkScript(true))
+		h.viewChanged()
+		h.pending(h.request("s"))
+		r := h.entry("s").script
+		if r == nil || r.plan == nil || !r.plan.LinkRead || r.plan.Roles[0].Needs.DeviceMiB != 2000 {
+			t.Fatalf("want a cached plan that read link_mbs: %+v", r)
+		}
+		h.setTierLink("d", 110)
+		if r2 := h.entry("s").script; r2 == r || r2 != nil && r2.plan != nil && r2.plan.Roles[0].Needs.DeviceMiB != 1800 {
+			t.Fatal("the cached plan survived a change of the link speed it read")
+		}
+		sv.facts["d"] = f
+		h.viewChanged()
+		h.settleAll()
+		if _, dev := launched(t, h, "s"); dev != 1800 {
+			t.Fatalf("launched device need %d, want 1800 from the new link", dev)
+		}
+	})
+	t.Run("cached plan that did not read it is kept", func(t *testing.T) {
+		h, sv := scriptHarness(t)
+		short := sv.facts["d"]
+		short.MemAvailableMiB = 1500
+		sv.facts["d"] = short
+		h.scripted("s", linkScript(false))
+		h.viewChanged()
+		h.pending(h.request("s"))
+		r := h.entry("s").script
+		if r == nil || r.plan == nil || r.plan.LinkRead {
+			t.Fatalf("want a cached plan that did not read link_mbs: %+v", r)
+		}
+		h.setTierLink("d", 110)
+		if h.entry("s").script != r {
+			t.Fatal("a link change dropped a plan that did not read link_mbs")
+		}
+		h.setEngineSettings("other", `{"x": true}`) // tiers unchanged: no link change
+		if h.entry("s").script != r {
+			t.Fatal("a configuration change without a tier change dropped the plan")
+		}
+	})
+	t.Run("a run under way", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", linkScript(true))
+		h.viewChanged()
+		h.holdScripts = true
+		h.request("s")
+		h.setTierLink("d", 110)
+		h.viewChanged()
+		if len(h.heldScripts) != 2 {
+			t.Fatalf("runs %d, want the script run again", len(h.heldScripts))
+		}
+		runs := h.heldScripts
+		h.holdScripts, h.heldScripts = false, nil
+		h.step(h.runScript(runs[0])) // made with the old link: ignored
+		h.step(h.runScript(runs[1]))
+		h.settleAll()
+		if _, dev := launched(t, h, "s"); dev != 1800 {
+			t.Fatalf("launched device need %d, want 1800 from the new link", dev)
+		}
+	})
+	t.Run("a loaded instance is not touched", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", linkScript(true))
+		h.viewChanged()
+		h.request("s")
+		h.settleAll()
+		in := h.c.insts["s"]
+		if in == nil || in.script == nil || !in.script.plan.LinkRead {
+			t.Fatal("not loaded")
+		}
+		h.setTierLink("d", 110)
+		h.viewChanged()
+		if h.c.insts["s"] != in || h.c.staleProfile(in) || in.script.plan.Roles[0].Needs.DeviceMiB != 2000 {
+			t.Fatal("a link change touched the loaded instance")
+		}
+	})
 }
 
 // link_mbs in the node facts is the node's tier link speed, the figure the

@@ -1,0 +1,7252 @@
+[
+  {
+    "case": "golden-fixture | auto-host-node | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | auto-host-node | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | ctx-above-trained | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "262144",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | ctx-above-trained | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "262144",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-checkpoint-cost | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "32",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-checkpoint-cost | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "--checkpoint-near-min-step",
+            "32",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-draft-model | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "-md",
+            "draft.gguf",
+            "--draft-max",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-draft-model | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "-md",
+            "draft.gguf",
+            "--draft-max",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-fit-flag | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "--fit-target",
+            "512"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-fit-flag | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "--fit-target",
+            "512"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "512",
+            "--ctx-checkpoints",
+            "8",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "--top-p",
+            "0.9"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "512",
+            "--ctx-checkpoints",
+            "8",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "--top-p",
+            "0.9"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem-eq | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "3",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem-eq | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "3",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem-short | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "2",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem-short | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "2",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem-swa | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-host-mem-swa | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-mmproj | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "--mmproj",
+            "mmproj.gguf"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-mmproj | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "--mmproj",
+            "mmproj.gguf"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-no-mmap | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "--no-mmap",
+            "--mlock"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-no-mmap | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "--no-mmap",
+            "--mlock"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-plain | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "--temp",
+            "0.7",
+            "--top-k",
+            "40",
+            "--jinja",
+            "--metrics",
+            "--chat-template-file",
+            "/t/template.jinja",
+            "--reasoning-format",
+            "none",
+            "-a",
+            "alias-x"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | extra-plain | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "--temp",
+            "0.7",
+            "--top-k",
+            "40",
+            "--jinja",
+            "--metrics",
+            "--chat-template-file",
+            "/t/template.jinja",
+            "--reasoning-format",
+            "none",
+            "-a",
+            "alias-x"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | f16-fa-off | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "2048",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | f16-fa-off | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "2048",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-2-split | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-2-split | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-3 | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-3 | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-3-host-node | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-3-host-node | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-host-device-first | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | forced-host-device-first | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | gemma-3-12b | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "gemma-3-12b-it-Q4_K_M.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:gemma-3-12b-it-Q4_K_M.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | gemma-3-12b | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "gemma-3-12b-it-Q4_K_M.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:gemma-3-12b-it-Q4_K_M.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | gemma-3-12b:32k | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "gemma-3-12b-it-Q4_K_M.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:gemma-3-12b-it-Q4_K_M.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | gemma-3-12b:32k | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "gemma-3-12b-it-Q4_K_M.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:gemma-3-12b-it-Q4_K_M.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | host-device-first | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | host-device-first | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | host-server | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | host-server | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | kind-llama-explicit | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | kind-llama-explicit | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | max-nodes-2 | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | max-nodes-2 | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | people-fields | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | people-fields | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | q4-parallel | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "4",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | q4-parallel | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "4",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | qwen3-4b | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "Qwen3-4B-Q4_K_M.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:Qwen3-4B-Q4_K_M.gguf}",
+            "-c",
+            "16384",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | qwen3-4b | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "Qwen3-4B-Q4_K_M.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:Qwen3-4B-Q4_K_M.gguf}",
+            "-c",
+            "16384",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | subdir-model | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "family/sub/model-Q8_0.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:family/sub/model-Q8_0.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | subdir-model | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "family/sub/model-Q8_0.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:family/sub/model-Q8_0.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | timeouts | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "32",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "2048",
+            "--ctx-checkpoints-device",
+            "2"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "golden-fixture | timeouts | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "256",
+            "--ctx-checkpoints",
+            "35",
+            "-lv",
+            "4",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | big-ctx | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "131072",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | big-ctx | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "131072",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | draft-model-hf | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "target.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:target.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-hfd",
+            "example-org/draft-GGUF",
+            "--spec-draft-n-max",
+            "4"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | draft-model-hf | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "target.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:target.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-hfd",
+            "example-org/draft-GGUF",
+            "--spec-draft-n-max",
+            "4"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | draft-model-single-node | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "target.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:target.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "-md",
+            "draft.gguf",
+            "-ngld",
+            "99",
+            "-cd",
+            "8192",
+            "-devd",
+            "CUDA0",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-draft-n-max",
+            "16",
+            "--spec-draft-n-min",
+            "1"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | draft-model-single-node | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "target.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:target.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "-md",
+            "draft.gguf",
+            "-ngld",
+            "99",
+            "-cd",
+            "8192",
+            "-devd",
+            "CUDA0",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-draft-n-max",
+            "16",
+            "--spec-draft-n-min",
+            "1"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | draft-model-split-3 | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "target.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:target.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--spec-draft-model",
+            "draft.gguf",
+            "--spec-draft-ngl",
+            "999",
+            "--spec-draft-device",
+            "RPC0",
+            "--spec-draft-n-max",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | draft-model-split-3 | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "target.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:target.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--spec-draft-model",
+            "draft.gguf",
+            "--spec-draft-ngl",
+            "999",
+            "--spec-draft-device",
+            "RPC0",
+            "--spec-draft-n-max",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-ckpt-cost-one | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--checkpoint-near-min-step",
+            "16"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-ckpt-cost-one | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "16"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-cram-negative | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--top-k",
+            "5"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-cram-negative | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--top-k",
+            "5"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-cram-plus | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "64",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--min-p",
+            "0.05"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-cram-plus | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "64",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--min-p",
+            "0.05"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-ctxcp-underscore | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "6",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--no-mmap",
+            "--ctx-checkpoints-device",
+            "3"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-ctxcp-underscore | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "6",
+            "-lv",
+            "4",
+            "--ctx-checkpoints-device",
+            "3"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-fit-ctx | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-fitc",
+            "4096"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-fit-ctx | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-fitc",
+            "4096"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-lora | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--lora",
+            "adapter.gguf"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-lora | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--lora",
+            "adapter.gguf"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-managed-dup | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "64",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-t",
+            "4",
+            "--checkpoint-near-min-step",
+            "16",
+            "--checkpoint-near-min-step",
+            "32"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-managed-dup | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "64",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-t",
+            "4",
+            "--checkpoint-near-min-step",
+            "16",
+            "--checkpoint-near-min-step",
+            "32"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-mixed | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "16384",
+            "--parallel",
+            "2",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "0",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "-ub",
+            "1024",
+            "-b",
+            "2048",
+            "--no-mmap",
+            "--jinja"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-mixed | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "16384",
+            "--parallel",
+            "2",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "0",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "-ub",
+            "1024",
+            "-b",
+            "2048",
+            "--no-mmap",
+            "--jinja"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-override-kv | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--override-kv",
+            "qwen3.context_length=int:65536"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-override-kv | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--override-kv",
+            "qwen3.context_length=int:65536"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-server-only | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--alias",
+            "x",
+            "--metrics",
+            "--slots",
+            "--timeout",
+            "600",
+            "--log-file",
+            "/tmp/l",
+            "--threads",
+            "6"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-server-only | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--alias",
+            "x",
+            "--metrics",
+            "--slots",
+            "--timeout",
+            "600",
+            "--log-file",
+            "/tmp/l",
+            "--threads",
+            "6"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-spaces | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\": false}",
+            "--temp",
+            "0.6"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | extra-spaces | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "m.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\": false}",
+            "--temp",
+            "0.6"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | f16-explicit | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "f16.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:f16.gguf}",
+            "-c",
+            "2048",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | f16-explicit | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "f16.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:f16.gguf}",
+            "-c",
+            "2048",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | host-node | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "big.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:big.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | host-node | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "big.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:big.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-auto | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "131072",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-auto | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "131072",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-host-memory | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "8",
+            "-lv",
+            "4",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on",
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "2",
+            "-ctkd",
+            "q8_0",
+            "--checkpoint-near-min-step",
+            "16",
+            "-ctvd",
+            "q8_0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-host-memory | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "8",
+            "-lv",
+            "4",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on",
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "2",
+            "-ctkd",
+            "q8_0",
+            "--checkpoint-near-min-step",
+            "16",
+            "-ctvd",
+            "q8_0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-scheduler-host | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "262144",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-scheduler-host | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "262144",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-single-node | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-single-node | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-split-3 | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "98304",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-split-3 | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "98304",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"enable_thinking\":false}",
+            "--spec-type",
+            "ngram-mod,draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0",
+            "--spec-ngram-mod-n-max",
+            "16",
+            "--spec-ngram-mod-n-min",
+            "8"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-thinking | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "131072",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"reasoning_effort\":\"high\"}",
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-thinking | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "131072",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--chat-template-kwargs",
+            "{\"reasoning_effort\":\"high\"}",
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "-ctkd",
+            "q8_0",
+            "-ctvd",
+            "q8_0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-underscores | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--spec_type",
+            "draft-mtp",
+            "--spec_draft_n_max",
+            "3",
+            "--cache_type_k_draft",
+            "q8_0",
+            "--cache_type_v_draft",
+            "q8_0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | mtp-underscores | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "mtp-model-00001-of-00002.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:mtp-model-00001-of-00002.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on",
+            "--spec_type",
+            "draft-mtp",
+            "--spec_draft_n_max",
+            "3",
+            "--cache_type_k_draft",
+            "q8_0",
+            "--cache_type_v_draft",
+            "q8_0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | parallel-3 | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "dir/p3.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:dir/p3.gguf}",
+            "-c",
+            "12288",
+            "--parallel",
+            "3",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | parallel-3 | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "dir/p3.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:dir/p3.gguf}",
+            "-c",
+            "12288",
+            "--parallel",
+            "3",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q8_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | plain | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "plain.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:plain.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | plain | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "plain.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:plain.gguf}",
+            "-c",
+            "8192",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | q4-parallel-2 | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "q4.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:q4.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "2",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | q4-parallel-2 | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "q4.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:q4.gguf}",
+            "-c",
+            "4096",
+            "--parallel",
+            "2",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | split-2-host-first | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "big.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:big.gguf}",
+            "-c",
+            "16384",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | split-2-host-first | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "big.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:big.gguf}",
+            "-c",
+            "16384",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | split-3-explicit | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "big.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:big.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--ctx-checkpoints-device",
+            "1",
+            "--no-mmap"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | split-3-explicit | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "big.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:big.gguf}",
+            "-c",
+            "32768",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | twin-single-node | configured",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "twin.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:twin.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "128",
+            "--ctx-checkpoints",
+            "4",
+            "-lv",
+            "4",
+            "--checkpoint-near-min-step",
+            "48",
+            "--no-mmap",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on",
+            "--no-op-offload",
+            "-ncmoe",
+            "18",
+            "-t",
+            "6",
+            "--ctx-checkpoints-device",
+            "0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "required"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "llama-fixture | twin-single-node | alt",
+    "plan": {
+      "api": "chat",
+      "files": [
+        "twin.gguf"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:twin.gguf}",
+            "-c",
+            "65536",
+            "--parallel",
+            "1",
+            "--api-key-file",
+            "{keyfile}",
+            "--n-gpu-layers",
+            "999",
+            "--fit",
+            "off",
+            "--jinja",
+            "--cache-ram",
+            "384",
+            "--ctx-checkpoints",
+            "7",
+            "-lv",
+            "4",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--flash-attn",
+            "on",
+            "--no-op-offload",
+            "-ncmoe",
+            "18",
+            "-t",
+            "6",
+            "--ctx-checkpoints-device",
+            "0"
+          ],
+          "build": "b1",
+          "engine": "llama",
+          "env": {
+            "LLAMA_RPC_FILE_LOAD": "0"
+          },
+          "name": "host",
+          "needs": {
+            "device_mib": 6841,
+            "ram_mib": 0
+          },
+          "node": "node-a",
+          "program": "llama-server",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    }
+  }
+]

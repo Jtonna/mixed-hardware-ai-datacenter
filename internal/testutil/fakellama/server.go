@@ -39,7 +39,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /v1/completions", s.completions)
 	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
 	mux.HandleFunc("POST /tokenize", s.tokenize)
-	return s.requireReady(mux)
+	return requestLog(s.requireReady(mux))
 }
 
 // requireReady mirrors llama-server's middleware: until the model is loaded,

@@ -147,6 +147,14 @@ type scriptRun struct {
 	err     error
 	at      time.Time // when the result came
 	took    time.Duration
+	// notNowWhy: err is a script.KindNotNow error and this was the named
+	// node's state when the result came (scriptnotnow.go).
+	notNowWhy  string
+	notNowNode core.NodeID
+	// leftNode: err is "no node" for a node that left the view while the
+	// request could wait for it (scriptLeft); it waits as for an absent
+	// forced node.
+	leftNode core.NodeID
 }
 
 // scriptInst is what a script instance runs.
@@ -705,7 +713,7 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptNodes()})
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes()})
 	c.changed = true
 	return r, have
 }
@@ -718,13 +726,42 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	}
 	r := e.script
 	r.running, r.at, r.took = false, c.now, ev.took
+	r.notNowWhy, r.notNowNode, r.leftNode = "", "", ""
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
+		if id, ok := notNowNode(ev.err); ok {
+			r.notNowNode = id
+			r.notNowWhy, _, _ = c.scriptNodeState(id)
+		}
+		r.leftNode = c.leftNamed(ev.err)
 	} else {
 		pl := ev.plan
 		r.plan, r.err = &pl, nil
+		c.warnLongReady(e, pl)
 	}
 	c.changed = true
+}
+
+// longReadyWarn is the ready timeout past which a plan gets a WARN: a
+// sanity line, not a cap (Go's load timeout has none, and a cap would
+// break parity with it). A typo such as a tiny link speed in a timeout
+// formula would otherwise hold a hung launch's nodes and stop every queue
+// clock for that long.
+const longReadyWarn = 24 * 60 * 60
+
+// warnLongReady logs one WARN per entry and value when the longest ready
+// timeout of pl (the plan's or a role's own) passes longReadyWarn.
+func (c *schedCore) warnLongReady(e *entry, pl script.Plan) {
+	longest := pl.ReadyTimeoutS
+	for _, r := range pl.Roles {
+		longest = max(longest, pl.ReadyTimeoutOf(r))
+	}
+	if longest <= longReadyWarn || e.longReadyLogged == longest {
+		return
+	}
+	e.longReadyLogged = longest
+	c.log.Warn("script plan ready timeout is over a day", "profile", e.prof.Name, "ready_timeout_s", longest,
+		"hint", "a launch that hangs holds its nodes, and stops every queue clock, this long")
 }
 
 // evalScriptEntry is the queue pass of a script profile's entry (evalEntry
@@ -778,7 +815,15 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.scriptTimeout(e, "the profile script is running")
 		return
 	}
+	defer func() { // judged against a result: no longer arrivals
+		for _, w := range e.waiters {
+			w.scriptJudged = true
+		}
+	}()
 	if r.err != nil {
+		if c.scriptNotNow(e, r) || c.scriptLeftWait(e, r) {
+			return
+		}
 		c.refuseScript(e, scriptErr(p, r.err), r)
 		return
 	}
@@ -800,6 +845,11 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+chk.wait)
 		c.scriptTimeout(e, chk.wait)
 		return
+	}
+	for _, rc := range chk.roles {
+		if c.pausedNode(rc.node) && c.refusePausedArrivals(e, rc.id, r) {
+			return
+		}
 	}
 	v := c.scriptVerdict(chk, e.clock)
 	switch {
@@ -1292,6 +1342,11 @@ type ScriptView struct {
 	// only; the role's stated need is what fit decisions use.
 	MeasuredPeakMiB int `view:"omitempty"`
 	KnownPeakMiB    int `view:"omitempty"`
+	// RequestDefaults and Usage are the plan's request_defaults and usage
+	// mapping (wire.go), the OpenAI places included; absent when the plan
+	// has none.
+	RequestDefaults map[string]bool     `view:"omitempty"`
+	Usage           map[string][]string `view:"omitempty"`
 }
 
 func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
@@ -1306,6 +1361,7 @@ func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
 
 func planView(c *schedCore, p script.Plan) *ScriptView {
 	v := &ScriptView{API: p.API, Keep: p.Keep, Health: p.Health, ReadyTimeoutS: p.ReadyTimeoutS, Files: slices.Clone(p.Files)}
+	v.RequestDefaults, v.Usage = p.RequestDefaults.Map(), p.Usage.Map()
 	for _, r := range p.Roles {
 		v.Roles = append(v.Roles, roleView(c, p, r))
 	}
@@ -1379,6 +1435,9 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
+		if act, why, ok := c.planNotNow(p, runErr); ok {
+			r.Action, r.Reason = act, why // a wait or a node's refusal, never "the script failed"
+		}
 		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds(), Engines: maps.Clone(p.Engines)}
 		return r
 	}
@@ -1454,7 +1513,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 		req   script.Request
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptNodes(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
+		return facts{nodes: c.scriptHostNodes(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
 	})
 	if err != nil {
 		return PlanReport{}, err

@@ -111,6 +111,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 		p.SettingsRead = append(p.SettingsRead, e)
 	}
 	sort.Strings(p.SettingsRead)
+	p.LinkRead = r.linkRead
 	return p, nil
 }
 
@@ -202,7 +203,7 @@ func syntaxError(err error) error {
 
 // ---- errors raised by built-ins ----
 
-type invalidError struct{ msg string }
+type invalidError struct{ msg, missing string }
 
 func (e *invalidError) Error() string { return e.msg }
 
@@ -217,6 +218,11 @@ func (e *failError) Error() string { return e.msg }
 type probeError struct{ msg string }
 
 func (e *probeError) Error() string { return e.msg }
+
+// notNowError: the script named a node that takes no new load now.
+type notNowError struct{ node, msg string }
+
+func (e *notNowError) Error() string { return e.msg }
 
 // classify turns any error out of the interpreter into an *Error.
 func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits, err error) error {
@@ -245,6 +251,7 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 	var fe *failError
 	var ie *invalidError
 	var pe *probeError
+	var ne *notNowError
 	switch {
 	case ctx.Err() != nil:
 		e.Kind = KindTimeout
@@ -257,10 +264,13 @@ func (r *run) classify(ctx context.Context, thread *starlark.Thread, lim Limits,
 		e.Msg = fe.msg
 	case errors.As(err, &ie):
 		e.Kind = KindInvalid
-		e.Msg = ie.msg
+		e.Msg, e.Missing = ie.msg, ie.missing
 	case errors.As(err, &pe):
 		e.Kind = KindProbe
 		e.Msg = pe.msg
+	case errors.As(err, &ne):
+		e.Kind = KindNotNow
+		e.Msg, e.Node = ne.msg, ne.node
 	}
 	return e
 }

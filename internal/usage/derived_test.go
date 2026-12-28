@@ -104,3 +104,33 @@ func TestDerivedMarkOnlyOnDoneRows(t *testing.T) {
 		t.Errorf("failed row marked derived: %+v", g)
 	}
 }
+
+// Only a finished row is marked, even when a cancelled or failed one has
+// rates (counted from the stream) and its End says derived: the status
+// check is what holds it (first review, mutation M6 survived the test
+// above, whose rates were unknown).
+func TestDerivedMarkNeedsAFinishedRow(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)}
+	r, st := recorderT(t, t.TempDir(), c)
+	for _, e := range []End{
+		{Status: StatusCancelled, Reason: "client_left", HTTPStatus: 200, TokensIn: 900, Reused: 100, TokensOut: 40,
+			PrefillTPS: 400, DecodeTPS: 20, PrefillMS: -1, DecodeMS: -1, DerivedDecode: true, DerivedPrefill: true, FirstTokenFromData: true},
+		{Status: StatusFailed, Reason: "aborted", HTTPStatus: 200, TokensIn: 900, Reused: 100, TokensOut: 40,
+			PrefillTPS: 400, DecodeTPS: 20, PrefillMS: -1, DecodeMS: -1, DerivedDecode: true, DerivedPrefill: true, FirstTokenFromData: true},
+	} {
+		tr := r.Queued(begin("vllm-model"))
+		tr.Started(Placement{}, &fakeLive{})
+		tr.Ended(e)
+		if err := r.Flush(ctxT(t)); err != nil {
+			t.Fatal(err)
+		}
+		g, _ := r.Get(tr.ID())
+		var col *string
+		st.DB().QueryRow(`SELECT rates_derived FROM client_requests WHERE id = ?`, tr.ID()).Scan(&col)
+		if g.DecodeTPS == nil || g.DecodeDerived || g.PrefillDerived || g.FirstTokenFromData || col != nil ||
+			strings.Contains(g.Message, MessageDecodeDerived) || strings.Contains(g.Message, MessagePrefillDerived) {
+			t.Errorf("%s row: decode %v, marks %v %v %v, column %v, message %q", e.Status, g.DecodeTPS,
+				g.PrefillDerived, g.DecodeDerived, g.FirstTokenFromData, col, g.Message)
+		}
+	}
+}

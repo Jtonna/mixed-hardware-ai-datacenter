@@ -88,11 +88,13 @@ type Live struct {
 	// stands in for the first token (a stream of no recognised shape).
 	firstDataNS atomic.Int64
 	fromData    atomic.Bool
-	// sentNS is when the request went to the model server; lastNS the
-	// last read of the answer (derived.go).
-	sentNS, lastNS atomic.Int64
-	chunks         atomic.Int64 // SSE data events seen (about one per output token)
-	prefill        atomic.Pointer[prefill]
+	// sentNS is when the request went to the model server; lastNS is the
+	// read that ended the last generated token, set only when rates are
+	// derived (derived.go).
+	sentNS  atomic.Int64
+	lastNS  atomic.Int64
+	chunks  atomic.Int64 // SSE data events seen (about one per output token)
+	prefill atomic.Pointer[prefill]
 }
 
 // prefill is what the stream said about the prompt so far.
@@ -125,7 +127,7 @@ func (l *Live) Prefill() (total, reused, processed int, tps float64, ok bool) {
 // across two reads are skipped; the next event carries newer figures.
 func (l *Live) noteStream(b []byte) {
 	if bytes.Contains(b, timingsKey) {
-		if t := lastObject(b, string(timingsKey)); t != nil {
+		if t := wiremap.LastObject(b, "timings"); t != nil {
 			if n, c := firstInt(t, "prompt_n"), firstInt(t, "cache_n"); n >= 0 {
 				p := &prefill{total: n + max(c, 0), reused: max(c, 0)}
 				p.processed = p.total
@@ -138,7 +140,7 @@ func (l *Live) noteStream(b []byte) {
 		}
 	}
 	if bytes.Contains(b, progressKey) {
-		if t := lastObject(b, string(progressKey)); t != nil {
+		if t := wiremap.LastObject(b, "prompt_progress"); t != nil {
 			total, cache, done := firstInt(t, "total"), firstInt(t, "cache"), firstInt(t, "processed")
 			if total < 0 || done < 0 {
 				return
@@ -176,12 +178,15 @@ func (l *Live) FirstTokenIsFirstData() bool { return l != nil && l.fromData.Load
 
 // note records what a piece of the stream held (firsttoken.go).
 func (l *Live) note(r scanResult) {
-	if !r.firstData && !r.token && !r.fromData {
+	if !r.firstData && !r.token && !r.fromData && !r.last {
 		return
 	}
 	now := time.Now().UnixNano()
 	if r.firstData {
 		l.firstDataNS.CompareAndSwap(0, now)
+	}
+	if r.last {
+		l.lastNS.Store(now)
 	}
 	switch {
 	case r.token:
@@ -374,6 +379,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 			}
 			body = &watchBody{rc: resp.Body, tail: tail, stall: stall, live: o.Live, cutBy: o.CutBy,
 				sse: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")}
+			body.scan.every = o.DeriveRates // the decode interval ends at the last token
 			resp.Body = body
 			if o.OnResponse != nil {
 				o.OnResponse()
@@ -425,8 +431,11 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Stalled = body != nil && body.stalled.Load()
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
 		res.FirstData = o.Live.FirstTokenIsFirstData()
-		if o.DeriveRates && res.Stream && res.Reason() == "" && res.Status < 400 {
-			deriveRates(&res, o.Live)
+		if o.DeriveRates && res.Reason() == "" && res.Status < 400 {
+			ratesFromEngineTimes(&res) // the engine's own times first
+			if res.Stream {
+				deriveRates(&res, o.Live)
+			}
 		}
 	}()
 	rp.ServeHTTP(sw, r)
@@ -629,12 +638,11 @@ func (b *watchBody) emitCut(p []byte) (int, error) {
 // events (prompt_progress, sent while the prompt is read) are not counted
 // as tokens.
 func (b *watchBody) watchLive(p []byte) {
-	b.live.lastNS.Store(time.Now().UnixNano())
 	if !b.sse {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return
 	}
-	if b.live.firstNS.Load() == 0 {
+	if !b.scan.done {
 		b.live.note(b.scan.feed(p))
 	}
 	events := int64(bytes.Count(p, dataPrefix))
@@ -672,7 +680,7 @@ func (b *watchBody) Close() error {
 // has ended (or is closed), for a last line or event with no end and the
 // stand-in of a stream of no recognised shape.
 func (b *watchBody) endScan() {
-	if b.sse && b.live != nil && b.live.firstNS.Load() == 0 {
+	if b.sse && b.live != nil && !b.scan.done {
 		b.live.note(b.scan.finish())
 	}
 }
@@ -704,12 +712,12 @@ func WriteError(w http.ResponseWriter, status int, message, typ, reason string, 
 // JSON strings are escaped (\"usage\") and so never match.
 func extractUsage(tail []byte) (in, out int, tps float64) {
 	in, out, tps = -1, -1, -1
-	u := lastObject(tail, `"usage"`)
+	u := wiremap.LastObject(tail, "usage")
 	if u != nil {
 		in = firstInt(u, "prompt_tokens", "input_tokens")
 		out = firstInt(u, "completion_tokens", "output_tokens")
 	}
-	if t := lastObject(tail, `"timings"`); t != nil {
+	if t := wiremap.LastObject(tail, "timings"); t != nil {
 		if v, ok := num(t["predicted_per_second"]); ok {
 			tps = v
 		}
@@ -735,7 +743,7 @@ var dataPrefix = []byte("data: {")
 // the prefill rate; -1 for each that is absent.
 func extractTimings(tail []byte) (cached int, promptMS, predictedMS, promptTPS float64) {
 	cached, promptMS, predictedMS, promptTPS = -1, -1, -1, -1
-	t := lastObject(tail, `"timings"`)
+	t := wiremap.LastObject(tail, "timings")
 	if t == nil {
 		return
 	}
@@ -764,10 +772,4 @@ func firstInt(m map[string]any, keys ...string) int {
 		}
 	}
 	return -1
-}
-
-// lastObject is the last complete object under key (written with its
-// quotes, as the tail holds it) in b.
-func lastObject(b []byte, key string) map[string]any {
-	return wiremap.LastObject(b, strings.Trim(key, `"`))
 }

@@ -48,6 +48,10 @@ const maxScanLine = 1 << 20
 // while the stream still runs (so the live row gets a decode rate).
 const unrecognisedAfter = 8
 
+// jsonValid is json.Valid; a test counts the bytes the scanner checks
+// (TestTokenScanLinearWork).
+var jsonValid = json.Valid
+
 // eventKind is what one data event is to the first-token rule.
 type eventKind int
 
@@ -63,6 +67,10 @@ type scanResult struct {
 	token     bool // a token event ended in it
 	firstData bool // the stream's first data event ended in it
 	fromData  bool // the first data event now stands in for the first token
+	// last: a generated token ended in it (a token event; in a stream of
+	// no recognised shape, a data event). Set only by a scan with every
+	// set (derived rates: the decode interval ends at the last one).
+	last bool
 }
 
 // tokenScan finds the first token event in a stream read in pieces. It
@@ -82,6 +90,11 @@ type tokenScan struct {
 	known     bool // a recognised event was seen
 	unknown   int  // data events of no recognised shape
 	done      bool // the token or its stand-in is set: nothing more to do
+	// every keeps the scan going after the first token, to report each
+	// later one (scanResult.last); found is set once the first token or
+	// its stand-in is.
+	every bool
+	found bool
 }
 
 // feed reads one piece of the stream.
@@ -117,10 +130,10 @@ func (s *tokenScan) finish() (r scanResult) {
 	if !s.done {
 		s.endEvent(&r)
 	}
-	if !s.done && !s.known && s.unknown > 0 {
+	if !s.done && !s.found && !s.known && s.unknown > 0 {
 		r.fromData, s.done = true, true
 	}
-	s.line, s.data = nil, nil
+	s.line, s.data, s.done = nil, nil, true
 	return r
 }
 
@@ -152,13 +165,16 @@ func (s *tokenScan) endLine(r *scanResult) {
 		s.endEvent(r)
 	case bytes.HasPrefix(line, []byte("data:")):
 		payload := bytes.TrimSpace(line[len("data:"):])
-		if s.dataLines || s.dataSkip {
+		if s.dataSkip {
+			return // the event already went over maxScanLine
+		}
+		if s.dataLines {
+			// Joined, and read once at the event's end (endEvent), as SSE
+			// reads an event: checking the joined data after every line
+			// would cost the square of the event's size (PR #42 review).
 			s.data = append(append(s.data, '\n'), payload...)
 			if len(s.data) > maxScanLine {
 				s.data, s.dataLines, s.dataSkip = s.data[:0], false, true
-			} else if json.Valid(s.data) {
-				s.event(classify(s.data), r)
-				s.data, s.dataLines = s.data[:0], false
 			}
 			return
 		}
@@ -172,10 +188,16 @@ func (s *tokenScan) endLine(r *scanResult) {
 	// a comment, event:, id: or retry: line is nothing
 }
 
-// endEvent: a blank line (or the stream's end) ends the current event; its
-// data lines that never made a whole JSON value are one unrecognised event.
+// endEvent: a blank line (or the stream's end) ends the current event. Its
+// data lines, joined, are read once here: a whole JSON value is classified,
+// anything else (or an event over maxScanLine) is one unrecognised event.
 func (s *tokenScan) endEvent(r *scanResult) {
-	if s.dataLines || s.dataSkip {
+	switch {
+	case s.dataSkip:
+		s.event(eventUnknown, r)
+	case s.dataLines && jsonValid(s.data):
+		s.event(classify(s.data), r)
+	case s.dataLines:
 		s.event(eventUnknown, r)
 	}
 	s.data, s.dataLines, s.dataSkip = s.data[:0], false, false
@@ -190,23 +212,34 @@ func (s *tokenScan) event(k eventKind, r *scanResult) {
 	}
 	switch k {
 	case eventToken:
-		r.token, s.done = true, true
-		s.line, s.data = nil, nil
+		r.token, r.last = r.token || !s.found, r.last || s.every
+		s.found = true
+		s.stop()
 	case eventOther:
 		s.known = true
 	case eventUnknown:
 		s.unknown++
-		if !s.known && s.unknown >= unrecognisedAfter {
-			r.fromData, s.done = true, true
-			s.line, s.data = nil, nil
+		r.last = r.last || s.every && !s.known
+		if !s.found && !s.known && s.unknown >= unrecognisedAfter {
+			r.fromData, s.found = true, true
+			s.stop()
 		}
+	}
+}
+
+// stop ends the scan once the first token is set, unless it reports
+// every token.
+func (s *tokenScan) stop() {
+	if !s.every {
+		s.done = true
+		s.line, s.data = nil, nil
 	}
 }
 
 // classifyLine classifies the payload of one data line; complete is false
 // for the start of a JSON object that the event's next data lines finish.
 func classifyLine(payload []byte) (eventKind, bool) {
-	if len(payload) > 0 && payload[0] == '{' && !json.Valid(payload) {
+	if len(payload) > 0 && payload[0] == '{' && !jsonValid(payload) {
 		return eventUnknown, false
 	}
 	return classify(payload), true

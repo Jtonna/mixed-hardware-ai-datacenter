@@ -406,13 +406,18 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 			StreamTokens int `json:"fake_stream_tokens"`
 			TokenMS      int `json:"fake_token_ms"`
 			Cached       int `json:"fake_cached_tokens"`
+			// the stream's usage event says whether the request asked for
+			// it (fake_include_usage), so a test sees a request default
+			StreamOptions struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
 		}
 		json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
 		if in.DelayMS > 0 {
 			time.Sleep(time.Duration(min(in.DelayMS, 30000)) * time.Millisecond)
 		}
 		if r.URL.Path == "/v1/chat/completions" && in.StreamTokens > 0 {
-			streamChat(w, g.Engine, min(in.StreamTokens, 4096), min(max(in.TokenMS, 0), 1000), in.Cached)
+			streamChat(w, g.Engine, min(in.StreamTokens, 4096), min(max(in.TokenMS, 0), 1000), in.Cached, in.StreamOptions.IncludeUsage)
 			return
 		}
 		out := map[string]any{"fake_engine": g.Engine, "build": g.Build, "path": r.URL.Path, "concurrent": n}
@@ -522,7 +527,11 @@ func namesModelFiles(g *agentproto.GenericSpec) bool {
 // streamChat writes a streamed chat answer: tokens content events tokenMS
 // apart, a usage event (prompt 300 tokens, cached of them reused,
 // completion tokens; no rates) and [DONE].
-func streamChat(w http.ResponseWriter, engine string, tokens, tokenMS, cached int) {
+// streamPromptTokens is the prompt every streamed answer reports (the
+// e2e derived-rates test reads it back as tokens_in).
+const streamPromptTokens = 300
+
+func streamChat(w http.ResponseWriter, engine string, tokens, tokenMS, cached int, includeUsage bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl, _ := w.(http.Flusher)
 	send := func(v any) {
@@ -539,9 +548,13 @@ func streamChat(w http.ResponseWriter, engine string, tokens, tokenMS, cached in
 		send(map[string]any{"object": "chat.completion.chunk", "model": engine,
 			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "tok "}}}})
 	}
-	send(map[string]any{"object": "chat.completion.chunk", "model": engine, "choices": []any{},
-		"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": tokens, "total_tokens": 300 + tokens,
-			"prompt_tokens_details": map[string]any{"cached_tokens": cached}}})
+	last := map[string]any{"object": "chat.completion.chunk", "model": engine, "choices": []any{},
+		"usage": map[string]any{"prompt_tokens": streamPromptTokens, "completion_tokens": tokens, "total_tokens": streamPromptTokens + tokens,
+			"prompt_tokens_details": map[string]any{"cached_tokens": cached}}}
+	if includeUsage {
+		last["fake_include_usage"] = true
+	}
+	send(last)
 	io.WriteString(w, "data: [DONE]\n\n")
 	if fl != nil {
 		fl.Flush()

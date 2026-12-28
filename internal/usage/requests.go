@@ -523,11 +523,12 @@ func (t *Tracker) snapshot(now int64) Request {
 // server's own count having never come.
 const MessageTokensCounted = "tokens_out counted from the stream"
 
-// The marks of a rate Potluck derived from its own timing, the engine
-// having reported none (proxy/derived.go; docs/script-profiles.md, "Derived rates"). They
-// are parts of a done row's message, joined by "; ", so the request log
-// needs no new column: an older scheduler opening the file shows them as
-// the message's text. readMarks reads them back.
+// The marks of rates Potluck derived from its own timing, the engine
+// having reported none (proxy/derived.go; docs/script-profiles.md,
+// "Derived rates"). They are stored in the row's rates_derived column
+// (derivedValue), which the flags are read from, and also written into a
+// done row's message, joined by "; ", for people and for an older
+// scheduler, which does not read the column.
 const (
 	MessageDecodeDerived      = "decode tok/s derived by Potluck from the stream's timing"
 	MessagePrefillDerived     = "prefill tok/s derived by Potluck from the stream's timing"
@@ -548,21 +549,46 @@ func markDerived(row *Request, e End) {
 	if e.FirstTokenFromData {
 		row.Message = joinMessage(row.Message, MessageFirstTokenFromData)
 	}
-	readMarks(row)
+	row.PrefillDerived = e.DerivedPrefill && row.PrefillTPS != nil
+	row.DecodeDerived = e.DerivedDecode && row.DecodeTPS != nil
+	row.FirstTokenFromData = e.FirstTokenFromData
 }
 
-// readMarks sets a row's derived flags from its message.
-func readMarks(r *Request) {
-	if r.Status != StatusDone || r.Message == "" {
-		return
+// The words of the rates_derived column, comma-separated in this order.
+const (
+	derivedPrefill   = "prefill"
+	derivedDecode    = "decode"
+	derivedFirstData = "first_data"
+)
+
+// derivedValue is r's rates_derived column: NULL (nil) on a row with no
+// derived rate.
+func derivedValue(r *Request) any {
+	var w []string
+	if r.PrefillDerived {
+		w = append(w, derivedPrefill)
 	}
-	for _, part := range strings.Split(r.Message, "; ") {
-		switch part {
-		case MessageDecodeDerived:
-			r.DecodeDerived = true
-		case MessagePrefillDerived:
+	if r.DecodeDerived {
+		w = append(w, derivedDecode)
+	}
+	if len(w) == 0 {
+		return nil
+	}
+	if r.FirstTokenFromData {
+		w = append(w, derivedFirstData)
+	}
+	return strings.Join(w, ",")
+}
+
+// readDerived sets r's flags from its rates_derived column.
+func readDerived(r *Request, v string) {
+	for _, w := range strings.Split(v, ",") {
+		switch w {
+		case derivedPrefill:
 			r.PrefillDerived = true
-		case MessageFirstTokenFromData:
+		case derivedDecode:
+			r.DecodeDerived = true
+		case derivedFirstData:
 			r.FirstTokenFromData = true
 		}
 	}
@@ -728,9 +754,10 @@ const rowColumns = `id, status, reason, message, http_status, kind, path, stream
   profile, requested, model_file, tokens_in, tokens_reused, tokens_out, prefill_tps, decode_tps, prefill_ms, decode_ms,
   sched_id, instance_id, session_id, host_node, nodes, caller, caller_kind, source_addr, bench_run`
 
-// readColumns is rowColumns and the columns of extMigrations (scanRows reads
-// either list).
-const readColumns = rowColumns + `, ctx, client`
+// readColumns is rowColumns, the columns of extMigrations and the optional
+// columns (schema.go optionalColumns), in that order (scanRows reads any
+// such list).
+const readColumns = rowColumns + `, ctx, client, rates_derived`
 
 // upsertRow writes the whole row. A non-final write never replaces a final
 // one (an update that arrives late).
@@ -739,13 +766,13 @@ func upsertRow(tx *sql.Tx, r *Request, final bool) error {
 	if err != nil {
 		return err
 	}
-	q := `INSERT INTO client_requests (` + readColumns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	q := `INSERT INTO client_requests (` + readColumns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET status=excluded.status, reason=excluded.reason, message=excluded.message, http_status=excluded.http_status,
   stream=excluded.stream, started_at=excluded.started_at, first_token_at=excluded.first_token_at, ended_at=excluded.ended_at,
   tokens_in=excluded.tokens_in, tokens_reused=excluded.tokens_reused, tokens_out=excluded.tokens_out,
   prefill_tps=excluded.prefill_tps, decode_tps=excluded.decode_tps, prefill_ms=excluded.prefill_ms, decode_ms=excluded.decode_ms,
   sched_id=excluded.sched_id, instance_id=excluded.instance_id, session_id=excluded.session_id, host_node=excluded.host_node, nodes=excluded.nodes,
-  ctx=COALESCE(excluded.ctx, client_requests.ctx)`
+  ctx=COALESCE(excluded.ctx, client_requests.ctx), rates_derived=excluded.rates_derived`
 	if !final {
 		q += ` WHERE client_requests.status IN ('queued','running')`
 	}
@@ -758,7 +785,7 @@ ON CONFLICT(id) DO UPDATE SET status=excluded.status, reason=excluded.reason, me
 		r.Profile, nullStr(r.Requested), nullStr(r.ModelFile), nullInt(r.TokensIn), nullInt(r.TokensReused), nullInt(r.TokensOut),
 		nullFloat(r.PrefillTPS), nullFloat(r.DecodeTPS), nullPos(r.prefillMS), nullPos(r.decodeMS),
 		int64(r.SchedID), int64(r.Instance), nullStr(r.Session), nullStr(r.HostNode), string(nodes),
-		r.Caller, r.CallerKind, nullStr(r.SourceAddr), nullStr(r.BenchRun), nullCtx(r.Ctx), nullStr(r.Client))
+		r.Caller, r.CallerKind, nullStr(r.SourceAddr), nullStr(r.BenchRun), nullCtx(r.Ctx), nullStr(r.Client), derivedValue(r))
 	return err
 }
 

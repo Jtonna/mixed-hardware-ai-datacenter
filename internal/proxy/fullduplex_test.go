@@ -106,7 +106,12 @@ func TestForwardBodyStillArrivingWhenTheAnswerStarts(t *testing.T) {
 	if n := strings.Count(string(rest), "data: "); n != events || !strings.HasSuffix(string(rest), "data: [DONE]\n\n") {
 		t.Fatalf("%d more events, ending %q", n, rest[max(0, len(rest)-20):])
 	}
-	if r := <-res; r.Reason() != "" || r.Aborted || r.DuplexErr != nil {
-		t.Fatalf("%+v reason %q", r, r.Reason())
+	select {
+	case r := <-res:
+		if r.Reason() != "" || r.Aborted || r.DuplexErr != nil {
+			t.Fatalf("%+v reason %q", r, r.Reason())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Forward did not return within 5 s of the answer's end")
 	}
 }

@@ -1,0 +1,39 @@
+{
+  "roles": [
+    {
+      "name": "main",
+      "node": "02:00:00:00:00:01",
+      "engine": "vllm",
+      "build": "v0.36.0",
+      "runtime": "container",
+      "image": "vllm/vllm-openai@sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2",
+      "args": [
+        "--model",
+        "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+        "--served-model-name",
+        "vllm-tinyllama",
+        "--gpu-memory-utilization",
+        "0.5",
+        "--max-model-len",
+        "2048",
+        "--enforce-eager",
+        "--port",
+        "{port}"
+      ],
+      "env": {
+        "VLLM_API_KEY": "{key}"
+      },
+      "needs": {
+        "device_mib": 4300,
+        "ram_mib": 5000
+      },
+      "shm_mib": 1024,
+      "serves": true
+    }
+  ],
+  "api": "chat",
+  "health": "/health",
+  "keep": "on_demand",
+  "ready_timeout_s": 600,
+  "files": []
+}

@@ -1,0 +1,42 @@
+{
+  "roles": [
+    {
+      "name": "main",
+      "node": "02:00:00:00:00:01",
+      "engine": "vllm",
+      "build": "v0.36.0-agentimage",
+      "runtime": "program",
+      "program": "vllm-serve",
+      "args": [
+        "--host",
+        "{bind}",
+        "--model",
+        "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+        "--served-model-name",
+        "vllm-tinyllama",
+        "--gpu-memory-utilization",
+        "0.5",
+        "--max-model-len",
+        "2048",
+        "--enforce-eager",
+        "--port",
+        "{port}"
+      ],
+      "env": {
+        "HF_HOME": "/var/lib/potluck-agent/vllm/hf",
+        "VLLM_API_KEY": "{key}",
+        "VLLM_CACHE_ROOT": "/var/lib/potluck-agent/vllm/vllm"
+      },
+      "needs": {
+        "device_mib": 4300,
+        "ram_mib": 5000
+      },
+      "serves": true
+    }
+  ],
+  "api": "chat",
+  "health": "/health",
+  "keep": "on_demand",
+  "ready_timeout_s": 600,
+  "files": []
+}

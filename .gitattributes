@@ -15,3 +15,5 @@ deploy/agent/* text eol=lf
 *.conf text eol=lf
 *.py text eol=lf
 *.star text eol=lf
+examples/engines/vllm/packages/** -text
+examples/engines/vllm/prompts/*.txt text eol=lf

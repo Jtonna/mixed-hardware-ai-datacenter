@@ -129,6 +129,13 @@ type NodeFacts struct {
 	// a script reaches it only by naming it (fleet.node(name) or the name
 	// or id as a role's node), as a profile names one in force_nodes.
 	NoAuto bool
+	// Local: the scheduler's own machine. fleet.nodes() never lists it; a
+	// script reaches it with fleet.local() or by naming it. Only roles
+	// without device memory run there (FreeDeviceMiB is 0), as programs of
+	// engine builds the scheduler's operator allowed (docs/script-profiles.md
+	// "Roles on the scheduler's machine"); its FreeRAMMiB is the scheduler
+	// machine's budget for them.
+	Local bool
 
 	HeldBy                 string
 	FreeDeviceMiBIfEvicted int64

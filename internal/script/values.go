@@ -72,6 +72,7 @@ func newNode(f NodeFacts) *nodeValue {
 		"free_ram_mib":               starlark.MakeInt64(f.FreeRAMMiB),
 		"held_by":                    starlark.String(f.HeldBy),
 		"no_auto":                    starlark.Bool(f.NoAuto),
+		"local":                      starlark.Bool(f.Local),
 		"free_device_mib_if_evicted": starlark.MakeInt64(f.FreeDeviceMiBIfEvicted),
 		"free_ram_mib_if_evicted":    starlark.MakeInt64(f.FreeRAMMiBIfEvicted),
 		"total_device_mib":           starlark.MakeInt64(f.TotalDeviceMiB),

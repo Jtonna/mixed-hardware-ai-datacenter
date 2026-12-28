@@ -33,7 +33,8 @@
 //	    The usable nodes, in the placer's preference order, filtered. A node
 //	    in no_auto_nodes is never listed: like a profile's force_nodes, a
 //	    script uses one only by naming it (fleet.node(name), or its name or
-//	    id as a role's node):
+//	    id as a role's node). The scheduler's own machine is never listed
+//	    either (fleet.local()):
 //	    can_run  an engine value: program engines need files for the node's
 //	             platform, container engines need the node's
 //	             container_launch capability
@@ -58,6 +59,15 @@
 //	    One node by id, else by name. An unknown name, or a name two nodes
 //	    share, is an error (use the id then).
 //
+//	fleet.local()
+//	    The scheduler's own machine (local True), None when there is none.
+//	    It takes only the serving role of a plan that also has a role on a
+//	    node, runtime program, with needs.device_mib 0, of an engine build
+//	    the operator allowed there; any number of instances may have their
+//	    serving role there at once, each counted against its free_ram_mib
+//	    (the machine's memory budget, as for kind llama loads hosted
+//	    there). Its platform is the scheduler's own key (not any node's).
+//
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
 //	    link_mbs: the link speed of the node's tier in MB/s (10^6 bytes
@@ -66,6 +76,7 @@
 //	        node, Potluck's own loaded models and reservations included
 //	        (free_ram_mib -1 when not known),
 //	    no_auto: the node is in no_auto_nodes (only reachable by name),
+//	    local: the scheduler's own machine (fleet.local()),
 //	    held_by: the profile of Potluck's instance on the node, "" when
 //	        none (a node runs one script instance at a time),
 //	    free_device_mib_if_evicted, free_ram_mib_if_evicted: with that

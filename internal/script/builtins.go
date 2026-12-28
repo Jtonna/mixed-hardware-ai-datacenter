@@ -68,6 +68,7 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+		"local": starlark.NewBuiltin("fleet.local", r.fleetLocal),
 	})
 	fleet.Freeze()
 	r.fleet = fleet
@@ -204,8 +205,8 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	}
 	var out []starlark.Value
 	for _, n := range r.nodes {
-		if n.f.NoAuto {
-			continue // no_auto_nodes: only by name (fleet.node, a role's node)
+		if n.f.NoAuto || n.f.Local {
+			continue // no_auto_nodes and the scheduler's machine: only by name (fleet.node, fleet.local, a role's node)
 		}
 		if eng != nil && !canRun(eng.e, n) {
 			continue
@@ -251,6 +252,20 @@ func (r *run) fleetNode(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 		return nil, invalidf("%v", err)
 	}
 	return r.lookupNode(b.Name(), name)
+}
+
+// fleetLocal is the scheduler's own machine (NodeFacts.Local), None when the
+// fleet facts have none.
+func (r *run) fleetLocal(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 0); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	for _, n := range r.nodes {
+		if n.f.Local {
+			return n, nil
+		}
+	}
+	return starlark.None, nil
 }
 
 func (r *run) engine(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {

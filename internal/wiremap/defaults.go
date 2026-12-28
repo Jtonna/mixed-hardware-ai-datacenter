@@ -22,7 +22,10 @@ var Insertable = map[string]string{
 	// OpenAI API's standard request for a stream's token usage: one last
 	// event with empty choices carries the usage object. It cannot change
 	// generation: it only adds that event after the answer is complete.
-	// Without it such a stream carries no token counts at all.
+	// Without it such a stream carries no token counts at all. The client
+	// receives that extra event too (choices empty, before [DONE]): a
+	// client that did not ask for it and reads choices[0] of every event
+	// fails on it (docs/script-profiles.md, "What the client sees").
 	"/stream_options/include_usage": "the final usage event of a stream",
 	// Sent by: llama-server. This is the one key here that a single engine
 	// defines: the one place an engine's wire key lives in core. It asks

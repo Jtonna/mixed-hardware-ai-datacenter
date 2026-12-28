@@ -239,6 +239,9 @@ return plan(roles, api = "chat",
 **`request_defaults`** maps a JSON pointer to `True`. The proxy inserts the key into a request body that does not have it. Rules:
 - **Allowlist.** Only keys from a fixed list in core (`internal/wiremap`, `Insertable`) are accepted, and only with the value `True`. Each key only asks the engine to report more: `/stream_options/include_usage` (OpenAI's final usage event of a stream) and `/timings_per_token` (llama-server's timings on every event). Anything else is refused. That includes every sampling or output setting (temperature, seed, min_p and so on), so a profile can never change what a client gets through this argument.
 - **Never overrides.** A key the client sent stays exactly as sent, whatever its value.
+- **What the client sees.** Neither key changes the generated text, but both change what the client receives:
+  - `/stream_options/include_usage` makes the engine send one more event at the end of the stream, after the last text and before `[DONE]`: `"choices": []` with the `usage` object. A profile that sets it hands that event to every streaming client that did not ask for it. A client that reads `choices[0]` of every event without checking fails on it. Clients that want a stream's token counts already send the key themselves, and for them nothing changes: an OpenAI SDK caller passing `stream_options={"include_usage": True}`, or LangChain's `ChatOpenAI(stream_usage=True)`. A client that sent `false` keeps `false` and gets no extra event.
+  - `/timings_per_token` adds a `timings` object to each event the client receives. The events and their text are otherwise the same.
 - **Only when they apply.** A key is inserted only in these cases:
   - into a JSON object with `"stream": true`;
   - on `/v1/chat/completions` and `/v1/completions`;

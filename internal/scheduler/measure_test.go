@@ -345,3 +345,98 @@ func TestMeasure_ScriptSeesTheRow(t *testing.T) {
 		t.Fatalf("expects %d", n)
 	}
 }
+
+// runHeld runs the held script runs in order and returns how many ran.
+func runHeld(h *harness, from int) int {
+	h.t.Helper()
+	n := 0
+	for ; from < len(h.heldScripts); from++ {
+		h.step(h.runScript(h.heldScripts[from]))
+		n++
+	}
+	return n
+}
+
+// A measurement never touches a loaded instance: its own on_ready result
+// changes the row its plan read, and nothing happens to it (no new plan,
+// no unload, no relaunch). The next load plans with the new figure, and
+// the writes stop: plan, load, ready write, then quiet.
+func TestMeasure_ReadyInstanceIsNotStaleAndNothingLoops(t *testing.T) {
+	h := measureHarness(t)
+	h.holdScripts = true
+	w := h.request("s")
+	if runHeld(h, 0) != 1 {
+		t.Fatal("no script run")
+	}
+	h.lastGeneric().LogFilter.Feed("x = 4600")
+	launches := len(h.generics)
+	h.healthy("s")
+	g := h.granted(w)
+	in := h.inst("s")
+	if r := measuredRow(t, h, measuredID); !strings.Contains(string(r.Reduced), `"total_mib":4600`) {
+		t.Fatalf("reduced %s", r.Reduced)
+	}
+	h.c.takeNeedOps()
+	// a second request is served by the same instance; time passes
+	w2 := h.request("s")
+	g2 := h.granted(w2)
+	h.advance(10 * time.Minute)
+	if len(h.heldScripts) != 1 || len(h.generics) != launches || h.inst("s") != in || in.state != stReady {
+		t.Fatalf("the instance was touched: runs %d, launches %d, state %v", len(h.heldScripts), len(h.generics), in.state)
+	}
+	if ops := measureOps(h); len(ops) != 0 {
+		t.Fatalf("writes while serving: %+v", ops)
+	}
+	h.release(g)
+	h.release(g2)
+	unloadSettled(h)
+	h.c.takeNeedOps()
+
+	// the next load reads the new figure
+	w = h.request("s")
+	if runHeld(h, 1) != 1 {
+		t.Fatal("the next load did not plan")
+	}
+	if n := h.lastGeneric().Spec.ExpectMiB; n != 4600 {
+		t.Fatalf("the next load expects %d MiB, want the logged 4600", n)
+	}
+	h.lastGeneric().LogFilter.Feed("x = 4600")
+	h.healthy("s")
+	g = h.granted(w)
+	if ops := measureOps(h); len(ops) != 2 { // ready, then the reducer's result
+		t.Fatalf("writes of the second load: %+v", ops)
+	}
+	h.advance(10 * time.Minute)
+	if len(h.heldScripts) != 2 || len(measureOps(h)) != 0 {
+		t.Fatalf("after ready: %d runs, writes %+v: the write made a loop", len(h.heldScripts), measureOps(h))
+	}
+	h.release(g)
+}
+
+// The plan check and the status show each role's row and the key.
+func TestMeasure_PlanCheckAndStatusShowTheRow(t *testing.T) {
+	h := measureHarness(t)
+	g := loadMeasured(h, "x = 4500")
+	in := h.inst("s")
+	v := h.c.instScriptView(in)
+	if v.MeasureKey != "fake-k" || v.Roles[0].Measurement == nil || v.Roles[0].Measurement.Loads != 1 ||
+		!strings.Contains(v.Roles[0].Measurement.Reduced, "4500") || v.Roles[0].Measurement.NeedDeviceMiB != 4000 {
+		t.Fatalf("status view %+v %+v", v, v.Roles[0].Measurement)
+	}
+	plan := in.script.plan
+	p := in.prof
+	h.release(g)
+	unloadSettled(h)
+	rep := h.c.scriptDryPlan(p, &plan, nil, 0)
+	if rep.Script == nil || rep.Script.MeasureKey != "fake-k" || rep.Script.Roles[0].Measurement == nil || rep.Script.Roles[0].Measurement.PeakMiB != 0 ||
+		rep.Script.Roles[0].Measurement.Loads != 1 {
+		t.Fatalf("plan view %+v", rep.Script)
+	}
+	doc := h.c.measurements("", 10)
+	if doc.Total != 1 || len(doc.Rows) != 1 || doc.Rows[0].Key != "fake-k" {
+		t.Fatalf("list %+v", doc)
+	}
+	if doc := h.c.measurements("other", 10); doc.Total != 0 || len(doc.Rows) != 0 {
+		t.Fatalf("other key %+v", doc)
+	}
+}

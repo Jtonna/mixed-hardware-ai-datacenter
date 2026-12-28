@@ -1133,6 +1133,9 @@ type ScriptRoleView struct {
 	FreeRAMMiB    int64  `view:"omitempty"`
 	Fits          bool   `view:"omitempty"`
 	Why           string `view:"omitempty"`
+	// Measurement is the role's measurement row, if there is one
+	// (measureview.go).
+	Measurement *MeasurementView `view:"omitempty"`
 }
 
 // ScriptError is a script's own error, with its position.
@@ -1163,6 +1166,9 @@ type ScriptView struct {
 	// only; the role's stated need is what fit decisions use.
 	MeasuredPeakMiB int `view:"omitempty"`
 	KnownPeakMiB    int `view:"omitempty"`
+	// MeasureKey is the key of the plan's measurements; each role's row is
+	// in its Measurement (measureview.go).
+	MeasureKey string `view:"omitempty"`
 }
 
 func roleView(c *schedCore, r script.Role) ScriptRoleView {
@@ -1193,6 +1199,7 @@ func (c *schedCore) instScriptView(in *inst) *ScriptView {
 		return nil
 	}
 	v := planView(c, in.script.plan)
+	c.viewMeasurements(v, in.prof, in.script.plan) // measureview.go
 	v.Engines = maps.Clone(in.prof.Engines)
 	for i := range v.Roles {
 		v.Roles[i].Addr = in.script.addrs[v.Roles[i].Name]
@@ -1237,6 +1244,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		return r
 	}
 	r.Script = planView(c, *plan)
+	c.viewMeasurements(r.Script, p, *plan) // measureview.go
 	r.Script.RunMS = took.Milliseconds()
 	r.Script.Engines = maps.Clone(p.Engines)
 	chk := c.checkPlan(p, *plan)

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -39,7 +40,9 @@ type pointer struct {
 
 // parsePointer checks a JSON pointer against the bounds. Segments are
 // limited to letters, digits, "_" and "-" (so no pointer escapes are
-// needed); an all-digit segment indexes an array.
+// needed); an all-digit segment indexes an array. A segment that could only
+// be a bad array index is refused: "-" alone (RFC 6901's "past the end",
+// never a value), a negative number, or a number with a leading zero.
 func parsePointer(s string) (pointer, error) {
 	switch {
 	case !strings.HasPrefix(s, "/"):
@@ -60,8 +63,36 @@ func parsePointer(s string) (pointer, error) {
 				return pointer{}, fmt.Errorf("%q: segment %q may hold only letters, digits, _ and -", s, seg)
 			}
 		}
+		if badIndex(seg) {
+			return pointer{}, fmt.Errorf("%q: segment %q is not an array index (0, 1, 2, ...: no sign, no leading zero, not -)", s, seg)
+		}
 	}
 	return pointer{raw: s, segs: segs}, nil
+}
+
+// badIndex: seg is "-", or a number that is not a canonical array index
+// ("-1", "-0", "01").
+func badIndex(seg string) bool {
+	if seg == "-" {
+		return true
+	}
+	digits := strings.TrimPrefix(seg, "-")
+	if digits == "" || strings.TrimLeft(digits, "0123456789") != "" {
+		return false // not a number: an object key
+	}
+	return digits != seg || len(digits) > 1 && digits[0] == '0'
+}
+
+// index reads seg as an index into an array of n elements.
+func index(seg string, n int) (int, bool) {
+	if seg == "" || seg[0] < '0' || seg[0] > '9' || len(seg) > 1 && seg[0] == '0' {
+		return 0, false
+	}
+	i, err := strconv.Atoi(seg)
+	if err != nil || i < 0 || i >= n {
+		return 0, false
+	}
+	return i, true
 }
 
 // LastObject decodes the JSON object that follows the last occurrence of

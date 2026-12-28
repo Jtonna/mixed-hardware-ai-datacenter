@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -138,8 +137,8 @@ func (u *Usage) Read(tail []byte) Figures {
 			case map[string]any:
 				v = x[seg]
 			case []any:
-				i, err := strconv.Atoi(seg)
-				if err != nil || i >= len(x) {
+				i, ok := index(seg, len(x))
+				if !ok {
 					return 0, false
 				}
 				v = x[i]

@@ -9,11 +9,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -371,14 +374,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 				res.Status = http.StatusOK
 			}
 		}
-		if o.Usage != nil {
-			f := o.Usage.Read(tail.bytes())
-			res.InputTokens, res.OutputTokens, res.TokensPerSecond = f.TokensIn, f.TokensOut, f.DecodeTPS
-			res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = f.TokensReused, f.PrefillMS, f.DecodeMS, f.PrefillTPS
-		} else {
-			res.InputTokens, res.OutputTokens, res.TokensPerSecond = extractUsage(tail.bytes())
-			res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = extractTimings(tail.bytes())
-		}
+		readFigures(&res, o.Usage, tail.bytes())
 		res.Stream = body != nil && body.sse
 		res.Stalled = body != nil && body.stalled.Load()
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
@@ -386,6 +382,47 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	rp.ServeHTTP(sw, r)
 	return res
 }
+
+// figuresPanicHook, when set (tests), runs where the figures are read.
+var figuresPanicHook func()
+
+// readFigures fills res's request-log figures from the end of the
+// response: through the plan's usage mapping, or the built-in readers. A
+// panic while reading them (a bug: the readers are meant never to panic)
+// must not end a live request that has already been answered: it is
+// logged and the figures stay unread (-1). In a test binary it crashes the
+// binary instead (from a goroutine of its own, which net/http cannot
+// recover), so the bug fails the tests instead of hiding.
+func readFigures(res *Result, u *wiremap.Usage, tail []byte) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			if inTestBinary() {
+				msg := fmt.Sprintf("proxy: reading the request-log figures panicked: %v\n%s", rec, debug.Stack())
+				done := make(chan struct{})
+				go func() { defer close(done); panic(msg) }()
+				<-done
+			}
+			log.Printf("proxy: reading the request-log figures failed, left unread: %v", rec)
+			res.InputTokens, res.OutputTokens, res.TokensPerSecond = -1, -1, -1
+			res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = -1, -1, -1, -1
+		}
+	}()
+	if figuresPanicHook != nil {
+		figuresPanicHook()
+	}
+	if u != nil {
+		f := u.Read(tail)
+		res.InputTokens, res.OutputTokens, res.TokensPerSecond = f.TokensIn, f.TokensOut, f.DecodeTPS
+		res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = f.TokensReused, f.PrefillMS, f.DecodeMS, f.PrefillTPS
+		return
+	}
+	res.InputTokens, res.OutputTokens, res.TokensPerSecond = extractUsage(tail)
+	res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = extractTimings(tail)
+}
+
+// inTestBinary: running under go test (its flags are registered). A var so
+// the test of the live path can turn it off.
+var inTestBinary = func() bool { return flag.Lookup("test.v") != nil }
 
 // statusWriter records the status code and passes Flush and Unwrap through
 // (the reverse proxy flushes through http.ResponseController).

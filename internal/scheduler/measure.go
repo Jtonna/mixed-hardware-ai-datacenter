@@ -171,13 +171,15 @@ func (c *schedCore) putMeasure(r measure.Row) {
 	c.changed = true
 }
 
-// staleScriptPlan makes e's plan old: the next pass runs the script again
-// (scriptPlan) and keeps the old plan until the new one comes.
+// staleScriptPlan makes e's plan stale: the next pass runs the script
+// again (scriptPlan), and the old plan is not used meanwhile, neither to
+// place nor to start on a claim (scriptStartOnClaim): its needs were made
+// from the figures before the change.
 func (c *schedCore) staleScriptPlan(e *entry, id measure.ID) {
-	if e.script.at.IsZero() {
+	if e.script.stale {
 		return
 	}
-	e.script.at = time.Time{}
+	e.script.at, e.script.stale = time.Time{}, true
 	c.log.Info("a measurement the script plan read has changed; planning again", "profile", e.prof.Name, "row", id.String())
 }
 

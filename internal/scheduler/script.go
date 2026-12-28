@@ -148,6 +148,10 @@ type scriptRun struct {
 	at      time.Time // when the result came
 	took    time.Duration
 	reads   measureReads // the measurements the run read (measure.go)
+	// stale: a measurement the plan read has changed since (measure.go
+	// staleScriptPlan). A stale plan is never used: not to place, not to
+	// start on a claim; the entry waits for the new run.
+	stale bool
 }
 
 // scriptInst is what a script instance runs.
@@ -612,11 +616,13 @@ func anyEnvRef(re *regexp.Regexp, env map[string]string) bool {
 
 // scriptPlan returns e's plan. A waiting entry's plan older than
 // scriptReplan is run again (the facts it chose from may have changed); the
-// old plan is used until the new one comes. It reports false while there is
-// no plan yet (the first run is under way).
+// old plan is used until the new one comes, unless it is stale (a
+// measurement it read has changed: its needs may be too small). It reports
+// false while there is no plan to use (the first run, or the run after a
+// stale plan, is under way).
 func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 	r := e.script
-	have := r != nil && (r.plan != nil || r.err != nil)
+	have := r != nil && !r.stale && (r.plan != nil || r.err != nil)
 	if r != nil && (r.running || have && c.now.Sub(r.at) < scriptReplan) {
 		return r, have
 	}
@@ -638,7 +644,7 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 		return // the entry went (answered, cancelled) or ran again meanwhile
 	}
 	r := e.script
-	r.running, r.at, r.took, r.reads = false, c.now, ev.took, ev.reads
+	r.running, r.at, r.took, r.reads, r.stale = false, c.now, ev.took, ev.reads, false
 	c.checkMeasureReads(e) // measure.go: a row it read changed meanwhile
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
@@ -753,6 +759,10 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 	if r == nil || r.plan == nil {
 		c.dropClaim(e)
 		return false
+	}
+	if r.stale {
+		c.scriptPlan(e) // keep the claim; start from the new plan when it comes
+		return true
 	}
 	chk := c.checkPlan(e.prof, *r.plan)
 	if chk.refuse != nil || chk.wait != "" || !sameNodeSet(e.claim, chk.nodes()) {

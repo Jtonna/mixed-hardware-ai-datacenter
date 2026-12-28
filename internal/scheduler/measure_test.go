@@ -254,7 +254,7 @@ func TestMeasure_RowChangedDuringTheRun(t *testing.T) {
 	delete(sv.facts, "a")
 	h.c.putMeasure(measure.Row{ID: measuredID, PeakMiB: 5000}) // after the snapshot was taken
 	h.step(h.runScript(run))
-	if e := h.c.entries["s"]; e == nil || !e.script.at.IsZero() {
+	if e := h.c.entries["s"]; e == nil || !e.script.stale {
 		t.Fatal("the plan of a stale read is not old")
 	}
 }

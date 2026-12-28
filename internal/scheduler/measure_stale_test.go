@@ -1,0 +1,69 @@
+package scheduler
+
+import (
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
+)
+
+// A plan made stale by a changed measurement is never used: not to place
+// on free nodes, not to start on a claim. The load waits for the new run,
+// whose need holds the change (here a kill at 4000: 4400).
+
+var killAt4000 = measure.Row{ID: measuredID, Kills: []measure.Kill{{Reason: "oom_kill", At: time.Unix(1, 0), Need: measure.Need{DeviceMiB: 4000}}}}
+
+func TestMeasure_StalePlanDoesNotPlace(t *testing.T) {
+	h, sv := measureHarnessView(t)
+	h.holdScripts = true
+	h.request("s")
+	facts := sv.facts["a"]
+	delete(sv.facts, "a") // no room on a yet: the entry waits with its plan
+	h.step(h.runScript(h.heldScripts[0]))
+	h.c.putMeasure(killAt4000)
+	sv.facts["a"] = facts // room appears
+	h.step(evTick{})
+	if len(h.generics) != 0 {
+		t.Fatalf("launched from the stale plan, expecting %d MiB", h.lastGeneric().Spec.ExpectMiB)
+	}
+	if runHeld(h, 1) != 1 {
+		t.Fatal("no new run")
+	}
+	h.step(evTick{})
+	if n := h.lastGeneric().Spec.ExpectMiB; n != 4400 {
+		t.Fatalf("expects %d MiB, want 4400", n)
+	}
+}
+
+// The claim path: s claims a and evicts big; while big stops, the row s's
+// plan read changes (the reviewer's case: an evicted profile of the same
+// key writes its peak). s keeps the claim and starts from the new plan.
+func TestMeasure_StalePlanDoesNotStartOnAClaim(t *testing.T) {
+	h, _ := measureHarnessView(t)
+	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"a"}, ptrDur(0) })
+	h.cfg.Defaults.MinHold = 0
+	h.release(h.llamaUp("big", "a"))
+	h.holdScripts = true
+	h.request("s")
+	h.step(h.runScript(h.heldScripts[0]))
+	e := h.c.entries["s"]
+	if e == nil || !e.claimed() {
+		t.Fatalf("s did not claim a: %+v", e)
+	}
+	h.c.putMeasure(killAt4000)
+	h.settleAll()
+	if len(h.generics) != 0 {
+		t.Fatalf("started on the claim from the stale plan, expecting %d MiB", h.lastGeneric().Spec.ExpectMiB)
+	}
+	if e := h.c.entries["s"]; e == nil || !e.claimed() {
+		t.Fatal("the claim was dropped while the new plan was made")
+	}
+	if runHeld(h, 1) != 1 {
+		t.Fatal("no new run")
+	}
+	h.settleAll()
+	if n := h.lastGeneric().Spec.ExpectMiB; n != 4400 {
+		t.Fatalf("expects %d MiB, want 4400", n)
+	}
+}

@@ -12,7 +12,8 @@
 #
 # <release folder> is programs/<release>: release.json and one folder per
 # platform, each with its SHA256SUMS. The package gets:
-#   - engine "llama", build = release.json builds.llama;
+#   - engine "llama", build = release.json builds.llama, or with --build the
+#     name of a library release (below);
 #   - one platform per platform release.json names, under the same key (the
 #     key an agent is given at registration: release.ChoosePlatform), holding
 #     the llama-server, rpc-server and shared libraries (*.so*) that the
@@ -25,7 +26,28 @@
 # the copy and in the written engine.json. llama-server and rpc-server of
 # every platform, and the two optional files, must carry the build's commit.
 #
+# One run packs every platform release.json names (or the --platform ones),
+# the scheduler-machine platform (--scheduler-server) and the tools
+# (--fit-params) together: a build that should never take a merge later gets
+# them all here, in its first import.
+#
+# A library release: the same llama programs with a newer lib/llama.star get
+# a build name of their own, because a stored build's lib never changes (a
+# merge refuses another lib; an import under an existing name is refused).
+# Cut it from `git archive <commit>` of the commit whose library it carries:
+#   git archive <commit> deploy/scripts/release/llama-engine-package.sh \
+#       examples/engines/llama/lib/llama.star | tar -x -C <dir>
+#   <dir>/deploy/scripts/release/llama-engine-package.sh \
+#       --build <builds.llama>-lib<first 7 of commit> [options] <release folder> <archive>
+# The name must be release.json's builds.llama, "-lib" and 7 to 40 lower-case
+# hex digits, and must pass the engine store's name rule
+# (internal/enginestore/types.go nameRe, at most 64 characters), so a package
+# can never claim llama programs it does not hold. Every check below runs as
+# without --build: the programs must carry builds.llama's commit.
+#
 # options:
+#   --build NAME               the package's build name: <builds.llama>-lib<7-40 hex>
+#                              (default: builds.llama)
 #   --platform NAME            package only this platform (repeat; default: all)
 #   --fit-params FILE          the scheduler image's llama-fit-params
 #   --tools-platform NAME      the scheduler machine's tools platform
@@ -39,6 +61,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage: llama-engine-package.sh [options] <release folder> <archive>
+  --build NAME               build name <builds.llama>-lib<7-40 hex> (default: builds.llama)
   --platform NAME            package only this platform (repeat; default: all)
   --fit-params FILE          the scheduler image's llama-fit-params
   --tools-platform NAME      the scheduler machine's tools platform (default linux-x86_64)
@@ -50,9 +73,10 @@ EOF
 }
 die() { echo "$*: stop" >&2; exit 1; }
 
-PLATFORMS=(); FIT=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler
+PLATFORMS=(); FIT=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=
 while [ $# -gt 0 ]; do
   case $1 in
+    --build) NAME=${2:?--build needs a name}; shift 2 ;;
     --platform) PLATFORMS+=("${2:?--platform needs a name}"); shift 2 ;;
     --fit-params) FIT=${2:?--fit-params needs a file}; shift 2 ;;
     --tools-platform) TOOLS_PLATFORM=${2:?--tools-platform needs a name}; shift 2 ;;
@@ -80,6 +104,8 @@ LIB=$(cd -- "$(dirname -- "$0")/../../.." && pwd)/examples/engines/llama/lib/lla
 [ -f "$LIB" ] || die "no $LIB"
 [ -f "$REL/release.json" ] || die "no $REL/release.json"
 
+# The engine store's own name rule (internal/enginestore/types.go:88 nameRe),
+# plus the two folder names a build cannot take.
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] && [ "$1" != lib ] && [ "$1" != tools ]; }
 sha_of() { sha256sum -- "$1" | awk '{print $1}'; }
 
@@ -87,6 +113,18 @@ BUILD=$(jq -r '.builds.llama // empty' "$REL/release.json")
 [ -n "$BUILD" ] || die "$REL/release.json has no builds.llama"
 valid_name "$BUILD" || die "builds.llama '$BUILD' is not a valid package build name"
 COMMIT=${BUILD:0:9}
+# PKG_BUILD is the package's name; BUILD stays the llama build its programs
+# must carry.
+PKG_BUILD=$BUILD
+if [ -n "$NAME" ]; then
+  case $NAME in
+    "$BUILD"-lib*) suffix=${NAME#"$BUILD"-lib} ;;
+    *) die "--build $NAME does not start with this release's llama build $BUILD followed by -lib" ;;
+  esac
+  [[ $suffix =~ ^[0-9a-f]{7,40}$ ]] || die "--build $NAME: after $BUILD-lib must come 7 to 40 lower-case hex digits (the library's commit)"
+  valid_name "$NAME" || die "--build $NAME is not a valid package build name (the engine store's rule: [a-z0-9][a-z0-9._-]{0,63}, at most 64 characters)"
+  PKG_BUILD=$NAME
+fi
 
 mapfile -t ALL < <(jq -r '.platforms // {} | keys[]' "$REL/release.json")
 [ ${#ALL[@]} -gt 0 ] || die "$REL/release.json names no platforms"
@@ -111,8 +149,8 @@ carries_build() { grep -a -q -F -- "$COMMIT" "$1" || die "$1 does not carry llam
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/llama-engine-package.XXXXXX")
 if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then die "no work folder"; fi
 trap 'rm -rf -- "$WORK"' EXIT
-PKG=$WORK/llama-$BUILD
-date -u +"start %FT%TZ llama build $BUILD from $REL"
+PKG=$WORK/llama-$PKG_BUILD
+date -u +"start %FT%TZ llama build $BUILD from $REL, package build $PKG_BUILD"
 
 # expected[<platform>/<file>] = sha256 the package must hold
 declare -A EXPECTED
@@ -156,7 +194,7 @@ fi
 mkdir -p -- "$PKG/lib"
 cp -- "$LIB" "$PKG/lib/llama.star"
 
-"$LLMS" engine manifest "$PKG" --engine llama --build "$BUILD" \
+"$LLMS" engine manifest "$PKG" --engine llama --build "$PKG_BUILD" \
   --exec llama-server --exec rpc-server --exec llama-fit-params --exec '*.so*'
 
 # The manifest must list exactly the expected files with the expected sums.
@@ -167,7 +205,8 @@ want=$(for k in "${!EXPECTED[@]}"; do echo "$k ${EXPECTED[$k]}"; done | sort)
 [ "$listed" = "$want" ] || die "engine.json does not list the expected files:
 $(diff <(echo "$want") <(echo "$listed") || true)"
 [ "$(jq -r '.lib[0].sha256' "$PKG/engine.json")" = "$(sha_of "$LIB")" ] || die "engine.json lib/llama.star differs from $LIB"
+[ "$(jq -r '.build' "$PKG/engine.json")" = "$PKG_BUILD" ] || die "engine.json names build $(jq -r '.build' "$PKG/engine.json"), not $PKG_BUILD"
 
 "$LLMS" engine pack "$PKG" -o "$OUT"
-date -u +"packed %FT%TZ $OUT (llama/$BUILD, sha256 $(sha_of "$OUT"))"
-echo "next: llm-scheduler engine import $OUT --comment 'llama $BUILD'   (never activates)"
+date -u +"packed %FT%TZ $OUT (llama/$PKG_BUILD, sha256 $(sha_of "$OUT"))"
+echo "next: llm-scheduler engine import $OUT --comment 'llama $PKG_BUILD'   (never activates)"

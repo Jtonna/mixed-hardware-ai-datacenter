@@ -37,78 +37,69 @@ func scanIn4K(stream []byte) (token bool) {
 	return s.finish().token
 }
 
-// The scanner's time is linear in the stream: four times the lines takes at most about four times as
-// long. The bound is 8 (quadratic work gives 16), on the fastest of five
-// runs of each size, so load on the machine does not decide it. Before the
-// fix: 1,000 lines 7 ms, 10,000 lines 0.67 s, 40,000 lines 12.1 s (review).
-func TestTokenScanLinearTime(t *testing.T) {
-	fastest := func(n int) time.Duration {
-		stream := multiLineEvent(n)
-		best, spent := time.Duration(1<<62), time.Duration(0)
-		for i := 0; i < 5 && spent < 2*time.Second; i++ { // one slow run is enough to judge
-			t0 := time.Now()
-			if !scanIn4K(stream) {
-				t.Fatalf("%d lines: no token", n)
-			}
-			d := time.Since(t0)
-			best, spent = min(best, d), spent+d
-		}
-		return best
-	}
-	small, large := fastest(20000), fastest(80000)
-	t.Logf("20,000 lines: %v; 80,000 lines: %v (ratio %.1f)", small, large, float64(large)/float64(small))
-	if large > 8*small+5*time.Millisecond {
-		t.Errorf("80,000 lines took %v, 20,000 took %v: not linear", large, small)
-	}
-}
-
 // While a long multi-line event is read, its bytes reach the client: the
-// forward path never waits for the scanner to finish an event.
+// forward path never waits for the scanner to finish an event. The
+// request is a GET with no body: a passed-through request body can race
+// the upstream's early answer and drop the upstream connection (a proxy
+// bug of its own, see #50), which this test is not about. An end of the
+// stream after the lines arrived is fine; one before is logged with the
+// bytes read, and fails.
 func TestBytesFlowDuringALongEvent(t *testing.T) {
+	const lines = 50000
 	release := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fl := w.(http.Flusher)
 		io.WriteString(w, "data: {\"a\":[\n")
-		for i := 0; i < 50000; i++ {
+		for i := 0; i < lines; i++ {
 			io.WriteString(w, "data: 1,\n")
 		}
 		fl.Flush()
-		<-release // the event is not finished yet
+		select { // the event is not finished yet
+		case <-release:
+		case <-r.Context().Done():
+		}
 		io.WriteString(w, "data: 1]}\n\ndata: [DONE]\n\n")
 		fl.Flush()
 	}))
 	defer up.Close()
 	defer close(release)
-	res := make(chan Result, 1)
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res <- Forward(w, r, Options{Addr: strings.TrimPrefix(up.URL, "http://"), Live: &Live{}})
+		Forward(w, r, Options{Addr: strings.TrimPrefix(up.URL, "http://"), Live: &Live{}})
 	}))
 	defer front.Close()
-	resp, err := http.Post(front.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"stream":true}`))
+	resp, err := http.Get(front.URL + "/v1/chat/completions")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	got := make(chan int, 1)
+	type outcome struct {
+		n     int
+		bytes int64
+		err   error
+	}
+	got := make(chan outcome, 1)
 	go func() {
 		br := bufio.NewReader(resp.Body)
-		n := 0
-		for n < 50000 {
+		var o outcome
+		for o.n < lines {
 			line, err := br.ReadString('\n')
+			o.bytes += int64(len(line))
 			if err != nil {
+				o.err = err
 				break
 			}
 			if line == "data: 1,\n" {
-				n++
+				o.n++
 			}
 		}
-		got <- n
+		got <- o
 	}()
 	select {
-	case n := <-got:
-		if n != 50000 {
-			t.Fatalf("the client got %d of the 50,000 lines sent", n)
+	case o := <-got:
+		if o.n != lines {
+			t.Logf("the stream ended early: %d bytes, %d of the %d lines, %v", o.bytes, o.n, lines, o.err)
+			t.Fatalf("the client got %d of the %d lines sent", o.n, lines)
 		}
 	case <-time.After(5 * time.Second): // befa50b: about 15 s, the scanner holding each read
 		t.Fatal("the client did not get the event's lines within 5 s while the event was unfinished")

@@ -20,9 +20,9 @@ func TestFirstTokenReleaseNamed(t *testing.T) {
 	}
 	profiles, releases := read("script-profiles.md"), read("releases.md")
 	const entry = "First token is the first generated text"
-	// label is filled in by the release reviewer when the release is cut;
-	// until then the docs carry it exactly (PR #42 release review).
-	const label = "RELEASE-LABEL (DATE)"
+	// label is the release that carries the change, exactly as the docs
+	// name it in all three places (PR #42 release review, round 2).
+	const label = "v119.5 (2026-12-28)"
 	const mix = "Medians or charts over the request log across " + label + " mix first-byte and first-text figures."
 	i := strings.Index(profiles, "### First token")
 	if i < 0 {

@@ -107,6 +107,7 @@ If it does not, pick another unused id with `LLM_SCHEDULER_PROBE_UID` / `LLM_SCH
 - **A `kind: llama` profile hosted by the scheduler's machine.** The `server_bin` program, with the profile's `extra_args` (managed flags excluded) and other options, runs as a local child (`internal/scheduler/lifecycle.go:300`) when the placement uses the local node, or when the host falls back to "the scheduler's machine" (`host: server`, or no node can host: `internal/scheduler/hostauto.go:142`). When the local node is excluded or paused, the server counts as switched off and such loads are refused (`internal/scheduler/hostoff.go:23-41`, `:49-56`). Note that `serverOff` is false when the local node is not in the view at all (`hostoff.go:31`). With no tier matching the scheduler's machine, a server-hosted llama load is therefore not refused by this rule.
 - **The `server_bin` and `fit_params_bin` settings.** These are runtime settings, writable through `PATCH /api/config/settings` (`internal/api/config.go:41`), that need a restart (`internal/config/schema.go:91-92`, `:168`). At start-up, with membership agents, both programs are run on the scheduler's machine with `--version` to read their build (`cmd/llm-scheduler/agents.go:77`, `:82`; `internal/release/version.go:62-69`, which splits the setting on spaces into program and arguments). `fit_params_bin` is also run on every memory projection (`internal/scheduler/projection.go:205`). **No node exclusion stops this.** A keyless user who sets `server_bin` to a program of their choosing gets it run as root at the next restart of the scheduler, whatever the cause: a deploy, a crash, or an OOM restart.
 - **Probe**, sandboxed as described above.
+- **A script role on the scheduler's machine** ([below](#roles-on-the-schedulers-machine)). It runs as a child of the scheduler, as a `host: server` llama-server does, so as root in the container, with arguments and environment chosen by the script. Only engine builds named in an allowlist that the API cannot change run there (`LLM_SCHEDULER_LOCAL_ENGINE_BUILDS`, `LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE`, read at start). Of those, only builds whose files for the scheduler's platform were already in the store at start are allowed: a later import or merge into an allowed build does not widen the list. With the list empty (the default) nothing runs there this way. With a build in it, a keyless LAN user can run that build's programs as root at once, with arguments of their choosing. The reach is that of a command profile; the program is chosen from an operator-approved set. This path stands next to `server_bin` for the owner's open decision on running roles there as an unprivileged user (not done: it needs the real llama-server checked that way first).
 
 Configurations:
 
@@ -167,7 +168,7 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
        return plan([r], api = "images")
    ```
 2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
-3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a node is the scheduler's own machine, when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
+3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a role on the scheduler's own machine breaks its rules (see "Roles on the scheduler's machine"), when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
 4. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.
 5. The scheduler sends each node's agent a generic launch: the role's engine, build, runtime, program or image, arguments and environment (placeholders filled in by the agent), its health path, `expect_mib`/`expect_ram_mib` from the needs, `shm_mib` for a container, the plan's model files (or the role's own, `role(files=)`), and a new per-launch API key. The serving role's health path is its own `role(health=)`, else the plan's `health`. The instance is ready when the serving role's agent reports ready and the scheduler's own `GET` of that health path answers (both GETs send the launch's key as `Authorization: Bearer <key>`, so the health path may be one the engine guards; an agent checking a helper role's `health=` path sends that role's key the same way); it is failed (with backoff) after `ready_timeout_s` (the serving role's own `role(ready_timeout_s=)` when it has one).
 6. From then on the instance is like any other, over all its nodes: leases, eviction, `ttl`, drain, node loss, failure backoff and forced unloads apply to every role. `keep: "always"` is never unloaded by `ttl` (it can still be evicted or unloaded by hand).
@@ -214,7 +215,35 @@ A node runs at most one script instance at a time, even when a second plan's nee
 - The agent runs one launch at a time (one `/launch`; a second is refused `busy`), so two programs on one node would need a second agent launch slot, a change to the agent contract.
 - The scheduler's node bookkeeping has one holder per node (holds, claims, eviction, drain, node loss and the memory measurements that size the next load), as for llama and command profiles. Sharing a node would make every one of these per-instance.
 
-Lifting it for generic launches is therefore not a small change; it stays for this release.
+Lifting it for generic launches is therefore not a small change; it stays for this release. The one exception is the scheduler's own machine (next section), which takes many roles without device memory at once, as it hosts many `host: server` llama-servers today.
+
+## Roles on the scheduler's machine
+
+The serving role of a plan may run on the scheduler's own machine, as a `kind: llama` load's llama-server does with `host: server`. Take the node with `fleet.local()`, or name it. `fleet.nodes()` never lists it, and it is `None` when the scheduler cannot take roles. Its facts:
+
+- `local` is `True`;
+- `platform` is the scheduler's own key (`LLM_SCHEDULER_LOCAL_PLATFORM`, default `scheduler-<tools platform>`, for example `scheduler-linux-x86_64`). No node has that key, so a package's files for it run only there;
+- `engine_sets` are the allowed builds that have files for that key;
+- `free_ram_mib` is the machine's memory budget less what the loads hosted there may still take (`-1` when not read);
+- `free_device_mib` is `0`;
+- `capabilities` is `[generic_launch]`.
+
+A role there must:
+
+- be the plan's serving role, in a plan with at least one role on a node;
+- have runtime `program` (no container is ever started there, so no port is ever published);
+- have `needs.device_mib` 0;
+- come from an allowed build (see the threat model above).
+
+Anything else is refused with the reason. Such a role:
+
+- **takes no holder slot.** The machine is not in the instance's placement, any number of instances may have their serving role there at once, and a role on a node still holds that node;
+- **is fitted by the machine's memory**, the rule kind llama loads hosted there already follow. The budget is `MemAvailable − watchdog_floor_mib − headroom_mib` of the local tier. A new load fits when `Σ llama (TermMiB − taken) + Σ roles (ram_mib − RssAnon) + this ≤ budget`. A role whose resident memory cannot be read counts its whole `ram_mib`. Idle loads hosted there, llama or script, are unloaded first, longest idle first; otherwise the load waits. A role whose `ram_mib` is over `MemTotal − floor − headroom` is refused. An unknown reading checks nothing, as for llama;
+- **runs as the scheduler's child.** It uses the same launcher as llama children: the port comes from the same child range (5800-5999), it gets its own process group, and its output goes to `child_log_dir` and the central log store, keys masked. A clean shutdown stops it. The fatal path kills it. Nothing is adopted across a restart: in the container, children end with the scheduler;
+- **binds to 127.0.0.1** (`{bind}`), as the local llama-server does. Only the scheduler reaches it, and no inbound rule is needed: the machine still only connects out, to its roles on the nodes;
+- **gets its program as a verified file of the scheduler's own store**, never fetched. Placeholders are filled as an agent fills them. `{key}` is refused in args, since a command line is visible to every process there. `{keyfile}` is a mode-0600 file under `<data-dir>/local-launch/`, removed when the process ends and emptied at start. The health checks and every request send the key.
+
+The llama library's `server_args(prof, pl, cl)` gives the arguments and environment of llama-server hosted there. `examples/engines/llama/server_render_test.go` shows that the scheduler renders exactly the Go path's local child from them.
 
 A script profile cannot be loaded on chosen nodes (`POST /api/load` with `nodes`): its script chooses them; it may read a node name from `req.options`.
 
@@ -267,5 +296,8 @@ engine_settings:
 | `engine_settings.<engine>.<key>` | none | Values for an engine's scripts, read with `engine_settings("<engine>")` (above). |
 | `LLM_SCHEDULER_ENGINES_DIR` | `<data-dir>/engines` | The engine store. Opened before the scheduler starts. |
 | `LLM_SCHEDULER_TOOLS_PLATFORM` | this machine's, e.g. `linux-x86_64` | Which `tools/<platform>/` of a package `probe` runs. |
+| `LLM_SCHEDULER_LOCAL_PLATFORM` | `scheduler-<tools platform>` | The platform key of the programs that script roles on the scheduler's machine run. |
+| `LLM_SCHEDULER_LOCAL_ENGINE_BUILDS` | none | The engine builds (`engine/build`, comma or space separated) whose programs may run as script roles on the scheduler's machine. Read at start; only builds already in the store with files for the local platform count. Empty: none. |
+| `LLM_SCHEDULER_LOCAL_ENGINE_BUILDS_FILE` | none | A file with more entries, one per line, `#` comments. Unreadable or malformed: none is allowed. |
 | `LLM_SCHEDULER_ENGINE_IMPORT` | `on` | `off` turns `POST /api/engines/import`, `POST /api/engines/rescan` and `DELETE /api/engines/{engine}/{build}` off (403). Any other value is off. |
 | `LLM_SCHEDULER_ENGINE_IMPORT_MAX_BYTES`, `_MAX_FILES`, `_MAX_FILE_BYTES`, `_MIN_FREE_BYTES` | 16 GiB, 10,000, 8 GiB, 1 GiB | The limits of one import ([engine-packages.md](engine-packages.md#import)). |

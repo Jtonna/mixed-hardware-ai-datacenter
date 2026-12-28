@@ -101,6 +101,28 @@ func ParseLocalBuilds(text string) (map[enginestore.Ref]bool, error) {
 	return out, nil
 }
 
+// KeepPresent drops from Allowed every build that has no files for
+// Platform in the store now, and returns them ("engine/build"). Called once
+// at start: a build imported, or a platform merged into a build, later
+// (both are keyless API writes) is not allowed until the next start,
+// whatever the allowlist names. The files of a build's platform never
+// change once in the store, and every start checks them (ProgramPath).
+func (l *LocalLaunch) KeepPresent() []string {
+	var dropped []string
+	for r := range l.Allowed {
+		p, ok := enginestore.Package{}, false
+		if l.Engines != nil {
+			p, ok = l.Engines.Get(r)
+		}
+		if _, has := p.Platforms[l.Platform]; !ok || !has {
+			delete(l.Allowed, r)
+			dropped = append(dropped, r.Engine+"/"+r.Build)
+		}
+	}
+	sort.Strings(dropped)
+	return dropped
+}
+
 // Prepare makes KeyDir and removes what a previous run left in it.
 func (l *LocalLaunch) Prepare() error {
 	if l.KeyDir == "" {

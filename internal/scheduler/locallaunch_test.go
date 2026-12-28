@@ -222,3 +222,18 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 		t.Fatalf("key file still there after the exit: %v", err)
 	}
 }
+
+// Only builds with files for the scheduler's platform at start stay
+// allowed: a later import or merge does not widen the allowlist.
+func TestLocalLaunch_KeepPresent(t *testing.T) {
+	st := localStore(t)
+	l := &LocalLaunch{Engines: st, Platform: localTestPlatform, Allowed: map[enginestore.Ref]bool{
+		localRef: true, {Engine: "toy", Build: "later"}: true, {Engine: "llama", Build: "x"}: true}}
+	if got := l.KeepPresent(); !slices.Equal(got, []string{"llama/x", "toy/later"}) || len(l.Allowed) != 1 || !l.Allowed[localRef] {
+		t.Fatalf("dropped %v, kept %v", got, l.Allowed)
+	}
+	l2 := &LocalLaunch{Engines: st, Platform: "scheduler-other", Allowed: map[enginestore.Ref]bool{localRef: true}}
+	if got := l2.KeepPresent(); !slices.Equal(got, []string{"toy/l1"}) || len(l2.Allowed) != 0 {
+		t.Fatalf("other platform: dropped %v, kept %v", got, l2.Allowed)
+	}
+}

@@ -52,7 +52,11 @@ nothing reaches a node until a profile names the build. The exact
 runbook, and what this step (R0) leaves for later, is in
 [releases](../../../docs/releases.md) ("After a programs refresh: the llama
 engine package"). One later piece is the scheduler's own `llama-server` as a
-platform of its own, which waits for script roles on the scheduler's machine.
+platform of its own (`scheduler-<tools platform>`, the key script roles on
+the scheduler's machine run from; see
+[script profiles](../../../docs/script-profiles.md#roles-on-the-schedulers-machine)).
+Pack it with `--scheduler-server <file> --scheduler-platform
+scheduler-<tools platform>`.
 
 ### By hand (any build)
 

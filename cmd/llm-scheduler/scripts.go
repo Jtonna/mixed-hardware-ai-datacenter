@@ -151,6 +151,9 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		return l
 	}
 	l.Allowed = allowed
+	if dropped := l.KeepPresent(); len(dropped) > 0 {
+		log.Warn("allowlisted engine builds without files for this machine's platform in the store at start are not allowed until the next start", "platform", l.Platform, "builds", strings.Join(dropped, ", "))
+	}
 	var names []string
 	for r := range allowed {
 		names = append(names, r.Engine+"/"+r.Build)

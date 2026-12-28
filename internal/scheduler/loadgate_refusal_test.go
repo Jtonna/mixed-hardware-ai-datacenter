@@ -66,11 +66,10 @@ func TestLoadGate_RefusalIsNotAFailedLoad(t *testing.T) {
 	}
 }
 
-// Point 1: the gate is set once at the scheduler's start and is the same
-// for every node (Pool.LoadGate: the served release and the host
-// program's build). A node that is merely not ready yet is not the gate:
-// with the gate open, a request for a node held after its agent's restart
-// still waits, and loads when the node is ready.
+// Point 1: a node that is merely not ready yet is not the gate. With the
+// gate open, a request for a node held after its agent's restart waits,
+// the gate is never named as the reason, and the request loads when the
+// node is ready. (With the gate closed: TestLoadGate_ClosedGateWinsOverANodeNotReady.)
 func TestLoadGate_ANodeNotReadyStillWaits(t *testing.T) {
 	h := agentsHarness(t)
 	h.c.loadGate = func() error { return nil }
@@ -165,4 +164,14 @@ func TestLoadGate_WaitWhyWithAnInstanceIsNotTheGate(t *testing.T) {
 	if r, why := h.c.waitWhy(h.cfg.Profiles["m"]); r == ReasonSameBuild || strings.Contains(why, gateText) {
 		t.Fatalf("why %q %q", r, why)
 	}
+}
+
+// NIT-3: the gate is static, so with it closed a request is refused at
+// once even when its node is merely not ready yet: waiting for the node
+// cannot open the gate.
+func TestLoadGate_ClosedGateWinsOverANodeNotReady(t *testing.T) {
+	h := agentsHarness(t)
+	closeGate(h)
+	h.c.ns("a").agentHold = h.clk.Now().Add(30 * time.Second)
+	wantGateRefusal(t, h, h.request("m"), "m")
 }

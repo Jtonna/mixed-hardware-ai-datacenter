@@ -1,0 +1,325 @@
+// Package measure keeps what the scheduler measured about the processes of
+// script profiles, in the scheduler database, so that a profile script can
+// read it back (measured(key, node, engine)) and the figures survive a
+// restart.
+//
+// A row is keyed by the plan's measure key (chosen by the script, or
+// "profile:<name>"), the node, the engine and its build: what one process
+// of that engine build took on that node. It holds the need the role
+// stated, the highest memory the node gave up for it after it was ready,
+// what the script's log reducer made of its load log, and the last memory
+// kills. The package stores and reads rows; it knows no engine and decides
+// nothing: the profile's script library decides what a figure means.
+package measure
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// Bounds of the store.
+const (
+	// MaxKills is how many kill events a row keeps (the newest).
+	MaxKills = 8
+	// MaxReducedBytes is the largest reducer result a row keeps, as JSON.
+	MaxReducedBytes = 16 << 10
+	// MaxRowsPerKey and MaxRows bound the table; past them the rows
+	// updated longest ago go first.
+	MaxRowsPerKey = 64
+	MaxRows       = 4096
+	// MaxAge: a row not updated for this long is dropped when the store
+	// opens.
+	MaxAge = 180 * 24 * time.Hour
+)
+
+// Schema is the version of the row document this build writes and reads.
+// A row of another version is skipped (and replaced by the next write).
+const Schema = 1
+
+// DB is what the store needs from the scheduler database (bench.Store).
+type DB interface {
+	DB() *sql.DB
+	Write(fn func(*sql.Tx) error) error
+}
+
+// ID names one row.
+type ID struct {
+	Key    string `json:"key"`
+	Node   string `json:"node"`
+	Engine string `json:"engine"`
+	Build  string `json:"build"`
+}
+
+func (id ID) String() string { return id.Key + "|" + id.Node + "|" + id.Engine + "/" + id.Build }
+
+// Need is a memory need in MiB.
+type Need struct {
+	DeviceMiB int64 `json:"device_mib"`
+	RAMMiB    int64 `json:"ram_mib"`
+}
+
+// Kill is one memory kill of the row's process.
+type Kill struct {
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+	// Need is what the role stated when it was killed.
+	Need Need `json:"need"`
+}
+
+// Row is one stored measurement. Every field but ID is in the document.
+type Row struct {
+	ID `json:"-"`
+
+	Schema int `json:"schema"`
+	// Profile, Role and Serves say which process measured it last;
+	// NodeKind is the node's kind then (for the plan's known peak).
+	Profile  string `json:"profile"`
+	Role     string `json:"role"`
+	Serves   bool   `json:"serves"`
+	NodeKind string `json:"node_kind,omitempty"`
+
+	// Need is what the role stated at its last ready load; Loads counts
+	// the loads of this row that became ready.
+	Need    Need      `json:"need"`
+	Loads   int       `json:"loads"`
+	ReadyAt time.Time `json:"ready_at,omitzero"`
+
+	// PeakMiB is the most the node gave up for the process after it was
+	// ready, over every cycle of this row; LastPeakMiB the last cycle's.
+	PeakMiB     int       `json:"peak_mib,omitempty"`
+	LastPeakMiB int       `json:"last_peak_mib,omitempty"`
+	PeakAt      time.Time `json:"peak_at,omitzero"`
+
+	// Reduced is the last result of the script's log reducer (a JSON
+	// object), ReduceError the last failure (the result before it stays).
+	// Lines and LinesDropped are the log lines the filter kept and dropped
+	// for the last reduction.
+	Reduced      json.RawMessage `json:"reduced,omitempty"`
+	ReducedAt    time.Time       `json:"reduced_at,omitzero"`
+	ReduceError  string          `json:"reduce_error,omitempty"`
+	Lines        int             `json:"lines,omitempty"`
+	LinesDropped int             `json:"lines_dropped,omitempty"`
+
+	// Kills are the newest memory kills, oldest first (at most MaxKills).
+	Kills []Kill `json:"kills,omitempty"`
+
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AddKill appends k, keeping the newest MaxKills.
+func (r *Row) AddKill(k Kill) {
+	r.Kills = append(append([]Kill(nil), r.Kills...), k)
+	if n := len(r.Kills) - MaxKills; n > 0 {
+		r.Kills = r.Kills[n:]
+	}
+}
+
+// ScriptDoc is the row as a profile script reads it: a JSON object whose
+// keys keep this order, times as RFC 3339 strings ("" when not set).
+func (r Row) ScriptDoc() []byte {
+	type kill struct {
+		Reason    string `json:"reason"`
+		At        string `json:"at"`
+		DeviceMiB int64  `json:"device_mib"`
+		RAMMiB    int64  `json:"ram_mib"`
+	}
+	kills := make([]kill, 0, len(r.Kills))
+	for _, k := range r.Kills {
+		kills = append(kills, kill{Reason: k.Reason, At: stamp(k.At), DeviceMiB: k.Need.DeviceMiB, RAMMiB: k.Need.RAMMiB})
+	}
+	reduced := r.Reduced
+	if len(reduced) == 0 {
+		reduced = json.RawMessage(`{}`)
+	}
+	doc := struct {
+		Key          string          `json:"key"`
+		Node         string          `json:"node"`
+		Engine       string          `json:"engine"`
+		Build        string          `json:"build"`
+		Profile      string          `json:"profile"`
+		Role         string          `json:"role"`
+		Need         Need            `json:"need"`
+		Loads        int             `json:"loads"`
+		ReadyAt      string          `json:"ready_at"`
+		PeakMiB      int             `json:"peak_mib"`
+		LastPeakMiB  int             `json:"last_peak_mib"`
+		PeakAt       string          `json:"peak_at"`
+		Reduced      json.RawMessage `json:"reduced"`
+		ReducedAt    string          `json:"reduced_at"`
+		ReduceError  string          `json:"reduce_error"`
+		Lines        int             `json:"lines"`
+		LinesDropped int             `json:"lines_dropped"`
+		Kills        []kill          `json:"kills"`
+	}{r.Key, r.Node, r.Engine, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
+		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills}
+	b, err := json.Marshal(doc)
+	if err != nil { // only a Reduced that is not JSON, which Put refuses
+		return []byte(`{}`)
+	}
+	return b
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// Skipped is a stored row that could not be used, and why.
+type Skipped struct {
+	ID     ID
+	Reason string
+}
+
+var migrations = []func(*sql.Tx) error{
+	func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+CREATE TABLE script_measurements (
+  key        TEXT NOT NULL,
+  node       TEXT NOT NULL,
+  engine     TEXT NOT NULL,
+  build      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  doc        TEXT NOT NULL,
+  PRIMARY KEY (key, node, engine, build)
+);
+CREATE INDEX script_measurements_updated ON script_measurements (updated_at);
+`)
+		return err
+	},
+}
+
+// Store keeps the rows in the scheduler database.
+type Store struct {
+	db  DB
+	now func() time.Time
+	// perKey and total are MaxRowsPerKey and MaxRows (smaller in tests).
+	perKey, total int
+}
+
+// Open applies the migrations (ledger script_measure_migrations) and drops the
+// rows not updated within MaxAge.
+func Open(db DB) (*Store, error) {
+	s := &Store{db: db, now: time.Now, perKey: MaxRowsPerKey, total: MaxRows}
+	err := db.Write(func(tx *sql.Tx) error {
+		if err := migrate(tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM script_measurements WHERE updated_at < ?`, s.now().Add(-MaxAge).UnixMilli())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func migrate(tx *sql.Tx) error {
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS script_measure_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	var have int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM script_measure_migrations`).Scan(&have); err != nil {
+		return err
+	}
+	if have > len(migrations) {
+		return fmt.Errorf("the measurement table is at version %d but this build knows %d", have, len(migrations))
+	}
+	for i := have; i < len(migrations); i++ {
+		if err := migrations[i](tx); err != nil {
+			return fmt.Errorf("measurement migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO script_measure_migrations (version, applied_at) VALUES (?,?)`, i+1, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Check says why r cannot be stored, or nil.
+func Check(r Row) error {
+	switch {
+	case r.Key == "" || r.Node == "" || r.Engine == "" || r.Build == "":
+		return fmt.Errorf("measurement %s: key, node, engine and build are required", r.ID)
+	case len(r.Reduced) > MaxReducedBytes:
+		return fmt.Errorf("measurement %s: the reduced result is %d bytes, more than %d", r.ID, len(r.Reduced), MaxReducedBytes)
+	case len(r.Reduced) > 0 && !json.Valid(r.Reduced):
+		return fmt.Errorf("measurement %s: the reduced result is not JSON", r.ID)
+	case len(r.Kills) > MaxKills:
+		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
+	}
+	return nil
+}
+
+// Put stores r, replacing its row, then drops the oldest rows past
+// MaxRowsPerKey for its key and past MaxRows in all.
+func (s *Store) Put(r Row) error {
+	if err := Check(r); err != nil {
+		return err
+	}
+	r.Schema = Schema
+	if r.UpdatedAt.IsZero() {
+		r.UpdatedAt = s.now()
+	}
+	doc, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return s.db.Write(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO script_measurements (key, node, engine, build, updated_at, doc) VALUES (?,?,?,?,?,?)
+			ON CONFLICT(key, node, engine, build) DO UPDATE SET updated_at = excluded.updated_at, doc = excluded.doc`,
+			r.Key, r.Node, r.Engine, r.Build, r.UpdatedAt.UnixMilli(), string(doc)); err != nil {
+			return err
+		}
+		if err := s.prune(tx, `WHERE key = ?`, s.perKey, r.Key); err != nil {
+			return err
+		}
+		return s.prune(tx, ``, s.total)
+	})
+}
+
+// prune drops the rows of where (all rows when "") past the newest keep.
+// The count is read first, so a write below the bound deletes nothing.
+func (s *Store) prune(tx *sql.Tx, where string, keep int, args ...any) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM script_measurements `+where, args...).Scan(&n); err != nil || n <= keep {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM script_measurements WHERE rowid IN
+		(SELECT rowid FROM script_measurements `+where+` ORDER BY updated_at, rowid LIMIT ?)`, append(args, n-keep)...)
+	return err
+}
+
+// All returns every usable row, ordered by key, node, engine and build, and
+// the rows it skipped (left in place).
+func (s *Store) All() ([]Row, []Skipped, error) {
+	rows, err := s.db.DB().Query(`SELECT key, node, engine, build, doc FROM script_measurements ORDER BY key, node, engine, build`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var out []Row
+	var skipped []Skipped
+	for rows.Next() {
+		var id ID
+		var doc string
+		if err := rows.Scan(&id.Key, &id.Node, &id.Engine, &id.Build, &doc); err != nil {
+			return nil, nil, err
+		}
+		var r Row
+		switch err := json.Unmarshal([]byte(doc), &r); {
+		case err != nil:
+			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable: " + err.Error()})
+			continue
+		case r.Schema != Schema:
+			skipped = append(skipped, Skipped{ID: id, Reason: fmt.Sprintf("row version %d, this build reads %d", r.Schema, Schema)})
+			continue
+		}
+		r.ID = id
+		out = append(out, r)
+	}
+	return out, skipped, rows.Err()
+}

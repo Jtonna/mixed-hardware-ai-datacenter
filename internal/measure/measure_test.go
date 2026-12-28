@@ -1,0 +1,229 @@
+package measure
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+)
+
+func openDB(t *testing.T) *bench.Store {
+	t.Helper()
+	db, err := bench.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+func row(key, node string, at time.Time) Row {
+	return Row{ID: ID{Key: key, Node: node, Engine: "e", Build: "b1"}, Profile: "p", Role: "main", Serves: true,
+		Need: Need{DeviceMiB: 1000, RAMMiB: 200}, Loads: 1, ReadyAt: at, UpdatedAt: at}
+}
+
+// A row comes back as written, after the store is opened again.
+func TestStoreRoundTripAcrossOpen(t *testing.T) {
+	db := openDB(t)
+	st, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := row("k", "n1", t0)
+	r.PeakMiB, r.LastPeakMiB, r.PeakAt = 1300, 1250, t0.Add(time.Minute)
+	r.Reduced, r.ReducedAt, r.Lines = json.RawMessage(`{"total_mib":1234.5}`), t0, 7
+	r.AddKill(Kill{Reason: "oom_kill", At: t0, Need: Need{DeviceMiB: 900}})
+	st.now = func() time.Time { return t0.Add(time.Hour) }
+	if err := st.Put(r); err != nil {
+		t.Fatal(err)
+	}
+	st2, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st2.now = st.now
+	got, skipped, err := st2.All()
+	if err != nil || len(skipped) > 0 || len(got) != 1 {
+		t.Fatalf("all: %+v %+v %v", got, skipped, err)
+	}
+	g := got[0]
+	r.Schema = Schema
+	if g.ID != r.ID || g.PeakMiB != 1300 || string(g.Reduced) != `{"total_mib":1234.5}` || len(g.Kills) != 1 || !g.Kills[0].At.Equal(t0) ||
+		!g.UpdatedAt.Equal(t0) || g.Need != r.Need || g.Lines != 7 {
+		t.Fatalf("got %+v\nwant %+v", g, r)
+	}
+}
+
+// The script's view keeps a fixed key order and gives "" for unset times
+// and {} for no reducer result.
+func TestScriptDoc(t *testing.T) {
+	r := row("k", "n1", t0)
+	r.AddKill(Kill{Reason: "watchdog", At: t0, Need: Need{DeviceMiB: 900, RAMMiB: 10}})
+	got := string(r.ScriptDoc())
+	want := `{"key":"k","node":"n1","engine":"e","build":"b1","profile":"p","role":"main","need":{"device_mib":1000,"ram_mib":200},` +
+		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","reduced":{},"reduced_at":"",` +
+		`"reduce_error":"","lines":0,"lines_dropped":0,"kills":[{"reason":"watchdog","at":"2026-12-01T10:00:00Z","device_mib":900,"ram_mib":10}]}`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestAddKillKeepsTheNewest(t *testing.T) {
+	var r Row
+	for i := 0; i < MaxKills+3; i++ {
+		r.AddKill(Kill{Reason: fmt.Sprint(i)})
+	}
+	if len(r.Kills) != MaxKills || r.Kills[0].Reason != "3" || r.Kills[MaxKills-1].Reason != fmt.Sprint(MaxKills+2) {
+		t.Fatalf("%+v", r.Kills)
+	}
+}
+
+func TestPutRefusesBadRows(t *testing.T) {
+	st, err := Open(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]Row{
+		"no key":     {ID: ID{Node: "n", Engine: "e", Build: "b"}},
+		"not json":   {ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}, Reduced: json.RawMessage(`{`)},
+		"too large":  {ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}, Reduced: json.RawMessage(`"` + strings.Repeat("x", MaxReducedBytes) + `"`)},
+		"many kills": {ID: ID{Key: "k", Node: "n", Engine: "e", Build: "b"}, Kills: make([]Kill, MaxKills+1)},
+	} {
+		if err := st.Put(r); err == nil {
+			t.Errorf("%s: stored", name)
+		}
+	}
+}
+
+// Past MaxRowsPerKey a key loses its oldest rows; other keys keep theirs.
+func TestRowsPerKeyBound(t *testing.T) {
+	st, err := Open(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.perKey != MaxRowsPerKey || st.total != MaxRows {
+		t.Fatalf("bounds %d %d", st.perKey, st.total)
+	}
+	if err := st.Put(row("other", "n", t0)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < MaxRowsPerKey+5; i++ {
+		if err := st.Put(row("k", fmt.Sprintf("n%03d", i), t0.Add(time.Duration(i+1)*time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _, err := st.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := map[string]int{}
+	for _, r := range got {
+		n[r.Key]++
+		if r.Key == "k" && r.Node < "n005" {
+			t.Fatalf("old row %s kept", r.ID)
+		}
+	}
+	if n["k"] != MaxRowsPerKey || n["other"] != 1 {
+		t.Fatalf("rows %v", n)
+	}
+}
+
+// Past MaxRows in all, the rows updated longest ago go.
+func TestTotalRowsBound(t *testing.T) {
+	st, err := Open(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.total = 40 // MaxRows, scaled down: the rule is the same
+	for i := 0; i < st.total+10; i++ {
+		if err := st.Put(row(fmt.Sprintf("k%05d", i), "n", t0.Add(time.Duration(i)*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _, err := st.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != st.total || got[0].Key != "k00010" {
+		t.Fatalf("%d rows, first %s", len(got), got[0].Key)
+	}
+}
+
+// A row not updated within MaxAge is dropped when the store opens.
+func TestOldRowsDroppedAtOpen(t *testing.T) {
+	db := openDB(t)
+	st, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, r := range []Row{row("old", "n", now.Add(-MaxAge-time.Hour)), row("new", "n", now.Add(-MaxAge+time.Hour))} {
+		if err := st.Put(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st2, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := st2.All()
+	if err != nil || len(got) != 1 || got[0].Key != "new" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// A row of another version or that cannot be read is skipped, not fatal.
+func TestUnusableRowsAreSkipped(t *testing.T) {
+	db := openDB(t)
+	st, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Put(row("good", "n", t0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range []string{`{"schema":99}`, `not json`} {
+		if _, err := db.DB().Exec(`INSERT INTO script_measurements (key, node, engine, build, updated_at, doc) VALUES (?, 'n', 'e', 'b', 1, ?)`, doc, doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, skipped, err := st.All()
+	if err != nil || len(got) != 1 || len(skipped) != 2 {
+		t.Fatalf("got %+v skipped %+v err %v", got, skipped, err)
+	}
+}
+
+func TestFilter(t *testing.T) {
+	f := NewFilter([]*regexp.Regexp{regexp.MustCompile(`buffer size`), regexp.MustCompile(`^ready$`)})
+	f.Feed("x model buffer size = 1 MiB")
+	f.Feed("noise")
+	f.Feed("ready")
+	f.Feed(strings.Repeat("y", MaxLineBytes) + " buffer size") // the match is past the cut
+	long := "buffer size " + strings.Repeat("z", 2*MaxLineBytes)
+	f.Feed(long)
+	lines, dropped := f.Take()
+	if len(lines) != 3 || lines[1] != "ready" || len(lines[2]) != MaxLineBytes || dropped != 0 {
+		t.Fatalf("%q %d", lines, dropped)
+	}
+	f.Feed("after buffer size")
+	if l, d := f.Take(); len(l) != 0 || d != 0 {
+		t.Fatalf("fed after take: %q %d", l, d)
+	}
+}
+
+func TestFilterKeepsAtMostMaxLines(t *testing.T) {
+	f := NewFilter([]*regexp.Regexp{regexp.MustCompile(`.`)})
+	for i := 0; i < MaxLines+7; i++ {
+		f.Feed(fmt.Sprint(i))
+	}
+	lines, dropped := f.Take()
+	if len(lines) != MaxLines || dropped != 7 || lines[0] != "0" {
+		t.Fatalf("%d lines, %d dropped", len(lines), dropped)
+	}
+}

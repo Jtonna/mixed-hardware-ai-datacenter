@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -412,7 +413,11 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 				IncludeUsage bool `json:"include_usage"`
 			} `json:"stream_options"`
 		}
-		json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		json.Unmarshal(raw, &in)
+		// the body as it arrived, for a test that compares what the engine
+		// received (request defaults): base64 in a response header
+		w.Header().Set("X-Fake-Request-Body", base64.StdEncoding.EncodeToString(raw))
 		if in.DelayMS > 0 {
 			time.Sleep(time.Duration(min(in.DelayMS, 30000)) * time.Millisecond)
 		}

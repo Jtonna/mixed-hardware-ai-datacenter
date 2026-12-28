@@ -580,13 +580,15 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	benchRun := benchRunHeader(r.Header.Get("X-Bench-Run"))
 	p, alias, ok := s.resolveModel(ex.Model)
 	scripted := ok && p.Kind == core.KindScript // family.go: an engine-agnostic profile
-	// Live prompt figures (requests_live_timings): a benchmark's requests
-	// are left as sent, so it measures the server as a client sees it. A
-	// script profile's engine is not a llama server: its request gets its
-	// plan's request_defaults instead, once the lease says which instance
-	// serves it (below).
-	reportKeys := s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path)
-	if reportKeys && !scripted {
+	// Live prompt figures (requests_live_timings): the built-in rewrite of
+	// a kind: llama request. A benchmark's requests are left as sent, so it
+	// measures the server as a client sees it (01ab0131). A script
+	// profile's engine is not a llama server: its request gets its plan's
+	// request_defaults instead, whatever the setting, once the lease says
+	// which instance serves it (below); benchmark requests are left out of
+	// those too.
+	insertable := benchRun == "" && liveTimingsPath(r.URL.Path)
+	if s.conf().RequestsLiveTimings && insertable && !scripted {
 		ex.AddTimingsPerToken()
 	}
 	if !ok {
@@ -664,7 +666,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 			proxy.WriteError(w, http.StatusBadRequest, why, "invalid_request_error", "wrong_family", nil)
 			return
 		}
-		if reportKeys && lease.RequestDefaults != nil {
+		if insertable && lease.RequestDefaults != nil {
 			ex.ApplyDefaults(lease.RequestDefaults)
 		}
 	}

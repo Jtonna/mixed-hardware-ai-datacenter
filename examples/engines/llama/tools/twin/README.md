@@ -213,9 +213,8 @@ HMAC-SHA256 under the batch's salt:
   VK_*, LLAMA_*, OMP_*, MESA_*, RADV_*, NVIDIA_*, MALLOC_* among others,
   the script's header has the list), and an empty value;
 - even in clear, a name with key, token, secret, pass, auth or credential,
-  and a value with URL credentials (`scheme://user:pw@...`);
-- of a URL in a value shown in clear, its query and fragment (from the
-  `?` or `#` on: `?token=...`, a presigned `?X-Amz-Signature=...`);
+  and any value holding a URL (`://`: a token can sit in its user part,
+  query, fragment or path);
 - in argv, the value of a flag whose name has token, key, secret or pass
   (not `*-file`), and of `-hft`; any argument with URL credentials; the
   query and fragment of any other URL (`-mu`, `--model-url`).
@@ -373,7 +372,10 @@ on the scheduler's machine).
   with busybox alone (a PATH holding only busybox's applets, so its sh,
   awk and the rest are busybox's), and with mawk and with gawk as awk,
   each when installed. For busybox, set `TWIN_TEST_BUSYBOX` to a busybox
-  binary, or put one on PATH. (`busybox sh` alone would run the PATH's
+  binary, or put one on PATH. With `POTLUCK_GATE=1` a missing busybox,
+  mawk or gawk fails the tests instead of skipping that run; the
+  release's `deploy/scripts/release/twin-script-tests.sh` installs all
+  three and sets it. (`busybox sh` alone would run the PATH's
   awk, not busybox's: that is how a script busybox awk refuses passed
   before.)
 - The script runs over `/proc` fixtures shaped like a split launch. The

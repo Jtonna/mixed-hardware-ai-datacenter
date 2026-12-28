@@ -16,9 +16,8 @@
 #     MESA_*, RADV_*, NVIDIA_*, MALLOC_*), and an empty value;
 #   - even in clear, a name containing key, token, secret, pass, auth or
 #     credential (any case), and a value holding URL credentials
-#     (scheme://user:password@...); of a URL in a value in clear, its query
-#     and fragment (from the "?" or "#" on: ?token=..., a presigned
-#     ?X-Amz-Signature=...);
+#     (scheme://user:password@...) or any URL ("://": a token can sit in
+#     its query, its fragment or its path);
 #   - in argv, the value of a flag whose name contains token, key, secret
 #     or pass (not one ending in -file, which names a file), as the next
 #     argument or after "=", and -hft's; any argument holding URL
@@ -176,8 +175,7 @@ function flush(   eq, name, f) {
 	if (mode == "env") {
 		name = substr(plain, 1, eq - 1)
 		if (eq == 0 || eq == n) put(-1)
-		else if (!clear(name) || secretname(name) || urlcred(substr(plain, eq + 1))) put(eq)
-		else if (urlquery(plain) >= 0) put(urlquery(plain))
+		else if (!clear(name) || secretname(name) || index(substr(plain, eq + 1), "://")) put(eq)
 		else put(-1)
 	} else {
 		f = (eq > 0) ? substr(plain, 1, eq - 1) : plain

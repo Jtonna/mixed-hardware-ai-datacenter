@@ -120,15 +120,19 @@ func writeProc(t *testing.T, dir, sys, folder string, envOf func(string) []strin
 // installed. "busybox sh" alone is not busybox: ash runs the awk, od and
 // sha256sum on PATH (mawk and coreutils in the test image), which is how
 // a script that busybox awk refuses (release review SF1) passed. So the
-// busybox run gets a PATH of busybox's applets only.
+// busybox run gets a PATH of busybox's applets only. On a gate run
+// (POTLUCK_GATE=1) a missing busybox, mawk or gawk fails the test
+// (toolMissing): a release is never judged without every run.
 func shells(t *testing.T) [][]string {
 	if runtime.GOOS != "linux" {
 		t.Skip("capture-proc.sh reads /proc: Linux only")
 	}
+	gate := os.Getenv(gateEnv) == "1"
 	var out [][]string
+	var names []string
 	for _, s := range []string{"sh", "bash"} {
 		if p, err := exec.LookPath(s); err == nil {
-			out = append(out, []string{p})
+			out, names = append(out, []string{p}), append(names, s)
 		}
 	}
 	env, _ := exec.LookPath("env")
@@ -138,7 +142,7 @@ func shells(t *testing.T) [][]string {
 	}
 	switch {
 	case bb == "" || env == "":
-		t.Log("no busybox: set TWIN_TEST_BUSYBOX to run the script with busybox alone too")
+		toolMissing(t, gate, "no busybox: set TWIN_TEST_BUSYBOX to run the script with busybox alone too")
 	default:
 		dir := t.TempDir()
 		if b, err := exec.Command(bb, "--install", "-s", dir).CombinedOutput(); err != nil {
@@ -149,25 +153,65 @@ func shells(t *testing.T) [][]string {
 				t.Fatalf("busybox has no %s applet: %v", a, err)
 			}
 		}
-		out = append(out, []string{env, "PATH=" + dir, filepath.Join(dir, "sh")})
+		out, names = append(out, []string{env, "PATH=" + dir, filepath.Join(dir, "sh")}), append(names, "busybox alone")
 	}
 	// each awk by name, whichever the system's awk is
 	for _, awk := range []string{"mawk", "gawk"} {
 		bin, err := exec.LookPath(awk)
 		if err != nil || env == "" {
-			t.Logf("no %s: install it to run the script with %s as awk too", awk, awk)
+			toolMissing(t, gate, "no %s: install it to run the script with %s as awk too", awk, awk)
 			continue
 		}
 		dir := t.TempDir()
 		if err := os.Symlink(bin, filepath.Join(dir, "awk")); err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, []string{env, "PATH=" + dir + ":" + os.Getenv("PATH"), "sh"})
+		out, names = append(out, []string{env, "PATH=" + dir + ":" + os.Getenv("PATH"), "sh"}), append(names, "sh with "+awk)
 	}
 	if len(out) == 0 {
 		t.Skip("no shell")
 	}
+	t.Logf("capture-proc.sh runs %d ways: %s", len(out), strings.Join(names, ", "))
 	return out
+}
+
+// gateEnv marks a gate run: the release's tool tests set it
+// (deploy/scripts/release/twin-script-tests.sh).
+const gateEnv = "POTLUCK_GATE"
+
+// toolMissing reports a program the script tests need that is not
+// installed: a log line on a developer's run, a test failure on a gate run.
+func toolMissing(t testing.TB, gate bool, format string, args ...any) {
+	t.Helper()
+	if gate {
+		t.Errorf("%s=1: "+format, append([]any{gateEnv}, args...)...)
+		return
+	}
+	t.Logf(format, args...)
+}
+
+// TestToolMissingFailsOnAGateRun: the same missing program is a log line
+// on a normal run and a failure on a gate run.
+func TestToolMissingFailsOnAGateRun(t *testing.T) {
+	for _, gate := range []bool{false, true} {
+		r := &recordingTB{TB: t}
+		toolMissing(r, gate, "no %s", "gawk")
+		if failed := len(r.errors) > 0; failed != gate || len(r.errors)+len(r.logs) != 1 {
+			t.Errorf("gate %v: errors %q, logs %q", gate, r.errors, r.logs)
+		}
+	}
+}
+
+// recordingTB keeps what a helper reports instead of reporting it.
+type recordingTB struct {
+	testing.TB
+	errors, logs []string
+}
+
+func (r *recordingTB) Helper()                   {}
+func (r *recordingTB) Errorf(f string, a ...any) { r.errors = append(r.errors, fmt.Sprintf(f, a...)) }
+func (r *recordingTB) Logf(format string, a ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, a...))
 }
 
 // testSalt is the batch salt of the tests, with the bytes 0x36 and 0x5c

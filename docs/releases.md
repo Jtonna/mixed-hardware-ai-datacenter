@@ -2,6 +2,10 @@
 
 What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent (`potluck-agent`) brings, newest first. The wire details are in the [agent contract](agent-contract.md), the day-to-day steps in the [runbook](runbook.md).
 
+## Next agent release
+
+- **Engine set files shared with held files** (feat/agent-engine-set-dedupe, gap 17 of moving llama.cpp out of the scheduler core): an engine set file byte-identical (sha256, size, mode) to a release program or to a file of another held set is a hard link, not a second copy, and is not fetched. On a RAM-only node the llama engine set then costs only its files that differ from the release programs, instead of a second `rpc-server` and `llama-server` in RAM. The budget counts a shared file once and a file a release program also holds not at all. `--engine-set-dedupe off` turns it back without a new build (logged as `engine_set_dedupe` in the agent's start line). No wire, scheduler or programs change ([agent contract 6.17](agent-contract.md#617-generic-launches-any-engines-program-or-container-release-0113)).
+
 ## Next scheduler release
 
 - **First token is the first generated text** (feat/proxy-usage-mapping, issue #31): the request log's `first_token_at` is now when a stream's first data event carrying generated text arrived (content, reasoning, a tool call, a refusal, audio or an image, in the shapes [script profiles](script-profiles.md#first-token) lists), not its first byte. A comment keep-alive, a role-only or progress event no longer counts. What changes in stored and shown figures, for every profile kind, from this release on:

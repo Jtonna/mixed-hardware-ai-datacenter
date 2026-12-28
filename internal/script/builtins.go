@@ -438,8 +438,10 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	serves := false
 	var shmV starlark.Value = starlark.None
 	health := ""
+	var filesV, timeoutV starlark.Value = starlark.None, starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "node", &nodeV, "engine", &ev, "program?", &progV,
-		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV, "health?", &health); err != nil {
+		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV, "health?", &health,
+		"files?", &filesV, "ready_timeout_s?", &timeoutV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	var n *nodeValue
@@ -515,6 +517,19 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		ro.ShmMiB = shm
 	}
 	var err error
+	if ro.Files, err = r.roleFiles(name, filesV); err != nil {
+		return nil, err
+	}
+	if timeoutV != starlark.None {
+		t, err := toInt64("role "+name, "ready_timeout_s", timeoutV)
+		if err != nil {
+			return nil, err
+		}
+		if t <= 0 || t > maxReadyTimeoutS {
+			return nil, invalidf("role %s: ready_timeout_s must be between 1 and %d, got %d", name, maxReadyTimeoutS, t)
+		}
+		ro.ReadyTimeoutS = int(t)
+	}
 	if ro.Args, err = r.argList("role "+name, argv); err != nil {
 		return nil, err
 	}
@@ -551,6 +566,48 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		}
 	}
 	return newRole(ro), nil
+}
+
+// maxReadyTimeoutS bounds ready_timeout_s, of a plan and of a role.
+const maxReadyTimeoutS = 86400
+
+// roleFiles is role(files=...): None keeps the plan's files (nil); a list
+// of files.path() values or catalog paths is this role's own list, sorted
+// and without repeats ([] for none). Each file counts as one the script
+// named, so it is also in the plan's files.
+func (r *run) roleFiles(name string, v starlark.Value) ([]string, error) {
+	if v == starlark.None {
+		return nil, nil
+	}
+	it, ok := v.(starlark.Iterable)
+	if !ok || v.Type() == "string" || v.Type() == "dict" {
+		return nil, invalidf("role %s: files must be a list of files (files.path) or catalog paths, got %s", name, v.Type())
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	iter := it.Iterate()
+	defer iter.Done()
+	var x starlark.Value
+	for i := 0; iter.Next(&x); i++ {
+		var rel string
+		switch f := x.(type) {
+		case *fileValue:
+			rel = f.rel
+		case starlark.String:
+			rel = string(f)
+			if _, err := r.catalogFile(rel); err != nil {
+				return nil, invalidf("role %s: files[%d]: %v", name, i, err)
+			}
+		default:
+			return nil, invalidf("role %s: files[%d] is a %s, not a file (files.path) or a catalog path", name, i, x.Type())
+		}
+		if !seen[rel] {
+			seen[rel] = true
+			out = append(out, rel)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func mapValues(m map[string]string) []string {
@@ -659,6 +716,9 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 			env[k] = v
 		}
 		ro.Env = env
+		if ro.Files != nil {
+			ro.Files = append([]string{}, ro.Files...)
+		}
 		p.Roles = append(p.Roles, ro)
 	}
 	iter.Done()
@@ -682,8 +742,8 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	if err != nil {
 		return nil, err
 	}
-	if t <= 0 || t > 86400 {
-		return nil, invalidf("plan: ready_timeout_s must be between 1 and 86400, got %d", t)
+	if t <= 0 || t > maxReadyTimeoutS {
+		return nil, invalidf("plan: ready_timeout_s must be between 1 and %d, got %d", maxReadyTimeoutS, t)
 	}
 	p.ReadyTimeoutS = int(t)
 	if p.RequestDefaults, p.Usage, err = wireOptions(api, defaultsV, usageV); err != nil {

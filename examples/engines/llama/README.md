@@ -169,6 +169,7 @@ handles it.
     reader. The one exception is noted below.
   - `single.star`'s plans are unchanged from before it used the two, apart
     from the two themselves.
+- `draft_test.go`: profiles with speculative decoding (below).
 
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is
@@ -197,6 +198,36 @@ with `cache_n` above 0. The built-in reader takes `prompt_n` alone there,
 `USAGE` takes `prompt_n + cache_n`. llama-server never sends that shape;
 the test names it.
 
+## Draft models and MTP
+
+A `kind: llama` profile has no field for speculative decoding. It turns it
+on through `extra_args` only: a draft model (`-md`, `--spec-draft-model`,
+`-ngld`, `-cd`, `-devd`, ...) or the model's own multi-token prediction
+head (`--spec-type draft-mtp`, `--spec-draft-n-max`, `-ctkd`, `-ctvd`,
+...). The Go path has no launch logic of its own for these flags, and
+neither has the library:
+
+- They reach the command line byte for byte and in order, after the
+  managed flags, on the host on a node, on the scheduler's machine and in
+  the projection (there without the server-only flags). Workers get none
+  of them.
+- No managed flag takes them: the profile's `kv_quant` still gives one
+  `-ctk` and one `-ctv`, beside the draft's own `-ctkd` and `-ctvd`.
+- A profile that loads a separate draft model file gets no memory
+  projection, on both paths, with the same message.
+- `n_layer` (for `host_device_last`) is the model's
+  `<arch>.block_count`, MTP blocks included, as the scheduler reads it.
+
+`testdata/profiles.json` has profiles of these shapes (`mtp-*`,
+`draft-model-*`). `draft_test.go` checks the rules above on both paths,
+and the differential tests compare them like every other profile.
+
+What stays with the scheduler: the memory of the draft (the projection's
+draft figures, and the MTP draft context in the load log) is not computed
+by the library. A script copies the Go plan's need, as `single.star`
+does. A draft model file is not counted, checked or sent by the Go path
+either: the host reads it by the path in `extra_args`.
+
 ## How it differs from a `kind: llama` profile
 
 What the tests show to be identical is the rendered launch: on every node,
@@ -209,14 +240,10 @@ them. Around that launch, a script profile behaves differently:
   blocks the split: let the serving node reach the engine range of the
   other nodes. `rpc-server` has no authentication, so keep that range
   reachable from the serving node only.
-- **The model file goes to every role.** Each worker's agent must be able
-  to read the model, and a node whose model source is `push` refuses the
-  role. A `kind: llama` worker needs no model file unless
-  `worker_model_dir` is on.
 - **No load handling yet.** There is no reading of llama-server's load log
   (no load progress, no learned memory figures), no slot context check,
-  and one `ready_timeout_s` for the whole load in place of load timeouts
-  sized by each node's link speed.
+  and fixed ready timeouts (the plan's `ready_timeout_s`, or a role's own)
+  in place of load timeouts sized by each node's link speed.
 
 ## What the library does not do
 

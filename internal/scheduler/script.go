@@ -419,6 +419,10 @@ type roleCheck struct {
 // role's (role, id, node, facts).
 type scriptCheck struct {
 	refuse *Error
+	// offPin: refuse is a plan whose build is not the profile's engines pin
+	// (made before the pin changed); the queue runs the script again
+	// instead of failing the request.
+	offPin bool
 	wait   string
 	roles  []roleCheck
 	serve  int
@@ -477,7 +481,9 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		// a plan made before the profile's engines pin changed (applyConfig
 		// drops such plans; this is the last check before a launch)
 		if pin, ok := p.Engines[r.Engine]; ok && pin != r.Build {
-			return refuse(ReasonScriptRefused, "role %s names engine build %s/%s, but the profile pins %s to build %s (the plan was made before the pin changed)", r.Name, r.Engine, r.Build, r.Engine, pin)
+			chk := refuse(ReasonScriptRefused, "role %s names engine build %s/%s, but the profile pins %s to build %s (the plan was made before the pin changed)", r.Name, r.Engine, r.Build, r.Engine, pin)
+			chk.offPin = true
+			return chk
 		}
 	}
 	if c.engines != nil {
@@ -693,6 +699,15 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		return
 	}
 	chk := c.checkPlan(p, *r.plan)
+	if chk.offPin {
+		// a plan for an older pin: run the script again rather than fail
+		// the waiters (applyConfig normally drops such a plan first)
+		c.log.Warn("script plan dropped: not the profile's pinned build", "profile", p.Name, "message", chk.refuse.Message)
+		e.script = nil
+		c.scriptPlan(e)
+		c.scriptTimeout(e, "the profile script is running")
+		return
+	}
 	if chk.refuse != nil {
 		c.refuseScript(e, chk.refuse, r)
 		return
@@ -813,8 +828,15 @@ func (c *schedCore) refuseScript(e *entry, err *Error, r *scriptRun) {
 func planData(p script.Plan) map[string]any {
 	roles := make([]map[string]any, 0, len(p.Roles))
 	for _, r := range p.Roles {
-		roles = append(roles, map[string]any{"name": r.Name, "node": r.Node, "engine": r.Engine, "build": r.Build, "runtime": r.Runtime,
-			"program": r.Program, "image": r.Image, "needs": map[string]any{"device_mib": r.Needs.DeviceMiB, "ram_mib": r.Needs.RAMMiB}, "serves": r.Serves})
+		rd := map[string]any{"name": r.Name, "node": r.Node, "engine": r.Engine, "build": r.Build, "runtime": r.Runtime,
+			"program": r.Program, "image": r.Image, "needs": map[string]any{"device_mib": r.Needs.DeviceMiB, "ram_mib": r.Needs.RAMMiB}, "serves": r.Serves}
+		if r.Files != nil { // the role's own list; else the plan's files
+			rd["files"] = r.Files
+		}
+		if r.ReadyTimeoutS > 0 {
+			rd["ready_timeout_s"] = r.ReadyTimeoutS
+		}
+		roles = append(roles, rd)
 	}
 	return map[string]any{"api": p.API, "keep": p.Keep, "health": p.Health, "ready_timeout_s": p.ReadyTimeoutS, "roles": roles, "files": p.Files}
 }
@@ -874,7 +896,8 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 		"engine", role.Engine, "build", role.Build, "runtime", role.Runtime, "device_mib", role.Needs.DeviceMiB, "ram_mib", role.Needs.RAMMiB,
 		"roles", len(chk.roles), "api", plan.API, "waiters", len(in.waiters))
 	c.historyPlacement(in, budgets, need, false) // trace.go: with the plan
-	in.loadTimeout = time.Duration(max(plan.ReadyTimeoutS, 1)) * time.Second
+	// the serving role's ready timeout: its own, else the plan's
+	in.loadTimeout = time.Duration(max(plan.ReadyTimeoutOf(chk.role), 1)) * time.Second
 	if len(chk.roles) > 1 {
 		c.launchScriptRoles(in, chk)
 		return
@@ -886,13 +909,14 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 // min_mem_available_mib: the node's watchdog floor plus the role's system
 // need (and its device need on a shared-memory node). The serving role's
 // health path is its own, else the plan's; another role's is its own, else
-// none (ready when its port takes a connection).
+// none (ready when its port takes a connection). Its model files are its
+// own role(files=), else the plan's.
 func (c *schedCore) genericSpec(plan script.Plan, role script.Role, n core.Node) (agentproto.GenericSpec, int64) {
 	minAvail := c.floorOf(n) + role.Needs.RAMMiB
 	if n.SharedMemory {
 		minAvail += role.Needs.DeviceMiB
 	}
-	files := slices.Clone(plan.Files)
+	files := slices.Clone(plan.FilesOf(role))
 	if files == nil {
 		files = []string{}
 	}
@@ -911,7 +935,9 @@ func (c *schedCore) genericSpec(plan script.Plan, role script.Role, n core.Node)
 func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 	in.phase = phWorkers
 	in.workers = true
-	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, InstanceKey: in.key, Label: in.prof.Name, StartTimeout: in.loadTimeout}
+	plan := in.script.plan
+	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, InstanceKey: in.key, Label: in.prof.Name,
+		StartTimeout: time.Duration(max(plan.ReadyTimeoutS, 1)) * time.Second}
 	var names []string
 	for i, rc := range chk.roles {
 		if i == chk.serve {
@@ -923,7 +949,11 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 		}
 		in.script.keys[rc.role.Name] = g.APIKey    // for {key:<role>} in the serving role's env
 		c.keys.put(in.iid, rc.role.Name, g.APIKey) // keymask.go: the log relay masks it
-		spec.Workers = append(spec.Workers, WorkerTarget{Node: rc.id, MinMemAvailableMiB: minAvail, Generic: &g, Role: rc.role.Name})
+		wt := WorkerTarget{Node: rc.id, MinMemAvailableMiB: minAvail, Generic: &g, Role: rc.role.Name}
+		if rc.role.ReadyTimeoutS > 0 { // its own; else the plan's (spec.StartTimeout)
+			wt.StartTimeout = time.Duration(rc.role.ReadyTimeoutS) * time.Second
+		}
+		spec.Workers = append(spec.Workers, wt)
 		names = append(names, rc.role.Name)
 	}
 	c.log.Info("starting script roles", "profile", in.prof.Name, "roles", names, "then", chk.role.Name)
@@ -1111,6 +1141,11 @@ type ScriptRoleView struct {
 	// Health is the role's own health path, if the plan gives one.
 	Health string `view:"omitempty"`
 	Serves bool
+	// Files are the model files this role's launch gets (its own
+	// role(files=), else the plan's), and ReadyTimeoutS its ready timeout
+	// (its own role(ready_timeout_s=), else the plan's): the role wins.
+	Files         []string
+	ReadyTimeoutS int
 	// Addr is the host:port a role that does not serve reported once ready
 	// (status; what {addr:<role>} became in the serving role).
 	Addr string `view:"omitempty"`
@@ -1157,17 +1192,21 @@ type ScriptView struct {
 	Usage           map[string][]string `view:"omitempty"`
 }
 
-func roleView(c *schedCore, r script.Role) ScriptRoleView {
+func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
+	files := slices.Clone(p.FilesOf(r))
+	if files == nil {
+		files = []string{}
+	}
 	return ScriptRoleView{Name: r.Name, Node: r.Node, NodeName: c.nodeName(core.NodeID(r.Node)), Engine: r.Engine, Build: r.Build, Runtime: r.Runtime,
 		Program: r.Program, Image: r.Image, Args: slices.Clone(r.Args), Env: cloneEnv(r.Env), DeviceMiB: r.Needs.DeviceMiB, RAMMiB: r.Needs.RAMMiB, ShmMiB: r.ShmMiB,
-		Health: r.Health, Serves: r.Serves}
+		Health: r.Health, Serves: r.Serves, Files: files, ReadyTimeoutS: p.ReadyTimeoutOf(r)}
 }
 
 func planView(c *schedCore, p script.Plan) *ScriptView {
 	v := &ScriptView{API: p.API, Keep: p.Keep, Health: p.Health, ReadyTimeoutS: p.ReadyTimeoutS, Files: slices.Clone(p.Files)}
 	v.RequestDefaults, v.Usage = p.RequestDefaults.Map(), p.Usage.Map()
 	for _, r := range p.Roles {
-		v.Roles = append(v.Roles, roleView(c, r))
+		v.Roles = append(v.Roles, roleView(c, p, r))
 	}
 	return v
 }

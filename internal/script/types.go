@@ -39,6 +39,32 @@ type Role struct {
 	// another role, ready when its port accepts a connection.
 	Health string `json:"health,omitempty"`
 	Serves bool   `json:"serves"`
+	// Files, when not nil, are the model files this role's launch gets in
+	// place of the plan's files (role(files=[...])); an empty list: none.
+	// nil: the plan's files, as before. (JSON shows only a non-empty list:
+	// plans are not read back from JSON.)
+	Files []string `json:"files,omitempty"`
+	// ReadyTimeoutS, when not 0, is this role's own ready timeout
+	// (role(ready_timeout_s=N)) in place of the plan's.
+	ReadyTimeoutS int `json:"ready_timeout_s,omitempty"`
+}
+
+// FilesOf is the model files role r's launch gets: its own list when the
+// script gave one, else the plan's files.
+func (p Plan) FilesOf(r Role) []string {
+	if r.Files != nil {
+		return r.Files
+	}
+	return p.Files
+}
+
+// ReadyTimeoutOf is role r's ready timeout in seconds: its own when the
+// script gave one, else the plan's.
+func (p Plan) ReadyTimeoutOf(r Role) int {
+	if r.ReadyTimeoutS > 0 {
+		return r.ReadyTimeoutS
+	}
+	return p.ReadyTimeoutS
 }
 
 // Plan is the answer of a profile script.

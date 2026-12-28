@@ -330,11 +330,14 @@ type entry struct {
 	// this entry (scriptnotnow.go): one INFO line per state, with the
 	// agent's detail message.
 	notNowLogged string
-	prof         *core.Profile
-	seq          uint64
-	created      time.Time
-	clock        time.Duration // accumulated unclaimed time
-	waiters      []*waiter
+	// longReadyLogged is the plan ready timeout last warned about as over a
+	// day (script.go warnLongReady): one WARN per value.
+	longReadyLogged int
+	prof            *core.Profile
+	seq             uint64
+	created         time.Time
+	clock           time.Duration // accumulated unclaimed time
+	waiters         []*waiter
 
 	claim      []core.NodeID   // nil when unclaimed
 	victims    []string        // profiles of victim instances

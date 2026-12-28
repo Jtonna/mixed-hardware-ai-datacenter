@@ -153,12 +153,12 @@ func (c *schedCore) scriptNotNowNodes() []script.NodeFacts {
 				name = f.Name
 			}
 		}
-		out = append(out, script.NodeFacts{ID: string(id), Name: name, NotNow: why})
+		out = append(out, script.NodeFacts{ID: string(id), Name: name, NotNow: why, Away: !n.Online})
 	}
 	for _, k := range c.absent {
 		if _, ok := c.node(k.ID); !ok {
 			why, _, _ := c.scriptNodeState(k.ID)
-			out = append(out, script.NodeFacts{ID: string(k.ID), Name: k.Name, NotNow: why})
+			out = append(out, script.NodeFacts{ID: string(k.ID), Name: k.Name, NotNow: why, Away: true})
 		}
 	}
 	return out
@@ -203,8 +203,14 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
 		c.scriptTimeout(e, w)
 	case final && why == notNowPaused:
-		// as a forced node: refused at arrival, kept waiting once waiting
+		// as a forced node: refused at arrival, kept waiting once waiting;
+		// the pause does not stop the grace of a node that is also offline
+		// or absent (kind llama's failFastForced ignores a pause)
 		if c.refusePausedArrivals(e, id, r) {
+			return true
+		}
+		if err := c.scriptGoneErr(e.prof, id); err != nil {
+			c.failGone(e, r, id, why, err)
 			return true
 		}
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
@@ -212,10 +218,7 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 	case final:
 		c.refuseScript(e, c.notNowRefusal(e.prof, id, why), r)
 	case c.scriptGoneErr(e.prof, id) != nil:
-		err := c.scriptGoneErr(e.prof, id)
-		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
-			"state", why, "for", c.now.Sub(c.scriptGone[id]).Round(time.Second), "waiters", len(e.waiters))
-		c.refuseScript(e, err, r)
+		c.failGone(e, r, id, why, c.scriptGoneErr(e.prof, id))
 	default: // scriptPlan re-runs the script every scriptReplan meanwhile
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
 		c.scriptTimeout(e, w)
@@ -479,4 +482,16 @@ func (c *schedCore) planNotNow(p *core.Profile, runErr error) (PlanAction, strin
 		return PlanReject, ge.Message, true
 	}
 	return PlanQueue, fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why), true
+}
+
+// failGone answers e with err, the forced-node fail-fast of node id (gone
+// past forced_node_grace), with its WARN line.
+func (c *schedCore) failGone(e *entry, r *scriptRun, id core.NodeID, state string, err *Error) {
+	since := c.scriptGone[id]
+	if since.IsZero() {
+		since = c.scriptLeft[id].at
+	}
+	c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
+		"state", state, "for", c.now.Sub(since).Round(time.Second), "waiters", len(e.waiters))
+	c.refuseScript(e, err, r)
 }

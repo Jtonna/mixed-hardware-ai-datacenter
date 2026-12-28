@@ -668,8 +668,31 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	} else {
 		pl := ev.plan
 		r.plan, r.err = &pl, nil
+		c.warnLongReady(e, pl)
 	}
 	c.changed = true
+}
+
+// longReadyWarn is the ready timeout past which a plan gets a WARN: a
+// sanity line, not a cap (Go's load timeout has none, and a cap would
+// break parity with it). A typo such as a tiny link speed in a timeout
+// formula would otherwise hold a hung launch's nodes and stop every queue
+// clock for that long.
+const longReadyWarn = 24 * 60 * 60
+
+// warnLongReady logs one WARN per entry and value when the longest ready
+// timeout of pl (the plan's or a role's own) passes longReadyWarn.
+func (c *schedCore) warnLongReady(e *entry, pl script.Plan) {
+	longest := pl.ReadyTimeoutS
+	for _, r := range pl.Roles {
+		longest = max(longest, pl.ReadyTimeoutOf(r))
+	}
+	if longest <= longReadyWarn || e.longReadyLogged == longest {
+		return
+	}
+	e.longReadyLogged = longest
+	c.log.Warn("script plan ready timeout is over a day", "profile", e.prof.Name, "ready_timeout_s", longest,
+		"hint", "a launch that hangs holds its nodes, and stops every queue clock, this long")
 }
 
 // evalScriptEntry is the queue pass of a script profile's entry (evalEntry

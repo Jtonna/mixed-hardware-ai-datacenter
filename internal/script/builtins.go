@@ -242,21 +242,50 @@ func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
 			return r.usable(fn, name, n)
 		}
 	}
-	for _, notNow := range []bool{false, true} {
-		var found *nodeValue
-		for _, n := range r.nodes {
-			if n.f.Name == name && (n.f.NotNow != "") == notNow {
-				if found != nil {
-					return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
-				}
-				found = n
+	var found *nodeValue
+	for _, n := range r.nodes {
+		if n.f.Name == name && n.f.NotNow == "" {
+			if found != nil {
+				return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
 			}
-		}
-		if found != nil {
-			return r.usable(fn, name, found)
+			found = n
 		}
 	}
-	return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
+	if found != nil {
+		return found, nil
+	}
+	// Only nodes that take no new load now have the name: never a refusal
+	// for that (it passes), but the run ends not_now on the one to wait for:
+	// one that is there over one that is away (a reinstalled machine beside
+	// its old entry), and among equals the first by id.
+	var there, away []*nodeValue
+	for _, n := range r.nodes {
+		if n.f.Name == name {
+			if n.f.Away {
+				away = append(away, n)
+			} else {
+				there = append(there, n)
+			}
+		}
+	}
+	pick := append(there, away...)
+	if len(pick) == 0 {
+		return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
+	}
+	if len(there) > 1 || len(there) == 0 && len(away) > 1 {
+		group := there
+		if len(group) == 0 {
+			group = away
+		}
+		first := group[0]
+		for _, n := range group[1:] {
+			if n.f.ID < first.f.ID {
+				first = n
+			}
+		}
+		pick = []*nodeValue{first}
+	}
+	return r.usable(fn, name, pick[0])
 }
 
 // usable returns n, or the KindNotNow error of a node that takes no new

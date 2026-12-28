@@ -159,6 +159,11 @@ type NodeFacts struct {
 	// refuses it when the state does not pass by itself (paused, excluded).
 	// A name no node of the scheduler has is "no node", as before.
 	NotNow string
+	// Away, with NotNow: the node is offline or not in the scheduler's view
+	// (a machine of the previous run). Among same-named nodes that take no
+	// new load, one that is there wins a name over one that is away (a
+	// reinstalled machine beside its old entry).
+	Away bool
 }
 
 // Engine is one engine build as the script sees it.

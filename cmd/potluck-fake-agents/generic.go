@@ -527,6 +527,10 @@ func namesModelFiles(g *agentproto.GenericSpec) bool {
 // streamChat writes a streamed chat answer: tokens content events tokenMS
 // apart, a usage event (prompt 300 tokens, cached of them reused,
 // completion tokens; no rates) and [DONE].
+// streamPromptTokens is the prompt every streamed answer reports (the
+// e2e derived-rates test reads it back as tokens_in).
+const streamPromptTokens = 300
+
 func streamChat(w http.ResponseWriter, engine string, tokens, tokenMS, cached int, includeUsage bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl, _ := w.(http.Flusher)
@@ -545,7 +549,7 @@ func streamChat(w http.ResponseWriter, engine string, tokens, tokenMS, cached in
 			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "tok "}}}})
 	}
 	last := map[string]any{"object": "chat.completion.chunk", "model": engine, "choices": []any{},
-		"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": tokens, "total_tokens": 300 + tokens,
+		"usage": map[string]any{"prompt_tokens": streamPromptTokens, "completion_tokens": tokens, "total_tokens": streamPromptTokens + tokens,
 			"prompt_tokens_details": map[string]any{"cached_tokens": cached}}}
 	if includeUsage {
 		last["fake_include_usage"] = true

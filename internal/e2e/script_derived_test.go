@@ -22,7 +22,9 @@ func TestScriptProfileDerivedRates(t *testing.T) {
 		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
 
 	// 41 tokens 25 ms apart after 300 ms: decode at most 40 tok/s; prefill
-	// the 200 prompt tokens read (300 less 100 cached) over at least 300 ms
+	// the 200 prompt tokens read (300 less 100 cached) over at least 300 ms.
+	// The fake engine reports 300 prompt tokens for every streamed answer
+	// (cmd/potluck-fake-agents, streamPromptTokens).
 	status, body := c.post("/v1/chat/completions", `{"model":"toy-chat","stream":true,"messages":[{"role":"user","content":"hi"}],`+
 		`"fake_delay_ms":300,"fake_stream_tokens":41,"fake_token_ms":25,"fake_cached_tokens":100}`)
 	if status != 200 || !strings.Contains(body, "data: [DONE]") {

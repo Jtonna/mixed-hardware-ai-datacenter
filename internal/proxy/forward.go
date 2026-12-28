@@ -65,6 +65,10 @@ type Options struct {
 	// figures (a script plan's usage mapping); nil reads them the built-in
 	// way (extractUsage, extractTimings).
 	Usage *wiremap.Usage
+	// DeriveRates, when set, fills a rate the answer did not report from
+	// the proxy's own timing of the stream (derived.go): for engines that
+	// report token counts but no rates. Live must be set.
+	DeriveRates bool
 }
 
 // CutAnswer is what a request cut on purpose is told (Options.CutBy).
@@ -84,8 +88,11 @@ type Live struct {
 	// stands in for the first token (a stream of no recognised shape).
 	firstDataNS atomic.Int64
 	fromData    atomic.Bool
-	chunks      atomic.Int64 // SSE data events seen (about one per output token)
-	prefill     atomic.Pointer[prefill]
+	// sentNS is when the request went to the model server; lastNS the
+	// last read of the answer (derived.go).
+	sentNS, lastNS atomic.Int64
+	chunks         atomic.Int64 // SSE data events seen (about one per output token)
+	prefill        atomic.Pointer[prefill]
 }
 
 // prefill is what the stream said about the prompt so far.
@@ -232,6 +239,11 @@ type Result struct {
 	PromptPerSecond       float64
 	// Stream is true when the response was an event stream.
 	Stream bool
+	// Derived says which rates the proxy derived from its own timing
+	// (Options.DeriveRates; derived.go), and FirstData that the first
+	// token time is the stream's first data event (no recognised shape).
+	Derived   DerivedRates
+	FirstData bool
 }
 
 // Reason names how the forwarded request failed, in the request log's words;
@@ -332,6 +344,9 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		Transport:     transport,
 		ErrorLog:      log.New(io.Discard, "", 0),
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			if o.Live != nil {
+				o.Live.sentNS.Store(time.Now().UnixNano())
+			}
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = o.Addr
 			pr.Out.Host = o.Addr
@@ -409,6 +424,10 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Stream = body != nil && body.sse
 		res.Stalled = body != nil && body.stalled.Load()
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
+		res.FirstData = o.Live.FirstTokenIsFirstData()
+		if o.DeriveRates && res.Stream && res.Reason() == "" && res.Status < 400 {
+			deriveRates(&res, o.Live)
+		}
 	}()
 	rp.ServeHTTP(sw, r)
 	return res
@@ -610,6 +629,7 @@ func (b *watchBody) emitCut(p []byte) (int, error) {
 // events (prompt_progress, sent while the prompt is read) are not counted
 // as tokens.
 func (b *watchBody) watchLive(p []byte) {
+	b.live.lastNS.Store(time.Now().UnixNano())
 	if !b.sse {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return

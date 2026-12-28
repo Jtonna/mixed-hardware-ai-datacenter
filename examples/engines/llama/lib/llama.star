@@ -811,3 +811,38 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
     if no_mmap:
         argv = argv + ["--no-mmap"]
     return (argv, devices, order, "")
+
+# ---- host memory terms (scheduler devckpt.go) ----
+
+def dev_ckpt_copies(prof, cl):
+    """devCkptCopies: the context checkpoints kept on the devices, N x
+    slots; N is the profile's own --ctx-checkpoints-device (the last one
+    that is a number) else the ctx_checkpoints_device setting; 0 is off."""
+    n = _opt(cl, "ctx_checkpoints_device", 0)
+    args = _opt(prof, "extra_args", [])
+    for i in range(len(args)):
+        if args[i] == CTX_CHECKPOINTS_DEVICE and i + 1 < len(args):
+            v, ok = atoi(args[i + 1])
+            if ok:
+                n = v
+    if n <= 0:
+        return 0
+    return n * max(_opt(prof, "parallel", 0), 1)
+
+def dev_ckpt_shares(total, models):
+    """devCkptShares: each device line's part of total (MiB, a float) by
+    its model buffers, rounded up; all 0 when there is nothing to share."""
+    out = [0 for _ in models]
+    s = 0
+    for m in models:
+        s += max(m, 0)
+    if total <= 0 or s == 0:
+        return out
+    for i in range(len(models)):
+        m = models[i]
+        if m > 0:
+            v = total * float(m) / float(s)
+            out[i] = int(v)
+            if float(out[i]) < v:
+                out[i] += 1
+    return out

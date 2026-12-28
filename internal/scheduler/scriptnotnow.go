@@ -65,7 +65,10 @@ func (c *schedCore) scriptNodeState(id core.NodeID) (why string, final, gone boo
 		return notNowAbsent, false, false
 	}
 	if n.Local {
-		return "", false, true // never a script node
+		// the scheduler's own machine is never a script node, and
+		// scriptNotNowNodes never lists it; callers pass only ids a script
+		// named, so this answers "not known" for completeness
+		return "", false, true
 	}
 	if e, ex := c.cfg.ExcludedBy(n.ID, n.Hostname); ex {
 		return fmt.Sprintf("%s (exclude_nodes entry %q)", notNowExcluded, e), true, false

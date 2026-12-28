@@ -283,6 +283,9 @@ func (p *Pool) KnownAbsent() []scheduler.KnownAbsentNode {
 		if _, ok := p.agents[id]; ok || p.admin[id].Removed || k.LastSeen.Before(newest.Add(-KnownRecent)) {
 			continue
 		}
+		if p.isLocalNameLocked(k.ID) || p.isLocalNameLocked(k.Name) {
+			continue // a host agent: never a node of the view (rebuildLocked)
+		}
 		out = append(out, scheduler.KnownAbsentNode{ID: core.NodeID(k.ID), Name: k.Name, Paused: p.admin[id].Paused})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

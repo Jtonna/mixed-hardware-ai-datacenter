@@ -452,13 +452,14 @@ func TestKnown_KnownAbsentForScripts(t *testing.T) {
 
 // A machine lost long before the previous run ended (retired) is carried
 // and listed lost, but is not in KnownAbsent: a script naming it gets "no
-// node" at once.
+// node" at once. Nor is the host machine's agent, never a node of the view.
 func TestKnown_KnownAbsentLeavesOutLongLost(t *testing.T) {
 	r := newRig(t)
 	end := r.clk.now().Add(-time.Minute)
 	r.p.SetKnown([]KnownNode{{ID: "02:00:00:00:00:01", Name: "node-1", LastSeen: end},
 		{ID: "02:00:00:00:00:02", Name: "node-2", LastSeen: end.Add(-KnownRecent + time.Second)},
-		{ID: "02:00:00:00:00:03", Name: "retired", LastSeen: end.Add(-30 * 24 * time.Hour)}})
+		{ID: "02:00:00:00:00:03", Name: "retired", LastSeen: end.Add(-30 * 24 * time.Hour)},
+		{ID: "02:00:00:00:00:04", Name: "host-1", LastSeen: end}}) // the host machine's agent: never a node
 	want := []scheduler.KnownAbsentNode{{ID: "02:00:00:00:00:01", Name: "node-1"}, {ID: "02:00:00:00:00:02", Name: "node-2"}}
 	if got := r.p.KnownAbsent(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)

@@ -157,6 +157,25 @@ handles it.
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
+- `snapshot_test.go`: placement. It replays the plan snapshots in
+  `testdata/snapshots` offline and checks two things. First, the Go
+  placement must reproduce every recorded plan. Second, `fleet.place` in a
+  script profile must get the same nodes and budgets as the Go plan.
+
+To record a snapshot of a running scheduler:
+
+```
+go run ./examples/engines/llama/tools/plan-snapshot --api http://HOST:PORT \
+    --out snapshot.json --mapping /private/place/mapping.json
+```
+
+- The tool only reads: it calls GET /api/config/export, GET /api/status and
+  the plan check, and refuses any other call.
+- It writes the snapshot anonymized. It also writes a private mapping,
+  which shows what each generic name stands for. The tool refuses to put
+  the mapping inside a git checkout.
+- `--check snapshot.json` lists anything in a snapshot that still looks
+  like an address, a MAC or a machine name.
 
 Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
 differential tests over your own profiles as well. Nothing from it is

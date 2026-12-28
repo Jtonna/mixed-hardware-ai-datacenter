@@ -12,6 +12,10 @@
 //     a kind: llama profile hosted on a node: both run through the real
 //     agent launch manager, and the programs, argv and environment it would
 //     start on each node must be identical.
+//   - snapshot_test.go: plan snapshots (package snapshot, recorded with
+//     tools/plan-snapshot) replayed offline (snapshot/replay): the Go
+//     placement must reproduce every recorded plan, and fleet.place in a
+//     script profile must get the Go plan's nodes and budgets.
 //
 // Nothing here is used by Potluck itself.
 package llama

@@ -13,6 +13,11 @@ PROF = {
     "kv_quant": "q8_0",
     "flash_attn": True,
     "extra_args": [],
+    # How the model is split over the three nodes, host first (only the
+    # ratio counts). Left out, each node is weighed by its free device
+    # memory. Set it to choose the split yourself, for example:
+    # "tensor_split": [2, 1, 1],  # the host takes half, each worker a quarter
+    # (lib/llama.star, the comment above split_weights, has the full rule.)
 }
 
 CL = {
@@ -26,8 +31,14 @@ CL = {
 
 def plan(req, fleet):
     e = engine("llama")
+    # the first three nodes that can run llama, host first, each weighed by
+    # its free device memory (used when PROF has no tensor_split)
     pl = placement_from_fleet(fleet, e, 3)
+    # a placeholder: put the model's real need per node here
     need = mem(device_mib = 3000)
+    # n_layer = 0: the model's layer count is not known, so the host's
+    # device is named last (unless host_device_first) without checking that the host's share is above
+    # one layer (1 / (n_layer + 1)); give the real count to have the check
     roles = hosted_roles(e, fleet, PROF, CL, pl, files.path(PROF["model"]),
                          n_layer = 0, needs = {n["id"]: need for n in pl["nodes"]})
     return plan(roles, api = "chat", ready_timeout_s = 600)

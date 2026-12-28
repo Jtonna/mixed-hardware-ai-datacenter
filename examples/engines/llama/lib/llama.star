@@ -340,8 +340,30 @@ def host_launch_args(prof, cl):
     return args + _profile_tail(prof)
 
 # ---- the split (args.go splitWeights, QuantizeSplit; split.go) ----
+#
+# How a model is split over the placement's nodes. split_weights takes the
+# first of these that is set, in this order:
+#
+#   1. the placement's tensor_split (pl["tensor_split"]);
+#   2. the profile's tensor_split (prof["tensor_split"]): this is the one
+#      to set by hand, for example [2, 1, 1] gives the first node half;
+#   3. the steady split: when every node has a split_mib above 0, the
+#      nodes are weighed by it;
+#   4. free memory: every node weighed by its budget_mib (at least 1).
+#
+# Weights are in placement order, the host first, one per node; only their
+# ratio counts. In 3 and 4 the host's weight is first reduced by the
+# placement's host_reserve_mib (it keeps room for the server's own buffers),
+# then the weights are rounded by quantize_split. Weights set by hand (1
+# and 2) are used as they are. A list of the wrong length, a negative
+# value, or no positive value refuses the load.
 
 def quantize_split(w):
+    """QuantizeSplit: w rounded to 32 steps (SPLIT_STEPS) in the same ratio,
+    the steps left after rounding down going to the largest remainders
+    first; every node gets at least one step, taken from the largest. w is
+    returned unchanged with fewer than 2 or more than 32 values, or no
+    positive one."""
     n = len(w)
     if n < 2 or n > SPLIT_STEPS:
         return w
@@ -388,7 +410,8 @@ def _steady_split(pl):
     return len(pl["nodes"]) > 1
 
 def split_weights(prof, pl):
-    """splitWeights: (weights in placement order, error)."""
+    """splitWeights: (weights in placement order, error), chosen in the
+    order of the section comment above."""
     nodes = pl["nodes"]
     n = len(nodes)
     if n == 1:

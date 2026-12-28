@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -94,6 +95,15 @@ type Request struct {
 	TokensOut    *int     `json:"tokens_out"`
 	PrefillTPS   *float64 `json:"prefill_tps"`
 	DecodeTPS    *float64 `json:"decode_tps"`
+	// PrefillDerived and DecodeDerived: Potluck derived that rate from its
+	// own timing of the stream, the engine having reported none
+	// (docs/script-profiles.md, "Derived rates"). FirstTokenFromData: the first token's
+	// time is the stream's first data event (no recognised shape), so a
+	// derived rate leans on it. All three are read from the row's message
+	// (MessageDecodeDerived and the others), never stored apart.
+	PrefillDerived     bool `json:"prefill_tps_derived,omitempty"`
+	DecodeDerived      bool `json:"decode_tps_derived,omitempty"`
+	FirstTokenFromData bool `json:"first_token_from_data,omitempty"`
 	// Live: tokens_out is an estimate counted from the stream, replaced by
 	// the server's own figure at the end. While a running request is still
 	// reading its prompt, PrefillProcessed is how many of tokens_in are done
@@ -167,6 +177,11 @@ type End struct {
 	// Stream, when set, marks the answer as an event stream (known only once
 	// it began).
 	Stream bool
+	// DerivedPrefill and DerivedDecode: that rate was derived by the proxy
+	// (proxy.Result.Derived), not reported; FirstTokenFromData: the first
+	// token's time is the stream's first data event. Marked on a done row
+	// only (markDerived).
+	DerivedPrefill, DerivedDecode, FirstTokenFromData bool
 }
 
 // LiveSource is what a running request's live figures come from (the
@@ -453,6 +468,7 @@ func (t *Tracker) end(e End) (Request, bool) {
 	row.TokensIn, row.TokensReused, row.TokensOut = intOrNil(e.TokensIn), intOrNil(e.Reused), intOrNil(e.TokensOut)
 	row.PrefillTPS, row.DecodeTPS = floatOrNil(e.PrefillTPS), floatOrNil(e.DecodeTPS)
 	row.prefillMS, row.decodeMS = e.PrefillMS, e.DecodeMS
+	markDerived(row, e)
 	if e.Status == StatusCancelled || e.Status == StatusFailed {
 		// Cut short: the server's closing figures never came. Keep what
 		// the stream said so far, as the live row showed it; the message
@@ -506,6 +522,51 @@ func (t *Tracker) snapshot(now int64) Request {
 // tokens_out was counted from the stream (one event, about one token), the
 // server's own count having never come.
 const MessageTokensCounted = "tokens_out counted from the stream"
+
+// The marks of a rate Potluck derived from its own timing, the engine
+// having reported none (proxy/derived.go; docs/script-profiles.md, "Derived rates"). They
+// are parts of a done row's message, joined by "; ", so the request log
+// needs no new column: an older scheduler opening the file shows them as
+// the message's text. readMarks reads them back.
+const (
+	MessageDecodeDerived      = "decode tok/s derived by Potluck from the stream's timing"
+	MessagePrefillDerived     = "prefill tok/s derived by Potluck from the stream's timing"
+	MessageFirstTokenFromData = "first token time is the stream's first data event"
+)
+
+// markDerived adds the marks of e's derived rates to a done row.
+func markDerived(row *Request, e End) {
+	if e.Status != StatusDone || !(e.DerivedDecode || e.DerivedPrefill) {
+		return
+	}
+	if e.DerivedDecode && row.DecodeTPS != nil {
+		row.Message = joinMessage(row.Message, MessageDecodeDerived)
+	}
+	if e.DerivedPrefill && row.PrefillTPS != nil {
+		row.Message = joinMessage(row.Message, MessagePrefillDerived)
+	}
+	if e.FirstTokenFromData {
+		row.Message = joinMessage(row.Message, MessageFirstTokenFromData)
+	}
+	readMarks(row)
+}
+
+// readMarks sets a row's derived flags from its message.
+func readMarks(r *Request) {
+	if r.Status != StatusDone || r.Message == "" {
+		return
+	}
+	for _, part := range strings.Split(r.Message, "; ") {
+		switch part {
+		case MessageDecodeDerived:
+			r.DecodeDerived = true
+		case MessagePrefillDerived:
+			r.PrefillDerived = true
+		case MessageFirstTokenFromData:
+			r.FirstTokenFromData = true
+		}
+	}
+}
 
 func joinMessage(m, more string) string {
 	if m == "" {

@@ -48,6 +48,7 @@ func scanRows(rows *sql.Rows) ([]Request, error) {
 		r.Ctx = int(max(ctx.Int64, 0))
 		r.Client = clientName.String
 		r.Reason, r.Message, r.Path, r.Requested, r.ModelFile = reason.String, message.String, path.String, requested.String, modelFile.String
+		readMarks(&r)
 		r.Session, r.HostNode, r.SourceAddr, r.BenchRun = session.String, host.String, source.String, bench.String
 		r.Stream = stream != 0
 		r.StartedAt, r.FirstTokenAt, r.EndedAt = started.Int64, first.Int64, ended.Int64

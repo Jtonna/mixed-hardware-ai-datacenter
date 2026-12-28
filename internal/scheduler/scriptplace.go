@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -59,6 +60,7 @@ type placeInput struct {
 	// the run (off the loop), read on the loop only after its result came
 	// (scriptRefit).
 	placed []placedCall
+	calls  int // fleet.place calls so far (MaxPlaceCalls)
 }
 
 // placedCall is one fleet.place call that placed automatically: the
@@ -148,24 +150,24 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 }
 
 // Place answers one fleet.place call of a run (script.Placer).
-func (h runHost) Place(req script.PlaceRequest) (script.PlaceResult, error) {
+func (h runHost) Place(ctx context.Context, req script.PlaceRequest) (script.PlaceResult, error) {
 	if h.place == nil {
 		return script.PlaceResult{}, errors.New("no placement facts in this run")
 	}
-	return h.place.place(req)
+	return h.place.placeContext(ctx, req)
 }
 
 // request is the placer request of req: the script's figures, and the
 // fleet's rules applied as the Go path applies them (state.go request,
 // reserve.go applyReserve and countReserve without a stored peak: a peak
 // is the script's to add). The placer's own pool limit is set above any
-// set of this fleet's nodes, so only the script's max_nodes caps a
-// placement.
+// placement is at most script.MaxPlacePool nodes: the script's max_nodes
+// when it passes one, else that bound.
 func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
 	if err := req.Check(); err != nil { // bounded figures: no sum or product below can wrap
 		return placer.Request{}, err
 	}
-	r := placer.Request{MaxPool: len(in.ids) + 1, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
+	r := placer.Request{MaxPool: script.MaxPlacePool, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
 		DeviceOverheadMiB: int(req.PerNodeMiB), PerNodeReserveMiB: int(req.ReserveMiB),
 		MinNodes: req.MinNodes, MaxNodes: req.MaxNodes}
 	needOf := func(mib int64) placer.Need {
@@ -205,8 +207,17 @@ func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
 	return r, nil
 }
 
-// place is fleet.place on the copied facts.
+// place is fleet.place on the copied facts, with no deadline (tests).
 func (in *placeInput) place(req script.PlaceRequest) (script.PlaceResult, error) {
+	return in.placeContext(context.Background(), req)
+}
+
+// placeContext is fleet.place on the copied facts; the search ends with an
+// error when ctx (the script's deadline) does.
+func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest) (script.PlaceResult, error) {
+	if in.calls++; in.calls > script.MaxPlaceCalls {
+		return script.PlaceResult{}, fmt.Errorf("more than %d calls in one run", script.MaxPlaceCalls)
+	}
 	r, err := in.request(req)
 	if err != nil {
 		return script.PlaceResult{}, err
@@ -270,13 +281,18 @@ func (in *placeInput) place(req script.PlaceRequest) (script.PlaceResult, error)
 				ev = append(ev, e)
 			}
 		}
-		res, err := placer.Plan(r, free, ev)
+		res, err := placer.PlanContext(ctx, r, free, ev)
+		if ctx.Err() != nil {
+			return script.PlaceResult{}, err
+		}
 		if err != nil {
 			return in.refusal(err), nil
 		}
 		pl, victims = res.Placement, res.Victims
 	} else {
-		if pl, err = placer.Place(r, free); err != nil {
+		if pl, err = placer.PlaceContext(ctx, r, free); ctx.Err() != nil {
+			return script.PlaceResult{}, err
+		} else if err != nil {
 			return in.refusal(err), nil
 		}
 	}

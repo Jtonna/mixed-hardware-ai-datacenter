@@ -1,6 +1,7 @@
 package script
 
 import (
+	"context"
 	"fmt"
 	"sort"
 
@@ -100,13 +101,24 @@ type PlaceResult struct {
 
 // Placer is implemented by a Host that can place (the scheduler's). A host
 // without it answers fleet.place with an error.
+// The run's context is passed: the search ends when the script's deadline
+// does.
 type Placer interface {
-	Place(req PlaceRequest) (PlaceResult, error)
+	Place(ctx context.Context, req PlaceRequest) (PlaceResult, error)
 }
 
-// maxCount is the largest node count a need table, count, min_nodes or
-// max_nodes may name.
+// maxCount is the largest node count a need table may name (a forced
+// placement may be that large).
 const maxCount = 64
+
+// MaxPlacePool is the most nodes an automatic placement may take (count,
+// min_nodes, max_nodes; also the bound when max_nodes is left out). The
+// search is over C(nodes, pool) sets: this bounds its cost on any fleet,
+// and the script's deadline ends it in any case.
+const MaxPlacePool = 8
+
+// MaxPlaceCalls is the most fleet.place calls one run may make.
+const MaxPlaceCalls = 64
 
 // Bounds on every figure fleet.place takes: far above any machine, and low
 // enough that no sum or product the placer forms can overflow (64 nodes of
@@ -147,8 +159,8 @@ func (q PlaceRequest) Check() error {
 	if m := q.MarginPermille; m != nil && (*m < 0 || *m > MaxPlaceMarginPermille) {
 		return invalidf("fleet.place: margin_permille must be 0 to %d, got %d", MaxPlaceMarginPermille, *m)
 	}
-	if q.MinNodes < 0 || q.MinNodes > maxCount || q.MaxNodes < 0 || q.MaxNodes > maxCount {
-		return invalidf("fleet.place: node counts must be 0 to %d, got min_nodes %d, max_nodes %d", maxCount, q.MinNodes, q.MaxNodes)
+	if q.MinNodes < 0 || q.MinNodes > MaxPlacePool || q.MaxNodes < 0 || q.MaxNodes > MaxPlacePool {
+		return invalidf("fleet.place: count, min_nodes and max_nodes must be 0 to %d, got min_nodes %d, max_nodes %d", MaxPlacePool, q.MinNodes, q.MaxNodes)
 	}
 	return q.unused()
 }
@@ -248,7 +260,7 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	if err := req.Check(); err != nil {
 		return nil, err
 	}
-	res, err := pl.Place(req)
+	res, err := pl.Place(r.ctx, req)
 	if err != nil {
 		return nil, invalidf("fleet.place: %v", err)
 	}

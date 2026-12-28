@@ -99,8 +99,11 @@
 //	                       first among nodes the scheduler counts as equal:
 //	                       those whose last ready load read this catalog
 //	                       file (likely still cached), then these nodes
-//	    Every figure is 0 to 2**32 MiB, margin_permille 0 to 100000 and
-//	    every node count 0 to 64; a call outside is refused (invalid).
+//	    Every figure is 0 to 2**32 MiB, margin_permille 0 to 100000, an
+//	    automatic placement at most 8 nodes (count, min_nodes, max_nodes;
+//	    8 when max_nodes is left out) and a need table 1 to 64 nodes; a
+//	    call outside is refused (invalid). A run makes at most 64 calls,
+//	    and the search ends at the script's deadline (a timeout).
 //	    The answer is a frozen struct: ok; nodes (each: node, id,
 //	    budget_mib, split_mib: the node's share in the steady split, or 0
 //	    when there is none and the shares are the budgets); victims; and

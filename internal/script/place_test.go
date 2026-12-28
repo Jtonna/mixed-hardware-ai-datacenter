@@ -16,7 +16,7 @@ type placeHost struct {
 	err error
 }
 
-func (h *placeHost) Place(req PlaceRequest) (PlaceResult, error) {
+func (h *placeHost) Place(_ context.Context, req PlaceRequest) (PlaceResult, error) {
 	h.got = append(h.got, req)
 	return h.res, h.err
 }
@@ -139,8 +139,8 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place(1, per_node_mib = 4294967297)`:                                        "per_node_mib must be 0 to",
 		`fleet.place(1, reserve_mib = 4294967297)`:                                         "reserve_mib must be 0 to",
 		`fleet.place(1, min_share_mib = 4294967297)`:                                       "min_share_mib must be 0 to",
-		`fleet.place(1, count = 65)`:                                                       "node counts must be 0 to 64",
-		`fleet.place(1, max_nodes = 1000000)`:                                              "node counts must be 0 to 64",
+		`fleet.place(1, count = 9)`:                                                        "count, min_nodes and max_nodes must be 0 to 8",
+		`fleet.place(1, max_nodes = 1000000)`:                                              "count, min_nodes and max_nodes must be 0 to 8",
 	}
 	for call, sub := range cases {
 		h := newPlaceHost()

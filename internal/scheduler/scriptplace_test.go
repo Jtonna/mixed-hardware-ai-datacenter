@@ -1,8 +1,9 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"math/rand"
 	"net/http"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
@@ -379,6 +381,7 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 		if count > 0 {
 			req.MinNodes, req.MaxNodes = int(count), int(count)
 		}
+		in.calls = 0 // one call per run, as far as the call cap goes
 		res, err := in.place(req)
 		if req.Check() != nil {
 			if err == nil {
@@ -497,5 +500,77 @@ def plan(req, fleet):
 	ev := h.runScript(h.heldScripts[0])
 	if pl := ev.(evScriptPlanned); pl.err == nil || !strings.Contains(pl.err.Error(), "no_fit") {
 		t.Fatalf("second run: %+v, want the placer's no_fit", pl)
+	}
+}
+
+// worstFleet is a fleet where the pool search does the most work: n equal
+// shared-memory nodes and a need only pool of 8 holds, so every set of
+// fewer is tried first and every 8-set is a candidate (C(n, 8)).
+func worstFleet(h *harness, n int) *placeInput {
+	var ns []core.Node
+	for i := range n {
+		ns = append(ns, ps5(fmt.Sprintf("n%02d", i), 100+i, 11000)) // budget 10000
+	}
+	h.nodes(ns...)
+	placeAgents(h)
+	p := h.llama("worst", 1)
+	h.viewChanged()
+	return h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
+}
+
+// A worst-case call ends at the script's deadline with a clear error, and
+// a script run that makes it ends as a timeout (review N2: one call took
+// 2.75 s at 24 nodes with pool 8 and did not finish at 32).
+func TestFleetPlaceStopsAtTheDeadline(t *testing.T) {
+	h := newHarness(t)
+	in := worstFleet(h, 40)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	_, err := in.placeContext(ctx, script.PlaceRequest{NeedMiB: 79999, MaxNodes: 8})
+	if took := time.Since(t0); err == nil || !strings.Contains(err.Error(), "search was stopped") || took > 2*time.Second {
+		t.Fatalf("after %s: %v, want the search stopped near 100ms", took, err)
+	}
+	src := `
+def plan(req, fleet):
+    fleet.place(79999, max_nodes = 8)
+    fail("not reached")
+`
+	in = worstFleet(newHarness(t), 40)
+	t0 = time.Now()
+	_, err = script.Run(context.Background(), src, script.Request{Profile: "w"}, runHost{nodes: nil, shared: testScriptHost, place: in},
+		script.Limits{Timeout: 200 * time.Millisecond})
+	var se *script.Error
+	if took := time.Since(t0); !errors.As(err, &se) || se.Kind != script.KindTimeout || took > 3*time.Second {
+		t.Fatalf("after %s: %v, want a timeout", took, err)
+	}
+	// the pool is capped: max_nodes above it is refused, and none passed
+	// is the cap
+	if _, err := in.place(script.PlaceRequest{NeedMiB: 1, MaxNodes: script.MaxPlacePool + 1}); err == nil {
+		t.Fatal("max_nodes above the cap: no error")
+	}
+	if r, _ := in.request(script.PlaceRequest{NeedMiB: 1}); r.Limit() != script.MaxPlacePool {
+		t.Fatalf("no max_nodes: limit %d, want %d", r.Limit(), script.MaxPlacePool)
+	}
+	// and the calls of one run are capped
+	in.calls = script.MaxPlaceCalls
+	if _, err := in.place(script.PlaceRequest{NeedMiB: 1}); err == nil || !strings.Contains(err.Error(), "calls in one run") {
+		t.Fatalf("call %d: %v", script.MaxPlaceCalls+1, err)
+	}
+}
+
+// BenchmarkFleetPlaceWorstCase: one fleet.place call over worstFleet, by
+// fleet size, at the pool cap (8). Run with -bench FleetPlaceWorst.
+func BenchmarkFleetPlaceWorstCase(b *testing.B) {
+	for _, n := range []int{8, 16, 24} {
+		b.Run(fmt.Sprintf("nodes-%d", n), func(b *testing.B) {
+			in := worstFleet(newHarness(b), n)
+			for b.Loop() {
+				in.calls = 0
+				if _, err := in.place(script.PlaceRequest{NeedMiB: 79999, MaxNodes: 8}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

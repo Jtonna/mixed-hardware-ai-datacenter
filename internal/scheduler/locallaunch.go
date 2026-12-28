@@ -315,10 +315,8 @@ func (l *LocalLaunch) Check(g agentproto.GenericSpec) error {
 	if err := agentproto.CheckRelPath(g.Program); err != nil {
 		return fmt.Errorf("program: %v", err)
 	}
-	for k := range g.Env {
-		if !envNameRE.MatchString(k) {
-			return fmt.Errorf("env name %q is not a variable name", k)
-		}
+	if why := localSpecRefusal(g.Args, g.Env, l.storeRoot()); why != "" {
+		return errors.New(why)
 	}
 	if err := placeholder.Check(g.Args, g.Env); err != nil {
 		return err
@@ -332,6 +330,17 @@ func (l *LocalLaunch) Check(g agentproto.GenericSpec) error {
 }
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// storeRoot is the engine store's folder ("" without a store).
+func (l *LocalLaunch) storeRoot() string {
+	if l == nil || l.Engines == nil {
+		return ""
+	}
+	if r, ok := l.Engines.(interface{ Root() string }); ok {
+		return r.Root()
+	}
+	return ""
+}
 
 // Rendered is a local launch's command: the program file, its argv
 // (program first) and its env entries (KEY=VALUE, sorted), set over the
@@ -521,7 +530,7 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 	if why := c.local.allows(enginestore.Ref{Engine: role.Engine, Build: role.Build}); why != "" {
 		return why
 	}
-	return ""
+	return localSpecRefusal(role.Args, role.Env, c.local.storeRoot())
 }
 
 // roleShortWords is the plan's sentence for a role that does not fit the

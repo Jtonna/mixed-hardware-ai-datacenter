@@ -223,3 +223,28 @@ func TestRemoveBuild_ALoadBetweenTheQuestions(t *testing.T) {
 		}
 	}
 }
+
+// A build folder that failed its check is not listed, and changes nothing
+// an engine resolves: removing it is not removing the engine's last build,
+// whether or not the engine has a listed build (r49 review, must-fix 1).
+func TestRemoveBuild_AnUnlistedFolderIsNotTheLast(t *testing.T) {
+	d := Open(t.TempDir())
+	bad := filepath.Join(d.root, "alpha", "broken")
+	os.MkdirAll(bad, 0o755)
+	os.WriteFile(filepath.Join(bad, "engine.json"), []byte("{not json"), 0o644)
+	d.Rescan()
+	ref := Ref{Engine: "alpha", Build: "broken"}
+	if _, ok := d.Get(ref); ok || !d.OnDisk(ref) {
+		t.Fatal("setup: the broken folder should be on disk and not listed")
+	}
+	var lasts []bool
+	if _, _, err := d.RemoveBuild(ref, func(_ Ref, last bool) []string { lasts = append(lasts, last); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(lasts) != 1 || lasts[0] {
+		t.Fatalf("inUse asked %v, want once with last false", lasts)
+	}
+	if d.OnDisk(ref) {
+		t.Fatal("the folder is still there")
+	}
+}

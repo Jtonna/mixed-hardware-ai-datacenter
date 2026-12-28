@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -166,5 +168,32 @@ func TestEngineDelete_LastBuildRacesAConfigWrite(t *testing.T) {
 	// asked again with no write in between: it goes
 	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 || m["engine_removed"] != true {
 		t.Fatalf("retry: %d %v", st, m)
+	}
+}
+
+// A broken folder (never listed) of an engine with no listed build is
+// removed as on main, even while a profile names the engine: it is not the
+// engine's last build (r49 review, must-fix 1, probe P5).
+func TestEngineDelete_ABrokenFolderIsRemovedAsBefore(t *testing.T) {
+	root := t.TempDir()
+	bad := filepath.Join(root, "gamma", "broken")
+	os.MkdirAll(bad, 0o755)
+	os.WriteFile(filepath.Join(bad, "engine.json"), []byte("{not json"), 0o644)
+	d := enginestore.Open(root)
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	b, _ := json.Marshal(map[string]any{"id": "twin", "kind": "script", "script": "load(\"@gamma//split.star\", \"x\")\ndef plan(req, fleet):\n    fail(\"x\")\n"})
+	if st, m := e.cdo("POST", "/api/config/profiles", string(b), nil); st != 201 {
+		t.Fatalf("create: %d %v", st, m)
+	}
+	st, m := e.cdo("DELETE", "/api/engines/gamma/broken", "", nil)
+	if st != 200 || m["engine_removed"] != false {
+		t.Fatalf("delete of a broken folder: %d %v", st, m)
+	}
+	if d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "broken"}) {
+		t.Fatal("the folder is still there")
 	}
 }

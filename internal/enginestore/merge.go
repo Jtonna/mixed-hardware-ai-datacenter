@@ -470,7 +470,9 @@ func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (u
 		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	pkg, loaded, named := d.loadedAndNamed(ref)
-	last := d.lastBuild(ref)
+	// a folder that failed its check is not listed and changes nothing an
+	// engine resolves: removing it is never removing the engine's last build
+	last := loaded && d.lastBuild(ref)
 	lastOK := allowLast && last // the active build may go: no other build to make active
 	if loaded && named && !lastOK {
 		// every reason in one answer: the uses too (nothing changes)

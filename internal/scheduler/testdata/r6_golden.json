@@ -48,7 +48,8 @@
        "ExpectMiB": 0,
        "Probe": false,
        "Generic": null,
-       "Role": ""
+       "Role": "",
+       "StartTimeout": 0
       },
       {
        "Node": "b",
@@ -57,7 +58,8 @@
        "ExpectMiB": 0,
        "Probe": false,
        "Generic": null,
-       "Role": ""
+       "Role": "",
+       "StartTimeout": 0
       }
      ],
      "StartTimeout": 0
@@ -78,7 +80,8 @@
       "ExpectMiB": 3545,
       "Probe": false,
       "Generic": null,
-      "Role": ""
+      "Role": "",
+      "StartTimeout": 0
      },
      {
       "Node": "b",
@@ -87,7 +90,8 @@
       "ExpectMiB": 11854,
       "Probe": false,
       "Generic": null,
-      "Role": ""
+      "Role": "",
+      "StartTimeout": 0
      }
     ],
     "StartTimeout": 0
@@ -566,7 +570,8 @@
        "ExpectMiB": 0,
        "Probe": false,
        "Generic": null,
-       "Role": ""
+       "Role": "",
+       "StartTimeout": 0
       },
       {
        "Node": "b",
@@ -575,7 +580,8 @@
        "ExpectMiB": 0,
        "Probe": false,
        "Generic": null,
-       "Role": ""
+       "Role": "",
+       "StartTimeout": 0
       }
      ],
      "StartTimeout": 0
@@ -787,7 +793,8 @@
        "ExpectMiB": 0,
        "Probe": false,
        "Generic": null,
-       "Role": ""
+       "Role": "",
+       "StartTimeout": 0
       },
       {
        "Node": "b",
@@ -796,7 +803,8 @@
        "ExpectMiB": 0,
        "Probe": false,
        "Generic": null,
-       "Role": ""
+       "Role": "",
+       "StartTimeout": 0
       }
      ],
      "StartTimeout": 0
@@ -979,7 +987,8 @@
       "ExpectMiB": 3545,
       "Probe": false,
       "Generic": null,
-      "Role": ""
+      "Role": "",
+      "StartTimeout": 0
      },
      {
       "Node": "b",
@@ -988,7 +997,8 @@
       "ExpectMiB": 11854,
       "Probe": false,
       "Generic": null,
-      "Role": ""
+      "Role": "",
+      "StartTimeout": 0
      }
     ],
     "StartTimeout": 0
@@ -1689,6 +1699,8 @@
        "ShmMiB": 0,
        "Health": "",
        "Serves": true,
+       "Files": [],
+       "ReadyTimeoutS": 120,
        "Addr": "",
        "FreeDeviceMiB": 15000,
        "FreeRAMMiB": 15000,
@@ -1794,6 +1806,8 @@
        "ShmMiB": 0,
        "Health": "",
        "Serves": true,
+       "Files": [],
+       "ReadyTimeoutS": 120,
        "Addr": "",
        "FreeDeviceMiB": 0,
        "FreeRAMMiB": 0,

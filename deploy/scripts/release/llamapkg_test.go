@@ -298,6 +298,36 @@ func TestLlamaEnginePackage(t *testing.T) {
 	}
 }
 
+// --gguf-facts puts the facts tool beside llama-fit-params in the tools of
+// the scheduler's platform, executable, with its own sum.
+func TestLlamaEnginePackageGGUFFacts(t *testing.T) {
+	e := newPkgEnv(t)
+	facts := filepath.Join(t.TempDir(), "potluck-gguf-facts")
+	write(t, facts, fakeProgram("gguf-facts", "scheduler"), 0o755)
+	e.run("--fit-params", e.fit, "--gguf-facts", facts)
+	if e.code != 0 {
+		t.Fatalf("exit %d\n%s", e.code, e.stdout)
+	}
+	files := readArchive(t, e.out)
+	var m pkgManifest
+	if err := json.Unmarshal(files["engine.json"], &m); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]enginestore.File{}
+	for _, f := range m.Tools["linux-x86_64"].Files {
+		got[f.Path] = f
+	}
+	sum := sha([]byte(fakeProgram("gguf-facts", "scheduler")))
+	if f, ok := got["gguf-facts"]; !ok || len(got) != 2 || f.SHA256 != sum || f.Mode != "0755" || sha(files["tools/linux-x86_64/gguf-facts"]) != sum {
+		t.Fatalf("tools: %+v", m.Tools)
+	}
+	e2 := newPkgEnv(t)
+	e2.run("--gguf-facts", filepath.Join(t.TempDir(), "missing"))
+	if e2.code == 0 {
+		t.Fatal("a missing --gguf-facts file was packed")
+	}
+}
+
 // TestLlamaEnginePackageRefuses: a tampered program and inputs that would
 // give a wrong package stop the script, and no archive is left.
 func TestLlamaEnginePackageRefuses(t *testing.T) {

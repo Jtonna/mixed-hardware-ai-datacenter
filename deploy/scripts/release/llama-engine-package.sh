@@ -20,6 +20,7 @@
 #     folder's SHA256SUMS lists. Exporters and other files stay out;
 #   - lib/llama.star from examples/engines/llama/lib of this repository;
 #   - with --fit-params: tools/<tools platform>/llama-fit-params;
+#   - with --gguf-facts: tools/<tools platform>/gguf-facts;
 #   - with --scheduler-server: the scheduler image's own llama-server as
 #     <scheduler platform>/llama-server.
 # Every program is checked against its SHA256SUMS entry before the copy, after
@@ -50,6 +51,8 @@
 #                              (default: builds.llama)
 #   --platform NAME            package only this platform (repeat; default: all)
 #   --fit-params FILE          the scheduler image's llama-fit-params
+#   --gguf-facts FILE          potluck-gguf-facts built for the tools platform
+#                              (go build ./cmd/potluck-gguf-facts at this commit)
 #   --tools-platform NAME      the scheduler machine's tools platform
 #                              (default linux-x86_64)
 #   --scheduler-server FILE    the scheduler image's llama-server (server_bin)
@@ -64,6 +67,7 @@ usage: llama-engine-package.sh [options] <release folder> <archive>
   --build NAME               build name <builds.llama>-lib<7-40 hex> (default: builds.llama)
   --platform NAME            package only this platform (repeat; default: all)
   --fit-params FILE          the scheduler image's llama-fit-params
+  --gguf-facts FILE          potluck-gguf-facts for the tools platform (tools/<platform>/gguf-facts)
   --tools-platform NAME      the scheduler machine's tools platform (default linux-x86_64)
   --scheduler-server FILE    the scheduler image's llama-server (server_bin)
   --scheduler-platform NAME  the package platform for it (required with --scheduler-server)
@@ -73,12 +77,13 @@ EOF
 }
 die() { echo "$*: stop" >&2; exit 1; }
 
-PLATFORMS=(); FIT=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=
+PLATFORMS=(); FIT=; FACTS=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=
 while [ $# -gt 0 ]; do
   case $1 in
     --build) NAME=${2:?--build needs a name}; shift 2 ;;
     --platform) PLATFORMS+=("${2:?--platform needs a name}"); shift 2 ;;
     --fit-params) FIT=${2:?--fit-params needs a file}; shift 2 ;;
+    --gguf-facts) FACTS=${2:?--gguf-facts needs a file}; shift 2 ;;
     --tools-platform) TOOLS_PLATFORM=${2:?--tools-platform needs a name}; shift 2 ;;
     --scheduler-server) SCHED_SERVER=${2:?--scheduler-server needs a file}; shift 2 ;;
     --scheduler-platform) SCHED_PLATFORM=${2:?--scheduler-platform needs a name}; shift 2 ;;
@@ -191,11 +196,18 @@ if [ -n "$FIT" ]; then
   EXPECTED[tools/$TOOLS_PLATFORM/llama-fit-params]=$(sha_of "$FIT")
   echo "== tools/$TOOLS_PLATFORM: llama-fit-params from $FIT"
 fi
+if [ -n "$FACTS" ]; then
+  [ -f "$FACTS" ] || die "--gguf-facts $FACTS is not a file"
+  mkdir -p -- "$PKG/tools/$TOOLS_PLATFORM"
+  cp -- "$FACTS" "$PKG/tools/$TOOLS_PLATFORM/gguf-facts"
+  EXPECTED[tools/$TOOLS_PLATFORM/gguf-facts]=$(sha_of "$FACTS")
+  echo "== tools/$TOOLS_PLATFORM: gguf-facts from $FACTS"
+fi
 mkdir -p -- "$PKG/lib"
 cp -- "$LIB" "$PKG/lib/llama.star"
 
 "$LLMS" engine manifest "$PKG" --engine llama --build "$PKG_BUILD" \
-  --exec llama-server --exec rpc-server --exec llama-fit-params --exec '*.so*'
+  --exec llama-server --exec rpc-server --exec llama-fit-params --exec gguf-facts --exec '*.so*'
 
 # The manifest must list exactly the expected files with the expected sums.
 listed=$(jq -r '(.platforms // {} | to_entries[] | .key as $p | .value.files[] | "\($p)/\(.path) \(.sha256)"),

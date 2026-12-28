@@ -9,44 +9,55 @@ import (
 	"strings"
 )
 
-// PlatformDigestVersion is the first record of PlatformDigest's input: a
-// change of the form below gets a new version, and so a new digest.
+// PlatformDigestVersion is the first record of PlatformDigest's input.
 const PlatformDigestVersion = "potluck-engine-platform-digest/1"
 
-// PlatformDigest is the sha256 (64 lower-case hex digits) of the files a
-// package holds for one platform: the bytes a program role runs on a node
-// of that platform. It leaves out what does not run there: the engine and
-// build names, the image, the tools and the script library, so two builds
-// that differ only in those (a library-only release under a new build
-// name) have the same digest, and any change of a file of the platform
-// changes it. ok is false when the package has no files for platform.
-//
-// The input is a sequence of records, each the JSON array encoding
-// (encoding/json, no spaces) of a list of strings followed by "\n":
+// PlatformDigest is the sha256 (64 lower-case hex digits) of one
+// platform's files, for people to see which platforms a merge left alone.
+// It is not the build's digest: the one value that names a build's bytes
+// is BuildDigest (digest.go). Its input uses BuildDigest's record form,
 //
 //	["potluck-engine-platform-digest/1"]
-//	["file", <path>, <sha256>, <size>, <mode>]   every file, sorted by path
+//	["platform", <key>, <path>, <sha256>, <size>, <mode>]   the platform's files, sorted by path
 //
-// sha256 is lower-case hex; size is decimal; mode is the octal permission
-// with four digits ("0755"; a mode engine.json leaves out is "0644", as
-// File.Perm reads it). Paths sort as byte strings. (The record form is
-// BuildDigest's on the engine build tags branch.)
+// each record the JSON array encoding (encoding/json, no spaces) of a list
+// of strings followed by "\n", with sha256, size and mode written as in
+// BuildDigest. ok is false when p has no such platform.
 func PlatformDigest(p Package, platform string) (string, bool) {
 	files, ok := p.Platforms[platform]
-	if !ok || len(files) == 0 {
+	if !ok {
 		return "", false
 	}
+	return filesDigest("platform", platform, files), true
+}
+
+// PlatformDigests is PlatformDigest for every platform of p.
+func PlatformDigests(p Package) map[string]string { return digestsOf("platform", p.Platforms) }
+
+// ToolsDigests is the same digest for every tools platform of p, with
+// "tools" in the place of "platform" in its records.
+func ToolsDigests(p Package) map[string]string { return digestsOf("tools", p.Tools) }
+
+func digestsOf(kind string, set map[string][]File) map[string]string {
+	out := make(map[string]string, len(set))
+	for key, files := range set {
+		out[key] = filesDigest(kind, key, files)
+	}
+	return out
+}
+
+func filesDigest(kind, key string, files []File) string {
 	h := sha256.New()
 	rec := func(fields ...string) {
 		b, _ := json.Marshal(fields) // a []string always encodes
 		h.Write(b)
 		h.Write([]byte{'\n'})
 	}
+	rec(PlatformDigestVersion)
 	fs := append([]File(nil), files...)
 	sort.Slice(fs, func(i, j int) bool { return fs[i].Path < fs[j].Path })
-	rec(PlatformDigestVersion)
 	for _, f := range fs {
-		rec("file", f.Path, strings.ToLower(f.SHA256), fmt.Sprint(f.Size), fmt.Sprintf("%04o", uint32(f.Perm())))
+		rec(kind, key, f.Path, strings.ToLower(f.SHA256), fmt.Sprint(f.Size), fmt.Sprintf("%04o", uint32(f.Perm())))
 	}
-	return hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(nil))
 }

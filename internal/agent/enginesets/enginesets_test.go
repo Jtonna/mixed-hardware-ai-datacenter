@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -43,7 +44,13 @@ func (s *store) add(engine, build string, files map[string]string, served map[st
 	m := agentproto.EngineManifest{Schema: 1, Engine: engine, Build: build, Runtime: agentproto.RuntimeProgram,
 		Platforms: map[string]agentproto.EngineFileSet{plat: {}}}
 	fs := agentproto.EngineFileSet{}
-	for p, body := range files {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths) // a stable manifest and fetch order
+	for _, p := range paths {
+		body := files[p]
 		fs.Files = append(fs.Files, agentproto.EngineFile{Path: p, SHA256: sum([]byte(body)), Size: int64(len(body)), Mode: "0755"})
 		out := body
 		if v, ok := served[p]; ok {

@@ -64,7 +64,7 @@ cleanup() { [ -n "$C" ] && docker rm "$C" >/dev/null 2>&1; rm -rf -- "$WORK"; }
 trap cleanup EXIT
 C=$(docker create "$ID") || fail "docker create $ID failed"
 DIR=$(dirname -- "$SERVER_BIN")
-docker cp "$C:$SERVER_BIN" "$WORK/llama-server" >/dev/null || fail "the image has no $SERVER_BIN"
+docker cp -L "$C:$SERVER_BIN" "$WORK/llama-server" >/dev/null || fail "the image has no $SERVER_BIN"
 sha_of() { sha256sum -- "$1" | awk '{print $1}'; }
 echo "image llama-server $SERVER_BIN sha256 $(sha_of "$WORK/llama-server")"
 
@@ -104,7 +104,7 @@ for ref in "$@"; do
     if [ "$path" = llama-server ]; then src=$WORK/llama-server
     else
       src=$WORK/f-$(basename -- "$path")
-      docker cp "$C:$DIR/$path" "$src" >/dev/null 2>&1 || { bad+=("$path: not in the image's $DIR"); continue; }
+      docker cp -L "$C:$DIR/$path" "$src" >/dev/null 2>&1 || { bad+=("$path: not in the image's $DIR"); continue; }
     fi
     got=$(sha_of "$src")
     [ "$got" = "$sum" ] || bad+=("$path: image $got, platform $sum")

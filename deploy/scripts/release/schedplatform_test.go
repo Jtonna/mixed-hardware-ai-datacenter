@@ -25,7 +25,8 @@ case "$1" in
 		[ -f "$FAKE_DIR/no-image" ] && exit 1
 		case "$*" in *RepoDigests*) echo '[]' ;; *) echo sha256:feedface ;; esac ;;
 	create) echo cid1 ;;
-	cp) src=${2#cid1:}; [ -f "$FAKE_IMG$src" ] || exit 1; cp "$FAKE_IMG$src" "$3" ;;
+	cp) [ "$2" = -L ] || { echo "docker cp without -L copies a symlink, not the library" >&2; exit 3; }
+		src=${3#cid1:}; [ -f "$FAKE_IMG$src" ] || exit 1; cp "$FAKE_IMG$src" "$4" ;;
 	run) cat "$FAKE_DIR/ldd" ;;
 	rm) touch "$FAKE_DIR/removed" ;;
 esac

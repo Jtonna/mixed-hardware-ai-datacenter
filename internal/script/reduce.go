@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkjson"
@@ -11,7 +12,7 @@ import (
 
 // Bounds of a reducer's result, and of the plan's reduce_args.
 const (
-	MaxReducedBytes   = 16 << 10
+	MaxReducedBytes   = measure.MaxReducedBytes // what a row keeps
 	MaxWarnings       = 8
 	MaxWarningBytes   = 512
 	MaxReduceArgBytes = 4 << 10

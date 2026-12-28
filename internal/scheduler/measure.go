@@ -389,9 +389,9 @@ func orEmptyJSON(b json.RawMessage) json.RawMessage {
 func reduceErrText(err error) string {
 	var se *script.Error
 	if errors.As(err, &se) {
-		return string(se.Kind) + ": " + se.Error()
+		return measure.Cut(string(se.Kind) + ": " + se.Error())
 	}
-	return err.Error()
+	return measure.Cut(err.Error())
 }
 
 // noteScriptKill records a memory kill (the agent's watchdog or the OOM
@@ -408,7 +408,7 @@ func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.Ex
 		}
 		row := c.measureRow(in, r)
 		need := measure.Need{DeviceMiB: r.Needs.DeviceMiB, RAMMiB: r.Needs.RAMMiB}
-		row.AddKill(measure.Kill{Reason: ex.Reason, At: c.now, Need: need})
+		row.AddKill(measure.Kill{Reason: measure.Cut(ex.Reason), At: c.now, Need: need})
 		c.putMeasure(row)
 		c.log.Warn("script role killed for memory; recorded in its measurement", "profile", in.prof.Name, "role", r.Name, "node", node,
 			"exit", ex.Reason, "device_mib", need.DeviceMiB, "ram_mib", need.RAMMiB, "row", row.ID.String())

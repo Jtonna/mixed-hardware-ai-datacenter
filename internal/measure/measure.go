@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	"unicode/utf8"
 )
 
 // Bounds of the store.
@@ -25,6 +26,11 @@ const (
 	MaxKills = 8
 	// MaxReducedBytes is the largest reducer result a row keeps, as JSON.
 	MaxReducedBytes = 16 << 10
+	// MaxTextBytes bounds every text field of a row: the reducers' error
+	// texts, a kill's reason, and the names (key, node, engine, build,
+	// profile, role, node kind). Error texts and reasons are cut to it
+	// (Cut); a row with a longer text is refused (Check).
+	MaxTextBytes = 512
 	// MaxRowsPerKey and MaxRows bound the table; past them the rows
 	// updated longest ago go first.
 	MaxRowsPerKey = 64
@@ -275,7 +281,31 @@ func Check(r Row) error {
 	case len(r.Kills) > MaxKills:
 		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
 	}
+	texts := []struct{ name, v string }{{"key", r.Key}, {"node", r.Node}, {"engine", r.Engine}, {"build", r.Build},
+		{"profile", r.Profile}, {"role", r.Role}, {"node_kind", r.NodeKind}, {"reduce_error", r.ReduceError}, {"reduce_end_error", r.ReduceEndError}}
+	for _, k := range r.Kills {
+		texts = append(texts, struct{ name, v string }{"kill reason", k.Reason})
+	}
+	for _, t := range texts {
+		if len(t.v) > MaxTextBytes {
+			return fmt.Errorf("measurement %s: %s is %d bytes, more than %d", r.ID, t.name, len(t.v), MaxTextBytes)
+		}
+	}
 	return nil
+}
+
+// Cut returns s cut to at most MaxTextBytes, on a UTF-8 boundary, with
+// " ..." at the end when it was cut.
+func Cut(s string) string {
+	if len(s) <= MaxTextBytes {
+		return s
+	}
+	const more = " ..."
+	n := MaxTextBytes - len(more)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + more
 }
 
 // Put stores r, replacing its row, then drops the oldest rows past

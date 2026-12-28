@@ -1,10 +1,13 @@
 package scheduler
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 )
 
@@ -65,5 +68,29 @@ func TestMeasure_StalePlanDoesNotStartOnAClaim(t *testing.T) {
 	h.settleAll()
 	if n := h.lastGeneric().Spec.ExpectMiB; n != 4400 {
 		t.Fatalf("expects %d MiB, want 4400", n)
+	}
+}
+
+// A reducer failing with a huge message stores, logs and records at most
+// measure.MaxTextBytes of it (review M2: 5 MB went everywhere).
+func TestMeasure_ReduceErrorIsCut(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", strings.Replace(measuredScript, "    total = 0\n", "    fail(\"x\" * 5000000)\n    total = 0\n", 1))
+	h.c.meas.persist = true
+	g := loadMeasured(h, "x = 1")
+	h.release(g)
+	r := measuredRow(t, h, measuredID)
+	if r.ReduceError == "" || len(r.ReduceError) > measure.MaxTextBytes {
+		t.Fatalf("reduce_error is %d bytes", len(r.ReduceError))
+	}
+	for _, e := range h.histTypes(history.TLearnedNeed) {
+		if len(e.Summary) > 2*measure.MaxTextBytes {
+			t.Fatalf("a history summary of %d bytes", len(e.Summary))
+		}
+	}
+	for _, l := range h.logs.all() {
+		if n := len(fmt.Sprint(l.Attrs)); n > 4*measure.MaxTextBytes {
+			t.Fatalf("a log line of %d bytes: %s", n, l.Msg)
+		}
 	}
 }

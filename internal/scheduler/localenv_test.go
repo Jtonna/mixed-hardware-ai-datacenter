@@ -129,3 +129,29 @@ func TestLocalLaunch_NoKeyFileLeftOnCancelOrPanic(t *testing.T) {
 		t.Fatalf("key folder has %d files", len(ents))
 	}
 }
+
+// The plan report of a script whose serving role is on the scheduler's
+// machine says it as a kind llama host: server plan does, and as the
+// instance's own status does (memberRoles): host "server", no host node,
+// only the workers in the placement. The machine is not a registered node.
+// The script view still lists the role there, with the machine's budget.
+func TestLocalRole_PlanReportLikeHostServer(t *testing.T) {
+	h := localHarness(t, 20000)
+	h.scripted("s", serverShaped("a", 1000))
+	r := h.scriptReport("s")
+	if r.Action != PlanStart || r.Host != "server" || r.HostNode != "" {
+		t.Fatalf("%s host %q node %q: %s", r.Action, r.Host, r.HostNode, r.Reason)
+	}
+	if len(r.Placement) != 1 || r.Placement[0].ID != "a" || r.Placement[0].Role != RoleHelper {
+		t.Fatalf("placement %+v", r.Placement)
+	}
+	if r.Script == nil || len(r.Script.Roles) != 2 || r.HostRoom == nil {
+		t.Fatalf("script view %+v room %+v", r.Script, r.HostRoom)
+	}
+	h.localUp("s", "a")
+	for _, st := range h.c.statusDoc().Instances {
+		if st.Profile == "s" && (st.Host != HostServer || st.HostNode != "") {
+			t.Fatalf("status host %q node %q", st.Host, st.HostNode)
+		}
+	}
+}

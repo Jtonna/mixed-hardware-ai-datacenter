@@ -1335,12 +1335,17 @@ func (c *schedCore) instScriptView(in *inst) *ScriptView {
 	return v
 }
 
-// scriptHostNode is the node the serving role of in runs on.
-func scriptHostNode(in *inst) core.NodeID {
+// scriptHost is where the serving role of in runs, as a plan report says
+// it: on a node (core.HostNode and that node), or on the scheduler's own
+// machine (core.HostServer and no node), as a kind llama host: server plan
+// and the instance's own status (memberRoles) say it. The scheduler's
+// machine is not a registered node, so it is never a HostNode or a
+// placement entry; the script view (Roles) still shows the role there.
+func scriptHost(in *inst) (string, core.NodeID) {
 	if in.script != nil && in.script.local {
-		return core.NodeID(in.script.role.Node)
+		return core.HostServer, ""
 	}
-	return in.placement.Host
+	return core.HostNode, in.placement.Host
 }
 
 // scriptDryPlan is the plan report of a script profile for a plan the
@@ -1360,7 +1365,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		default:
 			r.Action, r.Reason = PlanQueue, "the old instance is "+in.state.String()+"; the request would wait for it to go"
 		}
-		r.HostNode = scriptHostNode(in)
+		r.Host, r.HostNode = scriptHost(in)
 		r.Script = c.instScriptView(in)
 		return r
 	}
@@ -1391,6 +1396,9 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	id := chk.id
 	r.HostNode = id
+	if chk.roles[chk.serve].local { // as scriptHost: host: server, the machine is no placement entry
+		r.Host, r.HostNode = core.HostServer, ""
+	}
 	for i, rc := range chk.roles {
 		r.NeedMiB += int(budgetNeed(rc.node, rc.role.Needs)) // beside the device budgets; RAM is per role
 		if rc.local {
@@ -1403,12 +1411,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 			} else if !room.Fits {
 				rv.Why = room.roleShortWords()
 			}
-			role, share := RoleHelper, 0.0
-			if i == chk.serve {
-				role, share = RoleHost, 1
-			}
-			r.Placement = append(r.Placement, PlacedNodeStatus{ID: rc.id, Role: role, Share: share})
-			continue
+			continue // not a placement entry: the machine is not a registered node (scriptHost)
 		}
 		mode := roomNow
 		if !c.isFree(rc.id) {

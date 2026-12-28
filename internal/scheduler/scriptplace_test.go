@@ -78,15 +78,15 @@ func goPlace(c *schedCore, p *core.Profile, evict bool) script.PlaceResult {
 	if err != nil {
 		panic(err)
 	}
-	var pl core.Placement
+	// as a plan (dryPlan): the free nodes first (gatedPlace), evictions
+	// only when they give no placement (evictPlan)
 	var victims []string
-	if evict {
-		res, err := placer.Plan(req, c.freeCandidates(p), c.evictables(p, 0))
-		if err != nil {
-			return conv.refusal(err)
-		}
-		pl, victims = res.Placement, res.Victims
-	} else if pl, err = placer.Place(req, c.freeCandidates(p)); err != nil {
+	pl, err := placer.Place(req, c.freeCandidates(p))
+	if err != nil && evict {
+		res, perr := placer.Plan(req, c.freeCandidates(p), c.evictables(p, 0))
+		pl, victims, err = res.Placement, res.Victims, perr
+	}
+	if err != nil {
 		return conv.refusal(err)
 	}
 	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), Missing: []string{},
@@ -140,14 +140,16 @@ var placeVariants = []struct {
 func TestFleetPlaceMatchesGo(t *testing.T) {
 	compared, refusedAlike := 0, map[string]int{}
 	for _, v := range placeVariants {
-		for _, withInstance := range []bool{false, true} {
+		// an idle instance, past its hold, that may be evicted: on b, or on
+		// four of the five consoles (a request that fits the free nodes at a
+		// worse tier is placed there, as Go places it, not by evicting)
+		for _, withInstance := range [][]string{nil, {"b"}, {"a", "b", "c", "g"}} {
 			h := newHarness(t)
 			placeFleet(h)
 			v.set(h)
 			profiles := placeProfiles(h)
-			if withInstance {
-				// an idle instance on b, past its hold: Plan may evict it
-				h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+			if withInstance != nil {
+				h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = withInstance })
 				h.release(h.ready("old"))
 				h.advance(time.Minute)
 			}

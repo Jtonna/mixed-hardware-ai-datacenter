@@ -208,11 +208,16 @@ handles it.
 - `snapshot_test.go`: placement. It replays the plan snapshots in
   `testdata/snapshots` offline and checks two things. First, the Go
   placement must reproduce every plan in them. Second, `fleet.place` in a
-  script profile must get the same nodes and budgets as the Go plan: 13
-  placements (3 forced, 10 automatic), a count the test pins, with a named
-  list of skips (empty today). The snapshots are synthetic, so this is a
-  self-consistency check, not a reproduction of recorded live plans. It
-  becomes one when a snapshot recorded from a live fleet is added.
+  script profile must get the same nodes, budgets and victims as the Go
+  plan: 18 placements (4 forced, 14 automatic), a count the test pins,
+  with a named list of skips (the profiles whose own instance runs). One
+  snapshot is of a busy fleet: its ready instances are loaded again on
+  their nodes, in the order they became ready, and used at their last use,
+  so plans meet the same instances, idle times and runs in flight (a
+  snapshot with a queued or not-ready profile is not replayed). The
+  snapshots are synthetic, so this is a self-consistency check, not a
+  reproduction of recorded live plans. It becomes one when a snapshot
+  recorded from a live fleet is added.
 
 To record a snapshot of a running scheduler:
 

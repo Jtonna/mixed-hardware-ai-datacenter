@@ -37,14 +37,60 @@ type Snapshot struct {
 	// Plans are the POST /api/plan answers, by profile.
 	Plans map[string]json.RawMessage `json:"plans"`
 	// Busy names the profiles that had an instance or a queue entry when
-	// recorded; a replay of version 1 is for idle fleets only.
+	// recorded.
 	Busy []string `json:"busy"`
+	// Instances are the ready instances when recorded, and Queued the
+	// profiles with a queue entry. The replay loads each instance on its
+	// nodes and uses it at its last use (R7.6), so a busy fleet replays
+	// with the same instances; Unreplayable names what it cannot rebuild.
+	Instances []Instance `json:"instances,omitempty"`
+	Queued    []string   `json:"queued,omitempty"`
 	// Missing lists the inputs the recording could not read: a replay
 	// that does not reproduce a plan names them.
 	Missing []string `json:"missing"`
 	// Needs are the providers' base needs by profile, when the scheduler
 	// has GET /api/debug/plan-inputs (only profiles it had sized).
 	Needs map[string]BaseNeed `json:"needs,omitempty"`
+}
+
+// Instance is one ready instance as GET /api/status showed it.
+type Instance struct {
+	Profile    string `json:"profile"`
+	ReadySince string `json:"ready_since"` // RFC 3339
+	LastUsed   string `json:"last_used"`   // RFC 3339
+	InFlight   int    `json:"in_flight"`
+	// PinnedNodes: loaded by a one-off load on these nodes (POST /api/load
+	// with nodes), not by the profile's own placement.
+	PinnedNodes []string     `json:"pinned_nodes,omitempty"`
+	Nodes       []PlacedNode `json:"nodes"`
+}
+
+// PlacedNode is one node of an instance and the budget it holds there.
+type PlacedNode struct {
+	ID        string `json:"id"`
+	BudgetMiB int    `json:"budget_mib"`
+	Role      string `json:"role,omitempty"`
+}
+
+// Unreplayable names the busy profiles a replay cannot rebuild: a queue
+// entry, or an instance that was not ready (starting, draining,
+// stopping). Their snapshots are not replayed.
+func (s *Snapshot) Unreplayable() []string {
+	ready := map[string]bool{}
+	for _, in := range s.Instances {
+		ready[in.Profile] = true
+	}
+	queued := map[string]bool{}
+	for _, q := range s.Queued {
+		queued[q] = true
+	}
+	var out []string
+	for _, b := range s.Busy {
+		if queued[b] || !ready[b] {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // BaseNeed is a profile's need as its provider gave it, before the

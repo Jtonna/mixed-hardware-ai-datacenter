@@ -140,8 +140,8 @@ func diffChoice(want, got choice) []string {
 func TestSnapshotReplayReproducesPlans(t *testing.T) {
 	compared := 0
 	for file, s := range readSnapshots(t) {
-		if len(s.Busy) > 0 {
-			t.Logf("%s: not replayed: profiles %v were busy when recorded (replay of busy fleets is R7.6)", file, s.Busy)
+		if u := s.Unreplayable(); len(u) > 0 {
+			t.Logf("%s: not replayed: profiles %v were queued or not ready when recorded", file, u)
 			continue
 		}
 		env, err := replay.New(s, replay.Options{})
@@ -174,7 +174,7 @@ func TestSnapshotReplayReproducesPlans(t *testing.T) {
 
 // ---- fleet.place against the Go plan ----
 
-var placeLine = regexp.MustCompile(`PLACE ok=(True|False) reason=(\S*) ids=(\S*) budgets=(\S*) victims=(\S*)`)
+var placeLine = regexp.MustCompile(`PLACE ok=(True|False) reason=(\S*) ids=(\S*) budgets=(\S*) victims=([^\s"\\]*)`)
 
 // placeScript asks fleet.place and fails with a line the test reads.
 func placeScript(call string) string {
@@ -213,8 +213,8 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 	g, th := loadLib(t)
 	compared, kinds, skipped := map[string]int{}, map[string]int{}, map[string]string{}
 	for file, s := range readSnapshots(t) {
-		if len(s.Busy) > 0 {
-			skipped[file] = "busy when recorded (R7.6)"
+		if u := s.Unreplayable(); len(u) > 0 {
+			skipped[file] = fmt.Sprintf("queued or not ready when recorded: %v", u)
 			continue
 		}
 		for _, v := range snapPlaceVariants {
@@ -271,7 +271,7 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 				if m == nil {
 					t.Fatalf("%s %s %s: no PLACE line in the script plan: %s", file, v.name, name, b)
 				}
-				script := fmt.Sprintf("ok=%s reason=%s ids=%s budgets=%s", m[1], m[2], m[3], m[4])
+				script := fmt.Sprintf("ok=%s reason=%s ids=%s budgets=%s victims=%s", m[1], m[2], m[3], m[4], sortedCSV(m[5]))
 				if script != c.want {
 					t.Errorf("%s %s %s (%s): fleet.place(%s)\n  script %s\n  go     %s", file, v.name, name, c.kind, c.call, script, c.want)
 				}
@@ -285,20 +285,27 @@ func TestSnapshotFleetPlaceMatchesGo(t *testing.T) {
 	for _, k := range sortedKeys(skipped) {
 		t.Logf("skipped %s: %s", k, skipped[k])
 	}
-	// Pinned: as recorded, the synthetic snapshots give 13 placements (3
-	// forced, 10 automatic), and every variant compares all 13; nothing is
-	// skipped. A new snapshot, or a plan that stops being comparable, must
-	// change these on purpose. This is a self-consistency check on synthetic
-	// snapshots, not a reproduction of recorded live plans, until a live
-	// snapshot exists.
+	// Pinned: as recorded, the synthetic snapshots give 18 placements (4
+	// forced, 14 automatic; the busy fleet's 5 include 3 evictions), and
+	// every variant compares all 18. Skipped by name: the busy fleet's two
+	// profiles whose own instance runs. A new snapshot, or a plan that stops
+	// being comparable, must change these on purpose. This is a
+	// self-consistency check on synthetic snapshots, not a reproduction of
+	// recorded live plans, until a live snapshot exists.
+	const perVariant, forcedPer, autoPer = 18, 4, 14
 	wantSkipped := map[string]string{}
+	for _, v := range snapPlaceVariants {
+		for _, name := range []string{"chat", "resident"} {
+			wantSkipped[v.name+"/synthetic-busy.json/"+name] = "its own instance runs (a profile's script is not run while it does)"
+		}
+	}
 	n := len(snapPlaceVariants)
-	if compared["recorded"] != 13 || kinds["forced"] != 3*n || kinds["automatic"] != 10*n || !reflect.DeepEqual(skipped, wantSkipped) {
-		t.Fatalf("compared %v (%v), skipped %v: want 13 per variant (3 forced, 10 automatic), skipped %v", compared, kinds, skipped, wantSkipped)
+	if compared["recorded"] != perVariant || kinds["forced"] != forcedPer*n || kinds["automatic"] != autoPer*n || !reflect.DeepEqual(skipped, wantSkipped) {
+		t.Fatalf("compared %v (%v), skipped %v: want %d per variant (%d forced, %d automatic), skipped %v", compared, kinds, skipped, perVariant, forcedPer, autoPer, wantSkipped)
 	}
 	for _, v := range snapPlaceVariants {
-		if compared[v.name] != 13 {
-			t.Errorf("variant %s: %d compared, want 13", v.name, compared[v.name])
+		if compared[v.name] != perVariant {
+			t.Errorf("variant %s: %d compared, want %d", v.name, compared[v.name], perVariant)
 		}
 	}
 }
@@ -345,6 +352,9 @@ type placeCase struct {
 // gives. want is the Go answer in the PLACE line's terms.
 func placeCaseOf(name string, p *core.Profile, rec map[string]any, call string) (placeCase, string) {
 	c := choiceOf(rec)
+	if c.Action == "serve" || c.Action == "wait" {
+		return placeCase{}, "its own instance runs (a profile's script is not run while it does)"
+	}
 	if measured, _ := rec["measured"].(bool); !measured {
 		return placeCase{}, "an estimated need (R6's facts, R7.1)"
 	}
@@ -358,13 +368,13 @@ func placeCaseOf(name string, p *core.Profile, rec map[string]any, call string) 
 	want := ""
 	switch {
 	case len(c.Nodes) > 0:
-		want = fmt.Sprintf("ok=True reason=- ids=%s budgets=%s", joinOr(c.Nodes), joinOr(intsS(c.Budgets)))
+		want = fmt.Sprintf("ok=True reason=- ids=%s budgets=%s victims=%s", joinOr(c.Nodes), joinOr(intsS(c.Budgets)), joinOr(c.Victims))
 	default:
 		r := refusalWord(c.Reason)
 		if r == "" {
 			return placeCase{}, "a refusal fleet.place does not make: " + c.Reason
 		}
-		want = fmt.Sprintf("ok=False reason=%s ids=- budgets=-", r)
+		want = fmt.Sprintf("ok=False reason=%s ids=- budgets=- victims=-", r)
 	}
 	return placeCase{profile: name, kind: kind, call: call, want: want}, ""
 }
@@ -380,6 +390,17 @@ func refusalWord(reason string) string {
 		return "no_fit"
 	}
 	return ""
+}
+
+// sortedCSV sorts a comma-separated list ("-" for none), as choiceOf
+// sorts the Go plan's victims.
+func sortedCSV(s string) string {
+	if s == "-" {
+		return s
+	}
+	xs := strings.Split(s, ",")
+	sort.Strings(xs)
+	return strings.Join(xs, ",")
 }
 
 func starList(xs []string) string {
@@ -422,6 +443,10 @@ type synthetic struct {
 	name  string
 	nodes []snapshot.Node
 	doc   map[string]any
+	// instances are loaded before the recording (a busy fleet, R7.6): the
+	// nodes' figures above are before them; nodes and budgets are what the
+	// loads take.
+	instances []snapshot.Instance
 }
 
 func console(id string, free int) snapshot.Node {
@@ -483,6 +508,21 @@ func synthetics() []synthetic {
 					"three-way":  prof("three.gguf", 33000, nil),
 					"one-gpu":    prof("gpu.gguf", 10000, nil),
 				}}},
+		{name: "synthetic-busy", nodes: withAddrs(schedMachine(500), console("console-north", 13600), console("console-south", 13590),
+			console("console-east", 12000), console("console-west", 9000), gpu("gpu-tower", 8000, 7000), gpu("gpu-laptop", 8000, 6500)),
+			doc: map[string]any{"settings": settings, "profiles": map[string]any{
+				"resident":     prof("resident.gguf", 20000, map[string]any{"ttl": "2h"}),
+				"chat":         prof("chat.gguf", 5000, map[string]any{"ttl": "2h"}),
+				"pair":         prof("pair.gguf", 20000, nil),
+				"big":          prof("big.gguf", 45000, nil),
+				"onto-idle":    prof("idle.gguf", 8000, map[string]any{"force_nodes": []string{"console-north"}}),
+				"gpus":         prof("gpus.gguf", 12000, map[string]any{"allow_tiers": []int{2}}),
+				"consoles-all": prof("consoles.gguf", 40000, map[string]any{"allow_tiers": []int{1}}),
+			}},
+			instances: []snapshot.Instance{
+				{Profile: "resident", ReadySince: "2026-12-27T11:00:00Z", LastUsed: "2026-12-27T11:50:00Z"},
+				{Profile: "chat", ReadySince: "2026-12-27T11:30:00Z", LastUsed: "2026-12-27T11:59:30Z", InFlight: 1},
+			}},
 	}
 }
 
@@ -498,8 +538,8 @@ func TestWriteSyntheticSnapshots(t *testing.T) {
 	for _, sy := range synthetics() {
 		cfgJSON, _ := json.Marshal(sy.doc)
 		seed := &snapshot.Snapshot{Format: snapshot.Format, Config: cfgJSON, Nodes: sy.nodes, Plans: map[string]json.RawMessage{},
-			Source: snapshot.Source{RecordedAt: "2026-12-27T12:00:00Z"}}
-		env, err := replay.New(seed, replay.Options{})
+			Source: snapshot.Source{RecordedAt: "2026-12-27T12:00:00Z"}, Instances: sy.instances}
+		env, err := replay.New(seed, replay.Options{Seed: len(sy.instances) > 0})
 		if err != nil {
 			t.Fatalf("%s: %v", sy.name, err)
 		}

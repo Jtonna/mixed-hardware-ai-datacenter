@@ -55,8 +55,9 @@ type PlaceRequest struct {
 	Tiers []string
 	// Exclude lists node ids the placement must leave out.
 	Exclude []string
-	// Evict: also place on nodes that one of Potluck's instances holds and
-	// that may be evicted for this load; their instances are the victims.
+	// Evict: when the free nodes give no placement, also place on nodes
+	// that one of Potluck's instances holds and that may be evicted for
+	// this load; their instances are the victims.
 	Evict bool
 	// Among nodes the scheduler counts as equal (their free figures within
 	// the fleet's tolerance), first those whose last ready load read the

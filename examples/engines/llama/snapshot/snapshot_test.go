@@ -24,6 +24,8 @@ type fakeAPI struct {
 	token string
 	// inputs: the scheduler has GET /api/debug/plan-inputs
 	inputs bool
+	// status replaces fakeStatus when set
+	status string
 }
 
 const fakePlanInputs = `{"placement_tolerance_mib": 128, "truncated": false,
@@ -65,6 +67,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/status":
+		if f.status != "" {
+			io.WriteString(w, f.status)
+			return
+		}
 		io.WriteString(w, fakeStatus)
 	case "GET /api/config/export":
 		io.WriteString(w, fakeExport)
@@ -319,4 +325,42 @@ func keys[V any](m map[string]V) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// A busy fleet: the ready instances are kept (anonymized, in the order
+// they became ready), a starting one and a queue entry only make their
+// profiles busy, and those are what a replay cannot rebuild.
+func TestRecordKeepsReadyInstances(t *testing.T) {
+	busy := strings.Replace(fakeStatus, `"instances": [], "queue": [],`, `"instances": [
+  {"profile": "gemma", "state": "ready", "ready_since": "2026-12-27T11:30:00.000Z", "last_used": "2026-12-27T11:59:00.000Z", "in_flight": 2,
+   "nodes": [{"id": "02:00:00:00:00:01", "budget_mib": 6800, "role": "helper"}]},
+  {"profile": "qwen-console-attic", "state": "ready", "ready_since": "2026-12-27T11:00:00.000Z", "last_used": "2026-12-27T11:10:00.000Z", "in_flight": 0,
+   "pinned_nodes": ["console-attic"], "nodes": [{"id": "console-attic", "budget_mib": 12600, "role": "helper"}]},
+  {"profile": "art", "state": "starting", "nodes": []}],
+ "queue": [{"profile": "gemma"}],`, 1)
+	if busy == fakeStatus {
+		t.Fatal("the fixture did not change")
+	}
+	s, m := record(t, &fakeAPI{status: busy})
+	b, _ := s.Encode()
+	if found, err := Check(b, m.Real()); err != nil || len(found) > 0 {
+		t.Fatalf("not clean: %v %v", err, found)
+	}
+	if len(s.Instances) != 2 || s.Instances[0].ReadySince > s.Instances[1].ReadySince {
+		t.Fatalf("instances %+v, want the two ready ones in ready order", s.Instances)
+	}
+	first, second := s.Instances[0], s.Instances[1]
+	if first.Profile != "qwen-node-a" || strings.Contains(first.PinnedNodes[0], "console") || strings.Contains(second.Nodes[0].ID, "02:00") {
+		t.Fatalf("not anonymized: %+v", s.Instances)
+	}
+	if second.InFlight != 2 || second.Nodes[0].BudgetMiB != 6800 || first.LastUsed != "2026-12-27T11:10:00.000Z" {
+		t.Fatalf("figures lost: %+v", s.Instances)
+	}
+	if len(s.Busy) != 3 || len(s.Queued) != 1 || s.Queued[0] != second.Profile {
+		t.Fatalf("busy %v queued %v", s.Busy, s.Queued)
+	}
+	// the queued profile and the starting one
+	if u := s.Unreplayable(); len(u) != 2 {
+		t.Fatalf("unreplayable %v, want the queued and the starting profile", u)
+	}
 }

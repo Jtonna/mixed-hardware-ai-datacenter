@@ -264,7 +264,17 @@ func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest)
 	}
 	var pl core.Placement
 	var victims []string
-	if req.Evict {
+	// As a profile's own plan (gatedPlace, then evictPlan): a placement on
+	// free nodes is taken when there is one; only without one does the
+	// placer weigh evictions, whose order would otherwise trade a victim
+	// for a better tier.
+	freePl, freeErr := placer.PlaceContext(ctx, r, free)
+	if ctx.Err() != nil {
+		return script.PlaceResult{}, freeErr
+	}
+	if freeErr == nil {
+		pl = freePl
+	} else if req.Evict {
 		var ev []placer.Evictable
 		for _, pe := range in.evict {
 			if pe.noAuto && !forced {
@@ -290,11 +300,7 @@ func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest)
 		}
 		pl, victims = res.Placement, res.Victims
 	} else {
-		if pl, err = placer.PlaceContext(ctx, r, free); ctx.Err() != nil {
-			return script.PlaceResult{}, err
-		} else if err != nil {
-			return in.refusal(err), nil
-		}
+		return in.refusal(freeErr), nil
 	}
 	if !forced {
 		ids := make([]core.NodeID, len(pl.Nodes))

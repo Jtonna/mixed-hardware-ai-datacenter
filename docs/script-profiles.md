@@ -205,7 +205,7 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    | `min_share_mib` | A node whose share would be smaller is not used. |
    | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `per_node_mib`, `reserve_mib` and the prefer arguments are refused with it. |
    | `count`, `min_nodes`, `max_nodes`, `tiers`, `exclude` | Bound an automatic placement. Nothing is bounded when they are left out. |
-   | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow. Their profiles are listed in `victims`. |
+   | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow, and only when the free nodes give no placement (as a `kind: llama` plan: a placement on free nodes is taken even at a worse tier). Their profiles are listed in `victims`. |
    | `prefer_last_loaded`, `prefer` | Among nodes the scheduler counts as equal, these come first: nodes whose last ready load read this catalog file (likely still cached), then the listed nodes. |
 
    - Limits: an automatic placement takes at most 8 nodes (`max_nodes` above 8 is refused; 8 when it is left out), a run makes at most 64 calls, and a search that runs into the script's time limit ends the run as a timeout.

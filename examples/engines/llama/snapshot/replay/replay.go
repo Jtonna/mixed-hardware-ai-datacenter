@@ -4,7 +4,8 @@
 // A plan check (POST /api/plan) then answers from exactly the facts the
 // recording saw, so the Go placement must reproduce the recorded plans
 // (the self-check), and a script profile added to the configuration plans
-// against the same facts (the differential).
+// against the same facts (the differential). A busy fleet's ready
+// instances are rebuilt first (busy.go).
 package replay
 
 import (
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/snapshot"
@@ -24,17 +26,17 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // Env is a replayed scheduler.
 type Env struct {
-	Cfg   *config.Config
-	Sched *scheduler.Scheduler
-	API   http.Handler
-	stop  func()
+	Cfg    *config.Config
+	Sched  *scheduler.Scheduler
+	API    http.Handler
+	leases []*scheduler.Lease // the recorded runs in flight
+	stop   func()
 }
 
 // Options change what is replayed.
@@ -48,10 +50,19 @@ type Options struct {
 	// Projector stands in for llama-fit-params; nil is SplitProjector over
 	// the profiles' needs_mib (the fixtures' rule, see SplitProjector).
 	Projector scheduler.Projector
+	// Seed builds a fleet to record rather than replaying a recording (the
+	// synthetic snapshots): the nodes' figures are before the instances,
+	// whose nodes and budgets are whatever the loads give them, and the
+	// nodes' free figures drop by those budgets after, as an agent reports
+	// a load.
+	Seed bool
 }
 
 // New starts a replay of s. Close it when done.
 func New(s *snapshot.Snapshot, o Options) (*Env, error) {
+	if u := s.Unreplayable(); len(u) > 0 {
+		return nil, fmt.Errorf("%w: %v", ErrUnreplayable, u)
+	}
 	doc, err := config.ParseDocument(s.Config)
 	if err != nil {
 		return nil, err
@@ -74,16 +85,18 @@ func New(s *snapshot.Snapshot, o Options) (*Env, error) {
 		return nil, fmt.Errorf("snapshot recorded_at: %w", err)
 	}
 	view := newView(s.Nodes, at)
+	clock := &shiftClock{}
+	clock.set(startOf(s, at)) // the core's time never runs back: start before the first load
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	so := scheduler.Options{View: view, Prober: noProber{}, Launcher: noLauncher{}, Logger: quiet,
+	so := scheduler.Options{View: view, Clock: clock, Prober: readyProber{view}, Launcher: &readyLauncher{}, Logger: quiet,
 		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
 			if n, ok := needs[p.Name]; ok {
-				return scheduler.NeedInfo{Need: n, FileBytes: 1 << 30}, nil
+				return scheduler.NeedInfo{Need: n, FileBytes: fileBytes(p)}, nil
 			}
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
+			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: fileBytes(p)}, nil
 		})}
 	if cfg.AgentsMode() {
-		so.Workers = noWorkers{}
+		so.Workers = &readyWorkers{}
 	}
 	so.Projector = o.Projector
 	if so.Projector == nil {
@@ -103,11 +116,44 @@ func New(s *snapshot.Snapshot, o Options) (*Env, error) {
 		e.Close()
 		return nil, err
 	}
+	if len(s.Instances) > 0 {
+		if err := e.loadInstances(s, view, clock, at, o.Seed); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
 	return e, nil
 }
 
-// Close stops the scheduler.
-func (e *Env) Close() { e.stop() }
+// startOf is when a replay's clock starts: the recording's time, or a
+// minute before its first instance became ready.
+func startOf(s *snapshot.Snapshot, at time.Time) time.Time {
+	start := at
+	for _, in := range s.Instances {
+		if r, err := time.Parse(time.RFC3339, in.ReadySince); err == nil && !r.After(start) {
+			start = r.Add(-time.Minute)
+		}
+	}
+	return start
+}
+
+// fileBytes is a profile's model file size: its needs_mib, which is all
+// weights by SplitProjector's rule (so a load's projection passes the
+// scheduler's check of buffers against the file), else 1 GiB.
+func fileBytes(p *core.Profile) int64 {
+	if p.NeedsMiB > 0 {
+		return int64(p.NeedsMiB) << 20
+	}
+	return 1 << 30
+}
+
+// Close ends the held runs and stops the scheduler.
+func (e *Env) Close() {
+	for _, l := range e.leases {
+		l.Release()
+	}
+	e.stop()
+}
 
 // waitView waits until the scheduler's status shows every node, fresh.
 func (e *Env) waitView(n int) error {
@@ -178,14 +224,20 @@ func NeedsOf(s *snapshot.Snapshot) (map[string]placer.Need, error) {
 
 // ---- the replayed machines ----
 
-// view is a fleet view of fixed nodes, always fresh.
+// view is a fleet view of the snapshot's nodes, always fresh. Its figures
+// change only while a busy fleet's instances are rebuilt (set).
 type view struct {
-	nodes   []core.Node
-	changed chan struct{}
+	mu       sync.Mutex
+	nodes    []core.Node
+	recorded []core.Node
+	changed  chan struct{}
+	// gen counts set calls; read is the gen the scheduler last read.
+	gen, read int
 }
 
 func newView(ns []snapshot.Node, at time.Time) *view {
 	v := &view{changed: make(chan struct{}, 1)}
+	defer func() { v.recorded = append([]core.Node(nil), v.nodes...) }()
 	for _, n := range ns {
 		cn := core.Node{ID: core.NodeID(n.ID), Hostname: n.Hostname, Addr: n.Addr, Local: n.Local, Online: n.Online,
 			Priority: n.Priority, TotalMiB: n.TotalMiB, FreeMiB: n.FreeMiB, HeadroomMiB: n.HeadroomMiB,
@@ -199,13 +251,58 @@ func newView(ns []snapshot.Node, at time.Time) *view {
 	return v
 }
 
-func (v *view) Nodes() []core.Node       { return append([]core.Node(nil), v.nodes...) }
+// set gives every node its recorded figures plus extra MiB free (nil:
+// the recorded figures) and says the view changed; it returns the free
+// figures it set.
+func (v *view) set(extra map[core.NodeID]int) map[core.NodeID]int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.gen++
+	free := map[core.NodeID]int{}
+	v.nodes = append([]core.Node(nil), v.recorded...)
+	for i := range v.nodes {
+		n := &v.nodes[i]
+		n.FreeMiB = min(max(n.FreeMiB+extra[n.ID], 0), n.TotalMiB)
+		if n.FreeAvgKnown {
+			n.FreeAvgMiB = min(max(n.FreeAvgMiB+extra[n.ID], 0), n.TotalMiB)
+		}
+		free[n.ID] = n.FreeMiB
+	}
+	select {
+	case v.changed <- struct{}{}:
+	default:
+	}
+	return free
+}
+
+// seen: the scheduler has read the view since the last set.
+func (v *view) seen() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.read == v.gen
+}
+
+func (v *view) Nodes() []core.Node {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.read = v.gen
+	return append([]core.Node(nil), v.nodes...)
+}
+
+// nodesNow is the nodes, for a lookup that is not the scheduler's read of
+// the view.
+func (v *view) nodesNow() []core.Node {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]core.Node(nil), v.nodes...)
+}
+
 func (v *view) Age() time.Duration       { return 0 }
 func (v *view) Connected() bool          { return true }
 func (v *view) LastReconnect() time.Time { return time.Time{} }
 func (v *view) Changed() <-chan struct{} { return v.changed }
 func (v *view) FetchNode(_ context.Context, id core.NodeID) (core.Node, error) {
-	for _, n := range v.nodes {
+	for _, n := range v.nodesNow() {
 		if n.ID == id {
 			return n, nil
 		}
@@ -218,7 +315,7 @@ func (v *view) FetchNode(_ context.Context, id core.NodeID) (core.Node, error) {
 // (scheduler.EngineFactsView; only script plans read it). Agent facts are
 // not recorded yet (the snapshot's missing list), so these are generic.
 func (v *view) EngineFacts(id core.NodeID) (scheduler.EngineNodeFacts, bool) {
-	for _, n := range v.nodes {
+	for _, n := range v.nodesNow() {
 		if n.ID == id && !n.Local {
 			return scheduler.EngineNodeFacts{Name: n.Hostname, Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}}, true
 		}
@@ -229,7 +326,7 @@ func (v *view) EngineFacts(id core.NodeID) (scheduler.EngineNodeFacts, bool) {
 // Resolve: an id, else the host name of exactly one node (the pool's rule).
 func (v *view) Resolve(name string) (core.NodeID, error) {
 	var found []core.NodeID
-	for _, n := range v.nodes {
+	for _, n := range v.nodesNow() {
 		if string(n.ID) == name {
 			return n.ID, nil
 		}
@@ -242,25 +339,3 @@ func (v *view) Resolve(name string) (core.NodeID, error) {
 	}
 	return "", fmt.Errorf("replay: %q names %d nodes", name, len(found))
 }
-
-// Nothing is ever started: a replay only plans.
-var errNoLaunch = errors.New("replay: nothing is launched")
-
-type noProber struct{}
-
-func (noProber) Probe(context.Context, string) (instance.ProbeResult, error) {
-	return instance.ProbeResult{}, errNoLaunch
-}
-
-type noLauncher struct{}
-
-func (noLauncher) Start(instance.StartSpec) (instance.Child, error) { return nil, errNoLaunch }
-
-type noWorkers struct{}
-
-func (noWorkers) Launch(context.Context, scheduler.WorkerLaunchSpec, func(scheduler.WorkerReport)) scheduler.WorkerResult {
-	return scheduler.WorkerResult{Reason: "replay", Message: errNoLaunch.Error()}
-}
-func (noWorkers) Stop(uint64, []core.NodeID) {}
-func (noWorkers) ForceNode(core.NodeID)      {}
-func (noWorkers) LoadDone(uint64)            {}

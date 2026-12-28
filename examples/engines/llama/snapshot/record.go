@@ -175,7 +175,17 @@ func (r *Recorder) Record(ctx context.Context) (*Snapshot, *Mapping, error) {
 // statusView is the part of GET /api/status a snapshot reads.
 type statusView struct {
 	Instances []struct {
-		Profile string `json:"profile"`
+		Profile     string   `json:"profile"`
+		State       string   `json:"state"`
+		ReadySince  string   `json:"ready_since"`
+		LastUsed    string   `json:"last_used"`
+		InFlight    int      `json:"in_flight"`
+		PinnedNodes []string `json:"pinned_nodes"`
+		Nodes       []struct {
+			ID        string `json:"id"`
+			BudgetMiB int    `json:"budget_mib"`
+			Role      string `json:"role"`
+		} `json:"nodes"`
 	} `json:"instances"`
 	Queue []struct {
 		Profile string `json:"profile"`
@@ -276,13 +286,30 @@ func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot s
 		b, _ := json.Marshal(a.value(plans[k]))
 		snap.Plans[a.str(k)] = b
 	}
-	busy := map[string]bool{}
+	busy, queued := map[string]bool{}, map[string]bool{}
 	for _, in := range st.Instances {
 		busy[a.str(in.Profile)] = true
+		if in.State != "ready" {
+			continue
+		}
+		ri := Instance{Profile: a.str(in.Profile), ReadySince: in.ReadySince, LastUsed: in.LastUsed, InFlight: in.InFlight, Nodes: []PlacedNode{}}
+		for _, p := range in.PinnedNodes {
+			ri.PinnedNodes = append(ri.PinnedNodes, a.str(p))
+		}
+		for _, n := range in.Nodes {
+			ri.Nodes = append(ri.Nodes, PlacedNode{ID: a.str(n.ID), BudgetMiB: n.BudgetMiB, Role: n.Role})
+		}
+		snap.Instances = append(snap.Instances, ri)
 	}
+	sort.SliceStable(snap.Instances, func(i, j int) bool { return snap.Instances[i].ReadySince < snap.Instances[j].ReadySince })
 	for _, q := range st.Queue {
 		busy[a.str(q.Profile)] = true
+		queued[a.str(q.Profile)] = true
 	}
+	for k := range queued {
+		snap.Queued = append(snap.Queued, k)
+	}
+	sort.Strings(snap.Queued)
 	for k := range busy {
 		snap.Busy = append(snap.Busy, k)
 	}

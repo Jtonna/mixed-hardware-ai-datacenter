@@ -176,3 +176,50 @@ func TestRemoveBuild_RaceWithALoadStarting(t *testing.T) {
 		}
 	}
 }
+
+// The two orders of the race, forced. A load that starts after the first
+// question and before the unlisting gets the build: the second question
+// sees it, and the build is back. A load that starts after the unlisting
+// finds no engine: the removal goes ahead and the load got nothing.
+func TestRemoveBuild_ALoadBetweenTheQuestions(t *testing.T) {
+	for _, at := range []int{1, 2} {
+		d := Open(t.TempDir())
+		ref, err := d.Import(programPkg(t, "alpha", "b1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		loading, got := false, false
+		load := func() { // the scheduler's order: the use first, then the resolution
+			loading = true
+			if a, ok := d.Active("alpha"); ok {
+				_, got = d.Get(a)
+			}
+			loading = got
+		}
+		n := 0
+		_, _, err = d.RemoveBuild(ref, func(Ref, bool) []string {
+			n++
+			var out []string
+			if loading || got {
+				out = []string{"profile p (script running)"}
+			}
+			if n == at {
+				load() // after this question's answer is taken
+			}
+			return out
+		})
+		switch at {
+		case 1:
+			if !got || !errors.Is(err, ErrInUse) {
+				t.Fatalf("a load before the unlisting: got %v, removal %v; want it refused", got, err)
+			}
+			if a, ok := d.Active("alpha"); !ok || a != ref {
+				t.Fatal("the build is not back as the active build")
+			}
+		case 2:
+			if got || err != nil {
+				t.Fatalf("a load after the unlisting: got %v, removal %v; want no build and the removal done", got, err)
+			}
+		}
+	}
+}

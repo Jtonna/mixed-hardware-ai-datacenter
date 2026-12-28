@@ -122,7 +122,8 @@
 //	    files; files = [] gives the role none, so a node without the model
 //	    source can run it. A {file:<rel>} or MODELS in its own args still
 //	    needs the model source. None (the default): the plan's files.
-//	    ready_timeout_s, when given (1 to 86400), is this role's own ready
+//	    ready_timeout_s, when given (1 to 9223372036, the longest wait
+//	    the scheduler holds), is this role's own ready
 //	    timeout in place of the plan's: the role wins.
 //
 //	engine_settings(engine_name)
@@ -169,7 +170,8 @@
 //	    The answer. roles is a list of roles; exactly one has serves=True
 //	    (a single role serves by default). api is "chat", "images" or
 //	    "audio"; health is the serving role's health path; keep is
-//	    "on_demand" or "always"; ready_timeout_s is 1 to 86400.
+//	    "on_demand" or "always"; ready_timeout_s is 1 to 9223372036 (the longest
+//	    wait the scheduler holds; the Go load timeout has no bound).
 //
 //	fail(msg)
 //	    Refuse the load with msg as the reason.

@@ -3,9 +3,11 @@ package script
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkjson"
@@ -615,8 +617,13 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	return newRole(ro), nil
 }
 
-// maxReadyTimeoutS bounds ready_timeout_s, of a plan and of a role.
-const maxReadyTimeoutS = 86400
+// maxReadyTimeoutS bounds ready_timeout_s, of a plan and of a role: the
+// longest whole-second wait the scheduler can hold (a time.Duration, about
+// 292 years). The Go path's load timeout (instance.LoadTimeoutFor) has no
+// bound of its own, so a script that ports it (the llama library's
+// load_timeout_s) must be able to return any value it gives; a bound of a
+// day refused a slow link's plan that kind llama would wait for.
+const maxReadyTimeoutS = math.MaxInt64 / int64(time.Second)
 
 // roleFiles is role(files=...): None keeps the plan's files (nil); a list
 // of files.path() values or catalog paths is this role's own list, sorted

@@ -74,18 +74,19 @@ func TestSingleReadsEngineSettings(t *testing.T) {
 // Without the ready_timeout_s option the twin's timeout is the Go path's
 // for its placement (LoadTimeoutFor over RemoteShares, rounded up to a
 // second), from the node's link_mbs and the model's size; the option, when
-// given, wins.
+// given, wins. Go has no upper bound: a slow link past a day (0.09 MB/s
+// gives 95564 s for the 4096 MiB file) is the same value on both sides.
 func TestSingleTimeoutFromLink(t *testing.T) {
 	p := twinProfile(t)
 	var d diffs
-	for _, link := range []float64{0, 0.5, 11, 117.5, 1250} {
+	for _, link := range []float64{0, 0.09, 0.5, 11, 117.5, 1250} {
 		pl, _, facts, _ := singleFleet()
 		facts[0].LinkMBs = link
 		opts := singleOptions(p, 6841)
 		delete(opts, "ready_timeout_s")
 		got, err := runSingle(t, singleScript(t, nil), opts, facts)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("link %v: %v", link, err)
 		}
 		shares := instance.RemoteShares(engine.SplitFractions(engine.For(p), p, pl), pl, func(core.NodeID) float64 { return link })
 		dur := instance.LoadTimeoutFor(4096<<20, shares) // scriptHost: every file is 4096 MiB
@@ -96,7 +97,7 @@ func TestSingleTimeoutFromLink(t *testing.T) {
 			t.Errorf("link %v: the option gave %d, want 435", link, got.ReadyTimeoutS)
 		}
 	}
-	d.report(t, 5)
+	d.report(t, 6)
 }
 
 // A setting of the wrong type is refused, naming the key; keys the script

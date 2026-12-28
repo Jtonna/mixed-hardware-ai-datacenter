@@ -892,6 +892,16 @@ export function promptRate(r) {
   }
   return { rate: tps == null ? null : tps, title: null };
 }
+// rateSource(row, 'prefill'|'decode') -> the title of a rate Potluck derived
+// from its own timing of the stream (the row's prefill_tps_derived /
+// decode_tps_derived: the engine reported no rate; docs/script-profiles.md, "Derived rates"),
+// or null for a rate the engine reported.
+export function rateSource(r, which) {
+  if (!r || !r[which + '_tps_derived']) return null;
+  const t = "Derived by Potluck from the stream's timing: the engine reported no rate" +
+    (which === 'prefill' ? '. The time to the first token holds more than the prompt, so this is a lower bound' : '');
+  return r.first_token_from_data ? t + ". The first token's time is the stream's first data event (no recognised shape)" : t;
+}
 const firstUp = t => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
 
 // roleShare(role, share) -> "Host 50%", "Helper 100%", or "Host" alone when
@@ -1021,9 +1031,9 @@ export function runsTable(o) {
         // room the figures leave; o.modelClass: a page's own share (Requests: rq-model)
         h('td', { class: 'mono rq-mc' + (o.modelClass ? ' ' + o.modelClass : ''), title: runModelTitle(r) }, runProfileCell(r)),
         fig(waiting ? null : r.tokens_in, r.tokens_reused > 0 ? `${num(r.tokens_reused)} of them reused from the cache` : null, false, st === 'running' ? PROMPT_LATER : null),
-        (pr => fig(waiting ? null : pr.rate, null, true, pr.title || (st === 'running' ? PROMPT_LATER : null)))(promptRate(r)),
+        (pr => fig(waiting ? null : pr.rate, rateSource(r, 'prefill'), true, pr.title || (st === 'running' ? PROMPT_LATER : null)))(promptRate(r)),
         fig(waiting ? null : r.tokens_out, r.live ? 'Counted from the stream so far' : null),
-        fig(waiting ? null : r.decode_tps, null, true),
+        fig(waiting ? null : r.decode_tps, rateSource(r, 'decode'), true),
         extra.map(c => h('td', { class: c.cls || null }, c.render(r))),
         withZones ? h('td.num', zonesToggle(o.pin === id, {
           'data-zones': id, title: o.zonesTitle ? o.zonesTitle(r) : null,

@@ -581,13 +581,15 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	benchRun := benchRunHeader(r.Header.Get("X-Bench-Run"))
 	p, alias, ok := s.resolveModel(ex.Model)
 	scripted := ok && p.Kind == core.KindScript // family.go: an engine-agnostic profile
-	// Live prompt figures (requests_live_timings): a benchmark's requests
-	// are left as sent, so it measures the server as a client sees it. A
-	// script profile's engine is not a llama server: its request gets its
-	// plan's request_defaults instead, once the lease says which instance
-	// serves it (below).
-	reportKeys := s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path)
-	if reportKeys && !scripted {
+	// Live prompt figures (requests_live_timings): the built-in rewrite of
+	// a kind: llama request. A benchmark's requests are left as sent, so it
+	// measures the server as a client sees it (01ab0131). A script
+	// profile's engine is not a llama server: its request gets its plan's
+	// request_defaults instead, whatever the setting, once the lease says
+	// which instance serves it (below). Those are part of the profile, so a
+	// benchmark's request gets them too: every client of the profile does.
+	insertable := liveTimingsPath(r.URL.Path)
+	if s.conf().RequestsLiveTimings && benchRun == "" && insertable && !scripted {
 		ex.AddTimingsPerToken()
 	}
 	if !ok {
@@ -665,7 +667,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 			proxy.WriteError(w, http.StatusBadRequest, why, "invalid_request_error", "wrong_family", nil)
 			return
 		}
-		if reportKeys && lease.RequestDefaults != nil {
+		if insertable && lease.RequestDefaults != nil {
 			ex.ApplyDefaults(lease.RequestDefaults)
 		}
 	}
@@ -706,9 +708,13 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if ex.Rewritten() {
 		bodyLen = ex.BufferedBytes()
 	}
+	// DeriveRates: a script profile's engine may report token counts but no
+	// rates, so the proxy derives those from its own timing (proxy/derived.go;
+	// docs/script-profiles.md, "Derived rates"). A kind llama profile's
+	// llama-server reports its own, and its rows stay as they were.
 	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
-		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage})
+		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage, DeriveRates: scripted})
 	if images && timedOut() && res.Status == statusClientClosed {
 		// nothing was sent yet: say why rather than leave the client hanging
 		proxy.WriteError(w, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout", "server_error", "timeout", nil)

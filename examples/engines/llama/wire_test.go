@@ -15,10 +15,11 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/tailreplay"
 )
 
-// The library's REQUEST_DEFAULTS and USAGE (lib/llama.star) against the
-// scheduler's built-in llama handling of requests (proxy
-// AddTimingsPerToken) and responses (extractUsage, extractTimings), and
-// profiles/single.star's plans before and after it began to use them.
+// The library's REQUEST_DEFAULTS (empty), LIVE_TIMINGS and USAGE
+// (lib/llama.star) against the scheduler's built-in llama handling of
+// requests (proxy AddTimingsPerToken) and responses (extractUsage,
+// extractTimings), and profiles/single.star's plans before and after it
+// began to use them.
 
 var updateSingleGolden = flag.Bool("update-single-plans-golden", false, "rewrite testdata/single_plans_golden.json from this build")
 
@@ -33,8 +34,29 @@ func singlePlan(t *testing.T) script.Plan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pl.RequestDefaults == nil || pl.Usage == nil {
-		t.Fatalf("single.star's plan has no request_defaults or usage: %+v", pl)
+	if pl.RequestDefaults != nil || pl.Usage == nil {
+		t.Fatalf("single.star's plan: request_defaults %v (want none: a twin sends what kind llama sends), usage %v", pl.RequestDefaults, pl.Usage)
+	}
+	return pl
+}
+
+// liveTimingsPlan is single.star's plan with request_defaults =
+// LIVE_TIMINGS, the library's opt-in for timings on every event.
+func liveTimingsPlan(t *testing.T) script.Plan {
+	t.Helper()
+	src := singleScript(t, nil)
+	out := strings.Replace(strings.Replace(src, `"REQUEST_DEFAULTS",`, `"LIVE_TIMINGS",`, 1),
+		"request_defaults = REQUEST_DEFAULTS", "request_defaults = LIVE_TIMINGS", 1)
+	if strings.Count(out, "LIVE_TIMINGS") != strings.Count(src, "LIVE_TIMINGS")+2 {
+		t.Fatal("single.star no longer loads and passes REQUEST_DEFAULTS")
+	}
+	_, _, facts, _ := singleFleet()
+	pl, err := runSingle(t, out, singleOptions(twinProfile(t), 6841), facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.RequestDefaults == nil {
+		t.Fatalf("LIVE_TIMINGS gave no request_defaults: %+v", pl)
 	}
 	return pl
 }
@@ -84,11 +106,11 @@ func TestLibraryUsageMatchesTheBuiltInReader(t *testing.T) {
 	}
 }
 
-// The library's request defaults rewrite a request body exactly as the
+// The library's LIVE_TIMINGS rewrite a request body exactly as the
 // built-in live-timings rewrite does, byte for byte, and leave alone what
 // it leaves alone.
-func TestLibraryRequestDefaultsMatchTheBuiltInRewrite(t *testing.T) {
-	pl := singlePlan(t)
+func TestLibraryLiveTimingsMatchTheBuiltInRewrite(t *testing.T) {
+	pl := liveTimingsPlan(t)
 	bodies := []string{
 		`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
 		"  \n{ \"model\" : \"m\", \"stream\" : true , \"n\": 1.50}",
@@ -181,7 +203,7 @@ func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
 		}
 		return
 	}
-	if string(wantDefaults) != `{"/timings_per_token":true}` || !strings.Contains(string(wantUsage), `"decode_tps":["/timings/predicted_per_second"]`) {
+	if string(wantDefaults) != `null` || !strings.Contains(string(wantUsage), `"decode_tps":["/timings/predicted_per_second"]`) {
 		t.Fatalf("request_defaults %s, usage %s", wantDefaults, wantUsage)
 	}
 	b, err := os.ReadFile(singlePlansGolden)

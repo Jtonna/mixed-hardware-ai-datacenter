@@ -312,3 +312,26 @@ func TestRecordsCarryTheStandardBaseFields(t *testing.T) {
 		}
 	}
 }
+
+// The record carries the derived-rate flags of the row, as /api/requests
+// does, and leaves them out of a row with none (first review, should-fix
+// 2: logs sent on mixed derived and reported rates with no flag).
+func TestRequestRecordCarriesDerivedFlags(t *testing.T) {
+	tps := 31.2
+	r := usage.Request{ID: 1, Status: "done", Kind: "v1", Profile: "p", DecodeTPS: &tps, PrefillTPS: &tps,
+		DecodeDerived: true, FirstTokenFromData: true}
+	rec := RequestRecord(r, Local{ID: "x", Name: "x"})
+	if rec["decode_tps_derived"] != true || rec["first_token_from_data"] != true {
+		t.Errorf("flags missing: %v", rec)
+	}
+	if _, ok := rec["prefill_tps_derived"]; ok {
+		t.Errorf("prefill_tps_derived on a row with a reported prefill rate: %v", rec)
+	}
+	r.DecodeDerived, r.FirstTokenFromData = false, false
+	rec = RequestRecord(r, Local{ID: "x", Name: "x"})
+	for _, k := range []string{"decode_tps_derived", "prefill_tps_derived", "first_token_from_data"} {
+		if _, ok := rec[k]; ok {
+			t.Errorf("%s on a row with no derived figure", k)
+		}
+	}
+}

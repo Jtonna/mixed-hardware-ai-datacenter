@@ -36,7 +36,7 @@
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
 # and what they call (the split, the profile's arguments, the flag
-# helpers), and REQUEST_DEFAULTS and USAGE for plan(). Part 2 holds the rest of the Go code's ports (llama on the
+# helpers), and REQUEST_DEFAULTS, LIVE_TIMINGS and USAGE for plan(). Part 2 holds the rest of the Go code's ports (llama on the
 # scheduler's own machine, memory projections), which no script role can
 # use yet; it is kept, and tested, for the next steps.
 
@@ -614,12 +614,22 @@ def fmt_float(f):
 
 # ---- the proxy: request defaults and usage (proxy/extract.go, forward.go) ----
 
-# REQUEST_DEFAULTS is plan(request_defaults=) for llama-server: what the
-# scheduler's built-in rewrite (proxy AddTimingsPerToken) inserts into a
-# streamed chat or completion request that lacks it, when the cluster
-# setting requests_live_timings is on. llama-server then sends its timings
-# on every event, so a running request shows tokens in and the prefill rate.
-REQUEST_DEFAULTS = {"/timings_per_token": True}
+# REQUEST_DEFAULTS is plan(request_defaults=) for a llama twin: nothing.
+# A kind: llama profile's requests reach llama-server as sent while the
+# cluster setting requests_live_timings is off (the default), and a twin's
+# must be the same bytes; a script plan's request_defaults apply whatever
+# that setting says (it is a kind: llama setting), so the library inserts
+# nothing.
+REQUEST_DEFAULTS = {}
+
+# LIVE_TIMINGS is for a profile that wants llama-server's timings on every
+# streamed event (a running request then shows tokens in and the prefill
+# rate): plan(request_defaults = LIVE_TIMINGS) inserts the key into a
+# streamed chat or completion request that lacks it, in the same bytes as
+# the built-in rewrite of requests_live_timings (proxy AddTimingsPerToken),
+# benchmark requests included, whatever that setting says. The client then
+# sees a "timings" object on each event.
+LIVE_TIMINGS = {"/timings_per_token": True}
 
 # USAGE is plan(usage=) for llama-server: where the built-in reader
 # (proxy extractUsage and extractTimings) finds each request-log figure.

@@ -16,6 +16,9 @@
 //     tools/plan-snapshot) replayed offline (snapshot/replay): the Go
 //     placement must reproduce every recorded plan, and fleet.place in a
 //     script profile must get the Go plan's nodes and budgets.
+//   - draft_test.go: profiles with a draft model or MTP in extra_args: the
+//     flags reach every command line byte for byte and in order, on both
+//     paths, and no managed flag takes them.
 //
 // Nothing here is used by Potluck itself.
 package llama

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -161,4 +162,36 @@ def plan(req, fleet):
 	if len(h.generics) != 1 || h.lastGeneric().Node != "a" {
 		t.Fatalf("launches %d, want one on a once it has room", len(h.generics))
 	}
+}
+
+// fleet.place with nodes= naming a node that takes no new load now ends
+// the run as naming it does (R3's not_now): a paused node is refused at
+// arrival, as kind llama refuses a paused forced node; an offline one
+// waits.
+func TestFleetPlaceForcedNotNowIsTheNotNowPath(t *testing.T) {
+	src := `
+def plan(req, fleet):
+    p = fleet.place(1000, nodes = ["d"])
+    if not p.ok:
+        wait(p.message)
+    return plan([role(p.nodes[0].node, engine("fake"), program = "serve", args = ["--port", PORT], name = "serve")], api = "chat")
+`
+	t.Run("paused", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.view.modify("d", func(n *core.Node) { n.Paused = true })
+		h.viewChanged()
+		h.scripted("s", src)
+		e := h.failed(h.request("s"), http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if !strings.Contains(e.Message, "node d, which takes no new load: paused by an operator") {
+			t.Fatal(e.Message)
+		}
+	})
+	t.Run("offline", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.view.modify("d", func(n *core.Node) { n.Online = false })
+		h.viewChanged()
+		h.scripted("s", src)
+		w := h.request("s")
+		notNowWaits(t, h, w, "offline")
+	})
 }

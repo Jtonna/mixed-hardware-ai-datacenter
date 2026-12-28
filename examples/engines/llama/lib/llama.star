@@ -29,6 +29,12 @@
 # Functions that can fail return (value, error) with error "" on success;
 # hosted_roles calls fail() with the error.
 #
+# cluster_settings(defaults) is cl for a script: engine_settings("llama")
+# over the script's own table, key by key. remote_shares, model_bytes and
+# load_timeout_s port the Go load timeout (instance/timeout.go, with the
+# model's size from scheduler/deps.go) for a ready_timeout_s; shard_names
+# ports gguf.ShardPaths, the naming rule of a model stored as several files.
+#
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
 # and what they call (the split, the profile's arguments, the flag
@@ -100,6 +106,16 @@ def worker_args(cl):
         args += ["--model-dir", MODELS]
     return args
 
+def worker_files(cl):
+    """The model files an rpc-server worker's launch gets: the plan's files
+    (None) only with worker_model_dir, as the Go path sends the worker the
+    model dir only then (pool workers.go WorkerSpec.ModelDir, and the agent
+    wants the model source only for such a worker); else none, so a node
+    without the model source can be a worker."""
+    if _opt(cl, "worker_model_dir", False):
+        return None
+    return []
+
 def host_args(prof, cl, pl, model, own_device, worker_addrs, n_layer = 0):
     """(args, env, error) of llama-server hosting on pl's first node, its
     workers at worker_addrs (pl's other nodes, in order)."""
@@ -126,7 +142,8 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
     """The roles of prof placed on pl with its host on pl's first node: the
     host (serves) and one rpc-server worker per other node, named w1, w2,
     ... in placement order. model is files.path(prof["model"]). needs maps
-    a node id to its mem(); a node without one gets mem()."""
+    a node id to its mem(); a node without one gets mem(). The workers get
+    no model file unless worker_model_dir (worker_files)."""
     nodes = pl["nodes"]
     if len(nodes) == 0:
         fail("instance: placement has no nodes")
@@ -136,7 +153,8 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
         name = "w%d" % i
         n = nodes[i]
         roles.append(role(fleet.node(n["id"]), eng, program = worker, name = name,
-                          args = worker_args(cl), needs = needs.get(n["id"], mem())))
+                          args = worker_args(cl), needs = needs.get(n["id"], mem()),
+                          files = worker_files(cl)))
         addrs.append(addr(name))
     hn = fleet.node(nodes[0]["id"])
     own = ""
@@ -148,6 +166,123 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
     host = role(hn, eng, program = server, name = "host", serves = True, args = args, env = env,
                 needs = needs.get(nodes[0]["id"], mem()))
     return [host] + roles
+
+# The cluster settings the Go path refuses below zero (config validateDefaults:
+# "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
+# have no rule beyond their type.
+NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device"]
+
+def cluster_settings(defaults):
+    """The cluster settings a script uses: for each key of defaults (the
+    script's own table, CL), the value of engine_settings("llama") when it
+    has the key, else the default. A value of the wrong type fails (a bool
+    for a bool, a whole number for an int, a string for a string), and so
+    does a value the Go settings refuse (a negative value of a key in
+    NOT_NEGATIVE: --cache-ram -1 would mean no limit). Keys of
+    engine_settings("llama") that defaults lacks are left alone: other
+    scripts may use them."""
+    es = engine_settings("llama")
+    out = {}
+    for k, d in defaults.items():
+        if k not in es:
+            out[k] = d
+            continue
+        v = es[k]
+        if type(v) != type(d):
+            fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
+        if k in NOT_NEGATIVE and v < 0:
+            fail("engine_settings llama %s: must not be negative, got %d" % (k, v))
+        out[k] = v
+    return out
+
+BASE_LOAD_TIMEOUT_S = 120
+
+def remote_shares(prof, pl, link_mbs):
+    """RemoteShares (instance/timeout.go): the split fraction and link speed
+    of every node of pl that is not the scheduler's own (local), in
+    placement order, as two lists. link_mbs maps a node id to its link
+    speed in MB/s (fleet.node(id).link_mbs; a missing id is 0, unknown)."""
+    fr = split_fractions(prof, pl)
+    shares = []
+    links = []
+    if fr == None:
+        return shares, links
+    nodes = pl["nodes"]
+    for i in range(len(nodes)):
+        n = nodes[i]
+        if n.get("local", False):
+            continue
+        shares.append(fr[i])
+        links.append(link_mbs.get(n["id"], 0))
+    return shares, links
+
+def _digits(s):
+    """s is made of ASCII digits only (RE2's \\d), and is not empty."""
+    if s == "":
+        return False
+    for c in s.elems():
+        if c < "0" or c > "9":
+            return False
+    return True
+
+def _pad5(n):
+    s = str(n)
+    return "0" * (5 - len(s)) + s
+
+def shard_names(rel):
+    """gguf.ShardPaths on a catalog path: every file of the model rel names.
+    A file named <base>-<5 digits>-of-<5 digits>.gguf is shard i of a model
+    of that many files (1 to 999), whatever its own index: all of them are
+    returned, <base>-00001-of-<count>.gguf to the last, the count spelt as
+    in rel. Any other name (a line break in <base> too: Go's . does not
+    match one), or a count outside 1 to 999, is the file alone."""
+    i = rel.rfind("/")
+    d, name = rel[:i + 1], rel[i + 1:]
+    tail = len("-00000-of-00000.gguf")
+    if len(name) < tail or not name.endswith(".gguf"):
+        return [rel]
+    base, t = name[:len(name) - tail], name[len(name) - tail:]
+    idx, count = t[1:6], t[10:15]
+    if t[0] != "-" or t[6:10] != "-of-" or not _digits(idx) or not _digits(count) or "\n" in base:
+        return [rel]
+    n = int(count)
+    if n < 1 or n > 999:
+        return [rel]
+    return [d + base + "-" + _pad5(k) + "-of-" + count + ".gguf" for k in range(1, n + 1)]
+
+def model_bytes(model):
+    """The model's size in bytes as the Go path counts it for the load
+    timeout (scheduler/deps.go compute, FileBytes): the sum over every file
+    of shard_names(model.rel) that the catalog has (files.stat; a missing
+    one adds nothing), and never less than the named file itself
+    (model.size_bytes, model from files.path). The other shards are only
+    stat'ed: they do not join the plan's files."""
+    total = 0
+    for rel in shard_names(model.rel):
+        st = files.stat(rel)
+        if st != None:
+            total += st.size_bytes
+    return max(total, model.size_bytes)
+
+def load_timeout_s(file_bytes, shares, link_mbs):
+    """LoadTimeoutFor (instance/timeout.go) in whole seconds, rounded up:
+    120 s + 2 x the sum over the nodes of file bytes x share / link bytes
+    per second. file_bytes is the model's size in bytes (model_bytes);
+    shares and link_mbs are the lists remote_shares returns (MB = 10^6
+    bytes). A node whose link speed is unknown (0) or whose share is 0
+    adds nothing. Rounding up keeps it no shorter than Go's timeout."""
+    if len(shares) != len(link_mbs):
+        fail("load_timeout_s: %d shares but %d link speeds" % (len(shares), len(link_mbs)))
+    file_bytes = float(file_bytes)
+    secs = 0.0
+    for i in range(len(shares)):
+        f = float(shares[i])
+        l = float(link_mbs[i])
+        if l <= 0 or f <= 0:
+            continue
+        secs += file_bytes * f / (l * 1e6)
+    ns = BASE_LOAD_TIMEOUT_S * 1000000000 + int(2 * secs * 1e9)
+    return (ns + 999999999) // 1000000000
 
 def placement_from_fleet(fleet, eng, count, host_reserve_mib = 0):
     """A simple placement for a profile script that chooses its own nodes:
@@ -829,23 +964,8 @@ def dev_ckpt_copies(prof, cl):
         return 0
     return n * max(_opt(prof, "parallel", 0), 1)
 
-def dev_ckpt_shares(total, models):
-    """devCkptShares: each device line's part of total (MiB, a float) by
-    its model buffers, rounded up; all 0 when there is nothing to share."""
-    out = [0 for _ in models]
-    s = 0
-    for m in models:
-        s += max(m, 0)
-    if total <= 0 or s == 0:
-        return out
-    for i in range(len(models)):
-        m = models[i]
-        if m > 0:
-            v = total * float(m) / float(s)
-            out[i] = int(v)
-            if float(out[i]) < v:
-                out[i] += 1
-    return out
+# Each device line's part of the cells (devCkptShares) is ckpt_shares,
+# from the probe helpers (feat/script-probe-helpers), not repeated here.
 
 # ---- host memory terms (scheduler lazyinput.go) ----
 #
@@ -914,39 +1034,3 @@ def projected_host_mib_on(prof, cl, doc, shared, lazy_input_mib):
         return host_self_mib(h) + lazy + _fig(h, "scratch_mib") + ds
     lazy, allow = lazy_allowance(prof, cl, lazy_input_mib, _fig(h, "model_mib"))
     return _fig(h, "model_mib") - lazy + allow + _fig(h, "context_mib") + _fig(h, "compute_mib")
-
-# ---- host memory terms (scheduler hostmem.go) ----
-
-_MIB = 1024 * 1024
-
-def host_memory_term(prof, cl, cell_bytes):
-    """hostMemoryOf without the run's log memory: what a llama-server host
-    keeps in the RAM of its machine, as a dict: checkpoints (per slot x
-    slots), checkpoints_mib (that many cells of cell_bytes, the model's
-    checkpoint from its GGUF facts, rounded up), prompt_cache_mib (the
-    --cache-ram of the path it is launched on: cache_ram_mib, or
-    node_host_cache_ram_mib for host: node), counted (count_host_memory,
-    or the profile's own --ctx-checkpoints or --cache-ram) and term_mib.
-    prof here also has host; cl has ctx_checkpoints, cache_ram_mib,
-    node_host_cache_ram_mib and count_host_memory."""
-    cache = _opt(cl, "cache_ram_mib", 0)
-    if _opt(prof, "host", "") == "node":
-        cache = _opt(cl, "node_host_cache_ram_mib", 0)
-    per_slot = _opt(cl, "ctx_checkpoints", 0)
-    h = parse_host_memory(_opt(prof, "extra_args", []))
-    if h["has_ctx"]:
-        per_slot = h["ctx"]
-    if h["has_cache"]:
-        cache = h["cache"]
-    n = max(per_slot, 0) * max(_opt(prof, "parallel", 0), 1)
-    ck = 0
-    if n > 0 and cell_bytes > 0:
-        ck = (n * cell_bytes + _MIB - 1) // _MIB
-    cache = max(cache, 0)
-    return {
-        "checkpoints": n,
-        "checkpoints_mib": ck,
-        "prompt_cache_mib": cache,
-        "counted": _opt(cl, "count_host_memory", False) or h["has_ctx"] or h["has_cache"],
-        "term_mib": ck + cache,
-    }

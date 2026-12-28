@@ -3,9 +3,11 @@ package script
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkjson"
@@ -26,7 +28,7 @@ var placeholders = map[string]string{
 // without a host).
 var predeclaredNames = func() map[string]bool {
 	m := map[string]bool{"engine": true, "files": true, "mem": true, "probe": true, "role": true,
-		"addr": true, "role_key": true, "plan": true, "fail": true, "wait": true}
+		"addr": true, "role_key": true, "plan": true, "fail": true, "engine_settings": true, "wait": true}
 	for k := range placeholders {
 		m[k] = true
 	}
@@ -44,24 +46,28 @@ var (
 
 // run is the state of one Run.
 type run struct {
-	ctx         context.Context
-	host        Host
-	eng         Engines
-	nodes       []*nodeValue
-	fleet       starlark.Value
-	predeclared starlark.StringDict
-	files       map[string]bool
-	loaded      map[string]*loadEntry
-	probes      map[string]starlark.Value
-	decode      starlark.Value
-	pins        map[string]string // Request.Engines
+	ctx          context.Context
+	host         Host
+	eng          Engines
+	nodes        []*nodeValue
+	fleet        starlark.Value
+	predeclared  starlark.StringDict
+	files        map[string]bool
+	loaded       map[string]*loadEntry
+	probes       map[string]starlark.Value
+	decode       starlark.Value
+	pins         map[string]string         // Request.Engines
+	settings     map[string]map[string]any // Request.EngineSettings
+	settingsRead map[string]bool           // engines whose settings the run read
+	linkRead     bool                      // the run read a node's link_mbs
+	stats        int                       // files.stat calls so far
 }
 
 func newRun(ctx context.Context, h Host) *run {
-	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{},
+	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{}, settingsRead: map[string]bool{},
 		probes: map[string]starlark.Value{}, decode: starlarkjson.Module.Members["decode"]}
 	for _, f := range h.Nodes() {
-		r.nodes = append(r.nodes, newNode(f))
+		r.nodes = append(r.nodes, newNode(f, &r.linkRead))
 	}
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
@@ -72,19 +78,21 @@ func newRun(ctx context.Context, h Host) *run {
 	r.fleet = fleet
 	filesMod := &starlarkstruct.Module{Name: "files", Members: starlark.StringDict{
 		"path": starlark.NewBuiltin("files.path", r.filesPath),
+		"stat": starlark.NewBuiltin("files.stat", r.filesStat),
 	}}
 	filesMod.Freeze()
 	r.predeclared = starlark.StringDict{
-		"engine":   starlark.NewBuiltin("engine", r.engine),
-		"files":    filesMod,
-		"mem":      starlark.NewBuiltin("mem", mem),
-		"probe":    starlark.NewBuiltin("probe", r.probe),
-		"role":     starlark.NewBuiltin("role", r.role),
-		"addr":     starlark.NewBuiltin("addr", addr),
-		"role_key": starlark.NewBuiltin("role_key", roleKey),
-		"plan":     starlark.NewBuiltin("plan", r.plan),
-		"fail":     starlark.NewBuiltin("fail", fail),
-		"wait":     starlark.NewBuiltin("wait", wait), // wait.go
+		"engine":          starlark.NewBuiltin("engine", r.engine),
+		"files":           filesMod,
+		"mem":             starlark.NewBuiltin("mem", mem),
+		"probe":           starlark.NewBuiltin("probe", r.probe),
+		"role":            starlark.NewBuiltin("role", r.role),
+		"addr":            starlark.NewBuiltin("addr", addr),
+		"role_key":        starlark.NewBuiltin("role_key", roleKey),
+		"plan":            starlark.NewBuiltin("plan", r.plan),
+		"fail":            starlark.NewBuiltin("fail", fail),
+		"engine_settings": starlark.NewBuiltin("engine_settings", r.engineSettings),
+		"wait":            starlark.NewBuiltin("wait", wait), // wait.go
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)
@@ -203,6 +211,9 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	}
 	var out []starlark.Value
 	for _, n := range r.nodes {
+		if n.f.NotNow != "" {
+			continue // takes no new load now: fleet.node(name) says so
+		}
 		if n.f.NoAuto {
 			continue // no_auto_nodes: only by name (fleet.node, a role's node)
 		}
@@ -223,25 +234,40 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	return starlark.NewList(out), nil
 }
 
+// lookupNode finds a node by id, else by name: first among the nodes that
+// take new load now, then among the ones that do not (NodeFacts.NotNow),
+// which end the run with a KindNotNow error instead of returning. "no
+// node" is a name no node of the scheduler has.
 func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
 	for _, n := range r.nodes {
 		if n.f.ID == name {
-			return n, nil
+			return r.usable(fn, name, n)
 		}
 	}
-	var found *nodeValue
-	for _, n := range r.nodes {
-		if n.f.Name == name {
-			if found != nil {
-				return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
+	for _, notNow := range []bool{false, true} {
+		var found *nodeValue
+		for _, n := range r.nodes {
+			if n.f.Name == name && (n.f.NotNow != "") == notNow {
+				if found != nil {
+					return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
+				}
+				found = n
 			}
-			found = n
+		}
+		if found != nil {
+			return r.usable(fn, name, found)
 		}
 	}
-	if found == nil {
-		return nil, invalidf("%s: no node %q", fn, name)
+	return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
+}
+
+// usable returns n, or the KindNotNow error of a node that takes no new
+// load now.
+func (r *run) usable(fn, name string, n *nodeValue) (*nodeValue, error) {
+	if n.f.NotNow == "" {
+		return n, nil
 	}
-	return found, nil
+	return nil, &notNowError{node: n.f.ID, msg: fmt.Sprintf("%s: node %q takes no new load now: %s", fn, name, n.f.NotNow)}
 }
 
 func (r *run) fleetNode(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -301,6 +327,49 @@ func (r *run) buildOf(name, build string) (b string, pinned bool, err error) {
 	return "", false, invalidf("engine: build %q of engine %q is not the build the profile pins (engines: %s: %s); a profile runs one build of each engine: drop build= or change the pin", build, name, name, pin)
 }
 
+// engineSettings is engine_settings(name): the configuration's settings for
+// engine name (engine_settings: {<name>: {...}}) as a frozen dict in key
+// order, empty when there are none. Values are strings, bools, ints and
+// floats. The run notes the engine, so a change of its settings makes the
+// plan run again (Plan.SettingsRead).
+func (r *run) engineSettings(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &name); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if name == "" {
+		return nil, invalidf("engine_settings: no engine name")
+	}
+	r.settingsRead[name] = true
+	kv := r.settings[name]
+	keys := make([]string, 0, len(kv))
+	for k := range kv {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	d := starlark.NewDict(len(keys))
+	for _, k := range keys {
+		var v starlark.Value
+		switch x := kv[k].(type) {
+		case string:
+			v = starlark.String(x)
+		case bool:
+			v = starlark.Bool(x)
+		case int64:
+			v = starlark.MakeInt64(x)
+		case int:
+			v = starlark.MakeInt(x)
+		case float64:
+			v = starlark.Float(x)
+		default:
+			return nil, invalidf("engine_settings: %s: %s has a value of type %T", name, k, kv[k])
+		}
+		_ = d.SetKey(starlark.String(k), v)
+	}
+	d.Freeze()
+	return d, nil
+}
+
 func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var rel string
 	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &rel); err != nil {
@@ -313,11 +382,37 @@ func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 	return newFile(rel, size), nil
 }
 
+// filesStat is files.stat(rel): the catalog file's facts, or None when the
+// catalog has no such file. Same name and path rules as files.path, but the
+// file is not one the script named: it does not join the plan's files. At
+// most MaxFileStats calls per run.
+func (r *run) filesStat(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var rel string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &rel); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	if !goodFileName(rel) {
+		return nil, invalidf("files.stat: bad file name %q", rel)
+	}
+	if r.stats++; r.stats > MaxFileStats {
+		return nil, invalidf("files.stat: more than %d calls in one run", MaxFileStats)
+	}
+	size, ok := r.host.FileSize(rel)
+	if !ok {
+		return starlark.None, nil
+	}
+	return newStat(size), nil
+}
+
+func goodFileName(rel string) bool { return rel != "" && !strings.ContainsAny(rel, "{}\x00") }
+
+// catalogFile is the size in bytes of a file the script names (files.path,
+// role(files=)); the file joins the plan's files.
 func (r *run) catalogFile(rel string) (int64, error) {
-	if rel == "" || strings.ContainsAny(rel, "{}\x00") {
+	if !goodFileName(rel) {
 		return 0, invalidf("files.path: bad file name %q", rel)
 	}
-	size, ok := r.host.FileSizeMiB(rel)
+	size, ok := r.host.FileSize(rel)
 	if !ok {
 		return 0, invalidf("files.path: the catalog has no file %q", rel)
 	}
@@ -440,8 +535,10 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	serves := false
 	var shmV starlark.Value = starlark.None
 	health := ""
+	var filesV, timeoutV starlark.Value = starlark.None, starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "node", &nodeV, "engine", &ev, "program?", &progV,
-		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV, "health?", &health); err != nil {
+		"args?", &argv, "env?", &envV, "needs?", &needsV, "name?", &name, "serves?", &serves, "shm_mib?", &shmV, "health?", &health,
+		"files?", &filesV, "ready_timeout_s?", &timeoutV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	var n *nodeValue
@@ -517,6 +614,19 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		ro.ShmMiB = shm
 	}
 	var err error
+	if ro.Files, err = r.roleFiles(name, filesV); err != nil {
+		return nil, err
+	}
+	if timeoutV != starlark.None {
+		t, err := toInt64("role "+name, "ready_timeout_s", timeoutV)
+		if err != nil {
+			return nil, err
+		}
+		if t <= 0 || t > maxReadyTimeoutS {
+			return nil, invalidf("role %s: ready_timeout_s must be between 1 and %d, got %d", name, maxReadyTimeoutS, t)
+		}
+		ro.ReadyTimeoutS = int(t)
+	}
 	if ro.Args, err = r.argList("role "+name, argv); err != nil {
 		return nil, err
 	}
@@ -553,6 +663,53 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		}
 	}
 	return newRole(ro), nil
+}
+
+// maxReadyTimeoutS bounds ready_timeout_s, of a plan and of a role: the
+// longest whole-second wait the scheduler can hold (a time.Duration, about
+// 292 years). The Go path's load timeout (instance.LoadTimeoutFor) has no
+// bound of its own, so a script that ports it (the llama library's
+// load_timeout_s) must be able to return any value it gives; a bound of a
+// day refused a slow link's plan that kind llama would wait for.
+const maxReadyTimeoutS = math.MaxInt64 / int64(time.Second)
+
+// roleFiles is role(files=...): None keeps the plan's files (nil); a list
+// of files.path() values or catalog paths is this role's own list, sorted
+// and without repeats ([] for none). Each file counts as one the script
+// named, so it is also in the plan's files.
+func (r *run) roleFiles(name string, v starlark.Value) ([]string, error) {
+	if v == starlark.None {
+		return nil, nil
+	}
+	it, ok := v.(starlark.Iterable)
+	if !ok || v.Type() == "string" || v.Type() == "dict" {
+		return nil, invalidf("role %s: files must be a list of files (files.path) or catalog paths, got %s", name, v.Type())
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	iter := it.Iterate()
+	defer iter.Done()
+	var x starlark.Value
+	for i := 0; iter.Next(&x); i++ {
+		var rel string
+		switch f := x.(type) {
+		case *fileValue:
+			rel = f.rel
+		case starlark.String:
+			rel = string(f)
+			if _, err := r.catalogFile(rel); err != nil {
+				return nil, invalidf("role %s: files[%d]: %v", name, i, err)
+			}
+		default:
+			return nil, invalidf("role %s: files[%d] is a %s, not a file (files.path) or a catalog path", name, i, x.Type())
+		}
+		if !seen[rel] {
+			seen[rel] = true
+			out = append(out, rel)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func mapValues(m map[string]string) []string {
@@ -659,6 +816,9 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 			env[k] = v
 		}
 		ro.Env = env
+		if ro.Files != nil {
+			ro.Files = append([]string{}, ro.Files...)
+		}
 		p.Roles = append(p.Roles, ro)
 	}
 	iter.Done()
@@ -682,8 +842,8 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	if err != nil {
 		return nil, err
 	}
-	if t <= 0 || t > 86400 {
-		return nil, invalidf("plan: ready_timeout_s must be between 1 and 86400, got %d", t)
+	if t <= 0 || t > maxReadyTimeoutS {
+		return nil, invalidf("plan: ready_timeout_s must be between 1 and %d, got %d", maxReadyTimeoutS, t)
 	}
 	p.ReadyTimeoutS = int(t)
 

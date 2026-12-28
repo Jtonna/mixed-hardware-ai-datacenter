@@ -37,6 +37,32 @@ type Role struct {
 	// another role, ready when its port accepts a connection.
 	Health string `json:"health,omitempty"`
 	Serves bool   `json:"serves"`
+	// Files, when not nil, are the model files this role's launch gets in
+	// place of the plan's files (role(files=[...])); an empty list: none.
+	// nil: the plan's files, as before. (JSON shows only a non-empty list:
+	// plans are not read back from JSON.)
+	Files []string `json:"files,omitempty"`
+	// ReadyTimeoutS, when not 0, is this role's own ready timeout
+	// (role(ready_timeout_s=N)) in place of the plan's.
+	ReadyTimeoutS int `json:"ready_timeout_s,omitempty"`
+}
+
+// FilesOf is the model files role r's launch gets: its own list when the
+// script gave one, else the plan's files.
+func (p Plan) FilesOf(r Role) []string {
+	if r.Files != nil {
+		return r.Files
+	}
+	return p.Files
+}
+
+// ReadyTimeoutOf is role r's ready timeout in seconds: its own when the
+// script gave one, else the plan's.
+func (p Plan) ReadyTimeoutOf(r Role) int {
+	if r.ReadyTimeoutS > 0 {
+		return r.ReadyTimeoutS
+	}
+	return p.ReadyTimeoutS
 }
 
 // Plan is the answer of a profile script.
@@ -47,6 +73,12 @@ type Plan struct {
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`
 	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+	// SettingsRead are the engines whose engine_settings() the run read,
+	// sorted: a change of their settings makes a cached plan stale.
+	SettingsRead []string `json:"-"`
+	// LinkRead: the run read a node's link_mbs, so a change of the tiers'
+	// link speeds makes a cached plan stale.
+	LinkRead bool `json:"-"`
 }
 
 // Request is what the load is for, as the script sees it in req.
@@ -60,6 +92,10 @@ type Request struct {
 	// engine(<engine>) returns; engine(<engine>, build=<another>) is an
 	// error. An engine without a pin is the store's active build, as before.
 	Engines map[string]string
+	// EngineSettings are the configuration's engine_settings, engine to
+	// key to scalar (string, bool, int64, float64): what
+	// engine_settings(name) returns. nil: none.
+	EngineSettings map[string]map[string]any
 }
 
 // Device is one compute device of a node.
@@ -104,10 +140,25 @@ type NodeFacts struct {
 	// SharedMemory: device memory is system RAM. FreeDeviceMiB is then the
 	// one pool both kinds of need draw on (fits= adds them up).
 	SharedMemory bool
+	// LinkMBs is the node's link speed in MB/s (10^6 bytes per second), the
+	// link_mb_s of its tier, which the Go path sizes load timeouts with;
+	// 0 when the tier gives none (unknown).
+	LinkMBs float64
 
 	Devices      []Device
 	Capabilities []string    // agent capabilities, e.g. "generic_launch", "container_launch"
 	EngineSets   []EngineRef // engine sets the node holds now (heartbeat engine_sets)
+
+	// NotNow, when not "", is why a node the scheduler knows takes no new
+	// load now (settling after a projection pass, its agent not registered
+	// again since the scheduler started, paused, offline, ...); its other
+	// facts are not filled in. fleet.nodes() never lists it. Naming it
+	// (fleet.node(name), a role's node by name or id) ends the run with a
+	// KindNotNow error naming the node: the scheduler makes the request
+	// wait and runs the script again when the node's state changes, or
+	// refuses it when the state does not pass by itself (paused, excluded).
+	// A name no node of the scheduler has is "no node", as before.
+	NotNow string
 }
 
 // Engine is one engine build as the script sees it.
@@ -135,9 +186,10 @@ type Host interface {
 	// preference order. fleet.nodes keeps this order.
 	Nodes() []NodeFacts
 	Engines() Engines
-	// FileSizeMiB reports a catalog model file's size; false if the
-	// catalog has no such file.
-	FileSizeMiB(rel string) (int64, bool)
+	// FileSize reports a catalog model file's size in bytes; false if the
+	// catalog has no such file (files.path refuses it, files.stat returns
+	// None).
+	FileSize(rel string) (int64, bool)
 	// Probe runs a package tool on the scheduler machine and returns its
 	// stdout. Wrap the host with CacheProbes to keep results across runs.
 	Probe(ctx context.Context, engine, build, tool string, args []string) ([]byte, error)
@@ -154,6 +206,10 @@ const (
 	DefaultTimeout  = 10 * time.Second
 	// MaxProbeOutput is the most stdout a probe may return.
 	MaxProbeOutput = 1 << 20
+	// MaxFileStats is the most files.stat calls one run may make: enough
+	// for a model stored as 999 files (the most a GGUF shard name counts),
+	// each one a stat on the scheduler machine.
+	MaxFileStats = 1024
 )
 
 // ErrorKind says what went wrong.
@@ -167,8 +223,8 @@ const (
 	KindTimeout  ErrorKind = "timeout"  // the wall-clock limit or the caller's context ended the run
 	KindSteps    ErrorKind = "steps"    // the step limit was hit
 	KindProbe    ErrorKind = "probe"    // a probe failed or printed something that is not JSON
+	KindNotNow   ErrorKind = "not_now"  // the script named a node that takes no new load now (Error.Node), or called wait(msg) (Node "")
 	KindInternal ErrorKind = "internal" // a bug in the runtime (a recovered panic)
-	KindWait     ErrorKind = "wait"     // the script called wait(msg): not now, the request waits (wait.go)
 )
 
 // Error is every error Run and Check return.
@@ -179,6 +235,13 @@ type Error struct {
 	// The main script is "profile.star"; a library is "@<engine>//<file>".
 	Pos       string
 	Backtrace string // Starlark backtrace, "" when none
+	// Node is the id of the node a KindNotNow error names; "" otherwise
+	// (and for wait(msg), which names none).
+	Node string
+	// Missing is the name or id a KindInvalid "no node" error looked up
+	// (fleet.node, a role's node): the scheduler tells a node that left
+	// the fleet while a request waited from a name it never had.
+	Missing string
 }
 
 func (e *Error) Error() string {

@@ -56,7 +56,12 @@
 //
 //	fleet.node(name)
 //	    One node by id, else by name. An unknown name, or a name two nodes
-//	    share, is an error (use the id then).
+//	    share, is an error (use the id then). A node the scheduler knows
+//	    that takes no new load now (Host NodeFacts.NotNow; not listed by
+//	    fleet.nodes()) is not returned: the run ends with a not_now error
+//	    naming it, and the scheduler makes the request wait or refuses it
+//	    (docs/script-profiles.md). A role's node given by name or id does
+//	    the same.
 //
 //	fleet.place(need_mib, margin_permille=None, per_node_mib=0, reserve_mib=0,
 //	            min_share_mib=0, nodes=None, count=None, min_nodes=None,
@@ -120,6 +125,10 @@
 //
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
+//	    link_mbs: the link speed of the node's tier in MB/s (10^6 bytes
+//	        per second), a float; 0.0 when the tier gives none; a tier
+//	        edit makes a waiting plan that read it run again
+//	        (Plan.LinkRead),
 //	    free_device_mib, free_ram_mib: free now, after everything on the
 //	        node, Potluck's own loaded models and reservations included
 //	        (free_ram_mib -1 when not known),
@@ -145,9 +154,18 @@
 //	files.path(rel)
 //	    A model file of the catalog, by its relative path. Returns a file
 //	    token: put it in args or env (alone or joined with + to a string) and
-//	    the agent replaces it with the file's path on the node. .size_mib is
-//	    the file's size, .rel its path. Every file named this way is listed
-//	    in the plan's files. An unknown file is an error.
+//	    the agent replaces it with the file's path on the node. .size_bytes
+//	    is the file's size in bytes, .size_mib the same rounded up to a MiB,
+//	    .rel its path. Every file named this way is listed in the plan's
+//	    files. An unknown file is an error.
+//
+//	files.stat(rel)
+//	    The facts of a catalog file without naming it: a frozen struct with
+//	    .size_bytes, or None when the catalog has no such file. Same name and
+//	    path rules as files.path, but the file does NOT join the plan's
+//	    files. At most 1024 calls per run (MaxFileStats). Read when the
+//	    script runs, like files.path: a file change on disk does not make a
+//	    plan stale; a waiting plan runs again every few seconds anyway.
 //
 //	mem(device_mib=0, ram_mib=0)
 //	    A memory need, in MiB, integers, never negative. mem() + mem() adds.
@@ -158,7 +176,7 @@
 //	    order). Results are cached by (build, tool, args), so probe a model
 //	    file's facts freely. Results are frozen.
 //
-//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None)
+//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None, files=None, ready_timeout_s=None)
 //	    One process on one node. node is a node value or a node id/name.
 //	    Program engines: program is a file of the engine set for the node's
 //	    platform (an error if the set has no files for that platform).
@@ -173,6 +191,29 @@
 //	    answers 2xx there); without it the serving role uses the plan's
 //	    health and any other role is ready when its port takes a
 //	    connection.
+//	    files, when given, is the list of model files this role's launch
+//	    gets (files.path values or catalog paths) in place of the plan's
+//	    files; files = [] gives the role none, so a node without the model
+//	    source can run it. A {file:<rel>} or MODELS in its own args still
+//	    needs the model source. None (the default): the plan's files.
+//	    ready_timeout_s, when given (1 to 9223372036, the longest wait
+//	    the scheduler holds), is this role's own ready
+//	    timeout in place of the plan's: the role wins.
+//
+//	engine_settings(engine_name)
+//	    The configuration's settings for that engine (engine_settings:
+//	    {<engine>: {<key>: <value>}}) as a frozen dict in key order, empty
+//	    when there are none. Values are strings, bools, ints (a whole
+//	    number, however it was written) and floats. The core never
+//	    interprets them. They change by configuration import only.
+//	    Staleness: a change of an engine's settings makes a waiting
+//	    request's plan run again when the script read them (and any run
+//	    still under way), but it does NOT mark a loaded instance stale and
+//	    does NOT reload it; the instance keeps the plan it was launched
+//	    with, the same as a kind llama instance after a change of the
+//	    defaults settings (scheduler reconfig.go staleProfile compares the
+//	    profile only). To apply new settings to a loaded model, unload it
+//	    and load it again.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.
@@ -203,16 +244,17 @@
 //	    The answer. roles is a list of roles; exactly one has serves=True
 //	    (a single role serves by default). api is "chat", "images" or
 //	    "audio"; health is the serving role's health path; keep is
-//	    "on_demand" or "always"; ready_timeout_s is 1 to 86400.
+//	    "on_demand" or "always"; ready_timeout_s is 1 to 9223372036 (the longest
+//	    wait the scheduler holds; the Go load timeout has no bound).
 //
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
 //
 //	wait(msg)
-//	    Not now: the request waits in its queue with msg as the reason,
-//	    as a request for a profile Go places waits while the fleet has no
-//	    room, and the script runs again on newer facts until
-//	    queue_timeout answers it. Say it for fleet.place's no_fit and
+//	    Not now, with no node to name: the run ends as naming a node that
+//	    takes no new load now does (KindNotNow, Node ""), the request
+//	    waits in its queue with msg as the reason, and the script runs
+//	    again on newer facts until queue_timeout answers it. Say it for fleet.place's no_fit and
 //	    forced_unavailable, as Go queues then; exceeds_capacity is a fail
 //	    (no wait helps).
 //

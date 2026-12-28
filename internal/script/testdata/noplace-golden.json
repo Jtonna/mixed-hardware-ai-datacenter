@@ -4,7 +4,9 @@
       "Kind": "syntax",
       "Msg": "the script has no top-level def plan(req, fleet)",
       "Pos": "profile.star:1:1",
-      "Backtrace": ""
+      "Backtrace": "",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-1": {
@@ -12,7 +14,9 @@
       "Kind": "syntax",
       "Msg": "not an identifier",
       "Pos": "profile.star:1:4",
-      "Backtrace": ""
+      "Backtrace": "",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-10": {
@@ -20,7 +24,9 @@
       "Kind": "invalid",
       "Msg": "fleet.node: got 0 arguments, want 1",
       "Pos": "profile.star:2:22",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in fleet.node: fleet.node: got 0 arguments, want 1"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in fleet.node: fleet.node: got 0 arguments, want 1",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-11": {
@@ -28,7 +34,9 @@
       "Kind": "invalid",
       "Msg": "files.path: for parameter 1: got int, want string",
       "Pos": "profile.star:2:22",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: for parameter 1: got int, want string"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: for parameter 1: got int, want string",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-12": {
@@ -36,7 +44,9 @@
       "Kind": "invalid",
       "Msg": "files.path: bad file name \"\"",
       "Pos": "profile.star:2:22",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: bad file name \"\""
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: bad file name \"\"",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-13": {
@@ -44,7 +54,9 @@
       "Kind": "invalid",
       "Msg": "files.path: bad file name \"{x}\"",
       "Pos": "profile.star:2:22",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: bad file name \"{x}\""
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:22: in plan entry\nError in files.path: files.path: bad file name \"{x}\"",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-14": {
@@ -52,7 +64,9 @@
       "Kind": "invalid",
       "Msg": "mem: got 3 arguments, want at most 2",
       "Pos": "profile.star:2:15",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:15: in plan entry\nError in mem: mem: got 3 arguments, want at most 2"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:15: in plan entry\nError in mem: mem: got 3 arguments, want at most 2",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-15": {
@@ -60,7 +74,9 @@
       "Kind": "invalid",
       "Msg": "mem: device_mib is out of range",
       "Pos": "profile.star:2:15",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:15: in plan entry\nError in mem: mem: device_mib is out of range"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:15: in plan entry\nError in mem: mem: device_mib is out of range",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-16": {
@@ -68,7 +84,9 @@
       "Kind": "invalid",
       "Msg": "probe: missing argument for engine",
       "Pos": "profile.star:2:17",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:17: in plan entry\nError in probe: probe: missing argument for engine"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:17: in plan entry\nError in probe: probe: missing argument for engine",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-17": {
@@ -76,7 +94,9 @@
       "Kind": "invalid",
       "Msg": "role: missing argument for node",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in role: role: missing argument for node"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in role: role: missing argument for node",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-18": {
@@ -84,7 +104,9 @@
       "Kind": "invalid",
       "Msg": "plan: missing argument for roles",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in plan: plan: missing argument for roles"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in plan: plan: missing argument for roles",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-19": {
@@ -92,7 +114,9 @@
       "Kind": "invalid",
       "Msg": "fail: got 0 arguments, want 1",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in fail: fail: got 0 arguments, want 1"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in fail: fail: got 0 arguments, want 1",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-2": {
@@ -100,7 +124,9 @@
       "Kind": "syntax",
       "Msg": "got end of file, want indent",
       "Pos": "profile.star:2:1",
-      "Backtrace": ""
+      "Backtrace": "",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-20": {
@@ -108,7 +134,9 @@
       "Kind": "invalid",
       "Msg": "addr: bad role name \"\"",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in addr: addr: bad role name \"\""
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in addr: addr: bad role name \"\"",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-21": {
@@ -116,7 +144,9 @@
       "Kind": "script",
       "Msg": "dict has no .nope field or method",
       "Pos": "profile.star:2:23",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError: dict has no .nope field or method"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError: dict has no .nope field or method",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-22": {
@@ -124,7 +154,9 @@
       "Kind": "script",
       "Msg": "cannot insert into frozen hash table",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError: cannot insert into frozen hash table"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError: cannot insert into frozen hash table",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-23": {
@@ -132,7 +164,9 @@
       "Kind": "script",
       "Msg": "append: cannot append to frozen list",
       "Pos": "profile.star:2:41",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:41: in plan entry\nError in append: append: cannot append to frozen list"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:41: in plan entry\nError in append: append: cannot append to frozen list",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-24": {
@@ -140,7 +174,9 @@
       "Kind": "script",
       "Msg": "append: cannot append to frozen list",
       "Pos": "profile.star:2:44",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:44: in plan entry\nError in append: append: cannot append to frozen list"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:44: in plan entry\nError in append: append: cannot append to frozen list",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-25": {
@@ -148,7 +184,9 @@
       "Kind": "script",
       "Msg": "unhashable type: list",
       "Pos": "profile.star:2:98",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:98: in plan entry\nError: unhashable type: list"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:98: in plan entry\nError: unhashable type: list",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-26": {
@@ -156,7 +194,9 @@
       "Kind": "script",
       "Msg": "unhashable type: role",
       "Pos": "profile.star:2:60",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:60: in plan entry\nError: unhashable type: role"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:60: in plan entry\nError: unhashable type: role",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-27": {
@@ -164,7 +204,9 @@
       "Kind": "script",
       "Msg": "unknown binary op: mem + int",
       "Pos": "profile.star:2:18",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:18: in plan entry\nError: unknown binary op: mem + int"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:18: in plan entry\nError: unknown binary op: mem + int",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-28": {
@@ -172,7 +214,9 @@
       "Kind": "script",
       "Msg": "unknown binary op: file * int",
       "Pos": "profile.star:2:43",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:43: in plan entry\nError: unknown binary op: file * int"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:43: in plan entry\nError: unknown binary op: file * int",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-29": {
@@ -180,7 +224,9 @@
       "Kind": "invalid",
       "Msg": "engine: build must be a string or None, got int",
       "Pos": "profile.star:2:18",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:18: in plan entry\nError in engine: engine: build must be a string or None, got int"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:18: in plan entry\nError in engine: engine: build must be a string or None, got int",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-3": {
@@ -188,7 +234,9 @@
       "Kind": "invalid",
       "Msg": "def plan must return the value of plan(...), got builtin_function_or_method",
       "Pos": "profile.star:1:1",
-      "Backtrace": ""
+      "Backtrace": "",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-30": {
@@ -196,7 +244,9 @@
       "Kind": "invalid",
       "Msg": "plan: ready_timeout_s must be an int, got string",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in plan: plan: ready_timeout_s must be an int, got string"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError in plan: plan: ready_timeout_s must be an int, got string",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-31": {
@@ -204,7 +254,9 @@
       "Kind": "script",
       "Msg": "repeat count 1099511627776 too large",
       "Pos": "profile.star:2:16",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError: repeat count 1099511627776 too large"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:16: in plan entry\nError: repeat count 1099511627776 too large",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-32": {
@@ -212,7 +264,9 @@
       "Kind": "syntax",
       "Msg": "the script has no top-level def plan(req, fleet)",
       "Pos": "profile.star:1:1",
-      "Backtrace": ""
+      "Backtrace": "",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-33": {
@@ -220,7 +274,9 @@
       "Kind": "syntax",
       "Msg": "unindent does not match any outer indentation level",
       "Pos": "profile.star:3:3",
-      "Backtrace": ""
+      "Backtrace": "",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-4": {
@@ -228,7 +284,9 @@
       "Kind": "script",
       "Msg": "floored division by zero",
       "Pos": "profile.star:2:14",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:14: in plan entry\nError: floored division by zero"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:14: in plan entry\nError: floored division by zero",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-5": {
@@ -236,7 +294,9 @@
       "Kind": "script",
       "Msg": "index 1 out of range: empty list",
       "Pos": "profile.star:2:14",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:14: in plan entry\nError: index 1 out of range: empty list"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:14: in plan entry\nError: index 1 out of range: empty list",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-6": {
@@ -244,7 +304,9 @@
       "Kind": "script",
       "Msg": "node has no .nope field or method",
       "Pos": "profile.star:2:28",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:28: in plan entry\nError: node has no .nope field or method"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:28: in plan entry\nError: node has no .nope field or method",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-7": {
@@ -252,7 +314,9 @@
       "Kind": "invalid",
       "Msg": "fleet.nodes: can_run must be an engine, got int",
       "Pos": "profile.star:2:23",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: can_run must be an engine, got int"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: can_run must be an engine, got int",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-8": {
@@ -260,7 +324,9 @@
       "Kind": "invalid",
       "Msg": "fleet.nodes: tier must be a string or a list of strings, got an element of type int",
       "Pos": "profile.star:2:23",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: tier must be a string or a list of strings, got an element of type int"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: tier must be a string or a list of strings, got an element of type int",
+      "Node": "",
+      "Missing": ""
     }
   },
   "broken-9": {
@@ -268,7 +334,9 @@
       "Kind": "invalid",
       "Msg": "fleet.nodes: fits must be mem(...), got int",
       "Pos": "profile.star:2:23",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: fits must be mem(...), got int"
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:2:23: in plan entry\nError in fleet.nodes: fleet.nodes: fits must be mem(...), got int",
+      "Node": "",
+      "Missing": ""
     }
   },
   "example-container": {
@@ -428,7 +496,9 @@
       "Kind": "fail",
       "Msg": "n1 24000 24000 ;n2 12000 20000 other;n3 8000 8000 ;n4 4000 4000 ",
       "Pos": "profile.star:6:9",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:6:9: in plan entry\nError in fail: n1 24000 24000 ;n2 12000 20000 other;n3 8000 8000 ;n4 4000 4000 "
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:6:9: in plan entry\nError in fail: n1 24000 24000 ;n2 12000 20000 other;n3 8000 8000 ;n4 4000 4000 ",
+      "Node": "",
+      "Missing": ""
     }
   },
   "library-split": {

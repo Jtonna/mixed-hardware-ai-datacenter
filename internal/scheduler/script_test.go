@@ -53,9 +53,9 @@ type fakeScriptHost struct {
 
 func (h *fakeScriptHost) Nodes() []script.NodeFacts { return nil }
 func (h *fakeScriptHost) Engines() script.Engines   { return h.engines }
-func (h *fakeScriptHost) FileSizeMiB(rel string) (int64, bool) {
-	n, ok := h.files[rel]
-	return n, ok
+func (h *fakeScriptHost) FileSize(rel string) (int64, bool) {
+	n, ok := h.files[rel] // MiB
+	return n << 20, ok
 }
 func (h *fakeScriptHost) Probe(context.Context, string, string, string, []string) ([]byte, error) {
 	return []byte(`{"device_mib": 1234}`), nil
@@ -441,8 +441,8 @@ func TestScript_HostAdapter(t *testing.T) {
 	models := t.TempDir()
 	must(os.WriteFile(filepath.Join(models, "w.bin"), make([]byte, 3<<20), 0o644))
 	h := &probeHost{deps: ScriptDeps{Engines: st, ToolsPlatform: plat,
-		FilePath:    func(rel string) (string, bool) { return filepath.Join(models, rel), rel == "w.bin" },
-		FileSizeMiB: func(rel string) (int64, bool) { return 3, rel == "w.bin" }, Sandbox: testSandbox()}}
+		FilePath: func(rel string) (string, bool) { return filepath.Join(models, rel), rel == "w.bin" },
+		FileSize: func(rel string) (int64, bool) { return 3 << 20, rel == "w.bin" }, Sandbox: testSandbox()}}
 	e, ok := h.Engines().Engine("toy", "")
 	if !ok || e.Build != "b7" || e.Runtime != "program" || !slices.Equal(e.Platforms["linux-x86_64"], []string{"serve"}) || string(e.Lib["helpers.star"]) != "x = 1\n" {
 		t.Fatalf("%+v %v", e, ok)
@@ -450,7 +450,7 @@ func TestScript_HostAdapter(t *testing.T) {
 	if _, ok := h.Engines().Engine("toy", "nope"); ok {
 		t.Fatal("unknown build")
 	}
-	if n, ok := h.FileSizeMiB("w.bin"); !ok || n != 3 {
+	if n, ok := h.FileSize("w.bin"); !ok || n != 3<<20 {
 		t.Fatal(n, ok)
 	}
 	out, err := h.Probe(context.Background(), "toy", "b7", tool, []string{"{file:w.bin}"})

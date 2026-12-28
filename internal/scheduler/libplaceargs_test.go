@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"testing"
 
 	"go.starlark.net/starlark"
@@ -42,12 +43,21 @@ func llamaLib(t *testing.T) (starlark.StringDict, *starlark.Thread) {
 	for _, k := range []string{"BIND", "PORT", "KEYFILE", "MODELS", "KEY", "ENGINE_DIR"} {
 		pre[k] = starlark.String("{" + k + "}")
 	}
-	for _, k := range []string{"fail", "role", "addr", "mem", "engine", "probe", "plan", "wait"} {
-		pre[k] = unused(k)
-	}
 	th := &starlark.Thread{Name: "lib"}
 	opts := &syntax.FileOptions{Set: true, TopLevelControl: true}
-	g, err := starlark.ExecFileOptions(opts, th, "@llama//llama.star", src, pre)
+	// every other name the runtime predeclares (fail, role, files, ...) is
+	// a stand-in: these functions call none of them, and a name another
+	// step adds to the runtime needs no edit here
+	undefined := regexp.MustCompile(`undefined: ([A-Za-z_][A-Za-z0-9_]*)`)
+	var g starlark.StringDict
+	for range 100 {
+		g, err = starlark.ExecFileOptions(opts, th, "@llama//llama.star", src, pre)
+		m := undefined.FindStringSubmatch(fmt.Sprint(err))
+		if err == nil || m == nil {
+			break
+		}
+		pre[m[1]] = unused(m[1])
+	}
 	if err != nil {
 		t.Fatalf("library: %v", err)
 	}

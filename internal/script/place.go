@@ -2,6 +2,7 @@ package script
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -205,10 +206,17 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	}
 	for i, s := range req.Nodes {
 		// a name the script sees resolves by its rule (fleet.node), as
-		// exclude and prefer do; any other is passed as written and the
-		// scheduler reports it missing
-		if n, err := r.lookupNode("fleet.place: nodes", s); err == nil {
+		// exclude and prefer do; a node that takes no new load now ends the
+		// run as naming it does (not_now: the request waits, or is refused
+		// for a state that does not pass by itself); any other is passed as
+		// written and the scheduler reports it missing
+		n, err := r.lookupNode("fleet.place: nodes", s)
+		var ne *notNowError
+		switch {
+		case err == nil:
 			req.Nodes[i] = n.f.ID
+		case errors.As(err, &ne):
+			return nil, err
 		}
 	}
 	count, err := optNonNeg("count", countV)

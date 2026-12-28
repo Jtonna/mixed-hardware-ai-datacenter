@@ -115,3 +115,64 @@ func TestForwardBodyStillArrivingWhenTheAnswerStarts(t *testing.T) {
 		t.Fatal("Forward did not return within 5 s of the answer's end")
 	}
 }
+
+// infoRecorder is a recorder that, like a server, passes a 1xx on (counts
+// it) and keeps waiting for the final answer; httptest's own takes a 1xx
+// for the final status.
+type infoRecorder struct {
+	*httptest.ResponseRecorder
+	infos int
+}
+
+func (r *infoRecorder) WriteHeader(code int) {
+	if code < 200 {
+		r.infos++
+		return
+	}
+	r.ResponseRecorder.WriteHeader(code)
+}
+
+// An upstream 1xx makes httputil.ReverseProxy clear the whole response
+// header map (Got1xxResponse): the final answer to a pass-through request
+// must still say Connection: close, a 200 and a 502 after the 1xx alike,
+// and the answer of a request whose body is not passed through must not.
+func TestForwardConnectionCloseSurvivesA1xx(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusEarlyHints)
+		if r.URL.Path == "/fail" { // the 1xx is written at once; a Flush would add a 200
+			panic(http.ErrAbortHandler) // dropped: the proxy answers 502
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer up.Close()
+	addr := strings.TrimPrefix(up.URL, "http://")
+	for _, c := range []struct {
+		name, path string
+		o          Options
+		status     int
+		close      bool
+	}{
+		{"own body, 200", "/ok", Options{}, 200, true},
+		{"own body, 502", "/fail", Options{}, http.StatusBadGateway, true},
+		{"JSON replayed from memory", "/ok", Options{Body: io.NopCloser(strings.NewReader("{}")), BodyLen: 2}, 200, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", c.path, strings.NewReader("abc"))
+			w := &infoRecorder{ResponseRecorder: httptest.NewRecorder()}
+			w.Header().Set("Connection", "close") // what the api sets first, for every case alike here
+			if !c.close {
+				w.Header().Del("Connection")
+			}
+			o := c.o
+			o.Addr = addr
+			Forward(w, r, o)
+			if w.infos != 1 || w.Code != c.status {
+				t.Fatalf("%d 1xx, status %d, want 1 and %d", w.infos, w.Code, c.status)
+			}
+			if got := w.Result().Header.Get("Connection") == "close"; got != c.close {
+				t.Errorf("Connection: close on the final answer %v, want %v", got, c.close)
+			}
+		})
+	}
+}

@@ -318,6 +318,7 @@ var transport = &http.Transport{
 func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	sw := &statusWriter{ResponseWriter: w}
 	if passesBodyThrough(r, o) {
+		sw.closeAfter = true
 		res.DuplexErr = fullDuplex(sw) // before the first write
 	}
 	tail := &tailBuf{}
@@ -423,6 +424,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
 	}()
 	rp.ServeHTTP(sw, r)
+	sw.final() // nothing written (an implicit answer follows): a 1xx may still have cleared the header
 	return res
 }
 
@@ -471,9 +473,27 @@ type statusWriter struct {
 	http.ResponseWriter
 	status      int
 	writeFailed bool // a write to the client failed: it is gone
+	// closeAfter: the request's body is passed through, so its connection
+	// is never reused (the caller set Connection: close before anything
+	// could write, api/fullduplex.go). Set again on the final answer:
+	// httputil.ReverseProxy clears the whole response header map after
+	// passing on an upstream 1xx (Got1xxResponse), "100 Continue" included.
+	closeAfter bool
+}
+
+// final sets Connection: close for the final answer, before its header is
+// written, when the request's body is passed through and nothing has been
+// written yet.
+func (s *statusWriter) final() {
+	if s.closeAfter && s.status == 0 {
+		s.Header().Set("Connection", "close")
+	}
 }
 
 func (s *statusWriter) WriteHeader(code int) {
+	if code >= 200 {
+		s.final()
+	}
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}
@@ -482,6 +502,7 @@ func (s *statusWriter) WriteHeader(code int) {
 
 func (s *statusWriter) Write(p []byte) (int, error) {
 	if s.status == 0 {
+		s.final()
 		s.status = http.StatusOK
 	}
 	n, err := s.ResponseWriter.Write(p)
@@ -493,6 +514,7 @@ func (s *statusWriter) Write(p []byte) (int, error) {
 
 func (s *statusWriter) Flush() {
 	if s.status == 0 {
+		s.final()
 		s.status = http.StatusOK
 	}
 	http.NewResponseController(s.ResponseWriter).Flush()

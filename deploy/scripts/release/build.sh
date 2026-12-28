@@ -25,18 +25,19 @@
 # programs/<release> exists, FROM_REL is ignored (the behaviour without it).
 # Nothing is staged by hand.
 #
-# env: REPO (clone URL), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above),
+# env: REPO (clone URL, SSH form by default), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above),
 #      EXPECT_LLAMA (the llama build live serves, e.g. bec9b8e0e: the staged
 #      release.json must name it; it is printed either way).
 set -euo pipefail
 S=${1:?commit}; LABEL=${2:?label}; BASE=${3:?base image}
-REPO=${REPO:-https://github.com/Jtonna/mixed-hardware-ai-datacenter.git}
+REPO=${REPO:-git@github.com:Jtonna/mixed-hardware-ai-datacenter.git}
 ROOT=${POTLUCK_ROOT:-/srv/potluck}
 D=$HOME/potluck-build-$LABEL-${S:0:7}; O=$D.out
 rm -rf "$D" "$O"
 git clone -q "$REPO" "$D" </dev/null
 git -C "$D" checkout -q --detach "$S" </dev/null
 s=$(git -C "$D" rev-parse --short=7 HEAD)
+C=$(git -C "$D" rev-parse --short=12 HEAD) # the agent's main.Commit
 [ -z "$(git -C "$D" status --porcelain)" ] || { echo "dirty tree: stop"; exit 1; }
 mkdir -p "$O"
 date -u +"start %FT%TZ commit $(git -C "$D" rev-parse HEAD)"
@@ -49,7 +50,7 @@ docker image inspect "$IMG" --format "scheduler image $IMG {{.Id}}"
 
 docker run --rm -v "$D":/src:ro -v "$O":/out -v potluck-gocache:/root/.cache -v potluck-gomod:/go/pkg/mod \
   -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false golang:1.25 \
-  go build -ldflags "-s -w -X main.Commit=$(git -C "$D" rev-parse --short=12 HEAD)" \
+  go build -ldflags "-s -w -X main.Commit=$C" \
   -o /out/potluck-agent-linux-amd64 ./cmd/potluck-agent </dev/null
 REL=$("$O/potluck-agent-linux-amd64" version | head -1)
 echo "agent release $REL sha256 $(sha256sum "$O/potluck-agent-linux-amd64" | cut -c1-64)"

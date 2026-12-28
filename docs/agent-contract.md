@@ -287,7 +287,8 @@ From the agent build that sends `programs_status` on:
 
 - every failed attempt shows in `programs_error` at once ("llama-server: attempt 1 of 3 failed: ...; trying again"), not only the last one;
 - an attempt that receives nothing for 60 s (while it waits for the answer's headers, or between two reads of the body) fails as "stalled";
-- step 6 has a 30 s limit: llama-server and every process it started are killed then, and the read gives up on the output pipe 5 s after the kill. A read that fails in any way (the time limit, a program that cannot start, output without a device list) keeps `programs_ready` false, is named in `programs_error`, and is tried again every 60 s. Before, only an empty list did that, and any other failure left the node ready with no devices.
+- step 6 has a 30 s limit: llama-server and every process it started are killed then, and the read gives up on the output pipe 5 s after the kill;
+- every failed read is named in `programs_error`. An empty list keeps `programs_ready` false and is read again every 60 s, as before. Any other failure (the time limit, a program that cannot start, output without a device list) leaves the node ready with no device figure, as before (a launch is then held to `MemAvailable`, CR-9), but now says why; the devices are read again after the next launch exits. Before, such a failure was only in the agent's log.
 
 Potluck logs every download at its start ("program download started", with `bytes`) and at its end ("program download ended", with `bytes_sent`, `status` and `seconds`; "program download ended early" when fewer bytes were sent or the client left).
 

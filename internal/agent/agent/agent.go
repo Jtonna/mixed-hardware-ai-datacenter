@@ -1236,11 +1236,14 @@ func (a *Agent) pipeline(ctx context.Context, gen int, ans agentproto.RegisterAn
 		if len(srcs) > 0 {
 			a.mark(agentproto.StartupMarkExporterUp)
 		}
-		// 6. devices. A failed read (an empty list because the GPU device
-		// node cannot be opened, a timeout, or any other error) keeps
+		// 6. devices. An empty list (no access to the GPU device node) keeps
 		// programs_ready false, reports why in programs_error and is read
-		// again after ProgramsRetry.
-		for a.readDevices(ctx) != nil {
+		// again after ProgramsRetry. Any other failure (the read's time
+		// limit, a program that cannot start, output with no device list) is
+		// named in programs_error too, and the node becomes ready with no
+		// device figure (CR-9: a launch is then held to MemAvailable); the
+		// devices are read again after the next launch exits.
+		for errors.Is(a.readDevices(ctx), devices.ErrNoDevices) {
 			a.mu.Lock()
 			a.pipelineOK = false
 			a.mu.Unlock()

@@ -121,7 +121,8 @@ type Store struct {
 	sets     map[string]*held // key engine/build
 	fetching map[string]*sync.Mutex
 
-	link func(oldname, newname string) error // os.Link; tests replace it
+	link   func(oldname, newname string) error // os.Link; tests replace it
+	unlink func(name string) error             // os.Remove; tests replace it
 }
 
 // ErrNotHeld wraps every failure to get a set (engine_not_held).
@@ -146,7 +147,7 @@ func New(cfg Config) *Store {
 	if l == nil {
 		l = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Store{cfg: cfg, log: l, sets: map[string]*held{}, fetching: map[string]*sync.Mutex{}, link: os.Link}
+	return &Store{cfg: cfg, log: l, sets: map[string]*held{}, fetching: map[string]*sync.Mutex{}, link: os.Link, unlink: os.Remove}
 }
 
 func key(engine, build string) string { return engine + "/" + build }

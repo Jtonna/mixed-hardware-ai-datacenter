@@ -1,6 +1,8 @@
 package enginesets
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,7 +85,8 @@ func (s *Store) heldSources() map[string][]string {
 }
 
 // linkOne makes dst a hard link to the first source that matches f and
-// verifies after linking. It reports false when the file must be fetched.
+// verifies after linking. It reports false when the file must be fetched,
+// with one debug line when a source was tried.
 func (s *Store) linkOne(sources []string, dst string, f agentproto.EngineFile) bool {
 	if len(sources) == 0 {
 		return false
@@ -95,21 +98,49 @@ func (s *Store) linkOne(sources []string, dst string, f agentproto.EngineFile) b
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return false
 	}
+	tried := 0
+	var why error
 	for _, src := range sources {
-		fi, err := os.Lstat(src)
-		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != mode || (f.Size > 0 && fi.Size() != f.Size) {
+		if fi, err := os.Lstat(src); err != nil || !usable(fi, mode, f.Size) {
 			continue
 		}
+		tried++
 		if err := s.link(src, dst); err != nil {
-			s.log.Debug("engine set file not linked, fetched instead", "file", f.Path, "source", src, "err", err)
+			why = err
 			continue
 		}
-		if sum, n, err := hashFile(dst); err == nil && strings.EqualFold(sum, f.SHA256) && (f.Size <= 0 || n == f.Size) {
+		if linkVerifies(dst, mode, f) {
 			return true
 		}
-		os.Remove(dst) // the source changed since it was verified: fetch
+		why = errors.New("the linked file does not verify")
+		if err := s.unlink(dst); err != nil && !os.IsNotExist(err) {
+			// Stop here: the fetch will not write over it (O_EXCL).
+			why = fmt.Errorf("%v, and removing it failed: %w", why, err)
+			break
+		}
+	}
+	if tried > 0 {
+		s.log.Debug("engine set file not linked, fetched instead", "file", f.Path, "tried", tried, "err", why)
 	}
 	return false
+}
+
+// usable reports whether a file can stand for a set file of this mode and
+// size: a regular file (not a link to one) with exactly that mode.
+func usable(fi os.FileInfo, mode os.FileMode, size int64) bool {
+	return fi.Mode().IsRegular() && fi.Mode().Perm() == mode && (size <= 0 || fi.Size() == size)
+}
+
+// linkVerifies checks what the link step made exactly as a fetched file is
+// checked, and also that it is a regular file with the manifest's mode. The
+// link is the held file's own inode, so this re-hashes the held bytes.
+func linkVerifies(dst string, mode os.FileMode, f agentproto.EngineFile) bool {
+	fi, err := os.Lstat(dst)
+	if err != nil || !usable(fi, mode, f.Size) {
+		return false
+	}
+	sum, n, err := hashFile(dst)
+	return err == nil && strings.EqualFold(sum, f.SHA256) && (f.Size <= 0 || n == f.Size)
 }
 
 // heldBytesLocked is what the store takes from the budget: the held sets

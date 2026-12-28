@@ -184,13 +184,13 @@ func TestCaptureProcScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := hostArgv(f.folder)
-	want[slices.Index(want, "hunter2")] = "<redacted sha256:" + sha("hunter2") + ">"
+	want[slices.Index(want, "hunter2")] = "sha256:" + sha("hunter2")
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv\n got %q\nwant %q", argv, want)
 	}
 	env, _ := bytesOfAll(h.Env)
 	wantEnv := hostEnv(f.folder)
-	wantEnv[2] = "POTLUCK_API_TOKEN=<redacted sha256:" + sha("abc123") + ">"
+	wantEnv[2] = "POTLUCK_API_TOKEN=sha256:" + sha("abc123")
 	if !slices.Equal(env, wantEnv) {
 		t.Errorf("env\n got %q\nwant %q", env, wantEnv)
 	}
@@ -262,7 +262,7 @@ func TestCaptureProcOnARealProcess(t *testing.T) {
 			t.Errorf("%v: exe sha %v", s, p.ExeSHA256)
 		}
 		if !slices.Equal(p.Argv, []string{sleep, "30"}) ||
-			!slices.Equal(p.Env, []string{"PATH=/usr/bin:/bin", "MY_SECRET=<redacted sha256:" + sha("s3cret") + ">", "PLAIN=yes"}) {
+			!slices.Equal(p.Env, []string{"PATH=/usr/bin:/bin", "MY_SECRET=sha256:" + sha("s3cret"), "PLAIN=yes"}) {
 			t.Errorf("%v: argv %q env %q", s, p.Argv, p.Env)
 		}
 	}

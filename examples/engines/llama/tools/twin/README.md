@@ -18,34 +18,61 @@ Build it with `go build ./examples/engines/llama/tools/twin`.
 ## What a twin is
 
 `make` writes `P--script` as `kind: script`, stage `test`, pinned to the
-llama engine build `--build` (`engines: {llama: <build>}`). Its script is
-`profiles/single.star`, with the CL table set to the settings in force.
-Its options come from `P` and from P's Go plan:
+llama engine build `--build` (`engines: {llama: <build>}`). Its script
+depends on how `P` is placed:
+- a profile forced to one node gets `profiles/single.star`;
+- a profile with `force_nodes` and a `tensor_split`, hosted on its first
+  node (`host: node`), gets `profiles/split.star`. llama-server runs on
+  the first node and rpc-server on the others, in the forced order.
+
+Each script has its CL table set to the settings in force. Its options
+come from `P` and from P's Go plan:
 
 | Twin option | From |
 |---|---|
 | model, ctx, parallel, kv_quant, flash_attn | the profile (only the ones it sets) |
 | extra_arg_1 ... extra_arg_N | extra_args, byte for byte, in order |
-| node | force_nodes[0] (the node id) |
-| device_mib | the Go plan's `will_take_mib` on that node |
+| node (single) | force_nodes[0] (the node id) |
+| device_mib (single) | the Go plan's `will_take_mib` on that node |
+| node_1 ... node_N (split) | force_nodes, in order, the host first |
+| weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
+| device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
+| n_layer (split) | `--n-layer P=<GGUF block_count>`; 0 when the host's share is above one half (any layer count gives the same device order then) |
 | ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
 
 - `ttl` and `stall_timeout` are copied onto the twin.
 - `aliases`, `display_name` and `description` belong to the name and move
   at the swap.
 - `needs_mib` is not carried: the Go plan's figure stands in for it.
+- split.star names the host's device last only when the host's agent
+  advertises `host_device_last`. It reads the agent's capabilities from
+  the node, the same gate Go uses.
 
-`make` refuses a profile, naming the reason, when single.star cannot run
+`make` refuses a profile, naming the reason, when the scripts cannot run
 it the way Go does:
-- a host other than `node`;
-- force_nodes other than exactly one node;
-- `tensor_split`, `max_nodes`, `allow_tiers`, `host_device_first`,
-  `load_stall_timeout`, `ctx_above_trained` or any other setting it does
-  not know;
+- `host: server`: no script role can run on the scheduler's machine yet
+  (step R4);
+- no force_nodes: the placer chooses the nodes (step R7);
+- a split with an empty host word: Go chooses the host at load time among
+  the forced nodes (`hostauto.go` chooseHostAs). That choice needs figures
+  no script can see yet:
+  - each node's memory rows when it hosts;
+  - host RAM on a discrete GPU;
+  - the fallback hosts.
+
+  A twin would fix one choice and lose Go's fallback;
+- a split without one `tensor_split` weight per node: Go then splits by
+  budgets or the steady split, which is live state;
+- `max_nodes`, `allow_tiers`, `host_device_first`, `load_stall_timeout`,
+  `ctx_above_trained` or any other setting it does not know;
 - a generated profile;
-- a Go plan that is not `start` on that one node alone, or that evicts;
+- a Go plan that is not `start` on the forced nodes in order, hosted on
+  the first, or that evicts;
+- a Go plan whose shares are not the tensor_split weights;
 - a Go plan ctx that differs from the profile's (a trained-context cap);
 - host memory counted by Go (`count_host_memory`);
+- a split whose host share is at most one half, given without
+  `--n-layer`;
 - a `P--script` that exists with another body;
 - a profile that is already swapped.
 
@@ -55,6 +82,18 @@ One refusal stops the whole batch: nothing is imported.
 × share / link speed. No route on the list gives the file size, so the
 tool cannot compute it. For a profile without `load_timeout`, compute it
 once and pass `--ready-timeout P=<seconds>`.
+
+**The needs are a snapshot.** The device needs are Go's figures at make
+time. Go's figures can move on later: a load learns a higher need, a kill
+raises one, or a setting or the build changes.
+- `twin plan` compares them again; run it right before the swap.
+- After the swap, `twin plan --profiles P` compares `P--llama`'s Go plan
+  with P's. That is the drift check.
+- `swap` refuses a twin with a role on a shared-memory node unless its
+  script loads the library's learned-need function (`learned_need`, step
+  R5) or `--accept-static-needs` is given. Static needs never rise, so a
+  role on a shared-memory node killed for memory would fail the same way at every load.
+  Give the flag only with the release reviewer's agreement.
 
 ## The proof
 
@@ -97,7 +136,7 @@ loaded. It prints one JSON document with, per process:
 - the sha256 of the program (`/proc/<pid>/exe`) and of every shared
   library file it maps (`/proc/<pid>/maps`).
 
-Two kinds of value are replaced by `<redacted sha256:...>`, the hash of
+Two kinds of value are replaced by `sha256:<hex>`, the hash of
 the value, so they can still be compared:
 - environment variables whose name contains key, token, secret, passw,
   auth or credential;
@@ -142,8 +181,8 @@ P=alpha,beta                                 # the batch
 export POTLUCK_API_KEY=...                   # or --key-file
 
 # 1. the twins: look at the dry run, then import (one revision)
-twin make --profiles $P --build $B > make-dry.json
-twin make --profiles $P --build $B --apply > make.json
+twin make --profiles $P --build $B [--n-layer p=N,...] > make-dry.json
+twin make --profiles $P --build $B [--n-layer p=N,...] --apply > make.json
 
 # 2. per profile p of the batch:
 twin plan --profiles $p > $p.plan.json                       # must exit 0
@@ -165,9 +204,13 @@ twin record --file batch.jsonl --profile $p \
     --plan $p.plan.json --compare $p.cmp.json --ask-a $p.ask-a.json --ask-b $p.ask-b.json \
     --peaks-a <Go peaks, MiB> --peaks-b <twin peaks, MiB> --need <the twin's device_mib>
 
-# 3. the swap: dry run, then one import for the batch
+# 3. the swap: the plans once more, a dry run, then one import for the batch
+twin plan --profiles $P                                      # must exit 0
 twin swap --profiles $P --record batch.jsonl
 twin swap --profiles $P --record batch.jsonl --apply
+
+# after the swap: the drift check (P--llama's Go plan against P), now and then
+twin plan --profiles $P
 
 # the way back, for any of them
 twin unswap --profiles $p --apply

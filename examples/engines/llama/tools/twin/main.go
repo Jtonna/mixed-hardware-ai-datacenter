@@ -30,10 +30,11 @@ const usageHead = `twin: prove kind: llama profiles equal to their script twins,
 Usage: twin <command> [flags]
 
 Commands (each prints JSON on stdout and one line on stderr; each is safe to re-run):
-  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--apply]
-           generate each P's twin P--script (kind script, stage test,
-           single.star) from the kind: llama profile; without --apply a
-           dry-run import shows the change
+  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--apply]
+           generate each P's twin P--script (kind script, stage test) from
+           the kind: llama profile: single.star for one forced node,
+           split.star for force_nodes with tensor_split hosted on the first
+           (host: node); without --apply a dry-run import shows the change
   plan     --profiles a,b       compare the plan of P and P--script field by field
   capture  --profile P --out F [--load --apply]
            write P's launched command (from GET /api/status) to F
@@ -51,7 +52,9 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
   load     --profile P --apply      load P and wait until ready (for capture-proc.sh on
                                     the nodes); same refusals as --load; never evicts
   unload   --profile P --apply      unload P
-  swap     --profiles a,b --record F [--apply]   P -> P--llama (stage test), P--script -> P
+  swap     --profiles a,b --record F [--apply] [--accept-static-needs]
+           P -> P--llama (stage test), P--script -> P; refuses a twin with
+           static needs on a shared-memory node (see README)
   unswap   --profiles a,b [--apply]              the way back
   help     this text
 
@@ -114,18 +117,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	var cm common
 	cm.add(fs)
 	var (
-		profilesF, profileF, build, timeoutsF, out, a, b, promptFile, file string
-		planF, compareF, askA, askB, peaksA, peaksB, recordF               string
-		seed, maxTokens                                                    int64
-		need                                                               float64
-		load                                                               bool
-		proofs, nodeFiles                                                  multi
-		wait                                                               time.Duration
+		profilesF, profileF, build, timeoutsF, nLayersF, out, a, b, promptFile, file string
+		planF, compareF, askA, askB, peaksA, peaksB, recordF                         string
+		seed, maxTokens                                                              int64
+		need                                                                         float64
+		load, acceptStatic                                                           bool
+		proofs, nodeFiles                                                            multi
+		wait                                                                         time.Duration
 	)
 	fs.StringVar(&profilesF, "profiles", "", "comma-separated profile names")
 	fs.StringVar(&profileF, "profile", "", "one profile name")
 	fs.StringVar(&build, "build", "", "the llama engine build the twins pin")
 	fs.StringVar(&timeoutsF, "ready-timeout", "", "P=seconds,...: the Go load timeout of a profile without load_timeout")
+	fs.StringVar(&nLayersF, "n-layer", "", "P=N,...: a split's model layer count (GGUF block_count), when the host's share is at most one half")
 	fs.StringVar(&out, "out", "", "the capture file to write")
 	fs.Var(&nodeFiles, "from-node-file", "a capture-proc.sh document of one node (repeatable: one per node)")
 	fs.StringVar(&a, "a", "", "capture A")
@@ -145,6 +149,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.Float64Var(&need, "need", 0, "the twin's stated need (device_mib)")
 	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
 	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
+	fs.BoolVar(&acceptStatic, "accept-static-needs", false, "swap a twin with static needs on a shared-memory node (only with the release reviewer's agreement)")
 	if err := fs.Parse(rest); err != nil {
 		return exitUsage
 	}
@@ -164,11 +169,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 
 	switch cmd {
 	case "make":
-		timeouts, err := parseTimeouts(timeoutsF)
+		timeouts, err := parsePerProfile("--ready-timeout", timeoutsF, 1)
 		if err != nil {
 			return usageErr(stderr, cmd, err)
 		}
-		res, err := Make(ctx, c, names, build, timeouts, cm.apply)
+		nLayers, err := parsePerProfile("--n-layer", nLayersF, 0)
+		if err != nil {
+			return usageErr(stderr, cmd, err)
+		}
+		res, err := Make(ctx, c, names, build, timeouts, nLayers, cm.apply)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -351,7 +360,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		fmt.Fprintf(stderr, "twin %s: %s %sed\n", cmd, profileF, cmd)
 		return exitOK
 	case "swap", "unswap":
-		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply)
+		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply, acceptStatic)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -403,15 +412,16 @@ func splitList(s string) []string {
 	return out
 }
 
-func parseTimeouts(s string) (map[string]int64, error) {
+// parsePerProfile reads P=N,... with every N at least least.
+func parsePerProfile(flag, s string, least int64) (map[string]int64, error) {
 	out := map[string]int64{}
 	for _, p := range splitList(s) {
 		n, v, ok := strings.Cut(p, "=")
-		secs, err := strconv.ParseInt(v, 10, 64)
-		if !ok || err != nil || secs <= 0 {
-			return nil, fmt.Errorf("--ready-timeout %q: want P=<seconds>", p)
+		x, err := strconv.ParseInt(v, 10, 64)
+		if !ok || n == "" || err != nil || x < least {
+			return nil, fmt.Errorf("%s %q: want P=<whole number of %d or more>", flag, p, least)
 		}
-		out[n] = secs
+		out[n] = x
 	}
 	return out, nil
 }

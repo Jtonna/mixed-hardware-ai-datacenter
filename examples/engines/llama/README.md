@@ -8,9 +8,16 @@ and a `kind: script` profile loads it with
 - `profiles/single.star`: one model on one named node, llama-server
   hosting itself there, driven by the profile's options. This is the
   script twin of a `kind: llama` profile on one node (below).
+- `profiles/split.star`: one model split over a fixed, named set of
+  nodes in order: llama-server on the first, rpc-server on the others,
+  the weights, needs and layer count from the profile's options. This is
+  the script twin of a `kind: llama` profile with `force_nodes` and
+  `tensor_split` hosted on its first node. `split_test.go` proves its
+  launch equal to Go's over the production split shapes.
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
-- `tools/twin`: a command-line tool that makes `single.star` twins of
+- `tools/twin`: a command-line tool that makes `single.star` and
+  `split.star` twins of
   `kind: llama` profiles, proves them equal and swaps the names, a
   batch at a time ([its README](tools/twin/README.md)).
 - `hosted_roles(...)`: the roles of a host on a node and its RPC workers,

@@ -267,7 +267,7 @@ func crossCheck(c *Capture, in map[string]any) error {
 		// the status redacts an --api-key value as {key}; the node file
 		// as a hash
 		same := func(x, y string) bool {
-			return x == y || x == viaJSON(y) || (x == "{key}" && strings.HasPrefix(y, "<redacted sha256:"))
+			return x == y || x == viaJSON(y) || (x == "{key}" && strings.HasPrefix(y, "sha256:"))
 		}
 		for j := 0; j < max(len(sa), len(r.Argv)); j++ {
 			if x, y := at(sa, j), at(r.Argv, j); !same(x, y) {

@@ -9,3 +9,9 @@ import _ "embed"
 //
 //go:embed single.star
 var Single string
+
+// Split is split.star: one llama.cpp model split over a fixed, named set of
+// nodes, the host first.
+//
+//go:embed split.star
+var Split string

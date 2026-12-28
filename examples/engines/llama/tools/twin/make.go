@@ -28,14 +28,16 @@ const (
 var (
 	// carried into the twin's options or onto the twin itself
 	carried = map[string]bool{"model": true, "ctx": true, "parallel": true, "kv_quant": true, "flash_attn": true,
-		"extra_args": true, "force_nodes": true, "host": true, "load_timeout": true, "ttl": true, "stall_timeout": true}
+		"extra_args": true, "force_nodes": true, "tensor_split": true, "host": true, "load_timeout": true, "ttl": true, "stall_timeout": true}
 	// not carried into the twin: the Go plan's figure stands in for
 	// needs_mib; the rest belong to the name and move at the swap
 	notCarried = map[string]bool{"needs_mib": true, "description": true, "stage": true, "aliases": true,
 		"display_name": true, "kind": true, "engine": true, "generated": true}
 )
 
-// clKeys are single.star's CL table, in the file's order.
+// clKeys are the CL table of single.star and split.star, in the files'
+// order. When engine settings (step R3) reach scripts, the scripts read
+// them and this copy goes.
 var clKeys = []string{"node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
 	"host_no_mmap", "worker_model_dir", "host_device_first"}
 
@@ -56,11 +58,19 @@ func (r refusal) Error() string { return r.msg }
 
 func refuse(format string, a ...any) error { return refusal{fmt.Sprintf(format, a...)} }
 
+// MakeIn is what the operator gives for one profile besides its name.
+type MakeIn struct {
+	Build    string
+	TimeoutS int64 // --ready-timeout (0: none)
+	NLayer   int64 // --n-layer (-1: none)
+}
+
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
-// of p, the settings in force and the build to pin. timeoutS is the
-// operator's --ready-timeout for p (0: none given).
-func twinBody(name string, p, plan, settings map[string]any, build string, timeoutS int64) (map[string]any, []string, error) {
+// of p and the settings in force: single.star for a profile forced to one
+// node, split.star for a forced split hosted on its first node.
+func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[string]any, []string, error) {
 	var notes []string
+	build, timeoutS := in.Build, in.TimeoutS
 	if k := str(p["kind"]); k != "" && k != "llama" {
 		return nil, nil, refuse("kind %s: only a kind: llama profile has a twin", k)
 	}
@@ -77,19 +87,37 @@ func twinBody(name string, p, plan, settings map[string]any, build string, timeo
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !carried[k] && !notCarried[k] {
-			return nil, nil, refuse("setting %s cannot be expressed by single.star", k)
+			return nil, nil, refuse("setting %s cannot be expressed by single.star or split.star", k)
 		}
 	}
-	if h := str(p["host"]); h != "node" {
+	fn := list(p["force_nodes"])
+	if len(fn) == 0 {
+		return nil, nil, refuse("no force_nodes: an automatic placement is chosen at load time by the placer; it waits for library placement (step R7)")
+	}
+	split := len(fn) > 1
+	switch h := str(p["host"]); {
+	case h == "node":
+	case h == "server":
+		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, which no script role can use yet (step R4)")
+	case split:
+		return nil, nil, refuse("host %q (empty: chosen at load time): Go chooses the host among the forced nodes (hostauto.go chooseHostAs) from figures no script can see yet: each node's memory rows when IT hosts (the projection of that order and the measured peaks), host RAM on a discrete GPU, and the fallback hosts; the twin would fix one choice", h)
+	default:
 		return nil, nil, refuse("host %q: single.star hosts on the named node only (host: node)", h)
 	}
-	fn := list(p["force_nodes"])
-	if len(fn) != 1 {
-		return nil, nil, refuse("force_nodes has %d nodes: single.star runs on exactly one named node", len(fn))
+	ts := list(p["tensor_split"])
+	if split && len(ts) != len(fn) {
+		return nil, nil, refuse("tensor_split has %d weights for %d forced nodes: without one weight per node Go splits by budgets or the steady split, live state a twin cannot copy (step R7)", len(ts), len(fn))
+	}
+	if !split && len(ts) > 0 {
+		return nil, nil, refuse("tensor_split on a one-node profile")
 	}
 	node := str(fn[0])
+	var nodes []string
+	for _, f := range fn {
+		nodes = append(nodes, str(f))
+	}
 
-	// the Go plan: one node, that node, no eviction, and the figures copied
+	// the Go plan: the forced nodes in order, no eviction, the figures copied
 	if a := str(plan["action"]); a != "start" {
 		return nil, nil, refuse("the Go plan says %q, not start: make the twin while the profile could start (%s)", a, str(plan["reason"]))
 	}
@@ -97,8 +125,12 @@ func twinBody(name string, p, plan, settings map[string]any, build string, timeo
 		return nil, nil, refuse("the Go plan evicts %d instance(s): make the twin on an idle node", len(v))
 	}
 	pls := list(plan["placement"])
-	if len(pls) != 1 || str(obj(pls[0])["id"]) != node || str(plan["host_node"]) != node {
-		return nil, nil, refuse("the Go plan does not place the profile on its one forced node alone")
+	var placed []string
+	for _, n := range pls {
+		placed = append(placed, str(obj(n)["id"]))
+	}
+	if strings.Join(placed, "\x00") != strings.Join(nodes, "\x00") || str(plan["host_node"]) != node {
+		return nil, nil, refuse("the Go plan does not place the profile on its forced nodes in order, hosted on the first (placement %v, host %s)", placed, str(plan["host_node"]))
 	}
 	ctx, _ := num(p["ctx"])
 	if pc, ok := num(plan["ctx"]); ok && pc != ctx {
@@ -107,17 +139,57 @@ func twinBody(name string, p, plan, settings map[string]any, build string, timeo
 	if hm := obj(plan["host_memory"]); hm != nil && hm["counted"] == true {
 		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); single.star cannot copy that figure")
 	}
-	var willTake int64 = -1
+	willTake := map[string]int64{}
 	for _, n := range list(obj(plan["memory"])["nodes"]) {
-		if str(obj(n)["id"]) == node {
-			willTake, _ = num(obj(n)["will_take_mib"])
+		w, _ := num(obj(n)["will_take_mib"])
+		willTake[str(obj(n)["id"])] = w
+	}
+	for _, n := range nodes {
+		if willTake[n] <= 0 {
+			return nil, nil, refuse("the Go plan has no memory row (will_take_mib) for %s: its need is not known yet", n)
 		}
 	}
-	if willTake <= 0 {
-		return nil, nil, refuse("the Go plan has no memory row (will_take_mib) for the node: its need is not known yet")
-	}
 
-	opts := map[string]any{"model": str(p["model"]), "ctx": ctx, "node": node, "device_mib": willTake}
+	opts := map[string]any{"model": str(p["model"]), "ctx": ctx}
+	script := profiles.Single
+	if !split {
+		opts["node"], opts["device_mib"] = node, willTake[node]
+	} else {
+		script = profiles.Split
+		var weights []int64
+		var total int64
+		for i, w := range ts {
+			v, ok := num(w)
+			if !ok || v < 0 {
+				return nil, nil, refuse("tensor_split[%d] %v is not a whole number of 0 or more", i, w)
+			}
+			weights, total = append(weights, v), total+v
+		}
+		if total <= 0 {
+			return nil, nil, refuse("tensor_split adds up to 0")
+		}
+		for i, n := range nodes {
+			opts[fmt.Sprintf("node_%d", i+1)] = n
+			opts[fmt.Sprintf("weight_%d", i+1)] = weights[i]
+			opts[fmt.Sprintf("device_mib_%d", i+1)] = willTake[n]
+			// the Go plan's share of each node must be the weight's
+			if sh, ok := fnum(obj(pls[i])["share"]); ok && math.Abs(sh-float64(weights[i])/float64(total)) > 1e-9 {
+				return nil, nil, refuse("the Go plan gives %s a share of %v, tensor_split gives %d/%d", n, sh, weights[i], total)
+			}
+		}
+		// n_layer: the device order's share rule (above 1/(n_layer+1));
+		// with the host above one half any layer count gives the same order
+		switch {
+		case in.NLayer >= 0:
+			opts["n_layer"] = in.NLayer
+		case 2*weights[0] > total:
+			opts["n_layer"] = int64(0)
+			notes = append(notes, "n_layer 0: the host's share is above one half, so the device order needs no layer count")
+		default:
+			return nil, nil, refuse("n_layer: the host's share %d/%d is at most one half, so the device order depends on the model's layer count, which no allowed route gives: pass --n-layer %s=<GGUF block_count>", weights[0], total, name)
+		}
+		notes = append(notes, "needs are the Go plan's will_take per node at make time, a snapshot: twin plan compares them again before the swap")
+	}
 	for _, k := range []string{"parallel", "kv_quant", "flash_attn"} {
 		if v, ok := p[k]; ok {
 			opts[k] = v
@@ -144,16 +216,16 @@ func twinBody(name string, p, plan, settings map[string]any, build string, timeo
 		return nil, nil, refuse("load timeout: the profile has no load_timeout, and Go's formula (120 s + 2 x file bytes x share / link speed) reads figures no allowed route gives: pass --ready-timeout %s=<seconds>", name)
 	}
 	if _, ok := p["needs_mib"]; ok {
-		notes = append(notes, fmt.Sprintf("needs_mib not carried: device_mib %d is the Go plan's will_take", willTake))
+		notes = append(notes, "needs_mib not carried: the device needs are the Go plan's will_take")
 	}
 
-	src, err := scriptWithCL(settings)
+	src, err := scriptWithCL(script, settings)
 	if err != nil {
 		return nil, nil, err
 	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
 		"engines":     map[string]any{"llama": build},
-		"description": fmt.Sprintf("Script twin of %s (single.star, llama build %s), made by the twin tool.", name, short(build))}
+		"description": fmt.Sprintf("Script twin of %s (%s, llama build %s), made by the twin tool.", name, map[bool]string{false: "single.star", true: "split.star"}[split], short(build))}
 	for _, k := range []string{"ttl", "stall_timeout"} {
 		if v, ok := p[k]; ok {
 			body[k] = v
@@ -162,16 +234,16 @@ func twinBody(name string, p, plan, settings map[string]any, build string, timeo
 	return body, notes, nil
 }
 
-// scriptWithCL is single.star with its CL table set to the settings in force.
-func scriptWithCL(settings map[string]any) (string, error) {
-	src := profiles.Single
+// scriptWithCL is a profile script with its CL table set to the settings
+// in force.
+func scriptWithCL(src string, settings map[string]any) (string, error) {
 	i := strings.Index(src, "\nCL = {\n")
 	if i < 0 {
-		return "", fmt.Errorf("single.star has no CL table")
+		return "", fmt.Errorf("the profile script has no CL table")
 	}
 	j := strings.Index(src[i+1:], "\n}\n")
 	if j < 0 {
-		return "", fmt.Errorf("single.star's CL table has no end")
+		return "", fmt.Errorf("the profile script's CL table has no end")
 	}
 	var b strings.Builder
 	b.WriteString("CL = {\n")
@@ -236,7 +308,7 @@ type MakeOut struct {
 
 // Make generates the twins of names and, with apply, imports them in one
 // revision. A profile that is refused stops the batch: nothing is imported.
-func Make(ctx context.Context, c *Client, names []string, build string, timeouts map[string]int64, apply bool) (*MakeOut, error) {
+func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers map[string]int64, apply bool) (*MakeOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
@@ -253,7 +325,11 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 	changes, refusedAny := 0, false
 	for _, name := range names {
 		r := TwinResult{Profile: name, Twin: name + TwinSuffix}
-		res, err := makeOne(ctx, c, ex, settings, name, build, timeouts[name])
+		nl, ok := nLayers[name]
+		if !ok {
+			nl = -1
+		}
+		res, err := makeOne(ctx, c, ex, settings, name, MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl})
 		switch {
 		case err != nil:
 			if _, ok := err.(refusal); !ok {
@@ -290,7 +366,7 @@ type madeTwin struct {
 	notes  []string
 }
 
-func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, name, build string, timeoutS int64) (madeTwin, error) {
+func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, name string, in MakeIn) (madeTwin, error) {
 	p, ok := ex.Profiles[name]
 	if !ok {
 		return madeTwin{}, refuse("no profile %s", name)
@@ -299,17 +375,17 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 		return madeTwin{}, refuse("%s is already swapped (it is kind %s; %s%s exists: %v)", name, kindOf(p), name, LlamaSuffix, swapped)
 	}
 	old, exists := ex.Profiles[name+TwinSuffix]
-	if build == "" && exists {
-		build = str(obj(old["engines"])["llama"])
+	if in.Build == "" && exists {
+		in.Build = str(obj(old["engines"])["llama"])
 	}
-	if build == "" {
+	if in.Build == "" {
 		return madeTwin{}, refuse("--build is required: the twin pins the llama engine build")
 	}
 	plan, err := c.Plan(ctx, name)
 	if err != nil {
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)
 	}
-	body, notes, err := twinBody(name, p, plan, settings, build, timeoutS)
+	body, notes, err := twinBody(name, p, plan, settings, in)
 	if err != nil {
 		return madeTwin{}, err
 	}

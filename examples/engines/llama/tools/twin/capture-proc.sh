@@ -6,7 +6,7 @@
 # environment (/proc/<pid>/environ), the sha256 of the program
 # (/proc/<pid>/exe) and of every shared library file the process maps
 # (/proc/<pid>/maps). A value that may be a secret is replaced by
-# "<redacted sha256:...>", the sha256 of the value, so two captures can
+# "sha256:<hex>", the sha256 of the value, so two captures can
 # still be compared:
 #   - the value of an environment variable whose name contains key, token,
 #     secret, passw, auth or credential (any case);
@@ -132,7 +132,7 @@ nulstrings() {
 			kept=${rest%%"$tab"*}
 			oct=${rest#*"$tab"}
 			h=$(printf '%b' "$oct" | sha256sum)
-			rest="$kept<redacted sha256:${h%% *}>"
+			rest="${kept}sha256:${h%% *}"
 		fi
 		if [ $first = 1 ]; then first=0; else printf ','; fi
 		printf '"%s"' "$rest"

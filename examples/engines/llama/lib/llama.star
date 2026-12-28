@@ -737,3 +737,359 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
     if no_mmap:
         argv = argv + ["--no-mmap"]
     return (argv, devices, order, "")
+
+# ======================================================================
+# Part 3: what a load measured. The scheduler keeps the log lines a plan's
+# log_match names (LOG_MATCH) and calls the script's on_ready(lines, need)
+# once the load is ready; what it returns is stored with the launch's
+# measurements, and measured(key, node, engine) reads it back on the next
+# plan. A profile script binds it at the top level:
+#
+#     load("@llama//llama.star", "load_log_on_ready", "LOG_MATCH", "learned_need")
+#     on_ready = load_log_on_ready
+#
+# and plans with plan(..., log_match = LOG_MATCH). load_log_reduce is a
+# port of internal/engine/llama/loadlog.go (LoadLog.Feed and Snapshot),
+# self_check of the tolerance rule of internal/scheduler/selfcheck.go, and
+# learned_need of the rule that a measured figure only ever raises a need
+# (memfit.go learnNeed's max, agents.go raiseNeedOnKill's +10 %, at least
+# 256 MiB).
+# ======================================================================
+
+# The lines load_log_reduce reads (RE2, for plan(log_match=)): every line
+# that changes LoadLog's state contains one of these.
+LOG_MATCH = [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size",
+]
+
+# Kill raise: a memory kill raises the need by a tenth, at least this much.
+KILL_RAISE_MIN_MIB = 256
+
+# Self-check: a logged figure may differ from the need by
+# max(1 %, SELF_CHECK_FLOOR_MIB).
+SELF_CHECK_FLOOR_MIB = 32
+
+_WS = " \t\n\f\r"  # RE2's \s
+_BUFFER_KINDS = ["model", "KV", "compute"]
+
+def _ll_digits(s, i):
+    """[0-9]+ at s[i:]: (text, end) or ("", -1)."""
+    j = i
+    for c in s[i:].elems():
+        if _DIGITS.find(c) < 0:
+            break
+        j += 1
+    if j == i:
+        return ("", -1)
+    return (s[i:j], j)
+
+def _ll_number(s, i):
+    """[0-9]+(?:\\.[0-9]+)? at s[i:]: (text, end) or ("", -1)."""
+    _, j = _ll_digits(s, i)
+    if j < 0:
+        return ("", -1)
+    if j < len(s) and s[j] == ".":
+        _, k = _ll_digits(s, j + 1)
+        if k > 0:
+            j = k
+    return (s[i:j], j)
+
+def _ll_skip_ws(s, i):
+    for c in s[i:].elems():
+        if c not in _WS:
+            break
+        i += 1
+    return i
+
+def _ll_size_mib(s, i):
+    """\\s*=\\s*([0-9]+(?:\\.[0-9]+)?) MiB at s[i:]: the number's text or ""."""
+    i = _ll_skip_ws(s, i)
+    if i >= len(s) or s[i] != "=":
+        return ""
+    num, end = _ll_number(s, _ll_skip_ws(s, i + 1))
+    if end < 0 or not s[end:].startswith(" MiB"):
+        return ""
+    return num
+
+def _ll_buffer_line(line):
+    """loadlog.go bufferLineRE, the leftmost match:
+    (\\S+)\\s+(model|KV|compute) buffer size\\s*=\\s*([0-9]+(?:\\.[0-9]+)?) MiB
+    as (name, kind, mib) or None."""
+    at = 0
+    for _ in range(len(line)):
+        p = line.find(" buffer size", at)
+        if p < 0:
+            return None
+        at = p + 1
+        kind = ""
+        for k in _BUFFER_KINDS:
+            if p >= len(k) and line[p - len(k):p] == k:
+                kind = k
+        if kind == "":
+            continue
+        q = p - len(kind)  # the kind's start: whitespace, then the name, before it
+        w = q
+        for _ in range(q):
+            if line[w - 1] not in _WS:
+                break
+            w -= 1
+        if w == q or w == 0:
+            continue
+        n = w
+        for _ in range(w):
+            if line[n - 1] in _WS:
+                break
+            n -= 1
+        num = _ll_size_mib(line, p + len(" buffer size"))
+        if num == "":
+            continue
+        return (line[n:w], kind, float(num))
+    return None
+
+def _ll_last_size(s):
+    """.*size = ([0-9]+(?:\\.[0-9]+)?) MiB: the last match in s, or ""."""
+    end = len(s)
+    for _ in range(len(s)):
+        p = s.rfind("size = ", 0, end)
+        if p < 0:
+            return ""
+        num, e = _ll_number(s, p + len("size = "))
+        if e >= 0 and s[e:].startswith(" MiB"):
+            return num
+        end = p + len("size = ") - 1
+    return ""
+
+def _ll_checkpoint_mib(line):
+    """loadlog.go ckptSizeRE:
+    created context checkpoint \\d+ of \\d+ \\(.*size = ([0-9]+(?:\\.[0-9]+)?) MiB"""
+    at = 0
+    head = "created context checkpoint "
+    for _ in range(len(line)):
+        p = line.find(head, at)
+        if p < 0:
+            return ""
+        at = p + 1
+        _, e = _ll_digits(line, p + len(head))
+        if e < 0 or not line[e:].startswith(" of "):
+            continue
+        _, e = _ll_digits(line, e + len(" of "))
+        if e < 0 or not line[e:].startswith(" ("):
+            continue
+        num = _ll_last_size(line[e + 2:])
+        if num != "":
+            return num
+    return ""
+
+def _ll_recurrent_mib(line):
+    """loadlog.go recurrentSizeRE:
+    llama_memory_recurrent: size\\s*=\\s*([0-9]+(?:\\.[0-9]+)?) MiB"""
+    at = 0
+    head = "llama_memory_recurrent: size"
+    for _ in range(len(line)):
+        p = line.find(head, at)
+        if p < 0:
+            return ""
+        at = p + 1
+        num = _ll_size_mib(line, p + len(head))
+        if num != "":
+            return num
+    return ""
+
+def _ll_round():
+    return {"names": [], "mib": {}}
+
+def _ll_round_key(r):
+    return "\x00".join(sorted(r["names"]))
+
+def _ll_new():
+    return {"index": {}, "devs": [], "ctxs": [[]], "open": None,
+            "host": {"recurrent_mib": 0.0, "checkpoint_mib": 0.0, "checkpoints_created": 0, "checkpoints_held": 0,
+                     "largest_checkpoint_mib": 0.0}}
+
+def _ll_contains_all(compute, names):
+    for n in names:
+        if n not in compute:
+            return False
+    return True
+
+def _ll_place(st, r, partial):
+    """loadlog.go place: (context, scheduler) indexes of the scheduler round r
+    belongs to, or None when r starts a new scheduler of the current context."""
+    ctxs = st["ctxs"]
+    if len(ctxs[-1]) == 0:
+        return None
+    key = _ll_round_key(r)
+    for ci in range(len(ctxs) - 1, -1, -1):
+        for si in range(len(ctxs[ci])):
+            s = ctxs[ci][si]
+            if s["set"] == key or (partial and _ll_contains_all(s["compute"], r["names"])):
+                return (ci, si)
+    return None
+
+def _ll_close(st):
+    """loadlog.go closeRound."""
+    r = st["open"]
+    st["open"] = None
+    if r == None or len(r["names"]) == 0:
+        return
+    at = _ll_place(st, r, False)
+    if at != None:
+        s = st["ctxs"][at[0]][at[1]]
+        for n, v in r["mib"].items():
+            s["compute"][n] = max(s["compute"].get(n, 0.0), v)
+        return
+    s = {"set": _ll_round_key(r), "compute": {}}
+    for n, v in r["mib"].items():
+        s["compute"][n] = v
+    st["ctxs"][-1].append(s)
+
+def _ll_host(st, line):
+    """loadlog.go feedHost."""
+    h = st["host"]
+    if "created context checkpoint" in line:
+        num = _ll_checkpoint_mib(line)
+        if num != "":
+            v = float(num)
+            h["checkpoint_mib"] = v
+            h["largest_checkpoint_mib"] = max(h["largest_checkpoint_mib"], v)
+        h["checkpoints_created"] += 1
+        h["checkpoints_held"] += 1
+    elif ("erasing old context checkpoint" in line or "erasing context checkpoint" in line or
+          "erased invalidated context checkpoint" in line):
+        h["checkpoints_held"] = max(h["checkpoints_held"] - 1, 0)
+    else:
+        num = _ll_recurrent_mib(line)
+        if num != "":
+            h["recurrent_mib"] = float(num)
+
+def _ll_is_host_buffer(name):
+    return name.startswith("CPU") or name.endswith("_Host")
+
+def _ll_feed(st, line):
+    """loadlog.go LoadLog.Feed."""
+    if "context checkpoint" in line or "llama_memory_recurrent: size" in line:
+        _ll_host(st, line)
+        return
+    if "constructing llama_context" in line:
+        _ll_close(st)
+        st["ctxs"].append([])
+        return
+    if "reserving ..." in line:
+        _ll_close(st)
+        st["open"] = _ll_round()
+        return
+    if "reserve took" in line:
+        _ll_close(st)
+        return
+    if "buffer size" not in line:
+        return
+    m = _ll_buffer_line(line)
+    if m == None:
+        return
+    name, kind, mib = m
+    if name not in st["index"]:
+        st["index"][name] = len(st["devs"])
+        st["devs"].append({"name": name, "host": _ll_is_host_buffer(name), "model_mib": 0.0, "kv_mib": 0.0, "compute_mib": 0.0})
+    d = st["devs"][st["index"][name]]
+    if kind == "model":
+        d["model_mib"] += mib
+    elif kind == "KV":
+        d["kv_mib"] += mib
+    else:
+        if st["open"] != None and name in st["open"]["mib"]:
+            _ll_close(st)
+        if st["open"] == None:
+            st["open"] = _ll_round()
+        st["open"]["names"].append(name)
+        st["open"]["mib"][name] = mib
+
+def _ll_snapshot(st):
+    """loadlog.go LoadLog.Snapshot: the devices in first-seen order, the
+    open round placed as closeRound would place it, and the host memory."""
+    op = st["open"]
+    into = None
+    if op != None and len(op["names"]) > 0:
+        into = _ll_place(st, op, True)
+    compute = {}
+    for ci in range(len(st["ctxs"])):
+        for si in range(len(st["ctxs"][ci])):
+            for n, v in st["ctxs"][ci][si]["compute"].items():
+                if into != None and into[0] == ci and into[1] == si:
+                    v = max(v, op["mib"].get(n, 0.0))
+                compute[n] = compute.get(n, 0.0) + v
+    if op != None and into == None:
+        for n, v in op["mib"].items():
+            compute[n] = compute.get(n, 0.0) + v
+    devs = []
+    for d in st["devs"]:
+        devs.append({"name": d["name"], "host": d["host"], "model_mib": d["model_mib"], "kv_mib": d["kv_mib"],
+                     "compute_mib": compute.get(d["name"], 0.0)})
+    return {"devices": devs, "host_mem": dict(st["host"])}
+
+def load_log_reduce(lines):
+    """What a llama-server load log reported: {"devices": [{name, host,
+    model_mib, kv_mib, compute_mib}], "host_mem": {recurrent_mib,
+    checkpoint_mib, checkpoints_created, checkpoints_held,
+    largest_checkpoint_mib}}, as llama.LoadLog's Snapshot after the same
+    lines."""
+    st = _ll_new()
+    for line in lines:
+        _ll_feed(st, line)
+    return _ll_snapshot(st)
+
+def _ceil_mib(f):
+    """selfcheck.go ceilMiB: math.Ceil(f - 1e-6), never below 0."""
+    f = f - 0.000001
+    i = int(f)
+    if f > i:
+        i += 1
+    return max(i, 0)
+
+def logged_device_mib(reduced):
+    """The device total of a load_log_reduce result (LoadStats.TotalMiB,
+    host buffers left out), rounded up to a whole MiB."""
+    t = 0.0
+    for d in reduced.get("devices", []):
+        if not d["host"]:
+            t += d["model_mib"] + d["kv_mib"] + d["compute_mib"]
+    return _ceil_mib(t)
+
+def self_check(reduced, need_mib):
+    """selfcheck.go's tolerance rule on the device total: one warning when
+    the logged figure differs from need_mib by more than
+    max(1 %, SELF_CHECK_FLOOR_MIB), else []."""
+    got = logged_device_mib(reduced)
+    tol = max(need_mib // 100, SELF_CHECK_FLOOR_MIB)
+    d = got - need_mib
+    if d > tol or -d > tol:
+        sign = "+"
+        if d < 0:
+            sign = ""
+        return ["the load log reported %d MiB on the devices, the plan stated %d (%s%d, tolerance %d)" % (got, need_mib, sign, d, tol)]
+    return []
+
+def load_log_on_ready(lines, need):
+    """A profile's on_ready: the reduced load log, with the self-check of
+    the stated device need as its warnings."""
+    out = load_log_reduce(lines)
+    w = self_check(out, need.device_mib)
+    if w:
+        out["warnings"] = w
+    return out
+
+def learned_need(stated_mib, m):
+    """The device need to plan with, from the stated figure and a
+    measured() row m ({} when nothing was measured). A measurement never
+    lowers it: the largest of the stated figure, the peak the node gave up
+    and the logged device total, and after every memory kill at least the
+    need then plus a tenth (at least KILL_RAISE_MIN_MIB)."""
+    n = max(stated_mib, m.get("peak_mib", 0), logged_device_mib(m.get("reduced", {})))
+    for k in m.get("kills", []):
+        at = k["device_mib"]
+        n = max(n, at + max(at // 10, KILL_RAISE_MIN_MIB))
+    return n

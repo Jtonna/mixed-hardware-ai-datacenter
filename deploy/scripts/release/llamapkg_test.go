@@ -40,6 +40,7 @@ type pkgEnv struct {
 	bash, bin, rel  string
 	fit, sched, out string
 	tmp             string // TMPDIR of the runs: the script's work folder goes here
+	path            string // PATH of the runs ("": this process's)
 	stdout          string
 	code            int
 	sums            map[string]map[string]string // platform -> file -> SHA256SUMS entry
@@ -147,6 +148,9 @@ func (e *pkgEnv) run(args ...string) {
 	all = append(all, e.rel, e.out)
 	cmd := exec.CommandContext(ctx, e.bash, all...)
 	cmd.Env = append(os.Environ(), "TMPDIR="+e.tmp)
+	if e.path != "" {
+		cmd.Env = append(cmd.Env, "PATH="+e.path)
+	}
 	out, err := cmd.CombinedOutput()
 	e.stdout, e.code = string(out), 0
 	if err != nil {
@@ -389,4 +393,33 @@ func keysOf[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestLlamaEnginePackageMissingCommands: a command the script needs that is
+// not on PATH stops it before it reads or writes anything, with one line
+// naming every missing command.
+func TestLlamaEnginePackageMissingCommands(t *testing.T) {
+	e := newPkgEnv(t)
+	// a PATH holding every command the script runs except jq
+	bin := t.TempDir()
+	for _, tool := range []string{"sha256sum", "awk", "grep", "sort", "diff", "mktemp", "cp", "basename", "dirname", "mkdir", "rm", "date", "cat"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("no %s on this machine", tool)
+		}
+		if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.path = bin
+	e.bin = filepath.Join(t.TempDir(), "no-llm-scheduler")
+	e.run()
+	want := "missing on PATH: jq " + e.bin + " ("
+	if e.code == 0 || !strings.Contains(e.stdout, want) || strings.Count(strings.TrimSpace(e.stdout), "\n") != 0 {
+		t.Errorf("exit %d, want one line naming %q:\n%s", e.code, want, e.stdout)
+	}
+	if _, err := os.Stat(e.out); err == nil {
+		t.Error("an archive was written")
+	}
+	e.noWorkLeft()
 }

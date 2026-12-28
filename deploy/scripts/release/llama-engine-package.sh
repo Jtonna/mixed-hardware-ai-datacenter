@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the llama engine package from a release-programs folder. Runs on any
-# Linux machine with bash, jq, sha256sum and the llm-scheduler binary.
+# Linux machine with bash, jq, coreutils, diffutils and the llm-scheduler
+# binary (not inside the scheduler image, which has no jq).
 # Changes nothing live and talks to no scheduler: it writes one archive.
 # Importing and activating are separate commands (docs/releases.md, "After a
 # programs refresh: the llama engine package").
@@ -67,9 +68,14 @@ done
 [ $# = 2 ] || usage
 REL=$1; OUT=$2
 
-for tool in jq sha256sum "$LLMS"; do
-  command -v "$tool" >/dev/null || die "$tool is not on PATH"
+# Everything the script runs, checked before anything is read or written.
+# jq reads release.json and checks the written engine.json; the archive is
+# written by llm-scheduler itself, so tar is not needed.
+missing=()
+for tool in jq sha256sum awk grep sort diff mktemp cp basename dirname "$LLMS"; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
 done
+[ ${#missing[@]} = 0 ] || die "missing on PATH: ${missing[*]} (this script needs bash, jq, coreutils, diffutils and the llm-scheduler binary; the scheduler image has no jq, so run it on the machine, with llm-scheduler copied out of the image or built from the clone)"
 LIB=$(cd -- "$(dirname -- "$0")/../../.." && pwd)/examples/engines/llama/lib/llama.star
 [ -f "$LIB" ] || die "no $LIB"
 [ -f "$REL/release.json" ] || die "no $REL/release.json"

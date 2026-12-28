@@ -5,6 +5,9 @@ Starlark library. Put it in an engine package (`engine.json` `lib` entry)
 and a `kind: script` profile loads it with
 `load("@llama//llama.star", ...)`.
 
+- `profiles/single.star`: one model on one named node, llama-server
+  hosting itself there, driven by the profile's options. This is the
+  script twin of a `kind: llama` profile on one node (below).
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
 - `hosted_roles(...)`: the roles of a host on a node and its RPC workers,
@@ -70,6 +73,64 @@ llm-scheduler engine activate llama <build>
 Then add a `kind: script` profile whose `script` is
 `profiles/split3.star` (or your own). Other platforms of the same build go
 in with `engine import --merge`.
+
+## Running one profile as a script twin
+
+A twin is a `kind: script` profile that runs the same model with the same
+command as an existing `kind: llama` profile hosted on one node. It lets
+the two be compared before one replaces the other. Its `script` is
+`profiles/single.star`, and everything about the profile is in its
+`options`:
+
+```yaml
+profiles:
+  example-model--script:
+    kind: script
+    stage: test
+    script: |
+      <the contents of profiles/single.star>
+    options:
+      model: example-model.gguf    # the llama profile's model, ctx, kv_quant, ...
+      ctx: 65536
+      kv_quant: q4_0
+      flash_attn: true
+      extra_arg_1: --no-op-offload # the llama profile's extra_args, one per key, in order
+      extra_arg_2: -t
+      extra_arg_3: "6"
+      build: <40-character commit> # the engine build, pinned: the full name
+      node: gpu-node-1             # the node's name or id
+      device_mib: 6841             # the Go plan's device need on that node
+      ready_timeout_s: 435         # the Go load timeout for that placement
+```
+
+- **`build`.** A package made by `llama-engine-package.sh` is named by the
+  release's `builds.llama`, the full 40-character llama commit, and the twin
+  pins that full name: a short commit is not the same build name. `engine
+  list` shows the names the store has; an unknown name is refused as
+  `engine: no build "<name>" of engine "llama"` (the script cannot list the
+  store's builds itself).
+- **`ram_mib`.** Add it only when the Go plan counts host RAM for this
+  placement, so that the twin counts exactly what Go counts.
+- **Cluster settings.** Set the `CL` table at the top of the script to the
+  live settings of the same names. Every twin made from that copy shares
+  them.
+- **The active build.** `load("@llama//llama.star", ...)` reads the
+  library from the llama engine's *active* build, whatever `build` the
+  twin pins for its programs. So llama needs an active build (`engine
+  activate llama <build>`; this changes nothing for `kind: llama`
+  profiles). With one llama build in the store, the library and the
+  programs come from the same package.
+- **Refusals.** The script never evicts. It refuses the load, with the
+  reason, when the node is unknown, cannot run the build, holds another of
+  Potluck's instances, or lacks room now. An unknown option or a gap in the
+  `extra_arg_<n>` numbers is refused too.
+
+`single_test.go` shows that for every profile of the committed fixtures,
+under both settings variants, the launch the script renders on a one-node
+placement is the Go host launch: the same program, argv and environment
+through the real agent launch manager. The extra arguments stay in order,
+and a managed flag given in `extra_args`, once or twice, is handled as Go
+handles it.
 
 ## Tests
 

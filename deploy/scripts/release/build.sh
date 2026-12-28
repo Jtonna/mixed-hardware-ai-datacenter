@@ -25,12 +25,15 @@
 # programs/<release> exists, FROM_REL is ignored (the behaviour without it).
 # Nothing is staged by hand.
 #
-# env: REPO (clone URL, SSH form by default), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above),
+# env: REPO (clone URL), POTLUCK_ROOT (default /srv/potluck), FROM_REL (above),
 #      EXPECT_LLAMA (the llama build live serves, e.g. bec9b8e0e: the staged
 #      release.json must name it; it is printed either way).
+# REPO stays https: this script runs on a build machine with no GitHub SSH key,
+# cloning a public repo. The SSH-only rule is for the owner's desktop, where an
+# https clone can open a login window; it does not apply here.
 set -euo pipefail
 S=${1:?commit}; LABEL=${2:?label}; BASE=${3:?base image}
-REPO=${REPO:-git@github.com:Jtonna/mixed-hardware-ai-datacenter.git}
+REPO=${REPO:-https://github.com/Jtonna/mixed-hardware-ai-datacenter.git}
 ROOT=${POTLUCK_ROOT:-/srv/potluck}
 D=$HOME/potluck-build-$LABEL-${S:0:7}; O=$D.out
 rm -rf "$D" "$O"

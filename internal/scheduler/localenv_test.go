@@ -89,3 +89,15 @@ func TestLocalRole_LoaderEnvRefusedAtPlan(t *testing.T) {
 		t.Fatalf("%s %q", r.Action, r.Reason)
 	}
 }
+
+// A role on the scheduler's machine without ram_mib is refused: the
+// machine's budget counts a role by it, and 0 would count as nothing
+// (R4 pre-review, should-fix).
+func TestLocalRole_NoRAMFigureRefused(t *testing.T) {
+	h := localHarness(t, 20000)
+	h.scripted("s", serverShaped("a", 0))
+	r := h.scriptReport("s")
+	if r.Action != PlanReject || !strings.Contains(r.Reason, "a role there must state its memory (needs.ram_mib above 0)") {
+		t.Fatalf("%s %q", r.Action, r.Reason)
+	}
+}

@@ -624,6 +624,10 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 		return "it runs programs only, never containers"
 	case role.Needs.DeviceMiB > 0:
 		return "it takes only roles without device memory (needs.device_mib 0)"
+	case role.Needs.RAMMiB <= 0:
+		// the machine's budget counts a role by its ram_mib (hostbudget.go),
+		// so a role without one would count as nothing
+		return "a role there must state its memory (needs.ram_mib above 0): the machine's budget counts it by that figure"
 	case !role.Serves:
 		return "only the serving role of a plan may run there"
 	case len(plan.Roles) < 2:

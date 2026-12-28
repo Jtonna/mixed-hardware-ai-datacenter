@@ -8,6 +8,20 @@ import "maps"
 // hashing every file list again. Every write of d.pkgs writes d.digests
 // in the same hold of d.mu (swap, putDigests, publish, unlistUnlessActive).
 
+// Digests are a build's digests: the whole build's (BuildDigest, the one
+// value that names its bytes) and each platform's and tools platform's
+// (PlatformDigest, ToolsDigests).
+type Digests struct {
+	Build     string
+	Platforms map[string]string
+	Tools     map[string]string
+}
+
+// DigestsOf computes p's digests.
+func DigestsOf(p Package) Digests {
+	return Digests{Build: BuildDigest(p), Platforms: PlatformDigests(p), Tools: ToolsDigests(p)}
+}
+
 // Digests returns the digests of a listed build (DigestsOf, computed when
 // the store listed it); ok is false for a build it does not list.
 func (d *Dir) Digests(ref Ref) (Digests, bool) {

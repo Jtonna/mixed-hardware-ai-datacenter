@@ -14,21 +14,27 @@ import (
 
 func strp(s string) *string { return &s }
 
-// The build digest covers every part of a package and nothing of its name
-// or its labels; the platform digests are PlatformDigest's.
+// The build digest (digest.go, whose form TestBuildDigestCanonicalForm
+// pins) covers every part of a package, its name included, and not its
+// labels; the platform digests (platformdigest.go) leave the name out and
+// change only with their own platform.
 func TestBuildDigest(t *testing.T) {
 	d := Open(t.TempDir())
 	get := func(engine, build string, change func(dir string)) Package {
 		t.Helper()
+		st := d
+		if change != nil {
+			st = Open(t.TempDir()) // the same name as base in a store of its own
+		}
 		dir := programPkg(t, engine, build)
 		if change != nil {
 			change(dir)
 		}
-		ref, err := d.Import(dir)
+		ref, err := st.Import(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, _ := d.Get(ref)
+		p, _ := st.Get(ref)
 		return p
 	}
 	base := get("alpha", "b1", nil)
@@ -36,9 +42,14 @@ func TestBuildDigest(t *testing.T) {
 	if len(digest) != 64 || BuildDigest(base) != digest {
 		t.Fatalf("not a stable sha256: %q", digest)
 	}
-	// the same bytes under another name: the same digest
-	if other := get("beta", "b1", nil); BuildDigest(other) != digest {
-		t.Fatal("the digest depends on the name")
+	// the same bytes under another name: another build digest, the same
+	// platform digests
+	other := get("beta", "b1", nil)
+	if BuildDigest(other) == digest {
+		t.Fatal("the build digest does not see the name")
+	}
+	if !maps.Equal(PlatformDigests(other), PlatformDigests(base)) || !maps.Equal(ToolsDigests(other), ToolsDigests(base)) {
+		t.Fatal("a platform digest depends on the name")
 	}
 	if got, _ := PlatformDigest(base, "linux-x86_64-cuda"); PlatformDigests(base)["linux-x86_64-cuda"] != got || len(PlatformDigests(base)) != 1 {
 		t.Fatalf("platform digests %v", PlatformDigests(base))
@@ -58,14 +69,20 @@ func TestBuildDigest(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "engine.json"), []byte(strings.ReplaceAll(string(b), sum(old), sum([]byte(content)))), 0o644)
 		}
 	}
-	for i, c := range []struct{ rel, content string }{
-		{"linux-x86_64-cuda/engine-server", "server-binary-XX"}, // same sizes: only the bytes differ
-		{"tools/linux-x86_64/probe-tool", "tool-binarX"},
-		{"lib/split.star", "def plan(req, fleet): fail\n"},
+	for _, c := range []struct {
+		rel, content    string
+		platform, tools bool // which per-platform digest the change moves
+	}{
+		{"linux-x86_64-cuda/engine-server", "server-binary-XX", true, false}, // same sizes: only the bytes differ
+		{"tools/linux-x86_64/probe-tool", "tool-binarX", false, true},
+		{"lib/split.star", "def plan(req, fleet): fail\n", false, false},
 	} {
-		p := get("e"+itoa(i), "b1", rewrite(c.rel, c.content)) // b1: the same bytes as base but for the change
+		p := get("alpha", "b1", rewrite(c.rel, c.content)) // alpha/b1: base but for the change
 		if BuildDigest(p) == digest {
-			t.Errorf("%s changed, the digest did not", c.rel)
+			t.Errorf("%s changed, the build digest did not", c.rel)
+		}
+		if maps.Equal(PlatformDigests(p), PlatformDigests(base)) == c.platform || maps.Equal(ToolsDigests(p), ToolsDigests(base)) == c.tools {
+			t.Errorf("%s: platform digests %v / %v, tools %v / %v", c.rel, PlatformDigests(p), PlatformDigests(base), ToolsDigests(p), ToolsDigests(base))
 		}
 	}
 	// labels are not content

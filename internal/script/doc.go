@@ -98,7 +98,7 @@
 //	    order). Results are cached by (build, tool, args), so probe a model
 //	    file's facts freely. Results are frozen.
 //
-//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None)
+//	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None, files=None, ready_timeout_s=None)
 //	    One process on one node. node is a node value or a node id/name.
 //	    Program engines: program is a file of the engine set for the node's
 //	    platform (an error if the set has no files for that platform).
@@ -113,6 +113,13 @@
 //	    answers 2xx there); without it the serving role uses the plan's
 //	    health and any other role is ready when its port takes a
 //	    connection.
+//	    files, when given, is the list of model files this role's launch
+//	    gets (files.path values or catalog paths) in place of the plan's
+//	    files; files = [] gives the role none, so a node without the model
+//	    source can run it. A {file:<rel>} or MODELS in its own args still
+//	    needs the model source. None (the default): the plan's files.
+//	    ready_timeout_s, when given (1 to 86400), is this role's own ready
+//	    timeout in place of the plan's: the role wins.
 //
 //	addr(role_name)
 //	    The host:port of another role of the same plan, filled in at launch.

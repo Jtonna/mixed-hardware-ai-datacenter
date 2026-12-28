@@ -177,14 +177,10 @@ them. Around that launch, a script profile behaves differently:
   blocks the split: let the serving node reach the engine range of the
   other nodes. `rpc-server` has no authentication, so keep that range
   reachable from the serving node only.
-- **The model file goes to every role.** Each worker's agent must be able
-  to read the model, and a node whose model source is `push` refuses the
-  role. A `kind: llama` worker needs no model file unless
-  `worker_model_dir` is on.
 - **No load handling yet.** There is no reading of llama-server's load log
   (no load progress, no learned memory figures), no slot context check,
-  and one `ready_timeout_s` for the whole load in place of load timeouts
-  sized by each node's link speed.
+  and fixed ready timeouts (the plan's `ready_timeout_s`, or a role's own)
+  in place of load timeouts sized by each node's link speed.
 
 ## What the library does not do
 

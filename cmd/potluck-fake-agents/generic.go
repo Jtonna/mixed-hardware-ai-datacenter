@@ -57,6 +57,8 @@ type genericFront struct {
 	cache       string
 	// launchLog is Options.LaunchLog.
 	launchLog string
+	// pushOnly: the node's model source is push (Node.ModelSource).
+	pushOnly bool
 
 	// inflight counts the requests the in-process fake engine is answering
 	// now (its answers say how many, so a test sees one job at a time).
@@ -283,6 +285,11 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		f.refuse(w, agentproto.ReasonBadPlaceholder, "%v", err)
 		return
 	}
+	if f.pushOnly && namesModelFiles(g) {
+		// as agent/launch/generic.go: a push node has no model sources
+		f.refuse(w, agentproto.ReasonFileOutsideSources, "this node has no model sources (its model source is push)")
+		return
+	}
 	port := g.Port
 	var ln net.Listener
 	if port == 0 {
@@ -482,3 +489,22 @@ type statusRecorder struct {
 }
 
 func (s *statusRecorder) WriteHeader(code int) { s.code = code; s.ResponseWriter.WriteHeader(code) }
+
+// namesModelFiles: the launch names a model file (files, {file:<rel>}) or
+// the models folder ({models}), which a push node cannot give it.
+func namesModelFiles(g *agentproto.GenericSpec) bool {
+	if len(g.Files) > 0 {
+		return true
+	}
+	texts := append([]string(nil), g.Args...)
+	for _, v := range g.Env {
+		texts = append(texts, v)
+	}
+	for _, t := range texts {
+		u, _ := placeholder.Scan(t)
+		if len(u.Files) > 0 || strings.Contains(t, "{"+placeholder.Models+"}") {
+			return true
+		}
+	}
+	return false
+}

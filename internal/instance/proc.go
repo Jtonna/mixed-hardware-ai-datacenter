@@ -173,10 +173,24 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	p.stdout, p.stderr = NewLineWriter(sink("stdout")), NewLineWriter(sink("stderr"))
 	p.tap = tap
 
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = overrideEnv(scrubEnv(base), spec.Env)
+	env := overrideEnv(scrubEnv(base), spec.Env)
 	if len(extraEnv) > 0 {
-		cmd.Env = overrideEnv(cmd.Env, extraEnv)
+		env = overrideEnv(env, extraEnv)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = env
+	var started func(bool)
+	if spec.Wrap != nil {
+		w, err := spec.Wrap(argv, env)
+		if err == nil && len(w.Argv) == 0 {
+			err = errors.New("empty wrapper command")
+		}
+		if err != nil {
+			l.Ports.Release(port)
+			return nil, fmt.Errorf("instance: wrapping %s: %w", argv[0], err)
+		}
+		cmd = exec.Command(w.Argv[0], w.Argv[1:]...)
+		cmd.Env, cmd.ExtraFiles, started = w.Env, w.ExtraFiles, w.Started
 	}
 	cmd.Stdout, cmd.Stderr = p.stdout, p.stderr
 	if sink := l.openChildLog(spec.Profile, spec.InstanceID); sink != nil {
@@ -192,11 +206,18 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 			if p.logSink != nil {
 				p.logSink.Close()
 			}
+			if started != nil {
+				started(false)
+			}
 			l.Ports.Release(port)
 			return nil, fmt.Errorf("instance: starting %s: %w", argv[0], err)
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	if started != nil {
+		started(err == nil)
+	}
+	if err != nil {
 		if p.logSink != nil {
 			p.logSink.Close()
 		}

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/placeholder"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -109,8 +110,60 @@ type LocalLaunch struct {
 	// scheduler's own; kind llama children are not affected): their key
 	// files are given to it, KeyDir is only traversable (0711).
 	RunAs *instance.Credential
+	// Helper is the probe helper's command line roles start through on
+	// Linux (nil: /proc/self/exe ProbeHelperArg, the scheduler binary;
+	// localharden_linux.go). Tests set it.
+	Helper []string
 
 	dropped []LocalStatusEntry // KeepMatching's, for the status
+}
+
+// localLive counts the running roles of each roles' uid, so the uid is
+// reaped when its last role has ended and before its first starts
+// (reapRoles). Per uid, not per launcher: the reap reaches every process
+// of the uid.
+var localLive struct {
+	mu sync.Mutex
+	n  map[uint32]int
+}
+
+// roleStarting counts a role of RunAs in before it starts; the first one
+// reaps the uid first (what an earlier run left). The returned function
+// counts it out again: after its exit, or at once when its start failed.
+func (l *LocalLaunch) roleStarting() (func(), error) {
+	if l.RunAs == nil {
+		return func() {}, nil
+	}
+	uid := l.RunAs.UID
+	localLive.mu.Lock()
+	defer localLive.mu.Unlock()
+	if localLive.n == nil {
+		localLive.n = map[uint32]int{}
+	}
+	if localLive.n[uid] == 0 {
+		if err := l.reapRoles(); err != nil {
+			return nil, fmt.Errorf("the roles' user cannot be cleared before a start: %v", err)
+		}
+	}
+	localLive.n[uid]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			localLive.mu.Lock()
+			localLive.n[uid]--
+			last := localLive.n[uid] == 0
+			localLive.mu.Unlock()
+			if last {
+				go func() { // the exit is reported meanwhile; a new start waits for the reap
+					localLive.mu.Lock()
+					defer localLive.mu.Unlock()
+					if localLive.n[uid] == 0 {
+						l.reapRoles() // an error here is found again by the next start, which refuses
+					}
+				}()
+			}
+		})
+	}, nil
 }
 
 var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -192,6 +245,9 @@ func (l *LocalLaunch) Prepare() error {
 	}
 	for _, e := range ents {
 		os.Remove(filepath.Join(l.KeyDir, e.Name()))
+	}
+	if err := l.reapRoles(); err != nil { // what a scheduler that died left of its roles
+		return err
 	}
 	mode := os.FileMode(0o700)
 	if l.RunAs != nil {
@@ -445,7 +501,16 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 			return nil, fmt.Errorf("key file: %v", err)
 		}
 	}
+	ended, err := l.roleStarting()
+	if err != nil {
+		os.Remove(kf)
+		return nil, err
+	}
 	var rendered Rendered
+	var wrap func(argv, env []string) (instance.Wrapped, error)
+	if l.wrap("") != nil {
+		wrap = func(argv, env []string) (instance.Wrapped, error) { return l.wrap(rendered.EngineDir)(argv, env) }
+	}
 	mask := func(s string) string { return MaskKeys(s, spec.MaskKeys) }
 	ch, err := l.Launcher.Start(instance.StartSpec{
 		Profile: spec.Profile, InstanceID: spec.IID, HealthPath: g.HealthPath, HealthKey: g.APIKey,
@@ -459,12 +524,14 @@ func (l *LocalLaunch) StartGeneric(_ context.Context, spec GenericLaunchSpec) (i
 		},
 		Environ:   localBaseEnv(),
 		BuildEnv:  func(int) ([]string, error) { return rendered.Env, nil },
-		AfterExit: func() { os.Remove(kf) },
+		AfterExit: func() { os.Remove(kf); ended() },
 		MaskLine:  mask,
-		RunAs:     l.RunAs,
+		RunAs:     l.startRunAs(),
+		Wrap:      wrap,
 	})
 	if err != nil {
 		os.Remove(kf)
+		ended()
 		return nil, errors.New(mask(err.Error()))
 	}
 	return ch, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
@@ -84,6 +85,21 @@ type StartSpec struct {
 	// scheduler's environment is inherited. Env and BuildEnv are set over
 	// it. nil for llama and command children: they inherit as before.
 	Environ []string
+	// Wrap, when set, is given the child's argv and its whole environment
+	// and returns the command that is started in their place: a wrapper
+	// that sets limits and privileges and then execs argv (a script role on
+	// the scheduler's machine, through the probe helper's exec mode). The
+	// wrapper is the child's process (exec keeps its pid), in its own
+	// process group as every child is. nil for llama and command children.
+	Wrap func(argv, env []string) (Wrapped, error)
+}
+
+// Wrapped is the command StartSpec.Wrap starts in place of a child's argv.
+type Wrapped struct {
+	Argv, Env  []string   // the wrapper's command and whole environment
+	ExtraFiles []*os.File // passed from fd 3 on; closed by Started
+	// Started is called right after the start (ok false: it failed).
+	Started func(ok bool)
 }
 
 // StopMode selects how Stop ends a child.

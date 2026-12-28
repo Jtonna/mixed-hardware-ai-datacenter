@@ -446,28 +446,39 @@ heavier run of either raises it for both. Give a profile its own key
 
 ### Switch day
 
-The twin plans from its `device_mib` and `buffers_mib` options, copied
-from the Go plan check of the profile it replaces (`POST /api/plan`):
-the reserved total of its node with nothing learned (basis `projected`:
-projection, host buffers and fill reserve) and the projection's model +
-context + compute. What the `kind: llama` profile learned does not move:
-its self-check mark comes back on the twin's first load (the same log
-gives the same mark), but a stored peak (basis `peak`, only with the
-fill reserve on) does not, and the twin's first load reserves the
-projected figure until a cycle of its own ends. A kill leaves nothing
-to copy: in Go it clears the learned peaks and its raise reaches no fit.
-So, just before the swap, read the plan check again; if its basis is
-`peak` and the twin must not start below it, set `device_mib` to that
-figure for the first loads and back to the projected one after a normal
-end. `GET /api/measurements?key=<key>` and the twin's plan check show
-the twin's records.
+Make the twin with the twin tool (`tools/twin`, `twin make`); that is
+the one way. It copies from the Go plan check of the profile it replaces
+(`POST /api/plan`) the figures in force: `device_mib` is the node's
+`will_take_mib` and `buffers_mib` (with `buffers_device_mib`) the same
+row's model + context + compute buffers, and `ckpt_*` the model's
+checkpoint (written whatever `count_host_memory` says now; the twin reads
+that setting when it plans). In force matters: once a load's log disagreed
+with the projection, Go's total already holds the logged buffers, and so do
+the row's buffers. A twin given that total with the projection's own
+buffers (as `GET /api/needs` lists them) would find its first log
+disagreeing again and replace buffers its total no longer holds: the
+figure would move twice, lower when the log was below. With the figures
+in force the twin's first log agrees and its need is Go's.
+
+What else the `kind: llama` profile learned does not move: a stored peak
+(basis `peak`, only with the fill reserve on) does not, and the twin's
+first load reserves the copied figure until a cycle of its own ends. A
+kill leaves nothing to copy: in Go it clears the learned peaks and its
+raise reaches no fit. So, just before the swap, read the plan check again;
+if its basis is `peak` and the twin must not start below it, set
+`device_mib` to that figure for the first loads and back to the copied one
+after a normal end. `GET /api/measurements?key=<key>` and the twin's plan
+check show the twin's records.
 
 **After a new llama build.** A row is keyed by the digest of the files
 the role runs, so re-pinning to a build that only changes the library
 keeps everything. A build with other binaries starts new rows: its
 peaks carry over (as Go keeps a profile's learned peaks across builds),
 its load log and self-check mark start again with its first load, as
-Go's projection rows and self-check marks do for a new build.
+Go's projection rows and self-check marks do for a new build. The twin's
+`device_mib` and buffers are the old build's (and its mark's): run `twin
+plan` after the build change and make the twin again when it reports a
+drift.
 
 ## What the library does not do
 

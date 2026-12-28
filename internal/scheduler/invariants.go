@@ -48,7 +48,7 @@ func (c *schedCore) checkInvariants() error {
 			continue
 		}
 		id := core.NodeID(in.script.role.Node)
-		if n, ok := c.raw[id]; !ok || !n.Local {
+		if lid, _, ok := c.localMachine(); !ok || lid != id {
 			bad("instance %s runs its serving role on %s as the scheduler's machine, which is not the local node", in.prof.Name, id)
 		}
 		if in.script.role.Needs.DeviceMiB > 0 || !in.script.role.Serves {

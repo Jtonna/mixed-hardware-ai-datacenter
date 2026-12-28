@@ -541,7 +541,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 	out := scriptCheck{serve: serve}
 	for _, role := range plan.Roles {
 		id := core.NodeID(role.Node)
-		n, ok := c.node(id)
+		n, ok := c.nodeOrLocal(id)
 		if !ok {
 			return scriptCheck{wait: fmt.Sprintf("node %s of the plan is not in the view", role.Node)}
 		}
@@ -1093,7 +1093,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 		return
 	}
 	id := core.NodeID(role.Node)
-	n, _ := c.node(id)
+	n, _ := c.nodeOrLocal(id)
 	g, minAvail := c.genericSpec(in.script.plan, role, n)
 	if in.script.keys == nil {
 		in.script.keys = map[string]string{}

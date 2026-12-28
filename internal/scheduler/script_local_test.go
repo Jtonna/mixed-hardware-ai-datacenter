@@ -332,3 +332,33 @@ func TestLocalRole_RandomStepsKeepTheInvariants(t *testing.T) {
 	}
 	t.Logf("%d ready instance-steps, at most %d at once on the scheduler's machine", ready, together)
 }
+
+// Without a local node in the view (no local probe), the scheduler's
+// machine is still a script node under its own name, and a role there
+// runs: a role without device memory needs no probe.
+func TestLocalRole_WithoutALocalProbeNode(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.cfg.Defaults.WatchdogFloorMiB = 1000
+	h.c.local = &LocalLaunch{Platform: "scheduler-test", Allowed: map[enginestore.Ref]bool{{Engine: "loc", Build: "b1"}: true}}
+	h.viewChanged()
+	h.memAvailable(20000)
+	id, _ := h.c.serverMachine()
+	var local *script.NodeFacts
+	for _, f := range h.c.scriptNodes() {
+		if f.Local {
+			f := f
+			local = &f
+		}
+	}
+	if local == nil || local.ID != id || local.FreeRAMMiB != 19000 {
+		t.Fatalf("local facts %+v (want id %s)", local, id)
+	}
+	h.scripted("s", serverShaped("a", 1000))
+	w := h.request("s")
+	h.rolesUp(map[core.NodeID]string{"a": "192.0.2.9:50101"})
+	if g := h.lastGeneric(); !g.Local || string(g.Node) != id {
+		t.Fatalf("serving launch %+v", g)
+	}
+	h.healthy("s")
+	h.release(h.granted(w))
+}

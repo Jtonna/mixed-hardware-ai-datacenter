@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/placeholder"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
@@ -285,6 +286,33 @@ func writeKeyFile(path, key string) error {
 	return f.Close()
 }
 
+// localMachine is the scheduler's own machine as a node: the view's local
+// node (a local probe, local_probe_cmd), else, with agents, the machine
+// itself under the local node name (serverMachine), which a role without
+// device memory needs no probe for. ok is false without agents.
+func (c *schedCore) localMachine() (core.NodeID, core.Node, bool) {
+	if id, ok := c.localNode(); ok {
+		return id, c.raw[id], true
+	}
+	if !c.agents {
+		return "", core.Node{}, false
+	}
+	id, name := c.serverMachine()
+	return core.NodeID(id), core.Node{ID: core.NodeID(id), Hostname: name, Local: true, Online: true}, true
+}
+
+// nodeOrLocal is c.node(id), or the scheduler's machine when id names it
+// and the view has no local node (localMachine).
+func (c *schedCore) nodeOrLocal(id core.NodeID) (core.Node, bool) {
+	if n, ok := c.node(id); ok {
+		return n, true
+	}
+	if lid, n, ok := c.localMachine(); ok && lid == id {
+		return n, true
+	}
+	return core.Node{}, false
+}
+
 // localRoleRefusal says why role of plan may not run on the scheduler's
 // machine ("" when it may): only the serving role of a plan that also has
 // a role on a node, runtime program, without device memory, from an
@@ -343,11 +371,10 @@ func (r HostRoom) roleNeverWords() string {
 // memory budget there less what the loads hosted there may still take (-1
 // when not read); it has no device memory.
 func (c *schedCore) localFacts() (script.NodeFacts, bool) {
-	id, ok := c.localNode()
+	id, n, ok := c.localMachine()
 	if !ok || c.local == nil || c.serverOff() {
 		return script.NodeFacts{}, false
 	}
-	n := c.raw[id]
 	room := c.localRoom("", 0, nil)
 	free := int64(-1)
 	if room.Known {

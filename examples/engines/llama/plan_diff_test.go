@@ -148,13 +148,13 @@ def plan(req, fleet):
 `, literal(profDict(p)), literal(clDict(cfg)), literal(plDict(pl)), nl)
 }
 
-// scriptRequests runs the script and turns its plan into launch requests
+// scriptRequests runs the script for req and turns its plan into launch requests
 // as the scheduler does (script.go genericSpec, fillAddrs): {addr:<role>}
 // becomes the address of the node that runs that role, which is what its
 // agent reports (the node's address and the launch's port). The result is
 // keyed by node id.
-func scriptRequests(src string, h *scriptHost, addrOf map[string]string) (map[string]agentproto.LaunchRequest, error) {
-	pl, err := script.Run(context.Background(), src, script.Request{Profile: "p", Model: "p"}, h, script.Limits{})
+func scriptRequests(src string, req script.Request, h *scriptHost, addrOf map[string]string) (map[string]agentproto.LaunchRequest, error) {
+	pl, err := script.Run(context.Background(), src, req, h, script.Limits{})
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +252,7 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			}
 
 			// the script path
-			reqs, err := scriptRequests(hostedScript(c.p, c.cfg, pl, nLayer), &scriptHost{nodes: facts, eng: eng}, addrOf)
+			reqs, err := scriptRequests(hostedScript(c.p, c.cfg, pl, nLayer), script.Request{Profile: "p", Model: "p"}, &scriptHost{nodes: facts, eng: eng}, addrOf)
 			if err != nil {
 				// the script refused the load: the Go path must have been
 				// refused by an agent with the same message

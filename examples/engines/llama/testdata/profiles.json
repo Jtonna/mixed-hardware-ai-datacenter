@@ -36,6 +36,8 @@
     "extra-fit-ctx": {"model": "m.gguf", "ctx": 4096, "extra_args": ["-fitc", "4096"]},
     "extra-mixed": {"model": "m.gguf", "ctx": 8192, "parallel": 2, "kv_quant": "q8_0", "flash_attn": true, "extra_args": ["-ub", "1024", "-b", "2048", "--no-mmap", "-ctxcp", "0", "--jinja"]},
     "extra-override-kv": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--override-kv", "qwen3.context_length=int:65536"]},
-    "big-ctx": {"model": "m.gguf", "ctx": 131072, "parallel": 1, "kv_quant": "q4_0", "flash_attn": true}
+    "big-ctx": {"model": "m.gguf", "ctx": 131072, "parallel": 1, "kv_quant": "q4_0", "flash_attn": true},
+    "twin-single-node": {"model": "twin.gguf", "ctx": 65536, "kv_quant": "q4_0", "flash_attn": true, "host": "node", "force_nodes": ["node-a"], "extra_args": ["--no-op-offload", "-ncmoe", "18", "-t", "6", "--ctx-checkpoints-device", "0"]},
+    "extra-managed-dup": {"model": "m.gguf", "ctx": 4096, "extra_args": ["--ctx-checkpoints", "8", "--cache-ram", "64", "-t", "4", "--ctx-checkpoints", "9", "--checkpoint-near-min-step", "16", "--checkpoint-near-min-step", "32"]}
   }
 }

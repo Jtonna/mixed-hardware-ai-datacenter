@@ -198,7 +198,7 @@ func TestR5_HostTermAndCheckpointWarningsMatchGo(t *testing.T) {
 						prior["reduced_end"] = map[string]any{}
 					}
 					var end map[string]any
-					lib.call(t, &end, "load_log_on_end", append([]string{}, ld.after...), nil, prior, args)
+					lib.call(t, &end, "load_log_on_end", append([]string{}, ld.after...), nil, map[string]any{"prior": prior, "args": args, "lines_dropped": 0})
 					libWarns := 0
 					if ws, ok := end["warnings"].([]any); ok {
 						libWarns = len(ws)

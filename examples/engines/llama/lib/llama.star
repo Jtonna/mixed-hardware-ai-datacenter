@@ -1186,12 +1186,13 @@ def measure_key(prof, pl):
 
 CKPT_DRIFT_PCT = 1.0
 
-def load_log_on_end(lines, need, prior, args):
+def load_log_on_end(lines, need, info):
     """An on_end: the checkpoints logged after ready (load_log_reduce's
     host_mem), merged with the stored figures so that none goes down by
     itself: largest_checkpoint_mib is the largest ever logged,
     first_checkpoint_mib the first ever, checkpoints_created a sum. Its
     warnings are checkpoint_warnings for this instance."""
+    prior, args = _opt(info, "prior", {}), _opt(info, "args", {})
     hm = load_log_reduce(lines)["host_mem"]
     prev = _opt(_opt(prior, "reduced_end", {}), "host_mem", {})
     first = _opt(prev, "first_checkpoint_mib", 0.0)

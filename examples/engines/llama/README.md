@@ -224,7 +224,7 @@ def plan(req, fleet):
 - `self_check(reduced, need_mib)`: a warning when the logged device total
   differs from the stated need by more than max(1 %, 32 MiB).
 - `load_log_on_ready(lines, need)`: both, ready to bind as `on_ready`.
-- `load_log_on_end(lines, need, prior, args)`: ready to bind as `on_end`:
+- `load_log_on_end(lines, need, info)`: ready to bind as `on_end`:
   the context checkpoints logged after ready, merged with the stored
   figures so that none goes down by itself (`largest_checkpoint_mib`
   the largest ever, `first_checkpoint_mib` the first ever), and the

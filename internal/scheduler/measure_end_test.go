@@ -23,7 +23,8 @@ const endScript = `
 def on_ready(lines, need):
     return {"lines": len(lines)}
 
-def on_end(lines, need, prior, args):
+def on_end(lines, need, info):
+    prior, args = info["prior"], info["args"]
     largest = prior["reduced_end"].get("largest", 0)
     for l in lines:
         if l.startswith("ckpt ="):

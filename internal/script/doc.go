@@ -188,16 +188,24 @@
 // previous result and records reduce_error; the instance is ready all the
 // same.
 //
+// A reducer may take a third parameter, info, a frozen dict:
+//
+//	{"lines_dropped": n, "args": {...}, "prior": {"reduced": {...}, "reduced_end": {...}}}
+//
+// lines_dropped counts the matching lines it is not given, args is the
+// plan's reduce_args (a dict, at most 4 KiB as JSON; {} when none) and
+// prior the record as it was. on_ready(lines, need) without it works as
+// before.
+//
 // A plan with log_match may also define a top-level
 //
-//	def on_end(lines, need, prior, args): ...
+//	def on_end(lines, need, info): ...
 //
 // for the lines logged after ready (the newest 4096 that match). It runs
 // once, when the instance ends (an unload, an exit, a memory kill), under
 // the same pins and limits as on_ready, off the path that frees the
-// nodes. prior is {"reduced": ..., "reduced_end": ...} of the record as
-// it was, args the plan's reduce_args (a dict, at most 4 KiB as JSON; {}
-// when none), both frozen. Its dict becomes reduced_end; on_ready never
+// nodes; info's lines_dropped counts the older lines that gave way. Its
+// dict becomes reduced_end; on_ready never
 // writes it, so a script can keep figures across loads (for example the
 // largest of prior and the new lines, so that none goes down by
 // itself). Its warnings go where on_ready's go; a failing on_end keeps

@@ -22,10 +22,10 @@ import (
 func (h *harness) runReduce(ef effScriptReduce) event {
 	host := runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures}
 	if ef.end {
-		res, err := script.ReduceEnd(context.Background(), ef.src, ef.req, host, script.Limits{}, ef.lines, ef.need, ef.prior, ef.args)
+		res, err := script.ReduceEnd(context.Background(), ef.src, ef.req, host, script.Limits{}, ef.lines, ef.need, ef.info)
 		return ef.reduced(res, err, 0)
 	}
-	res, err := script.Reduce(context.Background(), ef.src, ef.req, host, script.Limits{}, ef.lines, ef.need)
+	res, err := script.Reduce(context.Background(), ef.src, ef.req, host, script.Limits{}, ef.lines, ef.need, ef.info)
 	return ef.reduced(res, err, 0)
 }
 

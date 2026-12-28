@@ -139,8 +139,8 @@ func checkReducer(p *Plan, globals starlark.StringDict) string {
 		switch {
 		case !ok:
 			return fmt.Sprintf("plan: %s must be a function %s", EndReducerName, reducerShape(EndReducerName))
-		case fn.NumParams() != 4:
-			return fmt.Sprintf("plan: %s must take four parameters (lines, need, prior, args), takes %d", EndReducerName, fn.NumParams())
+		case !reducerParams(EndReducerName, fn.NumParams()):
+			return fmt.Sprintf("plan: %s must take three parameters (lines, need, info), takes %d", EndReducerName, fn.NumParams())
 		case len(p.LogMatch) == 0:
 			return fmt.Sprintf("plan: %s reads the log lines log_match keeps; give the plan a log_match", EndReducerName)
 		}
@@ -152,9 +152,9 @@ func checkReducer(p *Plan, globals starlark.StringDict) string {
 	fn, ok := globals[ReducerName].(*starlark.Function)
 	switch {
 	case !ok:
-		return fmt.Sprintf("plan: log_match needs a top-level %s(lines, need) in the script (define it, or load it from the library)", ReducerName)
-	case fn.NumParams() != 2:
-		return fmt.Sprintf("plan: %s must take two parameters (lines, need), takes %d", ReducerName, fn.NumParams())
+		return fmt.Sprintf("plan: log_match needs a top-level %s in the script (define it, or load it from the library)", reducerShape(ReducerName))
+	case !reducerParams(ReducerName, fn.NumParams()):
+		return fmt.Sprintf("plan: %s must take two or three parameters (lines, need[, info]), takes %d", ReducerName, fn.NumParams())
 	}
 	return ""
 }

@@ -30,48 +30,71 @@ type Reduced struct {
 	Warnings []string
 }
 
-// Reduce runs src's on_ready(lines, need) once, as Run runs def plan: the
-// same request (and so the same engine pins and libraries), host and
-// limits, the top level of the script and its loads executed first. lines
-// is the launch's filtered log, need the serving role's stated need. The
-// result must be a dict that json.encode accepts; a "warnings" key, when
-// present, must be a list of at most MaxWarnings strings. Every failure is
-// an *Error.
-func Reduce(ctx context.Context, src string, req Request, h Host, lim Limits, lines []string, need Need) (out Reduced, err error) {
-	supervise.GuardRead("script.reduce", func() { out, err = reduce1(ctx, src, req, h, lim, ReducerName, lines, need) }, func(p any) {
+// ReduceInfo is what a reducer is told beside its lines and need: its
+// optional third parameter, info, a frozen dict
+//
+//	{"lines_dropped": n, "args": {...}, "prior": {"reduced": {...}, "reduced_end": {...}}}
+type ReduceInfo struct {
+	// LinesDropped counts the matching lines not given: past the cap for
+	// on_ready, the older ones that gave way for on_end.
+	LinesDropped int
+	// Args is the plan's reduce_args (a JSON object; empty: {}).
+	Args []byte
+	// Prior is {"reduced": ..., "reduced_end": ...} of the row as it was
+	// (a JSON object; empty: both {}).
+	Prior []byte
+}
+
+// Reduce runs src's on_ready(lines, need) or on_ready(lines, need, info)
+// once, as Run runs def plan: the same request (and so the same engine
+// pins and libraries), host and limits, the top level of the script and
+// its loads executed first. lines is the launch's filtered log, need the
+// serving role's stated need, info what ReduceInfo says. The result must
+// be a dict that json.encode accepts; a "warnings" key, when present, must
+// be a list of at most MaxWarnings strings. Every failure is an *Error.
+func Reduce(ctx context.Context, src string, req Request, h Host, lim Limits, lines []string, need Need, info ReduceInfo) (out Reduced, err error) {
+	supervise.GuardRead("script.reduce", func() { out, err = reduce1(ctx, src, req, h, lim, ReducerName, lines, need, info) }, func(p any) {
 		out, err = Reduced{}, &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", p)}
 	})
 	return out, err
 }
 
-// ReduceEnd runs src's on_end(lines, need, prior, args) once, as Reduce
-// runs on_ready: lines are the serving role's matching lines logged after
-// ready (the newest), prior is a JSON object {"reduced": <the row's
-// on_ready result>, "reduced_end": <its last on_end result>} ({} each when
-// none; a nil prior is both empty) and args the plan's reduce_args (JSON, {} when none); both reach
-// the script as frozen values. The result is checked as on_ready's.
-func ReduceEnd(ctx context.Context, src string, req Request, h Host, lim Limits, lines []string, need Need, prior, args []byte) (out Reduced, err error) {
-	supervise.GuardRead("script.reduce_end", func() {
-		if len(prior) == 0 {
-			prior = []byte(`{"reduced":{},"reduced_end":{}}`)
+// ReduceEnd runs src's on_end(lines, need, info) once, as Reduce runs
+// on_ready: lines are the serving role's matching lines logged after
+// ready (the newest). The result is checked as on_ready's.
+func ReduceEnd(ctx context.Context, src string, req Request, h Host, lim Limits, lines []string, need Need, info ReduceInfo) (out Reduced, err error) {
+	supervise.GuardRead("script.reduce_end", func() { out, err = reduce1(ctx, src, req, h, lim, EndReducerName, lines, need, info) }, func(p any) {
+		out, err = Reduced{}, &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", p)}
+	})
+	return out, err
+}
+
+// infoValue is info as the reducer gets it.
+func infoValue(thread *starlark.Thread, info ReduceInfo) (*starlark.Dict, error) {
+	decode := func(b []byte, empty string) (starlark.Value, error) {
+		if len(b) == 0 {
+			b = []byte(empty)
 		}
-		out, err = reduce1(ctx, src, req, h, lim, EndReducerName, lines, need, prior, orEmpty(args))
-	}, func(p any) {
-		out, err = Reduced{}, &Error{Kind: KindInternal, Msg: fmt.Sprintf("script runtime panic: %v", p)}
-	})
-	return out, err
-}
-
-func orEmpty(b []byte) []byte {
-	if len(b) == 0 {
-		return []byte("{}")
+		return starlark.Call(thread, starlarkjson.Module.Members["decode"], starlark.Tuple{starlark.String(b)}, nil)
 	}
-	return b
+	args, err := decode(info.Args, "{}")
+	if err != nil {
+		return nil, err
+	}
+	prior, err := decode(info.Prior, `{"reduced":{},"reduced_end":{}}`)
+	if err != nil {
+		return nil, err
+	}
+	d := starlark.NewDict(3)
+	_ = d.SetKey(starlark.String("lines_dropped"), starlark.MakeInt(info.LinesDropped))
+	_ = d.SetKey(starlark.String("args"), args)
+	_ = d.SetKey(starlark.String("prior"), prior)
+	d.Freeze()
+	return d, nil
 }
 
-// reduce1 runs the reducer name with (lines, need) and, for on_end, the
-// JSON objects extra decoded.
-func reduce1(ctx context.Context, src string, req Request, h Host, lim Limits, name string, lines []string, need Need, extra ...[]byte) (Reduced, error) {
+// reduce1 runs the reducer name with (lines, need) or (lines, need, info).
+func reduce1(ctx context.Context, src string, req Request, h Host, lim Limits, name string, lines []string, need Need, info ReduceInfo) (Reduced, error) {
 	if lim.MaxSteps == 0 {
 		lim.MaxSteps = DefaultMaxSteps
 	}
@@ -98,19 +121,18 @@ func reduce1(ctx context.Context, src string, req Request, h Host, lim Limits, n
 	}
 	globals.Freeze()
 	fn, ok := globals[name].(*starlark.Function)
-	if !ok || fn.NumParams() != 2+len(extra) {
+	if !ok || !reducerParams(name, fn.NumParams()) {
 		return Reduced{}, &Error{Kind: KindInvalid, Pos: entry.String(), Msg: fmt.Sprintf("the script has no top-level %s", reducerShape(name))}
 	}
 	ls := strList(lines)
 	ls.Freeze()
 	call := starlark.Tuple{ls, newNeed(need)}
-	for _, b := range extra {
-		v, err := starlark.Call(thread, starlarkjson.Module.Members["decode"], starlark.Tuple{starlark.String(b)}, nil)
+	if fn.NumParams() == 3 {
+		d, err := infoValue(thread, info)
 		if err != nil {
-			return Reduced{}, &Error{Kind: KindInternal, Msg: fmt.Sprintf("%s: an argument is not JSON: %v", name, err)}
+			return Reduced{}, &Error{Kind: KindInternal, Msg: fmt.Sprintf("%s: info is not JSON: %v", name, err)}
 		}
-		v.Freeze()
-		call = append(call, v)
+		call = append(call, d)
 	}
 	out, err := starlark.Call(thread, fn, call, nil)
 	if err != nil {
@@ -150,7 +172,15 @@ func reduce1(ctx context.Context, src string, req Request, h Host, lim Limits, n
 // reducerShape is a reducer's signature, for messages.
 func reducerShape(name string) string {
 	if name == EndReducerName {
-		return name + "(lines, need, prior, args)"
+		return name + "(lines, need, info)"
 	}
-	return name + "(lines, need)"
+	return name + "(lines, need) or " + name + "(lines, need, info)"
+}
+
+// reducerParams: on_ready takes two or three parameters, on_end three.
+func reducerParams(name string, n int) bool {
+	if name == EndReducerName {
+		return n == 3
+	}
+	return n == 2 || n == 3
 }

@@ -8,8 +8,9 @@ import (
 )
 
 const endReducer = `
-def on_end(lines, need, prior, args):
-    return {"n": len(lines), "had": prior["reduced_end"].get("n", 0), "ready": prior["reduced"].get("lines", 0), "cell": args.get("cell", 0), "dev": need.device_mib}
+def on_end(lines, need, info):
+    prior, args = info["prior"], info["args"]
+    return {"dropped": info["lines_dropped"], "n": len(lines), "had": prior["reduced_end"].get("n", 0), "ready": prior["reduced"].get("lines", 0), "cell": args.get("cell", 0), "dev": need.device_mib}
 `
 
 // on_end is optional: a plan with it says so (OnEnd) and carries its
@@ -25,16 +26,16 @@ func TestOnEnd_PlanAndReduce(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	got, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{}, []string{"x1", "x2"}, Need{DeviceMiB: 10},
-		[]byte(`{"reduced":{"lines":4},"reduced_end":{"n":7}}`), []byte(p.ReduceArgs))
+		ReduceInfo{LinesDropped: 3, Prior: []byte(`{"reduced":{"lines":4},"reduced_end":{"n":7}}`), Args: []byte(p.ReduceArgs)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got.JSON) != `{"cell":50,"dev":10,"had":7,"n":2,"ready":4}` {
+	if string(got.JSON) != `{"cell":50,"dev":10,"dropped":3,"had":7,"n":2,"ready":4}` {
 		t.Fatalf("%s", got.JSON)
 	}
 	// empty prior and args are {}
-	if got, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{}, nil, Need{}, nil, nil); err != nil ||
-		string(got.JSON) != `{"cell":0,"dev":0,"had":0,"n":0,"ready":0}` {
+	if got, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{}, nil, Need{}, ReduceInfo{}); err != nil ||
+		string(got.JSON) != `{"cell":0,"dev":0,"dropped":0,"had":0,"n":0,"ready":0}` {
 		t.Fatalf("%s %v", got.JSON, err)
 	}
 	// a script without on_end plans as before
@@ -47,7 +48,7 @@ func TestOnEnd_PlanAndReduce(t *testing.T) {
 func TestOnEnd_Refusals(t *testing.T) {
 	for _, c := range []struct{ src, want string }{
 		{reducerScript + endReducer + planWith("    dev = 1", ""), "give the plan a log_match"},
-		{reducerScript + "def on_end(lines, need):\n    return {}\n" + planWith("    dev = 1", `, log_match = ["x"]`), "four parameters"},
+		{reducerScript + "def on_end(lines, need):\n    return {}\n" + planWith("    dev = 1", `, log_match = ["x"]`), "three parameters (lines, need, info)"},
 		{reducerScript + "on_end = 3\n" + planWith("    dev = 1", `, log_match = ["x"]`), "must be a function"},
 		{reducerScript + planWith("    dev = 1", `, log_match = ["x"], reduce_args = [1]`), "reduce_args must be a dict"},
 		{reducerScript + planWith("    dev = 1", `, log_match = ["x"], reduce_args = {"x": "y" * 5000}`), "more than 4096"},
@@ -59,10 +60,32 @@ func TestOnEnd_Refusals(t *testing.T) {
 		}
 	}
 	// the step limit holds for on_end as for on_ready
-	src := reducerScript + "def on_end(lines, need, prior, args):\n    n = 0\n    for i in range(100000000):\n        n += i\n    return {}\n" + planWith("    dev = 1", `, log_match = ["x"]`)
-	_, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{MaxSteps: 100000}, nil, Need{}, nil, nil)
+	src := reducerScript + "def on_end(lines, need, info):\n    n = 0\n    for i in range(100000000):\n        n += i\n    return {}\n" + planWith("    dev = 1", `, log_match = ["x"]`)
+	_, err := ReduceEnd(context.Background(), src, Request{}, newHost(), Limits{MaxSteps: 100000}, nil, Need{}, ReduceInfo{})
 	var se *Error
 	if !errors.As(err, &se) || se.Kind != KindSteps {
+		t.Fatalf("%v", err)
+	}
+}
+
+// on_ready may take info as a third parameter: the lines dropped, the
+// plan's reduce_args and the row as it was; with two it works as before.
+func TestOnReady_Info(t *testing.T) {
+	src := `
+def on_ready(lines, need, info):
+    return {"dropped": info["lines_dropped"], "cell": info["args"]["cell"], "had": info["prior"]["reduced"].get("total", 0)}
+` + planWith("    dev = 1", `, log_match = ["x"], reduce_args = {"cell": 5}`)
+	if _, err := Run(context.Background(), src, Request{}, newHost(), Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Reduce(context.Background(), src, Request{}, newHost(), Limits{}, []string{"x"}, Need{},
+		ReduceInfo{LinesDropped: 2, Args: []byte(`{"cell":5}`), Prior: []byte(`{"reduced":{"total":9},"reduced_end":{}}`)})
+	if err != nil || string(got.JSON) != `{"cell":5,"dropped":2,"had":9}` {
+		t.Fatalf("%s %v", got.JSON, err)
+	}
+	// the info is frozen
+	frozen := strings.Replace(src, `    return {"dropped"`, "    info[\"x\"] = 1\n    return {\"dropped\"", 1)
+	if _, err := Reduce(context.Background(), frozen, Request{}, newHost(), Limits{}, nil, Need{}, ReduceInfo{}); err == nil || !strings.Contains(err.Error(), "frozen") {
 		t.Fatalf("%v", err)
 	}
 }

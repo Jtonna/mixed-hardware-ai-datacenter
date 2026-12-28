@@ -131,7 +131,7 @@ func TestPlan_LogMatchRefusals(t *testing.T) {
 		{reducerScript + planWith("    dev = 1", `, measure_key = "profile:x"`), "names a profile's own"},
 		{reducerScript + planWith("    dev = 1", `, measure_key = "-x"`), "bad measure_key"},
 		{planWith("    dev = 1", `, log_match = ["x"]`), "needs a top-level on_ready"},
-		{"def on_ready(lines):\n    return {}\n" + planWith("    dev = 1", `, log_match = ["x"]`), "must take two parameters"},
+		{"def on_ready(lines):\n    return {}\n" + planWith("    dev = 1", `, log_match = ["x"]`), "must take two or three parameters"},
 	} {
 		_, err := Run(context.Background(), c.src, Request{}, newHost(), Limits{})
 		var se *Error
@@ -154,7 +154,7 @@ on_ready = reduce_log
 	if _, err := Run(context.Background(), src, Request{}, h, Limits{}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Reduce(context.Background(), src, Request{}, h, Limits{}, []string{"a=3", "b=4"}, Need{DeviceMiB: 5})
+	got, err := Reduce(context.Background(), src, Request{}, h, Limits{}, []string{"a=3", "b=4"}, Need{DeviceMiB: 5}, ReduceInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestReduce_Failures(t *testing.T) {
 		{"steps", "def on_ready(lines, need):\n    n = 0\n    for i in range(100000000):\n        n += i\n    return {}\n" + planWith("    dev = 1", ""), KindSteps, "step limit"},
 		{"lines frozen", "def on_ready(lines, need):\n    lines.append(\"x\")\n    return {}\n" + planWith("    dev = 1", ""), KindScript, "frozen"},
 	} {
-		_, err := Reduce(context.Background(), c.src, Request{}, h, Limits{MaxSteps: 100000}, []string{"a"}, Need{})
+		_, err := Reduce(context.Background(), c.src, Request{}, h, Limits{MaxSteps: 100000}, []string{"a"}, Need{}, ReduceInfo{})
 		var se *Error
 		if !errors.As(err, &se) || se.Kind != c.kind || !strings.Contains(se.Msg, c.want) {
 			t.Errorf("%s: %v, want %s %q", c.name, err, c.kind, c.want)

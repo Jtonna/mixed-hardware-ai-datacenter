@@ -391,7 +391,7 @@ def plan(req, fleet):
 		}
 	}
 	lines := append(append([]string{}, biggest...), mtpRounds...)
-	res, err := script.Reduce(context.Background(), src, script.Request{}, h, script.Limits{}, filtered(pats, lines), script.Need{DeviceMiB: 4000})
+	res, err := script.Reduce(context.Background(), src, script.Request{}, h, script.Limits{}, filtered(pats, lines), script.Need{DeviceMiB: 4000}, script.ReduceInfo{})
 	if err != nil {
 		t.Fatal(err)
 	}

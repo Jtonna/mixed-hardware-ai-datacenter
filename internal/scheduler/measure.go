@@ -236,9 +236,20 @@ func (c *schedCore) scriptMeasureReady(in *inst) {
 	}
 	lines, dropped := f.Take()
 	role := in.script.role
+	row := c.measureRow(in, role)
 	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
-		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, dropped: dropped, need: role.Needs,
-		id: c.measureRow(in, role).ID})
+		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: role.Needs, id: row.ID,
+		info: reduceInfo(in, row, dropped)})
+}
+
+// reduceInfo is the info a reducer of in is given: the lines dropped, the
+// plan's reduce_args and the row as it was.
+func reduceInfo(in *inst, row measure.Row, dropped int) script.ReduceInfo {
+	prior, err := json.Marshal(map[string]json.RawMessage{"reduced": orEmptyJSON(row.Reduced), "reduced_end": orEmptyJSON(row.ReducedEnd)})
+	if err != nil { // both are checked JSON
+		prior = nil
+	}
+	return script.ReduceInfo{LinesDropped: dropped, Args: []byte(in.script.plan.ReduceArgs), Prior: prior}
 }
 
 type (
@@ -252,12 +263,10 @@ type (
 		nodes    []script.NodeFacts
 		measures measureSnap
 		lines    []string
-		dropped  int
 		need     script.Need
 		id       measure.ID
-		// end: on_end at the instance's end, with prior and args (JSON)
-		end         bool
-		prior, args []byte
+		info     script.ReduceInfo
+		end      bool // on_end at the instance's end, else on_ready
 	}
 	evScriptReduced struct {
 		iid     uint64
@@ -283,9 +292,9 @@ func (s *Scheduler) execReduce(ef effScriptReduce) {
 		var res script.Reduced
 		var err error
 		if ef.end {
-			res, err = script.ReduceEnd(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need, ef.prior, ef.args)
+			res, err = script.ReduceEnd(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need, ef.info)
 		} else {
-			res, err = script.Reduce(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need)
+			res, err = script.Reduce(withProbeScope(ctx, ef.src), ef.src, ef.req, h, s.opts.Scripts.Limits, ef.lines, ef.need, ef.info)
 		}
 		s.post(context.Background(), ef.reduced(res, err, time.Since(t0)))
 	}, func(p any) {
@@ -294,7 +303,7 @@ func (s *Scheduler) execReduce(ef effScriptReduce) {
 }
 
 func (ef effScriptReduce) reduced(res script.Reduced, err error, took time.Duration) evScriptReduced {
-	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.dropped, res: res, err: err, took: took, end: ef.end}
+	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.info.LinesDropped, res: res, err: err, took: took, end: ef.end}
 }
 
 // scriptReduced keeps what on_ready made of the log. A failure keeps the
@@ -368,13 +377,9 @@ func (c *schedCore) scriptEndReduce(in *inst) {
 	lines, gaveWay := f.TakeAfter()
 	role := in.script.role
 	row := c.measureRow(in, role)
-	prior, err := json.Marshal(map[string]json.RawMessage{"reduced": orEmptyJSON(row.Reduced), "reduced_end": orEmptyJSON(row.ReducedEnd)})
-	if err != nil { // both are checked JSON
-		prior = []byte("{}")
-	}
 	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
-		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, dropped: gaveWay, need: role.Needs, id: row.ID,
-		end: true, prior: prior, args: []byte(in.script.plan.ReduceArgs)})
+		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: role.Needs, id: row.ID,
+		end: true, info: reduceInfo(in, row, gaveWay)})
 }
 
 func orEmptyJSON(b json.RawMessage) json.RawMessage {

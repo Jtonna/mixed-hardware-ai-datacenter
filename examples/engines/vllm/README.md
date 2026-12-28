@@ -71,8 +71,9 @@ docker build -t potluck-agent:vllm-<release> -f agent-image/Dockerfile <context 
 4. Send a request. For the speed check, send each prompt three times with `"temperature": 0, "seed": 42, "stream": true, "stream_options": {"include_usage": true}`. Use `max_tokens` 256 for p1, and 64 for p2 followed by "Summarise this in three sentences."
    - Prefill tok/s = `prompt_tokens` / time to the first content chunk.
    - Decode tok/s = (`completion_tokens` - 1) / (last chunk - first chunk).
-   - vLLM sends no llama-style `timings`, so these figures are measured by the client. The request log records the `usage` of non-streamed requests, and of streams that ask for it.
+   - vLLM sends no llama-style `timings`, so these figures are measured by the client.
    - The profile starts vLLM with `--enable-prompt-tokens-details`, so its `usage` also carries `prompt_tokens_details.cached_tokens` (the prompt tokens served from its prefix cache). vLLM v0.36.0's CLI reference: "If set to True, enable prompt_tokens_details in usage." (https://docs.vllm.ai/en/v0.36.0/cli/serve.html). It adds that field only; generation is unchanged.
+   - What Potluck records: the profile's plan sets `request_defaults = {"/stream_options/include_usage": True}`, so every streamed request carries usage even when its client does not ask. This needs the scheduler setting `requests_live_timings` on; a client's own `include_usage` is kept. The plan also sets `usage = {}` (the OpenAI places), so the request log reads `cached_tokens` as `tokens_reused`. A finished stream's row then has `tokens_in`, `tokens_reused` and `tokens_out`, plus a `decode_tps` and a `prefill_tps` that Potluck derived from the stream's timing (its `message` says so). A non-streamed answer gets its counts but no rate.
 5. Unload: `POST /api/unload {"model":"<profile>"}`. The GPU should be back to idle within 30 s.
 
 ## Remove

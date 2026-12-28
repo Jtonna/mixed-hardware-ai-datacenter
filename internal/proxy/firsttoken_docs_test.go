@@ -3,6 +3,7 @@ package proxy
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -21,9 +22,11 @@ func TestFirstTokenReleaseNamed(t *testing.T) {
 	profiles, releases := read("script-profiles.md"), read("releases.md")
 	const entry = "First token is the first generated text"
 	// label is the release that carries the change, exactly as the docs
-	// name it in all three places (PR #42 release review, round 2).
-	const label = "v119.5 (2026-12-28)"
-	const mix = "Medians or charts over the request log across " + label + " mix first-byte and first-text figures."
+	// name it in all three places, with no date: the switch time is in
+	// the release record (PR #42 release review, round 2).
+	const label = "v119.5"
+	const when = " (see the release record for the switch time)"
+	const mix = "Medians or charts over the request log across the " + label + " release mix first-byte and first-text figures."
 	i := strings.Index(profiles, "### First token")
 	if i < 0 {
 		t.Fatal("script-profiles.md has no First token section")
@@ -32,7 +35,7 @@ func TestFirstTokenReleaseNamed(t *testing.T) {
 	if j := strings.Index(section, "\n## "); j > 0 {
 		section = section[:j]
 	}
-	if !strings.Contains(section, "the release that carries this change, "+label+" (see [releases.md](releases.md), \""+entry+"\")") {
+	if !strings.Contains(section, "the release that carries this change, "+label+" (see [releases.md](releases.md), \""+entry+"\"; "+strings.TrimPrefix(when, " (")) {
 		t.Error("script-profiles.md's First token does not point at the releases.md entry")
 	}
 	if strings.Contains(section, "this release") {
@@ -44,7 +47,7 @@ func TestFirstTokenReleaseNamed(t *testing.T) {
 		t.Fatalf("releases.md's next release has no %q entry", entry)
 	}
 	for _, want := range []string{"`first_token_at`", "`ttft_ms`", "`decode_tps`", "Old rows keep the old meaning", "nothing is renamed",
-		"from " + label + " on:", mix} {
+		"from " + label + " on" + when + ":", mix} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the releases.md entry does not say %s", want)
 		}
@@ -56,6 +59,15 @@ func TestFirstTokenReleaseNamed(t *testing.T) {
 		t.Error("script-profiles.md's First token does not say that figures across the release mix")
 	}
 	runbook := read("runbook.md")
+	dated := regexp.MustCompile(regexp.QuoteMeta(label) + `\s*\(\s*\d`)
+	for name, doc := range map[string]string{"script-profiles.md": profiles, "releases.md": releases, "runbook.md": runbook} {
+		if strings.Contains(doc, "RELEASE-LABEL") {
+			t.Errorf("%s still has the RELEASE-LABEL placeholder", name)
+		}
+		if m := dated.FindString(doc); m != "" {
+			t.Errorf("%s dates the label in brackets (%q); the date belongs in the release record", name, m)
+		}
+	}
 	k := strings.Index(runbook, "**First token across releases.**")
 	if k < 0 {
 		t.Fatal(`runbook.md has no "First token across releases" paragraph`)

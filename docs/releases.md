@@ -9,7 +9,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ### After a programs refresh: the llama engine package
 
-Run after every change of the llama programs (`stage-llama.sh` and the switch, or a platform's programs replaced in a release), so that the package of a build holds exactly the bytes the release serves for it. On the machine that runs Potluck, from a clean clone at the release commit (the script takes `lib/llama.star` from the clone), with `jq` and the `llm-scheduler` binary of that commit:
+Run after every change of the llama programs (`stage-llama.sh` and the switch, or a platform's programs replaced in a release), so that the package of a build holds exactly the bytes the release serves for it. On the machine that runs Potluck, from a clean clone at the release commit (the script takes `lib/llama.star` from the clone). It needs bash, `jq`, coreutils (`sha256sum`, `mktemp`, ...), `diff` and the `llm-scheduler` binary of that commit (`--llm-scheduler <path>`, or on `PATH`); it checks them all first and stops with one line naming what is missing. Run it on the machine itself, not in the scheduler image, which has no `jq`. `llm-scheduler` can be copied out of the image (`docker cp "$c":/usr/local/bin/llm-scheduler .` in step 1) or built from the clone. No `tar` is needed: `llm-scheduler engine pack` writes the archive.
 
 ```sh
 # 1. the scheduler image's own tool (fit_params_bin; /usr/local/bin with deploy/rpc-build.Dockerfile)

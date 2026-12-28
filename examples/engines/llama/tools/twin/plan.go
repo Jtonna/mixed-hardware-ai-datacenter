@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // PlanDiff is one field where the Go plan and the twin's differ.
@@ -31,6 +32,10 @@ type PlanCompare struct {
 // A host: server twin's plan has the scheduler's machine first, as its
 // serving role's node, where the Go plan lists only the forced nodes; its
 // RAM there is compared with Go's host_room.this_mib.
+// Two plans compare only when both would start now without victims, Go's
+// has its memory rows, and the twin's roles run on Go's nodes (and, for a
+// server twin, the scheduler's machine) and no others: two queued plans,
+// or a twin with an extra role elsewhere, are not equal.
 func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
@@ -39,8 +44,14 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 			pc.Differences = append(pc.Differences, PlanDiff{field, g, t})
 		}
 	}
-	check("action", str(gp["action"]), str(tp["action"]))
-	check("victims", len(list(gp["victims"])), len(list(tp["victims"])))
+	for _, x := range []struct {
+		side string
+		plan map[string]any
+	}{{"Go", gp}, {"twin", tp}} {
+		check(x.side+" action (must start now)", "start", str(x.plan["action"]))
+		check(x.side+" victims (must be none)", 0, len(list(x.plan["victims"])))
+	}
+	check("Go memory rows (must be present)", true, len(list(obj(gp["memory"])["nodes"])) > 0)
 	gn, tn := list(gp["placement"]), list(tp["placement"])
 	_, server := twinOpts["host_ram_mib"]
 	check("Go host", map[bool]string{false: "node", true: "server"}[server], str(gp["host"]))
@@ -93,6 +104,7 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 		}
 	}
 	check("serving role's node", goHost, serving)
+	check("the twin's role nodes (must be Go's nodes)", nodeSet(gn, goHost), roleNodes(roles))
 	if server {
 		var goRAM, twinRAM int64
 		if hr := obj(gp["host_room"]); hr != nil {
@@ -134,6 +146,29 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	return pc
 }
 
+// nodeSet is the sorted ids of a plan's placement and host node.
+func nodeSet(placement []any, host string) []string {
+	var out []string
+	for _, n := range placement {
+		out = append(out, str(obj(n)["id"]))
+	}
+	if host != "" {
+		out = append(out, host)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// roleNodes is the sorted ids of the nodes a script plan's roles run on.
+func roleNodes(roles []any) []string {
+	var out []string
+	for _, r := range roles {
+		out = append(out, str(obj(r)["node"]))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // twinWeights are a split twin's weight_1..N options (nil for another
 // twin) and their sum.
 func twinWeights(opts map[string]any) ([]int64, int64) {
@@ -153,6 +188,7 @@ func round9(f float64) float64 { return math.Round(f*1e9) / 1e9 }
 
 // PlanOut is the plan subcommand's answer.
 type PlanOut struct {
+	Revision int64         `json:"revision"` // the configuration revision the plans were made on
 	Profiles []PlanCompare `json:"profiles"`
 	Equal    bool          `json:"equal"`
 }
@@ -162,11 +198,11 @@ type PlanOut struct {
 // plan with P's: the drift check, since Go's figures may move on (a higher
 // learned need, a settings change) while the twin's stay as made.
 func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
-	out := &PlanOut{Equal: true}
 	ex, err := c.Export(ctx)
 	if err != nil {
 		return nil, err
 	}
+	out := &PlanOut{Equal: true, Revision: ex.Revision}
 	for _, n := range names {
 		goName, twinName := n, n+TwinSuffix
 		if _, swapped := ex.Profiles[n+LlamaSuffix]; swapped && kindOf(ex.Profiles[n]) == "script" {

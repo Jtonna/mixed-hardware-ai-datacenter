@@ -96,7 +96,8 @@ once and pass `--ready-timeout P=<seconds>`.
 **The needs are a snapshot.** The device needs are Go's figures at make
 time. Go's figures can move on later: a load learns a higher need, a kill
 raises one, or a setting or the build changes.
-- `twin plan` compares them again; run it right before the swap.
+- `twin plan` compares them again, and `swap` runs the same comparison
+  itself just before its import.
 - After the swap, `twin plan --profiles P` compares `P--llama`'s Go plan
   with P's. That is the drift check.
 - `swap` refuses a twin with a role on a shared-memory node unless its
@@ -137,7 +138,7 @@ The proof has six parts, and the record keeps one line per profile:
 
 | Proof | How | Source |
 |---|---|---|
-| plan | `twin plan`: action, nodes in order, role, share, host, need per node, pinned build | tool |
+| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build | tool |
 | argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
 | env | the same node captures: every role's environment | tool |
 | programs | the same node captures: sha256 of every role's program and of each library it maps | tool |
@@ -159,9 +160,24 @@ The proof has six parts, and the record keeps one line per profile:
   the result is "not comparable". The tool never changes a sampling
   setting: the request carries only the model, the messages, the seed,
   `stream: false` and, if given, `max_tokens`.
+- **What record takes from compare.** argv, env and programs pass only
+  when compare found no difference (result "equal", or "incomplete" for
+  the stated gaps): missing or extra roles, a node or role mismatch,
+  another program or another source fail all three. compare's answer
+  names both sides (profile, source, the capture file and its sha256,
+  whether it was checked against the loaded instance), and record refuses
+  unless A is `P` and B `P--script`, the files differ and still hash as
+  compared, and both captures were checked against their instance.
 - **Swap safety.** `swap` needs the newest record line of each profile to
   pass all six proofs. The line must also have been made on the bodies of
-  `P` and `P--script` in force now (sha256 in the line).
+  `P` and `P--script` in force now (sha256 in the line). Just before its
+  import, `swap` compares the plans again on the revision it read and
+  refuses on any difference (Go's need may have risen since the record).
+  `swap` and `unswap` refuse while `P`, `P--script` or `P--llama` is
+  loaded, loading or queued, and unload nothing. `unswap` reports a plan
+  difference in its notes and goes ahead: a difference is a reason to
+  unswap. A swap takes effect at `P`'s next load; a running instance
+  keeps the body it started with.
 
 ## Node captures
 
@@ -172,11 +188,29 @@ loaded. It prints one JSON document with, per process:
 - the sha256 of the program (`/proc/<pid>/exe`) and of every shared
   library file it maps (`/proc/<pid>/maps`).
 
-Two kinds of value are replaced by `sha256:<hex>`, the hash of
-the value, so they can still be compared:
-- environment variables whose name contains key, token, secret, passw,
-  auth or credential;
-- the value of `--api-key`.
+A value that may be a secret is replaced by `hmac:<hex>`, its
+HMAC-SHA256 under the batch's salt:
+- every environment value, but for a list of names shown in clear (PATH,
+  LD_LIBRARY_PATH, HOME, LC_*, and GGML_*, CUDA_*, HIP_*, HSA_*, ROCR_*,
+  VK_*, LLAMA_*, OMP_*, MESA_*, RADV_*, NVIDIA_*, MALLOC_* among others,
+  the script's header has the list), and an empty value;
+- even in clear, a name with key, token, secret, pass, auth or credential,
+  and a value with URL credentials (`scheme://user:pw@...`);
+- in argv, the value of a flag whose name has token, key, secret or pass
+  (not `*-file`), and of `-hft`; any argument with URL credentials.
+
+**The salt.** One per batch: 32 random bytes as 64 hex digits, made on the
+operator's machine (`od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >
+batch.salt`). Every node capture of the batch, `P`'s and its twin's, gets
+the same salt (`-s batch.salt`, or `-s -` to read it from stdin so it is
+never copied to the node). Equal values then give equal HMACs, so compare
+still sees a difference, and a short secret cannot be found by hashing
+guesses without the salt. The document carries only `salt_id` (the
+first 16 hex digits of the salt's sha256), never the salt; compare
+reports two captures under different salts as a difference. API
+captures hide the same flags and URL credentials as `{redacted}`. The
+folder's `.gitignore` keeps captures, node files, salts and records out
+of git.
 
 It is read-only and needs nothing but a POSIX shell. dash, bash and
 busybox sh all run it, and it is shellcheck clean. Run it as the
@@ -184,18 +218,19 @@ processes' user or root.
 
 ```sh
 # on each node of the profile (copy the script over; it writes only to stdout)
-sh capture-proc.sh -l <node id> -n 'llama-server' > host.json     # the host's node
-sh capture-proc.sh -l <node id> -n 'rpc-server'   > w1.json       # each worker's node
-sh capture-proc.sh -l <node id> 4242 4243         > n.json        # or by process id
+sh capture-proc.sh -s batch.salt -l <node id> -n 'llama-server' > host.json  # the host's node
+sh capture-proc.sh -s batch.salt -l <node id> -n 'rpc-server'   > w1.json    # each worker's node
+sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # or by process id, the salt on stdin
 ```
 
 - Use the scheduler's node id as the label (`-l`), as `GET /api/status`
   shows it.
 - `twin capture --from-node-file` reads the files in, one per node, one
   role per process.
-- When the profile is still loaded, the capture is checked against the
-  status: the nodes must be the instance's, and the host's argv must be
-  the status command.
+- Read the files in while the profile is still loaded: the capture is
+  then checked against the status (the nodes must be the instance's, and
+  the host's argv the status command) and marked so. `record` takes only
+  checked captures.
 - The capture normalizes:
   - the program's folder (`{folder}`), in argv, the environment and the
     library paths;
@@ -209,12 +244,16 @@ sh capture-proc.sh -l <node id> 4242 4243         > n.json        # or by proces
 
 Up to 8 profiles. The fleet must be idle on their nodes for the loads.
 `load` and `--load` refuse when anything is queued, or loaded on the nodes
-the plan takes; the tool never evicts.
+the plan takes; the tool never evicts. `load` writes the instance it
+started to a marker file, and `unload` stops only that instance, once no
+request is in flight, waiting or queued for it; `--load` unloads its own
+instance by the same rules.
 
 ```sh
 B=<llama engine build, the full name>        # as GET /api/engines lists it
 P=alpha,beta                                 # the batch
 export POTLUCK_API_KEY=...                   # or --key-file
+od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > batch.salt   # the batch's salt, on this machine only
 
 # 1. the twins: look at the dry run, then import (one revision)
 twin make --profiles $P --build $B [--n-layer p=N,...] > make-dry.json
@@ -223,15 +262,15 @@ twin make --profiles $P --build $B [--n-layer p=N,...] --apply > make.json
 # 2. per profile p of the batch:
 twin plan --profiles $p > $p.plan.json                       # must exit 0
 
-twin load --profile $p --apply
-#    on every node of p: sh capture-proc.sh -l <node id> -n '*-server' > <node>.a.json
-twin capture --profile $p --out $p.a.cap --from-node-file <node>.a.json ...
-twin unload --profile $p --apply
+twin load --profile $p --marker $p.a.load.json --apply
+#    on every node of p: sh capture-proc.sh -s - -l <node id> -n '*-server' < batch.salt > <node>.a.node.json
+twin capture --profile $p --out $p.a.cap --from-node-file <node>.a.node.json ...   # while p is loaded
+twin unload --marker $p.a.load.json --apply
 
-twin load --profile $p--script --apply
-#    on every node again:  ... > <node>.b.json
-twin capture --profile $p--script --out $p.b.cap --from-node-file <node>.b.json ...
-twin unload --profile $p--script --apply
+twin load --profile $p--script --marker $p.b.load.json --apply
+#    on every node again, the same salt:  ... > <node>.b.node.json
+twin capture --profile $p--script --out $p.b.cap --from-node-file <node>.b.node.json ...
+twin unload --marker $p.b.load.json --apply
 
 twin compare --a $p.a.cap --b $p.b.cap > $p.cmp.json         # must exit 0
 twin ask --profile $p         --seed 42 --prompt-file prompt.txt --max-tokens 512 --load --apply > $p.ask-a.json
@@ -240,8 +279,8 @@ twin record --file batch.jsonl --profile $p \
     --plan $p.plan.json --compare $p.cmp.json --ask-a $p.ask-a.json --ask-b $p.ask-b.json \
     --peaks-a <Go peaks, MiB> --peaks-b <twin peaks, MiB> --need <the twin's device_mib>
 
-# 3. the swap: the plans once more, a dry run, then one import for the batch
-twin plan --profiles $P                                      # must exit 0
+# 3. the swap: a dry run, then one import for the batch (each compares the
+#    plans again and refuses while any of the names is loaded or queued)
 twin swap --profiles $P --record batch.jsonl
 twin swap --profiles $P --record batch.jsonl --apply
 
@@ -266,8 +305,14 @@ twin unswap --profiles $p --apply
 `httptest`). It covers the refusal paths too:
 - a revision conflict;
 - a profile already swapped;
-- a twin whose plan differs;
-- something else loaded or queued on the nodes;
+- a twin whose plan differs, also only at the swap; two queued plans; an
+  extra twin role;
+- something else loaded or queued on the nodes; a swap while a name is
+  loaded or queued;
+- a compare with differences, of the wrong profiles, of one file with
+  itself, or of a file changed since;
+- an unload of an instance the tool did not load, or with requests in
+  flight;
 - an eviction;
 - a record that does not pass, or that was made on other bodies;
 - more than 8 profiles;
@@ -284,6 +329,10 @@ on the scheduler's machine).
 - The script runs over `/proc` fixtures shaped like a split launch. The
   fixtures hold quotes, a tab, a newline, bytes above 0x7f, secrets in the
   environment and in argv, a library mapped twice and one deleted on disk.
+  A second fixture holds every leak the review found (`--hf-token`, a
+  database URL password, `DB_PASS`, a webhook URL, `PGPASSWORD`); the test
+  checks each is an HMAC equal to Go's under the test salt, never in
+  clear or as a plain sha256, and that the salt is not printed.
 - It also runs over a real child process.
 - It reads the files in and compares them, with these refusals: other
   nodes than the instance's, a host that is not the instance's, two hosts

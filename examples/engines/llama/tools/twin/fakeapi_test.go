@@ -35,6 +35,7 @@ type fakeAPI struct {
 	chats          []map[string]any            // every chat request body
 	calls          []string                    // "METHOD /path?query" of every request
 	imports        int                         // imports that wrote
+	loads          int                         // loads served (each instance's created time)
 	// bumpBeforeImport makes another writer change the configuration
 	// between the tool's read and its import (a revision conflict).
 	bumpBeforeImport bool
@@ -137,7 +138,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(404, map[string]any{"error": map[string]any{"message": "no profile"}})
 			return
 		}
-		f.insts[m] = f.instance(m, cmd)
+		f.loads++
+		in := f.instance(m, cmd)
+		in["created"] = fmt.Sprintf("2026-12-28T09:%02d:00Z", f.loads)
+		f.insts[m] = in
 		reply(200, map[string]any{"msg": "loading", "model": m})
 	case "POST /api/unload":
 		delete(f.insts, str(in["model"]))
@@ -172,6 +176,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // script profile's instance carries its script view.
 func (f *fakeAPI) instance(m, cmd string) map[string]any {
 	in := map[string]any{"profile": m, "state": "ready", "cmd": cmd, "host_node": "node-1", "host": "node",
+		"created": "2026-12-28T08:00:00Z", "in_flight": 0, "waiters": 0,
 		"nodes": []any{map[string]any{"id": "node-1", "role": "host", "share": 1}}}
 	if p := f.profiles[m]; p != nil && str(p["kind"]) == "script" {
 		in["script"] = map[string]any{"roles": []any{map[string]any{"name": "host", "node": "node-1", "build": "b1", "serves": true,

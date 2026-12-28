@@ -49,9 +49,11 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            [--peaks-a n,n --peaks-b n,n --need N]
            [--proof env|programs|memory=pass:<evidence>, only for what the tool did not measure]
            append P's proof line to the record file F
-  load     --profile P --apply      load P and wait until ready (for capture-proc.sh on
-                                    the nodes); same refusals as --load; never evicts
-  unload   --profile P --apply      unload P
+  load     --profile P --marker F --apply
+           load P and wait until ready (for capture-proc.sh on the nodes),
+           writing the instance to F; same refusals as --load; never evicts
+  unload   --marker F --apply   unload the instance load wrote to F, once no
+                                request is in flight; never another instance
   swap     --profiles a,b --record F [--apply] [--accept-static-needs]
            P -> P--llama (stage test), P--script -> P; refuses a twin with
            static needs on a shared-memory node (see README)
@@ -72,7 +74,8 @@ func usage(w io.Writer) {
 		fmt.Fprintf(w, "  %-5s %-22s %s\n", r.Method, r.Path, r.Why)
 	}
 	fmt.Fprintf(w, "\nAt most %d profiles per make or swap (one config import, one revision). --load never evicts:\n"+
-		"it refuses when anything is queued or loaded on the nodes the plan takes, and unloads what it loaded.\n", MaxBatch)
+		"it refuses when anything is queued or loaded on the nodes the plan takes, and unloads only the instance\n"+
+		"it loaded, once no request is in flight.\n", MaxBatch)
 }
 
 func main() {
@@ -122,6 +125,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		seed, maxTokens                                                              int64
 		need                                                                         float64
 		load, acceptStatic                                                           bool
+		marker                                                                       string
 		proofs, nodeFiles                                                            multi
 		wait                                                                         time.Duration
 	)
@@ -147,6 +151,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.StringVar(&peaksA, "peaks-a", "", "measured peaks of P (MiB), comma-separated")
 	fs.StringVar(&peaksB, "peaks-b", "", "measured peaks of P--script (MiB), comma-separated")
 	fs.Float64Var(&need, "need", 0, "the twin's stated need (device_mib)")
+	fs.StringVar(&marker, "marker", "", "load: the file to write the loaded instance to; unload: the file load wrote")
 	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
 	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
 	fs.BoolVar(&acceptStatic, "accept-static-needs", false, "swap a twin with static needs on a shared-memory node (only with the release reviewer's agreement)")
@@ -274,6 +279,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		res := compareCaptures(ca, cb)
+		if err := res.compareSides(a, b); err != nil {
+			return fail(stderr, cmd, err)
+		}
 		emit(stdout, res)
 		fmt.Fprintf(stderr, "twin compare: %s: argv %s, env %s, programs %s, %d difference(s), %d allowed\n", res.Result, res.Argv, res.Env, res.Programs, len(res.Differences), len(res.Allowed))
 		switch res.Result {
@@ -340,24 +348,55 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		fmt.Fprintf(stderr, "twin record: %s pass=%v (%s), appended to %s\n", profileF, rec.Pass, strings.Join(st, ", "), file)
 		return exitOK
-	case "load", "unload":
-		if profileF == "" {
-			return usageErr(stderr, cmd, errors.New("--profile is required"))
+	case "load":
+		if profileF == "" || marker == "" {
+			return usageErr(stderr, cmd, errors.New("--profile and --marker are required"))
 		}
 		if !cm.apply {
-			return fail(stderr, cmd, fmt.Errorf("refused: %s changes what runs on the fleet: give --apply", cmd))
+			return fail(stderr, cmd, errors.New("refused: load changes what runs on the fleet: give --apply"))
 		}
-		var err error
-		if cmd == "load" {
-			err = ld.Load(ctx, profileF)
-		} else {
-			err = ld.unload(ctx, profileF)
+		if _, err := os.Stat(marker); err == nil {
+			return fail(stderr, cmd, fmt.Errorf("refused: %s exists: an earlier twin load was not unloaded (twin unload --marker %s)", marker, marker))
 		}
+		_, id, err := ld.Load(ctx, profileF)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
-		emit(stdout, map[string]any{"profile": profileF, cmd + "ed": true})
-		fmt.Fprintf(stderr, "twin %s: %s %sed\n", cmd, profileF, cmd)
+		m := LoadMarker{Format: loadMarkerFormat, Profile: profileF, Instance: id, API: cm.api, LoadedAt: now().UTC().Format(time.RFC3339)}
+		bs, _ := json.MarshalIndent(m, "", "  ")
+		if err := os.WriteFile(marker, append(bs, '\n'), 0o644); err != nil {
+			return fail(stderr, cmd, fmt.Errorf("%s is loaded (%s) but the marker could not be written: %v", profileF, id, err))
+		}
+		emit(stdout, m)
+		fmt.Fprintf(stderr, "twin load: %s loaded (%s), marker %s\n", profileF, id, marker)
+		return exitOK
+	case "unload":
+		if marker == "" {
+			return usageErr(stderr, cmd, errors.New("--marker is required: unload stops only the instance twin load started"))
+		}
+		if !cm.apply {
+			return fail(stderr, cmd, errors.New("refused: unload changes what runs on the fleet: give --apply"))
+		}
+		var m LoadMarker
+		if err := readJSON(marker, &m); err != nil {
+			return fail(stderr, cmd, err)
+		}
+		switch {
+		case m.Format != loadMarkerFormat || m.Profile == "" || m.Instance == "":
+			return fail(stderr, cmd, fmt.Errorf("refused: %s is not a twin load marker", marker))
+		case profileF != "" && profileF != m.Profile:
+			return fail(stderr, cmd, fmt.Errorf("refused: %s marks a load of %s, not %s", marker, m.Profile, profileF))
+		case m.API != cm.api:
+			return fail(stderr, cmd, fmt.Errorf("refused: %s marks a load through %s, not %s", marker, m.API, cm.api))
+		}
+		if err := ld.Unload(ctx, m.Profile, m.Instance); err != nil {
+			return fail(stderr, cmd, fmt.Errorf("%w; the marker stays: run twin unload again when it is idle", err))
+		}
+		if err := os.Remove(marker); err != nil {
+			return fail(stderr, cmd, err)
+		}
+		emit(stdout, map[string]any{"profile": m.Profile, "instance": m.Instance, "unloaded": true})
+		fmt.Fprintf(stderr, "twin unload: %s (%s) unloaded, marker removed\n", m.Profile, m.Instance)
 		return exitOK
 	case "swap", "unswap":
 		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply, acceptStatic)

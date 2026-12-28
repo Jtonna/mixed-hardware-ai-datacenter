@@ -102,30 +102,10 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
-		switch {
-		case co.Argv == "equal" && slices.Contains(co.NotExposed, gapWorkers):
-			tool("argv", "not exposed", "the host's argv is equal; "+gapWorkers+": capture the nodes")
-		case co.Argv == "equal":
-			tool("argv", "pass", fmt.Sprintf("byte-identical apart from %d allowed difference(s)", len(co.Allowed)))
-		default:
-			tool("argv", "fail", strings.Join(co.Differences, "; "))
+		if err := compareOfTwin(co, in.Profile); err != nil {
+			return nil, err
 		}
-		switch co.Env {
-		case "equal":
-			tool("env", "pass", "every role's environment equal in the node captures")
-		case "not exposed":
-			tool("env", "not exposed", gapEnv)
-		default:
-			tool("env", "fail", "the environments differ")
-		}
-		switch co.Programs {
-		case "equal":
-			tool("programs", "pass", "every role's program and library sha256 equal in the node captures")
-		case "not measured":
-			tool("programs", "not measured", "no node capture hashed every program and library")
-		default:
-			tool("programs", "fail", "a program or library sha256 differs")
-		}
+		compareProofs(co, tool)
 	}
 	if in.AskA != "" || in.AskB != "" {
 		var a, b AskOut
@@ -164,6 +144,74 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		r.Pass = r.Pass && r.Proofs[n].Status == "pass"
 	}
 	return r, nil
+}
+
+// compareOfTwin refuses a compare answer that is not of P's capture (A)
+// and its twin's (B), both held against the loaded instance, from two
+// different files that are still as compare read them.
+func compareOfTwin(co CompareOut, p string) error {
+	switch {
+	case co.A.Profile != p || co.B.Profile != p+TwinSuffix:
+		return fmt.Errorf("refused: --compare compared %q with %q; it must compare %s's capture (--a) with %s%s's (--b)", co.A.Profile, co.B.Profile, p, p, TwinSuffix)
+	case co.A.SHA256 == "" || co.B.SHA256 == "":
+		return fmt.Errorf("refused: --compare names no capture files and hashes (made by an older twin compare?): compare again")
+	case co.A.SHA256 == co.B.SHA256:
+		return fmt.Errorf("refused: --compare compared a capture file with itself (sha256 %s)", short(co.A.SHA256))
+	case !co.A.Checked || !co.B.Checked:
+		return fmt.Errorf("refused: a capture of the comparison was not checked against its loaded instance (A %v, B %v): read node files in while the profile is loaded", co.A.Checked, co.B.Checked)
+	}
+	for _, s := range []CompareSide{co.A, co.B} {
+		h, err := fileSHA256(s.File)
+		if err != nil {
+			return fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
+		}
+		if h != s.SHA256 {
+			return fmt.Errorf("refused: the capture %s changed after the compare (sha256 %s, compared %s)", s.File, short(h), short(s.SHA256))
+		}
+	}
+	return nil
+}
+
+// compareProofs turns a compare answer into the argv, env and programs
+// proofs. Only an answer without differences can pass any of them: missing
+// or extra roles, a node or role mismatch, another program or another
+// capture source fail all three, since the parts compare did measure may
+// then belong to other processes.
+func compareProofs(co CompareOut, tool func(name, status, ev string)) {
+	if co.Result != "equal" && co.Result != "incomplete" {
+		ev := strings.Join(co.Differences, "; ")
+		if co.Result != "differ" {
+			ev = fmt.Sprintf("compare's result is %q, not equal or incomplete", co.Result)
+		}
+		for _, n := range []string{"argv", "env", "programs"} {
+			tool(n, "fail", ev)
+		}
+		return
+	}
+	switch {
+	case co.Argv != "equal" || co.Program != "equal":
+		tool("argv", "fail", strings.Join(co.Differences, "; "))
+	case slices.Contains(co.NotExposed, gapWorkers):
+		tool("argv", "not exposed", "the host's argv is equal; "+gapWorkers+": capture the nodes")
+	default:
+		tool("argv", "pass", fmt.Sprintf("byte-identical apart from %d allowed difference(s)", len(co.Allowed)))
+	}
+	switch co.Env {
+	case "equal":
+		tool("env", "pass", "every role's environment equal in the node captures")
+	case "not exposed":
+		tool("env", "not exposed", gapEnv)
+	default:
+		tool("env", "fail", "the environments differ")
+	}
+	switch co.Programs {
+	case "equal":
+		tool("programs", "pass", "every role's program and library sha256 equal in the node captures")
+	case "not measured":
+		tool("programs", "not measured", "no node capture hashed every program and library")
+	default:
+		tool("programs", "fail", "a program or library sha256 differs")
+	}
 }
 
 // memoryProof: the twin's peak (B) against Go's (A): the medians within

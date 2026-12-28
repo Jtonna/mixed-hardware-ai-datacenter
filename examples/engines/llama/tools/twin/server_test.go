@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -200,7 +201,16 @@ func TestSwapServerHostedNeedsGate(t *testing.T) {
 	if code == 0 || !strings.Contains(errs, "needing system memory on the scheduler's machine (RAM only) with static needs") {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	if code, _, errs = tool(t, "swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply", "--accept-static-needs"); code != 0 {
-		t.Fatalf("exit %d: %s", code, errs)
+	// with the flag the gate lets it through with a note (the swap itself
+	// then stops at its plan re-check: this fixture's Go plan is not a
+	// server one's)
+	c := &Client{Base: url}
+	ex, err := c.Export(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r SwapResult
+	if err := staticNeedsGate(context.Background(), c, ex, "alpha", true, &r); err != nil || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "scheduler's machine") {
+		t.Fatalf("%v %v", err, r.Notes)
 	}
 }

@@ -192,6 +192,39 @@ func TestPlanCompare(t *testing.T) {
 	}
 }
 
+// TestPlanCompareNeedsTwoStartingPlans (review M6): plans that would not
+// start now, have victims, have no memory rows, or put a twin role on a
+// node Go does not use are never equal, even when they match each other.
+func TestPlanCompareNeedsTwoStartingPlans(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		edit  func(gp, tp map[string]any)
+		field string
+	}{
+		{"both queued", func(gp, tp map[string]any) { gp["action"], tp["action"] = "queue", "queue" }, "Go action (must start now)"},
+		{"both with a victim", func(gp, tp map[string]any) {
+			gp["victims"], tp["victims"] = []any{map[string]any{"profile": "other"}}, []any{map[string]any{"profile": "other"}}
+		}, "twin victims (must be none)"},
+		{"no memory rows", func(gp, tp map[string]any) { gp["memory"], tp["memory"] = map[string]any{}, map[string]any{} }, "Go memory rows (must be present)"},
+		{"an extra twin role on another node", func(gp, tp map[string]any) {
+			sc := obj(tp["script"])
+			sc["roles"] = append(list(sc["roles"]), map[string]any{"name": "extra", "node": "node-2", "build": "b1", "device_mib": 0, "ram_mib": 0})
+		}, "the twin's role nodes (must be Go's nodes)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			gp, tp := goPlan(), twinPlan("b1")
+			c.edit(gp, tp)
+			pc := comparePlans("alpha", gp, tp, nil)
+			if pc.Equal || !slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == c.field }) {
+				t.Fatalf("equal %v, differences %+v", pc.Equal, pc.Differences)
+			}
+		})
+	}
+	if pc := comparePlans("alpha", goPlan(), twinPlan("b1"), nil); !pc.Equal {
+		t.Fatalf("the fixtures differ: %+v", pc.Differences)
+	}
+}
+
 // ---- capture and compare ----
 
 func TestCaptureAndCompare(t *testing.T) {
@@ -468,6 +501,67 @@ func TestSwapRefusals(t *testing.T) {
 		code, _, errs := tool(t, "record", "--api", url, "--file", filepath.Join(t.TempDir(), "r"), "--profile", "alpha", "--proof", "tokens=pass:trust me")
 		if code != 1 || !strings.Contains(errs, "measures that proof itself") {
 			t.Fatalf("exit %d: %s", code, errs)
+		}
+	})
+}
+
+// TestSwapRechecksBeforeTheImport (review M3): swap compares the plans
+// again just before its import and refuses on any difference, and swap
+// and unswap refuse while P, P--script or P--llama is loaded, loading or
+// queued, unloading nothing.
+func TestSwapRechecksBeforeTheImport(t *testing.T) {
+	swap := func(t *testing.T, f *fakeAPI, url, rec, cmd, says string) {
+		t.Helper()
+		f.calls = nil
+		imports, insts := f.imports, len(f.insts)
+		code, _, errs := tool(t, cmd, "--api", url, "--profiles", "alpha", "--record", rec, "--apply")
+		if code != 1 || !strings.Contains(errs, says) || f.imports != imports || len(f.insts) != insts || slices.Contains(f.calls, "POST /api/unload") {
+			t.Fatalf("exit %d, imports %d -> %d, calls %v: %s", code, imports, f.imports, f.calls, errs)
+		}
+	}
+	t.Run("Go's need rose after the record", func(t *testing.T) {
+		f, url := fleet(t)
+		rec := proven(t, f, url, operatorPass...)
+		obj(list(obj(f.plans["alpha"]["memory"])["nodes"])[0])["will_take_mib"] = 7200
+		swap(t, f, url, rec, "swap", "differ now (need on node-1 (device MiB) 7200 vs 6841)")
+	})
+	for _, c := range []struct{ name, profile, state string }{
+		{"P loaded", "alpha", "ready"}, {"the twin loading", "alpha--script", "starting"}} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := fleet(t)
+			rec := proven(t, f, url, operatorPass...)
+			in := f.instance(c.profile, goCmd)
+			in["state"] = c.state
+			f.insts[c.profile] = in
+			swap(t, f, url, rec, "swap", c.profile+" is "+c.state)
+		})
+	}
+	t.Run("P queued", func(t *testing.T) {
+		f, url := fleet(t)
+		rec := proven(t, f, url, operatorPass...)
+		f.queue = []map[string]any{{"profile": "alpha"}}
+		swap(t, f, url, rec, "swap", "alpha is queued")
+	})
+	t.Run("unswap", func(t *testing.T) {
+		f, url := fleet(t)
+		rec := proven(t, f, url, operatorPass...)
+		if code, _, errs := tool(t, "swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply"); code != 0 {
+			t.Fatal(errs)
+		}
+		f.plans["alpha--llama"], f.plans["alpha"] = goPlan(), twinPlan("b1")
+		f.insts["alpha"] = f.instance("alpha", twinCmd)
+		swap(t, f, url, rec, "unswap", "alpha is ready")
+		delete(f.insts, "alpha")
+		f.queue = []map[string]any{{"profile": "alpha--llama"}}
+		swap(t, f, url, rec, "unswap", "alpha--llama is queued")
+		// a plan difference does not hold an unswap back: it is the reason
+		// for one; the answer says it
+		f.queue = nil
+		obj(list(obj(f.plans["alpha--llama"]["memory"])["nodes"])[0])["will_take_mib"] = 7200
+		code, out, errs := tool(t, "unswap", "--api", url, "--profiles", "alpha", "--apply")
+		res := decode[SwapOut](t, out)
+		if code != 0 || f.profiles["alpha--llama"] != nil || !strings.Contains(strings.Join(res.Profiles[0].Notes, " "), "differ in 1 field(s)") {
+			t.Fatalf("exit %d: %s\n%s", code, errs, out)
 		}
 	})
 }

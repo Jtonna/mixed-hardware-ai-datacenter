@@ -171,7 +171,7 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 	}
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps)
 	d.seedStamps(pkg.Ref, stamps)
-	d.put(pkg)
+	res.LabelsCarried = d.putMerged(have, pkg)
 	res.Manifest = manifestSHA
 	res.Added = append(res.Added, addPlat...)
 	for _, t := range addTools {
@@ -523,6 +523,7 @@ func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (u
 	}
 	d.removeStamp(ref)
 	d.forgetStamps(final)
+	d.dropLabels(ref)
 	removedActive = d.forgetRemoved(ref)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))
@@ -563,6 +564,7 @@ func (d *Dir) unlistUnlessActive(ref Ref, lastOK bool) error {
 		return fmt.Errorf("%w: %s (it was made active meanwhile); make another build active first", ErrActive, ref)
 	}
 	delete(d.pkgs, ref)
+	delete(d.digests, ref)
 	return nil
 }
 

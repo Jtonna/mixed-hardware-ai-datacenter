@@ -95,6 +95,32 @@ raises one, or a setting or the build changes.
   role on a shared-memory node killed for memory would fail the same way at every load.
   Give the flag only with the release reviewer's agreement.
 
+## Which profiles can have a twin
+
+This table counts the production shapes from a survey of the 70 `kind:
+llama` profiles that are not at stage test (28 Dec 2026). The last column
+is the step a shape still needs before the tool can twin it.
+
+| Shape | Profiles | Script | Needs |
+|---|---|---|---|
+| one forced node, `host: node` | 0 | single.star | nothing: today |
+| forced split with tensor_split, `host: node` | 0 | split.star | nothing: today |
+| forced split with tensor_split, host chosen at load time, a forced node hosts | 8 | (refused) | R5 and R6: the script projects each candidate's need itself |
+| forced split, host chosen at load time, no node can host now (the scheduler's machine hosts) | 1 | (refused) | R5, R6 and R7 |
+| `host: server`, forced nodes (a tensor_split when two or more) | 8 | (refused) | R4: roles on the scheduler's machine |
+| `host: server`, no forced nodes | 1 | (refused) | R7: library placement |
+| automatic placement, a node hosts | 36 | (refused) | R7 |
+| automatic placement, no node can host (the scheduler's machine hosts) | 5 | (refused) | R7 |
+| forces a node that is offline | 11 | (refused) | cannot be proven while the node is offline |
+
+Three of the `host: server` profiles with forced nodes were queued at the
+survey, because the scheduler's machine was switched off. `make` needs a
+Go plan that starts.
+
+Every one of the 70 profiles has a role on a shared-memory node. The swap
+therefore needs the library's learned needs (R5) or
+`--accept-static-needs`.
+
 ## The proof
 
 The proof has six parts, and the record keeps one line per profile:

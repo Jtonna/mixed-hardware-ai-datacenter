@@ -154,6 +154,18 @@ func TestMultipartUploadStillArrivingWhenTheAnswerStarts(t *testing.T) {
 	wantWholeStream(t, heldBack(t, e, "/v1/audio/transcriptions", ctype, head, rest, true))
 }
 
+// A client that stops sending part-way through its body still gets the
+// whole answer: the proxy's copy of the body to the upstream waits, the
+// answer does not.
+func TestUploadThatStopsMidBodyStillGetsTheWholeAnswer(t *testing.T) {
+	e := duplexUpstream(t)
+	ctype, head, rest := multipartHeadRest()
+	wantWholeStream(t, heldBack(t, e, "/v1/audio/transcriptions", ctype, head, rest, false))
+	e.post("/v1/chat/completions", chat("alpha")).Body.Close() // alpha loaded by now
+	b := bodyBytes(129 << 10)
+	wantWholeStream(t, heldBack(t, e, "/upstream/alpha/v1/stream", "application/octet-stream", b[:1<<10], b[1<<10:], false))
+}
+
 // The images path wraps the writer (imageCounter); full duplex must reach
 // the server's writer through it.
 func TestFullDuplexReachesThroughTheImageCounter(t *testing.T) {

@@ -110,3 +110,21 @@ func TestForwardBodyStillArrivingWhenTheAnswerStarts(t *testing.T) {
 		t.Fatalf("%+v reason %q", r, r.Reason())
 	}
 }
+
+// Closing a passed-through body before its end ends a read still waiting
+// on the client (the read deadline); a body read to its end is closed with
+// deadlines untouched, so its connection can be reused.
+func TestPassBodyInterruptsOnlyAnUnfinishedBody(t *testing.T) {
+	for _, readAll := range []bool{false, true} {
+		interrupted := 0
+		b := &passBody{rc: io.NopCloser(strings.NewReader("abc")), interrupt: func() { interrupted++ }}
+		if readAll {
+			io.ReadAll(b)
+		}
+		b.Close()
+		b.Close()
+		if want := map[bool]int{false: 1, true: 0}[readAll]; interrupted != want {
+			t.Errorf("read to the end %v: interrupted %d times, want %d", readAll, interrupted, want)
+		}
+	}
+}

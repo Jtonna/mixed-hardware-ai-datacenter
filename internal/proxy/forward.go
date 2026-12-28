@@ -319,6 +319,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	sw := &statusWriter{ResponseWriter: w}
 	if passesBodyThrough(r, o) {
 		res.DuplexErr = fullDuplex(sw) // before the first write
+		r, o = endsWithTheAnswer(sw, r, o)
 	}
 	tail := &tailBuf{}
 	var body *watchBody

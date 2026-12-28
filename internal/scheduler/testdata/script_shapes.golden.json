@@ -1,0 +1,256 @@
+{
+  "chat host and helper": {
+    "history": {
+      "api": "chat",
+      "files": [
+        "m/w.bin"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 90,
+      "roles": [
+        {
+          "build": "b1",
+          "engine": "fake",
+          "image": "",
+          "name": "w1",
+          "needs": {
+            "device_mib": 2000,
+            "ram_mib": 0
+          },
+          "node": "d",
+          "program": "serve",
+          "runtime": "program",
+          "serves": false
+        },
+        {
+          "build": "b1",
+          "engine": "fake",
+          "image": "",
+          "name": "host",
+          "needs": {
+            "device_mib": 3000,
+            "ram_mib": 0
+          },
+          "node": "a",
+          "program": "serve",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    },
+    "launches": {
+      "host": {
+        "min_mem_available_mib": 4000,
+        "spec": {
+          "engine": "fake",
+          "build": "b1",
+          "runtime": "program",
+          "program": "serve",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m/w.bin}",
+            "--rpc",
+            "{addr:w1}",
+            "--api-key-file",
+            "{keyfile}"
+          ],
+          "health_path": "/health",
+          "expect_mib": 3000,
+          "files": [
+            "m/w.bin"
+          ]
+        }
+      },
+      "w1": {
+        "min_mem_available_mib": 1000,
+        "spec": {
+          "engine": "fake",
+          "build": "b1",
+          "runtime": "program",
+          "program": "serve",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}"
+          ],
+          "expect_mib": 2000,
+          "files": [
+            "m/w.bin"
+          ]
+        }
+      }
+    }
+  },
+  "chat single-node twin": {
+    "history": {
+      "api": "chat",
+      "files": [
+        "m/w.bin"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 435,
+      "roles": [
+        {
+          "build": "b1",
+          "engine": "fake",
+          "image": "",
+          "name": "host",
+          "needs": {
+            "device_mib": 4000,
+            "ram_mib": 0
+          },
+          "node": "a",
+          "program": "serve",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    },
+    "launches": {
+      "host": {
+        "min_mem_available_mib": 5000,
+        "spec": {
+          "engine": "fake",
+          "build": "b1",
+          "runtime": "program",
+          "program": "serve",
+          "args": [
+            "--host",
+            "{bind}",
+            "--port",
+            "{port}",
+            "-m",
+            "{file:m/w.bin}",
+            "-c",
+            "8192",
+            "--api-key-file",
+            "{keyfile}"
+          ],
+          "env": {
+            "GGML_RPC_FILE_LOAD": "0"
+          },
+          "health_path": "/health",
+          "expect_mib": 4000,
+          "files": [
+            "m/w.bin"
+          ]
+        }
+      }
+    }
+  },
+  "images container": {
+    "history": {
+      "api": "images",
+      "files": [
+        "m/w.bin"
+      ],
+      "health": "/ready",
+      "keep": "always",
+      "ready_timeout_s": 600,
+      "roles": [
+        {
+          "build": "b1",
+          "engine": "box",
+          "image": "example.invalid/box@sha256:00",
+          "name": "sd",
+          "needs": {
+            "device_mib": 2500,
+            "ram_mib": 0
+          },
+          "node": "d",
+          "program": "",
+          "runtime": "container",
+          "serves": true
+        }
+      ]
+    },
+    "launches": {
+      "sd": {
+        "min_mem_available_mib": 1000,
+        "spec": {
+          "engine": "box",
+          "build": "b1",
+          "runtime": "container",
+          "image": "example.invalid/box@sha256:00",
+          "args": [
+            "--model",
+            "{file:m/w.bin}",
+            "--port",
+            "{port}"
+          ],
+          "env": {
+            "API_KEY": "{key}"
+          },
+          "health_path": "/ready",
+          "expect_mib": 2500,
+          "shm_mib": 512,
+          "files": [
+            "m/w.bin"
+          ]
+        }
+      }
+    }
+  },
+  "images program": {
+    "history": {
+      "api": "images",
+      "files": [
+        "m/w.bin"
+      ],
+      "health": "/health",
+      "keep": "on_demand",
+      "ready_timeout_s": 300,
+      "roles": [
+        {
+          "build": "b1",
+          "engine": "fake",
+          "image": "",
+          "name": "main",
+          "needs": {
+            "device_mib": 2000,
+            "ram_mib": 300
+          },
+          "node": "d",
+          "program": "serve",
+          "runtime": "program",
+          "serves": true
+        }
+      ]
+    },
+    "launches": {
+      "main": {
+        "min_mem_available_mib": 1300,
+        "spec": {
+          "engine": "fake",
+          "build": "b1",
+          "runtime": "program",
+          "program": "serve",
+          "args": [
+            "--model",
+            "{file:m/w.bin}",
+            "--listen-ip",
+            "{bind}",
+            "--listen-port",
+            "{port}"
+          ],
+          "env": {
+            "API_KEY_FILE": "{keyfile}"
+          },
+          "health_path": "/health",
+          "expect_mib": 2000,
+          "expect_ram_mib": 300,
+          "files": [
+            "m/w.bin"
+          ]
+        }
+      }
+    }
+  }
+}

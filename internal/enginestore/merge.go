@@ -42,6 +42,12 @@ import (
 // added files and copies get the modes engine.json lists.
 
 func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, final, pkgDir string, freeBytes func() (uint64, bool), minFree int64) (ImportResult, error) {
+	// the build's folder is in place, so an earlier aside of it is a stale
+	// copy: discarded first, so that this merge's swap never leaves a
+	// second aside of one build (the table at settleStaging)
+	if err := d.removeAsidesOf(have.Ref); err != nil {
+		return res, err
+	}
 	oldBytes, err := readLimited(filepath.Join(final, ManifestName), maxManifestBytes)
 	if err != nil {
 		return res, err
@@ -63,6 +69,9 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 	}
 	if len(nm.Lib) > 0 && !sameLib(om.Lib, nm.Lib) {
 		return res, fmt.Errorf("%w: the archive's lib differs from the build's; a merge adds platforms only", ErrMergeConflict)
+	}
+	if err := complete(final, om, have); err != nil {
+		return res, fmt.Errorf("%w: %s: %v", ErrStoreChanged, have.Ref, err)
 	}
 	var addPlat, addTools []string
 	for _, group := range []struct {
@@ -203,7 +212,9 @@ func (d *Dir) replaceFolder(stage, final string) error {
 		d.markStage(filepath.Base(aside), false)
 		return err
 	}
-	d.dropStage(aside)
+	if !d.discardBuild(aside) {
+		d.markStage(filepath.Base(aside), false) // whole; the next scan discards it
+	}
 	return nil
 }
 
@@ -217,7 +228,8 @@ var (
 
 // asideName is a new, live, not yet existing staging path for a build moved
 // aside by a merge's swap. A scan puts such a folder back when its build's
-// folder is missing (restoreAside), and removes it otherwise.
+// folder is missing (restoreAside), and discards it otherwise (the table
+// at settleStaging).
 func (d *Dir) asideName() (string, error) { return d.liveStageName(asidePrefix) }
 
 // trashName is a new, live staging path for a build being removed; a scan
@@ -256,6 +268,55 @@ func linkOrCopy(src, dst string, freeBytes func() (uint64, bool), minFree int64)
 		}
 	}
 	return true, copyFile(src, dst)
+}
+
+// complete checks that the build's folder is one a merge can build on: its
+// engine.json lists every platform and tools platform the store lists for
+// the build, and every file it lists is there, a regular file of the
+// listed size. (The merged build is hashed in full afterwards; this stops
+// a merge on a folder changed or emptied since the last scan before
+// anything is built.)
+func complete(final string, m *manifest, have Package) error {
+	for name := range have.Platforms {
+		if _, ok := m.Platforms[name]; !ok {
+			return fmt.Errorf("its engine.json no longer lists platform %s", name)
+		}
+	}
+	for name := range have.Tools {
+		if _, ok := m.Tools[name]; !ok {
+			return fmt.Errorf("its engine.json no longer lists tools platform %s", name)
+		}
+	}
+	check := func(rel string, size int64) error {
+		fi, err := os.Lstat(filepath.Join(final, filepath.FromSlash(rel)))
+		switch {
+		case err != nil:
+			return fmt.Errorf("%s is missing", rel)
+		case !fi.Mode().IsRegular():
+			return fmt.Errorf("%s is not a regular file", rel)
+		case size >= 0 && fi.Size() != size:
+			return fmt.Errorf("%s has %d bytes, engine.json lists %d", rel, fi.Size(), size)
+		}
+		return nil
+	}
+	for _, group := range []struct {
+		prefix string
+		plats  map[string]manifestPlatform
+	}{{"", m.Platforms}, {"tools/", m.Tools}} {
+		for name, p := range group.plats {
+			for _, f := range p.Files {
+				if err := check(group.prefix+name+"/"+f.Path, f.Size); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, l := range m.Lib {
+		if err := check(l.Path, -1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // listedPaths are the package-relative paths of every file a manifest lists.
@@ -360,8 +421,9 @@ func encodeManifest(m *manifest) ([]byte, error) {
 // ---- removal ----
 
 // Remove takes a build out of the store. It is refused while the build is
-// the active build of its engine (ErrActive) and while inUse names any use
-// of it (ErrInUse; the uses are returned). inUse is asked twice: before
+// the active build of its engine (ErrActive; its uses are returned too, so
+// one answer gives every reason) and while inUse names any use of it
+// (ErrInUse; the uses are returned). inUse is asked twice: before
 // anything changes, and again once the build is no longer listed (so no new
 // plan can pick it), which closes the gap between the check and the
 // removal; if the second answer names a use the build is listed again. The
@@ -380,11 +442,18 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	defer d.importMu.Unlock()
 	final := d.pkgRoot(ref)
 	if fi, err := os.Lstat(final); err != nil || !fi.IsDir() {
+		if _, listed := d.Get(ref); listed {
+			return nil, false, fmt.Errorf("%w: %s is listed but its folder is missing", ErrStoreChanged, ref)
+		}
 		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	pkg, loaded, named := d.loadedAndNamed(ref)
 	if loaded && named {
-		return nil, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
+		// every reason in one answer: the uses too (nothing changes)
+		if inUse != nil {
+			uses = inUse(ref)
+		}
+		return uses, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
 	}
 	if inUse != nil {
 		if uses = inUse(ref); len(uses) > 0 {
@@ -403,6 +472,14 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 				return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 			}
 		}
+	}
+	// an earlier copy a merge left aside must not come back as this build
+	// once it is gone (the table at settleStaging)
+	if err := d.removeAsidesOf(ref); err != nil {
+		if loaded {
+			d.put(pkg)
+		}
+		return nil, false, err
 	}
 	aside, err := d.trashName()
 	if err != nil {

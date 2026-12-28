@@ -118,6 +118,16 @@ var (
 	ErrNoSpace       = errors.New("the store's disk is full")
 	ErrActive        = errors.New("that build is the active build of its engine")
 	ErrInUse         = errors.New("that build is in use")
+	// ErrStoreChanged: the build's folder is not as the store last read it
+	// (missing, or missing files it lists); a rescan settles it.
+	ErrStoreChanged = errors.New("the build's folder is not as the store last read it; rescan the store (POST /api/engines/rescan) and try again")
+)
+
+// removeTree deletes a folder and all in it, and discardRename renames a
+// build folder to trash (tests make them stop half way, or fail).
+var (
+	removeTree    = os.RemoveAll
+	discardRename = os.Rename
 )
 
 // ImportArchive reads one package archive from r into the store. See the
@@ -176,7 +186,13 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	d.importMu.Lock()
 	defer d.importMu.Unlock()
 	final := d.pkgRoot(pkg.Ref)
-	if _, err := os.Lstat(final); err == nil {
+	_, lerr := os.Lstat(final)
+	if _, listed := d.Get(pkg.Ref); listed && lerr != nil {
+		// a merge's swap left it aside (or the folder went): a new folder
+		// now would lose the build's platforms; a rescan puts it back
+		return res, fmt.Errorf("%w: %s is listed but its folder is missing", ErrStoreChanged, pkg.Ref)
+	}
+	if lerr == nil {
 		have, ok := d.Get(pkg.Ref)
 		if !ok {
 			return res, fmt.Errorf("%w: %s is in the store's folder but failed its check (see problems); remove it first", ErrExists, pkg.Ref)
@@ -290,7 +306,7 @@ func stageName(kind string) (string, error) {
 }
 
 func (d *Dir) dropStage(dir string) {
-	os.RemoveAll(dir)
+	removeTree(dir)
 	d.markStage(filepath.Base(dir), false)
 }
 

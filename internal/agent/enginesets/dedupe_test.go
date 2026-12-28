@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -158,6 +159,45 @@ func TestDedupeLinksBetweenSets(t *testing.T) {
 	}
 }
 
+// Deleting one of two sets that share a file, or replacing it (deleted and
+// fetched again), leaves the other's file byte-identical: link count first,
+// then sha256.
+func TestDedupeDeleteOrReplaceOneSetLeavesTheOther(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "programs")
+	const lib = "shared library"
+	st := newStore()
+	st.add("llama", "b1", map[string]string{"lib/shared.so": lib}, nil)
+	st.add("llama", "b2", map[string]string{"lib/shared.so": lib}, nil)
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	s := dedupeStore(t, srv, root, nil, func(c *Config) { c.EvictIdle = true })
+	a := mustAcquire(t, s, "llama", "b1")
+	b := mustAcquire(t, s, "llama", "b2")
+	pa, _ := a.Program("lib/shared.so")
+	pb, _ := b.Program("lib/shared.so")
+	intact := func(p string, links uint64) {
+		t.Helper()
+		if n := stat(t, p).Nlink; n != links {
+			t.Fatalf("%s: %d links, want %d", p, n, links)
+		}
+		if got, _, err := hashFile(p); err != nil || got != sum([]byte(lib)) {
+			t.Fatalf("%s: sha256 %s %v", p, got, err)
+		}
+	}
+	intact(pb, 2)
+	s.Release("llama", "b1") // deleted (in RAM, idle)
+	if _, err := os.Stat(pa); !os.IsNotExist(err) {
+		t.Fatal("b1 still on disk")
+	}
+	intact(pb, 1)
+	a = mustAcquire(t, s, "llama", "b1") // replaced: fetched again, linked to b2
+	pa, _ = a.Program("lib/shared.so")
+	intact(pa, 2)
+	intact(pb, 2)
+	s.Release("llama", "b2")
+	intact(pa, 1)
+}
+
 // A source whose mode differs from the manifest's is not linked (a link
 // shares the mode, and nothing chmods a linked file): the file is fetched.
 func TestDedupeModeMismatchFetches(t *testing.T) {
@@ -299,6 +339,9 @@ func TestDedupeEvictionKeepsTheProgram(t *testing.T) {
 	if b, _ := os.ReadFile(prog); string(b) != script || stat(t, prog).Nlink != 1 {
 		t.Fatalf("program %q, links %d", b, stat(t, prog).Nlink)
 	}
+	if got, _, _ := hashFile(prog); got != rel.sums[prog] {
+		t.Fatalf("program sha256 %s", got)
+	}
 	if fi, _ := os.Stat(prog); fi.Mode().Perm() != 0o755 {
 		t.Fatalf("mode %v", fi.Mode())
 	}
@@ -358,8 +401,62 @@ func TestDedupeProgramsRefreshLeavesTheSet(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != oldBytes || stat(t, p).Nlink != 1 {
 		t.Fatalf("set file %q, links %d", b, stat(t, p).Nlink)
 	}
+	if got, _, _ := hashFile(p); got != sum([]byte(oldBytes)) {
+		t.Fatalf("set file sha256 %s", got)
+	}
 	if _, _, err := s.verifyHeld("llama", "b1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Golden: where dedupe does not apply (no identical file, a link error such
+// as another filesystem, the switch off) the set on disk and the requests
+// are exactly those of the copy path with dedupe off and nothing to share.
+func TestDedupeCopyPathUnchanged(t *testing.T) {
+	files := map[string]string{"rpc-server": "the rpc-server bytes", "lib/own.so": "own library"}
+	run := func(dedupe bool, release map[string]string, linkErr bool) string {
+		t.Helper()
+		st := newStore()
+		st.add("llama", "b1", files, nil)
+		srv := httptest.NewServer(st)
+		defer srv.Close()
+		root := filepath.Join(t.TempDir(), "programs")
+		rel := newRelease(t, root, release, 0o755)
+		s := dedupeStore(t, srv, root, rel.shared, func(c *Config) { c.Dedupe = dedupe })
+		if linkErr {
+			s.link = func(o, n string) error { return &os.LinkError{Op: "link", Old: o, New: n, Err: syscall.EXDEV} }
+		}
+		set := mustAcquire(t, s, "llama", "b1")
+		var out []string
+		filepath.Walk(filepath.Dir(set.Dir), func(p string, fi os.FileInfo, err error) error {
+			if err != nil || fi.IsDir() {
+				return err
+			}
+			rel, _ := filepath.Rel(filepath.Dir(set.Dir), p)
+			h, n, _ := hashFile(p)
+			out = append(out, rel+" "+fi.Mode().String()+" "+h+" "+strconv.FormatInt(n, 10)+" links="+strconv.FormatUint(uint64(stat(t, p).Nlink), 10))
+			return nil
+		})
+		got := s.Sets()
+		return strings.Join(out, "\n") + "\nrequests=" + strings.Join(st.requests, ",") + "\n" + strconv.FormatInt(got[0].Bytes, 10)
+	}
+	golden := run(false, nil, false)
+	for _, c := range []struct {
+		name    string
+		dedupe  bool
+		release map[string]string
+		linkErr bool
+	}{
+		{"no identical file", true, map[string]string{"rpc-server": "other rpc-server bytes"}, false},
+		{"link error", true, map[string]string{"rpc-server": "the rpc-server bytes"}, true},
+		{"switch off", false, map[string]string{"rpc-server": "the rpc-server bytes"}, false},
+	} {
+		if got := run(c.dedupe, c.release, c.linkErr); got != golden {
+			t.Errorf("%s:\n%s\nwant (copy path):\n%s", c.name, got, golden)
+		}
+	}
+	if !strings.Contains(golden, "links=1") || strings.Contains(golden, "links=2") {
+		t.Fatal(golden)
 	}
 }
 
@@ -457,4 +554,31 @@ func runProgram(p string) (string, error) {
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.String(), err
+}
+
+// A fetch never writes into a file that exists: were a link left in the
+// .part folder (its removal failed), fetching over it fails and the file it
+// shares stays byte-identical.
+func TestFetchNeverWritesIntoAnExistingFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "programs")
+	rel := newRelease(t, root, map[string]string{"rpc-server": "the release bytes"}, 0o755)
+	st := newStore()
+	st.add("llama", "b1", map[string]string{"rpc-server": "other bytes"}, nil)
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	s := dedupeStore(t, srv, root, nil, nil)
+	part := filepath.Join(root, "engines", "llama", "b1.part")
+	dst := filepath.Join(part, filesDir, "rpc-server")
+	os.MkdirAll(filepath.Dir(dst), 0o755)
+	prog := filepath.Join(rel.dir, "rpc-server")
+	if err := os.Link(prog, dst); err != nil {
+		t.Fatal(err)
+	}
+	f := st.pkgs["llama/b1"].Platforms[plat].Files[0]
+	if err := s.fetchFile(context.Background(), "llama", "b1", plat, part, f); err == nil {
+		t.Fatal("fetched over an existing file")
+	}
+	if got, _, _ := hashFile(prog); got != rel.sums[prog] {
+		t.Fatal("the release program changed")
+	}
 }

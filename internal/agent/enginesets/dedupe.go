@@ -23,12 +23,17 @@ import (
 //     mode the manifest gives the set's file (a link shares the inode's mode,
 //     and nothing chmods a linked file);
 //   - after linking, the link is hashed and checked exactly as a fetched file
-//     is; a link that does not verify is removed and the file fetched;
+//     is; the link is the held file's own inode, so this re-hashes the held
+//     bytes at link time. A link that does not verify is removed and the
+//     file fetched;
 //   - a link that fails (another filesystem: EXDEV, a source just removed)
 //     falls back to the fetch, with one debug line;
-//   - nothing writes into a held file: sets are written in <build>.part/ and
-//     renamed, release programs are written as <name>.part and renamed over
-//     the old name (a new inode), so a link keeps the bytes it was made with;
+//   - nothing writes into a held file: set files are created with O_EXCL in
+//     a fresh <build>.part/ and the folder renamed, release programs are
+//     written as <name>.part and renamed over the old name (a new inode), so
+//     a link keeps the bytes it was made with. Mode bits are not lowered to
+//     make links read-only: the inode's mode is the release program's too,
+//     and the manifest names the mode the set's file must have;
 //   - eviction removes names only (os.RemoveAll), never the bytes another
 //     name still holds.
 

@@ -556,7 +556,9 @@ func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string,
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	// O_EXCL: a fetch only ever creates a new file in the fresh .part folder,
+	// so it can never write into a file that exists (a hard link, Dedupe).
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}

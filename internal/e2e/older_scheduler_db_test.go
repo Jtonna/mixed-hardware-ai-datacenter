@@ -86,6 +86,28 @@ const unguardedPlacingScript = `
           return plan([r], api = "chat", ready_timeout_s = 30)
 `
 
+// refusedForPlace: the answer is a scheduler's refusal of a script because
+// its fleet has no place, not some other failure that mentions the word.
+func refusedForPlace(status int, body string) bool {
+	return status == 503 && strings.Contains(body, "script refused") && strings.Contains(body, "struct has no .place attribute")
+}
+
+func TestRefusedForPlaceTakesNoOtherFailure(t *testing.T) {
+	const refusal = `{"error":{"code":503,"message":"script refused: profile toy-placing-unguarded: the script failed (runtime): profile.star:3:12: plan: struct has no .place attribute","reason":"script refused"}}`
+	if !refusedForPlace(503, refusal) {
+		t.Error("the refusal is not taken")
+	}
+	for body, status := range map[string]int{
+		refusal: 500,
+		`{"error":{"code":503,"message":"load failed: the placement on ps5-a did not become ready","reason":"load_failed"}}`:                          503,
+		`{"error":{"code":503,"message":"script refused: profile toy-placing-unguarded: fleet.place: no placement facts","reason":"script refused"}}`: 503,
+	} {
+		if refusedForPlace(status, body) {
+			t.Errorf("%d %s is taken as the refusal", status, body)
+		}
+	}
+}
+
 // importLlamaB1 imports the llama build b1 the clusters of this file run
 // (two fake programs and the package's library) into the store.
 func importLlamaB1(t *testing.T, store string, lib []byte) enginestore.Ref {
@@ -242,8 +264,8 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 		t.Fatalf("the older scheduler did not serve the script that tests for fleet.place: %d %s", status, body)
 	}
 	// an older build with fleet.place serves it; one without refuses it alone
-	if status, body := chat(oc, "toy-placing-unguarded"); status != 200 && !strings.Contains(body, "place") {
-		t.Fatalf("the older scheduler's answer to a script calling fleet.place without testing: %d %s; want a refusal that names place", status, body)
+	if status, body := chat(oc, "toy-placing-unguarded"); status != 200 && !refusedForPlace(status, body) {
+		t.Fatalf("the older scheduler's answer to a script calling fleet.place without testing: %d %s; want 200, or a 503 because fleet has no place", status, body)
 	}
 	if status, body := oc.get("/api/health"); status != 200 {
 		t.Fatalf("the older scheduler is not healthy after the fleet.place refusal: %d %s", status, body)

@@ -136,8 +136,11 @@ func (l *LocalLaunch) reapRoles() error {
 const hostPIDNamespace = "pid:[4026531836]"
 
 // ownPIDNamespace says whether this process runs in a PID namespace of
-// its own (pidNamespaceOwn on /proc); a test sets another.
-var ownPIDNamespace = func() (bool, error) { return pidNamespaceOwn("/proc") }
+// its own (pidNamespaceOwn on procRoot); a test sets another.
+var ownPIDNamespace = func() (bool, error) { return pidNamespaceOwn(procRoot) }
+
+// procRoot is the procfs mount ownPIDNamespace reads (a test sets a fake).
+var procRoot = "/proc"
 
 // pidNamespaceOwn reads the process tree under proc (a procfs mount). The
 // namespace is the scheduler's own (its container's) only when all three

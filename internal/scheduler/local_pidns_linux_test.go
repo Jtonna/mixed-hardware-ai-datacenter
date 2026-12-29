@@ -92,3 +92,13 @@ func TestPIDNamespaceOwn_ParentLoopEnds(t *testing.T) {
 		t.Fatalf("loop: own %v err %v", own, err)
 	}
 }
+
+// ownPIDNamespace reads the namespace through pidNamespaceOwn: a fake tree
+// of a nested host is not the scheduler's own.
+func TestOwnPIDNamespace_ReadsTheProcessTree(t *testing.T) {
+	defer func(r string) { procRoot = r }(procRoot)
+	procRoot = fakeProc{"pid:[4026532293]", 900, map[int]fakeProcess{1: {0, "0::/init.scope\n"}, 900: {1, "0::/docker/abc\n"}}}.write(t)
+	if own, err := ownPIDNamespace(); own || err == nil || !strings.Contains(err.Error(), "cgroup") {
+		t.Fatalf("own %v, err %v", own, err)
+	}
+}

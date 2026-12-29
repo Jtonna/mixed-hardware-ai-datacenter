@@ -559,8 +559,9 @@ func (c *schedCore) answerEntry(e *entry, err *Error) {
 }
 
 // pathRefusal is the answer for a llama profile whose model path the path
-// rule refuses (modelpath.Check), else nil. It is the profile's configuration,
-// not a failed load: every request gets it, as for an invalid script profile.
+// rule refuses (modelpath.Check), else nil: the 502 with the rule's text
+// that ConfigNeeds gives (deps.go). It is the profile's configuration, so
+// every request gets it and the profile is not backed off.
 func pathRefusal(p *core.Profile) *Error {
 	if p == nil || p.Kind != core.KindLlama {
 		return nil
@@ -569,16 +570,17 @@ func pathRefusal(p *core.Profile) *Error {
 	if err == nil {
 		return nil
 	}
-	return err503(ReasonScriptRefused, fmt.Sprintf("profile %s: %v", p.Name, err), queueRetryAfter)
+	return err502(fmt.Sprintf("model file of profile %q: %v", p.Name, err), nil)
 }
 
 // needFailed: the profile's need could not be determined (unreadable model
 // file). That is a load failure for the profile: 502 and backoff. A model
-// path the path rule refuses is answered by pathRefusal, with no backoff.
+// path the path rule refuses gets pathRefusal, with no backoff.
 func (c *schedCore) needFailed(e *entry, err error) {
 	if pr := pathRefusal(e.prof); pr != nil {
 		c.log.Warn("load refused by the model path rule", "profile", e.prof.Name, "message", pr.Message)
-		c.answerEntry(e, pr) // the refusal is recorded (history requestRefused)
+		c.occRefused(e, "refused: "+pr.Message) // occupied.go
+		c.answerEntry(e, pr)
 		return
 	}
 	c.occRefused(e, "refused: memory need unknown") // occupied.go

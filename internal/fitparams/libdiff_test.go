@@ -20,7 +20,7 @@ var parses llamalib.Calls[llamalib.ParseCall]
 const leastParses = 502
 
 func init() {
-	Recorder = func(stdout string, devices []string, modelBytes int64, p Projection, err error) {
+	recorder = func(stdout string, devices []string, modelBytes int64, p Projection, err error) {
 		parses.Add(llamalib.ParseKey(stdout, devices, modelBytes), llamalib.ParseCall{Stdout: stdout, Devices: devices, Bytes: modelBytes, P: p, Err: err})
 	}
 }

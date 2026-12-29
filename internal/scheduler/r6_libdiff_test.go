@@ -36,7 +36,7 @@ type shareCall struct {
 }
 
 func init() {
-	fitparams.Recorder = func(stdout string, devices []string, modelBytes int64, p fitparams.Projection, err error) {
+	fitParseSeen = func(stdout string, devices []string, modelBytes int64, p fitparams.Projection, err error) {
 		libParses.Add(llamalib.ParseKey(stdout, devices, modelBytes), llamalib.ParseCall{Stdout: stdout, Devices: devices, Bytes: modelBytes, P: p, Err: err})
 	}
 	sharesSeen = func(doc needstore.ProjectionDoc, terms []shareTerms, ckpt float64, cell int, out []projShare) {

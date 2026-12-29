@@ -1840,11 +1840,11 @@ def host_memory_raise_mib(prof, cl, ck, m):
 # dequant cell size) are inputs. The tests beside this folder check both
 # against the Go code over every call the Go tests make.
 
-FIT_SCHEMA = "potluck-fit/1"
-FIT_MAX_MIB = 1048576
-FIT_DUPLICATE_SHARE_PCT = 25
-FIT_HOST = "Host"
-CUDA_CONTEXT_MIB = 66
+_FIT_SCHEMA = "potluck-fit/1"
+_FIT_MAX_MIB = 1048576
+_FIT_DUPLICATE_SHARE_PCT = 25
+_FIT_HOST = "Host"
+_CUDA_CONTEXT_MIB = 66
 _FP_INT_LIMIT = 9223372036854775808
 
 _FP_FIGS = {"model": "int", "context": "int", "compute": "int", "output": "int", "self": "int", "scratch": "int"}
@@ -1853,7 +1853,7 @@ _FP_TOP = {"schema": "string", "unit": "string", "build": "dict", "devices": "li
 _FP_DEV = dict(_FP_FIGS, index = "int", name = "string", kind = "string", backend = "string", draft = "dict")
 _FP_HOSTF = dict(_FP_FIGS, name = "string", model_resident = "int", model_mapped_lazy = "int", draft = "dict")
 
-def fit_tolerance(file_mib):
+def _fit_tolerance(file_mib):
     """fitparams.Tolerance: 2% of the file, at least 128 MiB."""
     t = file_mib * 2 // 100
     if t < 128:
@@ -1910,17 +1910,17 @@ def _fp_text(out):
         v = []
         for s in fields[1:]:
             k = _fp_atoi(s)
-            if k == None or k < 0 or k > FIT_MAX_MIB:
-                return (None, "line %d %r: %r is not a whole number of MiB in 0..%d" % (n + 1, _fp_clip(line), s, FIT_MAX_MIB))
+            if k == None or k < 0 or k > _FIT_MAX_MIB:
+                return (None, "line %d %r: %r is not a whole number of MiB in 0..%d" % (n + 1, _fp_clip(line), s, _FIT_MAX_MIB))
             v.append(k)
         f = _fp_figs(v[0], v[1], v[2], 0, v[0] + v[1] + v[2], 0)
-        if fields[0] == FIT_HOST:
+        if fields[0] == _FIT_HOST:
             hosts += 1
             host = dict(f, resident_mib = 0, lazy_mib = 0, draft = None)
             continue
         devs.append(dict(f, name = fields[0], kind = "", backend = "", draft = None))
     if hosts != 1:
-        return (None, "expected exactly one %s line, found %d" % (FIT_HOST, hosts))
+        return (None, "expected exactly one %s line, found %d" % (_FIT_HOST, hosts))
     return ({"devices": devs, "host": host, "lazy_split": False, "build": "", "scratch_known": False,
              "n_ctx": 0, "flash_attn": False, "kv_quant": False}, "")
 
@@ -1966,8 +1966,8 @@ def _fp_types(o):
 def _fp_figure(what, name, v):
     if v == None:
         return (0, "%s: no %s figure" % (what, name))
-    if v < 0 or v > FIT_MAX_MIB:
-        return (0, "%s: %s %d is not a whole number of MiB in 0..%d" % (what, name, v, FIT_MAX_MIB))
+    if v < 0 or v > _FIT_MAX_MIB:
+        return (0, "%s: %s %d is not a whole number of MiB in 0..%d" % (what, name, v, _FIT_MAX_MIB))
     return (v, "")
 
 def _fp_figures(what, j):
@@ -2029,8 +2029,8 @@ def _fp_json(o):
     commit = b.get("commit")
     if schema == None:
         return (None, "the JSON output has no schema")
-    if schema != FIT_SCHEMA:
-        return (None, "the JSON output is schema %r, this build reads %r" % (_fp_clip(schema), FIT_SCHEMA))
+    if schema != _FIT_SCHEMA:
+        return (None, "the JSON output is schema %r, this build reads %r" % (_fp_clip(schema), _FIT_SCHEMA))
     if o.get("unit") != "MiB":
         return (None, "the JSON output's unit is not MiB")
     if commit == None or not _fp_commit(commit):
@@ -2039,7 +2039,7 @@ def _fp_json(o):
         return (None, "the JSON output has no devices")
     h = o.get("host")
     if h == None:
-        return (None, "the JSON output has no %s" % FIT_HOST)
+        return (None, "the JSON output has no %s" % _FIT_HOST)
     known = h.get("scratch") != None
     for d in o["devices"]:
         known = known or (d != None and d.get("scratch") != None)
@@ -2067,23 +2067,23 @@ def _fp_json(o):
             return (None, err)
         devs.append(dict(f, name = name, kind = d.get("kind") or "", backend = d.get("backend") or "", draft = dr))
     hn = h.get("name")
-    if hn != None and hn != FIT_HOST:
-        return (None, "the host entry is named %r, not %s" % (_fp_clip(hn), FIT_HOST))
-    resident, err = _fp_figure(FIT_HOST, "model_resident", h.get("model_resident"))
+    if hn != None and hn != _FIT_HOST:
+        return (None, "the host entry is named %r, not %s" % (_fp_clip(hn), _FIT_HOST))
+    resident, err = _fp_figure(_FIT_HOST, "model_resident", h.get("model_resident"))
     if err:
         return (None, err)
-    lazy, err = _fp_figure(FIT_HOST, "model_mapped_lazy", h.get("model_mapped_lazy"))
+    lazy, err = _fp_figure(_FIT_HOST, "model_mapped_lazy", h.get("model_mapped_lazy"))
     if err:
         return (None, err)
-    f, err = _fp_figures(FIT_HOST, h)
+    f, err = _fp_figures(_FIT_HOST, h)
     if err:
         return (None, err)
     if _fp_abs(f["model_mib"] - (resident + lazy)) > 2:
-        return (None, "%s: model %d MiB is not model_resident %d + model_mapped_lazy %d" % (FIT_HOST, f["model_mib"], resident, lazy))
-    dr, err = _fp_draft(FIT_HOST, h.get("draft"))
+        return (None, "%s: model %d MiB is not model_resident %d + model_mapped_lazy %d" % (_FIT_HOST, f["model_mib"], resident, lazy))
+    dr, err = _fp_draft(_FIT_HOST, h.get("draft"))
     if err:
         return (None, err)
-    err = _fp_self_agrees(FIT_HOST, f["self_mib"], [resident, f["context_mib"], f["compute_mib"], f["output_mib"]], dr)
+    err = _fp_self_agrees(_FIT_HOST, f["self_mib"], [resident, f["context_mib"], f["compute_mib"], f["output_mib"]], dr)
     if err:
         return (None, err)
     p["devices"] = devs
@@ -2117,8 +2117,8 @@ def fit_parse(out, devices, model_bytes):
     total = p["host"]["model_mib"]
     for d in p["devices"]:
         total += d["model_mib"]
-    tol = fit_tolerance(file_mib)
-    above = tol + file_mib * FIT_DUPLICATE_SHARE_PCT // 100
+    tol = _fit_tolerance(file_mib)
+    above = tol + file_mib * _FIT_DUPLICATE_SHARE_PCT // 100
     if total < file_mib - tol or total > file_mib + above:
         return (None, "the model buffers sum to %d MiB but the model file is %d MiB (outside -%d/+%d MiB)" % (total, file_mib, tol, above))
     return (p, "")
@@ -2176,9 +2176,9 @@ def projected_shares(proj, terms, ckpt_total_mib, dequant_cell_bytes):
                 s["runtime_mib"] = 0
                 s["runtime_src"] = "local_backend_default"
                 if d["backend"] == "CUDA":
-                    s["runtime_mib"] = CUDA_CONTEXT_MIB
+                    s["runtime_mib"] = _CUDA_CONTEXT_MIB
                     if dr != None:
-                        s["runtime_mib"] += CUDA_CONTEXT_MIB
+                        s["runtime_mib"] += _CUDA_CONTEXT_MIB
         if proj["lazy_split"]:
             s["self_mib"] = d["self_mib"]
         l = t.get("logged")

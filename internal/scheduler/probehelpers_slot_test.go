@@ -30,6 +30,8 @@ func holdSlot(t *testing.T) func() {
 
 func TestProbe_SlotWaitIsNotAKeptFailure_Background(t *testing.T) {
 	s, ph := asyncScheduler(t)
+	clk := newFakeClock()
+	s.opts.Clock = clk
 	ph.deps.ProbeTimeout = 200 * time.Millisecond
 	ctx := withProbeScope(context.Background(), "src")
 	req := script.ProbeRequest{Engine: "toy", Build: "p1", Tool: probeToolName(), Args: []string{"echo"}}
@@ -46,7 +48,13 @@ func TestProbe_SlotWaitIsNotAKeptFailure_Background(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no answer event")
 	}
+	s.wg.Wait()
 	release()
+	// held for one replan period (no hot loop), not for the failure backoff
+	if _, pending, err := h.ProbeAsync(ctx, req); err != nil || pending != asyncNotRun {
+		t.Fatalf("right after a slot wait: %q %v", pending, err)
+	}
+	clk.Advance(helperHoldFor)
 	// the tool's own limit back to a normal one: what follows is the run,
 	// which must not time out under -race on a loaded machine
 	ph.deps.ProbeTimeout = 20 * time.Second

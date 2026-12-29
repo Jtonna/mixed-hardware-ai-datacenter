@@ -38,7 +38,7 @@ type ProbeRequest struct {
 	// host's cache, else pending while the host runs it.
 	Wait bool
 	// MemoryMiB is the tool's memory cap the call asks for; 0: the host's
-	// default. The host bounds it by its own ceiling.
+	// cap. It may only lower the cap: the host refuses a larger one.
 	MemoryMiB int64
 }
 

@@ -162,6 +162,13 @@ func withProbeScope(ctx context.Context, src string) context.Context {
 	return context.WithValue(ctx, probeScopeKey{}, hex.EncodeToString(sum[:12]))
 }
 
+// withScopeOf marks ctx with scope as it is (probeScope returns it): a
+// background probe (probehelpers.go) keeps and finds its failures under the
+// asking profile and script text, never under a scope every profile shares.
+func withScopeOf(ctx context.Context, scope string) context.Context {
+	return context.WithValue(ctx, probeScopeKey{}, scope)
+}
+
 func probeScope(ctx context.Context) string {
 	s, _ := ctx.Value(probeScopeKey{}).(string)
 	return s
@@ -402,9 +409,9 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 	}
 	if werr != nil {
 		if msg := bytes.TrimSpace(stderr.b.Bytes()); len(msg) > 0 {
-			return nil, true, fmt.Errorf("tool %s: %v: %s", tool, werr, msg)
+			return nil, true, fmt.Errorf("tool %s: %w: %s", tool, werr, msg)
 		}
-		return nil, true, fmt.Errorf("tool %s: %v", tool, werr)
+		return nil, true, fmt.Errorf("tool %s: %w", tool, werr)
 	}
 	return stdout.b.Bytes(), true, nil
 }

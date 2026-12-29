@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ var safeLogFile = regexp.MustCompile(`^a/b/logs/(worker|host)-[a-z0-9._-]+-ln-1-
 // Log file names are built from a cleaned id and stay inside the log folder.
 func TestLogFileName_CleanedAndInsideTheLogFolder(t *testing.T) {
 	long := strings.Repeat("n", 300)
-	for _, name := range []string{"../../data/scheduler.db", "/etc/x", "a/b", "..", "", "a\x00b", "a\nb", long, "A B", "...", "Node-A"} {
+	for _, name := range []string{"../../x", "/x", "a/b", "..", "", "a\x00b", "a\nb", long, "A B", "...", "Node-A"} {
 		for _, host := range []bool{false, true} {
 			files := copyNamed(t, t.TempDir(), name, "02:00:00:00:00:01", host)
 			if len(files) != 1 || !safeLogFile.MatchString(files[0]) || strings.Contains(files[0], "..") {
@@ -110,5 +111,41 @@ func TestLogFilePath_RefusedOutsideTheLogFolder(t *testing.T) {
 	}
 	if p, ok := logFilePath(dir, "worker-n-ln-1.log"); !ok || p != filepath.Join(dir, "worker-n-ln-1.log") {
 		t.Fatalf("a plain name: %s %v", p, ok)
+	}
+}
+
+// The log file is opened 0600 and never through a link: a link planted in
+// the log folder is refused and logged, its target is not written, and the
+// launch goes on (its log is still read on and passed to a host).
+func TestLaunchLog_PrivateAndNoLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes and links")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("line\n")) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	var logs bytes.Buffer
+	p := &Pool{o: Options{LogDir: dir, HTTP: srv.Client()}, log: slog.New(slog.NewTextHandler(&logs, nil))}
+	l := &launch{p: p, id: "ln-1-2-3", name: "node-1", node: core.NodeID("02:00:00:00:00:01"), base: srv.URL}
+	p.copyLogFinal(context.Background(), l, true)
+	if fi, err := os.Stat(filepath.Join(dir, "worker-node-1-ln-1-2-3.log")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("log file: %v %v", fi, err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	os.WriteFile(target, []byte("kept\n"), 0o644)
+	var fed []byte
+	l2 := &launch{p: p, id: "ln-1-2-4", name: "node-1", node: core.NodeID("02:00:00:00:00:01"), base: srv.URL, feed: func(b []byte) { fed = append(fed, b...) }}
+	if err := os.Symlink(target, filepath.Join(dir, "host-node-1-ln-1-2-4.log")); err != nil {
+		t.Fatal(err)
+	}
+	p.copyLogFinal(context.Background(), l2, true)
+	if b, _ := os.ReadFile(target); string(b) != "kept\n" {
+		t.Fatalf("the link's target was written: %q", b)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "launch log file cannot be opened") {
+		t.Fatalf("no ERROR:\n%s", logs.String())
+	}
+	if string(fed) != "line\n" || l2.logOff != int64(len("line\n")) {
+		t.Fatalf("the launch's log stopped: fed %q, offset %d", fed, l2.logOff)
 	}
 }

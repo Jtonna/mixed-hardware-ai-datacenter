@@ -626,20 +626,7 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 		if l.feed != nil {
 			role = "host-"
 		}
-		path, ok := logFilePath(p.o.LogDir, role+logFileID(l.name, string(l.node))+"-"+l.id+".log")
-		if !ok {
-			p.log.Error("launch log file name is not inside the log folder; not written", "launch", l.id, "node", l.node, "dir", p.o.LogDir)
-			return
-		}
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return
-		}
-		if d := resp.Header.Get(agentproto.HeaderDroppedBytes); d != "" {
-			fmt.Fprintf(f, "[potluck: %s bytes of the launch log were dropped on the node]\n", d)
-		}
-		f.Write(data)
-		f.Close()
+		p.writeLaunchLog(l, role, resp.Header.Get(agentproto.HeaderDroppedBytes), data)
 	}
 	func() {
 		l.mu.Lock()
@@ -648,6 +635,27 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 			l.logOff = next
 		}
 	}()
+}
+
+// writeLaunchLog appends data to the launch's log file in LogDir, opened
+// 0600 and never through a link. A file that cannot be written is logged
+// and skipped: the launch goes on, and its log is still read on.
+func (p *Pool) writeLaunchLog(l *launch, role, dropped string, data []byte) {
+	path, ok := logFilePath(p.o.LogDir, role+logFileID(l.name, string(l.node))+"-"+l.id+".log")
+	if !ok {
+		p.log.Error("launch log file name is not inside the log folder; not written", "launch", l.id, "node", l.node, "dir", p.o.LogDir)
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|logNoFollow, 0o600)
+	if err != nil {
+		p.log.Error("launch log file cannot be opened; not written", "launch", l.id, "node", l.node, "file", path, "err", err)
+		return
+	}
+	defer f.Close()
+	if dropped != "" {
+		fmt.Fprintf(f, "[potluck: %s bytes of the launch log were dropped on the node]\n", dropped)
+	}
+	f.Write(data)
 }
 
 var _ scheduler.WorkerExitReader = (*Pool)(nil)

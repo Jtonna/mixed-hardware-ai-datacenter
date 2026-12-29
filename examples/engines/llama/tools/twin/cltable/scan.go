@@ -110,6 +110,9 @@ type reads struct {
 	bad   []string             // reads whose key is not known
 	uses  []string             // uses of the table that are not known
 	known map[syntax.Node]bool // the table's places (and names) accounted for
+	// plain and laid count a script's uses of CL as it is, and of
+	// cluster_settings(CL): engine_settings.llama laid over it.
+	plain, laid int
 }
 
 func newReads(f *funcs) *reads {
@@ -121,13 +124,23 @@ func newReads(f *funcs) *reads {
 func (r *reads) allow(e syntax.Expr) {
 	r.known[e] = true
 	switch x := e.(type) {
+	case *syntax.Ident:
+		if r.f.script && x.Name == "CL" {
+			r.plain++
+		}
 	case *syntax.ParenExpr:
 		r.allow(x.X)
 	case *syntax.BinaryExpr: // cl or {}
 		r.allow(x.X)
 	case *syntax.CallExpr: // _dict(cl), cluster_settings(CL)
-		if _, ok := x.Fn.(*syntax.Ident); ok && len(x.Args) == 1 {
-			r.allow(x.Args[0])
+		fn, ok := x.Fn.(*syntax.Ident)
+		if !ok || len(x.Args) != 1 {
+			return
+		}
+		was := r.plain
+		r.allow(x.Args[0])
+		if r.f.libName(fn.Name) == "cluster_settings" {
+			r.laid, r.plain = r.laid+r.plain-was, was
 		}
 	}
 }
@@ -324,31 +337,41 @@ func defsOf(name string, file *syntax.File) (map[string]*syntax.DefStmt, error) 
 	return out, nil
 }
 
+// scriptUse is what a script does with its CL table.
+type scriptUse struct {
+	keys []string // every key read off it (scriptKeys), sorted
+	// engine: the script runs on cluster_settings(CL), so
+	// engine_settings.llama counts over the table; else on CL as it is.
+	engine bool
+}
+
 // scriptKeys is every key read off the CL table by the script src and by
 // the llama library's code the script reaches: the library's top-level
 // statements, the functions the script loads from LibraryModule, and every
-// library function those name, to the end. Sorted. It fails on a read
+// library function those name, to the end. It fails on a read
 // whose key it cannot name (a computed key), on any use of the table that
 // is not a read it knows (another name for it, a copy, a loop over it, a
 // function that takes it as another parameter than cl, a keyword
 // argument), and on code of another module, so a key cannot be missed by
-// being spelled another way.
-func scriptKeys(src, lib string) ([]string, error) {
+// being spelled another way; and on a script that uses CL both as it is
+// and through cluster_settings, which runs on two tables.
+func scriptKeys(src, lib string) (scriptUse, error) {
+	var none scriptUse
 	lf, err := parse("llama.star", lib)
 	if err != nil {
-		return nil, fmt.Errorf("the library does not parse: %v", err)
+		return none, fmt.Errorf("the library does not parse: %v", err)
 	}
 	sf, err := parse("script.star", src)
 	if err != nil {
-		return nil, fmt.Errorf("the profile script does not parse: %v", err)
+		return none, fmt.Errorf("the profile script does not parse: %v", err)
 	}
 	ldefs, err := defsOf("the llama library", lf)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	sdefs, err := defsOf("the profile script", sf)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	inLib := &funcs{params: map[string]int{}}
 	for n, d := range ldefs {
@@ -371,7 +394,7 @@ func scriptKeys(src, lib string) ([]string, error) {
 		switch x := st.(type) {
 		case *syntax.DefStmt: // scanned when reached
 		case *syntax.LoadStmt:
-			return nil, fmt.Errorf("the llama library loads %s, which the twin tool does not read", x.ModuleName())
+			return none, fmt.Errorf("the llama library loads %s, which the twin tool does not read", x.ModuleName())
 		default:
 			top.scan(st, map[string][]string{})
 		}
@@ -388,7 +411,7 @@ func scriptKeys(src, lib string) ([]string, error) {
 			continue
 		}
 		if ld.ModuleName() != LibraryModule {
-			return nil, fmt.Errorf("the profile script loads %s, which the twin tool does not read", ld.ModuleName())
+			return none, fmt.Errorf("the profile script loads %s, which the twin tool does not read", ld.ModuleName())
 		}
 		for i, id := range ld.From {
 			todo = append(todo, id.Name)
@@ -428,16 +451,19 @@ func scriptKeys(src, lib string) ([]string, error) {
 	}
 	if len(uses) > 0 {
 		sort.Strings(uses)
-		return nil, fmt.Errorf("the profile script or the llama library code it reaches uses the CL table in a way the twin tool does not know (%s): it cannot tell which cluster settings are read there", strings.Join(uses, ", "))
+		return none, fmt.Errorf("the profile script or the llama library code it reaches uses the CL table in a way the twin tool does not know (%s): it cannot tell which cluster settings are read there", strings.Join(uses, ", "))
 	}
 	if len(bad) > 0 {
 		sort.Strings(bad)
-		return nil, fmt.Errorf("the profile script or the llama library code it reaches reads cl with a key that is not a string literal (%s): the twin tool cannot tell which cluster settings it uses", strings.Join(bad, ", "))
+		return none, fmt.Errorf("the profile script or the llama library code it reaches reads cl with a key that is not a string literal (%s): the twin tool cannot tell which cluster settings it uses", strings.Join(bad, ", "))
 	}
-	out := make([]string, 0, len(keys))
+	if script.plain > 0 && script.laid > 0 {
+		return none, fmt.Errorf("the profile script uses its CL table both as it is and through cluster_settings, which lays engine_settings.llama over it: the twin tool cannot tell which values it runs on")
+	}
+	out := scriptUse{engine: script.laid > 0}
 	for k := range keys {
-		out = append(out, k)
+		out.keys = append(out.keys, k)
 	}
-	sort.Strings(out)
+	sort.Strings(out.keys)
 	return out, nil
 }

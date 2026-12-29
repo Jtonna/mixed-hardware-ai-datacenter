@@ -99,3 +99,40 @@ func TestAnUnknownUseInTheScriptIsRefused(t *testing.T) {
 		t.Errorf("a renamed load: %v", err)
 	}
 }
+
+// M2: engine_settings.llama is laid over the table only by a script that
+// runs on cluster_settings(CL), as single.star does. split.star passes CL
+// on as it is, so an engine setting neither changes a split twin nor hides
+// that its table is not the settings. A script that does both is refused.
+func TestTheEngineSettingsCountOnlyWhereTheScriptReadsThem(t *testing.T) {
+	s := goSettings(t, live)
+	single, err := Write(profiles.Single, lib.Llama, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split, err := Write(profiles.Split, lib.Llama, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := map[string]any{"host_no_mmap": true}
+	for _, c := range []struct {
+		name, src string
+		settings  map[string]any
+		drifts    bool
+	}{
+		{"single, the engine's value is not the setting", single, s, true},
+		{"split, the engine's value is not the setting", split, s, false},
+		{"single, the setting moved to the engine's value", single, with(s, "host_no_mmap", true), false},
+		{"split, the setting moved to the engine's value", split, with(s, "host_no_mmap", true), true},
+	} {
+		d, err := Drift(c.src, lib.Llama, c.settings, engine)
+		if err != nil || (len(d) > 0) != c.drifts || (c.drifts && d[0].Key != "host_no_mmap") {
+			t.Errorf("%s: drift %+v (%v), want one: %v", c.name, d, err, c.drifts)
+		}
+	}
+	const at = "    cl = cluster_settings(CL)\n"
+	both := strings.Replace(profiles.Single, at, at+"    _ = _bare(CL)\n", 1) + "\ndef _bare(CL):\n    return CL.get(\"host_no_mmap\")\n"
+	if _, err := Write(both, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "both as it is and through cluster_settings") {
+		t.Errorf("a script that uses both: %v", err)
+	}
+}

@@ -126,12 +126,12 @@ func value(e syntax.Expr) (any, bool) {
 // Expected is the keys src's CL table must hold: the cl keys it and the
 // library code it reaches read (scriptKeys) that are cluster settings.
 func Expected(src, lib string, settings map[string]any) ([]string, error) {
-	keys, err := scriptKeys(src, lib)
+	use, err := scriptKeys(src, lib)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, k := range keys {
+	for _, k := range use.keys {
 		if _, ok := settings[k]; ok {
 			out = append(out, k)
 		}
@@ -142,12 +142,12 @@ func Expected(src, lib string, settings map[string]any) ([]string, error) {
 // check refuses a table that holds a key nothing reads or the settings do
 // not have, or lacks a cluster setting that is read.
 func check(src string, table []Entry, lib string, settings map[string]any) error {
-	keys, err := scriptKeys(src, lib)
+	use, err := scriptKeys(src, lib)
 	if err != nil {
 		return err
 	}
 	read := map[string]bool{}
-	for _, k := range keys {
+	for _, k := range use.keys {
 		read[k] = true
 	}
 	has := map[string]bool{}
@@ -160,7 +160,7 @@ func check(src string, table []Entry, lib string, settings map[string]any) error
 			return fmt.Errorf("setting %s is not in GET /api/config/settings", e.Key)
 		}
 	}
-	for _, k := range keys {
+	for _, k := range use.keys {
 		if _, ok := settings[k]; ok && !has[k] {
 			return fmt.Errorf("the profile script, or the llama library code it reaches, reads the cluster setting %s, and the script's CL table has no %s: a twin would run without it", k, k)
 		}
@@ -292,13 +292,21 @@ type Diff struct {
 // a value engine_settings.llama (engine) lays over the table that is not
 // the setting or not of the table's type, or a cluster setting the script
 // or the library code it reaches reads that the table lacks. The table a
-// twin runs on is its CL table with engine laid over it key by key, the
-// library's cluster_settings(CL) (llama.star). Nothing: what the twin runs
-// on is the settings.
+// twin runs on is, for a script that calls the library's
+// cluster_settings(CL) (single.star), its CL table with engine laid over it
+// key by key; for one that passes CL on (split.star), its CL table alone,
+// whatever engine says. Nothing: what the twin runs on is the settings.
 func Drift(src, lib string, settings, engine map[string]any) ([]Diff, error) {
 	table, err := Parse(src)
 	if err != nil {
 		return nil, err
+	}
+	use, err := scriptKeys(src, lib)
+	if err != nil {
+		return nil, err
+	}
+	if !use.engine {
+		engine = nil
 	}
 	out := []Diff{}
 	has := map[string]bool{}

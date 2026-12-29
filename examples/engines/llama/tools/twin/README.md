@@ -51,11 +51,13 @@ Each script has its CL table set to the settings in force
   `GET /api/engines` lists its library files but not their content. Build
   the tool and the engine package from the same commit.
 
-The table a twin runs on is its CL table with `engine_settings.llama`
-laid over it key by key (the library's `cluster_settings`). The tool
-reads the engine settings from the same export as the profiles, and
-compares that effective table with the settings, never the CL table
-alone:
+The table a `single.star` twin runs on is its CL table with
+`engine_settings.llama` laid over it key by key (the library's
+`cluster_settings`). A `split.star` twin runs on its CL table as it is:
+that script does not read the engine settings. The tool sees which of the
+two a script does, reads the engine settings from the same export as the
+profiles, and compares that effective table with the settings, never the
+CL table alone:
 - `make` refuses a twin when an engine setting lays another value, or a
   value of another type, over a key of its table;
 - the checks below report it as a difference: "engine_settings.llama sets

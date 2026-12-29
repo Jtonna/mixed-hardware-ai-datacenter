@@ -39,18 +39,20 @@ func TestSettingsAreReadAtTheExportsRevision(t *testing.T) {
 // the library refuses at load, fails plan.
 func TestTheEffectiveTableIsCompared(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		engine map[string]any
-		field  string // "": plan equal
+		name    string
+		cluster int
+		engine  map[string]any
+		field   string // "": plan equal
 	}{
-		{"the engine's reserve 0 over the cluster's 8", map[string]any{"fill_reserve_kib_per_token": 0}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
-		{"the engine's value is the cluster's", map[string]any{"fill_reserve_kib_per_token": 8}, ""},
-		{"an engine key the table lacks", map[string]any{"some_other_key": 1}, ""},
-		{"the wrong type", map[string]any{"fill_reserve_kib_per_token": "8"}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
+		{"the engine's reserve 0 over the cluster's 8", 8, map[string]any{"fill_reserve_kib_per_token": 0}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
+		{"the engine's reserve 8 over the cluster's 0", 0, map[string]any{"fill_reserve_kib_per_token": 8}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
+		{"the engine's value is the cluster's", 8, map[string]any{"fill_reserve_kib_per_token": 8}, ""},
+		{"an engine key the table lacks", 8, map[string]any{"some_other_key": 1}, ""},
+		{"the wrong type", 8, map[string]any{"fill_reserve_kib_per_token": "8"}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url := fleet(t)
-			f.settings["fill_reserve_kib_per_token"] = 8
+			f.settings["fill_reserve_kib_per_token"] = c.cluster
 			if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
 				t.Fatal(errs)
 			}
@@ -74,5 +76,21 @@ func TestTheEffectiveTableIsCompared(t *testing.T) {
 				t.Fatalf("make: exit %d %+v", code, mo.Profiles)
 			}
 		})
+	}
+}
+
+// M2, swap's recheck: a record made while the engine settings agreed does
+// not carry a twin over an engine setting laid over its table since, in
+// either direction.
+func TestSwapRechecksTheEffectiveTable(t *testing.T) {
+	for _, c := range []struct{ cluster, engine int }{{8, 0}, {0, 8}} {
+		f, url := fleet(t)
+		f.settings["fill_reserve_kib_per_token"] = c.cluster
+		rec := proven(t, f, url, operatorPass...)
+		f.engineSettings = map[string]map[string]any{"llama": {"fill_reserve_kib_per_token": c.engine}}
+		code, _, errs := tool(t, "swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply")
+		if code != 1 || !strings.Contains(errs, "script CL fill_reserve_kib_per_token (engine_settings.llama") || f.profiles["alpha--llama"] != nil {
+			t.Fatalf("cluster %d, engine %d: exit %d %s", c.cluster, c.engine, code, errs)
+		}
 	}
 }

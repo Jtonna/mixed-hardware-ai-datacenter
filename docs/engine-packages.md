@@ -171,6 +171,26 @@ What that gives:
 - An engine with the same name can be imported again later, and its first build becomes active.
 - If `.active.json` cannot be written (a disk error), the removal is still done: the answer is 200 with a `warning` saying so, the audit entry has `active_not_saved`, the scheduler logs it, and `engine rm` prints the warning. The file then still names the removed build, as it does after a crash between the folder's removal and the write. The store treats a choice that names a build neither listed nor on disk as no choice: an import of the engine makes its build active, and the next write of `.active.json` leaves such a choice out. A choice naming a folder that is on disk but failed its check is kept.
 
+**Why a removal is refused, for a tool.** Every 409 of `DELETE /api/engines/{engine}/{build}` that has reasons lists them three times: `reasons` (all of them, prose), `uses` (the uses, prose, as before) and `uses_detail`, one object per entry of `reasons`, in the same order, with the same text as `message`. A tool reads `kind` and the fields it names instead of matching the prose. The kinds are a fixed set; a new one is an API change and is added here.
+
+| `kind` | Fields besides `message` | Means |
+|---|---|---|
+| `active` | | The engine's active build, and the engine has another build to make active |
+| `instance` | `profile` | An instance of the profile runs on the build |
+| `queued_plan` | `profile` | A queued plan of the profile names the build |
+| `script_running` | `profile` | The profile's script is planning and may name any build; passes by itself (`Retry-After`) |
+| `pin` | `profile` | The profile's `engines` field pins this build |
+| `scheduler_unknown` | | The scheduler did not answer; passes by itself |
+| `node` | `node` | The node holds the build's set, or may (offline, no report yet, not back since the restart) |
+| `registered_engine` | | The engine is built in (last build only) |
+| `profile_pin` | `profile`, `stage` | The profile pins another build of the engine (last build only) |
+| `script_mention` | `profile`, `stage`, `line` | The profile's script names the engine; `line` is the first (last build only) |
+| `script_indirect` | `profile`, `stage`, `line` | The profile's script calls `engine()` with a name that is not a literal (last build only) |
+| `script_unreadable` | `profile`, `stage` | The profile's script does not parse (last build only) |
+| `library_mention` | `profile`, `stage`, `library`, `line` | A library file the profile loads names the engine; `library` is `@<engine>//<file> (build <build>)` (last build only) |
+| `library_indirect` | `profile`, `stage`, `library`, `line` | A library file the profile loads names an engine indirectly, or does not parse (last build only) |
+| `config_changed` | | The configuration changed while the last build was being removed; passes by itself |
+
 **Sets on nodes.** No node can still hold the set when the removal goes ahead: a node that reports it is a use.
 
 - A RAM-only node drops a set as soon as no launch uses it (EvictIdle), so an idle set there never blocks the removal.
@@ -296,7 +316,7 @@ Every route of the store, old and new. `observe`, `settings` and `agents` are th
 | POST | `/api/engines/{engine}/active` | settings | Body `{"build": "...", "comment": "..."}` makes the build active. Audited with the digests before and after. | 404 for an unknown build; 400 without `build`; 500 when the choice cannot be saved | `engine activate` |
 | POST | `/api/engines/import[?merge=platform][&comment=...]` | settings | Body: one package archive (tar or tar.gz). See [Import](#import). Never activates. Answers and audits the build's digests. | 403 with `engine_import` off; 409 for other content under an existing name, a merge that would change what a build holds, or a folder not as last read; 400 for an unsafe or invalid archive; 413, 408, 429, 507 (limits, deadlines, one at a time, disk reserve) | `engine import [--merge]` |
 | POST | `/api/engines/rescan` | settings | Reads the store's folder again; answers `packages`, `added`, `removed`, `problems`. | 403 with `engine_import` off | `engine rescan` |
-| DELETE | `/api/engines/{engine}/{build}` | settings | Removes a build, its stamp and its labels. Audited with the removed build's digests and labels. An engine's last build may go while active, when nothing uses the engine; the engine then leaves the store (`last_build`, `engine_removed`; [An engine's last build](#an-engines-last-build)). | 403 with `engine_import` off; 404 for an unknown build; 409 while it is active and the engine has another build, in use, pinned or held by a node (with `uses` and `reasons`) | `engine rm` |
+| DELETE | `/api/engines/{engine}/{build}` | settings | Removes a build, its stamp and its labels. Audited with the removed build's digests and labels. An engine's last build may go while active, when nothing uses the engine; the engine then leaves the store (`last_build`, `engine_removed`; [An engine's last build](#an-engines-last-build)). | 403 with `engine_import` off; 404 for an unknown build; 409 while it is active and the engine has another build, in use, pinned or held by a node (with `uses`, `reasons` and `uses_detail`: [kinds](#an-engines-last-build)) | `engine rm` |
 | GET | `/api/pool/engines/{engine}/{build}/manifest` | agents (no key) | Runtime, image and the platform files with sha256, size and mode. | 404 for an unknown build | (agents) |
 | GET | `/api/pool/engines/{engine}/{build}/files/{platform}/{path...}` | agents (no key) | One verified file. | 404 for an unknown platform or unlisted path; 409 for a file changed on disk | (agents) |
 

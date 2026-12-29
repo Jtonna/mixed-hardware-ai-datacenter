@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -536,5 +537,113 @@ func TestEngineDelete_LastBuildActiveNotSaved(t *testing.T) {
 	}
 	if a, ok := d.Active("gamma"); !ok || a.Build != "v1" {
 		t.Fatalf("the engine imported again is not active: %v %v", a, ok)
+	}
+}
+
+// A 409 of a removal lists its reasons twice (second-look S3): as prose
+// (reasons, uses) and as uses_detail, one entry per reason in the same
+// order, with a kind from a fixed set and the thing it names, so a tool
+// does not match message text.
+func TestEngineDelete_UsesDetail(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	var uses []scheduler.EngineUse
+	var holders []string
+	var schedErr error
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return uses, schedErr }
+		o.EngineHolders = func(string, string) []string { return holders }
+	})
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", b, st, m)
+		}
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	type detail struct {
+		Kind, Profile, Stage, Node, Library, Message string
+		Line                                         int
+	}
+	ask := func(build string) ([]string, []detail) {
+		t.Helper()
+		req, _ := http.NewRequest("DELETE", e.front.URL+"/api/engines/gamma/"+build, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Reasons []string `json:"reasons"`
+			Detail  []detail `json:"uses_detail"`
+		}
+		if err := json.Unmarshal([]byte(body(t, resp)), &m); err != nil || resp.StatusCode != 409 {
+			t.Fatalf("delete %s: %d %v", build, resp.StatusCode, err)
+		}
+		if len(m.Detail) != len(m.Reasons) {
+			t.Fatalf("uses_detail %v beside reasons %v", m.Detail, m.Reasons)
+		}
+		for i := range m.Detail {
+			if m.Detail[i].Message != m.Reasons[i] {
+				t.Fatalf("entry %d: %q beside the reason %q", i, m.Detail[i].Message, m.Reasons[i])
+			}
+		}
+		return m.Reasons, m.Detail
+	}
+	// the active build beside another: active first, then the uses
+	uses = []scheduler.EngineUse{
+		{Engine: "gamma", Build: "v1", Profile: "sd-a", What: "instance loaded"},
+		{Engine: "gamma", Build: "v1", Profile: "sd-q", What: "queued plan"},
+		{Engine: "gamma", Build: "v1", Profile: "sd-p", What: "pinned by its engines field"},
+		{Profile: "sd-b", What: "script running", Unknown: true},
+	}
+	holders = []string{"node n1 (holds the set)", "node n2 (offline since 2026-12-28T00:00:00Z; its last report lists the set)"}
+	_, got := ask("v1")
+	want := []detail{{Kind: "active"}, {Kind: "instance", Profile: "sd-a"}, {Kind: "queued_plan", Profile: "sd-q"}, {Kind: "pin", Profile: "sd-p"},
+		{Kind: "script_running", Profile: "sd-b"}, {Kind: "node", Node: "n1"}, {Kind: "node", Node: "n2"}}
+	if len(got) != len(want) {
+		t.Fatalf("uses_detail %+v", got)
+	}
+	for i, w := range want {
+		g := got[i]
+		g.Message = ""
+		if g != w {
+			t.Fatalf("entry %d: %+v, want %+v", i, got[i], w)
+		}
+	}
+	// the scheduler not answering
+	uses, holders, schedErr = nil, nil, errors.New("no answer")
+	if _, got := ask("v2"); len(got) != 1 || got[0].Kind != "scheduler_unknown" {
+		t.Fatalf("no answer: %+v", got)
+	}
+	schedErr = nil
+
+	// the engine's last build: the engine-level kinds
+	if st, m := e.cdo("DELETE", "/api/engines/gamma/v2", "", nil); st != 200 {
+		t.Fatalf("delete v2: %d %v", st, m)
+	}
+	for id, f := range map[string]map[string]any{
+		"pin-other": {"script": "def plan(req, fleet):\n    fail(\"x\")\n", "engines": map[string]string{"gamma": "v9"}},
+		"names":     {"script": "def plan(req, fleet):\n    e = engine(\"gamma\")\n    fail(\"x\")\n"},
+		"indirect":  {"script": "ROLE = \"gamma\"\ndef plan(req, fleet):\n    e = engine(ROLE)\n    fail(\"x\")\n", "stage": "test"},
+	} {
+		f["id"], f["kind"] = id, "script"
+		b, _ := json.Marshal(f)
+		if st, m := e.cdo("POST", "/api/config/profiles", string(b), nil); st != 201 {
+			t.Fatalf("create %s: %d %v", id, st, m)
+		}
+	}
+	_, got = ask("v1")
+	want = []detail{{Kind: "script_indirect", Profile: "indirect", Stage: "test", Line: 3}, {Kind: "script_mention", Profile: "names", Stage: "production", Line: 2},
+		{Kind: "profile_pin", Profile: "pin-other", Stage: "production"}}
+	if len(got) != len(want) {
+		t.Fatalf("uses_detail %+v", got)
+	}
+	for i, w := range want {
+		g := got[i]
+		g.Message = ""
+		if g != w {
+			t.Fatalf("entry %d: %+v, want %+v", i, got[i], w)
+		}
 	}
 }

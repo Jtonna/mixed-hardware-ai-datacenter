@@ -408,7 +408,8 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 			msg += "; it is also in use: " + strings.Join(uses, "; ")
 		}
 		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": msg, "type": "conflict"},
-			"uses": nonNil(uses), "reasons": append([]string{active}, uses...)})
+			"uses": nonNil(uses), "reasons": append([]string{active}, uses...),
+			"uses_detail": append([]engineUse{{Kind: useActive, Message: active}}, detail...)})
 		return
 	case errors.Is(err, enginestore.ErrStoreChanged):
 		apiErr(w, http.StatusConflict, "%v", err)
@@ -419,7 +420,8 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 			// a scheduler that did not answer): worth asking again soon.
 			w.Header().Set("Retry-After", engineDeleteRetryAfter)
 		}
-		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error(), "type": "conflict"}, "uses": uses, "reasons": uses})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error(), "type": "conflict"}, "uses": uses, "reasons": uses,
+			"uses_detail": detail})
 		return
 	case err != nil:
 		apiErr(w, http.StatusInternalServerError, "%v", err)

@@ -61,22 +61,28 @@ func TestReadingDevicesHostRefusalDoesNotSpin(t *testing.T) {
 }
 
 // Generic launches (a script's serving role) the agent refuses
-// reading_devices on every try are tried at most once per hold period.
+// reading_devices on every try are tried at most once per hold period. The
+// refusal stays armed for every launch, also for one tried again within the
+// same step; the count is checked at each launch, as such a retry would
+// otherwise never end the step.
 func TestReadingDevicesGenericRefusalDoesNotSpin(t *testing.T) {
 	h, _ := scriptHarness(t)
 	h.scripted("s", scriptOn("a", "chat", 4000, 500, "on_demand"))
-	arm := func() {
-		h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
+	start := h.clk.Now() // h.c.now is not set before the first step
+	h.genericRefuse = func() error {
+		held := int(h.c.now.Sub(start) / devicesReadHold) // hold periods run out so far
+		if n := len(h.generics); n > 1+held {
+			t.Fatalf("generic launch %d at %v (hold %v), want at most one per hold period", n, h.c.now.Sub(start), devicesReadHold)
+		}
+		return &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
 			Text: "the agent of a refused the launch of fake/b1: reading_devices: the agent is restarting for an update; try again in a moment"}
 	}
-	arm()
 	h.request("s")
-	start := h.c.now
 	for h.c.now.Before(start.Add(spinWindow)) {
-		if h.hostFail == nil {
-			arm()
-		}
 		h.advance(time.Millisecond)
+	}
+	if len(h.generics) < 2 {
+		t.Fatalf("%d generic launches over %v, want the refused launch tried again", len(h.generics), spinWindow)
 	}
 	passesPerHold(t, "generic launches", len(h.generics))
 }

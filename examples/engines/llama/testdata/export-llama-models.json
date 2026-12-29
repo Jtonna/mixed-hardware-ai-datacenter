@@ -1,0 +1,466 @@
+{
+ "source": "the 29 Dec 2026 configuration export (revision 1393): every kind llama profile, by model file; profile and machine names left out",
+ "models": [
+  {
+   "model": "Inkling-2-Mini-UD-IQ3_XXS.gguf",
+   "files": {
+    "Inkling-2-Mini-UD-IQ3_XXS.gguf": 12884914233
+   },
+   "sizes": "synthetic (no recorded size)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 163840,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "Inkling-2-Mini-UD-IQ4_XS.gguf",
+   "files": {
+    "Inkling-2-Mini-UD-IQ4_XS.gguf": 15733756512
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-Coder-Next-UD-IQ4_XS.gguf",
+   "files": {
+    "Qwen3-Coder-Next-UD-IQ4_XS.gguf": 38429272064
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-122B-A10B-UD-IQ3_S.gguf",
+   "files": {
+    "Qwen3.5-122B-A10B-UD-IQ3_S.gguf": 46556959936
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+   "files": {
+    "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf": 17730509792
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 1
+    },
+    {
+     "ctx": 65536,
+     "parallel": 1
+    },
+    {
+     "ctx": 65536,
+     "parallel": 1
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.8-27B-Q4_K_M.gguf",
+   "files": {
+    "Qwen3.8-27B-Q4_K_M.gguf": 17442399968
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 16384,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "files": {
+    "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": 20000000000,
+    "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": 16239364384
+   },
+   "sizes": "recorded total, synthetic split over the 2 shards",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "gemma-4-12b-it-Q4_K_M.gguf",
+   "files": {
+    "gemma-4-12b-it-Q4_K_M.gguf": 7121861440
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 2048,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 16384,
+     "parallel": 0
+    },
+    {
+     "ctx": 49152,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "gemma-4-26B-A4B-it-UD-IQ3_S.gguf",
+   "files": {
+    "gemma-4-26B-A4B-it-UD-IQ3_S.gguf": 11289671136
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+   "files": {
+    "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf": 14249047104
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf",
+   "files": {
+    "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf": 17287670048
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+   "files": {
+    "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf": 668788096
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 2304,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 2048,
+     "parallel": 0
+    }
+   ]
+  }
+ ]
+}

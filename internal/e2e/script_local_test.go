@@ -488,7 +488,10 @@ func TestScriptLocal_NoSwapWhileStarting(t *testing.T) {
 	// is TestLocalLaunch_PinnedBytes (internal/scheduler).
 	c.post("/api/unload", `{"model":"toy-b"}`)
 	c.waitFor("toy-b unloaded", 20*time.Second, func() bool { return len(c.runningModels()) == 0 })
-	if s, body, _ := c.do("DELETE", "/api/engines/toy/b1", ""); s != 409 || strings.Contains(body, "profile toy-b") || !strings.Contains(body, "holds the set") {
+	// and while the scheduler machine's allowlist pins it (release review
+	// M2: kind local_allowlist, naming the entry)
+	if s, body, _ := c.do("DELETE", "/api/engines/toy/b1", ""); s != 409 || strings.Contains(body, "profile toy-b") || !strings.Contains(body, "holds the set") ||
+		!strings.Contains(body, "the scheduler machine's allowlist (LLM_SCHEDULER_LOCAL_ENGINES) names it: toy/b1@sha256:") || !strings.Contains(body, `"kind":"local_allowlist"`) {
 		t.Fatalf("delete once unloaded: %d %s", s, body)
 	}
 }

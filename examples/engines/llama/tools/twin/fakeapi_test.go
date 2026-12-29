@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
@@ -285,4 +286,20 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// madeScript is single.star with its CL table at f's settings, as make
+// writes it.
+func madeScript(t *testing.T, f *fakeAPI) string {
+	t.Helper()
+	b, _ := json.Marshal(f.settings)
+	var s map[string]any
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	src, err := scriptWithCL(profiles.Single, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
 }

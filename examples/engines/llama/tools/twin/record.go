@@ -181,6 +181,8 @@ func compareOfTwin(co CompareOut, p string) error {
 		return fmt.Errorf("refused: --compare names no capture files and hashes (made by an older twin compare?): compare again")
 	case co.A.SHA256 == co.B.SHA256:
 		return fmt.Errorf("refused: --compare compared a capture file with itself (sha256 %s)", short(co.A.SHA256))
+	case !co.B.CLChecked:
+		return fmt.Errorf("refused: the twin's capture %s carries no check of its CL table against the settings (made by an older twin tool?): capture it again", co.B.File)
 	case !co.A.Checked || !co.B.Checked:
 		return fmt.Errorf("refused: a capture of the comparison was not checked against its loaded instance (A %v, B %v): read node files in while the profile is loaded", co.A.Checked, co.B.Checked)
 	}

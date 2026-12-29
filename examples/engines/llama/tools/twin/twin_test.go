@@ -249,7 +249,7 @@ func TestCaptureAndCompare(t *testing.T) {
 		t.Fatalf("exit %d, instances %v, calls %v: %s", code, f.insts, f.calls, errs)
 	}
 	// already loaded: captured as it is, left loaded
-	f.profiles["alpha--script"] = map[string]any{"kind": "script"}
+	f.profiles["alpha--script"] = map[string]any{"kind": "script", "script": madeScript(t, f)}
 	f.insts["alpha--script"] = f.instance("alpha--script", twinCmd)
 	code, _, errs = tool(t, "capture", "--api", url, "--profile", "alpha--script", "--out", cb)
 	if code != 0 || f.insts["alpha--script"] == nil {

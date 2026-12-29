@@ -52,7 +52,10 @@ type Capture struct {
 	// Bodies are the bodies of P and its twin when the capture was made:
 	// record takes it only while they are unchanged (bodies.go).
 	Bodies *BodyStamp `json:"bodies"`
-	Notes  []string   `json:"notes,omitempty"`
+	// CL is the captured script profile's CL table against the settings
+	// when the capture was made (cldrift.go); nil for a kind llama profile.
+	CL    *CLCheck `json:"cl_table,omitempty"`
+	Notes []string `json:"notes,omitempty"`
 }
 
 // CaptureRole is one role's command line, and from a node capture its
@@ -535,8 +538,11 @@ type CompareSide struct {
 	Profile string `json:"profile"`
 	Source  string `json:"source"`
 	Checked bool   `json:"checked_against_instance"`
-	File    string `json:"file,omitempty"`
-	SHA256  string `json:"sha256,omitempty"`
+	// CLChecked: the capture carries a check of a script profile's CL
+	// table against the settings (cldrift.go).
+	CLChecked bool   `json:"cl_table_checked"`
+	File      string `json:"file,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // compareSides fills A and B from the capture files read.
@@ -571,7 +577,8 @@ func fileSHA256(file string) (string, error) {
 // file and the program's folder excepted.
 func compareCaptures(a, b *Capture) CompareOut {
 	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{},
-		A: CompareSide{Profile: a.Profile, Source: a.Source, Checked: a.Checked}, B: CompareSide{Profile: b.Profile, Source: b.Source, Checked: b.Checked}}
+		A: CompareSide{Profile: a.Profile, Source: a.Source, Checked: a.Checked, CLChecked: a.CL != nil},
+		B: CompareSide{Profile: b.Profile, Source: b.Source, Checked: b.Checked, CLChecked: b.CL != nil}}
 	diff := func(f string, x ...any) { out.Differences = append(out.Differences, fmt.Sprintf(f, x...)) }
 	out.Argv, out.Program, out.Env, out.Programs = "equal", "equal", "equal", "equal"
 	if a.Source != b.Source {
@@ -650,6 +657,7 @@ func compareCaptures(a, b *Capture) CompareOut {
 			diff("%s: model files %v vs %v", name, ra.Files, rb.Files)
 		}
 	}
+	clCompare(a, b, diff)
 	for _, g := range append(slices.Clone(a.NotExposed), b.NotExposed...) {
 		if !slices.Contains(out.NotExposed, g) {
 			out.NotExposed = append(out.NotExposed, g)

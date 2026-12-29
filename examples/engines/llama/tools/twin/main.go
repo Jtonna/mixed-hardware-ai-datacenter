@@ -276,6 +276,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 				capt, err = captureFromNodes(profileF, nodeFiles, now())
 			}
 			if err == nil {
+				capt.CL, err = clCheckNow(ctx, c, profileF)
+			}
+			if err == nil {
 				capt.Bodies = bodies
 				var st map[string]any
 				if st, err = c.Status(ctx); err == nil {
@@ -293,6 +296,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 					var err error
 					if capt, err = captureFrom(profileF, in, now()); err == nil {
 						capt.Bodies = bodies
+						capt.CL, err = clCheckNow(ctx, c, profileF)
 					}
 					return err
 				})

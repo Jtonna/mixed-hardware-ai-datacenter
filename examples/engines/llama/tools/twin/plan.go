@@ -161,12 +161,17 @@ type PlanOut struct {
 	Equal    bool          `json:"equal"`
 }
 
-// Plans compares each profile's plan with its twin's. After a swap (P is
+// Plans compares each profile's plan with its twin's, and the twin's CL
+// table with the settings now (a setting changed since make). After a swap (P is
 // kind script and P--llama holds the old body) it compares P--llama's Go
 // plan with P's: the drift check, since Go's figures may move on (a higher
 // learned need, a settings change) while the twin's stay as made.
 func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 	ex, err := c.Export(ctx)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := c.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +191,10 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 		}
 		pc := comparePlans(n, gp, tp, obj(ex.Profiles[twinName]["options"]))
 		pc.Go, pc.Twin = goName, twinName
+		// the twin's CL table against the settings now (cldrift.go)
+		pc.Compared++
+		pc.Differences = append(pc.Differences, clPlanDiffs(ex.Profiles[twinName], settings)...)
+		pc.Equal = len(pc.Differences) == 0
 		pc.Bodies = &BodyStamp{Revision: ex.Revision, Profile: n, ProfileSHA256: bodyHash(ex.Profiles[goName]), TwinSHA256: bodyHash(ex.Profiles[twinName])}
 		out.Equal = out.Equal && pc.Equal
 		out.Profiles = append(out.Profiles, pc)

@@ -189,7 +189,11 @@ func (s *Server) agentProgram(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		want = 0
 	}
-	if err := r.Context().Err(); err != nil || cw.n != want {
+	// Only an answer that carries the file (200, or 206 for a range) can end
+	// early; a 304, a 416 or another answer without the file is complete as
+	// sent, and its status says what it was.
+	carries := cw.status() == http.StatusOK || cw.status() == http.StatusPartialContent
+	if err := r.Context().Err(); err != nil || (carries && cw.n != want) {
 		if err != nil {
 			end = append(end, "err", err.Error())
 		}

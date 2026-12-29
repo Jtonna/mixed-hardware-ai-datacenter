@@ -51,11 +51,10 @@ func TestPlaceArguments(t *testing.T) {
 			PlaceRequest{NeedMiB: 1000, Nodes: []string{"console", "n1", "gone"}, Evict: true}},
 		{`fleet.place({1: 900, 3: 1200})`, PlaceRequest{NeedMiB: 1200, ByCount: []int64{0, 900, 900, 1200}, Evict: true}},
 		{`fleet.place({2: 700, 4: 800})`, PlaceRequest{NeedMiB: 800, ByCount: []int64{0, 700, 700, 700, 800}, Evict: true}},
-		{`fleet.place(1000, count = 2)`, PlaceRequest{NeedMiB: 1000, MinNodes: 2, MaxNodes: 2, Evict: true}},
-		{`fleet.place(1000, min_nodes = 2, max_nodes = 3, tiers = ["shared", "gpu"])`,
-			PlaceRequest{NeedMiB: 1000, MinNodes: 2, MaxNodes: 3, Tiers: []string{"gpu", "shared"}, Evict: true}},
-		{`fleet.place(1000, tiers = "gpu", exclude = ["big", fleet.node("mid")], prefer = ["n3"])`,
-			PlaceRequest{NeedMiB: 1000, Tiers: []string{"gpu"}, Exclude: []string{"n1", "n2"}, Prefer: []string{"n3"}, Evict: true}},
+		{`fleet.place(1000, max_nodes = 2)`, PlaceRequest{NeedMiB: 1000, MaxNodes: 2, Evict: true}},
+		{`fleet.place(1000, max_nodes = 3, tiers = ["shared", "gpu"])`,
+			PlaceRequest{NeedMiB: 1000, MaxNodes: 3, Tiers: []string{"gpu", "shared"}, Evict: true}},
+		{`fleet.place(1000, tiers = "gpu")`, PlaceRequest{NeedMiB: 1000, Tiers: []string{"gpu"}, Evict: true}},
 		{`fleet.place(1000, prefer_last_loaded = files.path("models/qwen.gguf"))`, PlaceRequest{NeedMiB: 1000, PreferLastLoaded: "models/qwen.gguf", Evict: true}},
 		{`fleet.place(1000, prefer_last_loaded = "models/qwen.gguf")`, PlaceRequest{NeedMiB: 1000, PreferLastLoaded: "models/qwen.gguf", Evict: true}},
 	}
@@ -103,33 +102,31 @@ func TestPlaceResultFrozen(t *testing.T) {
 
 func TestPlaceRefusedArguments(t *testing.T) {
 	cases := map[string]string{
-		`fleet.place()`:                                     "missing argument for need_mib",
-		`fleet.place(-1)`:                                   "need_mib must not be negative",
-		`fleet.place("1")`:                                  "need_mib",
-		`fleet.place(1, margin_permille = -5)`:              "margin_permille must not be negative",
-		`fleet.place(1, nodes = [])`:                        "nodes is empty",
-		`fleet.place(1, nodes = "big")`:                     "nodes must be a list",
-		`fleet.place(1, nodes = [1])`:                       "nodes[0] must be a node or a node name",
-		`fleet.place({})`:                                   "need_mib is an empty table",
-		`fleet.place({0: 5})`:                               "need_mib keys are node counts 1 to 64",
-		`fleet.place({"2": 5})`:                             "need_mib keys are node counts",
-		`fleet.place({2: -5})`:                              "need_mib[2] must not be negative",
-		`fleet.place(1, split = [1])`:                       "unexpected keyword argument",
-		`fleet.place(1, nodes = ["big"], count = 1)`:        "nodes= forces the placement",
-		`fleet.place(1, nodes = ["big"], exclude = ["n2"])`: "nodes= forces the placement",
-		`fleet.place(1, count = 2, max_nodes = 3)`:          "count sets both bounds",
-		`fleet.place(1, min_nodes = 3, max_nodes = 2)`:      "min_nodes 3 is above max_nodes 2",
-		`fleet.place(1, tiers = [1])`:                       "tiers must be a string or a list of strings",
-		`fleet.place(1, exclude = ["nope"])`:                `no node "nope"`,
-		`fleet.place(1, exclude = ["console"])`:             "ambiguous",
-		`fleet.place(1, prefer_last_loaded = 3)`:            "prefer_last_loaded must be a file",
-		`fleet.place(1, prefer = ["nope"])`:                 `no node "nope"`,
-		`fleet.place(1, frobnicate = 1)`:                    "unexpected keyword argument",
+		`fleet.place()`:                                  "missing argument for need_mib",
+		`fleet.place(-1)`:                                "need_mib must not be negative",
+		`fleet.place("1")`:                               "need_mib",
+		`fleet.place(1, margin_permille = -5)`:           "margin_permille must not be negative",
+		`fleet.place(1, nodes = [])`:                     "nodes is empty",
+		`fleet.place(1, nodes = "big")`:                  "nodes must be a list",
+		`fleet.place(1, nodes = [1])`:                    "nodes[0] must be a node or a node name",
+		`fleet.place({})`:                                "need_mib is an empty table",
+		`fleet.place({0: 5})`:                            "need_mib keys are node counts 1 to 64",
+		`fleet.place({"2": 5})`:                          "need_mib keys are node counts",
+		`fleet.place({2: -5})`:                           "need_mib[2] must not be negative",
+		`fleet.place(1, split = [1])`:                    "unexpected keyword argument",
+		`fleet.place(1, nodes = ["big"], max_nodes = 1)`: "nodes= forces the placement",
+		// cut before the first release (review S6): no caller needs them
+		`fleet.place(1, count = 2)`:              "unexpected keyword argument",
+		`fleet.place(1, min_nodes = 2)`:          "unexpected keyword argument",
+		`fleet.place(1, exclude = ["n2"])`:       "unexpected keyword argument",
+		`fleet.place(1, prefer = ["n3"])`:        "unexpected keyword argument",
+		`fleet.place(1, tiers = [1])`:            "tiers must be a string or a list of strings",
+		`fleet.place(1, prefer_last_loaded = 3)`: "prefer_last_loaded must be a file",
+		`fleet.place(1, frobnicate = 1)`:         "unexpected keyword argument",
 		// M6: nothing passed is silently ignored
 		`fleet.place(12000, per_node_mib = 5000)`:                                "per_node_mib is for an estimate",
 		`fleet.place(1, nodes = ["big"], reserve_mib = 5)`:                       "reserve_mib is for an automatic one",
 		`fleet.place(1, nodes = ["big"], per_node_mib = 5, margin_permille = 0)`: "per_node_mib is for an automatic one",
-		`fleet.place(1, nodes = ["big"], prefer = ["big"])`:                      "prefer is for an automatic one",
 		`fleet.place(1, nodes = ["big"], prefer_last_loaded = "m.bin")`:          "prefer_last_loaded is for an automatic one",
 		// M1: figures are bounded, so nothing the placer forms can wrap
 		`fleet.place(4 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024, margin_permille = 1000)`: "need_mib must be 0 to 4294967296 MiB",
@@ -139,8 +136,8 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place(1, per_node_mib = 4294967297)`:                                        "per_node_mib must be 0 to",
 		`fleet.place(1, reserve_mib = 4294967297)`:                                         "reserve_mib must be 0 to",
 		`fleet.place(1, min_share_mib = 4294967297)`:                                       "min_share_mib must be 0 to",
-		`fleet.place(1, count = 9)`:                                                        "count, min_nodes and max_nodes must be 0 to 8",
-		`fleet.place(1, max_nodes = 1000000)`:                                              "count, min_nodes and max_nodes must be 0 to 8",
+		`fleet.place(1, max_nodes = 9)`:                                                    "max_nodes must be 0 to 8",
+		`fleet.place(1, max_nodes = 1000000)`:                                              "max_nodes must be 0 to 8",
 	}
 	for call, sub := range cases {
 		h := newPlaceHost()
@@ -171,7 +168,7 @@ func TestPlaceDeterministic(t *testing.T) {
 	var first string
 	for i := 0; i < 5; i++ {
 		h := newPlaceHost()
-		_, err := Run(context.Background(), reportPlace(`fleet.place(20000, count = 2)`), Request{Profile: "p", Model: "m"}, h, Limits{})
+		_, err := Run(context.Background(), reportPlace(`fleet.place(20000, max_nodes = 2)`), Request{Profile: "p", Model: "m"}, h, Limits{})
 		e := wantErr(t, err, KindFail, "")
 		if i == 0 {
 			first = e.Msg

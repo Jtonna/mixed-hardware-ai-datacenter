@@ -229,10 +229,10 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    | `per_node_mib` | What running on a node costs besides its share of an estimated need. It is taken off each chosen node's budget. It is refused on a measured need, which already contains it. |
    | `reserve_mib` | Kept free on each chosen node besides its share, for growth while the load runs. |
    | `min_share_mib` | A node whose share would be smaller is not used. |
-   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `per_node_mib`, `reserve_mib` and the prefer arguments are refused with it. |
-   | `count`, `min_nodes`, `max_nodes`, `tiers`, `exclude` | Bound an automatic placement. Nothing is bounded when they are left out. |
+   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `per_node_mib`, `reserve_mib`, `max_nodes` and `prefer_last_loaded` are refused with it. |
+   | `max_nodes`, `tiers` | Bound an automatic placement. Nothing is bounded when they are left out. |
    | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow, and only when the free nodes give no placement (a placement on free nodes is taken even at a worse tier). Their profiles are listed in `victims`. `victims` is an answer only: what the plan evicts is decided when it is evaluated, as for any script plan. |
-   | `prefer_last_loaded`, `prefer` | Among nodes the scheduler counts as equal, these come first: nodes whose last ready load read this catalog file (likely still cached), then the listed nodes. |
+   | `prefer_last_loaded` | Among nodes the scheduler counts as equal, those whose last ready load read this catalog file (likely still cached) come first. |
 
    - Limits: an automatic placement takes at most 8 nodes (`max_nodes` above 8 is refused; 8 when it is left out), a run makes at most 64 calls, and a search that runs into the script's time limit ends the run as a timeout.
    - The scheduler's own machine is never one of the nodes, and neither is a node the script does not see in `fleet.nodes`.

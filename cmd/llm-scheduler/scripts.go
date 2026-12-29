@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -190,7 +191,11 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		l.Off = "the scheduler does not run as root, so it cannot run roles as their own user (" + scheduler.EnvLocalUID + ")"
 		return l
 	}
-	if err := l.Prepare(); err != nil {
+	if err := l.Prepare(); errors.Is(err, scheduler.ErrNoOwnPIDNamespace) {
+		log.Error("local launches are off: "+err.Error(), "env", scheduler.EnvLocalEngines)
+		l.Off = err.Error()
+		return l
+	} else if err != nil {
 		log.Error("the key folder for roles on this machine is not usable; local launches are off", "dir", keyDir, "err", err)
 		l.Off = "the key folder for roles there is not usable"
 	}

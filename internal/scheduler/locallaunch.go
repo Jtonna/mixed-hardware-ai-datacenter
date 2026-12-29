@@ -128,12 +128,23 @@ type LocalLaunch struct {
 
 	dropped []LocalStatusEntry // KeepMatching's, for the status
 	closed  bool               // Shutdown has run: no role starts (guarded by localLive.mu)
+	// prepared: Prepare passed its PID namespace check with RunAs, so the
+	// roles' uid may be reaped (at start, after the last role, at exit).
+	// Without it nothing is ever killed by uid.
+	prepared bool
 }
+
+// ErrNoOwnPIDNamespace: the scheduler runs in the host's PID namespace,
+// where the roles' uid may be someone else's; local launches are off and
+// nothing is killed by uid.
+var ErrNoOwnPIDNamespace = errors.New("the scheduler does not run in a PID namespace of its own (a container), so the roles' user could be another program's: local launches need one")
 
 // Shutdown ends local launches at the scheduler's exit, on every exit
 // path (a clean stop, a signal, the fatal path): no role starts afterwards,
-// and every process of the roles' user is killed and waited for, as the
-// reap does. That is each role's process group and whatever left it (a
+// and, when local launches were on here (Prepare passed: an allowlist and
+// a PID namespace of the scheduler's own), every process of the roles'
+// user is killed and waited for, as the reap does; otherwise nothing is
+// killed. That is each role's process group and whatever left it (a
 // descendant in a new session, a double fork): kill(-1) as that uid
 // reaches all its processes in one pass, and a role cannot fork past it.
 // A role whose helper has not dropped to the uid yet is not reached; its
@@ -293,6 +304,14 @@ func (l *LocalLaunch) KeepMatching() []string {
 func (l *LocalLaunch) Prepare() error {
 	if l.KeyDir == "" {
 		return errors.New("no key folder")
+	}
+	if l.RunAs != nil {
+		// the reaps kill every process of the roles' uid: only where that
+		// uid can be no one else's, a PID namespace of the scheduler's own
+		if own, err := ownPIDNamespace(); !own {
+			return fmt.Errorf("%w (%v)", ErrNoOwnPIDNamespace, err)
+		}
+		l.prepared = true
 	}
 	if err := os.MkdirAll(l.KeyDir, 0o700); err != nil {
 		return err

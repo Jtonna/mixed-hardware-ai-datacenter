@@ -5,6 +5,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -111,7 +112,7 @@ func (l *LocalLaunch) startRunAs() *instance.Credential { return nil }
 // when the last running role has ended, so nothing a role left behind (a
 // process that left its group) outlives it.
 func (l *LocalLaunch) reapRoles() error {
-	if l.RunAs == nil {
+	if l.RunAs == nil || !l.prepared { // launches never on here: the uid is not ours to clear
 		return nil
 	}
 	uid := int(l.RunAs.UID)
@@ -128,6 +129,23 @@ func (l *LocalLaunch) reapRoles() error {
 		return fmt.Errorf("processes of uid %d are left after the reap: %s", uid, describeProcs(left))
 	}
 	return nil
+}
+
+// hostPIDNamespace is the link text of the kernel's initial PID namespace
+// (PROC_PID_INIT_INO).
+const hostPIDNamespace = "pid:[4026531836]"
+
+// ownPIDNamespace says whether this process runs in a PID namespace other
+// than the host's (a container's); a test sets another.
+var ownPIDNamespace = func() (bool, error) {
+	ns, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		return false, err
+	}
+	if ns == hostPIDNamespace {
+		return false, errors.New("its PID namespace is the host's, " + ns)
+	}
+	return true, nil
 }
 
 // A role's CPU bound (hardening S3). The scheduler's container mounts its

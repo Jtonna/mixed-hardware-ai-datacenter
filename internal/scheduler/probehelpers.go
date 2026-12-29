@@ -179,6 +179,7 @@ type asyncProbes struct {
 	order   []string // least recently used first
 	running map[string]bool
 	held    map[string]heldWhy
+	blocked map[string]string // key: why its tool could not run at the last look (blockedNow)
 }
 
 type heldWhy struct {
@@ -187,7 +188,7 @@ type heldWhy struct {
 }
 
 func newAsyncProbes() *asyncProbes {
-	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}}
+	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}, blocked: map[string]string{}}
 }
 
 func (a *asyncProbes) get(key string) ([]byte, bool) {
@@ -268,6 +269,24 @@ func (a *asyncProbes) heldReason(key string, now time.Time) string {
 // hold; "" when there is none.
 func (a *asyncProbes) lastReason(key string, now time.Time) string {
 	return a.heldReason(key, now.Add(-heldKeep))
+}
+
+// blockedAnew keeps why key's tool could not run ("": it could) and says
+// whether that is another answer than at the last look.
+func (a *asyncProbes) blockedAnew(key, why string) bool {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	if a.blocked[key] == why {
+		return false
+	}
+	delete(a.blocked, key)
+	if why != "" {
+		if len(a.blocked) >= helperLoggedMax {
+			clear(a.blocked)
+		}
+		a.blocked[key] = why
+	}
+	return true
 }
 
 // started drops key's held reason: its job runs.
@@ -468,7 +487,8 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	}
 	// what can be known here is checked before any helper starts or any
 	// background run is made (review M2): the script gets the error now
-	if _, err := ph.preflight(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB); err != nil {
+	prep, err := ph.preflight(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB)
+	if err != nil {
 		return nil, "", err
 	}
 	if len(req.Helpers) == 0 {
@@ -515,6 +535,19 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	}
 	if !h.mayStart {
 		return nil, "a request for the profile starts its helpers first; a plan never starts them", nil
+	}
+	// no helper starts for a tool that could not run now: the request waits,
+	// and its next run (scriptReplan) looks again
+	why, detail, err := ph.blockedNow(ctx, prep)
+	if err != nil {
+		return nil, "", fmt.Errorf("tool %s: %v", req.Tool, err)
+	}
+	if s.async.blockedAnew(key, why) && detail != nil && s.opts.Logger != nil {
+		s.opts.Logger.Warn("probe with helpers not started: the tool cannot run now", "profile", h.profile, "tool", req.Tool, "engine", req.Engine, "build", req.Build,
+			"key", shortBuild(key), "reason", why, "err", detail)
+	}
+	if why != "" {
+		return nil, "its helpers are not started: " + why, nil
 	}
 	if !s.async.begin(key) {
 		return nil, "its helpers run now", nil

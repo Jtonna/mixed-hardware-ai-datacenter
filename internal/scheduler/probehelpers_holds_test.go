@@ -31,7 +31,6 @@ func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
 	helperSlotWait = 50 * time.Millisecond
 	fl := &fakeHelperLauncher{res: WorkerResult{Addrs: map[core.NodeID]string{"a": "192.0.2.1:50100"}}}
 	s.opts.Workers = slowStop{fl, clk}
-	defer holdSlot(t)()
 	ctx := withProbeScope(context.Background(), "src")
 	run := runHost{s: s, nodes: factsA(), mayStart: true, profile: "p"}
 	req := helperReq("a")
@@ -50,7 +49,9 @@ func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
 		if len(h.helperRuns) != try {
 			t.Fatalf("try %d not admitted: %s", try, h.lastHeld())
 		}
+		release := holdSlot(t) // taken between the ask and the tool
 		ev := s.runHelperJob(ctx, effHelperRun{job: 7, key: w.key, scope: w.scope, req: req, spec: helperJobSpec()})
+		release()
 		if ev.step != helperStepNotRun {
 			t.Fatalf("step %q, %v", ev.step, ev.err)
 		}

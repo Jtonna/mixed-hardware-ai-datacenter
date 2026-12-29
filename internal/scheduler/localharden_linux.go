@@ -135,17 +135,86 @@ func (l *LocalLaunch) reapRoles() error {
 // (PROC_PID_INIT_INO).
 const hostPIDNamespace = "pid:[4026531836]"
 
-// ownPIDNamespace says whether this process runs in a PID namespace other
-// than the host's (a container's); a test sets another.
-var ownPIDNamespace = func() (bool, error) {
-	ns, err := os.Readlink("/proc/self/ns/pid")
+// ownPIDNamespace says whether this process runs in a PID namespace of
+// its own (pidNamespaceOwn on /proc); a test sets another.
+var ownPIDNamespace = func() (bool, error) { return pidNamespaceOwn("/proc") }
+
+// pidNamespaceOwn reads the process tree under proc (a procfs mount). The
+// namespace is the scheduler's own (its container's) only when all three
+// hold; anything that cannot be read counts as not:
+//   - it is not the kernel's initial PID namespace;
+//   - PID 1 of it is in the scheduler's cgroup: /proc/1/cgroup and
+//     /proc/self/cgroup have the same whole content, every line (cgroup v1
+//     has one per controller hierarchy; one differing controller is
+//     enough to tell another cgroup). A container's processes all share
+//     its cgroup, so its init does. The init of a host, of a VM under a
+//     nested host (--pid=host there gives a non-initial namespace) or of
+//     another container (pid: service:<other>) is in another cgroup; in a
+//     private cgroup namespace it reads as a path above the root ("/.."),
+//     so equal texts mean the same cgroup there too;
+//   - the scheduler is PID 1 or descends from it (its parent chain reaches
+//     1): a process entered into the namespace from outside (setns, an
+//     exec into a container) has parent 0.
+//
+// Not detected: another container that joins the scheduler's namespace
+// (pid: service:<scheduler>); its processes are not under PID 1's cgroup
+// but nothing here lists them.
+func pidNamespaceOwn(proc string) (bool, error) {
+	ns, err := os.Readlink(proc + "/self/ns/pid")
 	if err != nil {
 		return false, err
 	}
 	if ns == hostPIDNamespace {
 		return false, errors.New("its PID namespace is the host's, " + ns)
 	}
+	self, err := os.ReadFile(proc + "/self/cgroup")
+	if err != nil {
+		return false, fmt.Errorf("its own cgroup cannot be read: %v", err)
+	}
+	pid1, err := os.ReadFile(proc + "/1/cgroup")
+	if err != nil {
+		return false, fmt.Errorf("the cgroup of PID 1 cannot be read: %v", err)
+	}
+	if string(self) != string(pid1) {
+		return false, fmt.Errorf("PID 1 of its PID namespace (%s) is in another cgroup, so the namespace is shared with another container or a host", ns)
+	}
+	pid, ppid, err := procParent(proc + "/self/stat")
+	for steps := 0; err == nil && pid != 1; steps++ {
+		switch {
+		case ppid == 0:
+			return false, fmt.Errorf("it does not descend from PID 1 of its PID namespace (%s): it was entered from outside", ns)
+		case steps >= 256:
+			return false, fmt.Errorf("its parent chain does not reach PID 1 of its PID namespace (%s)", ns)
+		}
+		pid, ppid, err = procParent(proc + "/" + strconv.Itoa(ppid) + "/stat")
+	}
+	if err != nil {
+		return false, fmt.Errorf("its parent chain cannot be read: %v", err)
+	}
 	return true, nil
+}
+
+// procParent reads the pid and the parent pid of a /proc/<pid>/stat file;
+// the command name between the parentheses may hold anything, so the
+// fields are read after its last ')'.
+func procParent(path string) (pid, ppid int, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	s := string(b)
+	open, end := strings.IndexByte(s, ' '), strings.LastIndexByte(s, ')')
+	if open < 0 || end < open {
+		return 0, 0, fmt.Errorf("%s: no command name", path)
+	}
+	f := strings.Fields(s[end+1:])
+	if len(f) < 2 {
+		return 0, 0, fmt.Errorf("%s: no parent", path)
+	}
+	if pid, err = strconv.Atoi(s[:open]); err == nil {
+		ppid, err = strconv.Atoi(f[1])
+	}
+	return pid, ppid, err
 }
 
 // A role's CPU (hardening S3). Nothing here caps a role's total CPU: a

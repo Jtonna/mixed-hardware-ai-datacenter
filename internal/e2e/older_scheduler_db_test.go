@@ -122,7 +122,8 @@ func singleTwin(t *testing.T) string {
 //     "measured") as single.star does. A script that
 //     passes plan(log_match=) without testing gets a clean 503 naming the
 //     keyword, and the scheduler stays healthy.
-//  3. This build reads its row back.
+//  3. This build reads its rows back: all it wrote, and any the older
+//     scheduler added only for the profiles it served.
 //
 // A migration of this build that the older code cannot live with (a table
 // or ledger it owns changed, a newer version of its own ledger), or a new
@@ -173,6 +174,7 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 		return rowsOf(c, "older-check") == 1 && strings.Contains(b, `"key":"llama/twin.gguf/c4096/`)
 	})
 	stopCluster(t, c.cluster)
+	wrote := storedRows(t, dataDir, "this build's measurement store")
 
 	// 2. the older scheduler starts on the file and serves
 	saved := schedBin
@@ -198,7 +200,31 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 	}
 	stopCluster(t, oc.cluster)
 
-	// 3. this build reads its row back
+	// 3. this build reads its rows back: every row it wrote, and any row
+	// the older scheduler added only for a profile it served (an older
+	// build with the measure store, R5 or newer, records its own loads;
+	// one before it adds none)
+	after := storedRows(t, dataDir, "this build's measurement store after the older scheduler")
+	for id := range wrote {
+		if _, ok := after[id]; !ok {
+			t.Errorf("row %s, written by this build, is gone after the older scheduler (rows now: %v)", id, after)
+		}
+	}
+	served := map[string]bool{"toy-plain": true, "twin": true, "toy-r5": true}
+	for id, profile := range after {
+		if _, ok := wrote[id]; !ok && !served[profile] {
+			t.Errorf("row %s appeared after the older scheduler for profile %q, which it did not serve", id, profile)
+		}
+	}
+	t.Logf("older scheduler %s: started on this build's scheduler.db, served toy-plain, the single.star twin and toy-r5, refused toy-unguarded (%s); this build read its rows back",
+		older, strings.TrimSpace(refusal))
+}
+
+// storedRows reads the measurement store in dataDir as this build does:
+// every row's ID and the profile that measured it last. A row it cannot
+// read, or a store it cannot open, fails the test.
+func storedRows(t *testing.T, dataDir, what string) map[string]string {
+	t.Helper()
 	st, err := bench.OpenShared(dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -206,14 +232,17 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 	defer st.Close()
 	ms, err := measure.Open(st)
 	if err != nil {
-		t.Fatalf("this build's measurement store after the older scheduler: %v", err)
+		t.Fatalf("%s: %v", what, err)
 	}
 	rows, skipped, err := ms.All()
-	if err != nil || len(skipped) != 0 || len(rows) != 2 {
-		t.Fatalf("rows after the older scheduler: %+v skipped %v err %v", rows, skipped, err)
+	if err != nil || len(skipped) != 0 || len(rows) == 0 {
+		t.Fatalf("%s: rows %+v skipped %v err %v", what, rows, skipped, err)
 	}
-	t.Logf("older scheduler %s: started on this build's scheduler.db, served toy-plain, the single.star twin and toy-r5, refused toy-unguarded (%s); this build read its row back",
-		older, strings.TrimSpace(refusal))
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.ID.String()] = r.Profile
+	}
+	return out
 }
 
 // startScriptClusterIn is startScriptCluster with the scheduler's data

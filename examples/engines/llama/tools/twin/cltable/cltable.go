@@ -11,6 +11,11 @@
 // the library on a path the script reaches is then either in the script's
 // table or refused, never dropped; a use of the table the scan does not
 // know is refused too.
+//
+// The package is not under an internal/ folder of the tool because the
+// scheduler's made-twin differential (internal/scheduler,
+// r5_made_twin_test.go) makes its twins with ForTwin, the function twin make
+// calls; no program but the twin tool links it.
 package cltable
 
 import (
@@ -214,10 +219,10 @@ func wholeNumber(v any) (int64, bool) {
 	return 0, false
 }
 
-// Write is src with its CL table set to the settings: every key of the
+// write is src with its CL table set to the settings: every key of the
 // table, in its order, with the setting's value. It refuses as check does,
 // and a setting of another type than the table's default.
-func Write(src, lib string, settings map[string]any) (string, error) {
+func write(src, lib string, settings map[string]any) (string, error) {
 	table, err := Parse(src)
 	if err != nil {
 		return "", err
@@ -267,11 +272,11 @@ func Write(src, lib string, settings map[string]any) (string, error) {
 }
 
 // ForTwin is the script a twin is made with: src with its CL table set to
-// the settings (Write), refused when the table it would run on, with
+// the settings (write), refused when the table it would run on, with
 // engine_settings.llama (engine) laid over it, is not the settings
 // (Drift). make writes every twin's table with it.
 func ForTwin(src, lib string, settings, engine map[string]any) (string, error) {
-	out, err := Write(src, lib, settings)
+	out, err := write(src, lib, settings)
 	if err != nil {
 		return "", err
 	}

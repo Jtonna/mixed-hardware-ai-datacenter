@@ -51,22 +51,22 @@ func TestAnUnknownUseOfTheTableIsRefused(t *testing.T) {
 		{"the stored copy under another name", "_ = _probe({})", "\ndef _probe(live):\n    c = _dict(live.get(\"cl\"))\n    return c.get(" + k + ")\n"},
 		{"the stored copy by index", "_ = _probe({})", "\ndef _probe(live):\n    c = live[\"cl\"]\n    return c.get(" + k + ")\n"},
 	} {
-		if _, err := Write(profiles.Single, inPeaks(t, c.body, c.more), s); err == nil || !strings.Contains(err.Error(), "uses the CL table in a way the twin tool does not know (llama.star:") {
+		if _, err := write(profiles.Single, inPeaks(t, c.body, c.more), s); err == nil || !strings.Contains(err.Error(), "uses the CL table in a way the twin tool does not know (llama.star:") {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 	// a read inline off the stored copy is seen as a read
 	for _, read := range []string{"_dict(live.get(\"cl\")).get(" + k + ")", "live[\"cl\"].get(" + k + ")", "_opt(_opt(live, \"cl\", {}), " + k + ", 0)"} {
-		if _, err := Write(profiles.Single, inPeaks(t, "_ = _probe({})", "\ndef _probe(live):\n    return "+read+"\n"), s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting placement_tolerance_mib,") {
+		if _, err := write(profiles.Single, inPeaks(t, "_ = _probe({})", "\ndef _probe(live):\n    return "+read+"\n"), s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting placement_tolerance_mib,") {
 			t.Errorf("%s: %v", read, err)
 		}
 	}
 	// a function defined twice: the scan would know one body only
-	if _, err := Write(profiles.Single, lib.Llama+"\ndef peaks_in_use(cl):\n    return False\n", s); err == nil || !strings.Contains(err.Error(), "defines peaks_in_use twice") {
+	if _, err := write(profiles.Single, lib.Llama+"\ndef peaks_in_use(cl):\n    return False\n", s); err == nil || !strings.Contains(err.Error(), "defines peaks_in_use twice") {
 		t.Errorf("a function defined twice: %v", err)
 	}
 	// a while loop is walked like any other statement
-	if _, err := Write(profiles.Single, inPeaks(t, "while _opt(cl, "+k+", 0) > 0:\n        break", ""), s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting placement_tolerance_mib,") {
+	if _, err := write(profiles.Single, inPeaks(t, "while _opt(cl, "+k+", 0) > 0:\n        break", ""), s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting placement_tolerance_mib,") {
 		t.Errorf("a read in a while loop: %v", err)
 	}
 }
@@ -86,16 +86,16 @@ func TestAnUnknownUseInTheScriptIsRefused(t *testing.T) {
 		{"the table to a function of another parameter name", in("_ = _opt2(CL)") + "\ndef _opt2(d):\n    return d\n", "uses the CL table in a way"},
 		{"a second module", "load(\"@llama//more.star\", \"more\")\n" + profiles.Single, "loads @llama//more.star, which the twin tool does not read"},
 	} {
-		if _, err := Write(c.src, lib.Llama, s); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := write(c.src, lib.Llama, s); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
-	if _, err := Write(profiles.Single, "load(\"@llama//more.star\", \"more\")\n"+lib.Llama, s); err == nil || !strings.Contains(err.Error(), "loads @llama//more.star, which the twin tool does not read") {
+	if _, err := write(profiles.Single, "load(\"@llama//more.star\", \"more\")\n"+lib.Llama, s); err == nil || !strings.Contains(err.Error(), "loads @llama//more.star, which the twin tool does not read") {
 		t.Errorf("a library that loads a second module: %v", err)
 	}
 	// a load under another name still reaches the library's function
 	renamed := strings.Replace(strings.Replace(profiles.Single, `"hosted_roles"`, `hr = "hosted_roles"`, 1), "hosted_roles(e,", "hr(e,", 1)
-	if out, err := Write(renamed, lib.Llama, s); err != nil || out == "" {
+	if out, err := write(renamed, lib.Llama, s); err != nil || out == "" {
 		t.Errorf("a renamed load: %v", err)
 	}
 }
@@ -106,11 +106,11 @@ func TestAnUnknownUseInTheScriptIsRefused(t *testing.T) {
 // that its table is not the settings. A script that does both is refused.
 func TestTheEngineSettingsCountOnlyWhereTheScriptReadsThem(t *testing.T) {
 	s := goSettings(t, live)
-	single, err := Write(profiles.Single, lib.Llama, s)
+	single, err := write(profiles.Single, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	split, err := Write(profiles.Split, lib.Llama, s)
+	split, err := write(profiles.Split, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestTheEngineSettingsCountOnlyWhereTheScriptReadsThem(t *testing.T) {
 	}
 	const at = "    cl = cluster_settings(CL)\n"
 	both := strings.Replace(profiles.Single, at, at+"    _ = _bare(CL)\n", 1) + "\ndef _bare(CL):\n    return CL.get(\"host_no_mmap\")\n"
-	if _, err := Write(both, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "both as it is and through cluster_settings") {
+	if _, err := write(both, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "both as it is and through cluster_settings") {
 		t.Errorf("a script that uses both: %v", err)
 	}
 }
@@ -143,14 +143,14 @@ func TestTheEngineSettingsCountOnlyWhereTheScriptReadsThem(t *testing.T) {
 // the setting otherwise, or be older than the library.
 func TestAReadKeyTheSettingsDoNotListIsRefused(t *testing.T) {
 	s := goSettings(t, live)
-	made, err := Write(profiles.Single, lib.Llama, s)
+	made, err := write(profiles.Single, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mut := inPeaks(t, "_ = _opt(cl, \"a_new_setting\", 0)", "")
 	const want = "reads a_new_setting off the CL table, which GET /api/config/settings does not list"
-	if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Write: %v", err)
+	if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("write: %v", err)
 	}
 	d, err := Drift(made, mut, s, nil)
 	if err != nil || len(d) != 1 || d[0].Key != "a_new_setting" || !strings.Contains(d[0].Why, "not in the settings") {
@@ -158,13 +158,13 @@ func TestAReadKeyTheSettingsDoNotListIsRefused(t *testing.T) {
 	}
 	// a table without a key the settings do not list either: still named
 	const k = "host_no_mmap"
-	if _, err := Write(strings.Replace(profiles.Single, "    \""+k+"\": False,\n", "", 1), lib.Llama, without(s, k)); err == nil || !strings.Contains(err.Error(), "reads "+k+" off the CL table, which GET") {
+	if _, err := write(strings.Replace(profiles.Single, "    \""+k+"\": False,\n", "", 1), lib.Llama, without(s, k)); err == nil || !strings.Contains(err.Error(), "reads "+k+" off the CL table, which GET") {
 		t.Errorf("a key neither the table nor the settings have: %v", err)
 	}
 	// a computed key is excused by the list, and by nothing else
 	computedKeys["a_new_setting"] = true
 	defer delete(computedKeys, "a_new_setting")
-	if _, err := Write(profiles.Single, mut, s); err != nil {
+	if _, err := write(profiles.Single, mut, s); err != nil {
 		t.Errorf("a listed computed key: %v", err)
 	}
 }

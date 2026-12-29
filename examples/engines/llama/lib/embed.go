@@ -1,7 +1,9 @@
-// Package lib holds the llama engine package's library, embedded so tools
-// can read it (the twin tool reads the cluster settings it uses, ../tools/twin
-// /cltable). The engine package script copies llama.star alone; nothing here
-// is used by Potluck itself.
+// Package lib holds the llama engine package's library, embedded so the twin
+// tool can read which cluster settings it uses (../tools/twin/cltable). It
+// is not internal to the tool: the library belongs to the engine package,
+// and the scheduler's made-twin differential (internal/scheduler, a test)
+// reads it here too. The engine package script copies llama.star alone;
+// neither the scheduler nor the agent links this package.
 package lib
 
 import _ "embed"

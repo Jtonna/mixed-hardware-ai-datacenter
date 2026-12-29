@@ -75,7 +75,7 @@ func TestSingleTableIsEveryReadSetting(t *testing.T) {
 			t.Errorf("the key scan does not find %s read: the scan is broken", k)
 		}
 	}
-	out, err := Write(profiles.Single, lib.Llama, s)
+	out, err := write(profiles.Single, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestSingleTableIsEveryReadSetting(t *testing.T) {
 
 // The test class the R5 differentials lacked: for every cluster setting
 // single.star reaches, a library that reads one more setting on that path
-// makes Write refuse until the script's table has it, and a table without
+// makes write refuse until the script's table has it, and a table without
 // any one read setting is refused, naming it.
 func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 	s := goSettings(t, live)
@@ -117,7 +117,7 @@ func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 		if src == profiles.Single {
 			t.Fatalf("no line for %s in CL", k)
 		}
-		if _, err := Write(src, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(src, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
 			t.Errorf("a table without %s: %v", k, err)
 		}
 		n++
@@ -129,22 +129,22 @@ func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 		if mut == lib.Llama {
 			t.Fatal("no peaks_in_use in the library")
 		}
-		if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
 			t.Errorf("the library reads %s and the table lacks it: %v", k, err)
 		}
 		// and through a comprehension
 		mut = strings.Replace(lib.Llama, at, at+"    _ = {k: _opt(cl, k, 0) for k in [\""+k+"\"]}\n", 1)
-		if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
 			t.Errorf("the library reads %s in a comprehension and the table lacks it: %v", k, err)
 		}
 		// and in a helper only a reached function calls
 		mut = strings.Replace(lib.Llama, at, at+"    _ = _cl_probe_helper(cl)\n", 1) + "\ndef _cl_probe_helper(cl):\n    return _opt(cl, \"" + k + "\", 0)\n"
-		if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
 			t.Errorf("a helper of a reached function reads %s and the table lacks it: %v", k, err)
 		}
 		// a helper nothing reached calls is not the script's
 		mut = lib.Llama + "\ndef _cl_probe_unused(cl):\n    return _opt(cl, \"" + k + "\", 0)\n"
-		if _, err := Write(profiles.Single, mut, s); err != nil {
+		if _, err := write(profiles.Single, mut, s); err != nil {
 			t.Errorf("a function single.star never reaches reads %s: %v", k, err)
 		}
 		n += 4
@@ -170,14 +170,14 @@ func TestWriteRefusals(t *testing.T) {
 		{"a computed key", profiles.Single, strings.Replace(lib.Llama, "def peaks_in_use(cl):\n", "def peaks_in_use(cl):\n    _ = _opt(cl, \"x\" + \"y\", 0)\n", 1), s, "not a string literal"},
 		{"no CL table", strings.Replace(profiles.Single, "\nCL = {", "\nCX = {", 1), lib.Llama, s, "no CL table"},
 	} {
-		if _, err := Write(c.src, c.lib, c.settings); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := write(c.src, c.lib, c.settings); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
 }
 
 // split.star loads no learned-need, peak or host-memory code, so its table
-// is the 7 settings it reads and Write takes it as it is. That the table is
+// is the 7 settings it reads and write takes it as it is. That the table is
 // complete says nothing about peaks: a split twin keeps its copied figures
 // where Go, with the fill reserve on, raises its own to an observed peak.
 // No check here sees that; swap refuses every split twin while the reserve
@@ -186,14 +186,14 @@ func TestSplitTableIsWhatSplitReads(t *testing.T) {
 	s := goSettings(t, live)
 	exp := mustExpect(t, profiles.Split, s)
 	t.Logf("split.star reads the settings %v", exp)
-	if _, err := Write(profiles.Split, lib.Llama, s); err != nil {
+	if _, err := write(profiles.Split, lib.Llama, s); err != nil {
 		t.Fatalf("split.star: %v", err)
 	}
 }
 
 func TestDrift(t *testing.T) {
 	s := goSettings(t, live)
-	made, err := Write(profiles.Single, lib.Llama, s)
+	made, err := write(profiles.Single, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}

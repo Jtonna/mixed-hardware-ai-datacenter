@@ -64,6 +64,9 @@ type MakeIn struct {
 	Build    string
 	TimeoutS int64 // --ready-timeout (0: none)
 	NLayer   int64 // --n-layer (-1: none)
+	// Digests are Build's platform digests (GET /api/engines): the
+	// figures are recorded as copied on them (figures.go).
+	Digests map[string]string
 }
 
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
@@ -235,6 +238,10 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		notes = append(notes, "needs_mib not carried: the device needs are the Go plan's will_take")
 	}
 
+	// the figures hold for this build's programs only (figures.go): the
+	// pin and the record are always written together
+	opts["figures_build"], opts["figures_digests"] = in.Build, figuresDigests(in.Digests)
+
 	src, err := scriptWithCL(script, settings)
 	if err != nil {
 		return nil, nil, err
@@ -341,6 +348,10 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 	if err != nil {
 		return nil, err
 	}
+	eng, err := c.Engines(ctx, "llama")
+	if err != nil {
+		return nil, err
+	}
 	out := &MakeOut{Revision: ex.Revision}
 	next := cloneProfiles(ex.Profiles)
 	changes, refusedAny := 0, false
@@ -350,7 +361,7 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		if !ok {
 			nl = -1
 		}
-		res, err := makeOne(ctx, c, ex, settings, name, MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl})
+		res, err := makeOne(ctx, c, ex, settings, eng, name, MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl})
 		switch {
 		case err != nil:
 			if _, ok := err.(refusal); !ok {
@@ -387,7 +398,7 @@ type madeTwin struct {
 	notes  []string
 }
 
-func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, name string, in MakeIn) (madeTwin, error) {
+func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, eng Engines, name string, in MakeIn) (madeTwin, error) {
 	p, ok := ex.Profiles[name]
 	if !ok {
 		return madeTwin{}, refuse("no profile %s", name)
@@ -402,6 +413,11 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	if in.Build == "" {
 		return madeTwin{}, refuse("--build is required: the twin pins the llama engine build")
 	}
+	d, ok := eng.Builds[in.Build]
+	if !ok || len(d) == 0 {
+		return madeTwin{}, refuse("llama build %s is not in the engine store with programs (GET /api/engines): its figures cannot be recorded", in.Build)
+	}
+	in.Digests = d
 	plan, err := c.Plan(ctx, name)
 	if err != nil {
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)

@@ -89,7 +89,12 @@
 //	    the engine's active build. A build other than the profile's pin is
 //	    an error: a profile runs one build of each engine. Fields: name, build, runtime ("program" or
 //	    "container"), image (container digest ref, "" for programs),
-//	    platforms (sorted list of platform keys with files).
+//	    platforms (sorted list of platform keys with files), and
+//	    digest(platform): what a role of the build runs on a node of that
+//	    platform, the digest its measurements are kept under ("files:<sha256
+//	    of the platform's files>", "image:<digest>" for a container, else
+//	    "build:<name>"). Test for it with hasattr(e, "digest"): a scheduler
+//	    before it has no such field.
 //
 //	files.path(rel)
 //	    A model file of the catalog, by its relative path. Returns a file

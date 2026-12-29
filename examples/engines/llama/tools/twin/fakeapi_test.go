@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,10 @@ type fakeAPI struct {
 	calls    []string                    // "METHOD /path?query" of every request
 	imports  int                         // imports that wrote
 	loads    int                         // loads served (each instance's created time)
+	// llama is the engine store's llama builds: build -> platform digests;
+	// active the active build (GET /api/engines)
+	llama  map[string]map[string]string
+	active string
 	// bumpBeforeImport makes another writer change the configuration
 	// between the tool's read and its import (a revision conflict).
 	bumpBeforeImport bool
@@ -42,6 +47,8 @@ type fakeAPI struct {
 func newFake(t *testing.T) *fakeAPI {
 	f := &fakeAPI{t: t, revision: 100, profiles: map[string]map[string]any{}, plans: map[string]map[string]any{},
 		cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
+		llama: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"},
+			"b2": {"linux-x86_64-cuda": "d2c", "linux-x86_64-vulkan": "d2v"}}, active: "b1",
 		settings: map[string]any{"node_host_cache_ram_mib": 0, "ctx_checkpoints": 32, "checkpoint_near_min_step": 2048,
 			"ctx_checkpoints_device": 2, "host_no_mmap": false, "worker_model_dir": true, "host_device_first": false, "cache_ram_mib": 2048}}
 	return f
@@ -80,6 +87,13 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /api/config/export":
 		reply(200, map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
 			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles})
+	case "GET /api/engines":
+		builds := []map[string]any{}
+		for _, b := range sortedKeys(f.llama) {
+			builds = append(builds, map[string]any{"build": b, "active": b == f.active, "platform_digests": f.llama[b]})
+		}
+		reply(200, map[string]any{"engines": []map[string]any{{"engine": "sdcpp", "active": "x", "builds": []any{}},
+			{"engine": "llama", "active": f.active, "builds": builds}}})
 	case "GET /api/config/settings":
 		reply(200, map[string]any{"revision": f.revision, "settings": f.settings, "settings_set": []string{"worker_model_dir"}})
 	case "POST /api/config/import":
@@ -242,4 +256,13 @@ func decode[T any](t *testing.T, s string) T {
 		t.Fatalf("not JSON: %v\n%s", err, s)
 	}
 	return v
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

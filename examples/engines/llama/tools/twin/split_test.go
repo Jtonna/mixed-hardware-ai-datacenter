@@ -69,7 +69,7 @@ func TestMakeSplitTwin(t *testing.T) {
 	opts := obj(tw["options"])
 	want := map[string]any{"model": "split.gguf", "ctx": 32768.0, "kv_quant": "q8_0", "flash_attn": true, "n_layer": 64.0, "ready_timeout_s": 480.0,
 		"node_1": "node-1", "node_2": "node-2", "node_3": "node-3", "weight_1": 33.0, "weight_2": 33.0, "weight_3": 34.0,
-		"device_mib_1": 8218.0, "device_mib_2": 7018.0, "device_mib_3": 6089.0, "extra_arg_1": "-t", "extra_arg_2": "6"}
+		"device_mib_1": 8218.0, "device_mib_2": 7018.0, "device_mib_3": 6089.0, "extra_arg_1": "-t", "extra_arg_2": "6", "figures_build": "b1", "figures_digests": "linux-x86_64-cuda=files:d1c,linux-x86_64-vulkan=files:d1v"}
 	got := canon(opts).(map[string]any)
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("options\n got %v\nwant %v", got, want)

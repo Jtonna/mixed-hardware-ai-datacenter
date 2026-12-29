@@ -53,7 +53,9 @@ func singleScript(t *testing.T, cfg *config.Config) string {
 // singleOptions are the twin's options for p.
 func singleOptions(p core.Profile, deviceMiB int) map[string]string {
 	o := map[string]string{"model": p.Model, "ctx": strconv.Itoa(p.Ctx), "flash_attn": strconv.FormatBool(p.FlashAttn),
-		"build": "b1", "node": singleNode, "device_mib": strconv.Itoa(deviceMiB), "ready_timeout_s": "435"}
+		"build": "b1", "node": singleNode, "device_mib": strconv.Itoa(deviceMiB), "ready_timeout_s": "435",
+		// made on llamaEngine's b1 (figures_test.go figuresOf)
+		"figures_build": "b1", "figures_digests": "linux-x86_64-cuda=build:b1,linux-x86_64-vulkan=build:b1"}
 	if p.Parallel > 0 {
 		o["parallel"] = strconv.Itoa(p.Parallel)
 	}

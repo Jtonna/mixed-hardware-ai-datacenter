@@ -327,9 +327,7 @@ func newPolTwinFrom(t *testing.T, st *measure.Store, split bool, opts map[string
 }
 
 func (w *polTwin) reserved() map[string]int {
-	h := w.h
-	p := h.cfg.Profiles["t"]
-	pl, err := script.Run(context.Background(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost, measures: h.c.measureSnapshot()}, script.Limits{})
+	pl, err := w.plan()
 	if err != nil {
 		w.t.Fatalf("twin plan: %v", err)
 	}
@@ -338,6 +336,19 @@ func (w *polTwin) reserved() map[string]int {
 		out[r.Node] = int(r.Needs.DeviceMiB)
 	}
 	return out
+}
+
+// plan runs the twin's script on the fleet as it is now.
+func (w *polTwin) plan() (script.Plan, error) {
+	h := w.h
+	p := h.cfg.Profiles["t"]
+	return script.Run(context.Background(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost, measures: h.c.measureSnapshot()}, script.Limits{})
+}
+
+// planErr is the twin's refusal now, nil when it plans.
+func (w *polTwin) planErr() error {
+	_, err := w.plan()
+	return err
 }
 
 func (w *polTwin) load(ev polEvent) {

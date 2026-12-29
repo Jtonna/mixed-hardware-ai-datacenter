@@ -52,6 +52,40 @@ const unguardedScript = `
           return plan([r], api = "chat", ready_timeout_s = 30, log_match = ["."])
 `
 
+// importLlamaB1 imports the llama build b1 the clusters of this file run
+// (two fake programs and the package's library) into the store.
+func importLlamaB1(t *testing.T, store string, lib []byte) enginestore.Ref {
+	t.Helper()
+	src := t.TempDir()
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "llama", Build: "b1",
+		Platforms: map[string]map[string][]byte{scriptPlatform: {"llama-server": []byte("a program"), "rpc-server": []byte("a program")}},
+		Lib:       map[string][]byte{"llama.star": lib}}); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := enginestore.Open(store).Import(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
+// llamaB1Figures is the figures_digests option twin make records for that
+// build: its programs' digest on the one platform.
+func llamaB1Figures(t *testing.T) string {
+	t.Helper()
+	store := t.TempDir()
+	ref := importLlamaB1(t, store, []byte("# any library: the digest is the programs'\n"))
+	p, ok := enginestore.Open(store).Get(ref)
+	if !ok {
+		t.Fatal("llama b1 not in the store")
+	}
+	d, ok := enginestore.PlatformDigest(p, scriptPlatform)
+	if !ok {
+		t.Fatal("llama b1 has no programs on " + scriptPlatform)
+	}
+	return scriptPlatform + "=files:" + d
+}
+
 // singleTwin is a twin made from the llama package's profiles/single.star,
 // as this build ships it.
 func singleTwin(t *testing.T) string {
@@ -62,7 +96,8 @@ func singleTwin(t *testing.T) string {
 	}
 	var b strings.Builder
 	b.WriteString("  twin:\n    kind: script\n    options:\n      model: twin.gguf\n      ctx: \"4096\"\n      build: b1\n" +
-		"      node: ps5-a\n      device_mib: \"3000\"\n      ready_timeout_s: \"60\"\n    script: |\n")
+		"      node: ps5-a\n      device_mib: \"3000\"\n      ready_timeout_s: \"60\"\n" +
+		"      figures_build: b1\n      figures_digests: \"" + llamaB1Figures(t) + "\"\n    script: |\n")
 	for _, l := range strings.Split(strings.TrimRight(string(src), "\n"), "\n") {
 		if l == "" {
 			b.WriteString("\n")
@@ -190,15 +225,7 @@ func startScriptClusterIn(t *testing.T, profiles string, nodes []map[string]any,
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := t.TempDir()
-	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "llama", Build: "b1",
-		Platforms: map[string]map[string][]byte{scriptPlatform: {"llama-server": []byte("a program"), "rpc-server": []byte("a program")}},
-		Lib:       map[string][]byte{"llama.star": lib}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := enginestore.Open(store).Import(src); err != nil {
-		t.Fatal(err)
-	}
+	importLlamaB1(t, store, lib)
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
 		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b",

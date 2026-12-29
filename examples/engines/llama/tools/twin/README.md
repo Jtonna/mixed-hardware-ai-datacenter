@@ -106,10 +106,27 @@ raises one, or a setting or the build changes.
   the whole batch. The script is parsed: a `load` of `learned_need` in a
   comment does not count.
 - `device_mib` and the buffers are a snapshot of the build's projection,
-  and of the mark a disagreeing log left on it. Go's mark is per llama
-  build, so after a build change `twin plan` finds a twin made on a marked
-  projection drifted even when the new build projects the same: make it
-  again.
+  and of the mark a disagreeing log left on it, so they hold for that
+  build's programs only. `make` records the build and its programs'
+  digest per platform with the pin (`figures_build`, `figures_digests`,
+  read from `GET /api/engines`). `single.star` and `split.star` refuse a
+  load whose build runs other programs on a node of the twin: "the
+  twin's figures were made for build X (...), this load uses build Y
+  (...): make the twin again". A build that differs only in its library
+  (a `-lib` build) runs the same programs and loads. A twin made before
+  the record refuses the same way. The refusal is the guard: a twin never
+  reserves an old build's figures for new programs.
+
+**A llama build change: make the twins again first.** Before a new llama
+build becomes active or is pinned in place of the old one, make every
+twin again on it (`make --profiles ... --build <new>`, a dry run, then
+`--apply`), and only then pin or activate it. `twin plan --figures
+[--build <new>]` is the pre-check a release script calls: it exits 1 and
+names every twin whose recorded build is not the build it would launch
+(its pin, else `--build`, the build about to become active, else the
+active one), and 0 when none is left. A twin that is not made again
+refuses its loads until it is (a clean 503 per profile, never a
+reservation too small).
 
 ## Which profiles can have a twin
 
@@ -318,6 +335,9 @@ twin swap --profiles $P --record batch.jsonl --apply
 
 # after the swap: the drift check (P--llama's Go plan against P), now and then
 twin plan --profiles $P
+
+# before a llama build change: no twin may be left on the old figures
+twin plan --figures --build <new build>                       # must exit 0
 
 # the way back, for any of them
 twin unswap --profiles $p --apply

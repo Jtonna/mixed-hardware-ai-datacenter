@@ -187,6 +187,20 @@ to start it with the new script and settings.
   reason, when the node is unknown, cannot run the build, holds another of
   Potluck's instances, or lacks room now. An unknown option or a gap in the
   `extra_arg_<n>` numbers is refused too.
+- **The figures hold for one build's programs.** `device_mib` and the
+  buffers are the Go plan's figures for the programs of the build the twin
+  was made on, which the twin tool records with the pin
+  (`figures_build`, `figures_digests`: the programs' digest per platform).
+  `check_figures` (in `lib/llama.star`, called by `single.star` and
+  `split.star`) refuses a load whose build runs other programs on the
+  node, naming both builds ("make the twin again"), and so does a twin
+  without the record. A build that differs only in its library loads.
+  A script has no projection of its own to fall back to, so failing
+  closed is the only safe answer. **After a llama build change, making
+  the twins again is a required step, done BEFORE the new build is
+  pinned or made active** (`tools/twin` README; `twin plan --figures` is
+  the pre-check; [releases](../../../docs/releases.md), "llama build
+  change").
 
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node

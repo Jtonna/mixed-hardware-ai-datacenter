@@ -1504,6 +1504,49 @@ def learned_need(stated_mib, m, args = None, peaks = False, reader = None):
         node = nodes[0]["node"]
     return learned_needs({node: stated_mib}, {node: m}, m, args, peaks, reader)[node]
 
+# ---- the build a twin's figures were copied on ----
+#
+# A twin's device_mib and buffers (and split.star's device_mib_N) are
+# copied from the Go plan for one llama build's programs: another build
+# projects other figures, and a twin cannot project. twin make records
+# the build and the digest of its programs per platform in the options
+# (figures_build, figures_digests); check_figures refuses a load of other
+# programs, so a build change ends in a named refusal, never a reservation
+# too small.
+
+FIGURES_REMAKE = "make the twin again (twin make --build <the build>)"
+
+def recorded_figures(opts):
+    """The build and {platform: digest} twin make recorded in opts
+    (figures_build, figures_digests "<platform>=<digest>,...")."""
+    out = {}
+    for part in _text(opts.get("figures_digests")).split(","):
+        part = part.strip()
+        if part != "":
+            k, _, v = part.partition("=")
+            out[k] = v
+    return _text(opts.get("figures_build")), out
+
+def check_figures(opts, e, platforms):
+    """Fails, naming both builds, when the build e this plan launches runs
+    other programs on one of the platforms than the build the twin's
+    figures were copied on (a build that differs only in its library
+    passes), or when the options record no build (a twin made by an
+    older twin tool). On a scheduler without engine.digest the build names
+    are compared."""
+    made, recorded = recorded_figures(opts)
+    if made == "" or len(recorded) == 0:
+        fail("the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): " + FIGURES_REMAKE)
+    if not hasattr(e, "digest"):
+        if made != e.build:
+            fail("the twin's figures were made for build %s, this load uses build %s: %s" % (made, e.build, FIGURES_REMAKE))
+        return
+    for p in platforms:
+        got = e.digest(p)
+        if recorded.get(p, "") != got:
+            fail("the twin's figures were made for build %s (%s on %s), this load uses build %s (%s): %s" %
+                 (made, recorded.get(p, "no programs"), p, e.build, got, FIGURES_REMAKE))
+
 # ---- the measure key ----
 #
 # A llama load's measurements are kept under measure_key(prof, pl, cl,

@@ -37,7 +37,7 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 	}
 	after := []polEvent{polLogged(polModel, 0, 7000), polLogged(6400, 0, 7000), polLogged(6420, 0, 7000), polLogged(5500, 0, 6500),
 		polLoad(7000, "normal"), {what: "build"}, polLogged(6400, 0, 7000), polLoad(7000, "normal")}
-	var n, marked, drifted int
+	var n, marked, refused int
 	var diffs []string
 	for _, name := range []string{"nothing measured", "a log equal to it", "a log above the projection", "a log below the projection"} {
 		for _, output := range []int{0, 40} {
@@ -47,7 +47,7 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 				for _, ev := range before[name] {
 					goSide.load(ev)
 				}
-				opts := madeOptions(t, goSide)
+				opts := madeOptions(t, goSide, "b1")
 				twin := newMadeTwin(t, opts, "b1", reserve)
 				compare := func(at string) {
 					gr, tr := goSide.reserved(), twin.reserved()
@@ -60,14 +60,16 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 				for i, ev := range after {
 					if ev.what == "build" {
 						// device_mib is a snapshot of the build's projection
-						// (and of its mark): twin plan finds the drift, and
-						// the twin is made again on the new build
+						// (and of its mark): the twin re-pinned on the new
+						// build refuses to load, and is made again on it
 						goSide.setBuild(polBuild2)
 						stale := newMadeTwin(t, opts, "b2", reserve)
-						if g, s := goSide.reserved()["a"], stale.reserved()["a"]; g != s {
-							drifted++
+						if err := stale.planErr(); err == nil || !strings.Contains(err.Error(), "were made for build b1 (build:b1 on linux-x86_64), this load uses build b2 (build:b2): make the twin again") {
+							t.Errorf("%s: the re-pinned twin plans (%v), want a refusal", where, err)
+						} else {
+							refused++
 						}
-						opts = madeOptions(t, goSide)
+						opts = madeOptions(t, goSide, "b2")
 						twin = newMadeTwin(t, opts, "b2", reserve)
 					} else {
 						g0 := goSide.reserved()["a"]
@@ -82,12 +84,12 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d comparisons, %d differences, %d changes of Go's figure, %d twins drifted at the build change", n, len(diffs), marked, drifted)
+	t.Logf("%d comparisons, %d differences, %d changes of Go's figure, %d re-pinned twins refused at the build change", n, len(diffs), marked, refused)
 	for _, d := range diffs {
 		t.Error(d)
 	}
-	if drifted != 8 { // the two marked cases x output x reserve
-		t.Errorf("%d twins drifted at the build change, want the 8 made on a marked projection", drifted)
+	if refused != 16 {
+		t.Errorf("%d re-pinned twins refused at the build change, want all 16", refused)
 	}
 	if n < 140 || marked < 40 {
 		t.Fatalf("%d comparisons, %d changes: the sequences shrank", n, marked)
@@ -109,8 +111,10 @@ func newPolGoOutput(t *testing.T, st *needstore.Store, reserve bool, output int)
 	return g
 }
 
-// madeOptions are the made twin's options, from Go's plan of m now.
-func madeOptions(t *testing.T, g *polGo) map[string]string {
+// madeOptions are the made twin's options, from Go's plan of m now, made
+// on llama build (withLlamaLib's builds have no digests: the name stands
+// for the programs).
+func madeOptions(t *testing.T, g *polGo, build string) map[string]string {
 	r := g.h.c.dryPlan("m")
 	if r.Memory == nil || len(r.Memory.Nodes) != 1 {
 		t.Fatalf("go plan: no memory rows: %+v", r)
@@ -127,7 +131,8 @@ func madeOptions(t *testing.T, g *polGo) map[string]string {
 		t.Fatalf("go plan row not projected: %+v", row)
 	}
 	return map[string]string{"model": "twin.gguf", "ctx": "32768", "node": "a", "ready_timeout_s": "3600",
-		"device_mib": fmt.Sprint(row.WillTakeMiB), "buffers_mib": fmt.Sprint(buf), "buffers_device_mib": fmt.Sprint(dev)}
+		"device_mib": fmt.Sprint(row.WillTakeMiB), "buffers_mib": fmt.Sprint(buf), "buffers_device_mib": fmt.Sprint(dev),
+		"figures_build": build, "figures_digests": "linux-x86_64=build:" + build}
 }
 
 // newMadeTwin is single.star, as the tool writes it, on node a: its CL

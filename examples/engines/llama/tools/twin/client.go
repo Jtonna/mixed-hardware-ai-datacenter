@@ -20,6 +20,7 @@ var Routes = []Route{
 	{"GET", "/api/config/settings", "config read: the cluster settings"},
 	{"POST", "/api/config/import", "config import (one revision; If-Match; dry_run without --apply)"},
 	{"POST", "/api/plan", "plan check"},
+	{"GET", "/api/engines", "engine builds: the active one and each build's digests (the build a twin's figures are recorded on)"},
 	{"GET", "/api/status", "status: instances (with their command line) and queue"},
 	{"POST", "/api/load", "load (capture/ask --load --apply only)"},
 	{"POST", "/api/unload", "unload (only what --load loaded)"},

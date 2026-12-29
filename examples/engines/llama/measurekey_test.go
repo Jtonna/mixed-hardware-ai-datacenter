@@ -163,6 +163,7 @@ func TestTwinRepinKeepsWhatWasLearned(t *testing.T) {
 		h := &recordingHost{scriptHost: &scriptHost{nodes: facts, eng: e}, saw: func(key, digest string) { got = read{key, digest} }}
 		o := maps.Clone(opts)
 		o["build"] = e.Build
+		maps.Copy(o, figuresOf(e)) // made again on each build: this test is about the rows
 		if _, err := script.Run(context.Background(), src, script.Request{Profile: "twin", Options: o}, h, script.Limits{}); err != nil {
 			t.Fatalf("%s: %v", e.Build, err)
 		}

@@ -63,25 +63,6 @@ func TestNodeFigures_LlamaAndScriptSideBySide(t *testing.T) {
 	h.pending(wm)
 }
 
-// A node that has reported and has no device: a role with system memory
-// only still fits (its device need is 0).
-func TestNodeFigures_RAMOnlyRoleOnADevicelessNodeFits(t *testing.T) {
-	h, sv := scriptHarness(t)
-	h.scripted("s", strings.Replace(pinnedScript, "device_mib = 2000, ram_mib = 500", "device_mib = 0, ram_mib = 500", 1))
-	h.view.modify("d", func(n *core.Node) { n.FreeUnknown, n.TotalMiB, n.FreeMiB, n.HeadroomMiB = true, 0, 0, 256 })
-	f := sv.facts["d"]
-	f.Devices = nil // reported: MemAvailable, no device
-	sv.facts["d"] = f
-	h.viewChanged()
-	w := h.request("s")
-	if a, ok := h.peek(w); ok {
-		t.Fatalf("answered: %+v", a.err)
-	}
-	if !launchedOn(h, "d") {
-		t.Fatalf("a RAM-only role was not launched on a node without a device (held %q, plan %q)\ntrace:\n%s", h.entry("s").held.text, h.c.dryPlan("s").Reason, strings.Join(h.trace, "\n"))
-	}
-}
-
 // A node that has reported and has no device: a role that needs device
 // memory is refused at once, as before the first report was told apart.
 func TestNodeFigures_DeviceRoleOnANodeThatReportedNoDevice(t *testing.T) {

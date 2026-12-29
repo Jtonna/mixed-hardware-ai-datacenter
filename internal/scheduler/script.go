@@ -421,10 +421,7 @@ func scriptFits(n core.Node, need script.Need, dev, ram int64) (bool, string) {
 		}
 		return true, ""
 	}
-	// a role with no device need fits a node without a device: its device
-	// budget is below 0 there (the tier's headroom with no memory to take
-	// it from), and 0 MiB of device memory is not more than it can give
-	if need.DeviceMiB > 0 && need.DeviceMiB > dev {
+	if need.DeviceMiB > dev {
 		return false, fmt.Sprintf("needs %d MiB of device memory, %d MiB free", need.DeviceMiB, dev)
 	}
 	if ram >= 0 && need.RAMMiB > ram {

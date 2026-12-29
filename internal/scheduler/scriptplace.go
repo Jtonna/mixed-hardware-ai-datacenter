@@ -129,11 +129,13 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 			continue
 		}
 		in.ids[string(id)] = id
+		// names by hostname without the view (its Resolve logs an
+		// ambiguous name): one two nodes share names none
 		if h := strings.ToLower(n.Hostname); h != "" {
-			if r, err := c.view.Resolve(n.Hostname); err == nil {
-				in.names[h] = r
-			} else {
+			if prev, dup := in.names[h]; dup && prev != id {
 				in.names[h] = ""
+			} else {
+				in.names[h] = id
 			}
 		}
 		if f := c.lastFileOn(id); f != "" {

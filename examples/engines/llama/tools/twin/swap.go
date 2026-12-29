@@ -69,6 +69,9 @@ type SwapResult struct {
 	Action  string   `json:"action"` // swap, unswap, refused
 	Refused string   `json:"refused,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
+	// LoadProof names the load proofs a swap relied on: "own", or the
+	// class's with its carrier (class.go).
+	LoadProof string `json:"load_proof,omitempty"`
 }
 
 // SwapOut is the swap or unswap subcommand's answer.
@@ -165,6 +168,7 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 	}
 	out := &SwapOut{Revision: ex.Revision}
 	next := cloneProfiles(ex.Profiles)
+	var eng *Engines // read once, for the first class member
 	refusedAny := false
 	for _, n := range names {
 		r := SwapResult{Profile: n}
@@ -173,7 +177,10 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 			err = unswapOne(ex, next, n)
 			r.Action = "unswap"
 		} else {
-			err = swapOne(ex, next, n, recs)
+			r.LoadProof, err = swapOne(ex, next, n, recs)
+			if err == nil && recs[n].LoadProof == "class" {
+				err = classStillHolds(ctx, c, &eng, ex, n, recs)
+			}
 			if err == nil {
 				err = staticNeedsGate(ctx, c, ex, n, slices.Contains(acceptStatic, n), &r)
 			}
@@ -333,24 +340,26 @@ func learnsOnEveryRole(twin map[string]any) string {
 	return "no " + strings.Join(no, ", ")
 }
 
-func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[string]Record) error {
+// swapOne swaps n in next and says which load proofs its record line
+// passes on.
+func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[string]Record) (string, error) {
 	p, ok := ex.Profiles[n]
 	twin, tok := ex.Profiles[n+TwinSuffix]
 	_, done := ex.Profiles[n+LlamaSuffix]
 	switch {
 	case !ok:
-		return fmt.Errorf("no profile %s", n)
+		return "", fmt.Errorf("no profile %s", n)
 	case done || kindOf(p) == "script":
-		return fmt.Errorf("%s is already swapped", n)
+		return "", fmt.Errorf("%s is already swapped", n)
 	case kindOf(p) != "llama":
-		return fmt.Errorf("%s is kind %s, not llama", n, kindOf(p))
+		return "", fmt.Errorf("%s is kind %s, not llama", n, kindOf(p))
 	case !tok || kindOf(twin) != "script":
-		return fmt.Errorf("no kind: script twin %s%s", n, TwinSuffix)
+		return "", fmt.Errorf("no kind: script twin %s%s", n, TwinSuffix)
 	}
 	r, ok := recs[n]
 	switch {
 	case !ok:
-		return fmt.Errorf("the record has no line for %s", n)
+		return "", fmt.Errorf("the record has no line for %s", n)
 	case !r.Pass:
 		var open []string
 		for _, pn := range proofNames {
@@ -358,13 +367,44 @@ func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[stri
 				open = append(open, pn+" "+r.Proofs[pn].Status)
 			}
 		}
-		return fmt.Errorf("the newest record line of %s does not pass: %s", n, strings.Join(open, ", "))
+		return "", fmt.Errorf("the newest record line of %s does not pass: %s (load proofs: %s)", n, strings.Join(open, ", "), r.loadProofSays())
 	case r.ProfileSHA256 != bodyHash(p) || r.TwinSHA256 != bodyHash(twin):
-		return fmt.Errorf("%s or its twin changed after the record line of %s: prove it again", n, r.At)
+		return "", fmt.Errorf("%s or its twin changed after the record line of %s: prove it again", n, r.At)
 	}
 	newP, llama := swapped(p, twin)
 	next[n], next[n+LlamaSuffix] = newP, llama
 	delete(next, n+TwinSuffix)
+	if r.LoadProof == "" { // a line made before proof classes: it passed on all six of its own
+		return "own", nil
+	}
+	return r.loadProofSays(), nil
+}
+
+// classStillHolds refuses a swap on a class proof that has expired since
+// the member's line: the carrier's newest line no longer passes on its own
+// load proofs on the member's class, or the build's programs are no longer
+// the ones the class was proved with (the engine store's digests for the
+// pinned build differ from the class's). The class's nodes and build are
+// part of its key, which the member's unchanged bodies keep.
+func classStillHolds(ctx context.Context, c *Client, eng **Engines, ex *Export, n string, recs map[string]Record) error {
+	r := recs[n]
+	class, err := classOf(ex.Profiles[n], ex.Profiles[n+TwinSuffix])
+	if err != nil {
+		return err
+	}
+	if cr, ok := recs[r.Carrier]; !ok || !carries(cr, class.Key) {
+		return fmt.Errorf("the class proof of %s has expired: its carrier %s's newest record line no longer passes on its own load proofs on class %s: prove a carrier again", n, r.Carrier, short(class.Key))
+	}
+	if *eng == nil {
+		e, err := c.Engines(ctx, "llama")
+		if err != nil {
+			return err
+		}
+		*eng = &e
+	}
+	if ok, why := figuresHold(class.FiguresDigests, (*eng).Builds[class.Build], class.Build, class.Build); !ok {
+		return fmt.Errorf("the class proof of %s has expired: the programs of build %s changed since (%s)", n, class.Build, why)
+	}
 	return nil
 }
 

@@ -10,7 +10,7 @@ import (
 )
 
 // The release review's probe (wave 1 addendum): the CL table make writes
-// into a twin, with live's settings (revision 1393), keeps R5's two keys.
+// into a twin, with the fill reserve on, keeps R5's two keys.
 // Before the fix the table held the 7 pre-R5 keys only, so a twin made
 // with fill_reserve_kib_per_token 8 never used the stored peaks.
 func TestProbe_CLTableKeepsR5Keys(t *testing.T) {

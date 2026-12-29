@@ -33,8 +33,7 @@ func goSettings(t *testing.T, over map[string]any) map[string]any {
 	return out
 }
 
-// live is the settings of the 29 Dec export (revision 1393) that differ
-// from the defaults.
+// live is a cluster's settings that differ from the defaults.
 var live = map[string]any{"worker_model_dir": true, "fill_reserve_kib_per_token": 8.0}
 
 // mustExpect is the settings src's table must hold.
@@ -65,8 +64,8 @@ func tableOf(t *testing.T, src string) map[string]any {
 }
 
 // single.star's table holds every cluster setting it and the library code
-// it reaches read, R5's two keys among them; the made table carries live's
-// values for each.
+// it reaches read, R5's two keys among them; the made table carries the
+// settings' values for each.
 func TestSingleTableIsEveryReadSetting(t *testing.T) {
 	s := goSettings(t, live)
 	exp := mustExpect(t, profiles.Single, s)
@@ -91,7 +90,7 @@ func TestSingleTableIsEveryReadSetting(t *testing.T) {
 		}
 	}
 	if got["fill_reserve_kib_per_token"] != int64(8) || got["worker_model_dir"] != true {
-		t.Errorf("live's values not carried: %v", got)
+		t.Errorf("the settings' values not carried: %v", got)
 	}
 	if d, err := Drift(out, lib.Llama, s, nil); err != nil || len(d) != 0 {
 		t.Errorf("a table just made drifts: %v %v", d, err)
@@ -205,7 +204,7 @@ func TestDrift(t *testing.T) {
 		want     []string
 	}{
 		{"as made", made, s, nil},
-		{"the reserve changed on live", made, with(s, "fill_reserve_kib_per_token", 0.0), []string{"fill_reserve_kib_per_token: changed since make"}},
+		{"the reserve changed since", made, with(s, "fill_reserve_kib_per_token", 0.0), []string{"fill_reserve_kib_per_token: changed since make"}},
 		{"worker_model_dir turned off", made, with(s, "worker_model_dir", false), []string{"worker_model_dir: changed since make"}},
 		{"a pre-fix twin (7 keys)", sevenKeys(t, made), s, []string{"cache_ram_mib: read by", "count_host_memory: read by", "fill_reserve_kib_per_token: read by"}},
 		{"a setting gone", made, without(s, "host_no_mmap"), []string{"host_no_mmap: not in the settings"}},
@@ -231,7 +230,7 @@ func TestDrift(t *testing.T) {
 }
 
 // sevenKeys is made with only the 7 pre-R5 keys in CL, as the twin tool
-// wrote it before this fix (the pilot's stored script).
+// wrote it before this fix.
 func sevenKeys(t *testing.T, made string) string {
 	var kept []string
 	for _, l := range strings.Split(made, "\n") {

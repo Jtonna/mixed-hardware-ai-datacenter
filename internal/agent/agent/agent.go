@@ -179,7 +179,11 @@ type Deps struct {
 	DevicesRun devices.Runner
 	// DevicesTimeout bounds one device read; 0 means 30 s.
 	DevicesTimeout time.Duration
-	HostHealthy    func(ctx context.Context, addr string) bool
+	// DevicesStuck reports whether an abandoned device read's process is
+	// still alive (nil: devices.Abandoned). Once it is not, the devices are
+	// read again.
+	DevicesStuck func() bool
+	HostHealthy  func(ctx context.Context, addr string) bool
 	// ReadChars is a process's read count (launch.Deps.ReadChars); nil: none.
 	ReadChars func(pid int) (int64, error)
 	Updater   Updater
@@ -316,6 +320,7 @@ type Agent struct {
 	devErr      string // set while the last device read failed (no access, a timeout, any error)
 	devReading  bool   // a device read is running (programs_status)
 	devStuck    bool   // the last read abandoned a llama-server that did not exit (programs_status)
+	devReread   bool   // a read after the abandoned process was reaped is running
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
@@ -384,6 +389,9 @@ func New(opt Options, deps Deps) (*Agent, error) {
 	}
 	if deps.DevicesTimeout <= 0 {
 		deps.DevicesTimeout = 30 * time.Second
+	}
+	if deps.DevicesStuck == nil {
+		deps.DevicesStuck = func() bool { _, _, ok := devices.Abandoned(); return ok }
 	}
 	b := make([]byte, 3)
 	rand.Read(b)
@@ -1385,6 +1393,31 @@ func (a *Agent) programsError() *string {
 	return &s
 }
 
+// rereadIfReaped: after an abandoned device read, nothing else reads the
+// devices again until a launch exits, which may be never on a node with no
+// device figure. So each heartbeat tick looks: once the stuck process has
+// exited, the devices are read again in the background (one at a time).
+func (a *Agent) rereadIfReaped() {
+	a.mu.Lock()
+	want := a.devStuck && !a.devReread && !a.devReading
+	a.mu.Unlock()
+	if !want || a.deps.DevicesStuck() {
+		return
+	}
+	a.mu.Lock()
+	if a.devReread {
+		a.mu.Unlock()
+		return
+	}
+	a.devReread = true
+	a.mu.Unlock()
+	go func() {
+		defer func() { a.mu.Lock(); a.devReread = false; a.mu.Unlock() }()
+		a.log.Info("the abandoned device read's llama-server has exited: reading the devices again")
+		a.readDevices(context.Background())
+	}()
+}
+
 func (a *Agent) afterLaunchExit() {
 	a.readDevices(context.Background())
 	a.Programs.DeleteOldReleases(false)
@@ -1519,6 +1552,7 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 		a.mu.Lock()
 		id := a.ident.ID
 		a.mu.Unlock()
+		a.rereadIfReaped()
 		hctx, cancel := context.WithTimeout(ctx, every+3*time.Second)
 		body := a.Heartbeat()
 		sent := a.deps.Clock.Now()

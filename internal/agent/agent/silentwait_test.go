@@ -68,6 +68,7 @@ func TestAbandonedDeviceReadIsReported(t *testing.T) {
 		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
 			return nil, fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
 		}
+		d.DevicesStuck = func() bool { return true } // the process never exits here
 	})
 	e.start()
 	e.waitReady()
@@ -86,6 +87,7 @@ func TestAbandonedDeviceReadKeepsItsList(t *testing.T) {
 		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
 			return []byte(devicesOut), fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
 		}
+		d.DevicesStuck = func() bool { return true }
 	})
 	e.start()
 	e.waitReady()
@@ -94,4 +96,42 @@ func TestAbandonedDeviceReadKeepsItsList(t *testing.T) {
 		return hb.ProgramsError == nil && strings.Contains(hb.ProgramsStatus, "device read abandoned") &&
 			len(hb.Devices) == 1 && hb.Devices[0].TotalMiB == 14336
 	})
+}
+
+// S-2: once the abandoned llama-server is reaped at last, the devices are
+// read again (on the next heartbeat tick), so the node does not wait for a
+// launch to exit: the device figure comes back, and programs_error and
+// programs_status are cleared. While it is stuck, no read is started.
+func TestAbandonedDeviceReadIsReadAgainOnceReaped(t *testing.T) {
+	var stuck atomic.Bool
+	var reads atomic.Int32
+	stuck.Store(true)
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+			if reads.Add(1) == 1 {
+				return nil, fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
+			}
+			return []byte(devicesOut), nil
+		}
+		d.DevicesStuck = stuck.Load
+	})
+	e.start()
+	e.waitReady()
+	agenttest.Eventually(t, 20*time.Second, "the abandoned read is reported", func() bool {
+		hb := e.pl.lastBeat()
+		return hb.ProgramsError != nil && strings.Contains(hb.ProgramsStatus, "device read abandoned") && len(hb.Devices) == 0
+	})
+	n := e.pl.nBeats()
+	agenttest.Eventually(t, 20*time.Second, "three more heartbeats", func() bool { return e.pl.nBeats() >= n+3 })
+	if r := reads.Load(); r != 1 {
+		t.Fatalf("%d device reads while the process is stuck, want 1", r)
+	}
+	stuck.Store(false) // reaped
+	agenttest.Eventually(t, 20*time.Second, "devices read again, programs_error and programs_status cleared", func() bool {
+		hb := e.pl.lastBeat()
+		return hb.ProgramsError == nil && hb.ProgramsStatus == "" && len(hb.Devices) == 1 && hb.Devices[0].TotalMiB == 14336
+	})
+	if r := reads.Load(); r != 2 {
+		t.Errorf("%d device reads, want 2 (the abandoned one and one after the reap)", r)
+	}
 }

@@ -41,7 +41,10 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 		"a log below the projection": {polLogged(5500, 0, 6500)},
 	}
 	after := []polEvent{polLogged(polModel, 0, 7000), polLogged(6400, 0, 7000), polLogged(6420, 0, 7000), polLogged(5500, 0, 6500),
-		polLoad(7000, "normal"), {what: "build"}, polLogged(6400, 0, 7000), polLoad(7000, "normal")}
+		polLoad(7000, "normal"), {what: "build"}, polLogged(6400, 0, 7000), polLoad(7000, "normal"),
+		// cycle peaks above the made figure: with the fill reserve on, Go
+		// raises its reservation to them (release review, wave 1 addendum)
+		polLoad(9500, "normal"), polLoad(8000, "normal")}
 	var n, marked, refused, abovePeak int
 	var diffs []string
 	for _, name := range []string{"nothing measured", "a log equal to it", "a log above the projection", "a log below the projection"} {
@@ -83,10 +86,10 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 						if goSide.reserved()["a"] != g0 {
 							marked++
 						}
-						// a peak above the figure the twin was made with:
-						// Go raises its reservation (fill reserve on), and
-						// compare below holds the twin to the same
-						if made, _ := strconv.Atoi(opts["device_mib"]); reserve && ev.what == "load" && goSide.reserved()["a"] > made {
+						// a cycle peak above the figure the twin was made
+						// with: Go raises its reservation (fill reserve on),
+						// and compare below holds the twin to the same
+						if made, _ := strconv.Atoi(opts["device_mib"]); reserve && ev.model == nil && ev.gave > made && goSide.reserved()["a"] > made {
 							abovePeak++
 						}
 					}
@@ -95,7 +98,7 @@ func TestR5_MadeTwinReservesAsGo(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d comparisons, %d differences, %d changes of Go's figure, %d loads with the reserve on whose peak raised Go above the made figure, %d re-pinned twins refused at the build change", n, len(diffs), marked, abovePeak, refused)
+	t.Logf("%d comparisons, %d differences, %d changes of Go's figure, %d loads with the reserve on whose cycle peak raised Go above the made figure, %d re-pinned twins refused at the build change", n, len(diffs), marked, abovePeak, refused)
 	for _, d := range diffs {
 		t.Error(d)
 	}

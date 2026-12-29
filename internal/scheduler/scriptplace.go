@@ -128,14 +128,19 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 		if !ok {
 			continue
 		}
-		in.ids[string(id)] = id
-		// names by hostname without the view (its Resolve logs an
-		// ambiguous name): one two nodes share names none
-		if h := strings.ToLower(n.Hostname); h != "" {
-			if prev, dup := in.names[h]; dup && prev != id {
-				in.names[h] = ""
-			} else {
-				in.names[h] = id
+		// a forced name resolves only among the nodes the script sees: any
+		// other (the scheduler's machine, an excluded node) is answered as
+		// a name no node has, so no answer tells a script an id it cannot
+		// name; by hostname without the view (its Resolve logs an ambiguous
+		// name), one two seen nodes share naming none
+		if seen[id] {
+			in.ids[string(id)] = id
+			if h := strings.ToLower(n.Hostname); h != "" {
+				if prev, dup := in.names[h]; dup && prev != id {
+					in.names[h] = ""
+				} else {
+					in.names[h] = id
+				}
 			}
 		}
 		if f := c.lastFileOn(id); f != "" {

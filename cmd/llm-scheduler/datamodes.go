@@ -123,17 +123,13 @@ func tightenDataDir(data, engines string, log *slog.Logger, chmod func(string, f
 	return problem
 }
 
-// dataDirOff turns local launches off when the data folder could not be
-// made private (why from tightenDataDir): a role could read the
-// scheduler's files. Nothing changes without a launcher or a problem.
-func dataDirOff(l *scheduler.LocalLaunch, why string, log *slog.Logger) {
-	if l == nil || why == "" {
-		return
+// dataDirOffWords is the local-launch off reason for a data folder problem
+// (why from tightenDataDir; "" for none).
+func dataDirOffWords(why string) string {
+	if why == "" {
+		return ""
 	}
-	if l.Off == "" {
-		l.Off = "the data folder could not be made private (" + why + "); a role there could read the scheduler's files"
-		log.Error("local launches are off: the data folder could not be made private", "problem", why)
-	}
+	return "the data folder could not be made private (" + why + "); a role there could read the scheduler's files"
 }
 
 // stopLocalRoles ends local launches at exit (LocalLaunch.Shutdown): every

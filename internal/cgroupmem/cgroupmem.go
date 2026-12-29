@@ -61,12 +61,48 @@ func Read(root, selfCgroup string) (Reading, error) {
 		}
 	}
 	if _, err := os.Stat(filepath.Join(root, "cgroup.controllers")); err == nil {
-		return readV2(pick(root, v2path, "memory.max"))
+		return walk(root, pick(root, v2path, "memory.max"), "memory.max", readV2)
 	}
 	if hasV1 || dirExists(filepath.Join(root, "memory")) {
-		return readV1(pick(filepath.Join(root, "memory"), v1path, "memory.limit_in_bytes"))
+		base := filepath.Join(root, "memory")
+		return walk(base, pick(base, v1path, "memory.limit_in_bytes"), "memory.limit_in_bytes", readV1)
 	}
 	return Reading{}, errors.New("no cgroup memory controller under " + root)
+}
+
+// walk reads dir and each of its ancestors up to base, and returns the
+// level that leaves the least room (its limit less its own use): a limit
+// on a parent slice bounds the process as much as its own. The own level
+// must read; an ancestor without the limit file (the root cgroup) bounds
+// nothing and is skipped, one that cannot be parsed is an error. No level
+// with a limit: the own reading, Unlimited.
+func walk(base, dir, limitFile string, read func(string) (Reading, error)) (Reading, error) {
+	own, err := read(dir)
+	if err != nil {
+		return own, err
+	}
+	best := own
+	base, dir = filepath.Clean(base), filepath.Clean(dir)
+	within := func(d string) bool { return d == base || strings.HasPrefix(d, base+string(filepath.Separator)) }
+	for d := dir; d != base && within(d); {
+		d = filepath.Dir(d)
+		if !within(d) {
+			break
+		}
+		if _, err := os.Stat(filepath.Join(d, limitFile)); err == nil {
+			r, err := read(d)
+			if err != nil {
+				return own, err
+			}
+			if !r.Unlimited && (best.Unlimited || r.LimitMiB-r.UsedMiB < best.LimitMiB-best.UsedMiB) {
+				best = r
+			}
+		}
+		if d == base {
+			break
+		}
+	}
+	return best, nil
 }
 
 // pick is base/path when its file exists there, else base.

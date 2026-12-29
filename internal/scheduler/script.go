@@ -613,6 +613,8 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 	if rc, ok := chk.localRole(); ok {
 		room := c.localRoleRoom("", int(rc.role.Needs.RAMMiB), v.victims)
 		switch {
+		case room.Unchecked != "":
+			return scriptVerdict{wait: fmt.Sprintf("role %s on the scheduler's own machine: %s; it will NOT start until a real memory limit can be read there", rc.role.Name, room.Unchecked)}
 		case !room.Known:
 			c.noteNotChecked(room)
 		case !room.Fits:
@@ -897,7 +899,7 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		return false
 	}
 	if lr, ok := chk.localRole(); ok {
-		if room := c.localRoleRoom(e.prof.Name, int(lr.role.Needs.RAMMiB), nil); room.Known && !room.Fits {
+		if room := c.localRoleRoom(e.prof.Name, int(lr.role.Needs.RAMMiB), nil); room.Unchecked != "" || room.Known && !room.Fits {
 			// the victims are gone but the reading may not show it yet:
 			// decide again on the next figures (a new claim if needed)
 			c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.roleShortWords())
@@ -1464,8 +1466,10 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 			room := c.localRoleRoom(p.Name, int(rc.role.Needs.RAMMiB), nil)
 			r.HostRoom = &room
 			rv := &r.Script.Roles[i]
-			rv.FreeRAMMiB, rv.Fits = int64(room.BudgetMiB-room.HeldMiB), !room.Known || room.Fits
-			if !room.Known {
+			rv.FreeRAMMiB, rv.Fits = int64(room.BudgetMiB-room.HeldMiB), room.Unchecked == "" && (!room.Known || room.Fits)
+			if room.Unchecked != "" {
+				rv.FreeRAMMiB, rv.Why = -1, room.Unchecked
+			} else if !room.Known {
 				rv.FreeRAMMiB = -1
 			} else if !room.Fits {
 				rv.Why = room.roleShortWords()

@@ -85,3 +85,40 @@ func TestRead_Errors(t *testing.T) {
 		t.Fatal("malformed memory.max: no error")
 	}
 }
+
+// The smallest bound of the own cgroup and its ancestors counts (review
+// S1): a bare install whose limit sits on a parent slice, not on the
+// process's own cgroup. Each level's room is its limit less its own use;
+// a level without a memory file (the root cgroup) or with "max" bounds
+// nothing.
+func TestRead_V2Ancestors(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"cgroup.controllers": "memory\n", "memory.current": itoa(50000*mib) + "\n",
+		"a/memory.max": itoa(4096*mib) + "\n", "a/memory.current": itoa(3000*mib) + "\n",
+		"a/b/memory.max": "max\n", "a/b/memory.current": itoa(1000*mib) + "\n",
+		"a/b/c/memory.max": itoa(8192*mib) + "\n", "a/b/c/memory.current": itoa(500*mib) + "\n"})
+	r, err := Read(root, "0::/a/b/c\n")
+	if err != nil || r.Unlimited || r.LimitMiB != 4096 || r.UsedMiB != 3000 || r.Dir != filepath.Join(root, "a") {
+		t.Fatalf("ancestor bound: %+v %v", r, err)
+	}
+	write(t, root, map[string]string{"a/memory.max": "max\n", "a/b/c/memory.max": "max\n"})
+	if r, err = Read(root, "0::/a/b/c\n"); err != nil || !r.Unlimited {
+		t.Fatalf("no level has a limit: %+v %v", r, err)
+	}
+	write(t, root, map[string]string{"a/memory.max": "lots\n"})
+	if _, err = Read(root, "0::/a/b/c\n"); err == nil {
+		t.Fatal("a malformed ancestor limit: no error")
+	}
+}
+
+// v1: the same walk under the memory hierarchy.
+func TestRead_V1Ancestors(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"memory/memory.limit_in_bytes": "9223372036854771712\n", "memory/memory.usage_in_bytes": "1\n",
+		"memory/p/memory.limit_in_bytes": itoa(2048*mib) + "\n", "memory/p/memory.usage_in_bytes": itoa(1024*mib) + "\n",
+		"memory/p/q/memory.limit_in_bytes": "9223372036854771712\n", "memory/p/q/memory.usage_in_bytes": itoa(10*mib) + "\n"})
+	r, err := Read(root, "12:memory:/p/q\n")
+	if err != nil || r.Unlimited || r.LimitMiB != 2048 || r.UsedMiB != 1024 {
+		t.Fatalf("v1 ancestor bound: %+v %v", r, err)
+	}
+}

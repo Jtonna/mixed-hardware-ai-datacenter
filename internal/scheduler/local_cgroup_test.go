@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -55,21 +56,45 @@ func TestLocalRole_BudgetFromContainerLimit(t *testing.T) {
 	}
 }
 
-// No container limit ("max") or no reading: the host's figure counts, and
-// the plan's note says so.
-func TestLocalRole_ContainerWithoutLimitUsesTheHost(t *testing.T) {
+// A role is only ever held to a real, readable limit (review S1): no
+// container limit ("max"), a limit that could not be read, or no reading of
+// the machine at all make it wait with the reason, never start on the
+// host's figure or unchecked. fleet.local() then reports free_ram_mib -1.
+func TestLocalRole_UnreadableLimitWaits(t *testing.T) {
 	h := localHarness(t, 0)
-	h.memContainer(30000, 0, 0, true, "")
-	h.scripted("s", serverShaped("a", 4000))
-	r := h.scriptReport("s")
-	if r.HostRoom == nil || !r.HostRoom.Fits || r.HostRoom.BudgetMiB != 28800 ||
-		!strings.Contains(r.HostRoom.Note, "the scheduler's container has no memory limit (memory.max is max): the host's MemAvailable is used") {
-		t.Fatalf("unlimited: %+v", r.HostRoom)
+	h.scripted("s", serverShaped("a", 100))
+	for name, c := range map[string]struct {
+		post func()
+		want string
+	}{
+		"max":     {func() { h.memContainer(30000, 0, 0, true, "") }, "the scheduler's container has no memory limit (memory.max is max)"},
+		"unread":  {func() { h.memContainer(30000, 0, 0, false, "no cgroup memory controller under /sys/fs/cgroup") }, "the scheduler container's memory limit could not be read (no cgroup memory controller under /sys/fs/cgroup)"},
+		"no host": {func() { h.step(evLocalMem{err: errors.New("meminfo: permission denied"), at: h.clk.Now()}) }, "the memory of the scheduler's machine is unknown"},
+	} {
+		h.advance(time.Second)
+		c.post()
+		r := h.scriptReport("s")
+		if r.Action != PlanQueue || !strings.Contains(r.Reason, c.want) || !strings.Contains(r.Reason, "it will NOT start until") {
+			t.Fatalf("%s: %s %q", name, r.Action, r.Reason)
+		}
+		local := -1
+		for i, rv := range r.Script.Roles {
+			if rv.Why != "" && rv.Why == r.HostRoom.Unchecked {
+				local = i
+			}
+		}
+		if r.HostRoom == nil || r.HostRoom.Unchecked == "" || local < 0 || r.Script.Roles[local].Fits || r.Script.Roles[local].FreeRAMMiB != -1 {
+			t.Fatalf("%s: room %+v roles %+v", name, r.HostRoom, r.Script.Roles)
+		}
+		if f, ok := h.c.localFacts(); !ok || f.FreeRAMMiB != -1 {
+			t.Fatalf("%s: free_ram_mib %d, want -1", name, f.FreeRAMMiB)
+		}
 	}
-	h.memContainer(30000, 0, 0, false, "no cgroup memory controller under /sys/fs/cgroup")
-	r = h.scriptReport("s")
-	if r.HostRoom == nil || !r.HostRoom.Fits || !strings.Contains(r.HostRoom.Note, "the scheduler container's memory limit could not be read (no cgroup memory controller under /sys/fs/cgroup)") {
-		t.Fatalf("not read: %+v", r.HostRoom)
+	// a real limit again: a budget
+	h.advance(time.Second)
+	h.memContainer(30000, 6000, 2000, false, "")
+	if r := h.scriptReport("s"); r.Action != PlanStart || r.HostRoom.Unchecked != "" || r.HostRoom.BudgetMiB != 2800 {
+		t.Fatalf("real limit: %s %q %+v", r.Action, r.Reason, r.HostRoom)
 	}
 }
 
@@ -79,7 +104,12 @@ func TestLocalRole_ContainerLimitLeavesLlamaHostsAlone(t *testing.T) {
 	h := localHarness(t, 0)
 	h.memContainer(30000, 6000, 2000, false, "")
 	r := h.c.localRoom("x", 4000, nil)
-	if !r.Fits || r.BudgetMiB != 28800 || r.ContainerBound || r.ContainerLimitMiB != 0 {
+	if !r.Fits || r.BudgetMiB != 28800 || r.ContainerBound || r.ContainerLimitMiB != 0 || r.Unchecked != "" {
 		t.Fatalf("localRoom (the llama path) %+v", r)
+	}
+	// and an unreadable limit does not stop them
+	h.memContainer(30000, 0, 0, true, "")
+	if r := h.c.localRoom("x", 4000, nil); !r.Fits || r.Unchecked != "" || r.Note != "" {
+		t.Fatalf("localRoom with no container limit %+v", r)
 	}
 }

@@ -156,12 +156,18 @@ func TestTightenDataDir_FailureTurnsLocalLaunchesOff(t *testing.T) {
 	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "usage.db") {
 		t.Fatalf("no ERROR naming the file:\n%s", logs.String())
 	}
-	l := &scheduler.LocalLaunch{Allowed: map[enginestore.Ref]string{{Engine: "toy", Build: "b1"}: "sha256:x"}}
-	dataDirOff(l, why, log)
+	t.Setenv(scheduler.EnvLocalEngines, "toy/b1@sha256:"+strings.Repeat("ab", 32))
+	logs.Reset()
+	l := localLaunch(nil, enginestore.Open(t.TempDir()), t.TempDir(), filepath.Join(t.TempDir(), "keys"), 64999, 64999, log, dataDirOffWords(why))
 	if s := l.Status(); s.On || !strings.Contains(s.Off, "the data folder could not be made private") || !strings.Contains(s.Off, "usage.db") {
 		t.Fatalf("local launches: on %v off %q", s.On, s.Off)
 	}
-	dataDirOff(nil, why, log) // no launcher: nothing to turn off
+	if strings.Contains(logs.String(), "may run") || strings.Count(logs.String(), "local launches are off") != 1 {
+		t.Fatalf("the start log says on, or off more than once:\n%s", logs.String())
+	}
+	if dataDirOffWords("") != "" {
+		t.Fatal("no problem: an off reason")
+	}
 }
 
 // At start, a data file that cannot be made private leaves the scheduler
@@ -177,11 +183,12 @@ func TestDataDir_FailureAtStartTurnsLocalLaunchesOff(t *testing.T) {
 		}
 		return os.Chmod(p, m)
 	}
+	t.Setenv(scheduler.EnvLocalEngines, "toy/b1@sha256:"+strings.Repeat("ab", 32)) // launches are off anyway without an allowlist
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
 	os.WriteFile(filepath.Join(dir, "data", "scheduler.db"), nil, 0o644) // as an older release left it
 	out := startLogIn(t, dir, "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n", "")
-	if !strings.Contains(out, `level=ERROR msg="local launches are off: the data folder could not be made private"`) || !strings.Contains(out, "scheduler.db: operation not permitted") {
+	if !strings.Contains(out, `level=ERROR msg="local launches are off: the data folder could not be made private (`) || !strings.Contains(out, "scheduler.db: operation not permitted") {
 		t.Fatalf("no ERROR turning local launches off:\n%s", out)
 	}
 	if !strings.Contains(out, "msg=stopped") {

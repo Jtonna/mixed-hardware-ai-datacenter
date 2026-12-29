@@ -796,7 +796,7 @@ func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	}
 	room := c.localRoleRoom("", 0, nil)
 	free := int64(-1)
-	if room.Known {
+	if room.Known && room.Unchecked == "" {
 		free = int64(max(room.BudgetMiB-room.HeldMiB, 0))
 	}
 	f := script.NodeFacts{ID: string(id), Name: c.serverName(), Platform: c.local.Platform, Tier: strconv.Itoa(n.Priority), Local: true,

@@ -135,7 +135,10 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 // geteuid is os.Geteuid (a test sets another).
 var geteuid = os.Geteuid
 
-func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger) *scheduler.LocalLaunch {
+// off are reasons found before (the data folder, the memory limit): the
+// first non-empty one turns local launches off when there is an allowlist,
+// logged once here, before anything says they may run.
+func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger, off ...string) *scheduler.LocalLaunch {
 	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
 		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
 	if geteuid() == 0 {
@@ -172,6 +175,13 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 	if len(allowed) == 0 {
 		log.Info("local launches are off: no engine build may run script roles on this machine", "env", scheduler.EnvLocalEngines)
 		return l
+	}
+	for _, why := range off {
+		if why != "" && l.Off == "" {
+			log.Error("local launches are off: "+why, "env", scheduler.EnvLocalEngines)
+			l.Off = why
+			return l
+		}
 	}
 	if geteuid() != 0 {
 		// without root there is no drop: a role would run as this process's

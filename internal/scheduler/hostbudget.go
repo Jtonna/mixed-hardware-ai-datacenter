@@ -177,6 +177,10 @@ type HostRoom struct {
 	ContainerUsedMiB  int  `view:"omitempty" json:",omitempty"`
 	ContainerBound    bool `view:"omitempty" json:",omitempty"`
 	ContainerCapacity bool `view:"omitempty" json:",omitempty"`
+	// Unchecked (a role only): why the role cannot be held to a real,
+	// readable memory limit now; it waits until it can (never starts on the
+	// host's figure alone or unchecked).
+	Unchecked string `view:"omitempty" json:",omitempty"`
 }
 
 // HeldTerm is one loaded model's conversation memory on the machine: its
@@ -294,16 +298,22 @@ func (c *schedCore) localRoom(name string, this int, gone []string) HostRoom {
 // bounded by the container's cgroup memory.max less what the container
 // holds (LocalMem), and its capacity by that limit, each less the same
 // margin; the smaller of the host's and the container's figure counts.
-// A container without a limit (memory.max "max") or whose limit could not
-// be read leaves the host's figure, and the plan's note says so.
+// A role is only ever held to a real, readable limit: a container without
+// one (memory.max "max"), a limit that could not be read, or no reading of
+// the machine at all set Unchecked, and the role waits with that reason
+// (a start with no limit is already refused at start: local launches are
+// off). An Options.LocalMemory that reports no container figure at all
+// (this package's tests; cmd/llm-scheduler always reports one of the three)
+// leaves the host's figure.
 func (c *schedCore) localRoleRoom(name string, this int, gone []string) HostRoom {
 	r := c.localRoom(name, this, gone)
 	lm := c.localMem
-	note := func(s string) {
-		if r.Note != "" {
-			r.Note += "; "
-		}
-		r.Note += s
+	unchecked := func(why string) HostRoom {
+		r.Unchecked, r.Fits = why, false
+		return r
+	}
+	if !r.Known {
+		return unchecked("the memory of the scheduler's machine is unknown (" + strings.TrimPrefix(r.Note, "host memory not checked: ") + ")")
 	}
 	switch {
 	case lm.ctrLimitMiB > 0:
@@ -312,17 +322,14 @@ func (c *schedCore) localRoleRoom(name string, this int, gone []string) HostRoom
 			r.CapacityMiB, r.ContainerCapacity = capMiB, true
 			r.Never = r.ThisMiB > r.CapacityMiB
 		}
-		if !r.Known {
-			return r
-		}
 		if b := lm.ctrLimitMiB - lm.ctrUsedMiB - r.FloorMiB - r.HeadroomMiB; b < r.BudgetMiB {
 			r.BudgetMiB, r.ContainerBound = b, true
 			r.Fits = r.HeldMiB+r.ThisMiB <= r.BudgetMiB
 		}
 	case lm.ctrUnlimited:
-		note("the scheduler's container has no memory limit (memory.max is max): the host's MemAvailable is used")
+		return unchecked("the scheduler's container has no memory limit (memory.max is max)")
 	case lm.ctrErr != "":
-		note("the scheduler container's memory limit could not be read (" + lm.ctrErr + "): the host's MemAvailable is used")
+		return unchecked("the scheduler container's memory limit could not be read (" + lm.ctrErr + ")")
 	}
 	return r
 }

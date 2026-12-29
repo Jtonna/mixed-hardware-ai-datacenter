@@ -422,10 +422,11 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	// conversation memory of the models it hosts (count_host_memory).
 	// With it, the scheduler container's own cgroup memory limit and use:
 	// roles on this machine run inside that container (localMemContainer).
+	ctrRoot, ctrSelf := cgroupPaths()
 	so.LocalMemory = func() (scheduler.LocalMem, error) {
 		mi, err := osx.MemInfoFile{}.MemInfo()
 		m := scheduler.LocalMem{AvailableMiB: int(mi.AvailableMiB), TotalMiB: int(mi.TotalMiB)}
-		localMemContainer(&m, cgroupRoot, procSelfCgroup)
+		localMemContainer(&m, ctrRoot, ctrSelf)
 		return m, err
 	}
 	// what the host processes of the models it hosts have taken since they
@@ -469,8 +470,9 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	warnWithoutNoNewPrivs(log)
 	if pl != nil { // script roles on the scheduler's machine come with agents only
-		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, keyFolderName), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log)
-		dataDirOff(so.Local, dataPrivate, log)
+		// reasons found earlier that turn local launches off, said once by localLaunch
+		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, keyFolderName), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log,
+			dataDirOffWords(dataPrivate), localMemOff(ctrRoot, ctrSelf))
 	}
 	sched, err = scheduler.New(cfg, so)
 	if err == nil {

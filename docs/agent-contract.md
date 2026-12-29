@@ -171,6 +171,7 @@ Every `heartbeat_every_s`. It carries everything Potluck needs to know about an 
 
 - `devices` is what the node's own llama program reports (`--list-devices`), read after the programs are verified and after every launch exits. It is the figure placement uses. From release 0.1.10, a discrete Nvidia device (`cuda`, `CUDA<n>`, not held to `MemAvailable`) has its `free_mib` taken at every heartbeat from the Nvidia exporter (total less used of the GPU whose nvidia-smi index is n), with `read_age_s` the scrape's age, while that source is ok: so it follows a load and anything else on the GPU instead of staying the figure from before the last launch. Without the exporter the listed figure stays, with its growing `read_age_s`. The agent does not compute it. `shares_system_memory` is true for an integrated device. A `POST /launch` that arrives during the read (under 2 s) waits for it; it is not refused.
 - From release 0.1.1 (CR-9): `shares_system_memory` is reported as the agent's launch check uses it (section 11.2, item 1): true for every device the agent holds to `MemAvailable`. That is every device except one known to have memory of its own: a CUDA device with `--shared-memory auto`, or any device with `--shared-memory false`. So a Vulkan device that the agent cannot tell to be integrated is reported `true`. The agent option `--shared-memory true|false|auto` (default `auto`, section 9) overrides the rule; the starter does not set it.
+- `programs_status` (optional; an agent built before it never sends it, release 0.1.13 builds included) says what the program steps of 5.3 are doing while they run: "waiting for the node to be idle before downloading 2 programs (484 MiB)", "downloading llama-server (file 1 of 2): 112 of 250 MiB, attempt 1 of 3", "checking the programs' shared libraries" or "reading the devices with llama-server --list-devices". It is absent when nothing runs, and an older agent never sends it. Potluck shows it in the node's `agent` facts of `/api/status` (`agents[].programs_status`, and `view.nodes[].agent.programs_status`).
 - `mem_available_mib` is read by the agent itself from `/proc/meminfo`, not from an exporter. It is read after the programs are in place, so on a RAM-only node it already excludes them.
 - `stats` is the object defined by the stats contract (section 7). A missing or unreadable `stats` never makes a heartbeat invalid.
 - `model_source.reachable`: section 8.
@@ -281,6 +282,15 @@ Plain file download with `Content-Length`. The agent:
 Program folder: `/dev/shm/potluck/programs/<release>/` when `ram_only`, otherwise `/var/lib/potluck-agent/programs/<release>/` (bare) or the same path inside the container (Docker). An old release folder is deleted only after the new one is verified and when no launch exists. For that short time both releases are in RAM on a RAM-only node.
 
 A failed check is retried three times, then reported in `programs_error`. The agent never runs a file whose check failed.
+
+From the agent build that sends `programs_status` on:
+
+- every failed attempt shows in `programs_error` at once ("llama-server: attempt 1 of 3 failed: ...; trying again"), not only the last one;
+- an attempt that receives nothing for 60 s (while it waits for the answer's headers, or between two reads of the body) fails as "stalled";
+- step 6 has a 30 s limit: llama-server and every process it started are killed then, and the read gives up on the output pipe 5 s after the kill;
+- every failed read is named in `programs_error`. An empty list keeps `programs_ready` false and is read again every 60 s, as before. Any other failure (the time limit, a program that cannot start, output without a device list) leaves the node ready with no device figure, as before (a launch is then held to `MemAvailable`, CR-9), but now says why; the devices are read again after the next launch exits. Before, such a failure was only in the agent's log.
+
+Potluck logs every download at its start ("program download started", with `bytes`) and at its end ("program download ended", with `bytes_sent`, `status` and `seconds`; "program download ended early" when fewer bytes were sent or the client left).
 
 ### 5.4 How a node gets and updates the agent
 

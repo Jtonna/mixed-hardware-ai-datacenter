@@ -508,7 +508,7 @@ With `defaults.membership: agents` the status (`GET /api/status` and the
 WebSocket `status` message) has `membership: "agents"` and `agents[]`: the
 facts of every agent node (`internal/pool` `NodeFacts`: `id, name, addr,
 state` (`active`, `lost`, `left`, `removed`), `platform, programs_ready,
-programs_error, model_source, paused, host_agent, role, launch_id,
+programs_error, programs_status, model_source, paused, host_agent, role, launch_id,
 launch_state, devices, mem_available_mib, stats, placeable, unplaced`). Each
 `view.nodes[]` entry has `unplaced` (a reason word, or empty), `eligible`
 and `agent` (its facts). In fleet-feed mode none of these exist. Not to be

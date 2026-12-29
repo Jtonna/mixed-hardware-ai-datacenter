@@ -2148,7 +2148,7 @@ def _placed_hosts(prof, pl, nodes, fig):
         if short > 0:
             nots.append("%s as host leaves %s short by %d MiB (its share grows when the host's shrinks for the host process's %d MiB (%s))" % (n.name, w, short, r["host_overhead_mib"], r["host_overhead_source"]))
             continue
-        cand = {"pl": q, "prof": hp, "id": n.id, "name": n.name, "room": r["remains_mib"], "overhead": r["host_overhead_mib"], "ram_room": 0, "gpu_room": 0}
+        cand = {"pl": q, "prof": hp, "id": n.id, "name": n.name, "room": r["remains_mib"], "overhead": r["host_overhead_mib"], "ram_room": 0, "gpu_room": 0, "share": 0}
         if not n.shared_memory:
             need = fig.ram(hp, q)
             if need != None:
@@ -2163,11 +2163,12 @@ def _placed_hosts(prof, pl, nodes, fig):
 def _extra_hosts(prof, pl, nodes, nots, fig):
     """extraHostCands: idle nodes outside pl that can host, with pl's nodes
     as workers and the split worked out again from the budgets. (cands,
-    reasons); reasons begin with nots."""
+    reasons, pending); reasons begin with nots; pending are the nodes whose
+    hosted layout waits for its projection."""
     placed = {pn["id"]: True for pn in pl["nodes"]}
     budget = {n.id: n.free_device_mib for n in nodes}
     reasons = list(nots)
-    cands = []
+    cands, pending = [], []
     cap = _opt(prof, "max_nodes", 0)
     for n in sorted(nodes, key = _node_id):
         if placed.get(n.id) or n.local:
@@ -2199,6 +2200,7 @@ def _extra_hosts(prof, pl, nodes, nots, fig):
         got = fig.rows(hp, q)
         if not got["ok"]:
             if got["can_wait"]:
+                pending.append(n.id)
                 reasons.append("%s: waiting for llama.cpp's projection of the layout it hosts" % n.name)
             elif got["pending"]:
                 reasons.append("%s: no free nodes to project the layout it hosts" % n.name)
@@ -2215,6 +2217,7 @@ def _extra_hosts(prof, pl, nodes, nots, fig):
                 if _min_remains(gb["rows"]) > _min_remains(rows):
                     q, rows = qb, gb["rows"]
             elif gb["can_wait"]:
+                pending.append(n.id)
                 reasons.append("%s: waiting for llama.cpp's projection of the layout it hosts" % n.name)
                 continue
         r = rows[0]
@@ -2225,7 +2228,7 @@ def _extra_hosts(prof, pl, nodes, nots, fig):
         if short > 0:
             reasons.append("%s as host leaves %s short by %d MiB" % (n.name, wn, short))
             continue
-        cand = {"pl": q, "prof": hp, "id": n.id, "name": n.name, "room": r["remains_mib"], "overhead": r["host_overhead_mib"], "ram_room": 0, "gpu_room": 0}
+        cand = {"pl": q, "prof": hp, "id": n.id, "name": n.name, "room": r["remains_mib"], "overhead": r["host_overhead_mib"], "ram_room": 0, "gpu_room": 0, "share": r["weights_mib"]}
         if not n.shared_memory:
             need = fig.ram(hp, q)
             if need != None:
@@ -2235,7 +2238,7 @@ def _extra_hosts(prof, pl, nodes, nots, fig):
                     continue
                 cand["room"], cand["ram_room"], cand["gpu_room"] = room, room, r["free_now_mib"]
         cands.append(cand)
-    return (cands, reasons)
+    return (cands, reasons, pending)
 
 def _min_remains(rows):
     m = None
@@ -2275,7 +2278,7 @@ def choose_host_as(prof, cl, pl, nodes, fig):
         if ordered:
             k = ordered[0]
             return _chosen(k, "hosted on %s: it offers host_launch and keeps %d MiB after its share, the host process (%d MiB) and the margin" % (k["name"], k["room"], k["overhead"]))
-        extra, reasons = _extra_hosts(prof, pl, nodes, nots, fig)
+        extra, reasons, _ = _extra_hosts(prof, pl, nodes, nots, fig)
         if extra:
             k = _sort_hosts(extra)[0]
             return _chosen(k, "hosted on %s: no placed node can host (%s); it keeps %d MiB" % (k["name"], "; ".join(reasons), k["room"]))
@@ -2289,3 +2292,167 @@ def choose_host_as(prof, cl, pl, nodes, fig):
         return out
     out["why"] = "hosted on " + server_name + ": " + why
     return out
+
+# ---- the fewest stages and max_nodes on the host choice (stages.go, maxnodes.go) ----
+
+# STAGE_REASONS bounds the host reasons fewer_stages shows per set.
+STAGE_REASONS = 4
+
+# STAGE_WAIT_BOUND is the longest the scheduler waits for one hosted
+# layout's projection before deciding without that host (stages.go
+# stageWaitBound), as the reasons name it. The library keeps no clock
+# between runs: a layout that waits keeps the set waiting.
+STAGE_WAIT_BOUND = "3m0s"
+
+def _shared_nodes(pl, by_id):
+    n = 0
+    for pn in pl["nodes"]:
+        f = by_id.get(pn["id"])
+        if f != None and f.shared_memory:
+            n += 1
+    return n
+
+def _stage_before(a, b, by_id):
+    d = _shared_nodes(a["pl"], by_id) - _shared_nodes(b["pl"], by_id)
+    if d != 0:
+        return d
+    return _host_before(a, b)
+
+def _sort_stages(cands, by_id):
+    out = list(cands)
+    for i in range(1, len(out)):
+        j = i
+        for _ in range(i):
+            if j <= 0 or _stage_before(out[j], out[j - 1], by_id) >= 0:
+                break
+            out[j - 1], out[j] = out[j], out[j - 1]
+            j -= 1
+    return out
+
+def _cut_reasons(reasons):
+    if len(reasons) > STAGE_REASONS:
+        return reasons[:STAGE_REASONS] + ["and %d more" % (len(reasons) - STAGE_REASONS)]
+    return reasons
+
+def fewer_stages(prof, cl, pl, ch, nodes, fig):
+    """fewerStages: the set with the fewest nodes that fits, a node outside
+    it added as the host (and, at the same stage count, one with fewer
+    shared-memory nodes than a set hosted on its own shared-memory node).
+    ch is the host choice on pl; it is returned when no smaller set fits.
+    fig.need(prof) is the profile's need before the margin (0 when not
+    known)."""
+    stages = len(ch["pl"]["nodes"])
+    if ch["refused"] or ch["node"] == "" or stages < 3 or _opt(prof, "force_nodes", []) or _opt(prof, "tensor_split", []):
+        return ch
+    by_id = {n.id: n for n in nodes}
+    def budget(pn):
+        f = by_id.get(pn["id"])
+        if f != None:
+            return f.free_device_mib
+        return pn["budget_mib"]
+    keyed = sorted([(-budget(pn), pn["id"], i) for i, pn in enumerate(pl["nodes"])])
+    workers = [pl["nodes"][k[2]] for k in keyed]
+    need = fig.need(prof)
+    got = fig.rows(ch["prof"], ch["pl"])
+    if got["ok"]:
+        proj = 0
+        for r in got["rows"]:
+            proj += r["weights_mib"] + r["context_mib"]
+        if proj > 0 and (need == 0 or proj < need):
+            need = proj
+    in_pl = {pn["id"]: True for pn in pl["nodes"]}
+    outside = 0
+    for n in nodes:
+        if not n.local and not in_pl.get(n.id):
+            outside = max(outside, n.free_device_mib)
+    ch_shared = _shared_nodes(ch["pl"], by_id)
+    equal = in_pl.get(ch["node"], False) and ch_shared > 0
+    notes = []
+    total = 0
+    for w in range(1, len(workers) + 1):
+        if not (w + 1 < stages or (equal and w + 1 == stages)):
+            break
+        same = w + 1 == stages
+        total += budget(workers[w - 1])
+        host_max = outside
+        if w < len(workers):
+            host_max = max(host_max, budget(workers[w]))
+        if total + host_max < need:
+            notes.append("%d workers: budgets %d MiB with the largest host's %d are below the need %d" % (w, total, host_max, need))
+            continue
+        q = dict(pl)
+        q["host"] = ""
+        q["nodes"] = list(workers[:w])
+        cands, reasons, pending = _extra_hosts(prof, q, nodes, [], fig)
+        if pending:
+            out = dict(ch)
+            out["refused"] = "%s (%d of the hosts beside %d workers; at most %s each)" % (HOST_PROJECTION_PENDING, len(pending), w, STAGE_WAIT_BOUND)
+            return out
+        if not cands:
+            names = [by_id[pn["id"]].name if pn["id"] in by_id else pn["id"] for pn in q["nodes"]]
+            notes.append("%d workers (%s): no host fits: %s" % (w, ", ".join(names), "; ".join(_cut_reasons(reasons))))
+            continue
+        cands = _sort_stages(cands, by_id)
+        if same:
+            kept = [k for k in cands if _shared_nodes(k["pl"], by_id) < ch_shared]
+            if not kept:
+                notes.append("%d workers beside another host: no host with fewer than %d shared-memory nodes fits" % (w, ch_shared))
+                continue
+            cands = kept
+        best = cands[0]
+        others = ["%s (%d shared-memory nodes, keeps %d MiB)" % (k["name"], _shared_nodes(k["pl"], by_id), k["room"]) for k in cands[1:]]
+        reasons = _cut_reasons(reasons)
+        why = "hosted on %s with %d workers: the fewest stages that fit (%d nodes instead of %d), %d of them shared-memory; its share is %d MiB and it keeps %d MiB" % (
+            best["name"], w, w + 1, stages, _shared_nodes(best["pl"], by_id), best["share"], best["room"])
+        if same:
+            why = "hosted on %s with %d workers: as many stages as the placed set (%d nodes) with fewer shared-memory nodes (%d instead of %d); its share is %d MiB and it keeps %d MiB" % (
+                best["name"], w, w + 1, _shared_nodes(best["pl"], by_id), ch_shared, best["share"], best["room"])
+        if others:
+            why += "; other hosts that fit: " + ", ".join(others)
+        if reasons:
+            why += "; not: " + "; ".join(reasons)
+        return _chosen(best, why)
+    out = dict(ch)
+    if notes:
+        out["why"] = ch["why"] + "; fewer stages not possible: " + "; ".join(notes)
+    return out
+
+def _over_cap(prof, n):
+    cap = _opt(prof, "max_nodes", 0)
+    if cap <= 0 or n <= cap:
+        return ""
+    return "the profile's max_nodes %d allows at most %d nodes (the host and every worker counted), this placement needs %d" % (cap, cap, n)
+
+def cap_host_choice(prof, ch):
+    """capHostChoice: ch refused when its placement has more nodes than
+    the profile's max_nodes."""
+    if ch["refused"]:
+        return ch
+    why = _over_cap(prof, len(ch["pl"]["nodes"]))
+    if not why:
+        return ch
+    out = dict(ch)
+    out["refused"] = "max_nodes: " + why
+    out["why"] = out["refused"]
+    return out
+
+def choose_host(prof, cl, pl, nodes, fig):
+    """chooseHost on the plan path: choose_host_as, the fewest stages, held
+    to max_nodes; when the cap alone kept an outside host from being tried
+    (an automatic profile without a forced split), the choice is made
+    again as if there were no cap and taken when it keeps to it."""
+    ch = cap_host_choice(prof, fewer_stages(prof, cl, pl, choose_host_as(prof, cl, pl, nodes, fig), nodes, fig))
+    if not ch["refused"] or _opt(prof, "max_nodes", 0) <= 0 or _opt(prof, "force_nodes", []) or _opt(prof, "tensor_split", []):
+        return ch
+    if ": not added as the host: " not in ch["refused"]:
+        return ch
+    u = dict(prof)
+    u["max_nodes"] = 0
+    alt = fewer_stages(u, cl, pl, choose_host_as(u, cl, pl, nodes, fig), nodes, fig)
+    if alt["refused"] or _over_cap(prof, len(alt["pl"]["nodes"])):
+        return ch
+    alt = dict(alt)
+    q = dict(alt["prof"])
+    q["max_nodes"] = _opt(prof, "max_nodes", 0)
+    alt["prof"] = q
+    return alt

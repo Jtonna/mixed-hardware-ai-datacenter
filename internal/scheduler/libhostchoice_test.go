@@ -119,7 +119,7 @@ func newHostChoiceCase(t *testing.T, rng *rand.Rand, floor int) hostChoiceCase {
 		}
 	}
 	if rng.Intn(3) == 0 {
-		p.MaxNodes = k + rng.Intn(2)
+		p.MaxNodes = max(k-1+rng.Intn(3), 1) // below k: a placement over the cap
 	}
 	if len(ns) > len(workers) && rng.Intn(6) == 0 {
 		local := ns[len(ns)-1]
@@ -265,7 +265,7 @@ func libFig(c *schedCore, p *core.Profile) starlark.Value {
 		_ = d.SetKey(starlark.String("can_wait"), starlark.Bool(keyed && can))
 		_ = d.SetKey(starlark.String("rows"), starList(rows, func(r PlanMemoryNode) starlark.Value {
 			return starDict(map[string]any{"node": r.Node, "remains_mib": r.RemainsMiB, "host_overhead_mib": r.HostOverheadMiB,
-				"host_overhead_source": r.HostOverheadSource, "free_now_mib": r.FreeNowMiB, "weights_mib": r.WeightsMiB})
+				"host_overhead_source": r.HostOverheadSource, "free_now_mib": r.FreeNowMiB, "weights_mib": r.WeightsMiB, "context_mib": r.ContextMiB})
 		}))
 		return d
 	}
@@ -273,6 +273,12 @@ func libFig(c *schedCore, p *core.Profile) starlark.Value {
 		"reserve": fn("reserve", func(a starlark.Tuple) starlark.Value {
 			gp, gq := goProfileOf(p, a[0]), goPlacementOf(c, a[1])
 			return starlark.MakeInt(c.hostOverhead(gp, gq, gq.Host) + c.outputLayerOn(gp, gq, gq.Host))
+		}),
+		"need": fn("need", func(a starlark.Tuple) starlark.Value {
+			if info, err := c.need(p); err == nil {
+				return starlark.MakeInt(info.Need.MiB)
+			}
+			return starlark.MakeInt(0)
 		}),
 		"rows": fn("rows", func(a starlark.Tuple) starlark.Value {
 			return rowsOf(goProfileOf(p, a[0]), goPlacementOf(c, a[1]))
@@ -300,6 +306,21 @@ func libFig(c *schedCore, p *core.Profile) starlark.Value {
 // reasonsOf is why with its list of reasons sorted: Go reaches the nodes
 // that could be added as the host in map order.
 func reasonsOf(why string) string {
+	if strings.Contains(why, "fewer stages not possible: ") || strings.Contains(why, "; not: ") || strings.Contains(why, " more") {
+		// the fewest-stages notes nest the lists of each set tried, cut to
+		// four reasons picked in Go's map order: every fragment, sorted,
+		// and with a cut list only the sentence before it and the count
+		for _, m := range []string{"; not: ", ": no host fits: ", "no placed node can host (", "no placed node can host: ", "; other hosts that fit: "} {
+			why = strings.ReplaceAll(why, m, m+"; ")
+		}
+		why = strings.ReplaceAll(why, "); it keeps ", "; ); it keeps ")
+		parts := strings.Split(why, "; ")
+		if strings.Contains(why, " more") {
+			return fmt.Sprintf("%s ... %d parts", parts[0], len(parts))
+		}
+		slices.Sort(parts)
+		return strings.Join(parts, "; ")
+	}
 	for _, m := range []string{"no placed node can host (", "no placed node can host: ", "extra hosts can host: "} {
 		i := strings.Index(why, m)
 		if i < 0 {
@@ -317,15 +338,37 @@ func reasonsOf(why string) string {
 }
 
 func TestLibraryHostChoiceMatchesGo(t *testing.T) {
+	n := libHostChoiceDiff(t, "choose_host_as", 31, 1500, func(c *schedCore, p *core.Profile, pl core.Placement) hostChoice {
+		return c.chooseHostAs(p, pl, false)
+	})
+	if n["placed"] == 0 || n["added"] == 0 || n["server"] == 0 || n["refused"] == 0 {
+		t.Errorf("a branch of the choice is not reached: %v", n)
+	}
+}
+
+// The whole plan-path choice (chooseHost): the fewest stages (R7.4) and
+// max_nodes on the host choice, chooseHostWithinCap included.
+func TestLibraryChooseHostMatchesGo(t *testing.T) {
+	n := libHostChoiceDiff(t, "choose_host", 37, 2500, func(c *schedCore, p *core.Profile, pl core.Placement) hostChoice {
+		return c.chooseHost(p, pl, false)
+	})
+	if n["fewest"] == 0 || n["same_stages"] == 0 || n["no_fewer"] == 0 || n["capped"] == 0 || n["within_cap"] == 0 {
+		t.Errorf("a branch of the choice is not reached: %v", n)
+	}
+}
+
+// libHostChoiceDiff runs the library's fn against goFn on cases random
+// cases and counts the branches reached.
+func libHostChoiceDiff(t *testing.T, fn string, seed int64, cases int, goFn func(*schedCore, *core.Profile, core.Placement) hostChoice) map[string]int {
 	g, th := llamaLib(t)
-	rng := rand.New(rand.NewSource(31))
-	compared, hosted, extra, server, refused := 0, 0, 0, 0, 0
-	for i := range 1500 {
+	rng := rand.New(rand.NewSource(seed))
+	n := map[string]int{}
+	for i := range cases {
 		k := newHostChoiceCase(t, rng, 0)
 		c := k.h.c
-		want := c.chooseHostAs(k.p, k.pl, false)
+		want := goFn(c, k.p, k.pl)
 		cl := starDict(map[string]any{"agents": c.agents, "auto_host": c.cfg.Defaults.AutoHost, "server_off": c.serverOff(), "server_name": c.serverName()})
-		v, err := starlark.Call(th, g["choose_host_as"], starlark.Tuple{libProfileOf(k.p), cl, libPlacementOf(k.pl), libNodesOf(c), libFig(c, k.p)}, nil)
+		v, err := starlark.Call(th, g[fn], starlark.Tuple{libProfileOf(k.p), cl, libPlacementOf(k.pl), libNodesOf(c), libFig(c, k.p)}, nil)
 		if err != nil {
 			t.Fatalf("case %d: %v", i, err)
 		}
@@ -355,27 +398,39 @@ func TestLibraryHostChoiceMatchesGo(t *testing.T) {
 			if fmt.Sprint(gotPl) != fmt.Sprint(wantPl) {
 				diff = append(diff, fmt.Sprintf("placement %+v, go %+v", gotPl, wantPl))
 			}
-			if gotProf.Host != want.prof.Host || !slices.Equal(gotProf.ForceNodes, want.prof.ForceNodes) || !slices.Equal(gotProf.TensorSplit, want.prof.TensorSplit) {
-				diff = append(diff, fmt.Sprintf("profile %v %v %v, go %v %v %v", gotProf.Host, gotProf.ForceNodes, gotProf.TensorSplit, want.prof.Host, want.prof.ForceNodes, want.prof.TensorSplit))
+			if gotProf.Host != want.prof.Host || !slices.Equal(gotProf.ForceNodes, want.prof.ForceNodes) || !slices.Equal(gotProf.TensorSplit, want.prof.TensorSplit) ||
+				starIntOf(dictGet(dictGet(v, "prof"), "max_nodes")) != want.prof.MaxNodes {
+				diff = append(diff, fmt.Sprintf("profile %v %v %v, go %v %v %v max_nodes %d", gotProf.Host, gotProf.ForceNodes, gotProf.TensorSplit, want.prof.Host, want.prof.ForceNodes, want.prof.TensorSplit, want.prof.MaxNodes))
 			}
 		}
 		if len(diff) > 0 {
 			t.Errorf("case %d (profile %+v, placement %+v): %s", i, *k.p, k.pl, strings.Join(diff, "; "))
 		}
-		compared++
+		n["compared"]++
 		switch {
+		case strings.HasPrefix(want.refused, "max_nodes: "):
+			n["capped"]++
 		case want.refused != "":
-			refused++
+			n["refused"]++
 		case want.node == "":
-			server++
+			n["server"]++
 		case !slices.ContainsFunc(k.pl.Nodes, func(n core.PlacedNode) bool { return n.ID == want.node }):
-			extra++
+			n["added"]++
 		default:
-			hosted++
+			n["placed"]++
+		}
+		switch {
+		case strings.Contains(want.why, "the fewest stages that fit"):
+			n["fewest"]++
+		case strings.Contains(want.why, "as many stages as the placed set"):
+			n["same_stages"]++
+		case strings.Contains(want.why, "fewer stages not possible"):
+			n["no_fewer"]++
+		}
+		if k.p.MaxNodes > 0 && want.refused == "" && want.node != "" && !slices.ContainsFunc(k.pl.Nodes, func(n core.PlacedNode) bool { return n.ID == want.node }) && len(want.pl.Nodes) == k.p.MaxNodes {
+			n["within_cap"]++
 		}
 	}
-	t.Logf("%d compared: %d hosted on a placed node, %d on an added node, %d on the scheduler's machine, %d refused", compared, hosted, extra, server, refused)
-	if hosted == 0 || extra == 0 || server == 0 || refused == 0 {
-		t.Error("a branch of the choice is not reached")
-	}
+	t.Logf("%s: %v", fn, n)
+	return n
 }

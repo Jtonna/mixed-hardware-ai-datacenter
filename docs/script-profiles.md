@@ -122,7 +122,7 @@ Which nodes:
   - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched);
   - not one that a waiting request for a built-in profile (`kind: llama`) may use: one of its forced nodes, or, without forced nodes, any node its tiers and `no_auto_nodes` allow.
   
-  Otherwise the probe stays pending, with the reason.
+  Otherwise the probe stays pending, with the reason. The scheduler's log has each reason once per probe ("probe with helpers not started"), and the script asks again after 7.5 s at the earliest.
 - **A probe never evicts or waits beside a load:** a busy node is never used.
 - **During the job:** the node is marked as the job's, so no load, claim or other pass goes there. A request that arrives meanwhile and needs the node is only delayed, by at most `worker_start_timeout` + 195 s (5 s start margin, 120 s for the probe slot, 30 s tool, 15 s stop, 25 s hold when the stop was not confirmed): 210 s with the default 15 s. With a `queue_timeout` that is not longer than that, no helper starts and the probe stays pending with that reason.
 - **Afterwards:** the node is released as after a projection pass, so the next load starts from settled figures.

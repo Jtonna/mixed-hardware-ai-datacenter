@@ -429,7 +429,7 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 		}
 		s.goBg("scheduler.probe_async", func(bctx context.Context) {
 			defer s.async.end(key)
-			out, ran, err := ph.probeRun(withProbeScope(bctx, ""), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
+			out, ran, err := ph.probeRun(withScopeOf(bctx, scope), req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB, 0)
 			switch {
 			case err == nil:
 				s.async.put(key, out)
@@ -690,7 +690,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	}()
 	// checked again: the store or the sandbox may have changed since the
 	// script's run; nothing is launched for a probe that cannot run
-	if _, err := s.probes.preflight(withProbeScope(ctx, ""), ef.req.Engine, ef.req.Build, ef.req.Tool, ef.req.Args, ef.req.MemoryMiB); err != nil {
+	if _, err := s.probes.preflight(withScopeOf(ctx, ef.scope), ef.req.Engine, ef.req.Build, ef.req.Tool, ef.req.Args, ef.req.MemoryMiB); err != nil {
 		ev.err = err
 		return ev
 	}
@@ -733,7 +733,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			return addrs[strings.TrimSuffix(strings.TrimPrefix(tok, "{addr:"), "}")]
 		})
 	}
-	out, ran, err := s.probes.probeRun(withPeakSink(withProbeScope(ctx, ""), &ev.peakKiB), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
+	out, ran, err := s.probes.probeRun(withPeakSink(withScopeOf(ctx, ef.scope), &ev.peakKiB), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
 	if err != nil {
 		gone := func() map[core.NodeID]bool {
 			exitMu.Lock()

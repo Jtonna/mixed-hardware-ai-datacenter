@@ -133,10 +133,33 @@ func WriteFiles(s *Snapshot, m *Mapping, snapPath, mapPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(mapPath, append(mb, '\n'), 0o600); err != nil {
+	if err := writePrivate(mapPath, append(mb, '\n')); err != nil {
 		return err
 	}
 	return os.WriteFile(snapPath, b, 0o644)
+}
+
+// writePrivate writes b to path as a 0600 file, also over an existing file
+// of a wider mode (os.WriteFile keeps an existing file's mode): a new file
+// is created exclusively beside it and renamed over it.
+func writePrivate(path string, b []byte) error {
+	tmp := path + ".new"
+	_ = os.Remove(tmp) // a leftover of an interrupted write
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // ReadMapping reads a private mapping file.

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -362,5 +363,35 @@ func TestRecordKeepsReadyInstances(t *testing.T) {
 	// the queued profile and the starting one
 	if u := s.Unreplayable(); len(u) != 2 {
 		t.Fatalf("unreplayable %v, want the queued and the starting profile", u)
+	}
+}
+
+// The mapping holds the real names: a mapping file that already exists
+// with a wider mode is left 0600, as a new one is.
+func TestWriteFilesLeavesAnExistingMappingPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are POSIX")
+	}
+	s, m := record(t, &fakeAPI{})
+	dir := t.TempDir()
+	mapPath := filepath.Join(dir, "map.json")
+	if err := os.WriteFile(mapPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mapPath, 0o644); err != nil { // past the umask
+		t.Fatal(err)
+	}
+	if err := WriteFiles(s, m, filepath.Join(dir, "snap.json"), mapPath); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(mapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := fi.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("mapping mode %o after writing over a 0644 file, want 600", mode)
+	}
+	if rm, err := ReadMapping(mapPath); err != nil || len(rm.Names) == 0 {
+		t.Fatalf("mapping %+v %v", rm, err)
 	}
 }

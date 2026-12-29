@@ -276,7 +276,8 @@ A role there must:
 - be the plan's serving role, in a plan with at least one role on a node;
 - have runtime `program` (no container is ever started there, so no port is ever published);
 - have `needs.device_mib` 0;
-- come from an allowed build (see the threat model above).
+- come from an allowed build (see the threat model above);
+- be in a plan without `log_match` or `on_end`: learning from such a role's log is not supported (the log filter is fed by an agent's log stream, and the scheduler's own launcher has none), so the plan is refused rather than run with `on_ready` getting no lines at every load. Its measurement records still count its loads and needs, and no learned figure ever lowers what it reserves.
 
 Anything else is refused with the reason. Such a role:
 

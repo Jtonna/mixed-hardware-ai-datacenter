@@ -12,7 +12,9 @@ import (
 // The model file check before a launch (6.2 step 5, #74): each file the
 // launch names is opened and one byte is read. All files are opened at
 // once and waited for together, so ModelOpenLimit (20 s) is the launch's
-// total, not a limit per file. A file that answers with an error (missing,
+// total, not a limit per file. The check also ends early enough that the
+// steps after it (worker probes, port retry) fit in StartBudget, counted
+// from Start's entry: a device read Start waited for shortens the check. A file that answers with an error (missing,
 // unreadable) refuses the launch model_not_found at once; one that has not
 // answered when the limit is spent refuses it model_file_slow.
 //
@@ -32,8 +34,9 @@ type modelOpenResult struct {
 }
 
 // checkModelFiles checks the files (names as the request gave them, for the
-// messages; paths to open); nil when every file was read.
-func (m *Manager) checkModelFiles(names, paths []string) *Refusal {
+// messages; paths to open); nil when every file was read. entered is when
+// Start began.
+func (m *Manager) checkModelFiles(entered time.Time, names, paths []string) *Refusal {
 	// one open per path: a file named twice ({file:x} and files) is one
 	seen := map[string]bool{}
 	var un, up []string
@@ -52,7 +55,8 @@ func (m *Manager) checkModelFiles(names, paths []string) *Refusal {
 		m.joinOpen(p, ch, i)
 	}
 	defer m.leaveOpens(paths, ch)
-	timer := time.NewTimer(m.cfg.ModelOpenLimit)
+	limit := m.modelCheckLimit(entered, time.Now())
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	done := make([]bool, len(paths))
 	for left := len(paths); left > 0; left-- {
@@ -69,11 +73,26 @@ func (m *Manager) checkModelFiles(names, paths []string) *Refusal {
 					slow = append(slow, names[i])
 				}
 			}
-			return refuse(agentproto.ReasonModelFileSlow, "%s: model file slow to open (no answer to an open and a one-byte read within %s)",
-				strings.Join(slow, ", "), m.cfg.ModelOpenLimit)
+			return refuse(agentproto.ReasonModelFileSlow, "%s: model file slow to open (no answer after %s)",
+				strings.Join(slow, ", "), limit.Round(100*time.Millisecond))
 		}
 	}
 	return nil
+}
+
+// minModelCheck is the least time a check gets when a long device read
+// already spent Start's budget: a file is never called slow on no wait.
+const minModelCheck = time.Second
+
+// modelCheckLimit is the check's time: ModelOpenLimit, but no later than
+// StartBudget after entered less the time the worker probes and the port
+// retry may take after it (with the defaults: 20 s after entered).
+func (m *Manager) modelCheckLimit(entered, now time.Time) time.Duration {
+	limit := m.cfg.ModelOpenLimit
+	if left := entered.Add(m.cfg.StartBudget - m.cfg.WorkerProbeTimeout - m.cfg.PortRetry).Sub(now); left < limit {
+		limit = left
+	}
+	return max(limit, minModelCheck)
 }
 
 // joinOpen makes ch hear the result of path's open as index i, starting

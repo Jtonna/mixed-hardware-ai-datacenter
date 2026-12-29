@@ -85,9 +85,13 @@ type Config struct {
 	StartTimeout  time.Duration // starting the unit; default 30s
 	PortRetry     time.Duration // port_in_use retry; default 3s
 	// ModelOpenLimit bounds a launch's model file check in total (all
-	// its files together, #74); default 20 s, inside the 30 s Potluck
-	// waits for POST /launch.
-	ModelOpenLimit     time.Duration
+	// its files together, #74); default 20 s.
+	ModelOpenLimit time.Duration
+	// StartBudget is how long POST /launch may take before its answer:
+	// default 28 s, the 30 s Potluck waits less 2 s for the spawn and the
+	// answer. The model file check ends early enough to leave the worker
+	// probes and the port retry their full time inside it.
+	StartBudget        time.Duration
 	WorkerProbeTimeout time.Duration // default 5s
 	PortCloseWait      time.Duration // after exit, wait at most this for the port to close; default 10s
 	LogCap             int64
@@ -286,6 +290,9 @@ func New(cfg Config, deps Deps) *Manager {
 	if cfg.ModelOpenLimit == 0 {
 		cfg.ModelOpenLimit = 20 * time.Second
 	}
+	if cfg.StartBudget == 0 {
+		cfg.StartBudget = 28 * time.Second
+	}
 	if cfg.PortRetry == 0 {
 		cfg.PortRetry = 3 * time.Second
 	}
@@ -473,6 +480,7 @@ func (m *Manager) memAvailable() (int64, error) {
 
 // Start runs the checks of 6.2 and starts the launch asynchronously.
 func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agentproto.LaunchState, *Refusal) {
+	entered := time.Now() // the model file check's budget counts from here (modelopen.go)
 	// A launch that arrives during a device read waits for it (4.3).
 	if m.deps.Gate != nil {
 		m.deps.Gate.WaitDevicesRead()
@@ -532,7 +540,7 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "expect_mib must not be negative")
 		}
 	case agentproto.RoleEngine:
-		return m.startGeneric(ctx, req) // generic.go
+		return m.startGeneric(ctx, req, entered) // generic.go
 	default:
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role must be worker or host")
 	}
@@ -565,7 +573,7 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	modelPath := ""
 	if req.Role == agentproto.RoleHost {
 		modelPath, _ = modelpath.Join(m.cfg.ModelDir, req.Host.Model) // checked above
-		if r := m.checkModelFiles([]string{req.Host.Model}, []string{modelPath}); r != nil {
+		if r := m.checkModelFiles(entered, []string{req.Host.Model}, []string{modelPath}); r != nil {
 			return agentproto.LaunchState{}, r
 		}
 	}

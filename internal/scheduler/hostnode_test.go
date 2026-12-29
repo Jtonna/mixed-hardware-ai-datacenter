@@ -560,7 +560,7 @@ func TestHost_LargeNeedAcceptedWhenItFitsRefusedWithFiguresWhenNot(t *testing.T)
 func TestHost_ModelFileSlowRefusalIsAFailedLoadNotAMissingModel(t *testing.T) {
 	h := hostHarness(t)
 	w := h.request("m")
-	h.hostFail = errors.New("the agent of a refused the host launch: model_file_slow: m.gguf: model file slow to open (no answer to an open and a one-byte read within 20s)")
+	h.hostFail = errors.New("the agent of a refused the host launch: model_file_slow: m.gguf: model file slow to open (no answer after 20s)")
 	h.workersUp()
 	e := h.failed(w, 502, ReasonLoadFailed)
 	if !strings.Contains(e.Message, "model_file_slow") || !strings.Contains(e.Message, "model file slow to open") || strings.Contains(e.Message, "model_not_found") {

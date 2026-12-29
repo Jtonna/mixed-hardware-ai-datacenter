@@ -229,6 +229,7 @@ type fakeGate struct {
 	paused    bool
 	ready     bool
 	reachable bool
+	devWait   time.Duration // WaitDevicesRead blocks this long (a device read in progress)
 }
 
 func (g *fakeGate) Paused() bool        { g.mu.Lock(); defer g.mu.Unlock(); return g.paused }
@@ -239,7 +240,7 @@ func (g *fakeGate) ModelSourceReachable() bool {
 	defer g.mu.Unlock()
 	return g.reachable
 }
-func (g *fakeGate) WaitDevicesRead() {}
+func (g *fakeGate) WaitDevicesRead() { g.mu.Lock(); d := g.devWait; g.mu.Unlock(); time.Sleep(d) }
 
 type fakePrograms struct{ dir string }
 
@@ -300,6 +301,7 @@ type env struct {
 	healthy    bool
 	healthKeys []string                                 // the key each generic health GET carried
 	openModel  func(path string) (io.ReadCloser, error) // Deps.OpenModel (nil: os.Open)
+	probeDelay time.Duration                            // each worker probe takes this long (bounded by its context)
 	exits      chan agentproto.LaunchState
 	errs       []string
 	mu         sync.Mutex
@@ -333,6 +335,13 @@ func (e *env) newManager() *Manager {
 			return e.portErr
 		},
 		Probe: func(ctx context.Context, addr string) error {
+			e.mu.Lock()
+			d := e.probeDelay
+			e.mu.Unlock()
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			if e.probeOK[addr] {

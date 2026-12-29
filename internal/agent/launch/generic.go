@@ -168,7 +168,7 @@ func refusePlaceholder(err error) *Refusal {
 // model files, memory, port; then the engine set (fetched if need be) and
 // the start. Neither the api key nor a text carrying it is logged or put
 // in a message.
-func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest) (agentproto.LaunchState, *Refusal) {
+func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest, entered time.Time) (agentproto.LaunchState, *Refusal) {
 	g := req.Generic
 	if g == nil {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role engine needs a generic object")
@@ -280,7 +280,7 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	for i, f := range files {
 		paths[i], _ = modelpath.Join(m.cfg.ModelDir, f)
 	}
-	if r := m.checkModelFiles(files, paths); r != nil {
+	if r := m.checkModelFiles(entered, files, paths); r != nil {
 		return agentproto.LaunchState{}, r
 	}
 	// 6. memory: the same tests as a worker's (6.2, 11.2), with the system

@@ -136,7 +136,7 @@ func (d *Dir) publish(pkg Package) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
-	if _, has := d.active[pkg.Engine]; !has {
+	if b, has := d.active[pkg.Engine]; !has || d.danglingLocked(pkg.Engine, b) {
 		// best effort: the package is in; the operator can set the active build again
 		_ = d.setActiveLocked(pkg.Ref)
 	}

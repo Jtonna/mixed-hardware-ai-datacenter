@@ -399,6 +399,28 @@ func writableFile(pkg enginestore.Package) string {
 	return check("tools/", pkg.Tools)
 }
 
+// AllowlistEntry is the allowlist entry that names ref with the digest its
+// build has in the store now ("engine/build@sha256:<hex>"); ok is false
+// when no entry does (none for ref, or one that pins other content, which
+// could not run: removing that build is how it is replaced). The engine
+// store's removal refuses such a build (api engineUses). Allowed is set
+// once at start, so the answer holds for as long as the scheduler runs.
+// Safe on nil.
+func (l *LocalLaunch) AllowlistEntry(ref enginestore.Ref) (string, bool) {
+	if l == nil || l.Engines == nil {
+		return "", false
+	}
+	want, ok := l.Allowed[ref]
+	if !ok {
+		return "", false
+	}
+	p, ok := l.Engines.Get(ref)
+	if !ok || "sha256:"+enginestore.BuildDigest(p) != want {
+		return "", false
+	}
+	return ref.Engine + "/" + ref.Build + "@" + want, true
+}
+
 // LocalStatus is the allowlist as the status shows it (GET /api/system,
 // local_launches): read only.
 type LocalStatus struct {

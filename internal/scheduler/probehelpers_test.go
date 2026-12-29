@@ -478,17 +478,21 @@ func TestHelpers_JobRunsTheToolAgainstTheHelpersAndStopsThem(t *testing.T) {
 	}
 }
 
-// probe(..., memory_mib=) sets the tool's cap up to the ceiling only.
-func TestProbe_MemoryCapUpToTheCeiling(t *testing.T) {
+// probe(..., memory_mib=) sets the tool's cap at most to the scheduler's
+// probe memory cap: it may only lower it.
+func TestProbe_MemoryCapAtMostTheCap(t *testing.T) {
 	_, ph := probeStore(t, nil, nil)
-	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err == nil || !strings.Contains(err.Error(), "above this scheduler's ceiling of 2048") {
-		t.Fatalf("no ceiling set: %v", err)
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err == nil || !strings.Contains(err.Error(), "above this scheduler's probe memory cap of 2048") {
+		t.Fatalf("above the default cap: %v", err)
 	}
-	ph.deps.Sandbox.MemoryMaxMiB = 4096
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 2048); err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	ph.deps.Sandbox.MemoryMiB = 4096 // LLM_SCHEDULER_PROBE_MEMORY_MIB
 	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 3000); err != nil {
-		t.Fatalf("within the ceiling: %v", err)
+		t.Fatalf("below a raised cap: %v", err)
 	}
 	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 5000); err == nil {
-		t.Fatal("above the ceiling ran")
+		t.Fatal("above the cap ran")
 	}
 }

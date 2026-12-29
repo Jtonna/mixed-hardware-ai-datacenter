@@ -81,7 +81,6 @@ The probe's folder is root-owned and only traversable (0711), the tool's copy ro
 |---|---|---|
 | `LLM_SCHEDULER_PROBE_UID`, `LLM_SCHEDULER_PROBE_GID` | `64999` | The uid and gid probe tools run as. Above 0; unused on the whole host (see below). |
 | `LLM_SCHEDULER_PROBE_MEMORY_MIB` | `2048` | The tool's `RLIMIT_DATA` in MiB. |
-| `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` | the value above | The most one call may ask for with `probe(..., memory_mib=N)`. Read only from the environment at start, never from the API or a config import; by default no call can raise the cap. |
 | `LLM_SCHEDULER_PROBE_UNSANDBOXED_DEV` | off | `1` lets probe run where the sandbox is not available (development machines only). |
 
 **The sandbox uid must be unused on the whole host, not only in the container.** `RLIMIT_NPROC` counts every process and thread of the real uid across the host, Docker runs the scheduler without a user-namespace remap (uid 64999 in the container is uid 64999 on the host), and the scheduler's own check for strangers of the uid (`sandboxUIDFree`) sees only the container's processes. A host service running as the same uid would make probes fail with `EAGAIN` once it has 64 threads, and could share the uid's files in `/dev/shm`. The default 64999 is a dedicated id that no distribution assigns (65534 is `nobody`, which host services use). Before each release, on the host:
@@ -110,7 +109,7 @@ What runs where:
 - **Builds:** a helper may be of another engine build than the tool, as any `role()` may; its program must be listed by its own build for the node's platform.
 - **On the scheduler machine:** the tool, in the probe sandbox above.
 - **Order:** the helpers are stopped, and their end waited for, before the answer counts.
-- **Measured peak:** the job's log line and its `probe_helpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` from it.
+- **Measured peak:** the job's log line and its `probe_helpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MIB` from it when a tool needs more than the cap.
 
 Which nodes:
 - A helper goes only to a node that is all of the following, at the moment the job starts:
@@ -134,7 +133,7 @@ Who and how often:
   - A node whose helper was refused or did not get ready gets no helper for 10 minutes.
   - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
   - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; a wait for the probe slot is tried again. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
-  - A probe that cannot run here (memory_mib above the ceiling, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
+  - A probe that cannot run here (memory_mib above the probe memory cap, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
 - **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
 
 Pending:
@@ -152,7 +151,7 @@ Caching and staleness:
 - **Node facts, not ids:** two nodes with the same facts share answers.
 - **Staleness.** Each of the following is a new key: a new build, bytes replaced under the same build name, a replaced model file, other node hardware. Nothing is persisted: after a restart each key runs once more.
 
-`memory_mib`: the tool's `RLIMIT_DATA` for this call, refused above `LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB` (default: the normal cap, so none can raise it). The operator sets the ceiling. For llama-fit-params it should be set from its measured peak on the largest production model.
+`memory_mib`: the tool's `RLIMIT_DATA` for this call. It may only lower the probe memory cap (`LLM_SCHEDULER_PROBE_MEMORY_MIB`, default 2048); a value above the cap is refused. Only the operator raises the cap, for every probe. For llama-fit-params it should be set from the tool's measured peak on the largest production model.
 
 ## Threat model
 

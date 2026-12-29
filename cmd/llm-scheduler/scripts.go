@@ -26,9 +26,6 @@ const (
 	envProbeUID       = "LLM_SCHEDULER_PROBE_UID"        // default 64999
 	envProbeGID       = "LLM_SCHEDULER_PROBE_GID"        // default 64999
 	envProbeMemoryMiB = "LLM_SCHEDULER_PROBE_MEMORY_MIB" // default 2048
-	// envProbeMemoryMaxMiB is the most a probe call may ask for
-	// (probe(..., memory_mib=)); default the cap above, so none can raise it
-	envProbeMemoryMaxMiB = "LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB"
 )
 
 // scriptDeps is what kind: script profiles run against: the engine store,
@@ -111,7 +108,6 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 		UID:            int(num(envProbeUID, scheduler.DefaultProbeUID)),
 		GID:            int(num(envProbeGID, scheduler.DefaultProbeGID)),
 		MemoryMiB:      num(envProbeMemoryMiB, scheduler.DefaultProbeMemoryMiB),
-		MemoryMaxMiB:   num(envProbeMemoryMaxMiB, num(envProbeMemoryMiB, scheduler.DefaultProbeMemoryMiB)),
 		UnsandboxedDev: os.Getenv(scheduler.EnvProbeUnsandboxedDev) == "1",
 		ProtectedDirs:  []string{cfg.DataDir, cfg.HistoryDir, cfg.ChildLogDir, cfg.ModelsDir, engDir, cfg.ProgramsDir},
 		Logger:         log,
@@ -120,7 +116,7 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 	if sb.UnsandboxedDev {
 		log.Warn("probe development switch is on: profile script tools may run WITHOUT the sandbox", "env", scheduler.EnvProbeUnsandboxedDev, "mode", mode)
 	} else {
-		log.Info("probe sandbox", "mode", mode, "uid", sb.UID, "gid", sb.GID, "memory_mib", sb.MemoryMiB, "memory_max_mib", sb.MemoryMaxMiB)
+		log.Info("probe sandbox", "mode", mode, "uid", sb.UID, "gid", sb.GID, "memory_mib", sb.MemoryMiB)
 	}
 	return sb
 }

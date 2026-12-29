@@ -16,7 +16,7 @@ import (
 
 // Review M2: a probe that cannot run is refused before any helper starts.
 // Everything that can be known on this machine before a launch (the memory
-// ceiling, a refused sandbox or a kept failed sandbox check, the tool's file,
+// cap, a refused sandbox or a kept failed sandbox check, the tool's file,
 // a Windows script, a {file:} the catalog lacks) is checked by preflight, in
 // the script's run (the script gets the error at once, the core is never
 // asked) and again in the job before its launch.
@@ -26,7 +26,7 @@ func TestHelpers_PreflightRefusesBeforeAnyLaunch(t *testing.T) {
 		name, want string
 		setup      func(t *testing.T, ph *probeHost, req *script.ProbeRequest)
 	}{
-		{"memory above the ceiling", "above this scheduler's ceiling", func(_ *testing.T, _ *probeHost, req *script.ProbeRequest) {
+		{"memory above the cap", "above this scheduler's probe memory cap", func(_ *testing.T, _ *probeHost, req *script.ProbeRequest) {
 			req.MemoryMiB = 999999
 		}},
 		{"sandbox refused", "probe refused", func(_ *testing.T, ph *probeHost, _ *script.ProbeRequest) {

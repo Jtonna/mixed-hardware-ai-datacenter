@@ -5,7 +5,7 @@ import "context"
 // A probe's measured peak: the largest resident set of the tool's process
 // (with the sandbox, of the helper that became the tool by exec), read from
 // its rusage when it ends. A helper job logs it and puts it in its history
-// record (probehelpers.go), so the memory_mib ceiling can be set from what
+// record (probehelpers.go), so the probe memory cap can be set from what
 // tools really use.
 
 type peakSinkKey struct{}

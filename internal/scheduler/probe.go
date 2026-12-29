@@ -186,7 +186,7 @@ type probePrep struct {
 // preflight checks everything about a probe that can be known on this
 // machine before it runs: the store, the tool's listing and file, a Windows
 // script, the {file:} arguments, the sandbox mode and a kept failed sandbox
-// check, the memory ceiling and the failure backoff. A probe with helpers
+// check, the memory cap and the failure backoff. A probe with helpers
 // calls it before any helper starts (probehelpers.go), so a probe that
 // cannot run never cycles processes on the nodes.
 func (h *probeHost) preflight(ctx context.Context, engine, build, tool string, args []string, memMiB int64) (probePrep, error) {
@@ -234,8 +234,9 @@ func (h *probeHost) preflight(ctx context.Context, engine, build, tool string, a
 	}
 	keyArgs := args
 	if memMiB > 0 {
-		if memMiB > sb.MemoryMaxMiB {
-			return p, fmt.Errorf("tool %s: memory_mib %d is above this scheduler's ceiling of %d MiB (%s)", tool, memMiB, sb.MemoryMaxMiB, "LLM_SCHEDULER_PROBE_MEMORY_MAX_MIB")
+		// memory_mib may only lower the cap (LLM_SCHEDULER_PROBE_MEMORY_MIB)
+		if memMiB > sb.MemoryMiB {
+			return p, fmt.Errorf("tool %s: memory_mib %d is above this scheduler's probe memory cap of %d MiB (LLM_SCHEDULER_PROBE_MEMORY_MIB); memory_mib may only lower it", tool, memMiB, sb.MemoryMiB)
 		}
 		sb.MemoryMiB = memMiB
 		keyArgs = append(slices.Clone(args), fmt.Sprintf("memory_mib=%d", memMiB))

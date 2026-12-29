@@ -48,10 +48,15 @@ Each script has its CL table set to the settings in force
   that takes it as a parameter not named `cl`, or code of a second `.star`
   module. Write new library code with `cl` passed on by position as `cl`.
 - The library read is the one the tool is built with
-  (`examples/engines/llama/lib/llama.star` at the tool's commit). The
-  pinned build's own copy cannot be read over the tool's routes:
-  `GET /api/engines` lists its library files but not their content. Build
-  the tool and the engine package from the same commit.
+  (`examples/engines/llama/lib/llama.star` at the tool's commit). The twin
+  runs the copy in the build it pins, so the two must be the same file:
+  `GET /api/engines/llama/{build}` gives the sha256 of the build's copy,
+  and `make`, `plan`, `compare`, `record` and `swap` refuse, naming both
+  digests, when it is not the tool's. Build the tool and the engine
+  package from the same commit. For a twin pinned to an older library, use
+  the tool of that library's commit, or make the twin again on a build of
+  this one. `unswap` is not held back: it only notes that the plans were
+  not compared.
 
 The table a `single.star` twin runs on is its CL table with
 `engine_settings.llama` laid over it key by key (the library's

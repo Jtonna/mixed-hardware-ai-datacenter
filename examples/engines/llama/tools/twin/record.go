@@ -105,7 +105,11 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 			return nil, fmt.Errorf("%s has no plan comparison of %s", in.PlanFile, in.Profile)
 		}
 	}
-	// whatever was measured, the twin must run on the settings now
+	// whatever was measured, the twin must run on the settings now, and on
+	// the library this tool reads
+	if err := twinLibrary(ctx, c, in.Profile+TwinSuffix, t); err != nil {
+		return nil, fmt.Errorf("refused: %w", err)
+	}
 	if d := clCheckOf(ex, in.Profile+TwinSuffix).differences(" now"); len(d) > 0 {
 		return nil, fmt.Errorf("refused: %s%s does not run on the settings now: %s: make the twin again and measure it", in.Profile, TwinSuffix, strings.Join(d, "; "))
 	}

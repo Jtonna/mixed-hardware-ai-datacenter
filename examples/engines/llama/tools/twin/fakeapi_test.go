@@ -44,6 +44,9 @@ type fakeAPI struct {
 	// active the active build (GET /api/engines)
 	llama  map[string]map[string]string
 	active string
+	// libs is the llama.star of a build that does not carry the tool's own
+	// ("": the build has none); GET /api/engines/llama/{build}
+	libs map[string]string
 	// engineSettings is the configuration's engine_settings ({engine:
 	// {key: value}}; nil: the section is not exported)
 	engineSettings map[string]map[string]any
@@ -58,7 +61,7 @@ type fakeAPI struct {
 
 func newFake(t *testing.T) *fakeAPI {
 	f := &fakeAPI{t: t, revision: 100, profiles: map[string]map[string]any{}, plans: map[string]map[string]any{},
-		cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
+		libs: map[string]string{}, cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
 		llama: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"},
 			"b2": {"linux-x86_64-cuda": "d2c", "linux-x86_64-vulkan": "d2v"}}, active: "b1",
 		settings: goSettings(map[string]any{"worker_model_dir": true, "cache_ram_mib": 2048})}
@@ -111,6 +114,22 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
+	}
+	if b, ok := strings.CutPrefix(r.URL.Path, "/api/engines/llama/"); ok && r.Method == "GET" {
+		if _, ok := f.llama[b]; !ok {
+			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no engine build llama/" + b + " in the store"}})
+			return
+		}
+		src, ok := f.libs[b]
+		if !ok {
+			src = lib.Llama
+		}
+		files := []map[string]any{{"path": "a_first.star", "sha256": sha("another file"), "size": 12}}
+		if src != "" {
+			files = append(files, map[string]any{"path": "llama.star", "sha256": sha(src), "size": len(src)})
+		}
+		reply(200, map[string]any{"engine": "llama", "build": b, "lib": files})
+		return
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/config/export":

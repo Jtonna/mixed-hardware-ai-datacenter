@@ -178,6 +178,9 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 		if _, swapped := ex.Profiles[n+LlamaSuffix]; swapped && kindOf(ex.Profiles[n]) == "script" {
 			goName, twinName = n+LlamaSuffix, n
 		}
+		if err := twinLibrary(ctx, c, twinName, ex.Profiles[twinName]); err != nil {
+			return nil, err
+		}
 		gp, err := c.Plan(ctx, goName)
 		if err != nil {
 			return nil, fmt.Errorf("plan of %s: %w", goName, err)

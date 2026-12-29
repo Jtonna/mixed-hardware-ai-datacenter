@@ -208,3 +208,124 @@ func TestCompareFailsOnATwinCaptureWithoutACheck(t *testing.T) {
 		}
 	}
 }
+
+// M1: the tool reads the settings a twin needs from its own copy of
+// llama.star, so every command that relies on that refuses while the build
+// a twin pins carries another one, naming both digests: here one byte more.
+// unswap, the way back, goes ahead.
+func TestAnotherLibraryInThePinnedBuildIsRefused(t *testing.T) {
+	other := lib.Llama + "\n"
+	theirs, ours := sha(other), sha(lib.Llama)
+	refused := func(t *testing.T, what string, code int, out, errs string) {
+		t.Helper()
+		for _, want := range []string{"llama build b1 carries lib/llama.star sha256 " + theirs, "sha256 " + ours} {
+			if code != 1 || !strings.Contains(errs, want) {
+				t.Errorf("%s: exit %d, want 1 saying %q: %s", what, code, want, errs)
+			}
+		}
+	}
+	f, url := fleet(t)
+	f.libs["b1"] = other
+	code, out, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply")
+	refused(t, "make", code, out, errs)
+	if f.imports != 0 {
+		t.Fatal("make imported")
+	}
+
+	delete(f.libs, "b1")
+	rec := proven(t, f, url, operatorPass...)
+	m := measured(t, url, "")
+	f.libs["b1"] = other
+	imports := f.imports
+	for _, args := range [][]string{
+		{"make", "--profiles", "alpha", "--build", "b1"},
+		{"make", "--refresh", "--profiles", "alpha", "--build", "b1", "--apply"},
+		{"plan", "--profiles", "alpha"},
+		{"compare", "--a", filepath.Join(m.dir, "a.cap"), "--b", filepath.Join(m.dir, "b.cap")},
+		{"swap", "--profiles", "alpha", "--record", rec, "--apply"},
+		{"record", "--file", filepath.Join(m.dir, "r.jsonl"), "--profile", "alpha", "--plan", m.plan},
+	} {
+		code, out, errs := tool(t, append(args[:1:1], append([]string{"--api", url}, args[1:]...)...)...)
+		refused(t, strings.Join(args[:2], " "), code, out, errs)
+	}
+	if f.imports != imports {
+		t.Fatal("a refused command imported")
+	}
+	// a capture made meanwhile records that it could not be checked
+	f.insts["alpha--script"] = f.instance("alpha--script", twinCmd)
+	file := filepath.Join(m.dir, "late.cap")
+	if code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha--script", "--out", file); code != 0 {
+		t.Fatal(errs)
+	}
+	delete(f.insts, "alpha--script")
+	if late, err := readCapture(file); err != nil || late.CL == nil || !strings.Contains(late.CL.Error, theirs) {
+		t.Errorf("a capture under another library: %+v %v", late.CL, err)
+	}
+
+	// swapped while the libraries agreed: the way back is open
+	delete(f.libs, "b1")
+	if code, _, errs := tool(t, "swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply"); code != 0 {
+		t.Fatal(errs)
+	}
+	f.libs["b1"] = other
+	f.plans["alpha--llama"], f.plans["alpha"] = goPlan(), twinPlan("b1")
+	code, out, errs = tool(t, "unswap", "--api", url, "--profiles", "alpha", "--apply")
+	if code != 0 || !strings.Contains(out, "plan comparison not run: ") || !strings.Contains(out, theirs) {
+		t.Fatalf("unswap: exit %d %s %s", code, errs, out)
+	}
+}
+
+// M1: the build checked is the one the twin launches: its pin, else the
+// old build option, else the active build; a build the store does not have
+// is refused.
+func TestTheLibraryCheckedIsTheLaunchBuilds(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(f *fakeAPI, twin map[string]any)
+		says string
+	}{
+		{"the pin", func(f *fakeAPI, _ map[string]any) { f.active = "b2" }, ""},
+		{"the build option", func(f *fakeAPI, tw map[string]any) {
+			delete(tw, "engines")
+			obj(tw["options"])["build"] = "b2"
+		}, "llama build b2 carries"},
+		{"the active build", func(f *fakeAPI, tw map[string]any) {
+			delete(tw, "engines")
+			f.active = "b2"
+		}, "llama build b2 carries"},
+		{"no build", func(f *fakeAPI, tw map[string]any) {
+			delete(tw, "engines")
+			f.active = ""
+		}, "no llama build"},
+		{"a build not in the store", func(f *fakeAPI, tw map[string]any) { delete(f.llama, "b1") }, "llama build b1 is not in the engine store"},
+		{"a build without the library", func(f *fakeAPI, tw map[string]any) { f.libs["b1"] = "" }, "llama build b1 carries no lib/llama.star"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := fleet(t)
+			if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
+				t.Fatal(errs)
+			}
+			f.libs["b2"] = lib.Llama + "#"
+			c.edit(f, f.profiles["alpha--script"])
+			code, _, errs := tool(t, "plan", "--api", url, "--profiles", "alpha")
+			if c.says == "" && code != 0 || c.says != "" && (code != 1 || !strings.Contains(errs, c.says)) {
+				t.Fatalf("exit %d, want %q: %s", code, c.says, errs)
+			}
+		})
+	}
+}
+
+// The one added route is one build of the llama engine, read only: nothing
+// under it, beside it or above it.
+func TestTheEngineBuildRouteMatchesOneBuild(t *testing.T) {
+	if !allowed("GET", "/api/engines/llama/b1-lib0a1b2c3") {
+		t.Error("the route is refused")
+	}
+	for _, r := range [][2]string{{"DELETE", "/api/engines/llama/b1"}, {"POST", "/api/engines/llama/b1"}, {"GET", "/api/engines/sdcpp/b1"},
+		{"GET", "/api/engines/llama/"}, {"GET", "/api/engines/llama"}, {"GET", "/api/engines/llama/b1/activate"}, {"GET", "/api/engines/llama/.."},
+		{"GET", "/api/engines/llama/."}, {"GET", "/api/engines/llama/b1?x=1"}, {"GET", "/api/engines/llama/b1#x"}, {"GET", "/api/engines/llama/{build}"}} {
+		if allowed(r[0], r[1]) {
+			t.Errorf("%s %s is allowed", r[0], r[1])
+		}
+	}
+}

@@ -21,13 +21,15 @@ var Routes = []Route{
 	{"POST", "/api/config/import", "config import (one revision; If-Match; dry_run without --apply)"},
 	{"POST", "/api/plan", "plan check"},
 	{"GET", "/api/engines", "engine builds: the active one and each build's digests (the build a twin's figures are recorded on)"},
+	{"GET", "/api/engines/llama/{build}", "one llama build: the sha256 of its lib/llama.star, held against the tool's own copy"},
 	{"GET", "/api/status", "status: instances (with their command line) and queue"},
 	{"POST", "/api/load", "load (capture/ask --load --apply only)"},
 	{"POST", "/api/unload", "unload (only what --load loaded)"},
 	{"POST", "/v1/chat/completions", "chat completions (ask)"},
 }
 
-// Route is one allowed method and path.
+// Route is one allowed method and path; {build} in a path stands for one
+// build name.
 type Route struct{ Method, Path, Why string }
 
 // Client talks to one scheduler API.
@@ -60,11 +62,23 @@ func (e *APIError) Type() string {
 
 func allowed(method, path string) bool {
 	for _, r := range Routes {
-		if r.Method == method && r.Path == path {
+		if r.Method == method && pathIs(r.Path, path) {
 			return true
 		}
 	}
 	return false
+}
+
+// pathIs: path is the route pattern's, a {build} at its end being one path
+// segment of name characters (percent-escapes included), not "." or "..".
+func pathIs(pattern, path string) bool {
+	base, ok := strings.CutSuffix(pattern, "{build}")
+	if !ok {
+		return pattern == path
+	}
+	name, ok := strings.CutPrefix(path, base)
+	return ok && name != "" && name != "." && name != ".." &&
+		strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+~%") == ""
 }
 
 // Do sends body (nil: none) as JSON to method path with query q and the

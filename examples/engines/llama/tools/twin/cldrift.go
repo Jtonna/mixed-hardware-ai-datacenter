@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -66,13 +67,25 @@ func clCheckOf(cfg *Config, profile string) *CLCheck {
 	return chk
 }
 
-// clCheckNow is clCheckOf on the configuration now.
+// clCheckNow is clCheckOf on the configuration now, for a capture. A build
+// that carries another library than the tool's cannot be checked: the
+// capture says so, and compare and record then refuse it.
 func clCheckNow(ctx context.Context, c *Client, profile string) (*CLCheck, error) {
 	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
-	return clCheckOf(cfg, profile), nil
+	chk := clCheckOf(cfg, profile)
+	if chk == nil {
+		return nil, nil
+	}
+	if err := twinLibrary(ctx, c, profile, cfg.Profiles[profile]); err != nil {
+		if r := (refusal{}); !errors.As(err, &r) {
+			return nil, err
+		}
+		chk.Drift, chk.Error = []cltable.Diff{}, err.Error()
+	}
+	return chk, nil
 }
 
 // differences says how the check failed, nil when it did not (or there is
@@ -120,6 +133,9 @@ func clCompareNow(ctx context.Context, c *Client, a, b *Capture, out *CompareOut
 	for _, x := range []*Capture{a, b} {
 		if _, ok := cfg.Profiles[x.Profile]; !ok {
 			return fmt.Errorf("no profile %q now: compare checks a twin's CL table against the settings now, so it needs both profiles as captured", x.Profile)
+		}
+		if err := twinLibrary(ctx, c, x.Profile, cfg.Profiles[x.Profile]); err != nil {
+			return err
 		}
 		chk := clCheckOf(cfg, x.Profile)
 		if says := x.Profile + ": " + noCLCheck; chk != nil && x.CL == nil && !slices.Contains(out.Differences, says) {

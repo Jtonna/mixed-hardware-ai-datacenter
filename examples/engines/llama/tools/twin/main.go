@@ -83,7 +83,7 @@ The only routes the tool calls (any other is refused in code):
 func usage(w io.Writer) {
 	fmt.Fprint(w, usageHead)
 	for _, r := range Routes {
-		fmt.Fprintf(w, "  %-5s %-22s %s\n", r.Method, r.Path, r.Why)
+		fmt.Fprintf(w, "  %-5s %-27s %s\n", r.Method, r.Path, r.Why)
 	}
 	fmt.Fprintf(w, "\nAt most %d profiles per make or swap (one config import, one revision). --load never evicts:\n"+
 		"it refuses when anything is queued or loaded on the nodes the plan takes, and unloads only the instance\n"+

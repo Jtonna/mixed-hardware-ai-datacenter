@@ -343,14 +343,19 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ref := enginestore.Ref{Engine: r.PathValue("engine"), Build: r.PathValue("build")}
+	// The audit's before: the build as the removal finds it, read at the
+	// store's first question (under its import lock, so no merge into the
+	// build can land between this and the removal).
 	var before any
-	if p, ok := s.opts.Engines.Get(ref); ok {
-		b := map[string]any{"runtime": p.Runtime, "platforms": sortedPlatforms(p.Platforms), "tools": sortedPlatforms(p.Tools)}
-		maps.Copy(b, s.engineDigests(ref))
-		if l := s.engineLabels(ref); len(l.Tags) > 0 || l.Note != "" {
-			b["tags"], b["note"] = l.Tags, l.Note // the labels go with the build
+	snapshot := func() {
+		if p, ok := s.opts.Engines.Get(ref); ok {
+			b := map[string]any{"runtime": p.Runtime, "platforms": sortedPlatforms(p.Platforms), "tools": sortedPlatforms(p.Tools)}
+			maps.Copy(b, s.engineDigests(ref))
+			if l := s.engineLabels(ref); len(l.Tags) > 0 || l.Note != "" {
+				b["tags"], b["note"] = l.Tags, l.Note // the labels go with the build
+			}
+			before = b
 		}
-		before = b
 	}
 	retry, wasLast := false, false
 	var rev int64
@@ -358,6 +363,9 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	var detail []engineUse // the answer the removal acted on, as uses_detail
 	res, err := mgr.RemoveBuildResult(ref, func(ref enginestore.Ref, last bool) []string {
 		asked++
+		if asked == 1 {
+			snapshot()
+		}
 		out, passing := s.engineUses(r.Context(), ref)
 		retry = passing // the answer the removal acts on
 		wasLast = last

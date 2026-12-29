@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -715,5 +716,60 @@ func TestEngineDelete_LastBuildBesideAStrayFile(t *testing.T) {
 	os.WriteFile(filepath.Join(d.Root(), "gamma", "NOTES.txt"), []byte("x"), 0o644)
 	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 || m["engine_removed"] != true || m["last_build"] != true {
 		t.Fatalf("delete beside a stray file: %d %v", st, m)
+	}
+}
+
+// mergeFirst is the store, with a merge into the build landing just before
+// each removal takes the store's lock (as one queued on the lock would).
+type mergeFirst struct {
+	*enginestore.Dir
+	merge func()
+}
+
+func (m mergeFirst) RemoveBuildResult(ref enginestore.Ref, inUse func(enginestore.Ref, bool) []string) (enginestore.RemoveResult, error) {
+	m.merge()
+	return m.Dir.RemoveBuildResult(ref, inUse)
+}
+
+// Release review NIT: the delete's audit before is the build as the
+// removal finds it, read under the store's lock: a merge that lands just
+// before the removal takes the lock is in it (both platforms), not only
+// what the build held when the request came in.
+func TestEngineDelete_TheAuditSnapshotIsTakenUnderTheLock(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	arm := t.TempDir()
+	os.MkdirAll(filepath.Join(arm, "linux-arm64-cpu"), 0o755)
+	os.WriteFile(filepath.Join(arm, "linux-arm64-cpu", "server"), []byte("arm"), 0o755)
+	m, err := enginestore.GenerateManifest(arm, enginestore.ManifestOptions{Engine: "gamma", Build: "v1", Exec: []string{"server"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(arm, "engine.json"), m, 0o644)
+	merged := false
+	store := mergeFirst{Dir: d, merge: func() {
+		if _, err := d.ImportArchive(context.Background(), bytes.NewReader(packArchive(t, arm)), enginestore.ImportOptions{Merge: true}); err != nil {
+			t.Errorf("merge: %v", err)
+		}
+		merged = true
+	}}
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = store
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 || !merged {
+		t.Fatalf("delete: %d %v (merged %v)", st, m, merged)
+	}
+	_, a := e.cdo("GET", "/api/audit?section=engines&action=delete&limit=10", "", nil)
+	entries, _ := a["entries"].([]any)
+	if len(entries) != 1 {
+		t.Fatalf("audit: %v", a)
+	}
+	before, _ := entries[0].(map[string]any)["before"].(map[string]any)
+	if got := engToJSON(before["platforms"]); got != `["linux-amd64-vulkan","linux-arm64-cpu"]` {
+		t.Fatalf("the delete's before platforms %s, want both (the merge landed before the removal)", got)
 	}
 }

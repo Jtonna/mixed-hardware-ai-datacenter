@@ -569,6 +569,12 @@ func TestHost_ModelFileSlowRefusalIsAFailedLoadNotAMissingModel(t *testing.T) {
 	if e.Reason == ReasonUnknownModel {
 		t.Fatal("read as an unknown model")
 	}
+	if low := strings.ToLower(e.Message); strings.Contains(low, "missing") || strings.Contains(low, "not found") {
+		t.Fatalf("missing-model wording: %s", e.Message)
+	}
+	if _, on := h.c.backoffActive("m"); !on {
+		t.Fatal("the profile was not backed off")
+	}
 	for _, n := range []core.NodeID{"a", "b"} {
 		if h.c.quarantined(n) {
 			t.Fatalf("node %s quarantined", n)

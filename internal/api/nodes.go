@@ -180,7 +180,16 @@ func (s *Server) agentProgram(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	http.ServeContent(cw, r, f.Name, time.Time{}, fh)
 	end := append(attrs, "bytes_sent", cw.n, "bytes", f.Bytes, "status", cw.status(), "seconds", time.Since(began).Round(100*time.Millisecond).Seconds())
-	if err := r.Context().Err(); err != nil || cw.n != f.Bytes {
+	// Complete means the answer's own length: a range answer (206) carries
+	// part of the file, a HEAD no body at all.
+	want := f.Bytes
+	if n, err := strconv.ParseInt(cw.Header().Get("Content-Length"), 10, 64); err == nil {
+		want = n
+	}
+	if r.Method == http.MethodHead {
+		want = 0
+	}
+	if err := r.Context().Err(); err != nil || cw.n != want {
 		if err != nil {
 			end = append(end, "err", err.Error())
 		}

@@ -1,7 +1,11 @@
 package api
 
 import (
+	"context"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -40,22 +44,45 @@ func TestProgramDownloadsAreLogged(t *testing.T) {
 		}
 	}
 
-	// A client that takes only part of the file (a range here, so the cut is
-	// the same on every run) is logged as ended early.
+	// A complete range answer (206) and a HEAD are complete answers, not
+	// early ends: they are logged as ended, with no WARN.
 	addr := strings.TrimPrefix(e.front.URL, "http://")
-	c, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
+	for _, c := range []struct{ name, req, want string }{
+		{"range", "GET " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n", "bytes_sent=4 bytes=10 status=206"},
+		{"head", "HEAD " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", "bytes_sent=0 bytes=10 status=200"},
+	} {
+		e.logs.mu.Lock()
+		e.logs.b.Reset()
+		e.logs.mu.Unlock()
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Write([]byte(c.req))
+		io.ReadAll(conn) // the whole answer; the server closes
+		conn.Close()
+		deadline = time.Now().Add(5 * time.Second)
+		for !strings.Contains(e.logs.String(), "program download ended") && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		logs := e.logs.String()
+		if !strings.Contains(logs, `msg="program download ended" `) || !strings.Contains(logs, c.want) || strings.Contains(logs, "ended early") {
+			t.Fatalf("%s: want an INFO \"program download ended\" with %q and no \"ended early\":\n%s", c.name, c.want, logs)
+		}
 	}
-	c.Write([]byte("GET " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nRange: bytes=0-3\r\n\r\n"))
-	buf := make([]byte, 1)
-	c.Read(buf)
-	c.Close()
-	deadline = time.Now().Add(5 * time.Second)
-	for !strings.Contains(e.logs.String(), `msg="program download ended early"`) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if logs := e.logs.String(); !strings.Contains(logs, `msg="program download ended early"`) || !strings.Contains(logs, "bytes_sent=4 bytes=10 status=206") {
-		t.Fatalf("a partial download is not logged as ended early:\n%s", logs)
+
+	// A client that leaves before the end is logged as ended early, with the
+	// reason. The request's context is ended before the handler runs, so the
+	// case is the same on every run.
+	e.logs.mu.Lock()
+	e.logs.b.Reset()
+	e.logs.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, rpc.Path, nil).WithContext(ctx)
+	req.RemoteAddr = "192.0.2.101:40000"
+	e.front.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
+	if logs := e.logs.String(); !strings.Contains(logs, `level=WARN msg="program download ended early"`) || !strings.Contains(logs, "err=") {
+		t.Fatalf("a client that left is not logged as ended early:\n%s", logs)
 	}
 }

@@ -280,7 +280,7 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	for i, f := range files {
 		paths[i], _ = modelpath.Join(m.cfg.ModelDir, f)
 	}
-	if r := m.checkModelFiles(entered, files, paths); r != nil {
+	if r := m.checkModelFiles(ctx, entered, files, paths); r != nil {
 		return agentproto.LaunchState{}, r
 	}
 	// 6. memory: the same tests as a worker's (6.2, 11.2), with the system

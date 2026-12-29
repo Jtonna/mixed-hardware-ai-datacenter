@@ -573,7 +573,7 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	modelPath := ""
 	if req.Role == agentproto.RoleHost {
 		modelPath, _ = modelpath.Join(m.cfg.ModelDir, req.Host.Model) // checked above
-		if r := m.checkModelFiles(entered, []string{req.Host.Model}, []string{modelPath}); r != nil {
+		if r := m.checkModelFiles(ctx, entered, []string{req.Host.Model}, []string{modelPath}); r != nil {
 			return agentproto.LaunchState{}, r
 		}
 	}

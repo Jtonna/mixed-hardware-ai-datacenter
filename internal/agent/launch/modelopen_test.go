@@ -225,7 +225,7 @@ func TestModelFileLimitRunsFromTheStart(t *testing.T) {
 
 // The check's time with the defaults: 20 s, but never later than 20 s after
 // Start's entry (28 s budget less the 5 s worker probes and the 3 s port
-// retry after it), and at least 1 s.
+// retry after it); zero or less when nothing is left.
 func TestModelCheckLimitDefaults(t *testing.T) {
 	m := New(Config{}, Deps{})
 	if m.cfg.StartBudget != 28*time.Second {
@@ -234,7 +234,7 @@ func TestModelCheckLimitDefaults(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
 		waited, want time.Duration
-	}{{0, 20 * time.Second}, {8 * time.Second, 12 * time.Second}, {19500 * time.Millisecond, time.Second}, {40 * time.Second, time.Second}} {
+	}{{0, 20 * time.Second}, {8 * time.Second, 12 * time.Second}, {19500 * time.Millisecond, 500 * time.Millisecond}, {40 * time.Second, -20 * time.Second}} {
 		if got := m.modelCheckLimit(now.Add(-c.waited), now); got != c.want {
 			t.Fatalf("after %v waited: %v, want %v", c.waited, got, c.want)
 		}
@@ -287,7 +287,7 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 				}
 				return
 			}
-			checkRef(t, ref, 409, c.want)
+			checkRef(t, ref, 503, c.want)
 			if !strings.Contains(ref.Body.Message, "m.gguf: model file slow to open (no answer after 1.2s)") {
 				t.Fatalf("message %q", ref.Body.Message)
 			}
@@ -310,3 +310,83 @@ func TestModelFileOtherErrorsStayNotFound(t *testing.T) {
 		}
 	}
 }
+
+// S1: a launch queued behind another launch's slow check (waiting for the
+// start lock) still answers inside the budget counted from its arrival:
+// a refusal, never late. Scaled: a 1.2 s budget for the 28 s, so the check
+// ends by 0.8 s after the request arrived.
+func TestQueuedLaunchStillAnswersInsideTheBudget(t *testing.T) {
+	s := newSlowOpens()
+	s.hang["m.gguf"] = true
+	defer close(s.release)
+	e := slowEnv(t, s)
+	e.cfg.StartBudget, e.cfg.ModelOpenLimit = 1200*time.Millisecond, 10*time.Second
+	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 200*time.Millisecond, 200*time.Millisecond
+	e.m = e.newManager()
+	type answer struct {
+		ref *Refusal
+		d   time.Duration
+	}
+	first := make(chan answer, 1)
+	go func() {
+		t0 := time.Now()
+		_, ref := e.m.Start(context.Background(), hostReq("h1"))
+		first <- answer{ref, time.Since(t0)}
+	}()
+	time.Sleep(300 * time.Millisecond) // the second arrives while the first holds the lock
+	t0 := time.Now()
+	_, ref := e.m.Start(context.Background(), hostReq("h2"))
+	d := time.Since(t0)
+	a := <-first
+	for i, x := range []answer{a, {ref, d}} {
+		if x.d > 1200*time.Millisecond {
+			t.Fatalf("launch %d answered after %v, past its budget", i+1, x.d)
+		}
+		checkRef(t, x.ref, 503, agentproto.ReasonModelFileSlow)
+	}
+	if d < 700*time.Millisecond || d > 1000*time.Millisecond {
+		t.Fatalf("the queued launch took %v: its check ends 0.8 s after it arrived, not after it got the lock", d)
+	}
+}
+
+// S1: a request that arrives with none of the check's time left (a long
+// device read before it) is refused at once, with no open started.
+func TestLaunchWithNoBudgetLeftIsRefusedAtOnce(t *testing.T) {
+	s := newSlowOpens()
+	e := slowEnv(t, s)
+	e.cfg.StartBudget = 1200 * time.Millisecond
+	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 200*time.Millisecond, 200*time.Millisecond
+	e.gate.devWait = 900 * time.Millisecond // past the check's 0.8 s
+	e.m = e.newManager()
+	t0 := time.Now()
+	_, ref := e.m.Start(context.Background(), hostReq("h1"))
+	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
+	if d := time.Since(t0); d > 1100*time.Millisecond || !strings.Contains(ref.Body.Message, "model file not checked") {
+		t.Fatalf("after %v: %q", d, ref.Body.Message)
+	}
+	if n := s.count("m.gguf"); n != 0 {
+		t.Fatalf("%d opens started", n)
+	}
+}
+
+// S1: the check ends when the request is cancelled (Potluck gave up or the
+// connection dropped): nothing is started after it.
+func TestModelCheckEndsWithTheRequest(t *testing.T) {
+	s := newSlowOpens()
+	s.hang["m.gguf"] = true
+	defer close(s.release)
+	e := slowEnv(t, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	t0 := time.Now()
+	_, ref := e.m.Start(ctx, hostReq("h1"))
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("answered after %v: the cancel did not end the check", d)
+	}
+	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
+	if e.m.CurrentID() != nil || e.nSpecs() != 0 {
+		t.Fatal("a launch was started after the request ended")
+	}
+}
+
+func (e *env) nSpecs() int { e.runner.mu.Lock(); defer e.runner.mu.Unlock(); return len(e.runner.specs) }

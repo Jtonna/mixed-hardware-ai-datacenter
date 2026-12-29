@@ -102,6 +102,10 @@ type LocalLaunch struct {
 	// digest of the whole build (enginestore.BuildDigest, "sha256:<hex>").
 	// Set once, at start (ParseLocalEngines).
 	Allowed map[enginestore.Ref]string
+	// Pinned is the allowlist as parsed at start, before an entry is
+	// dropped or launches are turned off: AllowlistEntry protects these
+	// builds from removal whatever stops launches (nil: Allowed).
+	Pinned map[enginestore.Ref]string
 	// ModelsDir is the scheduler's models folder ({models}); FilePath
 	// resolves {file:<rel>} inside it (ScriptDeps.FilePath).
 	ModelsDir string
@@ -410,7 +414,11 @@ func (l *LocalLaunch) AllowlistEntry(ref enginestore.Ref) (string, bool) {
 	if l == nil || l.Engines == nil {
 		return "", false
 	}
-	want, ok := l.Allowed[ref]
+	pins := l.Pinned
+	if pins == nil {
+		pins = l.Allowed
+	}
+	want, ok := pins[ref]
 	if !ok {
 		return "", false
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
 )
 
 // The scheduler's reading of its own machine carries its container's
@@ -100,5 +102,45 @@ func TestStartWithoutMemoryLimitTurnsLaunchesOff(t *testing.T) {
 	out := startLog(t, "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n", "")
 	if strings.Count(out, `msg="local launches are off: the scheduler's container has no memory limit (memory.max is max)`) != 1 || strings.Contains(out, "may run") {
 		t.Fatalf("start log:\n%s", out)
+	}
+}
+
+// A build the allowlist pins stays protected from removal (main's
+// local_allowlist use) also while local launches are off for one of the
+// hardening's reasons: no memory limit, a data folder that could not be
+// made private, no PID namespace of its own. The allowlist is the
+// operator's pin, whatever stops launches now.
+func TestAllowlistProtectsBuildsWhileLaunchesAreOff(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "pkg")
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b1", Platforms: map[string]map[string][]byte{envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()): {"server": []byte("x")}}}); err != nil {
+		t.Fatal(err)
+	}
+	st := enginestore.Open(filepath.Join(t.TempDir(), "engines"))
+	if _, err := st.Import(src); err != nil {
+		t.Fatal(err)
+	}
+	ref := enginestore.Ref{Engine: "toy", Build: "b1"}
+	pkg, _ := st.Get(ref)
+	t.Setenv(scheduler.EnvLocalEngines, "toy/b1@sha256:"+enginestore.BuildDigest(pkg))
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for name, off := range map[string][]string{
+		"no memory limit": {"", localMemOff(t.TempDir(), "")},
+		"data folder":     {dataDirOffWords("/data/usage.db: read-only file system"), ""},
+	} {
+		l := localLaunch(nil, st, t.TempDir(), filepath.Join(t.TempDir(), "keys"), 64999, 64999, log, off...)
+		if l.Status().On {
+			t.Fatalf("%s: launches on", name)
+		}
+		if e, ok := l.AllowlistEntry(ref); !ok || !strings.HasPrefix(e, "toy/b1@sha256:") {
+			t.Fatalf("%s: the pinned build is not protected: %q %v", name, e, ok)
+		}
+	}
+	// a Prepare that fails (here: no key folder; no PID namespace of its own
+	// fails there too): launches off, the pin still protects
+	defer func(f func() int) { geteuid = f }(geteuid)
+	geteuid = func() int { return 0 }
+	l := localLaunch(nil, st, t.TempDir(), "", 64999, 64999, log) // no key folder: Prepare fails, launches off
+	if e, ok := l.AllowlistEntry(ref); l.Status().On || !ok || e == "" {
+		t.Fatalf("Prepare failed: on %v, protected %v", l.Status().On, ok)
 	}
 }

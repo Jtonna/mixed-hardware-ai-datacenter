@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -177,6 +178,9 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		log.Info("local launches are off: no engine build may run script roles on this machine", "env", scheduler.EnvLocalEngines)
 		return l
 	}
+	// Before any reason below turns launches off: a pin keeps its build
+	// from removal (AllowlistEntry) whatever stops launches now.
+	l.Pinned = maps.Clone(allowed)
 	for _, why := range off {
 		if why != "" && l.Off == "" {
 			log.Error("local launches are off: "+why, "env", scheduler.EnvLocalEngines)

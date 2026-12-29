@@ -55,7 +55,7 @@ func (l *ProcessLauncher) PrepareLogDir() error {
 	if l.LogDir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(l.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(l.LogDir, 0o700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(l.LogDir, ".probe-*")
@@ -96,7 +96,7 @@ func (l *ProcessLauncher) openChildLog(profile string, id uint64) *fileSink {
 }
 
 func (l *ProcessLauncher) createLogFile(profile string, id uint64) (*os.File, error) {
-	if err := os.MkdirAll(l.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(l.LogDir, 0o700); err != nil {
 		return nil, err
 	}
 	name := childLogFileName(time.Now(), profile, id)
@@ -105,7 +105,7 @@ func (l *ProcessLauncher) createLogFile(profile string, id uint64) (*os.File, er
 		if n > 0 {
 			p = filepath.Join(l.LogDir, strings.TrimSuffix(name, ".log")+fmt.Sprintf("-%d.log", n))
 		}
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
 			return f, nil
 		}

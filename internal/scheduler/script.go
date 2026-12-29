@@ -20,6 +20,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
@@ -118,6 +119,9 @@ type GenericLaunchSpec struct {
 	Label       string
 	Node        core.NodeID
 	Role        string
+	// Local: the role runs on the scheduler's own machine (Options.Local,
+	// locallaunch.go), not on an agent.
+	Local bool
 	// Spec is sent as the launch's generic object; Spec.APIKey is the new
 	// per-launch key the proxy then sends.
 	Spec               agentproto.GenericSpec
@@ -126,6 +130,9 @@ type GenericLaunchSpec struct {
 	// env may hold other roles' keys, role_key): the launcher masks them
 	// out of the launch's log before it keeps or writes it (MaskKeys).
 	MaskKeys map[string]string
+	// LogFilter, when the plan has log_match, is fed the launch's log
+	// lines (measure.go); nil: none are kept.
+	LogFilter *measure.Filter
 }
 
 // GenericLauncher is implemented by a WorkerLauncher that can start a
@@ -144,6 +151,11 @@ type scriptRun struct {
 	err     error
 	at      time.Time // when the result came
 	took    time.Duration
+	reads   measureReads // the measurements the run read (measure.go)
+	// stale: a measurement the plan read has changed since (measure.go
+	// staleScriptPlan). A stale plan is never used: not to place, not to
+	// start on a claim; the entry waits for the new run.
+	stale bool
 	// notNowWhy: err is a script.KindNotNow error and this was the named
 	// node's state when the result came (scriptnotnow.go).
 	notNowWhy  string
@@ -156,8 +168,11 @@ type scriptRun struct {
 
 // scriptInst is what a script instance runs.
 type scriptInst struct {
-	plan script.Plan
-	role script.Role // the serving role, as planned ({addr:} not filled in)
+	// killed: a memory kill ended a role (measure.go
+	// killClearsCyclePeaks): the cycle adds no cycle peak.
+	killed bool
+	plan   script.Plan
+	role   script.Role // the serving role, as planned ({addr:} not filled in)
 	// addrs is the host:port each role that does not serve reported, by
 	// role name, once they are ready (multi-role plans).
 	addrs map[string]string
@@ -169,6 +184,19 @@ type scriptInst struct {
 	// peak is the most the node gave up for the instance after ready (its
 	// free figure at creation less its free figure), 0 until measured.
 	peak int
+	// filter keeps the serving role's log lines for on_ready (measure.go).
+	filter *measure.Filter
+	// serving: the periodic on_end while the instance serves
+	// (scriptServingReduce): when it last started, the filter's Kept
+	// then, and whether one is running.
+	servingAt   time.Time
+	servingKept uint64
+	servingBusy bool
+	// local: the serving role runs on the scheduler's own machine
+	// (locallaunch.go). That node is not in the placement and its holder
+	// slot is not taken; the machine's memory budget counts the role
+	// (hostbudget.go localRoom).
+	local bool
 }
 
 type (
@@ -178,6 +206,8 @@ type (
 		src     string
 		req     script.Request
 		nodes   []script.NodeFacts
+		// measures are the rows fleet.measured() reads (measure.go)
+		measures measureSnap
 	}
 	evScriptPlanned struct {
 		profile string
@@ -185,6 +215,7 @@ type (
 		plan    script.Plan
 		err     error
 		took    time.Duration
+		reads   measureReads
 	}
 )
 
@@ -279,9 +310,12 @@ func (c *schedCore) scriptNodes() []script.NodeFacts {
 		}
 		return out[i].f.ID < out[j].f.ID
 	})
-	nodes := make([]script.NodeFacts, len(out))
+	nodes := make([]script.NodeFacts, len(out), len(out)+1)
 	for i, r := range out {
 		nodes[i] = r.f
+	}
+	if f, ok := c.localFacts(); ok {
+		nodes = append(nodes, f) // fleet.nodes() never lists it (fleet.local())
 	}
 	return nodes
 }
@@ -434,6 +468,10 @@ type roleCheck struct {
 	id    core.NodeID
 	node  core.Node
 	facts EngineNodeFacts
+	// local: the role runs on the scheduler's own machine (locallaunch.go):
+	// it takes no holder slot and is fitted by that machine's memory
+	// budget (hostbudget.go localRoom), never by the node rules.
+	local bool
 }
 
 // scriptCheck is what stops plan from running now: a refusal (refuse, the
@@ -457,11 +495,23 @@ type scriptCheck struct {
 
 // nodes is the placement of the plan: every role's node.
 func (chk scriptCheck) nodes() []core.PlacedNode {
-	out := make([]core.PlacedNode, len(chk.roles))
-	for i, rc := range chk.roles {
-		out[i] = core.PlacedNode{ID: rc.id}
+	out := make([]core.PlacedNode, 0, len(chk.roles))
+	for _, rc := range chk.roles {
+		if !rc.local { // the scheduler's machine is not a placed node (gap 1a)
+			out = append(out, core.PlacedNode{ID: rc.id})
+		}
 	}
 	return out
+}
+
+// localRole is the role of the plan on the scheduler's machine, if any.
+func (chk scriptCheck) localRole() (roleCheck, bool) {
+	for _, rc := range chk.roles {
+		if rc.local {
+			return rc, true
+		}
+	}
+	return roleCheck{}, false
 }
 
 // checkPlan applies the rules that do not depend on room: one serving role,
@@ -526,12 +576,22 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 	out := scriptCheck{serve: serve}
 	for _, role := range plan.Roles {
 		id := core.NodeID(role.Node)
-		n, ok := c.node(id)
+		n, ok := c.nodeOrLocal(id)
 		if !ok {
 			return scriptCheck{wait: fmt.Sprintf("node %s of the plan is not in the view", role.Node)}
 		}
 		if n.Local {
-			return refuse(ReasonNotCapable, "node %s is the scheduler's own machine, which takes no generic launch", role.Node)
+			if why := c.localRoleRefusal(role, plan); why != "" {
+				return refuse(ReasonNotCapable, "role %s on the scheduler's own machine (%s): %s", role.Name, c.nodeName(id), why)
+			}
+			if room := c.localRoleRoom(p.Name, int(role.Needs.RAMMiB), nil); room.Never {
+				e := err503(ReasonDoesNotFit, fmt.Sprintf("profile %s: role %s can never fit the scheduler's own machine: %s", p.Name, role.Name, room.roleNeverWords()), 0)
+				e.RetryAfter = 0 // permanent, as any does-not-fit
+				e.NeedMiB, e.CapacityMiB = room.ThisMiB, max(room.CapacityMiB, 0)
+				return scriptCheck{refuse: e}
+			}
+			out.roles = append(out.roles, roleCheck{role: role, id: id, node: n, local: true})
+			continue
 		}
 		if ev == nil {
 			return refuse(ReasonNotCapable, "no agent view: generic launches need membership agents")
@@ -573,8 +633,42 @@ type scriptVerdict struct {
 }
 
 func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVerdict {
+	v := c.scriptNodeVerdict(chk, clock)
+	if v.wait != "" {
+		return v
+	}
+	if rc, ok := chk.localRole(); ok {
+		room := c.localRoleRoom("", int(rc.role.Needs.RAMMiB), v.victims)
+		switch {
+		case room.Unchecked != "":
+			return scriptVerdict{wait: fmt.Sprintf("role %s on the scheduler's own machine: %s; it will NOT start until a real memory limit can be read there", rc.role.Name, room.Unchecked)}
+		case !room.Known:
+			c.noteNotChecked(room)
+		case !room.Fits:
+			hv := c.hostVictims(room, v.victims, clock)
+			if hv == nil {
+				return scriptVerdict{wait: fmt.Sprintf("role %s on the scheduler's own machine: %s; nothing hosted there is idle to unload: it will NOT start until memory frees on %s",
+					rc.role.Name, room.roleShortWords(), room.Machine)}
+			}
+			for _, name := range hv {
+				if !slices.Contains(v.victims, name) {
+					v.victims = append(v.victims, name)
+				}
+			}
+			c.log.Info("idle models unloaded first for a role on the scheduler's machine", "role", rc.role.Name, "unload", hv, "detail", room.roleShortWords())
+		}
+	}
+	v.start = len(v.victims) == 0
+	return v
+}
+
+// scriptNodeVerdict is scriptVerdict for the roles on nodes.
+func (c *schedCore) scriptNodeVerdict(chk scriptCheck, clock time.Duration) scriptVerdict {
 	var v scriptVerdict
 	for _, rc := range chk.roles {
+		if rc.local {
+			continue
+		}
 		id := rc.id
 		if c.isFree(id) {
 			dev, ram := c.scriptRoom(id, rc.node, rc.facts, roomNow)
@@ -635,11 +729,13 @@ func anyEnvRef(re *regexp.Regexp, env map[string]string) bool {
 
 // scriptPlan returns e's plan. A waiting entry's plan older than
 // scriptReplan is run again (the facts it chose from may have changed); the
-// old plan is used until the new one comes. It reports false while there is
-// no plan yet (the first run is under way).
+// old plan is used until the new one comes, unless it is stale (a
+// measurement it read has changed: its needs may be too small). It reports
+// false while there is no plan to use (the first run, or the run after a
+// stale plan, is under way).
 func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 	r := e.script
-	have := r != nil && (r.plan != nil || r.err != nil)
+	have := r != nil && !r.stale && (r.plan != nil || r.err != nil)
 	if r != nil && (r.running || have && c.now.Sub(r.at) < scriptReplan) {
 		return r, have
 	}
@@ -648,7 +744,8 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes()})
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes(),
+		measures: c.measureSnapshot()})
 	c.changed = true
 	return r, have
 }
@@ -660,8 +757,9 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 		return // the entry went (answered, cancelled) or ran again meanwhile
 	}
 	r := e.script
-	r.running, r.at, r.took = false, c.now, ev.took
+	r.running, r.at, r.took, r.reads, r.stale = false, c.now, ev.took, ev.reads, false
 	r.notNowWhy, r.notNowNode, r.leftNode = "", "", ""
+	c.checkMeasureReads(e) // measure.go: a row it read changed meanwhile
 	if ev.err != nil {
 		r.plan, r.err = nil, ev.err
 		if id, ok := notNowNode(ev.err); ok {
@@ -672,8 +770,31 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	} else {
 		pl := ev.plan
 		r.plan, r.err = &pl, nil
+		c.warnLongReady(e, pl)
 	}
 	c.changed = true
+}
+
+// longReadyWarn is the ready timeout past which a plan gets a WARN: a
+// sanity line, not a cap (Go's load timeout has none, and a cap would
+// break parity with it). A typo such as a tiny link speed in a timeout
+// formula would otherwise hold a hung launch's nodes and stop every queue
+// clock for that long.
+const longReadyWarn = 24 * 60 * 60
+
+// warnLongReady logs one WARN per entry and value when the longest ready
+// timeout of pl (the plan's or a role's own) passes longReadyWarn.
+func (c *schedCore) warnLongReady(e *entry, pl script.Plan) {
+	longest := pl.ReadyTimeoutS
+	for _, r := range pl.Roles {
+		longest = max(longest, pl.ReadyTimeoutOf(r))
+	}
+	if longest <= longReadyWarn || e.longReadyLogged == longest {
+		return
+	}
+	e.longReadyLogged = longest
+	c.log.Warn("script plan ready timeout is over a day", "profile", e.prof.Name, "ready_timeout_s", longest,
+		"hint", "a launch that hangs holds its nodes, and stops every queue clock, this long")
 }
 
 // evalScriptEntry is the queue pass of a script profile's entry (evalEntry
@@ -720,6 +841,12 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 	}
 	if len(e.waiters) == 0 {
 		c.deleteEntry(e)
+		return
+	}
+	if c.meas.endPending[p.Name] > 0 {
+		// measure.go: an ended instance's on_end is still reading its log;
+		// its result may raise what this load needs
+		c.scriptTimeout(e, "the last instance's on_end is reading its log")
 		return
 	}
 	r, ok := c.scriptPlan(e)
@@ -806,13 +933,33 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		c.dropClaim(e)
 		return false
 	}
+	if r.stale {
+		c.scriptPlan(e) // keep the claim; start from the new plan when it comes
+		return true
+	}
 	chk := c.checkPlan(e.prof, *r.plan)
 	if chk.refuse != nil || chk.wait != "" || !sameNodeSet(e.claim, chk.nodes()) {
 		c.dropClaim(e)
 		return false
 	}
+	if lr, ok := chk.localRole(); ok {
+		if room := c.localRoleRoom(e.prof.Name, int(lr.role.Needs.RAMMiB), nil); room.Unchecked != "" || room.Known && !room.Fits {
+			// the victims are gone but the reading may not show it yet:
+			// decide again on the next figures (a new claim if needed)
+			if room.Unchecked != "" {
+				c.log.Info("the scheduler's machine cannot be checked for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.Unchecked)
+			} else {
+				c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.roleShortWords())
+			}
+			c.dropClaim(e)
+			return false
+		}
+	}
 	if c.anyJustReleased(core.Placement{Nodes: claimNodes(e.claim)}) {
 		for _, rc := range chk.roles {
+			if rc.local {
+				continue
+			}
 			dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 			if ok, _ := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 				return true // the release may not show yet: decide on the next figures
@@ -820,6 +967,9 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		}
 	}
 	for _, rc := range chk.roles {
+		if rc.local {
+			continue
+		}
 		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 		if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 			ns := c.ns(rc.id)
@@ -902,17 +1052,25 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 	budgets := make([]int, 0, len(chk.roles))
 	ids := make([]string, 0, len(chk.roles))
 	need := 0
+	local := false
 	for _, rc := range chk.roles {
+		need += int(budgetNeed(rc.node, rc.role.Needs))
+		if rc.local { // no holder slot, no placed node (gap 1a)
+			local = true
+			continue
+		}
 		b := c.liveBudget(rc.id, rc.node)
 		nodes = append(nodes, core.PlacedNode{ID: rc.id, BudgetMiB: b})
 		budgets = append(budgets, b)
 		ids = append(ids, string(rc.id))
-		need += int(budgetNeed(rc.node, rc.role.Needs))
 	}
 	pl := core.Placement{Nodes: nodes, Host: chk.id}
+	if local {
+		pl.Host = "" // the serving role is on the scheduler's machine, which is not placed
+	}
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phLaunching, placement: pl,
 		created: c.now, waiters: e.waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
-		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), script: &scriptInst{plan: plan, role: chk.role}}
+		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), script: &scriptInst{plan: plan, role: chk.role, local: local}}
 	in.key = instanceKey(c.now, in.iid)
 	for _, w := range e.waiters {
 		if w.benchRun != "" {
@@ -1035,7 +1193,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 		return
 	}
 	id := core.NodeID(role.Node)
-	n, _ := c.node(id)
+	n, _ := c.nodeOrLocal(id)
 	g, minAvail := c.genericSpec(in.script.plan, role, n)
 	if in.script.keys == nil {
 		in.script.keys = map[string]string{}
@@ -1043,7 +1201,8 @@ func (c *schedCore) startScriptServing(in *inst) {
 	in.script.keys[role.Name] = g.APIKey // masked out of agent text too (keymask.go)
 	c.keys.put(in.iid, role.Name, g.APIKey)
 	spec := GenericLaunchSpec{IID: in.iid, Profile: p.Name, InstanceKey: in.key, Label: p.Name + " (" + role.Engine + "/" + role.Build + ")",
-		Node: id, Role: role.Name, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
+		Node: id, Role: role.Name, Local: in.script.local, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
+	spec.LogFilter = c.scriptLogFilter(in) // measure.go
 	in.phase = phLaunching
 	c.log.Info("starting generic launch", "profile", p.Name, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})
@@ -1204,6 +1363,9 @@ type ScriptRoleView struct {
 	FreeRAMMiB    int64  `view:"omitempty"`
 	Fits          bool   `view:"omitempty"`
 	Why           string `view:"omitempty"`
+	// Measurement is the role's measurement row, if there is one
+	// (measureview.go).
+	Measurement *MeasurementView `view:"omitempty"`
 }
 
 // ScriptError is a script's own error, with its position.
@@ -1234,6 +1396,14 @@ type ScriptView struct {
 	// only; the role's stated need is what fit decisions use.
 	MeasuredPeakMiB int `view:"omitempty"`
 	KnownPeakMiB    int `view:"omitempty"`
+	// MeasureKey is the key of the plan's measurements; each role's row is
+	// in its Measurement (measureview.go).
+	MeasureKey string `view:"omitempty"`
+	// RequestDefaults and Usage are the plan's request_defaults and usage
+	// mapping (wire.go), the OpenAI places included; absent when the plan
+	// has none.
+	RequestDefaults map[string]bool     `view:"omitempty"`
+	Usage           map[string][]string `view:"omitempty"`
 }
 
 func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
@@ -1248,6 +1418,7 @@ func roleView(c *schedCore, p script.Plan, r script.Role) ScriptRoleView {
 
 func planView(c *schedCore, p script.Plan) *ScriptView {
 	v := &ScriptView{API: p.API, Keep: p.Keep, Health: p.Health, ReadyTimeoutS: p.ReadyTimeoutS, Files: slices.Clone(p.Files)}
+	v.RequestDefaults, v.Usage = p.RequestDefaults.Map(), p.Usage.Map()
 	for _, r := range p.Roles {
 		v.Roles = append(v.Roles, roleView(c, p, r))
 	}
@@ -1268,6 +1439,7 @@ func (c *schedCore) instScriptView(in *inst) *ScriptView {
 		return nil
 	}
 	v := planView(c, in.script.plan)
+	c.viewMeasurements(v, in.prof, in.script.plan) // measureview.go
 	v.Engines = maps.Clone(in.prof.Engines)
 	for i := range v.Roles {
 		v.Roles[i].Addr = in.script.addrs[v.Roles[i].Name]
@@ -1275,6 +1447,19 @@ func (c *schedCore) instScriptView(in *inst) *ScriptView {
 	v.MeasuredPeakMiB = in.script.peak
 	v.KnownPeakMiB = c.scriptPeaks[scriptPeakKey(in.prof.Name, c.kinds[in.placement.Host], in.script.role.Build)]
 	return v
+}
+
+// scriptHost is where the serving role of in runs, as a plan report says
+// it: on a node (core.HostNode and that node), or on the scheduler's own
+// machine (core.HostServer and no node), as a kind llama host: server plan
+// and the instance's own status (memberRoles) say it. The scheduler's
+// machine is not a registered node, so it is never a HostNode or a
+// placement entry; the script view (Roles) still shows the role there.
+func scriptHost(in *inst) (string, core.NodeID) {
+	if in.script != nil && in.script.local {
+		return core.HostServer, ""
+	}
+	return core.HostNode, in.placement.Host
 }
 
 // scriptDryPlan is the plan report of a script profile for a plan the
@@ -1294,7 +1479,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		default:
 			r.Action, r.Reason = PlanQueue, "the old instance is "+in.state.String()+"; the request would wait for it to go"
 		}
-		r.HostNode = in.placement.Host
+		r.Host, r.HostNode = scriptHost(in)
 		r.Script = c.instScriptView(in)
 		return r
 	}
@@ -1315,6 +1500,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		return r
 	}
 	r.Script = planView(c, *plan)
+	c.viewMeasurements(r.Script, p, *plan) // measureview.go
 	r.Script.RunMS = took.Milliseconds()
 	r.Script.Engines = maps.Clone(p.Engines)
 	chk := c.checkPlan(p, *plan)
@@ -1328,8 +1514,25 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	id := chk.id
 	r.HostNode = id
+	if chk.roles[chk.serve].local { // as scriptHost: host: server, the machine is no placement entry
+		r.Host, r.HostNode = core.HostServer, ""
+	}
 	for i, rc := range chk.roles {
 		r.NeedMiB += int(budgetNeed(rc.node, rc.role.Needs)) // beside the device budgets; RAM is per role
+		if rc.local {
+			room := c.localRoleRoom(p.Name, int(rc.role.Needs.RAMMiB), nil)
+			r.HostRoom = &room
+			rv := &r.Script.Roles[i]
+			rv.FreeRAMMiB, rv.Fits = int64(room.BudgetMiB-room.HeldMiB), room.Unchecked == "" && (!room.Known || room.Fits)
+			if room.Unchecked != "" {
+				rv.FreeRAMMiB, rv.Why = -1, room.Unchecked
+			} else if !room.Known {
+				rv.FreeRAMMiB = -1
+			} else if !room.Fits {
+				rv.Why = room.roleShortWords()
+			}
+			continue // not a placement entry: the machine is not a registered node (scriptHost)
+		}
 		mode := roomNow
 		if !c.isFree(rc.id) {
 			mode = roomIfEvicted
@@ -1366,12 +1569,13 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 // plan is judged on the loop again.
 func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (PlanReport, error) {
 	type facts struct {
-		nodes []script.NodeFacts
-		inst  bool
-		req   script.Request
+		nodes    []script.NodeFacts
+		measures measureSnap
+		inst     bool
+		req      script.Request
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptHostNodes(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
+		return facts{nodes: c.scriptHostNodes(), measures: c.measureSnapshot(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
 	})
 	if err != nil {
 		return PlanReport{}, err
@@ -1381,7 +1585,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	var took time.Duration
 	if !f.inst {
 		t0 := time.Now()
-		pl, err := s.runScript(ctx, p.Script, f.req, f.nodes)
+		pl, _, err := s.runScript(ctx, p.Script, f.req, f.nodes, f.measures)
 		took = time.Since(t0)
 		if err != nil {
 			runErr = err
@@ -1395,17 +1599,20 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	return askRead(s, ctx, "script plan of "+p.Name, func(c *schedCore) PlanReport { return c.scriptDryPlan(p, plan, runErr, took) })
 }
 
-// runScript runs a profile script against nodes (off the loop); a plan's
+// runScript runs a profile script against nodes and the measurements ms
+// (off the loop); it returns the measurements the script read. A plan's
 // run, which never starts probe helpers.
-func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts) (script.Plan, error) {
-	return s.runScriptAs(ctx, src, req, nodes, false)
+func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap) (script.Plan, measureReads, error) {
+	return s.runScriptAs(ctx, src, req, nodes, ms, false)
 }
 
 // runScriptAs is runScript; mayStart: a request's run, which may start probe
 // helpers (probehelpers.go).
-func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, mayStart bool) (script.Plan, error) {
-	h := runHost{nodes: nodes, shared: s.scriptHost, s: s, mayStart: mayStart, profile: req.Profile}
-	return script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
+func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, mayStart bool) (script.Plan, measureReads, error) {
+	reads := &readLog{}
+	h := runHost{nodes: nodes, shared: s.scriptHost, s: s, mayStart: mayStart, profile: req.Profile, measures: ms, reads: reads}
+	pl, err := script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
+	return pl, reads.take(), err
 }
 
 // noteFamily remembers the API family a profile's script last planned
@@ -1436,11 +1643,11 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, true)
+		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, true)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}
-		s.post(context.Background(), evScriptPlanned{profile: ef.profile, gen: ef.gen, plan: plan, err: err, took: time.Since(t0)})
+		s.post(context.Background(), evScriptPlanned{profile: ef.profile, gen: ef.gen, plan: plan, err: err, took: time.Since(t0), reads: reads})
 	}, func(p any) {
 		s.post(context.Background(), evScriptPlanned{profile: ef.profile, gen: ef.gen, err: internalErr(p)})
 	})
@@ -1448,6 +1655,12 @@ func (s *Scheduler) execScript(ef effScriptRun) {
 
 // startGeneric starts a generic launch through the WorkerLauncher.
 func (s *Scheduler) startGeneric(ctx context.Context, spec GenericLaunchSpec) (instance.Child, error) {
+	if spec.Local {
+		if s.opts.Local == nil {
+			return nil, fmt.Errorf("%s: this scheduler runs no roles on its own machine", ReasonNotCapable)
+		}
+		return s.opts.Local.StartGeneric(ctx, spec)
+	}
 	g, ok := s.opts.Workers.(GenericLauncher)
 	if !ok {
 		return nil, fmt.Errorf("%s: this scheduler cannot start a generic launch (membership agents needed)", ReasonNotCapable)

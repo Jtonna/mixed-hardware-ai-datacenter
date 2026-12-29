@@ -105,6 +105,9 @@ type ImportResult struct {
 	Archive   int64    `json:"archive_bytes"` // bytes of the archive as received
 	SHA256    string   `json:"archive_sha256"`
 	Manifest  string   `json:"manifest_sha256"` // of the build's engine.json now
+	// LabelsCarried are the tags and note a merge carried over to the
+	// merged build (labels.go putMerged); nil when it carried none.
+	LabelsCarried *Labels `json:"labels_carried,omitempty"`
 }
 
 // Errors of an archive import, besides ErrInvalid, ErrVerify and ErrExists.
@@ -118,6 +121,11 @@ var (
 	ErrNoSpace       = errors.New("the store's disk is full")
 	ErrActive        = errors.New("that build is the active build of its engine")
 	ErrInUse         = errors.New("that build is in use")
+	// ErrActiveNotSaved: a removal is done (the build is gone) but the
+	// stored active choice could not be written; it still names the
+	// removed build until the next write, and the store treats such a
+	// choice as none (danglingLocked).
+	ErrActiveNotSaved = errors.New("the build is removed, but the stored active choice could not be written")
 	// ErrStoreChanged: the build's folder is not as the store last read it
 	// (missing, or missing files it lists); a rescan settles it.
 	ErrStoreChanged = errors.New("the build's folder is not as the store last read it; rescan the store (POST /api/engines/rescan) and try again")
@@ -141,7 +149,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 		return res, ErrImportRunning
 	}
 	defer d.uploadMu.Unlock()
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, storeDirMode); err != nil {
 		return res, diskErr(err)
 	}
 	stage, err := d.newStage()
@@ -214,7 +222,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	if err := applyModes(pkgDir, pkg); err != nil {
 		return res, diskErr(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), storeDirMode); err != nil {
 		return res, diskErr(err)
 	}
 	if err := os.Rename(pkgDir, final); err != nil {
@@ -222,6 +230,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	}
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
 	d.seedStamps(pkg.Ref, stamps)
+	d.dropLabels(pkg.Ref) // a new build starts with none (labels.go)
 	d.put(pkg)
 	res.Created, res.Manifest = true, manifestSHA
 	fillLists(&res, pkg)
@@ -254,10 +263,13 @@ func manifestSHAOf(pkgDir string) (string, error) {
 }
 
 // put makes a package visible to readers without touching the active build.
-func (d *Dir) put(pkg Package) {
+func (d *Dir) put(pkg Package) { d.putDigests(pkg, DigestsOf(pkg)) }
+
+// putDigests is put with pkg's digests already computed.
+func (d *Dir) putDigests(pkg Package, dg Digests) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs[pkg.Ref] = pkg
+	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
 	d.dropProblemsLocked(pkg.Ref)
 }
 

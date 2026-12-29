@@ -74,6 +74,8 @@ func newNode(f NodeFacts, linkRead *bool) *nodeValue {
 		"free_ram_mib":               starlark.MakeInt64(f.FreeRAMMiB),
 		"held_by":                    starlark.String(f.HeldBy),
 		"no_auto":                    starlark.Bool(f.NoAuto),
+		"local":                      starlark.Bool(f.Local),
+		"launches_off":               starlark.String(f.LaunchesOff),
 		"free_device_mib_if_evicted": starlark.MakeInt64(f.FreeDeviceMiBIfEvicted),
 		"free_ram_mib_if_evicted":    starlark.MakeInt64(f.FreeRAMMiBIfEvicted),
 		"total_device_mib":           starlark.MakeInt64(f.TotalDeviceMiB),
@@ -146,6 +148,17 @@ func newEngine(e Engine) *engineValue {
 		"runtime":   starlark.String(e.Runtime),
 		"image":     starlark.String(e.Image),
 		"platforms": strList(plats),
+		// digest(platform): what a role of this build runs on a node of
+		// that platform (DigestFor), the digest its measurements are kept
+		// under; an attribute, so a script can test for it with hasattr
+		// and still run on a scheduler without it
+		"digest": starlark.NewBuiltin("digest", func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			var platform string
+			if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &platform); err != nil {
+				return nil, err
+			}
+			return starlark.String(e.DigestFor(platform)), nil
+		}),
 	})
 	return v
 }

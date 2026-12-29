@@ -46,6 +46,7 @@ func TestMain(m *testing.M) {
 	schedBin = filepath.Join(buildDir, name)
 	cmd := exec.Command("go", "build", "-o", schedBin, "./cmd/llm-scheduler")
 	cmd.Dir = moduleRoot()
+	cmd.Args = append(cmd.Args[:2:2], append([]string{"-tags", e2eBuildTag}, cmd.Args[2:]...)...) // the test-only switches (buildtag_test.go)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "building llm-scheduler: %v\n%s", err, out)
 		os.Exit(1)
@@ -83,6 +84,10 @@ type options struct {
 	// (testutil/fakellama/fitprint.go). needs_mib no longer sizes a llama
 	// profile; the projection does.
 	fit map[string]string
+	// keepConfig starts the scheduler on the configuration already in the
+	// data directory: no import-config (a scheduler of another version
+	// started on a file this one wrote).
+	keepConfig bool
 }
 
 // cluster is a running llm-scheduler with its fakes.
@@ -184,9 +189,11 @@ defaults:
 			historyDir = filepath.FromSlash(m[2])
 		}
 	}
-	imp := exec.Command(schedBin, "import-config", "--data-dir", dataDir, "--models-dir", models, cfgPath)
-	if out, err := imp.CombinedOutput(); err != nil {
-		t.Fatalf("import-config: %v\n%s", err, out)
+	if !o.keepConfig {
+		imp := exec.Command(schedBin, "import-config", "--data-dir", dataDir, "--models-dir", models, cfgPath)
+		if out, err := imp.CombinedOutput(); err != nil {
+			t.Fatalf("import-config: %v\n%s", err, out)
+		}
 	}
 
 	c := &cluster{t: t, fleet: fl, url: fmt.Sprintf("http://127.0.0.1:%d", port), stderr: &syncBuf{},

@@ -112,6 +112,9 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 			Msg: fmt.Sprintf("def plan must return the value of plan(...), got %s", out.Type())}
 	}
 	p = pv.p
+	if msg := checkReducer(&p, globals); msg != "" { // measure.go
+		return Plan{}, &Error{Kind: KindInvalid, Pos: entry.String(), Msg: msg}
+	}
 	p.Files = r.fileList()
 	p.Pending = r.pending
 	for e := range r.settingsRead {

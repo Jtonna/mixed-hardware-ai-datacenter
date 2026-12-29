@@ -95,15 +95,7 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 	if err != nil {
 		return nil, err
 	}
-	req := agentproto.LaunchRequest{LaunchID: l.id, Role: agentproto.RoleHost, Release: p.o.PotluckRelease,
-		Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.MinMemAvailableMiB,
-		Host: &agentproto.HostSpec{Model: spec.Model, Ctx: spec.Ctx, Parallel: spec.Parallel,
-			Workers: nonNil(spec.Workers), TensorSplit: spec.TensorSplit, ExtraArgs: nonNil(spec.ExtraArgs),
-			StrictFileLoad: spec.RPCFileLoad == agentproto.RPCFileLoadRequired, RPCFileLoad: spec.RPCFileLoad,
-			ExpectMiB: spec.ExpectMiB, APIKey: spec.APIKey, HostDeviceLast: spec.HostDeviceLast}}
-	if req.Host.TensorSplit == nil {
-		req.Host.TensorSplit = []float64{}
-	}
+	req := HostLaunchRequest(l.id, p.o.PotluckRelease, spec)
 	st, ref, err := p.postLaunch(ctx, l.base+agentproto.PathLaunch, req)
 	switch {
 	case ref != nil:
@@ -143,6 +135,20 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 	p.log.Info("host launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "addr", ch.Addr(), "workers", len(spec.Workers))
 	h.supervise()
 	return ch, nil
+}
+
+// HostLaunchRequest is the request a host launch is sent as (StartHost).
+func HostLaunchRequest(id, release string, spec scheduler.HostLaunchSpec) agentproto.LaunchRequest {
+	req := agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleHost, Release: release,
+		Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.MinMemAvailableMiB,
+		Host: &agentproto.HostSpec{Model: spec.Model, Ctx: spec.Ctx, Parallel: spec.Parallel,
+			Workers: nonNil(spec.Workers), TensorSplit: spec.TensorSplit, ExtraArgs: nonNil(spec.ExtraArgs),
+			StrictFileLoad: spec.RPCFileLoad == agentproto.RPCFileLoadRequired, RPCFileLoad: spec.RPCFileLoad,
+			ExpectMiB: spec.ExpectMiB, APIKey: spec.APIKey, HostDeviceLast: spec.HostDeviceLast}}
+	if req.Host.TensorSplit == nil {
+		req.Host.TensorSplit = []float64{}
+	}
+	return req
 }
 
 func nonNil(s []string) []string {

@@ -85,7 +85,7 @@ func (d *Dir) writeStamp(ref Ref, manifestSHA string, files map[string]stampItem
 		return err
 	}
 	p := d.stampPath(ref)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), storePrivateMode); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p), ".stamp-*.tmp")

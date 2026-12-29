@@ -39,6 +39,10 @@ type SystemInfo struct {
 	Bench       map[string]any
 	// Programs is the program release served to agents (nil: not reported).
 	Programs func() map[string]any
+	// LocalLaunches is the allowlist of script roles on the scheduler's
+	// machine and what it allows now (scheduler.LocalLaunch.Status); read
+	// only, it cannot be changed at run time (nil: not reported).
+	LocalLaunches func() any
 	// EnginesDir is the engine store's folder ("" when none).
 	EnginesDir string
 }
@@ -861,6 +865,9 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	if sys.Programs != nil {
 		out["programs"] = sys.Programs()
+	}
+	if sys.LocalLaunches != nil {
+		out["local_launches"] = sys.LocalLaunches()
 	}
 	out["engines"] = s.engineSystem() // engines.go: the store's folder, engine_import and its limits
 	// Background-task isolation: the supervised tasks with their restarts

@@ -90,7 +90,7 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	}
 	d.importMu.Lock()
 	defer d.importMu.Unlock()
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, storeDirMode); err != nil {
 		return Ref{}, err
 	}
 	stage, err := os.MkdirTemp(d.root, stagingPrefix)
@@ -115,7 +115,7 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	if _, err := os.Lstat(final); err == nil {
 		return Ref{}, fmt.Errorf("%w: %s", ErrExists, pkg.Ref)
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), storeDirMode); err != nil {
 		return Ref{}, err
 	}
 	if err := os.Rename(stage, final); err != nil {
@@ -125,16 +125,18 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	// anyway is hashed again at the next open.
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps) // best effort (stamp.go)
 	d.seedStamps(pkg.Ref, stamps)
+	d.dropLabels(pkg.Ref) // a new build starts with none (labels.go)
 	d.publish(pkg)
 	return pkg.Ref, nil
 }
 
 // publish makes an imported package visible to readers.
 func (d *Dir) publish(pkg Package) {
+	dg := DigestsOf(pkg)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs[pkg.Ref] = pkg
-	if _, has := d.active[pkg.Engine]; !has {
+	d.pkgs[pkg.Ref], d.digests[pkg.Ref] = pkg, dg
+	if b, has := d.active[pkg.Engine]; !has || d.danglingLocked(pkg.Engine, b) {
 		// best effort: the package is in; the operator can set the active build again
 		_ = d.setActiveLocked(pkg.Ref)
 	}

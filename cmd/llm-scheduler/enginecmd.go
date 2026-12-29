@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,17 +19,20 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // `llm-scheduler engine ...` (docs/engine-packages.md): make engine
 // packages on any machine and manage a running scheduler's engine store
 // through its API. Nothing here writes into a scheduler's data folder:
-// import, list, activate, rm and rescan are HTTP calls.
+// import, list, show, tag, activate, rm and rescan are HTTP calls.
 //
 //	engine manifest <dir> [--engine E --build B] [--exec PATTERN]... [--follow-links] [--image REF]
 //	engine pack <dir> -o <archive.tar.gz|.tgz|.tar> [--manifest ...] [--follow-links]
 //	engine import <archive> [--merge] [--comment TEXT]
-//	engine list [--json]
+//	engine list [--tag T] [--json]
+//	engine show <engine>/<build> [--json]
+//	engine tag <engine>/<build> [+TAG]... [-TAG]... [--note TEXT | --clear-note] [--comment TEXT]
 //	engine activate <engine> <build> [--comment TEXT]
 //	engine rm <engine> <build>
 //	engine rescan
@@ -51,10 +55,15 @@ Make packages (on any machine):
 
 Manage a running scheduler's store (through its API):
   import <archive>            import a package archive (--merge adds platforms to an existing build)
-  list                        list engines, builds and problems
+  list                        list engines, builds (digest, tags) and problems (--tag T: only builds tagged T)
+  show <engine>/<build>       one build: platforms and files with sha256, digests, tags, note, the profiles that pin it
+  tag <engine>/<build> +T -T  add (+) and remove (-) tags, set the note (--note); tags are labels, never resolved to builds
   activate <engine> <build>   make a build the engine's active build
   rm <engine> <build>         remove a build (not the active one, not one in use or held by a node)
   rescan                      read the store's folder again
+
+Pin a package (offline, from your own package, no scheduler):
+  entry <package>             print the LLM_SCHEDULER_LOCAL_ENGINES entry that pins the package (a folder or an archive)
 
 Run "llm-scheduler engine <command> -h" for a command's flags.
 `)
@@ -69,8 +78,10 @@ func engineCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cmds := map[string]func([]string, io.Writer, io.Writer) int{
+		"show": engineShowCmd, "tag": engineTagCmd, // one build (enginetag.go)
 		"manifest": engineManifestCmd, "pack": enginePackCmd, "import": engineImportCmd,
 		"list": engineListCmd, "activate": engineActivateCmd, "rm": engineRmCmd, "rescan": engineRescanCmd,
+		"entry": engineEntryCmd,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
@@ -453,10 +464,15 @@ func engineListCmd(args []string, stdout, stderr io.Writer) int {
 	var af apiFlags
 	af.bind(fs)
 	asJSON := fs.Bool("json", false, "print GET /api/engines as it is")
+	tag := fs.String("tag", "", "only the builds that carry this tag")
 	if _, err := parseAll(fs, args); err != nil {
 		return flagExit(err)
 	}
-	code, b, err := af.call("GET", "/api/engines", nil, -1, "", 60*time.Second)
+	path := "/api/engines"
+	if *tag != "" {
+		path += "?tag=" + url.QueryEscape(*tag)
+	}
+	code, b, err := af.call("GET", path, nil, -1, "", 60*time.Second)
 	if err != nil || code != 200 {
 		return apiFail(stderr, "engine list", code, b, err)
 	}
@@ -470,9 +486,10 @@ func engineListCmd(args []string, stdout, stderr io.Writer) int {
 		Engines []struct {
 			Engine, Active string
 			Builds         []struct {
-				Build, Runtime, Image string
-				Active                bool
-				Platforms, Tools      []string
+				Build, Runtime, Image, Digest string
+				Active                        bool
+				Platforms, Tools, Tags        []string
+				PlatformDigests               map[string]string `json:"platform_digests"`
 			}
 		}
 		Problems     []enginestore.Problem
@@ -483,18 +500,22 @@ func engineListCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ENGINE\tBUILD\tACTIVE\tRUNTIME\tPLATFORMS\tTOOLS")
+	fmt.Fprintln(tw, "ENGINE\tBUILD\tACTIVE\tDIGEST\tTAGS\tRUNTIME\tPLATFORMS\tTOOLS")
 	for _, e := range doc.Engines {
 		for _, bd := range e.Builds {
 			act := ""
 			if bd.Active {
 				act = "yes"
 			}
-			plats := strings.Join(bd.Platforms, ",")
-			if bd.Image != "" {
-				plats = bd.Image
+			var plats []string
+			for _, p := range bd.Platforms {
+				plats = append(plats, p+"@"+shortDigest(bd.PlatformDigests[p]))
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Engine, bd.Build, act, bd.Runtime, plats, strings.Join(bd.Tools, ","))
+			if bd.Image != "" {
+				plats = []string{bd.Image}
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Engine, bd.Build, act, shortDigest(bd.Digest), strings.Join(bd.Tags, ","),
+				bd.Runtime, strings.Join(plats, ","), strings.Join(bd.Tools, ","))
 		}
 	}
 	tw.Flush()
@@ -547,6 +568,23 @@ func engineRmCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil || code != 200 {
 		return apiFail(stderr, "engine rm", code, b, err)
 	}
+	var r struct {
+		EngineRemoved bool   `json:"engine_removed"`
+		LastBuild     bool   `json:"last_build"`
+		Warning       string `json:"warning"` // removed, but something is not as it should be
+	}
+	json.Unmarshal(b, &r) // an older scheduler answers neither field: the plain line below
+	if r.Warning != "" {
+		fmt.Fprintf(stderr, "warning: %s\n", r.Warning)
+	}
+	switch {
+	case r.EngineRemoved:
+		fmt.Fprintf(stdout, "removed %s/%s, the last build of engine %s: the engine is no longer in the store\n", pos[0], pos[1], pos[0])
+		return 0
+	case r.LastBuild:
+		fmt.Fprintf(stdout, "removed %s/%s, the last listed build of engine %s; folders of the engine that failed their check are still on disk (engine list shows them under problems)\n", pos[0], pos[1], pos[0])
+		return 0
+	}
 	fmt.Fprintf(stdout, "removed %s/%s\n", pos[0], pos[1])
 	return 0
 }
@@ -581,4 +619,64 @@ func listOrNone(s []string) string {
 		return "none"
 	}
 	return strings.Join(s, ", ")
+}
+
+// engineEntryCmd prints the allowlist entry (LLM_SCHEDULER_LOCAL_ENGINES)
+// that pins a package, computed offline from the operator's own package
+// (a folder with engine.json, or an archive from engine pack): never from
+// a scheduler's store or API, which keyless writes could have changed
+// before the entry is taken. The package is verified as an import would
+// verify it, in a temporary folder that is removed after.
+func engineEntryCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("engine entry", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	plat := fs.String("platform", envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()), "the scheduler's platform key ("+scheduler.EnvLocalPlatform+"): the package must have files for it")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: llm-scheduler engine entry <package folder or archive> [--platform KEY]")
+		fmt.Fprintln(stderr, "  the default KEY is this machine's scheduler-<tools platform>: on another OS than the scheduler's (Windows, macOS) pass --platform")
+		fs.PrintDefaults()
+	}
+	pos, err := parseAll(fs, args)
+	if err != nil {
+		return flagExit(err)
+	}
+	if len(pos) != 1 {
+		fs.Usage()
+		return 2
+	}
+	tmp, err := os.MkdirTemp("", "potluck-engine-entry-")
+	if err != nil {
+		fmt.Fprintf(stderr, "engine entry: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(tmp)
+	st := enginestore.Open(filepath.Join(tmp, "engines"))
+	var ref enginestore.Ref
+	if fi, err := os.Stat(pos[0]); err == nil && fi.IsDir() {
+		ref, err = st.Import(pos[0])
+		if err != nil {
+			fmt.Fprintf(stderr, "engine entry: %s: %v\n", pos[0], err)
+			return 1
+		}
+	} else {
+		f, err := os.Open(pos[0])
+		if err != nil {
+			fmt.Fprintf(stderr, "engine entry: %v\n", err)
+			return 1
+		}
+		res, err := st.ImportArchive(context.Background(), f, enginestore.ImportOptions{})
+		f.Close()
+		if err != nil {
+			fmt.Fprintf(stderr, "engine entry: %s: %v\n", pos[0], err)
+			return 1
+		}
+		ref = res.Ref
+	}
+	e, ok := scheduler.LocalEntry(st, ref, *plat)
+	if !ok {
+		fmt.Fprintf(stderr, "engine entry: %s has no files for the platform %s\n", ref, *plat)
+		return 1
+	}
+	fmt.Fprintln(stdout, e)
+	return 0
 }

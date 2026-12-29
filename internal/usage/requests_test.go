@@ -32,8 +32,8 @@ type fakeLive struct {
 	chunks int64
 }
 
-func (f *fakeLive) FirstByte() time.Time { return f.first }
-func (f *fakeLive) Chunks() int64        { return f.chunks }
+func (f *fakeLive) FirstToken() time.Time { return f.first }
+func (f *fakeLive) Chunks() int64         { return f.chunks }
 
 func begin(profile string) Begin {
 	return Begin{Kind: KindV1, Path: "/v1/chat/completions", Stream: true, Profile: profile, Requested: profile,

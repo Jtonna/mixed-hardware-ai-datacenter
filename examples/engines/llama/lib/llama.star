@@ -36,7 +36,7 @@
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
 # and what they call (the split, the profile's arguments, the flag
-# helpers). Part 2 holds the rest of the Go code's ports (llama on the
+# helpers), and REQUEST_DEFAULTS, LIVE_TIMINGS and USAGE for plan(). Part 2 holds the rest of the Go code's ports (llama on the
 # scheduler's own machine, memory projections), which no script role can
 # use yet; it is kept, and tested, for the next steps.
 
@@ -146,14 +146,23 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
     if len(nodes) == 0:
         fail("instance: placement has no nodes")
     roles = []
-    addrs = []
     for i in range(1, len(nodes)):
-        name = "w%d" % i
         n = nodes[i]
-        roles.append(role(fleet.node(n["id"]), eng, program = worker, name = name,
+        roles.append(role(fleet.node(n["id"]), eng, program = worker, name = "w%d" % i,
                           args = worker_args(cl), needs = needs.get(n["id"], mem()),
                           files = worker_files(cl)))
-        addrs.append(addr(name))
+    args, env = hosted_args(fleet, prof, cl, pl, model, n_layer)
+    host = role(fleet.node(nodes[0]["id"]), eng, program = server, name = "host", serves = True, args = args, env = env,
+                needs = needs.get(nodes[0]["id"], mem()))
+    return [host] + roles
+
+def hosted_args(fleet, prof, cl, pl, model, n_layer = 0):
+    """(args, env) of the host role hosted_roles makes: llama-server on
+    pl's first node, the workers w1, w2, ... by their addr()."""
+    nodes = pl["nodes"]
+    if len(nodes) == 0:
+        fail("instance: placement has no nodes")
+    addrs = [addr("w%d" % i) for i in range(1, len(nodes))]
     hn = fleet.node(nodes[0]["id"])
     own = ""
     if len(hn.devices) > 0:
@@ -161,14 +170,17 @@ def hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = 0, needs = {}, serve
     args, env, err = host_args(prof, cl, pl, model, own, addrs, n_layer)
     if err:
         fail(err)
-    host = role(hn, eng, program = server, name = "host", serves = True, args = args, env = env,
-                needs = needs.get(nodes[0]["id"], mem()))
-    return [host] + roles
+    return args, env
 
 # The cluster settings the Go path refuses below zero (config validateDefaults:
 # "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
 # have no rule beyond their type.
-NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device"]
+NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
+                "fill_reserve_kib_per_token"]
+
+# The upper bounds of validateDefaults ("defaults: <key>: must be at most
+# <n>, got <v>").
+AT_MOST = {"fill_reserve_kib_per_token": 1024}
 
 def cluster_settings(defaults):
     """The cluster settings a script uses: for each key of defaults (the
@@ -176,7 +188,8 @@ def cluster_settings(defaults):
     has the key, else the default. A value of the wrong type fails (a bool
     for a bool, a whole number for an int, a string for a string), and so
     does a value the Go settings refuse (a negative value of a key in
-    NOT_NEGATIVE: --cache-ram -1 would mean no limit). Keys of
+    NOT_NEGATIVE: --cache-ram -1 would mean no limit; one above its bound
+    in AT_MOST). Keys of
     engine_settings("llama") that defaults lacks are left alone: other
     scripts may use them."""
     es = engine_settings("llama")
@@ -190,6 +203,8 @@ def cluster_settings(defaults):
             fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
         if k in NOT_NEGATIVE and v < 0:
             fail("engine_settings llama %s: must not be negative, got %d" % (k, v))
+        if k in AT_MOST and v > AT_MOST[k]:
+            fail("engine_settings llama %s: must be at most %d, got %d" % (k, AT_MOST[k], v))
         out[k] = v
     return out
 
@@ -597,6 +612,43 @@ def fmt_float(f):
         s = "0"
     return s
 
+# ---- the proxy: request defaults and usage (proxy/extract.go, forward.go) ----
+
+# REQUEST_DEFAULTS is plan(request_defaults=) for a llama twin: nothing.
+# A kind: llama profile's requests reach llama-server as sent while the
+# cluster setting requests_live_timings is off (the default), and a twin's
+# must be the same bytes; a script plan's request_defaults apply whatever
+# that setting says (it is a kind: llama setting), so the library inserts
+# nothing.
+REQUEST_DEFAULTS = {}
+
+# LIVE_TIMINGS is for a profile that wants llama-server's timings on every
+# streamed event (a running request then shows tokens in and the prefill
+# rate): plan(request_defaults = LIVE_TIMINGS) inserts the key into a
+# streamed chat or completion request that lacks it, in the same bytes as
+# the built-in rewrite of requests_live_timings (proxy AddTimingsPerToken),
+# benchmark requests included, whatever that setting says. The client then
+# sees a "timings" object on each event.
+LIVE_TIMINGS = {"/timings_per_token": True}
+
+# USAGE is plan(usage=) for llama-server: where the built-in reader
+# (proxy extractUsage and extractTimings) finds each request-log figure.
+# Prompt tokens are the whole prompt, reused ones included: usage's
+# prompt_tokens, else timings' prompt_n (the tokens read) plus cache_n (the
+# reused ones). One difference, on a shape llama-server never sends: an
+# answer whose usage object has no prompt_tokens and no input_tokens but
+# whose timings have cache_n > 0 reads prompt_n alone built in, and
+# prompt_n + cache_n here.
+USAGE = {
+    "tokens_in": ["/usage/prompt_tokens", "/usage/input_tokens", "/timings/prompt_n + /timings/cache_n"],
+    "tokens_out": ["/usage/completion_tokens", "/usage/output_tokens", "/timings/predicted_n"],
+    "tokens_reused": ["/timings/cache_n"],
+    "decode_tps": ["/timings/predicted_per_second"],
+    "prefill_tps": ["/timings/prompt_per_second"],
+    "prefill_ms": ["/timings/prompt_ms"],
+    "decode_ms": ["/timings/predicted_ms"],
+}
+
 # ======================================================================
 # Part 2: not used by hosted_roles. llama-server on the scheduler's own
 # machine (BuildArgs) and memory projections (llama-fit-params). No script
@@ -811,6 +863,27 @@ def build_args(prof, pl, port, cl):
         return (None, err)
     return ([_opt(cl, "server_bin", ""), "--host", "127.0.0.1", "--port", str(port)] + args, "")
 
+def server_args(prof, pl, cl):
+    """(args, env, error) of llama-server hosted on the scheduler's machine
+    as a script role (fleet.local(), R4): build_args after the program,
+    with its --host and --port as {bind} and {port} (127.0.0.1 and a port
+    of the scheduler's child range there), and child_env as the role's env.
+    The model file is MODELS + "/" + the profile's model: the local launcher
+    fills {models} with the scheduler's own models folder, which a script
+    cannot read (no fact or route gives it), so cl's models_dir is not used
+    here. The local launcher renders exactly the Go path's argv and env from
+    them (server_render_test.go)."""
+    cl = dict(cl)
+    cl["models_dir"] = MODELS
+    args, _, err = llama_args(prof, pl, cl)
+    if err:
+        return (None, None, err)
+    env = {}
+    for kv in child_env(pl):
+        k, v = kv.split("=", 1)
+        env[k] = v
+    return (["--host", BIND, "--port", PORT] + args, env, "")
+
 def child_env(pl):
     """ChildEnvOverrides: CUDA_VISIBLE_DEVICES= (no CUDA device) when the
     placement has no local node. The Go function also takes the profile,
@@ -873,7 +946,889 @@ def project_args_hosted(prof, pl, host, host_last, no_mmap, cl, bin):
         argv = argv + ["--no-mmap"]
     return (argv, devices, order, "")
 
-# ---- Part 3: the projection's arithmetic (R6) ----
+# ======================================================================
+# Part 3: what a load measured. The scheduler keeps the log lines a plan's
+# log_match names (LOG_MATCH), calls the script's on_ready(lines, need,
+# info) once the load is ready and on_end(lines, need, info) while it serves
+# (its needs may raise the serving instance's reservation) and when it ends;
+# what they return at ready and at the end is stored with the launch's
+# measurements, and
+# fleet.measured(key, node, engine) reads it back on the next plan. A profile
+# script binds them at the top level:
+#
+#     load("@llama//llama.star", "LOG_MATCH", "learned_need", "load_log_on_ready", "load_log_on_end")
+#     on_ready = load_log_on_ready
+#     on_end = load_log_on_end
+#
+# and plans with plan(..., log_match = LOG_MATCH, reduce_args = {...}).
+# load_log_reduce is a port of internal/engine/llama/loadlog.go (LoadLog.Feed
+# and Snapshot); logged_by_node of memfit.go loadPartsByNode; self_check of
+# selfcheck.go; learned_needs of what reserve.go reservedShares reserves for
+# a llama profile from what was measured: the logged buffers in place of the
+# projected ones once a load disagreed, a stored peak (with the fill reserve
+# on) above that. A memory kill raises nothing, as no fit of the scheduler
+# uses its kill raise (agents.go raiseNeedOnKill); it clears the peaks.
+# ======================================================================
+
+# The lines load_log_reduce reads (RE2, for plan(log_match=)): every line
+# that changes LoadLog's state contains one of these.
+LOG_MATCH = [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size",
+]
+
+# The version of what this library's reducers store (reduced and
+# reduced_end carry "v"): a row of another version, or of another shape,
+# is ignored, never fatal, and the next load's reducer warns about it.
+REDUCED_VERSION = 1
+
+# Self-check: a logged figure may differ from the figure in force by
+# max(1 %, SELF_CHECK_FLOOR_MIB) on every node.
+SELF_CHECK_FLOOR_MIB = 32
+
+_WS = " \t\n\f\r"  # RE2's \s
+_BUFFER_KINDS = ["model", "KV", "compute"]
+
+def _ll_digits(s, i):
+    """[0-9]+ at s[i:]: (text, end) or ("", -1)."""
+    j = i
+    for c in s[i:].elems():
+        if _DIGITS.find(c) < 0:
+            break
+        j += 1
+    if j == i:
+        return ("", -1)
+    return (s[i:j], j)
+
+def _ll_number(s, i):
+    """[0-9]+(?:\\.[0-9]+)? at s[i:]: (text, end) or ("", -1)."""
+    _, j = _ll_digits(s, i)
+    if j < 0:
+        return ("", -1)
+    if j < len(s) and s[j] == ".":
+        _, k = _ll_digits(s, j + 1)
+        if k > 0:
+            j = k
+    return (s[i:j], j)
+
+def _ll_skip_ws(s, i):
+    for c in s[i:].elems():
+        if c not in _WS:
+            break
+        i += 1
+    return i
+
+def _ll_size_mib(s, i):
+    """\\s*=\\s*([0-9]+(?:\\.[0-9]+)?) MiB at s[i:]: the number's text or ""."""
+    i = _ll_skip_ws(s, i)
+    if i >= len(s) or s[i] != "=":
+        return ""
+    num, end = _ll_number(s, _ll_skip_ws(s, i + 1))
+    if end < 0 or not s[end:].startswith(" MiB"):
+        return ""
+    return num
+
+def _ll_buffer_line(line):
+    """loadlog.go bufferLineRE, the leftmost match:
+    (\\S+)\\s+(model|KV|compute) buffer size\\s*=\\s*([0-9]+(?:\\.[0-9]+)?) MiB
+    as (name, kind, mib) or None."""
+    at = 0
+    for _ in range(len(line)):
+        p = line.find(" buffer size", at)
+        if p < 0:
+            return None
+        at = p + 1
+        kind = ""
+        for k in _BUFFER_KINDS:
+            if p >= len(k) and line[p - len(k):p] == k:
+                kind = k
+        if kind == "":
+            continue
+        q = p - len(kind)  # the kind's start: whitespace, then the name, before it
+        w = q
+        for _ in range(q):
+            if line[w - 1] not in _WS:
+                break
+            w -= 1
+        if w == q or w == 0:
+            continue
+        n = w
+        for _ in range(w):
+            if line[n - 1] in _WS:
+                break
+            n -= 1
+        num = _ll_size_mib(line, p + len(" buffer size"))
+        if num == "":
+            continue
+        return (line[n:w], kind, float(num))
+    return None
+
+def _ll_last_size(s):
+    """.*size = ([0-9]+(?:\\.[0-9]+)?) MiB: the last match in s, or ""."""
+    end = len(s)
+    for _ in range(len(s)):
+        p = s.rfind("size = ", 0, end)
+        if p < 0:
+            return ""
+        num, e = _ll_number(s, p + len("size = "))
+        if e >= 0 and s[e:].startswith(" MiB"):
+            return num
+        end = p + len("size = ") - 1
+    return ""
+
+def _ll_checkpoint_mib(line):
+    """loadlog.go ckptSizeRE:
+    created context checkpoint \\d+ of \\d+ \\(.*size = ([0-9]+(?:\\.[0-9]+)?) MiB"""
+    at = 0
+    head = "created context checkpoint "
+    for _ in range(len(line)):
+        p = line.find(head, at)
+        if p < 0:
+            return ""
+        at = p + 1
+        _, e = _ll_digits(line, p + len(head))
+        if e < 0 or not line[e:].startswith(" of "):
+            continue
+        _, e = _ll_digits(line, e + len(" of "))
+        if e < 0 or not line[e:].startswith(" ("):
+            continue
+        num = _ll_last_size(line[e + 2:])
+        if num != "":
+            return num
+    return ""
+
+def _ll_recurrent_mib(line):
+    """loadlog.go recurrentSizeRE:
+    llama_memory_recurrent: size\\s*=\\s*([0-9]+(?:\\.[0-9]+)?) MiB"""
+    at = 0
+    head = "llama_memory_recurrent: size"
+    for _ in range(len(line)):
+        p = line.find(head, at)
+        if p < 0:
+            return ""
+        at = p + 1
+        num = _ll_size_mib(line, p + len(head))
+        if num != "":
+            return num
+    return ""
+
+def _ll_round():
+    return {"names": [], "mib": {}}
+
+def _ll_round_key(r):
+    return "\x00".join(sorted(r["names"]))
+
+def _ll_new():
+    return {"index": {}, "devs": [], "ctxs": [[]], "open": None,
+            "host": {"recurrent_mib": 0.0, "checkpoint_mib": 0.0, "checkpoints_created": 0, "checkpoints_held": 0,
+                     "largest_checkpoint_mib": 0.0, "first_checkpoint_mib": 0.0}}
+
+def _ll_contains_all(compute, names):
+    for n in names:
+        if n not in compute:
+            return False
+    return True
+
+def _ll_place(st, r, partial):
+    """loadlog.go place: (context, scheduler) indexes of the scheduler round r
+    belongs to, or None when r starts a new scheduler of the current context."""
+    ctxs = st["ctxs"]
+    if len(ctxs[-1]) == 0:
+        return None
+    key = _ll_round_key(r)
+    for ci in range(len(ctxs) - 1, -1, -1):
+        for si in range(len(ctxs[ci])):
+            s = ctxs[ci][si]
+            if s["set"] == key or (partial and _ll_contains_all(s["compute"], r["names"])):
+                return (ci, si)
+    return None
+
+def _ll_close(st):
+    """loadlog.go closeRound."""
+    r = st["open"]
+    st["open"] = None
+    if r == None or len(r["names"]) == 0:
+        return
+    at = _ll_place(st, r, False)
+    if at != None:
+        s = st["ctxs"][at[0]][at[1]]
+        for n, v in r["mib"].items():
+            s["compute"][n] = max(s["compute"].get(n, 0.0), v)
+        return
+    s = {"set": _ll_round_key(r), "compute": {}}
+    for n, v in r["mib"].items():
+        s["compute"][n] = v
+    st["ctxs"][-1].append(s)
+
+def _ll_host(st, line):
+    """loadlog.go feedHost."""
+    h = st["host"]
+    if "created context checkpoint" in line:
+        num = _ll_checkpoint_mib(line)
+        if num != "":
+            v = float(num)
+            if h["first_checkpoint_mib"] == 0:
+                h["first_checkpoint_mib"] = v  # not in LoadLog: what checkHostMemorySizes compares
+            h["checkpoint_mib"] = v
+            h["largest_checkpoint_mib"] = max(h["largest_checkpoint_mib"], v)
+        h["checkpoints_created"] += 1
+        h["checkpoints_held"] += 1
+    elif ("erasing old context checkpoint" in line or "erasing context checkpoint" in line or
+          "erased invalidated context checkpoint" in line):
+        h["checkpoints_held"] = max(h["checkpoints_held"] - 1, 0)
+    else:
+        num = _ll_recurrent_mib(line)
+        if num != "":
+            h["recurrent_mib"] = float(num)
+
+def _ll_is_host_buffer(name):
+    return name.startswith("CPU") or name.endswith("_Host")
+
+def _ll_feed(st, line):
+    """loadlog.go LoadLog.Feed."""
+    if "context checkpoint" in line or "llama_memory_recurrent: size" in line:
+        _ll_host(st, line)
+        return
+    if "constructing llama_context" in line:
+        _ll_close(st)
+        st["ctxs"].append([])
+        return
+    if "reserving ..." in line:
+        _ll_close(st)
+        st["open"] = _ll_round()
+        return
+    if "reserve took" in line:
+        _ll_close(st)
+        return
+    if "buffer size" not in line:
+        return
+    m = _ll_buffer_line(line)
+    if m == None:
+        return
+    name, kind, mib = m
+    if name not in st["index"]:
+        st["index"][name] = len(st["devs"])
+        st["devs"].append({"name": name, "host": _ll_is_host_buffer(name), "model_mib": 0.0, "kv_mib": 0.0, "compute_mib": 0.0})
+    d = st["devs"][st["index"][name]]
+    if kind == "model":
+        d["model_mib"] += mib
+    elif kind == "KV":
+        d["kv_mib"] += mib
+    else:
+        if st["open"] != None and name in st["open"]["mib"]:
+            _ll_close(st)
+        if st["open"] == None:
+            st["open"] = _ll_round()
+        st["open"]["names"].append(name)
+        st["open"]["mib"][name] = mib
+
+def _ll_snapshot(st):
+    """loadlog.go LoadLog.Snapshot: the devices in first-seen order, the
+    open round placed as closeRound would place it, and the host memory."""
+    op = st["open"]
+    into = None
+    if op != None and len(op["names"]) > 0:
+        into = _ll_place(st, op, True)
+    compute = {}
+    for ci in range(len(st["ctxs"])):
+        for si in range(len(st["ctxs"][ci])):
+            for n, v in st["ctxs"][ci][si]["compute"].items():
+                if into != None and into[0] == ci and into[1] == si:
+                    v = max(v, op["mib"].get(n, 0.0))
+                compute[n] = compute.get(n, 0.0) + v
+    if op != None and into == None:
+        for n, v in op["mib"].items():
+            compute[n] = compute.get(n, 0.0) + v
+    devs = []
+    for d in st["devs"]:
+        devs.append({"name": d["name"], "host": d["host"], "model_mib": d["model_mib"], "kv_mib": d["kv_mib"],
+                     "compute_mib": compute.get(d["name"], 0.0)})
+    return {"devices": devs, "host_mem": dict(st["host"])}
+
+def load_log_reduce(lines):
+    """What a llama-server load log reported: {"devices": [{name, host,
+    model_mib, kv_mib, compute_mib}], "host_mem": {recurrent_mib,
+    checkpoint_mib, checkpoints_created, checkpoints_held,
+    largest_checkpoint_mib}}, as llama.LoadLog's Snapshot after the same
+    lines."""
+    st = _ll_new()
+    for line in lines:
+        _ll_feed(st, line)
+    return _ll_snapshot(st)
+
+def _ceil_mib(f):
+    """selfcheck.go ceilMiB: math.Ceil(f - 1e-6), never below 0."""
+    f = f - 0.000001
+    i = int(f)
+    if f > i:
+        i += 1
+    return max(i, 0)
+
+# ---- reading a fleet.measured() row: anything unexpected is "nothing" ----
+
+def _dict(v):
+    if type(v) == "dict":
+        return v
+    return {}
+
+def _list(v):
+    if type(v) == "list":
+        return v
+    return []
+
+def _num(v, default):
+    if type(v) == "int" or type(v) == "float":
+        return v
+    return default
+
+def _text(v):
+    if type(v) == "string":
+        return v
+    return ""
+
+def _ours(d):
+    """d (a stored reduced or reduced_end) when this library wrote it
+    (REDUCED_VERSION), else {}."""
+    d = _dict(d)
+    if d.get("v") == REDUCED_VERSION:
+        return d
+    return {}
+
+def _foreign_note(d, what):
+    """A warning when d is a stored result that is not this library's."""
+    d = _dict(d)
+    if len(d) == 0 or d.get("v") == REDUCED_VERSION:
+        return []
+    return ["the stored %s is not this llama library's (format %r, this library writes %d): it is ignored, and this load's figures replace it" %
+            (what, d.get("v"), REDUCED_VERSION)]
+
+# ---- the placement in reduce_args ----
+
+def log_placement(nodes, host):
+    """reduce_args' "placement" for the reducers and learned_needs: nodes
+    is a list of {"node": id, "endpoint": "host:port" of its worker ("":
+    the host node, or the address its role reports, from info's roles),
+    "buffers_mib": the projection's model + context + compute
+    buffers there (the plan check's figures, what the scheduler's
+    self-check compares), "device_mib": what a logged figure replaces there
+    (the projection's device figure less its output buffer; buffers_mib
+    when left out)}, host the node llama-server runs on. Without
+    buffers_mib on every node there is no self-check."""
+    return {"nodes": nodes, "host": host}
+
+def _placement(args, roles = None):
+    """The placement in args; a node's endpoint left out is the address
+    its role reported (info's roles), as a worker's is known only once it
+    runs."""
+    addr = {}
+    for r in _list(roles):
+        r = _dict(r)
+        if _text(r.get("addr")) != "":
+            addr[_text(r.get("node"))] = r["addr"]
+    p = _dict(_dict(args).get("placement"))
+    nodes = []
+    for n in _list(p.get("nodes")):
+        n = _dict(n)
+        if _text(n.get("node")) == "":
+            continue
+        b = int(_num(n.get("buffers_mib"), 0))
+        ep = _text(n.get("endpoint"))
+        if ep == "":
+            ep = addr.get(n["node"], "")
+        nodes.append({"node": n["node"], "endpoint": ep, "buffers_mib": b, "device_mib": int(_num(n.get("device_mib"), b))})
+    return nodes, _text(p.get("host"))
+
+def _endpoint(name):
+    """snapshot.go endpointOf: the host:port in "RPC0[host:port]"."""
+    i = name.find("[")
+    if i < 0 or not name.endswith("]"):
+        return ""
+    return name[i + 1:len(name) - 1]
+
+def logged_by_node(reduced, nodes, host):
+    """memfit.go loadPartsByNode and selfcheck.go's rounding: what a
+    load_log_reduce result put on each node of a placement (nodes and host
+    as in log_placement): {node: {model_mib, context_mib, compute_mib,
+    total_mib}}, each buffer kind rounded up per node, host buffers left
+    out; and whether the log named a device on every node. A worker's
+    device is the node whose endpoint it names; a device named without one
+    is the host node's."""
+    key_of = {}
+    for n in nodes:
+        if n["node"] == host:
+            key_of[host] = host
+        else:
+            key_of[n["endpoint"]] = n["node"]
+    parts = {}
+    for d in _list(_dict(reduced).get("devices")):
+        d = _dict(d)
+        if d.get("host") == True:
+            continue
+        name = _text(d.get("name"))
+        key = _endpoint(name)
+        if key == "":
+            key = name
+            if host != "":
+                key = host
+        node = key_of.get(key)
+        if node == None:
+            continue
+        p = parts.get(node, [0.0, 0.0, 0.0])
+        parts[node] = [p[0] + _num(d.get("model_mib"), 0.0), p[1] + _num(d.get("kv_mib"), 0.0), p[2] + _num(d.get("compute_mib"), 0.0)]
+    out = {}
+    for node, p in parts.items():
+        m, c, k = _ceil_mib(p[0]), _ceil_mib(p[1]), _ceil_mib(p[2])
+        out[node] = {"model_mib": m, "context_mib": c, "compute_mib": k, "total_mib": m + c + k}
+    return out, len(nodes) > 0 and len(out) == len(nodes)
+
+def _signed(d):
+    if d < 0:
+        return "%d" % d
+    return "+%d" % d
+
+def self_check(logged, all_seen, in_force, nodes):
+    """selfcheck.go: the logged total on each node against the figure in
+    force there (the projection's buffers, or the logged figures of the
+    load that last disagreed), within max(1 %, SELF_CHECK_FLOOR_MIB). When
+    a node is off by more, the logged figures of every node become the
+    figures in force: (new figures, [warning]); else (None, []). A log that
+    does not name every node is not checked."""
+    if not all_seen:
+        return None, []
+    bad = []
+    for n in nodes:
+        node = n["node"]
+        want, got = in_force[node], logged[node]["total_mib"]
+        tol = max(want // 100, SELF_CHECK_FLOOR_MIB)
+        d = got - want
+        if d > tol or -d > tol:
+            bad.append("%s logged %d MiB, projected %d (%s, tolerance %d)" % (node, got, want, _signed(d), tol))
+    if not bad:
+        return None, []
+    new = {}
+    for n in nodes:
+        new[n["node"]] = logged[n["node"]]["total_mib"]
+    return new, ["the load log disagrees with the memory llama.cpp projected (%s); loads are planned with the logged figures until the llama build changes" %
+                 "; ".join(bad)]
+
+def load_log_on_ready(lines, need, info = None):
+    """A profile's on_ready(lines, need, info): the reduced load log
+    (load_log_reduce) and, when reduce_args has a "placement" with every
+    node's buffers_mib (log_placement), the scheduler's self-check of it
+    ("self_check": {marked, in_force_mib, logged_mib}): the figures in
+    force are the projection's until a load disagrees, then that load's,
+    until another disagrees, as a projection's mark holds until the build
+    changes (the row is per build). It fails, keeping the last result as
+    the scheduler does, when the log names no device or was cut."""
+    info = _dict(info)
+    r = load_log_reduce(lines)
+    named = [d for d in r["devices"] if not d["host"]]
+    if len(named) == 0:
+        fail("the load log names no device (%d lines); the last result is kept" % len(lines))
+    dropped = int(_num(info.get("lines_dropped"), 0))
+    if dropped > 0:
+        fail("the load log was cut (%d matching lines dropped); the last result is kept" % dropped)
+    prior = _dict(info.get("prior"))
+    warnings = _foreign_note(prior.get("reduced"), "log result")
+    prev = _ours(prior.get("reduced"))
+    out = {"v": REDUCED_VERSION, "devices": r["devices"], "host_mem": r["host_mem"]}
+    nodes, host = _placement(info.get("args"), info.get("roles"))
+    if len(nodes) > 0 and all([n["buffers_mib"] > 0 for n in nodes]):
+        sc = _dict(prev.get("self_check"))
+        marked = sc.get("marked") == True
+        held = _dict(sc.get("in_force_mib"))
+        in_force = {}
+        for n in nodes:
+            in_force[n["node"]] = n["buffers_mib"]
+            if marked and _num(held.get(n["node"]), 0) > 0:
+                in_force[n["node"]] = int(held[n["node"]])
+        logged, all_seen = logged_by_node(r, nodes, host)
+        new, w = self_check(logged, all_seen, in_force, nodes)
+        if new != None:
+            marked, in_force = True, new
+        warnings += w
+        totals = {}
+        for node, l in logged.items():
+            totals[node] = l["total_mib"]
+        out["self_check"] = {"marked": marked, "in_force_mib": in_force, "logged_mib": totals}
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+def peaks_in_use(cl):
+    """The scheduler uses stored peaks only with the fill reserve on
+    (reserve.go reserveOn): cl's fill_reserve_kib_per_token above 0."""
+    return _num(_dict(cl).get("fill_reserve_kib_per_token"), 0) > 0
+
+def learned_needs(stated, rows, log_row, args, peaks, reader = None):
+    """The device need of each node of a load, as the scheduler reserves a
+    llama profile's (reserve.go reservedShares), from:
+
+      stated   {node: MiB}: the plan's figure there before anything was
+               measured (the Go plan's reserved total: projection, host
+               buffers, fill reserve)
+      rows     {node: fleet.measured() row of the role there} ({} when none)
+      log_row  the row whose reduced holds the load log (the role running
+               llama-server)
+      args     the plan's reduce_args (its "placement", log_placement)
+      peaks    peaks_in_use(cl)
+      reader   the profile planning (req.profile), or None
+
+    On a node whose log self-check is marked, the logged buffers replace
+    the projected ones: stated - device_mib + the figure in force. With
+    peaks, when every node has a cycle peak (cycle_peak_mib: the last
+    normal cycle's, raised by other ends, cleared by a memory kill) a peak
+    above that figure counts whole. Kills raise nothing: no fit of the
+    scheduler uses its kill raise. Nothing in a row that is not this
+    library's, or not of the shape it writes, counts.
+
+    A profile lowers only its own reservation: with reader given, a mark
+    that would lower the figure counts only when the reader's own on_ready
+    wrote it (the row's reduced_by, which the scheduler sets and no script
+    can); a mark another profile wrote on a shared key only raises. A
+    profile renamed (a twin's swap) reserves the higher figure until its
+    first load under the new name."""
+    nodes, host = _placement(args)
+    replaced = {}
+    for n in nodes:
+        replaced[n["node"]] = n["device_mib"]
+    sc = _dict(_ours(_dict(log_row).get("reduced")).get("self_check"))
+    held = _dict(sc.get("in_force_mib"))
+    out = {}
+    for node, s in stated.items():
+        out[node] = s
+        f = _num(held.get(node), 0)
+        if sc.get("marked") == True and f > 0 and replaced.get(node, 0) > 0:
+            v = s - replaced[node] + int(f)
+            if v < s and reader != None and _text(_dict(log_row).get("reduced_by")) != reader:
+                v = s  # another profile's mark: it may raise, not lower
+            out[node] = v
+    if peaks and len(stated) > 0:
+        ps = {}
+        for node in stated:
+            ps[node] = int(_num(_dict(_dict(rows).get(node)).get("cycle_peak_mib"), 0))
+        if all([p > 0 for p in ps.values()]):
+            for node in stated:
+                out[node] = max(out[node], ps[node])
+    return out
+
+def learned_need(stated_mib, m, args = None, peaks = False, reader = None):
+    """learned_needs for a load on one node: m is that node's row, which
+    also holds its log."""
+    node = _text(_dict(m).get("node"))
+    nodes, _ = _placement(args)
+    if len(nodes) > 0:
+        node = nodes[0]["node"]
+    return learned_needs({node: stated_mib}, {node: m}, m, args, peaks, reader)[node]
+
+# ---- the build a twin's figures were copied on ----
+#
+# A twin's device_mib and buffers (and split.star's device_mib_N) are
+# copied from the Go plan for one llama build's programs: another build
+# projects other figures, and a twin cannot project. twin make records
+# the build and the digest of its programs per platform in the options
+# (figures_build, figures_digests); check_figures refuses a load of other
+# programs, so a build change ends in a named refusal, never a reservation
+# too small.
+
+FIGURES_REMAKE = "make the twin again (twin make --build <the build>)"
+
+def recorded_figures(opts):
+    """The build and {platform: digest} twin make recorded in opts
+    (figures_build, figures_digests "<platform>=<digest>,...")."""
+    out = {}
+    for part in _text(opts.get("figures_digests")).split(","):
+        part = part.strip()
+        if part != "":
+            k, _, v = part.partition("=")
+            out[k] = v
+    return _text(opts.get("figures_build")), out
+
+def check_figures(opts, e, platforms):
+    """Fails, naming both builds, when the build e this plan launches runs
+    other programs on one of the platforms than the build the twin's
+    figures were copied on (a build that differs only in its library
+    passes), or when the options record no build (a twin made by an
+    older twin tool). On a scheduler without engine.digest the build names
+    are compared."""
+    made, recorded = recorded_figures(opts)
+    if made == "" or len(recorded) == 0:
+        fail("the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): " + FIGURES_REMAKE)
+    if not hasattr(e, "digest"):
+        if made != e.build:
+            fail("the twin's figures were made for build %s, this load uses build %s: %s" % (made, e.build, FIGURES_REMAKE))
+        return
+    for p in platforms:
+        got = e.digest(p)
+        if recorded.get(p, "") != got:
+            fail("the twin's figures were made for build %s (%s on %s), this load uses build %s (%s): %s" %
+                 (made, recorded.get(p, "no programs"), p, e.build, got, FIGURES_REMAKE))
+
+# ---- the measure key ----
+#
+# A llama load's measurements are kept under measure_key(prof, pl, cl,
+# model_bytes, argv), not under the profile's name: the key is made of what
+# decides the memory a node needs (the model file and its size, the
+# context and slots, the KV cache type, flash attention, the extra
+# arguments, the split and the device order, the checkpoints kept on the
+# device, whether the host maps the model, and the arguments llama-server
+# gets), so a twin (P--script) and the profile it replaces share their figures,
+# a swap of their names loses nothing, and two profiles of the same load
+# learn together. The node, the engine and the digest of the programs
+# that run are in the row's identity already; this library's version is
+# not in the key: a new library that gives llama-server the same
+# arguments reads the same rows, one that changes them (argv) does not.
+
+MEASURE_KEY_PREFIX = "llama/"
+_KEY_SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
+_FNV_OFFSET = 14695981039346656037
+_FNV_PRIME = 1099511628211
+_U64 = 18446744073709551616
+_HEX = "0123456789abcdef"
+
+def fnv1a64(s):
+    """FNV-1a, 64 bits, over the UTF-8 bytes of s (hash/fnv New64a)."""
+    h = _FNV_OFFSET
+    for b in s.elem_ords():
+        h = ((h ^ b) * _FNV_PRIME) % _U64
+    return h
+
+def _hex16(h):
+    out = ""
+    for _ in range(16):
+        out = _HEX[h % 16] + out
+        h = h // 16
+    return out
+
+def _key_safe(s, n):
+    out = ""
+    for c in s.elems():
+        if c in _KEY_SAFE:
+            out += c
+        else:
+            out += "_"
+    return out[:n]
+
+def measure_key_text(prof, pl, cl = None, model_size = 0, argv = None):
+    """What measure_key hashes: the memory-relevant settings, one per line.
+    The split and the device order count only on more than one node.
+    cl gives ctx_checkpoints_device and host_no_mmap; model_size is the
+    model's size in bytes, every shard's (model_bytes(model)), so a file
+    replaced under the same name is a new key, however little it changed; argv is the serving program's
+    arguments (hosted_args), so a library that launches it differently
+    starts a new key."""
+    cl = cl or {}
+    nodes = len(_opt(pl, "nodes", []))
+    split, first = [], False
+    if nodes > 1:
+        split = _opt(pl, "tensor_split", []) or _opt(prof, "tensor_split", [])
+        first = _opt(pl, "host_device_first", False) or _opt(prof, "host_device_first", False)
+    parts = [
+        "model=" + prof["model"],
+        "ctx=%d" % _opt(prof, "ctx", 0),
+        "parallel=%d" % max(_opt(prof, "parallel", 1), 1),
+        "kv_quant=" + _opt(prof, "kv_quant", ""),
+        "flash_attn=%s" % _opt(prof, "flash_attn", False),
+        "extra_args=" + "\x1f".join(_opt(prof, "extra_args", [])),
+        "nodes=%d" % nodes,
+        "tensor_split=" + ",".join([str(x) for x in split]),
+        "host_device_first=%s" % first,
+        "ctx_checkpoints_device=%d" % _opt(cl, "ctx_checkpoints_device", 0),
+        "host_no_mmap=%s" % _opt(cl, "host_no_mmap", False),
+        "model_bytes=%d" % model_size,
+        "argv=" + "\x1f".join([str(a) for a in (argv or [])]),
+    ]
+    return "\n".join(parts)
+
+def measure_key(prof, pl, cl = None, model_size = 0, argv = None):
+    """The plan's measure_key for a llama load: llama/<model>/c<ctx>/<hash
+    of measure_key_text>. It never holds the profile's name."""
+    base = prof["model"].rpartition("/")[2]
+    return "%s%s/c%d/%s" % (MEASURE_KEY_PREFIX, _key_safe(base, 64), _opt(prof, "ctx", 0), _hex16(fnv1a64(measure_key_text(prof, pl, cl, model_size, argv))))
+
+# ---- the lines after ready: checkpoints and the host-memory term ----
+#
+# llama-server logs a line for every context checkpoint it creates or
+# erases while it serves. The Go path reads them all the time
+# (scheduler/hostmem.go checkHostMemorySizes): for a model whose
+# checkpoint size it has no rule for, the largest one logged becomes the
+# size the next load's host-memory term counts (hostMemoryOf, hostTermOn);
+# for a known size, a logged size more than 1 % off warns. A script gets
+# the same lines in on_end, when the instance ends:
+#
+#     load("@llama//llama.star", "load_log_on_end", ...)
+#     on_end = load_log_on_end
+#
+# with plan(..., reduce_args = {"ckpt": ck, "parallel": slots}) and plans
+# the term with host_memory_term(prof, cl, ck, fleet.measured(...), True).
+#
+# ck is the model's checkpoint as the Go plan check shows it
+# (host_memory): {"family": "recurrent" | "windowed" | "" (none),
+# "cell_mib": one checkpoint in MiB (exact, or the bound of a window
+# model), "unknown": True when there is no rule for its size}.
+
+CKPT_DRIFT_PCT = 1.0
+
+def load_log_on_end(lines, need, info):
+    """An on_end: the checkpoints logged after ready (load_log_reduce's
+    host_mem), merged with the stored figures so that none goes down by
+    itself: largest_checkpoint_mib is the largest ever logged,
+    first_checkpoint_mib the first ever, checkpoints_created a sum. Its
+    warnings are checkpoint_warnings for this instance.
+
+    Called while the instance serves (info's serving), it also gives the
+    need the host role should be reserved at now, as the scheduler's own
+    host-memory term grows with the largest checkpoint logged while a
+    llama instance serves (hostmem.go): needs = {role: {"device_mib":
+    learned_need(stated + host_memory_raise_mib(...), the row with this
+    result, ...)}}, from args' "live" (live_args). The scheduler only
+    raises the reservation with it, and stores only the result of the
+    call at the end."""
+    info = _dict(info)
+    prior, args = _dict(info.get("prior")), _dict(info.get("args"))
+    hm = load_log_reduce(lines)["host_mem"]
+    warnings = _foreign_note(prior.get("reduced_end"), "result of the lines after ready")
+    prev = _dict(_ours(prior.get("reduced_end")).get("host_mem"))
+    first = _num(prev.get("first_checkpoint_mib"), 0.0)
+    if first <= 0:
+        first = hm["first_checkpoint_mib"]
+    out = {"v": REDUCED_VERSION, "host_mem": {
+        "largest_checkpoint_mib": max(end_checkpoint_mib(prior), hm["largest_checkpoint_mib"], hm["checkpoint_mib"]),
+        "first_checkpoint_mib": first,
+        "checkpoints_created": int(_num(prev.get("checkpoints_created"), 0)) + hm["checkpoints_created"],
+    }}
+    out["floor"] = {CKPT_FLOOR: out["host_mem"]["largest_checkpoint_mib"]}
+    ready = _dict(_ours(prior.get("reduced")).get("host_mem"))
+    warnings += checkpoint_warnings(_dict(args.get("ckpt")), _num(ready.get("recurrent_mib"), 0.0), hm, int(_num(args.get("parallel"), 1)))
+    if warnings:
+        out["warnings"] = warnings
+    if info.get("serving") == True:
+        live = _dict(args.get("live"))
+        role = _text(live.get("role"))
+        if role != "":
+            row = dict(prior)
+            row["reduced_end"] = out
+            raise_mib = host_memory_raise_mib(_dict(live.get("prof")), _dict(live.get("cl")), _dict(args.get("ckpt")), row)
+            need = learned_need(int(_num(live.get("stated_mib"), 0)) + raise_mib, row, args, live.get("peaks") == True)
+            out["needs"] = {role: {"device_mib": need}}
+    return out
+
+def live_args(role, stated_mib, prof, cl, peaks):
+    """The "live" entry of reduce_args that lets load_log_on_end raise a
+    serving host role's reservation: the role's name, its stated need
+    before the measured checkpoints (learned_need's stated_mib less
+    host_memory_raise_mib), peaks as given to learned_need, and the parts
+    of the profile and CL the host-memory term reads."""
+    return {"role": role, "stated_mib": stated_mib, "peaks": peaks,
+            "prof": {"extra_args": _opt(prof, "extra_args", []), "parallel": _opt(prof, "parallel", 1)},
+            "cl": {k: _opt(cl, k, 0) for k in ["cache_ram_mib", "node_host_cache_ram_mib", "ctx_checkpoints", "count_host_memory"]}}
+
+def checkpoint_warnings(ck, recurrent_mib, hm, parallel):
+    """hostmem.go checkHostMemorySizes for one instance: the recurrent
+    state per slot (logged at load) and the first checkpoint created,
+    against an exact size, more than CKPT_DRIFT_PCT apart either way; for
+    a window model's bound, the largest checkpoint above it by more than
+    CKPT_DRIFT_PCT. Nothing for an unknown size or no checkpoint family."""
+    family, cell = _opt(ck, "family", ""), _opt(ck, "cell_mib", 0.0)
+    largest = max(hm["largest_checkpoint_mib"], hm["checkpoint_mib"])
+    first = hm["first_checkpoint_mib"]
+    if family == "" or _opt(ck, "unknown", False) or (recurrent_mib == 0 and first == 0 and largest == 0):
+        return []
+    out = []
+    if family == "windowed":
+        if cell > 0 and largest > cell * (1 + CKPT_DRIFT_PCT / 100):
+            out.append("the largest context checkpoint is %s MiB in the server log; the window bound says at most %s MiB" % (fmt_float(largest), fmt_float(cell)))
+        return out
+    if cell == 0:
+        return out
+    checks = [("context checkpoint", first)]
+    if family == "recurrent":
+        checks = [("recurrent state per slot", recurrent_mib / max(parallel, 1))] + checks
+    for what, logged in checks:
+        if logged == 0:
+            continue
+        d = logged - cell
+        if d < 0:
+            d = -d
+        if 100 * d / cell > CKPT_DRIFT_PCT:
+            out.append("the %s is %s MiB in the server log; the checkpoint formula says %s MiB" % (what, fmt_float(logged), fmt_float(cell)))
+    return out
+
+def _ceil(f):
+    i = int(f)
+    if f > i:
+        i += 1
+    return i
+
+def end_checkpoint_mib(row):
+    """The largest context checkpoint this library's on_end stored on the
+    row: in the latest result (reduced_end) and in each profile's own
+    (reduced_end_of, kept by the scheduler per profile). The figure only
+    goes up, as load_log_on_end merges it: another profile on a shared key
+    can raise it, and cannot lower it by storing a smaller one, since the
+    results of the profiles that logged more stay, and the row's floor
+    (reduced_end_floor) keeps the largest even when those give way."""
+    row = _dict(row)
+    ends = [row.get("reduced_end")] + list(_dict(row.get("reduced_end_of")).values())
+    out = _num(_dict(row.get("reduced_end_floor")).get(CKPT_FLOOR), 0.0)
+    for e in ends:
+        out = max(out, _num(_dict(_ours(e).get("host_mem")).get("largest_checkpoint_mib"), 0.0))
+    return out
+
+# CKPT_FLOOR is the name load_log_on_end gives its largest checkpoint in
+# its result's floor, which the scheduler keeps at its largest per row
+# (reduced_end_floor): the results of four other profiles on the key can
+# push this profile's own result out of reduced_end_of, never under it.
+CKPT_FLOOR = "llama_largest_checkpoint_mib"
+
+def host_memory_term(prof, cl, ck, m, on_node):
+    """hostmem.go hostMemoryOf and hostTermOn for the host node: the host
+    process's context checkpoints (ctx-checkpoints per slot x slots x one
+    checkpoint) plus its prompt cache, and whether it is counted (cl
+    count_host_memory, or the profile's own --ctx-checkpoints or
+    --cache-ram). A size unknown to the Go code is the largest checkpoint
+    measured (m: a fleet.measured() row whose end results came from
+    load_log_on_end, end_checkpoint_mib), 0 until one is. counted_mib is what the host node's
+    reservation adds (0 when not counted)."""
+    if _opt(ck, "family", "") == "":
+        return {"checkpoints": 0, "checkpoints_mib": 0, "prompt_cache_mib": 0, "term_mib": 0, "counted": False, "counted_mib": 0, "from_log": False}
+    cache = _opt(cl, "cache_ram_mib", 0)
+    if on_node:
+        cache = _opt(cl, "node_host_cache_ram_mib", 0)
+    h = parse_host_memory(_opt(prof, "extra_args", []))
+    per_slot = _opt(cl, "ctx_checkpoints", 0)
+    if h["has_ctx"]:
+        per_slot = h["ctx"]
+    if h["has_cache"]:
+        cache = h["cache"]
+    n = max(per_slot, 0) * max(_opt(prof, "parallel", 1), 1)
+    ckpt_mib, from_log = 0, False
+    if _opt(ck, "unknown", False):
+        seen = end_checkpoint_mib(m)
+        if seen > 0:
+            ckpt_mib, from_log = _ceil(n * seen - 0.000000001), True
+    elif n > 0 and _opt(ck, "cell_mib", 0.0) > 0:
+        ckpt_mib = _ceil(n * ck["cell_mib"])
+    counted = _opt(cl, "count_host_memory", False) or h["has_ctx"] or h["has_cache"]
+    term = ckpt_mib + max(cache, 0)
+    counted_mib = 0
+    if counted:
+        counted_mib = term
+    return {"checkpoints": n, "checkpoints_mib": ckpt_mib, "prompt_cache_mib": max(cache, 0), "term_mib": term, "counted": counted,
+            "counted_mib": counted_mib, "from_log": from_log}
+
+def host_memory_raise_mib(prof, cl, ck, m):
+    """What the measured checkpoints add to a host node's need stated
+    before anything was measured (a twin's device_mib, copied from the Go
+    plan when the size was not yet known): the counted term now less the
+    counted term with nothing measured. 0 for a known size."""
+    return host_memory_term(prof, cl, ck, m, True)["counted_mib"] - host_memory_term(prof, cl, ck, {}, True)["counted_mib"]
+
+# ---- Part 4: the projection's arithmetic (R6) ----
 #
 # fit_parse is a port of internal/fitparams (Parse, parseText, parseJSON);
 # projected_shares of the scheduler's share arithmetic

@@ -1,0 +1,266 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Routes is every route the tool may call. Any other is refused before a
+// request is made, whatever the code asks for.
+var Routes = []Route{
+	{"GET", "/api/config/export", "config read: profiles and revision"},
+	{"GET", "/api/config/settings", "config read: the cluster settings"},
+	{"POST", "/api/config/import", "config import (one revision; If-Match; dry_run without --apply)"},
+	{"POST", "/api/plan", "plan check"},
+	{"GET", "/api/engines", "engine builds: the active one and each build's digests (the build a twin's figures are recorded on)"},
+	{"GET", "/api/status", "status: instances (with their command line) and queue"},
+	{"POST", "/api/load", "load (capture/ask --load --apply only)"},
+	{"POST", "/api/unload", "unload (only what --load loaded)"},
+	{"POST", "/v1/chat/completions", "chat completions (ask)"},
+}
+
+// Route is one allowed method and path.
+type Route struct{ Method, Path, Why string }
+
+// Client talks to one scheduler API.
+type Client struct {
+	Base string
+	Key  string
+	HTTP *http.Client
+}
+
+// APIError is a non-2xx answer.
+type APIError struct {
+	Status int
+	Body   string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("HTTP %d: %s", e.Status, strings.TrimSpace(e.Body))
+}
+
+// Type is the answer's error type ("stale_revision", ...), "" when none.
+func (e *APIError) Type() string {
+	var b struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal([]byte(e.Body), &b)
+	return b.Error.Type
+}
+
+func allowed(method, path string) bool {
+	for _, r := range Routes {
+		if r.Method == method && r.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// Do sends body (nil: none) as JSON to method path with query q and the
+// extra headers, and decodes a 2xx answer into out (nil: dropped).
+func (c *Client) Do(ctx context.Context, method, path string, q url.Values, hdr map[string]string, body, out any) error {
+	if !allowed(method, path) {
+		return fmt.Errorf("refused: %s %s is not one of the tool's routes (see twin help)", method, path)
+	}
+	u := strings.TrimRight(c.Base, "/") + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Minute}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return &APIError{Status: resp.StatusCode, Body: string(b)}
+	}
+	if out == nil {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	return dec.Decode(out)
+}
+
+// ---- the documents the tool reads ----
+
+// Export is GET /api/config/export: the whole configuration. Profiles are
+// kept as raw JSON so an import writes back every field unchanged.
+type Export struct {
+	Revision int64
+	Doc      map[string]json.RawMessage
+	Profiles map[string]map[string]any
+}
+
+func (c *Client) Export(ctx context.Context) (*Export, error) {
+	var doc map[string]json.RawMessage
+	if err := c.Do(ctx, "GET", "/api/config/export", nil, nil, nil, &doc); err != nil {
+		return nil, err
+	}
+	e := &Export{Doc: doc, Profiles: map[string]map[string]any{}}
+	if r, ok := doc["revision"]; ok {
+		n, err := strconv.ParseInt(strings.TrimSpace(string(r)), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("export: revision %s is not a number", r)
+		}
+		e.Revision = n
+	}
+	if p, ok := doc["profiles"]; ok {
+		dec := json.NewDecoder(bytes.NewReader(p))
+		dec.UseNumber()
+		if err := dec.Decode(&e.Profiles); err != nil {
+			return nil, fmt.Errorf("export: profiles: %v", err)
+		}
+	}
+	return e, nil
+}
+
+// Body is the import document: the export with profiles replaced.
+func (e *Export) Body(profiles map[string]map[string]any, comment string) map[string]any {
+	out := map[string]any{}
+	for k, v := range e.Doc {
+		out[k] = v
+	}
+	out["profiles"] = profiles
+	out["comment"] = comment
+	return out
+}
+
+// ImportResult is the answer of POST /api/config/import.
+type ImportResult struct {
+	Revision int64             `json:"revision"`
+	Changed  bool              `json:"changed"`
+	DryRun   bool              `json:"dry_run"`
+	Diff     []json.RawMessage `json:"diff"`
+	Warnings []string          `json:"warnings"`
+}
+
+// Import replaces the configuration in one revision, If-Match ifMatch.
+func (c *Client) Import(ctx context.Context, body map[string]any, ifMatch int64, dryRun bool) (*ImportResult, error) {
+	q := url.Values{"replace": {"1"}}
+	if dryRun {
+		q.Set("dry_run", "1")
+	}
+	var r ImportResult
+	err := c.Do(ctx, "POST", "/api/config/import", q, map[string]string{"If-Match": strconv.FormatInt(ifMatch, 10)}, body, &r)
+	if ae, ok := err.(*APIError); ok && ae.Type() == "stale_revision" {
+		return nil, fmt.Errorf("refused: the configuration changed since revision %d was read (revision conflict); nothing was written: re-run", ifMatch)
+	}
+	return &r, err
+}
+
+// Settings is GET /api/config/settings: every setting's value in force.
+func (c *Client) Settings(ctx context.Context) (map[string]any, error) {
+	var v struct {
+		Settings map[string]any `json:"settings"`
+	}
+	if err := c.Do(ctx, "GET", "/api/config/settings", nil, nil, nil, &v); err != nil {
+		return nil, err
+	}
+	return v.Settings, nil
+}
+
+// Plan is POST /api/plan for a profile.
+func (c *Client) Plan(ctx context.Context, profile string) (map[string]any, error) {
+	var v map[string]any
+	err := c.Do(ctx, "POST", "/api/plan", nil, nil, map[string]any{"model": profile}, &v)
+	return v, err
+}
+
+// Status is GET /api/status.
+func (c *Client) Status(ctx context.Context) (map[string]any, error) {
+	var v map[string]any
+	err := c.Do(ctx, "GET", "/api/status", nil, nil, nil, &v)
+	return v, err
+}
+
+// ---- reading untyped JSON ----
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func num(v any) (int64, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			return n, true
+		}
+		if f, err := x.Float64(); err == nil {
+			return int64(f), f == float64(int64(f))
+		}
+	case float64:
+		return int64(x), x == float64(int64(x))
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	}
+	return 0, false
+}
+
+func fnum(v any) (float64, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	case float64:
+		return x, true
+	case int64:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	}
+	return 0, false
+}
+
+func list(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+func obj(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}

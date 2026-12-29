@@ -26,9 +26,11 @@ loaded, every endpoint answers 503 `{"error":{"message":"Loading model",...}}`.
 
 | Variable | Effect |
 |---|---|
+| `FAKELLAMA_REQUEST_LOG` | File to which one JSON line (`path`, `body`) is appended per POST request, the body byte for byte as it arrived. |
 | `FAKELLAMA_START_LOG` | File to which one JSON line is appended per start: time, pid, mode (`serve` or `list-devices`), full `argv`, and every `FAKELLAMA_*` and `LLAMA_ARG_*` env var, plus `CUDA_VISIBLE_DEVICES` when set (even empty). |
 | `FAKELLAMA_LOAD_DELAY` | Duration (e.g. `500ms`) before `/health` turns 200. Default 0. |
 | `FAKELLAMA_NEVER_HEALTHY` | Non-empty: stay in "loading" forever. |
+| `FAKELLAMA_HEALTH_KEY` | Non-empty: the health routes answer 401 unless the request has `Authorization: Bearer <value>`. |
 | `FAKELLAMA_EXIT_CODE` | Exit with this code, after `FAKELLAMA_EXIT_AFTER` (default 0s), printing a line on stderr. Simulates a load failure. |
 | `FAKELLAMA_EXIT_AFTER` | Delay for the above. |
 | `FAKELLAMA_DEVICES` | `--list-devices` list as `NAME:totalMiB:freeMiB,...`, or `none`. Default: `RPC<i>` per `--rpc` endpoint plus `CUDA0`. |
@@ -38,6 +40,7 @@ loaded, every endpoint answers 503 `{"error":{"message":"Loading model",...}}`.
 | `FAKELLAMA_STREAM_DELAY` | Pause between streamed chunks. Default 0. |
 | `FAKELLAMA_STALL_AFTER` | Streaming: after N content chunks send nothing more and hold the connection until the client leaves. Default off. |
 | `FAKELLAMA_COUNT_PROMPT` | Non-empty: a chat's prompt is a quarter of its messages' characters (at least 10), and when it grows the previous prompt is reported as cached (`cache_n`), as `/tokenize` counts; a context fill then reaches its marks. Default: every prompt is 10 tokens. |
+| `FAKELLAMA_NO_TIMINGS` | Non-empty: chat answers carry `usage` and no `timings` object (an engine that reports token counts and no rates). Default: both. |
 | `FAKELLAMA_TRAINED_CTX` | N: the model's trained context. `/props` reports the slot context capped at N, as llama-server caps it; an `--override-kv <arch>.context_length=int:M` on the command line lifts it to M. Default: no cap. |
 | `FAKELLAMA_LOAD_LOG` | On start (before listening), and only when the command line has `-lv N` with N >= 4 (`--verbosity`, `--log-verbosity`; llama.cpp hides these INFO lines at its default 3), print llama.cpp style `model` / `KV` / `compute buffer size` lines on stderr: `auto` (one set per `--device` name, 1000/200/100 MiB) or `NAME:modelMiB:kvMiB:computeMiB,...`. RPC devices are named `RPC0[<endpoint>]` as in llama.cpp. A `CPU_Mapped` model line and unrelated lines are interleaved. Default: nothing. |
 | `FAKELLAMA_IGNORE_SIGTERM` | Non-empty: log "ignoring" on stderr and keep running on SIGTERM/interrupt. |

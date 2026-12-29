@@ -62,7 +62,8 @@ type run struct {
 	linkRead     bool                      // the run read a node's link_mbs
 	stats        int                       // files.stat calls so far
 	thread       *starlark.Thread
-	pending      []string // asynchronous probes without an answer yet (probeasync.go)
+	pending      []string                  // asynchronous probes without an answer yet (probeasync.go)
+	measures     map[string]starlark.Value // measured() results of this run (measure.go)
 }
 
 func newRun(ctx context.Context, h Host) *run {
@@ -74,6 +75,10 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+		// on fleet, not a global, so a script can test for it
+		// (hasattr(fleet, "measured")) and run on an older scheduler too
+		"measured": starlark.NewBuiltin("fleet.measured", r.measured), // measure.go
+		"local":    starlark.NewBuiltin("fleet.local", r.fleetLocal),
 	})
 	fleet.Freeze()
 	r.fleet = fleet
@@ -214,8 +219,8 @@ func (r *run) fleetNodes(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		if n.f.NotNow != "" {
 			continue // takes no new load now: fleet.node(name) says so
 		}
-		if n.f.NoAuto {
-			continue // no_auto_nodes: only by name (fleet.node, a role's node)
+		if n.f.NoAuto || n.f.Local {
+			continue // no_auto_nodes and the scheduler's machine: only by name (fleet.node, fleet.local, a role's node)
 		}
 		if eng != nil && !canRun(eng.e, n) {
 			continue
@@ -244,21 +249,50 @@ func (r *run) lookupNode(fn, name string) (*nodeValue, error) {
 			return r.usable(fn, name, n)
 		}
 	}
-	for _, notNow := range []bool{false, true} {
-		var found *nodeValue
-		for _, n := range r.nodes {
-			if n.f.Name == name && (n.f.NotNow != "") == notNow {
-				if found != nil {
-					return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
-				}
-				found = n
+	var found *nodeValue
+	for _, n := range r.nodes {
+		if n.f.Name == name && n.f.NotNow == "" {
+			if found != nil {
+				return nil, invalidf("%s: node name %q is ambiguous (ids %s and %s); use the id", fn, name, found.f.ID, n.f.ID)
 			}
-		}
-		if found != nil {
-			return r.usable(fn, name, found)
+			found = n
 		}
 	}
-	return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
+	if found != nil {
+		return found, nil
+	}
+	// Only nodes that take no new load now have the name: never a refusal
+	// for that (it passes), but the run ends not_now on the one to wait for:
+	// one that is there over one that is away (a reinstalled machine beside
+	// its old entry), and among equals the first by id.
+	var there, away []*nodeValue
+	for _, n := range r.nodes {
+		if n.f.Name == name {
+			if n.f.Away {
+				away = append(away, n)
+			} else {
+				there = append(there, n)
+			}
+		}
+	}
+	pick := append(there, away...)
+	if len(pick) == 0 {
+		return nil, &invalidError{msg: fmt.Sprintf("%s: no node %q", fn, name), missing: name}
+	}
+	if len(there) > 1 || len(there) == 0 && len(away) > 1 {
+		group := there
+		if len(group) == 0 {
+			group = away
+		}
+		first := group[0]
+		for _, n := range group[1:] {
+			if n.f.ID < first.f.ID {
+				first = n
+			}
+		}
+		pick = []*nodeValue{first}
+	}
+	return r.usable(fn, name, pick[0])
 }
 
 // usable returns n, or the KindNotNow error of a node that takes no new
@@ -276,6 +310,20 @@ func (r *run) fleetNode(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 		return nil, invalidf("%v", err)
 	}
 	return r.lookupNode(b.Name(), name)
+}
+
+// fleetLocal is the scheduler's own machine (NodeFacts.Local), None when the
+// fleet facts have none.
+func (r *run) fleetLocal(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 0); err != nil {
+		return nil, invalidf("%v", err)
+	}
+	for _, n := range r.nodes {
+		if n.f.Local {
+			return n, nil
+		}
+	}
+	return starlark.None, nil
 }
 
 func (r *run) engine(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -377,7 +425,7 @@ func (r *run) filesPath(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 	}
 	size, err := r.catalogFile(rel)
 	if err != nil {
-		return nil, err
+		return nil, invalidf("files.path: %v", err)
 	}
 	return newFile(rel, size), nil
 }
@@ -406,15 +454,16 @@ func (r *run) filesStat(_ *starlark.Thread, b *starlark.Builtin, args starlark.T
 
 func goodFileName(rel string) bool { return rel != "" && !strings.ContainsAny(rel, "{}\x00") }
 
-// catalogFile is the size in bytes of a file the script names (files.path,
-// role(files=)); the file joins the plan's files.
+// catalogFile checks rel against the catalog, records it as a plan file
+// and gives its size in bytes. Its error names no builtin: the caller
+// (files.path, role(files=), a {file:} placeholder) prefixes its own.
 func (r *run) catalogFile(rel string) (int64, error) {
 	if !goodFileName(rel) {
-		return 0, invalidf("files.path: bad file name %q", rel)
+		return 0, invalidf("bad file name %q", rel)
 	}
 	size, ok := r.host.FileSize(rel)
 	if !ok {
-		return 0, invalidf("files.path: the catalog has no file %q", rel)
+		return 0, invalidf("the catalog has no file %q", rel)
 	}
 	r.files[rel] = true
 	return size, nil
@@ -514,6 +563,9 @@ func probeKey(engine, build, tool string, args []string) string {
 func (r *run) argString(fn string, v starlark.Value) (string, error) {
 	switch v := v.(type) {
 	case starlark.String:
+		if strings.IndexByte(string(v), 0) >= 0 { // a command line or an environment cannot carry one
+			return "", invalidf("%s holds a NUL byte", fn)
+		}
 		return string(v), nil
 	case starlark.Int:
 		return v.String(), nil
@@ -579,7 +631,8 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("role %s: needs must be mem(...), got %s", name, needsV.Type())
 	}
 	e := ev.e
-	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves}
+	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves,
+		Digest: e.DigestFor(n.f.Platform)}
 	if health != "" && (!strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n#")) {
 		return nil, invalidf("role %s: health must be a path starting with /, got %q", name, health)
 	}
@@ -799,13 +852,19 @@ func fail(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	return nil, &failError{msg: msg}
 }
 
-func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (r *run) plan(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var rolesV starlark.Value
 	var api string
 	health, keep := "/health", "on_demand"
 	var timeout starlark.Value = starlark.MakeInt(600)
+	var defaultsV, usageV starlark.Value = starlark.None, starlark.None
+	var logMatch starlark.Value
+	var measureKey string
+	var reduceArgs starlark.Value
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
-		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout); err != nil {
+		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout,
+		"request_defaults?", &defaultsV, "usage?", &usageV,
+		"log_match?", &logMatch, "measure_key?", &measureKey, "reduce_args?", &reduceArgs); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	it, ok := rolesV.(starlark.Iterable)
@@ -864,6 +923,15 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("plan: ready_timeout_s must be between 1 and %d, got %d", maxReadyTimeoutS, t)
 	}
 	p.ReadyTimeoutS = int(t)
+	if p.RequestDefaults, p.Usage, err = wireOptions(api, defaultsV, usageV); err != nil {
+		return nil, err
+	}
+	if err := planMeasure(&p, logMatch, measureKey); err != nil { // measure.go
+		return nil, err
+	}
+	if err := planReduceArgs(thread, &p, reduceArgs); err != nil { // measure.go
+		return nil, err
+	}
 
 	serving := 0
 	for _, ro := range p.Roles {

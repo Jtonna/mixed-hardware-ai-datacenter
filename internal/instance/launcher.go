@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
@@ -33,6 +34,9 @@ type Launcher interface {
 	Start(spec StartSpec) (Child, error)
 }
 
+// Credential is a numeric user and group a child runs as (StartSpec.RunAs).
+type Credential struct{ UID, GID uint32 }
+
 // StartSpec says what to start.
 type StartSpec struct {
 	// Build receives the allocated port and returns the full argv
@@ -53,6 +57,49 @@ type StartSpec struct {
 	// a LogDir; they are not used otherwise.
 	Profile    string
 	InstanceID uint64
+	// BuildEnv, when set, is called after Build with the same port and its
+	// entries are set after Env's (a script role's env may name {port}).
+	// nil for llama and command children.
+	BuildEnv func(port int) ([]string, error)
+	// HealthKey, when set, is sent as "Authorization: Bearer <key>" on the
+	// health polls, and the child reports it as its APIKey (Keyed), so
+	// requests to it carry it too. "" for llama and command children: their
+	// polls and requests are unchanged.
+	HealthKey string
+	// AfterExit, when set, is called once the child's process has ended
+	// (reaped), before its exit is reported; a script role's launch removes
+	// its key file there. nil for llama and command children.
+	AfterExit func()
+	// MaskLine, when set, rewrites every output line before it is kept
+	// anywhere (the tail, the load log reader, the log file, the tap): a
+	// script role's launch masks its keys there. The log file then gets the
+	// lines one by one instead of the raw output. nil for llama and command
+	// children.
+	MaskLine func(string) string
+	// RunAs, when set, runs the child as that user and group, with no
+	// supplementary groups (Linux and other Unix only; refused elsewhere).
+	// Unset (every kind llama child): the scheduler's own user.
+	RunAs *Credential
+	// Environ, when non-nil, is the child's whole base environment in place
+	// of the launcher's (Env, else the scheduler's own): nothing of the
+	// scheduler's environment is inherited. Env and BuildEnv are set over
+	// it. nil for llama and command children: they inherit as before.
+	Environ []string
+	// Wrap, when set, is given the child's argv and its whole environment
+	// and returns the command that is started in their place: a wrapper
+	// that sets limits and privileges and then execs argv (a script role on
+	// the scheduler's machine, through the probe helper's exec mode). The
+	// wrapper is the child's process (exec keeps its pid), in its own
+	// process group as every child is. nil for llama and command children.
+	Wrap func(argv, env []string) (Wrapped, error)
+}
+
+// Wrapped is the command StartSpec.Wrap starts in place of a child's argv.
+type Wrapped struct {
+	Argv, Env  []string   // the wrapper's command and whole environment
+	ExtraFiles []*os.File // passed from fd 3 on; closed by Started
+	// Started is called right after the start (ok false: it failed).
+	Started func(ok bool)
 }
 
 // StopMode selects how Stop ends a child.

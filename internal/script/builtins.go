@@ -61,6 +61,8 @@ type run struct {
 	settingsRead map[string]bool           // engines whose settings the run read
 	linkRead     bool                      // the run read a node's link_mbs
 	stats        int                       // files.stat calls so far
+	thread       *starlark.Thread
+	pending      []string                  // asynchronous probes without an answer yet (probeasync.go)
 	measures     map[string]starlark.Value // measured() results of this run (measure.go)
 }
 
@@ -502,7 +504,9 @@ func (r *run) probe(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 	var ev *engineValue
 	var tool string
 	var argv starlark.Value = starlark.NewList(nil)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "engine", &ev, "tool", &tool, "args?", &argv); err != nil {
+	var helpersV, waitV, memV starlark.Value = starlark.None, starlark.None, starlark.None
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "engine", &ev, "tool", &tool, "args?", &argv,
+		"helpers?", &helpersV, "wait?", &waitV, "memory_mib?", &memV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	if !toolRE.MatchString(tool) {
@@ -511,6 +515,13 @@ func (r *run) probe(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 	list, err := r.argList("probe", argv)
 	if err != nil {
 		return nil, err
+	}
+	o, err := r.probeOptions(helpersV, waitV, memV)
+	if err != nil {
+		return nil, err
+	}
+	if o.set {
+		return r.probeAsync(ev, tool, list, o) // probeasync.go
 	}
 	key := probeKey(ev.e.Name, ev.e.Build, tool, list)
 	if v, ok := r.probes[key]; ok {
@@ -523,15 +534,24 @@ func (r *run) probe(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 		}
 		return nil, &probeError{msg: fmt.Sprintf("probe %s %s: %v", ev.e.Name, tool, err)}
 	}
+	v, err := r.decodeProbe(ev, tool, out)
+	if err != nil {
+		return nil, err
+	}
+	r.probes[key] = v
+	return v, nil
+}
+
+// decodeProbe is a probe's stdout as a frozen Starlark value.
+func (r *run) decodeProbe(ev *engineValue, tool string, out []byte) (starlark.Value, error) {
 	if len(out) > MaxProbeOutput {
 		return nil, &probeError{msg: fmt.Sprintf("probe %s %s: output is %d bytes, more than %d", ev.e.Name, tool, len(out), MaxProbeOutput)}
 	}
-	v, err := starlark.Call(thread, r.decode, starlark.Tuple{starlark.String(out)}, nil)
+	v, err := starlark.Call(r.thread, r.decode, starlark.Tuple{starlark.String(out)}, nil)
 	if err != nil {
 		return nil, &probeError{msg: fmt.Sprintf("probe %s %s: output is not JSON: %v", ev.e.Name, tool, err)}
 	}
 	v.Freeze()
-	r.probes[key] = v
 	return v, nil
 }
 

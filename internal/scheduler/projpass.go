@@ -22,6 +22,11 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
+// fitParseSeen, when set (tests only), sees every fitparams.Parse call of
+// a projection pass and its result: the llama library's fit_parse is
+// checked against it (r6_libdiff_test.go).
+var fitParseSeen func(stdout string, devices []string, modelBytes int64, p fitparams.Projection, err error)
+
 // The projection pass (design 5.2). Before the first load of a placement
 // that has no trusted per-node figures, while every node of it is free, the
 // entry waits and the pass runs as a background job: a worker launch on
@@ -274,10 +279,13 @@ func (c *schedCore) projectionWanted(p *core.Profile, pl core.Placement) (projIn
 	return in, ""
 }
 
-// passOf is p's running pass, nil when none.
+// passOf is p's running projection pass, nil when none. A probe's helper
+// job (probehelpers.go) is no projection of its profile: it does not count,
+// so a profile edited from a script to a llama kind while its probe's
+// helpers run does not wait for, or report, a projection that is not one.
 func (c *schedCore) passOf(name string) *projPass {
 	for _, ps := range c.proj.passes {
-		if ps.profile == name {
+		if ps.profile == name && !ps.helper {
 			return ps
 		}
 	}
@@ -448,6 +456,9 @@ func (c *schedCore) projected(e evProjected) {
 	var proj fitparams.Projection
 	if err == nil {
 		proj, err = fitparams.Parse(e.res.Stdout, ps.in.devices, ps.in.bytes)
+		if fitParseSeen != nil {
+			fitParseSeen(e.res.Stdout, ps.in.devices, ps.in.bytes, proj, err)
+		}
 	}
 	if err == nil && proj.Build != "" && !fitparams.SameBuild(proj.Build, c.proj.build) {
 		err = fmt.Errorf("the tool printed llama build %s, not the build %s checked at start", proj.Build, c.proj.build)

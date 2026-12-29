@@ -82,6 +82,9 @@ type projPass struct {
 	nodes   []core.NodeID
 	in      projInput
 	started time.Time
+	// helper: the job of a probe with helper roles (probehelpers.go), not
+	// a llama pass; profile is the asking script profile.
+	helper bool
 }
 
 // projectionAt is the outcome of a profile's last pass.

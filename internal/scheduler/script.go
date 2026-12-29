@@ -524,6 +524,10 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 	refuse := func(r Reason, format string, a ...any) scriptCheck {
 		return scriptCheck{refuse: err503(r, fmt.Sprintf("profile %s: ", p.Name)+fmt.Sprintf(format, a...), queueRetryAfter)}
 	}
+	if len(plan.Pending) > 0 {
+		// a probe of the run has no answer yet: never launched, run again
+		return scriptCheck{wait: "waiting for " + strings.Join(plan.Pending, "; ")}
+	}
 	if len(plan.Roles) == 0 {
 		return refuse(ReasonScriptRefused, "the plan has no roles")
 	}
@@ -921,6 +925,9 @@ func (c *schedCore) notFreeWhy(id core.NodeID) string {
 	case ns.settle != setNone:
 		return ns.settle.String()
 	case ns.projecting != 0:
+		if ps := c.proj.passes[ns.projecting]; ps != nil && ps.helper {
+			return "a probe's helpers run there"
+		}
 		return "a projection pass runs there"
 	}
 	return "it takes no new load now"
@@ -1601,10 +1608,18 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 }
 
 // runScript runs a profile script against nodes and the measurements ms
-// (off the loop); it returns the measurements the script read.
+// (off the loop); it returns the measurements the script read. A plan's
+// run, which never starts probe helpers.
 func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap) (script.Plan, measureReads, error) {
+	return s.runScriptAs(ctx, src, req, nodes, ms, false)
+}
+
+// runScriptAs is runScript; mayStart: a request's run, which may start probe
+// helpers (probehelpers.go).
+func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, mayStart bool) (script.Plan, measureReads, error) {
 	reads := &readLog{}
-	pl, err := script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost, measures: ms, reads: reads}, s.opts.Scripts.Limits)
+	h := runHost{nodes: nodes, shared: s.scriptHost, s: s, mayStart: mayStart, profile: req.Profile, measures: ms, reads: reads}
+	pl, err := script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
 	return pl, reads.take(), err
 }
 
@@ -1636,7 +1651,7 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, reads, err := s.runScript(ctx, ef.src, ef.req, ef.nodes, ef.measures)
+		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, true)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}

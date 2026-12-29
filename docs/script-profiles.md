@@ -97,6 +97,74 @@ If it does not, pick another unused id with `LLM_SCHEDULER_PROBE_UID` / `LLM_SCH
 
 **What a probe tool can still do** (residual risk, also with the sandbox): read any file that is readable by every user (world-readable) and return it in its stdout, which reaches the script and through `fail()` messages and plan reports the API; write to world-writable places outside the protected folders (what it owns in `/tmp`, `/var/tmp` and `/dev/shm` is removed after the probe; elsewhere it stays); use the network as the sandbox uid, including the scheduler's own keyless API on the LAN; use CPU (all cores) for up to 30 s per probe; use shared memory past the cap (above); fill the disk under `/tmp` with files of up to 64 MiB each for up to 30 s (its working folder is removed afterwards, files elsewhere are not); and send signals to other processes of the sandbox uid (only probes, one at a time).
 
+### Probes with helpers, asynchronous probes
+
+`probe(engine, tool, args, helpers=[role(...)], wait=False, memory_mib=N)` (`internal/script/probeasync.go`, `internal/scheduler/probehelpers.go`). A **helper** is a `role(...)` value. The scheduler starts it on its node for the probe only, as a generic launch ([agent contract 6.17](agent-contract.md)). The tool's args name a helper with `addr("<helper>")`, which is filled with the address the helper reported. A second engine uses this for the same purpose, measuring memory against processes on the nodes without loading anything: for example a profiling tool against workers on the nodes, or a dry run over a remote backend.
+
+What runs where:
+- **On the node:** the helper's program from the engine set, started by the agent like any role: the agent's user, its runner (OOM score, watchdog floor, a lease that ends the launch if the scheduler goes away), a port from the engine range.
+  - No `expect_mib`/`expect_ram_mib`: the agent makes no fit check.
+  - `files` is empty: nothing is loaded.
+  - A helper has no needs, does not serve, names no model file and not MODELS, has no `files=`, gets no key and names no other address. All of these are refused when the script runs.
+- **Builds:** a helper may be of another engine build than the tool, as any `role()` may; its program must be listed by its own build for the node's platform.
+- **On the scheduler machine:** the tool, in the probe sandbox above.
+- **Order:** the helpers are stopped, and their end waited for, before the answer counts.
+- **Measured peak:** the job's log line and its `probeHelpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MIB` from it when a tool needs more than the cap.
+- **A failed job's record:** the `probeHelpers` record's `reason` (and the node's cooldown reason in plan reports) is short and fixed: the step that failed (`preflight`, `launch: <agent reason code>`, `address`, `tool not run`, `tool` with `exit code N` when the tool exited, `helper ended`, `internal error`), then the number of helpers and of failed nodes; the failed nodes are in `failed_nodes`, named as everywhere in history. The tool's stderr, the agent's message and paths of the scheduler machine are never in the record: they are in the scheduler's log line "probe with helpers failed" (warn), as `err`.
+
+Which nodes:
+- A helper goes only to a node that is all of the following, at the moment the job starts:
+  - free: eligible, not paused, held, claimed, settling or in a projection pass;
+  - not the scheduler's own machine;
+  - taking generic launches;
+  - not cooling down after a helper failure;
+  - on a node whose device memory is its system memory, with free memory above its watchdog floor (a helper states no needs);
+  - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched);
+  - not one that a waiting request for a built-in profile (`kind: llama`) may use: one of its forced nodes, or, without forced nodes, any node its tiers and `no_auto_nodes` allow.
+  
+  Otherwise the probe stays pending, with the reason.
+- **A probe never evicts or waits beside a load:** a busy node is never used.
+- **During the job:** the node is marked as the job's, so no load, claim or other pass goes there. A request that arrives meanwhile and needs the node is only delayed, by at most `worker_start_timeout` + 195 s (5 s start margin, 120 s for the probe slot, 30 s tool, 15 s stop, 25 s hold when the stop was not confirmed): 210 s with the default 15 s. With a `queue_timeout` that is not longer than that, no helper starts and the probe stays pending with that reason.
+- **Afterwards:** the node is released as after a projection pass, so the next load starts from settled figures.
+
+Who and how often:
+- **Who can start one:** only a *request's* script run. A plan (`POST /api/plan`) answers from the cache, or pending with "a plan never starts them".
+- **Concurrency:** one job with helpers at a time.
+- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking profile and script text (profiles that share a script do not share its 2). The bounds and the cache are in memory, so a restart runs every key again.
+- **Failures:**
+  - A node whose helper was refused or did not get ready gets no helper for 10 minutes. A refusal `reading_devices` (the agent reads its devices again, or is about to restart for an update) is no failure of the node: it takes no new load for 5 s, the start does not count for the bounds above, and the probe is tried again.
+  - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
+  - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; one that did not run (no probe slot, the sandbox refused it) is tried again, in the background at most once every 5 s. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
+  - A probe that cannot run here (memory_mib above the probe memory cap, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
+- **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
+
+Pending:
+- With `wait=False`, `probe` returns `None` until the answer is there.
+- A run that saw a pending probe is **never launched**, whatever plan it returns (`Plan.Pending`; a script error caused by the `None` counts as pending too).
+- The entry waits, and the script runs again when the answer comes (or every 5 s).
+- Helpers need `wait=False`. `wait=False` without helpers runs the tool in the background.
+
+Caching and staleness:
+- **Key.** Answers are cached in memory (512, least recently used goes) by a key of:
+  - the engine, the build and the tool's listed sha256;
+  - the args, with each `{file:<rel>}` as its path, size and modification time;
+  - the memory cap;
+  - per helper: its program's listed sha256, its args, env and health, and its node's facts (platform, device kinds, names and totals, shared memory).
+- **Node facts, not ids:** two nodes with the same facts share answers.
+- **Staleness.** Each of the following is a new key: a new build, bytes replaced under the same build name, a replaced model file, other node hardware. Nothing is persisted: after a restart each key runs once more.
+
+`memory_mib`: the tool's `RLIMIT_DATA` for this call. It may only lower the probe memory cap (`LLM_SCHEDULER_PROBE_MEMORY_MIB`, default 2048); a value above the cap is refused. Only the operator raises the cap, for every probe. For llama-fit-params it should be set from the tool's measured peak on the largest production model.
+
+### The model facts tool
+
+`gguf-facts` is an optional tool of the llama engine package (`cmd/potluck-gguf-facts`). A script runs it with `probe(engine, "gguf-facts", ["--model", <the model's path>, "--kv-quant", "q8_0", "--ctx-per-slot", "8192"], wait=True)`; with `wait=` the answer is cached by the file's size and time, so a replaced model gets new facts. It prints one JSON object (schema `potluck-gguf-facts/1`), computed by the code the scheduler itself uses:
+- `file_bytes`: the model's size, every shard;
+- `dequant_cell_bytes`: f16 bytes per KV cell of the largest attention layer;
+- `checkpoint`: one context checkpoint (`family`, `cell_bytes`, `estimate`, `unknown`);
+- `lazy_input_mib`: what the llama fork reads on demand.
+
+It reads the headers and tensor lists of the model and its shards, never tensor data, and at most 128 MiB of them over all shards and 131072 tensors per file. A shard that links out of the model's folder is refused. Its errors name files without their folder.
+
 ## Threat model
 
 **Who can reach what.** The scheduler's API is keyless on the LAN by design (`internal/access`: a request without a key acts as the default user with full access). So, in a deployment without API keys, **anyone who can reach the scheduler's port can write profiles**, including `kind: script` profiles, and therefore choose a script's probes (which listed tool, which arguments) and its launch plans. The `settings` permission described above only matters once API keys are in use. Since the engine import routes, **the API adds programs**: `POST /api/engines/import` writes a new engine package into the store, `DELETE /api/engines/{engine}/{build}` removes one, and `POST /api/engines/rescan` reloads the folder ([engine-packages.md](engine-packages.md#import)); they need `settings`, which a keyless request has. The switch `LLM_SCHEDULER_ENGINE_IMPORT=off`, an environment setting of the scheduler's machine that the API cannot change, turns all three off. (`llm-scheduler engine import` is a client of that route; no command writes into a running scheduler's store.) No route writes new file content into the models folder.
@@ -153,6 +221,8 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
 **The guard, and why it defaults to on.** `LLM_SCHEDULER_ENGINE_IMPORT=off` turns the three routes off (403); it is read from the scheduler's environment, not from the configuration, because the keyless API can change the configuration. The default is **on**: on a private LAN without API keys, whoever can reach the port is already trusted with root on the scheduler (above), and import is the supported way to add builds without a restart that ends every model. Turn it off on a network you do not trust and import only while you turn it on, or turn on API keys, which make the three routes need the `settings` permission.
 
 **What a script can make nodes run.** A script's plan is launched through each node's agent as a generic launch ([agent contract 6.17](agent-contract.md)): only a program (a relative path) inside an engine set in the store (imported through the API: see above) (the node fetches it from the scheduler and checks every file's size and sha256), or a container image by digest that must equal the package's `image.ref`; with **arguments and environment variables chosen by the script** (the agent fills placeholders and checks `{file:}` paths and names, but does not filter variables such as `LD_PRELOAD`); running **as whatever user the node agent runs as** (often root), with the agent's watchdog and memory checks but no other sandbox. A script cannot make a node run a program that is not in an imported engine set, but a program that takes a plugin, script or output path as an argument does what its arguments tell it. This is the same trust as writing a command profile, extended to every node.
+
+**Where a probe's helpers can go.** A script that starts helpers without the llama library can place one on a shared-memory node and use its RAM for engine files; this is the same as roles today. The core checks only that the node is free and has memory above its watchdog floor.
 
 **What the sandbox is for.** It bounds a *benign tool used badly*: arguments chosen to make a listed tool write, allocate, run long or leave processes behind. It does not contain a *malicious package*. A tool still has the network as the sandbox uid, and can call the scheduler's keyless config API, for example to set `server_bin` to a program of its choosing, which then runs as root at the next restart (see above). That is the LAN boundary that already exists, not a new one: whoever can add a package can already reach the API. Only import engine packages you would run as root.
 

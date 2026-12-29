@@ -23,8 +23,11 @@ import (
 // What a role may reach, and how:
 //   - the data folder, the engine store and each engine's folder: 0711,
 //     passed through, never listed;
-//   - its own build folder: the store's 0700, given to the roles' group
-//     (0750) only while a role of the build runs (locallaunch.go);
+//   - a build folder: the store's 0700 root, given to the roles' group
+//     (root:<gid> 0750, read and search only) when a role of the build
+//     first starts, and left so after it ends, until the build is replaced
+//     (locallaunch.go): every role runs as the same uid, so a role can read
+//     every build a role has run, never write one;
 //   - its key file: the key folder local-launch/ is 0711 and the file is
 //     its own, 0600 (locallaunch.go).
 //

@@ -321,6 +321,7 @@ type Agent struct {
 	devReading  bool   // a device read is running (programs_status)
 	devStuck    bool   // the last read abandoned a llama-server that did not exit (programs_status)
 	devReread   bool   // a read after the abandoned process was reaped is running
+	devRereads  int    // reads the heartbeat tick's re-read has made
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
@@ -1447,18 +1448,33 @@ func (a *Agent) rereadIfReaped() {
 			}
 			a.log.Info("the abandoned device read's llama-server has exited: reading the devices again")
 			a.readDevices(context.Background())
+			a.mu.Lock()
+			a.devRereads++
+			a.mu.Unlock()
 		})
 	}()
 }
 
-// afterLaunchExit reads the devices again, unless the heartbeat tick's
-// re-read is already doing so (then one read, not two).
+// afterLaunchExit reads the devices again (the free figures after the
+// launch). When the heartbeat tick's re-read holds the flag, it waits for
+// that one to end and reads only if it did not read meanwhile: a tick read
+// runs with no launch, so one that ends after this call began saw the node
+// after the exit (then one read, not two); one that gave up (a launch came
+// first) leaves the read to this call.
 func (a *Agent) afterLaunchExit() {
 	a.mu.Lock()
-	busy := a.devReread
-	a.devReread = true
+	before := a.devRereads
+	for a.devReread {
+		a.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		a.mu.Lock()
+	}
+	read := a.devRereads == before
+	if read {
+		a.devReread = true
+	}
 	a.mu.Unlock()
-	if !busy {
+	if read {
 		a.readDevices(context.Background())
 		a.mu.Lock()
 		a.devReread = false

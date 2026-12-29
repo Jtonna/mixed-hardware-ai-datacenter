@@ -171,8 +171,66 @@ func (s *Server) agentProgram(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Checksum-Sha256", f.SHA256)
-	http.ServeContent(w, r, f.Name, time.Time{}, fh)
+	// Each download is logged at its start and its end with the bytes sent,
+	// so a node that waits for its programs can be told from one whose
+	// download stalled or broke.
+	attrs := []any{"release", r.PathValue("release"), "platform", r.PathValue("platform"), "file", f.Name, "from", r.RemoteAddr}
+	s.log.Info("program download started", append(attrs, "bytes", f.Bytes)...)
+	cw := &countingWriter{ResponseWriter: w}
+	began := time.Now()
+	http.ServeContent(cw, r, f.Name, time.Time{}, fh)
+	end := append(attrs, "bytes_sent", cw.n, "bytes", f.Bytes, "status", cw.status(), "seconds", time.Since(began).Round(100*time.Millisecond).Seconds())
+	// Complete means the answer's own length: a range answer (206) carries
+	// part of the file, a HEAD no body at all.
+	want := f.Bytes
+	if n, err := strconv.ParseInt(cw.Header().Get("Content-Length"), 10, 64); err == nil {
+		want = n
+	}
+	if r.Method == http.MethodHead {
+		want = 0
+	}
+	if err := r.Context().Err(); err != nil || cw.n != want {
+		if err != nil {
+			end = append(end, "err", err.Error())
+		}
+		s.log.Warn("program download ended early", end...)
+		return
+	}
+	s.log.Info("program download ended", end...)
 }
+
+// countingWriter counts the body bytes written and keeps the status code.
+type countingWriter struct {
+	http.ResponseWriter
+	n    int64
+	code int
+}
+
+func (c *countingWriter) WriteHeader(code int) {
+	if c.code == 0 {
+		c.code = code
+	}
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *countingWriter) Write(b []byte) (int, error) {
+	if c.code == 0 {
+		c.code = http.StatusOK
+	}
+	n, err := c.ResponseWriter.Write(b)
+	c.n += int64(n)
+	return n, err
+}
+
+func (c *countingWriter) status() int {
+	if c.code == 0 {
+		return http.StatusOK
+	}
+	return c.code
+}
+
+// Unwrap lets http.ResponseController reach the real writer.
+func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // nodeComment reads the required comment of a node action.
 func nodeComment(w http.ResponseWriter, r *http.Request) (string, bool) {

@@ -687,7 +687,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		ictx, cancel := context.WithTimeout(r.Context(), s.conf().EffectiveImagesRequestTimeout())
 		defer cancel()
 		fwdR = r.WithContext(ictx)
-		timedOut = func() bool { return ictx.Err() == context.DeadlineExceeded && r.Context().Err() == nil }
+		timedOut = func() bool { return imagesTimedOut(ictx, r.Context(), readCut.Load()) }
 	}
 	start := s.opts.Now()
 	live := &proxy.Live{}

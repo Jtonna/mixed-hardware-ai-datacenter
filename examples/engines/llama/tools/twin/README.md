@@ -117,15 +117,38 @@ raises one, or a setting or the build changes.
   the record refuses the same way. The refusal is the guard: a twin never
   reserves an old build's figures for new programs.
 
-**A llama build change: make the twins again first.** Before a new llama
-build becomes active or is pinned in place of the old one, make every
-twin again on it (`make --profiles ... --build <new>`, a dry run, then
-`--apply`), and only then pin or activate it. `twin plan --figures
-[--build <new>]` is the pre-check a release script calls: it exits 1 and
-names every twin whose recorded build is not the build it would launch
-(its pin, else `--build`, the build about to become active, else the
-active one), and 0 when none is left. A twin that is not made again
-refuses its loads until it is (a clean 503 per profile, never a
+**A llama build change: the scheduler's llama first, then `make
+--refresh`.** The figures `make` copies are the Go plan's, and Go projects
+with the scheduler's own llama programs (`memory.projection.llama_build`),
+not with the package a twin pins. So `make` (and `make --refresh`) refuse
+unless the plan was projected with the llama of `--build`: "the scheduler
+projects with llama build X; figures for build Y (llama Y) cannot be made
+yet". The comparison is by name, because the plan names no digest of the
+programs it projected with: the llama commit a package build is named
+after (`builds.llama`, a library release's `-lib<commit>` cut off, which
+the package script checks every program against) against the
+projection's commit, one a prefix of the other.
+
+The order (releases.md, "llama build change"):
+1. import the new package build B2; activate nothing;
+2. move the scheduler's llama programs to B2's llama (`stage-llama.sh`,
+   `switch.sh`);
+3. `make --refresh --profiles ... --build B2`, a dry run, then
+   `--apply`: for each twin, swapped (P, from P--llama's plan) or not
+   (P--script, from P's), it rewrites only the figures, `figures_build`,
+   `figures_digests` and the pin, in one configuration import. It refuses
+   when anything else would change (the script and its CL table, the
+   model, the arguments): unswap, remove the twin, `make`, prove and swap
+   again;
+4. `plan --figures` exits 0 (it exits 1 and names every twin whose
+   recorded build is not the build it would launch: its pin, else
+   `--build`, else the active one);
+5. then B2 may become active, and B1 be removed once nothing pins it.
+
+Between 2 and 3 every twin still pinned to B1 loads on B1 with B1's
+figures (the record matches what it launches), as long as B1 stays in the
+store, and the store refuses to remove a pinned build. A twin re-pinned by
+hand without step 3 refuses its loads (a clean 503 per profile, never a
 reservation too small).
 
 ## Which profiles can have a twin
@@ -336,8 +359,9 @@ twin swap --profiles $P --record batch.jsonl --apply
 # after the swap: the drift check (P--llama's Go plan against P), now and then
 twin plan --profiles $P
 
-# before a llama build change: no twin may be left on the old figures
-twin plan --figures --build <new build>                       # must exit 0
+# a llama build change, once the scheduler's llama programs are on B2:
+twin make --refresh --profiles $P --build <B2>                # dry run; then --apply
+twin plan --figures                                           # must exit 0
 
 # the way back, for any of them
 twin unswap --profiles $p --apply

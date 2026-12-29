@@ -46,7 +46,7 @@ var clKeys = []string{"node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_
 type TwinResult struct {
 	Profile string         `json:"profile"`
 	Twin    string         `json:"twin"`
-	Action  string         `json:"action"` // create, unchanged, refused
+	Action  string         `json:"action"` // create, refresh, unchanged, refused
 	Refused string         `json:"refused,omitempty"`
 	Body    map[string]any `json:"body,omitempty"`
 	Notes   []string       `json:"notes,omitempty"`
@@ -336,7 +336,9 @@ type MakeOut struct {
 
 // Make generates the twins of names and, with apply, imports them in one
 // revision. A profile that is refused stops the batch: nothing is imported.
-func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers map[string]int64, apply bool) (*MakeOut, error) {
+// With refresh it makes existing twins' figures again instead
+// (refresh.go), swapped or not.
+func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers map[string]int64, refresh, apply bool) (*MakeOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
@@ -361,7 +363,16 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		if !ok {
 			nl = -1
 		}
-		res, err := makeOne(ctx, c, ex, settings, eng, name, MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl})
+		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl}
+		var res madeTwin
+		if refresh {
+			r.Twin, res, err = refreshOne(ctx, c, ex, settings, eng, name, in)
+			if r.Twin == "" {
+				r.Twin = name + TwinSuffix
+			}
+		} else {
+			res, err = makeOne(ctx, c, ex, settings, eng, name, in)
+		}
 		switch {
 		case err != nil:
 			if _, ok := err.(refusal); !ok {
@@ -370,7 +381,7 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 			r.Action, r.Refused, refusedAny = "refused", err.Error(), true
 		default:
 			r.Action, r.Body, r.Notes = res.action, res.body, res.notes
-			if res.action == "create" {
+			if res.action == "create" || res.action == "refresh" {
 				next[r.Twin] = res.body
 				changes++
 			}
@@ -380,7 +391,11 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 	if refusedAny || changes == 0 {
 		return out, nil
 	}
-	body := ex.Body(next, fmt.Sprintf("twin make: %d twin(s) at stage test: %s", changes, strings.Join(names, ", ")))
+	what := fmt.Sprintf("twin make: %d twin(s) at stage test: %s", changes, strings.Join(names, ", "))
+	if refresh {
+		what = fmt.Sprintf("twin make --refresh: the figures of %d twin(s) made again on llama build %s: %s", changes, build, strings.Join(names, ", "))
+	}
+	body := ex.Body(next, what)
 	res, err := c.Import(ctx, body, ex.Revision, !apply)
 	if err != nil {
 		return nil, err

@@ -205,11 +205,14 @@ to start it with the new script and settings.
   node, naming both builds ("make the twin again"), and so does a twin
   without the record. A build that differs only in its library loads.
   A script has no projection of its own to fall back to, so failing
-  closed is the only safe answer. **After a llama build change, making
-  the twins again is a required step, done BEFORE the new build is
-  pinned or made active** (`tools/twin` README; `twin plan --figures` is
-  the pre-check; [releases](../../../docs/releases.md), "llama build
-  change").
+  closed is the only safe answer. **A llama build change has a required
+  order:** the scheduler's own llama programs move to the new llama first
+  (the twin tool copies Go's figures, and Go projects with the
+  scheduler's llama, not with the package a twin pins), then `twin make
+  --refresh` makes each twin's figures again and moves its pin, then
+  `twin plan --figures` must pass ([releases](../../../docs/releases.md),
+  "llama build change"; `tools/twin` README). Twins on the old pin keep
+  loading on the old build meanwhile.
 
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node

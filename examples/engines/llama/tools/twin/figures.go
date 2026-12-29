@@ -110,7 +110,8 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 	}
 	if len(names) == 0 {
 		for n, p := range ex.Profiles {
-			if isTwin(p) {
+			_, swapped := ex.Profiles[n+LlamaSuffix]
+			if isTwin(p) || (swapped && kindOf(p) == "script") { // a swapped twin keeps its original's description
 				names = append(names, n)
 			}
 		}

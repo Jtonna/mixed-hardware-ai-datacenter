@@ -324,3 +324,35 @@ func TestProjectionPass_ReadingDevicesRefusalRunsAgain(t *testing.T) {
 		t.Fatalf("%d passes, want the pass run again", len(h.projects))
 	}
 }
+
+// A pass launch (not a probe) refused reading_devices holds its node from
+// launches for devicesReadHold: with the pass's launches seen ended and
+// every node otherwise free, the pass runs again when the hold has run out
+// and not before.
+func TestProjectionPass_ReadingDevicesRefusalHoldsTheNode(t *testing.T) {
+	h := loopTight(t)
+	h.request("loop")
+	ef := h.lastProject()
+	for _, wt := range ef.spec.Workers {
+		if wt.Probe {
+			t.Fatalf("%s is probed, want an ordinary pass launch", wt.Node)
+		}
+	}
+	h.step(evProjected{job: ef.job, err: &LaunchRefused{Node: "b", Reason: agentproto.ReasonReadingDevices, Message: "reading the devices again",
+		Text: "worker launch on b: reading_devices: reading the devices again"}})
+	h.passStopSeen() // only the refusal's hold is left on b
+	if len(h.projects) != 1 {
+		t.Fatalf("%d passes at once after the refusal, want none before b's hold of %v has run out", len(h.projects), devicesReadHold)
+	}
+	if !h.c.isFree("a") || h.c.isFree("b") {
+		t.Fatalf("a free %v, b free %v, want only b held", h.c.isFree("a"), h.c.isFree("b"))
+	}
+	h.advance(devicesReadHold - time.Millisecond)
+	if len(h.projects) != 1 {
+		t.Fatalf("%d passes before the hold has run out", len(h.projects))
+	}
+	h.advance(time.Millisecond)
+	if len(h.projects) != 2 {
+		t.Fatalf("%d passes once the hold has run out, want the pass run again", len(h.projects))
+	}
+}

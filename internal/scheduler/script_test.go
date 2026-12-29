@@ -77,6 +77,11 @@ func (h *harness) runScript(ef effScriptRun) event {
 
 func (h *harness) runGenericStart(ef effStart) event {
 	h.generics = append(h.generics, *ef.generic)
+	if h.genericRefuse != nil {
+		if err := h.genericRefuse(); err != nil {
+			return evChildStarted{iid: ef.iid, err: err}
+		}
+	}
 	if err := h.hostFail; err != nil {
 		h.hostFail = nil
 		return evChildStarted{iid: ef.iid, err: err}

@@ -42,7 +42,8 @@ func (p *Pool) EngineFacts(id core.NodeID) (scheduler.EngineNodeFacts, bool) {
 	if a == nil || a.left || a.lost {
 		return scheduler.EngineNodeFacts{}, false
 	}
-	f := scheduler.EngineNodeFacts{Name: a.reg.Name, Platform: a.platform, Capabilities: slices.Clone(a.reg.Capabilities)}
+	f := scheduler.EngineNodeFacts{Name: a.reg.Name, Platform: a.platform, Capabilities: slices.Clone(a.reg.Capabilities),
+		AwaitingFirstReport: a.hb == nil}
 	if a.hb != nil {
 		f.MemAvailableMiB = max(a.hb.MemAvailableMiB, 0)
 		for _, d := range a.hb.Devices {

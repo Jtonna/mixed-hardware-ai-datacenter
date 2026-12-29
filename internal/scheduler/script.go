@@ -103,6 +103,9 @@ type EngineNodeFacts struct {
 	// unknown.
 	MemAvailableMiB int64
 	Devices         []script.Device
+	// AwaitingFirstReport: the agent has registered and no heartbeat has
+	// come since, so the node's figures are unknown, not short (see #86).
+	AwaitingFirstReport bool
 }
 
 // EngineFactsView is implemented by a node view that has agent facts (the
@@ -605,6 +608,11 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		}
 		if role.Runtime == agentproto.RuntimeContainer && !slices.Contains(facts.Capabilities, agentproto.CapContainerLaunch) {
 			return refuse(ReasonNotCapable, "the agent of node %s does not advertise %s, so it cannot run the container of engine %s", c.nodeName(id), agentproto.CapContainerLaunch, role.Engine)
+		}
+		if facts.AwaitingFirstReport {
+			// registered, first heartbeat not in yet: its figures are
+			// unknown, not short; plan again when they come (see #86)
+			return scriptCheck{wait: fmt.Sprintf("node %s has registered and has not reported its memory figures yet", c.nodeName(id))}
 		}
 		dev, ram := c.scriptRoom(id, n, facts, roomEmpty)
 		if ok, why := scriptFits(n, role.Needs, dev, ram); !ok {

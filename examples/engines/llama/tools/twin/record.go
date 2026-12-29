@@ -48,6 +48,17 @@ type Record struct {
 	LoadProof string      `json:"load_proof,omitempty"`
 	Carrier   string      `json:"carrier,omitempty"`
 	CarrierAt string      `json:"carrier_at,omitempty"`
+	// ModelFiles are the model files the compared node captures saw mapped
+	// (both sides): the evidence of which file the class's model name named
+	// when its load proofs were made.
+	ModelFiles []ModelFile `json:"model_files,omitempty"`
+}
+
+// ModelFile is one model file a captured role mapped.
+type ModelFile struct {
+	Node string `json:"node"`
+	Path string `json:"path"`
+	Size int64  `json:"size"` // -1: not read
 }
 
 const recordFormat = "twin-record/1"
@@ -121,10 +132,11 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
-		fresh, err := compareAgain(co, in.Profile, ph, th)
+		fresh, caps, err := compareAgain(co, in.Profile, ph, th)
 		if err != nil {
 			return nil, err
 		}
+		r.ModelFiles = modelFilesOf(caps)
 		compareProofs(fresh, tool)
 	}
 	if in.AskA != "" || in.AskB != "" {
@@ -250,31 +262,49 @@ func compareOfTwin(co CompareOut, p string) error {
 // (compareOfTwin), the files unchanged since, both captures made on the
 // bodies of P and its twin as they are now, and the answer's result the
 // one the captures give.
-func compareAgain(co CompareOut, p, ph, th string) (CompareOut, error) {
-	if err := compareOfTwin(co, p); err != nil {
-		return CompareOut{}, err
-	}
+func compareAgain(co CompareOut, p, ph, th string) (CompareOut, [2]*Capture, error) {
 	var caps [2]*Capture
+	if err := compareOfTwin(co, p); err != nil {
+		return CompareOut{}, caps, err
+	}
 	for i, s := range []CompareSide{co.A, co.B} {
 		c, err := readCapture(s.File)
 		if err != nil {
-			return CompareOut{}, fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
+			return CompareOut{}, caps, fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
 		}
 		if err := c.Bodies.checkBodies("the capture "+s.File, p, ph, th); err != nil {
-			return CompareOut{}, err
+			return CompareOut{}, caps, err
 		}
 		caps[i] = c
 	}
 	fresh := compareCaptures(caps[0], caps[1])
 	fresh.A.File, fresh.A.SHA256, fresh.B.File, fresh.B.SHA256 = co.A.File, co.A.SHA256, co.B.File, co.B.SHA256
 	if err := compareOfTwin(fresh, p); err != nil {
-		return CompareOut{}, err
+		return CompareOut{}, caps, err
 	}
 	if fresh.Result != co.Result || fresh.Argv != co.Argv || fresh.Env != co.Env || fresh.Programs != co.Programs || fresh.Program != co.Program {
-		return CompareOut{}, fmt.Errorf("refused: --compare says %s (argv %s, env %s, programs %s), the captures it names compare %s (argv %s, env %s, programs %s): compare again",
+		return CompareOut{}, caps, fmt.Errorf("refused: --compare says %s (argv %s, env %s, programs %s), the captures it names compare %s (argv %s, env %s, programs %s): compare again",
 			co.Result, co.Argv, co.Env, co.Programs, fresh.Result, fresh.Argv, fresh.Env, fresh.Programs)
 	}
-	return fresh, nil
+	return fresh, caps, nil
+}
+
+// modelFilesOf is every model file the captures' roles mapped, per node,
+// once, in order.
+func modelFilesOf(caps [2]*Capture) []ModelFile {
+	var out []ModelFile
+	for _, c := range caps {
+		for _, r := range c.Roles {
+			for _, f := range r.Files {
+				m := ModelFile{Node: r.Node, Path: f.Path, Size: f.Size}
+				if !slices.Contains(out, m) {
+					out = append(out, m)
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b ModelFile) int { return strings.Compare(a.Node+"\x00"+a.Path, b.Node+"\x00"+b.Path) })
+	return out
 }
 
 // compareProofs turns a compare answer into the argv, env and programs

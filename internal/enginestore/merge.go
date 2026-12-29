@@ -436,7 +436,8 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 	if inUse != nil {
 		f = func(r Ref, _ bool) []string { return inUse(r) }
 	}
-	return d.remove(ref, f, false)
+	uses, removedActive, _, err = d.remove(ref, f, false)
+	return uses, removedActive, err
 }
 
 // RemoveBuild is Remove, except that an engine's last build may go even
@@ -450,24 +451,45 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 // lock. With another build listed, the active build is refused as by
 // Remove.
 func (d *Dir) RemoveBuild(ref Ref, inUse func(ref Ref, last bool) []string) (uses []string, removedActive bool, err error) {
-	return d.remove(ref, inUse, true)
+	res, err := d.RemoveBuildResult(ref, inUse)
+	return res.Uses, res.DroppedActive, err
 }
 
-func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (uses []string, removedActive bool, err error) {
+// RemoveResult is what a removal did: the uses that refused it, whether
+// it dropped the engine's active choice, and whether the engine left the
+// store (EngineRemoved: the build was the engine's last listed build and
+// no folder of the engine is left; read under the store's import lock, so
+// an import of the engine or a broken folder's removal running at the
+// same time cannot change the answer).
+type RemoveResult struct {
+	Uses          []string
+	DroppedActive bool
+	EngineRemoved bool
+}
+
+// RemoveBuildResult is RemoveBuild with the whole result.
+func (d *Dir) RemoveBuildResult(ref Ref, inUse func(ref Ref, last bool) []string) (RemoveResult, error) {
+	var res RemoveResult
+	var err error
+	res.Uses, res.DroppedActive, res.EngineRemoved, err = d.remove(ref, inUse, true)
+	return res, err
+}
+
+func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (uses []string, removedActive, engineGone bool, err error) {
 	if d.root == "" {
-		return nil, false, ErrNoRoot
+		return nil, false, false, ErrNoRoot
 	}
 	if !ValidName(ref.Engine) || !ValidName(ref.Build) {
-		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
+		return nil, false, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	d.importMu.Lock()
 	defer d.importMu.Unlock()
 	final := d.pkgRoot(ref)
 	if fi, err := os.Lstat(final); err != nil || !fi.IsDir() {
 		if _, listed := d.Get(ref); listed {
-			return nil, false, fmt.Errorf("%w: %s is listed but its folder is missing", ErrStoreChanged, ref)
+			return nil, false, false, fmt.Errorf("%w: %s is listed but its folder is missing", ErrStoreChanged, ref)
 		}
-		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
+		return nil, false, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	pkg, loaded, named := d.loadedAndNamed(ref)
 	// a folder that failed its check is not listed and changes nothing an
@@ -479,23 +501,23 @@ func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (u
 		if inUse != nil {
 			uses = inUse(ref, last)
 		}
-		return uses, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
+		return uses, false, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
 	}
 	if inUse != nil {
 		if uses = inUse(ref, last); len(uses) > 0 {
-			return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
+			return uses, false, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 		}
 	}
 	if loaded {
 		// under d.mu: an activation since the check above refuses the
 		// removal; once unlisted, the build cannot be activated
 		if err := d.unlistUnlessActive(ref, lastOK); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if inUse != nil {
 			if uses = inUse(ref, last); len(uses) > 0 {
 				d.put(pkg)
-				return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
+				return uses, false, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 			}
 		}
 	}
@@ -505,21 +527,21 @@ func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (u
 		if loaded {
 			d.put(pkg)
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
 	aside, err := d.trashName()
 	if err != nil {
 		if loaded {
 			d.put(pkg)
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer d.dropStage(aside)
 	if err := os.Rename(final, aside); err != nil {
 		if loaded {
 			d.put(pkg)
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
 	d.removeStamp(ref)
 	d.forgetStamps(final)
@@ -527,10 +549,27 @@ func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (u
 	removedActive, werr := d.forgetRemoved(ref)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))
+	// still under importMu: no import of the engine can land meanwhile
+	engineGone = last && !d.engineFoldersLeft(ref.Engine)
 	if werr != nil {
-		return nil, removedActive, fmt.Errorf("%w: %s: %v", ErrActiveNotSaved, ref, werr)
+		return nil, removedActive, engineGone, fmt.Errorf("%w: %s: %v", ErrActiveNotSaved, ref, werr)
 	}
-	return nil, removedActive, nil
+	return nil, removedActive, engineGone, nil
+}
+
+// engineFoldersLeft reports whether engine's folder in the store holds a
+// folder (a build, listed or not); a stray file there is not a build.
+func (d *Dir) engineFoldersLeft(engine string) bool {
+	es, err := os.ReadDir(filepath.Join(d.root, engine))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist) // unreadable: say it may be there
+	}
+	for _, e := range es {
+		if e.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {

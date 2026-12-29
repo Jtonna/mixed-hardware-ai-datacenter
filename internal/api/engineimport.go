@@ -128,8 +128,7 @@ func (s *Server) engineWriteRoutes(m *http.ServeMux) {
 type engineManager interface {
 	ImportArchive(ctx context.Context, r io.Reader, o enginestore.ImportOptions) (enginestore.ImportResult, error)
 	Rescan() []enginestore.Problem
-	RemoveBuild(ref enginestore.Ref, inUse func(ref enginestore.Ref, last bool) []string) ([]string, bool, error)
-	EngineOnDisk(engine string) bool
+	RemoveBuildResult(ref enginestore.Ref, inUse func(ref enginestore.Ref, last bool) []string) (enginestore.RemoveResult, error)
 }
 
 func (s *Server) engineImportState() string {
@@ -357,7 +356,7 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	var rev int64
 	asked := 0
 	var detail []engineUse // the answer the removal acted on, as uses_detail
-	uses, droppedActive, err := mgr.RemoveBuild(ref, func(ref enginestore.Ref, last bool) []string {
+	res, err := mgr.RemoveBuildResult(ref, func(ref enginestore.Ref, last bool) []string {
 		asked++
 		out, passing := s.engineUses(r.Context(), ref)
 		retry = passing // the answer the removal acts on
@@ -389,6 +388,7 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		detail = append(detail, cfgUses...)
 		return useMessages(detail)
 	})
+	uses, droppedActive := res.Uses, res.DroppedActive
 	// The removal is done but .active.json still names the build (a disk
 	// error): the store treats that as no active build and the next write
 	// cleans it; the answer, the audit and the log say so.
@@ -431,7 +431,9 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	// The engine's last listed build: the engine is gone from the store
 	// unless a folder of it that failed its check is still on disk (listed
 	// nowhere, resolved by nothing; engine list shows it under problems).
-	engineRemoved := wasLast && !mgr.EngineOnDisk(ref.Engine)
+	// Read by the store under its import lock (RemoveResult), so an import
+	// of the engine right after cannot make it false.
+	engineRemoved := res.EngineRemoved
 	after := map[string]any{"removed": true, "dropped_active": droppedActive}
 	if wasLast {
 		after["last_build"] = true

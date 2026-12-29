@@ -371,3 +371,44 @@ func TestOpen_AStoreLeftByACrashedRemoval(t *testing.T) {
 		t.Fatalf("beta after a reopen: %v %v", a, ok)
 	}
 }
+
+// Release review S2: whether the engine left the store is read under the
+// import lock. An import of the engine that waits on the lock while the
+// last build goes lands after the answer, so the answer stays "removed";
+// a stray file in the engine's folder is not a build.
+func TestRemoveBuildResult_EngineRemovedUnderTheLock(t *testing.T) {
+	d := Open(t.TempDir())
+	ref, err := d.Import(programPkg(t, "alpha", "b1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := programPkg(t, "alpha", "b2")
+	var wg sync.WaitGroup
+	asked := 0
+	res, err := d.RemoveBuildResult(ref, func(Ref, bool) []string {
+		if asked++; asked == 2 { // after the unlisting, under the lock
+			wg.Add(1)
+			go func() { defer wg.Done(); d.Import(next) }()
+		}
+		return nil
+	})
+	wg.Wait() // the import has landed
+	if err != nil || !res.EngineRemoved || !res.DroppedActive {
+		t.Fatalf("RemoveBuildResult: %+v %v, want the engine removed", res, err)
+	}
+	if !d.EngineOnDisk("alpha") {
+		t.Fatal("the import after the removal did not land")
+	}
+
+	// a stray file in the engine's folder
+	d2 := Open(t.TempDir())
+	ref, err = d2.Import(programPkg(t, "beta", "b1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(d2.root, "beta", "NOTES.txt"), []byte("x"), 0o644)
+	res, err = d2.RemoveBuildResult(ref, func(Ref, bool) []string { return nil })
+	if err != nil || !res.EngineRemoved {
+		t.Fatalf("beside a stray file: %+v %v", res, err)
+	}
+}

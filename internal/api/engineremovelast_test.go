@@ -699,3 +699,21 @@ func TestEngineDelete_ALocalAllowlistEntryKeepsTheBuild(t *testing.T) {
 		}
 	}
 }
+
+// Release review S2: engine_removed is what the store read under its lock:
+// a stray file in the engine's folder (not a build) does not make it false.
+func TestEngineDelete_LastBuildBesideAStrayFile(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	os.WriteFile(filepath.Join(d.Root(), "gamma", "NOTES.txt"), []byte("x"), 0o644)
+	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 || m["engine_removed"] != true || m["last_build"] != true {
+		t.Fatalf("delete beside a stray file: %d %v", st, m)
+	}
+}

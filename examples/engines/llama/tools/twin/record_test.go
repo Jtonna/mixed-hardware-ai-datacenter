@@ -54,7 +54,7 @@ func compareAndRecord(t *testing.T, url string, a, b *Capture) (Record, CompareO
 	}
 	writeJSON(t, fa, a)
 	writeJSON(t, fb, b)
-	_, out, _ := tool(t, "compare", "--a", fa, "--b", fb)
+	_, out, _ := tool(t, "compare", "--api", url, "--a", fa, "--b", fb)
 	co := decode[CompareOut](t, out)
 	if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestRecordRefusesAnotherCompare(t *testing.T) {
 	unchecked.Checked = false
 	sameAsA := file("a-copy.cap", nodeCapture("alpha", host))
 	record := func(fa, fb string, edit func(cmp string)) (int, string) {
-		_, out, _ := tool(t, "compare", "--a", fa, "--b", fb)
+		_, out, _ := tool(t, "compare", "--api", url, "--a", fa, "--b", fb)
 		cmp := filepath.Join(t.TempDir(), "cmp.json")
 		if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
 			t.Fatal(err)

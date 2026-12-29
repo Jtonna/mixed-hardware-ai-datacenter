@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -134,6 +135,76 @@ func TestMakeStoresWhatForTwinWrites(t *testing.T) {
 			if fmt.Sprint(e.Value) != fmt.Sprint(settings[e.Key]) {
 				t.Errorf("%s: %s = %v, the setting is %v", name, e.Key, e.Value, settings[e.Key])
 			}
+		}
+	}
+}
+
+// S3: compare and record check the twin's table against the settings now,
+// not only as of the capture. The captures here were made while the twin
+// ran on the settings; then a setting changes, on the cluster or in
+// engine_settings.llama, in either direction.
+func TestCompareAndRecordCheckTheSettingsNow(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		cluster int
+		edit    func(f *fakeAPI)
+	}{
+		{"the cluster's reserve turned off", 8, func(f *fakeAPI) { f.settings["fill_reserve_kib_per_token"] = 0 }},
+		{"the cluster's reserve turned on", 0, func(f *fakeAPI) { f.settings["fill_reserve_kib_per_token"] = 8 }},
+		{"the engine's reserve 0 laid over 8", 8, func(f *fakeAPI) {
+			f.engineSettings = map[string]map[string]any{"llama": {"fill_reserve_kib_per_token": 0}}
+		}},
+		{"the engine's reserve 8 laid over 0", 0, func(f *fakeAPI) {
+			f.engineSettings = map[string]map[string]any{"llama": {"fill_reserve_kib_per_token": 8}}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := fleet(t)
+			f.settings["fill_reserve_kib_per_token"] = c.cluster
+			m := measured(t, url, "")
+			if code, r, errs := m.record(t, url); code != 0 || !r.Pass {
+				t.Fatalf("as made: exit %d, pass %v: %s", code, r.Pass, errs)
+			}
+			c.edit(f)
+			f.revision++
+			code, out, errs := tool(t, "compare", "--api", url, "--a", filepath.Join(m.dir, "a.cap"), "--b", filepath.Join(m.dir, "b.cap"))
+			if res := decode[CompareOut](t, out); code != 1 || res.Result != "differ" || !strings.Contains(strings.Join(res.Differences, "; "), "alpha--script: CL fill_reserve_kib_per_token now: ") {
+				t.Fatalf("compare: exit %d %+v %s", code, res, errs)
+			}
+			// with every input made before the change, and with the plan alone
+			code, _, errs = m.record(t, url)
+			if code != 1 || !strings.Contains(errs, "alpha--script does not run on the settings now") {
+				t.Fatalf("record: exit %d %s", code, errs)
+			}
+			code, _, errs = tool(t, "record", "--api", url, "--file", filepath.Join(m.dir, "p.jsonl"), "--profile", "alpha", "--plan", m.plan)
+			if code != 1 || !strings.Contains(errs, "alpha--script does not run on the settings now") {
+				t.Fatalf("record of the plan: exit %d %s", code, errs)
+			}
+		})
+	}
+}
+
+// S3: a twin's capture that carries no check (made by an older tool) is a
+// difference in compare, whatever its source; P's capture (kind llama)
+// carries none and needs none.
+func TestCompareFailsOnATwinCaptureWithoutACheck(t *testing.T) {
+	_, url := fleet(t)
+	m := measured(t, url, "")
+	ca, cb := filepath.Join(m.dir, "a.cap"), filepath.Join(m.dir, "b.cap")
+	old, err := readCapture(cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.CL = nil
+	node := *old
+	node.Kind = "node"
+	for name, x := range map[string]*Capture{"from the status": old, "from the nodes": &node} {
+		file := filepath.Join(m.dir, "old.cap")
+		writeJSON(t, file, x)
+		code, out, _ := tool(t, "compare", "--api", url, "--a", ca, "--b", file)
+		res := decode[CompareOut](t, out)
+		if code != 1 || res.Result != "differ" || len(res.Differences) != 1 || !strings.Contains(res.Differences[0], "alpha--script: the capture carries no check of its CL table") {
+			t.Errorf("%s: exit %d %+v", name, code, res)
 		}
 	}
 }

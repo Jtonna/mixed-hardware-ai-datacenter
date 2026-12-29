@@ -71,9 +71,13 @@ follows it and the twin does not. So these fail parity while the twin's
 effective table is not the settings now:
 - `twin plan`, which also covers swap's recheck and the drift check after
   the swap;
-- `twin compare` on a twin captured since the change (a capture records
-  the check);
-- `record`, which refuses a twin capture that carries no check.
+- `twin compare`, on both counts: the check each capture of a twin
+  records when it is made, and the same check made again now. It reads the
+  configuration for that, so give it `--api` and the key like the other
+  commands. A capture of a twin without a check (made by an older tool) is
+  a difference: capture it again;
+- `record`, which makes the check now too and refuses, whatever its input
+  files say.
 
 Make the twin again after a settings change.
 

@@ -52,7 +52,8 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            write P's roles as capture-proc.sh read them on each node (argv,
            environment, program and library sha256) to F, checked against
            the status when P is loaded
-  compare  --a F --b F          compare two captures (port, key file, program folder allowed)
+  compare  --a F --b F          compare two captures (port, key file, program folder allowed),
+                                and a twin's CL table with the settings now
   ask      --profile P --seed N --prompt-file F [--max-tokens N] [--load --apply]
            one seeded request (sent twice), output hash, token counts, tok/s
   record   --file F --profile P [--plan F] [--compare F] [--ask-a F --ask-b F --prompt-file F]
@@ -327,6 +328,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		res := compareCaptures(ca, cb)
 		if err := res.compareSides(a, b); err != nil {
+			return fail(stderr, cmd, err)
+		}
+		if err := clCompareNow(ctx, c, ca, cb, &res); err != nil {
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, res)

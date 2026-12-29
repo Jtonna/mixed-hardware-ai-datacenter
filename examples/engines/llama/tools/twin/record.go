@@ -61,7 +61,7 @@ type RecordIn struct {
 // a measurement of an earlier body is refused, so a swap never puts the
 // twin of an old P in place of an edited one.
 func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Record, error) {
-	ex, err := c.Export(ctx)
+	ex, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +104,10 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if !found {
 			return nil, fmt.Errorf("%s has no plan comparison of %s", in.PlanFile, in.Profile)
 		}
+	}
+	// whatever was measured, the twin must run on the settings now
+	if d := clCheckOf(ex, in.Profile+TwinSuffix).differences(" now"); len(d) > 0 {
+		return nil, fmt.Errorf("refused: %s%s does not run on the settings now: %s: make the twin again and measure it", in.Profile, TwinSuffix, strings.Join(d, "; "))
 	}
 	if in.CompareFile != "" {
 		var co CompareOut

@@ -261,7 +261,7 @@ func TestCaptureAndCompare(t *testing.T) {
 	}
 
 	// equal argv, env not exposed: incomplete (exit 3), never "equal"
-	code, out, _ := tool(t, "compare", "--a", ca, "--b", cb)
+	code, out, _ := tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
 	res := decode[CompareOut](t, out)
 	if code != 3 || res.Result != "incomplete" || res.Argv != "equal" || res.Env != "not exposed" || len(res.Allowed) != 2 {
 		t.Fatalf("exit %d: %+v", code, res)
@@ -273,7 +273,7 @@ func TestCaptureAndCompare(t *testing.T) {
 	if err := os.WriteFile(cb, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = tool(t, "compare", "--a", ca, "--b", cb)
+	code, out, _ = tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
 	if res = decode[CompareOut](t, out); code != 1 || res.Argv != "differ" || len(res.Differences) != 1 {
 		t.Fatalf("exit %d: %+v", code, res)
 	}
@@ -389,7 +389,7 @@ func proven(t *testing.T, f *fakeAPI, url string, operator ...string) string {
 	ca, cb := filepath.Join(dir, "a.cap"), filepath.Join(dir, "b.cap")
 	write("ca.json", "capture", "--api", url, "--profile", "alpha", "--out", ca, "--load", "--apply")
 	write("cb.json", "capture", "--api", url, "--profile", "alpha--script", "--out", cb, "--load", "--apply")
-	cmp := write("cmp.json", "compare", "--a", ca, "--b", cb)
+	cmp := write("cmp.json", "compare", "--api", url, "--a", ca, "--b", cb)
 	prompt := filepath.Join(dir, "p.txt")
 	_ = os.WriteFile(prompt, []byte("hello"), 0o644)
 	askA := write("ask-a.json", "ask", "--api", url, "--profile", "alpha", "--seed", "42", "--prompt-file", prompt, "--load", "--apply")

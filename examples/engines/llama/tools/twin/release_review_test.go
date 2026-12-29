@@ -40,7 +40,7 @@ func measured(t *testing.T, url string, maxTokens string) measuredFiles {
 	ca, cb := filepath.Join(m.dir, "a.cap"), filepath.Join(m.dir, "b.cap")
 	write("ca.json", "capture", "--api", url, "--profile", "alpha", "--out", ca, "--load", "--apply")
 	write("cb.json", "capture", "--api", url, "--profile", "alpha--script", "--out", cb, "--load", "--apply")
-	m.cmp = write("cmp.json", "compare", "--a", ca, "--b", cb)
+	m.cmp = write("cmp.json", "compare", "--api", url, "--a", ca, "--b", cb)
 	m.prompt = filepath.Join(m.dir, "p.txt")
 	_ = os.WriteFile(m.prompt, []byte("In three sentences, explain why the sky is blue."), 0o644)
 	ask := []string{"--seed", "42", "--prompt-file", m.prompt, "--load", "--apply"}
@@ -158,7 +158,7 @@ func TestRecordComparesTheCapturesItself(t *testing.T) {
 			t.Fatal(errs)
 		}
 	}
-	_, out, _ := tool(t, "compare", "--a", ca, "--b", cb)
+	_, out, _ := tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
 	co := decode[CompareOut](t, out)
 	if co.Argv != "differ" {
 		t.Fatalf("the captures should differ: %+v", co)

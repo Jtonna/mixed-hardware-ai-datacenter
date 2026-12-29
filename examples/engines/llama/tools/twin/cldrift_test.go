@@ -93,16 +93,19 @@ func TestCompareFailsOnATwinCapturedAfterASettingChanged(t *testing.T) {
 	if code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha--script", "--out", cc); code != 0 {
 		t.Fatal(errs)
 	}
+	// the setting back: now nothing drifts, and only what the captures
+	// recorded can tell them apart
+	f.settings["worker_model_dir"] = true
 	a, _ := readCapture(ca)
 	b, _ := readCapture(cb)
 	if a.CL != nil || b.CL == nil || len(b.CL.Drift) != 0 {
 		t.Fatalf("checks: P %+v, the twin %+v", a.CL, b.CL)
 	}
-	code, out, _ := tool(t, "compare", "--a", ca, "--b", cb)
+	code, out, _ := tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
 	if res := decode[CompareOut](t, out); code != 3 || res.Result != "incomplete" || !res.B.CLChecked || res.A.CLChecked {
 		t.Fatalf("as made: exit %d %+v", code, res)
 	}
-	code, out, _ = tool(t, "compare", "--a", ca, "--b", cc)
+	code, out, _ = tool(t, "compare", "--api", url, "--a", ca, "--b", cc)
 	res := decode[CompareOut](t, out)
 	if code != 1 || res.Result != "differ" || !strings.Contains(strings.Join(res.Differences, "; "), "alpha--script: CL worker_model_dir: changed since make (settings false, twin true") {
 		t.Fatalf("after the change: exit %d %+v", code, res.Differences)

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
@@ -11,7 +13,8 @@ import (
 // A twin's CL table is the settings as they were at make time: the Go
 // path follows a setting changed since, the twin does not. twin plan (and
 // so swap's recheck) and twin compare fail parity while a twin's table is
-// not the settings now (release review, wave 1 addendum, item 4).
+// not the settings now, and record refuses (release review, wave 1
+// addendum, item 4).
 
 // clDriftOf is how the table the script profile body runs on (its CL
 // table with engine_settings.llama, engine, laid over it) differs from the
@@ -46,42 +49,86 @@ type CLCheck struct {
 	Error    string         `json:"error,omitempty"`
 }
 
-// clCheckNow checks profile's CL table against the settings now; nil when
+// clCheckOf checks profile's CL table against the settings of cfg; nil when
 // profile is not kind script.
-func clCheckNow(ctx context.Context, c *Client, profile string) (*CLCheck, error) {
-	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
-	if err != nil {
-		return nil, err
-	}
-	ex, settings := cfg.Export, cfg.Settings
-	body, ok := ex.Profiles[profile]
+func clCheckOf(cfg *Config, profile string) *CLCheck {
+	body, ok := cfg.Profiles[profile]
 	if !ok || kindOf(body) != "script" {
-		return nil, nil
+		return nil
 	}
-	chk := &CLCheck{Revision: ex.Revision, Drift: []cltable.Diff{}}
-	d, err := clDriftOf(body, settings, cfg.EngineSettings)
+	chk := &CLCheck{Revision: cfg.Revision, Drift: []cltable.Diff{}}
+	d, err := clDriftOf(body, cfg.Settings, cfg.EngineSettings)
 	if err != nil {
 		chk.Error = err.Error()
 	} else {
 		chk.Drift = d
 	}
-	return chk, nil
+	return chk
 }
+
+// clCheckNow is clCheckOf on the configuration now.
+func clCheckNow(ctx context.Context, c *Client, profile string) (*CLCheck, error) {
+	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
+	if err != nil {
+		return nil, err
+	}
+	return clCheckOf(cfg, profile), nil
+}
+
+// differences says how the check failed, nil when it did not (or there is
+// none: a kind: llama profile). when is "" for a capture's own check, "
+// now" for one made now.
+func (k *CLCheck) differences(when string) []string {
+	if k == nil {
+		return nil
+	}
+	var out []string
+	if k.Error != "" {
+		out = append(out, fmt.Sprintf("CL table%s not readable: %s", when, k.Error))
+	}
+	for _, d := range k.Drift {
+		out = append(out, fmt.Sprintf("CL %s%s: %s (settings %v, twin %v, revision %d)", d.Key, when, d.Why, d.Settings, d.Twin, k.Revision))
+	}
+	return out
+}
+
+const noCLCheck = "the capture carries no check of its CL table against the settings (made by an older twin tool?): capture it again"
 
 // clCompare adds to a comparison the CL table checks of its captures: a
 // script profile whose table was not the settings when it was captured,
-// or could not be read, differs. (record also refuses a twin capture that
-// carries no check: compareOfTwin.)
+// could not be read, or was not checked, differs. A node capture names no
+// kind, so there a twin is known by its name; clCompareNow knows the kind.
 func clCompare(a, b *Capture, diff func(string, ...any)) {
 	for _, x := range []*Capture{a, b} {
-		if x.CL == nil {
-			continue
+		if x.CL == nil && (x.Kind == "script" || strings.HasSuffix(x.Profile, TwinSuffix)) {
+			diff("%s: %s", x.Profile, noCLCheck)
 		}
-		if x.CL.Error != "" {
-			diff("%s: CL table not readable: %s", x.Profile, x.CL.Error)
-		}
-		for _, d := range x.CL.Drift {
-			diff("%s: CL %s: %s (settings %v, twin %v, revision %d)", x.Profile, d.Key, d.Why, d.Settings, d.Twin, x.CL.Revision)
+		for _, d := range x.CL.differences("") {
+			diff("%s: %s", x.Profile, d)
 		}
 	}
+}
+
+// clCompareNow adds to a comparison the same check made now: a setting may
+// have changed since the captures, and the comparison is of the twin that
+// would be swapped in now.
+func clCompareNow(ctx context.Context, c *Client, a, b *Capture, out *CompareOut) error {
+	cfg, err := c.ConfigNow(ctx)
+	if err != nil {
+		return err
+	}
+	for _, x := range []*Capture{a, b} {
+		if _, ok := cfg.Profiles[x.Profile]; !ok {
+			return fmt.Errorf("no profile %q now: compare checks a twin's CL table against the settings now, so it needs both profiles as captured", x.Profile)
+		}
+		chk := clCheckOf(cfg, x.Profile)
+		if says := x.Profile + ": " + noCLCheck; chk != nil && x.CL == nil && !slices.Contains(out.Differences, says) {
+			out.Differences = append(out.Differences, says)
+		}
+		for _, d := range chk.differences(" now") {
+			out.Differences = append(out.Differences, x.Profile+": "+d)
+		}
+	}
+	out.settle()
+	return nil
 }

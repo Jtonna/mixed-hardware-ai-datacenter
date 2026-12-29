@@ -663,15 +663,20 @@ func compareCaptures(a, b *Capture) CompareOut {
 			out.NotExposed = append(out.NotExposed, g)
 		}
 	}
-	switch {
-	case len(out.Differences) > 0:
-		out.Result = "differ"
-	case len(out.NotExposed) > 0 || out.Env != "equal" || out.Programs != "equal":
-		out.Result = "incomplete"
-	default:
-		out.Result = "equal"
-	}
+	out.settle()
 	return out
+}
+
+// settle sets Result from the parts compared.
+func (o *CompareOut) settle() {
+	switch {
+	case len(o.Differences) > 0:
+		o.Result = "differ"
+	case len(o.NotExposed) > 0 || o.Env != "equal" || o.Programs != "equal":
+		o.Result = "incomplete"
+	default:
+		o.Result = "equal"
+	}
 }
 
 func unionKeys(a, b map[string]string) []string {

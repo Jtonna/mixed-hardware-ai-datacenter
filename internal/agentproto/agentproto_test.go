@@ -79,7 +79,7 @@ func TestReleaseInfoStarterLayout(t *testing.T) {
 
 func TestRefusalStatuses(t *testing.T) {
 	want := map[string]int{"busy": 409, "paused": 409, "release_mismatch": 409, "model_source_unreachable": 503,
-		"model_not_found": 404, "low_memory": 507, "worker_unreachable": 502, "port_in_use": 409}
+		"model_not_found": 404, "model_file_slow": 503, "low_memory": 507, "worker_unreachable": 502, "port_in_use": 409}
 	for k, v := range want {
 		if LaunchRefusalStatus[k] != v {
 			t.Errorf("%s: %d", k, LaunchRefusalStatus[k])

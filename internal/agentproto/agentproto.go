@@ -172,7 +172,7 @@ var LaunchRefusalStatus = map[string]int{
 	ReasonReleaseMismatch:        409,
 	ReasonModelSourceUnreachable: 503,
 	ReasonModelNotFound:          404,
-	ReasonModelFileSlow:          409,
+	ReasonModelFileSlow:          503,
 	ReasonLowMemory:              507,
 	ReasonWorkerUnreachable:      502,
 	ReasonPortInUse:              409,

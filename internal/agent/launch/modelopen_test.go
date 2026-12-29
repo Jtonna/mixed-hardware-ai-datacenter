@@ -98,7 +98,7 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 		if d := time.Since(t0); d < time.Second || d > 3*time.Second {
 			t.Fatalf("launch %d answered after %v", i, d)
 		}
-		checkRef(t, ref, 409, agentproto.ReasonModelFileSlow)
+		checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
 		if !strings.Contains(ref.Body.Message, "m.gguf") || !strings.Contains(ref.Body.Message, "model file slow to open") {
 			t.Fatalf("message %q", ref.Body.Message)
 		}
@@ -182,7 +182,7 @@ func TestModelFilesShareTheLimit(t *testing.T) {
 	req.Generic.Files = []string{"a.gguf", "b.gguf"}
 	t0 := time.Now()
 	_, ref := g.m.Start(context.Background(), req)
-	checkRef(t, ref, 409, agentproto.ReasonModelFileSlow)
+	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
 	if d := time.Since(t0); d > 1800*time.Millisecond {
 		t.Fatalf("answered after %v: the limit is the launch's total", d)
 	}
@@ -217,7 +217,7 @@ func TestModelFileLimitRunsFromTheStart(t *testing.T) {
 	req := engineReq("g1")
 	req.Generic.Files = []string{"a.gguf", "b.gguf"}
 	_, ref := g.m.Start(context.Background(), req)
-	checkRef(t, ref, 409, agentproto.ReasonModelFileSlow)
+	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
 	if !strings.HasPrefix(ref.Body.Message, "b.gguf: ") {
 		t.Fatalf("message %q names only the late file", ref.Body.Message)
 	}

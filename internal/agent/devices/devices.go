@@ -44,6 +44,10 @@ const (
 // machine has no supported GPU.
 var ErrNoDevices = errors.New("llama-server lists no GPU device: the agent must run as root or in the render and video groups (or this machine has no supported GPU)")
 
+// ErrDevicesTimeout: llama-server --list-devices did not finish within the
+// read's timeout (it was killed).
+var ErrDevicesTimeout = errors.New("timed out")
+
 var deviceLineRE = regexp.MustCompile(`^\s*([A-Za-z][A-Za-z_]*?)(\d+)\s*:\s*(.*?)\s*\(\s*(\d+)\s*MiB\s*,\s*(\d+)\s*MiB\s+free\s*\)\s*$`)
 
 // Parsed is one device line.
@@ -179,6 +183,9 @@ func Read(ctx context.Context, run Runner, llamaPath string, env []string, gpus 
 	_, found := listBody(string(out))
 	devs := Parse(string(out))
 	if !found {
+		if ctx.Err() == nil && errors.Is(c.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%s --list-devices did not finish in %s: %w", llamaPath, timeout, ErrDevicesTimeout)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s --list-devices: %w", llamaPath, err)
 		}

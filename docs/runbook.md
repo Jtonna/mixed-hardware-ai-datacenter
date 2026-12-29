@@ -54,7 +54,7 @@ sudo mkdir -p /opt/potluck /srv/potluck
 cp deploy/docker-compose.yml deploy/seed-config.yaml deploy/share-nfs.conf /opt/potluck/
 ```
 
-Create `/opt/potluck/.env` with `POTLUCK_SHARE_BIND` (the host's address on the pool network) and `POTLUCK_SHARE_NET` (that network). Add `POTLUCK_ROOT=/path` to keep the data elsewhere, and `POTLUCK_MEM_LIMIT` (default `8g`) to change the scheduler container's memory limit: raise it when the scheduler machine hosts model layers in RAM. Set the model folder in the `models` volume of the compose file. Then check the file: `cd /opt/potluck && docker compose config -q` prints nothing when it is valid.
+Create `/opt/potluck/.env` with `POTLUCK_SHARE_BIND` (the host's address on the pool network) and `POTLUCK_SHARE_NET` (that network). Add `POTLUCK_ROOT=/path` to keep the data elsewhere, and `POTLUCK_MEM_LIMIT` (default `8g`) to change the scheduler container's memory limit: raise it when the scheduler machine hosts model layers in RAM. The compose file runs the scheduler with `security_opt: [no-new-privileges:true]`; roles on the scheduler's machine are configured by `LLM_SCHEDULER_LOCAL_ENGINES`, `LLM_SCHEDULER_LOCAL_UID`/`_GID` and `LLM_SCHEDULER_LOCAL_PLATFORM`, all optional and off by default ([script profiles](script-profiles.md#roles-on-the-schedulers-machine)). Set the model folder in the `models` volume of the compose file. Then check the file: `cd /opt/potluck && docker compose config -q` prints nothing when it is valid.
 
 ### First install and import
 

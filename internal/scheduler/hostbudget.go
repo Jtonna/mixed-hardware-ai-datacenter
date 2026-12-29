@@ -33,6 +33,18 @@ import (
 //     gone from MemAvailable already: Options.ProcMemory; the full maximum,
 //     "conservative", when that cannot be read) plus this one's maximum.
 //
+// Script roles there (R4, locallaunch.go) are held to the same budget: a
+// loaded instance whose serving role runs on the scheduler's machine
+// counts its role's ram_mib minus what its process already has resident
+// (RssAnon, Options.ProcMemory, at most ram_mib; the full ram_mib when not
+// read), and a new one fits when that sum plus its own ram_mib is within
+// the budget. Kind llama loads count those roles too, and the roles count
+// the llama terms: one sum for the machine,
+//
+//	sum(llama: TermMiB - taken) + sum(roles: ram_mib - rss) + this <= budget
+//
+// which is today's rule exactly while no script role runs there.
+//
 // When a new load does not fit, the consoles' rule: idle models hosted
 // there are unloaded first (longest idle first), then it waits, and the
 // plan says plainly it will not start until memory frees or the profile's
@@ -77,7 +89,7 @@ func (evLocalMem) isEvent() {}
 func (c *schedCore) localMemRead(e evLocalMem) {
 	for iid, mib := range e.procs {
 		in := c.instByIID(iid)
-		if in == nil || !serverHosted(in.prof, in.placement) {
+		if in == nil || !localHosted(in) {
 			continue
 		}
 		if !in.anonBaseSet { // the first reading after ready: what it took to load
@@ -98,10 +110,15 @@ func (c *schedCore) localMemRead(e evLocalMem) {
 
 // takenOf is what in's host process has taken for conversation memory
 // since it was ready (its anonymous memory now minus its first reading);
-// ok is false when that is not read or the reading is stale.
+// ok is false when that is not read or the reading is stale. A script
+// role's process has taken all it has resident (its ram_mib is all of its
+// need, not a growth term).
 func (c *schedCore) takenOf(in *inst) (int, bool) {
 	if !in.anonBaseSet || c.now.Sub(in.anonAt) > localMemStale {
 		return 0, false
+	}
+	if in.script != nil {
+		return max(in.anonNow, 0), true
 	}
 	return max(in.anonNow-in.anonBase, 0), true
 }
@@ -157,6 +174,29 @@ func serverHosted(p *core.Profile, pl core.Placement) bool {
 	return p != nil && p.Kind == core.KindLlama && hostOf(p, pl) == ""
 }
 
+// localHosted: in has a process on the scheduler's machine that its memory
+// budget counts: a kind llama host there, or a script role (R4).
+func localHosted(in *inst) bool {
+	return serverHosted(in.prof, in.placement) || in.script != nil && in.script.local
+}
+
+// localTerm is what a loaded instance hosted on the scheduler's machine
+// may hold there at most: a llama host's conversation memory, a script
+// role's ram_mib; ok is false when it counts nothing.
+func (c *schedCore) localTerm(in *inst) (int, bool) {
+	if in.script != nil {
+		if !in.script.local || in.script.role.Needs.RAMMiB <= 0 {
+			return 0, false
+		}
+		return int(in.script.role.Needs.RAMMiB), true
+	}
+	t, ok := c.hostMemoryOf(in.prof, false)
+	if !ok || !t.Counted || t.TermMiB() <= 0 {
+		return 0, false
+	}
+	return t.TermMiB(), true
+}
+
 // serverHostRoom is the budget of the scheduler's machine for p, with the
 // instances in gone left out (victims already chosen); ok is false when the
 // rule does not apply (p not counted: countsHost, a console host, a command
@@ -170,21 +210,27 @@ func (c *schedCore) serverHostRoom(p *core.Profile, gone []string) (HostRoom, bo
 	if !ok {
 		return HostRoom{}, false
 	}
-	r := HostRoom{Machine: c.serverName(), ThisMiB: hm.TermMiB(), FloorMiB: max(c.cfg.Defaults.WatchdogFloorMiB, 0)}
+	return c.localRoom(p.Name, hm.TermMiB(), gone), true
+}
+
+// localRoom is the scheduler machine's budget for a load named name that
+// may hold up to this MiB there, with the instances in gone left out.
+func (c *schedCore) localRoom(name string, this int, gone []string) HostRoom {
+	r := HostRoom{Machine: c.serverName(), ThisMiB: this, FloorMiB: max(c.cfg.Defaults.WatchdogFloorMiB, 0)}
 	for _, n := range c.raw {
 		if n.Local {
 			r.HeadroomMiB = max(r.HeadroomMiB, n.HeadroomMiB)
 		}
 	}
 	for _, in := range c.sortedInsts() {
-		if in.prof.Name == p.Name || slices.Contains(gone, in.prof.Name) || !serverHosted(in.prof, in.placement) {
+		if in.prof.Name == name || slices.Contains(gone, in.prof.Name) || !localHosted(in) {
 			continue
 		}
-		t, ok := c.hostMemoryOf(in.prof, false)
-		if !ok || !t.Counted || t.TermMiB() <= 0 {
+		term, ok := c.localTerm(in)
+		if !ok {
 			continue
 		}
-		h := HeldTerm{Profile: in.prof.Name, MaxMiB: t.TermMiB(), MiB: t.TermMiB(), Idle: in.state == stReady && in.inFlight == 0}
+		h := HeldTerm{Profile: in.prof.Name, MaxMiB: term, MiB: term, Idle: in.state == stReady && in.inFlight == 0}
 		if tk, ok := c.takenOf(in); ok {
 			h.Measured, h.TakenMiB = true, min(tk, h.MaxMiB)
 			h.MiB = h.MaxMiB - h.TakenMiB
@@ -207,10 +253,10 @@ func (c *schedCore) serverHostRoom(p *core.Profile, gone []string) (HostRoom, bo
 			why = "no reading yet"
 		}
 		r.Note = fmt.Sprintf("host memory not checked: available memory of %s unknown (%s)", r.Machine, why)
-		return r, true
+		return r
 	case c.now.Sub(lm.at) > localMemStale:
 		r.Note = fmt.Sprintf("host memory not checked: available memory of %s unknown (the last reading is %s old)", r.Machine, c.now.Sub(lm.at).Round(time.Second))
-		return r, true
+		return r
 	}
 	r.Known, r.MemAvailableMiB, r.ReadAt = true, lm.availMiB, lm.at
 	r.BudgetMiB = lm.availMiB - r.FloorMiB - r.HeadroomMiB
@@ -218,7 +264,7 @@ func (c *schedCore) serverHostRoom(p *core.Profile, gone []string) (HostRoom, bo
 	if len(r.Conservative) > 0 {
 		r.Note = fmt.Sprintf("conservative: what the host process of %s has already taken could not be read, so it counts at its full maximum", strings.Join(r.Conservative, ", "))
 	}
-	return r, true
+	return r
 }
 
 // hostVictims are the idle models hosted on the scheduler's machine that
@@ -229,7 +275,7 @@ func (c *schedCore) serverHostRoom(p *core.Profile, gone []string) (HostRoom, bo
 func (c *schedCore) hostVictims(r HostRoom, gone []string, clock time.Duration) []string {
 	var idle []*inst
 	for _, in := range c.sortedInsts() {
-		if slices.Contains(gone, in.prof.Name) || !serverHosted(in.prof, in.placement) || in.inFlight > 0 || !c.evictable(in, clock) || in.victimOf != "" {
+		if slices.Contains(gone, in.prof.Name) || !localHosted(in) || in.inFlight > 0 || !c.evictable(in, clock) || in.victimOf != "" {
 			continue
 		}
 		idle = append(idle, in)

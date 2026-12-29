@@ -596,6 +596,9 @@ type schedCore struct {
 	}
 	// meas is the script measurements (measure.go).
 	meas measureState
+	// local runs script roles on the scheduler's own machine
+	// (Options.Local); nil: none may run there.
+	local *LocalLaunch
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {

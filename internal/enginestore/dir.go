@@ -498,6 +498,22 @@ func (d *Dir) Open(ref Ref, platform, path string) (io.ReadCloser, File, error) 
 	return fh, f, nil
 }
 
+// ProgramPath returns the on-disk path of program file path of ref for
+// platform, verified against its manifest entry as it is opened (Open), and
+// the build's folder for that platform ({engine_dir}). The file is closed
+// again: the caller execs it by path, so the check holds only while the
+// build cannot change, which the store's use rules ensure for a build an
+// instance names (docs/script-profiles.md, "No window between the check
+// and the exec").
+func (d *Dir) ProgramPath(ref Ref, platform, path string) (string, string, error) {
+	fh, f, err := d.Open(ref, platform, path)
+	if err != nil {
+		return "", "", err
+	}
+	fh.Close()
+	return diskPath(d.pkgRoot(ref), "program", platform, f.Path), filepath.Join(d.pkgRoot(ref), platform), nil
+}
+
 func (d *Dir) ToolPath(ref Ref, platform, name string) (string, error) {
 	pkg, ok := d.Get(ref)
 	if !ok {

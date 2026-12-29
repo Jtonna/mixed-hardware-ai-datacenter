@@ -581,3 +581,17 @@ func TestEditedCarrierDoesNotCarry(t *testing.T) {
 		_ = f
 	})
 }
+
+// review N2: the swap refusal for bodies changed after the line names the
+// load proofs the line relied on.
+func TestSwapRefusalOnChangedBodiesNamesTheLoadProof(t *testing.T) {
+	f, url, rec := classFleet(t)
+	if code, r, errs := recordPlanOnly(t, url, rec, member); code != 0 || !r.Pass {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	f.profiles[member+TwinSuffix]["ttl"] = "1h"
+	code, _, errs := tool(t, "swap", "--api", url, "--profiles", member, "--record", rec, "--apply")
+	if code != 1 || !strings.Contains(errs, "changed after the record line") || !strings.Contains(errs, "load proofs: class") || !strings.Contains(errs, "carried by alpha") {
+		t.Fatalf("swap: exit %d: %s", code, errs)
+	}
+}

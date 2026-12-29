@@ -369,7 +369,7 @@ func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[stri
 		}
 		return "", fmt.Errorf("the newest record line of %s does not pass: %s (load proofs: %s)", n, strings.Join(open, ", "), r.loadProofSays())
 	case r.ProfileSHA256 != bodyHash(p) || r.TwinSHA256 != bodyHash(twin):
-		return "", fmt.Errorf("%s or its twin changed after the record line of %s: prove it again", n, r.At)
+		return "", fmt.Errorf("%s or its twin changed after the record line of %s (load proofs: %s): prove it again", n, r.At, r.loadProofSays())
 	}
 	newP, llama := swapped(p, twin)
 	next[n], next[n+LlamaSuffix] = newP, llama

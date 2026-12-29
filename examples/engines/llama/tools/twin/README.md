@@ -254,6 +254,7 @@ their bodies are equal in everything but what may differ:
 | the nodes in order, `host`, `tensor_split` (the split's weights) | what follows from those two: the figures make copies from each member's own Go plan (`device_mib`, `device_mib_N`, `buffers_mib`, `buffers_device_mib` and their `_N`, `ckpt_cell_mib`); plan parity compares the device needs |
 | the script, with its CL table | not settings: the name fields (`aliases`, `display_name`, `description`), `stage`, and `P`'s `needs_mib` |
 | every other option, `ttl`, `stall_timeout`, `ready_timeout_s` | |
+| every other field of `P`'s own body: `extra_args` (less the thinking flags), `parallel`, `kv_quant`, `flash_attn`, `load_timeout`, `ttl`, `stall_timeout`, ... | |
 | every other extra arg, in order: also `-ncmoe` / `--n-cpu-moe` and `--ctx-checkpoints-device`, which change what is placed where, which a load can fail on | |
 
 Only context size and thinking on or off may differ (the owner's waiver).
@@ -261,7 +262,24 @@ They are the two entries of `classMayDiffer` in `class.go`; widening the
 class is one entry there, and only on the release lead's decision. A
 thinking flag with a value of another form is part of the class like any
 other argument. The class key is the sha256 of everything in the
-left-hand column.
+left-hand column, with a format version (`v`: a key of an older tool
+never equals one of this).
+
+**A member's twin is what make makes from its P now.** A member passes on
+its carrier only while a dry `make` of it, on the twin's pin, ready
+timeout and `n_layer`, says `unchanged`: at record and again at swap. So
+its P and twin agree on what may differ (a ctx or thinking flag edited on
+one side only is refused), and its copied figures (`device_mib`, the
+buffers, `ckpt_cell_mib`) are its Go plan's now.
+
+**A class proof is refused** when the class records no `figures_digests`
+or pins no build (twins of an older tool), or its build is not in the
+engine store: then nothing can tell that the build's programs changed.
+
+**The carrier's bodies.** A carrier carries only while its bodies are
+those of its line: before its swap, the same body hashes; after it,
+`P--llama` and `P` still in the line's class. A carrier edited after its
+proof carries nothing.
 
 **Limit: the model's name, not its content, is the identity.** No route
 gives the sha256 of a model file, so a class compares the model by the
@@ -270,6 +288,12 @@ replaced under the same name stays in the class. As evidence, the
 carrier's line keeps every model file its node captures saw mapped, with
 path and size (`model_files`); a profile that names another file is
 another class.
+
+**Limit: machines by node id.** The class names its machines by node id,
+as the profiles force them. A node that keeps its id but changes its GPU,
+driver or memory stays in the class; no route the tool calls gives node
+facts it could bind. Prove a carrier again after a hardware or driver
+change of a class's node.
 
 **Recording a member.** Record a member with its plan comparison only:
 

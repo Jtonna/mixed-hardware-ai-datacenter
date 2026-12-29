@@ -73,6 +73,11 @@ const (
 	// helperHoldFor is how long a refused job's reason is answered before
 	// the next run asks again (the script's replan period).
 	helperHoldFor = scriptReplan
+	// asyncNotRun is the pending reason of a background probe whose tool did
+	// not run (no probe slot, the sandbox refused it, no temporary folder):
+	// no failure is kept, so without a hold each answer would run the script,
+	// and the probe, again at once.
+	asyncNotRun = "the tool did not run (no probe slot, or this machine refused it; the scheduler's log has the reason); it is tried again"
 	// asyncCacheMax bounds the cached answers (least recently used goes).
 	asyncCacheMax = 512
 )
@@ -431,6 +436,9 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 			s.async.put(key, out)
 			return out, "", nil
 		}
+		if why := s.async.heldReason(key, s.opts.Clock.Now()); why != "" {
+			return nil, why, nil
+		}
 		if !s.async.begin(key) {
 			return nil, "it runs now", nil
 		}
@@ -442,6 +450,11 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 				s.async.put(key, out)
 			case ran: // only a tool that ran keeps its failure; a slot wait is tried again
 				ph.noteFailure(fkey, err)
+			default: // not its failure, but no hot loop either
+				s.async.hold(key, asyncNotRun, s.opts.Clock.Now().Add(helperHoldFor))
+				if s.opts.Logger != nil {
+					s.opts.Logger.Warn("background probe did not run; tried again", "profile", h.profile, "tool", req.Tool, "engine", req.Engine, "build", req.Build, "err", err)
+				}
 			}
 			s.post(context.Background(), evAsyncProbed{})
 		}, func(p any) {

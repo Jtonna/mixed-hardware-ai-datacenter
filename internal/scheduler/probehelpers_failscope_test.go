@@ -105,3 +105,40 @@ func TestHelpers_FailureScopePerProfile(t *testing.T) {
 		}
 	}
 }
+
+// A background probe whose tool did not run (here: no temporary folder can
+// be made, which fails at once) keeps no failure; it is run at most once per
+// replan period all the same, not once per answer.
+func TestProbeAsync_ToolNotRunIsNoHotLoop(t *testing.T) {
+	s, ph := asyncScheduler(t)
+	clk := newFakeClock()
+	s.opts.Clock = clk
+	// a first run keeps the sandbox check, so the next ones get to the folder
+	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "/nonexistent/potluck-test")
+	h := runHost{s: s, nodes: factsA(), profile: "p"}
+	req := failingReq()
+	ctx := withProbeScope(context.Background(), "src")
+	for period := 1; period <= 2; period++ {
+		for i := 0; i < 5; i++ {
+			_, pending, err := h.ProbeAsync(ctx, req)
+			if err != nil {
+				t.Fatalf("period %d run %d: %v", period, i, err)
+			}
+			if i > 0 {
+				if pending != asyncNotRun {
+					t.Fatalf("period %d run %d: %q, want the held reason (a hot replan loop)", period, i, pending)
+				}
+				continue
+			}
+			if pending != "it runs now (started)" {
+				t.Fatalf("period %d: %q", period, pending)
+			}
+			<-s.events
+			s.wg.Wait()
+		}
+		clk.Advance(helperHoldFor)
+	}
+}

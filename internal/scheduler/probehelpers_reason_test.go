@@ -87,3 +87,16 @@ func TestHelpers_FailedRecordCarriesNoRawText(t *testing.T) {
 		})
 	}
 }
+
+// An agent's reason reaches the record only as a short snake_case code.
+func TestLaunchCode(t *testing.T) {
+	for in, want := range map[string]string{
+		"agent_unreachable": "agent_unreachable", "worker_exited": "worker_exited",
+		"": "other", "dial tcp 192.0.2.7:50123": "other", "/var/lib/agent/x.log": "other", "No": "other",
+		strings.Repeat("a", 33): "other",
+	} {
+		if got := launchCode(in); got != want {
+			t.Errorf("launchCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

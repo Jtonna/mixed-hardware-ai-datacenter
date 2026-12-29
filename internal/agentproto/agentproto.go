@@ -533,13 +533,19 @@ type Device struct {
 
 // Heartbeat is the body of POST /api/pool/nodes/{id}/heartbeat.
 type Heartbeat struct {
-	AgentStartID    string           `json:"agent_start_id"`
-	Seq             uint64           `json:"seq"`
-	UptimeS         float64          `json:"uptime_s"`
-	Role            string           `json:"role"`
-	LaunchID        *string          `json:"launch_id"`
-	ProgramsReady   bool             `json:"programs_ready"`
-	ProgramsError   *string          `json:"programs_error"`
+	AgentStartID  string  `json:"agent_start_id"`
+	Seq           uint64  `json:"seq"`
+	UptimeS       float64 `json:"uptime_s"`
+	Role          string  `json:"role"`
+	LaunchID      *string `json:"launch_id"`
+	ProgramsReady bool    `json:"programs_ready"`
+	ProgramsError *string `json:"programs_error"`
+	// ProgramsStatus says what the agent's program pipeline is doing while
+	// programs_ready is false: "downloading llama-server (file 1 of 2): 112
+	// of 250 MiB, attempt 1 of 3", the wait for an idle node, the library
+	// check or the device read. Optional: absent when nothing runs, and from
+	// an agent built before it (0.1.13 builds included).
+	ProgramsStatus  string           `json:"programs_status,omitempty"`
 	ModelSource     ModelSourceState `json:"model_source"`
 	Devices         []Device         `json:"devices"`
 	MemAvailableMiB int64            `json:"mem_available_mib"`

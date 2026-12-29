@@ -20,7 +20,8 @@ func TestLibraryCallsFleetPlaceAndWaitOnlyGuarded(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("library files: %v %v", files, err)
 	}
-	call := regexp.MustCompile(`\bfleet\s*\.\s*(place|wait)\s*\(`)
+	// a call, an alias (p = fleet.place) or getattr(fleet, "place")
+	call := regexp.MustCompile(`\bfleet\s*\.\s*(place|wait)\b|\bgetattr\s*\(\s*fleet\s*,\s*["'](place|wait)["']`)
 	def := regexp.MustCompile(`^def\s+(\w+)`)
 	for _, f := range files {
 		src, err := os.ReadFile(f)
@@ -47,8 +48,11 @@ func TestLibraryCallsFleetPlaceAndWaitOnlyGuarded(t *testing.T) {
 			if j := strings.Index(code, "#"); j >= 0 {
 				code = code[:j]
 			}
-			if m := call.FindStringSubmatch(code); m != nil && fn != "fleet_"+m[1] {
-				t.Errorf("%s:%d: fleet.%s called outside fleet_%s (in %q): call fleet_%s(fleet, ...) instead", f, i+1, m[1], m[1], fn, m[1])
+			if m := call.FindStringSubmatch(code); m != nil {
+				name := m[1] + m[2]
+				if fn != "fleet_"+name || m[2] != "" {
+					t.Errorf("%s:%d: fleet.%s used outside fleet_%s (in %q): call fleet_%s(fleet, ...) instead", f, i+1, name, name, fn, name)
+				}
 			}
 		}
 	}

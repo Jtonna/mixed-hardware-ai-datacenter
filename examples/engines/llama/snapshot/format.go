@@ -48,9 +48,6 @@ type Snapshot struct {
 	// Missing lists the inputs the recording could not read: a replay
 	// that does not reproduce a plan names them.
 	Missing []string `json:"missing"`
-	// Needs are the providers' base needs by profile (not recorded yet:
-	// a recording leaves it out).
-	Needs map[string]BaseNeed `json:"needs,omitempty"`
 }
 
 // Instance is one ready instance as GET /api/status showed it.
@@ -93,14 +90,6 @@ func (s *Snapshot) Unreplayable() []string {
 	return out
 }
 
-// BaseNeed is a profile's need as its provider gave it, before the
-// estimate margin and learned figures.
-type BaseNeed struct {
-	MiB       int  `json:"mib"`
-	Measured  bool `json:"measured"`
-	DeviceMiB int  `json:"device_mib"`
-}
-
 // Source says where and when a snapshot was recorded.
 type Source struct {
 	RecordedAt     string `json:"recorded_at"` // RFC 3339, UTC
@@ -128,10 +117,6 @@ type Node struct {
 	// Derived lists the fields above that were not read but worked out
 	// (say headroom_mib: free less the live budget).
 	Derived []string `json:"derived,omitempty"`
-	// HeldMiB (the stable order's held figure) and LastFile (the model
-	// file of the last ready load): not recorded yet.
-	HeldMiB  *int   `json:"held_mib,omitempty"`
-	LastFile string `json:"last_file,omitempty"`
 }
 
 // Mapping is the private side of a recording: what every generic name in

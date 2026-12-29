@@ -160,3 +160,27 @@ func TestAllowlistProtectsBuildsWhileLaunchesAreOff(t *testing.T) {
 		t.Fatal("no own PID namespace: the pinned build is not protected")
 	}
 }
+
+// A malformed allowlist still pins every entry that parses (release review
+// S1): launches are off with the malformed reason, and the valid entry's
+// build is protected from removal.
+func TestMalformedAllowlistStillPinsItsValidEntries(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "pkg")
+	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b2", Platforms: map[string]map[string][]byte{envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()): {"server": []byte("x")}}}); err != nil {
+		t.Fatal(err)
+	}
+	st := enginestore.Open(filepath.Join(t.TempDir(), "engines"))
+	if _, err := st.Import(src); err != nil {
+		t.Fatal(err)
+	}
+	ref := enginestore.Ref{Engine: "toy", Build: "b2"}
+	pkg, _ := st.Get(ref)
+	t.Setenv(scheduler.EnvLocalEngines, "toy/b2@sha256:"+enginestore.BuildDigest(pkg)+",toy/b9@sha256:XYZ")
+	l := localLaunch(nil, st, t.TempDir(), filepath.Join(t.TempDir(), "keys"), 64999, 64999, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if l.Status().On || !strings.Contains(l.Status().Off, "malformed") {
+		t.Fatalf("launches: on %v, off %q", l.Status().On, l.Status().Off)
+	}
+	if _, ok := l.AllowlistEntry(ref); !ok {
+		t.Fatal("the valid entry of a malformed allowlist does not protect its build")
+	}
+}

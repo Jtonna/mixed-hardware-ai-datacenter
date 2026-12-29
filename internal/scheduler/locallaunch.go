@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -249,22 +250,27 @@ var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // "engine/build@sha256:<64 lower-case hex>" separated by commas or white
 // space. Names are full engine and build names (enginestore.ValidName):
 // no wildcard of any kind. A malformed entry, or one build named twice
-// with two digests, is an error; the caller then allows nothing.
+// with two digests, is an error; the caller then allows nothing to run.
+// The map holds every entry that parses even then (the first digest of a
+// build named with two), so the pins still keep their builds from removal.
 func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
 	out := map[enginestore.Ref]string{}
+	var bad error
 	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }) {
 		name, digest, ok := strings.Cut(f, "@")
 		eng, build, ok2 := strings.Cut(name, "/")
 		if !ok || !ok2 || !enginestore.ValidName(eng) || !enginestore.ValidName(build) || !localDigestRE.MatchString(digest) {
-			return nil, fmt.Errorf("%q is not engine/build@sha256:<64 hex> (full names, no wildcards)", f)
+			bad = cmp.Or(bad, fmt.Errorf("%q is not engine/build@sha256:<64 hex> (full names, no wildcards)", f))
+			continue
 		}
 		r := enginestore.Ref{Engine: eng, Build: build}
 		if d, dup := out[r]; dup && d != digest {
-			return nil, fmt.Errorf("%s/%s is listed with two digests", eng, build)
+			bad = cmp.Or(bad, fmt.Errorf("%s/%s is listed with two digests", eng, build))
+			continue
 		}
 		out[r] = digest
 	}
-	return out, nil
+	return out, bad
 }
 
 // LocalEntry is the allowlist entry that pins ref as the store holds it

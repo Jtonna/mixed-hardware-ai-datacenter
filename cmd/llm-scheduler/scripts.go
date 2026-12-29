@@ -177,6 +177,7 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		log.Error("the allowlist of engine builds for this machine is malformed; local launches are off", "env", scheduler.EnvLocalEngines, "err", err)
 		// Off, not an empty list: the status must say malformed, not "none allowed"
 		l.Off = "the allowlist (" + scheduler.EnvLocalEngines + ") is malformed: " + err.Error()
+		l.Pinned = maps.Clone(allowed) // every entry that parsed still keeps its build from removal
 		return l
 	}
 	if len(allowed) == 0 {

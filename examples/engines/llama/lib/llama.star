@@ -2332,3 +2332,70 @@ def projected_needs(proj, inp, terms, shared, ckpt_total_mib, dequant_cell_bytes
     for i in range(n):
         shares[order[i]] = s[i]
     return reserved_needs(shares, order[inp["hosted_at"]], host_extra, fill, peaks, shared, margin_measured_mib)
+
+def fill_reserve_mib(prof, cl):
+    """fillReserveMiB: the fill reserve of prof on one node, rounded up
+    (fill_reserve_kib_per_token for each token of ctx x parallel); 0 when
+    the setting is off."""
+    kib = _opt(cl, "fill_reserve_kib_per_token", 0)
+    if kib <= 0 or _opt(prof, "kind", "llama") == "command":
+        return 0
+    tokens = max(_opt(prof, "ctx", 0), 0) * max(_opt(prof, "parallel", 0), 1)
+    return (kib * tokens + 1023) // 1024
+
+def projected_roles(eng, fleet, prof, cl, pl, terms = {}, n_layer = 0, server = "llama-server", worker = "rpc-server"):
+    """The roles of prof on pl (hosted_roles: the host on pl's first node),
+    each node's need measured first as the Go projection pass does it:
+    llama-fit-params run against one helper rpc-server per node of pl
+    (named p1, p2, ...), as a probe. None while the probe runs (the plan
+    waits for it and never launches); else (roles, needs), needs being
+    projected_needs' figures in placement order. Each role's need is its
+    node's total_mib as device memory (on a shared-memory node that is its
+    system memory), and the host role also gets terms["host_ram_mib"] as
+    RAM (a discrete host's process memory; 0 by default).
+
+    terms gives what the core knows and a script cannot see yet; leaving
+    one out takes the Go path's figure with nothing measured: runtime (a
+    list per placement node of runtime_mib, runtime_src and logged;
+    default device_overhead_mib, "setting"), host_term_mib (the counted
+    host memory; 0), ckpt_total_mib (0.0), dequant_cell_bytes (4096),
+    peaks (None). The fill reserve, host_overhead_mib and the margin come
+    from cl as in the Go path."""
+    nodes = pl["nodes"]
+    if len(nodes) < 2:
+        fail("instance: a projection covers a split over two nodes or more")
+    helpers = []
+    addrs = []
+    for i, n in enumerate(nodes):
+        name = "p%d" % (i + 1)
+        helpers.append(role(fleet.node(n["id"]), eng, program = worker, name = name, args = ["--host", BIND, "--port", PORT]))
+        addrs.append(addr(name))
+    inp, err = projection_input(prof, cl, pl, 0, host_device_last(prof, cl, pl, n_layer), addrs, "{file:%s}" % prof["model"])
+    if err:
+        fail(err)
+    if _opt(cl, "worker_model_dir", False):
+        fail("instance: worker_model_dir is on: a probe's helpers get no model folder, so this projection cannot run as a probe")
+    out = probe(eng, FIT_PARAMS, inp["args"], helpers = helpers, wait = False)
+    if out == None:
+        return None
+    model = files.path(prof["model"])
+    proj, err = fit_parse(out, inp["devices"], model_bytes(model))
+    if err:
+        fail(err)
+    shared = [fleet.node(n["id"]).shared_memory for n in nodes]
+    runtime = terms.get("runtime")
+    if runtime == None:
+        rt = max(_opt(cl, "device_overhead_mib", 0), 0)
+        runtime = [{"runtime_mib": rt, "runtime_src": "setting", "logged": None} for n in nodes]
+    host_extra = terms.get("host_term_mib", 0)
+    if shared[0]:
+        host_extra += max(_opt(cl, "host_overhead_mib", 0), 0)
+    needs = projected_needs(proj, inp, runtime, shared, terms.get("ckpt_total_mib", 0.0), terms.get("dequant_cell_bytes", 4096),
+                            fill_reserve_mib(prof, cl), host_extra, terms.get("peaks"), _opt(cl, "margin_measured_mib", 0))
+    m = {}
+    for i, n in enumerate(nodes):
+        ram = 0
+        if i == 0:
+            ram = terms.get("host_ram_mib", 0)
+        m[n["id"]] = mem(device_mib = needs[i]["total_mib"], ram_mib = ram)
+    return (hosted_roles(eng, fleet, prof, cl, pl, model, n_layer = n_layer, needs = m, server = server, worker = worker), needs)

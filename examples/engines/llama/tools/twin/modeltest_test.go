@@ -190,6 +190,27 @@ func TestModelTestFails(t *testing.T) {
 	}
 }
 
+// A test made with another library than the tool's does not count.
+func TestModelTestOfAnotherLibrary(t *testing.T) {
+	f, url := family(t)
+	file := filepath.Join(t.TempDir(), "tests.jsonl")
+	if code, _, errs := runModelTest(t, url, file, "alpha"); code != 0 {
+		t.Fatal(errs)
+	}
+	tests, err := readModelTests(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests[0].LibrarySHA256 = "another"
+	if err := appendRecord(file, &tests[0]); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := tool(t, "swap", "--api", url, "--profiles", "beta", "--model-test", file, "--apply")
+	if code != 1 || !strings.Contains(errs, "the library changed since the model test") || f.profiles["beta--llama"] != nil {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+}
+
 // The newest line of a model and build counts: a failed test after a passed
 // one stops the swap, and a passed one after it allows it again.
 func TestTheNewestModelTestCounts(t *testing.T) {
@@ -305,6 +326,9 @@ func TestLaunchIsComparedWithoutALoad(t *testing.T) {
 		{"one variable more", func(r map[string]any) {
 			r["env"] = map[string]string{"LLAMA_RPC_FILE_LOAD": "required", "X_Y": "1"}
 		}, "X_Y"},
+		{"one empty variable more", func(r map[string]any) {
+			r["env"] = map[string]string{"LLAMA_RPC_FILE_LOAD": "required", "X_EMPTY": ""}
+		}, "X_EMPTY"},
 		{"another program", func(r map[string]any) { r["program"] = "rpc-server" }, "rpc-server"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

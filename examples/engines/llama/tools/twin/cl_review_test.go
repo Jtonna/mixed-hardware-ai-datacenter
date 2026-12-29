@@ -12,8 +12,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
-// The tests of PR #91's first review round (twin-cl-prereview.md), one
-// per item.
+// The tests of PR #91's first review round, one per item.
 
 // S4: the export and the settings are read at one revision. An edit
 // between the two reads makes the tool read both again; a configuration

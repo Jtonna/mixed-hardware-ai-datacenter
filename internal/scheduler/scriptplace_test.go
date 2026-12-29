@@ -266,17 +266,16 @@ func TestFleetPlaceDeterministic(t *testing.T) {
 	}
 }
 
-// The request's own settings: an estimate takes its margin and the device
-// cost; tiers that are not a priority are refused.
+// The request's own settings: the need is a measured one, the reserve is
+// each node's; tiers that are not a priority are refused.
 func TestFleetPlaceRequestRules(t *testing.T) {
 	h := newHarness(t)
 	placeFleet(h)
 	h.viewChanged()
 	p := h.llama("x", 1)
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
-	est := int64(50)
-	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, MarginPermille: &est, PerNodeMiB: 300})
-	if err != nil || r.Need.Measured || r.Need.WithMargin() != 10500 || r.DeviceOverheadMiB != 300 {
+	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, ReserveMiB: 300})
+	if err != nil || r.Need != placer.Measured(10000) || r.PerNodeReserveMiB != 300 || r.DeviceOverheadMiB != 0 {
 		t.Fatalf("request %+v %v", r, err)
 	}
 	if _, err := in.place(script.PlaceRequest{NeedMiB: 1, Tiers: []string{"gpu"}}); err == nil {
@@ -356,26 +355,23 @@ func TestFleetPlaceNeedTable(t *testing.T) {
 
 // FuzzFleetPlaceNeverOverplaces: whatever the figures, an automatic
 // placement that comes back ok holds the need: its budgets together reach
-// the need (and an estimate's raised need), and a single node is never given
+// the need, and a single node is never given
 // more than its budget. Out-of-bound figures are refused, never wrapped
-// (review M1: 2**62 with a margin of 1000 came back ok on an 8000 MiB node).
+// (review M1: 2**62 came back ok on an 8000 MiB node).
 func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
-	f.Add(int64(1)<<62, int64(1000), int64(0), int64(0), int64(0), uint8(0))
-	f.Add(int64(10_000_000_000_000_000), int64(50), int64(0), int64(0), int64(0), uint8(0))
-	f.Add(int64(20000), int64(-1), int64(0), int64(256), int64(1024), uint8(0))
-	f.Add(int64(9000), int64(50), int64(128), int64(0), int64(1024), uint8(1))
-	f.Add(int64(13600), int64(-1), int64(1)<<40, int64(1)<<40, int64(0), uint8(2))
-	f.Add(int64(-5), int64(1)<<61, int64(-1), int64(0), int64(0), uint8(9))
+	f.Add(int64(1)<<62, int64(0), int64(0), uint8(0))
+	f.Add(int64(10_000_000_000_000_000), int64(0), int64(0), uint8(0))
+	f.Add(int64(20000), int64(256), int64(1024), uint8(0))
+	f.Add(int64(9000), int64(0), int64(1024), uint8(1))
+	f.Add(int64(13600), int64(1)<<40, int64(0), uint8(2))
+	f.Add(int64(-5), int64(-1), int64(0), uint8(9))
 	h := newHarness(f)
 	placeFleet(h)
 	p := h.llama("fuzz", 1)
 	h.viewChanged()
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
-	f.Fuzz(func(t *testing.T, need, margin, perNode, reserve, minShare int64, count uint8) {
-		req := script.PlaceRequest{NeedMiB: need, PerNodeMiB: perNode, ReserveMiB: reserve, MinShareMiB: minShare, Evict: true}
-		if margin >= 0 {
-			req.MarginPermille = &margin
-		}
+	f.Fuzz(func(t *testing.T, need, reserve, minShare int64, count uint8) {
+		req := script.PlaceRequest{NeedMiB: need, ReserveMiB: reserve, MinShareMiB: minShare, Evict: true}
 		if count > 0 {
 			req.MaxNodes = int(count)
 		}
@@ -394,12 +390,8 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 		for _, n := range res.Nodes {
 			sum += n.BudgetMiB
 		}
-		raised := need
-		if req.MarginPermille != nil {
-			raised = need + need*margin/1000
-		}
-		if sum < raised || len(res.Nodes) == 1 && res.Nodes[0].BudgetMiB < raised {
-			t.Fatalf("%+v: placed %d MiB of need %d (raised %d) on %+v", req, sum, need, raised, res.Nodes)
+		if sum < need || len(res.Nodes) == 1 && res.Nodes[0].BudgetMiB < need {
+			t.Fatalf("%+v: placed %d MiB of need %d on %+v", req, sum, need, res.Nodes)
 		}
 	})
 }

@@ -45,8 +45,8 @@ func TestPlaceArguments(t *testing.T) {
 		want PlaceRequest
 	}{
 		{`fleet.place(20000)`, PlaceRequest{NeedMiB: 20000, Evict: true}},
-		{`fleet.place(need_mib = 1000, margin_permille = 50, per_node_mib = 300, reserve_mib = 64, min_share_mib = 1024, evict = False)`,
-			PlaceRequest{NeedMiB: 1000, MarginPermille: ptr64(50), PerNodeMiB: 300, ReserveMiB: 64, MinShareMiB: 1024}},
+		{`fleet.place(need_mib = 1000, reserve_mib = 64, min_share_mib = 1024, evict = False)`,
+			PlaceRequest{NeedMiB: 1000, ReserveMiB: 64, MinShareMiB: 1024}},
 		{`fleet.place(1000, nodes = ["console", fleet.node("big"), "gone"])`,
 			PlaceRequest{NeedMiB: 1000, Nodes: []string{"console", "n1", "gone"}, Evict: true}},
 		{`fleet.place({1: 900, 3: 1200})`, PlaceRequest{NeedMiB: 1200, ByCount: []int64{0, 900, 900, 1200}, Evict: true}},
@@ -67,8 +67,6 @@ func TestPlaceArguments(t *testing.T) {
 		}
 	}
 }
-
-func ptr64(v int64) *int64 { return &v }
 
 func TestPlaceResultValue(t *testing.T) {
 	h := newPlaceHost()
@@ -105,7 +103,7 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place()`:                                  "missing argument for need_mib",
 		`fleet.place(-1)`:                                "need_mib must not be negative",
 		`fleet.place("1")`:                               "need_mib",
-		`fleet.place(1, margin_permille = -5)`:           "margin_permille must not be negative",
+		`fleet.place(1, margin_permille = 0)`:            "unexpected keyword argument \"margin_permille\"",
 		`fleet.place(1, nodes = [])`:                     "nodes is empty",
 		`fleet.place(1, nodes = "big")`:                  "nodes must be a list",
 		`fleet.place(1, nodes = [1])`:                    "nodes[0] must be a node or a node name",
@@ -124,20 +122,16 @@ func TestPlaceRefusedArguments(t *testing.T) {
 		`fleet.place(1, prefer_last_loaded = 3)`: "prefer_last_loaded must be a file",
 		`fleet.place(1, frobnicate = 1)`:         "unexpected keyword argument",
 		// M6: nothing passed is silently ignored
-		`fleet.place(12000, per_node_mib = 5000)`:                                "per_node_mib is for an estimate",
-		`fleet.place(1, nodes = ["big"], reserve_mib = 5)`:                       "reserve_mib is for an automatic one",
-		`fleet.place(1, nodes = ["big"], per_node_mib = 5, margin_permille = 0)`: "per_node_mib is for an automatic one",
-		`fleet.place(1, nodes = ["big"], prefer_last_loaded = "m.bin")`:          "prefer_last_loaded is for an automatic one",
+		`fleet.place(12000, per_node_mib = 0)`:                          "unexpected keyword argument \"per_node_mib\"",
+		`fleet.place(1, nodes = ["big"], reserve_mib = 5)`:              "reserve_mib is for an automatic one",
+		`fleet.place(1, nodes = ["big"], prefer_last_loaded = "m.bin")`: "prefer_last_loaded is for an automatic one",
 		// M1: figures are bounded, so nothing the placer forms can wrap
-		`fleet.place(4 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024, margin_permille = 1000)`: "need_mib must be 0 to 4294967296 MiB",
-		`fleet.place(10000000000000000, margin_permille = 50)`:                             "need_mib must be 0 to 4294967296 MiB",
-		`fleet.place(1, margin_permille = 100001)`:                                         "margin_permille must be 0 to 100000",
-		`fleet.place({1: 4294967297, 2: 5})`:                                               "need_mib[1] must be 0 to",
-		`fleet.place(1, per_node_mib = 4294967297)`:                                        "per_node_mib must be 0 to",
-		`fleet.place(1, reserve_mib = 4294967297)`:                                         "reserve_mib must be 0 to",
-		`fleet.place(1, min_share_mib = 4294967297)`:                                       "min_share_mib must be 0 to",
-		`fleet.place(1, max_nodes = 9)`:                                                    "max_nodes must be 0 to 8",
-		`fleet.place(1, max_nodes = 1000000)`:                                              "max_nodes must be 0 to 8",
+		`fleet.place(4 * 1024 * 1024 * 1024 * 1024 * 1024 * 1024)`: "need_mib must be 0 to 4294967296 MiB",
+		`fleet.place({1: 4294967297, 2: 5})`:                       "need_mib[1] must be 0 to",
+		`fleet.place(1, reserve_mib = 4294967297)`:                 "reserve_mib must be 0 to",
+		`fleet.place(1, min_share_mib = 4294967297)`:               "min_share_mib must be 0 to",
+		`fleet.place(1, max_nodes = 9)`:                            "max_nodes must be 0 to 8",
+		`fleet.place(1, max_nodes = 1000000)`:                      "max_nodes must be 0 to 8",
 	}
 	for call, sub := range cases {
 		h := newPlaceHost()

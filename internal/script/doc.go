@@ -64,38 +64,31 @@
 //	    (docs/script-profiles.md). A role's node given by name or id does
 //	    the same.
 //
-//	fleet.place(need_mib, margin_permille=None, per_node_mib=0, reserve_mib=0,
-//	            min_share_mib=0, nodes=None, max_nodes=None, tiers=None,
-//	            evict=True, prefer_last_loaded=None)
+//	fleet.place(need_mib, reserve_mib=0, min_share_mib=0, nodes=None,
+//	            max_nodes=None, tiers=None, evict=True,
+//	            prefer_last_loaded=None)
 //	    The scheduler's own placer (place.go): which nodes hold need_mib
 //	    together, in device order, as Potluck places its own profiles.
 //	    The candidates, their budgets, what may be evicted and the fleet's
-//	    rules (placement_tolerance_mib, the shared-memory node margins,
+//	    rules (placement_tolerance_mib, the shared-memory node margin,
 //	    not counted with tight fits on) are the scheduler's; the gate and
 //	    the margin-first tries of a kind llama placement (neverfits.go,
 //	    tight.go) are not applied. The script says what it needs, and any
 //	    figure tuned for its engine is a parameter:
-//	    need_mib           the total over the placement; or a dict of node
+//	    need_mib           the total over the placement, which the budgets'
+//	                       sum must reach (an estimate's own margin is
+//	                       the script's to add); or a dict of node
 //	                       count to total, when the need depends on how
 //	                       many nodes share it (a count between entries
 //	                       takes the entry below it)
-//	    margin_permille    None: the need is measured (the budgets' sum
-//	                       must reach it). A number: the need is an
-//	                       estimate, raised by this margin, and the
-//	                       fleet's estimate margins apply
-//	    per_node_mib       what running on a node costs besides its share
-//	                       of an estimated need, taken off every chosen
-//	                       node's budget; refused on a measured need,
-//	                       which contains it
 //	    reserve_mib        kept free on every chosen node besides its share
 //	                       (growth while the load runs)
 //	    min_share_mib      a node whose share would be smaller is not used
 //	    nodes              forced: exactly these nodes (nodes, names or
 //	                       ids) in this order, no fit check; tiers and
 //	                       min_share_mib still apply (a node outside them
-//	                       is missing); per_node_mib, reserve_mib,
-//	                       max_nodes and prefer_last_loaded are refused
-//	                       with it
+//	                       is missing); reserve_mib, max_nodes and
+//	                       prefer_last_loaded are refused with it
 //	    max_nodes, tiers   bounds of an automatic placement (no bound when
 //	                       left out; tiers are names as node.tier gives
 //	                       them)
@@ -105,11 +98,10 @@
 //	    prefer_last_loaded first among nodes the scheduler counts as equal:
 //	                       those whose last ready load read this catalog
 //	                       file (likely still cached)
-//	    Every figure is 0 to 2**32 MiB, margin_permille 0 to 100000, an
-//	    automatic placement at most 8 nodes (max_nodes; 8 when it is left
-//	    out) and a need table 1 to 64 nodes; a
-//	    call outside is refused (invalid). A run makes at most 64 calls,
-//	    and the search ends at the script's deadline (a timeout).
+//	    Every figure is 0 to 2**32 MiB, an automatic placement at most 8
+//	    nodes (max_nodes; 8 when it is left out) and a need table 1 to 64
+//	    nodes; a call outside is refused (invalid). A run makes at most 64
+//	    calls, and the search ends at the script's deadline (a timeout).
 //	    The answer is a frozen struct: ok; nodes (each: node, id,
 //	    budget_mib, split_mib: the node's share in the steady split, or 0
 //	    when there is none and the shares are the budgets); victims; and

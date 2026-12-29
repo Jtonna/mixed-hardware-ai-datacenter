@@ -52,10 +52,10 @@ type placeInput struct {
 	lastFile   map[core.NodeID]string
 	// The fleet's own rules, which every engine gets the same:
 	// placement_tolerance_mib (free figures this close are equal), the
-	// shared-memory node margins and whether they count (tight.go).
-	equalMiB                                           int
-	marginMeasured, marginEstPermille, marginEstMinMiB int
-	marginCounts                                       bool
+	// shared-memory node margin and whether it counts (tight.go).
+	equalMiB       int
+	marginMeasured int
+	marginCounts   bool
 	// placed are the run's automatic placements, in call order: written by
 	// the run (off the loop), read on the loop only after its result came
 	// (scriptRefit).
@@ -89,8 +89,7 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 	d := c.cfg.Defaults
 	in := &placeInput{fresh: c.fresh, ids: map[string]core.NodeID{}, names: map[string]core.NodeID{}, lastFile: map[core.NodeID]string{},
 		equalMiB:       d.PlacementToleranceMiB,
-		marginMeasured: d.MarginMeasuredMiB, marginEstPermille: d.MarginEstimatedPercent * 10, marginEstMinMiB: d.MarginEstimatedMinMiB,
-		marginCounts: c.marginCounts()}
+		marginMeasured: d.MarginMeasuredMiB, marginCounts: c.marginCounts()}
 	// An automatic and a forced copy of p: they differ only in what
 	// no_auto_nodes allows (autoOff, onNoAuto).
 	auto := &core.Profile{Name: p.Name, Kind: p.Kind, Model: p.Model}
@@ -167,7 +166,8 @@ func (h runHost) Place(ctx context.Context, req script.PlaceRequest) (script.Pla
 // request is the placer request of req: the script's figures, and the
 // fleet's rules applied as the Go path applies them (state.go request,
 // reserve.go applyReserve and countReserve without a stored peak: a peak
-// is the script's to add). The placer's own pool limit is set above any
+// is the script's to add). The need is a measured one: the script's total is
+// what the budgets must reach. The placer's own pool limit is set above any
 // placement is at most script.MaxPlacePool nodes: the script's max_nodes
 // when it passes one, else that bound.
 func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
@@ -175,26 +175,14 @@ func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
 		return placer.Request{}, err
 	}
 	r := placer.Request{MaxPool: script.MaxPlacePool, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
-		DeviceOverheadMiB: int(req.PerNodeMiB), PerNodeReserveMiB: int(req.ReserveMiB),
-		MaxNodes: req.MaxNodes}
-	needOf := func(mib int64) placer.Need {
-		if req.MarginPermille == nil {
-			return placer.Measured(int(mib))
-		}
-		return placer.EstimatedMargin(int(mib), int(*req.MarginPermille))
-	}
-	r.Need = needOf(req.NeedMiB)
-	switch {
-	case !in.marginCounts:
-	case r.Need.Measured && in.marginMeasured > 0:
+		PerNodeReserveMiB: int(req.ReserveMiB), MaxNodes: req.MaxNodes, Need: placer.Measured(int(req.NeedMiB))}
+	if in.marginCounts && in.marginMeasured > 0 {
 		r.MarginMiB = in.marginMeasured
-	case !r.Need.Measured && in.marginEstPermille > 0:
-		r.MarginPermille, r.MarginMinMiB = in.marginEstPermille, in.marginEstMinMiB
 	}
 	if len(req.ByCount) > 0 {
 		r.ByCount = make([]placer.CountNeed, len(req.ByCount))
 		for k := 1; k < len(req.ByCount); k++ {
-			r.ByCount[k] = placer.CountNeed{Need: needOf(req.ByCount[k]), MarginMiB: r.MarginMiB, MarginPermille: r.MarginPermille, MarginMinMiB: r.MarginMinMiB}
+			r.ByCount[k] = placer.CountNeed{Need: placer.Measured(int(req.ByCount[k])), MarginMiB: r.MarginMiB}
 		}
 	}
 	for _, t := range req.Tiers {

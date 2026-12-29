@@ -13,15 +13,14 @@ import (
 // fleet.place: the scheduler's own placer, asked from a script.
 //
 // The script says what it needs: a total in MiB (or a table of totals by
-// node count), whether that is measured or an estimate, what every chosen
-// node pays besides its share, and how it may be placed (forced nodes, a
-// node count, tiers, eviction). The scheduler answers with the nodes in
+// node count), what every chosen node keeps free besides its share, and how
+// it may be placed (forced nodes, a node count, tiers, eviction). The scheduler answers with the nodes in
 // device order, each with its budget and its steady share. Which nodes are
 // free, what may be evicted, each node's budget and the fleet's own rules
 // (the free-figure tolerance, the shared-memory node margins, tight fits)
 // are the scheduler's: the script never passes them. Nothing here is one
-// engine's: an engine's own tuned figures (a pool limit, a minimum share, a
-// runtime cost per device) are parameters its library passes. The answer
+// engine's: an engine's own tuned figures (a pool limit, a minimum share)
+// are parameters its library passes. The answer
 // comes from a copy of the facts taken with the node facts, so the same run
 // always gets the same answer.
 
@@ -32,16 +31,8 @@ type PlaceRequest struct {
 	// replaces NeedMiB for that many nodes.
 	NeedMiB int64
 	ByCount []int64
-	// MarginPermille nil: the need is measured (the budgets' sum must
-	// reach it). Set: the need is an estimate, raised by this margin, and
-	// the fleet's estimate margins apply on shared-memory nodes.
-	MarginPermille *int64
-	// PerNodeMiB is what running on a node costs besides its share of an
-	// estimated need (taken off every chosen node's budget; a measured
-	// need already contains it).
-	PerNodeMiB int64
-	// ReserveMiB is kept free on every chosen node besides its share, for
-	// measured and estimated needs alike (growth while the load runs).
+	// ReserveMiB is kept free on every chosen node besides its share
+	// (growth while the load runs).
 	ReserveMiB int64
 	// MinShareMiB: a node whose share would be below this is not used.
 	MinShareMiB int64
@@ -119,13 +110,9 @@ const MaxPlacePool = 8
 const MaxPlaceCalls = 64
 
 // Bounds on every figure fleet.place takes: far above any machine, and low
-// enough that no sum or product the placer forms can overflow (64 nodes of
-// MaxPlaceMiB each, a need raised by MaxPlaceMarginPermille). A figure
-// above them is refused, never wrapped.
-const (
-	MaxPlaceMiB            = 1 << 32 // 4 PiB
-	MaxPlaceMarginPermille = 100_000 // a margin of 100 times the need
-)
+// enough that no sum the placer forms can overflow (64 nodes of MaxPlaceMiB
+// each). A figure above it is refused, never wrapped.
+const MaxPlaceMiB = 1 << 32 // 4 PiB
 
 // Check refuses a request whose figures are out of bounds, or that passes
 // an argument the placement would not use. fleet.place
@@ -141,7 +128,7 @@ func (q PlaceRequest) Check() error {
 	for _, f := range []struct {
 		name string
 		v    int64
-	}{{"need_mib", q.NeedMiB}, {"per_node_mib", q.PerNodeMiB}, {"reserve_mib", q.ReserveMiB}, {"min_share_mib", q.MinShareMiB}} {
+	}{{"need_mib", q.NeedMiB}, {"reserve_mib", q.ReserveMiB}, {"min_share_mib", q.MinShareMiB}} {
 		if err := figure(f.name, f.v); err != nil {
 			return err
 		}
@@ -153,9 +140,6 @@ func (q PlaceRequest) Check() error {
 		if err := figure(fmt.Sprintf("need_mib[%d]", c), v); err != nil {
 			return err
 		}
-	}
-	if m := q.MarginPermille; m != nil && (*m < 0 || *m > MaxPlaceMarginPermille) {
-		return invalidf("fleet.place: margin_permille must be 0 to %d, got %d", MaxPlaceMarginPermille, *m)
 	}
 	if q.MaxNodes < 0 || q.MaxNodes > MaxPlacePool {
 		return invalidf("fleet.place: max_nodes must be 0 to %d, got %d", MaxPlacePool, q.MaxNodes)
@@ -169,10 +153,10 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		return nil, invalidf("fleet.place is not available here (this host has no placer)")
 	}
 	var need starlark.Value
-	var marginV, perNodeV, reserveV, minShareV, nodesV, maxV, tiersV, lastV starlark.Value
+	var reserveV, minShareV, nodesV, maxV, tiersV, lastV starlark.Value
 	evict := true
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
-		"need_mib", &need, "margin_permille?", &marginV, "per_node_mib?", &perNodeV, "reserve_mib?", &reserveV,
+		"need_mib", &need, "reserve_mib?", &reserveV,
 		"min_share_mib?", &minShareV, "nodes?", &nodesV, "max_nodes?", &maxV,
 		"tiers?", &tiersV, "evict?", &evict, "prefer_last_loaded?", &lastV); err != nil {
 		return nil, invalidf("%v", err)
@@ -180,16 +164,6 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 	req := PlaceRequest{Evict: evict}
 	var err error
 	if req.NeedMiB, req.ByCount, err = needOf(need); err != nil {
-		return nil, err
-	}
-	if marginV != nil && marginV != starlark.None {
-		v, err := nonNeg("margin_permille", marginV)
-		if err != nil {
-			return nil, err
-		}
-		req.MarginPermille = &v
-	}
-	if req.PerNodeMiB, err = optNonNeg("per_node_mib", perNodeV); err != nil {
 		return nil, err
 	}
 	if req.ReserveMiB, err = optNonNeg("reserve_mib", reserveV); err != nil {
@@ -251,17 +225,13 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 // unused refuses an argument the placement would not use, so nothing a
 // script passes is silently ignored (review M6).
 func (q PlaceRequest) unused() error {
-	if q.PerNodeMiB > 0 && q.MarginPermille == nil {
-		return invalidf("fleet.place: per_node_mib is for an estimate (margin_permille set); a measured need already contains what a node costs, so pass the measured total alone")
-	}
 	if len(q.Nodes) == 0 {
 		return nil
 	}
 	for _, a := range []struct {
 		name string
 		set  bool
-	}{{"per_node_mib", q.PerNodeMiB > 0}, {"reserve_mib", q.ReserveMiB > 0},
-		{"prefer_last_loaded", q.PreferLastLoaded != ""}} {
+	}{{"reserve_mib", q.ReserveMiB > 0}, {"prefer_last_loaded", q.PreferLastLoaded != ""}} {
 		if a.set {
 			// tiers and min_share_mib do apply: a forced node outside them
 			// is missing

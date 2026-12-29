@@ -157,15 +157,15 @@ func SameBuild(a, b string) bool {
 // file within Tolerance. Any fault rejects the run with a plain sentence.
 func Parse(stdout string, devices []string, modelBytes int64) (Projection, error) {
 	p, err := parse(stdout, devices, modelBytes)
-	if Recorder != nil {
-		Recorder(stdout, devices, modelBytes, p, err)
+	if recorder != nil {
+		recorder(stdout, devices, modelBytes, p, err)
 	}
 	return p, err
 }
 
-// Recorder, when set (tests only), sees every Parse call and its result:
-// the llama library's fit_parse is checked against it.
-var Recorder func(stdout string, devices []string, modelBytes int64, p Projection, err error)
+// recorder, when set (this package's tests only), sees every Parse call
+// and its result: the llama library's fit_parse is checked against it.
+var recorder func(stdout string, devices []string, modelBytes int64, p Projection, err error)
 
 func parse(stdout string, devices []string, modelBytes int64) (Projection, error) {
 	var p Projection

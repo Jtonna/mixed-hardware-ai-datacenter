@@ -152,6 +152,11 @@ const (
 	// ReasonWouldNotFit (CR-9): the launch's expect_mib does not fit the
 	// node's memory; nothing was started.
 	ReasonWouldNotFit = "would_not_fit"
+	// ReasonReadingDevices: the agent reads its devices again after an
+	// abandoned read (6.2); that read may hang too, so a launch is refused
+	// at once instead of waiting behind it. Potluck plans it again after a
+	// short hold; not a failed load.
+	ReasonReadingDevices = "reading_devices"
 
 	// ReasonInvalidRequest is not a contract word.
 	// CONTRACT-QUESTION: section 6.2 says the agent "refuses" a host model
@@ -172,6 +177,7 @@ var LaunchRefusalStatus = map[string]int{
 	ReasonWorkerUnreachable:      502,
 	ReasonPortInUse:              409,
 	ReasonWouldNotFit:            409,
+	ReasonReadingDevices:         409,
 	ReasonInvalidRequest:         400,
 	// Generic launches (generic.go).
 	ReasonEngineNotHeld:      424,

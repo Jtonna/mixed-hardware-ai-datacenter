@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -158,5 +159,42 @@ func TestReadNamesTheTimeout(t *testing.T) {
 	cancel()
 	if _, err := Read(ctx, hang, "x", nil, nil, time.Second); errors.Is(err, ErrDevicesTimeout) {
 		t.Fatalf("a cancellation reported as a timeout: %v", err)
+	}
+}
+
+// An abandoned read is named as such, not as a timeout, although the read's
+// time limit had passed when the runner gave up.
+func TestReadNamesAnAbandonedRead(t *testing.T) {
+	stuckRun := func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+		<-ctx.Done()
+		return nil, fmt.Errorf("%w (pid 7, still running 10s after it was killed)", ErrAbandoned)
+	}
+	_, err := Read(context.Background(), stuckRun, "/p/llama-server", nil, nil, 50*time.Millisecond)
+	if !errors.Is(err, ErrAbandoned) || errors.Is(err, ErrDevicesTimeout) ||
+		!strings.Contains(err.Error(), "/p/llama-server --list-devices: device read abandoned: process did not exit (pid 7") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// S-3: llama-server printed its whole device list, then hung in the driver's
+// teardown and was abandoned. The list is kept (a killed read whose list was
+// found is used too), and the error still names the abandon. A list that
+// names no device of this node is not kept: the abandon is the error.
+func TestReadKeepsAFoundListOfAnAbandonedRead(t *testing.T) {
+	run := func(out string) Runner {
+		return func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+			return []byte(out), fmt.Errorf("%w (pid 7, still running 10s after it was killed)", ErrAbandoned)
+		}
+	}
+	devs, err := Read(context.Background(), run("Available devices:\n  CUDA0: NVIDIA GeForce RTX 5060 Laptop GPU (8187 MiB, 7096 MiB free)\n"), "/p/llama-server", nil, nil, time.Second)
+	if !errors.Is(err, ErrAbandoned) {
+		t.Errorf("err %v, want ErrAbandoned with the list", err)
+	}
+	if len(devs) != 1 || devs[0].Name != "CUDA0" || devs[0].TotalMiB != 8187 || devs[0].FreeMiB != 7096 {
+		t.Fatalf("devices %+v: the list printed before the hang is thrown away", devs)
+	}
+	devs, err = Read(context.Background(), run("Available devices:\n  (none)\n"), "/p/llama-server", nil, nil, time.Second)
+	if !errors.Is(err, ErrAbandoned) || errors.Is(err, ErrNoDevices) || devs != nil {
+		t.Errorf("(none) then abandoned: %+v, %v; want no devices and ErrAbandoned", devs, err)
 	}
 }

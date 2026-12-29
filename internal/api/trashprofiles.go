@@ -8,18 +8,21 @@ import (
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
-// A profile is refused a model path inside a dot-folder of the models folder
-// (internal/modelpath), but a profile stored before that rule may still name
-// one, or name a model file by a link. These say which profiles reach a file
-// whatever the path they use, so a delete and a removal for good never miss
-// one.
+// A profile may name a model file by a link or another path that keeps the
+// path rule (internal/modelpath). These say which profiles reach a file
+// whatever such path they use, so a delete and a removal for good never miss
+// one. A profile stored before the rule with a path the rule refuses is not
+// looked at: its load is refused, and its file is never touched.
 
 // profileOnFile reports whether profile p (kind llama) names a file that
-// resolves to target, the file in the models folder at root.
+// resolves to target, the file in the models folder at root. A model path
+// the path rule refuses (a stored profile kept from before the rule) is
+// never looked at: such a profile cannot load.
 func profileOnFile(root string, p *config.ProfileSpec, target os.FileInfo) bool {
-	if root == "" || target == nil || p == nil || p.Kind == "command" || p.Model == "" {
+	if root == "" || target == nil || p == nil || p.Kind == "command" || p.Model == "" || modelpath.Check(p.Model) != nil {
 		return false
 	}
 	st, err := os.Stat(filepath.Join(root, filepath.FromSlash(p.Model)))

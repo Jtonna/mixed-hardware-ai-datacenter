@@ -112,7 +112,7 @@ func (s *Service) storedNotes(ps map[string]*config.ProfileSpec, before *config.
 		if _, problems := llamaflags.Parse(p.ExtraArgs); len(problems) > 0 {
 			late = append(late, fmt.Sprintf("profile %q: extra_args %s; the launch uses the cluster value for it; a new profile may not set it this way", id, strings.Join(problems, "; ")))
 		}
-		if p.Ctx != nil && (p.CtxAboveTrained == nil || !*p.CtxAboveTrained) && s.o.Parse.TrainedCtx != nil {
+		if p.Ctx != nil && (p.CtxAboveTrained == nil || !*p.CtxAboveTrained) && s.o.Parse.TrainedCtx != nil && modelpath.Check(p.Model) == nil { // a path the rule refuses is never read
 			if tr, ok := s.o.Parse.TrainedCtx(filepath.Join(modelsDir, p.Model)); ok && tr > 0 && *p.Ctx > tr {
 				a := above[p.Model]
 				if a == nil {

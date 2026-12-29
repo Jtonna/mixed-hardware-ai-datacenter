@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestScriptDoc(t *testing.T) {
 	want := `{"key":"k","node":"n1","engine":"e","digest":"b1","build":"","profile":"p","role":"main","need":{"device_mib":1000,"ram_mib":200},` +
 		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","cycle_peak_mib":0,"cycle_peak_at":"","peaks_from":"","reduced":{},"reduced_at":"",` +
 		`"reduce_error":"","lines":0,"lines_dropped":0,"kills":[{"reason":"watchdog","at":"2026-12-01T10:00:00Z","device_mib":900,"ram_mib":10}],` +
-		`"reduced_end":{},"reduced_end_at":"","reduce_end_error":"","end_lines":0,"end_lines_dropped":0,"reduced_by":"","reduced_end_by":"","reduced_end_of":{}}`
+		`"reduced_end":{},"reduced_end_at":"","reduce_end_error":"","end_lines":0,"end_lines_dropped":0,"reduced_by":"","reduced_end_by":"","reduced_end_of":{},"reduced_end_floor":{}}`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -288,5 +289,34 @@ func TestSetReducedEndKeepsEachProfilesOwn(t *testing.T) {
 	r.EndOf = append(r.EndOf, EndResult{Profile: "Q", Result: json.RawMessage(`{}`)})
 	if err := Check(r); err == nil {
 		t.Fatal("too many end results stored")
+	}
+}
+
+// The floor keeps each name's largest number from any profile's result,
+// past the eviction of that profile's own; other values and new names past
+// the bound are left out.
+func TestSetReducedEndKeepsTheFloor(t *testing.T) {
+	r := row("k", "n1", t0)
+	r.SetReducedEnd("A", json.RawMessage(`{"floor":{"x":50,"s":"no"}}`), t0)
+	for i := 0; i < MaxEndWriters; i++ {
+		r.SetReducedEnd(fmt.Sprint("B", i), json.RawMessage(`{"floor":{"x":0.01}}`), t0)
+	}
+	if r.EndFloor["x"] != 50 || len(r.EndFloor) != 1 || slices.ContainsFunc(r.EndOf, func(e EndResult) bool { return e.Profile == "A" }) {
+		t.Fatalf("floor %v, of %+v", r.EndFloor, r.EndOf)
+	}
+	if !strings.Contains(string(r.ScriptDoc()), `"reduced_end_floor":{"x":50}`) {
+		t.Fatalf("doc %s", r.ScriptDoc())
+	}
+	keys := map[string]any{}
+	for i := 0; i < MaxFloorKeys+3; i++ {
+		keys[fmt.Sprintf("k%02d", i)] = i
+	}
+	b, _ := json.Marshal(map[string]any{"floor": keys})
+	r.SetReducedEnd("C", b, t0)
+	if len(r.EndFloor) != MaxFloorKeys || r.EndFloor["x"] != 50 {
+		t.Fatalf("floor %v", r.EndFloor)
+	}
+	if err := Check(r); err != nil {
+		t.Fatal(err)
 	}
 }

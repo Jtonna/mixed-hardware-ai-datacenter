@@ -19,6 +19,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -30,6 +32,9 @@ const (
 	// MaxEndWriters is how many profiles' own on_end results a row keeps
 	// (Row.EndOf).
 	MaxEndWriters = 4
+	// MaxFloorKeys and MaxFloorKeyBytes bound a row's floor (Row.EndFloor).
+	MaxFloorKeys     = 16
+	MaxFloorKeyBytes = 64
 	// MaxReducedBytes is the largest reducer result a row keeps, as JSON.
 	MaxReducedBytes = 16 << 10
 	// MaxTextBytes bounds every text field of a row: the reducers' error
@@ -146,10 +151,15 @@ type Row struct {
 	// EndOf is each profile's own last on_end result on the row (at most
 	// MaxEndWriters, the oldest writer gives way), so a profile sharing
 	// the key replaces ReducedEnd but never another profile's own result.
-	EndOf           []EndResult `json:"end_of,omitempty"`
-	ReduceEndError  string      `json:"reduce_end_error,omitempty"`
-	EndLines        int         `json:"end_lines,omitempty"`
-	EndLinesDropped int         `json:"end_lines_dropped,omitempty"`
+	EndOf []EndResult `json:"end_of,omitempty"`
+	// EndFloor is, for every name an on_end result's "floor" object gave
+	// a number, the largest ever stored on the row by any profile: no
+	// later result, other writer or eviction from EndOf lowers it. A new
+	// name past MaxFloorKeys is not kept.
+	EndFloor        map[string]float64 `json:"end_floor,omitempty"`
+	ReduceEndError  string             `json:"reduce_end_error,omitempty"`
+	EndLines        int                `json:"end_lines,omitempty"`
+	EndLinesDropped int                `json:"end_lines_dropped,omitempty"`
 
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -177,6 +187,37 @@ func (r *Row) SetReducedEnd(profile string, res json.RawMessage, at time.Time) {
 		of = of[n:]
 	}
 	r.EndOf = of
+	r.raiseFloor(res)
+}
+
+// raiseFloor raises EndFloor by res's "floor" object: each name to the
+// larger of its stored figure and res's number. Values that are not
+// numbers, names longer than MaxFloorKeyBytes and new names past
+// MaxFloorKeys are left out.
+func (r *Row) raiseFloor(res json.RawMessage) {
+	var doc struct {
+		Floor map[string]json.RawMessage `json:"floor"`
+	}
+	if json.Unmarshal(res, &doc) != nil || len(doc.Floor) == 0 {
+		return
+	}
+	floor := maps.Clone(r.EndFloor)
+	if floor == nil {
+		floor = map[string]float64{}
+	}
+	for _, k := range slices.Sorted(maps.Keys(doc.Floor)) {
+		var v float64
+		if len(k) > MaxFloorKeyBytes || json.Unmarshal(doc.Floor[k], &v) != nil {
+			continue
+		}
+		old, ok := floor[k]
+		switch {
+		case !ok && len(floor) >= MaxFloorKeys:
+		case !ok || v > old:
+			floor[k] = v
+		}
+	}
+	r.EndFloor = floor
 }
 
 // AddKill appends k, keeping the newest MaxKills.
@@ -209,6 +250,10 @@ func (r Row) ScriptDoc() []byte {
 	kills := make([]kill, 0, len(r.Kills))
 	for _, k := range r.Kills {
 		kills = append(kills, kill{Reason: k.Reason, At: stamp(k.At), DeviceMiB: k.Need.DeviceMiB, RAMMiB: k.Need.RAMMiB})
+	}
+	floor := maps.Clone(r.EndFloor)
+	if floor == nil {
+		floor = map[string]float64{}
 	}
 	endOf := map[string]json.RawMessage{}
 	for _, e := range r.EndOf {
@@ -256,10 +301,12 @@ func (r Row) ScriptDoc() []byte {
 		ReducedEndBy string `json:"reduced_end_by"`
 		// each profile's own last on_end result: profile -> result
 		ReducedEndOf map[string]json.RawMessage `json:"reduced_end_of"`
+		// the floor: each name's largest figure ever stored on the row
+		ReducedEndFloor map[string]float64 `json:"reduced_end_floor"`
 	}{r.Key, r.Node, r.Engine, r.Digest, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
 		r.CyclePeakMiB, stamp(r.CyclePeakAt), r.PeaksFrom,
 		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills,
-		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped, r.ReducedBy, r.ReducedEndBy, endOf}
+		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped, r.ReducedBy, r.ReducedEndBy, endOf, floor}
 	b, err := json.Marshal(doc)
 	if err != nil { // only a Reduced that is not JSON, which Put refuses
 		return []byte(`{}`)
@@ -362,6 +409,8 @@ func Check(r Row) error {
 		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
 	case len(r.EndOf) > MaxEndWriters:
 		return fmt.Errorf("measurement %s: end results of %d profiles, at most %d", r.ID, len(r.EndOf), MaxEndWriters)
+	case len(r.EndFloor) > MaxFloorKeys:
+		return fmt.Errorf("measurement %s: a floor of %d names, at most %d", r.ID, len(r.EndFloor), MaxFloorKeys)
 	}
 	for _, e := range r.EndOf {
 		if len(e.Result) > MaxReducedBytes || !json.Valid(e.Result) {
@@ -375,6 +424,11 @@ func Check(r Row) error {
 	}
 	for _, e := range r.EndOf {
 		texts = append(texts, struct{ name, v string }{"end result's profile", e.Profile})
+	}
+	for k := range r.EndFloor {
+		if len(k) > MaxFloorKeyBytes {
+			return fmt.Errorf("measurement %s: a floor name of %d bytes, more than %d", r.ID, len(k), MaxFloorKeyBytes)
+		}
 	}
 	for _, t := range texts {
 		if len(t.v) > MaxTextBytes {

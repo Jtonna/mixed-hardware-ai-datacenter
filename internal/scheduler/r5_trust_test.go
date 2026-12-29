@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -183,5 +184,69 @@ func TestR5_AnotherProfileCannotLowerMyCheckpoints(t *testing.T) {
 	load("A")
 	if a, w := reserved("A"), endBy(); a != 1200 || w != "A" {
 		t.Fatalf("after A's next load: A reserves %d (end by %q), want 1200 by A", a, w)
+	}
+}
+
+// Review 4-4 (fourth round): eviction never lowers. A learns 50 MiB; four
+// hand-written profiles on the key store 0.01 each, so A's own result
+// gives way in reduced_end_of (at most 4 profiles); the row's floor keeps
+// A's largest and A still reserves 1000 + 4 x 50.
+func TestR5_FiveWritersCannotLowerMyCheckpoints(t *testing.T) {
+	withLlamaLib(t)
+	h, _ := scriptHarness(t)
+	h.nodes(ps5("a", 2, 15000))
+	sv := h.c.view.(*scriptView)
+	sv.facts["a"] = EngineNodeFacts{Name: "a", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}
+	low := "def on_end(lines, need, info):\n    return {\"v\": 1, \"host_mem\": {\"largest_checkpoint_mib\": 0.01}}"
+	names := []string{"A", "B1", "B2", "B3", "B4"}
+	for _, n := range names {
+		end := low
+		if n == "A" {
+			end = "on_end = load_log_on_end"
+		}
+		p := h.scripted(n, checkpointScript(end))
+		p.Engines = map[string]string{"llama": "b1"}
+		p.TTL = ptrDur(0)
+	}
+	h.cfg.Defaults.MinHold = 0
+	h.c.meas.persist = true
+	h.viewChanged()
+	reserved := func(name string) int64 {
+		p := h.cfg.Profiles[name]
+		pl, err := script.Run(context.Background(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost, measures: h.c.measureSnapshot()}, script.Limits{})
+		if err != nil {
+			t.Fatalf("plan of %s: %v", name, err)
+		}
+		return pl.Roles[0].Needs.DeviceMiB
+	}
+	load := func(name string, after ...string) {
+		w := h.request(name)
+		f := h.lastGeneric().LogFilter
+		h.healthy(name)
+		for _, l := range after {
+			f.Feed(l)
+		}
+		h.release(h.granted(w))
+		h.unloadNow(name)
+		h.advance(time.Minute)
+		h.viewChanged()
+	}
+	load("A", "1.00.000.000 I slot update_slots: id  0 | task 0 | created context checkpoint 1 of 4 (pos_min = 0, pos_max = 99, n_tokens = 100, size = 50.000 MiB)")
+	for _, n := range names[1:] {
+		load(n)
+	}
+	var writers []string
+	for id, e := range h.c.meas.rows {
+		if id.Key == "ckpt-k" {
+			for _, of := range e.row.EndOf {
+				writers = append(writers, of.Profile)
+			}
+		}
+	}
+	if len(writers) != 4 || slices.Contains(writers, "A") {
+		t.Fatalf("own results kept for %v, want B1..B4 (A's gave way)", writers)
+	}
+	if a := reserved("A"); a != 1200 {
+		t.Fatalf("after four other writers A reserves %d, want 1200 (the floor)", a)
 	}
 }

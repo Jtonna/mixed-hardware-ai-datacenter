@@ -1701,6 +1701,7 @@ def load_log_on_end(lines, need, info):
         "first_checkpoint_mib": first,
         "checkpoints_created": int(_num(prev.get("checkpoints_created"), 0)) + hm["checkpoints_created"],
     }}
+    out["floor"] = {CKPT_FLOOR: out["host_mem"]["largest_checkpoint_mib"]}
     ready = _dict(_ours(prior.get("reduced")).get("host_mem"))
     warnings += checkpoint_warnings(_dict(args.get("ckpt")), _num(ready.get("recurrent_mib"), 0.0), hm, int(_num(args.get("parallel"), 1)))
     if warnings:
@@ -1769,13 +1770,20 @@ def end_checkpoint_mib(row):
     (reduced_end_of, kept by the scheduler per profile). The figure only
     goes up, as load_log_on_end merges it: another profile on a shared key
     can raise it, and cannot lower it by storing a smaller one, since the
-    results of the profiles that logged more stay."""
+    results of the profiles that logged more stay, and the row's floor
+    (reduced_end_floor) keeps the largest even when those give way."""
     row = _dict(row)
     ends = [row.get("reduced_end")] + list(_dict(row.get("reduced_end_of")).values())
-    out = 0.0
+    out = _num(_dict(row.get("reduced_end_floor")).get(CKPT_FLOOR), 0.0)
     for e in ends:
         out = max(out, _num(_dict(_ours(e).get("host_mem")).get("largest_checkpoint_mib"), 0.0))
     return out
+
+# CKPT_FLOOR is the name load_log_on_end gives its largest checkpoint in
+# its result's floor, which the scheduler keeps at its largest per row
+# (reduced_end_floor): the results of four other profiles on the key can
+# push this profile's own result out of reduced_end_of, never under it.
+CKPT_FLOOR = "llama_largest_checkpoint_mib"
 
 def host_memory_term(prof, cl, ck, m, on_node):
     """hostmem.go hostMemoryOf and hostTermOn for the host node: the host

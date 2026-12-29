@@ -284,7 +284,10 @@
 // writes it, so a script can keep figures across loads (for example the
 // largest of prior and the new lines, so that none goes down by
 // itself). Its warnings go where on_ready's go; a failing on_end keeps
-// the previous reduced_end and records reduce_end_error. Scripts without
+// the previous reduced_end and records reduce_end_error. A "floor" object
+// of numbers in the dict ({"floor": {"name": n}}) raises the record's
+// reduced_end_floor: each name keeps the largest figure any profile ever
+// stored there, which nothing lowers. Scripts without
 // on_end keep nothing after ready and work as before.
 //
 // Measurements never change a plan by themselves: the core does not raise

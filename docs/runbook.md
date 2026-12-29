@@ -746,7 +746,7 @@ curl -s "$H/api/health" | jq '{state, issues, sentence, rows: [.rows[] | {id, st
 
 ### Child output logs
 
-Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time>-<profile>-<instance id>.log`. Worker launch logs are copied next to them as `worker-<node name>-<launch id>.log`. These hold the KV cache size, the memory breakdown and the exact out-of-memory error. The oldest files go past `child_log_keep` (200). `log_file` in `/api/status` names the current file.
+Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time>-<profile>-<instance id>.log`. Worker launch logs are copied next to them as `worker-<node>-<launch id>.log` (`host-` for a host launch). `<node>` is the node's registered name when it uses only `a-z`, `0-9`, `.`, `_` and `-` (at most 64 bytes); otherwise it is a cleaned id with a short hash after it. These hold the KV cache size, the memory breakdown and the exact out-of-memory error. The oldest files go past `child_log_keep` (200). `log_file` in `/api/status` names the current file.
 
 ### Central logging
 

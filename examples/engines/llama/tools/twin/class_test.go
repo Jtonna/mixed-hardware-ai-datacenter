@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -465,5 +466,75 @@ func TestClassKeyVersioned(t *testing.T) {
 	defer func() { classKeyVersion = old }()
 	if b, _ := classOf(p, twin); a.Key == b.Key {
 		t.Fatal("the key does not change with its version")
+	}
+}
+
+// review M2: a class proof is refused when the class records no programs
+// digests or no build, or its build is not in the engine store: the
+// expiry check on the build's programs cannot run then.
+func TestClassProofNeedsTheBuildsDigests(t *testing.T) {
+	eng := Engines{Builds: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c"}}}
+	for _, c := range []struct {
+		name  string
+		class ProofClass
+		says  string
+	}{
+		{"no digests", ProofClass{Build: "b1"}, "records no programs digests"},
+		{"no build", ProofClass{FiguresDigests: "linux-x86_64-cuda=files:d1c"}, "pins no build"},
+		{"a build not in the store", ProofClass{Build: "b9", FiguresDigests: "linux-x86_64-cuda=files:d9c"}, "is not in the engine store"},
+	} {
+		if err := classUsable(c.class, eng); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.says)
+		}
+	}
+	if err := classUsable(ProofClass{Build: "b1", FiguresDigests: "linux-x86_64-cuda=files:d1c"}, eng); err != nil {
+		t.Errorf("a class with its build's digests: %v", err)
+	}
+
+	t.Run("record: twins made without digests", func(t *testing.T) {
+		f, url, rec := classFleet(t)
+		for _, n := range []string{"alpha", member} {
+			delete(obj(f.profiles[n+TwinSuffix]["options"]), "figures_digests")
+		}
+		recarry(t, f, url, rec)
+		code, _, errs := recordPlanOnly(t, url, rec, member)
+		if code != 1 || !strings.Contains(errs, "records no programs digests") {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+	})
+	t.Run("swap: the build gone from the store", func(t *testing.T) {
+		f, url, rec := classFleet(t)
+		if code, r, errs := recordPlanOnly(t, url, rec, member); code != 0 || !r.Pass {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		delete(f.llama, "b1")
+		code, _, errs := tool(t, "swap", "--api", url, "--profiles", member, "--record", rec, "--apply")
+		if code != 1 || !strings.Contains(errs, "is not in the engine store") || f.profiles[member+LlamaSuffix] != nil {
+			t.Fatalf("swap: exit %d: %s", code, errs)
+		}
+	})
+}
+
+// recarry rewrites alpha's line in rec as a carrier of alpha's bodies as
+// they are in f now (a carrier made on those bodies).
+func recarry(t *testing.T, f *fakeAPI, url, rec string) {
+	t.Helper()
+	recs, err := latestRecords(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := recs["alpha"]
+	ex, err := (&Client{Base: url}).Export(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, err := classOf(ex.Profiles["alpha"], ex.Profiles["alpha"+TwinSuffix])
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Class, a.ProfileSHA256, a.TwinSHA256 = &cl, bodyHash(ex.Profiles["alpha"]), bodyHash(ex.Profiles["alpha"+TwinSuffix])
+	b, _ := json.Marshal(a)
+	if err := os.WriteFile(rec, append(b, '\n'), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

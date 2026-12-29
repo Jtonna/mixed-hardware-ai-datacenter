@@ -402,6 +402,9 @@ func classStillHolds(ctx context.Context, c *Client, eng **Engines, ex *Export, 
 		}
 		*eng = &e
 	}
+	if err := classUsable(class, **eng); err != nil {
+		return fmt.Errorf("the class proof of %s has expired: %v", n, err)
+	}
 	if ok, why := figuresHold(class.FiguresDigests, (*eng).Builds[class.Build], class.Build, class.Build); !ok {
 		return fmt.Errorf("the class proof of %s has expired: the programs of build %s changed since (%s)", n, class.Build, why)
 	}

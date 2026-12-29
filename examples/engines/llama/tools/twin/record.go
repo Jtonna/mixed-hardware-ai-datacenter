@@ -193,6 +193,13 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 	r.Class = &class
 	r.passOn(in.Prior)
 	if r.LoadProof == "class" {
+		eng, err := c.Engines(ctx, "llama")
+		if err != nil {
+			return nil, err
+		}
+		if err := classUsable(class, eng); err != nil {
+			return nil, fmt.Errorf("refused: %s cannot pass on a class proof: %v", in.Profile, err)
+		}
 		if err := remadeUnchanged(ctx, c, ex, in.Profile); err != nil {
 			return nil, err
 		}

@@ -290,3 +290,20 @@ func remadeUnchanged(ctx context.Context, c *Client, ex *Export, name string) er
 	}
 	return nil
 }
+
+// classUsable refuses a class whose build's programs cannot be checked:
+// no pinned build, no programs digests recorded (a twin made by an older
+// twin tool), or a build the engine store does not hold. figuresHold
+// passes on an empty digest list, so without this a class proof would
+// never expire on a rebuild of the build's programs (review M2).
+func classUsable(class ProofClass, eng Engines) error {
+	switch d, ok := eng.Builds[class.Build]; {
+	case class.Build == "":
+		return fmt.Errorf("the class pins no build: make the twins again")
+	case strings.TrimSpace(class.FiguresDigests) == "":
+		return fmt.Errorf("the class records no programs digests (twins made by an older twin tool): make the twins again")
+	case !ok || len(d) == 0:
+		return fmt.Errorf("the class's build %s is not in the engine store with programs (GET /api/engines)", class.Build)
+	}
+	return nil
+}

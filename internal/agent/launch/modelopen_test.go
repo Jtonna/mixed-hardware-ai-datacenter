@@ -63,19 +63,22 @@ func TestModelOpenLimitIsTwentySeconds(t *testing.T) {
 	}
 }
 
-// A cold share whose open answers after 7 s: the launch is accepted (it
-// was refused model_not_found after 5 s before).
-func TestModelFileThatOpensIn7sIsAccepted(t *testing.T) {
+// A cold share whose open answers late but inside the limit (the 7 s case
+// of #74 against the old 5 s, scaled: 300 ms against a 600 ms limit): the
+// launch is accepted after one open.
+func TestModelFileThatOpensLateIsAccepted(t *testing.T) {
 	s := newSlowOpens()
-	s.delay["m.gguf"] = 7 * time.Second
+	s.delay["m.gguf"] = 300 * time.Millisecond
 	e := slowEnv(t, s)
+	e.cfg.ModelOpenLimit = 600 * time.Millisecond
+	e.m = e.newManager()
 	t0 := time.Now()
 	_, ref := e.m.Start(context.Background(), hostReq("h1"))
 	if ref != nil {
 		t.Fatalf("refused after %v: %+v", time.Since(t0).Round(time.Millisecond), ref)
 	}
-	if d := time.Since(t0); d < 7*time.Second {
-		t.Fatalf("answered after %v", d)
+	if d := time.Since(t0); d < 300*time.Millisecond {
+		t.Fatalf("answered after %v, before the open did", d)
 	}
 	if n := s.count("m.gguf"); n != 1 {
 		t.Fatalf("%d opens: one open, no retry", n)
@@ -89,13 +92,13 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 	s := newSlowOpens()
 	s.hang["m.gguf"] = true
 	e := slowEnv(t, s)
-	e.cfg.ModelOpenLimit = time.Second
+	e.cfg.ModelOpenLimit = 300 * time.Millisecond
 	e.m = e.newManager()
 	before := runtime.NumGoroutine()
 	for i, id := range []string{"h1", "h2", "h3"} {
 		t0 := time.Now()
 		_, ref := e.m.Start(context.Background(), hostReq(id))
-		if d := time.Since(t0); d < time.Second || d > 3*time.Second {
+		if d := time.Since(t0); d < 300*time.Millisecond || d > time.Second {
 			t.Fatalf("launch %d answered after %v", i, d)
 		}
 		checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
@@ -176,14 +179,14 @@ func TestModelFilesShareTheLimit(t *testing.T) {
 		os.WriteFile(filepath.Join(g.cfg.ModelDir, f), make([]byte, 16), 0o644)
 	}
 	g.openModel = s.open
-	g.cfg.ModelOpenLimit = time.Second
+	g.cfg.ModelOpenLimit = 300 * time.Millisecond
 	g.m = g.newManager(g.ctr)
 	req := engineReq("g1")
 	req.Generic.Files = []string{"a.gguf", "b.gguf"}
 	t0 := time.Now()
 	_, ref := g.m.Start(context.Background(), req)
 	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
-	if d := time.Since(t0); d > 1800*time.Millisecond {
+	if d := time.Since(t0); d > 550*time.Millisecond {
 		t.Fatalf("answered after %v: the limit is the launch's total", d)
 	}
 	if !strings.Contains(ref.Body.Message, "a.gguf") || !strings.Contains(ref.Body.Message, "b.gguf") {
@@ -205,14 +208,14 @@ func checkRef(t *testing.T, ref *Refusal, status int, reason string) {
 // answered: a file that answers late is slow even when another answered.
 func TestModelFileLimitRunsFromTheStart(t *testing.T) {
 	s := newSlowOpens()
-	s.delay["a.gguf"], s.delay["b.gguf"] = 600*time.Millisecond, 1300*time.Millisecond
+	s.delay["a.gguf"], s.delay["b.gguf"] = 500*time.Millisecond, 1100*time.Millisecond
 	g := newGeneric(t, true)
 	g.writeModel("m.gguf")
 	for _, f := range []string{"a.gguf", "b.gguf"} {
 		os.WriteFile(filepath.Join(g.cfg.ModelDir, f), make([]byte, 16), 0o644)
 	}
 	g.openModel = s.open
-	g.cfg.ModelOpenLimit = time.Second
+	g.cfg.ModelOpenLimit = 800 * time.Millisecond
 	g.m = g.newManager(g.ctr)
 	req := engineReq("g1")
 	req.Generic.Files = []string{"a.gguf", "b.gguf"}
@@ -245,7 +248,7 @@ func TestModelCheckLimitDefaults(t *testing.T) {
 	}
 }
 
-// The worst case end to end, on a scaled budget (3 s for Potluck's 30 s): a
+// The worst case end to end, on a scaled budget (1.2 s for the 28 s): a
 // device read Start waits for, the model check, slow worker probes and a
 // port that frees late. The answer comes inside the budget whether the
 // file answers in time (accepted) or not (model_file_slow); the device
@@ -255,22 +258,22 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 		name  string
 		delay time.Duration // the model file's open
 		want  string        // refusal reason, "" accepted
-	}{{"file in time", 900 * time.Millisecond, ""}, {"file too slow", 1500 * time.Millisecond, agentproto.ReasonModelFileSlow}} {
+	}{{"file in time", 150 * time.Millisecond, ""}, {"file too slow", 900 * time.Millisecond, agentproto.ReasonModelFileSlow}} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSlowOpens()
 			s.delay["m.gguf"] = c.delay
 			e := slowEnv(t, s)
-			e.cfg.StartBudget, e.cfg.ModelOpenLimit = 3*time.Second, 2*time.Second
-			e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 500*time.Millisecond, 500*time.Millisecond
-			e.gate.devWait = 800 * time.Millisecond // the check gets 3 - 0.5 - 0.5 - 0.8 = 1.2 s
-			e.probeDelay = 450 * time.Millisecond
+			e.cfg.StartBudget, e.cfg.ModelOpenLimit = 1200*time.Millisecond, 10*time.Second
+			e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 200*time.Millisecond, 200*time.Millisecond
+			e.gate.devWait = 300 * time.Millisecond // the check gets 1.2 - 0.2 - 0.2 - 0.3 = 0.5 s
+			e.probeDelay = 150 * time.Millisecond
 			e.setProbe("192.0.2.50:50052", true)
 			e.m = e.newManager()
 			e.mu.Lock()
 			e.portErr = errors.New("bind: address already in use")
 			e.mu.Unlock()
 			go func() {
-				time.Sleep(800*time.Millisecond + c.delay + 450*time.Millisecond + 400*time.Millisecond)
+				time.Sleep(300*time.Millisecond + min(c.delay, 500*time.Millisecond) + 150*time.Millisecond + 100*time.Millisecond)
 				e.mu.Lock()
 				e.portErr = nil
 				e.mu.Unlock()
@@ -278,7 +281,7 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 			t0 := time.Now()
 			_, ref := e.m.Start(context.Background(), hostReq("h1", "192.0.2.50:50052"))
 			d := time.Since(t0)
-			if d > 3*time.Second {
+			if d > 1200*time.Millisecond {
 				t.Fatalf("answered after %v, past the budget", d)
 			}
 			if c.want == "" {
@@ -288,7 +291,7 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 				return
 			}
 			checkRef(t, ref, 503, c.want)
-			if !strings.Contains(ref.Body.Message, "m.gguf: model file slow to open (no answer after 1.2s)") {
+			if !strings.Contains(ref.Body.Message, "m.gguf: model file slow to open (no answer after 500ms)") {
 				t.Fatalf("message %q", ref.Body.Message)
 			}
 		})
@@ -313,15 +316,15 @@ func TestModelFileOtherErrorsStayNotFound(t *testing.T) {
 
 // S1: a launch queued behind another launch's slow check (waiting for the
 // start lock) still answers inside the budget counted from its arrival:
-// a refusal, never late. Scaled: a 1.2 s budget for the 28 s, so the check
-// ends by 0.8 s after the request arrived.
+// a refusal, never late. Scaled: a 0.9 s budget for the 28 s, so the check
+// ends by 0.6 s after the request arrived.
 func TestQueuedLaunchStillAnswersInsideTheBudget(t *testing.T) {
 	s := newSlowOpens()
 	s.hang["m.gguf"] = true
 	defer close(s.release)
 	e := slowEnv(t, s)
-	e.cfg.StartBudget, e.cfg.ModelOpenLimit = 1200*time.Millisecond, 10*time.Second
-	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 200*time.Millisecond, 200*time.Millisecond
+	e.cfg.StartBudget, e.cfg.ModelOpenLimit = 900*time.Millisecond, 10*time.Second
+	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 150*time.Millisecond, 150*time.Millisecond
 	e.m = e.newManager()
 	type answer struct {
 		ref *Refusal
@@ -333,19 +336,19 @@ func TestQueuedLaunchStillAnswersInsideTheBudget(t *testing.T) {
 		_, ref := e.m.Start(context.Background(), hostReq("h1"))
 		first <- answer{ref, time.Since(t0)}
 	}()
-	time.Sleep(300 * time.Millisecond) // the second arrives while the first holds the lock
+	time.Sleep(200 * time.Millisecond) // the second arrives while the first holds the lock
 	t0 := time.Now()
 	_, ref := e.m.Start(context.Background(), hostReq("h2"))
 	d := time.Since(t0)
 	a := <-first
 	for i, x := range []answer{a, {ref, d}} {
-		if x.d > 1200*time.Millisecond {
+		if x.d > 900*time.Millisecond {
 			t.Fatalf("launch %d answered after %v, past its budget", i+1, x.d)
 		}
 		checkRef(t, x.ref, 503, agentproto.ReasonModelFileSlow)
 	}
-	if d < 700*time.Millisecond || d > 1000*time.Millisecond {
-		t.Fatalf("the queued launch took %v: its check ends 0.8 s after it arrived, not after it got the lock", d)
+	if d < 500*time.Millisecond || d > 850*time.Millisecond {
+		t.Fatalf("the queued launch took %v: its check ends 0.6 s after it arrived, not after it got the lock", d)
 	}
 }
 
@@ -354,14 +357,14 @@ func TestQueuedLaunchStillAnswersInsideTheBudget(t *testing.T) {
 func TestLaunchWithNoBudgetLeftIsRefusedAtOnce(t *testing.T) {
 	s := newSlowOpens()
 	e := slowEnv(t, s)
-	e.cfg.StartBudget = 1200 * time.Millisecond
-	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 200*time.Millisecond, 200*time.Millisecond
-	e.gate.devWait = 900 * time.Millisecond // past the check's 0.8 s
+	e.cfg.StartBudget = 900 * time.Millisecond
+	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 150*time.Millisecond, 150*time.Millisecond
+	e.gate.devWait = 650 * time.Millisecond // past the check's 0.6 s
 	e.m = e.newManager()
 	t0 := time.Now()
 	_, ref := e.m.Start(context.Background(), hostReq("h1"))
 	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
-	if d := time.Since(t0); d > 1100*time.Millisecond || !strings.Contains(ref.Body.Message, "model file not checked") {
+	if d := time.Since(t0); d > 850*time.Millisecond || !strings.Contains(ref.Body.Message, "model file not checked") {
 		t.Fatalf("after %v: %q", d, ref.Body.Message)
 	}
 	if n := s.count("m.gguf"); n != 0 {
@@ -389,4 +392,8 @@ func TestModelCheckEndsWithTheRequest(t *testing.T) {
 	}
 }
 
-func (e *env) nSpecs() int { e.runner.mu.Lock(); defer e.runner.mu.Unlock(); return len(e.runner.specs) }
+func (e *env) nSpecs() int {
+	e.runner.mu.Lock()
+	defer e.runner.mu.Unlock()
+	return len(e.runner.specs)
+}

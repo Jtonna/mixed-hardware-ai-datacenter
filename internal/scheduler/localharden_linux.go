@@ -148,19 +148,18 @@ var ownPIDNamespace = func() (bool, error) {
 	return true, nil
 }
 
-// A role's CPU bound (hardening S3). The scheduler's container mounts its
-// cgroup read-only (a child cgroup with cpu.max would need a compose
-// change), so a role gets what a process can be given without one:
-//   - nice localNice, with RLIMIT_NICE 0: under contention the scheduler
-//     (nice 0) gets about ten times a role's share of a CPU (CFS weights
-//     1024 and 110). The role cannot lower it again (no CAP_SYS_NICE,
-//     RLIMIT_NICE 0). It bounds nothing on an idle machine: a role may use
-//     every CPU the scheduler does not want, and a kind llama child (nice
-//     0) is not affected.
-//   - the scheduler's CPUs less the first (localCPUs), so one CPU is not
-//     shared with a role at all. Advisory only: a role may widen its own
-//     mask again to the container's CPUs (sched_setaffinity on itself
-//     needs no privilege); the nice value is the part it cannot undo.
+// A role's CPU (hardening S3). Nothing here caps a role's total CPU: a
+// per-role cpu.max needs a writable cgroup (a privileged container or
+// CAP_SYS_ADMIN, which Potluck does not ask for), and the only real bound
+// would be a cpus: limit on the service, which bounds the scheduler and
+// its roles together. What a role is given:
+//   - nice localNice, with RLIMIT_NICE 0, so it cannot lower it (no
+//     CAP_SYS_NICE). Nice weighs threads: one busy role thread against a
+//     scheduler thread leaves the scheduler about 90 % of a CPU (CFS
+//     weights 1024 and 110), 32 busy role threads about 22 %. It bounds
+//     nothing on an idle machine.
+//   - the scheduler's CPUs less the first (localCPUs), a default the role
+//     can undo (sched_setaffinity on itself needs no privilege).
 //   - no RLIMIT_CPU: it counts CPU seconds over a process's whole life, so
 //     it kills a long-running server however lightly it works; a value
 //     that never fires for a server bounds nothing.

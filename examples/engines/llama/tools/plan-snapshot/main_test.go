@@ -43,7 +43,7 @@ func TestRecordThenCheck(t *testing.T) {
 	if code := run([]string{"--api", srv.URL, "--out", out, "--mapping", mp}, &so, &se); code != 0 {
 		t.Fatalf("record: %d %s", code, se.String())
 	}
-	if len(calls) != 4 { // the last, plan-inputs, is answered 404: an older scheduler
+	if len(calls) != 3 { // the export, the status and one plan
 		t.Fatalf("calls %v", calls)
 	}
 	b, _ := os.ReadFile(out)

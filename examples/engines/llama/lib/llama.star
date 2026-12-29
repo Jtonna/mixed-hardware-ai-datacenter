@@ -2291,3 +2291,44 @@ def reserved_needs(shares, host, host_extra, fill, peaks, shared, margin_measure
             r["margin_mib"] = max(margin_measured_mib, 0)
         out.append(r)
     return out
+
+def projected_host_mib(proj):
+    """projectedHostMiBOn for a host on a node whose device memory is its
+    system memory: the host process's own buffers from the projection's
+    Host line (on a lazily read split, its resident part, the lazily read
+    tensors, its scratch and its draft's)."""
+    h = proj["host"]
+    if proj["lazy_split"]:
+        own = h["self_mib"]
+        if own <= 0:
+            own = h["resident_mib"] + h["context_mib"] + h["compute_mib"] + h["output_mib"]
+        d = h.get("draft")
+        ds = 0
+        if d != None:
+            ds = d["scratch_mib"]
+        return own + max(h["lazy_mib"], 0) + h["scratch_mib"] + ds
+    return h["model_mib"] + h["context_mib"] + h["compute_mib"]
+
+def projected_needs(proj, inp, terms, shared, ckpt_total_mib, dequant_cell_bytes, fill, host_extra, peaks, margin_measured_mib):
+    """What each node of the placement is charged (reserved_needs, placement
+    order) from proj, fit_parse's reading of the run inp
+    (projection_input). terms[i] is placement node i's runtime_mib,
+    runtime_src and logged (as projected_shares takes them, without
+    host_mib: the host's line gets projected_host_mib on a shared-memory
+    node); shared[i] whether node i's device memory is its system memory.
+    The other arguments are reserved_needs' and projected_shares'."""
+    order = inp["order"]
+    n = len(order)
+    dev_terms = []
+    for i in range(n):
+        j = order[i]
+        t = terms[j]
+        hm = 0
+        if i == inp["hosted_at"] and shared[j]:
+            hm = projected_host_mib(proj)
+        dev_terms.append({"runtime_mib": t["runtime_mib"], "runtime_src": t["runtime_src"], "host_mib": hm, "logged": t.get("logged")})
+    s = projected_shares(proj, dev_terms, ckpt_total_mib, dequant_cell_bytes)
+    shares = [None] * n
+    for i in range(n):
+        shares[order[i]] = s[i]
+    return reserved_needs(shares, order[inp["hosted_at"]], host_extra, fill, peaks, shared, margin_measured_mib)

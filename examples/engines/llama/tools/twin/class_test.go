@@ -82,11 +82,10 @@ func TestClassSharesOnlyWhatMayDiffer(t *testing.T) {
 		{"thinking by reasoning budget", func(p, _, o map[string]any) {
 			setArgs(p, o, append(thinkingArgs, "--reasoning-budget", "0")...)
 		}},
-		{"-ncmoe added", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "-ncmoe", "21")...) }},
-		{"--n-cpu-moe= form", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "--n-cpu-moe=21")...) }},
-		{"checkpoints device dropped", func(p, _, o map[string]any) { setArgs(p, o, thinkingArgs[:4]...) }},
-		{"checkpoints device moved", func(p, _, o map[string]any) {
-			setArgs(p, o, "--ctx-checkpoints-device", "1", "--chat-template-kwargs", `{"enable_thinking": false}`, "-t", "6")
+		{"--reasoning-budget= form", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "--reasoning-budget=-1")...) }},
+		{"the thinking flag dropped", func(p, _, o map[string]any) { setArgs(p, o, thinkingArgs[2:]...) }},
+		{"the thinking flag moved", func(p, _, o map[string]any) {
+			setArgs(p, o, "-t", "6", "--ctx-checkpoints-device", "0", "--chat-template-kwargs", `{"enable_thinking": true}`)
 		}},
 	}
 	for _, c := range same {
@@ -128,6 +127,14 @@ func TestClassSharesOnlyWhatMayDiffer(t *testing.T) {
 		{"a reasoning budget that is a size", func(p, _, o map[string]any) {
 			setArgs(p, o, append(thinkingArgs, "--reasoning-budget", "512")...)
 		}},
+		// strict (29 Dec): what is placed where is the class's
+		{"-ncmoe added", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "-ncmoe", "21")...) }},
+		{"--n-cpu-moe= form", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "--n-cpu-moe=21")...) }},
+		{"checkpoints device dropped", func(p, _, o map[string]any) { setArgs(p, o, thinkingArgs[:4]...) }},
+		{"checkpoints device on another device", func(p, _, o map[string]any) {
+			setArgs(p, o, "--chat-template-kwargs", `{"enable_thinking": false}`, "-t", "6", "--ctx-checkpoints-device", "1")
+		}},
+		{"a reasoning budget without its value", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "--reasoning-budget")...) }},
 		{"-ncmoe without a number", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "-ncmoe", "all")...) }},
 		{"-ncmoe last without its value", func(p, _, o map[string]any) { setArgs(p, o, append(thinkingArgs, "-ncmoe")...) }},
 		{"another script", func(_, tw, _ map[string]any) { tw["script"] = str(tw["script"]) + "\n# edited\n" }},
@@ -179,14 +186,14 @@ func TestSplitClassNeedsTheSameShape(t *testing.T) {
 
 // ---- record and swap with a class proof ----
 
-// member is alpha's class mate: another ctx, thinking on, more experts on
-// the CPU, no checkpoint device flag. Its plans give another need.
+// member is alpha's class mate: another ctx and thinking on, nothing else.
+// Its plans give another need.
 const member = "alpha:128k"
 
 func memberProfile() map[string]any {
 	p := llamaProfile()
 	p["ctx"], p["needs_mib"] = 131072, 7100
-	p["extra_args"] = []any{"--chat-template-kwargs", `{"enable_thinking": true}`, "-ncmoe", "20", "-t", "6"}
+	p["extra_args"] = []any{"--chat-template-kwargs", `{"enable_thinking": true}`, "-t", "6", "--ctx-checkpoints-device", "0"}
 	delete(p, "aliases")
 	return p
 }
@@ -376,5 +383,20 @@ func TestPlanShowsTheClasses(t *testing.T) {
 	}
 	if !strings.Contains(errs, "2 proof classes") {
 		t.Errorf("stderr does not count the classes: %s", errs)
+	}
+}
+
+// TestRecordKeepsTheMappedModelFiles: the model is the class's by its name;
+// the line keeps the files the node captures saw mapped as evidence.
+func TestRecordKeepsTheMappedModelFiles(t *testing.T) {
+	_, url := fleet(t)
+	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
+		t.Fatal(errs)
+	}
+	host := capRole("host", "node-1", "llama-server")
+	host.Files = []CaptureFile{{Path: "/models/example.gguf", Size: 15733756512}}
+	r, _ := compareAndRecord(t, url, nodeCapture("alpha", host), nodeCapture("alpha--script", host))
+	if fmt.Sprint(r.ModelFiles) != "[{node-1 /models/example.gguf 15733756512}]" {
+		t.Fatalf("model files %+v", r.ModelFiles)
 	}
 }

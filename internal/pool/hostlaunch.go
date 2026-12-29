@@ -100,7 +100,8 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 	switch {
 	case ref != nil:
 		p.forget(l, true)
-		return nil, fmt.Errorf("the agent of %s refused the host launch: %s: %s", l.name, ref.Reason, ref.Message)
+		return nil, &scheduler.LaunchRefused{Node: l.node, Reason: ref.Reason, Message: ref.Message,
+			Text: fmt.Sprintf("the agent of %s refused the host launch: %s: %s", l.name, ref.Reason, ref.Message)}
 	case err != nil:
 		p.forget(l, false)
 		var ue *url.Error

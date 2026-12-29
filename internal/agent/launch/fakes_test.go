@@ -238,7 +238,7 @@ func (g *fakeGate) ModelSourceReachable() bool {
 	defer g.mu.Unlock()
 	return g.reachable
 }
-func (g *fakeGate) WaitDevicesRead() {}
+func (g *fakeGate) WaitDevicesRead() string { return "" }
 
 type fakePrograms struct{ dir string }
 

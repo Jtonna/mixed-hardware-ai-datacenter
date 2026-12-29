@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fitparams"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
@@ -218,11 +219,15 @@ type ProbeGate interface {
 
 // probeAddr is the address of a probe on busy node id, false when none
 // may be sent there now: not an agent node, out of the pool's hands
-// (unreachable, quarantined, paused, unplaced), its agent without the
-// capability, or a probe of another pass running or not confirmed ended.
+// (unreachable, quarantined, paused, unplaced), held after a refusal of its
+// agent (agentHold), its agent without the capability, or a probe of
+// another pass running or not confirmed ended.
 func (c *schedCore) probeAddr(id core.NodeID) (string, bool) {
 	n, ok := c.node(id)
 	if !ok || n.Local || !c.agents || !c.eligible(id) || n.Paused || c.unplaced[id] != "" {
+		return "", false
+	}
+	if c.agentHeld(id) {
 		return "", false
 	}
 	if ns := c.nodes[id]; ns != nil && (ns.probing != 0 || c.now.Before(ns.probeHold) || c.now.Before(ns.probeCool)) {
@@ -420,6 +425,22 @@ func (c *schedCore) projected(e evProjected) {
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
 	err := e.err
+	if node, ok := devicesReadRefusal(err); ok {
+		// Not a failed projection (contract 6.2): the node's agent reads its
+		// devices again after an abandoned read. Nothing is remembered for
+		// the key and no history is written; the node takes no new load for
+		// a moment and the pass runs again when the request is planned.
+		c.log.Info("projection pass launch refused: the node's agent is reading its devices; running it again", "profile", ps.profile,
+			"node", node, "message", err.Error(), "hold", devicesReadHold)
+		ns := c.ns(node)
+		if ns.agentHold.Before(c.now.Add(devicesReadHold)) {
+			ns.agentHold = c.now.Add(devicesReadHold)
+		}
+		if ns.probeHold.Before(c.now.Add(devicesReadHold)) {
+			ns.probeHold = c.now.Add(devicesReadHold)
+		}
+		return
+	}
 	if err != nil && len(e.probeFailed) > 0 {
 		c.probeFailedPass(ps, e)
 		return
@@ -590,10 +611,17 @@ func (s *Scheduler) runProjectionAt(ctx context.Context, w WorkerLauncher, ef ef
 		})
 		cancel()
 		if lr.Reason != "" {
-			if _, ok := probes[lr.Node]; ok {
-				return fitparams.Result{}, nil, time.Time{}, []core.NodeID{lr.Node}, fmt.Errorf("probe on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+			refused := func(what string) error {
+				return &LaunchRefused{Node: lr.Node, Reason: lr.Reason, Message: lr.Message,
+					Text: fmt.Sprintf("%s on %s: %s: %s", what, lr.Node, lr.Reason, lr.Message)}
 			}
-			return fitparams.Result{}, nil, time.Time{}, nil, fmt.Errorf("worker launch on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+			if lr.Reason == agentproto.ReasonReadingDevices {
+				return fitparams.Result{}, nil, time.Time{}, nil, refused("worker launch") // not the probe's fault either
+			}
+			if _, ok := probes[lr.Node]; ok {
+				return fitparams.Result{}, nil, time.Time{}, []core.NodeID{lr.Node}, refused("probe")
+			}
+			return fitparams.Result{}, nil, time.Time{}, nil, refused("worker launch")
 		}
 		// a probe's port must take a connection from here (a firewall may
 		// let the agent's port through and drop the probe's)

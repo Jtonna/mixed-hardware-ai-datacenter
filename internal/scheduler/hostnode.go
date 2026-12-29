@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -188,6 +189,27 @@ func (c *schedCore) hostSpec(in *inst) HostLaunchSpec {
 		}
 	}
 	return spec
+}
+
+// LaunchRefused is a launch an agent refused (contract 6.2), carried out of
+// StartHost and the projection pass with the agent's reason, so the core can
+// tell a refusal that is not the load's fault (reading_devices) from one
+// that is. Its text is the error text the callers had before.
+type LaunchRefused struct {
+	Node            core.NodeID
+	Reason, Message string
+	Text            string
+}
+
+func (e *LaunchRefused) Error() string { return e.Text }
+
+// devicesReadRefusal reports the node of a launch refused reading_devices.
+func devicesReadRefusal(err error) (core.NodeID, bool) {
+	var lr *LaunchRefused
+	if errors.As(err, &lr) && lr.Reason == agentproto.ReasonReadingDevices {
+		return lr.Node, true
+	}
+	return "", false
 }
 
 // startHost starts the host launch through the WorkerLauncher.

@@ -88,6 +88,7 @@ type Manager struct {
 const (
 	phaseWaitIdle = "wait-idle"
 	phaseDownload = "download"
+	phaseRetry    = "retry-wait"
 	phaseLibs     = "libs"
 )
 
@@ -194,14 +195,28 @@ func (m *Manager) Status() string {
 	defer m.mu.Unlock()
 	switch m.phase {
 	case phaseWaitIdle:
-		return fmt.Sprintf("waiting for the node to be idle before downloading %d programs (%d MiB)", m.curCount, m.waitingFor>>20)
+		return fmt.Sprintf("waiting for the node to be idle before downloading %d programs (%d MiB)", m.curCount, mibUp(m.waitingFor))
 	case phaseDownload:
 		return fmt.Sprintf("downloading %s (file %d of %d): %d of %d MiB, attempt %d of %d",
-			m.cur, m.curIdx, m.curCount, m.got.Load()>>20, m.total>>20, m.attempt, m.cfg.Retries)
+			m.cur, m.curIdx, m.curCount, m.got.Load()>>20, mibUp(m.total), m.attempt, m.cfg.Retries)
+	case phaseRetry:
+		return fmt.Sprintf("waiting %s before attempt %d of %d of %s (file %d of %d, %d MiB)",
+			m.cfg.RetryWait, m.attempt, m.cfg.Retries, m.cur, m.curIdx, m.curCount, mibUp(m.total))
 	case phaseLibs:
 		return "checking the programs' shared libraries"
 	}
 	return ""
+}
+
+// mibUp is n bytes in MiB, rounded up, so a total is never shown as 0 MiB.
+// The bytes received are shown rounded down, so they never pass the total;
+// for a size that is not a whole number of MiB the two figures do not meet
+// even at the end (a 250.5 MiB file ends at "250 of 251 MiB").
+func mibUp(n int64) int64 {
+	if n <= 0 {
+		return 0
+	}
+	return (n + 1<<20 - 1) >> 20
 }
 
 func (m *Manager) setPhase(phase string) {
@@ -298,7 +313,7 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 				return m.setError("cannot read free space of %s: %v", m.Dir(), err)
 			}
 			if free < total {
-				return m.setError("not enough free space in %s: need %d MiB, have %d MiB", m.Dir(), total>>20, free>>20)
+				return m.setError("not enough free space in %s: need %d MiB, have %d MiB", m.Dir(), mibUp(int64(total)), free>>20)
 			}
 		}
 		for i, e := range need {
@@ -359,6 +374,9 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 	var last error
 	for attempt := 1; attempt <= m.cfg.Retries; attempt++ {
 		if attempt > 1 {
+			m.mu.Lock()
+			m.phase, m.attempt = phaseRetry, attempt
+			m.mu.Unlock()
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -366,7 +384,7 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 			}
 		}
 		m.mu.Lock()
-		m.attempt = attempt
+		m.phase, m.attempt = phaseDownload, attempt
 		m.mu.Unlock()
 		m.got.Store(0)
 		last = m.fetchOnce(ctx, e)
@@ -410,7 +428,7 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 	defer timer.Stop()
 	stallErr := func(err error) error {
 		if stalled.Load() && ctx.Err() == nil {
-			return fmt.Errorf("stalled: nothing received for %s after %d of %d MiB (%v)", idle, m.got.Load()>>20, e.Bytes>>20, err)
+			return fmt.Errorf("stalled: nothing received for %s after %d of %d MiB (%v)", idle, m.got.Load()>>20, mibUp(e.Bytes), err)
 		}
 		return err
 	}
@@ -428,7 +446,7 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 	}
 	if m.cfg.DiskFree != nil && resp.ContentLength > 0 {
 		if free, err := m.cfg.DiskFree(m.Dir()); err == nil && free < uint64(resp.ContentLength) {
-			return fmt.Errorf("not enough free space: need %d MiB, have %d MiB", resp.ContentLength>>20, free>>20)
+			return fmt.Errorf("not enough free space: need %d MiB, have %d MiB", mibUp(resp.ContentLength), free>>20)
 		}
 	}
 	final := filepath.Join(m.Dir(), e.Name)

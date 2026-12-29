@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// make --refresh: a twin's figures made again in place, for a llama build
+// change. The twin is P--script before the swap and P after it (its kind:
+// llama original then P--llama); either way its figures come from the Go
+// original's plan, as make copies them, and only these change: the
+// figures, the build they were made on and the pin. Anything else the
+// tool would write differently (the script, the CL table, the model,
+// the arguments) refuses the refresh: unswap, remove the twin and make
+// it again, then prove and swap as at first.
+
+// figureOption: the options a refresh rewrites (the figures, their build
+// and digests).
+var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
+
+// refreshOne makes name's twin's figures again on in.Build.
+func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, eng Engines, name string, in MakeIn) (string, madeTwin, error) {
+	goName, twinName := name, name+TwinSuffix
+	p, ok := ex.Profiles[name]
+	if !ok {
+		return "", madeTwin{}, refuse("no profile %s", name)
+	}
+	if _, swapped := ex.Profiles[name+LlamaSuffix]; swapped && kindOf(p) == "script" {
+		goName, twinName = name+LlamaSuffix, name
+	}
+	goP, twin := ex.Profiles[goName], ex.Profiles[twinName]
+	switch {
+	case kindOf(goP) != "llama":
+		return "", madeTwin{}, refuse("%s is kind %s: a refresh copies the figures from the kind: llama original", goName, kindOf(goP))
+	case twin == nil || kindOf(twin) != "script":
+		return "", madeTwin{}, refuse("%s has no twin to refresh (%s): make it first", name, twinName)
+	}
+	opts := obj(twin["options"])
+	if in.Build == "" {
+		in.Build = str(obj(twin["engines"])["llama"])
+	}
+	if in.TimeoutS == 0 { // the twin's own, unless --ready-timeout gives one
+		if v, ok := num(opts["ready_timeout_s"]); ok && str(goP["load_timeout"]) == "" {
+			in.TimeoutS = v
+		}
+	}
+	if v, ok := num(opts["n_layer"]); ok && in.NLayer < 0 {
+		in.NLayer = v
+	}
+	d, ok := eng.Builds[in.Build]
+	if !ok || len(d) == 0 {
+		return "", madeTwin{}, refuse("llama build %s is not in the engine store with programs (GET /api/engines): its figures cannot be recorded", in.Build)
+	}
+	in.Digests = d
+	plan, err := c.Plan(ctx, goName)
+	if err != nil {
+		return "", madeTwin{}, fmt.Errorf("plan of %s: %w", goName, err)
+	}
+	if err := projectedOn(plan, in.Build); err != nil {
+		return "", madeTwin{}, err
+	}
+	gen, notes, err := twinBody(name, goP, plan, settings, in)
+	if err != nil {
+		return "", madeTwin{}, err
+	}
+	now := refreshed(twin, gen, name)
+	if what := otherChanges(gen, now); len(what) > 0 {
+		return "", madeTwin{}, refuse("a refresh changes only the figures, their build and the pin; %s would change too (%s): unswap if swapped, remove %s%s and make it again",
+			strings.Join(what, ", "), twinName, name, TwinSuffix)
+	}
+	if sameBody(twin, now) {
+		return twinName, madeTwin{action: "unchanged", body: now, notes: notes}, nil
+	}
+	return twinName, madeTwin{action: "refresh", body: now, notes: notes}, nil
+}
+
+// refreshed is twin with gen's figures, their build and the pin; a
+// description the tool wrote names the new build.
+func refreshed(twin, gen map[string]any, name string) map[string]any {
+	now := maps.Clone(twin)
+	opts := maps.Clone(obj(twin["options"]))
+	for k := range opts {
+		if figureOption.MatchString(k) {
+			delete(opts, k)
+		}
+	}
+	for k, v := range obj(gen["options"]) {
+		if figureOption.MatchString(k) {
+			opts[k] = v
+		}
+	}
+	now["options"] = opts
+	engines := maps.Clone(obj(twin["engines"]))
+	if engines == nil {
+		engines = map[string]any{}
+	}
+	engines["llama"] = obj(gen["engines"])["llama"]
+	now["engines"] = engines
+	old := str(obj(twin["engines"])["llama"])
+	split := obj(twin["options"])["node_1"] != nil
+	if str(twin["description"]) == twinDescription(name, split, old)+" Made by the twin tool." {
+		now["description"] = gen["description"]
+	}
+	return now
+}
+
+// otherChanges names what the tool would write differently from now, past
+// the figures and the pin: the keys of the body make writes (but its
+// stage and description, which belong to the name after a swap) and every
+// option.
+func otherChanges(gen, now map[string]any) []string {
+	var out []string
+	for _, k := range []string{"kind", "script", "ttl", "stall_timeout", "engines"} {
+		if fmt.Sprint(canon(gen[k])) != fmt.Sprint(canon(now[k])) {
+			out = append(out, k)
+		}
+	}
+	g, n := obj(canon(gen["options"])), obj(canon(now["options"]))
+	keys := map[string]bool{}
+	for k := range g {
+		keys[k] = true
+	}
+	for k := range n {
+		keys[k] = true
+	}
+	var opts []string
+	for k := range keys {
+		if fmt.Sprint(g[k]) != fmt.Sprint(n[k]) {
+			opts = append(opts, "option "+k)
+		}
+	}
+	sort.Strings(opts)
+	return append(out, opts...)
+}

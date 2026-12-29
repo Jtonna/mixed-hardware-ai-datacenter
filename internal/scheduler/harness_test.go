@@ -36,6 +36,9 @@ type harness struct {
 	holdScripts bool
 	heldScripts []effScriptRun
 	scriptRuns  int // script runs issued (effScriptRun), held or run
+	// holdReduces: reducer runs wait in heldReduces (measure_end_test.go)
+	holdReduces bool
+	heldReduces []effScriptReduce
 
 	window   map[string]int // deriveHarness: a model's sliding window (derive_test.go)
 	t        fatalT
@@ -274,6 +277,12 @@ func (h *harness) drain() {
 				continue
 			}
 			h.queue = append(h.queue, h.runScript(ef)) // script_test.go
+		case effScriptReduce:
+			if h.holdReduces {
+				h.heldReduces = append(h.heldReduces, ef)
+				break
+			}
+			h.queue = append(h.queue, h.runReduce(ef)) // measure_test.go
 		default:
 			h.t.Fatalf("unknown effect %T", ef)
 		}

@@ -22,6 +22,7 @@ import (
 func TestSingleGoldenPlans(t *testing.T) {
 	cases, _ := profileCases(t)
 	checked := 0
+	var r5 r5Fields // r5fields_test.go
 	_, _, facts, _ := singleFleet()
 	out := map[string]any{}
 	for _, c := range cases {
@@ -42,6 +43,7 @@ func TestSingleGoldenPlans(t *testing.T) {
 			}
 			checked++
 			pl.RequestDefaults, pl.Usage = nil, nil
+			r5.check(t, key, &pl)
 			out[key] = pl
 		}
 	}

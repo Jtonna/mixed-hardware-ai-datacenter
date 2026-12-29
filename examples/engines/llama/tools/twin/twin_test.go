@@ -55,7 +55,7 @@ func TestMakeDryRunThenApplyThenUnchanged(t *testing.T) {
 	opts := obj(body["options"])
 	want := map[string]any{"model": "example.gguf", "ctx": 65536.0, "kv_quant": "q4_0", "flash_attn": true, "node": "node-1",
 		"device_mib": 6841.0, "ready_timeout_s": 435.0, "extra_arg_1": "--chat-template-kwargs", "extra_arg_2": `{"enable_thinking": false}`,
-		"extra_arg_3": "-t", "extra_arg_4": "6", "extra_arg_5": "--ctx-checkpoints-device", "extra_arg_6": "0"}
+		"extra_arg_3": "-t", "extra_arg_4": "6", "extra_arg_5": "--ctx-checkpoints-device", "extra_arg_6": "0", "figures_build": "b1", "figures_digests": "linux-x86_64-cuda=files:d1c,linux-x86_64-vulkan=files:d1v"}
 	if fmt.Sprint(opts) != fmt.Sprint(want) {
 		t.Errorf("options\n got %v\nwant %v", opts, want)
 	}

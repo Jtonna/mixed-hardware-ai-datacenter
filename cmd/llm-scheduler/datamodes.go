@@ -44,14 +44,15 @@ var dataChmod = os.Chmod
 // logs one INFO line when it changed anything, an ERROR for each path it
 // could not change, and returns the first such problem ("path: error"),
 // which turns local launches off (dataDirOff); the scheduler itself starts
-// either way. Symbolic links are not followed; build folders are left to
-// the store.
+// either way. A root (data, engines) that is a symbolic link is followed
+// once (resolveRoot); links below it are not followed; build folders are
+// left to the store.
 func tightenDataDir(data, engines string, log *slog.Logger, chmod func(string, fs.FileMode) error) string {
 	if runtime.GOOS == "windows" || data == "" {
 		return ""
 	}
 	t := &tightener{log: log, chmod: chmod}
-	engines = filepath.Clean(engines)
+	data, engines = resolveRoot(data), resolveRoot(engines)
 	store := func(root string) {
 		t.set(root, pass)
 		for _, e := range t.readDir(root) {
@@ -113,6 +114,7 @@ func tightenLogDir(dir string, ours *regexp.Regexp, log *slog.Logger, chmod func
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return ""
 	}
+	dir = resolveRoot(dir)
 	t := &tightener{log: log, chmod: chmod}
 	foreign := 0
 	for _, e := range t.readDir(dir) {
@@ -129,6 +131,16 @@ func tightenLogDir(dir string, ours *regexp.Regexp, log *slog.Logger, chmod func
 	}
 	t.report("log folder made private: files 0600, the folder 0700 (a role on this machine runs as another user)")
 	return t.problem
+}
+
+// resolveRoot is root with its symbolic links resolved: a configured
+// folder that is a link is tightened where it points. A root that cannot
+// be resolved is returned cleaned (what reads it reports the problem).
+func resolveRoot(root string) string {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		return r
+	}
+	return filepath.Clean(root)
 }
 
 func pass(m fs.FileMode) fs.FileMode    { return m &^ 0o066 } // others and the group may only pass through

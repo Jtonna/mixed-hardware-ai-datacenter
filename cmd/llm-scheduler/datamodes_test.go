@@ -422,3 +422,35 @@ func TestTightener_UnlistableFolderIsAProblem(t *testing.T) {
 		t.Fatalf("a folder gone meanwhile: %q", tt.problem)
 	}
 }
+
+// A data, engine store or log folder that is a symbolic link is followed
+// once, at its root (release review N1): what it points at is tightened.
+// Links inside are still left alone.
+func TestTighten_SymlinkedRootsAreFollowed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are POSIX")
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	real := filepath.Join(t.TempDir(), "real")
+	os.MkdirAll(filepath.Join(real, "sub"), 0o755)
+	os.WriteFile(filepath.Join(real, "scheduler.db"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(real, "sub", "f"), []byte("x"), 0o644)
+	data := filepath.Join(t.TempDir(), "data")
+	os.Symlink(real, data)
+	if why := tightenDataDir(data, filepath.Join(data, "engines"), log, os.Chmod); why != "" {
+		t.Fatal(why)
+	}
+	privateTree(t, real, nil)
+	realLogs := filepath.Join(t.TempDir(), "logs")
+	os.Mkdir(realLogs, 0o755)
+	os.WriteFile(filepath.Join(realLogs, "20261201T000000Z-p-1.log"), []byte("x"), 0o644)
+	logs := filepath.Join(t.TempDir(), "child-logs")
+	os.Symlink(realLogs, logs)
+	if why := tightenLogDir(logs, childLogFiles, log, os.Chmod); why != "" {
+		t.Fatal(why)
+	}
+	privateTree(t, realLogs, nil)
+	if fi, _ := os.Stat(realLogs); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("log folder behind a link: %04o", fi.Mode().Perm())
+	}
+}

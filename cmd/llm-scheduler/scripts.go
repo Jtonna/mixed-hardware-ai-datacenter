@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -135,7 +137,15 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 // geteuid is os.Geteuid (a test sets another).
 var geteuid = os.Geteuid
 
-func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger) *scheduler.LocalLaunch {
+// prepareLocal is (*scheduler.LocalLaunch).Prepare; tests replace it to
+// reach the outcomes a test container cannot produce (no PID namespace of
+// its own).
+var prepareLocal = (*scheduler.LocalLaunch).Prepare
+
+// off are reasons found before (the data folder, the memory limit): the
+// first non-empty one turns local launches off when there is an allowlist,
+// logged once here, before anything says they may run.
+func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger, off ...string) *scheduler.LocalLaunch {
 	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
 		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
 	if geteuid() == 0 {
@@ -167,11 +177,22 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		log.Error("the allowlist of engine builds for this machine is malformed; local launches are off", "env", scheduler.EnvLocalEngines, "err", err)
 		// Off, not an empty list: the status must say malformed, not "none allowed"
 		l.Off = "the allowlist (" + scheduler.EnvLocalEngines + ") is malformed: " + err.Error()
+		l.Pinned = maps.Clone(allowed) // every entry that parsed still keeps its build from removal
 		return l
 	}
 	if len(allowed) == 0 {
 		log.Info("local launches are off: no engine build may run script roles on this machine", "env", scheduler.EnvLocalEngines)
 		return l
+	}
+	// Before any reason below turns launches off: a pin keeps its build
+	// from removal (AllowlistEntry) whatever stops launches now.
+	l.Pinned = maps.Clone(allowed)
+	for _, why := range off {
+		if why != "" && l.Off == "" {
+			log.Error("local launches are off: "+why, "env", scheduler.EnvLocalEngines)
+			l.Off = why
+			return l
+		}
 	}
 	if geteuid() != 0 {
 		// without root there is no drop: a role would run as this process's
@@ -180,7 +201,11 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		l.Off = "the scheduler does not run as root, so it cannot run roles as their own user (" + scheduler.EnvLocalUID + ")"
 		return l
 	}
-	if err := l.Prepare(); err != nil {
+	if err := prepareLocal(l); errors.Is(err, scheduler.ErrNoOwnPIDNamespace) {
+		log.Error("local launches are off: "+err.Error(), "env", scheduler.EnvLocalEngines)
+		l.Off = err.Error()
+		return l
+	} else if err != nil {
 		log.Error("the key folder for roles on this machine is not usable; local launches are off", "dir", keyDir, "err", err)
 		l.Off = "the key folder for roles there is not usable"
 	}

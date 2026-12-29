@@ -445,6 +445,7 @@ func (s *Server) routes() *http.ServeMux {
 	m.HandleFunc("POST /api/cache/evict", s.handleCacheEvict) // cacheevict.go
 	m.HandleFunc("GET /api/needs", s.handleNeeds)             // needs.go
 	m.HandleFunc("POST /api/needs/forget", s.handleForgetShape)
+	m.HandleFunc("GET /api/measurements", s.handleMeasurements) // measurements.go: read-only
 	return m
 }
 

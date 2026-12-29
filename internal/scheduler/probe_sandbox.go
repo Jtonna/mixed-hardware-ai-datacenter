@@ -192,6 +192,8 @@ type probeHelperSpec struct {
 	Path   string      `json:"path,omitempty"` // exec: the verified tool copy
 	Args   []string    `json:"args,omitempty"` // exec: argv after argv[0]
 	Env    []string    `json:"env,omitempty"`  // exec: the whole environment
+	Nice   int         `json:"nice,omitempty"` // exec: the nice value (0..19), with RLIMIT_NICE 0 so it is not lowered again
+	CPUs   []int       `json:"cpus,omitempty"` // exec: the CPU set (empty: left as it is)
 }
 
 // helperSpec is a spec for mode under m.

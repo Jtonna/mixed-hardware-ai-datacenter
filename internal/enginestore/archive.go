@@ -149,7 +149,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 		return res, ErrImportRunning
 	}
 	defer d.uploadMu.Unlock()
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, storeDirMode); err != nil {
 		return res, diskErr(err)
 	}
 	stage, err := d.newStage()
@@ -222,7 +222,7 @@ func (d *Dir) ImportArchive(ctx context.Context, r io.Reader, o ImportOptions) (
 	if err := applyModes(pkgDir, pkg); err != nil {
 		return res, diskErr(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), storeDirMode); err != nil {
 		return res, diskErr(err)
 	}
 	if err := os.Rename(pkgDir, final); err != nil {

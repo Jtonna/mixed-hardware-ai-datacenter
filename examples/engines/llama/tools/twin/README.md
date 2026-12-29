@@ -34,6 +34,8 @@ come from `P` and from P's Go plan:
 | extra_arg_1 ... extra_arg_N | extra_args, byte for byte, in order |
 | node (single) | force_nodes[0] (the node id) |
 | device_mib (single) | the Go plan's `will_take_mib` on that node |
+| buffers_mib, buffers_device_mib (single) | the Go plan row's buffers in force: `projected_model_mib + projected_context_mib + projected_compute_mib`, which are the logged figures once a load's log disagreed with the projection (`memory.projection.self_check: failed`); buffers_device_mib is the device figure a logged one replaces (`projected_self_mib`, else the buffers, less `projected_output_mib`; the logged buffers themselves when marked). Left out, with a note, when the row is not projected; then `swap` refuses the twin. A draft model (`-md`) is refused: its buffers are not in the rows |
+| ckpt_family, ckpt_cell_mib, ckpt_unknown (single) | the Go plan's `host_memory` (family, cell_mib, size_unknown), always, whatever `count_host_memory` says now: the twin reads that setting when it plans. A size the scheduler read from a log this run is written as unknown (Go forgets it at a restart; the twin learns it from its own loads) |
 | node_1 ... node_N (split) | force_nodes, in order, the host first |
 | weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
 | device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
@@ -50,8 +52,8 @@ come from `P` and from P's Go plan:
 
 `make` refuses a profile, naming the reason, when the scripts cannot run
 it the way Go does:
-- `host: server`: no script role can run on the scheduler's machine yet
-  (step R4);
+- `host: server`: `single.star` and `split.star` place no role on the
+  scheduler's machine (`fleet.local()`, since R4), so no twin serves there;
 - no force_nodes: the placer chooses the nodes (step R7);
 - a split with an empty host word: Go chooses the host at load time among
   the forced nodes (`hostauto.go` chooseHostAs). That choice needs figures
@@ -92,12 +94,62 @@ raises one, or a setting or the build changes.
   with P's. That is the drift check.
 - `swap` refuses a twin with a role on a shared-memory node unless its
   script loads the library's learned-need function (`learned_need`, step
-  R5), or `--accept-static-needs` names that profile. Static needs never
-  rise, so a role on a shared-memory node killed for memory would fail the
-  same way at every load. Name a profile there only with the release
-  reviewer's agreement for that profile: the flag takes names
-  (`--accept-static-needs alpha,beta`), never the whole batch. The script
-  is parsed: a `load` of `learned_need` in a comment does not count.
+  R5) and every node option has its buffers (`buffers_mib`, or
+  `buffers_mib_N` for `node_N`, above 0), or `--accept-static-needs` names
+  that profile. Without them the twin keeps its copied figures, where Go
+  plans with what its loads log (the self-check) and, with the fill
+  reserve on, the peaks its nodes give up; a load that takes more than
+  copied is then reserved too little. (A kill for memory raises nothing on
+  either path.) Make a twin of before this check again with `make`. Name a
+  profile there only with the release reviewer's agreement for that
+  profile: the flag takes names (`--accept-static-needs alpha,beta`), never
+  the whole batch. The script is parsed: a `load` of `learned_need` in a
+  comment does not count.
+- `device_mib` and the buffers are a snapshot of the build's projection,
+  and of the mark a disagreeing log left on it, so they hold for that
+  build's programs only. `make` records the build and its programs'
+  digest per platform with the pin (`figures_build`, `figures_digests`,
+  read from `GET /api/engines`). `single.star` and `split.star` refuse a
+  load whose build runs other programs on a node of the twin: "the
+  twin's figures were made for build X (...), this load uses build Y
+  (...): make the twin again". A build that differs only in its library
+  (a `-lib` build) runs the same programs and loads. A twin made before
+  the record refuses the same way. The refusal is the guard: a twin never
+  reserves an old build's figures for new programs.
+
+**A llama build change: the scheduler's llama first, then `make
+--refresh`.** The figures `make` copies are the Go plan's, and Go projects
+with the scheduler's own llama programs (`memory.projection.llama_build`),
+not with the package a twin pins. So `make` (and `make --refresh`) refuse
+unless the plan was projected with the llama of `--build`: "the scheduler
+projects with llama build X; figures for build Y (llama Y) cannot be made
+yet". The comparison is by name, because the plan names no digest of the
+programs it projected with: the llama commit a package build is named
+after (`builds.llama`, a library release's `-lib<commit>` cut off, which
+the package script checks every program against) against the
+projection's commit, one a prefix of the other.
+
+The order (releases.md, "llama build change"):
+1. import the new package build B2; activate nothing;
+2. move the scheduler's llama programs to B2's llama (`stage-llama.sh`,
+   `switch.sh`);
+3. `make --refresh --profiles ... --build B2`, a dry run, then
+   `--apply`: for each twin, swapped (P, from P--llama's plan) or not
+   (P--script, from P's), it rewrites only the figures, `figures_build`,
+   `figures_digests` and the pin, in one configuration import. It refuses
+   when anything else would change (the script and its CL table, the
+   model, the arguments): unswap, remove the twin, `make`, prove and swap
+   again;
+4. `plan --figures` exits 0 (it exits 1 and names every twin whose
+   recorded build is not the build it would launch: its pin, else
+   `--build`, else the active one);
+5. then B2 may become active, and B1 be removed once nothing pins it.
+
+Between 2 and 3 every twin still pinned to B1 loads on B1 with B1's
+figures (the record matches what it launches), as long as B1 stays in the
+store, and the store refuses to remove a pinned build. A twin re-pinned by
+hand without step 3 refuses its loads (a clean 503 per profile, never a
+reservation too small).
 
 ## Which profiles can have a twin
 
@@ -306,6 +358,10 @@ twin swap --profiles $P --record batch.jsonl --apply
 
 # after the swap: the drift check (P--llama's Go plan against P), now and then
 twin plan --profiles $P
+
+# a llama build change, once the scheduler's llama programs are on B2:
+twin make --refresh --profiles $P --build <B2>                # dry run; then --apply
+twin plan --figures                                           # must exit 0
 
 # the way back, for any of them
 twin unswap --profiles $p --apply

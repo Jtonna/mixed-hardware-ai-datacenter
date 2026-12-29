@@ -3,11 +3,13 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/devices"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
@@ -55,4 +57,23 @@ func TestDeviceReadTimeoutIsReported(t *testing.T) {
 	if n := reads.Load(); n != 1 {
 		t.Errorf("%d device reads, want 1", n)
 	}
+}
+
+// A device read whose llama-server cannot be made to exit (the runner gives
+// up on it and returns devices.ErrAbandoned) is named in programs_error, and
+// programs_status keeps saying so after the read has returned: the node
+// stays ready with no device figure (CR-9), and no new read starts.
+func TestAbandonedDeviceReadIsReported(t *testing.T) {
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+			return nil, fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
+		}
+	})
+	e.start()
+	e.waitReady()
+	agenttest.Eventually(t, 20*time.Second, "programs_error and programs_status say the read was abandoned", func() bool {
+		hb := e.pl.lastBeat()
+		return hb.ProgramsError != nil && strings.Contains(*hb.ProgramsError, "device read abandoned: process did not exit") &&
+			strings.Contains(hb.ProgramsStatus, "device read abandoned") && len(hb.Devices) == 0
+	})
 }

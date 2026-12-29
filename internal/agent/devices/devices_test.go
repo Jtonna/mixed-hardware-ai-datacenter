@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -158,5 +159,19 @@ func TestReadNamesTheTimeout(t *testing.T) {
 	cancel()
 	if _, err := Read(ctx, hang, "x", nil, nil, time.Second); errors.Is(err, ErrDevicesTimeout) {
 		t.Fatalf("a cancellation reported as a timeout: %v", err)
+	}
+}
+
+// An abandoned read is named as such, not as a timeout, although the read's
+// time limit had passed when the runner gave up.
+func TestReadNamesAnAbandonedRead(t *testing.T) {
+	stuckRun := func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+		<-ctx.Done()
+		return nil, fmt.Errorf("%w (pid 7, still running 10s after it was killed)", ErrAbandoned)
+	}
+	_, err := Read(context.Background(), stuckRun, "/p/llama-server", nil, nil, 50*time.Millisecond)
+	if !errors.Is(err, ErrAbandoned) || errors.Is(err, ErrDevicesTimeout) ||
+		!strings.Contains(err.Error(), "/p/llama-server --list-devices: device read abandoned: process did not exit (pid 7") {
+		t.Fatalf("err %v", err)
 	}
 }

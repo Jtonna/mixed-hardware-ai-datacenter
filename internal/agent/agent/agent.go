@@ -315,6 +315,7 @@ type Agent struct {
 	answerProgs []agentproto.ProgramEntry
 	devErr      string // set while the last device read failed (no access, a timeout, any error)
 	devReading  bool   // a device read is running (programs_status)
+	devStuck    bool   // the last read abandoned a llama-server that did not exit (programs_status)
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
@@ -1314,7 +1315,7 @@ func (a *Agent) readDevices(ctx context.Context) error {
 	}
 	if errors.Is(err, devices.ErrNoDevices) {
 		a.mu.Lock()
-		a.devErr = err.Error()
+		a.devErr, a.devStuck = err.Error(), false
 		a.devs, a.devsAt = nil, a.deps.Clock.Now()
 		a.mu.Unlock()
 		a.setError(err.Error())
@@ -1326,12 +1327,13 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		msg := "devices: " + err.Error()
 		a.mu.Lock()
 		a.devErr = msg
+		a.devStuck = errors.Is(err, devices.ErrAbandoned)
 		a.mu.Unlock()
 		a.setError(msg)
 		return err
 	}
 	a.mu.Lock()
-	a.devs, a.devsAt, a.devErr = devs, a.deps.Clock.Now(), ""
+	a.devs, a.devsAt, a.devErr, a.devStuck = devs, a.deps.Clock.Now(), "", false
 	a.mu.Unlock()
 	var list []string
 	for _, d := range devs {
@@ -1352,6 +1354,9 @@ func (a *Agent) programsStatus() string {
 	defer a.mu.Unlock()
 	if a.devReading {
 		return "reading the devices with llama-server --list-devices"
+	}
+	if a.devStuck {
+		return "device read abandoned: llama-server --list-devices did not exit after it was killed; no new device read starts until it does"
 	}
 	return ""
 }

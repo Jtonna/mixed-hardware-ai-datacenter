@@ -182,6 +182,10 @@ func Read(ctx context.Context, run Runner, llamaPath string, env []string, gpus 
 	out, err := run(c, llamaPath, []string{"--list-devices"}, env)
 	_, found := listBody(string(out))
 	devs := Parse(string(out))
+	if errors.Is(err, ErrAbandoned) {
+		// before the timeout message: the read did end, but the program did not
+		return nil, fmt.Errorf("%s --list-devices: %w", llamaPath, err)
+	}
 	if !found {
 		if ctx.Err() == nil && errors.Is(c.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%s --list-devices did not finish in %s: %w", llamaPath, timeout, ErrDevicesTimeout)

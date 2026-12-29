@@ -1507,7 +1507,7 @@ def learned_need(stated_mib, m, args = None, peaks = False, reader = None):
 # ---- the measure key ----
 #
 # A llama load's measurements are kept under measure_key(prof, pl, cl,
-# model_mib, argv), not under the profile's name: the key is made of what
+# model_bytes, argv), not under the profile's name: the key is made of what
 # decides the memory a node needs (the model file and its size, the
 # context and slots, the KV cache type, flash attention, the extra
 # arguments, the split and the device order, the checkpoints kept on the
@@ -1549,12 +1549,12 @@ def _key_safe(s, n):
             out += "_"
     return out[:n]
 
-def measure_key_text(prof, pl, cl = None, model_mib = 0, argv = None):
+def measure_key_text(prof, pl, cl = None, model_size = 0, argv = None):
     """What measure_key hashes: the memory-relevant settings, one per line.
     The split and the device order count only on more than one node.
-    cl gives ctx_checkpoints_device and host_no_mmap; model_mib is the
-    model file's size (files.path(model).size_mib), so a file replaced
-    under the same name is a new key; argv is the serving program's
+    cl gives ctx_checkpoints_device and host_no_mmap; model_size is the
+    model's size in bytes, every shard's (model_bytes(model)), so a file
+    replaced under the same name is a new key, however little it changed; argv is the serving program's
     arguments (hosted_args), so a library that launches it differently
     starts a new key."""
     cl = cl or {}
@@ -1575,16 +1575,16 @@ def measure_key_text(prof, pl, cl = None, model_mib = 0, argv = None):
         "host_device_first=%s" % first,
         "ctx_checkpoints_device=%d" % _opt(cl, "ctx_checkpoints_device", 0),
         "host_no_mmap=%s" % _opt(cl, "host_no_mmap", False),
-        "model_mib=%d" % model_mib,
+        "model_bytes=%d" % model_size,
         "argv=" + "\x1f".join([str(a) for a in (argv or [])]),
     ]
     return "\n".join(parts)
 
-def measure_key(prof, pl, cl = None, model_mib = 0, argv = None):
+def measure_key(prof, pl, cl = None, model_size = 0, argv = None):
     """The plan's measure_key for a llama load: llama/<model>/c<ctx>/<hash
     of measure_key_text>. It never holds the profile's name."""
     base = prof["model"].rpartition("/")[2]
-    return "%s%s/c%d/%s" % (MEASURE_KEY_PREFIX, _key_safe(base, 64), _opt(prof, "ctx", 0), _hex16(fnv1a64(measure_key_text(prof, pl, cl, model_mib, argv))))
+    return "%s%s/c%d/%s" % (MEASURE_KEY_PREFIX, _key_safe(base, 64), _opt(prof, "ctx", 0), _hex16(fnv1a64(measure_key_text(prof, pl, cl, model_size, argv))))
 
 # ---- the lines after ready: checkpoints and the host-memory term ----
 #

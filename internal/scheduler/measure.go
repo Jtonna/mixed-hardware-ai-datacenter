@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -186,6 +187,7 @@ func (c *schedCore) putMeasure(r measure.Row) {
 		return
 	}
 	rev := c.setMeasure(r)
+	c.boundMeasures(r.ID)
 	if c.meas.persist {
 		row := r
 		c.needOps = append(c.needOps, needOp{measure: &row})
@@ -199,6 +201,39 @@ func (c *schedCore) putMeasure(r measure.Row) {
 		}
 	}
 	c.changed = true
+}
+
+// boundMeasures keeps the rows in memory within the store's bounds
+// (measure.MaxRowsPerKey per key, measure.MaxRows in all), dropping the
+// rows updated longest ago as the store does, never kept (the row just
+// written).
+func (c *schedCore) boundMeasures(kept measure.ID) {
+	drop := func(in func(measure.ID) bool, keep int) {
+		var ids []measure.ID
+		for id := range c.meas.rows {
+			if in(id) {
+				ids = append(ids, id)
+			}
+		}
+		excess := len(ids) - keep
+		if excess <= 0 {
+			return
+		}
+		slices.SortFunc(ids, func(a, b measure.ID) int {
+			return cmp.Or(c.meas.rows[a].row.UpdatedAt.Compare(c.meas.rows[b].row.UpdatedAt), cmp.Compare(a.String(), b.String()))
+		})
+		for _, id := range ids {
+			if excess == 0 {
+				break
+			}
+			if id != kept {
+				delete(c.meas.rows, id)
+				excess--
+			}
+		}
+	}
+	drop(func(id measure.ID) bool { return id.Key == kept.Key }, measure.MaxRowsPerKey)
+	drop(func(measure.ID) bool { return true }, measure.MaxRows)
 }
 
 // staleScriptPlan makes e's plan stale: the next pass runs the script

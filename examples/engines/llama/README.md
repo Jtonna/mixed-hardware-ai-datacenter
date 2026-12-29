@@ -419,9 +419,9 @@ library's. A strange row never makes a profile unplaceable.
   (`m.reduced_end`), 0 until one is. `host_memory_raise_mib(prof, cl,
   ck, m)` is what the measured checkpoints add to a need stated before
   they were known.
-- `measure_key(prof, pl, cl, model_mib, argv)`: the key to plan with,
+- `measure_key(prof, pl, cl, model_size, argv)`: the key to plan with,
   `llama/<model file>/c<ctx>/<hash>`, the hash over what decides the
-  memory (model and its file size, ctx, parallel, kv_quant, flash_attn,
+  memory (model and its size in bytes, every shard's: `model_bytes`, ctx, parallel, kv_quant, flash_attn,
   extra_args, the node count, and on more than one node the split and
   device order; from `cl` ctx_checkpoints_device and host_no_mmap; and
   llama-server's arguments, `hosted_args`). It never holds the profile's

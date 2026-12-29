@@ -208,7 +208,7 @@ def plan(req, fleet):
         fail("node %s holds %s; not evicting anything" % (n.name, n.held_by))
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     model = files.path(prof["model"])
-    key = measure_key(prof, pl, cl, model.size_mib, hosted_args(fleet, prof, cl, pl, model)[0])
+    key = measure_key(prof, pl, cl, model_bytes(model), hosted_args(fleet, prof, cl, pl, model)[0])
 
     # device_mib with nothing measured; what was measured changes it as
     # the Go reservation changes. A scheduler before measurements (R5) has

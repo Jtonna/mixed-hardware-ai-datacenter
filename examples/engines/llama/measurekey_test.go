@@ -72,10 +72,10 @@ func TestTwinMeasureKey(t *testing.T) {
 			t.Fatalf("%s: the key follows the profile's name: %v", c, got)
 		}
 		// two profiles of other settings never share a key (single.star's
-		// CL and the test catalog's file size, 4096 MiB)
+		// CL and the test catalog's file size, 4096 MiB in bytes)
 		prof := profDict(c.p)
 		one := map[string]any{"nodes": []any{map[string]any{"id": singleNode}}}
-		text := callGo(t, g, th, "measure_key_text", prof, one, twinCL, int64(4096)).(string)
+		text := callGo(t, g, th, "measure_key_text", prof, one, twinCL, int64(4096)<<20).(string)
 		if prev, ok := keys[got[0]]; ok && prev != text {
 			t.Fatalf("two settings share key %s:\n%s\n--\n%s", got[0], prev, text)
 		}
@@ -89,6 +89,12 @@ func TestTwinMeasureKey(t *testing.T) {
 	// a setting that changes memory changes the key
 	base := map[string]any{"model": "dir/m.gguf", "ctx": int64(4096), "extra_args": []any{}}
 	k0 := callGo(t, g, th, "measure_key", base, map[string]any{})
+	// the model's size counts in bytes (review N3): a file replaced by one
+	// a byte longer, the same MiB, is a new key
+	if a, b := callGo(t, g, th, "measure_key", base, map[string]any{}, map[string]any{}, int64(1)<<30),
+		callGo(t, g, th, "measure_key", base, map[string]any{}, map[string]any{}, int64(1)<<30+1); a == b {
+		t.Fatalf("a byte more in the model file kept the key %v", a)
+	}
 	for name, v := range map[string]any{"ctx": int64(8192), "parallel": int64(2), "kv_quant": "q8_0", "flash_attn": true, "extra_args": []any{"-b", "512"}} {
 		m := map[string]any{}
 		for k, x := range base {

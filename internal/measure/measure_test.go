@@ -228,3 +228,33 @@ func TestFilterKeepsAtMostMaxLines(t *testing.T) {
 		t.Fatalf("%d lines, %d dropped", len(lines), dropped)
 	}
 }
+
+// Review N1 (second round): a row written with a clock behind the rows
+// already there is the oldest by updated_at, and still kept: the prune
+// takes the others.
+func TestPruneKeepsTheRowJustWritten(t *testing.T) {
+	st, err := Open(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.perKey = 3
+	for i := 0; i < 3; i++ {
+		if err := st.Put(row("k", fmt.Sprintf("n%d", i), t0.Add(time.Duration(i+1)*time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Put(row("k", "late", t0)); err != nil { // a clock an hour behind them all
+		t.Fatal(err)
+	}
+	got, _, err := st.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := map[string]bool{}
+	for _, r := range got {
+		nodes[r.Node] = true
+	}
+	if len(got) != 3 || !nodes["late"] || nodes["n0"] {
+		t.Fatalf("rows %v: want the row just written kept and n0 dropped", nodes)
+	}
+}

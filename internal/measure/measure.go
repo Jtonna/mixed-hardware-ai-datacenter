@@ -370,22 +370,26 @@ func (s *Store) Put(r Row) error {
 			r.Key, r.Node, r.Engine, r.Digest, r.UpdatedAt.UnixMilli(), string(doc)); err != nil {
 			return err
 		}
-		if err := s.prune(tx, `WHERE key = ?`, s.perKey, r.Key); err != nil {
+		if err := s.prune(tx, r.ID, `WHERE key = ?`, s.perKey, r.Key); err != nil {
 			return err
 		}
-		return s.prune(tx, ``, s.total)
+		return s.prune(tx, r.ID, `WHERE 1`, s.total)
 	})
 }
 
-// prune drops the rows of where (all rows when "") past the newest keep.
-// The count is read first, so a write below the bound deletes nothing.
-func (s *Store) prune(tx *sql.Tx, where string, keep int, args ...any) error {
+// prune drops the rows of where past the newest keep, never the row just
+// written (kept): its updated_at is the writer's clock, which may be
+// behind the rows already there. The count is read first, so a write
+// below the bound deletes nothing.
+func (s *Store) prune(tx *sql.Tx, kept ID, where string, keep int, args ...any) error {
 	var n int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM script_measurements `+where, args...).Scan(&n); err != nil || n <= keep {
 		return err
 	}
+	args = append(args, kept.Key, kept.Node, kept.Engine, kept.Digest, n-keep)
 	_, err := tx.Exec(`DELETE FROM script_measurements WHERE rowid IN
-		(SELECT rowid FROM script_measurements `+where+` ORDER BY updated_at, rowid LIMIT ?)`, append(args, n-keep)...)
+		(SELECT rowid FROM script_measurements `+where+` AND NOT (key = ? AND node = ? AND engine = ? AND digest = ?)
+		 ORDER BY updated_at, rowid LIMIT ?)`, args...)
 	return err
 }
 

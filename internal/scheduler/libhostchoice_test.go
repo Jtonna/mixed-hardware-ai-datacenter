@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math/rand"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -101,6 +103,32 @@ func newHostChoiceCase(t *testing.T, rng *rand.Rand, floor int) hostChoiceCase {
 	}
 	rng.Shuffle(len(workers), func(i, j int) { workers[i], workers[j] = workers[j], workers[i] })
 	p := h.llama("m", 3000+rng.Intn(25000), func(p *core.Profile) { p.TTL = ptrDur(0) })
+	if rng.Intn(3) == 0 {
+		// projections: the need an estimate, every layout projected by the
+		// harness's oracle except a share of them (by key) whose projection
+		// has not run yet, and some of those failed (not pending)
+		h.cfg.Defaults.NodeMemoryProjection = config.ProjectionForced
+		h.c.llamaBuild, h.c.servedBuild = projBuild, projBuild
+		h.c.proj.bin, h.c.proj.build = "llama-fit-params", projBuild
+		h.needs["m"] = NeedInfo{Need: placer.Estimated(p.NeedsMiB), FileBytes: projFileBytes}
+		p.NeedsMiB = 0
+		missing, failed := uint32(2+rng.Intn(5)), rng.Intn(2) == 0
+		c := h.c
+		c.proj.oracle = func(q *core.Profile, pl core.Placement, in projInput) *projRow {
+			f := fnv.New32a()
+			f.Write([]byte(in.key))
+			if f.Sum32()%missing == 0 {
+				if failed && f.Sum32()%(2*missing) == 0 {
+					if c.proj.failed == nil {
+						c.proj.failed = map[string]projFail{}
+					}
+					c.proj.failed[in.key] = projFail{}
+				}
+				return nil
+			}
+			return needOracle(c, q, pl, in)
+		}
+	}
 	if rng.Intn(4) == 0 {
 		p.HostWord = core.HostNode
 	}
@@ -407,6 +435,12 @@ func libHostChoiceDiff(t *testing.T, fn string, seed int64, cases int, goFn func
 			t.Errorf("case %d (profile %+v, placement %+v): %s", i, *k.p, k.pl, strings.Join(diff, "; "))
 		}
 		n["compared"]++
+		if strings.Contains(want.refused, "waiting for llama.cpp's projection") {
+			n["projection_wait"]++
+		}
+		if strings.Contains(want.why+want.refused, "need unknown") || strings.Contains(want.why+want.refused, "memory need is not known") {
+			n["need_unknown"]++
+		}
 		switch {
 		case strings.HasPrefix(want.refused, "max_nodes: "):
 			n["capped"]++

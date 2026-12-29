@@ -50,7 +50,9 @@ func TestExecRunnerAbandonsAProcessThatCannotDie(t *testing.T) {
 	killPidFileOnCleanup(t, pidFile)
 	before := fdCount(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// 1 s: the deadline must cover sh's start and its echo before the group
+	// kill, also at --cpus 2
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan runResult, 1)
 	began := time.Now()
@@ -62,10 +64,10 @@ func TestExecRunnerAbandonsAProcessThatCannotDie(t *testing.T) {
 	select {
 	case r = <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("ExecRunner still waiting 10 s after its 300ms deadline on a process that cannot die")
+		t.Fatal("ExecRunner still waiting 10 s after its 1s deadline on a process that cannot die")
 	}
 	if took := time.Since(began); took > 3*time.Second {
-		t.Errorf("returned after %s, want about deadline + wait delay + grace (800ms)", took)
+		t.Errorf("returned after %s, want about deadline + wait delay + grace (1.5s)", took)
 	}
 	if !errors.Is(r.err, ErrAbandoned) || !strings.Contains(r.err.Error(), "device read abandoned: process did not exit") {
 		t.Fatalf("err %v, want ErrAbandoned", r.err)

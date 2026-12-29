@@ -208,8 +208,10 @@ func (m *Manager) Status() string {
 	return ""
 }
 
-// mibUp is n bytes in MiB, rounded up: a total is never shown as 0 MiB, and
-// the bytes received (rounded down) reach it only when the file is complete.
+// mibUp is n bytes in MiB, rounded up, so a total is never shown as 0 MiB.
+// The bytes received are shown rounded down, so they never pass the total;
+// for a size that is not a whole number of MiB the two figures do not meet
+// even at the end (a 250.5 MiB file ends at "250 of 251 MiB").
 func mibUp(n int64) int64 {
 	if n <= 0 {
 		return 0

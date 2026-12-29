@@ -45,16 +45,16 @@ func TestSelfUpdateStallEndsAfterTheIdleTimeout(t *testing.T) {
 			os.WriteFile(exe, []byte("AGENT 0.1.9 BUILD 1"), 0o755)
 			u := SelfUpdater{Base: srv.URL, HTTP: &http.Client{Timeout: 10 * time.Minute}, Exe: exe,
 				AttemptPath: filepath.Join(dir, "attempt"), Restart: func(string) error { return nil },
-				IdleTimeout: 300 * time.Millisecond}
+				IdleTimeout: time.Second} // 1 s: a slow --cpus 2 scheduler hiccup must not look like a stall
 			done := make(chan error, 1)
 			go func() { done <- u.Refetch(context.Background(), "0.1.9", shaOf(body)) }()
 			select {
 			case err := <-done:
-				if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "stalled: nothing received for 300ms") {
+				if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "stalled: nothing received for 1s") {
 					t.Fatalf("err %v", err)
 				}
 			case <-time.After(10 * time.Second):
-				t.Fatal("the self-update still waits 10 s into a 300ms idle timeout: heartbeats are held meanwhile")
+				t.Fatal("the self-update still waits 10 s into a 1s idle timeout: heartbeats are held meanwhile")
 			}
 			if _, err := os.Stat(exe + ".part"); err == nil {
 				t.Error("a .part file is left")

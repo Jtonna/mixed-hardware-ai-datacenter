@@ -366,3 +366,52 @@ func TestSwapTakesOneProofPath(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
 }
+
+// The swap's own gates hold on a model test too: a split twin while the
+// fill reserve is on, and static needs on a shared-memory node. With the
+// reserve off a split twin is still refused, because its launch is not
+// compared without a load.
+func TestSwapByModelTestKeepsTheGates(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		reserve int
+		says    string
+	}{
+		{"a split twin, the reserve on", 8, "split.star does not follow observed peaks"},
+		{"a split twin, the reserve off", 0, "one-node twin only"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := splitFleet(t)
+			f.settings["fill_reserve_kib_per_token"] = c.reserve
+			f.models["split.gguf"] = [2]int64{9, 9}
+			if code, _, errs := tool(t, "make", "--api", url, "--profiles", "beta", "--build", "b1", "--n-layer", "beta=64", "--apply"); code != 0 {
+				t.Fatal(errs)
+			}
+			file := filepath.Join(t.TempDir(), "tests.jsonl")
+			if err := appendRecord(file, &ModelTest{Format: modelTestFormat, Twin: "beta--script", Model: ModelFile{"split.gguf", 9, 9}, Build: "b1",
+				Programs: f.llama["b1"], LibrarySHA256: toolLibrary(), Pass: true}); err != nil {
+				t.Fatal(err)
+			}
+			code, _, errs := tool(t, "swap", "--api", url, "--profiles", "beta", "--model-test", file, "--apply")
+			if code != 1 || !strings.Contains(errs, c.says) || f.profiles["beta--llama"] != nil {
+				t.Fatalf("exit %d: %s", code, errs)
+			}
+			// and a split twin is not tested either
+			if code, _, errs := runModelTest(t, url, file, "beta"); code != 1 || !strings.Contains(errs, "one-node twin only") || f.loads != 0 {
+				t.Fatalf("test: exit %d, loads %d: %s", code, f.loads, errs)
+			}
+		})
+	}
+	t.Run("static needs on shared memory", func(t *testing.T) {
+		f, url := family(t)
+		file := filepath.Join(t.TempDir(), "tests.jsonl")
+		if code, _, errs := runModelTest(t, url, file, "alpha"); code != 0 {
+			t.Fatal(errs)
+		}
+		obj(list(obj(f.plans["beta"]["memory"])["nodes"])[0])["shared"] = true
+		code, _, errs := tool(t, "swap", "--api", url, "--profiles", "beta", "--model-test", file, "--apply")
+		if code != 1 || !strings.Contains(errs, "static needs (no buffers_mib)") || f.profiles["beta--llama"] != nil {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+	})
+}

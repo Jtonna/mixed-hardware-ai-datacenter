@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package devices
 
@@ -24,7 +24,10 @@ func ownGroup(cmd *exec.Cmd) {
 
 // killGroup kills what is left of the program's group once it has been
 // waited for. Linux does not hand out a pid that is still in use as a
-// process group id, so -pid can only name this group (or nothing: ESRCH).
+// process group id, so while any member of the group is alive -pid names
+// this group. If every member is already gone, the id is free again; it
+// could only name another group after a full wrap of the pid space between
+// the reap and this call, which is not guarded against.
 func killGroup(cmd *exec.Cmd) {
 	if cmd.Process != nil && cmd.ProcessState != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

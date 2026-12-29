@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package devices
 
@@ -54,6 +54,18 @@ func readPid(t *testing.T, path string) int {
 	}
 }
 
+// killPidFileOnCleanup kills the child named in path when the test ends,
+// also when the runner hung and the test failed before its own check.
+func killPidFileOnCleanup(t *testing.T, path string) {
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(path); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+}
+
 // gone: the process no longer exists, or is a zombie waiting to be reaped.
 func gone(pid int) bool {
 	if syscall.Kill(pid, 0) != nil {
@@ -74,6 +86,7 @@ func gone(pid int) bool {
 func TestExecRunnerKillsTheChildrenAtTheTimeout(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	script := "sleep 300 & echo $! > " + pidFile + "; echo started; wait"
+	killPidFileOnCleanup(t, pidFile)
 	began := time.Now()
 	r := runBounded(t, 300*time.Millisecond, 10*time.Second, script)
 	if r.err == nil {
@@ -102,6 +115,7 @@ func TestExecRunnerKillsTheChildrenAtTheTimeout(t *testing.T) {
 func TestExecRunnerReturnsWhenAnExitedProgramLeftAChild(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	script := "sleep 300 & echo $! > " + pidFile + "; echo started; exit 2"
+	killPidFileOnCleanup(t, pidFile)
 	began := time.Now()
 	r := runBounded(t, 60*time.Second, 20*time.Second, script)
 	if r.err == nil || !strings.Contains(string(r.out), "started") {
@@ -127,13 +141,7 @@ func TestExecRunnerReturnsWhenAnExitedProgramLeftAChild(t *testing.T) {
 func TestExecRunnerGivesUpOnAPipeHeldOutsideTheGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	script := "setsid sh -c 'echo $$ > " + pidFile + "; exec sleep 300' & echo started; wait"
-	t.Cleanup(func() {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
-				syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
-	})
+	killPidFileOnCleanup(t, pidFile)
 	began := time.Now()
 	r := runBounded(t, 300*time.Millisecond, 20*time.Second, script)
 	if r.err == nil {

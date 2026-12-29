@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
@@ -199,7 +200,11 @@ func (hb *heartbeat) sanitize() {
 		hb.BootID = ""
 	}
 	if len(hb.ProgramsStatus) > maxProgramsStatus {
-		hb.ProgramsStatus = hb.ProgramsStatus[:maxProgramsStatus]
+		cut := maxProgramsStatus
+		for cut > 0 && !utf8.RuneStart(hb.ProgramsStatus[cut]) {
+			cut-- // never split a UTF-8 character
+		}
+		hb.ProgramsStatus = hb.ProgramsStatus[:cut]
 	}
 }
 

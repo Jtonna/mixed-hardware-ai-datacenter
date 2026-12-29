@@ -12,7 +12,7 @@
 //     attempt is reported at once (programs_error says it is retried);
 //   - a download that receives nothing for IdleTimeout fails that attempt;
 //   - while it works, Status says what it does ("downloading llama-server:
-//     312 of 250 MiB, attempt 1 of 3"), for the heartbeat's programs_status;
+//     112 of 250 MiB, attempt 1 of 3"), for the heartbeat's programs_status;
 //   - the agent never runs a file whose check failed (Path only returns
 //     verified files);
 //   - the llama programs' shared libraries are checked before ready (5.2);

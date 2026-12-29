@@ -541,7 +541,7 @@ type Heartbeat struct {
 	ProgramsReady bool    `json:"programs_ready"`
 	ProgramsError *string `json:"programs_error"`
 	// ProgramsStatus says what the agent's program pipeline is doing while
-	// programs_ready is false: "downloading llama-server (file 1 of 2): 312
+	// programs_ready is false: "downloading llama-server (file 1 of 2): 112
 	// of 250 MiB, attempt 1 of 3", the wait for an idle node, the library
 	// check or the device read. Optional: absent when nothing runs, and from
 	// an agent built before it (0.1.13 builds included).

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -391,5 +393,102 @@ func TestEngineDelete_LastBuildAuditsItsLabels(t *testing.T) {
 	_, b := e.cdo("GET", "/api/engines/gamma/v1", "", nil)
 	if tags := engToJSON(b["tags"]); tags != `[]` || b["note"] != nil && b["note"] != "" {
 		t.Fatalf("the re-imported build has the old labels: %v", b)
+	}
+}
+
+// libPkg is platformPkg with script library files (name to source).
+func libPkg(t *testing.T, eng, build string, files map[string]string) string {
+	t.Helper()
+	dir := platformPkg(t, eng, build, "linux-amd64-vulkan", eng+build)
+	var m map[string]any
+	b, _ := os.ReadFile(filepath.Join(dir, "engine.json"))
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	var lib []any
+	for name, src := range files {
+		os.MkdirAll(filepath.Join(dir, "lib"), 0o755)
+		os.WriteFile(filepath.Join(dir, "lib", name), []byte(src), 0o644)
+		sum := sha256.Sum256([]byte(src))
+		lib = append(lib, map[string]any{"path": "lib/" + name, "sha256": hex.EncodeToString(sum[:])})
+	}
+	m["lib"] = lib
+	b, _ = json.Marshal(m)
+	os.WriteFile(filepath.Join(dir, "engine.json"), b, 0o644)
+	return dir
+}
+
+// The script check fails closed (second-look S1): a profile whose script
+// calls engine() with a name that is not a literal (a module constant, a
+// variable), or that loads a library file which names the engine or names
+// one indirectly, is a use of every engine's last build. Each reason names
+// the profile, the line, and what to do; with the name written as a
+// literal the removal goes ahead.
+func TestEngineDelete_LastBuildFailsClosed(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	imp := func(dir string) {
+		t.Helper()
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, dir), nil); st != 201 {
+			t.Fatalf("import: %d %v", st, m)
+		}
+	}
+	imp(platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1"))
+	profile := func(id, src string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"id": id, "kind": "script", "script": src})
+		if st, m := e.cdo("POST", "/api/config/profiles", string(b), nil); st != 201 {
+			t.Fatalf("create %s: %d %v", id, st, m)
+		}
+	}
+	drop := func(id string) {
+		t.Helper()
+		if st, m := e.cdo("DELETE", "/api/config/profiles/"+id, "", nil); st != 200 {
+			t.Fatalf("delete profile %s: %d %v", id, st, m)
+		}
+	}
+	refused := func(what string, want ...string) {
+		t.Helper()
+		st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+		rs := engToJSON(m["reasons"])
+		for _, w := range want {
+			if st != 409 || !strings.Contains(rs, w) {
+				t.Fatalf("%s: %d %s, want a reason with %q", what, st, rs, w)
+			}
+		}
+		if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
+			t.Fatalf("%s: the build went", what)
+		}
+	}
+	tail := "def plan(req, fleet):\n    e = engine(ROLE)\n    fail(\"x\")\n"
+	profile("constrole", "ROLE = \"gamma\"\n"+tail)
+	refused("a module constant", `profile constrole (stage production): its script names its engine indirectly at line 3: engine(ROLE), so it cannot be proved not to use engine gamma; write the engine's name there as a literal (engine(\"\u003cname\u003e\")), or delete the profile, then remove the build again`)
+	drop("constrole")
+	profile("variable", "def plan(req, fleet):\n    n = req.model\n    e = engine(name = n)\n    fail(\"x\")\n")
+	refused("a variable", "profile variable (stage production): its script names its engine indirectly at line 3: engine(name = n)")
+	drop("variable")
+
+	// a library of another engine that names gamma, or names one indirectly
+	imp(libPkg(t, "helper", "h1", map[string]string{"pick.star": "def pick():\n    return engine(\"gamma\")\n"}))
+	imp(libPkg(t, "helper", "h2", map[string]string{"pick.star": "def pick(n):\n    return engine(n)\n"}))
+	profile("viahelper", "load(\"@helper//pick.star\", \"pick\")\ndef plan(req, fleet):\n    fail(\"x\")\n")
+	refused("a library",
+		"profile viahelper (stage production): it loads from engine helper, whose library file @helper//pick.star (build h1) names engine gamma at line 2: engine(\\\"gamma\\\"); stop loading from helper, remove that build of helper, or delete the profile",
+		"whose library file @helper//pick.star (build h2) names its engine indirectly at line 2: engine(n), so it cannot be proved not to use engine gamma")
+	// and on through a library's own load
+	imp(libPkg(t, "outer", "o1", map[string]string{"wrap.star": "load(\"@helper//pick.star\", \"pick\")\ndef wrap():\n    return 1\n"}))
+	drop("viahelper")
+	profile("viaouter", "load(\"@outer//wrap.star\", \"wrap\")\ndef plan(req, fleet):\n    fail(\"x\")\n")
+	refused("a library's load", "profile viaouter (stage production): it loads from engine helper, whose library file @helper//pick.star (build h1) names engine gamma")
+	drop("viaouter")
+
+	// written as literals that name other engines: not a use
+	profile("literal", "ROLE = \"gamma\"\ndef plan(req, fleet):\n    e = engine(\"other\")\n    fail(ROLE)\n")
+	if st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil); st != 200 || m["engine_removed"] != true {
+		t.Fatalf("delete once every name is a literal: %d %v", st, m)
 	}
 }

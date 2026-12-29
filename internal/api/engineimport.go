@@ -23,7 +23,7 @@ import (
 //
 //	POST   /api/engines/import[?merge=platform]   body: one package archive (tar or tar.gz)
 //	POST   /api/engines/rescan                    read the store's folder again
-//	DELETE /api/engines/{engine}/{build}          remove a build that is not active and not in use
+//	DELETE /api/engines/{engine}/{build}          remove a build nothing uses (the active one only as its engine's last build)
 //
 // All three need the settings permission (like every other configuration
 // write; a request without a key is the default user, as everywhere) and
@@ -355,13 +355,15 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	retry, wasLast := false, false
 	var rev int64
 	asked := 0
+	var detail []engineUse // the answer the removal acted on, as uses_detail
 	uses, droppedActive, err := mgr.RemoveBuild(ref, func(ref enginestore.Ref, last bool) []string {
 		asked++
 		out, passing := s.engineUses(r.Context(), ref)
 		retry = passing // the answer the removal acts on
 		wasLast = last
+		detail = out
 		if !last {
-			return out
+			return useMessages(detail)
 		}
 		// The engine's last build: the engine goes with it. The configuration
 		// is the configuration service's COMMITTED one (a write is committed
@@ -375,13 +377,16 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		if now != rev || cfg.Revision != now {
 			retry = len(out) == 0 || passing
-			return append(out, fmt.Sprintf("the configuration changed while the engine's last build was being removed (revision %d, now %d); try again", rev, now))
+			detail = append(detail, engineUse{Kind: useConfigChanged,
+				Message: fmt.Sprintf("the configuration changed while the engine's last build was being removed (revision %d, now %d); try again", rev, now)})
+			return useMessages(detail)
 		}
-		cfgUses := lastBuildUses(cfg.Profiles, ref)
+		cfgUses := lastBuildUses(cfg.Profiles, ref, s.opts.Engines.List())
 		if len(cfgUses) > 0 {
 			retry = false // a profile or a built-in engine does not pass by itself
 		}
-		return append(out, cfgUses...)
+		detail = append(detail, cfgUses...)
+		return useMessages(detail)
 	})
 	switch {
 	case errors.Is(err, enginestore.ErrNotFound):
@@ -455,21 +460,23 @@ const engineDeleteRetryAfter = "5"
 // answer, the answer is a use: removal fails closed. passing says every
 // use is one that ends by itself (a running script, no answer), so that a
 // retry alone can succeed.
-func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing bool) {
+func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) (out []engineUse, passing bool) {
 	out, nPassing := s.schedulerEngineUses(ctx, ref)
 	holders := s.opts.EngineHolders
 	if holders == nil && s.opts.Pool != nil {
 		holders = s.opts.Pool.EngineSetHolders
 	}
 	if holders != nil {
-		out = append(out, holders(ref.Engine, ref.Build)...)
+		for _, h := range holders(ref.Engine, ref.Build) {
+			out = append(out, engineUse{Kind: useNode, Node: holderNode(h), Message: h})
+		}
 	}
 	return out, len(out) > 0 && nPassing == len(out)
 }
 
 // schedulerEngineUses names the scheduler's uses of ref; passing is how
 // many of them end by themselves.
-func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (out []string, passing int) {
+func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (out []engineUse, passing int) {
 	list := s.opts.SchedulerEngineUses
 	if list == nil {
 		if s.sched == nil {
@@ -481,16 +488,43 @@ func (s *Server) schedulerEngineUses(ctx context.Context, ref enginestore.Ref) (
 	defer cancel()
 	all, err := list(ctx)
 	if err != nil {
-		return []string{fmt.Sprintf("the scheduler did not say whether it is in use (%v); try again", err)}, 1
+		return []engineUse{{Kind: useSchedulerUnknown, Message: fmt.Sprintf("the scheduler did not say whether it is in use (%v); try again", err)}}, 1
 	}
 	for _, u := range all {
 		switch {
 		case u.Unknown:
 			passing++
-			out = append(out, fmt.Sprintf("profile %s (its script is running and may name this build; try again when it has planned)", u.Profile))
+			out = append(out, engineUse{Kind: useScriptRunning, Profile: u.Profile,
+				Message: fmt.Sprintf("profile %s (its script is running and may name this build; try again when it has planned)", u.Profile)})
 		case u.Engine == ref.Engine && u.Build == ref.Build:
-			out = append(out, fmt.Sprintf("profile %s (%s)", u.Profile, u.What))
+			out = append(out, engineUse{Kind: schedulerUseKind(u.What), Profile: u.Profile, Message: fmt.Sprintf("profile %s (%s)", u.Profile, u.What)})
 		}
 	}
 	return out, passing
+}
+
+// schedulerUseKind is the engineUse kind of a scheduler.EngineUse's What.
+func schedulerUseKind(what string) string {
+	switch {
+	case strings.HasPrefix(what, "instance"):
+		return useInstance
+	case what == "queued plan":
+		return useQueuedPlan
+	case what == "pinned by its engines field":
+		return usePin
+	case what == "script running":
+		return useScriptRunning
+	}
+	return useInstance // a use the scheduler names with a new word: still a use of the build
+}
+
+// holderNode is the node an EngineHolders line names: "node <name> (...)"
+// (pool.EngineSetHolders).
+func holderNode(line string) string {
+	name, ok := strings.CutPrefix(line, "node ")
+	if !ok {
+		return ""
+	}
+	name, _, _ = strings.Cut(name, " (")
+	return name
 }

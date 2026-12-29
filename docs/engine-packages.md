@@ -135,14 +135,22 @@ Since the engine itself goes, it is refused (409, every reason in `reasons`) whi
 | An engine the registry knows (`engine.Lookup`, the check that decides which engines a non-script profile may name; today `llama` and `generic`): a profile can name it without a script, and the built-in kinds move onto its package. Before this, the active-build rule kept it; this rule keeps it the same. | `engine <engine> is a registered engine (profiles may name it without a script): its last build is not removed through the API` |
 | A profile, of any kind or stage (test profiles too), whose `engines` field pins the engine to another build | `profile <name> (stage <stage>): its engines field pins engine <engine> to build <build>; remove <engine> from its engines field, or delete the profile` |
 | A `kind: script` profile whose script names the engine with a literal: `load("@<engine>//<file>.star")` or `engine("<engine>", ...)` | `profile <name> (stage <stage>): its script names engine <engine> at line 2: load("@<engine>//split.star"), line 6: engine("<engine>"); change or remove those lines, or delete the profile` |
+| A `kind: script` profile whose script calls `engine()` with a name that is not a string literal: a module constant (`ROLE = "<engine>"` then `engine(ROLE)`), a variable, an expression. Which engine that is is known only when the script runs, so it counts for **every** engine's last build. | `profile <name> (stage <stage>): its script names its engine indirectly at line 3: engine(ROLE), so it cannot be proved not to use engine <engine>; write the engine's name there as a literal (engine("<name>")), or delete the profile, then remove the build again` |
+| A library file the profile loads (from any listed build of each engine it loads from, and on through the loads in those files) that names the engine, names one indirectly, or does not parse | `profile <name> (stage <stage>): it loads from engine <lib-engine>, whose library file @<lib-engine>//pick.star (build <b>) names engine <engine> at line 2: engine("<engine>"); stop loading from <lib-engine>, remove that build of <lib-engine>, or delete the profile` (or `... names its engine indirectly at ...`) |
 | A configuration write between the two reads of the uses (below) | `the configuration changed while the engine's last build was being removed (revision R, now R2); try again`, with `Retry-After: 5` |
 
-**How the script check works.** The script is read from its syntax tree, with the same Starlark dialect that runs it (`script.EngineMentions`). Two things count: every `load` of `@<engine>//...`, and every call `engine("<engine>", ...)` whose name is a string literal (positional or `name=`). A comment or a string that is only data is not a mention, and neither is another engine whose name starts the same (`@<engine>ray//`). Two misses remain:
+**How the script check works.** It fails closed: a profile that cannot be shown not to name the engine counts. The script is read from its syntax tree, with the same Starlark dialect that runs it (`script.EngineMentions`). What counts:
 
-- **A name the script computes,** for example `engine(N)` with `N` a variable or `"gam" + "ma"`.
-- **An engine named only by a library of another engine** that the profile loads.
+- every `load` of `@<engine>//...`;
+- every call `engine("<engine>", ...)` whose name is a string literal (positional or `name=`);
+- every call of `engine()` whose name is **not** a string literal (`engine(ROLE)`, `engine(n)`, `engine("gam" + "ma")`, `engine()`), whatever engine is being removed;
+- the same in the library files the profile loads. A load reads the file from the build the profile pins, else from the active build; since either may change, every listed build of that engine is read, and the loads in those files are followed.
 
-Both are caught only at run time. Such a script is a use while it runs (`script running`). Once the engine is gone, its next plan fails with the script error `engine: no engine "<engine>" (or it has no active build)`, or for a load `no engine "<engine>"`. Either way the load is refused before anything is sent to a node.
+A comment or a string that is only data is not a mention, and neither is another engine whose name starts the same (`@<engine>ray//`).
+
+**The way out of a refusal** is never a flag that skips the checks. It is what the reason says: write the engine's name as a literal in the script, stop loading the library (or remove the build of the other engine whose library names it), or delete the profile; then `DELETE` again.
+
+One miss remains: the built-in under another name (`e = engine`, then `e("<engine>")`). It is caught only at run time. Such a script is a use while it runs (`script running`). Once the engine is gone, its next plan fails with the script error `engine: no engine "<engine>" (or it has no active build)`, or for a load `no engine "<engine>"`. Either way the load is refused before anything is sent to a node.
 
 **Atomic.** The uses are read under the store's import lock, so no import or removal runs at the same time and "last build" cannot change. The configuration is read as the configuration service has **committed** it, which is before the scheduler applies a write, and at one revision. The reads happen twice:
 

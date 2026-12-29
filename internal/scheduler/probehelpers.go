@@ -568,15 +568,24 @@ func (c *schedCore) helperJobMax() time.Duration {
 	return max(c.cfg.Defaults.WorkerStartTimeout, time.Second) + helperJobBound
 }
 
-// builtinWaitsFor is a waiting request's profile of a built-in kind that may
-// use node n ("" when none): one that forces it, or, with no forced nodes,
-// any whose tiers and the no_auto rule allow it. Its nodes are decided at
-// each pass, so unlike a script's plan no list of them is kept.
-func (c *schedCore) builtinWaitsFor(n core.Node) string {
+// waitsWithoutNode: the entry's last script run ended in a "not now" that
+// names no node, so there is no plan that says which nodes it waits for.
+func waitsWithoutNode(e *entry) bool {
+	var se *script.Error
+	return e.script != nil && errors.As(e.script.err, &se) && se.Kind == script.KindNotNow && se.Node == ""
+}
+
+// waitsFor is a waiting request's profile that may use node n though no plan
+// names it ("" when none): one of a built-in kind that forces it, or, with no
+// forced nodes, any whose tiers and the no_auto rule allow it. Its nodes are
+// decided at each pass, so unlike a script's plan no list of them is kept. A
+// script that waits without naming a node counts as such a profile without
+// forced nodes; asker, whose probe it is, does not keep itself off.
+func (c *schedCore) waitsFor(n core.Node, asker string) string {
 	for _, name := range slices.Sorted(maps.Keys(c.entries)) {
 		e := c.entries[name]
 		p := e.prof
-		if isScript(p) || localOnly(p) || len(e.waiters) == 0 || c.insts[name] != nil {
+		if localOnly(p) || len(e.waiters) == 0 || c.insts[name] != nil || isScript(p) && (name == asker || !waitsWithoutNode(e)) {
 			continue
 		}
 		if len(p.ForceNodes) > 0 {
@@ -655,7 +664,7 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 				return fmt.Sprintf("helper %s: node %s has no free memory above its watchdog floor", name, c.nodeName(id))
 			}
 		}
-		if pname := c.builtinWaitsFor(n); pname != "" {
+		if pname := c.waitsFor(n, ev.profile); pname != "" {
 			return fmt.Sprintf("helper %s: node %s may be used by %s, which waits", name, c.nodeName(id), pname)
 		}
 		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {

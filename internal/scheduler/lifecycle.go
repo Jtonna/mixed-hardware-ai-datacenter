@@ -320,6 +320,17 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 			c.removeInst(in, false)
 			return
 		}
+		if node, ok := devicesReadRefusal(err); ok {
+			// Not a failed load (contract 6.2): the host's agent reads its
+			// devices again after an abandoned read. The node takes no new
+			// load for a moment and the request is planned again, with no
+			// backoff, no quarantine and no history.
+			c.log.Info("host launch refused: the node's agent is reading its devices; planning again", "profile", in.prof.Name,
+				"node", node, "message", err.Error(), "hold", devicesReadHold)
+			c.ns(node).agentHold = c.now.Add(devicesReadHold)
+			c.returnInst(in, "host launch refused: the node is reading its devices", nil)
+			return
+		}
 		c.failLoad(in, "starting the child: "+err.Error(), nil, true)
 		return
 	}

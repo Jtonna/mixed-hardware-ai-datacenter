@@ -223,6 +223,12 @@ func TestHostLaunchRefused(t *testing.T) {
 	if len(r.p.HeldLaunches()) != 0 {
 		t.Fatal(r.p.HeldLaunches())
 	}
+	// S4-3: the error carries the agent's reason word and the node, so the
+	// scheduler can tell reading_devices (planned again) from a failure.
+	var lr *scheduler.LaunchRefused
+	if !errors.As(err, &lr) || lr.Reason != agentproto.ReasonWouldNotFit || lr.Node != core.NodeID(a.ID) {
+		t.Fatalf("%T %+v", err, lr)
+	}
 }
 
 // The host node is lost: a stop is not sent to it; the child ends at once.

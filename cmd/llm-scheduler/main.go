@@ -517,6 +517,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		ao.System.Programs = pl.ReleaseStatus
 	}
 	ao.System.LocalLaunches = func() any { return so.Local.Status() } // read only; nil (no agents) reports off
+	ao.LocalAllowlist = so.Local.AllowlistEntry                       // removal refuses an allowed build; nil-safe
 	ao.Logs = logRelay
 	ao.Usage = usageStore // the availability sampler records into it
 	if dbStore != nil {

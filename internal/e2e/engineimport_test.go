@@ -266,11 +266,21 @@ func TestEngineImportWhileRunning(t *testing.T) {
 		t.Fatalf("toyx-chat after the merge: %d %s", st, body)
 	}
 
-	// 5. removal: refused while active, while in use, while a node holds the
-	// set; allowed once none does
-	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "active build") {
-		t.Fatalf("rm active: %d %s", code, out)
-	}
+	// 5. removal: refused while in use and while a node holds the set;
+	// allowed once none does. v1 is the engine's only build: being active
+	// alone does not refuse it (an engine's last build may go), its uses do,
+	// each named: the instance, the node, the script that names the engine.
+	// The node is named once its heartbeat (every 500 ms) lists the set it
+	// fetched for the chat above; until then the other two refuse it.
+	var heldCode int
+	var heldOut string
+	c.waitFor("rm toyx/v1 refused naming ps5-b", 15*time.Second, func() bool {
+		heldCode, heldOut = c.engineCLI("rm", "toyx", "v1")
+		if heldCode != 1 || !strings.Contains(heldOut, "in use by profile toyx-chat (instance ready)") || !strings.Contains(heldOut, "its script names engine toyx at line") {
+			t.Fatalf("rm of the only build while in use: %d %s", heldCode, heldOut)
+		}
+		return strings.Contains(heldOut, "in use by node ps5-b (holds the set)")
+	})
 	pkg3 := t.TempDir()
 	os.MkdirAll(filepath.Join(pkg3, scriptPlatform), 0o755)
 	os.WriteFile(filepath.Join(pkg3, scriptPlatform, toyProgram()), prog, 0o755)
@@ -280,6 +290,10 @@ func TestEngineImportWhileRunning(t *testing.T) {
 	}
 	if code, out := c.engineCLI("import", arc3); code != 0 {
 		t.Fatalf("import v2: %d %s", code, out)
+	}
+	// with another build to make active, the active build is refused as such
+	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "the active build of its engine") || !strings.Contains(out, "make another build active first") {
+		t.Fatalf("rm active beside another build: %d %s", code, out)
 	}
 	if code, out := c.engineCLI("activate", "toyx", "v2"); code != 0 {
 		t.Fatalf("activate v2: %d %s", code, out)

@@ -46,6 +46,7 @@ func TestMain(m *testing.M) {
 	schedBin = filepath.Join(buildDir, name)
 	cmd := exec.Command("go", "build", "-o", schedBin, "./cmd/llm-scheduler")
 	cmd.Dir = moduleRoot()
+	cmd.Args = append(cmd.Args[:2:2], append([]string{"-tags", e2eBuildTag}, cmd.Args[2:]...)...) // the test-only switches (buildtag_test.go)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "building llm-scheduler: %v\n%s", err, out)
 		os.Exit(1)

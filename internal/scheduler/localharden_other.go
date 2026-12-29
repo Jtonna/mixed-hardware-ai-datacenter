@@ -12,3 +12,6 @@ func (l *LocalLaunch) wrap(string) func(argv, env []string) (instance.Wrapped, e
 func (l *LocalLaunch) startRunAs() *instance.Credential { return l.RunAs }
 
 func (l *LocalLaunch) reapRoles() error { return nil }
+
+// ownPIDNamespace: off Linux nothing is reaped by uid, so no check.
+var ownPIDNamespace = func() (bool, error) { return true, nil }

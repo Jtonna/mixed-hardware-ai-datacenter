@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (no cgo)
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/privfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -358,10 +359,13 @@ func openStoreOpt(dir string, upTo int, newerOK bool) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("no data directory")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := privfile.Dir(dir); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, DBFile)
+	if err := privfile.File(path); err != nil { // 0600 before SQLite opens it: its -wal and -shm take its mode
+		return nil, err
+	}
 	dsn := "file:" + filepath.ToSlash(path) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

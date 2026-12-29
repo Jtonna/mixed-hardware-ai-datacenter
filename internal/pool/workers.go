@@ -626,7 +626,7 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 		if l.feed != nil {
 			role = "host-"
 		}
-		f, err := os.OpenFile(filepath.Join(p.o.LogDir, role+l.name+"-"+l.id+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(filepath.Join(p.o.LogDir, role+l.name+"-"+l.id+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return
 		}

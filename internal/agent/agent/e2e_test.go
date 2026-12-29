@@ -180,6 +180,10 @@ func TestE2ERestartWhenOwnExporterCannotBeStopped(t *testing.T) {
 	if id := e2.pl.lastRegister().LaunchID; id == nil || *id != "ln-1" {
 		t.Fatalf("registration does not name the running launch: %v", id)
 	}
+	// systemctl works again before the leftover ends: the agent starts its
+	// exporter anew once the port is free (see #85), and that unit must be
+	// one the cleanup can stop.
+	sr.setStubbornOff(agentproto.NodeExporterUnit)
 	left.finish()
 }
 

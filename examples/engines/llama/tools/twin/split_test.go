@@ -32,7 +32,7 @@ func splitGoPlan() map[string]any {
 		rows = append(rows, map[string]any{"id": n, "will_take_mib": splitNeeds[i], "shared": true})
 	}
 	return map[string]any{"action": "start", "ctx": 32768, "host": "node", "host_node": "node-1", "victims": []any{},
-		"placement": pl, "memory": map[string]any{"nodes": rows}}
+		"placement": pl, "memory": map[string]any{"nodes": rows, "projection": map[string]any{"state": "used", "llama_build": "b1"}}}
 }
 
 // splitTwinPlan is the plan report of the twin make writes: script roles
@@ -69,7 +69,7 @@ func TestMakeSplitTwin(t *testing.T) {
 	opts := obj(tw["options"])
 	want := map[string]any{"model": "split.gguf", "ctx": 32768.0, "kv_quant": "q8_0", "flash_attn": true, "n_layer": 64.0, "ready_timeout_s": 480.0,
 		"node_1": "node-1", "node_2": "node-2", "node_3": "node-3", "weight_1": 33.0, "weight_2": 33.0, "weight_3": 34.0,
-		"device_mib_1": 8218.0, "device_mib_2": 7018.0, "device_mib_3": 6089.0, "extra_arg_1": "-t", "extra_arg_2": "6"}
+		"device_mib_1": 8218.0, "device_mib_2": 7018.0, "device_mib_3": 6089.0, "extra_arg_1": "-t", "extra_arg_2": "6", "figures_build": "b1", "figures_digests": "linux-x86_64-cuda=files:d1c,linux-x86_64-vulkan=files:d1v"}
 	got := canon(opts).(map[string]any)
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("options\n got %v\nwant %v", got, want)
@@ -125,7 +125,8 @@ func TestMakeSplitRefusals(t *testing.T) {
 		}, nil, "does not place the profile on its forced nodes in order"},
 		{"plan share is not the weight", func(f *fakeAPI) { obj(list(f.plans["beta"]["placement"])[2])["share"] = 0.5 }, nil, "gives node-3 a share of 0.5"},
 		{"a node without a need", func(f *fakeAPI) {
-			f.plans["beta"]["memory"] = map[string]any{"nodes": list(obj(f.plans["beta"]["memory"])["nodes"])[:2]}
+			m := obj(f.plans["beta"]["memory"])
+			m["nodes"] = list(m["nodes"])[:2]
 		}, nil, "no memory row (will_take_mib) for node-3"},
 		{"host share at most a half, no n_layer", nil, []string{"--n-layer", ""}, "pass --n-layer beta=<GGUF block_count>"},
 	} {
@@ -170,23 +171,23 @@ func TestMakeSplitRefusals(t *testing.T) {
 // unless its script uses the library's learned needs or the operator
 // accepts static needs.
 func TestSwapStaticNeedsGate(t *testing.T) {
+	buffers := func(tw map[string]any) { obj(tw["options"])["buffers_mib"] = "7000" }
 	for _, c := range []struct {
 		name   string
 		shared bool
 		script func(string) string
+		twin   func(map[string]any)
 		args   []string
 		ok     bool
 		says   string
 	}{
-		{"dedicated memory", false, nil, nil, true, ""},
-		{"shared memory, static needs", true, nil, nil, false, "static needs: after the swap nothing learns a higher need"},
-		{"shared memory, accepted", true, nil, []string{"--accept-static-needs", "alpha"}, true, ""},
-		{"shared memory, learned needs", true, func(s string) string {
-			i := strings.Index(s, `load("@llama//llama.star"`)
-			j := i + strings.Index(s[i:], ")")
-			return s[:j] + `, "learned_need"` + s[j:]
-		}, nil, true, ""},
-		{"a learned_need elsewhere does not count", true, func(s string) string { return s + "\n# learned_need\n" }, nil, false, "static needs"},
+		{"dedicated memory", false, nil, nil, nil, true, ""},
+		{"shared memory, no buffers_mib", true, nil, nil, nil, false, "static needs (no buffers_mib): after the swap it keeps its copied figures"},
+		{"shared memory, no learned_need", true, withoutLearnedNeed, buffers, nil, false, "static needs (the script does not load learned_need)"},
+		{"shared memory, accepted", true, nil, nil, []string{"--accept-static-needs", "alpha"}, true, ""},
+		{"shared memory, learned needs and buffers", true, nil, buffers, nil, true, ""},
+		{"buffers_mib 0", true, nil, func(tw map[string]any) { obj(tw["options"])["buffers_mib"] = "0" }, nil, false, "no buffers_mib"},
+		{"a learned_need elsewhere does not count", true, func(s string) string { return withoutLearnedNeed(s) + "\n# learned_need\n" }, buffers, nil, false, "static needs"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url := fleet(t)
@@ -194,9 +195,14 @@ func TestSwapStaticNeedsGate(t *testing.T) {
 			if c.shared {
 				obj(list(obj(f.plans["alpha"]["memory"])["nodes"])[0])["shared"] = true
 			}
-			if c.script != nil {
+			if c.script != nil || c.twin != nil {
 				tw := f.profiles["alpha--script"]
-				tw["script"] = c.script(str(tw["script"]))
+				if c.script != nil {
+					tw["script"] = c.script(str(tw["script"]))
+				}
+				if c.twin != nil {
+					c.twin(tw)
+				}
 				// the record holds the twin's hash: the same proof, on the new body
 				recs, err := latestRecords(rec)
 				if err != nil {
@@ -241,4 +247,14 @@ func TestPlanDriftAfterSwap(t *testing.T) {
 	if res = decode[PlanOut](t, out); code != 1 || res.Profiles[0].Differences[0].Field != "need on node-1 (device MiB)" {
 		t.Fatalf("exit %d %+v", code, res.Profiles[0].Differences)
 	}
+}
+
+// withoutLearnedNeed is a twin script whose library load does not name
+// learned_need (the gate parses the script; nothing runs it here).
+func withoutLearnedNeed(s string) string {
+	out := strings.Replace(s, `"learned_need", `, "", 1)
+	if out == s || usesLearnedNeeds(out) {
+		panic("withoutLearnedNeed: the twin's load names learned_need otherwise")
+	}
+	return out
 }

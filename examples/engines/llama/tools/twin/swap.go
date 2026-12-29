@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"go.starlark.net/syntax"
@@ -272,9 +274,13 @@ func planFields(pc PlanCompare) string {
 }
 
 // staticNeedsGate refuses the swap of n when its twin has a role on a
-// shared-memory node and sizes its needs statically (LearnedNeedFunc).
+// shared-memory node and sizes its needs statically: its script does not
+// load LearnedNeedFunc, or a role has no buffers_mib to check its load log
+// against (learnsOnEveryRole).
 func staticNeedsGate(ctx context.Context, c *Client, ex *Export, n string, accept bool, r *SwapResult) error {
-	if usesLearnedNeeds(str(ex.Profiles[n+TwinSuffix]["script"])) {
+	twin := ex.Profiles[n+TwinSuffix]
+	missing := learnsOnEveryRole(twin)
+	if missing == "" {
 		return nil
 	}
 	plan, err := c.Plan(ctx, n)
@@ -291,8 +297,40 @@ func staticNeedsGate(ctx context.Context, c *Client, ex *Export, n string, accep
 		r.Notes = append(r.Notes, fmt.Sprintf("static needs accepted for %s by name (--accept-static-needs %s) on shared-memory node(s) %s", n, n, strings.Join(shared, ", ")))
 		return nil
 	}
-	return fmt.Errorf("%s%s has roles on shared-memory node(s) %s with static needs: after the swap nothing learns a higher need, so a role killed for memory there would fail at every load; the twin's script must use the library's %s (step R5), or give --accept-static-needs %s (only with the release reviewer's agreement for this profile)",
-		n, TwinSuffix, strings.Join(shared, ", "), LearnedNeedFunc, n)
+	return fmt.Errorf("%s%s has roles on shared-memory node(s) %s with static needs (%s): after the swap it keeps its copied figures, where Go plans with what its loads log (self-check) and, with the fill reserve on, the peaks its nodes give up, so a load that takes more than copied is reserved too little there; the twin must use the library's %s with buffers_mib on every role (make the twin again with this tool), or give --accept-static-needs %s (only with the release reviewer's agreement for this profile)",
+		n, TwinSuffix, strings.Join(shared, ", "), missing, LearnedNeedFunc, n)
+}
+
+// learnsOnEveryRole says why a twin profile's needs are static ("" when they
+// are not): its script does not load LearnedNeedFunc, or a node option
+// (node, node_N) has no buffers_mib (buffers_mib_N) above 0.
+func learnsOnEveryRole(twin map[string]any) string {
+	if !usesLearnedNeeds(str(twin["script"])) {
+		return "the script does not load " + LearnedNeedFunc
+	}
+	opts := obj(twin["options"])
+	var no []string
+	for k := range opts {
+		suffix, ok := strings.CutPrefix(k, "node")
+		if !ok || (suffix != "" && !strings.HasPrefix(suffix, "_")) {
+			continue
+		}
+		v := opts["buffers_mib"+suffix]
+		if t, ok := v.(string); ok { // stored options are text
+			v = json.Number(strings.TrimSpace(t))
+		}
+		if b, ok := num(v); !ok || b <= 0 {
+			no = append(no, "buffers_mib"+suffix)
+		}
+	}
+	if len(no) == 0 && len(opts) > 0 {
+		return ""
+	}
+	if len(no) == 0 {
+		return "no node option"
+	}
+	sort.Strings(no)
+	return "no " + strings.Join(no, ", ")
 }
 
 func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[string]Record) error {

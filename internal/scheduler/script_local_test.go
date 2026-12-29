@@ -227,6 +227,13 @@ def plan(req, fleet):
     h = role("a", e, program = "rpc", name = "host", serves = True, needs = mem(device_mib = 10))
     return plan([w, h], api = "chat")
 `, want: "only the serving role of a plan may run there"},
+		// review 5-3: the local launcher feeds no log filter, so a plan that
+		// learns from the serving role's log is refused, not left to learn
+		// nothing and warn at every load
+		"log_match": {src: strings.Replace(serverShaped("a", 1000), `api = "chat")`, `api = "chat", log_match = ["size = "])`, 1) + `
+def on_ready(lines, need):
+    return {}
+`, want: "role host on the scheduler's own machine (host-1): learning from the log of a role on the scheduler's machine is not supported: its plan may not have log_match (nor on_end, which reads the same lines)"},
 		"alone": {src: `
 def plan(req, fleet):
     return plan([role(fleet.local(), engine("loc"), program = "server", serves = True, needs = mem(ram_mib = 10))], api = "chat")

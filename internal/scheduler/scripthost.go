@@ -79,8 +79,9 @@ func (e storeEngines) Engine(name, build string) (script.Engine, bool) {
 // engineOf is a package as a script sees it.
 func engineOf(pkg enginestore.Package) script.Engine {
 	out := script.Engine{Name: pkg.Engine, Build: pkg.Build, Runtime: pkg.Runtime, Image: pkg.Image,
-		Platforms: map[string][]string{}, Lib: map[string][]byte{}}
+		Platforms: map[string][]string{}, Lib: map[string][]byte{}, Digests: map[string]string{}}
 	for plat, files := range pkg.Platforms {
+		out.Digests[plat], _ = enginestore.PlatformDigest(pkg, plat)
 		var paths []string
 		for _, f := range files {
 			paths = append(paths, f.Path)
@@ -116,6 +117,10 @@ func (h *probeHost) FileSize(rel string) (int64, bool) {
 type runHost struct {
 	nodes  []script.NodeFacts
 	shared script.Host
+	// measures are the rows fleet.measured() reads, reads records them
+	// (measure.go); nil: none, not recorded.
+	measures measureSnap
+	reads    *readLog
 }
 
 func (h runHost) Nodes() []script.NodeFacts         { return h.nodes }

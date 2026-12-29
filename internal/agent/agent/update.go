@@ -222,15 +222,24 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 		return fmt.Errorf("agent sha256 mismatch: got %s, want %s", sum, bin.SHA256)
 	}
 	// From here the binary is the one Potluck serves for this release: what
-	// happens with it is remembered, whatever it is.
-	if err := os.WriteFile(u.attemptPath(), []byte(attempt+"\n"), 0o644); err != nil {
-		os.Remove(part)
-		return fmt.Errorf("cannot record the update attempt, so no update: %w", err)
+	// happens with it is remembered, whatever it is. The record is written
+	// only when something is tried (a binary that reports another release,
+	// or the install), never while the binary waits for an idle node: a stop
+	// or a crash during that wait must not refuse this build for good.
+	record := func() error {
+		if err := os.WriteFile(u.attemptPath(), []byte(attempt+"\n"), 0o644); err != nil {
+			os.Remove(part)
+			return fmt.Errorf("cannot record the update attempt, so no update: %w", err)
+		}
+		return nil
 	}
 	if u.Version != nil {
 		got, err := u.Version(ctx, part)
 		if err != nil || got != info.Release {
 			os.Remove(part)
+			if rerr := record(); rerr != nil {
+				return rerr
+			}
 			return fmt.Errorf("the agent binary of release %s reports release %q (%v); not installed", info.Release, got, err)
 		}
 	}
@@ -238,6 +247,9 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	install := func() error {
 		if u.Busy != nil && u.Busy() {
 			return errLaunchExists
+		}
+		if err := record(); err != nil {
+			return err
 		}
 		if err := os.Rename(part, u.Exe); err != nil {
 			os.Remove(part)
@@ -268,8 +280,7 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 			return err
 		}
 		if !wait {
-			os.Remove(part)
-			os.Remove(u.attemptPath()) // nothing was tried; update after the launch
+			os.Remove(part) // nothing was tried; update after the launch
 			return err
 		}
 		if !said && u.Logger != nil {
@@ -277,8 +288,7 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 			u.Logger.Info("agent binary downloaded and checked; the restart waits for the launch to end", "release", info.Release, "sha256", bin.SHA256)
 		}
 		if !sleep(ctx, every) {
-			os.Remove(part)
-			os.Remove(u.attemptPath()) // nothing was tried
+			os.Remove(part) // nothing was tried
 			return fmt.Errorf("%w; stopped waiting: %v", err, ctx.Err())
 		}
 	}

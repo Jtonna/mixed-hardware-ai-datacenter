@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,5 +224,41 @@ func TestRefetchCutDownloadIsNotStarted(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(exe); string(b) != "AGENT 0.1.9 BUILD 1" {
 		t.Errorf("the binary changed: %q", b)
+	}
+}
+
+// S4-2: the agent stops or crashes while the checked binary waits for an
+// idle node, before its cleanup can run. The next agent start must try the
+// same (release, sha256) again: nothing was tried, so no attempt record
+// may exist during the wait.
+func TestRefetchCrashDuringTheWaitIsTriedAgain(t *testing.T) {
+	body := []byte(strings.Repeat("E", 1<<16))
+	srv := releaseServer(t, body, false)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "potluck-agent")
+	os.WriteFile(exe, []byte("AGENT 0.1.9 BUILD 1"), 0o755)
+	attempt := filepath.Join(dir, "attempt")
+	var looks atomic.Int32
+	first := SelfUpdater{Base: srv.URL, HTTP: srv.Client(), Exe: exe, AttemptPath: attempt, IdleEvery: time.Hour,
+		Restart:  func(string) error { t.Error("the first process restarted"); return nil },
+		WhenIdle: func(func()) bool { looks.Add(1); return false }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { first.Refetch(ctx, "0.1.9", shaOf(body)); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	agenttest.Eventually(t, 5*time.Second, "the checked binary waits", func() bool { return looks.Load() >= 1 })
+	if _, err := os.Stat(attempt); err == nil {
+		t.Fatal("the attempt record exists while nothing was tried: a crash now refuses this build for good")
+	}
+	// The process is gone without its cleanup; the next start tries again.
+	restarts := 0
+	next := SelfUpdater{Base: srv.URL, HTTP: srv.Client(), Exe: exe, AttemptPath: attempt,
+		Restart:  func(string) error { restarts++; return nil },
+		WhenIdle: func(f func()) bool { f(); return true }}
+	if err := next.Refetch(context.Background(), "0.1.9", shaOf(body)); err != nil || restarts != 1 {
+		t.Fatalf("the next start: %v, %d restarts", err, restarts)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != string(body) {
+		t.Fatal("not installed")
 	}
 }

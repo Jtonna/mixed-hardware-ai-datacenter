@@ -197,7 +197,7 @@ What that gives:
 - A node with a disk folder keeps idle sets until its LRU budget evicts them. Until then it is named as holding the set, and the removal waits for it (or for `DELETE /api/nodes/{id}` of a machine that is gone).
 - A node that left the pool and comes back with the set still on its disk holds files nothing can name any more: no plan can place a role on a removed build, and its LRU evicts them in time.
 
-**Going back to an older scheduler image.** The previous image reads the store unchanged: the engine's folder is gone and `.active.json` simply has no entry for it.
+**Going back to an older scheduler image.** The previous image reads the store unchanged: the engine's folder is gone and `.active.json` simply has no entry for it (or, after a failed write, an entry for a build that is not there, which it ignores too). `scripts/engines-older-check.sh <ref>` checks it: it builds the scheduler of `<ref>` and runs `TestOlderSchedulerServesOnAStoreAfterALastBuildRemoval`, in which this build removes an engine's last build, the store gets such a leftover entry, and the older scheduler starts on it, lists the other engine with no problems, serves a request, and imports and activates the removed engine again. The test is skipped in a plain `go test ./...`. Last run against main at 404efe0e: passed.
 
 ### Who may, and the switch
 

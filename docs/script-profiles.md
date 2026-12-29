@@ -205,7 +205,7 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
            args = ["--listen-ip", BIND, "--listen-port", PORT], needs = need)
        return plan([r], api = "images")
    ```
-   **Asking the scheduler's placer: `fleet.place`.** Instead of choosing nodes itself, a script can ask the placer that places Potluck's own profiles. It works on the same copy of the facts, so one run always gets one answer. The script says how much memory the whole placement needs, and the scheduler picks the nodes: free ones first, and evictable ones when `evict = True` (the default). The scheduler applies the fleet's own rules: node budgets, `placement_tolerance_mib`, the shared-memory node margins and tight fits. Figures tuned for one engine are the script's to pass. It returns the nodes in device order:
+   **Asking the scheduler's placer: `fleet.place`.** Instead of choosing nodes itself, a script can ask the placer that places Potluck's own profiles. It works on the same copy of the facts, so one run always gets one answer. The script says how much memory the whole placement needs, and the scheduler picks the nodes: free ones first, and evictable ones when `evict = True` (the default). The scheduler applies the fleet's own rules: node budgets, `placement_tolerance_mib` and the shared-memory node margins (not counted when tight fits are on, as for the request a `kind: llama` placement starts from). Figures tuned for one engine are the script's to pass. It returns the nodes in device order:
 
    ```python
    def plan(req, fleet):
@@ -229,13 +229,14 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    | `per_node_mib` | What running on a node costs besides its share of an estimated need. It is taken off each chosen node's budget. It is refused on a measured need, which already contains it. |
    | `reserve_mib` | Kept free on each chosen node besides its share, for growth while the load runs. |
    | `min_share_mib` | A node whose share would be smaller is not used. |
-   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `per_node_mib`, `reserve_mib` and the prefer arguments are refused with it. |
-   | `count`, `min_nodes`, `max_nodes`, `tiers`, `exclude` | Bound an automatic placement. Nothing is bounded when they are left out. |
-   | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow, and only when the free nodes give no placement (as a `kind: llama` plan: a placement on free nodes is taken even at a worse tier). Their profiles are listed in `victims`. |
-   | `prefer_last_loaded`, `prefer` | Among nodes the scheduler counts as equal, these come first: nodes whose last ready load read this catalog file (likely still cached), then the listed nodes. |
+   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `per_node_mib`, `reserve_mib`, `max_nodes` and `prefer_last_loaded` are refused with it. |
+   | `max_nodes`, `tiers` | Bound an automatic placement. Nothing is bounded when they are left out. |
+   | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow, and only when the free nodes give no placement (a placement on free nodes is taken even at a worse tier). Their profiles are listed in `victims`. `victims` is an answer only: what the plan evicts is decided when it is evaluated, as for any script plan. |
+   | `prefer_last_loaded` | Among nodes the scheduler counts as equal, those whose last ready load read this catalog file (likely still cached) come first. |
 
    - Limits: an automatic placement takes at most 8 nodes (`max_nodes` above 8 is refused; 8 when it is left out), a run makes at most 64 calls, and a search that runs into the script's time limit ends the run as a timeout.
    - The scheduler's own machine is never one of the nodes, and neither is a node the script does not see in `fleet.nodes`.
+   - **What it does not do that a `kind: llama` placement does.** It is the placer's answer on the copied facts, without the checks the Go path adds around it: the gate that refuses a placement whose nodes' reserve rows fail, and the next set it then tries without the short nodes (`internal/scheduler/neverfits.go`); with tight fits on, the first try for a placement that meets the margin everywhere, and the eviction plan that meets the margin when it stops no more instances (`internal/scheduler/tight.go`). So with tight fits on it may answer a placement without the margin where a `kind: llama` profile would take one with it, and a placement the gate would refuse. The plan's roles are still fitted as for any script plan (step 5), and again at the start. The llama library does not add these checks yet.
    - At the start, and again when claimed nodes are free, every automatic placement the plan uses is checked once more against the nodes' live figures, as a Go placement is. If it no longer holds (memory moved while the script ran), nothing launches and the script runs again.
    - How the shares become an engine's own split argument is up to its library; the llama library does it in `tensor_split_arg`.
    - The roles' needs are still checked in step 4, like any plan's.

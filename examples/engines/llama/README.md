@@ -266,7 +266,9 @@ handles it.
   `testdata/snapshots` offline and checks two things. First, the Go
   placement must reproduce every plan in them. Second, `fleet.place` in a
   script profile must get the same nodes, budgets and victims as the Go
-  plan: 18 placements (4 forced, 14 automatic), a count the test pins,
+  plan (with tight fits off, as in these snapshots; with them on the Go
+  path tries the margin first and fleet.place does not): 18 placements
+  (4 forced, 14 automatic), a count the test pins,
   with a named list of skips (the profiles whose own instance runs). One
   snapshot is of a busy fleet: its ready instances are loaded again on
   their nodes, in the order they became ready, and used at their last use,

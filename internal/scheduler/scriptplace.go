@@ -128,12 +128,19 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 		if !ok {
 			continue
 		}
-		in.ids[string(id)] = id
-		if h := strings.ToLower(n.Hostname); h != "" {
-			if r, err := c.view.Resolve(n.Hostname); err == nil {
-				in.names[h] = r
-			} else {
-				in.names[h] = ""
+		// a forced name resolves only among the nodes the script sees: any
+		// other (the scheduler's machine, an excluded node) is answered as
+		// a name no node has, so no answer tells a script an id it cannot
+		// name; by hostname without the view (its Resolve logs an ambiguous
+		// name), one two seen nodes share naming none
+		if seen[id] {
+			in.ids[string(id)] = id
+			if h := strings.ToLower(n.Hostname); h != "" {
+				if prev, dup := in.names[h]; dup && prev != id {
+					in.names[h] = ""
+				} else {
+					in.names[h] = id
+				}
 			}
 		}
 		if f := c.lastFileOn(id); f != "" {
@@ -169,7 +176,7 @@ func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
 	}
 	r := placer.Request{MaxPool: script.MaxPlacePool, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
 		DeviceOverheadMiB: int(req.PerNodeMiB), PerNodeReserveMiB: int(req.ReserveMiB),
-		MinNodes: req.MinNodes, MaxNodes: req.MaxNodes}
+		MaxNodes: req.MaxNodes}
 	needOf := func(mib int64) placer.Need {
 		if req.MarginPermille == nil {
 			return placer.Measured(int(mib))
@@ -223,19 +230,10 @@ func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest)
 		return script.PlaceResult{}, err
 	}
 	forced := len(r.Force) > 0
-	excl := map[core.NodeID]bool{}
-	for _, id := range req.Exclude {
-		excl[core.NodeID(id)] = true
-	}
-	prefer := map[core.NodeID]bool{}
-	for _, id := range req.Prefer {
-		prefer[core.NodeID(id)] = true
-	}
-	// the stable order's tie-breaks: Warm, then Measured (the placer's
-	// names for "last loaded this file" and "preferred")
+	// the stable order's tie-break: Warm (the placer's name for "last
+	// loaded this file")
 	mark := func(cd placer.Candidate) placer.Candidate {
 		cd.Warm = req.PreferLastLoaded != "" && in.lastFile[cd.ID] == req.PreferLastLoaded
-		cd.Measured = prefer[cd.ID]
 		return cd
 	}
 	if !forced && in.fresh {
@@ -257,7 +255,7 @@ func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest)
 	}
 	var free []placer.Candidate
 	for _, pc := range in.free {
-		if (pc.noAuto && !forced) || excl[pc.cd.ID] {
+		if pc.noAuto && !forced {
 			continue
 		}
 		free = append(free, mark(pc.cd))
@@ -283,9 +281,7 @@ func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest)
 			e := pe.ev
 			e.Nodes = nil
 			for _, cd := range pe.ev.Nodes {
-				if !excl[cd.ID] {
-					e.Nodes = append(e.Nodes, mark(cd))
-				}
+				e.Nodes = append(e.Nodes, mark(cd))
 			}
 			if len(e.Nodes) > 0 {
 				ev = append(ev, e)

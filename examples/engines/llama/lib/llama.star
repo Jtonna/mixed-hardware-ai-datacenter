@@ -1938,6 +1938,28 @@ def placement_of(answer, tensor_split = [], host = "", host_reserve_mib = 0, hos
         "host_device_first": host_device_first,
     }
 
+# ---- calling fleet.place and fleet.wait ----
+#
+# A scheduler from before fleet.place and fleet.wait serves a stored script
+# that names them, and fails that script's run when it calls one. Library
+# code calls them only through these two functions, which test for them
+# first (a test fails on any other call), so a profile built on the library
+# keeps planning there; a tool that writes profile scripts does the same.
+
+def fleet_place(fleet, need_mib, **kwargs):
+    """fleet.place(need_mib, **kwargs), or None on a scheduler without it:
+    the caller then plans without the placer's answer."""
+    if not hasattr(fleet, "place"):
+        return None
+    return fleet.place(need_mib, **kwargs)
+
+def fleet_wait(fleet, msg):
+    """fleet.wait(msg): the request waits, held with msg as the reason. On a
+    scheduler without it the run fails with msg instead."""
+    if hasattr(fleet, "wait"):
+        fleet.wait(msg)
+    fail(msg)
+
 # MAX_PLACE_POOL is the most nodes fleet.place takes (script.MaxPlacePool).
 MAX_PLACE_POOL = 8
 

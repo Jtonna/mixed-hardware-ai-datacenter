@@ -267,7 +267,7 @@ func TestFleetPlaceDeterministic(t *testing.T) {
 }
 
 // The request's own settings: an estimate takes its margin and the device
-// cost; exclude leaves nodes out; tiers that are not a priority are refused.
+// cost; tiers that are not a priority are refused.
 func TestFleetPlaceRequestRules(t *testing.T) {
 	h := newHarness(t)
 	placeFleet(h)
@@ -279,15 +279,11 @@ func TestFleetPlaceRequestRules(t *testing.T) {
 	if err != nil || r.Need.Measured || r.Need.WithMargin() != 10500 || r.DeviceOverheadMiB != 300 {
 		t.Fatalf("request %+v %v", r, err)
 	}
-	got, _ := in.place(script.PlaceRequest{NeedMiB: 5000, Exclude: []string{"a", "b", "c", "e", "g", "d"}})
-	if !got.OK || len(got.Nodes) != 1 || got.Nodes[0].ID != "f" {
-		t.Fatalf("exclude: %+v", got)
-	}
 	if _, err := in.place(script.PlaceRequest{NeedMiB: 1, Tiers: []string{"gpu"}}); err == nil {
 		t.Fatal("tier gpu: want an error")
 	}
 	// a host name resolves case-insensitively, as force_nodes does
-	got, _ = in.place(script.PlaceRequest{NeedMiB: 1, Nodes: []string{"A"}})
+	got, _ := in.place(script.PlaceRequest{NeedMiB: 1, Nodes: []string{"A"}})
 	if !got.OK || got.Nodes[0].ID != "a" {
 		t.Fatalf("forced A: %+v", got)
 	}
@@ -381,7 +377,7 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 			req.MarginPermille = &margin
 		}
 		if count > 0 {
-			req.MinNodes, req.MaxNodes = int(count), int(count)
+			req.MaxNodes = int(count)
 		}
 		in.calls = 0 // one call per run, as far as the call cap goes
 		res, err := in.place(req)

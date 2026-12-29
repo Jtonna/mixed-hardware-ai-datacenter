@@ -65,15 +65,16 @@
 //	    the same.
 //
 //	fleet.place(need_mib, margin_permille=None, per_node_mib=0, reserve_mib=0,
-//	            min_share_mib=0, nodes=None, count=None, min_nodes=None,
-//	            max_nodes=None, tiers=None, exclude=None, evict=True,
-//	            prefer_last_loaded=None, prefer=None)
+//	            min_share_mib=0, nodes=None, max_nodes=None, tiers=None,
+//	            evict=True, prefer_last_loaded=None)
 //	    The scheduler's own placer (place.go): which nodes hold need_mib
 //	    together, in device order, as Potluck places its own profiles.
 //	    The candidates, their budgets, what may be evicted and the fleet's
 //	    rules (placement_tolerance_mib, the shared-memory node margins,
-//	    tight fits) are the scheduler's; the script says what it needs,
-//	    and any figure tuned for its engine is a parameter:
+//	    not counted with tight fits on) are the scheduler's; the gate and
+//	    the margin-first tries of a kind llama placement (neverfits.go,
+//	    tight.go) are not applied. The script says what it needs, and any
+//	    figure tuned for its engine is a parameter:
 //	    need_mib           the total over the placement; or a dict of node
 //	                       count to total, when the need depends on how
 //	                       many nodes share it (a count between entries
@@ -92,22 +93,21 @@
 //	    nodes              forced: exactly these nodes (nodes, names or
 //	                       ids) in this order, no fit check; tiers and
 //	                       min_share_mib still apply (a node outside them
-//	                       is missing); per_node_mib, reserve_mib and the
-//	                       prefer arguments are refused with it
-//	    count, min_nodes, max_nodes, tiers, exclude
-//	                       bounds of an automatic placement (no bound when
+//	                       is missing); per_node_mib, reserve_mib,
+//	                       max_nodes and prefer_last_loaded are refused
+//	                       with it
+//	    max_nodes, tiers   bounds of an automatic placement (no bound when
 //	                       left out; tiers are names as node.tier gives
-//	                       them; exclude lists nodes)
+//	                       them)
 //	    evict              True: nodes Potluck's instances hold may be used
 //	                       when the hold rules allow; their profiles are
 //	                       the victims. False: free nodes only
-//	    prefer_last_loaded, prefer
-//	                       first among nodes the scheduler counts as equal:
+//	    prefer_last_loaded first among nodes the scheduler counts as equal:
 //	                       those whose last ready load read this catalog
-//	                       file (likely still cached), then these nodes
+//	                       file (likely still cached)
 //	    Every figure is 0 to 2**32 MiB, margin_permille 0 to 100000, an
-//	    automatic placement at most 8 nodes (count, min_nodes, max_nodes;
-//	    8 when max_nodes is left out) and a need table 1 to 64 nodes; a
+//	    automatic placement at most 8 nodes (max_nodes; 8 when it is left
+//	    out) and a need table 1 to 64 nodes; a
 //	    call outside is refused (invalid). A run makes at most 64 calls,
 //	    and the search ends at the script's deadline (a timeout).
 //	    The answer is a frozen struct: ok; nodes (each: node, id,

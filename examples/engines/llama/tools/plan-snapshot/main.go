@@ -27,10 +27,9 @@ const usage = `plan-snapshot records what a scheduler decided its llama plans fr
 
 Recording reads GET /api/config/export, GET /api/status, for every
 kind: llama profile POST /api/plan (the plan check: it computes a plan and
-changes nothing), then GET /api/debug/plan-inputs when the scheduler has it
-(exact tier settings, held figures, last files, base needs; without it the
-snapshot lists them as missing). It refuses every other call, before it is
-sent.
+changes nothing). It refuses every other call, before it is sent. What it
+does not read (tier settings per node, held figures, last files, base
+needs) the snapshot lists as missing.
 
 The snapshot is anonymized: nodes become node-a, node-b, ... (by priority,
 then id), addresses addr-N, MAC-like ids mac-N, hosts of URLs, UNC paths

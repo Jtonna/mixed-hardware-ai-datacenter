@@ -48,8 +48,8 @@ type Snapshot struct {
 	// Missing lists the inputs the recording could not read: a replay
 	// that does not reproduce a plan names them.
 	Missing []string `json:"missing"`
-	// Needs are the providers' base needs by profile, when the scheduler
-	// has GET /api/debug/plan-inputs (only profiles it had sized).
+	// Needs are the providers' base needs by profile (not recorded yet:
+	// a recording leaves it out).
 	Needs map[string]BaseNeed `json:"needs,omitempty"`
 }
 
@@ -129,7 +129,7 @@ type Node struct {
 	// (say headroom_mib: free less the live budget).
 	Derived []string `json:"derived,omitempty"`
 	// HeldMiB (the stable order's held figure) and LastFile (the model
-	// file of the last ready load) come from GET /api/debug/plan-inputs.
+	// file of the last ready load): not recorded yet.
 	HeldMiB  *int   `json:"held_mib,omitempty"`
 	LastFile string `json:"last_file,omitempty"`
 }

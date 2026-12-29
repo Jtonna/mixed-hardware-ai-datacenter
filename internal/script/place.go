@@ -48,13 +48,10 @@ type PlaceRequest struct {
 	// Nodes forces the placement: exactly these nodes (names or ids, as
 	// written), in this order, with no fit check.
 	Nodes []string
-	// MinNodes and MaxNodes bound an automatic placement's size (0: no
-	// bound).
-	MinNodes, MaxNodes int
+	// MaxNodes bounds an automatic placement's size (0: no bound).
+	MaxNodes int
 	// Tiers, when set, are the only tiers (NodeFacts.Tier) a node may be in.
 	Tiers []string
-	// Exclude lists node ids the placement must leave out.
-	Exclude []string
 	// Evict: when the free nodes give no placement, also place on nodes
 	// that one of Potluck's instances holds and that may be evicted for
 	// this load; their instances are the victims.
@@ -62,9 +59,8 @@ type PlaceRequest struct {
 	// Among nodes the scheduler counts as equal (their free figures within
 	// the fleet's tolerance), first those whose last ready load read the
 	// catalog file PreferLastLoaded (its pages are likely still cached),
-	// then the nodes in Prefer, then by name.
+	// then by name.
 	PreferLastLoaded string
-	Prefer           []string
 }
 
 // PlacedNode is one node of a placement.
@@ -161,8 +157,8 @@ func (q PlaceRequest) Check() error {
 	if m := q.MarginPermille; m != nil && (*m < 0 || *m > MaxPlaceMarginPermille) {
 		return invalidf("fleet.place: margin_permille must be 0 to %d, got %d", MaxPlaceMarginPermille, *m)
 	}
-	if q.MinNodes < 0 || q.MinNodes > MaxPlacePool || q.MaxNodes < 0 || q.MaxNodes > MaxPlacePool {
-		return invalidf("fleet.place: count, min_nodes and max_nodes must be 0 to %d, got min_nodes %d, max_nodes %d", MaxPlacePool, q.MinNodes, q.MaxNodes)
+	if q.MaxNodes < 0 || q.MaxNodes > MaxPlacePool {
+		return invalidf("fleet.place: max_nodes must be 0 to %d, got %d", MaxPlacePool, q.MaxNodes)
 	}
 	return q.unused()
 }
@@ -173,12 +169,12 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		return nil, invalidf("fleet.place is not available here (this host has no placer)")
 	}
 	var need starlark.Value
-	var marginV, perNodeV, reserveV, minShareV, nodesV, countV, minV, maxV, tiersV, exclV, lastV, preferV starlark.Value
+	var marginV, perNodeV, reserveV, minShareV, nodesV, maxV, tiersV, lastV starlark.Value
 	evict := true
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
 		"need_mib", &need, "margin_permille?", &marginV, "per_node_mib?", &perNodeV, "reserve_mib?", &reserveV,
-		"min_share_mib?", &minShareV, "nodes?", &nodesV, "count?", &countV, "min_nodes?", &minV, "max_nodes?", &maxV,
-		"tiers?", &tiersV, "exclude?", &exclV, "evict?", &evict, "prefer_last_loaded?", &lastV, "prefer?", &preferV); err != nil {
+		"min_share_mib?", &minShareV, "nodes?", &nodesV, "max_nodes?", &maxV,
+		"tiers?", &tiersV, "evict?", &evict, "prefer_last_loaded?", &lastV); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	req := PlaceRequest{Evict: evict}
@@ -206,8 +202,7 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		return nil, err
 	}
 	for i, s := range req.Nodes {
-		// a name the script sees resolves by its rule (fleet.node), as
-		// exclude and prefer do; a node that takes no new load now ends the
+		// a name the script sees resolves by its rule (fleet.node); a node that takes no new load now ends the
 		// run as naming it does (not_now: the request waits, or is refused
 		// for a state that does not pass by itself); any other is passed as
 		// written and the scheduler reports it missing
@@ -220,39 +215,19 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 			return nil, err
 		}
 	}
-	count, err := optNonNeg("count", countV)
-	if err != nil {
-		return nil, err
-	}
-	minN, err := optNonNeg("min_nodes", minV)
-	if err != nil {
-		return nil, err
-	}
 	maxN, err := optNonNeg("max_nodes", maxV)
 	if err != nil {
 		return nil, err
 	}
-	if count > 0 {
-		if minN > 0 || maxN > 0 {
-			return nil, invalidf("fleet.place: count sets both bounds; leave min_nodes and max_nodes out")
-		}
-		minN, maxN = count, count
-	}
-	if maxN > 0 && minN > maxN {
-		return nil, invalidf("fleet.place: min_nodes %d is above max_nodes %d", minN, maxN)
-	}
-	req.MinNodes, req.MaxNodes = int(minN), int(maxN)
-	if len(req.Nodes) > 0 && (req.MinNodes > 0 || req.MaxNodes > 0 || exclV != nil && exclV != starlark.None) {
-		return nil, invalidf("fleet.place: nodes= forces the placement; count, min_nodes, max_nodes and exclude are for an automatic one")
+	req.MaxNodes = int(maxN)
+	if len(req.Nodes) > 0 && req.MaxNodes > 0 {
+		return nil, invalidf("fleet.place: nodes= forces the placement; max_nodes is for an automatic one")
 	}
 	tiers, err := strOrList("tiers", tiersV)
 	if err != nil {
 		return nil, invalidf("fleet.place: tiers must be a string or a list of strings")
 	}
 	req.Tiers = sortedKeys(tiers)
-	if req.Exclude, err = r.nodeIDs("exclude", exclV); err != nil {
-		return nil, err
-	}
 	if lastV != nil && lastV != starlark.None {
 		switch w := lastV.(type) {
 		case *fileValue:
@@ -262,9 +237,6 @@ func (r *run) fleetPlace(_ *starlark.Thread, b *starlark.Builtin, args starlark.
 		default:
 			return nil, invalidf("fleet.place: prefer_last_loaded must be a file (files.path) or a string, got %s", lastV.Type())
 		}
-	}
-	if req.Prefer, err = r.nodeIDs("prefer", preferV); err != nil {
-		return nil, err
 	}
 	if err := req.Check(); err != nil {
 		return nil, err
@@ -289,7 +261,7 @@ func (q PlaceRequest) unused() error {
 		name string
 		set  bool
 	}{{"per_node_mib", q.PerNodeMiB > 0}, {"reserve_mib", q.ReserveMiB > 0},
-		{"prefer_last_loaded", q.PreferLastLoaded != ""}, {"prefer", len(q.Prefer) > 0}} {
+		{"prefer_last_loaded", q.PreferLastLoaded != ""}} {
 		if a.set {
 			// tiers and min_share_mib do apply: a forced node outside them
 			// is missing
@@ -421,27 +393,6 @@ func (r *run) nodeNames(name string, v starlark.Value) ([]string, error) {
 	}
 	if len(out) == 0 {
 		return nil, invalidf("fleet.place: %s is empty; leave it out for an automatic placement", name)
-	}
-	return out, nil
-}
-
-// nodeIDs is nodeNames for nodes the script sees: each resolves to its id
-// (fleet.node's rule).
-func (r *run) nodeIDs(name string, v starlark.Value) ([]string, error) {
-	if v == nil || v == starlark.None {
-		return nil, nil
-	}
-	names, err := r.nodeNames(name, v)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, len(names))
-	for i, s := range names {
-		n, err := r.lookupNode("fleet.place: "+name, s)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = n.f.ID
 	}
 	return out, nil
 }

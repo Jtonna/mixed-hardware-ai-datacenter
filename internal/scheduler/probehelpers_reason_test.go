@@ -6,7 +6,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
@@ -98,5 +100,37 @@ func TestLaunchCode(t *testing.T) {
 		if got := launchCode(in); got != want {
 			t.Errorf("launchCode(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A helper refused reading_devices is treated as every other launch refused
+// that way (contract 6.2): the node is held for a moment, with no helper
+// cooldown, no kept failure and no start counted, however often it happens.
+func TestHelpers_ReadingDevicesIsTriedAgain(t *testing.T) {
+	s, ph := asyncScheduler(t)
+	s.opts.Workers = &fakeHelperLauncher{res: WorkerResult{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "x"}}
+	req := helperReq("a")
+	h, _ := scriptHarness(t)
+	for try := 1; try <= helperStartsMax+1; try++ {
+		s.async.begin("k")
+		ev := s.runHelperJob(context.Background(), effHelperRun{job: 7, key: "k", scope: "s1", req: req, spec: helperJobSpec()})
+		if ev.reading != "a" || len(ev.failedNodes) != 0 {
+			t.Fatalf("%+v", ev)
+		}
+		h.step(helperWantedOn("k", "s1", "a"))
+		if len(h.helperRuns) != try {
+			t.Fatalf("try %d not admitted: %v", try, h.helperHeld[len(h.helperHeld)-1])
+		}
+		ev.job, ev.stopFrom, ev.unstopped = h.helperRuns[try-1].job, time.Time{}, nil
+		h.step(ev)
+		if !h.c.nodes["a"].helperCool.IsZero() || !h.c.agentHeld("a") {
+			t.Fatalf("try %d: cooldown %v, held %v", try, h.c.nodes["a"].helperCool, h.c.agentHeld("a"))
+		}
+		h.passStopSeenOn("a")
+		h.advance(devicesReadHold + time.Second)
+		h.passStopSeenOn("a")
+	}
+	if err := ph.recentFailure(failureKey("s1", req.Engine, req.Build, req.Tool, "async", []string{"k"})); err != nil {
+		t.Fatalf("kept as a failure of the key: %v", err)
 	}
 }

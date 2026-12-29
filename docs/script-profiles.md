@@ -132,7 +132,7 @@ Who and how often:
 - **Concurrency:** one job with helpers at a time.
 - **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking profile and script text (profiles that share a script do not share its 2). The bounds and the cache are in memory, so a restart runs every key again.
 - **Failures:**
-  - A node whose helper was refused or did not get ready gets no helper for 10 minutes.
+  - A node whose helper was refused or did not get ready gets no helper for 10 minutes. A refusal `reading_devices` (the agent reads its devices again, or is about to restart for an update) is no failure of the node: it takes no new load for 5 s, the start does not count for the bounds above, and the probe is tried again.
   - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
   - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; one that did not run (no probe slot, the sandbox refused it) is tried again, in the background at most once every 5 s. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
   - A probe that cannot run here (memory_mib above the probe memory cap, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.

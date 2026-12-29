@@ -129,6 +129,9 @@ type (
 		// record and the node's cooldown reason; err goes to the log.
 		step string
 		exit int
+		// reading is the node whose agent refused a helper reading_devices
+		// (contract 6.2): not its failure, the job is tried again.
+		reading core.NodeID
 	}
 )
 
@@ -150,6 +153,7 @@ type helperState struct {
 type helperStart struct {
 	at    time.Time
 	scope string
+	job   uint64
 }
 
 // asyncProbes is the off-loop part: cached answers, running keys and held
@@ -620,7 +624,7 @@ func (c *schedCore) helperWanted(ev evHelperWanted) {
 		c.proj.passes = map[uint64]*projPass{}
 	}
 	c.proj.passes[job] = ps
-	c.helpers.starts = append(c.helpers.starts, helperStart{at: c.now, scope: ev.scope})
+	c.helpers.starts = append(c.helpers.starts, helperStart{at: c.now, scope: ev.scope, job: job})
 	spec := WorkerLaunchSpec{IID: job, Profile: ev.profile, Label: "probe helpers: " + ev.req.Engine + " " + ev.req.Tool}
 	var helpers []map[string]any
 	for i, id := range ev.nodes {
@@ -672,6 +676,14 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 	for _, id := range e.failedNodes {
 		ns := c.ns(id)
 		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), helperReason(e, len(ps.nodes))
+	}
+	if e.reading != "" {
+		// the node takes no new load for devicesReadHold, and the job does
+		// not count for the start bounds: the script asks again after it
+		if ns := c.ns(e.reading); ns.agentHold.Before(c.now.Add(devicesReadHold)) {
+			ns.agentHold = c.now.Add(devicesReadHold)
+		}
+		c.helpers.starts = slices.DeleteFunc(c.helpers.starts, func(s helperStart) bool { return s.job == e.job })
 	}
 	names := c.nodeNames(ps.nodes)
 	peakMiB := (e.peakKiB + 1023) / 1024
@@ -811,6 +823,8 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		ev.err = fmt.Errorf("helper on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
 		ev.step = helperStepLaunch + ": " + launchCode(lr.Reason)
 		switch {
+		case lr.Reason == agentproto.ReasonReadingDevices:
+			ev.reading = lr.Node // as for every launch: held for a moment, no cooldown
 		case lr.Reason == ReasonWorkerExited:
 			// the helper's program exited at start: most likely its args,
 			// which are the script's. The key keeps the failure; the node

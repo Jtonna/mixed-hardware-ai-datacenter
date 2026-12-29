@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -48,82 +50,165 @@ func tightenDataDir(data, engines string, log *slog.Logger, chmod func(string, f
 	if runtime.GOOS == "windows" || data == "" {
 		return ""
 	}
-	var changed []string
-	problem := ""
-	set := func(p string, want func(fs.FileMode) fs.FileMode) {
-		fi, err := os.Lstat(p)
-		if err != nil || fi.Mode()&fs.ModeSymlink != 0 {
-			return
-		}
-		m := fi.Mode().Perm()
-		w := want(m)
-		if w == m {
-			return
-		}
-		if err := chmod(p, w); err != nil {
-			log.Error("a data file could not be made private; local launches are off", "path", p, "mode", fmt.Sprintf("%04o", m), "want", fmt.Sprintf("%04o", w), "err", err)
-			if problem == "" {
-				problem = p + ": " + err.Error()
-			}
-			return
-		}
-		changed = append(changed, fmt.Sprintf("%s %04o->%04o", p, m, w))
-	}
-	pass := func(m fs.FileMode) fs.FileMode { return m &^ 0o066 } // others and the group may only pass through
-	private := func(m fs.FileMode) fs.FileMode { return m &^ 0o077 }
-	privateTree := func(root string) {
-		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err == nil {
-				set(p, private)
-			}
-			return nil
-		})
-	}
+	t := &tightener{log: log, chmod: chmod}
 	engines = filepath.Clean(engines)
 	store := func(root string) {
-		set(root, pass)
-		ents, _ := os.ReadDir(root)
-		for _, e := range ents {
+		t.set(root, pass)
+		for _, e := range t.readDir(root) {
 			p := filepath.Join(root, e.Name())
 			switch {
 			case strings.HasPrefix(e.Name(), "."): // .active.json, .labels, .verified, staging folders, temporary files
-				privateTree(p)
+				t.tree(p)
 			case e.IsDir(): // an engine's folder; its build folders are the store's
-				set(p, pass)
+				t.set(p, pass)
 			default:
-				set(p, private)
+				t.set(p, private)
 			}
 		}
 	}
-	set(data, pass)
-	ents, _ := os.ReadDir(data)
-	for _, e := range ents {
+	t.set(data, pass)
+	for _, e := range t.readDir(data) {
 		p := filepath.Join(data, e.Name())
 		switch {
 		case p == engines:
 			store(p)
 		case e.Name() == keyFolderName && e.IsDir(): // 0711 with 0600 key files (locallaunch.go Prepare)
-			set(p, pass)
-			kids, _ := os.ReadDir(p)
-			for _, k := range kids {
-				set(filepath.Join(p, k.Name()), private)
+			t.set(p, pass)
+			for _, k := range t.readDir(p) {
+				t.set(filepath.Join(p, k.Name()), private)
 			}
 		default:
-			privateTree(p)
+			t.tree(p)
 		}
 	}
 	if !strings.HasPrefix(engines+string(filepath.Separator), filepath.Clean(data)+string(filepath.Separator)) {
 		store(engines)
 	}
-	if len(changed) > 0 {
-		shown := changed
-		if len(shown) > 20 {
-			shown = shown[:20]
-		}
-		log.Info("data folder made private: files 0600, folders closed to other users (a role on this machine runs as another user)",
-			"changed", len(changed), "paths", strings.Join(shown, "; "))
+	t.report("data folder made private: files 0600, folders closed to other users (a role on this machine runs as another user)")
+	return t.problem
+}
+
+// The files the scheduler writes in child_log_dir and history_dir.
+var (
+	childLogFiles = regexp.MustCompile(`^(.*\.log|\.probe-.*)$`)
+	historyFiles  = regexp.MustCompile(`^events-.*\.jsonl$`)
+)
+
+// tightenLogDir makes dir (child_log_dir or history_dir; "" or missing:
+// nothing) private at start, as tightenDataDir does the data folder: the
+// files the scheduler writes there (ours) 0600, and the folder 0700 when
+// it holds nothing else. A folder that also holds other files (an operator
+// pointed it at a shared folder) keeps its mode, with a WARN: only ours
+// are changed. Returns the first problem, as tightenDataDir.
+func tightenLogDir(dir string, ours *regexp.Regexp, log *slog.Logger, chmod func(string, fs.FileMode) error) string {
+	if runtime.GOOS == "windows" || dir == "" {
+		return ""
 	}
-	return problem
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	t := &tightener{log: log, chmod: chmod}
+	foreign := 0
+	for _, e := range t.readDir(dir) {
+		if !e.Type().IsRegular() || !ours.MatchString(e.Name()) {
+			foreign++
+			continue
+		}
+		t.set(filepath.Join(dir, e.Name()), private)
+	}
+	if foreign == 0 {
+		t.set(dir, private)
+	} else {
+		log.Warn("a log folder holds files the scheduler did not write: its own files were made private, the folder's mode is left", "dir", dir, "other_entries", foreign)
+	}
+	t.report("log folder made private: files 0600, the folder 0700 (a role on this machine runs as another user)")
+	return t.problem
+}
+
+func pass(m fs.FileMode) fs.FileMode    { return m &^ 0o066 } // others and the group may only pass through
+func private(m fs.FileMode) fs.FileMode { return m &^ 0o077 }
+
+// tightener changes modes, records what it changed and the first problem;
+// every path it cannot read or change is an ERROR naming it.
+type tightener struct {
+	log     *slog.Logger
+	chmod   func(string, fs.FileMode) error
+	list    func(string) ([]fs.DirEntry, error) // os.ReadDir when nil (a test fails it)
+	changed []string
+	problem string
+}
+
+func (t *tightener) fail(p string, err error, attrs ...any) {
+	t.log.Error("a data file could not be made private; local launches are off", append([]any{"path", p, "err", err}, attrs...)...)
+	if t.problem == "" {
+		t.problem = p + ": " + err.Error()
+	}
+}
+
+// set gives p want(its mode); a symbolic link is left alone, a path gone
+// meanwhile is no problem.
+func (t *tightener) set(p string, want func(fs.FileMode) fs.FileMode) {
+	fi, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.fail(p, err)
+		return
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return
+	}
+	m := fi.Mode().Perm()
+	w := want(m)
+	if w == m {
+		return
+	}
+	if err := t.chmod(p, w); err != nil {
+		t.fail(p, err, "mode", fmt.Sprintf("%04o", m), "want", fmt.Sprintf("%04o", w))
+		return
+	}
+	t.changed = append(t.changed, fmt.Sprintf("%s %04o->%04o", p, m, w))
+}
+
+// readDir lists p; a folder that cannot be listed is a problem (its
+// contents are left unchecked).
+func (t *tightener) readDir(p string) []fs.DirEntry {
+	list := t.list
+	if list == nil {
+		list = os.ReadDir
+	}
+	ents, err := list(p)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.fail(p, err)
+	}
+	return ents
+}
+
+// tree makes everything under root private.
+func (t *tightener) tree(root string) {
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.fail(p, err)
+			}
+			return nil
+		}
+		t.set(p, private)
+		return nil
+	})
+}
+
+// report logs what changed, once.
+func (t *tightener) report(msg string) {
+	if len(t.changed) == 0 {
+		return
+	}
+	shown := t.changed
+	if len(shown) > 20 {
+		shown = shown[:20]
+	}
+	t.log.Info(msg, "changed", len(t.changed), "paths", strings.Join(shown, "; "))
 }
 
 // dataDirOffWords is the local-launch off reason for a data folder problem
@@ -135,10 +220,22 @@ func dataDirOffWords(why string) string {
 	return "the data folder could not be made private (" + why + "); a role there could read the scheduler's files"
 }
 
+// localStopper is what the exit paths need of the local launcher
+// (*scheduler.LocalLaunch; a test counts the calls).
+type localStopper interface{ Shutdown() error }
+
+// localStopperOf is l as a localStopper, nil for none.
+func localStopperOf(l *scheduler.LocalLaunch) localStopper {
+	if l == nil {
+		return nil
+	}
+	return l
+}
+
 // stopLocalRoles ends local launches at exit (LocalLaunch.Shutdown): every
 // process of the roles' user is killed, also one that left its role's
 // process group. nil (no local launches): nothing.
-func stopLocalRoles(l *scheduler.LocalLaunch, log *slog.Logger) {
+func stopLocalRoles(l localStopper, log *slog.Logger) {
 	if l == nil {
 		return
 	}

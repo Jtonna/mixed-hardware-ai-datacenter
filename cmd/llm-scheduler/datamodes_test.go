@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +17,10 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
@@ -200,6 +204,12 @@ func TestDataDir_FailureAtStartTurnsLocalLaunchesOff(t *testing.T) {
 // test can prepare the data folder first.
 func startLogIn(t *testing.T, dir, yaml, want string) string {
 	t.Helper()
+	return startLogBoot(t, dir, yaml, want, nil)
+}
+
+// startLogBoot is startLogIn with edit applied to the bootstrap.
+func startLogBoot(t *testing.T, dir, yaml, want string, edit func(*config.Bootstrap)) string {
+	t.Helper()
 	file := filepath.Join(dir, "seed.yaml")
 	if err := os.WriteFile(file, []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
@@ -219,6 +229,9 @@ func startLogIn(t *testing.T, dir, yaml, want string) string {
 	sigs := make(chan os.Signal, 2)
 	done := make(chan int, 1)
 	boot := config.Bootstrap{Listen: "127.0.0.1:0", DataDir: data, ModelsDir: models}
+	if edit != nil {
+		edit(&boot)
+	}
 	go func() {
 		done <- serveUntil(boot, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), sigs)
 	}()
@@ -281,5 +294,125 @@ func TestCleanStopStopsLocalRoles(t *testing.T) {
 	}
 	if strings.Index(out, "local roles stopped") > strings.Index(out, "msg=stopped") {
 		t.Fatalf("reaped after the stop line:\n%s", out)
+	}
+}
+
+// child_log_dir and history_dir as an older release left them (0755, 0644)
+// are tightened at start: the scheduler's files 0600, the folder 0700. A
+// folder that also holds files the scheduler did not write keeps its mode
+// (only its files are tightened), with a WARN; a chmod failure is a
+// problem that turns local launches off.
+func TestTightenLogDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are POSIX")
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	hist := t.TempDir()
+	os.Chmod(hist, 0o755)
+	os.WriteFile(filepath.Join(hist, "events-20261201T000000Z.jsonl"), []byte("{}\n"), 0o644)
+	if why := tightenLogDir(hist, historyFiles, log, os.Chmod); why != "" {
+		t.Fatal(why)
+	}
+	privateTree(t, hist, nil)
+	if fi, _ := os.Stat(hist); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("history folder %04o", fi.Mode().Perm())
+	}
+	shared := t.TempDir()
+	os.Chmod(shared, 0o755)
+	os.WriteFile(filepath.Join(shared, "20261201-p-1.log"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(shared, "someone-else.txt"), []byte("x"), 0o644)
+	onlyDir := t.TempDir() // a folder named like a log is not one of ours
+	os.Chmod(onlyDir, 0o755)
+	os.Mkdir(filepath.Join(onlyDir, "old.log"), 0o755)
+	if why := tightenLogDir(onlyDir, childLogFiles, log, os.Chmod); why != "" {
+		t.Fatal(why)
+	}
+	if fi, _ := os.Stat(onlyDir); fi.Mode().Perm() != 0o755 {
+		t.Fatalf("a folder holding another folder was closed: %04o", fi.Mode().Perm())
+	}
+	logs.Reset()
+	if why := tightenLogDir(shared, childLogFiles, log, os.Chmod); why != "" {
+		t.Fatal(why)
+	}
+	if fi, _ := os.Stat(filepath.Join(shared, "20261201-p-1.log")); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("a child log %04o", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Join(shared, "someone-else.txt")); fi.Mode().Perm() != 0o644 {
+		t.Fatalf("a foreign file was changed: %04o", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(shared); fi.Mode().Perm() != 0o755 || !strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("a shared folder: %04o\n%s", fi.Mode().Perm(), logs.String())
+	}
+	if why := tightenLogDir(filepath.Join(t.TempDir(), "none"), childLogFiles, log, os.Chmod); why != "" {
+		t.Fatalf("a missing folder: %q", why)
+	}
+	bad := t.TempDir()
+	os.WriteFile(filepath.Join(bad, "events-20261201T000000Z.jsonl"), nil, 0o644)
+	failing := func(p string, m fs.FileMode) error { return errors.New("read-only file system") }
+	if why := tightenLogDir(bad, historyFiles, log, failing); !strings.Contains(why, "events-20261201T000000Z.jsonl: read-only file system") {
+		t.Fatalf("a failure: %q", why)
+	}
+}
+
+// At start the child log and history folders are tightened too, and an
+// older release starts on them (the older-scheduler check covers it).
+func TestDataDir_LogDirsPrivateAtStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are POSIX")
+	}
+	dir := t.TempDir()
+	hist, logsDir := filepath.Join(dir, "history"), filepath.Join(dir, "child-logs")
+	for _, d := range []string{hist, logsDir} {
+		os.MkdirAll(d, 0o755)
+		os.Chmod(d, 0o755)
+	}
+	os.WriteFile(filepath.Join(hist, "events-20261201T000000Z.jsonl"), []byte("{}\n"), 0o644)
+	os.WriteFile(filepath.Join(logsDir, "20261201-p-1.log"), []byte("x"), 0o644)
+	startLogBoot(t, dir, "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n", "",
+		func(b *config.Bootstrap) { b.HistoryDir, b.ChildLogDir = hist, logsDir })
+	for _, d := range []string{hist, logsDir} {
+		if fi, _ := os.Stat(d); fi.Mode().Perm() != 0o700 {
+			t.Errorf("%s %04o, want 0700", d, fi.Mode().Perm())
+		}
+		privateTree(t, d, nil)
+	}
+}
+
+// countStopper counts Shutdown calls.
+type countStopper struct{ n int }
+
+func (c *countStopper) Shutdown() error { c.n++; return nil }
+
+// The fatal path ends local launches too (review NIT 1): fatalStop calls
+// the local launcher's Shutdown once, after the children are killed.
+func TestFatalStopStopsLocalRoles(t *testing.T) {
+	supervise.ResetForTest()
+	defer supervise.ResetForTest()
+	hist := history.Open(history.Options{Dir: t.TempDir(), MaxFileBytes: 1 << 20, KeepFiles: 2})
+	var c countStopper
+	code := fatalStop("test", slog.New(slog.NewTextHandler(io.Discard, nil)), hist, &http.Server{}, &instance.ProcessLauncher{}, &c, func() {})
+	if c.n != 1 || code != supervise.ExitCode {
+		t.Fatalf("Shutdown calls %d, exit %d", c.n, code)
+	}
+	if code := fatalStop("test", slog.New(slog.NewTextHandler(io.Discard, nil)), history.Open(history.Options{}), &http.Server{}, &instance.ProcessLauncher{}, nil, func() {}); code != supervise.ExitCode {
+		t.Fatalf("no local launcher: exit %d", code)
+	}
+}
+
+// A folder that cannot be listed (an NFS root_squash mount, say) is a
+// problem, logged, not skipped in silence (review NIT 2).
+func TestTightener_UnlistableFolderIsAProblem(t *testing.T) {
+	var logs bytes.Buffer
+	tt := &tightener{log: slog.New(slog.NewTextHandler(&logs, nil)), chmod: os.Chmod,
+		list: func(p string) ([]fs.DirEntry, error) { return nil, errors.New("permission denied") }}
+	tt.readDir("/data/engines")
+	if tt.problem != "/data/engines: permission denied" || !strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("problem %q\n%s", tt.problem, logs.String())
+	}
+	tt.list = func(string) ([]fs.DirEntry, error) { return nil, fs.ErrNotExist }
+	tt.problem = ""
+	if tt.readDir("/gone"); tt.problem != "" {
+		t.Fatalf("a folder gone meanwhile: %q", tt.problem)
 	}
 }

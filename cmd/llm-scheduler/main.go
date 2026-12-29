@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -337,6 +338,15 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	if logRelay != nil {                                       // warns when the store's retention or disk cap differ from the settings
 		supervise.Go(bg, supervise.Spec{Name: "logrelay.watch_store", Policy: supervise.Restart}, logRelay.WatchStore)
 	}
+	// the child logs and the history are the scheduler's alone too
+	for _, d := range []struct {
+		dir  string
+		ours *regexp.Regexp
+	}{{cfg.ChildLogDir, childLogFiles}, {cfg.HistoryDir, historyFiles}} {
+		if p := tightenLogDir(d.dir, d.ours, log, dataChmod); dataPrivate == "" {
+			dataPrivate = p
+		}
+	}
 	launcher := &instance.ProcessLauncher{Ports: ports, LogDir: cfg.ChildLogDir, LogKeep: cfg.ChildLogKeep, Logger: log,
 		Tap: func(profile string, id uint64) instance.ChildTap { return self.ChildTap(profile, id) }}
 	if err := launcher.PrepareLogDir(); err != nil {
@@ -568,7 +578,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		hist.Record(stoppingEvent("HTTP server failed: "+err.Error(), time.Now()))
 		code = 1
 	case reason := <-fatal.ch:
-		return fatalStop(reason, log, hist, httpSrv, launcher, so.Local, bgCancel)
+		return fatalStop(reason, log, hist, httpSrv, launcher, localStopperOf(so.Local), bgCancel)
 	}
 
 	// Design 8.6: stop accepting, then let the scheduler answer waiters,
@@ -614,7 +624,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 	// The children are stopped: kill what a role left outside its process
 	// group, and start no role from here on.
-	stopLocalRoles(so.Local, log)
+	stopLocalRoles(localStopperOf(so.Local), log)
 	// The API server's background work (the catalog build, the audit queue,
 	// the agents table) is stopped and flushed before the database is closed
 	// on return: nothing writes to it once "stopped" is logged.

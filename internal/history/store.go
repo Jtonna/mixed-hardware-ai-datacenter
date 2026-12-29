@@ -155,13 +155,13 @@ func (s *Store) files() []fileRef {
 // prepare creates the directory, opens the file to append to and applies
 // retention. Called once, before the writer starts.
 func (s *Store) prepare() error {
-	if err := os.MkdirAll(s.opt.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(s.opt.Dir, 0o700); err != nil {
 		return err
 	}
 	if fs := s.files(); len(fs) > 0 {
 		last := fs[len(fs)-1]
 		if st, err := os.Stat(last.path); err == nil && st.Size() < s.opt.MaxFileBytes {
-			f, err := os.OpenFile(last.path, os.O_WRONLY|os.O_APPEND, 0o644)
+			f, err := os.OpenFile(last.path, os.O_WRONLY|os.O_APPEND, 0o600)
 			if err == nil {
 				s.f, s.size = f, st.Size()
 				if s.size > 0 && !endsWithNewline(last.path, s.size) {
@@ -208,7 +208,7 @@ func (s *Store) openNew() error {
 	}
 	for i := 0; ; i++ {
 		p := filepath.Join(s.opt.Dir, "events-"+at.Format(fileNameLayout)+".jsonl")
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
 			s.f, s.size = f, 0
 			s.prune()

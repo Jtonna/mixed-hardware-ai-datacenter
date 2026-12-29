@@ -109,6 +109,11 @@ type Options struct {
 	// (removal refuses a build one holds); nil asks Pool.EngineSetHolders
 	// when there is a pool, else no node holds anything.
 	EngineHolders func(engine, build string) []string
+	// LocalAllowlist is the scheduler machine's allowlist entry
+	// (LLM_SCHEDULER_LOCAL_ENGINES) that names a build with its digest
+	// (scheduler.LocalLaunch.AllowlistEntry); removal refuses such a
+	// build. nil: no allowlist.
+	LocalAllowlist func(ref enginestore.Ref) (entry string, ok bool)
 	// SchedulerEngineUses lists the scheduler's uses of engine builds
 	// (removal refuses a build one names); nil asks the scheduler.
 	SchedulerEngineUses func(ctx context.Context) ([]scheduler.EngineUse, error)

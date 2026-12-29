@@ -383,8 +383,12 @@ func TestEngineImport_DeleteOfTheActiveBuildGivesEveryReason(t *testing.T) {
 		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return uses, nil }
 		o.EngineHolders = func(string, string) []string { return holders }
 	})
-	if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1")), nil); st != 201 {
-		t.Fatalf("import: %d %v", st, m)
+	// two builds: with another build to make active, the active one stays
+	// (an engine's last build may go: engineremovelast_test.go)
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", b, st, m)
+		}
 	}
 	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
 		t.Fatalf("activate: %d %v", st, m)

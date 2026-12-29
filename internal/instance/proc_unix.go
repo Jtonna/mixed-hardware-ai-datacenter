@@ -14,6 +14,12 @@ func prepare(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+// runAs sets the child's user and group, with no supplementary groups.
+func runAs(cmd *exec.Cmd, c Credential) error {
+	cmd.SysProcAttr.Credential = &syscall.Credential{Uid: c.UID, Gid: c.GID, Groups: []uint32{}}
+	return nil
+}
+
 // terminate signals the child's whole process group: SIGTERM when graceful,
 // else SIGKILL. Errors (the group is already gone) are ignored.
 func terminate(p *os.Process, graceful bool) {

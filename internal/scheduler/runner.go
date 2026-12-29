@@ -97,6 +97,10 @@ type Options struct {
 	// scripthost.go): the engine store, the model files, the tools platform
 	// and the script limits. The zero value has no engines.
 	Scripts ScriptDeps
+	// Local runs a script plan's serving role on the scheduler's own
+	// machine (locallaunch.go); nil: none runs there (such plans are
+	// refused).
+	Local *LocalLaunch
 }
 
 // Scheduler is the scheduler core plus the one goroutine (Run) that owns
@@ -212,6 +216,7 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if o.Scripts.Engines != nil {
 		s.core.engines = o.Scripts.Engines
 	}
+	s.core.local = o.Local
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
 	s.core.buildRelease = o.Release
@@ -325,7 +330,7 @@ func (s *Scheduler) step(ev event) {
 		if f := in.family(); f != "" {
 			fams[in.prof.Name] = f
 		}
-		if (in.state == stReady || in.state == stDraining) && in.child != nil && serverHosted(in.prof, in.placement) {
+		if (in.state == stReady || in.state == stDraining) && in.child != nil && localHosted(in) {
 			if pid := in.child.PID(); pid > 0 {
 				pids[in.iid] = pid
 			}

@@ -109,7 +109,8 @@ What runs where:
 - **Builds:** a helper may be of another engine build than the tool, as any `role()` may; its program must be listed by its own build for the node's platform.
 - **On the scheduler machine:** the tool, in the probe sandbox above.
 - **Order:** the helpers are stopped, and their end waited for, before the answer counts.
-- **Measured peak:** the job's log line and its `probe_helpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MIB` from it when a tool needs more than the cap.
+- **Measured peak:** the job's log line and its `probeHelpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MIB` from it when a tool needs more than the cap.
+- **A failed job's record:** the `probeHelpers` record's `reason` (and the node's cooldown reason in plan reports) is short and fixed: the step that failed (`preflight`, `launch: <agent reason code>`, `address`, `tool not run`, `tool` with `exit code N` when the tool exited, `helper ended`, `internal error`), then the number of helpers and of failed nodes; the failed nodes are in `failed_nodes`, named as everywhere in history. The tool's stderr, the agent's message and paths of the scheduler machine are never in the record: they are in the scheduler's log line "probe with helpers failed" (warn), as `err`.
 
 Which nodes:
 - A helper goes only to a node that is all of the following, at the moment the job starts:

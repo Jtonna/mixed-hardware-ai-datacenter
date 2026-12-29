@@ -409,9 +409,9 @@ func (h *probeHost) runTool(ctx context.Context, sb ProbeSandbox, mode probeMode
 	}
 	if werr != nil {
 		if msg := bytes.TrimSpace(stderr.b.Bytes()); len(msg) > 0 {
-			return nil, true, fmt.Errorf("tool %s: %v: %s", tool, werr, msg)
+			return nil, true, fmt.Errorf("tool %s: %w: %s", tool, werr, msg)
 		}
-		return nil, true, fmt.Errorf("tool %s: %v", tool, werr)
+		return nil, true, fmt.Errorf("tool %s: %w", tool, werr)
 	}
 	return stdout.b.Bytes(), true, nil
 }

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -105,6 +107,11 @@ type (
 		stopUnknown bool
 		stopFrom    time.Time
 		peakKiB     int64 // the tool's measured peak (probe_peak.go); 0: not measured
+		// step is which step failed, from a fixed vocabulary (helperStep*);
+		// exit the tool's exit code (-1: none). Only these reach the history
+		// record and the node's cooldown reason; err goes to the log.
+		step string
+		exit int
 	}
 )
 
@@ -601,15 +608,18 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 	}
 	for _, id := range e.failedNodes {
 		ns := c.ns(id)
-		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), errText(e.err)
+		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), helperReason(e, len(ps.nodes))
 	}
 	names := c.nodeNames(ps.nodes)
 	peakMiB := (e.peakKiB + 1023) / 1024
 	if e.err != nil {
-		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB, "err", e.err)
+		// the raw error (tool stderr, agent text, paths) goes to the log
+		// only; the record, readable through the API, has the short reason
+		reason := helperReason(e, len(ps.nodes))
+		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB, "reason", reason, "err", e.err)
 		c.record(history.TProbeHelpers, history.Warn, ps.profile,
-			fmt.Sprintf("A probe with helpers on %s failed: %v.", strings.Join(names, ", "), e.err), names, "",
-			map[string]any{"state": "failed", "reason": e.err.Error(), "failed_nodes": c.nodeNames(e.failedNodes), "peak_mib": peakMiB})
+			fmt.Sprintf("A probe with helpers on %s failed (%s).", strings.Join(names, ", "), reason), names, "",
+			map[string]any{"state": "failed", "reason": reason, "failed_nodes": c.nodeNames(e.failedNodes), "peak_mib": peakMiB})
 	} else {
 		c.log.Info("probe with helpers finished", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB)
 		c.record(history.TProbeHelpers, history.Info, ps.profile,
@@ -630,11 +640,41 @@ func (c *schedCore) replanScripts() {
 	c.changed = true
 }
 
-func errText(err error) string {
-	if err == nil {
-		return ""
+// The steps of a helper job that can fail: the probeHelpers record's
+// reason starts with one of them (docs/script-profiles.md).
+const (
+	helperStepPreflight = "preflight"      // the probe cannot run on this machine; no helper started
+	helperStepLaunch    = "launch"         // a helper did not start: "launch: <reason code>"
+	helperStepAddress   = "address"        // a helper reported no address
+	helperStepNotRun    = "tool not run"   // the tool got no probe slot, or the sandbox refused it
+	helperStepTool      = "tool"           // the tool failed: "tool: exit code N" when it exited
+	helperStepGone      = "helper ended"   // a helper ended while the tool ran
+	helperStepInternal  = "internal error" // the job panicked, or no agents
+)
+
+// launchCode is an agent's reason code as it is when it is a short
+// snake_case code, else "other": the agent's free text never reaches the
+// record.
+func launchCode(r string) string {
+	if len(r) == 0 || len(r) > 32 {
+		return "other"
 	}
-	return err.Error()
+	for _, c := range r {
+		if (c < 'a' || c > 'z') && c != '_' {
+			return "other"
+		}
+	}
+	return r
+}
+
+// helperReason is a failed job's short reason: its step, the tool's exit
+// code and the counts of helpers and failed nodes (named in failed_nodes).
+func helperReason(e evHelperProbed, helpers int) string {
+	step := cmp.Or(e.step, helperStepInternal)
+	if e.exit >= 0 && step == helperStepTool {
+		step = fmt.Sprintf("%s: exit code %d", step, e.exit)
+	}
+	return fmt.Sprintf("%s; %d helpers, %d failed", step, helpers, len(e.failedNodes))
 }
 
 // handleHelpers applies the helper events; false for any other event.
@@ -662,7 +702,7 @@ func (s *Scheduler) execHelpers(ef effect) bool {
 			s.post(context.Background(), s.runHelperJob(ctx, ef))
 		}, func(p any) {
 			s.async.end(ef.key)
-			s.post(context.Background(), evHelperProbed{job: ef.job, err: internalErr(p), stopUnknown: true})
+			s.post(context.Background(), evHelperProbed{job: ef.job, err: internalErr(p), stopUnknown: true, step: helperStepInternal, exit: -1})
 		})
 	default:
 		return false
@@ -673,11 +713,11 @@ func (s *Scheduler) execHelpers(ef effect) bool {
 // runHelperJob launches the helpers, runs the tool against them and stops
 // them; the answer is cached (or the failure kept) before the event is made.
 func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHelperProbed) {
-	ev.job = ef.job
+	ev.job, ev.exit = ef.job, -1
 	defer s.async.end(ef.key)
 	w := s.opts.Workers
 	if w == nil {
-		ev.err = errors.New("helpers need agents membership")
+		ev.err, ev.step = errors.New("helpers need agents membership"), helperStepInternal
 		return ev
 	}
 	var exitMu sync.Mutex
@@ -691,7 +731,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	// checked again: the store or the sandbox may have changed since the
 	// script's run; nothing is launched for a probe that cannot run
 	if _, err := s.probes.preflight(withScopeOf(ctx, ef.scope), ef.req.Engine, ef.req.Build, ef.req.Tool, ef.req.Args, ef.req.MemoryMiB); err != nil {
-		ev.err = err
+		ev.err, ev.step = err, helperStepPreflight
 		return ev
 	}
 	lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
@@ -706,6 +746,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	fkey := failureKey(ef.scope, ef.req.Engine, ef.req.Build, ef.req.Tool, "async", []string{ef.key})
 	if lr.Reason != "" {
 		ev.err = fmt.Errorf("helper on %s: %s: %s", lr.Node, lr.Reason, lr.Message)
+		ev.step = helperStepLaunch + ": " + launchCode(lr.Reason)
 		switch {
 		case lr.Reason == ReasonWorkerExited:
 			// the helper's program exited at start: most likely its args,
@@ -723,6 +764,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		if !ok {
 			ev.failedNodes = []core.NodeID{wt.Node}
 			ev.err = fmt.Errorf("helper %s on %s reported no address", wt.Role, wt.Node)
+			ev.step = helperStepAddress
 			return ev
 		}
 		addrs[wt.Role] = a
@@ -747,6 +789,17 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			s.probes.noteFailure(fkey, err)
 		}
 		ev.err = err
+		var xe *exec.ExitError
+		switch {
+		case len(ev.failedNodes) > 0:
+			ev.step = helperStepGone
+		case !ran:
+			ev.step = helperStepNotRun
+		case errors.As(err, &xe) && xe.ExitCode() >= 0:
+			ev.step, ev.exit = helperStepTool, xe.ExitCode()
+		default:
+			ev.step = helperStepTool
+		}
 		return ev
 	}
 	s.async.put(ef.key, out)

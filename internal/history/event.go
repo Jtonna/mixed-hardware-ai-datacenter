@@ -122,7 +122,8 @@ const (
 	// and ran its tool against them (scheduler/probehelpers.go): started,
 	// done or failed. Data: key, tool, engine, build, helpers (name, node,
 	// program), the reason and failed_nodes of a failure, and peak_mib (the
-	// tool's measured peak) at the end.
+	// tool's measured peak) at the end. The reason is a fixed step name with
+	// an exit code and counts, never the tool's or an agent's text.
 	TProbeHelpers = "probeHelpers"
 )
 

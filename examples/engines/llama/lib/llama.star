@@ -1676,7 +1676,7 @@ def load_log_on_end(lines, need, info):
     if first <= 0:
         first = hm["first_checkpoint_mib"]
     out = {"v": REDUCED_VERSION, "host_mem": {
-        "largest_checkpoint_mib": max(_num(prev.get("largest_checkpoint_mib"), 0.0), hm["largest_checkpoint_mib"], hm["checkpoint_mib"]),
+        "largest_checkpoint_mib": max(end_checkpoint_mib(prior), hm["largest_checkpoint_mib"], hm["checkpoint_mib"]),
         "first_checkpoint_mib": first,
         "checkpoints_created": int(_num(prev.get("checkpoints_created"), 0)) + hm["checkpoints_created"],
     }}
@@ -1742,14 +1742,28 @@ def _ceil(f):
         i += 1
     return i
 
+def end_checkpoint_mib(row):
+    """The largest context checkpoint this library's on_end stored on the
+    row: in the latest result (reduced_end) and in each profile's own
+    (reduced_end_of, kept by the scheduler per profile). The figure only
+    goes up, as load_log_on_end merges it: another profile on a shared key
+    can raise it, and cannot lower it by storing a smaller one, since the
+    results of the profiles that logged more stay."""
+    row = _dict(row)
+    ends = [row.get("reduced_end")] + list(_dict(row.get("reduced_end_of")).values())
+    out = 0.0
+    for e in ends:
+        out = max(out, _num(_dict(_ours(e).get("host_mem")).get("largest_checkpoint_mib"), 0.0))
+    return out
+
 def host_memory_term(prof, cl, ck, m, on_node):
     """hostmem.go hostMemoryOf and hostTermOn for the host node: the host
     process's context checkpoints (ctx-checkpoints per slot x slots x one
     checkpoint) plus its prompt cache, and whether it is counted (cl
     count_host_memory, or the profile's own --ctx-checkpoints or
     --cache-ram). A size unknown to the Go code is the largest checkpoint
-    measured (m: a fleet.measured() row whose reduced_end came from
-    load_log_on_end), 0 until one is. counted_mib is what the host node's
+    measured (m: a fleet.measured() row whose end results came from
+    load_log_on_end, end_checkpoint_mib), 0 until one is. counted_mib is what the host node's
     reservation adds (0 when not counted)."""
     if _opt(ck, "family", "") == "":
         return {"checkpoints": 0, "checkpoints_mib": 0, "prompt_cache_mib": 0, "term_mib": 0, "counted": False, "counted_mib": 0, "from_log": False}
@@ -1765,7 +1779,7 @@ def host_memory_term(prof, cl, ck, m, on_node):
     n = max(per_slot, 0) * max(_opt(prof, "parallel", 1), 1)
     ckpt_mib, from_log = 0, False
     if _opt(ck, "unknown", False):
-        seen = _num(_dict(_ours(_dict(m).get("reduced_end")).get("host_mem")).get("largest_checkpoint_mib"), 0.0)
+        seen = end_checkpoint_mib(m)
         if seen > 0:
             ckpt_mib, from_log = _ceil(n * seen - 0.000000001), True
     elif n > 0 and _opt(ck, "cell_mib", 0.0) > 0:

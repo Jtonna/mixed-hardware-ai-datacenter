@@ -27,6 +27,9 @@ import (
 const (
 	// MaxKills is how many kill events a row keeps (the newest).
 	MaxKills = 8
+	// MaxEndWriters is how many profiles' own on_end results a row keeps
+	// (Row.EndOf).
+	MaxEndWriters = 4
 	// MaxReducedBytes is the largest reducer result a row keeps, as JSON.
 	MaxReducedBytes = 16 << 10
 	// MaxTextBytes bounds every text field of a row: the reducers' error
@@ -137,14 +140,43 @@ type Row struct {
 	// logged after ready (a JSON object), ReduceEndError its last failure
 	// (the result before it stays); EndLines and EndLinesDropped are the
 	// lines it was given and the older ones that gave way.
-	ReducedEnd      json.RawMessage `json:"reduced_end,omitempty"`
-	ReducedEndAt    time.Time       `json:"reduced_end_at,omitzero"`
-	ReducedEndBy    string          `json:"reduced_end_by,omitempty"` // the profile whose on_end wrote ReducedEnd
-	ReduceEndError  string          `json:"reduce_end_error,omitempty"`
-	EndLines        int             `json:"end_lines,omitempty"`
-	EndLinesDropped int             `json:"end_lines_dropped,omitempty"`
+	ReducedEnd   json.RawMessage `json:"reduced_end,omitempty"`
+	ReducedEndAt time.Time       `json:"reduced_end_at,omitzero"`
+	ReducedEndBy string          `json:"reduced_end_by,omitempty"` // the profile whose on_end wrote ReducedEnd
+	// EndOf is each profile's own last on_end result on the row (at most
+	// MaxEndWriters, the oldest writer gives way), so a profile sharing
+	// the key replaces ReducedEnd but never another profile's own result.
+	EndOf           []EndResult `json:"end_of,omitempty"`
+	ReduceEndError  string      `json:"reduce_end_error,omitempty"`
+	EndLines        int         `json:"end_lines,omitempty"`
+	EndLinesDropped int         `json:"end_lines_dropped,omitempty"`
 
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// EndResult is one profile's last on_end result on a row.
+type EndResult struct {
+	Profile string          `json:"profile"`
+	At      time.Time       `json:"at"`
+	Result  json.RawMessage `json:"result"`
+}
+
+// SetReducedEnd stores profile's on_end result res, made at at: as the
+// row's latest (ReducedEnd, ReducedEndBy) and as that profile's own in
+// EndOf, newest last.
+func (r *Row) SetReducedEnd(profile string, res json.RawMessage, at time.Time) {
+	r.ReducedEnd, r.ReducedEndAt, r.ReducedEndBy = res, at, profile
+	of := make([]EndResult, 0, len(r.EndOf)+1)
+	for _, e := range r.EndOf {
+		if e.Profile != profile {
+			of = append(of, e)
+		}
+	}
+	of = append(of, EndResult{Profile: profile, At: at, Result: res})
+	if n := len(of) - MaxEndWriters; n > 0 {
+		of = of[n:]
+	}
+	r.EndOf = of
 }
 
 // AddKill appends k, keeping the newest MaxKills.
@@ -177,6 +209,10 @@ func (r Row) ScriptDoc() []byte {
 	kills := make([]kill, 0, len(r.Kills))
 	for _, k := range r.Kills {
 		kills = append(kills, kill{Reason: k.Reason, At: stamp(k.At), DeviceMiB: k.Need.DeviceMiB, RAMMiB: k.Need.RAMMiB})
+	}
+	endOf := map[string]json.RawMessage{}
+	for _, e := range r.EndOf {
+		endOf[e.Profile] = e.Result
 	}
 	reduced, reducedEnd := r.Reduced, r.ReducedEnd
 	if len(reduced) == 0 {
@@ -218,10 +254,12 @@ func (r Row) ScriptDoc() []byte {
 		// who wrote the results: the core sets them, a script cannot
 		ReducedBy    string `json:"reduced_by"`
 		ReducedEndBy string `json:"reduced_end_by"`
+		// each profile's own last on_end result: profile -> result
+		ReducedEndOf map[string]json.RawMessage `json:"reduced_end_of"`
 	}{r.Key, r.Node, r.Engine, r.Digest, r.Build, r.Profile, r.Role, r.Need, r.Loads, stamp(r.ReadyAt), r.PeakMiB, r.LastPeakMiB, stamp(r.PeakAt),
 		r.CyclePeakMiB, stamp(r.CyclePeakAt), r.PeaksFrom,
 		reduced, stamp(r.ReducedAt), r.ReduceError, r.Lines, r.LinesDropped, kills,
-		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped, r.ReducedBy, r.ReducedEndBy}
+		reducedEnd, stamp(r.ReducedEndAt), r.ReduceEndError, r.EndLines, r.EndLinesDropped, r.ReducedBy, r.ReducedEndBy, endOf}
 	b, err := json.Marshal(doc)
 	if err != nil { // only a Reduced that is not JSON, which Put refuses
 		return []byte(`{}`)
@@ -322,11 +360,21 @@ func Check(r Row) error {
 		return fmt.Errorf("measurement %s: the end result is not JSON", r.ID)
 	case len(r.Kills) > MaxKills:
 		return fmt.Errorf("measurement %s: %d kills, at most %d", r.ID, len(r.Kills), MaxKills)
+	case len(r.EndOf) > MaxEndWriters:
+		return fmt.Errorf("measurement %s: end results of %d profiles, at most %d", r.ID, len(r.EndOf), MaxEndWriters)
+	}
+	for _, e := range r.EndOf {
+		if len(e.Result) > MaxReducedBytes || !json.Valid(e.Result) {
+			return fmt.Errorf("measurement %s: the end result of %s is not JSON of at most %d bytes", r.ID, Cut(e.Profile), MaxReducedBytes)
+		}
 	}
 	texts := []struct{ name, v string }{{"key", r.Key}, {"node", r.Node}, {"engine", r.Engine}, {"digest", r.Digest}, {"build", r.Build},
 		{"profile", r.Profile}, {"reduced_by", r.ReducedBy}, {"reduced_end_by", r.ReducedEndBy}, {"role", r.Role}, {"node_kind", r.NodeKind}, {"reduce_error", r.ReduceError}, {"reduce_end_error", r.ReduceEndError}}
 	for _, k := range r.Kills {
 		texts = append(texts, struct{ name, v string }{"kill reason", k.Reason})
+	}
+	for _, e := range r.EndOf {
+		texts = append(texts, struct{ name, v string }{"end result's profile", e.Profile})
 	}
 	for _, t := range texts {
 		if len(t.v) > MaxTextBytes {

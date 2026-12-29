@@ -69,7 +69,7 @@ func TestScriptDoc(t *testing.T) {
 	want := `{"key":"k","node":"n1","engine":"e","digest":"b1","build":"","profile":"p","role":"main","need":{"device_mib":1000,"ram_mib":200},` +
 		`"loads":1,"ready_at":"2026-12-01T10:00:00Z","peak_mib":0,"last_peak_mib":0,"peak_at":"","cycle_peak_mib":0,"cycle_peak_at":"","peaks_from":"","reduced":{},"reduced_at":"",` +
 		`"reduce_error":"","lines":0,"lines_dropped":0,"kills":[{"reason":"watchdog","at":"2026-12-01T10:00:00Z","device_mib":900,"ram_mib":10}],` +
-		`"reduced_end":{},"reduced_end_at":"","reduce_end_error":"","end_lines":0,"end_lines_dropped":0,"reduced_by":"","reduced_end_by":""}`
+		`"reduced_end":{},"reduced_end_at":"","reduce_end_error":"","end_lines":0,"end_lines_dropped":0,"reduced_by":"","reduced_end_by":"","reduced_end_of":{}}`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -256,5 +256,37 @@ func TestPruneKeepsTheRowJustWritten(t *testing.T) {
 	}
 	if len(got) != 3 || !nodes["late"] || nodes["n0"] {
 		t.Fatalf("rows %v: want the row just written kept and n0 dropped", nodes)
+	}
+}
+
+// Each profile's own end result stays when another profile on the key
+// writes one; the latest is ReducedEnd; the oldest writer gives way past
+// MaxEndWriters; the script reads them by profile.
+func TestSetReducedEndKeepsEachProfilesOwn(t *testing.T) {
+	r := row("k", "n1", t0)
+	r.SetReducedEnd("A", json.RawMessage(`{"x":8}`), t0)
+	r.SetReducedEnd("B", json.RawMessage(`{"x":0}`), t0.Add(time.Minute))
+	if string(r.ReducedEnd) != `{"x":0}` || r.ReducedEndBy != "B" || len(r.EndOf) != 2 || string(r.EndOf[0].Result) != `{"x":8}` {
+		t.Fatalf("%s by %s, of %+v", r.ReducedEnd, r.ReducedEndBy, r.EndOf)
+	}
+	r.SetReducedEnd("A", json.RawMessage(`{"x":9}`), t0.Add(2*time.Minute))
+	if len(r.EndOf) != 2 || r.EndOf[0].Profile != "B" || string(r.EndOf[1].Result) != `{"x":9}` {
+		t.Fatalf("of %+v", r.EndOf)
+	}
+	if !strings.Contains(string(r.ScriptDoc()), `"reduced_end_of":{"A":{"x":9},"B":{"x":0}}`) {
+		t.Fatalf("doc %s", r.ScriptDoc())
+	}
+	for i := 0; i < MaxEndWriters; i++ {
+		r.SetReducedEnd(fmt.Sprint("P", i), json.RawMessage(`{}`), t0)
+	}
+	if len(r.EndOf) != MaxEndWriters || r.EndOf[0].Profile != "P0" {
+		t.Fatalf("of %+v", r.EndOf)
+	}
+	if err := Check(r); err != nil {
+		t.Fatal(err)
+	}
+	r.EndOf = append(r.EndOf, EndResult{Profile: "Q", Result: json.RawMessage(`{}`)})
+	if err := Check(r); err == nil {
+		t.Fatal("too many end results stored")
 	}
 }

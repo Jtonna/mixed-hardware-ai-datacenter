@@ -94,3 +94,94 @@ func TestR5_AnotherProfileCannotLowerMine(t *testing.T) {
 		}
 	}
 }
+
+// checkpointScript is a one-node llama twin on key ckpt-k whose model's
+// checkpoint size has no rule (unknown): its host term is the largest
+// checkpoint logged, 4 per slot, counted. Its on_end is endFn.
+func checkpointScript(endFn string) string {
+	return `
+load("@llama//llama.star", "LOG_MATCH", "host_memory_term", "load_log_on_end", "load_log_on_ready")
+
+on_ready = load_log_on_ready
+` + endFn + `
+
+def plan(req, fleet):
+    e = engine("llama")
+    ck = {"family": "recurrent", "cell_mib": 0, "unknown": True}
+    m = fleet.measured("ckpt-k", "a", e)
+    term = host_memory_term({"parallel": 1}, {"ctx_checkpoints": 4, "count_host_memory": True}, ck, m, True)
+    r = role("a", e, program = "serve", name = "host", serves = True, args = ["--port", PORT], env = {"API_KEY": KEY},
+             needs = mem(device_mib = 1000 + term["counted_mib"]))
+    return plan([r], api = "chat", log_match = LOG_MATCH, measure_key = "ckpt-k", reduce_args = {"ckpt": ck, "parallel": 1})
+`
+}
+
+// Review 4a (third round): the learned checkpoint term is not lowered by
+// another profile on the key. A logs a 50 MiB checkpoint and reserves
+// 1000 + 4 x 50; B's hand-written on_end stores 0.01 MiB, which becomes
+// the row's latest end result; A still reserves 1200, as A's own result
+// stays (reduced_end_of), and A's next on_end merges from it. B is raised
+// by A's (it may raise).
+func TestR5_AnotherProfileCannotLowerMyCheckpoints(t *testing.T) {
+	withLlamaLib(t)
+	h, _ := scriptHarness(t)
+	h.nodes(ps5("a", 2, 15000))
+	sv := h.c.view.(*scriptView)
+	sv.facts["a"] = EngineNodeFacts{Name: "a", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}
+	for n, end := range map[string]string{
+		"A": "on_end = load_log_on_end",
+		"B": "def on_end(lines, need, info):\n    return {\"v\": 1, \"host_mem\": {\"largest_checkpoint_mib\": 0.01}}",
+	} {
+		p := h.scripted(n, checkpointScript(end))
+		p.Engines = map[string]string{"llama": "b1"}
+		p.TTL = ptrDur(0)
+	}
+	h.cfg.Defaults.MinHold = 0
+	h.c.meas.persist = true
+	h.viewChanged()
+	reserved := func(name string) int64 {
+		p := h.cfg.Profiles[name]
+		pl, err := script.Run(context.Background(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost, measures: h.c.measureSnapshot()}, script.Limits{})
+		if err != nil {
+			t.Fatalf("plan of %s: %v", name, err)
+		}
+		return pl.Roles[0].Needs.DeviceMiB
+	}
+	load := func(name string, after ...string) {
+		w := h.request(name)
+		f := h.lastGeneric().LogFilter
+		h.healthy(name)
+		for _, l := range after {
+			f.Feed(l)
+		}
+		h.release(h.granted(w))
+		h.unloadNow(name)
+		h.advance(time.Minute)
+		h.viewChanged()
+	}
+	endBy := func() string {
+		for id, e := range h.c.meas.rows {
+			if id.Key == "ckpt-k" {
+				return e.row.ReducedEndBy
+			}
+		}
+		return ""
+	}
+	if a := reserved("A"); a != 1000 {
+		t.Fatalf("before any load A reserves %d, want 1000", a)
+	}
+	load("A", "1.00.000.000 I slot update_slots: id  0 | task 0 | created context checkpoint 1 of 4 (pos_min = 0, pos_max = 99, n_tokens = 100, size = 50.000 MiB)")
+	if a, w := reserved("A"), endBy(); a != 1200 || w != "A" {
+		t.Fatalf("after A's load: A reserves %d (end by %q), want 1200 by A", a, w)
+	}
+	load("B")
+	if a, b, w := reserved("A"), reserved("B"), endBy(); a != 1200 || b != 1200 || w != "B" {
+		t.Fatalf("after B stored 0.01 MiB: A reserves %d, B %d (end by %q); want 1200, 1200 by B", a, b, w)
+	}
+	// A's next on_end, with no checkpoint logged, merges from the largest
+	// stored, not from B's latest: A's own result stays 50
+	load("A")
+	if a, w := reserved("A"), endBy(); a != 1200 || w != "A" {
+		t.Fatalf("after A's next load: A reserves %d (end by %q), want 1200 by A", a, w)
+	}
+}

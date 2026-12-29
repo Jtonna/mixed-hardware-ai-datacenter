@@ -44,6 +44,7 @@ func TestAnUnknownUseOfTheTableIsRefused(t *testing.T) {
 		{"a merge", "_ = {} | cl", ""},
 		{"a list of it", "_ = [cl][0].get(" + k + ")", ""},
 		{"a star argument", "_ = _opt(*[cl, " + k + ", 0])", ""},
+		{"a place after a star argument", "_ = _probe(*[{}], cl)", "\ndef _probe(s, cl):\n    return _opt(s, " + k + ", 0)\n"},
 		{"a write", "cl[" + k + "] = 1", ""},
 		{"returned", "return cl", ""},
 		{"a function the library does not define", "_ = getattr(cl, \"get\")", ""},

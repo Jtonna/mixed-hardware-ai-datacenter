@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,7 +189,7 @@ func TestCompareAndRecordCheckTheSettingsNow(t *testing.T) {
 // difference in compare, whatever its source; P's capture (kind llama)
 // carries none and needs none.
 func TestCompareFailsOnATwinCaptureWithoutACheck(t *testing.T) {
-	_, url := fleet(t)
+	f, url := fleet(t)
 	m := measured(t, url, "")
 	ca, cb := filepath.Join(m.dir, "a.cap"), filepath.Join(m.dir, "b.cap")
 	old, err := readCapture(cb)
@@ -206,6 +207,21 @@ func TestCompareFailsOnATwinCaptureWithoutACheck(t *testing.T) {
 		if code != 1 || res.Result != "differ" || len(res.Differences) != 1 || !strings.Contains(res.Differences[0], "alpha--script: the capture carries no check of its CL table") {
 			t.Errorf("%s: exit %d %+v", name, code, res)
 		}
+		// record compares the captures again without the configuration
+		if res := compareCaptures(&Capture{Profile: "alpha"}, x); !slices.Contains(res.Differences, "alpha--script: "+noCLCheck) {
+			t.Errorf("%s, the captures alone: %+v", name, res.Differences)
+		}
+	}
+	// after a swap the script is P: its node capture names neither the kind
+	// nor the twin, and the configuration tells
+	f.profiles["alpha"] = f.profiles["alpha--script"]
+	p := node
+	p.Profile = "alpha"
+	file := filepath.Join(m.dir, "p.cap")
+	writeJSON(t, file, &p)
+	code, out, _ := tool(t, "compare", "--api", url, "--a", file, "--b", cb)
+	if res := decode[CompareOut](t, out); code != 1 || !slices.Contains(res.Differences, "alpha: "+noCLCheck) {
+		t.Errorf("a swapped P: exit %d %+v", code, res)
 	}
 }
 

@@ -2011,3 +2011,31 @@ def tensor_split_arg(prof, pl, cl):
     if len(pl["nodes"]) < 2:
         return ("", "")
     return (",".join([str(v) for v in permute(split, device_order(prof, pl, cl))]), "")
+
+# ---- the base need (R7.1) ----
+#
+# The need a llama profile is placed on before llama.cpp has projected it
+# or a load has measured it, as the Go path gives it (scheduler/deps.go
+# ConfigNeeds compute, the planner's base need): the model file's size,
+# every shard (model_bytes), in MiB rounded up, a measured figure (so no
+# margin_permille), the same for every device count (needcount.go at and
+# needAt: no table by count). A projection or a measurement replaces it
+# later; that is not this figure.
+
+MIB = 1048576
+
+def need_of(prof, model):
+    """The fleet.place need arguments of prof's base need: {"need_mib": the
+    model's size in MiB, rounded up}. model is files.path(prof["model"])."""
+    if _opt(prof, "kind", "llama") != "llama":
+        fail("need_of: a %s profile: only kind llama" % _opt(prof, "kind", ""))
+    return {"need_mib": (model_bytes(model) + MIB - 1) // MIB}
+
+def per_device_cost_mib(cl):
+    """perDeviceCost (scheduler/needcount.go): what one more device costs
+    beside its share until the node's runtime is measured, for the stored
+    peak rule (a placement on more devices than a peak was measured on):
+    device_overhead_mib, never below 0. Not a fleet.place argument for this
+    need: the placer counts it only on estimated needs, and the base need
+    is measured."""
+    return max(_opt(cl, "device_overhead_mib", 0), 0)

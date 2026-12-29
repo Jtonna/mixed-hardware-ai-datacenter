@@ -262,6 +262,15 @@ handles it.
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
+- `baseneed_diff_test.go`: `need_of`, the base need a profile is placed on
+  before a projection or a measurement, against the Go path's
+  (`ConfigNeeds`): the model file's size, every shard, in MiB rounded up,
+  measured, the same for every device count. Compared over sparse model
+  files for every kind llama profile of a configuration export
+  (`testdata/export-llama-models.json`: model files and sizes only), every
+  fixture profile on several sizes, and the shard layouts; and
+  `per_device_cost_mib` against `device_overhead_mib`. No difference
+  allowed.
 - `snapshot_test.go`: placement. It replays the plan snapshots in
   `testdata/snapshots` offline and checks two things. First, the Go
   placement must reproduce every plan in them. Second, `fleet.place` in a

@@ -1,0 +1,466 @@
+{
+ "source": "the 29 Dec 2026 configuration export (revision 1393): every kind llama profile, by model file; profile, machine and model file names left out (model-NN ids, shard layout kept)",
+ "models": [
+  {
+   "model": "model-01.gguf",
+   "files": {
+    "model-01.gguf": 12884914233
+   },
+   "sizes": "synthetic (no recorded size)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 163840,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-02.gguf",
+   "files": {
+    "model-02.gguf": 15733756512
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-03.gguf",
+   "files": {
+    "model-03.gguf": 38429272064
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-04.gguf",
+   "files": {
+    "model-04.gguf": 46556959936
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-05.gguf",
+   "files": {
+    "model-05.gguf": 17730509792
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 1
+    },
+    {
+     "ctx": 65536,
+     "parallel": 1
+    },
+    {
+     "ctx": 65536,
+     "parallel": 1
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-06.gguf",
+   "files": {
+    "model-06.gguf": 17442399968
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 16384,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-07-00001-of-00002.gguf",
+   "files": {
+    "model-07-00001-of-00002.gguf": 20000000000,
+    "model-07-00002-of-00002.gguf": 16239364384
+   },
+   "sizes": "recorded total, synthetic split over the 2 shards",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-08.gguf",
+   "files": {
+    "model-08.gguf": 7121861440
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 2048,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 16384,
+     "parallel": 0
+    },
+    {
+     "ctx": 49152,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-09.gguf",
+   "files": {
+    "model-09.gguf": 11289671136
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-10.gguf",
+   "files": {
+    "model-10.gguf": 14249047104
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-11.gguf",
+   "files": {
+    "model-11.gguf": 17287670048
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 131072,
+     "parallel": 0
+    },
+    {
+     "ctx": 196608,
+     "parallel": 0
+    },
+    {
+     "ctx": 262144,
+     "parallel": 0
+    },
+    {
+     "ctx": 32768,
+     "parallel": 0
+    },
+    {
+     "ctx": 65536,
+     "parallel": 0
+    },
+    {
+     "ctx": 98304,
+     "parallel": 0
+    }
+   ]
+  },
+  {
+   "model": "model-12.gguf",
+   "files": {
+    "model-12.gguf": 668788096
+   },
+   "sizes": "recorded (/api/needs model_bytes)",
+   "profiles": [
+    {
+     "ctx": 2304,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 8192,
+     "parallel": 0
+    },
+    {
+     "ctx": 2048,
+     "parallel": 0
+    }
+   ]
+  }
+ ]
+}

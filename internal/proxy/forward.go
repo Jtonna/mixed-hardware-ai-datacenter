@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -347,6 +348,14 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	// cancelled the context (Options.ReadCut); a client that is really
 	// gone then shows as a failed write.
 	left := func() bool { return client.Err() != nil && (o.ReadCut == nil || !o.ReadCut()) }
+	// ownDeadline: a deadline the caller put on r's context ran out (the
+	// images request timeout; a client leaving cancels, it never sets a
+	// deadline). Forward then writes nothing, and the caller gives that
+	// deadline's own answer (the 504), as it does for a client that left:
+	// it sees res.Status 499. Without this, the multipart prefetch's own
+	// read cut (Options.ReadCut) would let ErrorHandler answer a 502
+	// "context canceled" instead.
+	ownDeadline := func() bool { return errors.Is(client.Err(), context.DeadlineExceeded) }
 	var cut atomic.Bool
 	if o.Gone != nil {
 		ctx, cancel := context.WithCancel(client)
@@ -407,8 +416,8 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			res.Err = err
-			if left() {
-				return // the client left; nobody to answer
+			if left() || ownDeadline() {
+				return // the client left (nobody to answer), or the caller answers its own deadline
 			}
 			if o.CutBy != nil {
 				if a := o.CutBy(); a != nil {
@@ -439,7 +448,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		// last byte got the whole answer: that is done.
 		res.ClientLeft = (left() || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
 		if res.Status == 0 {
-			if left() {
+			if left() || ownDeadline() {
 				res.Status = 499
 			} else {
 				res.Status = http.StatusOK

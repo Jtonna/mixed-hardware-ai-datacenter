@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
@@ -53,5 +55,33 @@ func TestImageCounterCountsAcrossWrites(t *testing.T) {
 	}
 	if rec.Body.String() != body {
 		t.Fatal("the answer passes through unchanged")
+	}
+}
+
+// An images timeout is the timeout (504, row "timeout") when the client is
+// still there, also when our own read cut of an upload still arriving
+// cancelled the request's context (issue #65).
+func TestImagesTimedOut(t *testing.T) {
+	expired, c1 := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer c1()
+	running, c2 := context.WithTimeout(context.Background(), time.Hour)
+	defer c2()
+	live := context.Background()
+	gone, c3 := context.WithCancel(context.Background())
+	c3()
+	for _, c := range []struct {
+		name          string
+		ictx, req     context.Context
+		readCut, want bool
+	}{
+		{"deadline out, client there", expired, live, false, true},
+		{"deadline out, request context cancelled by our own read cut", expired, gone, true, true},
+		{"deadline out, the client left", expired, gone, false, false},
+		{"deadline not out", running, live, false, false},
+		{"deadline not out, our own read cut", running, gone, true, false},
+	} {
+		if got := imagesTimedOut(c.ictx, c.req, c.readCut); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

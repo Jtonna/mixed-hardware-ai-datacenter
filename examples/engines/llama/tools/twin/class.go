@@ -17,23 +17,28 @@ import (
 // parity) before they may swap. The tool computes the class from the
 // bodies of P and its twin, never from a flag.
 //
-// Everything in the two bodies is part of the class except what may differ
-// within one:
-//   - ctx;
-//   - the figures make copies from each member's own Go plan (classFigure);
-//     the device needs among them are what plan parity compares;
+// Everything in the two bodies is part of the class except:
+//   - the settings of classMayDiffer: context size, and thinking on or off
+//     (the owner's waiver, nothing more);
+//   - the figures make copies from each member's own Go plan (classFigure),
+//     which follow from those settings; the device needs among them are
+//     what plan parity compares;
 //   - the fields of the name (nameFields, stage), and P's needs_mib, which
-//     a twin does not carry;
-//   - in the extra args, thinking on or off and the sampling-free flags
-//     (classFreeFlag): each with exactly the one value of the allowed form.
+//     a twin does not carry.
 //
-// The rest of the extra args must be equal, in order. So the model file,
-// the build (its pin, figures_build and the platform digests), the nodes
-// in order, the host word and tensor_split, the script with its CL table,
-// the other options and ttl, stall_timeout and the timeouts all are the
-// class. A load proof made on one class never stands for another: a new
-// build, other programs under the build's name, or other machines are
-// another class, and its members need a new carrier.
+// So the model file, the build (its pin, figures_build and the platform
+// digests), the nodes in order, the host word and tensor_split, the script
+// with its CL table, every other option, ttl, stall_timeout and the
+// timeouts, and every other extra arg in order (-ncmoe and
+// --ctx-checkpoints-device among them: what is placed where, which a load
+// can fail on) all are the class. A load proof made on one class never
+// stands for another: a new build, other programs under the build's name,
+// or other machines are another class, and its members need a new carrier.
+//
+// The model file is the class's by its name, as the scheduler resolves it
+// on the class's nodes, not by its content: no route gives a model file's
+// sha256. The carrier's line keeps the model files its node captures saw
+// mapped (path and size) as evidence.
 
 // ProofClass is a profile's class: its key and the parts of it a reader
 // checks.
@@ -49,22 +54,43 @@ type ProofClass struct {
 // classFigure: the twin options make copies from the member's own Go plan.
 var classFigure = regexp.MustCompile(`^(device_mib|buffers_mib|buffers_device_mib)(_[1-9][0-9]*)?$|^ckpt_cell_mib$`)
 
-// classFreeFlag: the extra args that may differ within a class, each with
-// the form of its one value. Thinking: on or off only. Sampling-free: how
-// many MoE layers stay on the CPU and the device of the context
-// checkpoints, which ctx moves; they change no token, and the device need
-// they lead to is the member's own figure, compared by plan parity.
-var classFreeFlag = map[string]func(string) bool{
-	"--chat-template-kwargs":   thinkingOnly,
-	"--reasoning-budget":       func(v string) bool { return v == "0" || v == "-1" },
-	"-ncmoe":                   wholeNumber,
-	"--n-cpu-moe":              wholeNumber,
-	"--ctx-checkpoints-device": wholeNumber,
+// classMayDiffer is what two profiles of one class may differ in: each
+// entry's options, and its extra-arg flags, each with exactly one value of
+// the form given. Widening the class is one entry here, and needs the
+// release lead's decision.
+var classMayDiffer = []struct {
+	What    string
+	Options []string
+	Flags   map[string]func(string) bool
+}{
+	{What: "context size", Options: []string{"ctx"}},
+	{What: "thinking on or off", Flags: map[string]func(string) bool{
+		"--chat-template-kwargs": thinkingOnly,
+		"--reasoning-budget":     func(v string) bool { return v == "0" || v == "-1" },
+	}},
 }
 
-func wholeNumber(v string) bool {
-	n, err := strconv.ParseUint(v, 10, 32)
-	return err == nil && strconv.FormatUint(n, 10) == v
+// mayDifferFlag is the value check of an extra-arg flag of classMayDiffer
+// (nil: the flag is part of the class).
+func mayDifferFlag(flag string) func(string) bool {
+	for _, d := range classMayDiffer {
+		if ok := d.Flags[flag]; ok != nil {
+			return ok
+		}
+	}
+	return nil
+}
+
+// mayDifferOption: an option of classMayDiffer.
+func mayDifferOption(k string) bool {
+	for _, d := range classMayDiffer {
+		for _, o := range d.Options {
+			if o == k {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // thinkingOnly: a JSON object with enable_thinking (true or false) and no
@@ -92,10 +118,10 @@ func classArgs(opts map[string]any) []string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if flag, v, eq := strings.Cut(a, "="); eq && strings.HasPrefix(flag, "-") {
-			if ok := classFreeFlag[flag]; ok != nil && ok(v) {
+			if ok := mayDifferFlag(flag); ok != nil && ok(v) {
 				continue
 			}
-		} else if ok := classFreeFlag[a]; ok != nil && i+1 < len(args) && ok(args[i+1]) {
+		} else if ok := mayDifferFlag(a); ok != nil && i+1 < len(args) && ok(args[i+1]) {
 			i++
 			continue
 		}
@@ -132,7 +158,7 @@ func classOf(p, twin map[string]any) (ProofClass, error) {
 	}
 	args := classArgs(opts)
 	for k := range opts {
-		if k == "ctx" || classFigure.MatchString(k) || strings.HasPrefix(k, "extra_arg_") {
+		if mayDifferOption(k) || classFigure.MatchString(k) || strings.HasPrefix(k, "extra_arg_") {
 			delete(opts, k)
 		}
 	}

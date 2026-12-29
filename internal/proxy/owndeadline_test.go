@@ -17,11 +17,12 @@ import (
 )
 
 // hangAddr is an upstream address whose dial never completes until its
-// context ends (the shared transport's dialer is wrapped for it alone).
+// context ends. The shared transport's dialer is wrapped for it alone,
+// once, before any test runs (a swap and restore would race with dials
+// still running in the transport).
 const hangAddr = "upstream-that-hangs.invalid:1"
 
-func hangingDial(t *testing.T) {
-	t.Helper()
+func init() {
 	orig := transport.DialContext
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if addr == hangAddr {
@@ -30,7 +31,6 @@ func hangingDial(t *testing.T) {
 		}
 		return orig(ctx, network, addr)
 	}
-	t.Cleanup(func() { transport.DialContext = orig })
 }
 
 // A deadline the caller put on the forward's context (the images request
@@ -42,7 +42,6 @@ func hangingDial(t *testing.T) {
 // "context deadline exceeded"; and the answer still says Connection:
 // close. Issue #65, PR #56's release review.
 func TestForwardOwnDeadlineLeavesTheAnswerToTheCaller(t *testing.T) {
-	hangingDial(t)
 	res := make(chan Result, 1)
 	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = MarkPassThrough(w, r, false)

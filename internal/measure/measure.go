@@ -496,7 +496,8 @@ func (s *Store) prune(tx *sql.Tx, kept ID, where string, keep int, args ...any) 
 }
 
 // All returns every usable row, ordered by key, node, engine and digest, and
-// the rows it skipped (left in place).
+// the rows it skipped (left in place): unreadable, another version, or
+// refused by Check (the next Put of the same id replaces such a row).
 func (s *Store) All() ([]Row, []Skipped, error) {
 	rows, err := s.db.DB().Query(`SELECT key, node, engine, digest, doc FROM script_measurements ORDER BY key, node, engine, digest`)
 	if err != nil {
@@ -521,6 +522,12 @@ func (s *Store) All() ([]Row, []Skipped, error) {
 			continue
 		}
 		r.ID = id
+		if err := Check(r); err != nil {
+			// a row Put would refuse: used, it could never be written
+			// again (it would freeze); skipped, the next write replaces it
+			skipped = append(skipped, Skipped{ID: id, Reason: "breaks the store's bounds: " + err.Error()})
+			continue
+		}
 		out = append(out, r)
 	}
 	return out, skipped, rows.Err()

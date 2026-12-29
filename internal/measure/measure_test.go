@@ -195,9 +195,30 @@ func TestUnusableRowsAreSkipped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// release review S1: a row Check refuses (here 17 kills, at most 8) is
+	// skipped too, with Check's reason, or it would freeze: every later
+	// write of it is refused
+	bad := row("bad", "n", t0)
+	bad.Schema = Schema
+	for i := 0; i <= MaxKills; i++ {
+		bad.Kills = append(bad.Kills, Kill{Reason: "oom_kill", At: t0})
+	}
+	doc, _ := json.Marshal(bad)
+	if _, err := db.DB().Exec(`INSERT INTO script_measurements (key, node, engine, digest, updated_at, doc) VALUES ('bad', 'n', 'e', 'b', 1, ?)`, string(doc)); err != nil {
+		t.Fatal(err)
+	}
 	got, skipped, err := st.All()
-	if err != nil || len(got) != 1 || len(skipped) != 2 {
+	if err != nil || len(got) != 1 || len(skipped) != 3 {
 		t.Fatalf("got %+v skipped %+v err %v", got, skipped, err)
+	}
+	var reasons []string
+	for _, s := range skipped {
+		reasons = append(reasons, s.ID.Key+": "+s.Reason)
+	}
+	if !slices.ContainsFunc(reasons, func(r string) bool {
+		return strings.HasPrefix(r, "bad: breaks the store's bounds: ") && strings.Contains(r, "kill")
+	}) {
+		t.Fatalf("reasons %q", reasons)
 	}
 }
 

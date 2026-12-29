@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -47,6 +48,42 @@ type SelfUpdater struct {
 	// Exe + ".update-attempt".
 	AttemptPath string
 	Logger      *slog.Logger
+	// IdleTimeout ends the release read or the download when nothing has
+	// arrived for this long: from each request until its headers, and
+	// between any two reads of the body. Default 60 s. The HTTP client's
+	// own timeout stays the outer cap. The update runs before the
+	// heartbeats start, so a stalled one holds them for at most this long.
+	IdleTimeout time.Duration
+}
+
+// idleReader resets the idle timer on every read that returns bytes, and
+// counts them for the stall message.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+	n     int64
+}
+
+func (i *idleReader) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	if n > 0 {
+		i.n += int64(n)
+		i.timer.Reset(i.idle)
+	}
+	return n, err
+}
+
+// stallErr names a stall when the idle timer ended the request, else
+// returns err as it is.
+func stallErr(err error, stalled func() bool, idle time.Duration, got, total int64) error {
+	if err == nil || !stalled() {
+		return err
+	}
+	if total > 0 {
+		return fmt.Errorf("stalled: nothing received for %s after %d of %d bytes (%w)", idle, got, total, err)
+	}
+	return fmt.Errorf("stalled: nothing received for %s after %d bytes (%w)", idle, got, err)
 }
 
 // ExecVersion runs "<exe> version".
@@ -92,10 +129,23 @@ func (u SelfUpdater) Refetch(ctx context.Context, release, want string) error {
 }
 
 func (u SelfUpdater) update(ctx context.Context, required, wantSHA string) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.Base+"/api/pool/release", nil)
+	idle := u.IdleTimeout
+	if idle <= 0 {
+		idle = 60 * time.Second
+	}
+	// One idle timer for both requests: it cancels ictx when nothing has
+	// arrived for idle, and every read that returns bytes resets it.
+	ictx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var stalledFlag atomicBool
+	timer := time.AfterFunc(idle, func() { stalledFlag.set(); cancel() })
+	defer timer.Stop()
+	stalled := stalledFlag.get
+
+	req, _ := http.NewRequestWithContext(ictx, http.MethodGet, u.Base+"/api/pool/release", nil)
 	resp, err := u.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("release answer: %w", err)
+		return fmt.Errorf("release answer: %w", stallErr(err, stalled, idle, 0, 0))
 	}
 	var info struct {
 		Release string `json:"release"`
@@ -104,10 +154,12 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string) error
 			SHA256 string `json:"sha256"`
 		} `json:"agents"`
 	}
-	err = json.NewDecoder(resp.Body).Decode(&info)
+	ir := &idleReader{r: resp.Body, timer: timer, idle: idle}
+	timer.Reset(idle)
+	err = json.NewDecoder(ir).Decode(&info)
 	resp.Body.Close()
 	if err != nil {
-		return fmt.Errorf("release answer: %w", err)
+		return fmt.Errorf("release answer: %w", stallErr(err, stalled, idle, ir.n, 0))
 	}
 	if required != "" && info.Release != required {
 		return fmt.Errorf("Potluck serves %s, registration asked for %s", info.Release, required)
@@ -123,10 +175,11 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string) error
 	if b, err := os.ReadFile(u.attemptPath()); err == nil && strings.TrimSpace(string(b)) == attempt {
 		return fmt.Errorf("%w: release %s, sha256 %s", ErrUpdateNotRepeated, info.Release, bin.SHA256)
 	}
-	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, u.Base+bin.Path, nil)
+	timer.Reset(idle)
+	req, _ = http.NewRequestWithContext(ictx, http.MethodGet, u.Base+bin.Path, nil)
 	resp, err = u.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("download: %w", err)
+		return fmt.Errorf("download: %w", stallErr(err, stalled, idle, 0, 0))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -138,14 +191,17 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string) error
 		return err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	body := &idleReader{r: resp.Body, timer: timer, idle: idle}
+	timer.Reset(idle)
+	_, err = io.Copy(io.MultiWriter(f, h), body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		os.Remove(part)
-		return fmt.Errorf("download: %w", err)
+		return fmt.Errorf("download: %w", stallErr(err, stalled, idle, body.n, resp.ContentLength))
 	}
+	timer.Stop()
 	if sum := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(sum, bin.SHA256) {
 		os.Remove(part)
 		return fmt.Errorf("agent sha256 mismatch: got %s, want %s", sum, bin.SHA256)
@@ -193,3 +249,9 @@ func (d DockerUpdater) Update(ctx context.Context, required string) error {
 	d.Exit(75)
 	return nil
 }
+
+// atomicBool is set once by the idle timer and read after a request failed.
+type atomicBool struct{ v atomic.Bool }
+
+func (b *atomicBool) set()      { b.v.Store(true) }
+func (b *atomicBool) get() bool { return b.v.Load() }

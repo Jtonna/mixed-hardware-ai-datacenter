@@ -122,3 +122,21 @@ func TestRead_V1Ancestors(t *testing.T) {
 		t.Fatalf("v1 ancestor bound: %+v %v", r, err)
 	}
 }
+
+// The own cgroup folder without the limit file (the memory controller not
+// enabled down to it): the nearest folder above it that has one is read,
+// not the mount's root (release review N2).
+func TestRead_OwnFolderWithoutLimitFile(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"cgroup.controllers": "memory\n", "memory.max": "max\n", "memory.current": "0\n",
+		"a/memory.max": itoa(1024*mib) + "\n", "a/memory.current": itoa(24*mib) + "\n", "a/b/cgroup.procs": "1\n"})
+	if r, err := Read(root, "0::/a/b\n"); err != nil || r.Unlimited || r.LimitMiB != 1024 || r.Dir != filepath.Join(root, "a") {
+		t.Fatalf("own folder without memory.max: %+v %v", r, err)
+	}
+	v1 := t.TempDir()
+	write(t, v1, map[string]string{"memory/memory.limit_in_bytes": "9223372036854771712\n", "memory/memory.usage_in_bytes": "0\n",
+		"memory/a/memory.limit_in_bytes": itoa(2048*mib) + "\n", "memory/a/memory.usage_in_bytes": itoa(48*mib) + "\n", "memory/a/b/cgroup.procs": "1\n"})
+	if r, err := Read(v1, "4:memory:/a/b\n"); err != nil || r.Unlimited || r.LimitMiB != 2048 {
+		t.Fatalf("v1 own folder without the limit file: %+v %v", r, err)
+	}
+}

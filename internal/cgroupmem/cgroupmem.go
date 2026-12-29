@@ -105,10 +105,14 @@ func walk(base, dir, limitFile string, read func(string) (Reading, error)) (Read
 	return best, nil
 }
 
-// pick is base/path when its file exists there, else base.
+// pick is the deepest of base/path and its folders up to base that has
+// file (the memory controller may stop above the own folder), else base.
 func pick(base, path, file string) string {
-	if path != "" && path != "/" {
-		d := filepath.Join(base, filepath.FromSlash(strings.TrimPrefix(path, "/")))
+	if path == "" || path == "/" {
+		return base
+	}
+	base = filepath.Clean(base)
+	for d := filepath.Join(base, filepath.FromSlash(strings.TrimPrefix(path, "/"))); d != base && strings.HasPrefix(d, base+string(filepath.Separator)); d = filepath.Dir(d) {
 		if _, err := os.Stat(filepath.Join(d, file)); err == nil {
 			return d
 		}

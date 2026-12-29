@@ -136,3 +136,60 @@ func TestTheEngineSettingsCountOnlyWhereTheScriptReadsThem(t *testing.T) {
 		t.Errorf("a script that uses both: %v", err)
 	}
 }
+
+// S6: a key the library reads off the table that is neither a cluster
+// setting now nor a listed computed key is refused by make and reported by
+// the drift check, never taken for "not a setting": the scheduler may name
+// the setting otherwise, or be older than the library.
+func TestAReadKeyTheSettingsDoNotListIsRefused(t *testing.T) {
+	s := goSettings(t, live)
+	made, err := Write(profiles.Single, lib.Llama, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mut := inPeaks(t, "_ = _opt(cl, \"a_new_setting\", 0)", "")
+	const want = "reads a_new_setting off the CL table, which GET /api/config/settings does not list"
+	if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Write: %v", err)
+	}
+	d, err := Drift(made, mut, s, nil)
+	if err != nil || len(d) != 1 || d[0].Key != "a_new_setting" || !strings.Contains(d[0].Why, "not in the settings") {
+		t.Errorf("Drift: %+v %v", d, err)
+	}
+	// a table without a key the settings do not list either: still named
+	const k = "host_no_mmap"
+	if _, err := Write(strings.Replace(profiles.Single, "    \""+k+"\": False,\n", "", 1), lib.Llama, without(s, k)); err == nil || !strings.Contains(err.Error(), "reads "+k+" off the CL table, which GET") {
+		t.Errorf("a key neither the table nor the settings have: %v", err)
+	}
+	// a computed key is excused by the list, and by nothing else
+	computedKeys["a_new_setting"] = true
+	defer delete(computedKeys, "a_new_setting")
+	if _, err := Write(profiles.Single, mut, s); err != nil {
+		t.Errorf("a listed computed key: %v", err)
+	}
+}
+
+// The list of computed keys holds only keys a profile script's path reads
+// and the settings do not have: today none, so every key read is a cluster
+// setting.
+func TestComputedKeysAreReadAndNotSettings(t *testing.T) {
+	s := goSettings(t, nil)
+	read := map[string]bool{}
+	for name, src := range map[string]string{"single.star": profiles.Single, "split.star": profiles.Split} {
+		use, err := scriptKeys(src, lib.Llama)
+		if err != nil || len(use.keys) < 7 {
+			t.Fatalf("%s: %v %v", name, use.keys, err)
+		}
+		for _, k := range use.keys {
+			read[k] = true
+			if _, ok := s[k]; !ok && !computedKeys[k] {
+				t.Errorf("%s reads %s, neither a setting nor a computed key", name, k)
+			}
+		}
+	}
+	for k := range computedKeys {
+		if _, ok := s[k]; ok || !read[k] {
+			t.Errorf("computed key %s: a setting (%v) or read by no script (%v)", k, ok, !read[k])
+		}
+	}
+}

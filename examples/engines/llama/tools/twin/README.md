@@ -33,7 +33,9 @@ Each script has its CL table set to the settings in force
   - a cluster setting that the script reads, or that the library code it
     reaches reads, when the table lacks it;
   - a table key that nothing reads;
-  - a key the settings do not have;
+  - a key the settings do not have, in the table or read by that code. A
+    key the code computes itself would be named in `computedKeys`
+    (`cltable`); today there is none;
   - a value of another type than the table's default.
 - "Reads" means `_opt(cl, "<key>", ...)`, `cl.get`, `_dict(cl).get` or
   `cl[...]`, including keys bound by a comprehension over a list of

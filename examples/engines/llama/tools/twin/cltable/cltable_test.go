@@ -37,6 +37,20 @@ func goSettings(t *testing.T, over map[string]any) map[string]any {
 // from the defaults.
 var live = map[string]any{"worker_model_dir": true, "fill_reserve_kib_per_token": 8.0}
 
+// mustExpect is the settings src's table must hold.
+func mustExpect(t *testing.T, src string, settings map[string]any) []string {
+	t.Helper()
+	use, err := scriptKeys(src, lib.Llama)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, unknown := expected(use, settings)
+	if len(unknown) > 0 {
+		t.Fatalf("keys that are no settings: %v", unknown)
+	}
+	return hold
+}
+
 func tableOf(t *testing.T, src string) map[string]any {
 	t.Helper()
 	tb, err := Parse(src)
@@ -55,10 +69,7 @@ func tableOf(t *testing.T, src string) map[string]any {
 // values for each.
 func TestSingleTableIsEveryReadSetting(t *testing.T) {
 	s := goSettings(t, live)
-	exp, err := Expected(profiles.Single, lib.Llama, s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	exp := mustExpect(t, profiles.Single, s)
 	t.Logf("single.star reads the settings %v", exp)
 	for _, k := range []string{"fill_reserve_kib_per_token", "count_host_memory", "worker_model_dir", "node_host_cache_ram_mib", "ctx_checkpoints"} {
 		if !slices.Contains(exp, k) {
@@ -93,7 +104,7 @@ func TestSingleTableIsEveryReadSetting(t *testing.T) {
 // any one read setting is refused, naming it.
 func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 	s := goSettings(t, live)
-	exp, _ := Expected(profiles.Single, lib.Llama, s)
+	exp := mustExpect(t, profiles.Single, s)
 	n := 0
 	for _, k := range exp {
 		line := fmt.Sprintf("    %q: ", k)
@@ -172,10 +183,7 @@ func TestWriteRefusals(t *testing.T) {
 // needs gate, README.)
 func TestSplitTableIsWhatSplitReads(t *testing.T) {
 	s := goSettings(t, live)
-	exp, err := Expected(profiles.Split, lib.Llama, s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	exp := mustExpect(t, profiles.Split, s)
 	t.Logf("split.star reads the settings %v", exp)
 	if _, err := Write(profiles.Split, lib.Llama, s); err != nil {
 		t.Fatalf("split.star: %v", err)

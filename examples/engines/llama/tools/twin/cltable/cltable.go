@@ -123,20 +123,26 @@ func value(e syntax.Expr) (any, bool) {
 	return nil, false
 }
 
-// Expected is the keys src's CL table must hold: the cl keys it and the
-// library code it reaches read (scriptKeys) that are cluster settings.
-func Expected(src, lib string, settings map[string]any) ([]string, error) {
-	use, err := scriptKeys(src, lib)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
+// computedKeys are the keys read off the CL table that are not cluster
+// settings, because the code that makes the table computes them. A read of
+// any other key the settings do not list is refused. None today: every key
+// single.star and split.star reach is a setting. (The library's part for a
+// llama-server on the scheduler's machine also reads server_bin, models_dir
+// and local_device, which no profile script reaches.)
+var computedKeys = map[string]bool{}
+
+// expected sorts the keys src and the library code it reaches read off the
+// CL table (use): those its table must hold, which are cluster settings,
+// and those that are neither a cluster setting nor a computed key.
+func expected(use scriptUse, settings map[string]any) (hold, unknown []string) {
 	for _, k := range use.keys {
 		if _, ok := settings[k]; ok {
-			out = append(out, k)
+			hold = append(hold, k)
+		} else if !computedKeys[k] {
+			unknown = append(unknown, k)
 		}
 	}
-	return out, nil
+	return hold, unknown
 }
 
 // check refuses a table that holds a key nothing reads or the settings do
@@ -160,10 +166,14 @@ func check(src string, table []Entry, lib string, settings map[string]any) error
 			return fmt.Errorf("setting %s is not in GET /api/config/settings", e.Key)
 		}
 	}
-	for _, k := range use.keys {
-		if _, ok := settings[k]; ok && !has[k] {
+	hold, unknown := expected(use, settings)
+	for _, k := range hold {
+		if !has[k] {
 			return fmt.Errorf("the profile script, or the llama library code it reaches, reads the cluster setting %s, and the script's CL table has no %s: a twin would run without it", k, k)
 		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("the profile script, or the llama library code it reaches, reads %s off the CL table, which GET /api/config/settings does not list and the twin tool does not know as a computed key: a twin would run on the library's default for it (a scheduler of another version than this tool?)", strings.Join(unknown, ", "))
 	}
 	return nil
 }
@@ -335,11 +345,13 @@ func Drift(src, lib string, settings, engine map[string]any) ([]Diff, error) {
 			out = append(out, Diff{e.Key, v, twin, why})
 		}
 	}
-	exp, err := Expected(src, lib, settings)
-	if err != nil {
-		return nil, err
+	hold, unknown := expected(use, settings)
+	for _, k := range unknown {
+		if !has[k] {
+			out = append(out, Diff{k, nil, nil, "read by the script or the library code it reaches, not in the settings and not in the twin's CL table"})
+		}
 	}
-	for _, k := range exp {
+	for _, k := range hold {
 		if !has[k] {
 			out = append(out, Diff{k, settings[k], nil, "read by the script or the library code it reaches, and not in the twin's CL table"})
 		}

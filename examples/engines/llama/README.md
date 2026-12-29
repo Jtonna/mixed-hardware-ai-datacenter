@@ -522,11 +522,51 @@ Go's projection rows and self-check marks do for a new build. The twin's
 plan` after the build change and make the twin again when it reports a
 drift.
 
+## Measuring a split's memory first: `projected_roles`
+
+`projected_roles(eng, fleet, prof, cl, pl, terms = {}, n_layer = 0)` is
+`hosted_roles` with each node's need measured the way the Go projection
+pass measures it. It runs llama-fit-params as a probe against one helper
+rpc-server per node of `pl` (named `p1`, `p2`, ...). While the probe runs
+it returns `None`, and the plan waits and launches nothing. With the
+answer it returns `(roles, needs)`: `hosted_roles`' roles, each with its
+node's `total_mib` as its device need.
+
+```python
+r = projected_roles(e, fleet, PROF, CL, PL, n_layer = 40)
+if r == None:
+    fail("measuring")
+return plan(r[0], api = "chat")
+```
+
+The pieces, each compared with the Go path:
+- `projection_input` against the Go pass's run (`projection.go`), over
+  every hosted run of the scheduler's tests;
+- `fit_parse` and `projected_shares` (R6);
+- `reserved_needs` and `fill_shares` against `reservedShares`;
+- `projected_needs` against the plan's memory rows, end to end
+  (`internal/scheduler/r6c_needs_e2e_test.go`).
+
+`CL` needs `device_overhead_mib`, `host_overhead_mib`,
+`margin_measured_mib` and `fill_reserve_kib_per_token` beside the host
+settings (`engine_settings.llama`). The Go path's own figures for
+measured residuals, logged buffers, stored peaks, the counted host
+memory, checkpoints and the dequant cell are still inputs: `terms`
+carries them, and leaving one out takes the figure the Go path uses when
+nothing is measured.
+
+It refuses:
+- with the Go path's own reason, a profile whose projection cannot be
+  built;
+- `worker_model_dir`: a helper gets no model folder.
+
+A llama build whose fit tool has no JSON form cannot be probed: a
+probe's output must be JSON.
+
 ## What the library does not do
 
 The library does not choose nodes. It takes the placement as data.
 `placement_from_fleet` is only a simple stand-in for the scheduler's
-placer. Memory projections (llama-fit-params) and the GGUF layer count
-are also inputs. Cluster settings come from `engine_settings.llama`, with
+placer. The GGUF layer count is also an input. Cluster settings come from `engine_settings.llama`, with
 the script's own table as the fallback: a script cannot read the
 scheduler's `defaults` settings themselves.

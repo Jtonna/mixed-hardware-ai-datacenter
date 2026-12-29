@@ -32,6 +32,7 @@ const (
 	ReasonClientGone        Reason = "client gone"              // 499, the caller's context ended
 	ReasonInternal          Reason = "internal error"           // 500, a read-only query panicked (recovered, counted in /api/system)
 	ReasonNoProjection      Reason = "no memory projection"     // 503, llama.cpp's projection of the placement failed or the tool is missing (projpass.go)
+	ReasonSameBuild         Reason = "same-build rule"          // 503, loads are refused by the load gate until a restart: no served release, or the host program is another llama build (loadgate.go)
 )
 
 // Error is the error type of every failed Acquire or Load. Status is the

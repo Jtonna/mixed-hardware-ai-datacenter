@@ -40,6 +40,11 @@ import (
 // sha256. The carrier's line keeps the model files its node captures saw
 // mapped (path and size) as evidence.
 
+// classKeyVersion is the format of the hashed class object: 2 since P's
+// whole body (less what may differ) is in it. A line of another version
+// never carries.
+var classKeyVersion = 2
+
 // ProofClass is a profile's class: its key and the parts of it a reader
 // checks.
 type ProofClass struct {
@@ -114,6 +119,15 @@ func classArgs(opts map[string]any) []string {
 		}
 		args = append(args, str(v))
 	}
+	return lessMayDiffer(args)
+}
+
+// lessMayDiffer is args less the flags (and their one value) that may
+// differ. It does not know which flags take a value: a token equal to an
+// exempt flag's name that is really another flag's value (-a
+// --reasoning-budget 0) is dropped with the token after it. llama refuses
+// such a command line, so the class never hides a launch that runs.
+func lessMayDiffer(args []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -162,8 +176,26 @@ func classOf(p, twin map[string]any) (ProofClass, error) {
 			delete(opts, k)
 		}
 	}
-	whole := map[string]any{"twin": t, "extra_args": args,
-		"p": map[string]any{"model": p["model"], "force_nodes": p["force_nodes"], "host": p["host"], "tensor_split": p["tensor_split"]}}
+	// P's body, less what may differ (ctx, the thinking args), the name
+	// fields, stage and needs_mib (review M1: every other field of P is the
+	// class's, so a P edited after make never keeps its twin in a class)
+	pb := canon(p).(map[string]any)
+	for _, f := range append([]string{"stage", "needs_mib"}, nameFields...) {
+		delete(pb, f)
+	}
+	for k := range pb {
+		if mayDifferOption(k) {
+			delete(pb, k)
+		}
+	}
+	var pargs []string
+	for _, a := range list(pb["extra_args"]) {
+		pargs = append(pargs, str(a))
+	}
+	delete(pb, "extra_args")
+	// v: the key's format, so a key of an older classOf never equals one of
+	// this (review S4)
+	whole := map[string]any{"v": classKeyVersion, "twin": t, "extra_args": args, "p": pb, "p_extra_args": lessMayDiffer(pargs)}
 	b, err := json.Marshal(canon(whole))
 	if err != nil {
 		return ProofClass{}, err

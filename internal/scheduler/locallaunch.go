@@ -174,15 +174,19 @@ var localLive struct {
 	n  map[uint32]int
 }
 
+// isClosed: Shutdown has run (l.closed, under localLive.mu).
+func (l *LocalLaunch) isClosed() bool {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	return l.closed
+}
+
 // roleStarting counts a role of RunAs in before it starts; the first one
 // reaps the uid first (what an earlier run left). The returned function
 // counts it out again: after its exit, or at once when its start failed.
 func (l *LocalLaunch) roleStarting() (func(), error) {
 	if l.RunAs == nil {
-		localLive.mu.Lock()
-		closed := l.closed
-		localLive.mu.Unlock()
-		if closed {
+		if l.isClosed() {
 			return nil, fmt.Errorf("%s: the scheduler is stopping", ReasonNotCapable)
 		}
 		return func() {}, nil

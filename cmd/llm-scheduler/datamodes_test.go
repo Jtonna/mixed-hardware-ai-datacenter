@@ -320,7 +320,9 @@ func TestTightenLogDir(t *testing.T) {
 	}
 	shared := t.TempDir()
 	os.Chmod(shared, 0o755)
-	os.WriteFile(filepath.Join(shared, "20261201-p-1.log"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(shared, "20261201T000000Z-p-1.log"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(shared, "worker-n-7.log"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(shared, "nginx.log"), []byte("x"), 0o644) // an operator's own log
 	os.WriteFile(filepath.Join(shared, "someone-else.txt"), []byte("x"), 0o644)
 	onlyDir := t.TempDir() // a folder named like a log is not one of ours
 	os.Chmod(onlyDir, 0o755)
@@ -335,11 +337,15 @@ func TestTightenLogDir(t *testing.T) {
 	if why := tightenLogDir(shared, childLogFiles, log, os.Chmod); why != "" {
 		t.Fatal(why)
 	}
-	if fi, _ := os.Stat(filepath.Join(shared, "20261201-p-1.log")); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("a child log %04o", fi.Mode().Perm())
+	for _, n := range []string{"20261201T000000Z-p-1.log", "worker-n-7.log"} {
+		if fi, _ := os.Stat(filepath.Join(shared, n)); fi.Mode().Perm() != 0o600 {
+			t.Fatalf("a child log %s %04o", n, fi.Mode().Perm())
+		}
 	}
-	if fi, _ := os.Stat(filepath.Join(shared, "someone-else.txt")); fi.Mode().Perm() != 0o644 {
-		t.Fatalf("a foreign file was changed: %04o", fi.Mode().Perm())
+	for _, n := range []string{"someone-else.txt", "nginx.log"} {
+		if fi, _ := os.Stat(filepath.Join(shared, n)); fi.Mode().Perm() != 0o644 {
+			t.Fatalf("a foreign file %s was changed: %04o", n, fi.Mode().Perm())
+		}
 	}
 	if fi, _ := os.Stat(shared); fi.Mode().Perm() != 0o755 || !strings.Contains(logs.String(), "level=WARN") {
 		t.Fatalf("a shared folder: %04o\n%s", fi.Mode().Perm(), logs.String())
@@ -368,7 +374,7 @@ func TestDataDir_LogDirsPrivateAtStart(t *testing.T) {
 		os.Chmod(d, 0o755)
 	}
 	os.WriteFile(filepath.Join(hist, "events-20261201T000000Z.jsonl"), []byte("{}\n"), 0o644)
-	os.WriteFile(filepath.Join(logsDir, "20261201-p-1.log"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(logsDir, "20261201T000000Z-p-1.log"), []byte("x"), 0o644)
 	startLogBoot(t, dir, "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n", "",
 		func(b *config.Bootstrap) { b.HistoryDir, b.ChildLogDir = hist, logsDir })
 	for _, d := range []string{hist, logsDir} {

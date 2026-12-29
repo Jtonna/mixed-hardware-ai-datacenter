@@ -902,7 +902,11 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		if room := c.localRoleRoom(e.prof.Name, int(lr.role.Needs.RAMMiB), nil); room.Unchecked != "" || room.Known && !room.Fits {
 			// the victims are gone but the reading may not show it yet:
 			// decide again on the next figures (a new claim if needed)
-			c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.roleShortWords())
+			if room.Unchecked != "" {
+				c.log.Info("the scheduler's machine cannot be checked for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.Unchecked)
+			} else {
+				c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.roleShortWords())
+			}
 			c.dropClaim(e)
 			return false
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -140,5 +141,22 @@ func TestAllowlistProtectsBuildsWhileLaunchesAreOff(t *testing.T) {
 	l := localLaunch(nil, st, t.TempDir(), "", 64999, 64999, log) // no key folder: Prepare fails, launches off
 	if e, ok := l.AllowlistEntry(ref); l.Status().On || !ok || e == "" {
 		t.Fatalf("Prepare failed: on %v, protected %v", l.Status().On, ok)
+	} // no PID namespace of its own (prepareLocal: a test container always
+	// has one): launches off with that reason, an ERROR, the pin protects
+	defer func(f func(*scheduler.LocalLaunch) error) { prepareLocal = f }(prepareLocal)
+	prepareLocal = func(*scheduler.LocalLaunch) error {
+		return fmt.Errorf("%w (pid:[4026531836])", scheduler.ErrNoOwnPIDNamespace)
+	}
+	var logs bytes.Buffer
+	l = localLaunch(nil, st, t.TempDir(), filepath.Join(t.TempDir(), "keys"), 64999, 64999, slog.New(slog.NewTextHandler(&logs, nil)))
+	off := l.Status().Off
+	if l.Status().On || !strings.Contains(off, scheduler.ErrNoOwnPIDNamespace.Error()) || !strings.Contains(off, "pid:[4026531836]") {
+		t.Fatalf("no own PID namespace: on %v, off %q", l.Status().On, off)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "local launches are off: "+scheduler.ErrNoOwnPIDNamespace.Error()) {
+		t.Fatalf("no ERROR for the PID namespace:\n%s", logs.String())
+	}
+	if _, ok := l.AllowlistEntry(ref); !ok {
+		t.Fatal("no own PID namespace: the pinned build is not protected")
 	}
 }

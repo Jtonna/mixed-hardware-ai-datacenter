@@ -137,6 +137,11 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 // geteuid is os.Geteuid (a test sets another).
 var geteuid = os.Geteuid
 
+// prepareLocal is (*scheduler.LocalLaunch).Prepare; tests replace it to
+// reach the outcomes a test container cannot produce (no PID namespace of
+// its own).
+var prepareLocal = (*scheduler.LocalLaunch).Prepare
+
 // off are reasons found before (the data folder, the memory limit): the
 // first non-empty one turns local launches off when there is an allowlist,
 // logged once here, before anything says they may run.
@@ -195,7 +200,7 @@ func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDi
 		l.Off = "the scheduler does not run as root, so it cannot run roles as their own user (" + scheduler.EnvLocalUID + ")"
 		return l
 	}
-	if err := l.Prepare(); errors.Is(err, scheduler.ErrNoOwnPIDNamespace) {
+	if err := prepareLocal(l); errors.Is(err, scheduler.ErrNoOwnPIDNamespace) {
 		log.Error("local launches are off: "+err.Error(), "env", scheduler.EnvLocalEngines)
 		l.Off = err.Error()
 		return l

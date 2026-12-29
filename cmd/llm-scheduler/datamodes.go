@@ -88,10 +88,16 @@ func tightenDataDir(data, engines string, log *slog.Logger, chmod func(string, f
 	return t.problem
 }
 
-// The files the scheduler writes in child_log_dir and history_dir.
+// The names of the files the scheduler writes in child_log_dir and
+// history_dir, and nothing else: in a folder shared with other programs,
+// only these are tightened. child_log_dir: the launcher's
+// <UTC time>-<profile>-<id>.log (internal/instance childLogName), the
+// pool's worker-/host-<name>-<launch>.log (internal/pool copyLogFinal),
+// the launcher's writability probe .probe-*. history_dir:
+// events-<UTC time>.jsonl (internal/history fileName).
 var (
-	childLogFiles = regexp.MustCompile(`^(.*\.log|\.probe-.*)$`)
-	historyFiles  = regexp.MustCompile(`^events-.*\.jsonl$`)
+	childLogFiles = regexp.MustCompile(`^(\d{8}T\d{6}Z-.+\.log|(worker|host)-.+\.log|\.probe-.+)$`)
+	historyFiles  = regexp.MustCompile(`^events-\d{8}T\d{6}Z\.jsonl$`)
 )
 
 // tightenLogDir makes dir (child_log_dir or history_dir; "" or missing:

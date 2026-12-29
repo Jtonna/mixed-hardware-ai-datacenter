@@ -219,11 +219,15 @@ type ProbeGate interface {
 
 // probeAddr is the address of a probe on busy node id, false when none
 // may be sent there now: not an agent node, out of the pool's hands
-// (unreachable, quarantined, paused, unplaced), its agent without the
-// capability, or a probe of another pass running or not confirmed ended.
+// (unreachable, quarantined, paused, unplaced), held after a refusal of its
+// agent (agentHold), its agent without the capability, or a probe of
+// another pass running or not confirmed ended.
 func (c *schedCore) probeAddr(id core.NodeID) (string, bool) {
 	n, ok := c.node(id)
 	if !ok || n.Local || !c.agents || !c.eligible(id) || n.Paused || c.unplaced[id] != "" {
+		return "", false
+	}
+	if c.agentHeld(id) {
 		return "", false
 	}
 	if ns := c.nodes[id]; ns != nil && (ns.probing != 0 || c.now.Before(ns.probeHold) || c.now.Before(ns.probeCool)) {
@@ -428,8 +432,12 @@ func (c *schedCore) projected(e evProjected) {
 		// a moment and the pass runs again when the request is planned.
 		c.log.Info("projection pass launch refused: the node's agent is reading its devices; running it again", "profile", ps.profile,
 			"node", node, "message", err.Error(), "hold", devicesReadHold)
-		if ns := c.ns(node); ns.agentHold.Before(c.now.Add(devicesReadHold)) {
+		ns := c.ns(node)
+		if ns.agentHold.Before(c.now.Add(devicesReadHold)) {
 			ns.agentHold = c.now.Add(devicesReadHold)
+		}
+		if ns.probeHold.Before(c.now.Add(devicesReadHold)) {
+			ns.probeHold = c.now.Add(devicesReadHold)
 		}
 		return
 	}

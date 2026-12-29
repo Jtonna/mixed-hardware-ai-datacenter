@@ -415,8 +415,10 @@ type nodeState struct {
 
 	missingSince time.Time
 
-	// agentHold: a worker launch on the node was refused with
-	// model_source_unreachable; the node is not used until then (agents.go).
+	// agentHold: a launch on the node was refused (paused,
+	// reading_devices, model_source_unreachable) or a pass launch there was
+	// not confirmed stopped; the node takes no launch and no probe until
+	// then (agents.go, lifecycle.go, projpass.go).
 	agentHold time.Time
 
 	// projecting is the job of the projection pass that runs on the node

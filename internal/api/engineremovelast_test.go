@@ -492,3 +492,49 @@ func TestEngineDelete_LastBuildFailsClosed(t *testing.T) {
 		t.Fatalf("delete once every name is a literal: %d %v", st, m)
 	}
 }
+
+// A last build removed while .active.json cannot be written (second-look
+// S2): the answer is 200 and says the build is removed and what was not
+// saved (warning), the audit entry too; the engine imported again can be
+// made active.
+func TestEngineDelete_LastBuildActiveNotSaved(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+	})
+	arc := packArchive(t, platformPkg(t, "gamma", "v1", "linux-amd64-vulkan", "v1"))
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 201 {
+		t.Fatalf("import: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate: %d %v", st, m)
+	}
+	af := filepath.Join(d.Root(), ".active.json")
+	os.Remove(af)
+	os.MkdirAll(filepath.Join(af, "x"), 0o755) // the write's rename onto it fails
+	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
+	w, _ := m["warning"].(string)
+	if st != 200 || m["removed"] != true || m["dropped_active"] != true || m["engine_removed"] != true ||
+		!strings.Contains(w, "the build is removed, but .active.json could not be written") {
+		t.Fatalf("delete with .active.json unwritable: %d %v", st, m)
+	}
+	_, a := e.cdo("GET", "/api/audit?section=engines&action=delete&limit=10", "", nil)
+	if s := engToJSON(a["entries"]); !strings.Contains(s, `"active_not_saved":`) || !strings.Contains(s, `"engine_removed":true`) {
+		t.Fatalf("audit: %s", s)
+	}
+	if _, ok := d.Active("gamma"); ok {
+		t.Fatal("gamma still has an active build")
+	}
+	os.RemoveAll(af)
+	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 201 {
+		t.Fatalf("re-import: %d %v", st, m)
+	}
+	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
+		t.Fatalf("activate again: %d %v", st, m)
+	}
+	if a, ok := d.Active("gamma"); !ok || a.Build != "v1" {
+		t.Fatalf("the engine imported again is not active: %v %v", a, ok)
+	}
+}

@@ -388,6 +388,14 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		detail = append(detail, cfgUses...)
 		return useMessages(detail)
 	})
+	// The removal is done but .active.json still names the build (a disk
+	// error): the store treats that as no active build and the next write
+	// cleans it; the answer, the audit and the log say so.
+	var notSaved error
+	if errors.Is(err, enginestore.ErrActiveNotSaved) {
+		notSaved, err = err, nil
+		s.log.Error("engine build removed, but the stored active choice was not written", "engine", ref.Engine, "build", ref.Build, "err", notSaved)
+	}
 	switch {
 	case errors.Is(err, enginestore.ErrNotFound):
 		apiErr(w, http.StatusNotFound, "no engine build %s in the store", ref)
@@ -428,10 +436,15 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 	if engineRemoved {
 		after["engine_removed"] = true
 	}
+	answer := map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive,
+		"last_build": wasLast, "engine_removed": engineRemoved}
+	if notSaved != nil {
+		warning := fmt.Sprintf("the build is removed, but .active.json could not be written (%v): it still names the removed build; the store treats that as no active build, and the next write of the active choice cleans it", notSaved)
+		after["active_not_saved"], answer["warning"] = notSaved.Error(), warning
+	}
 	id := s.recordAuditWith(r, audit.FromRequest(r).Comment, audit.ActionDelete, SectionEngines, "engine:"+ref.String(), before, after)
 	s.announce(r, SectionEngines, ref.Engine, id)
-	writeJSON(w, http.StatusOK, map[string]any{"engine": ref.Engine, "build": ref.Build, "removed": true, "dropped_active": droppedActive,
-		"last_build": wasLast, "engine_removed": engineRemoved})
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // committedConfig is the configuration service's committed configuration

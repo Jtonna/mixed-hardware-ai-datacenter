@@ -524,9 +524,12 @@ func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (u
 	d.removeStamp(ref)
 	d.forgetStamps(final)
 	d.dropLabels(ref)
-	removedActive = d.forgetRemoved(ref)
+	removedActive, werr := d.forgetRemoved(ref)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))
+	if werr != nil {
+		return nil, removedActive, fmt.Errorf("%w: %s: %v", ErrActiveNotSaved, ref, werr)
+	}
 	return nil, removedActive, nil
 }
 
@@ -568,27 +571,29 @@ func (d *Dir) unlistUnlessActive(ref Ref, lastOK bool) error {
 	return nil
 }
 
-// forgetRemoved drops a removed build's problems and the stored active
-// choice if it names ref now (read under d.mu: a choice made meanwhile for
-// another build is kept); it reports whether it dropped the choice.
-func (d *Dir) forgetRemoved(ref Ref) bool {
+// forgetRemoved drops a removed build's problems and the active choice if
+// it names ref now (read under d.mu: a choice made meanwhile for another
+// build is kept); it reports whether it dropped the choice. The build is
+// gone either way, so the choice is dropped in memory even when
+// .active.json cannot be written (err): the file then still names the
+// removed build, which danglingLocked treats as no choice, after a restart
+// too, and the next write leaves out.
+func (d *Dir) forgetRemoved(ref Ref) (dropped bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dropProblemsLocked(ref)
 	if d.active[ref.Engine] != ref.Build {
-		return false
+		return false, nil
 	}
 	next := map[string]string{}
 	for k, v := range d.active {
-		if k != ref.Engine {
+		if k != ref.Engine && !d.danglingLocked(k, v) {
 			next[k] = v
 		}
 	}
-	if d.writeActive(next) != nil {
-		return false
-	}
+	err = d.writeActive(next)
 	d.active = next
-	return true
+	return true, err
 }
 
 // forgetStamps drops openVerified's memory of the files under dir.

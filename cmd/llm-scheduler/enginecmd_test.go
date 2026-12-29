@@ -85,6 +85,8 @@ func TestEngineCLI_ManifestPackAndAPICommands(t *testing.T) {
 			io.WriteString(w, `{"engine":"sdcpp","active":"75c49f8"}`)
 		case r.Method == "DELETE" && r.URL.Path == "/api/engines/sdcpp/last":
 			io.WriteString(w, `{"engine":"sdcpp","build":"last","removed":true,"dropped_active":true,"engine_removed":true}`)
+		case r.Method == "DELETE" && r.URL.Path == "/api/engines/sdcpp/notsaved":
+			io.WriteString(w, `{"engine":"sdcpp","build":"notsaved","removed":true,"dropped_active":true,"engine_removed":true,"last_build":true,"warning":"the build is removed, but .active.json could not be written"}`)
 		case r.Method == "DELETE" && r.URL.Path == "/api/engines/sdcpp/lastlisted":
 			io.WriteString(w, `{"engine":"sdcpp","build":"lastlisted","removed":true,"dropped_active":true,"engine_removed":false,"last_build":true}`)
 		case r.Method == "DELETE" && r.URL.Path == "/api/engines/sdcpp/old":
@@ -122,6 +124,10 @@ func TestEngineCLI_ManifestPackAndAPICommands(t *testing.T) {
 	}
 	if code, out, _ := runEngine(t, "rm", "sdcpp", "last"); code != 0 || !strings.Contains(out, "the last build of engine sdcpp: the engine is no longer in the store") {
 		t.Fatalf("rm of the last build: %d %s", code, out)
+	}
+	if code, out, errs := runEngine(t, "rm", "sdcpp", "notsaved"); code != 0 || !strings.Contains(out, "the engine is no longer in the store") ||
+		!strings.Contains(errs, "warning: the build is removed, but .active.json could not be written") {
+		t.Fatalf("rm with a warning: %d %s %s", code, out, errs)
 	}
 	if code, out, _ := runEngine(t, "rm", "sdcpp", "lastlisted"); code != 0 || !strings.Contains(out, "the last listed build of engine sdcpp; folders of the engine that failed their check are still on disk") {
 		t.Fatalf("rm of the last listed build: %d %s", code, out)

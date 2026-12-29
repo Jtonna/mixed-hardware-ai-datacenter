@@ -285,3 +285,88 @@ func TestRemoveBuild_TheLastBuildTakesItsLabels(t *testing.T) {
 		t.Fatal("a reopened store finds the old labels")
 	}
 }
+
+// The removal of an engine's last build when .active.json cannot be written
+// (second-look S2): the removal stays done and says so (ErrActiveNotSaved,
+// the choice dropped), and the engine imported again is made active.
+func TestRemoveBuild_TheActiveChoiceNotSaved(t *testing.T) {
+	d := Open(t.TempDir())
+	ref, err := d.Import(programPkg(t, "alpha", "b1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a directory where .active.json is: the write's rename onto it fails
+	af := filepath.Join(d.root, activeFile)
+	os.Remove(af)
+	os.MkdirAll(filepath.Join(af, "x"), 0o755)
+	_, removedActive, err := d.RemoveBuild(ref, func(Ref, bool) []string { return nil })
+	if !errors.Is(err, ErrActiveNotSaved) || !removedActive {
+		t.Fatalf("RemoveBuild with .active.json unwritable: %v %v, want ErrActiveNotSaved and the choice dropped", removedActive, err)
+	}
+	if _, ok := d.Get(ref); ok || d.OnDisk(ref) {
+		t.Fatal("the build is still there")
+	}
+	if _, ok := d.Active("alpha"); ok {
+		t.Fatal("alpha still has an active build")
+	}
+	os.RemoveAll(af)
+	ref2, err := d.Import(programPkg(t, "alpha", "b2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := d.Active("alpha"); !ok || a != ref2 {
+		t.Fatalf("the engine imported again is not active: %v %v", a, ok)
+	}
+}
+
+// A store left by a crash between a last build's rename and the write of
+// .active.json (second-look S2): the file names a build that is neither
+// listed nor on disk. Opened again, that is no active build; an import of
+// the engine becomes active; the next write leaves such keys out, and keeps
+// a choice naming a folder that is on disk but failed its check.
+func TestOpen_AStoreLeftByACrashedRemoval(t *testing.T) {
+	root := t.TempDir()
+	d := Open(root)
+	for _, e := range []string{"alpha", "beta"} {
+		if _, err := d.Import(programPkg(t, e, "b1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the crash: alpha/b1's folder gone, .active.json not written; gamma
+	// as well (an older such leftover), and delta's active build a folder
+	// that fails its check
+	os.RemoveAll(filepath.Join(root, "alpha"))
+	bad := filepath.Join(root, "delta", "d1")
+	os.MkdirAll(bad, 0o755)
+	os.WriteFile(filepath.Join(bad, "engine.json"), []byte("{not json"), 0o644)
+	os.WriteFile(filepath.Join(root, activeFile), []byte(`{"active":{"alpha":"b1","beta":"b1","gamma":"g1","delta":"d1"}}`+"\n"), 0o644)
+
+	d2 := Open(root)
+	if _, ok := d2.Active("alpha"); ok {
+		t.Fatal("alpha has an active build after the crash")
+	}
+	ref, err := d2.Import(programPkg(t, "alpha", "b2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := d2.Active("alpha"); !ok || a != ref {
+		t.Fatalf("the import after the crash is not active: %v %v", a, ok)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, activeFile))
+	var doc activeDoc
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"alpha": "b2", "beta": "b1", "delta": "d1"}
+	if len(doc.Active) != len(want) {
+		t.Fatalf(".active.json %v, want %v", doc.Active, want)
+	}
+	for k, v := range want {
+		if doc.Active[k] != v {
+			t.Fatalf(".active.json %v, want %v", doc.Active, want)
+		}
+	}
+	if a, ok := Open(root).Active("beta"); !ok || a.Build != "b1" {
+		t.Fatalf("beta after a reopen: %v %v", a, ok)
+	}
+}

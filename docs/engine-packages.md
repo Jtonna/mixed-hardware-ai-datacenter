@@ -168,7 +168,8 @@ What that gives:
 
 - `.active.json` no longer names the engine, and the answer and the audit entry say `"dropped_active": true, "last_build": true, "engine_removed": true`. `engine rm` prints that the engine is no longer in the store.
 - If a folder of the engine that failed its check is still on disk, the engine is not gone. That folder is listed nowhere and resolves nothing, and `engine list` shows it under `problems`. The answer then says `"last_build": true, "engine_removed": false`, and `engine rm` says the folders are still there. Remove each with `DELETE` of its build.
-- An engine with the same name can be imported again later.
+- An engine with the same name can be imported again later, and its first build becomes active.
+- If `.active.json` cannot be written (a disk error), the removal is still done: the answer is 200 with a `warning` saying so, the audit entry has `active_not_saved`, the scheduler logs it, and `engine rm` prints the warning. The file then still names the removed build, as it does after a crash between the folder's removal and the write. The store treats a choice that names a build neither listed nor on disk as no choice: an import of the engine makes its build active, and the next write of `.active.json` leaves such a choice out. A choice naming a folder that is on disk but failed its check is kept.
 
 **Sets on nodes.** No node can still hold the set when the removal goes ahead: a node that reports it is a use.
 

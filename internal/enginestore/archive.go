@@ -121,6 +121,11 @@ var (
 	ErrNoSpace       = errors.New("the store's disk is full")
 	ErrActive        = errors.New("that build is the active build of its engine")
 	ErrInUse         = errors.New("that build is in use")
+	// ErrActiveNotSaved: a removal is done (the build is gone) but the
+	// stored active choice could not be written; it still names the
+	// removed build until the next write, and the store treats such a
+	// choice as none (danglingLocked).
+	ErrActiveNotSaved = errors.New("the build is removed, but the stored active choice could not be written")
 	// ErrStoreChanged: the build's folder is not as the store last read it
 	// (missing, or missing files it lists); a rescan settles it.
 	ErrStoreChanged = errors.New("the build's folder is not as the store last read it; rescan the store (POST /api/engines/rescan) and try again")

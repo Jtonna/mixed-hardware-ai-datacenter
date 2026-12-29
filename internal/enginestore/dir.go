@@ -411,7 +411,9 @@ func (d *Dir) setActiveLocked(ref Ref) error {
 	}
 	next := make(map[string]string, len(d.active)+1)
 	for k, v := range d.active {
-		next[k] = v
+		if !d.danglingLocked(k, v) { // cleaned on this write
+			next[k] = v
+		}
 	}
 	next[ref.Engine] = ref.Build
 	if err := d.writeActive(next); err != nil {
@@ -419,6 +421,23 @@ func (d *Dir) setActiveLocked(ref Ref) error {
 	}
 	d.active = next
 	return nil
+}
+
+// danglingLocked reports whether the stored active choice engine: build
+// names a build that is neither listed nor on disk: one whose removal
+// stopped before .active.json was written (a crash between the folder's
+// rename and the write, or a write that failed). Such a choice is no
+// choice: an import of the engine makes its build active (publish), and
+// the next write of .active.json leaves it out. A choice naming a folder
+// that is on disk but failed its check is kept: fixing the folder brings
+// the build back as active. The caller holds d.mu.
+func (d *Dir) danglingLocked(engine, build string) bool {
+	ref := Ref{Engine: engine, Build: build}
+	if _, listed := d.pkgs[ref]; listed || d.root == "" || !ValidName(engine) || !ValidName(build) {
+		return false
+	}
+	_, err := os.Lstat(d.pkgRoot(ref))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 type activeDoc struct {

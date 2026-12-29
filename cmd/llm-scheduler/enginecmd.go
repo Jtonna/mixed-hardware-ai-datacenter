@@ -563,10 +563,14 @@ func engineRmCmd(args []string, stdout, stderr io.Writer) int {
 		return apiFail(stderr, "engine rm", code, b, err)
 	}
 	var r struct {
-		EngineRemoved bool `json:"engine_removed"`
-		LastBuild     bool `json:"last_build"`
+		EngineRemoved bool   `json:"engine_removed"`
+		LastBuild     bool   `json:"last_build"`
+		Warning       string `json:"warning"` // removed, but something is not as it should be
 	}
 	json.Unmarshal(b, &r) // an older scheduler answers neither field: the plain line below
+	if r.Warning != "" {
+		fmt.Fprintf(stderr, "warning: %s\n", r.Warning)
+	}
 	switch {
 	case r.EngineRemoved:
 		fmt.Fprintf(stdout, "removed %s/%s, the last build of engine %s: the engine is no longer in the store\n", pos[0], pos[1], pos[0])

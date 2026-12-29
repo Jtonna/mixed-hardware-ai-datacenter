@@ -274,10 +274,13 @@ func (c *schedCore) projectionWanted(p *core.Profile, pl core.Placement) (projIn
 	return in, ""
 }
 
-// passOf is p's running pass, nil when none.
+// passOf is p's running projection pass, nil when none. A probe's helper
+// job (probehelpers.go) is no projection of its profile: it does not count,
+// so a profile edited from a script to a llama kind while its probe's
+// helpers run does not wait for, or report, a projection that is not one.
 func (c *schedCore) passOf(name string) *projPass {
 	for _, ps := range c.proj.passes {
-		if ps.profile == name {
+		if ps.profile == name && !ps.helper {
 			return ps
 		}
 	}

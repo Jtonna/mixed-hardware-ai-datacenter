@@ -284,7 +284,7 @@ const (
 	KindTimeout  ErrorKind = "timeout"  // the wall-clock limit or the caller's context ended the run
 	KindSteps    ErrorKind = "steps"    // the step limit was hit
 	KindProbe    ErrorKind = "probe"    // a probe failed or printed something that is not JSON
-	KindNotNow   ErrorKind = "not_now"  // the script named a node that takes no new load now (Error.Node), or called wait(msg) (Node "")
+	KindNotNow   ErrorKind = "not_now"  // the script named a node that takes no new load now (Error.Node), or called fleet.wait(msg) (Node "")
 	KindInternal ErrorKind = "internal" // a bug in the runtime (a recovered panic)
 )
 
@@ -297,7 +297,7 @@ type Error struct {
 	Pos       string
 	Backtrace string // Starlark backtrace, "" when none
 	// Node is the id of the node a KindNotNow error names; "" otherwise
-	// (and for wait(msg), which names none).
+	// (and for fleet.wait(msg), which names none).
 	Node string
 	// Missing is the name or id a KindInvalid "no node" error looked up
 	// (fleet.node, a role's node): the scheduler tells a node that left

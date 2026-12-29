@@ -280,13 +280,16 @@
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
 //
-//	wait(msg)
+//	fleet.wait(msg)
 //	    Not now, with no node to name: the run ends as naming a node that
 //	    takes no new load now does (KindNotNow, Node ""), the request
 //	    waits in its queue with msg as the reason, and the script runs
-//	    again on newer facts until queue_timeout answers it. Say it for fleet.place's no_fit and
-//	    forced_unavailable, as Go queues then; exceeds_capacity is a fail
-//	    (no wait helps).
+//	    again on newer facts until queue_timeout answers it. Say it for
+//	    fleet.place's no_fit and forced_unavailable, as Go queues then;
+//	    exceeds_capacity is a fail (no wait helps). Like fleet.place it is
+//	    on fleet, not a global: a scheduler without them still loads a
+//	    stored script that names them, and hasattr(fleet, "place") tells
+//	    a script which one it runs on.
 //
 //	fleet.measured(key, node, engine_value) -> dict
 //	    What the scheduler measured for key on node (a node value, id or

@@ -2,7 +2,7 @@ package script
 
 import "go.starlark.net/starlark"
 
-// wait(msg): the script's "not now" without a node to name. It ends the run
+// fleet.wait(msg): the script's "not now" without a node to name. It ends the run
 // as naming a node that takes no new load now does (a KindNotNow error,
 // with Node ""), and the scheduler answers it on the same path: the request
 // waits, held with msg, the script runs again on newer facts (at least

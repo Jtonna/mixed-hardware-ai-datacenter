@@ -1504,7 +1504,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
 		if why, ok := scriptWaits(runErr); ok {
-			r.Action, r.Reason = PlanQueue, why // wait(msg): scriptwait.go
+			r.Action, r.Reason = PlanQueue, why // fleet.wait(msg): scriptwait.go
 		} else if act, why, ok := c.planNotNow(p, runErr); ok {
 			r.Action, r.Reason = act, why // a wait or a node's refusal, never "the script failed"
 		}

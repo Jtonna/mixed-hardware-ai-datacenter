@@ -47,7 +47,7 @@ def plan(req, fleet):
     p = fleet.place(` + call + `)
     if not p.ok:
         if p.reason in ("no_fit", "forced_unavailable"):
-            wait(p.message)
+            fleet.wait(p.message)
         fail(p.reason + ": " + p.message)
     roles = []
     for i, n in enumerate(p.nodes):
@@ -130,7 +130,7 @@ def plan(req, fleet):
     e = engine("fake")
     p = fleet.place(13000, max_nodes = 1, evict = False)
     if not p.ok:
-        wait(p.reason)
+        fleet.wait(p.reason)
     return plan([role(p.nodes[0].node, e, program = "serve", args = ["--port", PORT], name = "serve")], api = "chat", ready_timeout_s = 120)
 `)
 	h.viewChanged()
@@ -173,7 +173,7 @@ func TestFleetPlaceForcedNotNowIsTheNotNowPath(t *testing.T) {
 def plan(req, fleet):
     p = fleet.place(1000, nodes = ["d"])
     if not p.ok:
-        wait(p.message)
+        fleet.wait(p.message)
     return plan([role(p.nodes[0].node, engine("fake"), program = "serve", args = ["--port", PORT], name = "serve")], api = "chat")
 `
 	t.Run("paused", func(t *testing.T) {

@@ -212,13 +212,15 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
        p = fleet.place(20000, max_nodes = 3, reserve_mib = 256, prefer_last_loaded = "model.bin")
        if not p.ok:
            if p.reason in ("no_fit", "forced_unavailable"):
-               wait(p.message)                         # not now: the request stays queued
-           fail("%s: %s" % (p.reason, p.message))     # exceeds_capacity, invalid
+               fleet.wait(p.message)                # not now: the request stays queued
+           fail("%s: %s" % (p.reason, p.message))   # exceeds_capacity, invalid
        # p.nodes: device order, each with .node, .id, .budget_mib and .split_mib
        # (the node's share in the steady split, 0 when the shares are the budgets);
        # p.victims: the profiles a load would evict
        ...
    ```
+
+   `fleet.place` and `fleet.wait` are on `fleet`, not globals, as `fleet.measured` is. A scheduler from before them loads a stored configuration whose scripts name them: the name is looked up only when the script runs. A script that must also run there tests `hasattr(fleet, "place")` and plans without it otherwise; one that does not gets an error for that profile only, and the scheduler serves the rest. `scripts/scheduler-db-older-check.sh` proves both.
 
    | Parameter | What the scheduler does with it |
    |---|---|
@@ -238,7 +240,7 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
    - How the shares become an engine's own split argument is up to its library; the llama library does it in `tensor_split_arg`.
    - The roles' needs are still checked in step 4, like any plan's.
 
-2. `wait(msg)` is the script's "not now" when there is no node to name. It ends the run as naming a node that takes no new load now does (`not_now`), and the queue answers it the same way: the request stays queued, held with msg as the reason, the script runs again on newer facts (at least every 5 s) until it returns a plan, and `queue_timeout` answers the request as for any other wait. A plan check reports it as `queue`. Say it for `fleet.place`'s `no_fit` and `forced_unavailable`; `exceeds_capacity` should be a `fail()`, since no wait helps. A node in `fleet.place(nodes=...)` that takes no new load now ends the run as naming it with `fleet.node` does, so a paused or excluded node is refused and an offline one fails after `forced_node_grace`, as for a `kind: llama` profile that forces it.
+2. `fleet.wait(msg)` is the script's "not now" when there is no node to name. It ends the run as naming a node that takes no new load now does (`not_now`), and the queue answers it the same way: the request stays queued, held with msg as the reason, the script runs again on newer facts (at least every 5 s) until it returns a plan, and `queue_timeout` answers the request as for any other wait. A plan check reports it as `queue`. Say it for `fleet.place`'s `no_fit` and `forced_unavailable`; `exceeds_capacity` should be a `fail()`, since no wait helps. A node in `fleet.place(nodes=...)` that takes no new load now ends the run as naming it with `fleet.node` does, so a paused or excluded node is refused and an offline one fails after `forced_node_grace`, as for a `kind: llama` profile that forces it.
 
 3. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
 4. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a role on the scheduler's own machine breaks its rules (see "Roles on the scheduler's machine"), when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).

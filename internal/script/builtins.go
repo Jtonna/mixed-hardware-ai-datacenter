@@ -28,7 +28,7 @@ var placeholders = map[string]string{
 // without a host).
 var predeclaredNames = func() map[string]bool {
 	m := map[string]bool{"engine": true, "files": true, "mem": true, "probe": true, "role": true,
-		"addr": true, "role_key": true, "plan": true, "fail": true, "engine_settings": true, "wait": true}
+		"addr": true, "role_key": true, "plan": true, "fail": true, "engine_settings": true}
 	for k := range placeholders {
 		m[k] = true
 	}
@@ -73,7 +73,10 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+		// place and wait are on fleet, not globals, as measured is: an
+		// older scheduler loads a stored script that names them
 		"place": starlark.NewBuiltin("fleet.place", r.fleetPlace), // place.go
+		"wait":  starlark.NewBuiltin("fleet.wait", wait),          // wait.go
 		// on fleet, not a global, so a script can test for it
 		// (hasattr(fleet, "measured")) and run on an older scheduler too
 		"measured": starlark.NewBuiltin("fleet.measured", r.measured), // measure.go
@@ -97,7 +100,6 @@ func newRun(ctx context.Context, h Host) *run {
 		"plan":            starlark.NewBuiltin("plan", r.plan),
 		"fail":            starlark.NewBuiltin("fail", fail),
 		"engine_settings": starlark.NewBuiltin("engine_settings", r.engineSettings),
-		"wait":            starlark.NewBuiltin("wait", wait), // wait.go
 	}
 	for k, v := range placeholders {
 		r.predeclared[k] = starlark.String(v)

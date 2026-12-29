@@ -362,6 +362,18 @@ func (c *schedCore) extraHostCands(p *core.Profile, pl core.Placement,
 			reasons = append(reasons, fmt.Sprintf("%s is excluded", c.nodeName(n.ID)))
 			continue
 		}
+		// a paused node takes no new load (the pool's view sets Paused from
+		// the operator's pause, and while an unpause has not reached the
+		// agent); a node in no_auto_nodes holds no layers placed
+		// automatically, and an added host is chosen automatically
+		if n.Paused {
+			reasons = append(reasons, fmt.Sprintf("%s is paused", c.nodeName(n.ID)))
+			continue
+		}
+		if c.noAuto(n) {
+			reasons = append(reasons, fmt.Sprintf("%s is in no_auto_nodes", c.nodeName(n.ID)))
+			continue
+		}
 		if c.agentHeld(n.ID) {
 			reasons = append(reasons, fmt.Sprintf("%s is agent-held", c.nodeName(n.ID)))
 			continue

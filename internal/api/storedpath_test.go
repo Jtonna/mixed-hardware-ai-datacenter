@@ -8,9 +8,8 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
-// profileOnFile never looks at a model path the path rule refuses, even
-// when it would reach the file (from outside the models folder or through
-// a dot-folder); a path that keeps the rule is matched as before.
+// profileOnFile never looks at a model path the path rule refuses; a path
+// that keeps the rule is matched by the file it leads to.
 func TestProfileOnFile_RefusedPathNotLooked(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "models")

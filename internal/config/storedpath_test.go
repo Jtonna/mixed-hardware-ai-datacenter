@@ -58,8 +58,8 @@ func TestStoredProfile_RefusedPathFileNotTouched(t *testing.T) {
 	}
 }
 
-// A profile that keeps the rule is still checked as before.
-func TestStoredProfile_GoodPathStillChecked(t *testing.T) {
+// A profile that keeps the rule is checked.
+func TestStoredProfile_GoodPathChecked(t *testing.T) {
 	tc := &touches{}
 	if _, err := Build(storedDoc("a.gguf", 1024), Bootstrap{ModelsDir: "/models"}, Options{FileExists: tc.exists, TrainedCtx: tc.trained, KeepPaths: map[string]string{"p": "a.gguf"}}); err != nil {
 		t.Fatal(err)

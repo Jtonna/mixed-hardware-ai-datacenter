@@ -130,3 +130,68 @@ func TestStatusShowsTheDownload(t *testing.T) {
 		t.Fatalf("after the download: err %v, ready %v, status %q, error %v", err, m.Ready(), m.Status(), m.Error())
 	}
 }
+
+// A retry that works clears its own attempt message: while the next file
+// downloads, programs_error no longer names an attempt that is over.
+func TestRetryThatWorksClearsItsMessage(t *testing.T) {
+	a := bytes.Repeat([]byte("a"), 1<<20)
+	b := bytes.Repeat([]byte("b"), 1<<20)
+	sa, sb := sha256.Sum256(a), sha256.Sum256(b)
+	var aHits atomic.Int32
+	releaseB := make(chan struct{})
+	bStarted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/p/llama-server":
+			w.Header().Set("Content-Length", strconv.Itoa(len(a)))
+			if aHits.Add(1) == 1 {
+				w.Write(a[:4096])
+				w.(http.Flusher).Flush()
+				<-r.Context().Done() // attempt 1 stalls
+				return
+			}
+			w.Write(a)
+		case "/p/rpc-server":
+			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+			w.Write(b[:4096])
+			w.(http.Flusher).Flush()
+			select {
+			case bStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseB:
+			case <-r.Context().Done():
+				return
+			}
+			w.Write(b[4096:])
+		}
+	}))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	m := New(Config{Root: filepath.Join(t.TempDir(), "programs"), Release: "0.1.0", BaseURL: srv.URL,
+		Retries: 3, RetryWait: 50 * time.Millisecond, IdleTimeout: 300 * time.Millisecond})
+	m.Prepare()
+	entries := []entry{
+		{Name: "llama-server", Path: "/p/llama-server", SHA256: hex.EncodeToString(sa[:]), Bytes: int64(len(a))},
+		{Name: "rpc-server", Path: "/p/rpc-server", SHA256: hex.EncodeToString(sb[:]), Bytes: int64(len(b))},
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.Sync(context.Background(), entries, nil) }()
+	select {
+	case <-bStarted:
+	case <-time.After(10 * time.Second):
+		close(releaseB)
+		t.Fatalf("rpc-server never started; programs_error %v", m.Error())
+	}
+	e := m.Error()
+	close(releaseB)
+	if e != nil {
+		t.Errorf("programs_error while rpc-server downloads, after llama-server's retry worked: %q, want none", *e)
+	}
+	if err := <-done; err != nil || !m.Ready() || m.Error() != nil {
+		t.Fatalf("after the downloads: err %v, ready %v, error %v", err, m.Ready(), m.Error())
+	}
+	if got := aHits.Load(); got != 2 {
+		t.Errorf("llama-server attempts %d, want 2", got)
+	}
+}

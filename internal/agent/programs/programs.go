@@ -371,6 +371,13 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 		m.got.Store(0)
 		last = m.fetchOnce(ctx, e)
 		if last == nil {
+			// A retry that worked takes its own attempt message back: the
+			// next file and the library check must not show it.
+			m.mu.Lock()
+			if strings.HasPrefix(m.errMsg, e.Name+": attempt ") {
+				m.errMsg = ""
+			}
+			m.mu.Unlock()
 			return nil
 		}
 		if ctx.Err() != nil {

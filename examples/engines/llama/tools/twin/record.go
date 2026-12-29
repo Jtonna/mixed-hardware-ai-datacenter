@@ -40,6 +40,14 @@ type Record struct {
 	TwinSHA256    string           `json:"twin_sha256"`
 	Proofs        map[string]Proof `json:"proofs"`
 	Pass          bool             `json:"pass"`
+	// Class is P's proof class on these bodies (class.go). LoadProof says
+	// which load proofs the line passes on: "own", or "class": those of
+	// Carrier's line recorded at CarrierAt on the same class ("" when the
+	// line does not pass).
+	Class     *ProofClass `json:"class,omitempty"`
+	LoadProof string      `json:"load_proof,omitempty"`
+	Carrier   string      `json:"carrier,omitempty"`
+	CarrierAt string      `json:"carrier_at,omitempty"`
 }
 
 const recordFormat = "twin-record/1"
@@ -54,6 +62,9 @@ type RecordIn struct {
 	PeaksA, PeaksB   []float64
 	NeedMiB          float64
 	OperatorEvidence map[string]Proof
+	// Prior is the newest line per profile of the record file the line is
+	// appended to: where a class member finds its carrier.
+	Prior map[string]Record
 }
 
 // MakeRecord builds a profile's record line from the tool's outputs. Every
@@ -163,11 +174,47 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		}
 		r.Proofs[n] = in.OperatorEvidence[n]
 	}
-	r.Pass = true
-	for _, n := range proofNames {
-		r.Pass = r.Pass && r.Proofs[n].Status == "pass"
+	class, err := classOf(p, t)
+	if err != nil {
+		return nil, fmt.Errorf("the proof class of %s: %w", in.Profile, err)
 	}
+	r.Class = &class
+	r.passOn(in.Prior)
 	return r, nil
+}
+
+// passOn decides whether r passes, and on which load proofs: its own when
+// all five pass; else, when none of them was given at all (a measured
+// failure is never replaced), those of the class's carrier in prior. The
+// plan comparison is always the profile's own.
+func (r *Record) passOn(prior map[string]Record) {
+	own, none := true, true
+	for _, n := range loadProofs {
+		own = own && r.Proofs[n].Status == "pass"
+		none = none && r.Proofs[n].Status == "missing"
+	}
+	if r.Proofs["plan"].Status != "pass" {
+		return
+	}
+	switch c, ok := carrierOf(prior, r.Class.Key, r.Profile); {
+	case own:
+		r.Pass, r.LoadProof = true, "own"
+	case none && ok:
+		r.Pass, r.LoadProof, r.Carrier, r.CarrierAt = true, "class", c.Profile, c.At
+	}
+}
+
+// loadProofSays is how a line names the load proofs it passes on.
+func (r *Record) loadProofSays() string {
+	switch {
+	case r.LoadProof == "own":
+		return "own"
+	case r.LoadProof == "class":
+		return fmt.Sprintf("class %s, carried by %s (record %s)", short(r.Class.Key), r.Carrier, r.CarrierAt)
+	case r.Class != nil:
+		return fmt.Sprintf("none: no own load proofs, and class %s has no passing load proof of another profile in the record", short(r.Class.Key))
+	}
+	return "none"
 }
 
 // compareOfTwin refuses a compare answer that is not of P's capture (A)

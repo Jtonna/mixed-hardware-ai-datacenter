@@ -90,7 +90,7 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	}
 	d.importMu.Lock()
 	defer d.importMu.Unlock()
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, storeDirMode); err != nil {
 		return Ref{}, err
 	}
 	stage, err := os.MkdirTemp(d.root, stagingPrefix)
@@ -115,7 +115,7 @@ func (d *Dir) ImportFrom(ctx context.Context, src Source) (Ref, error) {
 	if _, err := os.Lstat(final); err == nil {
 		return Ref{}, fmt.Errorf("%w: %s", ErrExists, pkg.Ref)
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), storeDirMode); err != nil {
 		return Ref{}, err
 	}
 	if err := os.Rename(stage, final); err != nil {

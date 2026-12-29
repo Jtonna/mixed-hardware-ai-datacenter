@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -102,6 +103,10 @@ type LocalLaunch struct {
 	// digest of the whole build (enginestore.BuildDigest, "sha256:<hex>").
 	// Set once, at start (ParseLocalEngines).
 	Allowed map[enginestore.Ref]string
+	// Pinned is the allowlist as parsed at start, before an entry is
+	// dropped or launches are turned off: AllowlistEntry protects these
+	// builds from removal whatever stops launches (nil: Allowed).
+	Pinned map[enginestore.Ref]string
 	// ModelsDir is the scheduler's models folder ({models}); FilePath
 	// resolves {file:<rel>} inside it (ScriptDeps.FilePath).
 	ModelsDir string
@@ -127,6 +132,38 @@ type LocalLaunch struct {
 	Helper []string
 
 	dropped []LocalStatusEntry // KeepMatching's, for the status
+	closed  bool               // Shutdown has run: no role starts (guarded by localLive.mu)
+	// prepared: Prepare passed its PID namespace check with RunAs, so the
+	// roles' uid may be reaped (at start, after the last role, at exit).
+	// Without it nothing is ever killed by uid.
+	prepared bool
+}
+
+// ErrNoOwnPIDNamespace: the scheduler runs in the host's PID namespace,
+// where the roles' uid may be someone else's; local launches are off and
+// nothing is killed by uid.
+var ErrNoOwnPIDNamespace = errors.New("the scheduler does not run in a PID namespace of its own (a container), so the roles' user could be another program's: local launches need one")
+
+// Shutdown ends local launches at the scheduler's exit, on every exit
+// path (a clean stop, a signal, the fatal path): no role starts afterwards,
+// and, when local launches were on here (Prepare passed: an allowlist and
+// a PID namespace of the scheduler's own), every process of the roles'
+// user is killed and waited for, as the reap does; otherwise nothing is
+// killed. That is each role's process group and whatever left it (a
+// descendant in a new session, a double fork): kill(-1) as that uid
+// reaches all its processes in one pass, and a role cannot fork past it.
+// A role whose helper has not dropped to the uid yet is not reached; its
+// child is killed with the launcher's others, and its parent-death signal
+// fires when the scheduler ends. What a crash leaves: the threat model in
+// docs/script-profiles.md. Safe on nil and twice.
+func (l *LocalLaunch) Shutdown() error {
+	if l == nil {
+		return nil
+	}
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	l.closed = true
+	return l.reapRoles()
 }
 
 // localLive counts the running roles of each roles' uid, so the uid is
@@ -138,11 +175,21 @@ var localLive struct {
 	n  map[uint32]int
 }
 
+// isClosed: Shutdown has run (l.closed, under localLive.mu).
+func (l *LocalLaunch) isClosed() bool {
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	return l.closed
+}
+
 // roleStarting counts a role of RunAs in before it starts; the first one
 // reaps the uid first (what an earlier run left). The returned function
 // counts it out again: after its exit, or at once when its start failed.
 func (l *LocalLaunch) roleStarting() (func(), error) {
 	if l.RunAs == nil {
+		if l.isClosed() {
+			return nil, fmt.Errorf("%s: the scheduler is stopping", ReasonNotCapable)
+		}
 		return func() {}, nil
 	}
 	uid := l.RunAs.UID
@@ -164,6 +211,9 @@ func (l *LocalLaunch) roleStarting() (func(), error) {
 func (l *LocalLaunch) countIn(uid uint32) error {
 	localLive.mu.Lock()
 	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	if l.closed {
+		return fmt.Errorf("%s: the scheduler is stopping", ReasonNotCapable)
+	}
 	if localLive.n == nil {
 		localLive.n = map[uint32]int{}
 	}
@@ -200,22 +250,27 @@ var localDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // "engine/build@sha256:<64 lower-case hex>" separated by commas or white
 // space. Names are full engine and build names (enginestore.ValidName):
 // no wildcard of any kind. A malformed entry, or one build named twice
-// with two digests, is an error; the caller then allows nothing.
+// with two digests, is an error; the caller then allows nothing to run.
+// The map holds every entry that parses even then (the first digest of a
+// build named with two), so the pins still keep their builds from removal.
 func ParseLocalEngines(text string) (map[enginestore.Ref]string, error) {
 	out := map[enginestore.Ref]string{}
+	var bad error
 	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }) {
 		name, digest, ok := strings.Cut(f, "@")
 		eng, build, ok2 := strings.Cut(name, "/")
 		if !ok || !ok2 || !enginestore.ValidName(eng) || !enginestore.ValidName(build) || !localDigestRE.MatchString(digest) {
-			return nil, fmt.Errorf("%q is not engine/build@sha256:<64 hex> (full names, no wildcards)", f)
+			bad = cmp.Or(bad, fmt.Errorf("%q is not engine/build@sha256:<64 hex> (full names, no wildcards)", f))
+			continue
 		}
 		r := enginestore.Ref{Engine: eng, Build: build}
 		if d, dup := out[r]; dup && d != digest {
-			return nil, fmt.Errorf("%s/%s is listed with two digests", eng, build)
+			bad = cmp.Or(bad, fmt.Errorf("%s/%s is listed with two digests", eng, build))
+			continue
 		}
 		out[r] = digest
 	}
-	return out, nil
+	return out, bad
 }
 
 // LocalEntry is the allowlist entry that pins ref as the store holds it
@@ -263,6 +318,14 @@ func (l *LocalLaunch) KeepMatching() []string {
 func (l *LocalLaunch) Prepare() error {
 	if l.KeyDir == "" {
 		return errors.New("no key folder")
+	}
+	if l.RunAs != nil {
+		// the reaps kill every process of the roles' uid: only where that
+		// uid can be no one else's, a PID namespace of the scheduler's own
+		if own, err := ownPIDNamespace(); !own {
+			return fmt.Errorf("%w (%v)", ErrNoOwnPIDNamespace, err)
+		}
+		l.prepared = true
 	}
 	if err := os.MkdirAll(l.KeyDir, 0o700); err != nil {
 		return err
@@ -361,7 +424,11 @@ func (l *LocalLaunch) AllowlistEntry(ref enginestore.Ref) (string, bool) {
 	if l == nil || l.Engines == nil {
 		return "", false
 	}
-	want, ok := l.Allowed[ref]
+	pins := l.Pinned
+	if pins == nil {
+		pins = l.Allowed
+	}
+	want, ok := pins[ref]
 	if !ok {
 		return "", false
 	}
@@ -745,6 +812,10 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 // scheduler's machine now.
 func (r HostRoom) roleShortWords() string {
 	s := fmt.Sprintf("%s has %s MiB available (MemAvailable %s MiB minus %s)", r.Machine, commasInt(max(r.BudgetMiB, 0)), commasInt(r.MemAvailableMiB), r.margin())
+	if r.ContainerBound {
+		s = fmt.Sprintf("%s has %s MiB available (the scheduler container's memory limit %s MiB less %s MiB it holds, minus %s; less than the host's MemAvailable %s MiB)",
+			r.Machine, commasInt(max(r.BudgetMiB, 0)), commasInt(r.ContainerLimitMiB), commasInt(r.ContainerUsedMiB), r.margin(), commasInt(r.MemAvailableMiB))
+	}
 	if len(r.Held) > 0 {
 		var each []string
 		for _, h := range r.Held {
@@ -765,6 +836,10 @@ func (r HostRoom) roleShortWords() string {
 // roleNeverWords is the refusal of a role whose ram_mib is more than the
 // machine could ever give it.
 func (r HostRoom) roleNeverWords() string {
+	if r.ContainerCapacity {
+		return fmt.Sprintf("%s has at most %s MiB for it (the scheduler container's memory limit %s MiB minus %s); the role needs %s MiB (ram_mib)",
+			r.Machine, commasInt(max(r.CapacityMiB, 0)), commasInt(r.ContainerLimitMiB), r.margin(), commasInt(r.ThisMiB))
+	}
 	return fmt.Sprintf("%s has at most %s MiB for it (MemTotal %s MiB minus %s); the role needs %s MiB (ram_mib)",
 		r.Machine, commasInt(max(r.CapacityMiB, 0)), commasInt(r.MemTotalMiB), r.margin(), commasInt(r.ThisMiB))
 }
@@ -782,9 +857,9 @@ func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	if !ok || c.local == nil || c.serverOff() {
 		return script.NodeFacts{}, false
 	}
-	room := c.localRoom("", 0, nil)
+	room := c.localRoleRoom("", 0, nil)
 	free := int64(-1)
-	if room.Known {
+	if room.Known && room.Unchecked == "" {
 		free = int64(max(room.BudgetMiB-room.HeldMiB, 0))
 	}
 	f := script.NodeFacts{ID: string(id), Name: c.serverName(), Platform: c.local.Platform, Tier: strconv.Itoa(n.Priority), Local: true,

@@ -543,6 +543,9 @@ func probeKey(engine, build, tool string, args []string) string {
 func (r *run) argString(fn string, v starlark.Value) (string, error) {
 	switch v := v.(type) {
 	case starlark.String:
+		if strings.IndexByte(string(v), 0) >= 0 { // a command line or an environment cannot carry one
+			return "", invalidf("%s holds a NUL byte", fn)
+		}
 		return string(v), nil
 	case starlark.Int:
 		return v.String(), nil

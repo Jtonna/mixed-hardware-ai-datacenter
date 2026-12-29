@@ -188,6 +188,14 @@
 //	    returns its stdout parsed as JSON (dicts keep the document's key
 //	    order). Results are cached by (build, tool, args), so probe a model
 //	    file's facts freely. Results are frozen.
+//	probe(engine_value, tool, args=[], helpers=[...], wait=False, memory_mib=N)
+//	    helpers are role(...) values (no needs, not serving, no files or
+//	    keys, one per node) that the scheduler starts on their nodes for
+//	    the probe only; args name them with addr("<helper>"). wait=False
+//	    returns None until the answer is there; such a run never launches
+//	    and runs again (Plan.Pending). Helpers need wait=False. memory_mib
+//	    lowers the tool's memory cap for this probe; it may not go above
+//	    the scheduler's probe memory cap (LLM_SCHEDULER_PROBE_MEMORY_MIB).
 //
 //	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None, files=None, ready_timeout_s=None)
 //	    One process on one node. node is a node value or a node id/name.

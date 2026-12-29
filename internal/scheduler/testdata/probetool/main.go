@@ -29,6 +29,9 @@ func main() {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "the tool says no")
 		os.Exit(3)
+	case "failargs": // print the other arguments to stderr, then fail
+		fmt.Fprintln(os.Stderr, "the tool says no to", strings.Join(os.Args[2:], " "))
+		os.Exit(4)
 	default:
 		if platformMode(mode, os.Args[2:]) {
 			return

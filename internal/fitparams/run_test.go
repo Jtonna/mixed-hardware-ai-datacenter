@@ -13,6 +13,9 @@ import (
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	if code == 0 {
+		code = libraryMatches()
+	}
 	harness.Cleanup()
 	os.Exit(code)
 }

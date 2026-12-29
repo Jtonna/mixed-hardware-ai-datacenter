@@ -154,6 +154,10 @@ type Scheduler struct {
 	scriptHost script.Host
 	famMu      sync.Mutex
 	families   map[string]string // profile -> API family its script last planned
+	// probes runs the tools of asynchronous and helper probes, and async
+	// keeps their answers (probehelpers.go).
+	probes *probeHost
+	async  *asyncProbes
 }
 
 type snapshot struct {
@@ -215,7 +219,9 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 		healthCancel: map[uint64]context.CancelFunc{}, subs: map[*subscriber]struct{}{},
 		families: map[string]string{},
 	}
-	s.scriptHost = script.CacheProbes(&probeHost{deps: o.Scripts})
+	s.probes = &probeHost{deps: o.Scripts}
+	s.async = newAsyncProbes()
+	s.scriptHost = script.CacheProbes(s.probes)
 	if o.Scripts.Engines != nil {
 		s.core.engines = o.Scripts.Engines
 	}

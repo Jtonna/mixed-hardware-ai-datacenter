@@ -96,6 +96,9 @@ type Plan struct {
 	// LinkRead: the run read a node's link_mbs, so a change of the tiers'
 	// link speeds makes a cached plan stale.
 	LinkRead bool `json:"-"`
+	// Pending are the asynchronous probes of the run that had no answer yet
+	// (probeasync.go): a plan with any is never launched; it is run again.
+	Pending []string `json:"pending,omitempty"`
 	// RequestDefaults and Usage are the plan's request_defaults and usage
 	// (wire.go): reporting keys the proxy inserts into the requests the
 	// instance serves, and where its responses keep the request log's

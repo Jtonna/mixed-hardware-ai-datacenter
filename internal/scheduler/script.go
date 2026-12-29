@@ -103,6 +103,9 @@ type EngineNodeFacts struct {
 	// unknown.
 	MemAvailableMiB int64
 	Devices         []script.Device
+	// AwaitingFirstReport: the agent has registered and no heartbeat has
+	// come since, so the node's figures are unknown, not short (see #86).
+	AwaitingFirstReport bool
 }
 
 // EngineFactsView is implemented by a node view that has agent facts (the
@@ -526,6 +529,10 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 	refuse := func(r Reason, format string, a ...any) scriptCheck {
 		return scriptCheck{refuse: err503(r, fmt.Sprintf("profile %s: ", p.Name)+fmt.Sprintf(format, a...), queueRetryAfter)}
 	}
+	if len(plan.Pending) > 0 {
+		// a probe of the run has no answer yet: never launched, run again
+		return scriptCheck{wait: "waiting for " + strings.Join(plan.Pending, "; ")}
+	}
 	if len(plan.Roles) == 0 {
 		return refuse(ReasonScriptRefused, "the plan has no roles")
 	}
@@ -606,6 +613,11 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		}
 		if role.Runtime == agentproto.RuntimeContainer && !slices.Contains(facts.Capabilities, agentproto.CapContainerLaunch) {
 			return refuse(ReasonNotCapable, "the agent of node %s does not advertise %s, so it cannot run the container of engine %s", c.nodeName(id), agentproto.CapContainerLaunch, role.Engine)
+		}
+		if facts.AwaitingFirstReport {
+			// registered, first heartbeat not in yet: its figures are
+			// unknown, not short; plan again when they come (see #86)
+			return scriptCheck{wait: fmt.Sprintf("node %s has registered and has not reported its memory figures yet", c.nodeName(id))}
 		}
 		dev, ram := c.scriptRoom(id, n, facts, roomEmpty)
 		if ok, why := scriptFits(n, role.Needs, dev, ram); !ok {
@@ -925,6 +937,9 @@ func (c *schedCore) notFreeWhy(id core.NodeID) string {
 	case ns.settle != setNone:
 		return ns.settle.String()
 	case ns.projecting != 0:
+		if ps := c.proj.passes[ns.projecting]; ps != nil && ps.helper {
+			return "a probe's helpers run there"
+		}
 		return "a projection pass runs there"
 	}
 	return "it takes no new load now"
@@ -1614,10 +1629,17 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 
 // runScript runs a profile script against nodes, the measurements ms and
 // the fleet.place facts place (off the loop); it returns the measurements
-// the script read.
+// the script read. A plan's run, which never starts probe helpers.
 func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput) (script.Plan, measureReads, error) {
+	return s.runScriptAs(ctx, src, req, nodes, ms, place, false)
+}
+
+// runScriptAs is runScript; mayStart: a request's run, which may start probe
+// helpers (probehelpers.go).
+func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput, mayStart bool) (script.Plan, measureReads, error) {
 	reads := &readLog{}
-	pl, err := script.Run(withProbeScope(ctx, src), src, req, runHost{nodes: nodes, shared: s.scriptHost, measures: ms, reads: reads, place: place}, s.opts.Scripts.Limits)
+	h := runHost{nodes: nodes, shared: s.scriptHost, place: place, s: s, mayStart: mayStart, profile: req.Profile, measures: ms, reads: reads}
+	pl, err := script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
 	return pl, reads.take(), err
 }
 
@@ -1649,7 +1671,7 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, reads, err := s.runScript(ctx, ef.src, ef.req, ef.nodes, ef.measures, ef.place)
+		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, ef.place, true)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}

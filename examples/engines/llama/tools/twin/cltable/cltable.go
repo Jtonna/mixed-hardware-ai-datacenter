@@ -4,21 +4,19 @@
 //
 // No list of keys is kept here. The keys a table holds are the table's own
 // (the script file's CL = {...}), and the keys a table must hold are the
-// cluster settings (keys of GET /api/config/settings) read off a value
-// named cl (_opt(cl, "<key>", ...), cl.get("<key>"), _dict(cl).get("<key>"),
-// cl["<key>"], a key bound by a comprehension over a list of strings
-// included) by the script and by the library code it reaches: the
-// library's top-level statements, the functions the script loads, and the
-// library functions those name, to the end (ScriptKeys). A key added to
+// cluster settings (keys of GET /api/config/settings) read off that table
+// by the script and by the library code it reaches: the library's
+// top-level statements, the functions the script loads, and the library
+// functions those name, to the end (scriptKeys, scan.go). A key added to
 // the library on a path the script reaches is then either in the script's
-// table or refused, never dropped.
+// table or refused, never dropped; a use of the table the scan does not
+// know is refused too.
 package cltable
 
 import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"sort"
 	"strings"
 
 	"go.starlark.net/syntax"
@@ -125,181 +123,10 @@ func value(e syntax.Expr) (any, bool) {
 	return nil, false
 }
 
-// reads is what a piece of Starlark reads off a value named cl, and the
-// names it uses (any of which may be a function it calls).
-type reads struct {
-	keys  map[string]bool
-	names map[string]bool
-	bad   []string
-}
-
-func newReads() *reads { return &reads{keys: map[string]bool{}, names: map[string]bool{}} }
-
-// scan adds n's cl reads and names to r. A key bound by a comprehension
-// over a list of strings (for k in ["a", "b"]) names each string.
-func (r *reads) scan(n syntax.Node, bound map[string][]string) {
-	syntax.Walk(n, func(n syntax.Node) bool {
-		switch x := n.(type) {
-		case *syntax.Comprehension:
-			inner := map[string][]string{}
-			for k, v := range bound {
-				inner[k] = v
-			}
-			for _, c := range x.Clauses {
-				fc, ok := c.(*syntax.ForClause)
-				if !ok {
-					r.scan(c, inner)
-					continue
-				}
-				r.scan(fc.X, inner)
-				id, ok := fc.Vars.(*syntax.Ident)
-				l, ok2 := fc.X.(*syntax.ListExpr)
-				if !ok || !ok2 {
-					continue
-				}
-				var ss []string
-				all := true
-				for _, e := range l.List {
-					s, ok := stringLit(e)
-					all = all && ok
-					ss = append(ss, s)
-				}
-				if all {
-					inner[id.Name] = ss
-				}
-			}
-			r.scan(x.Body, inner)
-			return false
-		case *syntax.CallExpr:
-			var arg syntax.Expr
-			switch fn := x.Fn.(type) {
-			case *syntax.Ident:
-				if fn.Name == "_opt" && len(x.Args) >= 2 && isCL(x.Args[0]) {
-					arg = x.Args[1]
-				}
-			case *syntax.DotExpr:
-				if fn.Name.Name == "get" && len(x.Args) >= 1 && isCL(fn.X) {
-					arg = x.Args[0]
-				}
-			}
-			if arg != nil {
-				r.name(arg, bound, x)
-			}
-		case *syntax.IndexExpr:
-			if isCL(x.X) {
-				r.name(x.Y, bound, x)
-			}
-		case *syntax.Ident:
-			// a call, or a function passed by name (sorted(xs, key = f))
-			r.names[x.Name] = true
-		}
-		return true
-	})
-}
-
-func (r *reads) name(e syntax.Expr, bound map[string][]string, at syntax.Node) {
-	if s, ok := stringLit(e); ok {
-		r.keys[s] = true
-		return
-	}
-	if id, ok := e.(*syntax.Ident); ok {
-		if ss, ok := bound[id.Name]; ok {
-			for _, s := range ss {
-				r.keys[s] = true
-			}
-			return
-		}
-	}
-	start, _ := at.Span()
-	r.bad = append(r.bad, fmt.Sprintf("line %d", start.Line))
-}
-
-// isCL: e is the value cl, or _dict(cl).
-func isCL(e syntax.Expr) bool {
-	switch x := e.(type) {
-	case *syntax.Ident:
-		return x.Name == "cl"
-	case *syntax.CallExpr:
-		if fn, ok := x.Fn.(*syntax.Ident); ok && fn.Name == "_dict" && len(x.Args) == 1 {
-			return isCL(x.Args[0])
-		}
-	}
-	return false
-}
-
-// ScriptKeys is every key read off a value named cl by the script src and
-// by the llama library's code the script reaches: the library's top-level
-// statements, the functions the script loads from LibraryModule, and every
-// library function those name, to the end. Sorted. It fails on a read
-// whose key it cannot name (a computed key), so a key cannot be missed by
-// being spelled another way.
-func ScriptKeys(src, lib string) ([]string, error) {
-	lf, err := parse("llama.star", lib)
-	if err != nil {
-		return nil, fmt.Errorf("the library does not parse: %v", err)
-	}
-	sf, err := parse("script.star", src)
-	if err != nil {
-		return nil, fmt.Errorf("the profile script does not parse: %v", err)
-	}
-	all := newReads()
-	defs := map[string]*reads{}
-	for _, st := range lf.Stmts {
-		if d, ok := st.(*syntax.DefStmt); ok {
-			r := newReads()
-			for _, b := range d.Body {
-				r.scan(b, map[string][]string{})
-			}
-			defs[d.Name.Name] = r
-			continue
-		}
-		all.scan(st, map[string][]string{}) // runs at load
-	}
-	var todo []string
-	for k := range all.names {
-		todo = append(todo, k)
-	}
-	for _, st := range sf.Stmts {
-		if ld, ok := st.(*syntax.LoadStmt); ok && ld.ModuleName() == LibraryModule {
-			for _, id := range ld.From {
-				todo = append(todo, id.Name)
-			}
-			continue
-		}
-		all.scan(st, map[string][]string{})
-	}
-	seen := map[string]bool{}
-	for len(todo) > 0 {
-		n := todo[len(todo)-1]
-		todo = todo[:len(todo)-1]
-		r, ok := defs[n]
-		if !ok || seen[n] {
-			continue
-		}
-		seen[n] = true
-		for k := range r.keys {
-			all.keys[k] = true
-		}
-		all.bad = append(all.bad, r.bad...)
-		for c := range r.names {
-			todo = append(todo, c)
-		}
-	}
-	if len(all.bad) > 0 {
-		return nil, fmt.Errorf("the profile script or the llama library code it reaches reads cl with a key that is not a string literal (%s): the twin tool cannot tell which cluster settings it uses", strings.Join(all.bad, ", "))
-	}
-	out := make([]string, 0, len(all.keys))
-	for k := range all.keys {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // Expected is the keys src's CL table must hold: the cl keys it and the
-// library code it reaches read (ScriptKeys) that are cluster settings.
+// library code it reaches read (scriptKeys) that are cluster settings.
 func Expected(src, lib string, settings map[string]any) ([]string, error) {
-	keys, err := ScriptKeys(src, lib)
+	keys, err := scriptKeys(src, lib)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +142,7 @@ func Expected(src, lib string, settings map[string]any) ([]string, error) {
 // check refuses a table that holds a key nothing reads or the settings do
 // not have, or lacks a cluster setting that is read.
 func check(src string, table []Entry, lib string, settings map[string]any) error {
-	keys, err := ScriptKeys(src, lib)
+	keys, err := scriptKeys(src, lib)
 	if err != nil {
 		return err
 	}

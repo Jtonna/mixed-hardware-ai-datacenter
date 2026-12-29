@@ -40,6 +40,11 @@ Each script has its CL table set to the settings in force
   strings. "The library code it reaches" means the library's top-level
   statements, the functions the script loads, and every library function
   those name, to the end. A computed key is refused.
+- Any other use of the table is refused too, naming the line, because a
+  read there would not be seen: another name for it (`c = dict(cl)`,
+  `g = cl.get`), a loop over it, a write, a keyword argument, a function
+  that takes it as a parameter not named `cl`, or code of a second `.star`
+  module. Write new library code with `cl` passed on by position as `cl`.
 - The library read is the one the tool is built with
   (`examples/engines/llama/lib/llama.star` at the tool's commit). The
   pinned build's own copy cannot be read over the tool's routes:

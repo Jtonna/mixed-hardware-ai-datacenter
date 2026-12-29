@@ -1,10 +1,10 @@
 {
- "source": "the 29 Dec 2026 configuration export (revision 1393): every kind llama profile, by model file; profile and machine names left out",
+ "source": "the 29 Dec 2026 configuration export (revision 1393): every kind llama profile, by model file; profile, machine and model file names left out (model-NN ids, shard layout kept)",
  "models": [
   {
-   "model": "Inkling-2-Mini-UD-IQ3_XXS.gguf",
+   "model": "model-01.gguf",
    "files": {
-    "Inkling-2-Mini-UD-IQ3_XXS.gguf": 12884914233
+    "model-01.gguf": 12884914233
    },
    "sizes": "synthetic (no recorded size)",
    "profiles": [
@@ -27,9 +27,9 @@
    ]
   },
   {
-   "model": "Inkling-2-Mini-UD-IQ4_XS.gguf",
+   "model": "model-02.gguf",
    "files": {
-    "Inkling-2-Mini-UD-IQ4_XS.gguf": 15733756512
+    "model-02.gguf": 15733756512
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -48,9 +48,9 @@
    ]
   },
   {
-   "model": "Qwen3-Coder-Next-UD-IQ4_XS.gguf",
+   "model": "model-03.gguf",
    "files": {
-    "Qwen3-Coder-Next-UD-IQ4_XS.gguf": 38429272064
+    "model-03.gguf": 38429272064
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -85,9 +85,9 @@
    ]
   },
   {
-   "model": "Qwen3.5-122B-A10B-UD-IQ3_S.gguf",
+   "model": "model-04.gguf",
    "files": {
-    "Qwen3.5-122B-A10B-UD-IQ3_S.gguf": 46556959936
+    "model-04.gguf": 46556959936
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -114,9 +114,9 @@
    ]
   },
   {
-   "model": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+   "model": "model-05.gguf",
    "files": {
-    "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf": 17730509792
+    "model-05.gguf": 17730509792
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -171,9 +171,9 @@
    ]
   },
   {
-   "model": "Qwen3.8-27B-Q4_K_M.gguf",
+   "model": "model-06.gguf",
    "files": {
-    "Qwen3.8-27B-Q4_K_M.gguf": 17442399968
+    "model-06.gguf": 17442399968
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -232,10 +232,10 @@
    ]
   },
   {
-   "model": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "model": "model-07-00001-of-00002.gguf",
    "files": {
-    "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": 20000000000,
-    "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": 16239364384
+    "model-07-00001-of-00002.gguf": 20000000000,
+    "model-07-00002-of-00002.gguf": 16239364384
    },
    "sizes": "recorded total, synthetic split over the 2 shards",
    "profiles": [
@@ -266,9 +266,9 @@
    ]
   },
   {
-   "model": "gemma-4-12b-it-Q4_K_M.gguf",
+   "model": "model-08.gguf",
    "files": {
-    "gemma-4-12b-it-Q4_K_M.gguf": 7121861440
+    "model-08.gguf": 7121861440
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -319,9 +319,9 @@
    ]
   },
   {
-   "model": "gemma-4-26B-A4B-it-UD-IQ3_S.gguf",
+   "model": "model-09.gguf",
    "files": {
-    "gemma-4-26B-A4B-it-UD-IQ3_S.gguf": 11289671136
+    "model-09.gguf": 11289671136
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -352,9 +352,9 @@
    ]
   },
   {
-   "model": "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+   "model": "model-10.gguf",
    "files": {
-    "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf": 14249047104
+    "model-10.gguf": 14249047104
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -385,9 +385,9 @@
    ]
   },
   {
-   "model": "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf",
+   "model": "model-11.gguf",
    "files": {
-    "gemma-4-31B-it-qat-UD-Q4_K_XL.gguf": 17287670048
+    "model-11.gguf": 17287670048
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [
@@ -418,9 +418,9 @@
    ]
   },
   {
-   "model": "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+   "model": "model-12.gguf",
    "files": {
-    "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf": 668788096
+    "model-12.gguf": 668788096
    },
    "sizes": "recorded (/api/needs model_bytes)",
    "profiles": [

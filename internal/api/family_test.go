@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
 )
 
 func TestFamilyRouteAllowLists(t *testing.T) {
@@ -82,6 +85,24 @@ func TestImagesTimedOut(t *testing.T) {
 	} {
 		if got := imagesTimedOut(c.ictx, c.req, c.readCut); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A timed-out images request whose answer had not started gets the 504
+// from handleV1: its row records that 504, not the proxy's 499; one whose
+// answer had started keeps the status sent.
+func TestImagesEndTimeoutRecordsWhatTheClientGot(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		status, want int
+	}{
+		{"nothing sent: the 504", statusClientClosed, http.StatusGatewayTimeout},
+		{"the answer had started", http.StatusOK, http.StatusOK},
+	} {
+		e := imagesEnd(resultEnd(proxy.Result{Status: c.status}), proxy.Result{Status: c.status}, nil, true, time.Second)
+		if e.HTTPStatus != c.want || e.Status != usage.StatusFailed || e.Reason != "timeout" {
+			t.Errorf("%s: http_status %d, %s/%s; want %d, failed/timeout", c.name, e.HTTPStatus, e.Status, e.Reason, c.want)
 		}
 	}
 }

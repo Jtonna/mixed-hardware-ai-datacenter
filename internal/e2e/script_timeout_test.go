@@ -133,8 +133,9 @@ func TestImagesEditTimeoutWhileUploadingIs504(t *testing.T) {
 	sent := dripUpload(conn, rest, 30, 100*time.Millisecond)
 	wantAnswerThenClosed(t, conn, br, sent, nil, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout")
 	row := requestRow(t, c, "toy-img", "/v1/images/edits")
-	if row["status"] != "failed" || row["reason"] != "timeout" {
-		t.Fatalf("the row is %v / %v, want failed / timeout: %v", row["status"], row["reason"], row)
+	// the row says what the client got: the 504, classified failed/timeout
+	if row["status"] != "failed" || row["reason"] != "timeout" || row["http_status"] != float64(http.StatusGatewayTimeout) {
+		t.Fatalf("the row is %v / %v / http_status %v, want failed / timeout / 504: %v", row["status"], row["reason"], row["http_status"], row)
 	}
 }
 
@@ -171,4 +172,8 @@ func TestImagesEditQueueTimeoutWhileUploadingIs503(t *testing.T) {
 	conn, br := heldUpload(t, c, "/v1/images/edits", ctype, head, rest)
 	wantAnswerThenClosed(t, conn, br, nil, rest, http.StatusServiceUnavailable, "queue_timeout")
 	<-busy
+	// the row says what the client got: the queue's 503
+	if row := requestRow(t, c, "toy-img", "/v1/images/edits"); row["http_status"] != float64(http.StatusServiceUnavailable) {
+		t.Fatalf("the row's http_status is %v, want 503: %v", row["http_status"], row)
+	}
 }

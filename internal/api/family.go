@@ -122,6 +122,9 @@ func imagesEnd(e usage.End, res proxy.Result, c *imageCounter, timedOut bool, to
 	e.DecodeMS = float64(took.Milliseconds()) // the seconds the images took
 	if timedOut {
 		e.Status, e.Reason, e.Message = usage.StatusFailed, "timeout", "it ran longer than images_request_timeout"
+		if res.Status == statusClientClosed { // nothing was sent: handleV1 answers the 504, and the row says so
+			e.HTTPStatus = http.StatusGatewayTimeout
+		}
 	}
 	return e
 }

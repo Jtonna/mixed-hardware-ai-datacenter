@@ -594,6 +594,9 @@ type schedCore struct {
 	engines interface {
 		Get(enginestore.Ref) (enginestore.Package, bool)
 	}
+	// local runs script roles on the scheduler's own machine
+	// (Options.Local); nil: none may run there.
+	local *LocalLaunch
 }
 
 func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {

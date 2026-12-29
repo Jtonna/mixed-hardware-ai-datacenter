@@ -460,6 +460,10 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	log.Info("engine store", "dir", engDir, "packages", len(engines.List()), "skipped", len(engines.Problems()))
 	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
 	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
+	warnWithoutNoNewPrivs(log)
+	if pl != nil { // script roles on the scheduler's machine come with agents only
+		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, "local-launch"), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log)
+	}
 	sched, err = scheduler.New(cfg, so)
 	if err == nil {
 		schedAt.Store(sched)
@@ -505,6 +509,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		ao.Pool = pl
 		ao.System.Programs = pl.ReleaseStatus
 	}
+	ao.System.LocalLaunches = func() any { return so.Local.Status() } // read only; nil (no agents) reports off
 	ao.Logs = logRelay
 	ao.Usage = usageStore // the availability sampler records into it
 	if dbStore != nil {

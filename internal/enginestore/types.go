@@ -64,6 +64,10 @@ type Store interface {
 	Open(ref Ref, platform, path string) (io.ReadCloser, File, error)
 	// ToolPath returns the on-disk path of a verified tool, for the scheduler to run.
 	ToolPath(ref Ref, platform, name string) (string, error)
+	// ProgramPath returns the on-disk path of a verified program file for
+	// platform and its platform folder, for the scheduler to run on its own
+	// machine (a script role there): nothing is fetched or copied.
+	ProgramPath(ref Ref, platform, path string) (file, dir string, err error)
 }
 
 // Problem is a package (or part of the store) that was skipped, with why.

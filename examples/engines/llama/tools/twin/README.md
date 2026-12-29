@@ -13,7 +13,10 @@ After the swap, `P` runs the twin's body and the old body stays as
 - The API key comes from `$POTLUCK_API_KEY` or `--key-file`.
 - It is not part of the scheduler or the agent: neither binary links it.
 
-Build it with `go build ./examples/engines/llama/tools/twin`.
+Build it in a clean clone with
+`go build -ldflags "-X main.Commit=$(git rev-parse HEAD)" ./examples/engines/llama/tools/twin`.
+`test` and `swap --model-test` refuse a tool that does not know its commit,
+or that is of another commit than the scheduler runs ("The commit", below).
 
 ## What a twin is
 
@@ -250,7 +253,7 @@ therefore needs the library's learned needs (R5) or the profile named in
 
 | | `swap --model-test F` | `swap --record F` |
 |---|---|---|
-| Live proof | one passed `twin test` per model file and llama build | six proofs per profile ("The proof", below) |
+| Live proof | one passed `twin test` per model file, llama build and platform | six proofs per profile ("The proof", below) |
 | For | one-node twins | any twin |
 | Checked for every profile, without a load | everything in "What is checked without a load" | the plans, the settings table and the library |
 
@@ -261,8 +264,8 @@ therefore needs the library's learned needs (R5) or the profile named in
 `twin test P --file F --apply` tests the model file of `P` on the llama
 build `P--script` pins:
 
-1. It makes every check that needs no load (next section). One that fails
-   stops it here.
+1. It checks that the scheduler runs the tool's commit, and makes every
+   check that needs no load (next section). One that fails stops it here.
 2. It refuses when something is loaded on the twin's node, or when
    anything is queued. It never evicts and does not wait for the node: run
    it again when the node is free.
@@ -272,7 +275,7 @@ build `P--script` pins:
 4. The answer must end with `finish_reason` `stop`, name the word the
    message asks for, have at least 3 words, and not repeat one word for
    more than half of its length.
-5. It unloads its own instance.
+5. It unloads its own instance ("Nothing stays loaded", below).
 6. In the scheduler's event history (`GET /api/history`) the load must
    have finished `ready` on the nodes of the plan and have been unloaded
    by this test, ending normally, with no warning or error event for that
@@ -290,15 +293,23 @@ prints it, and it only checks what step 4 says.
 | `twin`, `at`, `revision` | the profile loaded, when, and the configuration revision |
 | `model` | `file`, `size_bytes`, `modified_ms` |
 | `build`, `programs` | the llama build, and its programs' digest per platform |
+| `platform` | the platform of the node it ran on |
 | `library_sha256` | the library of the tool, which is the build's |
 | `twin_sha256` | the twin's body |
 | `nodes`, `instance` | where the plan put it, and the instance loaded |
 | `answer` | `content`, `finish_reason`, `completion_tokens`, `decode_tok_per_s` |
 | `pass`, `why` | the verdict, and every reason it did not pass |
 
-`swap --model-test F` uses the newest line of a profile's model file and
-build. The line must have passed. It stops counting when the build, its
-programs, the library, or the model file changes: test again then.
+`swap --model-test F` uses the newest line of a profile's model file,
+build and platform. The line must have passed. It stops counting when the
+build, its programs, the library, or the model file changes: test again
+then.
+
+- **Another platform is refused.** The build has other programs there, and
+  the test did not run them. Test one profile of the model per platform.
+- **Another node of the same platform is a warning.** The swap prints the
+  tested node and platform for each profile, and a `WARNING` line for one
+  planned on another node: its first load is the first there.
 
 ### What is checked without a load
 
@@ -318,21 +329,44 @@ profile of the call, tested or not. No flag skips a check, and
 - **The swap's own gates**: split twins, static needs, nothing loaded or
   queued.
 
+### Nothing stays loaded
+
+However a test ends once its load request was sent, it makes sure that
+the twin is neither loaded nor queued: a load that never gets ready or
+still waits in the queue, a lost answer, a request that fails, a status
+that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
+- It withdraws a queued load, unloads a ready instance, and stops a
+  loading one with `force`, because the scheduler refuses that without it.
+- It repeats this, and reads the status until the twin is gone.
+- It does not cut another client: it waits while requests other than its
+  own use or wait for the twin.
+- When it cannot confirm within 5 minutes, it says so, and gives the call
+  to unload the twin by hand.
+- A second interrupt ends the tool at once, and may leave the twin loaded.
+
+### The commit
+
+`GET /api/about` gives the scheduler's version. The release build
+(`deploy/scripts/release/build.sh`) ends it with the commit, as
+`git describe` does. `test` and `swap --model-test` hold it against the
+tool's commit and refuse a mismatch, naming both. They also refuse when
+either is not known: a scheduler version without a commit (`dev`, a
+version number, `-dirty`), or a tool built from a changed tree. After a
+scheduler release, build the tool again from its commit.
+
 ### What a model test does not show
 
 - **Go's command line is worked out, not read.** The plan of a
   `kind: llama` profile has no command line, so the tool renders it with
   the scheduler's own function, as of the tool's commit. A test holds that
-  to the scheduler's host launch through the agent's launch code. Build
-  the tool from the commit the scheduler runs.
+  to the scheduler's host launch through the agent's launch code.
 - **The model file is known by size and modification time**, as the
   scheduler's catalog gives them. No route gives a hash of its content.
 - **An untested profile is not loaded before its swap.** Its memory peak
   at its own context size, its answers and its speed are not measured. The
   six proofs measure tokens and memory for each profile.
-- **The node is the tested profile's.** A profile of the same model on
-  another node, or on another platform of the build, is taken on the same
-  test.
+- **The node is the tested profile's.** A profile on another node of the
+  same platform is taken on the same test, with a warning.
 - **Split twins are not covered**: use the six proofs.
 
 ## The proof
@@ -475,7 +509,7 @@ Up to 8 profiles in a call, all one-node.
 ```sh
 twin make --profiles $P --build $B > make-dry.json            # look at it
 twin make --profiles $P --build $B --apply > make.json
-twin test alpha --file tests.jsonl --apply                    # one profile per model file; must exit 0
+twin test alpha --file tests.jsonl --apply                    # one profile per model file and platform; must exit 0
 twin swap --profiles $P --model-test tests.jsonl              # dry run: every check, every profile
 twin swap --profiles $P --model-test tests.jsonl --apply
 twin plan --profiles $P                                       # the drift check
@@ -575,7 +609,9 @@ twin unswap --profiles $p --apply
 `modeltest_test.go` and `launch_test.go` cover the model test: every way a
 test fails, is refused or stops counting, the checks of an untested
 profile, and Go's rendered command line against the scheduler's host
-launch through the agent's launch code.
+launch through the agent's launch code. `cleanup_test.go` and
+`interrupt_unix_test.go` cover every way out of a test after its load
+request, and `version_test.go` the commit and the platform.
 
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh and bash (with the system's awk),

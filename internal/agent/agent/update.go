@@ -51,10 +51,21 @@ type SelfUpdater struct {
 	// IdleTimeout ends the release read or the download when nothing has
 	// arrived for this long: from each request until its headers, and
 	// between any two reads of the body. Default 60 s. The HTTP client's
-	// own timeout stays the outer cap. The update runs before the
-	// heartbeats start, so a stalled one holds them for at most this long.
+	// own timeout stays the outer cap.
 	IdleTimeout time.Duration
+	// WhenIdle runs f while no launch exists and none can start, and
+	// reports whether it ran f (launch.Manager.WhenIdle). The install and
+	// the restart run inside it, so a launch that arrives meanwhile waits
+	// and then meets the new agent; a model is never stopped for an update.
+	// Nil: the Busy check alone.
+	WhenIdle func(f func()) bool
+	// IdleEvery is how often a re-fetched, checked binary looks again for
+	// an idle node while a launch exists; default 5 s.
+	IdleEvery time.Duration
 }
+
+// errLaunchExists: the binary is ready, but a launch exists.
+var errLaunchExists = errors.New("a launch exists; the update waits for it to end")
 
 // idleReader resets the idle timer on every read that returns bytes, and
 // counts them for the stall message.
@@ -102,15 +113,19 @@ func (u SelfUpdater) attemptPath() string {
 }
 
 // Update implements Updater.
+// A launch at install time ends it: the registration is tried again and
+// asks again.
 func (u SelfUpdater) Update(ctx context.Context, required string) error {
-	return u.update(ctx, required, "")
+	return u.update(ctx, required, "", false)
 }
 
 // Refetch implements Refetcher: when the running binary's sha256 is not
 // want (the agent binary Potluck serves for this release, from the
 // registration answer), it installs the served one as Update does, under
 // the same once-per-(release, sha256) attempt file. The served sha256 must
-// be want; nothing is fetched otherwise.
+// be want; nothing is fetched otherwise. It runs beside the heartbeats: a
+// checked binary waits for an idle node (no launch) before it is installed
+// and started, looking every IdleEvery, until ctx ends.
 func (u SelfUpdater) Refetch(ctx context.Context, release, want string) error {
 	f, err := os.Open(u.Exe)
 	if err != nil {
@@ -125,10 +140,10 @@ func (u SelfUpdater) Refetch(ctx context.Context, release, want string) error {
 	if strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want) {
 		return nil
 	}
-	return u.update(ctx, release, want)
+	return u.update(ctx, release, want, true)
 }
 
-func (u SelfUpdater) update(ctx context.Context, required, wantSHA string) error {
+func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait bool) error {
 	idle := u.IdleTimeout
 	if idle <= 0 {
 		idle = 60 * time.Second
@@ -219,23 +234,54 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string) error
 			return fmt.Errorf("the agent binary of release %s reports release %q (%v); not installed", info.Release, got, err)
 		}
 	}
-	if u.Busy != nil && u.Busy() {
-		os.Remove(part)
-		os.Remove(u.attemptPath()) // nothing was tried; update after the launch
-		return errors.New("a launch exists; the update waits for it to end")
+	// Only the complete, checked file is ever renamed and started.
+	install := func() error {
+		if u.Busy != nil && u.Busy() {
+			return errLaunchExists
+		}
+		if err := os.Rename(part, u.Exe); err != nil {
+			os.Remove(part)
+			os.Remove(u.attemptPath())
+			return fmt.Errorf("install: %w", err)
+		}
+		if u.Logger != nil {
+			u.Logger.Info("agent binary replaced; restarting", "release", info.Release, "sha256", bin.SHA256)
+		}
+		if u.Restart == nil {
+			return nil
+		}
+		return u.Restart(u.Exe)
 	}
-	if err := os.Rename(part, u.Exe); err != nil {
-		os.Remove(part)
-		os.Remove(u.attemptPath())
-		return fmt.Errorf("install: %w", err)
+	every := u.IdleEvery
+	if every <= 0 {
+		every = 5 * time.Second
 	}
-	if u.Logger != nil {
-		u.Logger.Info("agent binary replaced; restarting", "release", info.Release, "sha256", bin.SHA256)
+	said := false
+	for {
+		err := errLaunchExists
+		if u.WhenIdle == nil {
+			err = install()
+		} else {
+			u.WhenIdle(func() { err = install() })
+		}
+		if !errors.Is(err, errLaunchExists) {
+			return err
+		}
+		if !wait {
+			os.Remove(part)
+			os.Remove(u.attemptPath()) // nothing was tried; update after the launch
+			return err
+		}
+		if !said && u.Logger != nil {
+			said = true
+			u.Logger.Info("agent binary downloaded and checked; the restart waits for the launch to end", "release", info.Release, "sha256", bin.SHA256)
+		}
+		if !sleep(ctx, every) {
+			os.Remove(part)
+			os.Remove(u.attemptPath()) // nothing was tried
+			return fmt.Errorf("%w; stopped waiting: %v", err, ctx.Err())
+		}
 	}
-	if u.Restart == nil {
-		return nil
-	}
-	return u.Restart(u.Exe)
 }
 
 // DockerUpdater exits with code 75: a container cannot durably replace its

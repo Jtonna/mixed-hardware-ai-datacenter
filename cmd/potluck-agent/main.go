@@ -371,7 +371,8 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	var a *agent.Agent
 	var upd agent.Updater = agent.SelfUpdater{Base: base, HTTP: &http.Client{Timeout: 10 * time.Minute}, Exe: exe, Restart: restartExec,
 		Version: agent.ExecVersion, AttemptPath: filepath.Join(opt.StateDir, "update-attempt"), Logger: log,
-		Busy: func() bool { return a != nil && a.Launch.Busy() }}
+		Busy:     func() bool { return a != nil && a.Launch.Busy() },
+		WhenIdle: func(f func()) bool { return a != nil && a.Launch.WhenIdle(f) }}
 	if opt.Install == agentproto.InstallDocker {
 		upd = agent.DockerUpdater{Exit: os.Exit}
 	}

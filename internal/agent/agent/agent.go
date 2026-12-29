@@ -326,9 +326,10 @@ type Agent struct {
 	recoverOnce   sync.Once
 	localBound    bool // Run's goroutine only
 	nodeBound     bool
-	updateSkipped bool
-	leftoversDone bool   // Run's goroutine only
-	regWhy        string // why the next registration is sent (log only; Run's goroutine)
+	updMu         sync.Mutex // held by the one agent update (Update or Refetch) that runs
+	updateSkipped bool       // under updMu
+	leftoversDone bool       // Run's goroutine only
+	regWhy        string     // why the next registration is sent (log only; Run's goroutine)
 	// regSent and regRecv bracket the last registration on the agent's
 	// clock (Run's goroutine): its answer's server time anchors the log
 	// lines' time (CR-10).
@@ -1112,6 +1113,11 @@ func (a *Agent) refused(ctx context.Context, ans agentproto.RegisterAnswer) {
 			a.log.Info("update waits for the launch to end", "required", ans.RequiredRelease)
 			return
 		}
+		if !a.updMu.TryLock() {
+			a.log.Info("update waits for the running agent re-fetch to end", "required", ans.RequiredRelease)
+			return
+		}
+		defer a.updMu.Unlock()
 		err := a.deps.Updater.Update(ctx, ans.RequiredRelease)
 		if errors.Is(err, ErrUpdateNotRepeated) {
 			if a.updateSkipped {
@@ -1154,14 +1160,18 @@ func (a *Agent) accepted(ctx context.Context, ans agentproto.RegisterAnswer) {
 			a.log.Warn("stop_launch", "launch_id", *ans.StopLaunch, "err", err)
 		}
 	}
-	a.refetch(ctx, ans)
 	a.startPipeline(ctx, ans)
+	a.refetch(ctx, ans)
 }
 
 // refetch installs the agent binary Potluck serves for this release when it
-// is another build than the running one (5.4): only while no launch exists,
-// once per (release, sha256) (the updater's attempt file), and a failure
-// leaves the agent running as it is.
+// is another build than the running one (5.4): once per (release, sha256)
+// (the updater's attempt file), and a failure leaves the agent running as it
+// is. It runs in its own goroutine beside the heartbeats, so a slow or
+// stalled download never shows the node lost (#71). The updater installs
+// and restarts only a complete, checked binary, and only while no launch
+// exists. One agent update at a time: a registration while one runs starts
+// none.
 func (a *Agent) refetch(ctx context.Context, ans agentproto.RegisterAnswer) {
 	r, ok := a.deps.Updater.(Refetcher)
 	if !ok || ans.AgentSHA256 == "" {
@@ -1171,16 +1181,23 @@ func (a *Agent) refetch(ctx context.Context, ans agentproto.RegisterAnswer) {
 		a.log.Info("agent re-fetch waits for the launch to end", "sha256", ans.AgentSHA256)
 		return
 	}
-	err := r.Refetch(ctx, ans.Release, ans.AgentSHA256)
-	if errors.Is(err, ErrUpdateNotRepeated) {
-		if a.updateSkipped {
-			return
+	if !a.updMu.TryLock() {
+		a.log.Debug("agent re-fetch: an agent update already runs", "sha256", ans.AgentSHA256)
+		return
+	}
+	go func() {
+		defer a.updMu.Unlock()
+		err := r.Refetch(ctx, ans.Release, ans.AgentSHA256)
+		if errors.Is(err, ErrUpdateNotRepeated) {
+			if a.updateSkipped {
+				return
+			}
+			a.updateSkipped = true
 		}
-		a.updateSkipped = true
-	}
-	if err != nil {
-		a.log.Warn("agent re-fetch of this release failed; running on", "sha256", ans.AgentSHA256, "err", err)
-	}
+		if err != nil {
+			a.log.Warn("agent re-fetch of this release failed; running on", "sha256", ans.AgentSHA256, "err", err)
+		}
+	}()
 }
 
 func isRefusal(s string) bool {

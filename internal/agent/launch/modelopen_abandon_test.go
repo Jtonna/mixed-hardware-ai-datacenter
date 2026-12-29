@@ -74,3 +74,27 @@ func TestOldOpenIsNotJoined(t *testing.T) {
 		t.Fatalf("%d opens", n)
 	}
 }
+
+// A finished open is let go at once: the next check, inside the limit,
+// opens the file again and is answered by that open (a finished open is
+// never joined, and its result is never reused).
+func TestFinishedOpenIsNotReused(t *testing.T) {
+	s := newSlowOpens()
+	e := slowEnv(t, s)
+	e.cfg.ModelOpenLimit = time.Second
+	e.m = e.newManager()
+	p := filepath.Join(e.cfg.ModelDir, "m.gguf")
+	for i := range 2 {
+		t0 := time.Now()
+		if ref := e.m.checkModelFiles(context.Background(), time.Now(), []string{"m.gguf"}, []string{p}); ref != nil {
+			t.Fatalf("check %d: %+v", i+1, ref)
+		}
+		if d := time.Since(t0); d > 300*time.Millisecond {
+			t.Fatalf("check %d answered after %v", i+1, d)
+		}
+		time.Sleep(20 * time.Millisecond) // the finished open has let go
+	}
+	if n := s.count("m.gguf"); n != 2 {
+		t.Fatalf("%d opens, want one per check", n)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,5 +139,24 @@ func TestReadErrors(t *testing.T) {
 	}
 	if _, err := Read(context.Background(), hang, "x", nil, nil, 20*time.Millisecond); err == nil {
 		t.Fatal("want timeout")
+	}
+}
+
+// A read that runs out of time says so in plain words (for programs_error),
+// not only "context deadline exceeded".
+func TestReadNamesTheTimeout(t *testing.T) {
+	hang := func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	_, err := Read(context.Background(), hang, "/p/llama-server", nil, nil, 50*time.Millisecond)
+	if !errors.Is(err, ErrDevicesTimeout) || !strings.Contains(err.Error(), "/p/llama-server --list-devices did not finish in 50ms") {
+		t.Fatalf("err %v", err)
+	}
+	// A cancelled caller is not a timeout of the read.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Read(ctx, hang, "x", nil, nil, time.Second); errors.Is(err, ErrDevicesTimeout) {
+		t.Fatalf("a cancellation reported as a timeout: %v", err)
 	}
 }

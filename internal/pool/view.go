@@ -446,8 +446,12 @@ type NodeFacts struct {
 	Platform      string  `json:"platform,omitempty"`
 	ProgramsReady bool    `json:"programs_ready"`
 	ProgramsError *string `json:"programs_error"`
-	ModelSource   any     `json:"model_source,omitempty"`
-	Paused        bool    `json:"paused"`
+	// ProgramsStatus is the agent's programs_status: what its program
+	// pipeline is doing (a download with bytes and attempt, the device
+	// read). Additive; absent when nothing runs or the agent is older.
+	ProgramsStatus string `json:"programs_status,omitempty"`
+	ModelSource    any    `json:"model_source,omitempty"`
+	Paused         bool   `json:"paused"`
 	// UnpausePending: the operator unpaused the node, but no heartbeat or
 	// registration answer has told its agent yet, so the node still takes no
 	// new load (unplaced paused, with a message). Additive; absent when false.
@@ -608,6 +612,7 @@ func (p *Pool) Facts() []NodeFacts {
 		}
 		if hb := a.hb; hb != nil {
 			f.ProgramsReady, f.ProgramsError, f.Role, f.LaunchID = hb.ProgramsReady, hb.ProgramsError, hb.Role, hb.LaunchID
+			f.ProgramsStatus = hb.ProgramsStatus
 			f.ModelSource, f.Devices = FeedModelSource{hb.ModelSource, a.reg.ModelSource.Target}, hb.Devices
 			m := hb.MemAvailableMiB
 			f.MemAvailMiB = &m

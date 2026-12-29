@@ -8,6 +8,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next scheduler release
 
+- **Engine build digests and tags** (feat/engine-build-tags): every build has a content digest (`enginestore.BuildDigest`, the form shared with the script-roles branch: names, runtime, image and every file) and each platform one (`PlatformDigest`), shown by `GET /api/engines` and `engine list`, and recorded in the audit entry of every import, merge, removal and activation, so a build removed and imported again under its name with other bytes is visible there. Builds carry tags and a one-line note (`PATCH /api/engines/{engine}/{build}`, `engine tag <engine>/<build> +stable -old`, `GET /api/engines?tag=`, `engine list --tag`), kept in `<store>/.labels/`; they are labels for people, and nothing resolves a build from a tag. `GET /api/engines/{engine}/{build}` (`engine show`) gives one build's files, digests, labels and the profiles that pin it. The route table is [Engine builds API](engine-packages.md#engine-builds-api). The store stays readable by the previous scheduler (it skips `.labels`). No agent, wire, plan or launch change.
 - **First token is the first generated text** (feat/proxy-usage-mapping, issue #31): the request log's `first_token_at` is now when a stream's first data event carrying generated text arrived (content, reasoning, a tool call, a refusal, audio or an image, in the shapes [script profiles](script-profiles.md#first-token) lists), not its first byte. A comment keep-alive, a role-only or progress event no longer counts. What changes in stored and shown figures, for every profile kind, from v119.5 on (see the release record for the switch time):
   - On a prompt read for longer than about 30 s, `first_token_at` and the `ttft_ms` and `ttft_from_queued_ms` derived from it are the real prefill time; before, they showed about 30 s (the model server's first keep-alive).
   - For those requests the decode rate counted from the first token is higher: a running row's `decode_tps`, and the stored `decode_tps` of a request cut short before the server's own figure came. A finished request's `decode_tps` is the server's own, as before.
@@ -49,7 +50,7 @@ deploy/scripts/release/llama-engine-package.sh --fit-params ./llama-fit-params \
 
 # 3. into the running scheduler's store; this does not activate it
 llm-scheduler engine import "llama-$B.tgz" --comment "llama $B, programs <release>"
-llm-scheduler engine list        # llama  <B>  ...  linux-amd64-cuda,linux-amd64-vulkan  linux-x86_64
+llm-scheduler engine list        # llama  <B>  ...  linux-amd64-cuda@<digest>,linux-amd64-vulkan@<digest>  linux-x86_64
 ```
 
 What the script checks, and stops on: each `llama-server`, `rpc-server` and `*.so*` file that a platform's `SHA256SUMS` lists matches its sum before the copy, after the copy and in the written `engine.json`; every platform has both programs; every program and the tool carry the commit of `builds.llama`. Exporters and the agent folder stay out of the package. The proof is `TestLlamaEnginePackage*` in `deploy/scripts/release/llamapkg_test.go`, which runs the script and the real `llm-scheduler` on a fake release folder and imports the result into an engine store.

@@ -188,6 +188,10 @@ type Server struct {
 	mux   *http.ServeMux
 	start time.Time
 
+	// duplexOnce: the debug line when a writer cannot do full duplex is
+	// logged once (fullduplex.go)
+	duplexOnce sync.Once
+
 	shutting atomic.Bool
 	bodyMu   sync.Mutex
 	bodyHeld int64 // buffered JSON bytes of requests that are waiting
@@ -288,6 +292,7 @@ func New(cfg *config.Config, sched *scheduler.Scheduler, o Options) *Server {
 // (agents.go) and may do only what its key allows (scopes.go); a request
 // without one is the default user.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = markPassThrough(w, r) // before anything can write (fullduplex.go)
 	r = r.WithContext(audit.WithDefaultUser(r.Context(), s.defaultUser()))
 	if r, ok := s.identify(w, r); ok && s.authorize(w, r) {
 		// a write may change what the status shows: look now, not at the
@@ -635,7 +640,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	// this request causes names it (scheduler/trace.go).
 	actx, cancelWait := context.WithCancelCause(scheduler.WithRequestID(r.Context(), track.ID()))
 	defer cancelWait(nil)
+	var readCut atomic.Bool // our own cut, not the client leaving (proxy.Options.ReadCut)
 	ex.Prefetch(func(err error) { cancelWait(err) }, func() {
+		readCut.Store(true)
 		http.NewResponseController(w).SetReadDeadline(time.Now())
 	})
 	lease, err := s.sched.AcquireFor(actx, ex.Model, benchRun)
@@ -712,9 +719,10 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	// rates, so the proxy derives those from its own timing (proxy/derived.go;
 	// docs/script-profiles.md, "Derived rates"). A kind llama profile's
 	// llama-server reports its own, and its rows stay as they were.
-	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
+	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, ReadCut: readCut.Load, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
 		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage, DeriveRates: scripted})
+	s.noteDuplex(res.DuplexErr)
 	if images && timedOut() && res.Status == statusClientClosed {
 		// nothing was sent yet: say why rather than leave the client hanging
 		proxy.WriteError(w, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout", "server_error", "timeout", nil)
@@ -961,6 +969,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	defer func() { track.Ended(resultEnd(res)) }() // also when Forward panics
 	res = proxy.Forward(w, r, proxy.Options{Addr: addr, Path: plain, RawPath: tail, StallTimeout: s.conf().EffectiveStallTimeout(p),
 		APIKey: s.sched.UpstreamKey(model), Live: live})
+	s.noteDuplex(res.DuplexErr)
 	if res.Aborted {
 		panic(http.ErrAbortHandler)
 	}

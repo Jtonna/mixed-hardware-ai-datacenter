@@ -538,3 +538,46 @@ func recarry(t *testing.T, f *fakeAPI, url, rec string) {
 		t.Fatal(err)
 	}
 }
+
+// review S3: a carrier carries only while its bodies are the ones its
+// line was recorded on: a carrier edited after its proof carries nothing,
+// at record and at swap.
+func TestEditedCarrierDoesNotCarry(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(f *fakeAPI)
+	}{
+		{"the carrier's P", func(f *fakeAPI) { f.profiles["alpha"]["description"] = "edited after its proof" }},
+		{"the carrier's twin", func(f *fakeAPI) { f.profiles["alpha"+TwinSuffix]["ttl"] = "1h" }},
+	} {
+		t.Run("record/"+c.name, func(t *testing.T) {
+			f, url, rec := classFleet(t)
+			c.edit(f)
+			code, r, errs := recordPlanOnly(t, url, rec, member)
+			if code != 0 || r.Pass || r.LoadProof != "" {
+				t.Fatalf("exit %d: %s\n%+v", code, errs, r)
+			}
+		})
+		t.Run("swap/"+c.name, func(t *testing.T) {
+			f, url, rec := classFleet(t)
+			if code, r, errs := recordPlanOnly(t, url, rec, member); code != 0 || !r.Pass {
+				t.Fatalf("exit %d: %s", code, errs)
+			}
+			c.edit(f)
+			code, _, errs := tool(t, "swap", "--api", url, "--profiles", member, "--record", rec, "--apply")
+			if code != 1 || !strings.Contains(errs, "changed after its record line") || f.profiles[member+LlamaSuffix] != nil {
+				t.Fatalf("swap: exit %d: %s", code, errs)
+			}
+		})
+	}
+	t.Run("a carrier swapped as recorded still carries", func(t *testing.T) {
+		f, url, rec := classFleet(t)
+		if code, _, errs := tool(t, "swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply"); code != 0 {
+			t.Fatal(errs)
+		}
+		if code, r, errs := recordPlanOnly(t, url, rec, member); code != 0 || !r.Pass || r.LoadProof != "class" {
+			t.Fatalf("exit %d: %s\n%+v", code, errs, r)
+		}
+		_ = f
+	})
+}

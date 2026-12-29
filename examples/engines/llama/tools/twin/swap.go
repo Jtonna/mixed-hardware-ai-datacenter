@@ -394,6 +394,8 @@ func classStillHolds(ctx context.Context, c *Client, eng **Engines, ex *Export, 
 	}
 	if cr, ok := recs[r.Carrier]; !ok || !carries(cr, class.Key) {
 		return fmt.Errorf("the class proof of %s has expired: its carrier %s's newest record line no longer passes on its own load proofs on class %s: prove a carrier again", n, r.Carrier, short(class.Key))
+	} else if !carrierCurrent(ex, cr) {
+		return fmt.Errorf("the class proof of %s has expired: its carrier %s changed after its record line of %s: prove a carrier again", n, r.Carrier, cr.At)
 	}
 	if *eng == nil {
 		e, err := c.Engines(ctx, "llama")

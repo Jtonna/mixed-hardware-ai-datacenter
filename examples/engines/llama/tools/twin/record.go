@@ -191,7 +191,7 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		return nil, fmt.Errorf("the proof class of %s: %w", in.Profile, err)
 	}
 	r.Class = &class
-	r.passOn(in.Prior)
+	r.passOn(in.Prior, ex)
 	if r.LoadProof == "class" {
 		eng, err := c.Engines(ctx, "llama")
 		if err != nil {
@@ -211,7 +211,7 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 // all five pass; else, when none of them was given at all (a measured
 // failure is never replaced), those of the class's carrier in prior. The
 // plan comparison is always the profile's own.
-func (r *Record) passOn(prior map[string]Record) {
+func (r *Record) passOn(prior map[string]Record, ex *Export) {
 	own, none := true, true
 	for _, n := range loadProofs {
 		own = own && r.Proofs[n].Status == "pass"
@@ -220,7 +220,7 @@ func (r *Record) passOn(prior map[string]Record) {
 	if r.Proofs["plan"].Status != "pass" {
 		return
 	}
-	switch c, ok := carrierOf(prior, r.Class.Key, r.Profile); {
+	switch c, ok := carrierOf(prior, r.Class.Key, r.Profile, ex); {
 	case own:
 		r.Pass, r.LoadProof = true, "own"
 	case none && ok:

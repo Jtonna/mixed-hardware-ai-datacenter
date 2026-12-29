@@ -235,12 +235,14 @@ var loadProofs = proofNames[1:]
 
 // carrierOf is the line in prior that carries class key for profile: the
 // newest line of another profile, passing on its own load proofs, made on
-// the same class. Of several, the earliest.
-func carrierOf(prior map[string]Record, key, profile string) (Record, bool) {
+// the same class, on the carrier's bodies as they are in ex now
+// (carrierCurrent). Of several, the earliest: At is always RFC3339 in UTC
+// (MakeRecord), so comparing the strings orders them in time.
+func carrierOf(prior map[string]Record, key, profile string, ex *Export) (Record, bool) {
 	var best Record
 	found := false
 	for _, r := range prior {
-		if r.Profile == profile || !carries(r, key) {
+		if r.Profile == profile || !carries(r, key) || !carrierCurrent(ex, r) {
 			continue
 		}
 		if !found || r.At < best.At || (r.At == best.At && r.Profile < best.Profile) {
@@ -248,6 +250,24 @@ func carrierOf(prior map[string]Record, key, profile string) (Record, bool) {
 		}
 	}
 	return best, found
+}
+
+// carrierCurrent: the carrier's bodies are the ones its line r was made on
+// (review S3: a carrier edited after its proof carries nothing). Before
+// its swap, P's and its twin's body hashes are the line's. After it, P is
+// the twin with P's name fields and P--llama the old P at stage test, so
+// the line's hashes no longer apply: then the two must still be r's class
+// (classOf leaves out stage and the name fields). An edit within what may
+// differ (ctx, thinking) of a carrier after its own swap is not seen; its
+// swap already held its bodies to its line.
+func carrierCurrent(ex *Export, r Record) bool {
+	p, pok := ex.Profiles[r.Profile]
+	if l, ok := ex.Profiles[r.Profile+LlamaSuffix]; ok && pok && kindOf(p) == "script" {
+		cl, err := classOf(l, p)
+		return err == nil && r.Class != nil && cl.Key == r.Class.Key
+	}
+	t, tok := ex.Profiles[r.Profile+TwinSuffix]
+	return pok && tok && bodyHash(p) == r.ProfileSHA256 && bodyHash(t) == r.TwinSHA256
 }
 
 // carries: r is a passing line on its own load proofs, made on class key.

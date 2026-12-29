@@ -276,11 +276,12 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 			return agentproto.LaunchState{}, refuse(agentproto.ReasonModelSourceUnreachable, "the last share probe failed")
 		}
 	}
-	for _, f := range files {
-		p, _ := modelpath.Join(m.cfg.ModelDir, f)
-		if err := readableWithin(p, 5*time.Second); err != nil {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonModelNotFound, "%s: %v", f, err)
-		}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i], _ = modelpath.Join(m.cfg.ModelDir, f)
+	}
+	if r := m.checkModelFiles(files, paths); r != nil {
+		return agentproto.LaunchState{}, r
 	}
 	// 6. memory: the same tests as a worker's (6.2, 11.2), with the system
 	// memory need added to the MemAvailable test.

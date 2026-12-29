@@ -78,12 +78,16 @@ type Config struct {
 	// its lease is renewed (a probe's hard limit, agentproto.ProbeMaxLife).
 	MaxLife time.Duration
 
-	Tick               time.Duration // loop period; default 100ms (watchdog needs >= 4 Hz)
-	StopWait           time.Duration // TERM to KILL; default 10s
-	KillRetry          time.Duration // next kill attempt after one that was delivered; default 1s
-	KillRetryFail      time.Duration // next kill attempt after one that failed; default 250ms
-	StartTimeout       time.Duration // starting the unit; default 30s
-	PortRetry          time.Duration // port_in_use retry; default 3s
+	Tick          time.Duration // loop period; default 100ms (watchdog needs >= 4 Hz)
+	StopWait      time.Duration // TERM to KILL; default 10s
+	KillRetry     time.Duration // next kill attempt after one that was delivered; default 1s
+	KillRetryFail time.Duration // next kill attempt after one that failed; default 250ms
+	StartTimeout  time.Duration // starting the unit; default 30s
+	PortRetry     time.Duration // port_in_use retry; default 3s
+	// ModelOpenLimit bounds a launch's model file check in total (all
+	// its files together, #74); default 20 s, inside the 30 s Potluck
+	// waits for POST /launch.
+	ModelOpenLimit     time.Duration
 	WorkerProbeTimeout time.Duration // default 5s
 	PortCloseWait      time.Duration // after exit, wait at most this for the port to close; default 10s
 	LogCap             int64
@@ -127,6 +131,8 @@ type Deps struct {
 	OnExit func(st agentproto.LaunchState)
 	// OnError records the agent's last_error (6.9).
 	OnError func(msg string)
+	// OpenModel opens a model file for the launch check (nil: os.Open).
+	OpenModel func(path string) (io.ReadCloser, error)
 
 	// Generic launches (generic.go). Engines holds the engine sets (nil:
 	// every generic launch is refused engine_not_held). Container runs
@@ -249,6 +255,9 @@ type Manager struct {
 	cur     *launchRun
 
 	ticks atomic.Int64 // completed loop rounds (tests wait on it)
+
+	opensMu sync.Mutex
+	opens   map[string]*modelOpen // model file opens in flight, by path (modelopen.go)
 }
 
 // New returns a Manager.
@@ -273,6 +282,9 @@ func New(cfg Config, deps Deps) *Manager {
 	}
 	if cfg.StartTimeout == 0 {
 		cfg.StartTimeout = 30 * time.Second
+	}
+	if cfg.ModelOpenLimit == 0 {
+		cfg.ModelOpenLimit = 20 * time.Second
 	}
 	if cfg.PortRetry == 0 {
 		cfg.PortRetry = 3 * time.Second
@@ -553,8 +565,8 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	modelPath := ""
 	if req.Role == agentproto.RoleHost {
 		modelPath, _ = modelpath.Join(m.cfg.ModelDir, req.Host.Model) // checked above
-		if err := readableWithin(modelPath, 5*time.Second); err != nil {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonModelNotFound, "%s: %v", req.Host.Model, err)
+		if r := m.checkModelFiles([]string{req.Host.Model}, []string{modelPath}); r != nil {
+			return agentproto.LaunchState{}, r
 		}
 	}
 	// 6. memory. With expect_mib (CR-9) the device and the test are decided
@@ -760,28 +772,6 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	m.mu.Unlock()
 	m.log.Info("launch started", "launch_id", rec.LaunchID, "role", rec.Role, "command", strings.Join(rec.Command, " "))
 	return st, nil
-}
-
-func readableWithin(path string, timeout time.Duration) error {
-	done := make(chan error, 1)
-	go func() {
-		f, err := os.Open(path)
-		if err == nil {
-			var b [1]byte
-			_, err = f.Read(b[:])
-			f.Close()
-			if err == io.EOF {
-				err = nil
-			}
-		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(timeout):
-		return errors.New("timed out reading the model file")
-	}
 }
 
 func (m *Manager) probeWorkers(ctx context.Context, workers []string) []string {

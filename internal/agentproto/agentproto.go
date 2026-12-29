@@ -146,9 +146,13 @@ const (
 	ReasonReleaseMismatch        = "release_mismatch"
 	ReasonModelSourceUnreachable = "model_source_unreachable"
 	ReasonModelNotFound          = "model_not_found"
-	ReasonLowMemory              = "low_memory"
-	ReasonWorkerUnreachable      = "worker_unreachable"
-	ReasonPortInUse              = "port_in_use"
+	// ReasonModelFileSlow (#74): a model file did not answer an open and a
+	// one-byte read within the launch's limit (a cold or stuck share); not
+	// a missing file.
+	ReasonModelFileSlow     = "model_file_slow"
+	ReasonLowMemory         = "low_memory"
+	ReasonWorkerUnreachable = "worker_unreachable"
+	ReasonPortInUse         = "port_in_use"
 	// ReasonWouldNotFit (CR-9): the launch's expect_mib does not fit the
 	// node's memory; nothing was started.
 	ReasonWouldNotFit = "would_not_fit"
@@ -168,6 +172,7 @@ var LaunchRefusalStatus = map[string]int{
 	ReasonReleaseMismatch:        409,
 	ReasonModelSourceUnreachable: 503,
 	ReasonModelNotFound:          404,
+	ReasonModelFileSlow:          503,
 	ReasonLowMemory:              507,
 	ReasonWorkerUnreachable:      502,
 	ReasonPortInUse:              409,

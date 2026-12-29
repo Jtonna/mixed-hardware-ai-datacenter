@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -297,7 +298,8 @@ type env struct {
 	device     *agentproto.Device // the device a worker serves; nil: none known
 	probeOK    map[string]bool
 	healthy    bool
-	healthKeys []string // the key each generic health GET carried
+	healthKeys []string                                 // the key each generic health GET carried
+	openModel  func(path string) (io.ReadCloser, error) // Deps.OpenModel (nil: os.Open)
 	exits      chan agentproto.LaunchState
 	errs       []string
 	mu         sync.Mutex
@@ -350,8 +352,9 @@ func (e *env) newManager() *Manager {
 			return *e.device, true
 		},
 		Gate: e.gate, Programs: fakePrograms{dir: e.cfg.ProgramRoot},
-		OnExit:  func(st agentproto.LaunchState) { e.exits <- st },
-		OnError: func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
+		OnExit:    func(st agentproto.LaunchState) { e.exits <- st },
+		OnError:   func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
+		OpenModel: e.openModel,
 	})
 }
 

@@ -1,0 +1,223 @@
+package launch
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+)
+
+// slowOpens stands in for the model share (#74): a file named in delay
+// opens after that long; one named in hang never answers until released.
+type slowOpens struct {
+	mu      sync.Mutex
+	delay   map[string]time.Duration
+	hang    map[string]bool
+	release chan struct{}
+	opens   map[string]int
+}
+
+func newSlowOpens() *slowOpens {
+	return &slowOpens{delay: map[string]time.Duration{}, hang: map[string]bool{}, release: make(chan struct{}), opens: map[string]int{}}
+}
+
+func (s *slowOpens) open(path string) (io.ReadCloser, error) {
+	base := filepath.Base(path)
+	s.mu.Lock()
+	s.opens[base]++
+	d, h := s.delay[base], s.hang[base]
+	s.mu.Unlock()
+	if h {
+		<-s.release
+	}
+	time.Sleep(d)
+	return os.Open(path)
+}
+
+func (s *slowOpens) count(base string) int { s.mu.Lock(); defer s.mu.Unlock(); return s.opens[base] }
+
+func slowEnv(t *testing.T, s *slowOpens, files ...string) *env {
+	t.Helper()
+	e := hostEnv(t)
+	for _, f := range files {
+		os.WriteFile(filepath.Join(e.cfg.ModelDir, f), make([]byte, 16), 0o644)
+	}
+	e.openModel = s.open
+	e.m = e.newManager()
+	return e
+}
+
+// The limit for a launch's model file check is 20 s in total (#74): well
+// inside the 30 s Potluck waits for POST /launch.
+func TestModelOpenLimitIsTwentySeconds(t *testing.T) {
+	if m := New(Config{}, Deps{}); m.cfg.ModelOpenLimit != 20*time.Second {
+		t.Fatalf("default %v", m.cfg.ModelOpenLimit)
+	}
+}
+
+// A cold share whose open answers after 7 s: the launch is accepted (it
+// was refused model_not_found after 5 s before).
+func TestModelFileThatOpensIn7sIsAccepted(t *testing.T) {
+	s := newSlowOpens()
+	s.delay["m.gguf"] = 7 * time.Second
+	e := slowEnv(t, s)
+	t0 := time.Now()
+	_, ref := e.m.Start(context.Background(), hostReq("h1"))
+	if ref != nil {
+		t.Fatalf("refused after %v: %+v", time.Since(t0).Round(time.Millisecond), ref)
+	}
+	if d := time.Since(t0); d < 7*time.Second {
+		t.Fatalf("answered after %v", d)
+	}
+	if n := s.count("m.gguf"); n != 1 {
+		t.Fatalf("%d opens: one open, no retry", n)
+	}
+}
+
+// A share that never answers: refused with a reason of its own, not
+// model_not_found, once the launch's limit is spent; the stuck open is
+// not started again by the next launch, and ends when the share answers.
+func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
+	s := newSlowOpens()
+	s.hang["m.gguf"] = true
+	e := slowEnv(t, s)
+	e.cfg.ModelOpenLimit = time.Second
+	e.m = e.newManager()
+	before := runtime.NumGoroutine()
+	for i, id := range []string{"h1", "h2", "h3"} {
+		t0 := time.Now()
+		_, ref := e.m.Start(context.Background(), hostReq(id))
+		if d := time.Since(t0); d < time.Second || d > 3*time.Second {
+			t.Fatalf("launch %d answered after %v", i, d)
+		}
+		checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
+		if !strings.Contains(ref.Body.Message, "m.gguf") || !strings.Contains(ref.Body.Message, "model file slow to open") {
+			t.Fatalf("message %q", ref.Body.Message)
+		}
+	}
+	if n := s.count("m.gguf"); n != 1 {
+		t.Fatalf("%d opens of the stuck file: a later launch joins the one in flight", n)
+	}
+	if g := runtime.NumGoroutine(); g > before+2 {
+		t.Fatalf("goroutines %d -> %d", before, g)
+	}
+	close(s.release) // the share answers
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.m.opensMu.Lock()
+		n := len(e.m.opens)
+		e.m.opensMu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the open in flight was not let go")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ref := e.m.Start(context.Background(), hostReq("h4")); ref != nil {
+		t.Fatalf("after the share answered: %+v", ref)
+	}
+}
+
+// A file that does not exist is model_not_found at once, with no wait and
+// no retry, also while another file of the launch hangs.
+func TestMissingModelFileIsNotFoundAtOnce(t *testing.T) {
+	s := newSlowOpens()
+	e := slowEnv(t, s)
+	r := hostReq("h1")
+	r.Host.Model = "absent.gguf"
+	t0 := time.Now()
+	_, ref := e.m.Start(context.Background(), r)
+	checkRef(t, ref, 404, agentproto.ReasonModelNotFound)
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("answered after %v", d)
+	}
+	if n := s.count("absent.gguf"); n != 1 {
+		t.Fatalf("%d opens", n)
+	}
+
+	// generic: one file hangs, another is missing: the missing one answers
+	// at once; the 20 s are the launch's total, shared by all its files.
+	s.hang["slow.gguf"] = true
+	defer close(s.release)
+	g := newGeneric(t, true)
+	g.writeModel("m.gguf")
+	os.WriteFile(filepath.Join(g.cfg.ModelDir, "slow.gguf"), make([]byte, 16), 0o644)
+	g.openModel = s.open
+	g.m = g.newManager(g.ctr)
+	req := engineReq("g1")
+	req.Generic.Files = []string{"slow.gguf", "absent2.gguf"}
+	t0 = time.Now()
+	_, ref = g.m.Start(context.Background(), req)
+	checkRef(t, ref, 404, agentproto.ReasonModelNotFound)
+	if d := time.Since(t0); d > time.Second || !strings.Contains(ref.Body.Message, "absent2.gguf") {
+		t.Fatalf("after %v: %+v", d, ref)
+	}
+}
+
+// Several slow files share the launch's limit: they are opened together,
+// so the check ends by the limit, not by the limit times the file count.
+func TestModelFilesShareTheLimit(t *testing.T) {
+	s := newSlowOpens()
+	s.hang["a.gguf"], s.hang["b.gguf"] = true, true
+	defer close(s.release)
+	g := newGeneric(t, true)
+	g.writeModel("m.gguf")
+	for _, f := range []string{"a.gguf", "b.gguf"} {
+		os.WriteFile(filepath.Join(g.cfg.ModelDir, f), make([]byte, 16), 0o644)
+	}
+	g.openModel = s.open
+	g.cfg.ModelOpenLimit = time.Second
+	g.m = g.newManager(g.ctr)
+	req := engineReq("g1")
+	req.Generic.Files = []string{"a.gguf", "b.gguf"}
+	t0 := time.Now()
+	_, ref := g.m.Start(context.Background(), req)
+	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
+	if d := time.Since(t0); d > 1800*time.Millisecond {
+		t.Fatalf("answered after %v: the limit is the launch's total", d)
+	}
+	if !strings.Contains(ref.Body.Message, "a.gguf") || !strings.Contains(ref.Body.Message, "b.gguf") {
+		t.Fatalf("message %q names each slow file", ref.Body.Message)
+	}
+}
+
+func checkRef(t *testing.T, ref *Refusal, status int, reason string) {
+	t.Helper()
+	if ref == nil {
+		t.Fatalf("not refused, want %s", reason)
+	}
+	if ref.Status != status || ref.Body.Reason != reason {
+		t.Fatalf("got %d %s (%s), want %d %s", ref.Status, ref.Body.Reason, ref.Body.Message, status, reason)
+	}
+}
+
+// The limit runs from the start of the check, not from the last file that
+// answered: a file that answers late is slow even when another answered.
+func TestModelFileLimitRunsFromTheStart(t *testing.T) {
+	s := newSlowOpens()
+	s.delay["a.gguf"], s.delay["b.gguf"] = 600*time.Millisecond, 1300*time.Millisecond
+	g := newGeneric(t, true)
+	g.writeModel("m.gguf")
+	for _, f := range []string{"a.gguf", "b.gguf"} {
+		os.WriteFile(filepath.Join(g.cfg.ModelDir, f), make([]byte, 16), 0o644)
+	}
+	g.openModel = s.open
+	g.cfg.ModelOpenLimit = time.Second
+	g.m = g.newManager(g.ctr)
+	req := engineReq("g1")
+	req.Generic.Files = []string{"a.gguf", "b.gguf"}
+	_, ref := g.m.Start(context.Background(), req)
+	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
+	if !strings.HasPrefix(ref.Body.Message, "b.gguf: ") {
+		t.Fatalf("message %q names only the late file", ref.Body.Message)
+	}
+}

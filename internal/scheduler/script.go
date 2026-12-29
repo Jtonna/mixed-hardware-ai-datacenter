@@ -557,7 +557,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 			if why := c.localRoleRefusal(role, plan); why != "" {
 				return refuse(ReasonNotCapable, "role %s on the scheduler's own machine (%s): %s", role.Name, c.nodeName(id), why)
 			}
-			if room := c.localRoom(p.Name, int(role.Needs.RAMMiB), nil); room.Never {
+			if room := c.localRoleRoom(p.Name, int(role.Needs.RAMMiB), nil); room.Never {
 				e := err503(ReasonDoesNotFit, fmt.Sprintf("profile %s: role %s can never fit the scheduler's own machine: %s", p.Name, role.Name, room.roleNeverWords()), 0)
 				e.RetryAfter = 0 // permanent, as any does-not-fit
 				e.NeedMiB, e.CapacityMiB = room.ThisMiB, max(room.CapacityMiB, 0)
@@ -611,7 +611,7 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 		return v
 	}
 	if rc, ok := chk.localRole(); ok {
-		room := c.localRoom("", int(rc.role.Needs.RAMMiB), v.victims)
+		room := c.localRoleRoom("", int(rc.role.Needs.RAMMiB), v.victims)
 		switch {
 		case !room.Known:
 			c.noteNotChecked(room)
@@ -897,7 +897,7 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		return false
 	}
 	if lr, ok := chk.localRole(); ok {
-		if room := c.localRoom(e.prof.Name, int(lr.role.Needs.RAMMiB), nil); room.Known && !room.Fits {
+		if room := c.localRoleRoom(e.prof.Name, int(lr.role.Needs.RAMMiB), nil); room.Known && !room.Fits {
 			// the victims are gone but the reading may not show it yet:
 			// decide again on the next figures (a new claim if needed)
 			c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.roleShortWords())
@@ -1461,7 +1461,7 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	for i, rc := range chk.roles {
 		r.NeedMiB += int(budgetNeed(rc.node, rc.role.Needs)) // beside the device budgets; RAM is per role
 		if rc.local {
-			room := c.localRoom(p.Name, int(rc.role.Needs.RAMMiB), nil)
+			room := c.localRoleRoom(p.Name, int(rc.role.Needs.RAMMiB), nil)
 			r.HostRoom = &room
 			rv := &r.Script.Roles[i]
 			rv.FreeRAMMiB, rv.Fits = int64(room.BudgetMiB-room.HeldMiB), !room.Known || room.Fits

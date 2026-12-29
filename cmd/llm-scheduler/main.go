@@ -417,9 +417,13 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	so.HostBuild = func(ctx context.Context) (string, error) { return release.HostBuild(ctx, cfg.Defaults.ServerBin) }
 	// The available memory of this machine (MemAvailable), for the
 	// conversation memory of the models it hosts (count_host_memory).
+	// With it, the scheduler container's own cgroup memory limit and use:
+	// roles on this machine run inside that container (localMemContainer).
 	so.LocalMemory = func() (scheduler.LocalMem, error) {
 		mi, err := osx.MemInfoFile{}.MemInfo()
-		return scheduler.LocalMem{AvailableMiB: int(mi.AvailableMiB), TotalMiB: int(mi.TotalMiB)}, err
+		m := scheduler.LocalMem{AvailableMiB: int(mi.AvailableMiB), TotalMiB: int(mi.TotalMiB)}
+		localMemContainer(&m, cgroupRoot, procSelfCgroup)
+		return m, err
 	}
 	// what the host processes of the models it hosts have taken since they
 	// were ready (RssAnon): counted against their maximum

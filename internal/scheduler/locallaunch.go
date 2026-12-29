@@ -719,6 +719,10 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 // scheduler's machine now.
 func (r HostRoom) roleShortWords() string {
 	s := fmt.Sprintf("%s has %s MiB available (MemAvailable %s MiB minus %s)", r.Machine, commasInt(max(r.BudgetMiB, 0)), commasInt(r.MemAvailableMiB), r.margin())
+	if r.ContainerBound {
+		s = fmt.Sprintf("%s has %s MiB available (the scheduler container's memory limit %s MiB less %s MiB it holds, minus %s; less than the host's MemAvailable %s MiB)",
+			r.Machine, commasInt(max(r.BudgetMiB, 0)), commasInt(r.ContainerLimitMiB), commasInt(r.ContainerUsedMiB), r.margin(), commasInt(r.MemAvailableMiB))
+	}
 	if len(r.Held) > 0 {
 		var each []string
 		for _, h := range r.Held {
@@ -739,6 +743,10 @@ func (r HostRoom) roleShortWords() string {
 // roleNeverWords is the refusal of a role whose ram_mib is more than the
 // machine could ever give it.
 func (r HostRoom) roleNeverWords() string {
+	if r.ContainerCapacity {
+		return fmt.Sprintf("%s has at most %s MiB for it (the scheduler container's memory limit %s MiB minus %s); the role needs %s MiB (ram_mib)",
+			r.Machine, commasInt(max(r.CapacityMiB, 0)), commasInt(r.ContainerLimitMiB), r.margin(), commasInt(r.ThisMiB))
+	}
 	return fmt.Sprintf("%s has at most %s MiB for it (MemTotal %s MiB minus %s); the role needs %s MiB (ram_mib)",
 		r.Machine, commasInt(max(r.CapacityMiB, 0)), commasInt(r.MemTotalMiB), r.margin(), commasInt(r.ThisMiB))
 }
@@ -756,7 +764,7 @@ func (c *schedCore) localFacts() (script.NodeFacts, bool) {
 	if !ok || c.local == nil || c.serverOff() {
 		return script.NodeFacts{}, false
 	}
-	room := c.localRoom("", 0, nil)
+	room := c.localRoleRoom("", 0, nil)
 	free := int64(-1)
 	if room.Known {
 		free = int64(max(room.BudgetMiB-room.HeldMiB, 0))

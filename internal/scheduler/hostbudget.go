@@ -57,6 +57,14 @@ import (
 type LocalMem struct {
 	AvailableMiB int
 	TotalMiB     int
+	// The scheduler's own container (its cgroup's memory.max and use, less
+	// the inactive file cache), which bounds roles on this machine as much
+	// as the host does: ContainerLimitMiB 0 with ContainerUnlimited when
+	// it has no limit, ContainerErr when it could not be read.
+	ContainerLimitMiB  int
+	ContainerUsedMiB   int
+	ContainerUnlimited bool
+	ContainerErr       string
 }
 
 // localMemReading is the scheduler machine's memory, as the last
@@ -68,6 +76,10 @@ type localMemReading struct {
 	known    bool
 	err      string
 	warned   bool // the "not checked" WARN, once until a reading is known again
+	// the container's figures of the same reading (LocalMem)
+	ctrLimitMiB, ctrUsedMiB int
+	ctrUnlimited            bool
+	ctrErr                  string
 }
 
 // localMemStale: a reading older than this does not count.
@@ -106,6 +118,8 @@ func (c *schedCore) localMemRead(e evLocalMem) {
 	if e.mem.TotalMiB > 0 {
 		c.localMem.totalMiB = e.mem.TotalMiB
 	}
+	c.localMem.ctrLimitMiB, c.localMem.ctrUsedMiB = e.mem.ContainerLimitMiB, e.mem.ContainerUsedMiB
+	c.localMem.ctrUnlimited, c.localMem.ctrErr = e.mem.ContainerUnlimited, e.mem.ContainerErr
 }
 
 // takenOf is what in's host process has taken for conversation memory
@@ -155,6 +169,14 @@ type HostRoom struct {
 	// Unload: idle models hosted there that would be unloaded first for it.
 	Unload []string `view:"omitempty"`
 	Note   string
+	// For a script role on the scheduler's machine only (localRoleRoom):
+	// the scheduler container's memory limit and what it holds, MiB, when
+	// that limit bounds the budget (ContainerBound) or the capacity
+	// (ContainerCapacity) more than the host does.
+	ContainerLimitMiB int  `view:"omitempty" json:",omitempty"`
+	ContainerUsedMiB  int  `view:"omitempty" json:",omitempty"`
+	ContainerBound    bool `view:"omitempty" json:",omitempty"`
+	ContainerCapacity bool `view:"omitempty" json:",omitempty"`
 }
 
 // HeldTerm is one loaded model's conversation memory on the machine: its
@@ -263,6 +285,44 @@ func (c *schedCore) localRoom(name string, this int, gone []string) HostRoom {
 	r.Fits = r.HeldMiB+r.ThisMiB <= r.BudgetMiB
 	if len(r.Conservative) > 0 {
 		r.Note = fmt.Sprintf("conservative: what the host process of %s has already taken could not be read, so it counts at its full maximum", strings.Join(r.Conservative, ", "))
+	}
+	return r
+}
+
+// localRoleRoom is localRoom for a script role on the scheduler's machine:
+// a role runs inside the scheduler's container, so its budget is also
+// bounded by the container's cgroup memory.max less what the container
+// holds (LocalMem), and its capacity by that limit, each less the same
+// margin; the smaller of the host's and the container's figure counts.
+// A container without a limit (memory.max "max") or whose limit could not
+// be read leaves the host's figure, and the plan's note says so.
+func (c *schedCore) localRoleRoom(name string, this int, gone []string) HostRoom {
+	r := c.localRoom(name, this, gone)
+	lm := c.localMem
+	note := func(s string) {
+		if r.Note != "" {
+			r.Note += "; "
+		}
+		r.Note += s
+	}
+	switch {
+	case lm.ctrLimitMiB > 0:
+		r.ContainerLimitMiB, r.ContainerUsedMiB = lm.ctrLimitMiB, lm.ctrUsedMiB
+		if capMiB := lm.ctrLimitMiB - r.FloorMiB - r.HeadroomMiB; r.MemTotalMiB == 0 || capMiB < r.CapacityMiB {
+			r.CapacityMiB, r.ContainerCapacity = capMiB, true
+			r.Never = r.ThisMiB > r.CapacityMiB
+		}
+		if !r.Known {
+			return r
+		}
+		if b := lm.ctrLimitMiB - lm.ctrUsedMiB - r.FloorMiB - r.HeadroomMiB; b < r.BudgetMiB {
+			r.BudgetMiB, r.ContainerBound = b, true
+			r.Fits = r.HeldMiB+r.ThisMiB <= r.BudgetMiB
+		}
+	case lm.ctrUnlimited:
+		note("the scheduler's container has no memory limit (memory.max is max): the host's MemAvailable is used")
+	case lm.ctrErr != "":
+		note("the scheduler container's memory limit could not be read (" + lm.ctrErr + "): the host's MemAvailable is used")
 	}
 	return r
 }
@@ -442,7 +502,9 @@ func (s *Scheduler) startLocalMemory() {
 				}
 			}
 			now := time.Now()
-			if err != nil || !posted || moved || abs(m.AvailableMiB-last.AvailableMiB) >= localMemStep || now.Sub(lastAt) >= localMemStale/2 {
+			ctrMoved := abs((m.ContainerLimitMiB-m.ContainerUsedMiB)-(last.ContainerLimitMiB-last.ContainerUsedMiB)) >= localMemStep ||
+				m.ContainerUnlimited != last.ContainerUnlimited || m.ContainerErr != last.ContainerErr
+			if err != nil || !posted || moved || ctrMoved || abs(m.AvailableMiB-last.AvailableMiB) >= localMemStep || now.Sub(lastAt) >= localMemStale/2 {
 				if !s.post(ctx, evLocalMem{mem: m, at: s.opts.Clock.Now(), err: err, procs: procs}) {
 					return
 				}

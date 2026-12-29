@@ -12,11 +12,11 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
-// The cap a call asks for is the tool's RLIMIT_DATA, soft and hard.
+// The cap a call asks for (at most the scheduler's cap) is the tool's
+// RLIMIT_DATA, soft and hard; without one the tool gets the cap.
 func TestProbe_MemoryCapIsTheToolsLimit(t *testing.T) {
 	_, ph := probeStore(t, nil, nil)
-	ph.deps.Sandbox.MemoryMaxMiB = 4096
-	out, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 3000)
+	out, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 1500)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,8 +24,8 @@ func TestProbe_MemoryCapIsTheToolsLimit(t *testing.T) {
 	if err := json.Unmarshal(out, &m); err != nil {
 		t.Fatal(err)
 	}
-	if l := limitOf(t, m, "data"); l[0] != 3000<<20 || l[1] != 3000<<20 {
-		t.Fatalf("data limit %v, want 3000 MiB", l)
+	if l := limitOf(t, m, "data"); l[0] != 1500<<20 || l[1] != 1500<<20 {
+		t.Fatalf("data limit %v, want 1500 MiB", l)
 	}
 	out, _ = ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"id"}, 0)
 	json.Unmarshal(out, &m)

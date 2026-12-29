@@ -25,6 +25,8 @@ type PlanCompare struct {
 	// Bodies are the planned profiles' bodies (Go's as profile, the
 	// twin's as twin) on the revision the plans were made on.
 	Bodies *BodyStamp `json:"bodies"`
+	// Class is the profile's proof class (class.go).
+	Class *ProofClass `json:"class,omitempty"`
 }
 
 // comparePlans compares the plan report of P (kind llama) with its twin's
@@ -159,6 +161,10 @@ type PlanOut struct {
 	Revision int64         `json:"revision"` // the configuration revision the plans were made on
 	Profiles []PlanCompare `json:"profiles"`
 	Equal    bool          `json:"equal"`
+	// Classes are the compared profiles grouped by proof class: each class
+	// needs one load proof (its carrier's), each member its own plan
+	// comparison.
+	Classes []ClassGroup `json:"classes"`
 }
 
 // Plans compares each profile's plan with its twin's. After a swap (P is
@@ -187,8 +193,12 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 		pc := comparePlans(n, gp, tp, obj(ex.Profiles[twinName]["options"]))
 		pc.Go, pc.Twin = goName, twinName
 		pc.Bodies = &BodyStamp{Revision: ex.Revision, Profile: n, ProfileSHA256: bodyHash(ex.Profiles[goName]), TwinSHA256: bodyHash(ex.Profiles[twinName])}
+		if class, err := classOf(ex.Profiles[goName], ex.Profiles[twinName]); err == nil {
+			pc.Class = &class
+		}
 		out.Equal = out.Equal && pc.Equal
 		out.Profiles = append(out.Profiles, pc)
 	}
+	out.Classes = groupClasses(out.Profiles)
 	return out, nil
 }

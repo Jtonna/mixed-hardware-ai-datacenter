@@ -40,7 +40,8 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            B (P--script, or P once swapped, from its kind: llama original's
            plan), changing only the figures, their build and the pin;
            refused while the scheduler still projects with another llama
-  plan     --profiles a,b       compare the plan of P and P--script field by field
+  plan     --profiles a,b       compare the plan of P and P--script field by field,
+                                and list their proof classes
   plan     --figures [--profiles a,b] [--build B]
            check that every twin (or those named) records the figures build
            of the programs it would launch: its pin, else B (the build about
@@ -59,7 +60,9 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            [--peaks-a n,n --peaks-b n,n --need N]
            [--proof env|programs|memory=pass:<evidence>, only for what the tool did not measure]
            append P's proof line to the record file F; every input must be
-           of P's and P--script's bodies as they are now
+           of P's and P--script's bodies as they are now; a member of a
+           proof class with --plan only passes on its carrier's load proofs
+           in F (see README)
   load     --profile P --marker F --apply
            load P and wait until ready (for capture-proc.sh on the nodes),
            writing the instance to F; same refusals as --load; never evicts
@@ -254,7 +257,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		for _, p := range res.Profiles {
 			d += len(p.Differences)
 		}
-		fmt.Fprintf(stderr, "twin plan: %d profile(s), %d difference(s)\n", len(res.Profiles), d)
+		fmt.Fprintf(stderr, "twin plan: %d profile(s), %d difference(s), %d proof classes\n", len(res.Profiles), d, len(res.Classes))
+		for _, g := range res.Classes {
+			fmt.Fprintf(stderr, "  class %s: %s, build %s, %s on %s: %s\n", short(g.Key), g.Model, short(g.Build), g.Shape,
+				strings.Join(g.Nodes, ","), strings.Join(g.Members, ", "))
+		}
 		if !res.Equal {
 			return exitDiffers
 		}
@@ -386,6 +393,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			}
 			in.OperatorEvidence[n] = pr
 		}
+		if in.Prior, err = latestRecords(file); errors.Is(err, os.ErrNotExist) {
+			in.Prior = nil
+		} else if err != nil {
+			return fail(stderr, cmd, err)
+		}
 		rec, err := MakeRecord(ctx, c, in, now())
 		if err != nil {
 			return fail(stderr, cmd, err)
@@ -398,7 +410,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		for _, n := range proofNames {
 			st = append(st, n+" "+rec.Proofs[n].Status)
 		}
-		fmt.Fprintf(stderr, "twin record: %s pass=%v (%s), appended to %s\n", profileF, rec.Pass, strings.Join(st, ", "), file)
+		fmt.Fprintf(stderr, "twin record: %s pass=%v (%s; load proofs: %s), appended to %s\n", profileF, rec.Pass, strings.Join(st, ", "), rec.loadProofSays(), file)
 		return exitOK
 	case "load":
 		if profileF == "" || marker == "" {

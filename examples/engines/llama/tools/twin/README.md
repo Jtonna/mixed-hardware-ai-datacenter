@@ -224,7 +224,8 @@ The proof has six parts, and the record keeps one line per profile:
   `P--script`, the files differ and still hash as compared, and both
   captures were checked against their instance.
 - **Swap safety.** `swap` needs the newest record line of each profile to
-  pass all six proofs. The line must also have been made on the bodies of
+  pass all six proofs, its own or, for the five load proofs, its class's
+  (next section). The line must also have been made on the bodies of
   `P` and `P--script` in force now (sha256 in the line). Just before its
   import, `swap` compares the plans again on the revision it read and
   refuses on any difference (Go's need may have risen since the record).
@@ -233,6 +234,105 @@ The proof has six parts, and the record keeps one line per profile:
   difference in its notes and goes ahead: a difference is a reason to
   unswap. A swap takes effect at `P`'s next load; a running instance
   keeps the body it started with.
+
+## Proof classes: one load proof per model and machines
+
+Profiles of one model on the same machines share one proof class. Within
+a class, one profile, the carrier, carries the five load proofs (argv,
+env, programs, tokens, memory: a load, an answer, an unload). Every other
+member needs only its own plan comparison (plan parity) before it may
+swap. Context size and thinking on or off need no load of their own.
+
+**What a class is.** The tool computes the class from the bodies of `P`
+and `P--script`; no flag names it. Two profiles are in one class when
+their bodies are equal in everything but what may differ:
+
+| Must be equal | May differ |
+|---|---|
+| the model file (`model`, in `P` and in the twin) | **context size:** `ctx` |
+| the pinned build, `figures_build` and `figures_digests` (the build's programs per platform) | **thinking on or off:** `--chat-template-kwargs` holding only `{"enable_thinking": true or false}`, or `--reasoning-budget 0` or `-1` (as two arguments or `--flag=value`) |
+| the nodes in order, `host`, `tensor_split` (the split's weights) | what follows from those two: the figures make copies from each member's own Go plan (`device_mib`, `device_mib_N`, `buffers_mib`, `buffers_device_mib` and their `_N`, `ckpt_cell_mib`); plan parity compares the device needs |
+| the script, with its CL table | not settings: the name fields (`aliases`, `display_name`, `description`), `stage`, and `P`'s `needs_mib` |
+| every other option, `ttl`, `stall_timeout`, `ready_timeout_s` | |
+| every other field of `P`'s own body: `extra_args` (less the thinking flags), `parallel`, `kv_quant`, `flash_attn`, `load_timeout`, `ttl`, `stall_timeout`, ... | |
+| every other extra arg, in order: also `-ncmoe` / `--n-cpu-moe` and `--ctx-checkpoints-device`, which change what is placed where, which a load can fail on | |
+
+Only context size and thinking on or off may differ (the owner's waiver).
+They are the two entries of `classMayDiffer` in `class.go`; widening the
+class is one entry there, and only on the release lead's decision. A
+thinking flag with a value of another form is part of the class like any
+other argument. The class key is the sha256 of everything in the
+left-hand column, with a format version (`v`: a key of an older tool
+never equals one of this).
+
+**A member's twin is what make makes from its P now.** A member passes on
+its carrier only while a dry `make` of it, on the twin's pin, ready
+timeout and `n_layer`, says `unchanged`: at record and again at swap. So
+its P and twin agree on what may differ (a ctx or thinking flag edited on
+one side only is refused), and its copied figures (`device_mib`, the
+buffers, `ckpt_cell_mib`) are its Go plan's now.
+
+**A class proof is refused** when the class records no `figures_digests`
+or pins no build (twins of an older tool), or its build is not in the
+engine store: then nothing can tell that the build's programs changed.
+
+**The carrier's bodies.** A carrier carries only while its bodies are
+those of its line: before its swap, the same body hashes; after it,
+`P--llama` and `P` still in the line's class. A carrier edited after its
+proof carries nothing.
+
+**Limit: the model's name, not its content, is the identity.** No route
+gives the sha256 of a model file, so a class compares the model by the
+file name as the scheduler resolves it on the class's nodes. A file
+replaced under the same name stays in the class. As evidence, the
+carrier's line keeps every model file its node captures saw mapped, with
+path and size (`model_files`); a profile that names another file is
+another class.
+
+**Limit: machines by node id.** The class names its machines by node id,
+as the profiles force them. A node that keeps its id but changes its GPU,
+driver or memory stays in the class; no route the tool calls gives node
+facts it could bind. Prove a carrier again after a hardware or driver
+change of a class's node.
+
+**Recording a member.** Record a member with its plan comparison only:
+
+```sh
+twin plan --profiles $m > $m.plan.json                   # must exit 0
+twin record --file batch.jsonl --profile $m --plan $m.plan.json
+```
+
+`record` writes the class on every line (`class`: key, model, build,
+digests, nodes, shape). A line passes:
+- on its own load proofs (`load_proof: own`) when all five pass;
+- on its class's (`load_proof: class`, with `carrier` and `carrier_at`)
+  when none of the five was measured or stated, its plan comparison
+  passes, and the record file holds a carrier. A carrier is the newest
+  line of another profile that passes on its own load proofs on the same
+  class key.
+
+A member's own measured failure is never replaced by the class's proof. A
+member never carries: a line on the class's proof is not a carrier. A
+plan comparison that differs fails the line whatever the class. record's
+stderr line names the load proofs it relied on.
+
+**At the swap.** For a member on the class's proof, `swap` checks again
+that the class proof still holds. It is refused as expired when:
+- the carrier's newest line no longer passes on its own load proofs on
+  the member's class (a new failing record of the carrier, say);
+- the engine store's programs for the pinned build are no longer the
+  class's `figures_digests`.
+
+A new llama build (`make --refresh`), other programs, other nodes or
+another split shape give another class key. The old carrier then stands
+for nothing, and the class needs a new carrier with its own load proofs.
+Each profile's swap result names the load proofs it relied on
+(`load_proof`: `own`, or `class <key>, carried by <carrier> (record
+<time>)`).
+
+**Before a swap.** `twin plan --profiles a,b,...` lists the classes of the
+profiles it compares (`classes`, and one stderr line per class with its
+members). Each class needs one carrier proven in full.
 
 ## Node captures
 
@@ -348,6 +448,10 @@ twin ask --profile $p--script --seed 42 --prompt-file prompt.txt --max-tokens 51
 twin record --file batch.jsonl --profile $p \
     --plan $p.plan.json --compare $p.cmp.json --ask-a $p.ask-a.json --ask-b $p.ask-b.json --prompt-file prompt.txt \
     --peaks-a <Go peaks, MiB> --peaks-b <twin peaks, MiB> --need <the twin's device_mib>
+
+#    a class member (twin plan lists the classes): its plan comparison only,
+#    once the class's carrier has its full line in batch.jsonl
+twin record --file batch.jsonl --profile $m --plan $m.plan.json
 
 # 3. the swap: a dry run, then one import for the batch (each compares the
 #    plans again and refuses while any of the names is loaded or queued);

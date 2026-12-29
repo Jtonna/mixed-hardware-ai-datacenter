@@ -40,6 +40,25 @@ type Record struct {
 	TwinSHA256    string           `json:"twin_sha256"`
 	Proofs        map[string]Proof `json:"proofs"`
 	Pass          bool             `json:"pass"`
+	// Class is P's proof class on these bodies (class.go). LoadProof says
+	// which load proofs the line passes on: "own", or "class": those of
+	// Carrier's line recorded at CarrierAt on the same class ("" when the
+	// line does not pass).
+	Class     *ProofClass `json:"class,omitempty"`
+	LoadProof string      `json:"load_proof,omitempty"`
+	Carrier   string      `json:"carrier,omitempty"`
+	CarrierAt string      `json:"carrier_at,omitempty"`
+	// ModelFiles are the model files the compared node captures saw mapped
+	// (both sides): the evidence of which file the class's model name named
+	// when its load proofs were made.
+	ModelFiles []ModelFile `json:"model_files,omitempty"`
+}
+
+// ModelFile is one model file a captured role mapped.
+type ModelFile struct {
+	Node string `json:"node"`
+	Path string `json:"path"`
+	Size int64  `json:"size"` // -1: not read
 }
 
 const recordFormat = "twin-record/1"
@@ -54,6 +73,9 @@ type RecordIn struct {
 	PeaksA, PeaksB   []float64
 	NeedMiB          float64
 	OperatorEvidence map[string]Proof
+	// Prior is the newest line per profile of the record file the line is
+	// appended to: where a class member finds its carrier.
+	Prior map[string]Record
 }
 
 // MakeRecord builds a profile's record line from the tool's outputs. Every
@@ -110,10 +132,11 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if err := readJSON(in.CompareFile, &co); err != nil {
 			return nil, err
 		}
-		fresh, err := compareAgain(co, in.Profile, ph, th)
+		fresh, caps, err := compareAgain(co, in.Profile, ph, th)
 		if err != nil {
 			return nil, err
 		}
+		r.ModelFiles = modelFilesOf(caps)
 		compareProofs(fresh, tool)
 	}
 	if in.AskA != "" || in.AskB != "" {
@@ -163,11 +186,59 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		}
 		r.Proofs[n] = in.OperatorEvidence[n]
 	}
-	r.Pass = true
-	for _, n := range proofNames {
-		r.Pass = r.Pass && r.Proofs[n].Status == "pass"
+	class, err := classOf(p, t)
+	if err != nil {
+		return nil, fmt.Errorf("the proof class of %s: %w", in.Profile, err)
+	}
+	r.Class = &class
+	r.passOn(in.Prior, ex)
+	if r.LoadProof == "class" {
+		eng, err := c.Engines(ctx, "llama")
+		if err != nil {
+			return nil, err
+		}
+		if err := classUsable(class, eng); err != nil {
+			return nil, fmt.Errorf("refused: %s cannot pass on a class proof: %v", in.Profile, err)
+		}
+		if err := remadeUnchanged(ctx, c, ex, in.Profile); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
+}
+
+// passOn decides whether r passes, and on which load proofs: its own when
+// all five pass; else, when none of them was given at all (a measured
+// failure is never replaced), those of the class's carrier in prior. The
+// plan comparison is always the profile's own.
+func (r *Record) passOn(prior map[string]Record, ex *Export) {
+	own, none := true, true
+	for _, n := range loadProofs {
+		own = own && r.Proofs[n].Status == "pass"
+		none = none && r.Proofs[n].Status == "missing"
+	}
+	if r.Proofs["plan"].Status != "pass" {
+		return
+	}
+	switch c, ok := carrierOf(prior, r.Class.Key, r.Profile, ex); {
+	case own:
+		r.Pass, r.LoadProof = true, "own"
+	case none && ok:
+		r.Pass, r.LoadProof, r.Carrier, r.CarrierAt = true, "class", c.Profile, c.At
+	}
+}
+
+// loadProofSays is how a line names the load proofs it passes on.
+func (r *Record) loadProofSays() string {
+	switch {
+	case r.LoadProof == "own":
+		return "own"
+	case r.LoadProof == "class":
+		return fmt.Sprintf("class %s, carried by %s (record %s)", short(r.Class.Key), r.Carrier, r.CarrierAt)
+	case r.Class != nil:
+		return fmt.Sprintf("none: no own load proofs, and class %s has no passing load proof of another profile in the record", short(r.Class.Key))
+	}
+	return "none"
 }
 
 // compareOfTwin refuses a compare answer that is not of P's capture (A)
@@ -203,31 +274,49 @@ func compareOfTwin(co CompareOut, p string) error {
 // (compareOfTwin), the files unchanged since, both captures made on the
 // bodies of P and its twin as they are now, and the answer's result the
 // one the captures give.
-func compareAgain(co CompareOut, p, ph, th string) (CompareOut, error) {
-	if err := compareOfTwin(co, p); err != nil {
-		return CompareOut{}, err
-	}
+func compareAgain(co CompareOut, p, ph, th string) (CompareOut, [2]*Capture, error) {
 	var caps [2]*Capture
+	if err := compareOfTwin(co, p); err != nil {
+		return CompareOut{}, caps, err
+	}
 	for i, s := range []CompareSide{co.A, co.B} {
 		c, err := readCapture(s.File)
 		if err != nil {
-			return CompareOut{}, fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
+			return CompareOut{}, caps, fmt.Errorf("refused: the capture %s compared: %v", s.File, err)
 		}
 		if err := c.Bodies.checkBodies("the capture "+s.File, p, ph, th); err != nil {
-			return CompareOut{}, err
+			return CompareOut{}, caps, err
 		}
 		caps[i] = c
 	}
 	fresh := compareCaptures(caps[0], caps[1])
 	fresh.A.File, fresh.A.SHA256, fresh.B.File, fresh.B.SHA256 = co.A.File, co.A.SHA256, co.B.File, co.B.SHA256
 	if err := compareOfTwin(fresh, p); err != nil {
-		return CompareOut{}, err
+		return CompareOut{}, caps, err
 	}
 	if fresh.Result != co.Result || fresh.Argv != co.Argv || fresh.Env != co.Env || fresh.Programs != co.Programs || fresh.Program != co.Program {
-		return CompareOut{}, fmt.Errorf("refused: --compare says %s (argv %s, env %s, programs %s), the captures it names compare %s (argv %s, env %s, programs %s): compare again",
+		return CompareOut{}, caps, fmt.Errorf("refused: --compare says %s (argv %s, env %s, programs %s), the captures it names compare %s (argv %s, env %s, programs %s): compare again",
 			co.Result, co.Argv, co.Env, co.Programs, fresh.Result, fresh.Argv, fresh.Env, fresh.Programs)
 	}
-	return fresh, nil
+	return fresh, caps, nil
+}
+
+// modelFilesOf is every model file the captures' roles mapped, per node,
+// once, in order.
+func modelFilesOf(caps [2]*Capture) []ModelFile {
+	var out []ModelFile
+	for _, c := range caps {
+		for _, r := range c.Roles {
+			for _, f := range r.Files {
+				m := ModelFile{Node: r.Node, Path: f.Path, Size: f.Size}
+				if !slices.Contains(out, m) {
+					out = append(out, m)
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b ModelFile) int { return strings.Compare(a.Node+"\x00"+a.Path, b.Node+"\x00"+b.Path) })
+	return out
 }
 
 // compareProofs turns a compare answer into the argv, env and programs

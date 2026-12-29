@@ -651,3 +651,42 @@ func TestEngineDelete_UsesDetail(t *testing.T) {
 		}
 	}
 }
+
+// Release review M2: a build the scheduler machine's allowlist names with
+// its digest is a use (local_allowlist): its removal, the engine's last
+// build or not, is refused, naming the entry and what to do; once no entry
+// names it, it goes.
+func TestEngineDelete_ALocalAllowlistEntryKeepsTheBuild(t *testing.T) {
+	d := enginestore.Open(t.TempDir())
+	entries := map[enginestore.Ref]string{}
+	e, _, _ := cfgEnvWith(t, func(o *Options) {
+		o.Engines = d
+		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
+		o.EngineHolders = func(string, string) []string { return nil }
+		o.LocalAllowlist = func(r enginestore.Ref) (string, bool) { s, ok := entries[r]; return s, ok }
+	})
+	for _, b := range []string{"v1", "v2"} {
+		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, "gamma", b, "linux-amd64-vulkan", b)), nil); st != 201 {
+			t.Fatalf("import %s: %d %v", b, st, m)
+		}
+	}
+	entries[enginestore.Ref{Engine: "gamma", Build: "v2"}] = "gamma/v2@sha256:" + strings.Repeat("ab", 32)
+	entries[enginestore.Ref{Engine: "gamma", Build: "v1"}] = "gamma/v1@sha256:" + strings.Repeat("cd", 32)
+	for _, b := range []string{"v2", "v1"} { // v2 beside v1, then v1 as the last build once v2 is gone
+		st, m := e.cdo("DELETE", "/api/engines/gamma/"+b, "", nil)
+		want := "the scheduler machine's allowlist (LLM_SCHEDULER_LOCAL_ENGINES) names it: " + entries[enginestore.Ref{Engine: "gamma", Build: b}] +
+			"; remove that entry and restart the scheduler, then remove the build"
+		ds, _ := m["uses_detail"].([]any)
+		var kind, entry any
+		if len(ds) == 1 {
+			kind, entry = ds[0].(map[string]any)["kind"], ds[0].(map[string]any)["entry"]
+		}
+		if st != 409 || !strings.Contains(engToJSON(m["reasons"]), want) || kind != "local_allowlist" || entry != entries[enginestore.Ref{Engine: "gamma", Build: b}] {
+			t.Fatalf("delete %s named by the allowlist: %d %v", b, st, m)
+		}
+		delete(entries, enginestore.Ref{Engine: "gamma", Build: b})
+		if st, m := e.cdo("DELETE", "/api/engines/gamma/"+b, "", nil); st != 200 {
+			t.Fatalf("delete %s once no entry names it: %d %v", b, st, m)
+		}
+	}
+}

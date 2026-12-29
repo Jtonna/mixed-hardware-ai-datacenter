@@ -17,6 +17,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // Changing the engine store while Potluck runs (docs/engine-packages.md):
@@ -484,6 +485,15 @@ func (s *Server) engineUses(ctx context.Context, ref enginestore.Ref) (out []eng
 	if holders != nil {
 		for _, h := range holders(ref.Engine, ref.Build) {
 			out = append(out, engineUse{Kind: useNode, Node: holderNode(h), Message: h})
+		}
+	}
+	// The scheduler machine's allowlist pins the build's content for local
+	// roles: while an entry names it, a local launch may start from it at
+	// any plan. Set at start, so the first answer holds for the second.
+	if s.opts.LocalAllowlist != nil {
+		if e, ok := s.opts.LocalAllowlist(ref); ok {
+			out = append(out, engineUse{Kind: useLocalAllowlist, Entry: e,
+				Message: fmt.Sprintf("the scheduler machine's allowlist (%s) names it: %s; remove that entry and restart the scheduler, then remove the build", scheduler.EnvLocalEngines, e)})
 		}
 	}
 	return out, len(out) > 0 && nPassing == len(out)

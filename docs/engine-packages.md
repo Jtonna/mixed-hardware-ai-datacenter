@@ -128,7 +128,7 @@ A node lets go of a set by evicting it (the agent's LRU under its `--engine-budg
 
 An engine's first build becomes its active build, and no route clears the active choice, so an engine with one build could not be removed before. `DELETE` of the engine's last build, the only one listed, is allowed even when it is active, and the engine leaves the store with it.
 
-Since the engine itself goes, it is refused (409, every reason in `reasons`) while anything may still use the engine at all. That covers the build's own uses above (instances, queued plans, running scripts, a pin of this build, nodes that hold its set), plus:
+Since the engine itself goes, it is refused (409, every reason in `reasons`) while anything may still use the engine at all. That covers the build's own uses above (instances, queued plans, running scripts, a pin of this build, nodes that hold its set, an entry of the scheduler machine's allowlist that names it; a running local role is an instance), plus:
 
 | Use | Reason in the answer |
 |---|---|
@@ -191,6 +191,7 @@ What that gives:
 | `library_mention` | `profile`, `stage`, `library`, `line` | A library file the profile loads names the engine; `library` is `@<engine>//<file> (build <build>)` (last build only) |
 | `library_indirect` | `profile`, `stage`, `library`, `line` | A library file the profile loads names an engine indirectly (a non-literal name, the built-in as a value), or does not parse (last build only) |
 | `config_changed` | | The configuration changed while the last build was being removed; passes by itself |
+| `local_allowlist` | `entry` | The scheduler machine's allowlist (`LLM_SCHEDULER_LOCAL_ENGINES`) names the build with the digest it has now: a local role may start from it at any plan. Remove the entry and restart the scheduler first. An entry that pins other content does not count (it cannot run; removing that build is how it is replaced) |
 
 **Sets on nodes.** No node can still hold the set when the removal goes ahead: a node that reports it is a use.
 

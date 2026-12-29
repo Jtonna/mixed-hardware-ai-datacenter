@@ -26,6 +26,8 @@ type engineUse struct {
 	// Library is the library file that names the engine, as
 	// "@<engine>//<file> (build <build>)".
 	Library string `json:"library,omitempty"`
+	// Entry is the allowlist entry that names the build (local_allowlist).
+	Entry   string `json:"entry,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -46,6 +48,7 @@ const (
 	useLibraryMention   = "library_mention"   // a library file the profile loads names the engine
 	useLibraryIndirect  = "library_indirect"  // a library file the profile loads calls engine() with a name that is not a literal, uses the built-in as a value, or does not parse
 	useConfigChanged    = "config_changed"    // the configuration changed while the last build was being removed
+	useLocalAllowlist   = "local_allowlist"   // the scheduler machine's allowlist (LLM_SCHEDULER_LOCAL_ENGINES) names the build with its digest
 )
 
 func useMessages(us []engineUse) []string {

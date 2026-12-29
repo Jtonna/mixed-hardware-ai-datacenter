@@ -349,6 +349,7 @@
           "build": "0.11",
           "runtime": "container",
           "image": "docker.io/vllm/vllm-openai@sha256:abc",
+          "digest": "image:sha256:abc",
           "args": [
             "--model",
             "{models}/m",
@@ -387,6 +388,7 @@
           "build": "master-1339",
           "runtime": "program",
           "program": "sd-server",
+          "digest": "build:master-1339",
           "args": [
             "--model",
             "{file:models/sdxl.safetensors}",
@@ -424,6 +426,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "server",
+          "digest": "build:b100",
           "args": [
             "-m",
             "{file:models/qwen.gguf}",
@@ -448,6 +451,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "rpc-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",
@@ -468,6 +472,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "rpc-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",
@@ -511,6 +516,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "server",
+          "digest": "build:b100",
           "args": [
             "-m",
             "{file:models/qwen.gguf}",
@@ -539,6 +545,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "rpc-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",
@@ -559,6 +566,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "rpc-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",
@@ -583,69 +591,13 @@
     }
   },
   "llama-single": {
-    "plan": {
-      "roles": [
-        {
-          "name": "host",
-          "node": "n1",
-          "engine": "llama",
-          "build": "b100",
-          "runtime": "program",
-          "program": "llama-server",
-          "args": [
-            "--host",
-            "{bind}",
-            "--port",
-            "{port}",
-            "-m",
-            "{file:models/qwen.gguf}",
-            "-c",
-            "8192",
-            "--parallel",
-            "1",
-            "--api-key-file",
-            "{keyfile}",
-            "--n-gpu-layers",
-            "999",
-            "--fit",
-            "off",
-            "--jinja",
-            "--cache-ram",
-            "0",
-            "--ctx-checkpoints",
-            "32",
-            "-lv",
-            "4",
-            "--checkpoint-near-min-step",
-            "2048",
-            "--ctx-checkpoints-device",
-            "2",
-            "-ctk",
-            "q8_0",
-            "-ctv",
-            "q8_0",
-            "--flash-attn",
-            "on",
-            "--temp",
-            "0.6"
-          ],
-          "env": {
-            "LLAMA_RPC_FILE_LOAD": "0"
-          },
-          "needs": {
-            "device_mib": 9000,
-            "ram_mib": 0
-          },
-          "serves": true
-        }
-      ],
-      "api": "chat",
-      "health": "/health",
-      "keep": "on_demand",
-      "ready_timeout_s": 435,
-      "files": [
-        "models/qwen.gguf"
-      ]
+    "error": {
+      "Kind": "fail",
+      "Msg": "the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): make the twin again (twin make --build \u003cthe build\u003e)",
+      "Pos": "@llama//llama.star:1560:13",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:217:18: in plan entry\n  @llama//llama.star:1560:13: in check_figures\nError in fail: the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): make the twin again (twin make --build \u003cthe build\u003e)",
+      "Node": "",
+      "Missing": ""
     }
   },
   "llama-split3": {
@@ -658,6 +610,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "llama-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",
@@ -716,6 +669,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "rpc-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",
@@ -736,6 +690,7 @@
           "build": "b100",
           "runtime": "program",
           "program": "rpc-server",
+          "digest": "build:b100",
           "args": [
             "--host",
             "{bind}",

@@ -10,8 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -581,7 +579,8 @@ func (p *Pool) reportIfNeeded(l *launch) {
 	}
 }
 
-// copyLog appends the launch's new log bytes to <LogDir>/<launch id>.log.
+// copyLog appends the launch's new log bytes to
+// <LogDir>/<worker|host>-<logFileID>-<launch id>.log.
 func (p *Pool) copyLog(ctx context.Context, l *launch) { p.copyLogFinal(ctx, l, false) }
 
 // copyLogFinal is copyLog; final (or an ended launch) also passes on the
@@ -626,15 +625,7 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 		if l.feed != nil {
 			role = "host-"
 		}
-		f, err := os.OpenFile(filepath.Join(p.o.LogDir, role+l.name+"-"+l.id+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			return
-		}
-		if d := resp.Header.Get(agentproto.HeaderDroppedBytes); d != "" {
-			fmt.Fprintf(f, "[potluck: %s bytes of the launch log were dropped on the node]\n", d)
-		}
-		f.Write(data)
-		f.Close()
+		p.writeLaunchLog(l, role, resp.Header.Get(agentproto.HeaderDroppedBytes), data)
 	}
 	func() {
 		l.mu.Lock()
@@ -643,6 +634,61 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 			l.logOff = next
 		}
 	}()
+}
+
+// writeLaunchLog appends data to the launch's log file in LogDir
+// (openLaunchLog: 0600, a regular file with one link, never through a
+// link). A file that cannot be written is logged, once a minute per file,
+// and skipped: the launch goes on, and its log is still read on.
+func (p *Pool) writeLaunchLog(l *launch, role, dropped string, data []byte) {
+	name := role + logFileID(l.name, string(l.node)) + "-" + l.id + ".log"
+	path, ok := logFilePath(p.o.LogDir, name)
+	if !ok {
+		if p.logErrDue(name) {
+			p.log.Error("launch log file name is not inside the log folder; not written", "launch", l.id, "node", l.node, "dir", p.o.LogDir)
+		}
+		return
+	}
+	f, err := openLaunchLog(path)
+	if err != nil {
+		if p.logErrDue(name) {
+			p.log.Error("launch log file cannot be opened; not written", "launch", l.id, "node", l.node, "file", path, "err", err)
+		}
+		return
+	}
+	defer f.Close()
+	if dropped != "" {
+		fmt.Fprintf(f, "[potluck: %s bytes of the launch log were dropped on the node]\n", dropped)
+	}
+	f.Write(data)
+}
+
+// logErrEvery is how often the same launch log file's ERROR is repeated.
+const logErrEvery = time.Minute
+
+// logErrDue says whether the ERROR for launch log file name is due: once
+// per name per logErrEvery.
+func (p *Pool) logErrDue(name string) bool {
+	now := time.Now
+	if p.o.Clock != nil {
+		now = p.o.Clock
+	}
+	t := now()
+	p.logErrs.mu.Lock()
+	defer supervise.Unlocked("pool", p.logErrs.mu.Unlock)
+	if last, ok := p.logErrs.at[name]; ok && t.Sub(last) < logErrEvery {
+		return false
+	}
+	if p.logErrs.at == nil {
+		p.logErrs.at = map[string]time.Time{}
+	}
+	for n, last := range p.logErrs.at {
+		if t.Sub(last) >= logErrEvery {
+			delete(p.logErrs.at, n)
+		}
+	}
+	p.logErrs.at[name] = t
+	return true
 }
 
 var _ scheduler.WorkerExitReader = (*Pool)(nil)

@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/inforce"
 )
 
@@ -35,12 +37,6 @@ var (
 	notCarried = map[string]bool{"needs_mib": true, "description": true, "stage": true, "aliases": true,
 		"display_name": true, "kind": true, "engine": true, "generated": true}
 )
-
-// clKeys are the CL table of single.star and split.star, in the files'
-// order. When engine settings (step R3) reach scripts, the scripts read
-// them and this copy goes.
-var clKeys = []string{"node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
-	"host_no_mmap", "worker_model_dir", "host_device_first"}
 
 // TwinResult is what make says about one profile.
 type TwinResult struct {
@@ -258,40 +254,18 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 }
 
 // scriptWithCL is a profile script with its CL table set to the settings
-// in force.
+// in force (GET /api/config/settings): every key of the script's own
+// table, refused when the table holds a key the llama library does not
+// read or the settings lack, or lacks a cluster setting the library reads
+// (cltable). The library is the one this tool was built with
+// (examples/engines/llama/lib), the file the engine package of the same
+// commit carries.
 func scriptWithCL(src string, settings map[string]any) (string, error) {
-	i := strings.Index(src, "\nCL = {\n")
-	if i < 0 {
-		return "", fmt.Errorf("the profile script has no CL table")
+	out, err := cltable.Write(src, lib.Llama, settings)
+	if err != nil {
+		return "", refuse("%v", err)
 	}
-	j := strings.Index(src[i+1:], "\n}\n")
-	if j < 0 {
-		return "", fmt.Errorf("the profile script's CL table has no end")
-	}
-	var b strings.Builder
-	b.WriteString("CL = {\n")
-	for _, k := range clKeys {
-		v, ok := settings[k]
-		if !ok {
-			return "", refuse("setting %s is not in GET /api/config/settings", k)
-		}
-		switch x := v.(type) {
-		case bool:
-			if x {
-				fmt.Fprintf(&b, "    %q: True,\n", k)
-			} else {
-				fmt.Fprintf(&b, "    %q: False,\n", k)
-			}
-		default:
-			n, ok := num(x)
-			if !ok {
-				return "", refuse("setting %s is %v, not a whole number", k, v)
-			}
-			fmt.Fprintf(&b, "    %q: %d,\n", k, n)
-		}
-	}
-	b.WriteString("}")
-	return src[:i+1] + b.String() + src[i+1+j+2:], nil
+	return out, nil
 }
 
 // twinDescription names a twin's profile, script and build.

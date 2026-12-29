@@ -63,8 +63,9 @@ func TestMakeDryRunThenApplyThenUnchanged(t *testing.T) {
 		t.Errorf("twin body %v", body)
 	}
 	src := str(body["script"])
-	if !strings.Contains(src, "\nCL = {\n    \"node_host_cache_ram_mib\": 0,\n") || !strings.Contains(src, `"worker_model_dir": True,`) ||
-		!strings.Contains(src, `"host_device_first": False,`) || !strings.Contains(src, "def plan(req, fleet):") {
+	if !strings.Contains(src, "\nCL = {\n    \"cache_ram_mib\": 2048,\n    \"node_host_cache_ram_mib\": 0,\n") || !strings.Contains(src, `"worker_model_dir": True,`) ||
+		!strings.Contains(src, `"host_device_first": False,`) || !strings.Contains(src, `"count_host_memory": False,`) ||
+		!strings.Contains(src, `"fill_reserve_kib_per_token": 0,`) || !strings.Contains(src, "def plan(req, fleet):") {
 		t.Errorf("the script's CL table is not the live settings:\n%s", src[:min(len(src), 3000)])
 	}
 

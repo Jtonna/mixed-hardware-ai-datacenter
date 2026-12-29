@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // fakeAPI is a scheduler API with the tool's routes only: a configuration
@@ -49,9 +51,26 @@ func newFake(t *testing.T) *fakeAPI {
 		cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
 		llama: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"},
 			"b2": {"linux-x86_64-cuda": "d2c", "linux-x86_64-vulkan": "d2v"}}, active: "b1",
-		settings: map[string]any{"node_host_cache_ram_mib": 0, "ctx_checkpoints": 32, "checkpoint_near_min_step": 2048,
-			"ctx_checkpoints_device": 2, "host_no_mmap": false, "worker_model_dir": true, "host_device_first": false, "cache_ram_mib": 2048}}
+		settings: goSettings(map[string]any{"worker_model_dir": true, "cache_ram_mib": 2048})}
 	return f
+}
+
+// goSettings is what GET /api/config/settings answers on a configuration
+// at Potluck's defaults with over set: every setting of the settings scope
+// (config.SettingFields), as the route lists them.
+func goSettings(over map[string]any) map[string]any {
+	c := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
+	out := map[string]any{}
+	for _, f := range config.SettingFields(config.ScopeSettings) {
+		out[f.Key] = config.SettingValue(c, f.Scope, f.Key)
+	}
+	for k, v := range over {
+		if _, ok := out[k]; !ok {
+			panic("goSettings: no setting " + k)
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func (f *fakeAPI) start(t *testing.T) string {

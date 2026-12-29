@@ -288,7 +288,8 @@ func TestRemoveBuild_TheLastBuildTakesItsLabels(t *testing.T) {
 
 // The removal of an engine's last build when .active.json cannot be written
 // (second-look S2): the removal stays done and says so (ErrActiveNotSaved,
-// the choice dropped), and the engine imported again is made active.
+// the choice dropped), and the engine imported again by a folder import
+// (Dir.Import, which makes an engine's first build active) is made active.
 func TestRemoveBuild_TheActiveChoiceNotSaved(t *testing.T) {
 	d := Open(t.TempDir())
 	ref, err := d.Import(programPkg(t, "alpha", "b1"))
@@ -321,8 +322,8 @@ func TestRemoveBuild_TheActiveChoiceNotSaved(t *testing.T) {
 
 // A store left by a crash between a last build's rename and the write of
 // .active.json (second-look S2): the file names a build that is neither
-// listed nor on disk. Opened again, that is no active build; an import of
-// the engine becomes active; the next write leaves such keys out, and keeps
+// listed nor on disk. Opened again, that is no active build; a folder
+// import (Dir.Import) of the engine makes its build active; the next write leaves such keys out, and keeps
 // a choice naming a folder that is on disk but failed its check.
 func TestOpen_AStoreLeftByACrashedRemoval(t *testing.T) {
 	root := t.TempDir()

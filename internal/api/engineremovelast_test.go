@@ -500,8 +500,8 @@ func TestEngineDelete_LastBuildFailsClosed(t *testing.T) {
 
 // A last build removed while .active.json cannot be written (second-look
 // S2): the answer is 200 and says the build is removed and what was not
-// saved (warning), the audit entry too; the engine imported again can be
-// made active.
+// saved (warning), the audit entry too; the engine imported again through
+// the API has no active build until it is activated.
 func TestEngineDelete_LastBuildActiveNotSaved(t *testing.T) {
 	d := enginestore.Open(t.TempDir())
 	e, _, _ := cfgEnvWith(t, func(o *Options) {
@@ -535,6 +535,15 @@ func TestEngineDelete_LastBuildActiveNotSaved(t *testing.T) {
 	os.RemoveAll(af)
 	if st, m := e.bdo("POST", "/api/engines/import", arc, nil); st != 201 {
 		t.Fatalf("re-import: %d %v", st, m)
+	}
+	// an API import never activates (release review S1: the docs say so):
+	// after a last build's removal the engine has no active build until
+	// one is activated
+	if a, ok := d.Active("gamma"); ok {
+		t.Fatalf("the API import activated %v", a)
+	}
+	if _, l := e.cdo("GET", "/api/engines", "", nil); strings.Contains(engToJSON(l), `"active":"v1"`) {
+		t.Fatalf("listed as active after the import: %v", l)
 	}
 	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v1"}`, nil); st != 200 {
 		t.Fatalf("activate again: %d %v", st, m)

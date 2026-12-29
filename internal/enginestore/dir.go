@@ -427,8 +427,10 @@ func (d *Dir) setActiveLocked(ref Ref) error {
 // names a build that is neither listed nor on disk: one whose removal
 // stopped before .active.json was written (a crash between the folder's
 // rename and the write, or a write that failed). Such a choice is no
-// choice: an import of the engine makes its build active (publish), and
-// the next write of .active.json leaves it out. A choice naming a folder
+// choice: Active reports none, a folder import (Import, publish) of the
+// engine makes its first build active as for an engine without a choice,
+// and the next write of .active.json leaves it out. An import through the
+// API never activates. A choice naming a folder
 // that is on disk but failed its check is kept: fixing the folder brings
 // the build back as active. The caller holds d.mu.
 func (d *Dir) danglingLocked(engine, build string) bool {

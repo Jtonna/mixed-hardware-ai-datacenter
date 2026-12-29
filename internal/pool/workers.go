@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -581,7 +580,8 @@ func (p *Pool) reportIfNeeded(l *launch) {
 	}
 }
 
-// copyLog appends the launch's new log bytes to <LogDir>/<launch id>.log.
+// copyLog appends the launch's new log bytes to
+// <LogDir>/<worker|host>-<logFileID>-<launch id>.log.
 func (p *Pool) copyLog(ctx context.Context, l *launch) { p.copyLogFinal(ctx, l, false) }
 
 // copyLogFinal is copyLog; final (or an ended launch) also passes on the
@@ -626,7 +626,12 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 		if l.feed != nil {
 			role = "host-"
 		}
-		f, err := os.OpenFile(filepath.Join(p.o.LogDir, role+l.name+"-"+l.id+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		path, ok := logFilePath(p.o.LogDir, role+logFileID(l.name, string(l.node))+"-"+l.id+".log")
+		if !ok {
+			p.log.Error("launch log file name is not inside the log folder; not written", "launch", l.id, "node", l.node, "dir", p.o.LogDir)
+			return
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return
 		}

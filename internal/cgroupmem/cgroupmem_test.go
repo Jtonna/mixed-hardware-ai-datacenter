@@ -140,3 +140,18 @@ func TestRead_OwnFolderWithoutLimitFile(t *testing.T) {
 		t.Fatalf("v1 own folder without the limit file: %+v %v", r, err)
 	}
 }
+
+// A limit under 1 MiB is not read as 0 (no figure): it is an error, so a
+// role waits and local launches are off (release review N3).
+func TestRead_LimitUnderOneMiBFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"cgroup.controllers": "memory\n", "memory.max": "524288\n", "memory.current": "0\n"})
+	if r, err := Read(root, "0::/\n"); err == nil {
+		t.Fatalf("v2 512 KiB: %+v", r)
+	}
+	v1 := t.TempDir()
+	write(t, v1, map[string]string{"memory/memory.limit_in_bytes": "4096\n", "memory/memory.usage_in_bytes": "0\n"})
+	if r, err := Read(v1, "4:memory:/\n"); err == nil {
+		t.Fatalf("v1 4 KiB: %+v", r)
+	}
+}

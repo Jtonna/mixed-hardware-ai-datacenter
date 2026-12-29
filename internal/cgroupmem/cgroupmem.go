@@ -120,6 +120,15 @@ func pick(base, path, file string) string {
 	return base
 }
 
+// limitMiB is a limit of n bytes in MiB; one under 1 MiB is an error, not
+// 0 (which reads as no figure).
+func limitMiB(file string, n int64) (int64, error) {
+	if n < 1<<20 {
+		return 0, fmt.Errorf("%s: a limit of %d bytes is under 1 MiB", file, n)
+	}
+	return n >> 20, nil
+}
+
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
@@ -138,7 +147,9 @@ func readV2(dir string) (Reading, error) {
 		if err != nil || n < 0 {
 			return r, fmt.Errorf("%s: %q is not a byte count", filepath.Join(dir, "memory.max"), lim)
 		}
-		r.LimitMiB = n >> 20
+		if r.LimitMiB, err = limitMiB(filepath.Join(dir, "memory.max"), n); err != nil {
+			return r, err
+		}
 	}
 	return r, used(&r, filepath.Join(dir, "memory.current"), filepath.Join(dir, "memory.stat"), "inactive_file")
 }
@@ -156,7 +167,9 @@ func readV1(dir string) (Reading, error) {
 	if n < 0 || n >= v1Unlimited {
 		r.Unlimited = true
 	} else {
-		r.LimitMiB = n >> 20
+		if r.LimitMiB, err = limitMiB(filepath.Join(dir, "memory.limit_in_bytes"), n); err != nil {
+			return r, err
+		}
 	}
 	return r, used(&r, filepath.Join(dir, "memory.usage_in_bytes"), filepath.Join(dir, "memory.stat"), "total_inactive_file")
 }

@@ -429,6 +429,29 @@ func Write(src, lib string, settings map[string]any) (string, error) {
 	return out, nil
 }
 
+// ForTwin is the script a twin is made with: src with its CL table set to
+// the settings (Write), refused when the table it would run on, with
+// engine_settings.llama (engine) laid over it, is not the settings
+// (Drift). make writes every twin's table with it.
+func ForTwin(src, lib string, settings, engine map[string]any) (string, error) {
+	out, err := Write(src, lib, settings)
+	if err != nil {
+		return "", err
+	}
+	d, err := Drift(out, lib, settings, engine)
+	if err != nil {
+		return "", err
+	}
+	if len(d) > 0 {
+		var s []string
+		for _, x := range d {
+			s = append(s, fmt.Sprintf("%s: %s (setting %v, the twin would run on %v)", x.Key, x.Why, x.Settings, x.Twin))
+		}
+		return "", fmt.Errorf("the twin would not run on the settings: %s; make engine_settings.llama agree with the settings, or take the key out of it", strings.Join(s, "; "))
+	}
+	return out, nil
+}
+
 // Diff is one key of a twin's CL table that is not the settings now.
 type Diff struct {
 	Key      string `json:"key"`
@@ -437,11 +460,15 @@ type Diff struct {
 	Why      string `json:"why"`
 }
 
-// Drift is how a made twin's CL table differs from the settings now: a
-// value that changed since make, a key the settings no longer have, or a
-// cluster setting the script or the library code it reaches reads that
-// the table lacks. Nothing: the table is the settings.
-func Drift(src, lib string, settings map[string]any) ([]Diff, error) {
+// Drift is how the table a made twin runs on differs from the settings
+// now: a value that changed since make, a key the settings no longer have,
+// a value engine_settings.llama (engine) lays over the table that is not
+// the setting or not of the table's type, or a cluster setting the script
+// or the library code it reaches reads that the table lacks. The table a
+// twin runs on is its CL table with engine laid over it key by key, the
+// library's cluster_settings(CL) (llama.star). Nothing: what the twin runs
+// on is the settings.
+func Drift(src, lib string, settings, engine map[string]any) ([]Diff, error) {
 	table, err := Parse(src)
 	if err != nil {
 		return nil, err
@@ -450,18 +477,27 @@ func Drift(src, lib string, settings map[string]any) ([]Diff, error) {
 	has := map[string]bool{}
 	for _, e := range table {
 		has[e.Key] = true
+		twin, why := e.Value, "changed since make"
+		if ev, ok := engine[e.Key]; ok {
+			v, err := settingValue(e.Key, e.Value, engine)
+			if err != nil {
+				out = append(out, Diff{e.Key, settings[e.Key], ev, fmt.Sprintf("engine_settings.llama sets it to %v, not of the type of the table's %v: the library refuses the load", ev, e.Value)})
+				continue
+			}
+			twin, why = v, fmt.Sprintf("engine_settings.llama sets it over the twin's table (%v)", e.Value)
+		}
 		sv, ok := settings[e.Key]
 		if !ok {
-			out = append(out, Diff{e.Key, nil, e.Value, "not in the settings"})
+			out = append(out, Diff{e.Key, nil, twin, "not in the settings"})
 			continue
 		}
 		v, err := settingValue(e.Key, e.Value, settings)
 		if err != nil {
-			out = append(out, Diff{e.Key, sv, e.Value, err.Error()})
+			out = append(out, Diff{e.Key, sv, twin, err.Error()})
 			continue
 		}
-		if v != e.Value {
-			out = append(out, Diff{e.Key, v, e.Value, "changed since make"})
+		if v != twin {
+			out = append(out, Diff{e.Key, v, twin, why})
 		}
 	}
 	exp, err := Expected(src, lib, settings)

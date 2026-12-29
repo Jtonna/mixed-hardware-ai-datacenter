@@ -13,20 +13,21 @@ import (
 // so swap's recheck) and twin compare fail parity while a twin's table is
 // not the settings now (release review, wave 1 addendum, item 4).
 
-// clDriftOf is how the script profile body's CL table differs from the
+// clDriftOf is how the table the script profile body runs on (its CL
+// table with engine_settings.llama, engine, laid over it) differs from the
 // settings; nil for a body that is not kind script.
-func clDriftOf(body map[string]any, settings map[string]any) ([]cltable.Diff, error) {
+func clDriftOf(body map[string]any, settings, engine map[string]any) ([]cltable.Diff, error) {
 	if kindOf(body) != "script" {
 		return nil, nil
 	}
-	return cltable.Drift(str(body["script"]), lib.Llama, settings)
+	return cltable.Drift(str(body["script"]), lib.Llama, settings, engine)
 }
 
 // clPlanDiffs are the plan differences of a twin body's CL table against
 // the settings now: one per key that differs, or one saying it could not
 // be read.
-func clPlanDiffs(body map[string]any, settings map[string]any) []PlanDiff {
-	d, err := clDriftOf(body, settings)
+func clPlanDiffs(body map[string]any, settings, engine map[string]any) []PlanDiff {
+	d, err := clDriftOf(body, settings, engine)
 	if err != nil {
 		return []PlanDiff{{"script CL table (against GET /api/config/settings now)", "readable", err.Error()}}
 	}
@@ -58,7 +59,7 @@ func clCheckNow(ctx context.Context, c *Client, profile string) (*CLCheck, error
 		return nil, nil
 	}
 	chk := &CLCheck{Revision: ex.Revision, Drift: []cltable.Diff{}}
-	d, err := clDriftOf(body, settings)
+	d, err := clDriftOf(body, settings, cfg.EngineSettings)
 	if err != nil {
 		chk.Error = err.Error()
 	} else {

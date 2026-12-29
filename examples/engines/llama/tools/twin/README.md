@@ -46,9 +46,20 @@ Each script has its CL table set to the settings in force
   `GET /api/engines` lists its library files but not their content. Build
   the tool and the engine package from the same commit.
 
+The table a twin runs on is its CL table with `engine_settings.llama`
+laid over it key by key (the library's `cluster_settings`). The tool
+reads the engine settings from the same export as the profiles, and
+compares that effective table with the settings, never the CL table
+alone:
+- `make` refuses a twin when an engine setting lays another value, or a
+  value of another type, over a key of its table;
+- the checks below report it as a difference: "engine_settings.llama sets
+  it over the twin's table". An engine setting equal to the setting, or
+  one the table does not hold, changes nothing.
+
 The table is frozen at make time. When a setting changes on live, Go
 follows it and the twin does not. So these fail parity while the twin's
-table is not the settings now:
+effective table is not the settings now:
 - `twin plan`, which also covers swap's recheck and the drift check after
   the swap;
 - `twin compare` on a twin captured since the change (a capture records

@@ -190,7 +190,7 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 		pc.Go, pc.Twin = goName, twinName
 		// the twin's CL table against the settings now (cldrift.go)
 		pc.Compared++
-		pc.Differences = append(pc.Differences, clPlanDiffs(ex.Profiles[twinName], settings)...)
+		pc.Differences = append(pc.Differences, clPlanDiffs(ex.Profiles[twinName], settings, cfg.EngineSettings)...)
 		pc.Equal = len(pc.Differences) == 0
 		pc.Bodies = &BodyStamp{Revision: ex.Revision, Profile: n, ProfileSHA256: bodyHash(ex.Profiles[goName]), TwinSHA256: bodyHash(ex.Profiles[twinName])}
 		out.Equal = out.Equal && pc.Equal

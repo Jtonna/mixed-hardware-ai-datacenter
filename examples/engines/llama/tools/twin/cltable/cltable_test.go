@@ -82,7 +82,7 @@ func TestSingleTableIsEveryReadSetting(t *testing.T) {
 	if got["fill_reserve_kib_per_token"] != int64(8) || got["worker_model_dir"] != true {
 		t.Errorf("live's values not carried: %v", got)
 	}
-	if d, err := Drift(out, lib.Llama, s); err != nil || len(d) != 0 {
+	if d, err := Drift(out, lib.Llama, s, nil); err != nil || len(d) != 0 {
 		t.Errorf("a table just made drifts: %v %v", d, err)
 	}
 }
@@ -201,7 +201,7 @@ func TestDrift(t *testing.T) {
 		{"a setting gone", made, without(s, "host_no_mmap"), []string{"host_no_mmap: not in the settings"}},
 		{"a type change", made, with(s, "host_no_mmap", 0.0), []string{"host_no_mmap: setting host_no_mmap is 0, not true or false"}},
 	} {
-		d, err := Drift(c.src, lib.Llama, c.settings)
+		d, err := Drift(c.src, lib.Llama, c.settings, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

@@ -63,6 +63,9 @@ type MakeIn struct {
 	// Digests are Build's platform digests (GET /api/engines): the
 	// figures are recorded as copied on them (figures.go).
 	Digests map[string]string
+	// EngineSettings is engine_settings.llama of the revision read
+	// (Config): what the twin's script lays over its CL table.
+	EngineSettings map[string]any
 }
 
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
@@ -238,7 +241,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	// pin and the record are always written together
 	opts["figures_build"], opts["figures_digests"] = in.Build, figuresDigests(in.Digests)
 
-	src, err := scriptWithCL(script, settings)
+	src, err := scriptWithCL(script, settings, in.EngineSettings)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -256,12 +259,13 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 // scriptWithCL is a profile script with its CL table set to the settings
 // in force (GET /api/config/settings): every key of the script's own
 // table, refused when the table holds a key the llama library does not
-// read or the settings lack, or lacks a cluster setting the library reads
-// (cltable). The library is the one this tool was built with
-// (examples/engines/llama/lib), the file the engine package of the same
-// commit carries.
-func scriptWithCL(src string, settings map[string]any) (string, error) {
-	out, err := cltable.Write(src, lib.Llama, settings)
+// read or the settings lack, or lacks a cluster setting the library reads,
+// or when engine_settings.llama (engine) lays another value over a key of
+// the table (cltable.ForTwin). The library is the one this tool was built
+// with (examples/engines/llama/lib), the file the engine package of the
+// same commit carries.
+func scriptWithCL(src string, settings, engine map[string]any) (string, error) {
+	out, err := cltable.ForTwin(src, lib.Llama, settings, engine)
 	if err != nil {
 		return "", refuse("%v", err)
 	}
@@ -334,7 +338,7 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		if !ok {
 			nl = -1
 		}
-		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl}
+		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl, EngineSettings: cfg.EngineSettings}
 		var res madeTwin
 		if refresh {
 			r.Twin, res, err = refreshOne(ctx, c, ex, settings, eng, name, in)

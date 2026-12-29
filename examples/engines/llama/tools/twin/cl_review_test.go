@@ -30,3 +30,49 @@ func TestSettingsAreReadAtTheExportsRevision(t *testing.T) {
 		t.Fatalf("a configuration that keeps moving: exit %d %s", code, errs)
 	}
 }
+
+// M2: single.star runs on engine_settings.llama laid over its CL table
+// (the library's cluster_settings), so the table compared with the
+// settings is that effective one. An engine setting that turns the fill
+// reserve off over a cluster setting of 8 fails plan and refuses make; one
+// that agrees with the settings fails nothing; one of the wrong type, which
+// the library refuses at load, fails plan.
+func TestTheEffectiveTableIsCompared(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		engine map[string]any
+		field  string // "": plan equal
+	}{
+		{"the engine's reserve 0 over the cluster's 8", map[string]any{"fill_reserve_kib_per_token": 0}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
+		{"the engine's value is the cluster's", map[string]any{"fill_reserve_kib_per_token": 8}, ""},
+		{"an engine key the table lacks", map[string]any{"some_other_key": 1}, ""},
+		{"the wrong type", map[string]any{"fill_reserve_kib_per_token": "8"}, "script CL fill_reserve_kib_per_token (engine_settings.llama"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := fleet(t)
+			f.settings["fill_reserve_kib_per_token"] = 8
+			if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
+				t.Fatal(errs)
+			}
+			f.engineSettings = map[string]map[string]any{"llama": c.engine}
+			code, out, _ := tool(t, "plan", "--api", url, "--profiles", "alpha")
+			res := decode[PlanOut](t, out)
+			if c.field == "" {
+				if code != 0 || !res.Equal {
+					t.Fatalf("exit %d %+v", code, res.Profiles[0].Differences)
+				}
+				return
+			}
+			if code != 1 || res.Equal || !strings.HasPrefix(res.Profiles[0].Differences[0].Field, c.field) {
+				t.Fatalf("exit %d %+v", code, res.Profiles[0].Differences)
+			}
+			// make refuses a twin that would run on other values than the
+			// settings
+			delete(f.profiles, "alpha--script")
+			code, out, _ = tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1")
+			if mo := decode[MakeOut](t, out); code == 0 || mo.Profiles[0].Action != "refused" || !strings.Contains(mo.Profiles[0].Refused, "engine_settings.llama") {
+				t.Fatalf("make: exit %d %+v", code, mo.Profiles)
+			}
+		})
+	}
+}

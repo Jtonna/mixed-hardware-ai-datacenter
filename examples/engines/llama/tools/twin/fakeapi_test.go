@@ -312,7 +312,7 @@ func madeScript(t *testing.T, f *fakeAPI) string {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	src, err := scriptWithCL(profiles.Single, s)
+	src, err := scriptWithCL(profiles.Single, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

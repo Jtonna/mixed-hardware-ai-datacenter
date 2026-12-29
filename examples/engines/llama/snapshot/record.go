@@ -158,6 +158,13 @@ type statusView struct {
 	Queue []struct {
 		Profile string `json:"profile"`
 	} `json:"queue"`
+	// Agents are the agent nodes the scheduler knows, lost and removed ones
+	// too: their names may still be in the configuration.
+	Agents []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Addr string `json:"addr"`
+	} `json:"agents"`
 	View struct {
 		Nodes []struct {
 			ID            string `json:"id"`
@@ -194,7 +201,27 @@ func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot s
 	for _, n := range st.View.Nodes {
 		raw = append(raw, rawNode{ID: n.ID, Hostname: n.Hostname, Addr: n.Addr, Priority: n.Priority})
 	}
-	a := newAnonymizer(raw, modelsRoot, redact...)
+	for _, n := range st.Agents {
+		raw = append(raw, rawNode{ID: n.ID, Hostname: n.Name, Addr: n.Addr, Extra: true})
+	}
+	var globs []string
+	name := func(_, s string) {
+		if isGlob(s) {
+			globs = append(globs, s)
+		} else {
+			raw = append(raw, rawNode{Hostname: s, Extra: true})
+		}
+	}
+	nodeNames("", doc, name)
+	for _, in := range st.Instances {
+		for _, p := range in.PinnedNodes {
+			name("", p)
+		}
+		for _, n := range in.Nodes {
+			name("", n.ID)
+		}
+	}
+	a := newAnonymizer(raw, modelsRoot, globs, redact...)
 	snap := &Snapshot{Format: Format, Plans: map[string]json.RawMessage{}, Busy: []string{}, Missing: []string{}}
 	for _, n := range st.View.Nodes {
 		snap.Nodes = append(snap.Nodes, Node{ID: a.str(n.ID), Hostname: a.str(n.Hostname), Addr: a.str(n.Addr), Local: n.Local, Online: n.Online,
@@ -224,7 +251,7 @@ func build(st statusView, doc map[string]any, plans map[string]any, modelsRoot s
 			ri.PinnedNodes = append(ri.PinnedNodes, a.str(p))
 		}
 		for _, n := range in.Nodes {
-			ri.Nodes = append(ri.Nodes, PlacedNode{ID: a.str(n.ID), BudgetMiB: n.BudgetMiB, Role: n.Role})
+			ri.Nodes = append(ri.Nodes, PlacedNode{ID: a.str(n.ID), BudgetMiB: n.BudgetMiB, Role: a.str(n.Role)})
 		}
 		snap.Instances = append(snap.Instances, ri)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -13,9 +14,12 @@ import (
 // host name, a host of a UNC path or of host:port, a URL user and
 // password, an e-mail address, a home directory, key material or a key
 // prefix (sk-, hf_, ghp_ ...), anything under a secret-looking field that
-// is not "redacted", the argument of a secret-looking flag that is not,
-// and, with real (the mapping's Real()), any string the recording
-// replaced. Empty means clean. It reads the raw JSON, so nothing the Go
+// is not "redacted", the argument of a secret-looking flag that is not, a
+// host name of a word and 8 hex digits, anything but a generic name in a
+// field that names nodes (force_nodes, hostname and the like) and the words
+// of such a name wherever they appear, and, with real (the mapping's
+// Real()), any string the recording replaced, the words of the nodes' names
+// among them. Empty means clean. It reads the raw JSON, so nothing the Go
 // types would drop escapes it. It cannot read free text for meaning: a
 // recording must still be read before it is committed.
 func Check(b []byte, real []string) ([]string, error) {
@@ -24,27 +28,45 @@ func Check(b []byte, real []string) ([]string, error) {
 		return nil, fmt.Errorf("snapshot: %w", err)
 	}
 	var out []string
+	var left []word // the words of node names still there
+	nodeNames("", v, func(path, name string) {
+		if !reAlnum.MatchString(reGeneric.ReplaceAllString(name, "")) {
+			return
+		}
+		out = append(out, fmt.Sprintf("%s: a node name %q", path, name))
+		for _, w := range hostWords(name) {
+			left = append(left, newWord(w))
+		}
+	})
+	known := make([]word, len(real))
+	for i, r := range real {
+		known[i] = newWord(r)
+	}
 	walk("", v, func(path, s string, isKey bool) {
 		for _, p := range privatePatterns {
-			if m := p.re.FindString(s); m != "" && !p.allowed(m) {
-				out = append(out, fmt.Sprintf("%s: %s %q", path, p.what, m))
+			for _, m := range p.re.FindAllString(s, -1) {
+				if m != "" && !p.allowed(m) {
+					out = append(out, fmt.Sprintf("%s: %s %q", path, p.what, m))
+				}
 			}
 		}
-		for _, r := range real {
-			if r == "" {
+		for _, w := range left {
+			if len(w.spans(s)) > 0 {
+				out = append(out, fmt.Sprintf("%s: a word of a node name %q", path, w.text))
+			}
+		}
+		for i, r := range real {
+			if r == "" || len(r) < 3 && !strings.EqualFold(s, r) {
 				continue
 			}
-			if len(r) < 3 && !strings.EqualFold(s, r) {
-				continue
-			}
-			if strings.Contains(strings.ToLower(s), strings.ToLower(r)) {
-				out = append(out, fmt.Sprintf("%s: a replaced name %q", path, r))
+			if m := known[i].spans(s); len(m) > 0 {
+				out = append(out, fmt.Sprintf("%s: a replaced name %q", path, s[m[0][0]:m[0][1]]))
 			}
 		}
 	})
 	secrets("", v, false, &out)
 	sort.Strings(out)
-	return out, nil
+	return slices.Compact(out), nil
 }
 
 var reRedactedKey = regexp.MustCompile(`^redacted-\d+$`)
@@ -117,6 +139,7 @@ var privatePatterns = []pattern{
 		return genericHost(sub[1]) || hostPortFile(sub[1], sub[3])
 	}},
 	{"a key prefix", reKeyPrefix, never},
+	{"a host name", reNameHex, func(m string) bool { return !nameHex(m) }},
 }
 
 // walk calls str on every string and map key.

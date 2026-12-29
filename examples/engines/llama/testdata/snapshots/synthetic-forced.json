@@ -6,7 +6,7 @@
         "ctx": 4096,
         "force_nodes": [
           "node-b",
-          "console-nowhere"
+          "node-f"
         ],
         "model": "gone.gguf",
         "needs_mib": 4000
@@ -160,7 +160,7 @@
       "need_mib": 4000,
       "parallel": 1,
       "placement": [],
-      "reason": "forced node console-nowhere is not in the fleet view",
+      "reason": "forced node node-f is not in the fleet view",
       "reload_from_cache": [],
       "required_mib": 0,
       "shape_shared_with": [],

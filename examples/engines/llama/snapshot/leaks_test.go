@@ -43,7 +43,7 @@ func TestAnonymizerRemovesTheReviewedLeaks(t *testing.T) {
 		if found, err := Check([]byte(c.in), known); err != nil || len(found) == 0 {
 			t.Errorf("%s: Check passes the raw input %s (%v)", c.name, c.in, err)
 		}
-		a := newAnonymizer(nil, "/srv/someone-models", "someone")
+		a := newAnonymizer(nil, "/srv/someone-models", nil, "someone")
 		b, _ := json.Marshal(a.value(v))
 		out := string(b)
 		for _, g := range c.gone {
@@ -81,7 +81,7 @@ func TestAnonymizerKeepsWhatNamesNoMachine(t *testing.T) {
 	if err := json.Unmarshal([]byte(in), &v); err != nil {
 		t.Fatal(err)
 	}
-	a := newAnonymizer([]rawNode{{ID: "node-a"}}, "/models")
+	a := newAnonymizer([]rawNode{{ID: "node-a"}}, "/models", nil)
 	b, _ := json.Marshal(a.value(v))
 	var got, want map[string]any
 	_ = json.Unmarshal(b, &got)

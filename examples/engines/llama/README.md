@@ -290,11 +290,25 @@ go run ./examples/engines/llama/tools/plan-snapshot --api http://HOST:PORT \
 - It writes the snapshot anonymized. It also writes a private mapping,
   which shows what each generic name stands for. The tool refuses to put
   the mapping inside a git checkout.
+- A node gets one generic name everywhere, inside profile, benchmark and
+  display names, aliases and messages too. The nodes are the status's,
+  removed agents included, and those only the configuration names
+  (`force_nodes` and the like). The words of a node's name are replaced as
+  well: with a node `tower-llm`, `s1-tower-alone` becomes `s1-node-c-alone`.
+  A word several nodes share becomes `name-N`.
+- Not replaced: common words (`desktop`, `gpu`, `server`; the list is in
+  `snapshot/names.go`), numbers, and words under 3 characters. A word of 3
+  or 4 characters is replaced only where it stands alone, not inside a
+  longer word.
 - `--check snapshot.json` lists anything in a snapshot that still looks
-  like an address, a MAC, a machine name, an e-mail address or a secret.
+  like an address, a MAC, a machine name, an e-mail address or a secret,
+  and any field that names nodes with something other than a generic name.
+  Give it `--mapping` too: only then can it find a machine word left in a
+  profile or benchmark name. The tool runs the same check, with the
+  mapping, before it writes, and writes nothing when it finds something.
 - `--redact WORD` (repeatable) replaces a word the tool cannot know, such
-  as a user name, wherever it appears. The model root is written as
-  `/models`.
+  as a user name or a machine the scheduler no longer knows, wherever it
+  appears. The model root is written as `/models`.
 - Read a recording before you commit it. Script source, descriptions and
   messages are free text, and no pattern knows every name.
 

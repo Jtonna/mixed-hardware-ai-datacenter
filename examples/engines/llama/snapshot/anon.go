@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -16,8 +17,13 @@ import (
 // with host-N, e-mail addresses with email-N, absolute paths outside the
 // model root with path-N, the model root with /models, and the words of
 // --redact with name-N. A machine name inside a longer string (a profile
-// name, a model file name, a message) is replaced too. Every replacement is
-// written to the mapping.
+// name, a benchmark name, a model file name, a message) is replaced too, and
+// so is each word of it that is no common word (names.go): a word of one
+// node becomes that node's name, a word several nodes share name-N. The
+// nodes are those of the status, removed agents included, and those only
+// the configuration names (force_nodes, no_auto_nodes and the like); a node
+// has one generic name everywhere. Every replacement is written to the
+// mapping.
 //
 // Secrets become "redacted" and are not written to the mapping: everything
 // under a secret-looking key (strings in lists and maps too; keys of a map
@@ -87,6 +93,7 @@ var keptPathPrefixes = []string{"/api/", "/v1/", "/ui/", "/upstream/"}
 type anonymizer struct {
 	modelsRoot string
 	real       []string          // replaced machine names, longest first
+	words      map[string]word   // those of real that are only a word of a name
 	gen        map[string]string // lower-case real name or address -> generic
 	mapping    map[string]string // generic -> real
 	counts     map[string]int    // per prefix: addr, mac, host, path
@@ -96,6 +103,22 @@ type anonymizer struct {
 type rawNode struct {
 	ID, Hostname, Addr string
 	Priority           int
+	// Extra: not in the status view (a removed agent, a name only the
+	// configuration has); named after the view's nodes, unless its id or
+	// host name is one of theirs.
+	Extra bool
+}
+
+// names are what n is called: its id, its host name, and each without its
+// domain when that is more than a common word.
+func (n rawNode) names() []string {
+	out := []string{n.ID, n.Hostname}
+	for _, h := range out[:2] {
+		if l, _, ok := strings.Cut(h, "."); ok && len(hostWords(l)) > 0 {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func addrHost(addr string) string {
@@ -107,22 +130,50 @@ func addrHost(addr string) string {
 
 // newAnonymizer names the nodes node-a, node-b, ... by priority, then id.
 // The model root becomes /models; each word of redact (a user name the
-// tool cannot know) becomes name-N wherever it appears.
-func newAnonymizer(nodes []rawNode, modelsRoot string, redact ...string) *anonymizer {
-	a := &anonymizer{modelsRoot: strings.TrimSuffix(modelsRoot, "/"), gen: map[string]string{}, mapping: map[string]string{}, counts: map[string]int{}}
+// tool cannot know) becomes name-N wherever it appears. globs are patterns
+// of host names (exclude_nodes, a tier's match): only their words count.
+func newAnonymizer(nodes []rawNode, modelsRoot string, globs []string, redact ...string) *anonymizer {
+	a := &anonymizer{words: map[string]word{}, modelsRoot: strings.TrimSuffix(modelsRoot, "/"), gen: map[string]string{}, mapping: map[string]string{}, counts: map[string]int{}}
 	if a.modelsRoot != "" && a.modelsRoot != "/models" {
 		a.mapping["/models"] = a.modelsRoot
 	}
 	ns := append([]rawNode(nil), nodes...)
 	sort.SliceStable(ns, func(i, j int) bool {
+		if ns[i].Extra != ns[j].Extra {
+			return ns[j].Extra
+		}
 		if ns[i].Priority != ns[j].Priority {
 			return ns[i].Priority < ns[j].Priority
 		}
-		return ns[i].ID < ns[j].ID
+		if ns[i].ID != ns[j].ID && (ns[i].ID == "" || ns[j].ID == "") {
+			return ns[j].ID == "" // an agent before a name only the configuration has
+		}
+		if ns[i].ID != ns[j].ID {
+			return ns[i].ID < ns[j].ID
+		}
+		return ns[i].Hostname < ns[j].Hostname
 	})
-	for i, n := range ns {
-		g := "node-" + letters(i)
-		for _, r := range []string{n.ID, n.Hostname, addrHost(n.Addr)} {
+	owners := map[string][]string{} // host word -> the generic names of its nodes
+	named := 0
+	for _, n := range ns {
+		g := ""
+		if n.Extra {
+			for _, r := range n.names() {
+				if g == "" {
+					g = a.gen[strings.ToLower(r)]
+				}
+			}
+		}
+		if g == "" {
+			g = "node-" + letters(named)
+			named++
+		}
+		for _, w := range append(hostWords(n.ID), hostWords(n.Hostname)...) {
+			if !slices.Contains(owners[w], g) {
+				owners[w] = append(owners[w], g)
+			}
+		}
+		for _, r := range append(n.names(), addrHost(n.Addr)) {
 			if r == "" || a.gen[strings.ToLower(r)] != "" {
 				continue
 			}
@@ -137,6 +188,32 @@ func newAnonymizer(nodes []rawNode, modelsRoot string, redact ...string) *anonym
 		a.counts["name"]++
 		g := fmt.Sprintf("name-%d", a.counts["name"])
 		a.gen[strings.ToLower(w)] = g
+		a.add(g, w)
+	}
+	for _, p := range globs {
+		for _, w := range hostWords(p) {
+			if owners[w] == nil {
+				owners[w] = []string{} // no node's: a name of its own
+			}
+		}
+	}
+	words := make([]string, 0, len(owners))
+	for w := range owners {
+		words = append(words, w)
+	}
+	sort.Strings(words)
+	for _, w := range words {
+		if a.gen[w] != "" {
+			continue // a whole name, or redacted
+		}
+		g := ""
+		if o := owners[w]; len(o) == 1 {
+			g = o[0]
+		} else {
+			a.counts["name"]++
+			g = fmt.Sprintf("name-%d", a.counts["name"])
+		}
+		a.gen[w], a.words[w] = g, newWord(w)
 		a.add(g, w)
 	}
 	sort.Slice(a.real, func(i, j int) bool {
@@ -348,6 +425,10 @@ func (a *anonymizer) str(s string) string {
 	})
 	for _, r := range a.real {
 		g := a.gen[strings.ToLower(r)]
+		if w, ok := a.words[r]; ok {
+			s = w.replace(s, func() string { return hold(g) })
+			continue
+		}
 		if len(r) < 3 {
 			if strings.EqualFold(s, r) {
 				s = hold(g)
@@ -356,6 +437,12 @@ func (a *anonymizer) str(s string) string {
 		}
 		s = replaceFold(s, r, func() string { return hold(g) })
 	}
+	s = reNameHex.ReplaceAllStringFunc(s, func(m string) string {
+		if !nameHex(m) {
+			return m
+		}
+		return hold(a.fresh("host", m))
+	})
 	for i, g := range held {
 		s = strings.Replace(s, fmt.Sprintf("\x00%d\x00", i), g, 1)
 	}

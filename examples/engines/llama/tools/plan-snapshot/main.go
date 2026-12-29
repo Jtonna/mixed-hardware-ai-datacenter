@@ -34,11 +34,14 @@ needs) the snapshot lists as missing.
 The snapshot is anonymized: nodes become node-a, node-b, ... (by priority,
 then id), addresses addr-N, MAC-like ids mac-N, hosts of URLs, UNC paths
 and host:port host-N, e-mail addresses email-N, the model root /models,
-other paths path-N, each --redact WORD (a user name, say) name-N; machine
-names inside other strings are replaced too. Secrets become "redacted":
+other paths path-N, each --redact WORD (a user name, say) name-N. Machine
+names inside other strings (profile and benchmark names, aliases, messages)
+are replaced too, and so are the words of a node's name, common words such
+as desktop or gpu left out. Secrets become "redacted":
 everything under a secret-looking field, the argument of a secret-looking
 flag (--api-key X, --hf-token=X), URL users and passwords, strings with a
-key prefix (sk-, hf_, ghp_ ...). It is checked clean before it is written.
+key prefix (sk-, hf_, ghp_ ...). It is checked as --check does before it is
+written, and not written when the check finds something.
 The mapping (what each generic name stands for) is private: it is refused
 inside a git checkout.
 
@@ -48,8 +51,9 @@ messages are free text, and no pattern knows every name.
 --check exits 1 and lists every string that looks like an address, a MAC,
 a private host name, a UNC host, host:port, a URL user and password, an
 e-mail address, a home directory, key material or a key prefix, an
-unredacted secret field or flag argument, or (with --mapping) a name the
-recording replaced.
+unredacted secret field or flag argument, a name that is not generic in a
+field that names nodes (force_nodes and the like), or (with --mapping) a
+name the recording replaced or a word of one.
 `
 
 func main() {

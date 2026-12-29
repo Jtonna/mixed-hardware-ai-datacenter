@@ -8,14 +8,6 @@
         "model": "capped.gguf",
         "needs_mib": 30000
       },
-      "consoles": {
-        "allow_tiers": [
-          1
-        ],
-        "ctx": 4096,
-        "model": "consoles.gguf",
-        "needs_mib": 22000
-      },
       "gpus": {
         "allow_tiers": [
           2
@@ -33,6 +25,14 @@
         "ctx": 4096,
         "model": "pair.gguf",
         "needs_mib": 20000
+      },
+      "shared": {
+        "allow_tiers": [
+          1
+        ],
+        "ctx": 4096,
+        "model": "shared.gguf",
+        "needs_mib": 22000
       },
       "single": {
         "ctx": 4096,
@@ -204,95 +204,6 @@
       "placement": [],
       "reason": "placer: need 30000 MiB (requires 30000 MiB) does not fit the available nodes within the profile's max_nodes 2 (at most 2 nodes, the host and every worker counted)",
       "reload_from_cache": [],
-      "required_mib": 0,
-      "shape_shared_with": [],
-      "tight_fit": false,
-      "victims": [],
-      "warning": ""
-    },
-    "consoles": {
-      "action": "start",
-      "alias": false,
-      "capacity_mib": 0,
-      "ctx": 4096,
-      "excluded_by": "",
-      "fill_reserve_kib_per_token": 0,
-      "fit_need_mib": 22000,
-      "generated": false,
-      "growth_history": {
-        "capped_skipped": 0,
-        "kib_per_token": 0,
-        "readings": 0
-      },
-      "host": "server",
-      "host_node": "",
-      "host_overhead_mib": 0,
-      "host_problem": "",
-      "instance": "",
-      "load_mode": "pushed",
-      "measured": true,
-      "memory": {
-        "decides": false,
-        "fits": false,
-        "hypothetical": false,
-        "nodes": [],
-        "note": "no per-node figures until llama.cpp has projected this placement",
-        "placement_uses_reserved": false,
-        "projection": {
-          "reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
-          "state": "not_run"
-        },
-        "short_node": "",
-        "shortfall_mib": 0,
-        "tight_fit": false
-      },
-      "model": "consoles",
-      "need_basis": "the model file's size, until llama.cpp projects it",
-      "need_mib": 22000,
-      "parallel": 1,
-      "placement": [
-        {
-          "addr": "node-b:50052",
-          "budget_mib": 12600,
-          "id": "node-b",
-          "local": false,
-          "memory": []
-        },
-        {
-          "addr": "node-c:50052",
-          "budget_mib": 12590,
-          "id": "node-c",
-          "local": false,
-          "memory": []
-        }
-      ],
-      "reason": "placed before llama.cpp's projection of these nodes: a request runs llama-fit-params first and starts the load only if its figures fit",
-      "reload_from_cache": [
-        {
-          "cache_last_file": "",
-          "cache_note": "",
-          "cache_occupied": false,
-          "file_mib": 11000,
-          "id": "node-b",
-          "margin_mib": 1000,
-          "memory_mib": 16000,
-          "model_mib": 0,
-          "shared": true,
-          "verdict": "unknown"
-        },
-        {
-          "cache_last_file": "",
-          "cache_note": "",
-          "cache_occupied": false,
-          "file_mib": 11000,
-          "id": "node-c",
-          "margin_mib": 1000,
-          "memory_mib": 16000,
-          "model_mib": 0,
-          "shared": true,
-          "verdict": "unknown"
-        }
-      ],
       "required_mib": 0,
       "shape_shared_with": [],
       "tight_fit": false,
@@ -512,6 +423,95 @@
           "cache_note": "",
           "cache_occupied": false,
           "file_mib": 10000,
+          "id": "node-c",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [],
+      "warning": ""
+    },
+    "shared": {
+      "action": "start",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 22000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": false,
+        "fits": false,
+        "hypothetical": false,
+        "nodes": [],
+        "note": "no per-node figures until llama.cpp has projected this placement",
+        "placement_uses_reserved": false,
+        "projection": {
+          "reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
+          "state": "not_run"
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "shared",
+      "need_basis": "the model file's size, until llama.cpp projects it",
+      "need_mib": 22000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-b:50052",
+          "budget_mib": 12600,
+          "id": "node-b",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-c:50052",
+          "budget_mib": 12590,
+          "id": "node-c",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "placed before llama.cpp's projection of these nodes: a request runs llama-fit-params first and starts the load only if its figures fit",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 11000,
+          "id": "node-b",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 11000,
           "id": "node-c",
           "margin_mib": 1000,
           "memory_mib": 16000,

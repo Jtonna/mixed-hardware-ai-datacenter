@@ -405,3 +405,79 @@ func TestOverrideEnv(t *testing.T) {
 		t.Fatalf("got %q want %q", got, want)
 	}
 }
+
+// A script role's child (scheduler/locallaunch.go): BuildEnv is called with
+// the port and set after Env; HealthKey is sent on the health polls and is
+// the child's APIKey. Without them (every llama child) the polls carry no
+// key and APIKeyOf is "".
+func TestStartSpecBuildEnvAndHealthKey(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "start.jsonl")
+	t.Setenv("FAKELLAMA_START_LOG", logPath)
+	t.Setenv("FAKELLAMA_HEALTH_KEY", "k-0123456789abcdef")
+	l := newLauncher(t)
+
+	// no key: never healthy (401)
+	plain := start(t, l, fakeSpec(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	if err := plain.WaitHealthy(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a poll without the key was healthy: %v", err)
+	}
+	if k := APIKeyOf(plain); k != "" {
+		t.Fatalf("a child without HealthKey has key %q", k)
+	}
+
+	spec := fakeSpec(t)
+	spec.Env = []string{"FAKELLAMA_A=env", "FAKELLAMA_B=env"}
+	var gotPort int
+	spec.BuildEnv = func(port int) ([]string, error) {
+		gotPort = port
+		return []string{"FAKELLAMA_B=" + fmt.Sprint(port)}, nil
+	}
+	spec.HealthKey = "k-0123456789abcdef"
+	c := start(t, l, spec)
+	waitHealthy(t, c)
+	if APIKeyOf(c) != spec.HealthKey {
+		t.Fatalf("APIKeyOf = %q", APIKeyOf(c))
+	}
+	if gotPort != c.Port() {
+		t.Fatalf("BuildEnv port %d, child port %d", gotPort, c.Port())
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var rec struct{ Env map[string]string }
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Env["FAKELLAMA_A"] != "env" || rec.Env["FAKELLAMA_B"] != fmt.Sprint(c.Port()) {
+		t.Fatalf("env %v", rec.Env)
+	}
+
+	// AfterExit runs once the process is reaped, before the exit is reported
+	after := fakeSpec(t)
+	after.HealthKey = spec.HealthKey
+	var ran sync.WaitGroup
+	ran.Add(1)
+	calls := 0
+	after.AfterExit = func() { calls++; ran.Done() }
+	ac, err := l.Start(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitHealthy(t, ac)
+	ac.Stop(StopGraceful)
+	recvExit(t, ac)
+	ran.Wait()
+	if calls != 1 {
+		t.Fatalf("AfterExit ran %d times", calls)
+	}
+
+	bad := fakeSpec(t)
+	bad.BuildEnv = func(int) ([]string, error) { return nil, errors.New("no env") }
+	if _, err := l.Start(bad); err == nil || !strings.Contains(err.Error(), "no env") {
+		t.Fatalf("a BuildEnv error must fail the start: %v", err)
+	}
+}

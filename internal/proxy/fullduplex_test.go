@@ -80,6 +80,11 @@ func TestPassesBodyThrough(t *testing.T) {
 func TestForwardBodyStillArrivingWhenTheAnswerStarts(t *testing.T) {
 	const events = 50
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// never reused (as in the api's duplexUpstream): Go 1.25's server,
+		// under full duplex with the body left unread, can start a
+		// background read in the body's close and then panic at the idle
+		// Peek ("invalid concurrent Body.Read call")
+		w.Header().Set("Connection", "close")
 		// Go's own server would read the unread body at the first flush, as
 		// the proxy's did: this upstream, like a model server, does not
 		http.NewResponseController(w).EnableFullDuplex()

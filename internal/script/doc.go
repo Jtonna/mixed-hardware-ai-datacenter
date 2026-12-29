@@ -142,7 +142,8 @@
 //	    the probe only; args name them with addr("<helper>"). wait=False
 //	    returns None until the answer is there; such a run never launches
 //	    and runs again (Plan.Pending). Helpers need wait=False. memory_mib
-//	    asks for the tool's memory cap, up to the scheduler's ceiling.
+//	    lowers the tool's memory cap for this probe; it may not go above
+//	    the scheduler's probe memory cap (LLM_SCHEDULER_PROBE_MEMORY_MIB).
 //
 //	role(node, engine, program=None, args=[], env={}, needs=mem(), name="main", serves=False, shm_mib=None, health=None, files=None, ready_timeout_s=None)
 //	    One process on one node. node is a node value or a node id/name.

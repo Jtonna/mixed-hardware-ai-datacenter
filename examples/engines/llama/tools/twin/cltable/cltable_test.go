@@ -127,9 +127,19 @@ func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 		if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
 			t.Errorf("the library reads %s in a comprehension and the table lacks it: %v", k, err)
 		}
-		n += 2
+		// and in a helper only a reached function calls
+		mut = strings.Replace(lib.Llama, at, at+"    _ = _cl_probe_helper(cl)\n", 1) + "\ndef _cl_probe_helper(cl):\n    return _opt(cl, \"" + k + "\", 0)\n"
+		if _, err := Write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+			t.Errorf("a helper of a reached function reads %s and the table lacks it: %v", k, err)
+		}
+		// a helper nothing reached calls is not the script's
+		mut = lib.Llama + "\ndef _cl_probe_unused(cl):\n    return _opt(cl, \"" + k + "\", 0)\n"
+		if _, err := Write(profiles.Single, mut, s); err != nil {
+			t.Errorf("a function single.star never reaches reads %s: %v", k, err)
+		}
+		n += 4
 	}
-	if n < 12 {
+	if n < 16 {
 		t.Errorf("%d cases", n)
 	}
 }

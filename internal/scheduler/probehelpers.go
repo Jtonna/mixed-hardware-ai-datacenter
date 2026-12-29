@@ -53,7 +53,8 @@ import (
 //   - a helper runs only on a node that is free now (isFree: eligible, not
 //     paused, not held, claimed, settling or in another pass), not local, whose
 //     agent takes generic launches, not in a helper cooldown, and that no
-//     other script entry's current plan names. A busy node is never used: a
+//     other waiting request may use: no other script entry's current plan
+//     names it, and no built-in entry forces it or may be placed there. A busy node is never used: a
 //     probe never evicts or disturbs a load;
 //   - a plan (POST /api/plan, any read) never starts helpers: it answers from
 //     the cache, or pending;
@@ -85,7 +86,18 @@ const (
 // helperSlotWait is how long a helper job's tool waits for the probe slot,
 // apart from the tool's own limit (ProbeTimeout): the helpers are already
 // up, and a slot taken by another probe is no failure of this one.
-var helperSlotWait = 2 * time.Minute
+var helperSlotWait = helperSlotMax
+
+// helperJobBound is the longest a helper job keeps its nodes beyond
+// worker_start_timeout (helperJobMax adds it), from its parts.
+const (
+	helperStartGrace = 5 * time.Second  // on top of worker_start_timeout
+	helperSlotMax    = 2 * time.Minute  // the tool's wait for the probe slot
+	helperToolMax    = 30 * time.Second // the tool (ProbeTimeout's default)
+	helperStopMax    = 15 * time.Second // the helpers' end (pool stopExitWait)
+
+	helperJobBound = helperStartGrace + helperSlotMax + helperToolMax + helperStopMax + passStopHold
+)
 
 type (
 	evHelperWanted struct {
@@ -482,10 +494,45 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	return nil, "starting its helpers", nil
 }
 
+// helperJobMax is the longest a helper job keeps its nodes: a request that
+// waits for one of them is delayed by at most this.
+func (c *schedCore) helperJobMax() time.Duration {
+	return max(c.cfg.Defaults.WorkerStartTimeout, time.Second) + helperJobBound
+}
+
+// builtinWaitsFor is a waiting request's profile of a built-in kind that may
+// use node n ("" when none): one that forces it, or, with no forced nodes,
+// any whose tiers and the no_auto rule allow it. Its nodes are decided at
+// each pass, so unlike a script's plan no list of them is kept.
+func (c *schedCore) builtinWaitsFor(n core.Node) string {
+	for _, name := range slices.Sorted(maps.Keys(c.entries)) {
+		e := c.entries[name]
+		p := e.prof
+		if isScript(p) || localOnly(p) || len(e.waiters) == 0 || c.insts[name] != nil {
+			continue
+		}
+		if len(p.ForceNodes) > 0 {
+			for _, f := range p.ForceNodes {
+				if id, err := c.view.Resolve(f); err == nil && id == n.ID {
+					return name
+				}
+			}
+			continue
+		}
+		if !c.autoOff(p, n) && (len(p.AllowTiers) == 0 || slices.Contains(p.AllowTiers, n.Priority)) {
+			return name
+		}
+	}
+	return ""
+}
+
 // helperAdmit says why the helper job for ev cannot start now, or "".
 func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 	if !c.agents {
 		return "helpers need agents membership"
+	}
+	if q := c.cfg.Defaults.QueueTimeout; q <= c.helperJobMax() {
+		return fmt.Sprintf("a probe's helpers may keep a node for %v, and queue_timeout is %v: a request that waits for the node could run out of it", c.helperJobMax(), q)
 	}
 	for _, ps := range c.proj.passes {
 		if ps.helper {
@@ -539,6 +586,9 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 			if dev, _ := c.scriptRoom(id, n, f, roomNow); dev <= 0 {
 				return fmt.Sprintf("helper %s: node %s has no free memory above its watchdog floor", name, c.nodeName(id))
 			}
+		}
+		if pname := c.builtinWaitsFor(n); pname != "" {
+			return fmt.Sprintf("helper %s: node %s may be used by %s, which waits", name, c.nodeName(id), pname)
 		}
 		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {
 			e := c.entries[pname]
@@ -747,7 +797,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		ev.err, ev.step = err, helperStepPreflight
 		return ev
 	}
-	lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+5*time.Second)
+	lctx, cancel := context.WithTimeout(ctx, max(s.cfg.Load().Defaults.WorkerStartTimeout, time.Second)+helperStartGrace)
 	lr := w.Launch(lctx, ef.spec, func(r WorkerReport) {
 		if r.Exit != nil {
 			exitMu.Lock()

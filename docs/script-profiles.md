@@ -153,6 +153,16 @@ Caching and staleness:
 
 `memory_mib`: the tool's `RLIMIT_DATA` for this call. It may only lower the probe memory cap (`LLM_SCHEDULER_PROBE_MEMORY_MIB`, default 2048); a value above the cap is refused. Only the operator raises the cap, for every probe. For llama-fit-params it should be set from the tool's measured peak on the largest production model.
 
+### The model facts tool
+
+`gguf-facts` is an optional tool of the llama engine package (`cmd/potluck-gguf-facts`). A script runs it with `probe(engine, "gguf-facts", ["--model", <the model's path>, "--kv-quant", "q8_0", "--ctx-per-slot", "8192"], wait=True)`; with `wait=` the answer is cached by the file's size and time, so a replaced model gets new facts. It prints one JSON object (schema `potluck-gguf-facts/1`), computed by the code the scheduler itself uses:
+- `file_bytes`: the model's size, every shard;
+- `dequant_cell_bytes`: f16 bytes per KV cell of the largest attention layer;
+- `checkpoint`: one context checkpoint (`family`, `cell_bytes`, `estimate`, `unknown`);
+- `lazy_input_mib`: what the llama fork reads on demand.
+
+It reads the headers and tensor lists of the model and its shards, never tensor data, and at most 128 MiB of them over all shards and 131072 tensors per file. A shard that links out of the model's folder is refused. Its errors name files without their folder.
+
 ## Threat model
 
 **Who can reach what.** The scheduler's API is keyless on the LAN by design (`internal/access`: a request without a key acts as the default user with full access). So, in a deployment without API keys, **anyone who can reach the scheduler's port can write profiles**, including `kind: script` profiles, and therefore choose a script's probes (which listed tool, which arguments) and its launch plans. The `settings` permission described above only matters once API keys are in use. Since the engine import routes, **the API adds programs**: `POST /api/engines/import` writes a new engine package into the store, `DELETE /api/engines/{engine}/{build}` removes one, and `POST /api/engines/rescan` reloads the folder ([engine-packages.md](engine-packages.md#import)); they need `settings`, which a keyless request has. The switch `LLM_SCHEDULER_ENGINE_IMPORT=off`, an environment setting of the scheduler's machine that the API cannot change, turns all three off. (`llm-scheduler engine import` is a client of that route; no command writes into a running scheduler's store.) No route writes new file content into the models folder.

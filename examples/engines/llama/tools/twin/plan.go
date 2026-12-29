@@ -167,14 +167,11 @@ type PlanOut struct {
 // plan with P's: the drift check, since Go's figures may move on (a higher
 // learned need, a settings change) while the twin's stay as made.
 func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
-	ex, err := c.Export(ctx)
+	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
-	settings, err := c.Settings(ctx)
-	if err != nil {
-		return nil, err
-	}
+	ex, settings := cfg.Export, cfg.Settings
 	out := &PlanOut{Equal: true, Revision: ex.Revision}
 	for _, n := range names {
 		goName, twinName := n, n+TwinSuffix

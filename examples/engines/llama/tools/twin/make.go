@@ -316,14 +316,11 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
-	ex, err := c.Export(ctx)
+	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
-	settings, err := c.Settings(ctx)
-	if err != nil {
-		return nil, err
-	}
+	ex, settings := cfg.Export, cfg.Settings
 	eng, err := c.Engines(ctx, "llama")
 	if err != nil {
 		return nil, err

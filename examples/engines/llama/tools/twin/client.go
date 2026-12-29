@@ -189,15 +189,78 @@ func (c *Client) Import(ctx context.Context, body map[string]any, ifMatch int64,
 	return &r, err
 }
 
-// Settings is GET /api/config/settings: every setting's value in force.
-func (c *Client) Settings(ctx context.Context) (map[string]any, error) {
+// settingsAt is GET /api/config/settings: every setting's value in force,
+// and the configuration revision they are of.
+func (c *Client) settingsAt(ctx context.Context) (map[string]any, int64, error) {
 	var v struct {
+		Revision int64          `json:"revision"`
 		Settings map[string]any `json:"settings"`
 	}
 	if err := c.Do(ctx, "GET", "/api/config/settings", nil, nil, nil, &v); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return v.Settings, nil
+	return v.Settings, v.Revision, nil
+}
+
+// Config is one configuration revision as the tool reads it: the export,
+// the cluster settings in force and the llama engine settings, all of the
+// export's revision.
+type Config struct {
+	*Export
+	Settings map[string]any
+	// EngineSettings is the export's engine_settings.llama ({} when none):
+	// what single.star's cluster_settings lays over its CL table.
+	EngineSettings map[string]any
+}
+
+// configReads is how often ConfigNow reads the export and the settings
+// again when the configuration moved between the two reads.
+const configReads = 3
+
+// ConfigNow reads the export and the settings of one revision: when the
+// settings' revision is not the export's (an edit in between), both are
+// read again, and after configReads tries the read fails.
+func (c *Client) ConfigNow(ctx context.Context) (*Config, error) {
+	var revs []string
+	for i := 0; i < configReads; i++ {
+		ex, err := c.Export(ctx)
+		if err != nil {
+			return nil, err
+		}
+		settings, rev, err := c.settingsAt(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if rev == ex.Revision {
+			es, err := ex.engineSettings("llama")
+			if err != nil {
+				return nil, err
+			}
+			return &Config{Export: ex, Settings: settings, EngineSettings: es}, nil
+		}
+		revs = append(revs, fmt.Sprintf("export %d, settings %d", ex.Revision, rev))
+	}
+	return nil, fmt.Errorf("the configuration moved while it was read (%s): run again at a quiet moment", strings.Join(revs, "; "))
+}
+
+// engineSettings is the export's engine_settings for engine ({} when the
+// export has none).
+func (e *Export) engineSettings(engine string) (map[string]any, error) {
+	out := map[string]any{}
+	raw, ok := e.Doc["engine_settings"]
+	if !ok {
+		return out, nil
+	}
+	var all map[string]map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&all); err != nil {
+		return nil, fmt.Errorf("export: engine_settings: %v", err)
+	}
+	for k, v := range all[engine] {
+		out[k] = v
+	}
+	return out, nil
 }
 
 // Plan is POST /api/plan for a profile.

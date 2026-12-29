@@ -42,6 +42,13 @@ type fakeAPI struct {
 	// active the active build (GET /api/engines)
 	llama  map[string]map[string]string
 	active string
+	// engineSettings is the configuration's engine_settings ({engine:
+	// {key: value}}; nil: the section is not exported)
+	engineSettings map[string]map[string]any
+	// bumpOnSettings: the next so many settings reads find the
+	// configuration one revision further (an edit between the tool's
+	// export read and its settings read)
+	bumpOnSettings int
 	// bumpBeforeImport makes another writer change the configuration
 	// between the tool's read and its import (a revision conflict).
 	bumpBeforeImport bool
@@ -105,8 +112,12 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/config/export":
-		reply(200, map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
-			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles})
+		doc := map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
+			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles}
+		if f.engineSettings != nil {
+			doc["engine_settings"] = f.engineSettings
+		}
+		reply(200, doc)
 	case "GET /api/engines":
 		builds := []map[string]any{}
 		for _, b := range sortedKeys(f.llama) {
@@ -115,6 +126,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]any{"engines": []map[string]any{{"engine": "sdcpp", "active": "x", "builds": []any{}},
 			{"engine": "llama", "active": f.active, "builds": builds}}})
 	case "GET /api/config/settings":
+		if f.bumpOnSettings > 0 {
+			f.bumpOnSettings--
+			f.revision++
+		}
 		reply(200, map[string]any{"revision": f.revision, "settings": f.settings, "settings_set": []string{"worker_model_dir"}})
 	case "POST /api/config/import":
 		if f.bumpBeforeImport {

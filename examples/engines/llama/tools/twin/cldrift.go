@@ -48,17 +48,14 @@ type CLCheck struct {
 // clCheckNow checks profile's CL table against the settings now; nil when
 // profile is not kind script.
 func clCheckNow(ctx context.Context, c *Client, profile string) (*CLCheck, error) {
-	ex, err := c.Export(ctx)
+	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
+	ex, settings := cfg.Export, cfg.Settings
 	body, ok := ex.Profiles[profile]
 	if !ok || kindOf(body) != "script" {
 		return nil, nil
-	}
-	settings, err := c.Settings(ctx)
-	if err != nil {
-		return nil, err
 	}
 	chk := &CLCheck{Revision: ex.Revision, Drift: []cltable.Diff{}}
 	d, err := clDriftOf(body, settings)

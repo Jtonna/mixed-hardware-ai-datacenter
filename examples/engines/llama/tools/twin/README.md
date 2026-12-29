@@ -13,10 +13,7 @@ After the swap, `P` runs the twin's body and the old body stays as
 - The API key comes from `$POTLUCK_API_KEY` or `--key-file`.
 - It is not part of the scheduler or the agent: neither binary links it.
 
-Build it in a clean clone with
-`go build -ldflags "-X main.Commit=$(git rev-parse HEAD)" ./examples/engines/llama/tools/twin`.
-`test` and `swap --model-test` refuse a tool that does not know its commit,
-or that is of another commit than the scheduler runs ("The commit", below).
+Build it with `go build ./examples/engines/llama/tools/twin`.
 
 ## What a twin is
 
@@ -264,8 +261,8 @@ therefore needs the library's learned needs (R5) or the profile named in
 `twin test P --file F --apply` tests the model file of `P` on the llama
 build `P--script` pins:
 
-1. It checks that the scheduler runs the tool's commit, and makes every
-   check that needs no load (next section). One that fails stops it here.
+1. It makes every check that needs no load (next section). One that fails
+   stops it here.
 2. It refuses when something is loaded on the twin's node, or when
    anything is queued. It never evicts and does not wait for the node: run
    it again when the node is free.
@@ -344,22 +341,16 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
   to unload the twin by hand.
 - A second interrupt ends the tool at once, and may leave the twin loaded.
 
-### The commit
-
-`GET /api/about` gives the scheduler's version. The release build
-(`deploy/scripts/release/build.sh`) ends it with the commit, as
-`git describe` does. `test` and `swap --model-test` hold it against the
-tool's commit and refuse a mismatch, naming both. They also refuse when
-either is not known: a scheduler version without a commit (`dev`, a
-version number, `-dirty`), or a tool built from a changed tree. After a
-scheduler release, build the tool again from its commit.
-
 ### What a model test does not show
 
 - **Go's command line is worked out, not read.** The plan of a
   `kind: llama` profile has no command line, so the tool renders it with
   the scheduler's own function, as of the tool's commit. A test holds that
-  to the scheduler's host launch through the agent's launch code.
+  to the scheduler's host launch through the agent's launch code. The
+  tool does not check which commit the scheduler runs. Compare the version
+  in `GET /api/about`, which a release build ends with its commit, with the
+  tool's commit by hand. When they differ, go on only if the code that
+  builds the launch arguments is the same in both.
 - **The model file is known by size and modification time**, as the
   scheduler's catalog gives them. No route gives a hash of its content.
 - **An untested profile is not loaded before its swap.** Its memory peak
@@ -611,7 +602,7 @@ test fails, is refused or stops counting, the checks of an untested
 profile, and Go's rendered command line against the scheduler's host
 launch through the agent's launch code. `cleanup_test.go` and
 `interrupt_unix_test.go` cover every way out of a test after its load
-request, and `version_test.go` the commit and the platform.
+request, and `platform_test.go` the platform.
 
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh and bash (with the system's awk),

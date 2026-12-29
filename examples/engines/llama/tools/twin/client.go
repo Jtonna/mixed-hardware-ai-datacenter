@@ -25,7 +25,6 @@ var Routes = []Route{
 	{"GET", "/api/models/{file}", "one model file: its size and time, which a model test is good for"},
 	{"GET", "/api/history", "the event history of a model test's load and unload"},
 	{"GET", "/api/nodes", "each node's platform (test, swap --model-test)"},
-	{"GET", "/api/about", "the scheduler's version: its commit, held against the tool's (test, swap --model-test)"},
 	{"GET", "/api/status", "status: instances (with their command line) and queue"},
 	{"POST", "/api/load", "load (load, test, and capture/ask --load; --apply only)"},
 	{"POST", "/api/unload", "unload (only what the tool loaded)"},

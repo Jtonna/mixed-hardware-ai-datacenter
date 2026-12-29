@@ -245,9 +245,6 @@ func sameSet(a, b []string) bool {
 // From the load request on, every way out goes through leaveNothing
 // (cleanup.go), with a context an interrupt (ctx ending) does not end.
 func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now func() time.Time) (*ModelTest, error) {
-	if err := sameCommit(ctx, c); err != nil {
-		return nil, err
-	}
 	cfg, err := c.ConfigNow(ctx)
 	if err != nil {
 		return nil, err

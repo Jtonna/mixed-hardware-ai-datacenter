@@ -2,99 +2,9 @@ package main
 
 import (
 	"path/filepath"
-	"runtime/debug"
-	"slices"
 	"strings"
 	"testing"
 )
-
-const testCommit = "0123456789abcdef0123456789abcdef01234567"
-
-func init() { Commit = testCommit } // a test binary records no commit
-
-// test and swap --model-test need the tool of the commit the scheduler
-// runs; both commits are named, and one that is not known is refused.
-func TestModelTestNeedsTheSchedulersCommit(t *testing.T) {
-	const other = "fedcba9876543210fedcba9876543210fedcba98"
-	for _, c := range []struct {
-		name, about, commit string
-		says                []string // nil: accepted
-	}{
-		{"the release build's version", "v1-0123456", testCommit, nil},
-		{"a stamp of 12 digits", "v1-0123456", testCommit[:12], nil},
-		{"the version is the commit", testCommit, testCommit[:12], nil},
-		{"git describe", "v1.2-14-g0123456", testCommit, nil},
-		{"another scheduler", "v2-" + other[:7], testCommit, []string{other[:7], testCommit}},
-		{"another tool", "v1-0123456", other, []string{"0123456", other}},
-		{"a version without a commit", "0.1.13", testCommit, []string{`"0.1.13" names no commit`, testCommit}},
-		{"dev", "dev", testCommit, []string{"names no commit"}},
-		{"a changed tree", "v1-0123456-dirty", testCommit, []string{"names no commit"}},
-		{"no version", "", testCommit, []string{"names no commit"}},
-		{"a tool stamped with no commit", "v1-0123456", "unknown", []string{`stamped with "unknown"`}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f, url := family(t)
-			file := filepath.Join(t.TempDir(), "tests.jsonl")
-			if code, _, errs := runModelTest(t, url, file, "alpha"); code != 0 {
-				t.Fatal(errs)
-			}
-			loads := f.loads
-			f.about, Commit = c.about, c.commit
-			f.answers["beta--script"] = f.answers["alpha--script"]
-			defer func() { Commit = testCommit }()
-			for _, args := range [][]string{
-				{"swap", "--api", url, "--profiles", "beta", "--model-test", file},
-				{"test", "beta", "--api", url, "--file", file, "--apply"},
-			} {
-				code, _, errs := tool(t, args...)
-				if (code == 0) != (c.says == nil) || slices.ContainsFunc(c.says, func(s string) bool { return !strings.Contains(errs, s) }) {
-					t.Errorf("%s: exit %d: %s", args[0], code, errs)
-				}
-			}
-			if c.says != nil && f.loads != loads {
-				t.Error("it loaded")
-			}
-		})
-	}
-}
-
-// Without a stamp the commit is the one go build recorded, never of a
-// changed tree.
-func TestToolCommitFromTheBuild(t *testing.T) {
-	build := func(kv ...string) *debug.BuildInfo {
-		bi := &debug.BuildInfo{}
-		for i := 0; i < len(kv); i += 2 {
-			bi.Settings = append(bi.Settings, debug.BuildSetting{Key: kv[i], Value: kv[i+1]})
-		}
-		return bi
-	}
-	for _, c := range []struct {
-		stamp string
-		bi    *debug.BuildInfo
-		want  string
-		says  string
-	}{
-		{"", build("vcs.revision", testCommit, "vcs.modified", "false"), testCommit, ""},
-		{"", build("vcs.revision", testCommit, "vcs.modified", "true"), "", "with changes"},
-		{"", build(), "", "does not know the commit"},
-		{"", nil, "", "does not know the commit"},
-		{"abcdef0", build("vcs.revision", testCommit), "abcdef0", ""},
-	} {
-		got, err := commitOf(c.stamp, c.bi)
-		if got != c.want || (err == nil) != (c.says == "") || (err != nil && !strings.Contains(err.Error(), c.says)) {
-			t.Errorf("%q %v: %q, %v", c.stamp, c.bi, got, err)
-		}
-	}
-}
-
-// The other commands do not ask for the scheduler's commit.
-func TestOtherCommandsDoNotNeedTheCommit(t *testing.T) {
-	f, url := family(t)
-	f.about = "dev"
-	if code, _, errs := tool(t, "plan", "--api", url, "--profiles", "alpha,beta"); code != 0 {
-		t.Fatal(errs)
-	}
-}
 
 // A model test counts for the platform it ran on; another node of the same
 // platform is a warning.

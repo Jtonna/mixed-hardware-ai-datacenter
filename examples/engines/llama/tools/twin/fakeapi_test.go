@@ -79,7 +79,6 @@ type fakeAPI struct {
 	// late: a load shows up only after this many status reads
 	late       int
 	forced     int // unloads with force
-	about      string
 	platforms  map[string]string
 	historyOff bool
 	onLoad     func()
@@ -104,9 +103,9 @@ func newFake(t *testing.T) *fakeAPI {
 		libs: map[string]string{}, cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
 		llama: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"},
 			"b2": {"linux-x86_64-cuda": "d2c", "linux-x86_64-vulkan": "d2v"}}, active: "b1",
-		about: "v1-" + testCommit[:7], platforms: map[string]string{"node-1": "linux-x86_64-cuda", "node-2": "linux-x86_64-cuda", "node-3": "linux-x86_64-vulkan"},
-		models:   map[string][2]int64{"example.gguf": {4096, 1700000000000}, "other.gguf": {512, 1700000000001}},
-		settings: goSettings(map[string]any{"worker_model_dir": true, "cache_ram_mib": 2048})}
+		platforms: map[string]string{"node-1": "linux-x86_64-cuda", "node-2": "linux-x86_64-cuda", "node-3": "linux-x86_64-vulkan"},
+		models:    map[string][2]int64{"example.gguf": {4096, 1700000000000}, "other.gguf": {512, 1700000000001}},
+		settings:  goSettings(map[string]any{"worker_model_dir": true, "cache_ram_mib": 2048})}
 	return f
 }
 
@@ -195,8 +194,6 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
-	case "GET /api/about":
-		reply(200, map[string]any{"version": f.about})
 	case "GET /api/nodes":
 		var nodes []any
 		for _, id := range sortedKeys(f.platforms) {

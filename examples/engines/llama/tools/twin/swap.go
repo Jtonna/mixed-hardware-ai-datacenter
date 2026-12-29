@@ -170,9 +170,6 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 		if len(acceptStatic) > 0 {
 			return nil, fmt.Errorf("--accept-static-needs does not go with --model-test: prove that profile with twin record")
 		}
-		if err := sameCommit(ctx, c); err != nil {
-			return nil, err
-		}
 		tests, err := readModelTests(modelTestFile)
 		if err != nil {
 			return nil, err

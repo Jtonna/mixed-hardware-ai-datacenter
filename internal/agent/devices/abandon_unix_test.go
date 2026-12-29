@@ -117,3 +117,67 @@ func TestExecRunnerAbandonsAProcessThatCannotDie(t *testing.T) {
 		t.Errorf("open descriptors %d once the stuck process was reaped, %d before", after, before)
 	}
 }
+
+// S-1: the process is reaped right at the grace deadline (a driver call with
+// a timeout of about deadline + wait delay + grace). The reaper has done its
+// bookkeeping but not yet handed its result over when the main path marks
+// the process stuck. The mark must still end cleared: before the fix the
+// main path took its default branch, marked a process that was already
+// reaped, and every later read returned ErrAbandoned until the agent restarted.
+func TestExecRunnerReapAtTheGraceDeadlineLeavesNoMark(t *testing.T) {
+	oldWait, oldDelay, oldGrace := waitFn, ExecWaitDelay, ExecAbandonGrace
+	release, reaped, mainDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once, doneOnce sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	endMain := func() { doneOnce.Do(func() { close(mainDone) }) }
+	waitFn = func(c *exec.Cmd) error { <-release; return c.Wait() }
+	ExecWaitDelay, ExecAbandonGrace = 200*time.Millisecond, 300*time.Millisecond
+	testHookBeforeMark = func() { letGo(); <-reaped } // the process exits right now
+	testHookBeforeSend = func() {
+		close(reaped)
+		select { // hold the hand-over until the main path has decided (bounded)
+		case <-mainDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	t.Cleanup(func() {
+		letGo()
+		endMain()
+		waitFn, ExecWaitDelay, ExecAbandonGrace = oldWait, oldDelay, oldGrace
+		testHookBeforeMark, testHookBeforeSend = nil, nil
+		for i := 0; i < 250; i++ { // leave no mark for the next test
+			if _, _, ok := Abandoned(); !ok {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		stuck.Lock()
+		stuck.pid, stuck.path = 0, ""
+		stuck.Unlock()
+	})
+
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "llama-server")
+	pidFile := filepath.Join(dir, "pid")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\necho $$ > "+pidFile+"\necho Available devices:\nexec sleep 300\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	killPidFileOnCleanup(t, pidFile)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := ExecRunner(ctx, prog, []string{"--list-devices"}, nil)
+	endMain()
+	if errors.Is(err, ErrAbandoned) {
+		t.Errorf("err %v: the process was reaped at the deadline, the read must not be abandoned", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, _, ok := Abandoned(); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stuck mark names a process that was already reaped, 3 s after the read: every later read is refused")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

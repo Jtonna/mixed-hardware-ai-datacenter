@@ -38,8 +38,16 @@ var ErrAbandoned = errors.New("device read abandoned: process did not exit")
 // process that cannot be reaped.
 var waitFn = (*exec.Cmd).Wait
 
+// Test hooks (nil outside tests): testHookBeforeMark runs when the grace
+// timer has fired, before the main path marks the process stuck;
+// testHookBeforeSend runs in the reaper after its bookkeeping, before it
+// hands the wait's result over.
+var testHookBeforeMark, testHookBeforeSend func()
+
 // stuck is the abandoned process that has not exited yet. There is at most
-// one: no read starts while one is stuck.
+// one: no read starts while one is stuck. Its mutex also guards each read's
+// reaped flag, so the main path marks a process only if the reaper has not
+// reaped it, and a reaper that ends after the mark clears it.
 var stuck struct {
 	sync.Mutex
 	pid  int
@@ -51,14 +59,6 @@ func Abandoned() (pid int, path string, ok bool) {
 	stuck.Lock()
 	defer stuck.Unlock()
 	return stuck.pid, stuck.path, stuck.pid != 0
-}
-
-func clearStuck(pid int) {
-	stuck.Lock()
-	if stuck.pid == pid {
-		stuck.pid, stuck.path = 0, ""
-	}
-	stuck.Unlock()
 }
 
 // lockedBuffer is the combined output: written by the copy goroutine, read
@@ -120,10 +120,21 @@ func ExecRunner(ctx context.Context, path string, args, env []string) ([]byte, e
 	}()
 	pid := cmd.Process.Pid
 	waited := make(chan error, 1)
-	go func() { // the reaper: also the one goroutine left after an abandon
+	beforeMark, beforeSend := testHookBeforeMark, testHookBeforeSend
+	reaped := false // under stuck's mutex
+	// the reaper: also the one goroutine left after an abandon
+	go func() {
 		err := waitFn(cmd)
 		killGroup(cmd)
-		clearStuck(pid)
+		stuck.Lock()
+		reaped = true
+		if stuck.pid == pid {
+			stuck.pid, stuck.path = 0, ""
+		}
+		stuck.Unlock()
+		if beforeSend != nil {
+			beforeSend()
+		}
 		waited <- err
 	}()
 
@@ -136,13 +147,19 @@ func ExecRunner(ctx context.Context, path string, args, env []string) ([]byte, e
 		case werr = <-waited:
 			grace.Stop()
 		case <-grace.C:
+			if beforeMark != nil {
+				beforeMark()
+			}
 			stuck.Lock()
-			stuck.pid, stuck.path = pid, path
+			done := reaped
+			if !done {
+				stuck.pid, stuck.path = pid, path
+			}
 			stuck.Unlock()
-			select {
-			case werr = <-waited: // reaped between the timer and the mark
-				clearStuck(pid)
-			default:
+			if done {
+				// reaped between the timer and the mark: its result is on its way
+				werr = <-waited
+			} else {
 				r.Close() // ends the copy goroutine; the pipe is not leaked
 				<-copied
 				return out.Bytes(), fmt.Errorf("%w (pid %d, still running %s after it was killed)", ErrAbandoned, pid, ExecWaitDelay+ExecAbandonGrace)

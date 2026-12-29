@@ -326,7 +326,7 @@ func TestTightenLogDir(t *testing.T) {
 	os.WriteFile(filepath.Join(shared, "someone-else.txt"), []byte("x"), 0o644)
 	onlyDir := t.TempDir() // a folder named like a log is not one of ours
 	os.Chmod(onlyDir, 0o755)
-	os.Mkdir(filepath.Join(onlyDir, "old.log"), 0o755)
+	os.Mkdir(filepath.Join(onlyDir, "worker-old.log"), 0o755)
 	if why := tightenLogDir(onlyDir, childLogFiles, log, os.Chmod); why != "" {
 		t.Fatal(why)
 	}

@@ -678,11 +678,14 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), helperReason(e, len(ps.nodes))
 	}
 	if e.reading != "" {
-		// the node takes no new load for devicesReadHold, and the job does
-		// not count for the start bounds: the script asks again after it
+		// the node takes no new load for devicesReadHold: the script asks
+		// again after it
 		if ns := c.ns(e.reading); ns.agentHold.Before(c.now.Add(devicesReadHold)) {
 			ns.agentHold = c.now.Add(devicesReadHold)
 		}
+	}
+	if e.reading != "" || e.step == helperStepNotRun {
+		// the probe never ran, through no fault of the script
 		c.helpers.starts = slices.DeleteFunc(c.helpers.starts, func(s helperStart) bool { return s.job == e.job })
 	}
 	names := c.nodeNames(ps.nodes)
@@ -802,6 +805,12 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			ev.stopFrom = s.opts.Clock.Now()
 		}
 		ev.unstopped = stopPass(w, effProject{job: ef.job, spec: ef.spec})
+		if ev.step == helperStepNotRun {
+			// as a background probe without helpers: no failure is kept, but
+			// the runs the job's end causes do not ask again at once. Held
+			// from here, after the stop, which may take longer than the hold
+			s.async.hold(ef.key, asyncNotRun, s.opts.Clock.Now().Add(helperHoldFor))
+		}
 	}()
 	// checked again: the store or the sandbox may have changed since the
 	// script's run; nothing is launched for a probe that cannot run

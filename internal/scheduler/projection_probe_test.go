@@ -151,13 +151,19 @@ func TestProbe_FailedProbeIsNotAFailedKey(t *testing.T) {
 			if len(h.projects) != 1 {
 				t.Fatalf("%d passes while b is busy and cooling down", len(h.projects))
 			}
-			// b free: the pass runs there with an ordinary launch
+			// b free: the pass runs there with an ordinary launch once a's
+			// first pass launch, not confirmed stopped, has run out its lease
+			// (a held node takes no probe either)
 			h.c.ns("b").settle = setNone
 			h.advance(time.Second)
-			if len(h.projects) != 2 {
-				t.Fatalf("%d passes once b is free", len(h.projects))
+			if len(h.projects) != 1 {
+				t.Fatalf("%d passes while a's last pass launch may still run", len(h.projects))
 			}
-			// (a, just released by the first pass and settling, may be probed)
+			h.advance(passStopHold)
+			if len(h.projects) != 2 {
+				t.Fatalf("%d passes once b is free and a's hold has run out", len(h.projects))
+			}
+			// (a, released by the first pass and settling, may be probed)
 			for _, wt := range h.lastProject().spec.Workers {
 				if wt.Node == "b" && wt.Probe {
 					t.Fatalf("b probed during its cooldown: %+v", wt)
@@ -199,4 +205,56 @@ type projectorFunc func()
 func (f projectorFunc) Project(context.Context, []string, []string) (fitparams.Result, error) {
 	f()
 	return fitparams.Result{}, errors.New("exit status 1")
+}
+
+// A pass whose probe is refused with reading_devices does not run again
+// until the node's hold has run out: the busy node is held from probes as
+// from launches, so over a hold window the pass runs at most once per hold
+// period, not once per scheduler step.
+func TestProbe_ReadingDevicesRefusalDoesNotSpin(t *testing.T) {
+	h := loopTight(t)
+	h.c.view = probeView{fakeView: h.view}
+	busyB(h)
+	h.request("loop")
+	start := h.c.now
+	answered := 0
+	for h.c.now.Before(start.Add(3 * devicesReadHold)) {
+		if len(h.projects) > answered {
+			ef := h.lastProject()
+			answered = len(h.projects)
+			h.step(evProjected{job: ef.job, err: &LaunchRefused{Node: "b", Reason: agentproto.ReasonReadingDevices,
+				Message: "the agent is restarting for an update; try again in a moment",
+				Text:    "worker launch on b: reading_devices: the agent is restarting for an update; try again in a moment"}})
+			if hold := h.c.nodes["b"].probeHold; !hold.Equal(h.c.now.Add(devicesReadHold)) {
+				t.Fatalf("b's probe hold %v, want %v", hold, h.c.now.Add(devicesReadHold))
+			}
+		}
+		h.advance(time.Millisecond)
+	}
+	// the first pass, then at most one after each of the three hold periods
+	if n := len(h.projects); n > 4 {
+		t.Fatalf("%d passes over %v (hold %v), want at most one per hold period", n, 3*devicesReadHold, devicesReadHold)
+	} else {
+		t.Logf("%d passes over %v (hold %v)", n, 3*devicesReadHold, devicesReadHold)
+	}
+}
+
+// A node held after its agent refused a worker launch (here
+// reading_devices, by a load's launch, not a pass) takes no probe either
+// until the hold has run out.
+func TestProbe_NoProbeOnANodeHeldByItsAgent(t *testing.T) {
+	h := loopTight(t)
+	h.c.view = probeView{fakeView: h.view}
+	busyB(h)
+	if _, ok := h.c.probeAddr("b"); !ok {
+		t.Fatal("b not offered for a probe before any refusal")
+	}
+	h.c.ns("b").agentHold = h.c.now.Add(devicesReadHold)
+	if _, ok := h.c.probeAddr("b"); ok {
+		t.Fatal("b offered for a probe while its agent's refusal holds it")
+	}
+	h.advance(devicesReadHold)
+	if _, ok := h.c.probeAddr("b"); !ok {
+		t.Fatal("b not offered for a probe after the hold")
+	}
 }

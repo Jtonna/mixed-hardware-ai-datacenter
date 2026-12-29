@@ -179,7 +179,11 @@ type Deps struct {
 	DevicesRun devices.Runner
 	// DevicesTimeout bounds one device read; 0 means 30 s.
 	DevicesTimeout time.Duration
-	HostHealthy    func(ctx context.Context, addr string) bool
+	// DevicesStuck reports whether an abandoned device read's process is
+	// still alive (nil: devices.Abandoned). Once it is not, the devices are
+	// read again.
+	DevicesStuck func() bool
+	HostHealthy  func(ctx context.Context, addr string) bool
 	// ReadChars is a process's read count (launch.Deps.ReadChars); nil: none.
 	ReadChars func(pid int) (int64, error)
 	Updater   Updater
@@ -315,14 +319,20 @@ type Agent struct {
 	answerProgs []agentproto.ProgramEntry
 	devErr      string // set while the last device read failed (no access, a timeout, any error)
 	devReading  bool   // a device read is running (programs_status)
+	devStuck    bool   // the last read abandoned a llama-server that did not exit (programs_status)
+	devReread   bool   // a read after the abandoned process was reaped is running
+	devRereads  int    // reads the heartbeat tick's re-read has made
+	devRisky    int    // device reads started while devStuck: launches are refused meanwhile
+	restarting  bool   // a checked agent update is about to be installed: not ready, launches refused
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
 	localBound    bool // Run's goroutine only
 	nodeBound     bool
-	updateSkipped bool
-	leftoversDone bool   // Run's goroutine only
-	regWhy        string // why the next registration is sent (log only; Run's goroutine)
+	updMu         sync.Mutex // held by the one agent update (Update or Refetch) that runs
+	updateSkipped bool       // under updMu
+	leftoversDone bool       // Run's goroutine only
+	regWhy        string     // why the next registration is sent (log only; Run's goroutine)
 	// regSent and regRecv bracket the last registration on the agent's
 	// clock (Run's goroutine): its answer's server time anchors the log
 	// lines' time (CR-10).
@@ -383,6 +393,9 @@ func New(opt Options, deps Deps) (*Agent, error) {
 	}
 	if deps.DevicesTimeout <= 0 {
 		deps.DevicesTimeout = 30 * time.Second
+	}
+	if deps.DevicesStuck == nil {
+		deps.DevicesStuck = func() bool { _, _, ok := devices.Abandoned(); return ok }
 	}
 	b := make([]byte, 3)
 	rand.Read(b)
@@ -550,7 +563,7 @@ func (a *Agent) Release() string { return a.opt.Release }
 // started and the devices were read (5.3 steps 4 to 7).
 func (a *Agent) ProgramsReady() bool {
 	a.mu.Lock()
-	ok := a.pipelineOK
+	ok := a.pipelineOK && !a.restarting
 	a.mu.Unlock()
 	return ok && a.Programs.Ready()
 }
@@ -558,8 +571,31 @@ func (a *Agent) ProgramsReady() bool {
 // ModelSourceReachable implements launch.Gate.
 func (a *Agent) ModelSourceReachable() bool { return a.Source.Reachable() }
 
-// WaitDevicesRead implements launch.Gate.
-func (a *Agent) WaitDevicesRead() { a.devRead.Lock(); a.devRead.Unlock() }
+// WaitDevicesRead implements launch.Gate: it waits while a device read
+// runs, except a read after an abandoned one (devRisky). That read may hang
+// as well, up to the read's time limit and the kill's grace, longer than
+// Potluck waits for a POST /launch; the launch is refused at once instead,
+// and Potluck plans it again.
+func (a *Agent) WaitDevicesRead() string {
+	for {
+		a.mu.Lock()
+		risky, restarting := a.devRisky > 0, a.restarting
+		a.mu.Unlock()
+		if restarting {
+			// A placement made before Potluck saw the not-ready heartbeat:
+			// refused with the word every launch path plans again for.
+			return "the agent is restarting for an update; try again in a moment"
+		}
+		if risky {
+			return "reading the devices again after an abandoned read (llama-server --list-devices); try again in a moment"
+		}
+		if a.devRead.TryLock() {
+			a.devRead.Unlock()
+			return ""
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 // workerDevice is the device a worker of this node serves, as Potluck picks
 // it from the heartbeat (contract 11: one device per node): the first device
@@ -1103,6 +1139,11 @@ func (a *Agent) refused(ctx context.Context, ans agentproto.RegisterAnswer) {
 			a.log.Info("update waits for the launch to end", "required", ans.RequiredRelease)
 			return
 		}
+		if !a.updMu.TryLock() {
+			a.log.Info("update waits for the running agent re-fetch to end", "required", ans.RequiredRelease)
+			return
+		}
+		defer a.updMu.Unlock()
 		err := a.deps.Updater.Update(ctx, ans.RequiredRelease)
 		if errors.Is(err, ErrUpdateNotRepeated) {
 			if a.updateSkipped {
@@ -1145,14 +1186,18 @@ func (a *Agent) accepted(ctx context.Context, ans agentproto.RegisterAnswer) {
 			a.log.Warn("stop_launch", "launch_id", *ans.StopLaunch, "err", err)
 		}
 	}
-	a.refetch(ctx, ans)
 	a.startPipeline(ctx, ans)
+	a.refetch(ctx, ans)
 }
 
 // refetch installs the agent binary Potluck serves for this release when it
-// is another build than the running one (5.4): only while no launch exists,
-// once per (release, sha256) (the updater's attempt file), and a failure
-// leaves the agent running as it is.
+// is another build than the running one (5.4): once per (release, sha256)
+// (the updater's attempt file), and a failure leaves the agent running as it
+// is. It runs in its own goroutine beside the heartbeats, so a slow or
+// stalled download never shows the node lost (#71). The updater installs
+// and restarts only a complete, checked binary, and only while no launch
+// exists. One agent update at a time: a registration while one runs starts
+// none.
 func (a *Agent) refetch(ctx context.Context, ans agentproto.RegisterAnswer) {
 	r, ok := a.deps.Updater.(Refetcher)
 	if !ok || ans.AgentSHA256 == "" {
@@ -1162,16 +1207,73 @@ func (a *Agent) refetch(ctx context.Context, ans agentproto.RegisterAnswer) {
 		a.log.Info("agent re-fetch waits for the launch to end", "sha256", ans.AgentSHA256)
 		return
 	}
-	err := r.Refetch(ctx, ans.Release, ans.AgentSHA256)
-	if errors.Is(err, ErrUpdateNotRepeated) {
-		if a.updateSkipped {
-			return
+	if !a.updMu.TryLock() {
+		a.log.Debug("agent re-fetch: an agent update already runs", "sha256", ans.AgentSHA256)
+		return
+	}
+	go func() {
+		defer a.updMu.Unlock()
+		err := r.Refetch(ctx, ans.Release, ans.AgentSHA256)
+		if errors.Is(err, ErrUpdateNotRepeated) {
+			if a.updateSkipped {
+				return
+			}
+			a.updateSkipped = true
 		}
-		a.updateSkipped = true
+		if err != nil {
+			a.log.Warn("agent re-fetch of this release failed; running on", "sha256", ans.AgentSHA256, "err", err)
+		}
+	}()
+}
+
+// restartingStatus is programs_status while a checked agent update waits
+// to be installed.
+const restartingStatus = "restarting for an update"
+
+// PrepareRestart is SelfUpdater.BeforeInstall: with the update's binary
+// checked and the node idle, the node is marked not ready (programs_ready
+// false, programs_status "restarting for an update"; programs_error is not
+// touched and nothing is stopped) and a heartbeat says so at once; the
+// restart waits for Potluck's answer, at most one heartbeat timeout, then
+// goes ahead either way (as before this step). A launch that still arrives
+// (placed before Potluck saw the heartbeat) is refused reading_devices,
+// which Potluck plans again. The undo makes the node ready again when the
+// restart does not happen.
+func (a *Agent) PrepareRestart(ctx context.Context) func(why error) {
+	a.mu.Lock()
+	a.restarting = true
+	every := a.hbEvery
+	a.mu.Unlock()
+	a.log.Info("agent update ready: the node is not ready until the restart; telling Potluck first")
+	if err := a.heartbeatNow(ctx, every+3*time.Second); err != nil {
+		a.log.Warn("Potluck did not answer the not-ready heartbeat; restarting anyway", "err", err)
 	}
+	return func(why error) {
+		a.mu.Lock()
+		a.restarting = false
+		a.mu.Unlock()
+		a.log.Warn("the agent update was not installed; the node is ready again", "why", why)
+	}
+}
+
+// heartbeatNow sends one heartbeat outside the heartbeat loop and waits for
+// a 200 answer.
+func (a *Agent) heartbeatNow(ctx context.Context, timeout time.Duration) error {
+	a.mu.Lock()
+	id := a.ident.ID
+	a.mu.Unlock()
+	hctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := a.post(hctx, fmt.Sprintf(agentproto.PathHeartbeatFmt, id), a.Heartbeat())
 	if err != nil {
-		a.log.Warn("agent re-fetch of this release failed; running on", "sha256", ans.AgentSHA256, "err", err)
+		return err
 	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func isRefusal(s string) bool {
@@ -1292,6 +1394,17 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		a.mu.Unlock()
 		return err
 	}
+	// A read while an earlier one is abandoned may hang as well: launches
+	// are refused meanwhile (WaitDevicesRead), not held behind it.
+	a.mu.Lock()
+	risky := a.devStuck
+	if risky {
+		a.devRisky++
+	}
+	a.mu.Unlock()
+	if risky {
+		defer func() { a.mu.Lock(); a.devRisky--; a.mu.Unlock() }()
+	}
 	a.devRead.Lock()
 	defer a.devRead.Unlock()
 	a.mu.Lock()
@@ -1313,12 +1426,25 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		devs[i].SharesSystemMemory = launch.TestsSystemMemory(a.opt.SharedMemory, devs[i])
 	}
 	if errors.Is(err, devices.ErrNoDevices) {
+		// pipelineOK is the pipeline's: at its start this keeps the node
+		// not ready and the pipeline retries. A later read (after a launch,
+		// or the re-read after a reap) leaves it as it is, so the node stays
+		// ready with no device figure, the end state of an abandoned read.
 		a.mu.Lock()
-		a.devErr = err.Error()
+		a.devErr, a.devStuck = err.Error(), false
 		a.devs, a.devsAt = nil, a.deps.Clock.Now()
 		a.mu.Unlock()
 		a.setError(err.Error())
 		return err
+	}
+	if errors.Is(err, devices.ErrAbandoned) && len(devs) > 0 {
+		// The list came before the hang: it is used, and programs_status
+		// says the process is stuck (no new read starts until it exits).
+		a.mu.Lock()
+		a.devs, a.devsAt, a.devErr, a.devStuck = devs, a.deps.Clock.Now(), "", true
+		a.mu.Unlock()
+		a.log.Warn("devices read, but llama-server --list-devices did not exit after it was killed", "count", len(devs), "why", err)
+		return nil
 	}
 	if err != nil {
 		// Kept the devices of an earlier read, if any; programs_error
@@ -1326,12 +1452,13 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		msg := "devices: " + err.Error()
 		a.mu.Lock()
 		a.devErr = msg
+		a.devStuck = errors.Is(err, devices.ErrAbandoned)
 		a.mu.Unlock()
 		a.setError(msg)
 		return err
 	}
 	a.mu.Lock()
-	a.devs, a.devsAt, a.devErr = devs, a.deps.Clock.Now(), ""
+	a.devs, a.devsAt, a.devErr, a.devStuck = devs, a.deps.Clock.Now(), "", false
 	a.mu.Unlock()
 	var list []string
 	for _, d := range devs {
@@ -1345,6 +1472,12 @@ func (a *Agent) readDevices(ctx context.Context) error {
 // pipeline is doing right now (a download with its progress, the wait for
 // an idle node, the library check, the device read), "" when nothing.
 func (a *Agent) programsStatus() string {
+	a.mu.Lock()
+	restarting := a.restarting
+	a.mu.Unlock()
+	if restarting {
+		return restartingStatus
+	}
 	if s := a.Programs.Status(); s != "" {
 		return s
 	}
@@ -1352,6 +1485,9 @@ func (a *Agent) programsStatus() string {
 	defer a.mu.Unlock()
 	if a.devReading {
 		return "reading the devices with llama-server --list-devices"
+	}
+	if a.devStuck {
+		return "device read abandoned: llama-server --list-devices did not exit after it was killed; no new device read starts until it does"
 	}
 	return ""
 }
@@ -1371,8 +1507,71 @@ func (a *Agent) programsError() *string {
 	return &s
 }
 
+// rereadIfReaped: after an abandoned device read, nothing else reads the
+// devices again until a launch exits, which may be never on a node with no
+// device figure. So each heartbeat tick looks: once the stuck process has
+// exited, the devices are read again in the background (one at a time).
+// Never while a launch exists: a second llama-server --list-devices would
+// run beside a loading or running model, and afterLaunchExit reads the
+// devices anyway. The read itself runs under launch.Manager.WhenIdle, so a
+// launch cannot slip in between the check and the read.
+func (a *Agent) rereadIfReaped() {
+	a.mu.Lock()
+	want := a.devStuck && !a.devReread && !a.devReading
+	a.mu.Unlock()
+	if !want || a.Launch.CurrentID() != nil || a.deps.DevicesStuck() {
+		return
+	}
+	a.mu.Lock()
+	if a.devReread {
+		a.mu.Unlock()
+		return
+	}
+	a.devReread = true
+	a.mu.Unlock()
+	go func() {
+		defer func() { a.mu.Lock(); a.devReread = false; a.mu.Unlock() }()
+		a.Launch.WhenIdle(func() {
+			a.mu.Lock()
+			still := a.devStuck
+			a.mu.Unlock()
+			if !still { // a read after a launch's exit came first
+				return
+			}
+			a.log.Info("the abandoned device read's llama-server has exited: reading the devices again")
+			a.readDevices(context.Background())
+			a.mu.Lock()
+			a.devRereads++
+			a.mu.Unlock()
+		})
+	}()
+}
+
+// afterLaunchExit reads the devices again (the free figures after the
+// launch). When the heartbeat tick's re-read holds the flag, it waits for
+// that one to end and reads only if it did not read meanwhile: a tick read
+// runs with no launch, so one that ends after this call began saw the node
+// after the exit (then one read, not two); one that gave up (a launch came
+// first) leaves the read to this call.
 func (a *Agent) afterLaunchExit() {
-	a.readDevices(context.Background())
+	a.mu.Lock()
+	before := a.devRereads
+	for a.devReread {
+		a.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		a.mu.Lock()
+	}
+	read := a.devRereads == before
+	if read {
+		a.devReread = true
+	}
+	a.mu.Unlock()
+	if read {
+		a.readDevices(context.Background())
+		a.mu.Lock()
+		a.devReread = false
+		a.mu.Unlock()
+	}
 	a.Programs.DeleteOldReleases(false)
 }
 
@@ -1505,6 +1704,7 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 		a.mu.Lock()
 		id := a.ident.ID
 		a.mu.Unlock()
+		a.rereadIfReaped()
 		hctx, cancel := context.WithTimeout(ctx, every+3*time.Second)
 		body := a.Heartbeat()
 		sent := a.deps.Clock.Now()

@@ -87,7 +87,10 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	switch {
 	case ref != nil:
 		p.forget(l, true)
-		return nil, fmt.Errorf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)
+		// Typed, as StartHost's: childStarted plans a reading_devices
+		// refusal again instead of failing the load.
+		return nil, &scheduler.LaunchRefused{Node: l.node, Reason: ref.Reason, Message: ref.Message,
+			Text: fmt.Sprintf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)}
 	case err != nil:
 		p.forget(l, false)
 		var ue *url.Error

@@ -223,6 +223,12 @@ func TestHostLaunchRefused(t *testing.T) {
 	if len(r.p.HeldLaunches()) != 0 {
 		t.Fatal(r.p.HeldLaunches())
 	}
+	// S4-3: the error carries the agent's reason word and the node, so the
+	// scheduler can tell reading_devices (planned again) from a failure.
+	var lr *scheduler.LaunchRefused
+	if !errors.As(err, &lr) || lr.Reason != agentproto.ReasonWouldNotFit || lr.Node != core.NodeID(a.ID) {
+		t.Fatalf("%T %+v", err, lr)
+	}
 }
 
 // The host node is lost: a stop is not sent to it; the child ends at once.
@@ -272,5 +278,32 @@ func TestHostLaunchStoppedAfterASchedulerRestart(t *testing.T) {
 	if c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond); err == nil {
 		c.Close()
 		t.Fatal("host port still open")
+	}
+}
+
+// S4-3 follow-up: a generic launch (a script's serving role) refused by the
+// agent carries the reason word and the node too, so a reading_devices
+// refusal (a device re-read, or the moment before a restart for an update)
+// is planned again by childStarted, not a failed load.
+func TestGenericLaunchRefusedCarriesTheReason(t *testing.T) {
+	r := newRig(t)
+	a := r.agent(1, func(a *fakeagent.Agent) {
+		a.Capabilities = []string{agentproto.CapGenericLaunch}
+		a.Refuse = func(agentproto.LaunchRequest) *agentproto.LaunchRefusal {
+			return &agentproto.LaunchRefusal{Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment"}
+		}
+	})
+	r.waitNode(a.ID)
+	_, err := r.p.StartGeneric(context.Background(), scheduler.GenericLaunchSpec{IID: 31, Profile: "s", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
+		Spec: agentproto.GenericSpec{Engine: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram, Program: "serve", APIKey: testHostKey}})
+	var lr *scheduler.LaunchRefused
+	if !errors.As(err, &lr) || lr.Reason != agentproto.ReasonReadingDevices || lr.Node != core.NodeID(a.ID) {
+		t.Fatalf("%T %v", err, err)
+	}
+	if want := "the agent of " + a.Name + " refused the launch of fake/b1: reading_devices: the agent is restarting for an update; try again in a moment"; err.Error() != want {
+		t.Fatalf("text %q\nwant %q", err.Error(), want)
+	}
+	if len(r.p.HeldLaunches()) != 0 {
+		t.Fatal(r.p.HeldLaunches())
 	}
 }

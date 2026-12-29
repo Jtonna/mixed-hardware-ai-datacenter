@@ -223,6 +223,9 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	// empty: the scheduler stays up unhealthy with the reason (unhealthy.go).
 	var dbStore *bench.Store
 	var cs *cfgstore.Store
+	// Before anything opens it: the data folder and the engine store are
+	// made private (datamodes.go); a failure turns local launches off only.
+	dataPrivate := tightenDataDir(boot.DataDir, envOr(envEnginesDir, filepath.Join(boot.DataDir, "engines")), log, dataChmod)
 	// Only the bench tables ahead of this build (a newer version's bench
 	// migration) switch off the benchmarks alone: the rest of the file is
 	// in use as usual (bench.OpenShared). Every other failure is unhealthy.
@@ -466,7 +469,8 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	warnWithoutNoNewPrivs(log)
 	if pl != nil { // script roles on the scheduler's machine come with agents only
-		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, "local-launch"), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log)
+		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, keyFolderName), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log)
+		dataDirOff(so.Local, dataPrivate, log)
 	}
 	sched, err = scheduler.New(cfg, so)
 	if err == nil {

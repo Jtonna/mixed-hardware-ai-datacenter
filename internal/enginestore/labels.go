@@ -269,7 +269,7 @@ func (d *Dir) removeLabelsFile(ref Ref) {
 // writeFileAtomic writes b to path through a temporary file in the same
 // folder and one rename, so a reader sees the old or the new file.
 func writeFileAtomic(path string, b []byte, pattern string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), storePrivateMode); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)

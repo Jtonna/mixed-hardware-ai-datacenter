@@ -18,6 +18,12 @@ import (
 const (
 	activeFile    = ".active.json" // starts with a dot: never a valid engine name
 	stagingPrefix = ".staging-"
+	// storeDirMode is the store's folder and each engine's: other users
+	// (a role on the scheduler's machine) may pass through to a build
+	// folder but not list them; storePrivateMode the store's own
+	// bookkeeping folders (.labels, .verified). Build folders are 0700.
+	storeDirMode     = 0o711
+	storePrivateMode = 0o700
 )
 
 // Dir is the on-disk Store: <root>/<engine>/<build>/engine.json and files.
@@ -234,7 +240,7 @@ func (d *Dir) restoreAside(dir string, ref Ref) bool {
 	if _, err := os.Lstat(final); !errors.Is(err, fs.ErrNotExist) {
 		return false // the build is in place (the swap finished): the aside is the old copy
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), storeDirMode); err != nil {
 		return false
 	}
 	return os.Rename(dir, final) == nil
@@ -455,7 +461,7 @@ func (d *Dir) writeActive(m map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, storeDirMode); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(d.root, ".active-*.tmp")

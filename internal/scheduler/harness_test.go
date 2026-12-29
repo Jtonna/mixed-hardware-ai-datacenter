@@ -80,7 +80,8 @@ type harness struct {
 	hostFail error // the next host start fails with it
 
 	// Generic launches of script profiles (script_test.go).
-	generics []GenericLaunchSpec
+	generics      []GenericLaunchSpec
+	genericRefuse func() error // asked at every generic start; an error refuses it
 }
 
 func ptrDur(d time.Duration) *time.Duration { return &d }

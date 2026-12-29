@@ -204,3 +204,26 @@ func TestChildLog_WriteFailureDoesNotStopChild(t *testing.T) {
 		t.Fatalf("%d warnings, want 1:\n%s", n, buf.String())
 	}
 }
+
+// MaskLine rewrites each line before the tail and the log file keep it
+// (a script role's keys, scheduler/locallaunch.go).
+func TestChildLog_MaskLine(t *testing.T) {
+	dir := t.TempDir()
+	l := newLauncher(t)
+	l.LogDir = dir
+	spec := fakeSpec(t)
+	spec.Profile, spec.InstanceID = "toy", 9
+	spec.MaskLine = func(s string) string { return strings.ReplaceAll(s, "listening", "{masked}") }
+	c := runFakeToExit(t, l, spec)
+	data, err := os.ReadFile(c.(interface{ LogFile() string }).LogFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if strings.Contains(got, "listening") || !strings.Contains(got, "fakellama: {masked} on") {
+		t.Fatalf("file not masked:\n%s", got)
+	}
+	if tail := strings.Join(c.Tail(50), "\n"); strings.Contains(tail, "listening") || !strings.Contains(tail, "{masked}") {
+		t.Fatalf("tail not masked: %s", tail)
+	}
+}

@@ -290,6 +290,8 @@ func (c *schedCore) handle(ev event) {
 		c.buildsKnown(e.host, e.served)
 	case evScriptPlanned:
 		c.scriptPlanned(e) // script.go
+	case evScriptReduced:
+		c.scriptReduced(e) // measure.go
 	default:
 		if !c.handleAgents(ev) {
 			panic(fmt.Sprintf("scheduler: unknown event %T", ev))
@@ -299,6 +301,7 @@ func (c *schedCore) handle(ev event) {
 	c.timers()
 	c.trackPeaks()           // reserve.go
 	c.noteScriptPeaks()      // script.go
+	c.scriptServingReduce()  // measure.go
 	c.checkHostMemorySizes() // hostmem.go
 	c.measureResiduals()     // projresidual.go
 	c.pruneRecent()

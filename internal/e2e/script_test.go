@@ -95,6 +95,13 @@ type scriptCluster struct {
 // nodes (potluck-fake-agents --accept-generic --accept-launches).
 func startScriptCluster(t *testing.T, profiles string, nodes []map[string]any, fit map[string]string) *scriptCluster {
 	t.Helper()
+	return startScriptClusterWith(t, "", profiles, nodes, fit)
+}
+
+// startScriptClusterWith is startScriptCluster with extra lines under
+// "defaults:" (each indented two spaces and ending in a newline).
+func startScriptClusterWith(t *testing.T, defaults, profiles string, nodes []map[string]any, fit map[string]string) *scriptCluster {
+	t.Helper()
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
 		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b",
@@ -103,7 +110,7 @@ func startScriptCluster(t *testing.T, profiles string, nodes []map[string]any, f
 			scriptPlatform: {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
 		}})
 	c := startCluster(t, options{
-		defaults: "  membership: agents\n",
+		defaults: "  membership: agents\n" + defaults,
 		args:     []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": engineStore(t)},

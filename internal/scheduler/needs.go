@@ -14,6 +14,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
@@ -129,17 +130,22 @@ type needOp struct {
 	resid   *needstore.Residual
 	// lastfile.go: a node's last ready model file (shape "")
 	lastFile *needstore.LastFile
+	// measure.go: a script measurement row (shape ""), for the MeasureStore
+	measure *measure.Row
 }
 
 // shapeDelete: op deletes every row of its shape (rec, host, dev and the
 // projection fields all unset).
 func (op needOp) shapeDelete() bool {
-	return op.rec == nil && op.proj == nil && op.projDel == "" && op.resid == nil && op.lastFile == nil
+	return op.rec == nil && op.proj == nil && op.projDel == "" && op.resid == nil && op.lastFile == nil && op.measure == nil
 }
 
 // key is what the writer merges ops by: the shape, and the device count of
 // a write.
 func (op needOp) key() string {
+	if op.measure != nil {
+		return measureOpKey(op.measure.ID)
+	}
 	if op.proj != nil {
 		return op.shape + "\x00projection\x00" + op.proj.Key
 	}
@@ -331,6 +337,7 @@ func applyNeedOps(st NeedStore, ops []needOp, log *slog.Logger) {
 	for _, op := range ops {
 		var err error
 		switch {
+		case op.measure != nil: // applyMeasureOps (measure.go) writes these
 		case op.proj != nil:
 			if ps, ok := st.(ProjectionStore); ok {
 				err = ps.PutProjection(*op.proj)
@@ -362,7 +369,8 @@ func applyNeedOps(st NeedStore, ops []needOp, log *slog.Logger) {
 // shape are merged (the last one wins), so the queue never grows past one
 // entry per shape.
 type needWriter struct {
-	st  NeedStore
+	st  NeedStore    // nil: only measurements are written
+	ms  MeasureStore // measure.go; nil: measurements are kept for the run
 	log *slog.Logger
 
 	mu      sync.Mutex
@@ -429,7 +437,10 @@ func (w *needWriter) flush() {
 		supervise.Point("scheduler.needs_flush", w) // test hook, under w.mu
 		w.pending, w.order = map[string]needOp{}, nil
 	}()
-	applyNeedOps(w.st, ops, w.log)
+	if w.st != nil {
+		applyNeedOps(w.st, ops, w.log)
+	}
+	applyMeasureOps(w.ms, ops, w.log) // measure.go
 }
 
 // run writes until close; what is queued when close is called is written

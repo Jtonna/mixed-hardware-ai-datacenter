@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -99,6 +100,16 @@ func wrongFamilyEnd(why string) usage.End {
 		TokensIn: -1, Reused: -1, TokensOut: -1, PrefillTPS: -1, DecodeTPS: -1}
 }
 
+// imagesTimedOut reports whether an images request ran out of
+// images_request_timeout (the deadline on ictx) while its client was still
+// there: the request's own context is not cancelled, or cancelled only by
+// our own read cut of a multipart upload still arriving (readCut; Go's
+// server cancels it on that read timeout), which is not the client leaving.
+// The answer is then the 504 timeout, and the row says timeout.
+func imagesTimedOut(ictx, req context.Context, readCut bool) bool {
+	return ictx.Err() == context.DeadlineExceeded && (req.Err() == nil || readCut)
+}
+
 // imagesEnd is the request log's end of an images request: the number of
 // images in the answer as tokens_out (KindImages), no token rates, and a
 // timeout said as such.
@@ -111,6 +122,9 @@ func imagesEnd(e usage.End, res proxy.Result, c *imageCounter, timedOut bool, to
 	e.DecodeMS = float64(took.Milliseconds()) // the seconds the images took
 	if timedOut {
 		e.Status, e.Reason, e.Message = usage.StatusFailed, "timeout", "it ran longer than images_request_timeout"
+		if res.Status == statusClientClosed { // nothing was sent: handleV1 answers the 504, and the row says so
+			e.HTTPStatus = http.StatusGatewayTimeout
+		}
 	}
 	return e
 }

@@ -276,6 +276,10 @@ func (c *schedCore) leaseNodesOf(in *inst) []LeaseNode {
 	}
 	if in.script != nil { // script.go: the serving role's node is the host, every other role's a helper
 		var out, helpers []LeaseNode
+		if in.script.local { // the serving role on the scheduler's machine, as a host: server llama host
+			id, name := c.serverMachine()
+			out = append(out, LeaseNode{ID: id, Name: name, Role: RoleHost, Share: 1})
+		}
 		for _, pn := range in.placement.Nodes {
 			if pn.ID == in.placement.Host {
 				out = append(out, LeaseNode{ID: string(pn.ID), Name: c.nodeName(pn.ID), Role: RoleHost, Addr: pn.Addr, Share: 1})

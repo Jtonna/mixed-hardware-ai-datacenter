@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -598,4 +599,146 @@ func TestScriptNotNow_PauseKeepsWaitingRequests(t *testing.T) {
 		h.advance(scriptReplan + time.Second)
 		h.pending(w)
 	})
+}
+
+// A pause does not stop the grace of an offline node: as kind llama, whose
+// failFastForced ignores a pause and whose pause refuses at arrival only
+// (request.go:81, :88). (a) offline, a request waits, then paused: 503
+// offline at the grace, with a forced kind llama profile on the same node
+// answered at the same moment. (b) the mirror: paused while a request
+// waits, then offline: 503 offline at the grace from the offline. (c) a new
+// request for a node both paused and offline: refused "paused" at once, as
+// a kind llama request (forcedPausedErr comes before failFastForced).
+func TestScriptNotNow_PausedAndOffline(t *testing.T) {
+	grace := func(h *harness) time.Duration { return h.cfg.Defaults.ForcedNodeGrace }
+	set := func(h *harness, f func(n *core.Node)) { h.view.modify("d", f); h.viewChanged() }
+	offlineErr := func(t *testing.T, h *harness, w *waiter) {
+		t.Helper()
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		if !strings.Contains(e.Message, "named by the script is offline") {
+			t.Fatalf("%s", e.Message)
+		}
+	}
+	t.Run("offline, waiting, then paused", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		set(h, func(n *core.Node) { n.Online = false })
+		w, wf := h.request("s"), h.request("forced")
+		notNowWaits(t, h, w, "offline")
+		h.advance(10 * time.Second)
+		set(h, func(n *core.Node) { n.Paused = true })
+		h.advance(grace(h) - 10*time.Second - time.Second)
+		h.pending(w)
+		h.pending(wf)
+		h.advance(time.Second)
+		offlineErr(t, h, w)
+		h.failed(wf, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+	})
+	t.Run("paused while waiting, then offline", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		h.c.ns("d").agentHold = h.clk.Now().Add(time.Hour)
+		w, wf := h.request("s"), h.request("forced")
+		notNowWaits(t, h, w, "held after")
+		set(h, func(n *core.Node) { n.Paused = true })
+		h.advance(scriptReplan + time.Second)
+		h.pending(w)
+		h.pending(wf)
+		set(h, func(n *core.Node) { n.Online = false })
+		h.advance(grace(h) - time.Second)
+		h.pending(w)
+		h.pending(wf)
+		h.advance(time.Second)
+		offlineErr(t, h, w)
+		h.failed(wf, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+	})
+	t.Run("a new request for a paused, offline node", func(t *testing.T) {
+		h, _ := scriptHarness(t)
+		h.scripted("s", pinnedScript)
+		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		set(h, func(n *core.Node) { n.Online, n.Paused = false, true })
+		w, wf := h.request("s"), h.request("forced")
+		if e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable); !strings.Contains(e.Message, notNowPaused) {
+			t.Fatalf("script: %s", e.Message)
+		}
+		if e := h.failed(wf, http.StatusServiceUnavailable, ReasonForcedUnavailable); !strings.Contains(e.Message, "paused") {
+			t.Fatalf("kind llama: %s", e.Message)
+		}
+	})
+}
+
+// A reinstalled machine: a new node under the old name while the old
+// entry is still listed offline. While the new one is briefly held, the
+// name resolves to it (online and in the view wins among nodes that take
+// no new load) and the request waits; then the load starts on it. Two
+// same-named nodes that are both there and both not usable now make the
+// request wait too, never "ambiguous".
+func TestScriptNotNow_ReinstalledSameName(t *testing.T) {
+	desk := strings.Replace(pinnedScript, `fleet.node("d")`, `fleet.node("desk")`, 1)
+	setup := func(t *testing.T) (*harness, *scriptView) {
+		h, sv := scriptHarness(t)
+		h.view.modify("d", func(n *core.Node) { n.Hostname = "desk" })
+		f := sv.facts["d"]
+		f.Name = "desk"
+		sv.facts["d"] = f
+		old := laptop("old", 7000)
+		old.Hostname, old.Online, old.Addr = "desk", false, "192.0.2.9:50052"
+		h.view.set(old)
+		h.viewChanged()
+		h.scripted("s", desk)
+		return h, sv
+	}
+	t.Run("the new one is held, the old one offline", func(t *testing.T) {
+		h, _ := setup(t)
+		h.c.ns("d").agentHold = h.clk.Now().Add(pausedRefusalHold)
+		w := h.request("s")
+		notNowWaits(t, h, w, "held after")
+		h.advance(pausedRefusalHold + scriptReplan)
+		if !launchedOn(h, "d") {
+			t.Fatalf("no launch on d\ntrace:\n%s", strings.Join(h.trace, "\n"))
+		}
+	})
+	t.Run("both there, both held", func(t *testing.T) {
+		h, sv := setup(t)
+		h.view.modify("old", func(n *core.Node) { n.Online = true })
+		sv.facts["old"] = EngineNodeFacts{Name: "desk", Platform: "linux-x86_64", Capabilities: sv.facts["d"].Capabilities, MemAvailableMiB: 6000}
+		h.viewChanged()
+		h.c.ns("d").agentHold = h.clk.Now().Add(time.Hour)
+		h.c.ns("old").agentHold = h.clk.Now().Add(time.Hour)
+		w := h.request("s")
+		h.pending(w)
+		if e := h.entry("s").script; e == nil || e.notNowWhy == "" {
+			t.Fatalf("not a not-now wait: %+v", e)
+		}
+	})
+}
+
+// A plan whose ready timeout passes a day gets one WARN per value (a typo
+// such as a tiny link speed in the formula); the plan is used as returned,
+// as Go's load timeout has no ceiling either.
+func TestScript_LongReadyTimeoutWarns(t *testing.T) {
+	h, _ := scriptHarness(t)
+	long := strings.Replace(pinnedScript, "ready_timeout_s = 120", "ready_timeout_s = 90000", 1)
+	if long == pinnedScript {
+		t.Fatal("pinnedScript changed")
+	}
+	h.scripted("s", long)
+	h.request("s")
+	h.advance(scriptReplan)
+	if !launchedOn(h, "d") {
+		t.Fatalf("no launch on d\ntrace:\n%s", strings.Join(h.trace, "\n"))
+	}
+	recs := h.logs.find("script plan ready timeout is over a day", "profile", "s", "ready_timeout_s", 90000)
+	if len(recs) != 1 || recs[0].Level != slog.LevelWarn {
+		t.Fatalf("want one WARN, got %+v", recs)
+	}
+	h2, _ := scriptHarness(t)
+	h2.scripted("s", strings.Replace(pinnedScript, "ready_timeout_s = 120", "ready_timeout_s = 86400", 1))
+	h2.request("s")
+	h2.advance(scriptReplan)
+	if recs := h2.logs.find("script plan ready timeout is over a day"); len(recs) != 0 {
+		t.Fatalf("a day exactly warned: %+v", recs)
+	}
 }

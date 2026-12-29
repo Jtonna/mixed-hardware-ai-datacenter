@@ -18,6 +18,12 @@ import (
 const (
 	activeFile    = ".active.json" // starts with a dot: never a valid engine name
 	stagingPrefix = ".staging-"
+	// storeDirMode is the store's folder and each engine's: other users
+	// (a role on the scheduler's machine) may pass through to a build
+	// folder but not list them; storePrivateMode the store's own
+	// bookkeeping folders (.labels, .verified). Build folders are 0700.
+	storeDirMode     = 0o711
+	storePrivateMode = 0o700
 )
 
 // Dir is the on-disk Store: <root>/<engine>/<build>/engine.json and files.
@@ -32,11 +38,14 @@ type Dir struct {
 
 	mu       sync.RWMutex
 	pkgs     map[Ref]Package
+	digests  map[Ref]Digests   // of pkgs, written with them (digestcache.go)
 	active   map[string]string // engine -> build, as stored
 	problems []Problem
 
 	vmu      sync.Mutex
 	verified map[string]verifiedStamp // disk path -> what was last hashed
+
+	labelMu sync.Mutex // one label edit at a time (labels.go)
 
 	// smu guards the staging folders of imports under way (a rescan does
 	// not sweep them) and the builds being imported (archive.go claim).
@@ -59,7 +68,7 @@ var _ Store = (*Dir)(nil)
 // gives an empty store; a package that cannot be loaded is skipped and listed
 // by Problems. Open never fails: with root "" the store is empty and refuses imports.
 func Open(root string) *Dir {
-	d := &Dir{root: root, pkgs: map[Ref]Package{}, active: map[string]string{}, verified: map[string]verifiedStamp{},
+	d := &Dir{root: root, pkgs: map[Ref]Package{}, digests: map[Ref]Digests{}, active: map[string]string{}, verified: map[string]verifiedStamp{},
 		stages: map[string]bool{}, claims: map[Ref]bool{}}
 	d.Rescan()
 	return d
@@ -79,14 +88,14 @@ func (d *Dir) Rescan() []Problem {
 	if aerr != nil {
 		problems = append(problems, Problem{Path: activeFile, Reason: aerr.Error()})
 	}
-	d.swap(pkgs, active, problems)
+	d.swap(pkgs, digestsOfAll(pkgs), active, problems)
 	return append([]Problem(nil), problems...)
 }
 
-func (d *Dir) swap(pkgs map[Ref]Package, active map[string]string, problems []Problem) {
+func (d *Dir) swap(pkgs map[Ref]Package, digests map[Ref]Digests, active map[string]string, problems []Problem) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pkgs, d.active, d.problems = pkgs, active, problems
+	d.pkgs, d.digests, d.active, d.problems = pkgs, digests, active, problems
 }
 
 // Staging folders and what a scan does with each (settleStaging). A
@@ -231,7 +240,7 @@ func (d *Dir) restoreAside(dir string, ref Ref) bool {
 	if _, err := os.Lstat(final); !errors.Is(err, fs.ErrNotExist) {
 		return false // the build is in place (the swap finished): the aside is the old copy
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(final), storeDirMode); err != nil {
 		return false
 	}
 	return os.Rename(dir, final) == nil
@@ -408,7 +417,9 @@ func (d *Dir) setActiveLocked(ref Ref) error {
 	}
 	next := make(map[string]string, len(d.active)+1)
 	for k, v := range d.active {
-		next[k] = v
+		if !d.danglingLocked(k, v) { // cleaned on this write
+			next[k] = v
+		}
 	}
 	next[ref.Engine] = ref.Build
 	if err := d.writeActive(next); err != nil {
@@ -416,6 +427,25 @@ func (d *Dir) setActiveLocked(ref Ref) error {
 	}
 	d.active = next
 	return nil
+}
+
+// danglingLocked reports whether the stored active choice engine: build
+// names a build that is neither listed nor on disk: one whose removal
+// stopped before .active.json was written (a crash between the folder's
+// rename and the write, or a write that failed). Such a choice is no
+// choice: Active reports none, a folder import (Import, publish) of the
+// engine makes its first build active as for an engine without a choice,
+// and the next write of .active.json leaves it out. An import through the
+// API never activates. A choice naming a folder
+// that is on disk but failed its check is kept: fixing the folder brings
+// the build back as active. The caller holds d.mu.
+func (d *Dir) danglingLocked(engine, build string) bool {
+	ref := Ref{Engine: engine, Build: build}
+	if _, listed := d.pkgs[ref]; listed || d.root == "" || !ValidName(engine) || !ValidName(build) {
+		return false
+	}
+	_, err := os.Lstat(d.pkgRoot(ref))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 type activeDoc struct {
@@ -452,7 +482,7 @@ func (d *Dir) writeActive(m map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := os.MkdirAll(d.root, storeDirMode); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(d.root, ".active-*.tmp")
@@ -493,6 +523,22 @@ func (d *Dir) Open(ref Ref, platform, path string) (io.ReadCloser, File, error) 
 		return nil, File{}, err
 	}
 	return fh, f, nil
+}
+
+// ProgramPath returns the on-disk path of program file path of ref for
+// platform, verified against its manifest entry as it is opened (Open), and
+// the build's folder for that platform ({engine_dir}). The file is closed
+// again: the caller execs it by path, so the check holds only while the
+// build cannot change, which the store's use rules ensure for a build an
+// instance names (docs/script-profiles.md, "No window between the check
+// and the exec").
+func (d *Dir) ProgramPath(ref Ref, platform, path string) (string, string, error) {
+	fh, f, err := d.Open(ref, platform, path)
+	if err != nil {
+		return "", "", err
+	}
+	fh.Close()
+	return diskPath(d.pkgRoot(ref), "program", platform, f.Path), filepath.Join(d.pkgRoot(ref), platform), nil
 }
 
 func (d *Dir) ToolPath(ref Ref, platform, name string) (string, error) {

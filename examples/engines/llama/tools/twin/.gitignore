@@ -1,0 +1,8 @@
+# Twin batches write captures, node files, salts and records here: they
+# hold hashed values and fleet details, and a salt must never be shared.
+*.cap
+*.node.json
+*.salt
+batch.jsonl
+*.record.jsonl
+*.load.json

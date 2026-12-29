@@ -105,6 +105,10 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	if err == nil && len(argv) == 0 {
 		err = errors.New("empty argv")
 	}
+	var extraEnv []string
+	if err == nil && spec.BuildEnv != nil {
+		extraEnv, err = spec.BuildEnv(port)
+	}
 	if err != nil {
 		l.Ports.Release(port)
 		return nil, fmt.Errorf("instance: building command: %w", err)
@@ -113,6 +117,9 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	base := l.Env
 	if base == nil {
 		base = os.Environ()
+	}
+	if spec.Environ != nil {
+		base = spec.Environ
 	}
 	tail := l.TailLines
 	if tail <= 0 {
@@ -123,6 +130,8 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 		port:     port,
 		argv:     argv,
 		health:   spec.HealthPath,
+		key:      spec.HealthKey,
+		after:    spec.AfterExit,
 		interval: l.HealthInterval,
 		grace:    l.StopGrace,
 		ring:     newRing(tail),
@@ -148,6 +157,12 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	}
 	sink := func(stream string) func(string) {
 		return func(line string) {
+			if spec.MaskLine != nil {
+				line = spec.MaskLine(line)
+				if p.logSink != nil {
+					p.logSink.Write([]byte(line + "\n"))
+				}
+			}
 			p.ring.Add(line)
 			p.load.Feed(line)
 			if tap != nil {
@@ -158,16 +173,51 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	p.stdout, p.stderr = NewLineWriter(sink("stdout")), NewLineWriter(sink("stderr"))
 	p.tap = tap
 
+	env := overrideEnv(scrubEnv(base), spec.Env)
+	if len(extraEnv) > 0 {
+		env = overrideEnv(env, extraEnv)
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = overrideEnv(scrubEnv(base), spec.Env)
+	cmd.Env = env
+	var started func(bool)
+	if spec.Wrap != nil {
+		w, err := spec.Wrap(argv, env)
+		if err == nil && len(w.Argv) == 0 {
+			err = errors.New("empty wrapper command")
+		}
+		if err != nil {
+			l.Ports.Release(port)
+			return nil, fmt.Errorf("instance: wrapping %s: %w", argv[0], err)
+		}
+		cmd = exec.Command(w.Argv[0], w.Argv[1:]...)
+		cmd.Env, cmd.ExtraFiles, started = w.Env, w.ExtraFiles, w.Started
+	}
 	cmd.Stdout, cmd.Stderr = p.stdout, p.stderr
 	if sink := l.openChildLog(spec.Profile, spec.InstanceID); sink != nil {
 		p.logSink = sink
-		cmd.Stdout, cmd.Stderr = io.MultiWriter(p.stdout, sink), io.MultiWriter(p.stderr, sink)
+		if spec.MaskLine == nil { // else the masked lines are written (sink above)
+			cmd.Stdout, cmd.Stderr = io.MultiWriter(p.stdout, sink), io.MultiWriter(p.stderr, sink)
+		}
 	}
 	cmd.WaitDelay = 2 * time.Second // never hang on pipes inherited by strays
 	prepare(cmd)
-	if err := cmd.Start(); err != nil {
+	if spec.RunAs != nil {
+		if err := runAs(cmd, *spec.RunAs); err != nil {
+			if p.logSink != nil {
+				p.logSink.Close()
+			}
+			if started != nil {
+				started(false)
+			}
+			l.Ports.Release(port)
+			return nil, fmt.Errorf("instance: starting %s: %w", argv[0], err)
+		}
+	}
+	err = cmd.Start()
+	if started != nil {
+		started(err == nil)
+	}
+	if err != nil {
 		if p.logSink != nil {
 			p.logSink.Close()
 		}
@@ -188,6 +238,9 @@ type proc struct {
 	port     int
 	argv     []string
 	health   string
+	key      string // StartSpec.HealthKey
+	after    func() // StartSpec.AfterExit
+	afterRun sync.Once
 	interval time.Duration
 	grace    time.Duration
 	ring     *ring
@@ -209,7 +262,11 @@ type proc struct {
 	exitCh chan ExitStatus
 }
 
-func (p *proc) Port() int      { return p.port }
+func (p *proc) Port() int { return p.port }
+
+// APIKey is instance.Keyed: StartSpec.HealthKey, "" for llama and command
+// children.
+func (p *proc) APIKey() string { return p.key }
 func (p *proc) PID() int       { return p.cmd.Process.Pid }
 func (p *proc) Argv() []string { return append([]string(nil), p.argv...) }
 func (p *proc) LogFile() string {
@@ -241,6 +298,7 @@ func (p *proc) wait() {
 			p.reaped = true
 		}()
 		p.status.Err = errors.New("internal error while reaping the child")
+		p.afterExit()
 		if p.untrack != nil {
 			p.untrack()
 		}
@@ -254,6 +312,7 @@ func (p *proc) wait() {
 		close(p.exitCh)
 	}()
 	err := p.cmd.Wait()
+	p.afterExit()
 	var requested bool
 	func() {
 		p.mu.Lock()
@@ -292,6 +351,13 @@ func (p *proc) wait() {
 	published = true
 	p.exitCh <- st
 	close(p.exitCh)
+}
+
+// afterExit runs StartSpec.AfterExit once.
+func (p *proc) afterExit() {
+	if p.after != nil {
+		p.afterRun.Do(p.after)
+	}
 }
 
 // Stop implements Child.
@@ -337,6 +403,9 @@ func (p *proc) WaitHealthy(ctx context.Context) error {
 		default:
 		}
 		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil); err == nil {
+			if p.key != "" {
+				req.Header.Set("Authorization", "Bearer "+p.key)
+			}
 			if resp, err := client.Do(req); err == nil {
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()

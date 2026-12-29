@@ -2,7 +2,10 @@ package script
 
 import (
 	"context"
+	"strings"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
 )
 
 // Need is the memory one role asks for on its node, in MiB. The runtime
@@ -19,16 +22,20 @@ type Need struct {
 // {addr:<role>} and {key:<role>} (role_key; only in the serving role's env)
 // (both expanded by the scheduler before it sends the launch).
 type Role struct {
-	Name    string            `json:"name"`
-	Node    string            `json:"node"` // node id
-	Engine  string            `json:"engine"`
-	Build   string            `json:"build"`
-	Runtime string            `json:"runtime"`           // "program" | "container"
-	Program string            `json:"program,omitempty"` // runtime program: a file of the engine set for the node's platform
-	Image   string            `json:"image,omitempty"`   // runtime container: the engine's digest ref
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env"`
-	Needs   Need              `json:"needs"`
+	Name    string `json:"name"`
+	Node    string `json:"node"` // node id
+	Engine  string `json:"engine"`
+	Build   string `json:"build"`
+	Runtime string `json:"runtime"`           // "program" | "container"
+	Program string `json:"program,omitempty"` // runtime program: a file of the engine set for the node's platform
+	Image   string `json:"image,omitempty"`   // runtime container: the engine's digest ref
+	// Digest is what the role runs (Engine.DigestFor of its node's
+	// platform): the key of its measurements, so a build that differs
+	// only in its name or library keeps what was learned.
+	Digest string            `json:"digest,omitempty"`
+	Args   []string          `json:"args"`
+	Env    map[string]string `json:"env"`
+	Needs  Need              `json:"needs"`
 	// ShmMiB sizes /dev/shm of a container role (runtime container only);
 	// 0: the container runtime's default.
 	ShmMiB int64 `json:"shm_mib,omitempty"`
@@ -73,12 +80,28 @@ type Plan struct {
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`
 	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+	// LogMatch are the RE2 patterns of the serving role's log lines the
+	// scheduler keeps for on_ready (measure.go); MeasureKey keys what is
+	// measured ("": the profile's own key, DefaultKeyPrefix + profile).
+	LogMatch   []string `json:"log_match,omitempty"`
+	MeasureKey string   `json:"measure_key,omitempty"`
+	// OnEnd: the script defines on_end, run when an instance ends over the
+	// lines logged after ready; ReduceArgs is plan(reduce_args=) as JSON,
+	// handed to on_end ("" when none).
+	OnEnd      bool   `json:"on_end,omitempty"`
+	ReduceArgs string `json:"reduce_args,omitempty"`
 	// SettingsRead are the engines whose engine_settings() the run read,
 	// sorted: a change of their settings makes a cached plan stale.
 	SettingsRead []string `json:"-"`
 	// LinkRead: the run read a node's link_mbs, so a change of the tiers'
 	// link speeds makes a cached plan stale.
 	LinkRead bool `json:"-"`
+	// RequestDefaults and Usage are the plan's request_defaults and usage
+	// (wire.go): reporting keys the proxy inserts into the requests the
+	// instance serves, and where its responses keep the request log's
+	// figures. nil: none inserted, and the built-in reader.
+	RequestDefaults *wiremap.Defaults `json:"request_defaults,omitempty"`
+	Usage           *wiremap.Usage    `json:"usage,omitempty"`
 }
 
 // Request is what the load is for, as the script sees it in req.
@@ -132,6 +155,18 @@ type NodeFacts struct {
 	// a script reaches it only by naming it (fleet.node(name) or the name
 	// or id as a role's node), as a profile names one in force_nodes.
 	NoAuto bool
+	// Local: the scheduler's own machine. fleet.nodes() never lists it; a
+	// script reaches it with fleet.local() or by naming it. Only roles
+	// without device memory run there (FreeDeviceMiB is 0), as programs of
+	// engine builds the scheduler's operator allowed (docs/script-profiles.md
+	// "Roles on the scheduler's machine"); its FreeRAMMiB is the scheduler
+	// machine's budget for them.
+	Local bool
+	// LaunchesOff, on the scheduler's own machine only: why no role may run
+	// there ("" when some engine build may), for example that its
+	// operator's allowlist is empty (the default). The node is reported
+	// either way, so a script can fail with its own words.
+	LaunchesOff string
 
 	HeldBy                 string
 	FreeDeviceMiBIfEvicted int64
@@ -159,6 +194,11 @@ type NodeFacts struct {
 	// refuses it when the state does not pass by itself (paused, excluded).
 	// A name no node of the scheduler has is "no node", as before.
 	NotNow string
+	// Away, with NotNow: the node is offline or not in the scheduler's view
+	// (a machine of the previous run). Among same-named nodes that take no
+	// new load, one that is there wins a name over one that is away (a
+	// reinstalled machine beside its old entry).
+	Away bool
 }
 
 // Engine is one engine build as the script sees it.
@@ -173,6 +213,27 @@ type Engine struct {
 	// Lib holds the package's script library. Keys are the file name under
 	// lib/ ("split.star"); a "lib/split.star" key is accepted too.
 	Lib map[string][]byte
+	// Digests maps a platform key to the digest of the build's files for
+	// it (enginestore.PlatformDigest): what a role of this build runs on
+	// a node of that platform. Not the name and not the library.
+	Digests map[string]string
+}
+
+// DigestFor is what a role of e runs on a node of platform: the digest of
+// the platform's files, or for a container engine its image digest. An
+// engine that gives neither (a test's) is known by its build name.
+func (e Engine) DigestFor(platform string) string {
+	if d := e.Digests[platform]; d != "" {
+		return "files:" + d
+	}
+	if e.Runtime == "container" && e.Image != "" {
+		_, d, ok := strings.Cut(e.Image, "@")
+		if !ok {
+			d = e.Image
+		}
+		return "image:" + d
+	}
+	return "build:" + e.Build
 }
 
 // Engines looks engine builds up. build "" means the engine's active build.

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,8 +64,11 @@ type Request struct {
 	Path       string `json:"path,omitempty"`
 	Stream     bool   `json:"stream"`
 
-	QueuedAt     int64 `json:"queued_at"`
-	StartedAt    int64 `json:"started_at,omitempty"`
+	QueuedAt  int64 `json:"queued_at"`
+	StartedAt int64 `json:"started_at,omitempty"`
+	// FirstTokenAt is when the first token arrived: in a stream the first
+	// event carrying generated text (keep-alive comments sent while a long
+	// prompt is read do not count), for a JSON answer its first byte.
 	FirstTokenAt int64 `json:"first_token_at,omitempty"`
 	EndedAt      int64 `json:"ended_at,omitempty"`
 	// WaitMS is the time queued (to the start, or to the end when it never
@@ -91,6 +95,16 @@ type Request struct {
 	TokensOut    *int     `json:"tokens_out"`
 	PrefillTPS   *float64 `json:"prefill_tps"`
 	DecodeTPS    *float64 `json:"decode_tps"`
+	// PrefillDerived and DecodeDerived: Potluck derived that rate from its
+	// own timing of the stream, the engine having reported none
+	// (docs/script-profiles.md, "Derived rates"). FirstTokenFromData: the first token's
+	// time is the stream's first data event (no recognised shape), so a
+	// derived rate leans on it. All three are stored in the rates_derived
+	// column and read from it (readDerived); the row's message keeps a copy
+	// in words (MessageDecodeDerived and the others).
+	PrefillDerived     bool `json:"prefill_tps_derived,omitempty"`
+	DecodeDerived      bool `json:"decode_tps_derived,omitempty"`
+	FirstTokenFromData bool `json:"first_token_from_data,omitempty"`
 	// Live: tokens_out is an estimate counted from the stream, replaced by
 	// the server's own figure at the end. While a running request is still
 	// reading its prompt, PrefillProcessed is how many of tokens_in are done
@@ -164,12 +178,19 @@ type End struct {
 	// Stream, when set, marks the answer as an event stream (known only once
 	// it began).
 	Stream bool
+	// DerivedPrefill and DerivedDecode: that rate was derived by the proxy
+	// (proxy.Result.Derived), not reported; FirstTokenFromData: the first
+	// token's time is the stream's first data event. Marked on a done row
+	// only (markDerived).
+	DerivedPrefill, DerivedDecode, FirstTokenFromData bool
 }
 
 // LiveSource is what a running request's live figures come from (the
-// proxy's Live): first-byte time and the streamed event count.
+// proxy's Live): the first token's time (the first event carrying
+// generated text, never a keep-alive comment; for a JSON answer its first
+// byte) and the streamed event count.
 type LiveSource interface {
-	FirstByte() time.Time
+	FirstToken() time.Time
 	Chunks() int64
 }
 
@@ -441,13 +462,14 @@ func (t *Tracker) end(e End) (Request, bool) {
 	row.EndedAt = now
 	row.Stream = row.Stream || e.Stream
 	if t.src != nil {
-		if fb := t.src.FirstByte(); !fb.IsZero() {
+		if fb := t.src.FirstToken(); !fb.IsZero() {
 			row.FirstTokenAt = fb.UnixMilli()
 		}
 	}
 	row.TokensIn, row.TokensReused, row.TokensOut = intOrNil(e.TokensIn), intOrNil(e.Reused), intOrNil(e.TokensOut)
 	row.PrefillTPS, row.DecodeTPS = floatOrNil(e.PrefillTPS), floatOrNil(e.DecodeTPS)
 	row.prefillMS, row.decodeMS = e.PrefillMS, e.DecodeMS
+	markDerived(row, e)
 	if e.Status == StatusCancelled || e.Status == StatusFailed {
 		// Cut short: the server's closing figures never came. Keep what
 		// the stream said so far, as the live row showed it; the message
@@ -502,6 +524,77 @@ func (t *Tracker) snapshot(now int64) Request {
 // server's own count having never come.
 const MessageTokensCounted = "tokens_out counted from the stream"
 
+// The marks of rates Potluck derived from its own timing, the engine
+// having reported none (proxy/derived.go; docs/script-profiles.md,
+// "Derived rates"). They are stored in the row's rates_derived column
+// (derivedValue), which the flags are read from, and also written into a
+// done row's message, joined by "; ", for people and for an older
+// scheduler, which does not read the column.
+const (
+	MessageDecodeDerived      = "decode tok/s derived by Potluck from the stream's timing"
+	MessagePrefillDerived     = "prefill tok/s derived by Potluck from the stream's timing"
+	MessageFirstTokenFromData = "first token time is the stream's first data event"
+)
+
+// markDerived adds the marks of e's derived rates to a done row.
+func markDerived(row *Request, e End) {
+	if e.Status != StatusDone || !(e.DerivedDecode || e.DerivedPrefill) {
+		return
+	}
+	if e.DerivedDecode && row.DecodeTPS != nil {
+		row.Message = joinMessage(row.Message, MessageDecodeDerived)
+	}
+	if e.DerivedPrefill && row.PrefillTPS != nil {
+		row.Message = joinMessage(row.Message, MessagePrefillDerived)
+	}
+	if e.FirstTokenFromData {
+		row.Message = joinMessage(row.Message, MessageFirstTokenFromData)
+	}
+	row.PrefillDerived = e.DerivedPrefill && row.PrefillTPS != nil
+	row.DecodeDerived = e.DerivedDecode && row.DecodeTPS != nil
+	row.FirstTokenFromData = e.FirstTokenFromData
+}
+
+// The words of the rates_derived column, comma-separated in this order.
+const (
+	derivedPrefill   = "prefill"
+	derivedDecode    = "decode"
+	derivedFirstData = "first_data"
+)
+
+// derivedValue is r's rates_derived column: NULL (nil) on a row with no
+// derived rate.
+func derivedValue(r *Request) any {
+	var w []string
+	if r.PrefillDerived {
+		w = append(w, derivedPrefill)
+	}
+	if r.DecodeDerived {
+		w = append(w, derivedDecode)
+	}
+	if len(w) == 0 {
+		return nil
+	}
+	if r.FirstTokenFromData {
+		w = append(w, derivedFirstData)
+	}
+	return strings.Join(w, ",")
+}
+
+// readDerived sets r's flags from its rates_derived column.
+func readDerived(r *Request, v string) {
+	for _, w := range strings.Split(v, ",") {
+		switch w {
+		case derivedPrefill:
+			r.PrefillDerived = true
+		case derivedDecode:
+			r.DecodeDerived = true
+		case derivedFirstData:
+			r.FirstTokenFromData = true
+		}
+	}
+}
+
 func joinMessage(m, more string) string {
 	if m == "" {
 		return more
@@ -533,7 +626,7 @@ func streamFigures(src LiveSource, row *Request, now int64, live bool) (counted 
 			counted = live
 		}
 	}
-	if fb := src.FirstByte(); !fb.IsZero() {
+	if fb := src.FirstToken(); !fb.IsZero() {
 		row.FirstTokenAt = fb.UnixMilli()
 	}
 	if n := src.Chunks(); n > 0 && (live || row.TokensOut == nil) {
@@ -662,9 +755,10 @@ const rowColumns = `id, status, reason, message, http_status, kind, path, stream
   profile, requested, model_file, tokens_in, tokens_reused, tokens_out, prefill_tps, decode_tps, prefill_ms, decode_ms,
   sched_id, instance_id, session_id, host_node, nodes, caller, caller_kind, source_addr, bench_run`
 
-// readColumns is rowColumns and the columns of extMigrations (scanRows reads
-// either list).
-const readColumns = rowColumns + `, ctx, client`
+// readColumns is rowColumns, the columns of extMigrations and the optional
+// columns (schema.go optionalColumns), in that order (scanRows reads any
+// such list).
+const readColumns = rowColumns + `, ctx, client, rates_derived`
 
 // upsertRow writes the whole row. A non-final write never replaces a final
 // one (an update that arrives late).
@@ -673,13 +767,13 @@ func upsertRow(tx *sql.Tx, r *Request, final bool) error {
 	if err != nil {
 		return err
 	}
-	q := `INSERT INTO client_requests (` + readColumns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	q := `INSERT INTO client_requests (` + readColumns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET status=excluded.status, reason=excluded.reason, message=excluded.message, http_status=excluded.http_status,
   stream=excluded.stream, started_at=excluded.started_at, first_token_at=excluded.first_token_at, ended_at=excluded.ended_at,
   tokens_in=excluded.tokens_in, tokens_reused=excluded.tokens_reused, tokens_out=excluded.tokens_out,
   prefill_tps=excluded.prefill_tps, decode_tps=excluded.decode_tps, prefill_ms=excluded.prefill_ms, decode_ms=excluded.decode_ms,
   sched_id=excluded.sched_id, instance_id=excluded.instance_id, session_id=excluded.session_id, host_node=excluded.host_node, nodes=excluded.nodes,
-  ctx=COALESCE(excluded.ctx, client_requests.ctx)`
+  ctx=COALESCE(excluded.ctx, client_requests.ctx), rates_derived=excluded.rates_derived`
 	if !final {
 		q += ` WHERE client_requests.status IN ('queued','running')`
 	}
@@ -692,7 +786,7 @@ ON CONFLICT(id) DO UPDATE SET status=excluded.status, reason=excluded.reason, me
 		r.Profile, nullStr(r.Requested), nullStr(r.ModelFile), nullInt(r.TokensIn), nullInt(r.TokensReused), nullInt(r.TokensOut),
 		nullFloat(r.PrefillTPS), nullFloat(r.DecodeTPS), nullPos(r.prefillMS), nullPos(r.decodeMS),
 		int64(r.SchedID), int64(r.Instance), nullStr(r.Session), nullStr(r.HostNode), string(nodes),
-		r.Caller, r.CallerKind, nullStr(r.SourceAddr), nullStr(r.BenchRun), nullCtx(r.Ctx), nullStr(r.Client))
+		r.Caller, r.CallerKind, nullStr(r.SourceAddr), nullStr(r.BenchRun), nullCtx(r.Ctx), nullStr(r.Client), derivedValue(r))
 	return err
 }
 

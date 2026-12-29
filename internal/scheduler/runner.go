@@ -18,6 +18,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
 )
 
 // Options are the scheduler's collaborators. View, Prober and Launcher are
@@ -49,7 +50,10 @@ type Options struct {
 	// them for the life of the process only. Release is stored with each
 	// measurement.
 	NeedStore NeedStore
-	Release   string
+	// MeasureStore keeps script measurements across restarts (measure.go);
+	// nil keeps them for the life of the process only.
+	MeasureStore MeasureStore
+	Release      string
 	// LlamaBuild is the llama.cpp commit the loads run on (the host
 	// program's); stored with each measurement, and a restored measurement
 	// of another build is not trusted (needcount.go). "" when not known.
@@ -96,6 +100,10 @@ type Options struct {
 	// scripthost.go): the engine store, the model files, the tools platform
 	// and the script limits. The zero value has no engines.
 	Scripts ScriptDeps
+	// Local runs a script plan's serving role on the scheduler's own
+	// machine (locallaunch.go); nil: none runs there (such plans are
+	// refused).
+	Local *LocalLaunch
 }
 
 // Scheduler is the scheduler core plus the one goroutine (Run) that owns
@@ -211,15 +219,20 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if o.Scripts.Engines != nil {
 		s.core.engines = o.Scripts.Engines
 	}
+	s.core.local = o.Local
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
 	s.core.buildRelease = o.Release
 	s.core.proj.bin, s.core.proj.build, s.core.proj.toolErr = o.FitParamsBin, o.FitParamsBuild, o.FitParamsErr
 	s.core.llamaBuild, s.core.releaseBuild = o.LlamaBuild, o.ReleaseBuild
-	if o.NeedStore != nil {
+	if o.NeedStore != nil || o.MeasureStore != nil {
 		// Read before Run, so the first request is planned with them.
-		s.core.restoreNeeds(o.NeedStore)
+		if o.NeedStore != nil {
+			s.core.restoreNeeds(o.NeedStore)
+		}
+		s.core.restoreMeasures(o.MeasureStore) // measure.go
 		s.needs = newNeedWriter(o.NeedStore, o.Logger)
+		s.needs.ms = o.MeasureStore
 		s.needs.queue(s.core.takeNeedOps())
 	}
 	s.cfg.Store(cfg)
@@ -324,7 +337,7 @@ func (s *Scheduler) step(ev event) {
 		if f := in.family(); f != "" {
 			fams[in.prof.Name] = f
 		}
-		if (in.state == stReady || in.state == stDraining) && in.child != nil && serverHosted(in.prof, in.placement) {
+		if (in.state == stReady || in.state == stDraining) && in.child != nil && localHosted(in) {
 			if pid := in.child.PID(); pid > 0 {
 				pids[in.iid] = pid
 			}
@@ -453,6 +466,8 @@ func (s *Scheduler) exec(ef effect) {
 		})
 	case effScriptRun:
 		s.execScript(ef) // script.go: the profile script, off the loop
+	case effScriptReduce:
+		s.execReduce(ef) // measure.go: the plan's on_ready, off the loop
 	case effFetch:
 		s.goBg("scheduler.fetch", func(ctx context.Context) {
 			n, err := s.opts.View.FetchNode(ctx, ef.id)
@@ -576,6 +591,13 @@ type Lease struct {
 	// Ctx is the context per slot the instance runs with (the server's own
 	// figure once read, else the planned one): the request log's ctx.
 	Ctx int
+	// RequestDefaults and Usage are a script instance's plan request_defaults
+	// and usage mapping (package wiremap): the keys the proxy inserts into
+	// a streamed request that lacks them, and where the answer keeps the
+	// request log's figures. nil for other kinds: none, and the built-in
+	// reader.
+	RequestDefaults *wiremap.Defaults
+	Usage           *wiremap.Usage
 
 	once sync.Once
 	s    *Scheduler
@@ -658,7 +680,8 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 		stall = 0 // script.go: an image answer is not streamed; the request timeout bounds it
 	}
 	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall, Family: g.Family,
-		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx, s: s}, nil
+		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx,
+		RequestDefaults: g.Wire.defaults, Usage: g.Wire.usage, s: s}, nil
 }
 
 // Load is POST /api/load: a waiter that never disconnects (8.2 step 6).

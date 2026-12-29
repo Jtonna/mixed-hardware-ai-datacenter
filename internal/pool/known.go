@@ -257,10 +257,14 @@ var _ scheduler.KnownAbsentView = (*Pool)(nil)
 
 // KnownRecent bounds KnownAbsent: a known machine counts only when it was
 // last seen at most this long before the newest last seen of the known
-// machines, which is when the previous run ended (a machine active then is
-// last seen at the run's last event, KnownFrom). A machine lost long before
-// stays carried and listed lost, but a script that names it is refused
-// "no node" at once instead of waiting.
+// machines. That is when the previous run ended only if some machine was
+// active then (it is last seen at the run's last event, KnownFrom); when
+// every agent went before the end (a power cut an hour before the
+// scheduler stopped), the newest last seen is earlier and every machine
+// still counts. That is benign: a script naming one waits the forced-node
+// grace and gets 503 absent instead of "no node". A machine lost long
+// before stays carried and listed lost, but a script that names it is
+// refused "no node" at once instead of waiting.
 const KnownRecent = 10 * time.Minute
 
 // KnownAbsent is the machines of the previous run whose agents have not

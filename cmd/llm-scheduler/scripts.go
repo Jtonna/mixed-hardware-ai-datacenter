@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
@@ -116,4 +119,120 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 		log.Info("probe sandbox", "mode", mode, "uid", sb.UID, "gid", sb.GID, "memory_mib", sb.MemoryMiB)
 	}
 	return sb
+}
+
+// localLaunch is what runs a script plan's serving role on this machine
+// (scheduler/locallaunch.go): the same child launcher as kind llama
+// children, programs from the engine store for this machine's platform key
+// (LLM_SCHEDULER_LOCAL_PLATFORM, default scheduler-<tools platform>), and
+// only the engine builds the allowlist in this process's environment
+// (LLM_SCHEDULER_LOCAL_ENGINES) pins by name and digest. Off by default:
+// an empty, unset or malformed allowlist allows nothing. It is read here,
+// once, and never from the API or the config.
+//
+// Run as root (the scheduler's container), the roles run as their own
+// user and group (LLM_SCHEDULER_LOCAL_UID and _GID, default 64998), never
+// the probe sandbox's (probeUID). Not run as root, local launches are off:
+// a role could not be dropped to another user.
+// geteuid is os.Geteuid (a test sets another).
+var geteuid = os.Geteuid
+
+// prepareLocal is (*scheduler.LocalLaunch).Prepare; tests replace it to
+// reach the outcomes a test container cannot produce (no PID namespace of
+// its own).
+var prepareLocal = (*scheduler.LocalLaunch).Prepare
+
+// off are reasons found before (the data folder, the memory limit): the
+// first non-empty one turns local launches off when there is an allowlist,
+// logged once here, before anything says they may run.
+func localLaunch(launcher instance.Launcher, engines enginestore.Store, modelsDir, keyDir string, probeUID, probeGID int, log *slog.Logger, off ...string) *scheduler.LocalLaunch {
+	l := &scheduler.LocalLaunch{Launcher: launcher, Engines: engines, Platform: envOr(scheduler.EnvLocalPlatform, scheduler.DefaultLocalPlatform()),
+		ModelsDir: modelsDir, FilePath: func(rel string) (string, bool) { return modelFile(modelsDir, rel) }, KeyDir: keyDir}
+	if geteuid() == 0 {
+		id := func(name string) uint32 {
+			v := os.Getenv(name)
+			if v == "" {
+				return scheduler.DefaultLocalUID
+			}
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil || n == 0 {
+				log.Error("ignored: must be a positive whole number; the default is used", "env", name, "value", v, "default", scheduler.DefaultLocalUID)
+				return scheduler.DefaultLocalUID
+			}
+			return uint32(n)
+		}
+		l.RunAs = &instance.Credential{UID: id(scheduler.EnvLocalUID), GID: id(scheduler.EnvLocalGID)}
+		switch {
+		case int(l.RunAs.UID) == probeUID:
+			log.Error("the roles' user is the probe sandbox's; local launches are off", "env", scheduler.EnvLocalUID, "uid", l.RunAs.UID)
+			l.Off = "the roles' user (" + scheduler.EnvLocalUID + ") is the probe sandbox's"
+		case int(l.RunAs.GID) == probeGID:
+			// a shared group would let a role reach what the probe's group may
+			log.Error("the roles' group is the probe sandbox's; local launches are off", "env", scheduler.EnvLocalGID, "gid", l.RunAs.GID)
+			l.Off = "the roles' group (" + scheduler.EnvLocalGID + ") is the probe sandbox's"
+		}
+	}
+	allowed, err := scheduler.ParseLocalEngines(os.Getenv(scheduler.EnvLocalEngines))
+	if err != nil {
+		log.Error("the allowlist of engine builds for this machine is malformed; local launches are off", "env", scheduler.EnvLocalEngines, "err", err)
+		// Off, not an empty list: the status must say malformed, not "none allowed"
+		l.Off = "the allowlist (" + scheduler.EnvLocalEngines + ") is malformed: " + err.Error()
+		l.Pinned = maps.Clone(allowed) // every entry that parsed still keeps its build from removal
+		return l
+	}
+	if len(allowed) == 0 {
+		log.Info("local launches are off: no engine build may run script roles on this machine", "env", scheduler.EnvLocalEngines)
+		return l
+	}
+	// Before any reason below turns launches off: a pin keeps its build
+	// from removal (AllowlistEntry) whatever stops launches now.
+	l.Pinned = maps.Clone(allowed)
+	for _, why := range off {
+		if why != "" && l.Off == "" {
+			log.Error("local launches are off: "+why, "env", scheduler.EnvLocalEngines)
+			l.Off = why
+			return l
+		}
+	}
+	if geteuid() != 0 {
+		// without root there is no drop: a role would run as this process's
+		// user, able to write its database, key folder and logs
+		log.Error("local launches are off: the scheduler does not run as root, so it cannot run roles as their own user", "env", scheduler.EnvLocalEngines)
+		l.Off = "the scheduler does not run as root, so it cannot run roles as their own user (" + scheduler.EnvLocalUID + ")"
+		return l
+	}
+	if err := prepareLocal(l); errors.Is(err, scheduler.ErrNoOwnPIDNamespace) {
+		log.Error("local launches are off: "+err.Error(), "env", scheduler.EnvLocalEngines)
+		l.Off = err.Error()
+		return l
+	} else if err != nil {
+		log.Error("the key folder for roles on this machine is not usable; local launches are off", "dir", keyDir, "err", err)
+		l.Off = "the key folder for roles there is not usable"
+	}
+	l.Allowed = allowed
+	if dropped := l.KeepMatching(); len(dropped) > 0 {
+		log.Warn("allowlist entries dropped at start: the store does not hold them as pinned", "env", scheduler.EnvLocalEngines, "platform", l.Platform, "entries", strings.Join(dropped, "; "))
+	}
+	if len(l.Allowed) == 0 {
+		log.Warn("local launches are off: no allowlist entry matches the store", "env", scheduler.EnvLocalEngines)
+		return l
+	}
+	st := l.Status()
+	var on, refused []string
+	for _, e := range st.Allowed {
+		if e.Refused == "" {
+			on = append(on, e.Entry)
+		} else {
+			refused = append(refused, e.Entry+": "+e.Refused)
+		}
+	}
+	if len(refused) > 0 {
+		log.Warn("allowlisted engine builds this machine cannot run as the store is now", "platform", l.Platform, "entries", strings.Join(refused, "; "))
+	}
+	user := "this process's user"
+	if l.RunAs != nil {
+		user = "uid " + strconv.FormatUint(uint64(l.RunAs.UID), 10) + " gid " + strconv.FormatUint(uint64(l.RunAs.GID), 10)
+	}
+	log.Warn("script roles may run on this machine", "as", user, "platform", l.Platform, "entries", strings.Join(on, ", "))
+	return l
 }

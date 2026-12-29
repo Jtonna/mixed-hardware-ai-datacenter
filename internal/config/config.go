@@ -35,7 +35,9 @@ type Config struct {
 	UsageHourlyDays  int
 	// RequestsLiveTimings adds "timings_per_token": true to streamed /v1
 	// chat and completion requests that do not set it (benchmark requests
-	// excepted), so a running request shows its prompt figures live.
+	// excepted), so a running request shows its prompt figures live. For a
+	// script profile it inserts its plan's request_defaults instead (the
+	// same requests; package wiremap).
 	RequestsLiveTimings bool
 	LocalProbeCmd       string
 	// LocalNode is the name of the scheduler's own machine as a node (the

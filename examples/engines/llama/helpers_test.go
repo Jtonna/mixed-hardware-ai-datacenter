@@ -286,7 +286,8 @@ func clDict(c *config.Config) kv {
 		with("cache_ram_mib", d.CacheRAMMiB).with("ctx_checkpoints", d.CtxCheckpoints).
 		with("checkpoint_near_min_step", d.CheckpointNearMinStep).with("ctx_checkpoints_device", d.CtxCheckpointsDevice).
 		with("host_device_first", d.HostDeviceFirst).with("host_no_mmap", d.HostNoMmap).
-		with("node_host_cache_ram_mib", d.NodeHostCacheRAMMiB).with("worker_model_dir", d.WorkerModelDir)
+		with("node_host_cache_ram_mib", d.NodeHostCacheRAMMiB).with("worker_model_dir", d.WorkerModelDir).
+		with("count_host_memory", d.CountHostMemory).with("fill_reserve_kib_per_token", d.FillReserveKiBPerToken)
 }
 
 func plDict(pl core.Placement) kv {
@@ -319,7 +320,8 @@ func nonNilI(s []int) []int {
 var dialect = &syntax.FileOptions{Set: true, While: false, TopLevelControl: true, GlobalReassign: false, Recursion: false}
 
 // loadLib runs the library's top level with the script runtime's
-// placeholder names and stand-ins for the built-ins only hosted_roles uses.
+// placeholder names and stand-ins for the built-ins only hosted_roles uses
+// (fail is Starlark's own).
 func loadLib(t *testing.T) (starlark.StringDict, *starlark.Thread) {
 	t.Helper()
 	src, err := os.ReadFile(libPath)
@@ -334,7 +336,7 @@ func loadLib(t *testing.T) (starlark.StringDict, *starlark.Thread) {
 	pre := starlark.StringDict{
 		"BIND": starlark.String("{bind}"), "PORT": starlark.String("{port}"), "KEYFILE": starlark.String("{keyfile}"),
 		"MODELS": starlark.String("{models}"), "KEY": starlark.String("{key}"), "ENGINE_DIR": starlark.String("{engine_dir}"),
-		"fail": unused("fail"), "role": unused("role"), "addr": unused("addr"), "mem": unused("mem"),
+		"role": unused("role"), "addr": unused("addr"), "mem": unused("mem"),
 		"engine": unused("engine"), "probe": unused("probe"), "plan": unused("plan"), "engine_settings": unused("engine_settings"),
 		"files": starlarkstruct.FromStringDict(starlark.String("files"), starlark.StringDict{"path": unused("files.path"), "stat": unused("files.stat")}),
 	}

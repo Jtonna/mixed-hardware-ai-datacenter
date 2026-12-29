@@ -171,7 +171,7 @@ func (d *Dir) mergeInto(ctx context.Context, res ImportResult, have Package, fin
 	}
 	_ = d.writeStamp(pkg.Ref, manifestSHA, stamps)
 	d.seedStamps(pkg.Ref, stamps)
-	d.put(pkg)
+	res.LabelsCarried = d.putMerged(have, pkg)
 	res.Manifest = manifestSHA
 	res.Added = append(res.Added, addPlat...)
 	for _, t := range addTools {
@@ -432,44 +432,92 @@ func encodeManifest(m *manifest) ([]byte, error) {
 // choice names it, that dangling choice is dropped (the engine had no
 // usable active build anyway). removedActive reports that.
 func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedActive bool, err error) {
+	var f func(Ref, bool) []string
+	if inUse != nil {
+		f = func(r Ref, _ bool) []string { return inUse(r) }
+	}
+	uses, removedActive, _, err = d.remove(ref, f, false)
+	return uses, removedActive, err
+}
+
+// RemoveBuild is Remove, except that an engine's last build may go even
+// when it is the engine's active build: the engine then leaves the store
+// with it, and the stored active choice for it is dropped (removedActive).
+// inUse is told whether ref is its engine's last build (no other build of
+// the engine is listed), so that the caller can ask about uses of the
+// engine and not only of the build: a profile script that names the engine
+// without a pin resolves its active build. Whether ref is the last build
+// cannot change while RemoveBuild runs: imports and removals take the same
+// lock. With another build listed, the active build is refused as by
+// Remove.
+func (d *Dir) RemoveBuild(ref Ref, inUse func(ref Ref, last bool) []string) (uses []string, removedActive bool, err error) {
+	res, err := d.RemoveBuildResult(ref, inUse)
+	return res.Uses, res.DroppedActive, err
+}
+
+// RemoveResult is what a removal did: the uses that refused it, whether
+// it dropped the engine's active choice, and whether the engine left the
+// store (EngineRemoved: the build was the engine's last listed build and
+// no folder of the engine is left; read under the store's import lock, so
+// an import of the engine or a broken folder's removal running at the
+// same time cannot change the answer).
+type RemoveResult struct {
+	Uses          []string
+	DroppedActive bool
+	EngineRemoved bool
+}
+
+// RemoveBuildResult is RemoveBuild with the whole result.
+func (d *Dir) RemoveBuildResult(ref Ref, inUse func(ref Ref, last bool) []string) (RemoveResult, error) {
+	var res RemoveResult
+	var err error
+	res.Uses, res.DroppedActive, res.EngineRemoved, err = d.remove(ref, inUse, true)
+	return res, err
+}
+
+func (d *Dir) remove(ref Ref, inUse func(Ref, bool) []string, allowLast bool) (uses []string, removedActive, engineGone bool, err error) {
 	if d.root == "" {
-		return nil, false, ErrNoRoot
+		return nil, false, false, ErrNoRoot
 	}
 	if !ValidName(ref.Engine) || !ValidName(ref.Build) {
-		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
+		return nil, false, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	d.importMu.Lock()
 	defer d.importMu.Unlock()
 	final := d.pkgRoot(ref)
 	if fi, err := os.Lstat(final); err != nil || !fi.IsDir() {
 		if _, listed := d.Get(ref); listed {
-			return nil, false, fmt.Errorf("%w: %s is listed but its folder is missing", ErrStoreChanged, ref)
+			return nil, false, false, fmt.Errorf("%w: %s is listed but its folder is missing", ErrStoreChanged, ref)
 		}
-		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
+		return nil, false, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
 	}
 	pkg, loaded, named := d.loadedAndNamed(ref)
-	if loaded && named {
+	// a folder that failed its check is not listed and changes nothing an
+	// engine resolves: removing it is never removing the engine's last build
+	last := loaded && d.lastBuild(ref)
+	lastOK := allowLast && last // the active build may go: no other build to make active
+	if loaded && named && !lastOK {
 		// every reason in one answer: the uses too (nothing changes)
 		if inUse != nil {
-			uses = inUse(ref)
+			uses = inUse(ref, last)
 		}
-		return uses, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
+		return uses, false, false, fmt.Errorf("%w: %s; make another build active first", ErrActive, ref)
 	}
 	if inUse != nil {
-		if uses = inUse(ref); len(uses) > 0 {
-			return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
+		if uses = inUse(ref, last); len(uses) > 0 {
+			return uses, false, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 		}
 	}
 	if loaded {
 		// under d.mu: an activation since the check above refuses the
 		// removal; once unlisted, the build cannot be activated
-		if err := d.unlistUnlessActive(ref); err != nil {
-			return nil, false, err
+		if err := d.unlistUnlessActive(ref, lastOK); err != nil {
+			return nil, false, false, err
 		}
 		if inUse != nil {
-			if uses = inUse(ref); len(uses) > 0 {
+			if uses = inUse(ref, last); len(uses) > 0 {
 				d.put(pkg)
-				return uses, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
+				return uses, false, false, fmt.Errorf("%w: %s: %s", ErrInUse, ref, strings.Join(uses, "; "))
 			}
 		}
 	}
@@ -479,28 +527,49 @@ func (d *Dir) Remove(ref Ref, inUse func(Ref) []string) (uses []string, removedA
 		if loaded {
 			d.put(pkg)
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
 	aside, err := d.trashName()
 	if err != nil {
 		if loaded {
 			d.put(pkg)
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer d.dropStage(aside)
 	if err := os.Rename(final, aside); err != nil {
 		if loaded {
 			d.put(pkg)
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
 	d.removeStamp(ref)
 	d.forgetStamps(final)
-	removedActive = d.forgetRemoved(ref)
+	d.dropLabels(ref)
+	removedActive, werr := d.forgetRemoved(ref)
 	os.Remove(filepath.Dir(final)) // the engine's folder, when it is now empty
 	os.Remove(filepath.Dir(d.stampPath(ref)))
-	return nil, removedActive, nil
+	// still under importMu: no import of the engine can land meanwhile
+	engineGone = last && !d.engineFoldersLeft(ref.Engine)
+	if werr != nil {
+		return nil, removedActive, engineGone, fmt.Errorf("%w: %s: %v", ErrActiveNotSaved, ref, werr)
+	}
+	return nil, removedActive, engineGone, nil
+}
+
+// engineFoldersLeft reports whether engine's folder in the store holds a
+// folder (a build, listed or not); a stray file there is not a build.
+func (d *Dir) engineFoldersLeft(engine string) bool {
+	es, err := os.ReadDir(filepath.Join(d.root, engine))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist) // unreadable: say it may be there
+	}
+	for _, e := range es {
+		if e.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {
@@ -510,41 +579,60 @@ func (d *Dir) loadedAndNamed(ref Ref) (Package, bool, bool) {
 	return pkg, loaded, d.active[ref.Engine] == ref.Build
 }
 
+// lastBuild reports whether no other build of ref's engine is listed. The
+// caller holds importMu, under which every change to the list is made
+// (imports, rescans, removals), so the answer holds until it lets go.
+func (d *Dir) lastBuild(ref Ref) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for r := range d.pkgs {
+		if r.Engine == ref.Engine && r != ref {
+			return false
+		}
+	}
+	return true
+}
+
 // unlistUnlessActive takes ref off the list unless it is now its engine's
 // active build (ErrActive): read and unlisted under one hold of d.mu, so an
 // activation either lands before (and refuses the removal) or finds the
-// build gone (ErrNotFound).
-func (d *Dir) unlistUnlessActive(ref Ref) error {
+// build gone (ErrNotFound). lastOK lets the active build go: it is its
+// engine's last build, which cannot change while the caller holds importMu
+// (lastBuild).
+func (d *Dir) unlistUnlessActive(ref Ref, lastOK bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.active[ref.Engine] == ref.Build {
+	if d.active[ref.Engine] == ref.Build && !lastOK {
 		return fmt.Errorf("%w: %s (it was made active meanwhile); make another build active first", ErrActive, ref)
 	}
 	delete(d.pkgs, ref)
+	delete(d.digests, ref)
 	return nil
 }
 
-// forgetRemoved drops a removed build's problems and the stored active
-// choice if it names ref now (read under d.mu: a choice made meanwhile for
-// another build is kept); it reports whether it dropped the choice.
-func (d *Dir) forgetRemoved(ref Ref) bool {
+// forgetRemoved drops a removed build's problems and the active choice if
+// it names ref now (read under d.mu: a choice made meanwhile for another
+// build is kept); it reports whether it dropped the choice. The build is
+// gone either way, so the choice is dropped in memory even when
+// .active.json cannot be written (err): the file then still names the
+// removed build, which danglingLocked treats as no choice, after a restart
+// too, and the next write leaves out.
+func (d *Dir) forgetRemoved(ref Ref) (dropped bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dropProblemsLocked(ref)
 	if d.active[ref.Engine] != ref.Build {
-		return false
+		return false, nil
 	}
 	next := map[string]string{}
 	for k, v := range d.active {
-		if k != ref.Engine {
+		if k != ref.Engine && !d.danglingLocked(k, v) {
 			next[k] = v
 		}
 	}
-	if d.writeActive(next) != nil {
-		return false
-	}
+	err = d.writeActive(next)
 	d.active = next
-	return true
+	return true, err
 }
 
 // forgetStamps drops openVerified's memory of the files under dir.
@@ -557,6 +645,16 @@ func (d *Dir) forgetStamps(dir string) {
 			delete(d.verified, p)
 		}
 	}
+}
+
+// EngineOnDisk reports whether any folder of engine is in the store, listed
+// or not (a build that failed its check).
+func (d *Dir) EngineOnDisk(engine string) bool {
+	if d.root == "" || !ValidName(engine) {
+		return false
+	}
+	fi, err := os.Lstat(filepath.Join(d.root, engine))
+	return err == nil && fi.IsDir()
 }
 
 // OnDisk reports whether a folder for ref is in the store (loaded or not).

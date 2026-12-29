@@ -233,6 +233,9 @@ func (c *schedCore) projectionInput(p *core.Profile, pl core.Placement, modelByt
 		last := c.deviceOrderOf(p, pl) == DeviceOrderHostLast
 		argv, in.devices, in.order, err = engine.ProjectArgsHosted(eng, *p, pl, host, last, c.cfg.Defaults.HostNoMmap, c.build, bin)
 		in.hostedAt = slices.Index(in.order, host)
+		if projInputSeen != nil {
+			projInputSeen(*p, pl, host, last, c.cfg.Defaults.HostNoMmap, c.cfg.Defaults.WorkerModelDir, c.build, argv, append(eng.ChildEnv(*p, pl), c.projectionFileLoadEnv(pl)...), in.devices, in.order, err)
+		}
 	} else {
 		pl = c.withDeviceOrder(p, pl) // deviceorder.go: the order the load would run with
 		argv, in.devices, err = engine.ProjectArgs(eng, *p, pl, c.build, bin)

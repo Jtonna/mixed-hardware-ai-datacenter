@@ -323,6 +323,7 @@ type Agent struct {
 	devReread   bool   // a read after the abandoned process was reaped is running
 	devRereads  int    // reads the heartbeat tick's re-read has made
 	devRisky    int    // device reads started while devStuck: launches are refused meanwhile
+	restarting  bool   // a checked agent update is about to be installed: not ready, launches refused
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
@@ -562,7 +563,7 @@ func (a *Agent) Release() string { return a.opt.Release }
 // started and the devices were read (5.3 steps 4 to 7).
 func (a *Agent) ProgramsReady() bool {
 	a.mu.Lock()
-	ok := a.pipelineOK
+	ok := a.pipelineOK && !a.restarting
 	a.mu.Unlock()
 	return ok && a.Programs.Ready()
 }
@@ -578,8 +579,13 @@ func (a *Agent) ModelSourceReachable() bool { return a.Source.Reachable() }
 func (a *Agent) WaitDevicesRead() string {
 	for {
 		a.mu.Lock()
-		risky := a.devRisky > 0
+		risky, restarting := a.devRisky > 0, a.restarting
 		a.mu.Unlock()
+		if restarting {
+			// A placement made before Potluck saw the not-ready heartbeat:
+			// refused with the word every launch path plans again for.
+			return "the agent is restarting for an update; try again in a moment"
+		}
 		if risky {
 			return "reading the devices again after an abandoned read (llama-server --list-devices); try again in a moment"
 		}
@@ -1220,6 +1226,56 @@ func (a *Agent) refetch(ctx context.Context, ans agentproto.RegisterAnswer) {
 	}()
 }
 
+// restartingStatus is programs_status while a checked agent update waits
+// to be installed.
+const restartingStatus = "restarting for an update"
+
+// PrepareRestart is SelfUpdater.BeforeInstall: with the update's binary
+// checked and the node idle, the node is marked not ready (programs_ready
+// false, programs_status "restarting for an update"; programs_error is not
+// touched and nothing is stopped) and a heartbeat says so at once; the
+// restart waits for Potluck's answer, at most one heartbeat timeout, then
+// goes ahead either way (as before this step). A launch that still arrives
+// (placed before Potluck saw the heartbeat) is refused reading_devices,
+// which Potluck plans again. The undo makes the node ready again when the
+// restart does not happen.
+func (a *Agent) PrepareRestart(ctx context.Context) func(why error) {
+	a.mu.Lock()
+	a.restarting = true
+	every := a.hbEvery
+	a.mu.Unlock()
+	a.log.Info("agent update ready: the node is not ready until the restart; telling Potluck first")
+	if err := a.heartbeatNow(ctx, every+3*time.Second); err != nil {
+		a.log.Warn("Potluck did not answer the not-ready heartbeat; restarting anyway", "err", err)
+	}
+	return func(why error) {
+		a.mu.Lock()
+		a.restarting = false
+		a.mu.Unlock()
+		a.log.Warn("the agent update was not installed; the node is ready again", "why", why)
+	}
+}
+
+// heartbeatNow sends one heartbeat outside the heartbeat loop and waits for
+// a 200 answer.
+func (a *Agent) heartbeatNow(ctx context.Context, timeout time.Duration) error {
+	a.mu.Lock()
+	id := a.ident.ID
+	a.mu.Unlock()
+	hctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := a.post(hctx, fmt.Sprintf(agentproto.PathHeartbeatFmt, id), a.Heartbeat())
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 func isRefusal(s string) bool {
 	for _, r := range []string{agentproto.ReasonAgentTooOld, agentproto.ReasonPotluckTooOld, agentproto.ReasonUnsupportedHardware,
 		agentproto.ReasonDuplicateID, agentproto.ReasonForeignProcess, agentproto.ReasonRemoved} {
@@ -1416,6 +1472,12 @@ func (a *Agent) readDevices(ctx context.Context) error {
 // pipeline is doing right now (a download with its progress, the wait for
 // an idle node, the library check, the device read), "" when nothing.
 func (a *Agent) programsStatus() string {
+	a.mu.Lock()
+	restarting := a.restarting
+	a.mu.Unlock()
+	if restarting {
+		return restartingStatus
+	}
 	if s := a.Programs.Status(); s != "" {
 		return s
 	}

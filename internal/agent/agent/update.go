@@ -62,6 +62,12 @@ type SelfUpdater struct {
 	// IdleEvery is how often a re-fetched, checked binary looks again for
 	// an idle node while a launch exists; default 5 s.
 	IdleEvery time.Duration
+	// BeforeInstall runs once the binary is checked and the node is idle,
+	// before the install: the agent marks itself not ready and tells
+	// Potluck, so nothing is placed on it across the restart. The returned
+	// undo makes it ready again when the install does not happen (a launch
+	// came first, the rename or the restart failed). Nil: nothing.
+	BeforeInstall func(ctx context.Context) (undo func(why error))
 }
 
 // errLaunchExists: the binary is ready, but a launch exists.
@@ -271,10 +277,21 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	said := false
 	for {
 		err := errLaunchExists
-		if u.WhenIdle == nil {
-			err = install()
-		} else {
-			u.WhenIdle(func() { err = install() })
+		// Not ready only once the node is idle: never for the length of a
+		// model's run.
+		if u.Busy == nil || !u.Busy() {
+			undo := func(error) {}
+			if u.BeforeInstall != nil && wait { // Update runs while refused: nothing is placed then
+				undo = u.BeforeInstall(ctx)
+			}
+			if u.WhenIdle == nil {
+				err = install()
+			} else {
+				u.WhenIdle(func() { err = install() })
+			}
+			if err != nil {
+				undo(err) // the restart did not happen: ready again
+			}
 		}
 		if !errors.Is(err, errLaunchExists) {
 			return err

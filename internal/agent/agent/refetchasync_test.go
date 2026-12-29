@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -260,5 +262,94 @@ func TestRefetchCrashDuringTheWaitIsTriedAgain(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(exe); string(b) != string(body) {
 		t.Fatal("not installed")
+	}
+}
+
+// S4-1 (D): before the restart the node is marked not ready and Potluck is
+// told at once by a heartbeat; programs_error is untouched; a launch placed
+// before Potluck saw it is refused reading_devices (planned again on every
+// path); if the restart does not happen the node is ready again.
+func TestPrepareRestartMarksNotReadyAndRefusesLaunches(t *testing.T) {
+	e := newTenv(t)
+	e.start()
+	e.waitReady()
+	if hb := e.pl.lastBeat(); !hb.ProgramsReady {
+		t.Fatal("not ready before")
+	}
+	beats := e.pl.nBeats()
+	undo := e.a.PrepareRestart(context.Background())
+	if e.pl.nBeats() <= beats {
+		t.Fatal("no heartbeat was sent before PrepareRestart returned")
+	}
+	hb := e.pl.lastBeat()
+	if hb.ProgramsReady || hb.ProgramsStatus != "restarting for an update" || hb.ProgramsError != nil {
+		t.Fatalf("heartbeat %+v %q %v", hb.ProgramsReady, hb.ProgramsStatus, hb.ProgramsError)
+	}
+	w := e.do("POST", "/launch", workerReq("ln-r"), fromPotluck)
+	var ref agentproto.LaunchRefusal
+	json.Unmarshal(w.Body.Bytes(), &ref)
+	if w.Code != 409 || ref.Reason != agentproto.ReasonReadingDevices || !strings.Contains(ref.Message, "restarting for an update") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	undo(errors.New("install: rename failed"))
+	agenttest.Eventually(t, 5*time.Second, "ready again", func() bool {
+		hb := e.pl.lastBeat()
+		return hb.ProgramsReady && hb.ProgramsStatus == ""
+	})
+	if w := e.do("POST", "/launch", workerReq("ln-r2"), fromPotluck); w.Code != 202 {
+		t.Fatalf("after the undo: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// S4-1 (D) in the updater: the not-ready step runs only with an idle node
+// (never while a launch exists), is undone when a launch slips in or the
+// restart fails, and is kept when the restart goes ahead.
+func TestBeforeInstallOnlyOnAnIdleNodeAndUndone(t *testing.T) {
+	body := []byte(strings.Repeat("F", 1<<16))
+	srv := releaseServer(t, body, false)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "potluck-agent")
+	var mu sync.Mutex
+	busy, slipIn := true, true
+	var log []string
+	add := func(s string) { mu.Lock(); log = append(log, s); mu.Unlock() }
+	restartErr := errors.New("exec: permission denied")
+	u := SelfUpdater{Base: srv.URL, HTTP: srv.Client(), Exe: exe, AttemptPath: filepath.Join(dir, "attempt"), IdleEvery: 20 * time.Millisecond,
+		Busy: func() bool { mu.Lock(); defer mu.Unlock(); return busy },
+		WhenIdle: func(f func()) bool {
+			mu.Lock()
+			s := slipIn
+			slipIn = false
+			mu.Unlock()
+			if s { // a launch arrived between the not-ready mark and the install
+				add("slip")
+				return false
+			}
+			f()
+			return true
+		},
+		BeforeInstall: func(context.Context) func(error) {
+			add("notready")
+			return func(why error) { add("ready:" + why.Error()) }
+		},
+		Restart: func(string) error { add("restart"); return restartErr }}
+	os.WriteFile(exe, []byte("AGENT 0.1.9 BUILD 1"), 0o755)
+	done := make(chan error, 1)
+	go func() { done <- u.Refetch(context.Background(), "0.1.9", shaOf(body)) }()
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	if len(log) != 0 {
+		t.Errorf("marked not ready while a launch exists: %v", log)
+	}
+	busy = false
+	mu.Unlock()
+	if err := <-done; !errors.Is(err, restartErr) {
+		t.Fatalf("err %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"notready", "slip", "ready:" + errLaunchExists.Error(), "notready", "restart", "ready:" + restartErr.Error()}
+	if strings.Join(log, "|") != strings.Join(want, "|") {
+		t.Fatalf("steps %v\nwant  %v", log, want)
 	}
 }

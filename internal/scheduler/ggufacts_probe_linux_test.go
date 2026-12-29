@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
@@ -56,5 +57,14 @@ func TestProbe_GGUFFactsInTheSandbox(t *testing.T) {
 	if got.Schema != "potluck-gguf-facts/1" || got.FileBytes != st.Size() || got.DequantCellBytes != cell ||
 		got.Checkpoint.Family != string(ck.Family) || got.Checkpoint.CellBytes != ck.CellBytes || ck.CellBytes == 0 {
 		t.Fatalf("tool %+v, Go cell %d checkpoint %+v", got, cell, ck)
+	}
+	// a file it refuses: the error a script gets, and can carry to the API,
+	// names no folder of this machine
+	if err := os.WriteFile(path, []byte("not a model"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ph.probeWith(context.Background(), "toy", "p1", "gguf-facts", []string{"--model", "{file:w.bin}"}, 0)
+	if err == nil || !strings.Contains(err.Error(), "gguf: w.bin: bad magic") || strings.Contains(err.Error(), filepath.Dir(path)) {
+		t.Fatalf("error %v", err)
 	}
 }

@@ -10,6 +10,12 @@
 // ConfigNeeds: DequantCellBytes, CheckpointOf, LazyInputMiB), so a script
 // that charges with them charges what the Go path would. It runs in the
 // probe sandbox: header reads take a few MiB.
+//
+// Its input is bounded before the figures are read: maxHeaderBytes over the
+// headers of all shards, maxTensors per file, regular files only. It reads
+// the named model and its shards, nothing else: a shard that links out of
+// the model's folder is refused. Its errors, which a script's failure can
+// carry to the scheduler's API, name files without their folder.
 package main
 
 import (
@@ -20,6 +26,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -30,11 +37,18 @@ import (
 // Schema is the output's schema string.
 const Schema = "potluck-gguf-facts/1"
 
+const (
+	// maxHeaderBytes is over the headers and tensor lists of all shards
+	// (real ones take up to some tens of MiB, most of it the tokenizer).
+	maxHeaderBytes = 128 << 20
+	// maxTensors is per file; real models list some thousands.
+	maxTensors = 1 << 17
+)
+
 // Facts is the output.
 type Facts struct {
 	Schema    string `json:"schema"`
 	FileBytes int64  `json:"file_bytes"` // every shard
-	Shards    int    `json:"shards"`
 	// DequantCellBytes: f16 bytes per KV cell of the largest attention
 	// layer (an RPC worker's flash-attention dequant buffer per cell).
 	DequantCellBytes int        `json:"dequant_cell_bytes"`
@@ -70,6 +84,9 @@ func run(args []string, out io.Writer) error {
 	if *model == "" || fs.NArg() != 0 {
 		return errors.New("usage: gguf-facts --model PATH [--kv-quant Q] [--ctx-per-slot N]")
 	}
+	if *ctx < 0 {
+		return errors.New("--ctx-per-slot is negative")
+	}
 	f, err := Read(*model, *kv, *ctx)
 	if err != nil {
 		return err
@@ -82,16 +99,54 @@ func run(args []string, out io.Writer) error {
 func Read(path, kvQuant string, ctxPerSlot int) (Facts, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return Facts{}, err
+		return Facts{}, errors.New("the model's path cannot be resolved")
 	}
-	f := Facts{Schema: Schema}
+	f, err := read(abs, kvQuant, ctxPerSlot, maxHeaderBytes)
+	if err != nil {
+		// the shared readers name the file with its folder
+		dir := strings.TrimRight(filepath.Dir(abs), string(filepath.Separator)) + string(filepath.Separator)
+		return Facts{}, errors.New(strings.ReplaceAll(err.Error(), dir, ""))
+	}
+	return f, nil
+}
+
+// checkFiles is the size of the model at abs, every shard, after its files
+// are checked: in the model's folder, regular, headers within budget bytes.
+func checkFiles(abs string, budget int64) (int64, error) {
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return 0, fmt.Errorf("%s: cannot be read", filepath.Base(abs))
+	}
+	var size int64
 	for _, s := range gguf.ShardPaths(abs) {
+		// a model folder of links (a download cache) keeps its files in one
+		// other folder: the model's own, once resolved
+		r, err := filepath.EvalSymlinks(s)
+		if err != nil {
+			return 0, fmt.Errorf("%s: cannot be read", filepath.Base(s))
+		}
+		if d := filepath.Dir(r); d != filepath.Dir(abs) && d != filepath.Dir(real) {
+			return 0, fmt.Errorf("%s: links out of the model's folder", filepath.Base(s))
+		}
+		n, err := gguf.CheckHeader(s, budget, maxTensors)
+		if err != nil {
+			return 0, err
+		}
+		budget -= n
 		st, err := os.Stat(s)
 		if err != nil {
-			return Facts{}, err
+			return 0, fmt.Errorf("%s: cannot be read", filepath.Base(s))
 		}
-		f.FileBytes += st.Size()
-		f.Shards++
+		size += st.Size()
+	}
+	return size, nil
+}
+
+func read(abs, kvQuant string, ctxPerSlot int, budget int64) (Facts, error) {
+	f := Facts{Schema: Schema}
+	var err error
+	if f.FileBytes, err = checkFiles(abs, budget); err != nil {
+		return Facts{}, err
 	}
 	needs := &scheduler.ConfigNeeds{Cfg: &config.Config{ModelsDir: filepath.Dir(abs)}}
 	p := &core.Profile{Kind: core.KindLlama, Model: filepath.Base(abs), KVQuant: kvQuant, Ctx: ctxPerSlot}

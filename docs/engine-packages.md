@@ -144,13 +144,14 @@ Since the engine itself goes, it is refused (409, every reason in `reasons`) whi
 - every `load` of `@<engine>//...`;
 - every call `engine("<engine>", ...)` whose name is a string literal (positional or `name=`);
 - every call of `engine()` whose name is **not** a string literal (`engine(ROLE)`, `engine(n)`, `engine("gam" + "ma")`, `engine()`), whatever engine is being removed;
+- every other appearance of the built-in `engine` than called by its name, whatever engine is being removed: an alias (`E = engine`), an argument (`mk(engine)`), an element (`[engine][0]`, `{"e": engine}`), a default (`def f(e = engine)`), a lambda, a binding of the name (`def engine`, a parameter or loop variable named `engine`, `load(..., engine = "x")`), a load of a library symbol named `engine`. Starlark has no other way to reach a built-in (no `eval`, no `getattr` on the module), so the scan sees every use. Not counted: a keyword argument's name (`f(engine = 1)`) and an attribute (`x.engine`);
 - the same in the library files the profile loads. A load reads the file from the build the profile pins, else from the active build; since either may change, every listed build of that engine is read, and the loads in those files are followed.
 
 A comment or a string that is only data is not a mention, and neither is another engine whose name starts the same (`@<engine>ray//`).
 
 **The way out of a refusal** is never a flag that skips the checks. It is what the reason says: write the engine's name as a literal in the script, stop loading the library (or remove the build of the other engine whose library names it), or delete the profile; then `DELETE` again.
 
-One miss remains: the built-in under another name (`e = engine`, then `e("<engine>")`). It is caught only at run time. Such a script is a use while it runs (`script running`). Once the engine is gone, its next plan fails with the script error `engine: no engine "<engine>" (or it has no active build)`, or for a load `no engine "<engine>"`. Either way the load is refused before anything is sent to a node.
+A script that is changed after the removal to name the engine meets the script error `engine: no engine "<engine>" (or it has no active build)` at its next plan, or for a load `no engine "<engine>"`; the load is refused before anything is sent to a node.
 
 **Atomic.** The uses are read under the store's import lock, so no import or removal runs at the same time and "last build" cannot change. The configuration is read as the configuration service has **committed** it, which is before the scheduler applies a write, and at one revision. The reads happen twice:
 
@@ -185,10 +186,10 @@ What that gives:
 | `registered_engine` | | The engine is built in (last build only) |
 | `profile_pin` | `profile`, `stage` | The profile pins another build of the engine (last build only) |
 | `script_mention` | `profile`, `stage`, `line` | The profile's script names the engine; `line` is the first (last build only) |
-| `script_indirect` | `profile`, `stage`, `line` | The profile's script calls `engine()` with a name that is not a literal (last build only) |
+| `script_indirect` | `profile`, `stage`, `line` | The profile's script calls `engine()` with a name that is not a literal, or uses the built-in as a value (`E = engine`) (last build only) |
 | `script_unreadable` | `profile`, `stage` | The profile's script does not parse (last build only) |
 | `library_mention` | `profile`, `stage`, `library`, `line` | A library file the profile loads names the engine; `library` is `@<engine>//<file> (build <build>)` (last build only) |
-| `library_indirect` | `profile`, `stage`, `library`, `line` | A library file the profile loads names an engine indirectly, or does not parse (last build only) |
+| `library_indirect` | `profile`, `stage`, `library`, `line` | A library file the profile loads names an engine indirectly (a non-literal name, the built-in as a value), or does not parse (last build only) |
 | `config_changed` | | The configuration changed while the last build was being removed; passes by itself |
 
 **Sets on nodes.** No node can still hold the set when the removal goes ahead: a node that reports it is a use.

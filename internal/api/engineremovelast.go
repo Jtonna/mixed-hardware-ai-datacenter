@@ -41,10 +41,10 @@ const (
 	useRegisteredEngine = "registered_engine" // the engine is built in (engine.Lookup)
 	useProfilePin       = "profile_pin"       // a profile's engines field pins another build of the engine
 	useScriptMention    = "script_mention"    // a profile's script names the engine
-	useScriptIndirect   = "script_indirect"   // a profile's script calls engine() with a name that is not a literal
+	useScriptIndirect   = "script_indirect"   // a profile's script calls engine() with a name that is not a literal, or uses the built-in as a value (E = engine)
 	useScriptUnreadable = "script_unreadable" // a profile's script does not parse
 	useLibraryMention   = "library_mention"   // a library file the profile loads names the engine
-	useLibraryIndirect  = "library_indirect"  // a library file the profile loads calls engine() with a name that is not a literal, or does not parse
+	useLibraryIndirect  = "library_indirect"  // a library file the profile loads calls engine() with a name that is not a literal, uses the built-in as a value, or does not parse
 	useConfigChanged    = "config_changed"    // the configuration changed while the last build was being removed
 )
 
@@ -80,9 +80,10 @@ func useMessages(us []engineUse) []string {
 //     active build decides which build runs; any may), and on through the
 //     loads in those files.
 //
-// Not seen: engine() under another name (e = engine). Such a script is a use
-// while it runs (engineUses: "script running"); once the engine is gone its
-// next plan fails with "engine: no engine ...".
+// The built-in used any other way than called by its name (E = engine,
+// mk(engine), a default, a lambda, a binding of the name) counts as an
+// indirect name too (script.EngineMentions): Starlark has no other way to
+// reach it, so nothing is unseen.
 //
 // Each reason names the profile and its stage and says what to change.
 // lastBuildUses is that list for the configuration at hand; pkgs is the

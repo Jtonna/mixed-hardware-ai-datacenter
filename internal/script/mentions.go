@@ -17,9 +17,13 @@ type EngineMention struct {
 	// load("@<engine>//<file>.star"), engine("<engine>"[, build="<build>"]),
 	// or for a computed name the call's source text, engine(ROLE).
 	Call string
-	// Computed: an engine() call whose name is not a string literal (a
-	// variable, a constant, an expression, or no name at all). Which
-	// engine it names is known only when the script runs.
+	// Computed: which engine is named is known only when the script runs:
+	// an engine() call whose name is not a string literal (a variable, a
+	// constant, an expression, or no name at all), or the built-in used any
+	// other way than called by its name (E = engine, mk(engine),
+	// [engine][0](...), def f(e = engine), lambda: engine, a binding of the
+	// name engine, a load of a library symbol named engine). Call is then
+	// the source line.
 	Computed bool
 }
 
@@ -28,22 +32,65 @@ type EngineMention struct {
 // engine(...). A call whose name (positional or name=) is a string literal
 // names that engine; any other call is Computed: engine(ROLE) with ROLE a
 // module constant counts, since what it names is not known without running
-// the script. It reads the syntax tree with the dialect Run uses, so a
-// comment or a string that is only data is not a mention. Not seen: the
-// built-in under another name (e = engine; e("x")); the engine store's
-// removal says so (docs/engine-packages.md).
+// the script. Any other appearance of the identifier engine than the
+// function of a direct call (engine(...)) is Computed too: an alias, an
+// argument, an element, a default, a lambda's body, a binding of the
+// name, a load of a library symbol named engine. The only identifiers
+// named engine that do not count are a keyword argument's name
+// (f(engine = 1)) and an attribute (x.engine). It reads the syntax tree with
+// the dialect Run uses, so a comment or a string that is only data is not a
+// mention. Starlark has no other way to reach a built-in (no eval, no
+// getattr on the module), so every use of the built-in shows here.
 func EngineMentions(src string) ([]EngineMention, error) {
 	f, err := fileOptions.Parse(mainFile, src, 0)
 	if err != nil {
 		return nil, syntaxError(err)
 	}
+	// identifiers named engine that are not a reference to the built-in
+	// as a value: a direct call's function, a keyword argument's name, an
+	// attribute
+	notValue := map[*syntax.Ident]bool{}
+	syntax.Walk(f, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.CallExpr:
+			if id, ok := n.Fn.(*syntax.Ident); ok && id.Name == "engine" {
+				notValue[id] = true
+			}
+			for _, a := range n.Args {
+				if kw, ok := a.(*syntax.BinaryExpr); ok && kw.Op == syntax.EQ {
+					if k, ok := kw.X.(*syntax.Ident); ok {
+						notValue[k] = true
+					}
+				}
+			}
+		case *syntax.DotExpr:
+			notValue[n.Name] = true
+		}
+		return true
+	})
+	lines := strings.Split(src, "\n")
+	lineOf := func(l int32) string {
+		if l < 1 || int(l) > len(lines) {
+			return "engine"
+		}
+		return strings.TrimSpace(lines[l-1])
+	}
 	var out []EngineMention
 	syntax.Walk(f, func(n syntax.Node) bool {
 		switch n := n.(type) {
+		case *syntax.Ident:
+			if n.Name == "engine" && !notValue[n] {
+				out = append(out, EngineMention{Line: int(n.NamePos.Line), Call: lineOf(n.NamePos.Line), Computed: true})
+			}
 		case *syntax.LoadStmt:
 			mod := n.ModuleName()
 			if m := loadRE.FindStringSubmatch(mod); m != nil {
 				out = append(out, EngineMention{Engine: m[1], Line: int(n.Load.Line), Call: fmt.Sprintf("load(%q)", mod)})
+			}
+			for _, from := range n.From {
+				if from.Name == "engine" { // load(..., e = "engine"): a library's own engine
+					out = append(out, EngineMention{Line: int(n.Load.Line), Call: lineOf(n.Load.Line), Computed: true})
+				}
 			}
 		case *syntax.CallExpr:
 			id, ok := n.Fn.(*syntax.Ident)

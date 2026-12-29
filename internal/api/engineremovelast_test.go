@@ -469,6 +469,10 @@ func TestEngineDelete_LastBuildFailsClosed(t *testing.T) {
 	profile("constrole", "ROLE = \"gamma\"\n"+tail)
 	refused("a module constant", `profile constrole (stage production): its script names its engine indirectly at line 3: engine(ROLE), so it cannot be proved not to use engine gamma; write the engine's name there as a literal (engine(\"\u003cname\u003e\")), or delete the profile, then remove the build again`)
 	drop("constrole")
+	// release review M1: the built-in under another name
+	profile("alias", "E = engine\ndef plan(req, fleet):\n    e = E(\"gamma\")\n    fail(\"x\")\n")
+	refused("an alias", "profile alias (stage production): its script names its engine indirectly at line 1: E = engine, so it cannot be proved not to use engine gamma")
+	drop("alias")
 	profile("variable", "def plan(req, fleet):\n    n = req.model\n    e = engine(name = n)\n    fail(\"x\")\n")
 	refused("a variable", "profile variable (stage production): its script names its engine indirectly at line 3: engine(name = n)")
 	drop("variable")

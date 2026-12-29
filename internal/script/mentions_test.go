@@ -79,3 +79,47 @@ def plan(req, fleet):
 	_, err = runScript(t, h, src)
 	wantErr(t, err, KindInvalid, "no engine")
 }
+
+// Release review M1: the built-in used any other way than called by its
+// name is a Computed mention (fail closed), each form on its own, and the
+// identifiers named engine that are not the built-in are not.
+func TestEngineMentions_TheBuiltInAsAValue(t *testing.T) {
+	for name, src := range map[string]string{
+		"an alias":               "E = engine\ndef plan(req, fleet):\n    e = E(\"aliased\")\n",
+		"an argument":            "def mk(f):\n    return f(\"x\")\ndef plan(req, fleet):\n    e = mk(engine)\n",
+		"a dict value":           "def plan(req, fleet):\n    e = {\"e\": engine}[\"e\"](\"x\")\n",
+		"a list element":         "def plan(req, fleet):\n    e = [engine][0](\"x\")\n",
+		"a default argument":     "def f(e = engine):\n    return e(\"x\")\n",
+		"a lambda":               "g = lambda: engine\n",
+		"a rebinding in a def":   "def f():\n    e = engine\n    return e(\"x\")\n",
+		"in parentheses":         "def plan(req, fleet):\n    e = (engine)(\"x\")\n",
+		"a struct field":         "def plan(req, fleet):\n    s = struct(f = engine)\n",
+		"a def named engine":     "def engine(n):\n    return n\n",
+		"a load bound to engine": "load(\"@lib//f.star\", engine = \"pick\")\n",
+		"a library's engine":     "load(\"@lib//f.star\", e = \"engine\")\n",
+		"a parameter":            "def f(engine):\n    return engine(\"x\")\n",
+		"a loop variable":        "def f(xs):\n    for engine in xs:\n        pass\n",
+	} {
+		ms, err := EngineMentions(src)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		computed := false
+		for _, m := range ms {
+			computed = computed || m.Computed
+		}
+		if !computed {
+			t.Errorf("%s: no computed mention in %+v", name, ms)
+		}
+	}
+	ms, err := EngineMentions("# engine = x\ndef plan(req, fleet):\n    a = engine(\"gamma\")\n    b = f(engine = 1)\n    c = req.engine\n    d = \"engine\"\n")
+	want := []EngineMention{{Engine: "gamma", Line: 3, Call: `engine("gamma")`}}
+	if err != nil || !reflect.DeepEqual(ms, want) {
+		t.Fatalf("not the built-in as a value: %+v %v, want %+v", ms, err, want)
+	}
+	// the line is what a person reads in the refusal
+	ms, _ = EngineMentions("E = engine\n")
+	if len(ms) != 1 || ms[0].Line != 1 || ms[0].Call != "E = engine" {
+		t.Fatalf("an alias: %+v", ms)
+	}
+}

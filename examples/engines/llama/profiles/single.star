@@ -106,8 +106,13 @@ on_end = load_log_on_end
 # Potluck's defaults. engine_settings("llama") overrides them key by key
 # (cluster_settings): put the values of the settings of the same name
 # (GET /api/config/settings) there rather than editing this table, so every
-# twin and every build of the script gets them.
+# twin and every build of the script gets them. cache_ram_mib is the
+# prompt cache of a host on the scheduler's machine: the host-memory term
+# reads it and, for this host on a node, takes node_host_cache_ram_mib
+# instead; it is here because the library reads it (the twin tool copies
+# every cluster setting the library reads, tools/twin/cltable).
 CL = {
+    "cache_ram_mib": 0,
     "node_host_cache_ram_mib": 0,
     "ctx_checkpoints": 32,
     "checkpoint_near_min_step": 2048,

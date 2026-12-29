@@ -249,21 +249,27 @@ their bodies are equal in everything but what may differ:
 
 | Must be equal | May differ |
 |---|---|
-| the model file (`model`, in `P` and in the twin) | `ctx` |
-| the pinned build, `figures_build` and `figures_digests` (the build's programs per platform) | the figures make copies from each member's own Go plan: `device_mib`, `device_mib_N`, `buffers_mib`, `buffers_device_mib` (and their `_N`), `ckpt_cell_mib`; plan parity compares the device needs |
-| the nodes in order, `host`, `tensor_split` (the split's weights) | the name fields (`aliases`, `display_name`, `description`), `stage`, and `P`'s `needs_mib` |
-| the script, with its CL table | thinking on or off: `--chat-template-kwargs` holding only `{"enable_thinking": true or false}`, `--reasoning-budget 0` or `-1` |
-| every other option, `ttl`, `stall_timeout`, `ready_timeout_s` | the sampling-free flags `-ncmoe` / `--n-cpu-moe` and `--ctx-checkpoints-device`, each with one whole number (as two arguments or `--flag=N`) |
-| every other extra arg, in order | |
+| the model file (`model`, in `P` and in the twin) | **context size:** `ctx` |
+| the pinned build, `figures_build` and `figures_digests` (the build's programs per platform) | **thinking on or off:** `--chat-template-kwargs` holding only `{"enable_thinking": true or false}`, or `--reasoning-budget 0` or `-1` (as two arguments or `--flag=value`) |
+| the nodes in order, `host`, `tensor_split` (the split's weights) | what follows from those two: the figures make copies from each member's own Go plan (`device_mib`, `device_mib_N`, `buffers_mib`, `buffers_device_mib` and their `_N`, `ckpt_cell_mib`); plan parity compares the device needs |
+| the script, with its CL table | not settings: the name fields (`aliases`, `display_name`, `description`), `stage`, and `P`'s `needs_mib` |
+| every other option, `ttl`, `stall_timeout`, `ready_timeout_s` | |
+| every other extra arg, in order: also `-ncmoe` / `--n-cpu-moe` and `--ctx-checkpoints-device`, which change what is placed where, which a load can fail on | |
 
-A flag of the right-hand column with a value of another form is part of
-the class like any other argument. The class key is the sha256 of
-everything in the left-hand column.
+Only context size and thinking on or off may differ (the owner's waiver).
+They are the two entries of `classMayDiffer` in `class.go`; widening the
+class is one entry there, and only on the release lead's decision. A
+thinking flag with a value of another form is part of the class like any
+other argument. The class key is the sha256 of everything in the
+left-hand column.
 
-The model file is compared by its name: no route gives the sha256 of a
-model file. The nodes of a class all resolve that name to the same file
-they load for `P`, and the carrier's node captures record the path and
-size of every model file mapped.
+**Limit: the model's name, not its content, is the identity.** No route
+gives the sha256 of a model file, so a class compares the model by the
+file name as the scheduler resolves it on the class's nodes. A file
+replaced under the same name stays in the class. As evidence, the
+carrier's line keeps every model file its node captures saw mapped, with
+path and size (`model_files`); a profile that names another file is
+another class.
 
 **Recording a member.** Record a member with its plan comparison only:
 

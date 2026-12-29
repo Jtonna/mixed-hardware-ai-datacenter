@@ -218,7 +218,7 @@ func (c *Config) validateLlama(p *core.Profile, r *ProfileSpec, pf func(field, f
 		pf("ctx", "is required and must be positive")
 	case *r.Ctx <= 0:
 		pf("ctx", "must be positive, got %d", *r.Ctx)
-	case !p.CtxAboveTrained && c.trainedCtx != nil && modelOK(p):
+	case !p.CtxAboveTrained && c.trainedCtx != nil && modelOK(p) && modelpath.Check(p.Model) == nil: // a path the rule refuses is never read
 		if k, ok := c.keepCtx[p.Name]; ok && k.Model == p.Model && k.Ctx == p.Ctx {
 			break // a stored profile that keeps its model and ctx still loads
 		}

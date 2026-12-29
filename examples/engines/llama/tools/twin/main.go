@@ -66,6 +66,16 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            writing the instance to F; same refusals as --load; never evicts
   unload   --marker F --apply   unload the instance load wrote to F, once no
                                 request is in flight; never another instance
+  test     P --file F --apply
+           the live test of a model: load P--script, send one message, check
+           the answer, unload, check the event history for a clean load on
+           the planned node and a clean unload, and append the result to F;
+           refused before the load while the node is busy, or when a check
+           that needs no load fails; never evicts
+  swap     --profiles a,b --model-test F [--apply]
+           the swap below, on one passed test per model file and llama build
+           instead of each profile's proofs; every check that needs no load
+           is made for each profile, and no flag lifts one
   swap     --profiles a,b --record F [--apply] [--accept-static-needs a,...]
            P -> P--llama (stage test), P--script -> P; refuses a twin with
            static needs on a shared-memory node unless named, and any split
@@ -132,13 +142,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.SetOutput(stderr)
 	var cm common
 	cm.add(fs)
+	testP := "" // test takes its profile as an argument, before the flags
+	if cmd == "test" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		testP, rest = rest[0], rest[1:]
+	}
 	var (
 		profilesF, profileF, build, timeoutsF, nLayersF, out, a, b, promptFile, file string
 		planF, compareF, askA, askB, peaksA, peaksB, recordF                         string
 		seed, maxTokens                                                              int64
 		need                                                                         float64
 		load, figures, refresh                                                       bool
-		marker, acceptStaticF                                                        string
+		marker, acceptStaticF, modelTestF                                            string
 		proofs, nodeFiles                                                            multi
 		wait                                                                         time.Duration
 	)
@@ -158,7 +172,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.BoolVar(&refresh, "refresh", false, "make: make existing twins' figures again on --build (swapped or not), changing only the figures, their build and the pin")
 	fs.BoolVar(&figures, "figures", false, "plan: check each twin's recorded figures build against the build it would launch (--build: the build about to become active)")
 	fs.DurationVar(&wait, "wait", 20*time.Minute, "how long a load or unload may take")
-	fs.StringVar(&file, "file", "", "the record file (one JSON line per profile)")
+	fs.StringVar(&file, "file", "", "the record file (one JSON line per profile), or test's model test file (one line per test)")
 	fs.StringVar(&planF, "plan", "", "output of twin plan")
 	fs.StringVar(&compareF, "compare", "", "output of twin compare")
 	fs.StringVar(&askA, "ask-a", "", "output of twin ask for P")
@@ -169,6 +183,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.StringVar(&marker, "marker", "", "load: the file to write the loaded instance to; unload: the file load wrote")
 	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
 	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
+	fs.StringVar(&modelTestF, "model-test", "", "swap: the file twin test wrote, in place of --record")
 	fs.StringVar(&acceptStaticF, "accept-static-needs", "", "P,...: the profiles whose twins may swap with static needs on a shared-memory node, each named (only with the release reviewer's agreement for that profile)")
 	if err := fs.Parse(rest); err != nil {
 		return exitUsage
@@ -409,6 +424,30 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		fmt.Fprintf(stderr, "twin record: %s pass=%v (%s), appended to %s\n", profileF, rec.Pass, strings.Join(st, ", "), file)
 		return exitOK
+	case "test":
+		if testP == "" || file == "" || profileF != "" || profilesF != "" {
+			return usageErr(stderr, cmd, errors.New("want: twin test <profile> --file <model test file> --apply"))
+		}
+		if !cm.apply {
+			return fail(stderr, cmd, errors.New("refused: test loads and unloads a model: give --apply"))
+		}
+		mt, err := RunModelTest(ctx, c, ld, testP, now)
+		if err != nil {
+			return fail(stderr, cmd, fmt.Errorf("%w (nothing recorded)", err))
+		}
+		if err := appendRecord(file, mt); err != nil {
+			return fail(stderr, cmd, err)
+		}
+		emit(stdout, mt)
+		if !mt.Pass {
+			for _, w := range mt.Why {
+				fmt.Fprintf(stderr, "  %s\n", w)
+			}
+			fmt.Fprintf(stderr, "twin test: %s did not pass, recorded in %s\n", mt.Twin, file)
+			return exitDiffers
+		}
+		fmt.Fprintf(stderr, "twin test: %s passed on %v, appended to %s; read the answer: %q\n", mt.Twin, mt.Nodes, file, mt.Answer.Content)
+		return exitOK
 	case "load":
 		if profileF == "" || marker == "" {
 			return usageErr(stderr, cmd, errors.New("--profile and --marker are required"))
@@ -460,7 +499,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		fmt.Fprintf(stderr, "twin unload: %s (%s) unloaded, marker removed\n", m.Profile, m.Instance)
 		return exitOK
 	case "swap", "unswap":
-		res, err := Swap(ctx, c, names, recordF, cmd == "unswap", cm.apply, splitList(acceptStaticF))
+		res, err := Swap(ctx, c, names, recordF, modelTestF, cmd == "unswap", cm.apply, splitList(acceptStaticF))
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}

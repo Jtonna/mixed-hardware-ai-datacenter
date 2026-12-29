@@ -57,6 +57,35 @@ type fakeAPI struct {
 	// bumpBeforeImport makes another writer change the configuration
 	// between the tool's read and its import (a revision conflict).
 	bumpBeforeImport bool
+	// render: the plan of a script profile carries the args and env its own
+	// script gives (runTwin), as the scheduler's does
+	render bool
+	// models are the model files GET /api/models/{file} knows: size and
+	// modification time
+	models map[string][2]int64
+	// events is the history: a load writes loadFinished, an unload
+	// instanceUnloaded; onEvent may change or drop (nil) each
+	events  []map[string]any
+	onEvent func(map[string]any) map[string]any
+	// finish is the finish_reason of an answer ("": stop); onLoad runs after
+	// a load was served
+	finish     string
+	historyOff bool
+	onLoad     func()
+}
+
+// event adds an event of the loaded instance of profile m to the history,
+// seconds after its load.
+func (f *fakeAPI) event(typ, m string, seconds int64, data map[string]any) {
+	at, _ := time.Parse(time.RFC3339, str(f.insts[m]["created"]))
+	e := map[string]any{"ts": at.UnixMilli() + seconds*1000, "type": typ, "severity": "info", "profile": m, "nodes": []any{"node-1"},
+		"instance_key": "in-" + str(f.insts[m]["created"]), "summary": m + ": " + typ, "data": data}
+	if f.onEvent != nil {
+		e = f.onEvent(e)
+	}
+	if e != nil {
+		f.events = append(f.events, e)
+	}
 }
 
 func newFake(t *testing.T) *fakeAPI {
@@ -64,6 +93,7 @@ func newFake(t *testing.T) *fakeAPI {
 		libs: map[string]string{}, cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
 		llama: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"},
 			"b2": {"linux-x86_64-cuda": "d2c", "linux-x86_64-vulkan": "d2v"}}, active: "b1",
+		models:   map[string][2]int64{"example.gguf": {4096, 1700000000000}, "other.gguf": {512, 1700000000001}},
 		settings: goSettings(map[string]any{"worker_model_dir": true, "cache_ram_mib": 2048})}
 	return f
 }
@@ -131,7 +161,30 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]any{"engine": "llama", "build": b, "lib": files})
 		return
 	}
+	if m, ok := strings.CutPrefix(r.URL.Path, "/api/models/"); ok && r.Method == "GET" {
+		x, ok := f.models[m]
+		if !ok {
+			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no model file " + m}})
+			return
+		}
+		reply(200, map[string]any{"key": m, "file": m, "exists": x[0] > 0, "size_bytes": x[0], "added_at": x[1]})
+		return
+	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/history":
+		q := r.URL.Query()
+		since, _ := strconv.ParseInt(q.Get("since"), 10, 64)
+		evs := []any{}
+		for _, e := range f.events {
+			if ts, _ := fnum(canon(e["ts"])); str(e["profile"]) == q.Get("profile") && int64(ts) >= since {
+				evs = append(evs, e)
+			}
+		}
+		on := "on"
+		if f.historyOff {
+			on = "off"
+		}
+		reply(200, map[string]any{"events": evs, "history": on})
 	case "GET /api/config/export":
 		doc := map[string]any{"format": "llm-scheduler-config/1", "revision": f.revision, "exported_at": 1,
 			"settings": map[string]any{"worker_model_dir": true}, "tiers": []any{}, "profiles": f.profiles}
@@ -188,6 +241,16 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no profile"}})
 			return
 		}
+		if body := f.profiles[str(in["model"])]; f.render && kindOf(body) == "script" {
+			pl, err := runTwin(f.t, body, f, str(obj(body["engines"])["llama"]))
+			if err != nil {
+				reply(500, map[string]any{"error": map[string]any{"type": "script", "message": err.Error()}})
+				return
+			}
+			for i, r := range list(obj(p["script"])["roles"]) {
+				obj(r)["args"], obj(r)["env"], obj(r)["program"], obj(r)["node_name"] = pl.Roles[i].Args, pl.Roles[i].Env, pl.Roles[i].Program, pl.Roles[i].Node
+			}
+		}
 		reply(200, p)
 	case "GET /api/status":
 		var insts []any
@@ -206,8 +269,15 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		in := f.instance(m, cmd)
 		in["created"] = fmt.Sprintf("2026-12-28T09:%02d:00Z", f.loads)
 		f.insts[m] = in
+		f.event("loadFinished", m, 5, map[string]any{"outcome": "ready", "reason": ""})
+		if f.onLoad != nil {
+			f.onLoad()
+		}
 		reply(200, map[string]any{"msg": "loading", "model": m})
 	case "POST /api/unload":
+		if m := str(in["model"]); f.insts[m] != nil {
+			f.event("instanceUnloaded", m, 20, map[string]any{"reason": "api", "ended_normally": true})
+		}
 		delete(f.insts, str(in["model"]))
 		reply(200, map[string]any{"msg": "ok"})
 	case "POST /v1/chat/completions":
@@ -227,7 +297,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a, ok := f.answers[m]; ok {
 			content = a(n)
 		}
-		reply(200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content, "reasoning_content": "thought"}, "finish_reason": "stop"}},
+		finish := "stop"
+		if f.finish != "" {
+			finish = f.finish
+		}
+		reply(200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content, "reasoning_content": "thought"}, "finish_reason": finish}},
 			"usage":   map[string]any{"prompt_tokens": 26, "completion_tokens": len(strings.Fields(content))},
 			"timings": map[string]any{"predicted_per_second": 18.25, "prompt_per_second": 24.7}})
 	default:

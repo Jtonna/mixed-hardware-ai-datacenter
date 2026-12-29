@@ -22,14 +22,16 @@ var Routes = []Route{
 	{"POST", "/api/plan", "plan check"},
 	{"GET", "/api/engines", "engine builds: the active one and each build's digests (the build a twin's figures are recorded on)"},
 	{"GET", "/api/engines/llama/{build}", "one llama build: the sha256 of its lib/llama.star, held against the tool's own copy"},
+	{"GET", "/api/models/{file}", "one model file: its size and time, which a model test is good for"},
+	{"GET", "/api/history", "the event history of a model test's load and unload"},
 	{"GET", "/api/status", "status: instances (with their command line) and queue"},
-	{"POST", "/api/load", "load (capture/ask --load --apply only)"},
-	{"POST", "/api/unload", "unload (only what --load loaded)"},
-	{"POST", "/v1/chat/completions", "chat completions (ask)"},
+	{"POST", "/api/load", "load (load, test, and capture/ask --load; --apply only)"},
+	{"POST", "/api/unload", "unload (only what the tool loaded)"},
+	{"POST", "/v1/chat/completions", "chat completions (ask, test)"},
 }
 
 // Route is one allowed method and path; {build} in a path stands for one
-// build name.
+// build name, {file} for one .gguf model file with its folders.
 type Route struct{ Method, Path, Why string }
 
 // Client talks to one scheduler API.
@@ -70,8 +72,22 @@ func allowed(method, path string) bool {
 }
 
 // pathIs: path is the route pattern's, a {build} at its end being one path
-// segment of name characters (percent-escapes included), not "." or "..".
+// segment of name characters (percent-escapes included), not "." or "..",
+// and a {file} one or more such segments, the last ending in .gguf (so no
+// other route under the same path).
 func pathIs(pattern, path string) bool {
+	if base, ok := strings.CutSuffix(pattern, "{file}"); ok {
+		rest, ok := strings.CutPrefix(path, base)
+		if !ok || !strings.HasSuffix(strings.ToLower(rest), ".gguf") {
+			return false
+		}
+		for _, seg := range strings.Split(rest, "/") {
+			if !pathIs("{build}", seg) {
+				return false
+			}
+		}
+		return true
+	}
 	base, ok := strings.CutSuffix(pattern, "{build}")
 	if !ok {
 		return pattern == path

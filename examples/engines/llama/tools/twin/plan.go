@@ -167,6 +167,12 @@ type PlanOut struct {
 // plan with P's: the drift check, since Go's figures may move on (a higher
 // learned need, a settings change) while the twin's stay as made.
 func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
+	return comparedPlans(ctx, c, names, false)
+}
+
+// comparedPlans is Plans, and with launch it also compares each one-node
+// twin's planned command line and environment with Go's (launch.go).
+func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) (*PlanOut, error) {
 	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
@@ -194,6 +200,10 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 		// the twin's CL table against the settings now (cldrift.go)
 		pc.Compared++
 		pc.Differences = append(pc.Differences, clPlanDiffs(ex.Profiles[twinName], settings, cfg.EngineSettings)...)
+		if launch {
+			pc.Compared++
+			pc.Differences = append(pc.Differences, launchDiffs(ex.Profiles[goName], gp, tp, settings)...)
+		}
 		pc.Equal = len(pc.Differences) == 0
 		pc.Bodies = &BodyStamp{Revision: ex.Revision, Profile: n, ProfileSHA256: bodyHash(ex.Profiles[goName]), TwinSHA256: bodyHash(ex.Profiles[twinName])}
 		out.Equal = out.Equal && pc.Equal

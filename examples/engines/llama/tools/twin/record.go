@@ -321,8 +321,8 @@ func parseProof(s string) (string, Proof, error) {
 	return name, Proof{Status: status, Evidence: strings.TrimSpace(ev), Source: "operator"}, nil
 }
 
-// appendRecord adds one line to the record file.
-func appendRecord(file string, r *Record) error {
+// appendRecord adds one line, r, to a record or model test file.
+func appendRecord(file string, r any) error {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err

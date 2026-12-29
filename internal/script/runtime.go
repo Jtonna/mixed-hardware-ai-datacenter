@@ -72,6 +72,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 		Load:  r.load,
 	}
 	thread.SetMaxExecutionSteps(lim.MaxSteps)
+	r.thread = thread
 	// When ctx ends, cancel the thread: the interpreter checks between
 	// steps. A blocked probe sees ctx itself.
 	stop := context.AfterFunc(ctx, canceller{thread}.cancel)
@@ -94,6 +95,11 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 	globals.Freeze()
 
 	out, err := starlark.Call(thread, fn, starlark.Tuple{r.requestValue(req), r.fleet}, nil)
+	if err != nil && len(r.pending) > 0 && ctx.Err() == nil {
+		// a pending probe answered None, which the script may not handle:
+		// the run is pending, and runs again once the probe has its answer
+		return Plan{Pending: r.pending, Files: r.fileList()}, nil
+	}
 	if err != nil {
 		return Plan{}, classify(err)
 	}
@@ -110,6 +116,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 		return Plan{}, &Error{Kind: KindInvalid, Pos: entry.String(), Msg: msg}
 	}
 	p.Files = r.fileList()
+	p.Pending = r.pending
 	for e := range r.settingsRead {
 		p.SettingsRead = append(p.SettingsRead, e)
 	}

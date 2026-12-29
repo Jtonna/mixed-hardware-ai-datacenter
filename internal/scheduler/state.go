@@ -436,6 +436,10 @@ type nodeState struct {
 	// as without probes. probeCoolWhy says why.
 	probeCool    time.Time
 	probeCoolWhy string
+	// helperCool: a probe's helper failed on the node; no helper goes there
+	// until then (probehelpers.go). helperCoolWhy says why.
+	helperCool    time.Time
+	helperCoolWhy string
 	// passEnded is when the last projection pass on the node ended
 	// (projpass.go): a busy refusal soon after is its launch still stopping.
 	passEnded time.Time
@@ -582,6 +586,9 @@ type schedCore struct {
 
 	// proj is the node memory projections (projection.go).
 	proj projState
+	// helpers is what the core keeps about probes with helpers
+	// (probehelpers.go).
+	helpers helperState
 	// pre is the projection pre-warm queue (prewarm.go).
 	pre prewarmState
 	// scriptPeaks is the most a script instance's node gave up for it after

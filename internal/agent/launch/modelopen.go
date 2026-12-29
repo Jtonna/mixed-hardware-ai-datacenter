@@ -23,15 +23,25 @@ import (
 // take after it, and it ends when the request is cancelled. A request
 // that arrives with none of that time left is refused at once.
 //
-// An open cannot be cancelled. It stays in m.opens until it answers, and a
-// later check of the same path waits on it instead of starting another, so
-// a stuck share holds one goroutine per file, not one per launch. Nothing
+// An open cannot be cancelled. While it is younger than ModelOpenLimit a
+// later check of the same path waits on it instead of starting another.
+// An older one is left to finish on its own (abandoned) and a fresh open is
+// started, so no check gets the result of an open started more than one
+// limit before it. At most maxAbandonedOpens abandoned opens per path are
+// kept: with that many still stuck, a check is refused model_file_slow at
+// once and starts nothing, so a dead share holds at most
+// maxAbandonedOpens+1 goroutines (and file descriptors) per file. Nothing
 // waits for these at shutdown.
+
+// maxAbandonedOpens is the most opens per path left running after they
+// grew older than ModelOpenLimit with no answer.
+const maxAbandonedOpens = 2
 
 // modelOpen is an open and one-byte read in flight.
 type modelOpen struct {
-	started time.Time
-	subs    map[chan modelOpenResult]int // the waiting checks and their file index
+	started   time.Time
+	abandoned bool                         // no longer joined; counted in m.abandoned
+	subs      map[chan modelOpenResult]int // the waiting checks and their file index
 }
 
 type modelOpenResult struct {
@@ -66,7 +76,11 @@ func (m *Manager) checkModelFiles(ctx context.Context, entered time.Time, names,
 	joined := make([]*modelOpen, 0, len(paths))
 	defer func() { m.leaveOpens(joined, ch) }()
 	for i, p := range paths {
-		o, _ := m.joinOpen(p, ch, i, now)
+		o, stuck := m.joinOpen(p, ch, i, now)
+		if o == nil {
+			return refuse(agentproto.ReasonModelFileSlow, "%s: model file slow to open (%d earlier opens of it have not answered after %s)",
+				names[i], stuck, m.cfg.ModelOpenLimit)
+		}
 		joined = append(joined, o)
 	}
 	timer := time.NewTimer(limit)
@@ -107,17 +121,29 @@ func (m *Manager) modelCheckLimit(entered, now time.Time) time.Duration {
 	return min(m.cfg.ModelOpenLimit, left)
 }
 
-// joinOpen makes ch hear the result of path's open as index i, starting
-// the open unless one is already in flight.
+// joinOpen makes ch hear the result of path's open as index i: the open in
+// flight if it is younger than ModelOpenLimit, else a fresh one (the old one
+// is abandoned). It returns the open joined, or nil and the number of
+// abandoned opens when maxAbandonedOpens of them are still stuck.
 func (m *Manager) joinOpen(path string, ch chan modelOpenResult, i int, now time.Time) (*modelOpen, int) {
 	m.opensMu.Lock()
 	defer m.opensMu.Unlock()
 	if m.opens == nil {
-		m.opens = map[string]*modelOpen{}
+		m.opens, m.abandoned = map[string]*modelOpen{}, map[string]int{}
 	}
 	if o := m.opens[path]; o != nil {
-		o.subs[ch] = i
-		return o, 0
+		if now.Sub(o.started) < m.cfg.ModelOpenLimit {
+			o.subs[ch] = i
+			return o, 0
+		}
+		if m.abandoned[path] >= maxAbandonedOpens {
+			return nil, m.abandoned[path] + 1 // the old one counts: it is stuck too
+		}
+		o.abandoned = true
+		m.abandoned[path]++
+		delete(m.opens, path)
+	} else if n := m.abandoned[path]; n >= maxAbandonedOpens {
+		return nil, n
 	}
 	o := &modelOpen{started: now, subs: map[chan modelOpenResult]int{ch: i}}
 	m.opens[path] = o
@@ -125,7 +151,13 @@ func (m *Manager) joinOpen(path string, ch chan modelOpenResult, i int, now time
 		err := m.readOneByte(path)
 		m.opensMu.Lock()
 		defer m.opensMu.Unlock()
-		delete(m.opens, path) // the next check opens again (the file may have changed)
+		if o.abandoned {
+			if m.abandoned[path]--; m.abandoned[path] == 0 {
+				delete(m.abandoned, path)
+			}
+		} else {
+			delete(m.opens, path) // the next check opens again (the file may have changed)
+		}
 		for c, i := range o.subs {
 			c <- modelOpenResult{i: i, err: err}
 		}

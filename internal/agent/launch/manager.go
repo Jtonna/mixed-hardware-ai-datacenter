@@ -260,8 +260,9 @@ type Manager struct {
 
 	ticks atomic.Int64 // completed loop rounds (tests wait on it)
 
-	opensMu sync.Mutex
-	opens   map[string]*modelOpen // model file opens in flight, by path (modelopen.go)
+	opensMu   sync.Mutex
+	opens     map[string]*modelOpen // model file opens in flight that checks join, by path (modelopen.go)
+	abandoned map[string]int        // opens older than ModelOpenLimit still running, by path
 }
 
 // New returns a Manager.

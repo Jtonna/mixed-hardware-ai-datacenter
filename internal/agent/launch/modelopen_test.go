@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -86,8 +87,10 @@ func TestModelFileThatOpensLateIsAccepted(t *testing.T) {
 }
 
 // A share that never answers: refused with a reason of its own, not
-// model_not_found, once the launch's limit is spent; the stuck open is
-// not started again by the next launch, and ends when the share answers.
+// model_not_found, once the launch's limit is spent. Each later launch
+// finds the open older than the limit, leaves it running and opens again,
+// up to maxAbandonedOpens left behind; past that a launch is refused at
+// once and opens nothing. When the share answers, everything is let go.
 func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 	s := newSlowOpens()
 	s.hang["m.gguf"] = true
@@ -95,38 +98,40 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 	e.cfg.ModelOpenLimit = 300 * time.Millisecond
 	e.m = e.newManager()
 	before := runtime.NumGoroutine()
-	for i, id := range []string{"h1", "h2", "h3"} {
+	for i := range 5 {
 		t0 := time.Now()
-		_, ref := e.m.Start(context.Background(), hostReq(id))
-		if d := time.Since(t0); d < 300*time.Millisecond || d > time.Second {
-			t.Fatalf("launch %d answered after %v", i, d)
-		}
+		_, ref := e.m.Start(context.Background(), hostReq(fmt.Sprintf("h%d", i)))
+		d := time.Since(t0)
 		checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
-		if !strings.Contains(ref.Body.Message, "m.gguf") || !strings.Contains(ref.Body.Message, "model file slow to open") {
+		if !strings.HasPrefix(ref.Body.Message, "m.gguf: model file slow to open (") {
 			t.Fatalf("message %q", ref.Body.Message)
 		}
+		if i <= maxAbandonedOpens {
+			if d < 300*time.Millisecond || d > time.Second {
+				t.Fatalf("launch %d answered after %v", i, d)
+			}
+		} else if d > 100*time.Millisecond || !strings.Contains(ref.Body.Message, "3 earlier opens of it have not answered") {
+			t.Fatalf("launch %d after %v: %q (want at once, nothing opened)", i, d, ref.Body.Message)
+		}
 	}
-	if n := s.count("m.gguf"); n != 1 {
-		t.Fatalf("%d opens of the stuck file: a later launch joins the one in flight", n)
+	if n := s.count("m.gguf"); n != maxAbandonedOpens+1 {
+		t.Fatalf("%d opens of the stuck file, want %d", n, maxAbandonedOpens+1)
 	}
-	if g := runtime.NumGoroutine(); g > before+2 {
+	if g := runtime.NumGoroutine(); g > before+maxAbandonedOpens+1+2 {
 		t.Fatalf("goroutines %d -> %d", before, g)
 	}
 	close(s.release) // the share answers
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		e.m.opensMu.Lock()
-		n := len(e.m.opens)
-		e.m.opensMu.Unlock()
-		if n == 0 {
+		if runtime.NumGoroutine() <= before+2 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the open in flight was not let go")
+			t.Fatal("the opens were not let go")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, ref := e.m.Start(context.Background(), hostReq("h4")); ref != nil {
+	if _, ref := e.m.Start(context.Background(), hostReq("h9")); ref != nil {
 		t.Fatalf("after the share answered: %+v", ref)
 	}
 }

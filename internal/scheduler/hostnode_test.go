@@ -552,3 +552,26 @@ func TestHost_LargeNeedAcceptedWhenItFitsRefusedWithFiguresWhenNot(t *testing.T)
 		t.Fatalf("want a refusal with figures, got %+v %v", a.err, ok)
 	}
 }
+
+// #74: a host launch refused model_file_slow (the share did not answer an
+// open within the agent's 20 s) is a failed load that names the slow open,
+// never read as a missing model, and the node is not quarantined: the
+// share, not the node, was slow. No scheduler branch is needed for it.
+func TestHost_ModelFileSlowRefusalIsAFailedLoadNotAMissingModel(t *testing.T) {
+	h := hostHarness(t)
+	w := h.request("m")
+	h.hostFail = errors.New("the agent of a refused the host launch: model_file_slow: m.gguf: model file slow to open (no answer to an open and a one-byte read within 20s)")
+	h.workersUp()
+	e := h.failed(w, 502, ReasonLoadFailed)
+	if !strings.Contains(e.Message, "model_file_slow") || !strings.Contains(e.Message, "model file slow to open") || strings.Contains(e.Message, "model_not_found") {
+		t.Fatal(e.Message)
+	}
+	if e.Reason == ReasonUnknownModel {
+		t.Fatal("read as an unknown model")
+	}
+	for _, n := range []core.NodeID{"a", "b"} {
+		if h.c.quarantined(n) {
+			t.Fatalf("node %s quarantined", n)
+		}
+	}
+}

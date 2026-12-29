@@ -166,3 +166,53 @@ func figuresHold(recorded string, launch map[string]string, made, build string) 
 	}
 	return true, ""
 }
+
+// projectedOn refuses figures copied from a Go plan that did not project
+// with build's llama. Go projects with the scheduler's own llama programs
+// (the plan check's memory.projection.llama_build, a llama commit), not
+// with the engine package build a twin pins, so after a new package is
+// imported and before the scheduler's programs move to its llama, the
+// plan's figures are still the old llama's: recording them as build's
+// would let check_figures pass with figures too small. The plan names no
+// digest of the programs it projected with, so the comparison is by name:
+// the llama commit a package build is named after (builds.llama, with a
+// library release's "-lib<commit>" suffix cut off, as the package script
+// names them and checks every program against), against the projection's
+// commit: equal, or one a prefix of the other of at least 7 characters (a
+// short commit).
+func projectedOn(plan map[string]any, build string) error {
+	pr := obj(obj(plan["memory"])["projection"])
+	got := strings.ToLower(strings.TrimSpace(str(pr["llama_build"])))
+	want := strings.ToLower(llamaCommitOf(build))
+	if got == "" {
+		why := str(pr["reason"])
+		if why == "" {
+			why = "no projection in the plan"
+		}
+		return refuse("the Go plan names no llama build it projected with (%s): figures for build %s cannot be bound to a build", why, build)
+	}
+	if !sameLlama(got, want) {
+		return refuse("the scheduler projects with llama build %s; figures for build %s (llama %s) cannot be made yet: move the scheduler's llama programs to it first (compared by name: the plan names no digest of the programs it projected with)",
+			got, build, want)
+	}
+	return nil
+}
+
+// llamaCommitOf is the llama commit a llama package build is named after:
+// the name, less a library release's "-lib<commit>" suffix.
+func llamaCommitOf(build string) string {
+	c, _, _ := strings.Cut(strings.TrimSpace(build), "-lib")
+	return c
+}
+
+// sameLlama: two llama commits are the same: equal, or the shorter (at
+// least 7 characters) a prefix of the longer.
+func sameLlama(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return a == b || (len(a) >= 7 && strings.HasPrefix(b, a))
+}

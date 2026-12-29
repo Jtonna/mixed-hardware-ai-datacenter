@@ -32,7 +32,7 @@ func splitGoPlan() map[string]any {
 		rows = append(rows, map[string]any{"id": n, "will_take_mib": splitNeeds[i], "shared": true})
 	}
 	return map[string]any{"action": "start", "ctx": 32768, "host": "node", "host_node": "node-1", "victims": []any{},
-		"placement": pl, "memory": map[string]any{"nodes": rows}}
+		"placement": pl, "memory": map[string]any{"nodes": rows, "projection": map[string]any{"state": "used", "llama_build": "b1"}}}
 }
 
 // splitTwinPlan is the plan report of the twin make writes: script roles
@@ -125,7 +125,8 @@ func TestMakeSplitRefusals(t *testing.T) {
 		}, nil, "does not place the profile on its forced nodes in order"},
 		{"plan share is not the weight", func(f *fakeAPI) { obj(list(f.plans["beta"]["placement"])[2])["share"] = 0.5 }, nil, "gives node-3 a share of 0.5"},
 		{"a node without a need", func(f *fakeAPI) {
-			f.plans["beta"]["memory"] = map[string]any{"nodes": list(obj(f.plans["beta"]["memory"])["nodes"])[:2]}
+			m := obj(f.plans["beta"]["memory"])
+			m["nodes"] = list(m["nodes"])[:2]
 		}, nil, "no memory row (will_take_mib) for node-3"},
 		{"host share at most a half, no n_layer", nil, []string{"--n-layer", ""}, "pass --n-layer beta=<GGUF block_count>"},
 	} {

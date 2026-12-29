@@ -422,6 +422,9 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	if err != nil {
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)
 	}
+	if err := projectedOn(plan, in.Build); err != nil { // figures.go
+		return madeTwin{}, err
+	}
 	body, notes, err := twinBody(name, p, plan, settings, in)
 	if err != nil {
 		return madeTwin{}, err

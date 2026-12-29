@@ -57,7 +57,7 @@ func TestMakeWritesTheFiguresInForce(t *testing.T) {
 				row[k] = v
 			}
 			if c.selfCheck != "" {
-				obj(f.plans["alpha"]["memory"])["projection"] = map[string]any{"state": "used", "self_check": c.selfCheck}
+				obj(f.plans["alpha"]["memory"])["projection"] = map[string]any{"state": "used", "self_check": c.selfCheck, "llama_build": "b1"}
 			}
 			if c.hostMem != nil {
 				f.plans["alpha"]["host_memory"] = c.hostMem

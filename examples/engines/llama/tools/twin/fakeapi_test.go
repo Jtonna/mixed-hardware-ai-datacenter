@@ -219,7 +219,8 @@ func llamaProfile() map[string]any {
 func goPlan() map[string]any {
 	return map[string]any{"action": "start", "ctx": 65536, "host": "node", "host_node": "node-1", "victims": []any{},
 		"placement": []any{map[string]any{"id": "node-1", "role": "host", "share": 1, "budget_mib": 7518}},
-		"memory":    map[string]any{"nodes": []any{map[string]any{"id": "node-1", "will_take_mib": 6841}}}}
+		"memory": map[string]any{"nodes": []any{map[string]any{"id": "node-1", "will_take_mib": 6841}},
+			"projection": map[string]any{"state": "used", "llama_build": "b1"}}} // the scheduler's own llama (figures.go projectedOn)
 }
 
 func twinPlan(build string) map[string]any {

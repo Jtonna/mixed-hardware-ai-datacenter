@@ -32,7 +32,7 @@ func TestProbe_GGUFFactsInTheSandbox(t *testing.T) {
 	if err := ggufgen.Write(path, ggufgen.Qwen35_4B()); err != nil {
 		t.Fatal(err)
 	}
-	out, err := ph.probeWith(context.Background(), "toy", "p1", "gguf-facts", []string{"--model", "{file:w.bin}", "--kv-quant", "q8_0", "--ctx-per-slot", "8192"}, 0, 0)
+	out, err := ph.probeWith(context.Background(), "toy", "p1", "gguf-facts", []string{"--model", "{file:w.bin}", "--kv-quant", "q8_0", "--ctx-per-slot", "8192"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

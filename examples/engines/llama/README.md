@@ -444,7 +444,11 @@ library's. A strange row never makes a profile unplaceable.
   ..., "parallel": ...}`. Called while the instance serves, with
   `args["live"] = live_args(role, stated_mib, prof, cl, peaks)`, it also
   gives the host role's need now, so the serving instance's reservation
-  grows with the checkpoints as the scheduler's does.
+  grows with the checkpoints as the scheduler's does. The largest also
+  goes to the record's floor (`llama_largest_checkpoint_mib`), which only
+  rises: one oversized checkpoint keeps the term high until the record is
+  cleared by hand (docs/script-profiles.md, "Measurements": stop, delete
+  the row, start); Go forgets its figure at every restart.
 - `host_memory_term(prof, cl, ck, m, on_node)`: the host process's
   context checkpoints and prompt cache in MiB, as the scheduler's host
   memory check counts them on the host node (`counted_mib`); a

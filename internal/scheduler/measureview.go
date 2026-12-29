@@ -3,6 +3,7 @@ package scheduler
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -48,6 +49,10 @@ type MeasurementView struct {
 	ReducedBy    string `view:"omitempty"`
 	ReducedEnd   string `view:"omitempty"`
 	ReducedEndBy string `view:"omitempty"`
+	// EndFloor is the row's floor (measure.Row.EndFloor) as JSON text:
+	// each name's largest on_end "floor" figure, which only a cleared
+	// record resets (docs/script-profiles.md, "Measurements")
+	EndFloor string `view:"omitempty"`
 }
 
 func (c *schedCore) measurementView(r measure.Row) MeasurementView {
@@ -56,6 +61,10 @@ func (c *schedCore) measurementView(r measure.Row) MeasurementView {
 		PeakMiB: r.PeakMiB, LastPeakMiB: r.LastPeakMiB, PeakAt: r.PeakAt, Reduced: string(r.Reduced), ReducedAt: r.ReducedAt,
 		ReduceError: r.ReduceError, Lines: r.Lines, LinesDropped: r.LinesDropped, Kills: len(r.Kills), UpdatedAt: r.UpdatedAt,
 		ReducedBy: r.ReducedBy, ReducedEnd: string(r.ReducedEnd), ReducedEndBy: r.ReducedEndBy}
+	if len(r.EndFloor) > 0 {
+		f, _ := json.Marshal(r.EndFloor) // keys sorted
+		v.EndFloor = string(f)
+	}
 	if n := len(r.Kills); n > 0 {
 		k := r.Kills[n-1]
 		v.LastKill = fmt.Sprintf("%s at %s, stated device %d MiB, RAM %d MiB", k.Reason, k.At.UTC().Format(time.RFC3339), k.Need.DeviceMiB, k.Need.RAMMiB)

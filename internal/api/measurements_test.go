@@ -40,12 +40,12 @@ func TestMeasurementsListIsReadOnlyAndBounded(t *testing.T) {
 func TestMeasurementViewShape(t *testing.T) {
 	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 	v := scheduler.MeasurementView{Key: "k", Node: "n", Engine: "e", Digest: "files:d", Build: "b", Loads: 2, NeedDeviceMiB: 4000, PeakMiB: 4100,
-		Reduced: `{"x":1}`, Kills: 1, LastKill: "oom_kill at ...", UpdatedAt: at}
+		Reduced: `{"x":1}`, Kills: 1, LastKill: "oom_kill at ...", UpdatedAt: at, EndFloor: `{"f":2}`}
 	b, _ := json.Marshal(jsonView(v))
 	var m map[string]any
 	json.Unmarshal(b, &m)
 	for k, want := range map[string]any{"key": "k", "digest": "files:d", "build": "b", "loads": float64(2), "need_device_mib": float64(4000), "peak_mib": float64(4100),
-		"reduced": `{"x":1}`, "kills": float64(1), "last_kill": "oom_kill at ..."} {
+		"reduced": `{"x":1}`, "kills": float64(1), "last_kill": "oom_kill at ...", "end_floor": `{"f":2}`} {
 		if m[k] != want {
 			t.Errorf("%s = %v, want %v (%s)", k, m[k], want, b)
 		}

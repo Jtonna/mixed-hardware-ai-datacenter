@@ -249,4 +249,8 @@ func TestR5_FiveWritersCannotLowerMyCheckpoints(t *testing.T) {
 	if a := reserved("A"); a != 1200 {
 		t.Fatalf("after four other writers A reserves %d, want 1200 (the floor)", a)
 	}
+	// the floor is shown where a reset is decided (GET /api/measurements)
+	if doc := h.c.measurements("ckpt-k", 10); len(doc.Rows) != 1 || doc.Rows[0].EndFloor != `{"llama_largest_checkpoint_mib":50}` {
+		t.Fatalf("measurements view %+v", doc.Rows)
+	}
 }

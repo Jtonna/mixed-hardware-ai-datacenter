@@ -384,6 +384,9 @@ func TestSwapByModelTestKeepsTheGates(t *testing.T) {
 			f, url := splitFleet(t)
 			f.settings["fill_reserve_kib_per_token"] = c.reserve
 			f.models["split.gguf"] = [2]int64{9, 9}
+			for _, r := range list(obj(f.plans["beta"]["memory"])["nodes"]) {
+				obj(r)["shared"] = false // the static needs gate is the next case
+			}
 			if code, _, errs := tool(t, "make", "--api", url, "--profiles", "beta", "--build", "b1", "--n-layer", "beta=64", "--apply"); code != 0 {
 				t.Fatal(errs)
 			}

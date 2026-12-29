@@ -5,12 +5,16 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+	"golang.org/x/sys/unix"
 )
 
 // How a role on the scheduler's machine is held on Linux: it starts through
@@ -77,6 +81,7 @@ func (l *LocalLaunch) wrap(dir string) func(argv, env []string) (instance.Wrappe
 	return func(argv, env []string) (instance.Wrapped, error) {
 		s := l.helperSpec("exec")
 		s.Dir, s.Path, s.Args, s.Env = dir, argv[0], argv[1:], env
+		s.Nice, s.CPUs = localNice, localCPUs()
 		b, err := json.Marshal(s)
 		if err != nil {
 			return instance.Wrapped{}, err
@@ -107,7 +112,7 @@ func (l *LocalLaunch) startRunAs() *instance.Credential { return nil }
 // when the last running role has ended, so nothing a role left behind (a
 // process that left its group) outlives it.
 func (l *LocalLaunch) reapRoles() error {
-	if l.RunAs == nil {
+	if l.RunAs == nil || !l.prepared { // launches never on here: the uid is not ours to clear
 		return nil
 	}
 	uid := int(l.RunAs.UID)
@@ -124,4 +129,158 @@ func (l *LocalLaunch) reapRoles() error {
 		return fmt.Errorf("processes of uid %d are left after the reap: %s", uid, describeProcs(left))
 	}
 	return nil
+}
+
+// hostPIDNamespace is the link text of the kernel's initial PID namespace
+// (PROC_PID_INIT_INO).
+const hostPIDNamespace = "pid:[4026531836]"
+
+// ownPIDNamespace says whether this process runs in a PID namespace of
+// its own (pidNamespaceOwn on procRoot); a test sets another.
+var ownPIDNamespace = func() (bool, error) { return pidNamespaceOwn(procRoot) }
+
+// procRoot is the procfs mount ownPIDNamespace reads (a test sets a fake).
+var procRoot = "/proc"
+
+// pidNamespaceOwn reads the process tree under proc (a procfs mount). The
+// namespace is the scheduler's own (its container's) only when all three
+// hold; anything that cannot be read counts as not:
+//   - it is not the kernel's initial PID namespace;
+//   - PID 1 of it is in the scheduler's cgroup: /proc/1/cgroup and
+//     /proc/self/cgroup have the same whole content, every line (cgroup v1
+//     has one per controller hierarchy; one differing controller is
+//     enough to tell another cgroup). A container's processes all share
+//     its cgroup, so its init does. The init of a host, of a VM under a
+//     nested host (--pid=host there gives a non-initial namespace) or of
+//     another container (pid: service:<other>) is in another cgroup; in a
+//     private cgroup namespace it reads as a path above the root ("/.."),
+//     so equal texts mean the same cgroup there too;
+//   - the scheduler is PID 1 or descends from it (its parent chain reaches
+//     1): a process entered into the namespace from outside (setns, an
+//     exec into a container) has parent 0.
+//
+// Not detected: another container that joins the scheduler's namespace
+// (pid: service:<scheduler>); its processes are not under PID 1's cgroup
+// but nothing here lists them.
+func pidNamespaceOwn(proc string) (bool, error) {
+	ns, err := os.Readlink(proc + "/self/ns/pid")
+	if err != nil {
+		return false, err
+	}
+	if ns == hostPIDNamespace {
+		return false, errors.New("its PID namespace is the host's, " + ns)
+	}
+	self, err := os.ReadFile(proc + "/self/cgroup")
+	if err != nil {
+		return false, fmt.Errorf("its own cgroup cannot be read: %v", err)
+	}
+	pid1, err := os.ReadFile(proc + "/1/cgroup")
+	if err != nil {
+		return false, fmt.Errorf("the cgroup of PID 1 cannot be read: %v", err)
+	}
+	if string(self) != string(pid1) {
+		return false, fmt.Errorf("PID 1 of its PID namespace (%s) is in another cgroup, so the namespace is shared with another container or a host", ns)
+	}
+	pid, ppid, err := procParent(proc + "/self/stat")
+	for steps := 0; err == nil && pid != 1; steps++ {
+		switch {
+		case ppid == 0:
+			return false, fmt.Errorf("it does not descend from PID 1 of its PID namespace (%s): it was entered from outside", ns)
+		case steps >= 256:
+			return false, fmt.Errorf("its parent chain does not reach PID 1 of its PID namespace (%s)", ns)
+		}
+		pid, ppid, err = procParent(proc + "/" + strconv.Itoa(ppid) + "/stat")
+	}
+	if err != nil {
+		return false, fmt.Errorf("its parent chain cannot be read: %v", err)
+	}
+	return true, nil
+}
+
+// procParent reads the pid and the parent pid of a /proc/<pid>/stat file;
+// the command name between the parentheses may hold anything, so the
+// fields are read after its last ')'.
+func procParent(path string) (pid, ppid int, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	s := string(b)
+	open, end := strings.IndexByte(s, ' '), strings.LastIndexByte(s, ')')
+	if open < 0 || end < open {
+		return 0, 0, fmt.Errorf("%s: no command name", path)
+	}
+	f := strings.Fields(s[end+1:])
+	if len(f) < 2 {
+		return 0, 0, fmt.Errorf("%s: no parent", path)
+	}
+	if pid, err = strconv.Atoi(s[:open]); err == nil {
+		ppid, err = strconv.Atoi(f[1])
+	}
+	return pid, ppid, err
+}
+
+// A role's CPU (hardening S3). Nothing here caps a role's total CPU: a
+// per-role cpu.max needs a writable cgroup (a privileged container or
+// CAP_SYS_ADMIN, which Potluck does not ask for), and the only real bound
+// would be a cpus: limit on the service, which bounds the scheduler and
+// its roles together. What a role is given:
+//   - nice localNice, with RLIMIT_NICE 0, so it cannot lower it (no
+//     CAP_SYS_NICE). Nice weighs threads: one busy role thread against a
+//     scheduler thread leaves the scheduler about 90 % of a CPU (CFS
+//     weights 1024 and 110), 32 busy role threads about 22 %. It bounds
+//     nothing on an idle machine.
+//   - the scheduler's CPUs less the first (localCPUs), a default the role
+//     can undo (sched_setaffinity on itself needs no privilege).
+//   - no RLIMIT_CPU: it counts CPU seconds over a process's whole life, so
+//     it kills a long-running server however lightly it works; a value
+//     that never fires for a server bounds nothing.
+//
+// The container's own CPU quota (compose cpus, if set) bounds the
+// scheduler and its roles together, as before.
+const localNice = 10
+
+// localCPUs is the CPUs a role may run on: the scheduler's less the
+// lowest, or nil (no mask) when the scheduler has only one.
+func localCPUs() []int {
+	c := schedCPUs()
+	if len(c) < 2 {
+		return nil
+	}
+	return c[1:]
+}
+
+// schedCPUs is the CPUs the scheduler may run on, ascending.
+func schedCPUs() []int {
+	var set unix.CPUSet
+	if unix.SchedGetaffinity(0, &set) != nil {
+		return nil
+	}
+	var out []int
+	for c := 0; c < len(set)*64; c++ {
+		if set.IsSet(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cpuList is cpus in the kernel's list form (Cpus_allowed_list: "1-3,5").
+func cpuList(cpus []int) string {
+	var b strings.Builder
+	for i := 0; i < len(cpus); {
+		j := i
+		for j+1 < len(cpus) && cpus[j+1] == cpus[j]+1 {
+			j++
+		}
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.Itoa(cpus[i]))
+		if j > i {
+			b.WriteString("-" + strconv.Itoa(cpus[j]))
+		}
+		i = j + 1
+	}
+	return b.String()
 }

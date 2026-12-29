@@ -105,7 +105,7 @@ func (f *fatalPath) disarm() {
 }
 
 // fatalStop is the fatal path proper, run by serveUntil.
-func fatalStop(reason string, log *slog.Logger, hist *history.Store, srv *http.Server, launcher *instance.ProcessLauncher, stopBg func()) int {
+func fatalStop(reason string, log *slog.Logger, hist *history.Store, srv *http.Server, launcher *instance.ProcessLauncher, local localStopper, stopBg func()) int {
 	log.Error("a background task failed and must not continue: Potluck stops now so that it is started again (exit code 3)", "reason", reason)
 	hist.Record(stoppingEvent("internal failure in "+reason, time.Now()))
 	// Stop accepting, and give the requests in flight a moment to answer
@@ -118,6 +118,7 @@ func fatalStop(reason string, log *slog.Logger, hist *history.Store, srv *http.S
 	if n := launcher.KillAll(); n > 0 {
 		log.Error("the model children were killed", "children", n)
 	}
+	stopLocalRoles(local, log) // what left a role's process group
 	stopBg()
 	supervise.WaitRecords(time.Second) // the internalFailure event that led here
 	hist.Close()

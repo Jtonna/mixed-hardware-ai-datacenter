@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"golang.org/x/sys/unix"
 )
 
 // logRig copies the launch log of one launch named so that its file is
@@ -137,5 +138,27 @@ func TestLaunchLog_RepeatedErrorOncePerMinute(t *testing.T) {
 	r.copy("ln-5")
 	if n := strings.Count(r.logs.String(), "level=ERROR"); n != 3 {
 		t.Fatalf("another file: %d ERROR lines, want 3", n)
+	} // entries older than the minute are dropped: one file left
+	r.now = r.now.Add(2 * time.Minute)
+	os.Mkdir(r.file("ln-6"), 0o700)
+	r.copy("ln-6")
+	if n := len(r.p.logErrs.at); n != 1 {
+		t.Fatalf("%d remembered files, want 1", n)
+	}
+}
+
+// The file handed back is in blocking mode again (O_NONBLOCK only for the
+// open).
+func TestOpenLaunchLog_BlockingAfterTheOpen(t *testing.T) {
+	f, err := openLaunchLog(filepath.Join(t.TempDir(), "x.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rc, _ := f.SyscallConn()
+	var flags int
+	rc.Control(func(fd uintptr) { flags, _ = unix.FcntlInt(fd, unix.F_GETFL, 0) })
+	if flags&unix.O_NONBLOCK != 0 {
+		t.Fatalf("flags %#x hold O_NONBLOCK", flags)
 	}
 }

@@ -292,6 +292,7 @@ func serve(cfg config) {
 	s.chunkDelay = envDuration("FAKELLAMA_STREAM_DELAY")
 	s.stallAfter = envInt("FAKELLAMA_STALL_AFTER", -1)
 	s.countPrompt = os.Getenv("FAKELLAMA_COUNT_PROMPT") != ""
+	s.noTimings = os.Getenv("FAKELLAMA_NO_TIMINGS") != ""
 	s.trained = trainedCtx(cfg, envInt("FAKELLAMA_TRAINED_CTX", 0))
 
 	if os.Getenv("FAKELLAMA_EXIT_CODE") != "" {

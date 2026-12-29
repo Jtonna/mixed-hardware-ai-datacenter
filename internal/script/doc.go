@@ -33,7 +33,8 @@
 //	    The usable nodes, in the placer's preference order, filtered. A node
 //	    in no_auto_nodes is never listed: like a profile's force_nodes, a
 //	    script uses one only by naming it (fleet.node(name), or its name or
-//	    id as a role's node):
+//	    id as a role's node). The scheduler's own machine is never listed
+//	    either (fleet.local()):
 //	    can_run  an engine value: program engines need files for the node's
 //	             platform, container engines need the node's
 //	             container_launch capability
@@ -63,6 +64,18 @@
 //	    (docs/script-profiles.md). A role's node given by name or id does
 //	    the same.
 //
+//	fleet.local()
+//	    The scheduler's own machine (local True), None when there is none.
+//	    It takes only the serving role of a plan that also has a role on a
+//	    node, runtime program, with needs.device_mib 0, of an engine build
+//	    the operator allowed there; any number of instances may have their
+//	    serving role there at once, each counted against its free_ram_mib
+//	    (the machine's memory budget, as for kind llama loads hosted
+//	    there). Its platform is the scheduler's own key (not any node's).
+//	    Launches there are off by default: launches_off then says why
+//	    (the operator's allowlist is empty) and every plan with a role
+//	    there is refused; the node is reported all the same.
+//
 //	node fields
 //	    name, id, platform, tier, total_device_mib, shared_memory (bool),
 //	    link_mbs: the link speed of the node's tier in MB/s (10^6 bytes
@@ -73,6 +86,9 @@
 //	        node, Potluck's own loaded models and reservations included
 //	        (free_ram_mib -1 when not known),
 //	    no_auto: the node is in no_auto_nodes (only reachable by name),
+//	    local: the scheduler's own machine (fleet.local()),
+//	    launches_off: on that machine, why no role may run there; ""
+//	        when some may, and on every other node,
 //	    held_by: the profile of Potluck's instance on the node, "" when
 //	        none (a node runs one script instance at a time),
 //	    free_device_mib_if_evicted, free_ram_mib_if_evicted: with that
@@ -89,7 +105,12 @@
 //	    the engine's active build. A build other than the profile's pin is
 //	    an error: a profile runs one build of each engine. Fields: name, build, runtime ("program" or
 //	    "container"), image (container digest ref, "" for programs),
-//	    platforms (sorted list of platform keys with files).
+//	    platforms (sorted list of platform keys with files), and
+//	    digest(platform): what a role of the build runs on a node of that
+//	    platform, the digest its measurements are kept under ("files:<sha256
+//	    of the platform's files>", "image:<digest>" for a container, else
+//	    "build:<name>"). Test for it with hasattr(e, "digest"): a scheduler
+//	    before it has no such field.
 //
 //	files.path(rel)
 //	    A model file of the catalog, by its relative path. Returns a file
@@ -187,15 +208,99 @@
 //	    {engine_dir}, {file:<rel>} and {addr:<role>}; any other {word}
 //	    placeholder is refused when the role is made.
 //
-//	plan(roles, api, health="/health", keep="on_demand", ready_timeout_s=600)
+//	plan(roles, api, health="/health", keep="on_demand", ready_timeout_s=600, log_match=[], measure_key=None)
 //	    The answer. roles is a list of roles; exactly one has serves=True
 //	    (a single role serves by default). api is "chat", "images" or
 //	    "audio"; health is the serving role's health path; keep is
 //	    "on_demand" or "always"; ready_timeout_s is 1 to 9223372036 (the longest
 //	    wait the scheduler holds; the Go load timeout has no bound).
+//	    request_defaults and usage (wire.go, package wiremap) are optional:
+//	    request_defaults = {"/stream_options/include_usage": True} inserts
+//	    reporting keys, from a fixed allowlist and only with True, into
+//	    streamed chat requests that lack them (api "chat" only; never a key
+//	    the client sent); usage = {"decode_tps": "/timings/predicted_per_second"}
+//	    says where a response keeps the request log's figures, as JSON
+//	    pointers (a list: the first that gives a number; "a + b": a sum of
+//	    token counts), the OpenAI usage object for the fields not named.
+//	    log_match and measure_key: see Measurements.
 //
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
+//
+//	fleet.measured(key, node, engine_value) -> dict
+//	    What the scheduler measured for key on node (a node value, id or
+//	    name) with that engine build; {} when nothing was. See
+//	    Measurements. A frozen dict; one run sees one snapshot. It is on
+//	    fleet, not a global: a scheduler before R5 refuses a configuration
+//	    whose script names an unknown global (and a stored one makes it
+//	    serve nothing), while hasattr(fleet, "measured") is False there,
+//	    so a script that tests it runs on both.
+//
+// # Measurements
+//
+// The scheduler keeps one record per (key, node, engine, build) and hands
+// it back through fleet.measured(). The key is plan(measure_key=) or, without
+// one, "profile:<profile name>"; a script may not choose a key that starts
+// with "profile:". The default follows the profile's name: a profile that
+// will be renamed (a twin that swaps names with the profile it replaces),
+// or two profiles that run the same load, key by what decides the memory. A record is changed when an instance of the plan is
+// ready (loads, need, ready_at, one record per role), when the serving
+// role's log has been reduced (reduced, reduced_at, reduce_error, lines,
+// lines_dropped), when a role is killed for memory (kills: the newest 8,
+// each with reason, at and the role's stated need then) and when the
+// instance ends (last_peak_mib and peak_mib, the most the node gave up
+// during the load and the highest such figure; peak_at). Records survive
+// restarts and are dropped after 180 days without a change. Every field is
+// always present: numbers 0, times "" (RFC 3339 when set), reduced and
+// reduced_end {}.
+//
+// plan(log_match=[...]) names RE2 patterns (at most 16, 256 bytes each);
+// the serving role's log lines that match any of them (at most 4096
+// lines, each cut to 1024 bytes) are kept. A plan with log_match must
+// define a top-level
+//
+//	def on_ready(lines, need): ...
+//
+// (a library's function bound at the top level, on_ready = lib_fn, will
+// do). It runs once, when the instance is ready, in its own run of the
+// script under the same pins and limits, with the kept lines and the
+// serving role's needs. It returns a dict, at most 16 KiB as JSON, which
+// becomes reduced; its optional "warnings" (a list of strings, at most 8)
+// go to the log and the event history. A failing on_ready keeps the
+// previous result and records reduce_error; the instance is ready all the
+// same.
+//
+// A reducer may take a third parameter, info, a frozen dict:
+//
+//	{"lines_dropped": n, "args": {...}, "prior": {"reduced": {...}, "reduced_end": {...}}}
+//
+// lines_dropped counts the matching lines it is not given, args is the
+// plan's reduce_args (a dict, at most 4 KiB as JSON; {} when none) and
+// prior the record as it was. on_ready(lines, need) without it works as
+// before.
+//
+// A plan with log_match may also define a top-level
+//
+//	def on_end(lines, need, info): ...
+//
+// for the lines logged after ready (the newest 4096 that match). It runs
+// once, when the instance ends (an unload, an exit, a memory kill), under
+// the same pins and limits as on_ready, off the path that frees the
+// nodes; info's lines_dropped counts the older lines that gave way. Its
+// dict becomes reduced_end; on_ready never
+// writes it, so a script can keep figures across loads (for example the
+// largest of prior and the new lines, so that none goes down by
+// itself). Its warnings go where on_ready's go; a failing on_end keeps
+// the previous reduced_end and records reduce_end_error. A "floor" object
+// of numbers in the dict ({"floor": {"name": n}}) raises the record's
+// reduced_end_floor: each name keeps the largest figure any profile ever
+// stored there, which nothing lowers. Scripts without
+// on_end keep nothing after ready and work as before.
+//
+// Measurements never change a plan by themselves: the core does not raise
+// a stated need. A script reads them and decides (for example the larger
+// of its own figure and the measured peak). A waiting request whose plan
+// read a record that has changed since is planned again.
 //
 // # Libraries
 //

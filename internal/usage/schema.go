@@ -43,6 +43,36 @@ var extMigrations = []Migration{
 	{Name: "request_client", SQL: `ALTER TABLE client_requests ADD COLUMN client TEXT`},
 }
 
+// optionalColumns are columns added outside both ledgers, when missing
+// (ensureOptional), so that adding one moves no ledger: an older scheduler
+// opening the file afterwards sees the ledgers it knows, keeps its store
+// on, and leaves the column alone (its statements name their columns; a
+// row it writes has the column NULL, the "nothing to mark" value). Each
+// must be nullable, mean nothing when NULL, and never be named by a later
+// extMigration.
+var optionalColumns = []struct{ table, name, decl string }{
+	// the rates Potluck derived from its own timing (requests.go derivedValue)
+	{"client_requests", "rates_derived", "TEXT"},
+}
+
+// ensureOptional adds the optional columns a file lacks; on a file that
+// has them it changes nothing.
+func ensureOptional(db *sql.DB) error {
+	for _, c := range optionalColumns {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.name + ` ` + c.decl); err != nil {
+			return fmt.Errorf("usage optional column %s.%s: %w", c.table, c.name, err)
+		}
+	}
+	return nil
+}
+
 // ExtVersion is the number of extMigrations this build knows.
 func ExtVersion() int { return len(extMigrations) }
 

@@ -278,9 +278,12 @@ func TestKnown_AcrossRestart(t *testing.T) {
 	a.Close()
 	r.hist.mu.Lock()
 	r.hist.ev = append([]history.Event{{Ts: 1, Type: history.TSchedulerStarted}}, r.hist.ev...)
-	r.hist.ev = append(r.hist.ev, history.Event{Ts: r.clk.now().UnixMilli(), Type: history.TSchedulerStopping})
-	r.hist.mu.Unlock()
+	// one clock read for the stop event and the expected last seen: the
+	// rig's clock is real time plus an offset, so two reads can differ by
+	// a millisecond on a busy machine
 	stopped := r.clk.now()
+	r.hist.ev = append(r.hist.ev, history.Event{Ts: stopped.UnixMilli(), Type: history.TSchedulerStopping})
+	r.hist.mu.Unlock()
 	r.clk.advance(time.Minute)
 	r.start()
 	r.hist.mu.Lock()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 	"sync/atomic"
@@ -25,6 +26,9 @@ type server struct {
 	// grows (as /tokenize counts); otherwise every prompt is 10 tokens.
 	countPrompt bool
 	lastPrompt  atomic.Int64
+	// noTimings (FAKELLAMA_NO_TIMINGS): answers carry usage, no timings
+	// (an engine that reports counts and no rates).
+	noTimings bool
 }
 
 func (s *server) routes() http.Handler {
@@ -38,7 +42,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /v1/completions", s.completions)
 	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
 	mux.HandleFunc("POST /tokenize", s.tokenize)
-	return s.requireReady(mux)
+	return requestLog(s.requireReady(mux))
 }
 
 // requireReady mirrors llama-server's middleware: until the model is loaded,
@@ -77,6 +81,10 @@ func (s *server) modelName() string {
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
+	if k := os.Getenv("FAKELLAMA_HEALTH_KEY"); k != "" && r.Header.Get("Authorization") != "Bearer "+k {
+		writeJSON(w, 401, map[string]any{"error": "no key"})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"status": "ok"})
 }
 
@@ -173,7 +181,7 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !req.Stream {
-		writeJSON(w, 200, map[string]any{
+		out := map[string]any{
 			"object": "chat.completion", "model": s.modelName(), "created": time.Now().Unix(),
 			"choices": []any{map[string]any{
 				"index": 0, "finish_reason": "stop",
@@ -181,7 +189,11 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 			}},
 			"usage":   s.usageOf(pn, cn),
 			"timings": s.timingsOf(pn, cn),
-		})
+		}
+		if s.noTimings {
+			delete(out, "timings")
+		}
+		writeJSON(w, 200, out)
 		return
 	}
 	s.streamChat(w, r, pn, cn)
@@ -228,7 +240,9 @@ func (s *server) streamChat(w http.ResponseWriter, r *http.Request, pn, cn int) 
 	}
 	final := chunk(map[string]any{}, "stop")
 	final["usage"] = s.usageOf(pn, cn)
-	final["timings"] = s.timingsOf(pn, cn)
+	if !s.noTimings {
+		final["timings"] = s.timingsOf(pn, cn)
+	}
 	send(final)
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	if flusher != nil {

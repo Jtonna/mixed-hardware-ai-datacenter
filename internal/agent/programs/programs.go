@@ -8,7 +8,11 @@
 //   - free space is checked first;
 //   - a download goes to <name>.part, is checked against the sha256 from the
 //     registration, renamed into place and made executable;
-//   - a failed check is retried three times, then reported;
+//   - a failed check is retried three times, then reported; every failed
+//     attempt is reported at once (programs_error says it is retried);
+//   - a download that receives nothing for IdleTimeout fails that attempt;
+//   - while it works, Status says what it does ("downloading llama-server:
+//     112 of 250 MiB, attempt 1 of 3"), for the heartbeat's programs_status;
 //   - the agent never runs a file whose check failed (Path only returns
 //     verified files);
 //   - the llama programs' shared libraries are checked before ready (5.2);
@@ -31,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -52,7 +57,13 @@ type Config struct {
 	Logger     *slog.Logger
 	// RetryWait is the pause between attempts; default 2s.
 	RetryWait time.Duration
+	// IdleTimeout fails a download attempt that receives no byte for this
+	// long (also while it waits for the answer's headers); default 60s.
+	IdleTimeout time.Duration
 }
+
+// DefaultIdleTimeout is Config.IdleTimeout's default.
+const DefaultIdleTimeout = 60 * time.Second
 
 // Manager holds the program set of one release.
 type Manager struct {
@@ -64,7 +75,21 @@ type Manager struct {
 	verified map[string]agentproto.ProgramEntry // checked against the current answer
 	ready    bool
 	errMsg   string
+
+	// What Sync is doing, for Status. got is written by the download.
+	phase             string // "", phaseWaitIdle, phaseDownload, phaseLibs
+	cur               string // the file being downloaded
+	curIdx, curCount  int
+	attempt           int
+	total, waitingFor int64
+	got               atomic.Int64
 }
+
+const (
+	phaseWaitIdle = "wait-idle"
+	phaseDownload = "download"
+	phaseLibs     = "libs"
+)
 
 // New returns a Manager.
 func New(cfg Config) *Manager {
@@ -76,6 +101,9 @@ func New(cfg Config) *Manager {
 	}
 	if cfg.RetryWait == 0 {
 		cfg.RetryWait = 2 * time.Second
+	}
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = DefaultIdleTimeout
 	}
 	l := cfg.Logger
 	if l == nil {
@@ -158,6 +186,30 @@ func (m *Manager) Error() *string {
 	return &s
 }
 
+// Status says what Sync is doing right now, "" when it does nothing: the
+// heartbeat's programs_status. While a download runs it names the file, the
+// bytes received so far and the attempt.
+func (m *Manager) Status() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch m.phase {
+	case phaseWaitIdle:
+		return fmt.Sprintf("waiting for the node to be idle before downloading %d programs (%d MiB)", m.curCount, m.waitingFor>>20)
+	case phaseDownload:
+		return fmt.Sprintf("downloading %s (file %d of %d): %d of %d MiB, attempt %d of %d",
+			m.cur, m.curIdx, m.curCount, m.got.Load()>>20, m.total>>20, m.attempt, m.cfg.Retries)
+	case phaseLibs:
+		return "checking the programs' shared libraries"
+	}
+	return ""
+}
+
+func (m *Manager) setPhase(phase string) {
+	m.mu.Lock()
+	m.phase = phase
+	m.mu.Unlock()
+}
+
 // Path returns the path of a verified program.
 func (m *Manager) Path(name string) (string, bool) {
 	m.mu.Lock()
@@ -210,6 +262,7 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 	m.mu.Lock()
 	m.ready = false
 	m.mu.Unlock()
+	defer m.setPhase("")
 	began := time.Now()
 	var need []agentproto.ProgramEntry
 	verified := map[string]agentproto.ProgramEntry{}
@@ -227,14 +280,17 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 		need = append(need, e)
 	}
 	if len(need) > 0 {
-		if waitIdle != nil && !waitIdle(ctx) {
-			return ctx.Err()
-		}
 		var total uint64
 		for _, e := range need {
 			if e.Bytes > 0 {
 				total += uint64(e.Bytes)
 			}
+		}
+		m.mu.Lock()
+		m.phase, m.curCount, m.waitingFor = phaseWaitIdle, len(need), int64(total)
+		m.mu.Unlock()
+		if waitIdle != nil && !waitIdle(ctx) {
+			return ctx.Err()
 		}
 		if m.cfg.DiskFree != nil {
 			free, err := m.cfg.DiskFree(m.Dir())
@@ -245,7 +301,10 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 				return m.setError("not enough free space in %s: need %d MiB, have %d MiB", m.Dir(), total>>20, free>>20)
 			}
 		}
-		for _, e := range need {
+		for i, e := range need {
+			m.mu.Lock()
+			m.phase, m.cur, m.curIdx, m.total = phaseDownload, e.Name, i+1, e.Bytes
+			m.mu.Unlock()
 			if err := m.fetch(ctx, e); err != nil {
 				if ctx.Err() != nil {
 					// Cancelled by the caller (a registration again replaces
@@ -264,6 +323,7 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 	m.verified = verified
 	m.mu.Unlock()
 	if m.cfg.MissingLibs != nil {
+		m.setPhase(phaseLibs)
 		var problems []string
 		for _, name := range m.cfg.LibChecked {
 			p, ok := m.Path(name)
@@ -305,14 +365,32 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 			case <-time.After(m.cfg.RetryWait):
 			}
 		}
+		m.mu.Lock()
+		m.attempt = attempt
+		m.mu.Unlock()
+		m.got.Store(0)
 		last = m.fetchOnce(ctx, e)
 		if last == nil {
+			// A retry that worked takes its own attempt message back: the
+			// next file and the library check must not show it.
+			m.mu.Lock()
+			if strings.HasPrefix(m.errMsg, e.Name+": attempt ") {
+				m.errMsg = ""
+			}
+			m.mu.Unlock()
 			return nil
 		}
 		if ctx.Err() != nil {
 			return last // cancelled: Sync says so, at debug level
 		}
-		m.log.Warn("program download failed", "name", e.Name, "attempt", attempt, "err", last)
+		m.log.Warn("program download failed", "name", e.Name, "attempt", attempt, "of", m.cfg.Retries, "err", last)
+		if attempt < m.cfg.Retries {
+			// Reported at once, not only after the last attempt: a node
+			// whose downloads keep failing says so within one attempt.
+			m.mu.Lock()
+			m.errMsg = fmt.Sprintf("%s: attempt %d of %d failed: %v; trying again", e.Name, attempt, m.cfg.Retries, last)
+			m.mu.Unlock()
+		}
 	}
 	return fmt.Errorf("failed %d times: %w", m.cfg.Retries, last)
 }
@@ -321,13 +399,28 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 	if !strings.HasPrefix(e.Path, "/") {
 		return fmt.Errorf("path %q is not relative to Potluck's address", e.Path)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.BaseURL+e.Path, nil)
+	// The idle timer cancels this attempt when nothing arrives for
+	// IdleTimeout: from the request until the headers, and between any two
+	// reads of the body. The client's overall timeout stays the outer cap.
+	actx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := m.cfg.IdleTimeout
+	var stalled atomic.Bool
+	timer := time.AfterFunc(idle, func() { stalled.Store(true); cancel() })
+	defer timer.Stop()
+	stallErr := func(err error) error {
+		if stalled.Load() && ctx.Err() == nil {
+			return fmt.Errorf("stalled: nothing received for %s after %d of %d MiB (%v)", idle, m.got.Load()>>20, e.Bytes>>20, err)
+		}
+		return err
+	}
+	req, err := http.NewRequestWithContext(actx, http.MethodGet, m.cfg.BaseURL+e.Path, nil)
 	if err != nil {
 		return err
 	}
 	resp, err := m.cfg.Client.Do(req)
 	if err != nil {
-		return err
+		return stallErr(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -345,13 +438,13 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 		return err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), resp.Body)
+	n, err := io.Copy(io.MultiWriter(f, h, progress{m: m, timer: timer, idle: idle}), resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		os.Remove(part)
-		return err
+		return stallErr(err)
 	}
 	if resp.ContentLength >= 0 && n != resp.ContentLength {
 		os.Remove(part)
@@ -374,6 +467,22 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 	m.held[e.Name] = sum
 	m.mu.Unlock()
 	return nil
+}
+
+// progress counts the bytes of the current download for Status and restarts
+// the idle timer on every write.
+type progress struct {
+	m     *Manager
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (p progress) Write(b []byte) (int, error) {
+	if len(b) > 0 {
+		p.m.got.Add(int64(len(b)))
+		p.timer.Reset(p.idle)
+	}
+	return len(b), nil
 }
 
 // EnginesDir is the folder of the engine sets under the program root

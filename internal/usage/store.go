@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/privfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (no cgo), as scheduler.db uses
@@ -191,11 +192,14 @@ func Open(o Options) *Store {
 
 // open prepares s.db; a damaged file is moved aside once and replaced.
 func (s *Store) open() error {
-	if err := os.MkdirAll(s.opt.Dir, 0o755); err != nil {
+	if err := privfile.Dir(s.opt.Dir); err != nil {
 		return err
 	}
 	_, statErr := os.Stat(s.path)
 	missing := errors.Is(statErr, os.ErrNotExist)
+	if err := privfile.File(s.path); err != nil { // 0600 before SQLite opens it: its -wal and -shm take its mode
+		return err
+	}
 	err := s.openFile()
 	if err == nil {
 		if missing {
@@ -215,6 +219,9 @@ func (s *Store) open() error {
 		return fmt.Errorf("%w; moving it aside failed: %v", err, mvErr)
 	}
 	s.aside = aside
+	if err := privfile.File(s.path); err != nil {
+		return err
+	}
 	if err2 := s.openFile(); err2 != nil {
 		return err2
 	}
@@ -252,6 +259,9 @@ func (s *Store) openFile() error {
 		return fail(err)
 	}
 	if err := migrateExt(db, s.opt.Now()); err != nil {
+		return fail(err)
+	}
+	if err := ensureOptional(db); err != nil {
 		return fail(err)
 	}
 	var begins int64

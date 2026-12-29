@@ -77,7 +77,7 @@ var routeScopes = map[string]access.Scope{
 	"GET /api/events": access.Observe, "GET /api/health": access.Observe, "GET /api/history": access.Observe,
 	"GET /api/history/export": access.Observe, "GET /api/history/summary": access.Observe, "GET /api/mcp/tools": access.Observe,
 	"GET /api/metrics/activity": access.Observe, "GET /api/models": access.Observe, "GET /api/models/{key...}": access.Observe,
-	"GET /api/needs": access.Observe, "GET /api/nodes": access.Observe, "GET /api/nodes/availability": access.Observe,
+	"GET /api/needs": access.Observe, "GET /api/measurements": access.Observe, "GET /api/nodes": access.Observe, "GET /api/nodes/availability": access.Observe,
 	"GET /api/nodes/{id}/startups": access.Observe, "GET /api/profiles": access.Observe, "GET /api/requests": access.Observe,
 	"GET /api/requests/summary": access.Observe, "GET /api/requests/{id}": access.Observe, "GET /api/startups": access.Observe,
 	"GET /api/status": access.Observe, "GET /api/system": access.Observe, "GET /running": access.Observe, "GET /ws": access.Observe,

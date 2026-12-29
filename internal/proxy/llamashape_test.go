@@ -133,13 +133,13 @@ func TestLlamaShapes_PromptProgressIsLiveAndNotATokenOrTheFirstToken(t *testing.
 	if !ok || total != 6000 || reused != 2000 || processed != 4048 || tps != 4096 {
 		t.Fatalf("mid-prompt: %d %d %d %v %v", total, reused, processed, tps, ok)
 	}
-	if live.Chunks() != 0 || !live.FirstByte().IsZero() {
-		t.Fatalf("progress counted as a token: %d chunks, first %v", live.Chunks(), live.FirstByte())
+	if live.Chunks() != 0 || !live.FirstToken().IsZero() {
+		t.Fatalf("progress counted as a token: %d chunks, first %v", live.Chunks(), live.FirstToken())
 	}
 	close(gate)
 	r := <-done
-	if live.Chunks() != 3 || live.FirstByte().IsZero() { // two content events and the finish event
-		t.Fatalf("after: %d chunks, first %v", live.Chunks(), live.FirstByte())
+	if live.Chunks() != 3 || live.FirstToken().IsZero() { // two content events and the finish event
+		t.Fatalf("after: %d chunks, first %v", live.Chunks(), live.FirstToken())
 	}
 	if total, reused, processed, _, _ := live.Prefill(); total != 6000 || reused != 2000 || processed != 6000 {
 		t.Fatalf("end: %d %d %d", total, reused, processed)

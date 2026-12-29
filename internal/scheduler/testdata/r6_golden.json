@@ -1435,6 +1435,7 @@
     "Label": "s (fake/b1)",
     "Node": "a",
     "Role": "serve",
+    "Local": false,
     "Spec": {
      "engine": "fake",
      "build": "b1",
@@ -1452,7 +1453,8 @@
      "expect_ram_mib": 500
     },
     "MinMemAvailableMiB": 5500,
-    "MaskKeys": null
+    "MaskKeys": null,
+    "LogFilter": null
    }
   ],
   "history": [
@@ -1705,14 +1707,46 @@
        "FreeDeviceMiB": 15000,
        "FreeRAMMiB": 15000,
        "Fits": true,
-       "Why": ""
+       "Why": "",
+       "Measurement": {
+        "Key": "profile:s",
+        "Node": "a",
+        "NodeName": "a",
+        "Engine": "fake",
+        "Digest": "files:d1",
+        "Build": "b1",
+        "Profile": "s",
+        "Role": "serve",
+        "Loads": 1,
+        "NeedDeviceMiB": 4000,
+        "NeedRAMMiB": 500,
+        "ReadyAt": "2026-11-17T10:00:00Z",
+        "PeakMiB": 0,
+        "LastPeakMiB": 0,
+        "PeakAt": "0001-01-01T00:00:00Z",
+        "Reduced": "",
+        "ReducedAt": "0001-01-01T00:00:00Z",
+        "ReduceError": "",
+        "Lines": 0,
+        "LinesDropped": 0,
+        "Kills": 0,
+        "LastKill": "",
+        "UpdatedAt": "2026-11-17T10:00:00Z",
+        "ReducedBy": "",
+        "ReducedEnd": "",
+        "ReducedEndBy": "",
+        "EndFloor": ""
+       }
       }
      ],
      "Engines": null,
      "Error": null,
      "RunMS": 1,
      "MeasuredPeakMiB": 0,
-     "KnownPeakMiB": 0
+     "KnownPeakMiB": 0,
+     "MeasureKey": "profile:s",
+     "RequestDefaults": null,
+     "Usage": null
     }
    }
   ]
@@ -1812,14 +1846,18 @@
        "FreeDeviceMiB": 0,
        "FreeRAMMiB": 0,
        "Fits": false,
-       "Why": ""
+       "Why": "",
+       "Measurement": null
       }
      ],
      "Engines": null,
      "Error": null,
      "RunMS": 1,
      "MeasuredPeakMiB": 0,
-     "KnownPeakMiB": 0
+     "KnownPeakMiB": 0,
+     "MeasureKey": "profile:big",
+     "RequestDefaults": null,
+     "Usage": null
     }
    }
   ]

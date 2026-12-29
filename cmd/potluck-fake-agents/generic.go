@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -400,10 +401,29 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			DelayMS int `json:"fake_delay_ms"`
 			N       int `json:"n"`
+			// a streamed chat answer of StreamTokens token events, TokenMS
+			// apart, then a usage event with OpenAI's counts and no rates
+			// (as most OpenAI-style servers send)
+			StreamTokens int `json:"fake_stream_tokens"`
+			TokenMS      int `json:"fake_token_ms"`
+			Cached       int `json:"fake_cached_tokens"`
+			// the stream's usage event says whether the request asked for
+			// it (fake_include_usage), so a test sees a request default
+			StreamOptions struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
 		}
-		json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		json.Unmarshal(raw, &in)
+		// the body as it arrived, for a test that compares what the engine
+		// received (request defaults): base64 in a response header
+		w.Header().Set("X-Fake-Request-Body", base64.StdEncoding.EncodeToString(raw))
 		if in.DelayMS > 0 {
 			time.Sleep(time.Duration(min(in.DelayMS, 30000)) * time.Millisecond)
+		}
+		if r.URL.Path == "/v1/chat/completions" && in.StreamTokens > 0 {
+			streamChat(w, g.Engine, min(in.StreamTokens, 4096), min(max(in.TokenMS, 0), 1000), in.Cached, in.StreamOptions.IncludeUsage)
+			return
 		}
 		out := map[string]any{"fake_engine": g.Engine, "build": g.Build, "path": r.URL.Path, "concurrent": n}
 		switch {
@@ -507,4 +527,41 @@ func namesModelFiles(g *agentproto.GenericSpec) bool {
 		}
 	}
 	return false
+}
+
+// streamChat writes a streamed chat answer: tokens content events tokenMS
+// apart, a usage event (prompt 300 tokens, cached of them reused,
+// completion tokens; no rates) and [DONE].
+// streamPromptTokens is the prompt every streamed answer reports (the
+// e2e derived-rates test reads it back as tokens_in).
+const streamPromptTokens = 300
+
+func streamChat(w http.ResponseWriter, engine string, tokens, tokenMS, cached int, includeUsage bool) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fl, _ := w.(http.Flusher)
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		if fl != nil {
+			fl.Flush()
+		}
+	}
+	for i := 0; i < tokens; i++ {
+		if i > 0 && tokenMS > 0 {
+			time.Sleep(time.Duration(tokenMS) * time.Millisecond)
+		}
+		send(map[string]any{"object": "chat.completion.chunk", "model": engine,
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "tok "}}}})
+	}
+	last := map[string]any{"object": "chat.completion.chunk", "model": engine, "choices": []any{},
+		"usage": map[string]any{"prompt_tokens": streamPromptTokens, "completion_tokens": tokens, "total_tokens": streamPromptTokens + tokens,
+			"prompt_tokens_details": map[string]any{"cached_tokens": cached}}}
+	if includeUsage {
+		last["fake_include_usage"] = true
+	}
+	send(last)
+	io.WriteString(w, "data: [DONE]\n\n")
+	if fl != nil {
+		fl.Flush()
+	}
 }

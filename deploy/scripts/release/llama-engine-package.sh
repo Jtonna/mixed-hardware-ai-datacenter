@@ -58,6 +58,10 @@
 #   --scheduler-server FILE    the scheduler image's llama-server (server_bin)
 #   --scheduler-platform NAME  the package platform for it; required with
 #                              --scheduler-server, must not be a node platform
+#   --scheduler-lib FILE       a shared library that llama-server loads from its
+#                              own folder (repeat; needs --scheduler-server): a
+#                              local role's LD_LIBRARY_PATH is only that folder.
+#                              Packed under its own file name, a lib*.so* name.
 #   --llm-scheduler BIN        default: llm-scheduler on PATH
 set -euo pipefail
 
@@ -71,13 +75,14 @@ usage: llama-engine-package.sh [options] <release folder> <archive>
   --tools-platform NAME      the scheduler machine's tools platform (default linux-x86_64)
   --scheduler-server FILE    the scheduler image's llama-server (server_bin)
   --scheduler-platform NAME  the package platform for it (required with --scheduler-server)
+  --scheduler-lib FILE       a library llama-server loads from its own folder (repeat)
   --llm-scheduler BIN        default: llm-scheduler on PATH
 EOF
   exit 2
 }
 die() { echo "$*: stop" >&2; exit 1; }
 
-PLATFORMS=(); FIT=; FACTS=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=
+PLATFORMS=(); FIT=; FACTS=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=; SCHED_LIBS=()
 while [ $# -gt 0 ]; do
   case $1 in
     --build) NAME=${2:?--build needs a name}; shift 2 ;;
@@ -87,6 +92,7 @@ while [ $# -gt 0 ]; do
     --tools-platform) TOOLS_PLATFORM=${2:?--tools-platform needs a name}; shift 2 ;;
     --scheduler-server) SCHED_SERVER=${2:?--scheduler-server needs a file}; shift 2 ;;
     --scheduler-platform) SCHED_PLATFORM=${2:?--scheduler-platform needs a name}; shift 2 ;;
+    --scheduler-lib) SCHED_LIBS+=("${2:?--scheduler-lib needs a file}"); shift 2 ;;
     --llm-scheduler) LLMS=${2:?--llm-scheduler needs a program}; shift 2 ;;
     -h|--help) usage ;;
     --) shift; break ;;
@@ -147,6 +153,18 @@ if [ -n "$SCHED_SERVER" ] || [ -n "$SCHED_PLATFORM" ]; then
     die "--scheduler-platform $SCHED_PLATFORM is a node platform; the scheduler's llama-server is another binary and needs its own key"
   fi
 fi
+if [ ${#SCHED_LIBS[@]} -gt 0 ]; then
+  [ -n "$SCHED_SERVER" ] || die "--scheduler-lib needs --scheduler-server"
+  declare -A seen_lib=()
+  for l in "${SCHED_LIBS[@]}"; do
+    [ -f "$l" ] || die "--scheduler-lib $l is not a file"
+    b=$(basename -- "$l")
+    case $b in lib*.so*) ;; *) die "--scheduler-lib $l: the file name must be lib*.so* (the name the loader looks for)" ;; esac
+    valid_name "$b" || die "--scheduler-lib $l: $b is not a valid package file name"
+    [ -z "${seen_lib[$b]:-}" ] || die "--scheduler-lib $b given twice"
+    seen_lib[$b]=1
+  done
+fi
 valid_name "$TOOLS_PLATFORM" || die "--tools-platform $TOOLS_PLATFORM is not a valid platform name"
 
 carries_build() { grep -a -q -F -- "$COMMIT" "$1" || die "$1 does not carry llama build $COMMIT"; }
@@ -188,6 +206,12 @@ if [ -n "$SCHED_SERVER" ]; then
   cp -- "$SCHED_SERVER" "$PKG/$SCHED_PLATFORM/llama-server"
   EXPECTED[$SCHED_PLATFORM/llama-server]=$(sha_of "$SCHED_SERVER")
   echo "== $SCHED_PLATFORM: llama-server from $SCHED_SERVER (${EXPECTED[$SCHED_PLATFORM/llama-server]})"
+  for l in "${SCHED_LIBS[@]+"${SCHED_LIBS[@]}"}"; do
+    b=$(basename -- "$l")
+    cp -- "$l" "$PKG/$SCHED_PLATFORM/$b"
+    EXPECTED[$SCHED_PLATFORM/$b]=$(sha_of "$l")
+    echo "== $SCHED_PLATFORM: $b from $l (${EXPECTED[$SCHED_PLATFORM/$b]})"
+  done
 fi
 if [ -n "$FIT" ]; then
   carries_build "$FIT"

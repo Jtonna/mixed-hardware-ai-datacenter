@@ -39,6 +39,7 @@ type pkgEnv struct {
 	t               *testing.T
 	bash, bin, rel  string
 	fit, sched, out string
+	schedLib        string // a library of the scheduler image (--scheduler-lib)
 	tmp             string // TMPDIR of the runs: the script's work folder goes here
 	path            string // PATH of the runs ("": this process's)
 	stdout          string
@@ -133,6 +134,8 @@ func newPkgEnv(t *testing.T) *pkgEnv {
 	e.sched = filepath.Join(root, "image", "llama-server-rpc")
 	write(t, e.fit, fakeProgram("llama-fit-params", "scheduler"), 0o755)
 	write(t, e.sched, fakeProgram("llama-server-rpc", "scheduler"), 0o755)
+	e.schedLib = filepath.Join(root, "image", "libllama.so")
+	write(t, e.schedLib, "\x7fELF fake scheduler library\n", 0o644)
 	e.out = filepath.Join(root, "llama.tgz")
 	e.tmp = t.TempDir()
 	return e
@@ -402,6 +405,21 @@ func TestLlamaEnginePackageRefuses(t *testing.T) {
 		{"build name over the store's 64 characters", nil, func(e *pkgEnv) []string {
 			return []string{"--build", llamaBuild + "-lib" + strings.Repeat("a", 21)} // 40+4+21 = 65
 		}, "not a valid package build name"},
+		// --scheduler-lib: only with --scheduler-server, lib*.so* names, once each.
+		{"scheduler library without the scheduler server", nil, func(e *pkgEnv) []string {
+			return []string{"--scheduler-lib", e.schedLib}
+		}, "--scheduler-lib needs --scheduler-server"},
+		{"scheduler library that is not a file", nil, func(e *pkgEnv) []string {
+			return []string{"--scheduler-server", e.sched, "--scheduler-platform", "scheduler-image", "--scheduler-lib", e.schedLib + ".none"}
+		}, "is not a file"},
+		{"scheduler library not named lib*.so*", func(e *pkgEnv) {
+			write(e.t, filepath.Join(filepath.Dir(e.sched), "llama-helper"), "x\n", 0o644)
+		}, func(e *pkgEnv) []string {
+			return []string{"--scheduler-server", e.sched, "--scheduler-platform", "scheduler-image", "--scheduler-lib", filepath.Join(filepath.Dir(e.sched), "llama-helper")}
+		}, "must be lib*.so*"},
+		{"scheduler library given twice", nil, func(e *pkgEnv) []string {
+			return []string{"--scheduler-server", e.sched, "--scheduler-platform", "scheduler-image", "--scheduler-lib", e.schedLib, "--scheduler-lib", e.schedLib}
+		}, "given twice"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -550,5 +568,40 @@ func TestLlamaEnginePackageDefaultName(t *testing.T) {
 	}
 	if m.Build != llamaBuild || len(m.Platforms) != 1 {
 		t.Errorf("build %q platforms %v", m.Build, keysOf(m.Platforms))
+	}
+}
+
+// TestLlamaEnginePackageSchedulerLib: --scheduler-lib packs a library next
+// to the scheduler platform's llama-server, with its bytes and sum, as an
+// executable-mode library like the node platforms' ones.
+func TestLlamaEnginePackageSchedulerLib(t *testing.T) {
+	e := newPkgEnv(t)
+	const schedPlat = "scheduler-linux-x86_64"
+	e.run("--platform", "linux-amd64-cuda", "--scheduler-server", e.sched, "--scheduler-platform", schedPlat, "--scheduler-lib", e.schedLib)
+	if e.code != 0 {
+		t.Fatalf("exit %d\n%s", e.code, e.stdout)
+	}
+	e.noWorkLeft()
+	files := readArchive(t, e.out)
+	var m pkgManifest
+	if err := json.Unmarshal(files["engine.json"], &m); err != nil {
+		t.Fatalf("engine.json: %v", err)
+	}
+	libBody, _ := os.ReadFile(e.schedLib)
+	want := map[string]string{"llama-server": sha([]byte(fakeProgram("llama-server-rpc", "scheduler"))), "libllama.so": sha(libBody)}
+	got := map[string]enginestore.File{}
+	for _, f := range m.Platforms[schedPlat].Files {
+		got[f.Path] = f
+	}
+	if len(got) != len(want) {
+		t.Errorf("%s lists %v, want %v", schedPlat, keysOf(got), keysOf(want))
+	}
+	for name, sum := range want {
+		if f := got[name]; f.SHA256 != sum || f.Mode != "0755" || sha(files[schedPlat+"/"+name]) != sum {
+			t.Errorf("%s/%s: %+v, want sha256 %s mode 0755 and the same bytes", schedPlat, name, f, sum)
+		}
+	}
+	if !strings.Contains(e.stdout, "== "+schedPlat+": libllama.so from ") {
+		t.Errorf("output does not name the packed library:\n%s", e.stdout)
 	}
 }

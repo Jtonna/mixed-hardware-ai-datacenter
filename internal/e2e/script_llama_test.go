@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +64,7 @@ func llamaScriptProfile() string {
 	return fmt.Sprintf(`  scripted:
     kind: script
     script: |
-      load("@llama//llama.star", "hosted_roles")
+      load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "hosted_roles")
       PROF = {"model": "split.gguf", "ctx": 4096, "parallel": 1, "kv_quant": "q8_0", "flash_attn": True,
               "extra_args": ["--temp", "0.6"], "tensor_split": [2, 1, 1]}
       CL = {"node_host_cache_ram_mib": 64, "ctx_checkpoints": 2, "checkpoint_near_min_step": 32,
@@ -74,7 +76,7 @@ func llamaScriptProfile() string {
           need = mem(device_mib = 1500)
           roles = hosted_roles(e, fleet, PROF, CL, pl, files.path(PROF["model"]), n_layer = 0,
                                needs = {i: need for i in ids}, server = %q, worker = %q)
-          return plan(roles, api = "chat", ready_timeout_s = 60)
+          return plan(roles, api = "chat", ready_timeout_s = 60, request_defaults = REQUEST_DEFAULTS, usage = USAGE)
 `, exe("llama-server"), exe("rpc-server"))
 }
 
@@ -171,13 +173,14 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	logDir := t.TempDir()
 	launchLog := filepath.Join(logDir, "launches.jsonl")
 	fakeStarts := filepath.Join(logDir, "fakellama-starts.jsonl")
+	fakeRequests := filepath.Join(logDir, "fakellama-requests.jsonl")
 	out := &syncBuf{}
 	ep := freeLoopbackPort(t)
 	cmd := exec.Command(buildFakeAgents(t), "--scheduler", c.url, "--nodes", nf, "--addr-base", "127.0.0.2",
 		"--agent-port", strconv.Itoa(agentPort), "--worker-port", strconv.Itoa(workerPort),
 		"--accept-launches", "--accept-host", "--accept-generic", "--run-programs", "--engine-cache", t.TempDir(),
 		"--launch-log", launchLog, "--heartbeat", "500ms", "--engine-ports", fmt.Sprintf("%d-%d", ep, ep+20))
-	cmd.Env = append(os.Environ(), "FAKELLAMA_START_LOG="+fakeStarts)
+	cmd.Env = append(os.Environ(), "FAKELLAMA_START_LOG="+fakeStarts, "FAKELLAMA_REQUEST_LOG="+fakeRequests)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -199,9 +202,16 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	sc := &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}
 	c.waitFor("the three fake agents in the pool", 20*time.Second, func() bool { return sc.activeAgents() >= 3 })
 
-	// 1. the kind: llama profile
+	// 1. the kind: llama profile: a plain, a streamed and a benchmark
+	// request (their bodies are compared with the twin's in 5)
 	if status, body := c.chat("ref", false); status != 200 {
 		t.Fatalf("ref: %d %s", status, body)
+	}
+	if status, body := c.chat("ref", true); status != 200 {
+		t.Fatalf("ref stream: %d %s", status, body)
+	}
+	if status, body := benchChat(c, "ref"); status != 200 {
+		t.Fatalf("ref benchmark: %d %s", status, body)
 	}
 	if status, body := c.post("/api/unload", `{"model":"ref"}`); status != 200 {
 		t.Fatalf("unload ref: %d %s", status, body)
@@ -304,4 +314,87 @@ func TestScriptLlamaLibraryMatchesLlamaProfile(t *testing.T) {
 	if s := strings.Join(serve, " "); !strings.Contains(s, "--tensor-split 0.25,0.25,0.5") || !strings.Contains(s, "--host 127.0.0.2") {
 		t.Fatalf("fakellama ran with %q", serve)
 	}
+
+	// 5. the proxy, with requests_live_timings off (the live state): the
+	// twin's plain, streamed and benchmark requests reach llama-server in
+	// exactly the bytes the kind: llama profile's did (the library sets no
+	// request_defaults), and the request log reads the answer through the
+	// library's usage mapping.
+	if status, body := c.chat("scripted", true); status != 200 {
+		t.Fatalf("scripted stream: %d %s", status, body)
+	}
+	if status, body := benchChat(c, "scripted"); status != 200 {
+		t.Fatalf("scripted benchmark: %d %s", status, body)
+	}
+	b, err = os.ReadFile(fakeRequests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := map[string][]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct{ Path, Body string }
+		if json.Unmarshal([]byte(line), &e) == nil && e.Path == "/v1/chat/completions" {
+			for _, m := range []string{"ref", "scripted"} {
+				if strings.Contains(e.Body, fmt.Sprintf(`"model":%q`, m)) {
+					// the model name is the one byte apart by design
+					bodies[m] = append(bodies[m], strings.Replace(e.Body, fmt.Sprintf(`"model":%q`, m), `"model":"M"`, 1))
+				}
+			}
+		}
+	}
+	sent := func(stream bool) string {
+		return fmt.Sprintf(`{"model":"M","stream":%v,"messages":[{"role":"user","content":"hi"}]}`, stream)
+	}
+	if want := []string{sent(false), sent(true), sent(true)}; !reflect.DeepEqual(bodies["ref"], want) || !reflect.DeepEqual(bodies["scripted"], want) {
+		t.Fatalf("llama-server received (plain, stream, benchmark):\n kind: llama  %q\n kind: script %q\nwant both %q", bodies["ref"], bodies["scripted"], want)
+	}
+	var row map[string]any
+	c.waitFor("the streamed request's row", 10*time.Second, func() bool {
+		var page struct{ Requests []map[string]any }
+		_, b := c.get("/api/requests?profile=scripted")
+		if json.Unmarshal([]byte(b), &page) != nil {
+			return false
+		}
+		for _, r := range page.Requests {
+			if r["profile"] == "scripted" && r["stream"] == true && r["status"] == "done" {
+				row = r
+				return true
+			}
+		}
+		return false
+	})
+	// fakellama's figures (testutil/fakellama/server.go timingsOf, usageOf)
+	for k, want := range map[string]float64{"tokens_in": 10, "tokens_reused": 0, "tokens_out": 5, "prefill_tps": 2000, "decode_tps": 100} {
+		if got, _ := row[k].(float64); got != want {
+			t.Errorf("request log %s = %v, want %v (row %v)", k, row[k], want, row)
+		}
+	}
+	if ft, _ := row["first_token_at"].(float64); ft == 0 {
+		t.Errorf("no first token time: %v", row)
+	}
+	// the engine reported its rates: they win, nothing is marked derived
+	for _, k := range []string{"decode_tps_derived", "prefill_tps_derived", "first_token_from_data", "message"} {
+		if v, ok := row[k]; ok {
+			t.Errorf("request log %s = %v on a row whose engine reported its rates", k, v)
+		}
+	}
+}
+
+// benchChat is a streamed chat sent as a benchmark's request (X-Bench-Run).
+func benchChat(c *cluster, model string) (int, string) {
+	c.t.Helper()
+	req, err := http.NewRequest("POST", c.url+"/v1/chat/completions",
+		strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, model)))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Bench-Run", "run-twin")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
 }

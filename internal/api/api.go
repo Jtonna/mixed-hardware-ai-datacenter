@@ -109,6 +109,11 @@ type Options struct {
 	// (removal refuses a build one holds); nil asks Pool.EngineSetHolders
 	// when there is a pool, else no node holds anything.
 	EngineHolders func(engine, build string) []string
+	// LocalAllowlist is the scheduler machine's allowlist entry
+	// (LLM_SCHEDULER_LOCAL_ENGINES) that names a build with its digest
+	// (scheduler.LocalLaunch.AllowlistEntry); removal refuses such a
+	// build. nil: no allowlist.
+	LocalAllowlist func(ref enginestore.Ref) (entry string, ok bool)
 	// SchedulerEngineUses lists the scheduler's uses of engine builds
 	// (removal refuses a build one names); nil asks the scheduler.
 	SchedulerEngineUses func(ctx context.Context) ([]scheduler.EngineUse, error)
@@ -187,6 +192,10 @@ type Server struct {
 	log   *slog.Logger
 	mux   *http.ServeMux
 	start time.Time
+
+	// duplexOnce: the debug line when a writer cannot do full duplex is
+	// logged once (fullduplex.go)
+	duplexOnce sync.Once
 
 	shutting atomic.Bool
 	bodyMu   sync.Mutex
@@ -288,6 +297,7 @@ func New(cfg *config.Config, sched *scheduler.Scheduler, o Options) *Server {
 // (agents.go) and may do only what its key allows (scopes.go); a request
 // without one is the default user.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = markPassThrough(w, r) // before anything can write (fullduplex.go)
 	r = r.WithContext(audit.WithDefaultUser(r.Context(), s.defaultUser()))
 	if r, ok := s.identify(w, r); ok && s.authorize(w, r) {
 		// a write may change what the status shows: look now, not at the
@@ -435,6 +445,7 @@ func (s *Server) routes() *http.ServeMux {
 	m.HandleFunc("POST /api/cache/evict", s.handleCacheEvict) // cacheevict.go
 	m.HandleFunc("GET /api/needs", s.handleNeeds)             // needs.go
 	m.HandleFunc("POST /api/needs/forget", s.handleForgetShape)
+	m.HandleFunc("GET /api/measurements", s.handleMeasurements) // measurements.go: read-only
 	return m
 }
 
@@ -580,10 +591,15 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	benchRun := benchRunHeader(r.Header.Get("X-Bench-Run"))
 	p, alias, ok := s.resolveModel(ex.Model)
 	scripted := ok && p.Kind == core.KindScript // family.go: an engine-agnostic profile
-	// Live prompt figures (requests_live_timings): a benchmark's requests
-	// are left as sent, so it measures the server as a client sees it. A
-	// script profile's engine is not a llama server: its request is left too.
-	if s.conf().RequestsLiveTimings && benchRun == "" && liveTimingsPath(r.URL.Path) && !scripted {
+	// Live prompt figures (requests_live_timings): the built-in rewrite of
+	// a kind: llama request. A benchmark's requests are left as sent, so it
+	// measures the server as a client sees it (01ab0131). A script
+	// profile's engine is not a llama server: its request gets its plan's
+	// request_defaults instead, whatever the setting, once the lease says
+	// which instance serves it (below). Those are part of the profile, so a
+	// benchmark's request gets them too: every client of the profile does.
+	insertable := liveTimingsPath(r.URL.Path)
+	if s.conf().RequestsLiveTimings && benchRun == "" && insertable && !scripted {
 		ex.AddTimingsPerToken()
 	}
 	if !ok {
@@ -629,7 +645,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	// this request causes names it (scheduler/trace.go).
 	actx, cancelWait := context.WithCancelCause(scheduler.WithRequestID(r.Context(), track.ID()))
 	defer cancelWait(nil)
+	var readCut atomic.Bool // our own cut, not the client leaving (proxy.Options.ReadCut)
 	ex.Prefetch(func(err error) { cancelWait(err) }, func() {
+		readCut.Store(true)
 		http.NewResponseController(w).SetReadDeadline(time.Now())
 	})
 	lease, err := s.sched.AcquireFor(actx, ex.Model, benchRun)
@@ -661,6 +679,9 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 			proxy.WriteError(w, http.StatusBadRequest, why, "invalid_request_error", "wrong_family", nil)
 			return
 		}
+		if insertable && lease.RequestDefaults != nil {
+			ex.ApplyDefaults(lease.RequestDefaults)
+		}
 	}
 	images := lease.Family == scheduler.FamilyImages
 	var counter *imageCounter
@@ -672,7 +693,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 		ictx, cancel := context.WithTimeout(r.Context(), s.conf().EffectiveImagesRequestTimeout())
 		defer cancel()
 		fwdR = r.WithContext(ictx)
-		timedOut = func() bool { return ictx.Err() == context.DeadlineExceeded && r.Context().Err() == nil }
+		timedOut = func() bool { return imagesTimedOut(ictx, r.Context(), readCut.Load()) }
 	}
 	start := s.opts.Now()
 	live := &proxy.Live{}
@@ -699,9 +720,14 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	if ex.Rewritten() {
 		bodyLen = ex.BufferedBytes()
 	}
-	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
+	// DeriveRates: a script profile's engine may report token counts but no
+	// rates, so the proxy derives those from its own timing (proxy/derived.go;
+	// docs/script-profiles.md, "Derived rates"). A kind llama profile's
+	// llama-server reports its own, and its rows stay as they were.
+	res = proxy.Forward(fwdW, fwdR, proxy.Options{Addr: lease.Addr, Body: ex.Body, ReadCut: readCut.Load, BodyLen: bodyLen, StallTimeout: lease.StallTimeout,
 		APIKey: lease.APIKey, Gone: lease.Gone, Live: live, CutBy: cutByOf(lease),
-		OnResponse: s.opts.proxyOnResponse})
+		OnResponse: s.opts.proxyOnResponse, Usage: lease.Usage, DeriveRates: scripted})
+	s.noteDuplex(res.DuplexErr)
 	if images && timedOut() && res.Status == statusClientClosed {
 		// nothing was sent yet: say why rather than leave the client hanging
 		proxy.WriteError(w, http.StatusGatewayTimeout, "the image request ran longer than images_request_timeout", "server_error", "timeout", nil)
@@ -948,6 +974,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	defer func() { track.Ended(resultEnd(res)) }() // also when Forward panics
 	res = proxy.Forward(w, r, proxy.Options{Addr: addr, Path: plain, RawPath: tail, StallTimeout: s.conf().EffectiveStallTimeout(p),
 		APIKey: s.sched.UpstreamKey(model), Live: live})
+	s.noteDuplex(res.DuplexErr)
 	if res.Aborted {
 		panic(http.ErrAbortHandler)
 	}

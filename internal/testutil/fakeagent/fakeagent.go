@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -913,6 +914,7 @@ func (a *Agent) startHostLocked(w http.ResponseWriter, req agentproto.LaunchRequ
 			writeJSON(w, 401, map[string]any{"error": map[string]any{"message": "Invalid API Key", "type": "authentication_error"}})
 			return
 		}
+		logHostRequest(r)
 		writeJSON(w, 200, map[string]any{"object": "chat.completion",
 			"choices": []map[string]any{{"index": 0, "message": map[string]string{"role": "assistant", "content": "hello"}}},
 			"usage":   map[string]int{"prompt_tokens": 1, "completion_tokens": 1}})
@@ -1011,3 +1013,24 @@ func (a *Agent) kickC() chan struct{} {
 	}
 	return a.kick
 }
+
+// logHostRequest: with FAKELLAMA_REQUEST_LOG set, a host launch's fake
+// llama-server appends every POST body to that file as fakellama does (one
+// JSON line, {"path", "body"}, the body byte for byte), so a test compares
+// what a kind: llama host and a script twin's real program received.
+func logHostRequest(r *http.Request) {
+	path := os.Getenv("FAKELLAMA_REQUEST_LOG")
+	if path == "" || r.Method != http.MethodPost {
+		return
+	}
+	b, _ := io.ReadAll(r.Body)
+	line, _ := json.Marshal(map[string]string{"path": r.URL.Path, "body": string(b)})
+	hostLogMu.Lock()
+	defer hostLogMu.Unlock()
+	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		f.Write(append(line, '\n'))
+		f.Close()
+	}
+}
+
+var hostLogMu sync.Mutex

@@ -274,14 +274,7 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	for i, l := range ls {
 		fan.Go(&wg, func() {
 			supervise.Point("pool.launch_send", spec.IID) // test hook, per load
-			req := agentproto.LaunchRequest{LaunchID: l.id, Role: agentproto.RoleWorker, Release: p.o.PotluckRelease,
-				Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.Workers[i].MinMemAvailableMiB,
-				Worker: &agentproto.WorkerSpec{ModelDir: cfg.Defaults.WorkerModelDir && !l.probe, ExtraArgs: []string{},
-					ExpectMiB: spec.Workers[i].ExpectMiB}}
-			if l.generic != nil { // a script role that does not serve (6.17)
-				g := *l.generic
-				req.Role, req.Worker, req.Generic = agentproto.RoleEngine, nil, &g
-			}
+			req := WorkerLaunchRequest(l.id, p.o.PotluckRelease, spec.Label, spec.Workers[i], cfg.Defaults.WorkerModelDir && !l.probe)
 			st, ref, err := p.postLaunch(ctx, l.base+l.path(), req)
 			if err == nil && ref == nil {
 				func() {
@@ -633,7 +626,7 @@ func (p *Pool) copyLogFinal(ctx context.Context, l *launch, final bool) {
 		if l.feed != nil {
 			role = "host-"
 		}
-		f, err := os.OpenFile(filepath.Join(p.o.LogDir, role+l.name+"-"+l.id+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(filepath.Join(p.o.LogDir, role+l.name+"-"+l.id+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return
 		}
@@ -1101,4 +1094,19 @@ func keyCut(buf []byte, keys map[string]string) int {
 		}
 	}
 	return cut
+}
+
+// WorkerLaunchRequest is the request one worker target of a load is sent
+// as (Launch): an rpc-server worker reading models from its model folder
+// when modelDir, or a generic launch of a script role that does not serve
+// (agent contract 6.17).
+func WorkerLaunchRequest(id, release, label string, w scheduler.WorkerTarget, modelDir bool) agentproto.LaunchRequest {
+	req := agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleWorker, Release: release,
+		Label: label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: w.MinMemAvailableMiB,
+		Worker: &agentproto.WorkerSpec{ModelDir: modelDir, ExtraArgs: []string{}, ExpectMiB: w.ExpectMiB}}
+	if w.Generic != nil {
+		g := *w.Generic
+		req.Role, req.Worker, req.Generic = agentproto.RoleEngine, nil, &g
+	}
+	return req
 }

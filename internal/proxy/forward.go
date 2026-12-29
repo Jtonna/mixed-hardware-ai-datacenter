@@ -1,18 +1,23 @@
 package proxy
 
 import (
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"math"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
 
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,6 +37,13 @@ type Options struct {
 	Path, RawPath string
 	// Body replaces the request body (the replay body from Extract).
 	Body io.ReadCloser
+	// ReadCut, when set, reports whether the caller cut its own read of
+	// the client's body (the multipart prefetch's interrupt sets a read
+	// deadline in the past). Go's server cancels the request's context on
+	// that timeout, so the context alone would take it for the client
+	// leaving; with ReadCut true a cancelled context is not the client
+	// leaving, and a failed forward is answered (502) instead (#65).
+	ReadCut func() bool
 	// StallTimeout is the longest gap between bytes of a streaming response
 	// after its first chunk; 0 disables the check (design 8.4).
 	StallTimeout time.Duration
@@ -57,6 +69,14 @@ type Options struct {
 	// headers have arrived, just before the status is written to the caller
 	// (tests cut a request at exactly that point).
 	OnResponse func()
+	// Usage, when set, says where the response keeps the request log's
+	// figures (a script plan's usage mapping); nil reads them the built-in
+	// way (extractUsage, extractTimings).
+	Usage *wiremap.Usage
+	// DeriveRates, when set, fills a rate the answer did not report from
+	// the proxy's own timing of the stream (derived.go): for engines that
+	// report token counts but no rates. Live must be set.
+	DeriveRates bool
 }
 
 // CutAnswer is what a request cut on purpose is told (Options.CutBy).
@@ -71,7 +91,16 @@ type CutAnswer struct {
 // Live is a forwarded request's progress while it runs. Read it with its
 // methods from any goroutine.
 type Live struct {
-	firstNS atomic.Int64 // first response body bytes, unix ns; 0 before
+	firstNS atomic.Int64 // the first token, unix ns; 0 before (firsttoken.go)
+	// firstDataNS is the first data event's time; fromData is set when it
+	// stands in for the first token (a stream of no recognised shape).
+	firstDataNS atomic.Int64
+	fromData    atomic.Bool
+	// sentNS is when the request went to the model server; lastNS is the
+	// read that ended the last generated token, set only when rates are
+	// derived (derived.go).
+	sentNS  atomic.Int64
+	lastNS  atomic.Int64
 	chunks  atomic.Int64 // SSE data events seen (about one per output token)
 	prefill atomic.Pointer[prefill]
 }
@@ -106,7 +135,7 @@ func (l *Live) Prefill() (total, reused, processed int, tps float64, ok bool) {
 // across two reads are skipped; the next event carries newer figures.
 func (l *Live) noteStream(b []byte) {
 	if bytes.Contains(b, timingsKey) {
-		if t := lastObject(b, string(timingsKey)); t != nil {
+		if t := wiremap.LastObject(b, "timings"); t != nil {
 			if n, c := firstInt(t, "prompt_n"), firstInt(t, "cache_n"); n >= 0 {
 				p := &prefill{total: n + max(c, 0), reused: max(c, 0)}
 				p.processed = p.total
@@ -119,7 +148,7 @@ func (l *Live) noteStream(b []byte) {
 		}
 	}
 	if bytes.Contains(b, progressKey) {
-		if t := lastObject(b, string(progressKey)); t != nil {
+		if t := wiremap.LastObject(b, "prompt_progress"); t != nil {
 			total, cache, done := firstInt(t, "total"), firstInt(t, "cache"), firstInt(t, "processed")
 			if total < 0 || done < 0 {
 				return
@@ -138,13 +167,44 @@ var (
 	progressKey = []byte(`"prompt_progress"`)
 )
 
-// FirstByte is when the first bytes of the response body arrived (zero
-// before): for a stream, about the first token.
-func (l *Live) FirstByte() time.Time {
+// FirstToken is when the first token arrived (zero before): in an event
+// stream the first data event carrying generated text, never a comment or
+// keep-alive line; for a JSON answer the first body byte. A stream with no
+// event of a recognised shape gets its first data event's time instead
+// (FirstTokenIsFirstData; firsttoken.go).
+func (l *Live) FirstToken() time.Time {
 	if l == nil || l.firstNS.Load() == 0 {
 		return time.Time{}
 	}
 	return time.Unix(0, l.firstNS.Load())
+}
+
+// FirstTokenIsFirstData reports whether FirstToken is the time of the
+// stream's first data event, not of a recognised token: the stream's
+// events had no shape the first-token rule knows.
+func (l *Live) FirstTokenIsFirstData() bool { return l != nil && l.fromData.Load() }
+
+// note records what a piece of the stream held (firsttoken.go).
+func (l *Live) note(r scanResult) {
+	if !r.firstData && !r.token && !r.fromData && !r.last {
+		return
+	}
+	now := time.Now().UnixNano()
+	if r.firstData {
+		l.firstDataNS.CompareAndSwap(0, now)
+	}
+	if r.last {
+		l.lastNS.Store(now)
+	}
+	switch {
+	case r.token:
+		l.firstNS.CompareAndSwap(0, now)
+	case r.fromData:
+		if at := l.firstDataNS.Load(); at != 0 && l.firstNS.Load() == 0 {
+			l.fromData.Store(true)
+			l.firstNS.CompareAndSwap(0, at)
+		}
+	}
 }
 
 // Chunks is the number of SSE data events streamed so far: an estimate of
@@ -192,6 +252,15 @@ type Result struct {
 	PromptPerSecond       float64
 	// Stream is true when the response was an event stream.
 	Stream bool
+	// DuplexErr is why the server could not be asked to keep reading a
+	// passed-through request body after the answer began (fullduplex.go);
+	// the request then went on as before. Nil otherwise.
+	DuplexErr error
+	// Derived says which rates the proxy derived from its own timing
+	// (Options.DeriveRates; derived.go), and FirstData that the first
+	// token time is the stream's first data event (no recognised shape).
+	Derived   DerivedRates
+	FirstData bool
 }
 
 // Reason names how the forwarded request failed, in the request log's words;
@@ -268,9 +337,25 @@ var transport = &http.Transport{
 // the upstream through the request context.
 func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	sw := &statusWriter{ResponseWriter: w}
+	if markedPassThrough(r) {
+		sw.closeAfter = true
+		res.DuplexErr = fullDuplex(sw) // before the first write
+	}
 	tail := &tailBuf{}
 	var body *watchBody
 	client := r.Context() // the client's own context: did the client leave?
+	// left: the client left. Not when only our own cut of its body read
+	// cancelled the context (Options.ReadCut); a client that is really
+	// gone then shows as a failed write.
+	left := func() bool { return client.Err() != nil && (o.ReadCut == nil || !o.ReadCut()) }
+	// ownDeadline: a deadline the caller put on r's context ran out (the
+	// images request timeout; a client leaving cancels, it never sets a
+	// deadline). Forward then writes nothing, and the caller gives that
+	// deadline's own answer (the 504), as it does for a client that left:
+	// it sees res.Status 499. Without this, the multipart prefetch's own
+	// read cut (Options.ReadCut) would let ErrorHandler answer a 502
+	// "context canceled" instead.
+	ownDeadline := func() bool { return errors.Is(client.Err(), context.DeadlineExceeded) }
 	var cut atomic.Bool
 	if o.Gone != nil {
 		ctx, cancel := context.WithCancel(client)
@@ -292,6 +377,9 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		Transport:     transport,
 		ErrorLog:      log.New(io.Discard, "", 0),
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			if o.Live != nil {
+				o.Live.sentNS.Store(time.Now().UnixNano())
+			}
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = o.Addr
 			pr.Out.Host = o.Addr
@@ -319,6 +407,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 			}
 			body = &watchBody{rc: resp.Body, tail: tail, stall: stall, live: o.Live, cutBy: o.CutBy,
 				sse: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")}
+			body.scan.every = o.DeriveRates // the decode interval ends at the last token
 			resp.Body = body
 			if o.OnResponse != nil {
 				o.OnResponse()
@@ -327,8 +416,8 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			res.Err = err
-			if client.Err() != nil {
-				return // the client left; nobody to answer
+			if left() || ownDeadline() {
+				return // the client left (nobody to answer), or the caller answers its own deadline
 			}
 			if o.CutBy != nil {
 				if a := o.CutBy(); a != nil {
@@ -357,23 +446,69 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		// context ended or a write to it failed, and the copy was cut
 		// short (or never began). A client that hangs up just after the
 		// last byte got the whole answer: that is done.
-		res.ClientLeft = (client.Err() != nil || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
+		res.ClientLeft = (left() || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
 		if res.Status == 0 {
-			if client.Err() != nil {
+			if left() || ownDeadline() {
 				res.Status = 499
 			} else {
 				res.Status = http.StatusOK
 			}
 		}
-		res.InputTokens, res.OutputTokens, res.TokensPerSecond = extractUsage(tail.bytes())
-		res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = extractTimings(tail.bytes())
+		readFigures(&res, o.Usage, tail.bytes())
 		res.Stream = body != nil && body.sse
 		res.Stalled = body != nil && body.stalled.Load()
 		res.Unloaded = res.Unloaded || body != nil && body.cutSent
+		res.FirstData = o.Live.FirstTokenIsFirstData()
+		if o.DeriveRates && res.Reason() == "" && res.Status < 400 {
+			ratesFromEngineTimes(&res) // the engine's own times first
+			if res.Stream {
+				deriveRates(&res, o.Live)
+			}
+		}
 	}()
 	rp.ServeHTTP(sw, r)
+	sw.final() // nothing written (an implicit answer follows): a 1xx may still have cleared the header
 	return res
 }
+
+// figuresPanicHook, when set (tests), runs where the figures are read.
+var figuresPanicHook func()
+
+// readFigures fills res's request-log figures from the end of the
+// response: through the plan's usage mapping, or the built-in readers. A
+// panic while reading them (a bug: the readers are meant never to panic)
+// must not end a live request that has already been answered: it is
+// reported (supervise.GuardRead: logged with its stack, counted, never
+// escalated) and the figures stay unread (-1). In a test binary the
+// process exits instead, so the bug fails the tests instead of hiding.
+func readFigures(res *Result, u *wiremap.Usage, tail []byte) {
+	supervise.GuardRead("proxy.read_figures", func() { readFiguresOnce(res, u, tail) }, func(p any) {
+		if inTestBinary() {
+			fmt.Fprintf(os.Stderr, "proxy: reading the request-log figures panicked: %v\n", p)
+			os.Exit(2)
+		}
+		res.InputTokens, res.OutputTokens, res.TokensPerSecond = -1, -1, -1
+		res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = -1, -1, -1, -1
+	})
+}
+
+func readFiguresOnce(res *Result, u *wiremap.Usage, tail []byte) {
+	if figuresPanicHook != nil {
+		figuresPanicHook()
+	}
+	if u != nil {
+		f := u.Read(tail)
+		res.InputTokens, res.OutputTokens, res.TokensPerSecond = f.TokensIn, f.TokensOut, f.DecodeTPS
+		res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = f.TokensReused, f.PrefillMS, f.DecodeMS, f.PrefillTPS
+		return
+	}
+	res.InputTokens, res.OutputTokens, res.TokensPerSecond = extractUsage(tail)
+	res.CachedTokens, res.PromptMS, res.PredictedMS, res.PromptPerSecond = extractTimings(tail)
+}
+
+// inTestBinary: running under go test (its flags are registered). A var so
+// the test of the live path can turn it off.
+var inTestBinary = func() bool { return flag.Lookup("test.v") != nil }
 
 // statusWriter records the status code and passes Flush and Unwrap through
 // (the reverse proxy flushes through http.ResponseController).
@@ -381,9 +516,27 @@ type statusWriter struct {
 	http.ResponseWriter
 	status      int
 	writeFailed bool // a write to the client failed: it is gone
+	// closeAfter: the request's body is passed through, so its connection
+	// is never reused (MarkPassThrough set Connection: close before
+	// anything could write). Set again on the final answer:
+	// httputil.ReverseProxy clears the whole response header map after
+	// passing on an upstream 1xx (Got1xxResponse), "100 Continue" included.
+	closeAfter bool
+}
+
+// final sets Connection: close for the final answer, before its header is
+// written, when the request's body is passed through and nothing has been
+// written yet.
+func (s *statusWriter) final() {
+	if s.closeAfter && s.status == 0 {
+		s.Header().Set("Connection", "close")
+	}
 }
 
 func (s *statusWriter) WriteHeader(code int) {
+	if code >= 200 {
+		s.final()
+	}
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}
@@ -392,6 +545,7 @@ func (s *statusWriter) WriteHeader(code int) {
 
 func (s *statusWriter) Write(p []byte) (int, error) {
 	if s.status == 0 {
+		s.final()
 		s.status = http.StatusOK
 	}
 	n, err := s.ResponseWriter.Write(p)
@@ -403,6 +557,7 @@ func (s *statusWriter) Write(p []byte) (int, error) {
 
 func (s *statusWriter) Flush() {
 	if s.status == 0 {
+		s.final()
 		s.status = http.StatusOK
 	}
 	http.NewResponseController(s.ResponseWriter).Flush()
@@ -449,6 +604,7 @@ type watchBody struct {
 	cutSent bool
 
 	gotFirst bool
+	scan     tokenScan // looks for the first token of an event stream
 	timer    *time.Timer
 	stalled  atomic.Bool
 	pending  []byte
@@ -491,6 +647,9 @@ func (b *watchBody) Read(p []byte) (int, error) {
 			b.watchLive(p[:n])
 		}
 	}
+	if err != nil {
+		b.endScan()
+	}
 	if b.stalled.Load() && n == 0 {
 		return b.emitStall(p)
 	}
@@ -523,21 +682,22 @@ func (b *watchBody) emitCut(p []byte) (int, error) {
 	return n, nil
 }
 
-// watchLive notes a read in b.live: the first byte, and for an event stream
-// the data events and the prompt figures. Progress events (prompt_progress,
-// sent while the prompt is read) are neither tokens nor the first token.
+// watchLive notes a read in b.live: the first token (firsttoken.go), and
+// for an event stream the data events and the prompt figures. Progress
+// events (prompt_progress, sent while the prompt is read) are not counted
+// as tokens.
 func (b *watchBody) watchLive(p []byte) {
 	if !b.sse {
 		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 		return
 	}
+	if !b.scan.done {
+		b.live.note(b.scan.feed(p))
+	}
 	events := int64(bytes.Count(p, dataPrefix))
 	progress := int64(0)
 	if bytes.Contains(p, progressKey) {
 		progress = int64(bytes.Count(p, progressKey))
-	}
-	if events > progress || events == 0 && progress == 0 {
-		b.live.firstNS.CompareAndSwap(0, time.Now().UnixNano())
 	}
 	if events > progress {
 		b.live.chunks.Add(events - progress)
@@ -561,7 +721,17 @@ func (b *watchBody) Close() error {
 	if b.timer != nil {
 		b.timer.Stop()
 	}
+	b.endScan()
 	return b.rc.Close()
+}
+
+// endScan ends the first-token scan of an event stream once the stream
+// has ended (or is closed), for a last line or event with no end and the
+// stand-in of a stream of no recognised shape.
+func (b *watchBody) endScan() {
+	if b.sse && b.live != nil && !b.scan.done {
+		b.live.note(b.scan.finish())
+	}
 }
 
 // WriteError writes an OpenAI-format JSON error:
@@ -591,12 +761,12 @@ func WriteError(w http.ResponseWriter, status int, message, typ, reason string, 
 // JSON strings are escaped (\"usage\") and so never match.
 func extractUsage(tail []byte) (in, out int, tps float64) {
 	in, out, tps = -1, -1, -1
-	u := lastObject(tail, `"usage"`)
+	u := wiremap.LastObject(tail, "usage")
 	if u != nil {
 		in = firstInt(u, "prompt_tokens", "input_tokens")
 		out = firstInt(u, "completion_tokens", "output_tokens")
 	}
-	if t := lastObject(tail, `"timings"`); t != nil {
+	if t := wiremap.LastObject(tail, "timings"); t != nil {
 		if v, ok := num(t["predicted_per_second"]); ok {
 			tps = v
 		}
@@ -622,7 +792,7 @@ var dataPrefix = []byte("data: {")
 // the prefill rate; -1 for each that is absent.
 func extractTimings(tail []byte) (cached int, promptMS, predictedMS, promptTPS float64) {
 	cached, promptMS, predictedMS, promptTPS = -1, -1, -1, -1
-	t := lastObject(tail, `"timings"`)
+	t := wiremap.LastObject(tail, "timings")
 	if t == nil {
 		return
 	}
@@ -651,32 +821,4 @@ func firstInt(m map[string]any, keys ...string) int {
 		}
 	}
 	return -1
-}
-
-// lastObject decodes the JSON object that follows the last occurrence of
-// key (and a colon) that is followed by a complete object.
-func lastObject(tail []byte, key string) map[string]any {
-	end := len(tail)
-	for end > 0 {
-		i := bytes.LastIndex(tail[:end], []byte(key))
-		if i < 0 {
-			return nil
-		}
-		end = i
-		rest := bytes.TrimLeft(tail[i+len(key):], " \t\r\n")
-		if len(rest) == 0 || rest[0] != ':' {
-			continue
-		}
-		rest = bytes.TrimLeft(rest[1:], " \t\r\n")
-		if len(rest) == 0 || rest[0] != '{' {
-			continue
-		}
-		var m map[string]any
-		if err := json.NewDecoder(bytes.NewReader(rest)).Decode(&m); err == nil {
-			return m
-		} else if errors.Is(err, io.EOF) {
-			continue
-		}
-	}
-	return nil
 }

@@ -71,3 +71,21 @@ func (h *bytesHost) FileSize(rel string) (int64, bool) {
 	}
 	return h.fakeHost.FileSize(rel)
 }
+
+// files.stat, R3's file builtin beside catalogFile's callers (files.path,
+// role(files=), a {file:} placeholder: TestCatalogPathErrorNamesItsBuiltin),
+// names itself in its own errors, never files.path; a file the catalog
+// lacks is None, not an error.
+func TestFilesStatErrorNamesItsBuiltin(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`files.stat("a{b}")`, `files.stat: bad file name "a{b}"`},
+		{`files.stat("")`, `files.stat: bad file name ""`},
+	} {
+		_, err := runScript(t, newHost(), "def plan(req, fleet):\n    "+c.body+"\n")
+		if se, ok := err.(*Error); !ok || se.Kind != KindInvalid || !strings.Contains(se.Msg, c.want) || strings.Contains(se.Msg, "files.path:") {
+			t.Errorf("%s: got %v, want %q", c.body, err, c.want)
+		}
+	}
+	_, err := runScript(t, newHost(), "def plan(req, fleet):\n    if files.stat(\"models/none\") != None:\n        fail(\"not None\")\n    fail(\"ok\")\n")
+	wantErr(t, err, KindFail, "ok")
+}

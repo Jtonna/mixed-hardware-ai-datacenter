@@ -387,7 +387,8 @@ func (c *schedCore) trackPeaks() {
 // below need + fill reserve (reservedShares).
 func (c *schedCore) endPeakCycle(in *inst) {
 	if in.script != nil {
-		return // script.go keeps its peaks apart (scriptPeaks); no learned need
+		c.endScriptCycle(in) // measure.go: the peaks go into the script's measurements
+		return               // no learned need
 	}
 	c.releaseFloor(in)
 	if !c.reserveOn() || in.readyAt.IsZero() || len(in.cyclePeak) == 0 {

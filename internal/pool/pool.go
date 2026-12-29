@@ -283,6 +283,12 @@ type agent struct {
 type Pool struct {
 	o   Options
 	log *slog.Logger
+	// logErrs: when each launch log file's ERROR was last logged
+	// (writeLaunchLog, logErrDue).
+	logErrs struct {
+		mu sync.Mutex
+		at map[string]time.Time
+	}
 
 	mu     sync.Mutex
 	agents map[string]*agent

@@ -68,7 +68,8 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
                                 request is in flight; never another instance
   swap     --profiles a,b --record F [--apply] [--accept-static-needs a,...]
            P -> P--llama (stage test), P--script -> P; refuses a twin with
-           static needs on a shared-memory node unless named (see README)
+           static needs on a shared-memory node unless named, and any split
+           twin while the fill reserve is on (see README)
   unswap   --profiles a,b [--apply]              the way back
   help     this text
 

@@ -329,3 +329,71 @@ func TestTheEngineBuildRouteMatchesOneBuild(t *testing.T) {
 		}
 	}
 }
+
+// S2: split.star has no code that follows observed peaks, so a split twin
+// is not swapped while the fill reserve is on, on the cluster or in
+// engine_settings.llama, whatever the nodes' memory, and no flag lifts
+// that. With the reserve off it swaps as before; a single.star twin, which
+// follows the peaks, swaps with it on.
+func TestSwapRefusesASplitTwinWhileTheFillReserveIsOn(t *testing.T) {
+	const says = "split.star does not follow observed peaks"
+	for _, c := range []struct {
+		name    string
+		profile string
+		cluster any
+		engine  map[string]any
+		shared  bool
+		accept  bool
+		says    string // "": swapped
+	}{
+		{"the reserve on", "beta", 8, nil, false, false, says},
+		{"the reserve on, static needs accepted", "beta", 8, nil, true, true, says},
+		{"on in the engine settings only", "beta", 0, map[string]any{"fill_reserve_kib_per_token": 8}, false, true, says},
+		{"off in the engine settings, on for Go", "beta", 8, map[string]any{"fill_reserve_kib_per_token": 0}, false, true, says},
+		{"an engine value that is no number", "beta", 0, map[string]any{"fill_reserve_kib_per_token": "0"}, false, true, "is not a whole number"},
+		{"the reserve off", "beta", 0, nil, false, false, ""},
+		{"the reserve off, shared memory, accepted", "beta", 0, nil, true, true, ""},
+		{"the reserve off, shared memory, not accepted", "beta", 0, nil, true, false, "static needs"},
+		{"a single.star twin, the reserve on", "alpha", 8, nil, false, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := splitFleet(t)
+			for _, r := range list(obj(f.plans["beta"]["memory"])["nodes"]) {
+				obj(r)["shared"] = c.shared
+			}
+			f.settings["fill_reserve_kib_per_token"] = c.cluster
+			args := []string{"make", "--api", url, "--profiles", c.profile, "--build", "b1", "--apply"}
+			if c.profile == "beta" {
+				args = append(args, "--n-layer", "beta=64")
+			}
+			if code, _, errs := tool(t, args...); code != 0 {
+				t.Fatal(errs)
+			}
+			if c.engine != nil {
+				f.engineSettings = map[string]map[string]any{"llama": c.engine}
+			}
+			rec := filepath.Join(t.TempDir(), "r.jsonl")
+			r := Record{Format: recordFormat, Profile: c.profile, Pass: true, ProfileSHA256: bodyHash(f.profiles[c.profile]), TwinSHA256: bodyHash(f.profiles[c.profile+TwinSuffix])}
+			if err := appendRecord(rec, &r); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"swap", "--api", url, "--profiles", c.profile, "--record", rec, "--apply"}
+			if c.accept {
+				args = append(args, "--accept-static-needs", c.profile)
+			}
+			code, _, errs := tool(t, args...)
+			swapped := f.profiles[c.profile+LlamaSuffix] != nil
+			if c.says == "" && (code != 0 || !swapped) || c.says != "" && (code != 1 || swapped || !strings.Contains(errs, c.says)) {
+				t.Fatalf("exit %d, swapped %v, want %q: %s", code, swapped, c.says, errs)
+			}
+			// the way back is never held back
+			if swapped {
+				f.settings["fill_reserve_kib_per_token"] = 8
+				f.plans[c.profile+LlamaSuffix], f.plans[c.profile] = f.plans[c.profile], f.plans[c.profile+TwinSuffix]
+				if code, _, errs := tool(t, "unswap", "--api", url, "--profiles", c.profile, "--apply"); code != 0 {
+					t.Fatalf("unswap: exit %d %s", code, errs)
+				}
+			}
+		})
+	}
+}

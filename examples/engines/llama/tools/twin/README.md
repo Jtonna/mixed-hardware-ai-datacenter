@@ -165,6 +165,15 @@ raises one, or a setting or the build changes.
   profile: the flag takes names (`--accept-static-needs alpha,beta`), never
   the whole batch. The script is parsed: a `load` of `learned_need` in a
   comment does not count.
+- `swap` refuses every split twin while the fill reserve is on
+  (`fill_reserve_kib_per_token` above 0, as `engine_settings.llama` lays it
+  over the cluster settings, or in the cluster settings themselves, which
+  Go reads). Go then raises each node's reservation to the peaks it
+  observed, and `split.star` has no code for that: the twin would keep its
+  copied `device_mib_N`, on shared and dedicated memory alike, and the
+  plans would still compare equal until a peak moved Go's. No flag lifts
+  this, `--accept-static-needs` included. It holds until `split.star` has
+  the peak code; until then such a profile stays `kind: llama`.
 - `device_mib` and the buffers are a snapshot of the build's projection,
   and of the mark a disagreeing log left on it, so they hold for that
   build's programs only. `make` records the build and its programs'
@@ -235,7 +244,7 @@ Go plan that starts.
 
 Every one of the 70 profiles has a role on a shared-memory node. The swap
 therefore needs the library's learned needs (R5) or the profile named in
-`--accept-static-needs`.
+`--accept-static-needs`, and for a split the fill reserve off as well.
 
 ## The proof
 

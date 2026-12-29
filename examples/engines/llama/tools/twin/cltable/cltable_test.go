@@ -178,9 +178,11 @@ func TestWriteRefusals(t *testing.T) {
 }
 
 // split.star loads no learned-need, peak or host-memory code, so its table
-// is the 7 settings it reads and Write takes it as it is. (Its twin keeps
-// its copied figures where Go follows its loads and peaks: swap's static
-// needs gate, README.)
+// is the 7 settings it reads and Write takes it as it is. That the table is
+// complete says nothing about peaks: a split twin keeps its copied figures
+// where Go, with the fill reserve on, raises its own to an observed peak.
+// No check here sees that; swap refuses every split twin while the reserve
+// is on (TestSwapRefusesASplitTwinWhileTheFillReserveIsOn).
 func TestSplitTableIsWhatSplitReads(t *testing.T) {
 	s := goSettings(t, live)
 	exp := mustExpect(t, profiles.Split, s)

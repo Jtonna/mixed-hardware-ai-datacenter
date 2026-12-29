@@ -159,10 +159,20 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 			return nil, err
 		}
 	}
-	ex, err := c.Export(ctx)
-	if err != nil {
-		return nil, err
+	var cfg *Config // a swap also reads the settings, of the same revision
+	if undo {
+		ex, err := c.Export(ctx)
+		if err != nil {
+			return nil, err
+		}
+		cfg = &Config{Export: ex}
+	} else {
+		var err error
+		if cfg, err = c.ConfigNow(ctx); err != nil {
+			return nil, err
+		}
 	}
+	ex := cfg.Export
 	out := &SwapOut{Revision: ex.Revision}
 	next := cloneProfiles(ex.Profiles)
 	refusedAny := false
@@ -175,6 +185,9 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		} else {
 			err = swapOne(ex, next, n, recs)
 			if err == nil {
+				err = splitPeaksGate(cfg, n)
+			}
+			if err == nil {
 				err = staticNeedsGate(ctx, c, ex, n, slices.Contains(acceptStatic, n), &r)
 			}
 			r.Action = "swap"
@@ -185,6 +198,7 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		out.Profiles = append(out.Profiles, r)
 	}
 	if !refusedAny {
+		var err error
 		refusedAny, err = recheck(ctx, c, ex.Revision, names, undo, out)
 		if err != nil {
 			return nil, err
@@ -271,6 +285,45 @@ func planFields(pc PlanCompare) string {
 		f = append(f, fmt.Sprintf("%s %v vs %v", d.Field, d.Go, d.Twin))
 	}
 	return strings.Join(f, "; ")
+}
+
+// fillReserveKey is the setting that makes Go raise a reservation to the
+// peaks observed on its nodes (reserve.go reserveOn), when above 0.
+const fillReserveKey = "fill_reserve_kib_per_token"
+
+// splitPeaksGate refuses the swap of n when its twin is a split and the
+// fill reserve is on. Go then raises each node's reservation to an observed
+// peak; split.star has no code for that, so the twin would keep its copied
+// figures. No flag lifts it (--accept-static-needs is about another gap):
+// it goes when split.star follows peaks as single.star does. The reserve
+// is on when the setting in effect for a script (engine_settings.llama
+// over the cluster's) is above 0, and also when the cluster's own is: Go
+// reads that one and no engine setting.
+func splitPeaksGate(cfg *Config, n string) error {
+	opts := obj(cfg.Profiles[n+TwinSuffix]["options"])
+	weights, _ := twinWeights(opts)
+	if _, node1 := opts["node_1"]; !node1 && len(weights) == 0 {
+		return nil
+	}
+	for _, x := range []struct {
+		where string
+		m     map[string]any
+		must  bool
+	}{{"the cluster settings", cfg.Settings, true}, {"engine_settings.llama", cfg.EngineSettings, false}} {
+		v, ok := x.m[fillReserveKey]
+		if !ok && !x.must {
+			continue
+		}
+		kib, whole := num(v)
+		if !whole {
+			return fmt.Errorf("%s in %s is not a whole number (%v): cannot tell whether the split twin %s%s would keep up with Go's reservations", fillReserveKey, x.where, v, n, TwinSuffix)
+		}
+		if kib > 0 {
+			return fmt.Errorf("%s%s is a split twin and the fill reserve is on (%s %d in %s): Go raises each node's reservation to its observed peaks, and split.star does not follow observed peaks, so the twin would reserve too little after one; no flag lifts this, keep %s on kind llama until split.star has the peak code",
+				n, TwinSuffix, fillReserveKey, kib, x.where, n)
+		}
+	}
+	return nil
 }
 
 // staticNeedsGate refuses the swap of n when its twin has a role on a

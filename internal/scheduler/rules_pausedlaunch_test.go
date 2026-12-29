@@ -86,3 +86,15 @@ func TestReadingDevicesLaunchRefusalPlansAgain(t *testing.T) {
 	h.healthy("m")
 	h.granted(w)
 }
+
+// A refusal word the scheduler does not know is still a failed load (502,
+// backoff): only paused and reading_devices are planned again.
+func TestUnknownLaunchRefusalStillFailsTheLoad(t *testing.T) {
+	h := agentsHarness(t)
+	w := h.request("m")
+	h.launched(WorkerResult{Node: "a", Reason: "some_new_word", Message: "a word from a newer agent"})
+	h.failed(w, 502, ReasonLoadFailed)
+	if _, on := h.c.backoffActive("m"); !on {
+		t.Fatal("the profile was not backed off")
+	}
+}

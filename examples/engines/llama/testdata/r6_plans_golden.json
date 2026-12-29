@@ -10,6 +10,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -55,7 +56,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -69,6 +108,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -111,7 +151,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -125,6 +203,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -170,7 +249,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c262144/966aebb1b28d1c43",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -184,6 +301,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -226,7 +344,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c262144/8ed2d3219c092dbb",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -240,6 +396,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -285,7 +442,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/a57e5316c7c3aec5",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--checkpoint-near-min-step\",\"32\",\"--ctx-checkpoints-device\",\"2\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -299,6 +494,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -345,7 +541,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/3b7ae2507dd1abae",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--checkpoint-near-min-step\",\"32\",\"--ctx-checkpoints-device\",\"2\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -359,6 +593,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -408,7 +643,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/4fe6f5027158167a",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"-md\",\"draft.gguf\",\"--draft-max\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -422,6 +695,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -468,7 +742,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/f89b8d62b2b86d56",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"-md\",\"draft.gguf\",\"--draft-max\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -482,6 +794,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -529,7 +842,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/945acb02234cebc4",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--fit-target\",\"512\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -543,6 +894,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -587,7 +939,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/c68c6f59d9bee334",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--fit-target\",\"512\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -601,6 +991,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -648,7 +1039,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/59b4a3c93a167fc5",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram\",\"512\",\"--ctx-checkpoints\",\"8\",\"--top-p\",\"0.9\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -662,6 +1091,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -706,7 +1136,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/46858889bbe8f2b3",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram\",\"512\",\"--ctx-checkpoints\",\"8\",\"--top-p\",\"0.9\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -720,6 +1188,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -765,7 +1234,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/743a728011b53cd3",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram=0\",\"--ctx_checkpoints\",\"3\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -779,6 +1286,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -821,7 +1329,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/328c5a0aef83c9f2",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram=0\",\"--ctx_checkpoints\",\"3\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -835,6 +1381,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -880,7 +1427,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/c6a773618a0312b8",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"-cram\",\"0\",\"-ctxcp\",\"2\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -894,6 +1479,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -936,7 +1522,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/97585f3887ebe1ee",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"-cram\",\"0\",\"-ctxcp\",\"2\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -950,6 +1574,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -995,7 +1620,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/a01e680a09f3997c",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--swa-checkpoints\",\"4\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1009,6 +1672,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1051,7 +1715,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/65a64b33154c0757",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--swa-checkpoints\",\"4\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1065,6 +1767,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1112,7 +1815,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/fec34d3f126e4f28",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--mmproj\",\"mmproj.gguf\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1126,6 +1867,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1170,7 +1912,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/e67a860397d3b200",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--mmproj\",\"mmproj.gguf\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1184,6 +1964,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1231,7 +2012,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/64d9ed73a42a2ef2",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--no-mmap\",\"--mlock\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1245,6 +2064,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1289,7 +2109,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/bcd4b78c2add28fa",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--no-mmap\",\"--mlock\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1303,6 +2161,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1360,7 +2219,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/5ab6ee8ed2072b7a",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[\"--temp\",\"0.7\",\"--top-k\",\"40\",\"--jinja\",\"--metrics\",\"--chat-template-file\",\"/t/template.jinja\",\"--reasoning-format\",\"none\",\"-a\",\"alias-x\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1374,6 +2271,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1428,7 +2326,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/c7ee7f4aa70ca766",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[\"--temp\",\"0.7\",\"--top-k\",\"40\",\"--jinja\",\"--metrics\",\"--chat-template-file\",\"/t/template.jinja\",\"--reasoning-format\",\"none\",\"-a\",\"alias-x\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1442,6 +2378,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1487,7 +2424,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c2048/1a7998d6b8edc827",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1501,6 +2476,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1543,7 +2519,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c2048/0646ca336d04c505",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1557,6 +2571,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1602,7 +2617,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1616,6 +2669,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1658,7 +2712,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1672,6 +2764,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1717,7 +2810,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1731,6 +2862,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1773,7 +2905,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1787,6 +2957,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1838,7 +3009,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/50965028b45434cd",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1852,6 +3061,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1900,7 +3110,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/c6a3fade82fd2f5b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1914,6 +3162,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -1959,7 +3208,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -1973,6 +3260,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2015,7 +3303,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2029,6 +3355,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2074,7 +3401,45 @@
    "ready_timeout_s": 435,
    "files": [
     "gemma-3-12b-it-Q4_K_M.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/gemma-3-12b-it-Q4_K_M.gguf/c8192/1361c7e5034a60e7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2088,6 +3453,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2130,7 +3496,45 @@
    "ready_timeout_s": 435,
    "files": [
     "gemma-3-12b-it-Q4_K_M.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/gemma-3-12b-it-Q4_K_M.gguf/c8192/1c5e1c75e081df71",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2144,6 +3548,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2195,7 +3600,45 @@
    "ready_timeout_s": 435,
    "files": [
     "gemma-3-12b-it-Q4_K_M.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/gemma-3-12b-it-Q4_K_M.gguf/c32768/79e939fd77f8dabb",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2209,6 +3652,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2257,7 +3701,45 @@
    "ready_timeout_s": 435,
    "files": [
     "gemma-3-12b-it-Q4_K_M.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/gemma-3-12b-it-Q4_K_M.gguf/c32768/34e2c099cbc9fa3b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2271,6 +3753,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2316,7 +3799,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2330,6 +3851,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2372,7 +3894,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2386,6 +3946,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2431,7 +3992,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2445,6 +4044,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2487,7 +4087,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2501,6 +4139,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2546,7 +4185,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/5ecef5437d922233",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2560,6 +4237,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2602,7 +4280,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/2a12da8600227b8b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2616,6 +4332,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2661,7 +4378,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a606e33bb3f313a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2675,6 +4430,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2717,7 +4473,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/fd7e0b0903ed1211",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2731,6 +4525,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2776,7 +4571,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/5ecef5437d922233",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2790,6 +4623,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2832,7 +4666,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/2a12da8600227b8b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2846,6 +4718,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2897,7 +4770,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/34be47439cadec47",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":4},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":4,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2911,6 +4822,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -2959,7 +4871,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/e0f698bc1f533651",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":4},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":4,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -2973,6 +4923,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3018,7 +4969,45 @@
    "ready_timeout_s": 435,
    "files": [
     "Qwen3-4B-Q4_K_M.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/Qwen3-4B-Q4_K_M.gguf/c16384/4bab37d3789e54bd",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3032,6 +5021,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3074,7 +5064,45 @@
    "ready_timeout_s": 435,
    "files": [
     "Qwen3-4B-Q4_K_M.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/Qwen3-4B-Q4_K_M.gguf/c16384/21b63c28a4744381",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3088,6 +5116,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3133,7 +5162,45 @@
    "ready_timeout_s": 435,
    "files": [
     "family/sub/model-Q8_0.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/model-Q8_0.gguf/c4096/a271414e8ef196d7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3147,6 +5214,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3189,7 +5257,45 @@
    "ready_timeout_s": 435,
    "files": [
     "family/sub/model-Q8_0.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/model-Q8_0.gguf/c4096/9d7c53c8f74efa91",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3203,6 +5309,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3248,7 +5355,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/5ecef5437d922233",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2048,\"count_host_memory\":false,\"ctx_checkpoints\":32,\"node_host_cache_ram_mib\":0},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3262,6 +5407,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3304,7 +5450,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/2a12da8600227b8b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":3048,\"count_host_memory\":false,\"ctx_checkpoints\":35,\"node_host_cache_ram_mib\":256},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3318,6 +5502,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3370,7 +5555,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c131072/fec2362c11c46cc8",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3384,6 +5607,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3431,7 +5655,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c131072/d02542ca33ecc935",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3445,6 +5707,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3495,7 +5758,45 @@
    "ready_timeout_s": 435,
    "files": [
     "target.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/target.gguf/c8192/2e0e9cb7386c526b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"-hfd\",\"example-org/draft-GGUF\",\"--spec-draft-n-max\",\"4\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3509,6 +5810,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3554,7 +5856,45 @@
    "ready_timeout_s": 435,
    "files": [
     "target.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/target.gguf/c8192/4df08b0bdf777848",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"-hfd\",\"example-org/draft-GGUF\",\"--spec-draft-n-max\",\"4\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3568,6 +5908,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3636,7 +5977,45 @@
    "ready_timeout_s": 435,
    "files": [
     "target.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/target.gguf/c32768/9b8c7b2b2143010d",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"-md\",\"draft.gguf\",\"-ngld\",\"99\",\"-cd\",\"8192\",\"-devd\",\"CUDA0\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-draft-n-max\",\"16\",\"--spec-draft-n-min\",\"1\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3650,6 +6029,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3713,7 +6093,45 @@
    "ready_timeout_s": 435,
    "files": [
     "target.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/target.gguf/c32768/b3881dabc4184a08",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"-md\",\"draft.gguf\",\"-ngld\",\"99\",\"-cd\",\"8192\",\"-devd\",\"CUDA0\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-draft-n-max\",\"16\",\"--spec-draft-n-min\",\"1\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3727,6 +6145,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3787,7 +6206,45 @@
    "ready_timeout_s": 435,
    "files": [
     "target.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/target.gguf/c32768/e6f8384907c2a957",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--spec-draft-model\",\"draft.gguf\",\"--spec-draft-ngl\",\"999\",\"--spec-draft-device\",\"RPC0\",\"--spec-draft-n-max\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3801,6 +6258,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3856,7 +6314,45 @@
    "ready_timeout_s": 435,
    "files": [
     "target.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/target.gguf/c32768/e07c08398553ac10",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--spec-draft-model\",\"draft.gguf\",\"--spec-draft-ngl\",\"999\",\"--spec-draft-device\",\"RPC0\",\"--spec-draft-n-max\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3870,6 +6366,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3916,7 +6413,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/63c56e353b7c9502",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--checkpoint-near-min-step\",\"16\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3930,6 +6465,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -3973,7 +6509,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/8fbac88595ab0c96",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--checkpoint-near-min-step\",\"16\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -3987,6 +6561,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4035,7 +6610,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/d8bdbc7b3482cb60",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram\",\"-1\",\"--top-k\",\"5\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4049,6 +6662,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4092,7 +6706,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/12a1b5b33bbd6b03",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram\",\"-1\",\"--top-k\",\"5\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4106,6 +6758,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4154,7 +6807,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/c5f03df23db9da0e",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram\",\"+64\",\"--min-p\",\"0.05\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4168,6 +6859,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4211,7 +6903,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/65a24707fd7b9abd",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--cache-ram\",\"+64\",\"--min-p\",\"0.05\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4225,6 +6955,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4271,7 +7002,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/5b91a1ba9759de73",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--swa_checkpoints\",\"6\",\"--ctx-checkpoints-device\",\"3\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4285,6 +7054,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4328,7 +7098,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/6040484ff95f6d08",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--swa_checkpoints\",\"6\",\"--ctx-checkpoints-device\",\"3\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4342,6 +7150,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4390,7 +7199,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/33fc54fd5903b0b7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"-fitc\",\"4096\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4404,6 +7251,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4447,7 +7295,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/3731729ec43af88e",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"-fitc\",\"4096\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4461,6 +7347,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4509,7 +7396,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/a4e4948aa12e8409",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--lora\",\"adapter.gguf\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4523,6 +7448,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4566,7 +7492,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/111bdc1a2e39d866",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--lora\",\"adapter.gguf\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4580,6 +7544,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4630,7 +7595,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/b1687882f09ce8ed",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--ctx-checkpoints\",\"8\",\"--cache-ram\",\"64\",\"-t\",\"4\",\"--ctx-checkpoints\",\"9\",\"--checkpoint-near-min-step\",\"16\",\"--checkpoint-near-min-step\",\"32\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4644,6 +7647,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4691,7 +7695,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/a03f7dc650d6a54b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--ctx-checkpoints\",\"8\",\"--cache-ram\",\"64\",\"-t\",\"4\",\"--ctx-checkpoints\",\"9\",\"--checkpoint-near-min-step\",\"16\",\"--checkpoint-near-min-step\",\"32\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4705,6 +7747,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4763,7 +7806,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/a63bf4add906f9c0",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"-ub\",\"1024\",\"-b\",\"2048\",\"--no-mmap\",\"-ctxcp\",\"0\",\"--jinja\"],\"parallel\":2},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":2,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4777,6 +7858,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4830,7 +7912,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c8192/3adcac46a363e5ba",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"-ub\",\"1024\",\"-b\",\"2048\",\"--no-mmap\",\"-ctxcp\",\"0\",\"--jinja\"],\"parallel\":2},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":2,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4844,6 +7964,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4892,7 +8013,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/c26fa01606da9c29",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--override-kv\",\"qwen3.context_length=int:65536\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4906,6 +8065,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -4949,7 +8109,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/b2fd7e99cb02c16c",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--override-kv\",\"qwen3.context_length=int:65536\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -4963,6 +8161,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5019,7 +8218,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/4acf561fff83314d",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--alias\",\"x\",\"--metrics\",\"--slots\",\"--timeout\",\"600\",\"--log-file\",\"/tmp/l\",\"--threads\",\"6\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5033,6 +8270,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5084,7 +8322,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/b8f0dea778bba932",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--alias\",\"x\",\"--metrics\",\"--slots\",\"--timeout\",\"600\",\"--log-file\",\"/tmp/l\",\"--threads\",\"6\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5098,6 +8374,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5148,7 +8425,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/0cebb5357c13e8ff",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\": false}\",\"--temp\",\"0.6\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5162,6 +8477,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5207,7 +8523,45 @@
    "ready_timeout_s": 435,
    "files": [
     "m.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/m.gguf/c4096/cc816bf400001da6",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\": false}\",\"--temp\",\"0.6\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5221,6 +8575,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5269,7 +8624,45 @@
    "ready_timeout_s": 435,
    "files": [
     "f16.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/f16.gguf/c2048/7189228cd6543392",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5283,6 +8676,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5326,7 +8720,45 @@
    "ready_timeout_s": 435,
    "files": [
     "f16.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/f16.gguf/c2048/5fc99a3746a90b0b",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5340,6 +8772,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5392,7 +8825,45 @@
    "ready_timeout_s": 435,
    "files": [
     "big.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/big.gguf/c65536/058f4afc7fc3e592",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5406,6 +8877,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5453,7 +8925,45 @@
    "ready_timeout_s": 435,
    "files": [
     "big.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/big.gguf/c65536/e672a00cbce98863",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5467,6 +8977,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5533,7 +9044,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c131072/387ac94e216aae8f",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5547,6 +9096,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5608,7 +9158,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c131072/2d6ea59a5dcd7b66",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5622,6 +9210,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5682,7 +9271,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c65536/fbd5cff6ae9ffe63",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--spec-type\",\"draft-mtp\",\"-ctxcp\",\"8\",\"--spec-draft-n-max\",\"2\",\"--cache-ram\",\"0\",\"-ctkd\",\"q8_0\",\"--checkpoint-near-min-step\",\"16\",\"-ctvd\",\"q8_0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5696,6 +9323,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5753,7 +9381,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c65536/a05bf3965421b61c",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--spec-type\",\"draft-mtp\",\"-ctxcp\",\"8\",\"--spec-draft-n-max\",\"2\",\"--cache-ram\",\"0\",\"-ctkd\",\"q8_0\",\"--checkpoint-near-min-step\",\"16\",\"-ctvd\",\"q8_0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5767,6 +9433,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5833,7 +9500,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c262144/54c6f289845881e7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5847,6 +9552,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5908,7 +9614,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c262144/47524bc0cbcba31c",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -5922,6 +9666,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -5988,7 +9733,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c65536/0bd88c596a71b949",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6002,6 +9785,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6063,7 +9847,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c65536/cf8241d8bf807a72",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6077,6 +9899,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6143,7 +9966,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c98304/27bbbae4b34ed0d7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6157,6 +10018,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6218,7 +10080,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c98304/2066acb00e3efcc2",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"enable_thinking\\\":false}\",\"--spec-type\",\"ngram-mod,draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\",\"--spec-ngram-mod-n-max\",\"16\",\"--spec-ngram-mod-n-min\",\"8\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6232,6 +10132,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6294,7 +10195,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c131072/d21d3cddbd5f746d",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"reasoning_effort\\\":\\\"high\\\"}\",\"--spec-type\",\"draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6308,6 +10247,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6365,7 +10305,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c131072/b8ef329581f2c96e",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--chat-template-kwargs\",\"{\\\"reasoning_effort\\\":\\\"high\\\"}\",\"--spec-type\",\"draft-mtp\",\"--spec-draft-n-max\",\"1\",\"-ctkd\",\"q8_0\",\"-ctvd\",\"q8_0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6379,6 +10357,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6439,7 +10418,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c32768/05675d13f9b60935",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--spec_type\",\"draft-mtp\",\"--spec_draft_n_max\",\"3\",\"--cache_type_k_draft\",\"q8_0\",\"--cache_type_v_draft\",\"q8_0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6453,6 +10470,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6508,7 +10526,45 @@
    "ready_timeout_s": 435,
    "files": [
     "mtp-model-00001-of-00002.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/mtp-model-00001-of-00002.gguf/c32768/f6a5cf193f507934",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--spec_type\",\"draft-mtp\",\"--spec_draft_n_max\",\"3\",\"--cache_type_k_draft\",\"q8_0\",\"--cache_type_v_draft\",\"q8_0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6522,6 +10578,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6574,7 +10631,45 @@
    "ready_timeout_s": 435,
    "files": [
     "dir/p3.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/p3.gguf/c4096/d18b75f424f6bcc2",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":3},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":3,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6588,6 +10683,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6635,7 +10731,45 @@
    "ready_timeout_s": 435,
    "files": [
     "dir/p3.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/p3.gguf/c4096/73cac7b0538c0215",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":3},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":3,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6649,6 +10783,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6695,7 +10830,45 @@
    "ready_timeout_s": 435,
    "files": [
     "plain.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/plain.gguf/c8192/a3ff7588c6a48d30",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6709,6 +10882,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6750,7 +10924,45 @@
    "ready_timeout_s": 435,
    "files": [
     "plain.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/plain.gguf/c8192/70c4a62cd0d5fe73",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6764,6 +10976,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6816,7 +11029,45 @@
    "ready_timeout_s": 435,
    "files": [
     "q4.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/q4.gguf/c2048/a3107ecb6fff1355",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":2},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":2,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6830,6 +11081,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6877,7 +11129,45 @@
    "ready_timeout_s": 435,
    "files": [
     "q4.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/q4.gguf/c2048/c96052060f82a9b8",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":2},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":2,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6891,6 +11181,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6937,7 +11228,45 @@
    "ready_timeout_s": 435,
    "files": [
     "big.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/big.gguf/c16384/9553789649f82b08",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -6951,6 +11280,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -6992,7 +11322,45 @@
    "ready_timeout_s": 435,
    "files": [
     "big.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/big.gguf/c16384/79647b129dd631c7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -7006,6 +11374,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -7052,7 +11421,45 @@
    "ready_timeout_s": 435,
    "files": [
     "big.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/big.gguf/c32768/75b6c6166a935e00",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -7066,6 +11473,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -7107,7 +11515,45 @@
    "ready_timeout_s": 435,
    "files": [
     "big.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/big.gguf/c32768/2b592248369e97a7",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -7121,6 +11567,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -7178,7 +11625,45 @@
    "ready_timeout_s": 435,
    "files": [
     "twin.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/twin.gguf/c65536/0274ab887da01e74",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":1024,\"count_host_memory\":false,\"ctx_checkpoints\":4,\"node_host_cache_ram_mib\":128},\"peaks\":false,\"prof\":{\"extra_args\":[\"--no-op-offload\",\"-ncmoe\",\"18\",\"-t\",\"6\",\"--ctx-checkpoints-device\",\"0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -7192,6 +11677,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -7246,7 +11732,45 @@
    "ready_timeout_s": 435,
    "files": [
     "twin.gguf"
-   ]
+   ],
+   "log_match": [
+    "buffer size",
+    "constructing llama_context",
+    "reserving \\.\\.\\.",
+    "reserve took",
+    "context checkpoint",
+    "llama_memory_recurrent: size"
+   ],
+   "measure_key": "llama/twin.gguf/c65536/e21f3db5628fc168",
+   "on_end": true,
+   "reduce_args": "{\"ckpt\":{\"cell_mib\":0.0,\"family\":\"\",\"unknown\":false},\"live\":{\"cl\":{\"cache_ram_mib\":2024,\"count_host_memory\":false,\"ctx_checkpoints\":7,\"node_host_cache_ram_mib\":384},\"peaks\":false,\"prof\":{\"extra_args\":[\"--no-op-offload\",\"-ncmoe\",\"18\",\"-t\",\"6\",\"--ctx-checkpoints-device\",\"0\"],\"parallel\":1},\"role\":\"host\",\"stated_mib\":6841},\"parallel\":1,\"placement\":{\"host\":\"node-a\",\"nodes\":[{\"buffers_mib\":0,\"device_mib\":0,\"endpoint\":\"\",\"node\":\"node-a\"}]}}",
+   "usage": {
+    "decode_ms": [
+     "/timings/predicted_ms"
+    ],
+    "decode_tps": [
+     "/timings/predicted_per_second"
+    ],
+    "prefill_ms": [
+     "/timings/prompt_ms"
+    ],
+    "prefill_tps": [
+     "/timings/prompt_per_second"
+    ],
+    "tokens_in": [
+     "/usage/prompt_tokens",
+     "/usage/input_tokens",
+     "/timings/prompt_n + /timings/cache_n"
+    ],
+    "tokens_out": [
+     "/usage/completion_tokens",
+     "/usage/output_tokens",
+     "/timings/predicted_n"
+    ],
+    "tokens_reused": [
+     "/timings/cache_n"
+    ]
+   }
   }
  },
  {
@@ -7260,6 +11784,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "llama-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -7318,6 +11843,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "rpc-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",
@@ -7338,6 +11864,7 @@
      "build": "b1",
      "runtime": "program",
      "program": "rpc-server",
+     "digest": "build:b1",
      "args": [
       "--host",
       "{bind}",

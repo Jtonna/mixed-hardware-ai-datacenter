@@ -103,6 +103,9 @@ type EngineNodeFacts struct {
 	// unknown.
 	MemAvailableMiB int64
 	Devices         []script.Device
+	// AwaitingFirstReport: the agent has registered and no heartbeat has
+	// come since, so the node's figures are unknown, not short (see #86).
+	AwaitingFirstReport bool
 }
 
 // EngineFactsView is implemented by a node view that has agent facts (the
@@ -406,14 +409,6 @@ func (c *schedCore) ourRAMOn(id core.NodeID) int64 {
 // memory node device and system memory are one pool and the sum must fit;
 // on a discrete GPU each must fit its own (an unknown system figure is left
 // to the agent's would_not_fit check). why says what is short.
-// nodeHasReported says whether node n's agent has sent a heartbeat since it
-// registered: the pool sets the device figures, the boot id and the
-// available system memory from heartbeats only, so none of them means none
-// has come.
-func nodeHasReported(n core.Node, facts EngineNodeFacts) bool {
-	return !n.FreeUnknown || n.BootID != "" || facts.MemAvailableMiB > 0
-}
-
 func scriptFits(n core.Node, need script.Need, dev, ram int64) (bool, string) {
 	if n.SharedMemory {
 		if t := need.DeviceMiB + need.RAMMiB; t > dev {
@@ -610,13 +605,13 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		if role.Runtime == agentproto.RuntimeContainer && !slices.Contains(facts.Capabilities, agentproto.CapContainerLaunch) {
 			return refuse(ReasonNotCapable, "the agent of node %s does not advertise %s, so it cannot run the container of engine %s", c.nodeName(id), agentproto.CapContainerLaunch, role.Engine)
 		}
+		if facts.AwaitingFirstReport {
+			// registered, first heartbeat not in yet: its figures are
+			// unknown, not short; plan again when they come (see #86)
+			return scriptCheck{wait: fmt.Sprintf("node %s has registered and has not reported its memory figures yet", c.nodeName(id))}
+		}
 		dev, ram := c.scriptRoom(id, n, facts, roomEmpty)
 		if ok, why := scriptFits(n, role.Needs, dev, ram); !ok {
-			if !nodeHasReported(n, facts) {
-				// registered, first heartbeat not in yet: its figures are
-				// unknown, not short; plan again when they come (see #86)
-				return scriptCheck{wait: fmt.Sprintf("node %s has registered and has not reported its memory figures yet", c.nodeName(id))}
-			}
 			e := err503(ReasonDoesNotFit, fmt.Sprintf("profile %s: role %s can never fit node %s, even with nothing of ours on it: %s", p.Name, role.Name, c.nodeName(id), why), 0)
 			e.RetryAfter = 0 // permanent, as any does-not-fit
 			e.NeedMiB, e.CapacityMiB = shortFigures(n, role.Needs, dev, ram)

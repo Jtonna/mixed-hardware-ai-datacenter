@@ -24,6 +24,8 @@ var Routes = []Route{
 	{"GET", "/api/engines/llama/{build}", "one llama build: the sha256 of its lib/llama.star, held against the tool's own copy"},
 	{"GET", "/api/models/{file}", "one model file: its size and time, which a model test is good for"},
 	{"GET", "/api/history", "the event history of a model test's load and unload"},
+	{"GET", "/api/nodes", "each node's platform (test, swap --model-test)"},
+	{"GET", "/api/about", "the scheduler's version: its commit, held against the tool's (test, swap --model-test)"},
 	{"GET", "/api/status", "status: instances (with their command line) and queue"},
 	{"POST", "/api/load", "load (load, test, and capture/ask --load; --apply only)"},
 	{"POST", "/api/unload", "unload (only what the tool loaded)"},
@@ -298,6 +300,25 @@ func (c *Client) Plan(ctx context.Context, profile string) (map[string]any, erro
 	var v map[string]any
 	err := c.Do(ctx, "POST", "/api/plan", nil, nil, map[string]any{"model": profile}, &v)
 	return v, err
+}
+
+// Platforms is each node's platform by node id (GET /api/nodes): the key of
+// the programs an engine build runs there.
+func (c *Client) Platforms(ctx context.Context) (map[string]string, error) {
+	var v struct {
+		Nodes []struct {
+			ID       string `json:"id"`
+			Platform string `json:"platform"`
+		} `json:"nodes"`
+	}
+	if err := c.Do(ctx, "GET", "/api/nodes", nil, nil, nil, &v); err != nil {
+		return nil, fmt.Errorf("the nodes' platforms: %w", err)
+	}
+	out := map[string]string{}
+	for _, n := range v.Nodes {
+		out[n.ID] = n.Platform
+	}
+	return out, nil
 }
 
 // Status is GET /api/status.

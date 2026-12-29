@@ -70,6 +70,8 @@ type SwapResult struct {
 	Action  string   `json:"action"` // swap, unswap, refused
 	Refused string   `json:"refused,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
+	// Warnings are what the operator should know before the import (--model-test).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // SwapOut is the swap or unswap subcommand's answer.
@@ -168,6 +170,9 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 		if len(acceptStatic) > 0 {
 			return nil, fmt.Errorf("--accept-static-needs does not go with --model-test: prove that profile with twin record")
 		}
+		if err := sameCommit(ctx, c); err != nil {
+			return nil, err
+		}
 		tests, err := readModelTests(modelTestFile)
 		if err != nil {
 			return nil, err
@@ -176,7 +181,11 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 		if err != nil {
 			return nil, err
 		}
-		mts = &modelTests{file: modelTestFile, tests: tests, eng: eng}
+		platforms, err := c.Platforms(ctx)
+		if err != nil {
+			return nil, err
+		}
+		mts = &modelTests{file: modelTestFile, tests: tests, eng: eng, platforms: platforms}
 	default:
 		if recordFile == "" {
 			return nil, fmt.Errorf("--record is required: a swap needs each profile's passing proof record (or --model-test: a passed model test of its model file)")
@@ -214,9 +223,15 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 				err = swapOne(ex, next, n, recs)
 			} else if err = swappable(ex, n); err == nil {
 				var mt *ModelTest
-				if mt, err = mts.covers(ctx, c, cfg, n); err == nil {
+				var node string
+				if mt, node, err = mts.covers(ctx, c, cfg, n); err == nil {
 					swapNames(ex, next, n)
-					r.Notes = append(r.Notes, fmt.Sprintf("model test of %s at %s: %s on llama build %s", mt.Twin, mt.At, mt.Model.File, mt.Build))
+					r.Notes = append(r.Notes, fmt.Sprintf("model test of %s at %s: %s on llama build %s, node %s, platform %s",
+						mt.Twin, mt.At, mt.Model.File, mt.Build, strings.Join(mt.Nodes, ", "), mt.Platform))
+					if !slices.Contains(mt.Nodes, node) {
+						r.Warnings = append(r.Warnings, fmt.Sprintf("%s runs on node %s, but its model was tested on node %s (the same platform, %s): its first load is the first on %s",
+							n, node, strings.Join(mt.Nodes, ", "), mt.Platform, node))
+					}
 				}
 				if rf := (refusal{}); err != nil && !errors.As(err, &rf) {
 					return nil, err

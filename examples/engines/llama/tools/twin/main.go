@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -70,12 +72,15 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            the live test of a model: load P--script, send one message, check
            the answer, unload, check the event history for a clean load on
            the planned node and a clean unload, and append the result to F;
+           however it ends, Ctrl-C included, it unloads or withdraws what it
+           loaded and checks that it is gone, or says what to unload by hand;
            refused before the load while the node is busy, or when a check
            that needs no load fails; never evicts
   swap     --profiles a,b --model-test F [--apply]
-           the swap below, on one passed test per model file and llama build
-           instead of each profile's proofs; every check that needs no load
-           is made for each profile, and no flag lifts one
+           the swap below, on one passed test per model file, llama build and
+           platform instead of each profile's proofs; every check that needs
+           no load is made for each profile, and no flag lifts one; a warning
+           names each profile planned on another node than the tested one
   swap     --profiles a,b --record F [--apply] [--accept-static-needs a,...]
            P -> P--llama (stage test), P--script -> P; refuses a twin with
            static needs on a shared-memory node unless named, and any split
@@ -197,7 +202,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		return fail(stderr, cmd, err)
 	}
 	names := splitList(profilesF)
-	ld := Loader{C: c, Wait: wait, Poll: 2 * time.Second}
+	ld := Loader{C: c, Wait: wait, Poll: pollEvery, Say: func(s string) { fmt.Fprintf(stderr, "twin %s: %s\n", cmd, s) }}
 	if load && !cm.apply {
 		return fail(stderr, cmd, errors.New("refused: --load loads and unloads a model: give --apply too"))
 	}
@@ -431,7 +436,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if !cm.apply {
 			return fail(stderr, cmd, errors.New("refused: test loads and unloads a model: give --apply"))
 		}
-		mt, err := RunModelTest(ctx, c, ld, testP, now)
+		// the first interrupt ends the test and cleans up; from then on
+		// an interrupt ends the tool as usual
+		tctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		context.AfterFunc(tctx, stop)
+		mt, err := RunModelTest(tctx, c, ld, testP, now)
 		if err != nil {
 			return fail(stderr, cmd, fmt.Errorf("%w (nothing recorded)", err))
 		}
@@ -446,7 +456,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			fmt.Fprintf(stderr, "twin test: %s did not pass, recorded in %s\n", mt.Twin, file)
 			return exitDiffers
 		}
-		fmt.Fprintf(stderr, "twin test: %s passed on %v, appended to %s; read the answer: %q\n", mt.Twin, mt.Nodes, file, mt.Answer.Content)
+		fmt.Fprintf(stderr, "twin test: %s passed on %v (platform %s), appended to %s; read the answer: %q\n", mt.Twin, mt.Nodes, mt.Platform, file, mt.Answer.Content)
 		return exitOK
 	case "load":
 		if profileF == "" || marker == "" {
@@ -506,6 +516,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		emit(stdout, res)
 		refused := 0
 		for _, p := range res.Profiles {
+			if modelTestF != "" && len(p.Notes) > 0 {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Notes[0]) // the test it is taken on
+			}
+			for _, w := range p.Warnings {
+				fmt.Fprintf(stderr, "  WARNING: %s\n", w)
+			}
 			if p.Action == "refused" {
 				refused++
 				fmt.Fprintf(stderr, "  %s refused: %s\n", p.Profile, p.Refused)

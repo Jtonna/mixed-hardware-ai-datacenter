@@ -37,6 +37,7 @@ type ModelTest struct {
 	Model         ModelFile         `json:"model"`
 	Build         string            `json:"build"`
 	Programs      map[string]string `json:"programs"` // the build's platform digests
+	Platform      string            `json:"platform"` // of the node it ran on: only that platform's programs ran
 	LibrarySHA256 string            `json:"library_sha256"`
 	// What was run.
 	Revision   int64           `json:"revision"`
@@ -240,7 +241,13 @@ func sameSet(a, b []string) bool {
 // judges the run. An error means the test did not run, or could not be
 // judged: nothing is recorded. The tool never evicts: a busy node or a
 // queue stops it before the load.
+//
+// From the load request on, every way out goes through leaveNothing
+// (cleanup.go), with a context an interrupt (ctx ending) does not end.
 func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now func() time.Time) (*ModelTest, error) {
+	if err := sameCommit(ctx, c); err != nil {
+		return nil, err
+	}
 	cfg, err := c.ConfigNow(ctx)
 	if err != nil {
 		return nil, err
@@ -282,16 +289,32 @@ func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now fu
 		ids, names = append(ids, str(obj(r)["node"])), append(names, str(obj(r)["node_name"]))
 	}
 
-	if err := ld.start(ctx, twin); err != nil {
+	platforms, err := c.Platforms(ctx)
+	if err != nil {
 		return nil, err
 	}
+	platform := platforms[ids[0]]
+	if platform == "" {
+		return nil, refuse("the platform of node %s is not known (GET /api/nodes): a model test counts for one platform", ids[0])
+	}
+	if _, err := loadGuard(ctx, c, twin); err != nil {
+		return nil, err
+	}
+	after := context.WithoutCancel(ctx) // an interrupt ends the test, not its clean-up
+	refused, loadErr := ld.send(ctx, twin)
+	if refused {
+		return nil, fmt.Errorf("the scheduler refused the load of %s, nothing was loaded: %w", twin, loadErr)
+	}
 	mt := &ModelTest{Format: modelTestFormat, Twin: twin, At: now().UTC().Format(time.RFC3339), Model: mf, Build: build, Programs: eng.Builds[build],
-		LibrarySHA256: toolLibrary(), Revision: cfg.Revision, TwinSHA256: bodyHash(body), Nodes: ids}
+		Platform: platform, LibrarySHA256: toolLibrary(), Revision: cfg.Revision, TwinSHA256: bodyHash(body), Nodes: ids}
 	why := func(f string, a ...any) { mt.Why = append(mt.Why, fmt.Sprintf(f, a...)) }
-	in, id, err := ld.waitReady(ctx, twin)
-	mt.Instance = id
-	if err != nil {
-		why("the load: %v", err)
+	var in map[string]any
+	id := ""
+	if loadErr == nil {
+		in, id, loadErr = ld.waitReady(ctx, twin)
+	}
+	if loadErr != nil {
+		why("the load: %v", loadErr)
 	} else {
 		if on := instanceNodes(in); !sameSet(on, ids) {
 			why("the plan puts the twin on %v, it runs on %v", ids, on)
@@ -303,12 +326,21 @@ func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now fu
 			mt.Why = append(mt.Why, answerFaults(*a)...)
 		}
 	}
-	if id == "" {
-		return mt, nil // no instance: nothing to unload, no events
+	interrupted := ctx.Err() != nil
+	if interrupted {
+		why("interrupted")
+		if ld.Say != nil {
+			ld.Say("interrupted: making sure " + twin + " is unloaded. A second interrupt stops the tool at once and may leave it loaded")
+		}
 	}
-	if err := ld.Unload(ctx, twin, id); err != nil {
-		why("the unload: %v (%s)", err, id)
+	id, err = ld.leaveNothing(after, twin, id)
+	mt.Instance = id
+	if err != nil {
+		why("%v", err)
 		return mt, nil
+	}
+	if id == "" || interrupted {
+		return mt, nil // no instance and so no events, or nobody to wait for them
 	}
 	created, err := time.Parse(time.RFC3339, strings.TrimPrefix(id, twin+"@"))
 	if err != nil {
@@ -390,43 +422,86 @@ func readModelTests(file string) ([]ModelTest, error) {
 
 // modelTests are the model tests a swap may take its profiles on.
 type modelTests struct {
-	file  string
-	tests []ModelTest
-	eng   Engines
+	file      string
+	tests     []ModelTest
+	eng       Engines
+	platforms map[string]string // by node id
 }
 
-// covers refuses n unless the newest model test of its model file and build
-// passed and still counts, and every check of n that needs no load holds
+// covers refuses n unless the newest model test of its model file, its build
+// and the platform it is planned on passed and still counts, and every check of n that needs no load holds
 // (the plans and the launch are compared by the swap's recheck, on the
-// revision it imports over). It returns the test.
-func (m *modelTests) covers(ctx context.Context, c *Client, cfg *Config, n string) (*ModelTest, error) {
+// revision it imports over). It returns the test and the node n is planned
+// on. A test on another platform does not count: it ran other programs of
+// the build.
+func (m *modelTests) covers(ctx context.Context, c *Client, cfg *Config, n string) (*ModelTest, string, error) {
 	twin, ok := cfg.Profiles[n+TwinSuffix]
 	if !ok {
-		return nil, refuse("no kind: script twin %s%s", n, TwinSuffix)
+		return nil, "", refuse("no kind: script twin %s%s", n, TwinSuffix)
 	}
 	file, build := str(cfg.Profiles[n]["model"]), launchBuild(twin)
-	var t *ModelTest
+	var mine []*ModelTest // of the file and build, on any platform
 	for i := range m.tests {
 		if x := &m.tests[i]; x.Model.File == file && x.Build == build {
-			t = x // the newest line counts
+			mine = append(mine, x)
 		}
 	}
-	switch {
-	case t == nil:
-		return nil, refuse("%s has no model test of %s on llama build %s: run twin test for one profile of that model", m.file, file, build)
-	case !t.Pass:
-		return nil, refuse("the newest model test of %s on llama build %s (%s, %s) did not pass: %s", file, build, t.Twin, t.At, strings.Join(t.Why, "; "))
-	case t.LibrarySHA256 != toolLibrary():
-		return nil, refuse("the library changed since the model test of %s (%s): test it again", file, t.At)
-	case !maps.Equal(t.Programs, m.eng.Builds[build]):
-		return nil, refuse("the programs of llama build %s changed since the model test of %s (%s): test it again", build, file, t.At)
+	if len(mine) == 0 {
+		return nil, "", refuse("%s has no model test of %s on llama build %s: run twin test for one profile of that model", m.file, file, build)
+	}
+	if err := m.stopped(mine[len(mine)-1]); err != nil { // before the plan, whose own refusal says less
+		return nil, "", err
+	}
+	tp, err := c.Plan(ctx, n+TwinSuffix)
+	if err != nil {
+		return nil, "", fmt.Errorf("plan of %s%s: %w", n, TwinSuffix, err)
+	}
+	roles := list(obj(tp["script"])["roles"])
+	if len(roles) == 0 {
+		return nil, "", refuse("the plan of %s%s places nothing now: cannot tell the platform it runs on", n, TwinSuffix)
+	}
+	node := str(obj(roles[0])["node"])
+	platform := m.platforms[node]
+	if platform == "" {
+		return nil, "", refuse("the platform of node %s, where %s%s is planned, is not known (GET /api/nodes)", node, n, TwinSuffix)
+	}
+	var t *ModelTest
+	var others []string
+	for _, x := range mine {
+		if x.Platform == platform {
+			t = x // the newest line counts
+		} else {
+			others = append(others, fmt.Sprintf("%s on %v (%s)", x.Twin, x.Nodes, x.Platform))
+		}
+	}
+	if t == nil {
+		return nil, "", refuse("%s is planned on %s, platform %s, and %s was tested on another platform only: %s. The programs of %s have not run it: run twin test for a profile of that model on that platform too",
+			n, node, platform, file, strings.Join(others, ", "), platform)
+	}
+	if !t.Pass {
+		return nil, "", refuse("the newest model test of %s on llama build %s, platform %s (%s, %s) did not pass: %s", file, build, platform, t.Twin, t.At, strings.Join(t.Why, "; "))
+	}
+	if err := m.stopped(t); err != nil {
+		return nil, "", err
 	}
 	now, err := c.ModelFile(ctx, file)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if now != t.Model {
-		return nil, refuse("the model file %s changed since its model test (%s): test it again", file, t.At)
+		return nil, "", refuse("the model file %s changed since its model test (%s): test it again", file, t.At)
 	}
-	return t, staticChecks(ctx, c, cfg, m.eng, n)
+	return t, node, staticChecks(ctx, c, cfg, m.eng, n)
+}
+
+// stopped refuses a model test made with another library, or with other
+// programs of its build, than there are now.
+func (m *modelTests) stopped(t *ModelTest) error {
+	if t.LibrarySHA256 != toolLibrary() {
+		return refuse("the library changed since the model test of %s (%s): test it again", t.Model.File, t.At)
+	}
+	if !maps.Equal(t.Programs, m.eng.Builds[t.Build]) {
+		return refuse("the programs of llama build %s changed since the model test of %s (%s): test it again", t.Build, t.Model.File, t.At)
+	}
+	return nil
 }

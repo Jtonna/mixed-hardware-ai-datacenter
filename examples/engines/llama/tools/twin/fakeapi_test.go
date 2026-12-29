@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,7 +70,17 @@ type fakeAPI struct {
 	onEvent func(map[string]any) map[string]any
 	// finish is the finish_reason of an answer ("": stop); onLoad runs after
 	// a load was served
-	finish     string
+	finish string
+	// fault may fail a call ("METHOD path"): "500" answers an error and does
+	// nothing, "drop" does it and loses the answer; "" serves it
+	fault func(call string) string
+	// how a load goes: "" ready at once, "starting", or "queued"
+	loadAs string
+	// late: a load shows up only after this many status reads
+	late       int
+	forced     int // unloads with force
+	about      string
+	platforms  map[string]string
 	historyOff bool
 	onLoad     func()
 }
@@ -93,6 +104,7 @@ func newFake(t *testing.T) *fakeAPI {
 		libs: map[string]string{}, cmds: map[string]string{}, insts: map[string]map[string]any{}, answers: map[string]func(int) string{},
 		llama: map[string]map[string]string{"b1": {"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"},
 			"b2": {"linux-x86_64-cuda": "d2c", "linux-x86_64-vulkan": "d2v"}}, active: "b1",
+		about: "v1-" + testCommit[:7], platforms: map[string]string{"node-1": "linux-x86_64-cuda", "node-2": "linux-x86_64-cuda", "node-3": "linux-x86_64-vulkan"},
 		models:   map[string][2]int64{"example.gguf": {4096, 1700000000000}, "other.gguf": {512, 1700000000001}},
 		settings: goSettings(map[string]any{"worker_model_dir": true, "cache_ram_mib": 2048})}
 	return f
@@ -145,6 +157,18 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	if f.fault != nil {
+		switch f.fault(r.Method + " " + r.URL.Path) {
+		case "500":
+			reply(500, map[string]any{"error": map[string]any{"type": "internal", "message": "a fault of the fake"}})
+			return
+		case "409":
+			reply(409, map[string]any{"error": map[string]any{"type": "conflict", "message": "refused by the fake"}})
+			return
+		case "drop":
+			reply = func(int, any) { panic(http.ErrAbortHandler) }
+		}
+	}
 	if b, ok := strings.CutPrefix(r.URL.Path, "/api/engines/llama/"); ok && r.Method == "GET" {
 		if _, ok := f.llama[b]; !ok {
 			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no engine build llama/" + b + " in the store"}})
@@ -171,6 +195,14 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/about":
+		reply(200, map[string]any{"version": f.about})
+	case "GET /api/nodes":
+		var nodes []any
+		for _, id := range sortedKeys(f.platforms) {
+			nodes = append(nodes, map[string]any{"id": id, "name": id, "platform": f.platforms[id]})
+		}
+		reply(200, map[string]any{"nodes": nodes})
 	case "GET /api/history":
 		q := r.URL.Query()
 		since, _ := strconv.ParseInt(q.Get("since"), 10, 64)
@@ -255,6 +287,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /api/status":
 		var insts []any
 		for _, v := range f.insts {
+			if f.late > 0 {
+				f.late--
+				continue
+			}
 			insts = append(insts, v)
 		}
 		reply(200, map[string]any{"instances": insts, "queue": f.queue, "config_revision": f.revision})
@@ -266,15 +302,40 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.loads++
+		if f.loadAs == "queued" {
+			f.queue = append(f.queue, map[string]any{"profile": m, "waiters": 1})
+			reply(200, map[string]any{"msg": "loading", "model": m})
+			return
+		}
 		in := f.instance(m, cmd)
 		in["created"] = fmt.Sprintf("2026-12-28T09:%02d:00Z", f.loads)
 		f.insts[m] = in
+		if f.loadAs == "starting" {
+			in["state"], in["waiters"] = "starting", 1
+			if f.onLoad != nil {
+				f.onLoad()
+			}
+			reply(200, map[string]any{"msg": "loading", "model": m})
+			return
+		}
 		f.event("loadFinished", m, 5, map[string]any{"outcome": "ready", "reason": ""})
 		if f.onLoad != nil {
 			f.onLoad()
 		}
 		reply(200, map[string]any{"msg": "loading", "model": m})
 	case "POST /api/unload":
+		// as the scheduler: a loading or busy instance only with force, and
+		// a load that is only queued is withdrawn
+		force, _ := in["force"].(bool)
+		if force {
+			f.forced++
+		}
+		if x := f.insts[str(in["model"])]; x != nil && !force && (x["state"] == "starting" || fmt.Sprint(x["in_flight"]) != "0") {
+			reply(409, map[string]any{"error": map[string]any{"type": "invalid_request_error", "message": "busy"}})
+			return
+		} else if x == nil {
+			f.queue = slices.DeleteFunc(f.queue, func(q map[string]any) bool { return q["profile"] == in["model"] })
+		}
 		if m := str(in["model"]); f.insts[m] != nil {
 			f.event("instanceUnloaded", m, 20, map[string]any{"reason": "api", "ended_normally": true})
 		}
@@ -374,9 +435,14 @@ func fleet(t *testing.T) (*fakeAPI, string) {
 // tool runs the tool and returns its exit code, stdout and stderr.
 func tool(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
+	return toolCtx(t, context.Background(), args...)
+}
+
+func toolCtx(t *testing.T, ctx context.Context, args ...string) (int, string, string) {
+	t.Helper()
 	var out, errb bytes.Buffer
 	now := func() time.Time { return time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC) }
-	code := run(context.Background(), args, &out, &errb, now)
+	code := run(ctx, args, &out, &errb, now)
 	return code, out.String(), errb.String()
 }
 

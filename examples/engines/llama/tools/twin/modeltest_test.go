@@ -182,6 +182,7 @@ func TestModelTestFails(t *testing.T) {
 			}
 			f.models["example.gguf"] = [2]int64{4096, 1700000000000}
 			f.profiles["alpha--script"]["ttl"] = f.profiles["beta--script"]["ttl"]
+			f.llama["b1"] = map[string]string{"linux-x86_64-cuda": "d1c", "linux-x86_64-vulkan": "d1v"}
 			code, _, errs = tool(t, "swap", "--api", url, "--profiles", "beta", "--model-test", file, "--apply")
 			if code != 1 || !strings.Contains(errs, "did not pass") || f.profiles["beta--llama"] != nil {
 				t.Fatalf("swap on a failed test: exit %d: %s", code, errs)
@@ -415,7 +416,7 @@ func TestSwapByModelTestKeepsTheGates(t *testing.T) {
 				t.Fatal(errs)
 			}
 			file := filepath.Join(t.TempDir(), "tests.jsonl")
-			if err := appendRecord(file, &ModelTest{Format: modelTestFormat, Twin: "beta--script", Model: ModelFile{"split.gguf", 9, 9}, Build: "b1",
+			if err := appendRecord(file, &ModelTest{Format: modelTestFormat, Twin: "beta--script", Model: ModelFile{"split.gguf", 9, 9}, Build: "b1", Platform: "linux-x86_64-cuda",
 				Programs: f.llama["b1"], LibrarySHA256: toolLibrary(), Pass: true}); err != nil {
 				t.Fatal(err)
 			}

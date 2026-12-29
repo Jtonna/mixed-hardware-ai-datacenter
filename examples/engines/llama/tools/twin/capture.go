@@ -324,6 +324,7 @@ type Loader struct {
 	C    *Client
 	Wait time.Duration
 	Poll time.Duration
+	Say  func(string) // tells the operator something while it runs; may be nil
 }
 
 // instanceID names one instance: its profile and when it was created. An
@@ -398,11 +399,18 @@ func (l Loader) start(ctx context.Context, profile string) error {
 func (l Loader) waitReady(ctx context.Context, profile string) (map[string]any, string, error) {
 	deadline := time.Now().Add(l.Wait)
 	id := ""
-	for absent := 0; ; {
-		st, err := l.C.Status(ctx)
+	for absent, failed := 0, 0; ; {
+		st, err := l.status(ctx)
 		if err != nil {
-			return nil, id, err
+			if failed++; failed >= statusFails || ctx.Err() != nil {
+				return nil, id, fmt.Errorf("the status could not be read %d time(s) in a row: %w", failed, err)
+			}
+			if err := sleep(ctx, l.Poll); err != nil {
+				return nil, id, err
+			}
+			continue
 		}
+		failed = 0
 		in := instanceOf(st, profile)
 		if in != nil && id == "" {
 			id = instanceID(in)

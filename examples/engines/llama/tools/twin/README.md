@@ -25,8 +25,39 @@ depends on how `P` is placed:
   node (`host: node`), gets `profiles/split.star`. llama-server runs on
   the first node and rpc-server on the others, in the forced order.
 
-Each script has its CL table set to the settings in force. Its options
-come from `P` and from P's Go plan:
+Each script has its CL table set to the settings in force
+(`GET /api/config/settings`), written by `cltable`:
+- The keys are the script's own CL table, in its order. The tool keeps no
+  list of keys.
+- `make` refuses, naming the key:
+  - a cluster setting that the script reads, or that the library code it
+    reaches reads, when the table lacks it;
+  - a table key that nothing reads;
+  - a key the settings do not have;
+  - a value of another type than the table's default.
+- "Reads" means `_opt(cl, "<key>", ...)`, `cl.get`, `_dict(cl).get` or
+  `cl[...]`, including keys bound by a comprehension over a list of
+  strings. "The library code it reaches" means the library's top-level
+  statements, the functions the script loads, and every library function
+  those name, to the end. A computed key is refused.
+- The library read is the one the tool is built with
+  (`examples/engines/llama/lib/llama.star` at the tool's commit). The
+  pinned build's own copy cannot be read over the tool's routes:
+  `GET /api/engines` lists its library files but not their content. Build
+  the tool and the engine package from the same commit.
+
+The table is frozen at make time. When a setting changes on live, Go
+follows it and the twin does not. So these fail parity while the twin's
+table is not the settings now:
+- `twin plan`, which also covers swap's recheck and the drift check after
+  the swap;
+- `twin compare` on a twin captured since the change (a capture records
+  the check);
+- `record`, which refuses a twin capture that carries no check.
+
+Make the twin again after a settings change.
+
+Its options come from `P` and from P's Go plan:
 
 | Twin option | From |
 |---|---|

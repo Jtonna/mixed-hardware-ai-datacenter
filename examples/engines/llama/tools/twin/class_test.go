@@ -143,6 +143,21 @@ func TestClassSharesOnlyWhatMayDiffer(t *testing.T) {
 		{"a checkpoint family", func(_, _, o map[string]any) { o["ckpt_family"] = "swa" }},
 		{"an option the class does not know", func(_, _, o map[string]any) { o["n_layer"] = 64 }},
 		{"another kind", func(_, tw, _ map[string]any) { tw["kind"] = "llama" }},
+		// review M1: P's own body is the class's too, so a P edited after
+		// make never keeps its twin in the carrier's class
+		{"P's extra arg only", func(p, _, _ map[string]any) { p["extra_args"] = append(list(p["extra_args"]), "--no-mmap") }},
+		{"P's kv_quant only", func(p, _, _ map[string]any) { p["kv_quant"] = "q8_0" }},
+		{"P's parallel only", func(p, _, _ map[string]any) { p["parallel"] = 2 }},
+		{"P's flash_attn only", func(p, _, _ map[string]any) { p["flash_attn"] = false }},
+		{"P's load_timeout only", func(p, _, _ map[string]any) { p["load_timeout"] = "45m" }},
+		{"P's ttl only", func(p, _, _ map[string]any) { p["ttl"] = "1h" }},
+		{"P's stall_timeout only", func(p, _, _ map[string]any) { p["stall_timeout"] = "5m" }},
+		{"P's thinking only", func(p, _, _ map[string]any) {
+			p["extra_args"] = []any{"--chat-template-kwargs", `{"enable_thinking": false, "x": 1}`, "-t", "6", "--ctx-checkpoints-device", "0"}
+		}},
+		{"P's ctx-checkpoints device only", func(p, _, _ map[string]any) {
+			p["extra_args"] = []any{"--chat-template-kwargs", `{"enable_thinking": false}`, "-t", "6", "--ctx-checkpoints-device", "1"}
+		}},
 	}
 	for _, c := range differs {
 		t.Run("differs/"+c.name, func(t *testing.T) {

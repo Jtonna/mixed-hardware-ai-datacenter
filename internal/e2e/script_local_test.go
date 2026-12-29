@@ -74,6 +74,7 @@ func startLocalClusterWith(t *testing.T, profiles string, allowed string, more f
 	env := map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 		"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store,
 		"LLM_SCHEDULER_LOCAL_PLATFORM": localPlatform}
+	env["LLM_SCHEDULER_TEST_CGROUP"] = fakeCgroupMount(t)
 	if allowed != "" {
 		env["LLM_SCHEDULER_LOCAL_ENGINES"] = allowed
 	}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/devices"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
@@ -133,5 +135,55 @@ func TestAbandonedDeviceReadIsReadAgainOnceReaped(t *testing.T) {
 	})
 	if r := reads.Load(); r != 2 {
 		t.Errorf("%d device reads, want 2 (the abandoned one and one after the reap)", r)
+	}
+}
+
+// S2-1: the stuck process is reaped while a launch exists. No re-read starts
+// beside the launch (a second llama-server --list-devices next to a loading
+// or running model); once the launch has exited the devices are read again
+// once (afterLaunchExit), not twice.
+func TestReapDuringALaunchReadsOnceAfterIt(t *testing.T) {
+	var stuck atomic.Bool
+	var reads atomic.Int32
+	stuck.Store(true)
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+			if reads.Add(1) == 1 {
+				return nil, fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
+			}
+			return []byte(devicesOut), nil
+		}
+		d.DevicesStuck = stuck.Load
+	})
+	e.start()
+	e.waitReady()
+	agenttest.Eventually(t, 20*time.Second, "the abandoned read is reported", func() bool {
+		return strings.Contains(e.pl.lastBeat().ProgramsStatus, "device read abandoned")
+	})
+	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	var st agentproto.LaunchState
+	agenttest.Eventually(t, 20*time.Second, "the launch is ready", func() bool {
+		json.Unmarshal(e.do("GET", "/launch", nil, fromPotluck).Body.Bytes(), &st)
+		return st.State == "ready"
+	})
+	stuck.Store(false) // reaped while the launch runs
+	n := e.pl.nBeats()
+	agenttest.Eventually(t, 20*time.Second, "ten more heartbeats", func() bool { return e.pl.nBeats() >= n+10 })
+	if r := reads.Load(); r != 1 {
+		t.Fatalf("%d device reads while a launch exists, want 1 (no re-read beside the launch)", r)
+	}
+	if w := e.do("DELETE", "/launch/ln-1?force=1", nil, fromPotluck); w.Code >= 300 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	agenttest.Eventually(t, 20*time.Second, "devices read again after the launch, status cleared", func() bool {
+		hb := e.pl.lastBeat()
+		return hb.ProgramsError == nil && hb.ProgramsStatus == "" && len(hb.Devices) == 1
+	})
+	n = e.pl.nBeats()
+	agenttest.Eventually(t, 20*time.Second, "ten more heartbeats", func() bool { return e.pl.nBeats() >= n+10 })
+	if r := reads.Load(); r != 2 {
+		t.Errorf("%d device reads, want 2 (the abandoned one, and one after the launch)", r)
 	}
 }

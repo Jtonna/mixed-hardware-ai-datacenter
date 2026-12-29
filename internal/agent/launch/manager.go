@@ -459,6 +459,20 @@ func (m *Manager) memAvailable() (int64, error) {
 	return mi.AvailableMiB, nil
 }
 
+// WhenIdle runs f only while no launch exists (none starting, loading or
+// running), under the lock that serialises Start, so no launch can start
+// while f runs: a Start arriving meanwhile waits for it, as it waits for any
+// device read. It reports whether f ran.
+func (m *Manager) WhenIdle(f func()) bool {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	if m.CurrentID() != nil {
+		return false
+	}
+	f()
+	return true
+}
+
 // Start runs the checks of 6.2 and starts the launch asynchronously.
 func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agentproto.LaunchState, *Refusal) {
 	// A launch that arrives during a device read waits for it (4.3).

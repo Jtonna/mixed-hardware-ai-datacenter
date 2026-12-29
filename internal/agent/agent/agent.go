@@ -1397,11 +1397,15 @@ func (a *Agent) programsError() *string {
 // devices again until a launch exits, which may be never on a node with no
 // device figure. So each heartbeat tick looks: once the stuck process has
 // exited, the devices are read again in the background (one at a time).
+// Never while a launch exists: a second llama-server --list-devices would
+// run beside a loading or running model, and afterLaunchExit reads the
+// devices anyway. The read itself runs under launch.Manager.WhenIdle, so a
+// launch cannot slip in between the check and the read.
 func (a *Agent) rereadIfReaped() {
 	a.mu.Lock()
 	want := a.devStuck && !a.devReread && !a.devReading
 	a.mu.Unlock()
-	if !want || a.deps.DevicesStuck() {
+	if !want || a.Launch.CurrentID() != nil || a.deps.DevicesStuck() {
 		return
 	}
 	a.mu.Lock()
@@ -1413,13 +1417,32 @@ func (a *Agent) rereadIfReaped() {
 	a.mu.Unlock()
 	go func() {
 		defer func() { a.mu.Lock(); a.devReread = false; a.mu.Unlock() }()
-		a.log.Info("the abandoned device read's llama-server has exited: reading the devices again")
-		a.readDevices(context.Background())
+		a.Launch.WhenIdle(func() {
+			a.mu.Lock()
+			still := a.devStuck
+			a.mu.Unlock()
+			if !still { // a read after a launch's exit came first
+				return
+			}
+			a.log.Info("the abandoned device read's llama-server has exited: reading the devices again")
+			a.readDevices(context.Background())
+		})
 	}()
 }
 
+// afterLaunchExit reads the devices again, unless the heartbeat tick's
+// re-read is already doing so (then one read, not two).
 func (a *Agent) afterLaunchExit() {
-	a.readDevices(context.Background())
+	a.mu.Lock()
+	busy := a.devReread
+	a.devReread = true
+	a.mu.Unlock()
+	if !busy {
+		a.readDevices(context.Background())
+		a.mu.Lock()
+		a.devReread = false
+		a.mu.Unlock()
+	}
 	a.Programs.DeleteOldReleases(false)
 }
 

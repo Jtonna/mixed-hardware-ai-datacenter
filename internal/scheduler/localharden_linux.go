@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
+	"golang.org/x/sys/unix"
 )
 
 // How a role on the scheduler's machine is held on Linux: it starts through
@@ -77,6 +80,7 @@ func (l *LocalLaunch) wrap(dir string) func(argv, env []string) (instance.Wrappe
 	return func(argv, env []string) (instance.Wrapped, error) {
 		s := l.helperSpec("exec")
 		s.Dir, s.Path, s.Args, s.Env = dir, argv[0], argv[1:], env
+		s.Nice, s.CPUs = localNice, localCPUs()
 		b, err := json.Marshal(s)
 		if err != nil {
 			return instance.Wrapped{}, err
@@ -124,4 +128,70 @@ func (l *LocalLaunch) reapRoles() error {
 		return fmt.Errorf("processes of uid %d are left after the reap: %s", uid, describeProcs(left))
 	}
 	return nil
+}
+
+// A role's CPU bound (hardening S3). The scheduler's container mounts its
+// cgroup read-only (a child cgroup with cpu.max would need a compose
+// change), so a role gets what a process can be given without one:
+//   - nice localNice, with RLIMIT_NICE 0: under contention the scheduler
+//     (nice 0) gets about ten times a role's share of a CPU (CFS weights
+//     1024 and 110). The role cannot lower it again (no CAP_SYS_NICE,
+//     RLIMIT_NICE 0). It bounds nothing on an idle machine: a role may use
+//     every CPU the scheduler does not want, and a kind llama child (nice
+//     0) is not affected.
+//   - the scheduler's CPUs less the first (localCPUs), so one CPU is not
+//     shared with a role at all. Advisory only: a role may widen its own
+//     mask again to the container's CPUs (sched_setaffinity on itself
+//     needs no privilege); the nice value is the part it cannot undo.
+//   - no RLIMIT_CPU: it counts CPU seconds over a process's whole life, so
+//     it kills a long-running server however lightly it works; a value
+//     that never fires for a server bounds nothing.
+//
+// The container's own CPU quota (compose cpus, if set) bounds the
+// scheduler and its roles together, as before.
+const localNice = 10
+
+// localCPUs is the CPUs a role may run on: the scheduler's less the
+// lowest, or nil (no mask) when the scheduler has only one.
+func localCPUs() []int {
+	c := schedCPUs()
+	if len(c) < 2 {
+		return nil
+	}
+	return c[1:]
+}
+
+// schedCPUs is the CPUs the scheduler may run on, ascending.
+func schedCPUs() []int {
+	var set unix.CPUSet
+	if unix.SchedGetaffinity(0, &set) != nil {
+		return nil
+	}
+	var out []int
+	for c := 0; c < len(set)*64; c++ {
+		if set.IsSet(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cpuList is cpus in the kernel's list form (Cpus_allowed_list: "1-3,5").
+func cpuList(cpus []int) string {
+	var b strings.Builder
+	for i := 0; i < len(cpus); {
+		j := i
+		for j+1 < len(cpus) && cpus[j+1] == cpus[j]+1 {
+			j++
+		}
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.Itoa(cpus[i]))
+		if j > i {
+			b.WriteString("-" + strconv.Itoa(cpus[j]))
+		}
+		i = j + 1
+	}
+	return b.String()
 }

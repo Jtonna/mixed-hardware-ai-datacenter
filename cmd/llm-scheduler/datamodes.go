@@ -135,3 +135,17 @@ func dataDirOff(l *scheduler.LocalLaunch, why string, log *slog.Logger) {
 		log.Error("local launches are off: the data folder could not be made private", "problem", why)
 	}
 }
+
+// stopLocalRoles ends local launches at exit (LocalLaunch.Shutdown): every
+// process of the roles' user is killed, also one that left its role's
+// process group. nil (no local launches): nothing.
+func stopLocalRoles(l *scheduler.LocalLaunch, log *slog.Logger) {
+	if l == nil {
+		return
+	}
+	if err := l.Shutdown(); err != nil {
+		log.Error("local roles: processes of the roles' user are left at exit", "err", err)
+		return
+	}
+	log.Debug("local roles stopped: no process of the roles' user is left")
+}

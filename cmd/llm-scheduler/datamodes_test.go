@@ -264,3 +264,15 @@ func TestStores_CreateDatabasesPrivate(t *testing.T) {
 		}
 	}
 }
+
+// A clean stop ends local launches (hardening S3): the roles' user is
+// reaped after the children have stopped, and that is logged.
+func TestCleanStopStopsLocalRoles(t *testing.T) {
+	out := startLog(t, "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n", "")
+	if !strings.Contains(out, "local roles stopped: no process of the roles' user is left") {
+		t.Fatalf("no reap of the roles' user at the stop:\n%s", out)
+	}
+	if strings.Index(out, "local roles stopped") > strings.Index(out, "msg=stopped") {
+		t.Fatalf("reaped after the stop line:\n%s", out)
+	}
+}

@@ -566,7 +566,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		hist.Record(stoppingEvent("HTTP server failed: "+err.Error(), time.Now()))
 		code = 1
 	case reason := <-fatal.ch:
-		return fatalStop(reason, log, hist, httpSrv, launcher, bgCancel)
+		return fatalStop(reason, log, hist, httpSrv, launcher, so.Local, bgCancel)
 	}
 
 	// Design 8.6: stop accepting, then let the scheduler answer waiters,
@@ -610,6 +610,9 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	if pl != nil {
 		<-poolDone
 	}
+	// The children are stopped: kill what a role left outside its process
+	// group, and start no role from here on.
+	stopLocalRoles(so.Local, log)
 	// The API server's background work (the catalog build, the audit queue,
 	// the agents table) is stopped and flushed before the database is closed
 	// on return: nothing writes to it once "stopped" is logged.

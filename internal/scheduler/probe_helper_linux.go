@@ -82,6 +82,9 @@ func probeHelper() error {
 	if err := setOOMScoreAdj(1000); err != nil {
 		return err
 	}
+	if err := setHelperCPU(spec.Nice, spec.CPUs); err != nil {
+		return err
+	}
 	if drop {
 		if err := dropPrivileges(spec.UID, spec.GID); err != nil {
 			return err
@@ -116,6 +119,31 @@ func probeHelper() error {
 	argv := append([]string{spec.Path}, spec.Args...)
 	err = unix.Exec(spec.Path, argv, spec.Env)
 	return fmt.Errorf("exec %s: %v", spec.Path, err)
+}
+
+// setHelperCPU sets this thread's nice value (kept across the drop and
+// exec, inherited by every thread and child) with RLIMIT_NICE 0, so that
+// after the drop it can only be raised, and its CPU set. Nothing for 0 and
+// an empty set.
+func setHelperCPU(nice int, cpus []int) error {
+	if nice > 0 {
+		if err := unix.Setrlimit(unix.RLIMIT_NICE, &unix.Rlimit{Cur: 0, Max: 0}); err != nil {
+			return fmt.Errorf("RLIMIT_NICE: %v", err)
+		}
+		if err := unix.Setpriority(unix.PRIO_PROCESS, 0, nice); err != nil {
+			return fmt.Errorf("nice: %v", err)
+		}
+	}
+	if len(cpus) > 0 {
+		var set unix.CPUSet
+		for _, c := range cpus {
+			set.Set(c)
+		}
+		if err := unix.SchedSetaffinity(0, &set); err != nil {
+			return fmt.Errorf("CPU set %v: %v", cpus, err)
+		}
+	}
+	return nil
 }
 
 // setOOMScoreAdj writes this process's oom_score_adj (its own /proc file:
@@ -178,6 +206,14 @@ func (s probeHelperSpec) validate() error {
 	if l.Core != 0 || l.MemLock != 0 || l.MsgQueue != 0 {
 		return errors.New("core, memlock and msgqueue limits must be 0")
 	}
+	if s.Nice < 0 || s.Nice > 19 || len(s.CPUs) > 1024 {
+		return errors.New("nice or CPU set out of range")
+	}
+	for _, c := range s.CPUs {
+		if c < 0 || c >= 1024 {
+			return errors.New("nice or CPU set out of range")
+		}
+	}
 	abs := func(p string) bool { return p != "" && filepath.IsAbs(p) && filepath.Clean(p) == p }
 	switch s.Mode {
 	case "exec":
@@ -190,7 +226,7 @@ func (s probeHelperSpec) validate() error {
 			}
 		}
 	case "check", "reap":
-		if s.Path != "" || s.Dir != "" || len(s.Args) > 0 || len(s.Env) > 0 {
+		if s.Path != "" || s.Dir != "" || len(s.Args) > 0 || len(s.Env) > 0 || s.Nice != 0 || len(s.CPUs) > 0 {
 			return fmt.Errorf("%s: takes no command", s.Mode)
 		}
 		if s.Mode == "reap" && s.UID < 0 {

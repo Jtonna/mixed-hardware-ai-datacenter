@@ -127,6 +127,27 @@ type LocalLaunch struct {
 	Helper []string
 
 	dropped []LocalStatusEntry // KeepMatching's, for the status
+	closed  bool               // Shutdown has run: no role starts (guarded by localLive.mu)
+}
+
+// Shutdown ends local launches at the scheduler's exit, on every exit
+// path (a clean stop, a signal, the fatal path): no role starts afterwards,
+// and every process of the roles' user is killed and waited for, as the
+// reap does. That is each role's process group and whatever left it (a
+// descendant in a new session, a double fork): kill(-1) as that uid
+// reaches all its processes in one pass, and a role cannot fork past it.
+// A role whose helper has not dropped to the uid yet is not reached; its
+// child is killed with the launcher's others, and its parent-death signal
+// fires when the scheduler ends. What a crash leaves: the threat model in
+// docs/script-profiles.md. Safe on nil and twice.
+func (l *LocalLaunch) Shutdown() error {
+	if l == nil {
+		return nil
+	}
+	localLive.mu.Lock()
+	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	l.closed = true
+	return l.reapRoles()
 }
 
 // localLive counts the running roles of each roles' uid, so the uid is
@@ -143,6 +164,12 @@ var localLive struct {
 // counts it out again: after its exit, or at once when its start failed.
 func (l *LocalLaunch) roleStarting() (func(), error) {
 	if l.RunAs == nil {
+		localLive.mu.Lock()
+		closed := l.closed
+		localLive.mu.Unlock()
+		if closed {
+			return nil, fmt.Errorf("%s: the scheduler is stopping", ReasonNotCapable)
+		}
 		return func() {}, nil
 	}
 	uid := l.RunAs.UID
@@ -164,6 +191,9 @@ func (l *LocalLaunch) roleStarting() (func(), error) {
 func (l *LocalLaunch) countIn(uid uint32) error {
 	localLive.mu.Lock()
 	defer supervise.Unlocked("locallaunch", localLive.mu.Unlock)
+	if l.closed {
+		return fmt.Errorf("%s: the scheduler is stopping", ReasonNotCapable)
+	}
 	if localLive.n == nil {
 		localLive.n = map[uint32]int{}
 	}

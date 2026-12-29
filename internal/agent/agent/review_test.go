@@ -119,6 +119,11 @@ func (r *survRunner) isStubborn(unit string) bool {
 }
 
 func (r *survRunner) setStubborn(unit string) { r.mu.Lock(); r.stubborn[unit] = true; r.mu.Unlock() }
+func (r *survRunner) setStubbornOff(unit string) {
+	r.mu.Lock()
+	delete(r.stubborn, unit)
+	r.mu.Unlock()
+}
 
 func (r *survRunner) Start(ctx context.Context, s runner.Spec) (runner.Proc, error) {
 	r.mu.Lock()

@@ -173,6 +173,11 @@ type Runner func(ctx context.Context, path string, args, env []string) ([]byte, 
 // Errors: ErrNoDevices when the list is "(none)" or holds no device of this
 // node's own (a plain message for programs_error and the status screen);
 // another error when the output has no "Available devices:" line at all.
+// An abandoned read (ErrAbandoned: the program printed, then did not exit
+// even when killed) returns the devices it listed, if it listed any of this
+// node's, together with the error: the list came before the hang, as with a
+// killed read whose list was found. With no such list it returns only the
+// error, never ErrNoDevices (a retry would be refused while it is stuck).
 func Read(ctx context.Context, run Runner, llamaPath string, env []string, gpus []GPU, timeout time.Duration) ([]agentproto.Device, error) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -184,7 +189,11 @@ func Read(ctx context.Context, run Runner, llamaPath string, env []string, gpus 
 	devs := Parse(string(out))
 	if errors.Is(err, ErrAbandoned) {
 		// before the timeout message: the read did end, but the program did not
-		return nil, fmt.Errorf("%s --list-devices: %w", llamaPath, err)
+		err = fmt.Errorf("%s --list-devices: %w", llamaPath, err)
+		if !found || len(devs) == 0 {
+			return nil, err
+		}
+		return heartbeatDevices(devs, gpus), err
 	}
 	if !found {
 		if ctx.Err() == nil && errors.Is(c.Err(), context.DeadlineExceeded) {
@@ -199,12 +208,16 @@ func Read(ctx context.Context, run Runner, llamaPath string, env []string, gpus 
 		// noneLine, or only RPC/CPU devices: nothing this node can offer.
 		return nil, ErrNoDevices
 	}
+	return heartbeatDevices(devs, gpus), nil
+}
+
+func heartbeatDevices(devs []Parsed, gpus []GPU) []agentproto.Device {
 	shares := SharesSystemMemory(devs, gpus)
 	res := make([]agentproto.Device, len(devs))
 	for i, d := range devs {
 		res[i] = agentproto.Device{Name: d.Name, Backend: d.Backend, TotalMiB: d.TotalMiB, FreeMiB: d.FreeMiB, SharesSystemMemory: shares[i]}
 	}
-	return res, nil
+	return res
 }
 
 func firstLine(s string) string {

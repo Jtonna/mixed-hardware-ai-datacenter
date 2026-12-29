@@ -1321,6 +1321,15 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		a.setError(err.Error())
 		return err
 	}
+	if errors.Is(err, devices.ErrAbandoned) && len(devs) > 0 {
+		// The list came before the hang: it is used, and programs_status
+		// says the process is stuck (no new read starts until it exits).
+		a.mu.Lock()
+		a.devs, a.devsAt, a.devErr, a.devStuck = devs, a.deps.Clock.Now(), "", true
+		a.mu.Unlock()
+		a.log.Warn("devices read, but llama-server --list-devices did not exit after it was killed", "count", len(devs), "why", err)
+		return nil
+	}
 	if err != nil {
 		// Kept the devices of an earlier read, if any; programs_error
 		// says the last read failed.

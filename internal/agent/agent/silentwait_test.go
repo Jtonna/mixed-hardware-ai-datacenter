@@ -77,3 +77,21 @@ func TestAbandonedDeviceReadIsReported(t *testing.T) {
 			strings.Contains(hb.ProgramsStatus, "device read abandoned") && len(hb.Devices) == 0
 	})
 }
+
+// S-3: llama-server printed its device list, then hung in the driver's
+// teardown and was abandoned. The node gets the devices it listed, with no
+// programs_error, and programs_status says the process is stuck.
+func TestAbandonedDeviceReadKeepsItsList(t *testing.T) {
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+			return []byte(devicesOut), fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
+		}
+	})
+	e.start()
+	e.waitReady()
+	agenttest.Eventually(t, 20*time.Second, "the listed devices are kept and the abandon is in programs_status only", func() bool {
+		hb := e.pl.lastBeat()
+		return hb.ProgramsError == nil && strings.Contains(hb.ProgramsStatus, "device read abandoned") &&
+			len(hb.Devices) == 1 && hb.Devices[0].TotalMiB == 14336
+	})
+}

@@ -8,21 +8,18 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
-// Where this process's cgroup is read (tests set others). envTestCgroup
-// names a fake cgroup mount instead (the end-to-end tests, whose
-// containers have no memory limit); its own cgroup is then the mount's
-// root.
+// Where this process's cgroup is read (tests set others).
 var (
 	cgroupRoot     = "/sys/fs/cgroup"
 	procSelfCgroup = "/proc/self/cgroup"
 )
 
-const envTestCgroup = "LLM_SCHEDULER_TEST_CGROUP"
-
-// cgroupPaths is cgroupRoot and procSelfCgroup, or envTestCgroup's folder
-// and "" (the root's own cgroup).
+// cgroupPaths is cgroupRoot and procSelfCgroup. Only a binary built with
+// the potluck_e2e tag (the end-to-end tests, whose containers have no
+// memory limit) can name a fake cgroup mount instead (testCgroup,
+// testcgroup_e2e.go); the release build has no such switch at all.
 func cgroupPaths() (root, self string) {
-	if v := os.Getenv(envTestCgroup); v != "" {
+	if v, ok := testCgroup(); ok {
 		return v, ""
 	}
 	return cgroupRoot, procSelfCgroup

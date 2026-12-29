@@ -80,11 +80,6 @@ func TestLocalMemOff_FailsClosed(t *testing.T) {
 	if !strings.Contains(logs.String(), `level=ERROR msg="local launches are off: the scheduler's container has no memory limit`) || strings.Contains(logs.String(), "may run") {
 		t.Fatalf("start log:\n%s", logs.String())
 	}
-	// the test override names a fake mount whose root is the own cgroup
-	t.Setenv(envTestCgroup, "/fake")
-	if r, s := cgroupPaths(); r != "/fake" || s != "" {
-		t.Fatalf("override: %q %q", r, s)
-	}
 }
 
 // At start, with an allowlist, a container without a memory limit runs no
@@ -97,7 +92,10 @@ func TestStartWithoutMemoryLimitTurnsLaunchesOff(t *testing.T) {
 	for n, v := range map[string]string{"cgroup.controllers": "memory\n", "memory.max": "max\n", "memory.current": "1048576\n"} {
 		os.WriteFile(filepath.Join(root, n), []byte(v), 0o644)
 	}
-	t.Setenv(envTestCgroup, root)
+	self := filepath.Join(t.TempDir(), "cgroup")
+	os.WriteFile(self, []byte("0::/\n"), 0o644)
+	defer func(r, s string) { cgroupRoot, procSelfCgroup = r, s }(cgroupRoot, procSelfCgroup)
+	cgroupRoot, procSelfCgroup = root, self
 	t.Setenv(scheduler.EnvLocalEngines, "toy/b1@sha256:"+strings.Repeat("ab", 32))
 	out := startLog(t, "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n", "")
 	if strings.Count(out, `msg="local launches are off: the scheduler's container has no memory limit (memory.max is max)`) != 1 || strings.Contains(out, "may run") {

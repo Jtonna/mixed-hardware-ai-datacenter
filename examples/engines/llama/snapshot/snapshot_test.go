@@ -252,7 +252,7 @@ func TestWriteFilesRefusesTheMappingInARepoAndAnUncleanSnapshot(t *testing.T) {
 		t.Fatalf("mapping %+v %v", rm, err)
 	}
 	// a snapshot that still names a machine is not written
-	s.Nodes[0].Hostname = "192.168.1.9"
+	s.Nodes[0].Hostname = "192.0.2.99"
 	other := filepath.Join(dir, "other.json")
 	if err := WriteFiles(s, m, other, filepath.Join(priv, "map2.json")); err == nil || !strings.Contains(err.Error(), "still names a machine") {
 		t.Fatalf("unclean: %v", err)

@@ -37,8 +37,10 @@ type Gate interface {
 	ProgramsReady() bool
 	// ModelSourceReachable is the result of the last finished share probe.
 	ModelSourceReachable() bool
-	// WaitDevicesRead blocks while a device read is in progress (4.3).
-	WaitDevicesRead()
+	// WaitDevicesRead blocks while a device read is in progress (4.3),
+	// except a read after an abandoned one, which may hang as well: then it
+	// returns at once with why, and the launch is refused reading_devices.
+	WaitDevicesRead() string
 }
 
 // Programs gives the verified programs of the current release.
@@ -477,7 +479,9 @@ func (m *Manager) WhenIdle(f func()) bool {
 func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agentproto.LaunchState, *Refusal) {
 	// A launch that arrives during a device read waits for it (4.3).
 	if m.deps.Gate != nil {
-		m.deps.Gate.WaitDevicesRead()
+		if why := m.deps.Gate.WaitDevicesRead(); why != "" {
+			return agentproto.LaunchState{}, refuse(agentproto.ReasonReadingDevices, "%s", why)
+		}
 	}
 	m.startMu.Lock()
 	defer m.startMu.Unlock()

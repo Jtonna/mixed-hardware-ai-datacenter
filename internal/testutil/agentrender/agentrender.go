@@ -76,7 +76,7 @@ func (fakeGate) Paused() bool               { return false }
 func (fakeGate) Release() string            { return Release }
 func (fakeGate) ProgramsReady() bool        { return true }
 func (fakeGate) ModelSourceReachable() bool { return true }
-func (fakeGate) WaitDevicesRead()           {}
+func (fakeGate) WaitDevicesRead() string    { return "" }
 
 type fakePrograms struct{ dir string }
 

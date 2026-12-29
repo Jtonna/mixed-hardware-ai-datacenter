@@ -322,6 +322,7 @@ type Agent struct {
 	devStuck    bool   // the last read abandoned a llama-server that did not exit (programs_status)
 	devReread   bool   // a read after the abandoned process was reaped is running
 	devRereads  int    // reads the heartbeat tick's re-read has made
+	devRisky    int    // device reads started while devStuck: launches are refused meanwhile
 
 	recovered     chan struct{} // closed once the launch re-adoption is done
 	recoverOnce   sync.Once
@@ -569,8 +570,26 @@ func (a *Agent) ProgramsReady() bool {
 // ModelSourceReachable implements launch.Gate.
 func (a *Agent) ModelSourceReachable() bool { return a.Source.Reachable() }
 
-// WaitDevicesRead implements launch.Gate.
-func (a *Agent) WaitDevicesRead() { a.devRead.Lock(); a.devRead.Unlock() }
+// WaitDevicesRead implements launch.Gate: it waits while a device read
+// runs, except a read after an abandoned one (devRisky). That read may hang
+// as well, up to the read's time limit and the kill's grace, longer than
+// Potluck waits for a POST /launch; the launch is refused at once instead,
+// and Potluck plans it again.
+func (a *Agent) WaitDevicesRead() string {
+	for {
+		a.mu.Lock()
+		risky := a.devRisky > 0
+		a.mu.Unlock()
+		if risky {
+			return "reading the devices again after an abandoned read (llama-server --list-devices); try again in a moment"
+		}
+		if a.devRead.TryLock() {
+			a.devRead.Unlock()
+			return ""
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 // workerDevice is the device a worker of this node serves, as Potluck picks
 // it from the heartbeat (contract 11: one device per node): the first device
@@ -1318,6 +1337,17 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		a.devErr = err.Error()
 		a.mu.Unlock()
 		return err
+	}
+	// A read while an earlier one is abandoned may hang as well: launches
+	// are refused meanwhile (WaitDevicesRead), not held behind it.
+	a.mu.Lock()
+	risky := a.devStuck
+	if risky {
+		a.devRisky++
+	}
+	a.mu.Unlock()
+	if risky {
+		defer func() { a.mu.Lock(); a.devRisky--; a.mu.Unlock() }()
 	}
 	a.devRead.Lock()
 	defer a.devRead.Unlock()

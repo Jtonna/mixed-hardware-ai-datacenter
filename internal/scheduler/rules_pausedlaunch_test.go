@@ -58,3 +58,31 @@ func TestUnpausePendingNodeIsNotPlaced(t *testing.T) {
 	h.healthy("m")
 	h.granted(w)
 }
+
+// A worker launch the agent refuses as "reading_devices" (it reads its
+// devices again after an abandoned read, which may hang as well) is not a
+// failed load either: no 502, no backoff, no quarantine; the node takes no
+// new load for devicesReadHold and the request is planned again.
+func TestReadingDevicesLaunchRefusalPlansAgain(t *testing.T) {
+	h := agentsHarness(t)
+	w := h.request("m")
+	h.launched(WorkerResult{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "reading the devices again after an abandoned read"})
+	h.pending(w)
+	h.wantState("m", "absent")
+	if _, on := h.c.backoffActive("m"); on {
+		t.Fatal("the profile was backed off")
+	}
+	h.mustLog("worker launch refused: the node's agent is reading its devices; planning again", "node", core.NodeID("a"))
+	n := len(h.wlaunches)
+	h.advance(devicesReadHold - time.Second)
+	if len(h.wlaunches) != n {
+		t.Fatal("tried again before the hold ended")
+	}
+	h.advance(2 * time.Second)
+	if len(h.wlaunches) != n+1 {
+		t.Fatalf("not tried again after the hold: %d launches", len(h.wlaunches))
+	}
+	h.launched(readyIDs())
+	h.healthy("m")
+	h.granted(w)
+}

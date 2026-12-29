@@ -187,3 +187,47 @@ func TestReapDuringALaunchReadsOnceAfterIt(t *testing.T) {
 		t.Errorf("%d device reads, want 2 (the abandoned one, and one after the launch)", r)
 	}
 }
+
+// Nit 1: while the devices are read again after an abandoned read (that
+// read may hang as well, up to the read's time limit and the kill's grace),
+// a POST /launch is refused at once with reading_devices instead of
+// waiting behind it past Potluck's 30 s bound.
+func TestLaunchDuringAReReadIsRefusedAtOnce(t *testing.T) {
+	var stuck atomic.Bool
+	var reads atomic.Int32
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	stuck.Store(true)
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		d.DevicesRun = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+			switch reads.Add(1) {
+			case 1:
+				return nil, fmt.Errorf("%w (pid 4242, still running 10s after it was killed)", devices.ErrAbandoned)
+			case 2:
+				select { // the re-read hangs too
+				case <-hang:
+				case <-ctx.Done():
+				}
+			}
+			return []byte(devicesOut), nil
+		}
+		d.DevicesStuck = stuck.Load
+	})
+	e.start()
+	e.waitReady()
+	agenttest.Eventually(t, 20*time.Second, "the abandoned read is reported", func() bool {
+		return strings.Contains(e.pl.lastBeat().ProgramsStatus, "device read abandoned")
+	})
+	stuck.Store(false) // reaped: the next tick reads again, and that read hangs
+	agenttest.Eventually(t, 20*time.Second, "the re-read runs", func() bool { return reads.Load() == 2 })
+	start := time.Now()
+	w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("the launch waited %s behind the re-read", d)
+	}
+	var ref agentproto.LaunchRefusal
+	json.Unmarshal(w.Body.Bytes(), &ref)
+	if w.Code != 409 || ref.Reason != agentproto.ReasonReadingDevices || !strings.Contains(ref.Message, "reading the devices") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}

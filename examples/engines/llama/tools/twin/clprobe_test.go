@@ -4,6 +4,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
 // The release review's probe (wave 1 addendum): the CL table make writes
@@ -18,7 +21,7 @@ func TestProbe_CLTableKeepsR5Keys(t *testing.T) {
 	settings := map[string]any{"node_host_cache_ram_mib": 0.0, "ctx_checkpoints": 32.0, "checkpoint_near_min_step": 2048.0,
 		"ctx_checkpoints_device": 2.0, "host_no_mmap": false, "worker_model_dir": true, "host_device_first": false,
 		"fill_reserve_kib_per_token": 8.0, "count_host_memory": false, "cache_ram_mib": 0.0}
-	out, err := scriptWithCL(string(src), settings, nil)
+	out, err := cltable.ForTwin(string(src), lib.Llama, settings, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

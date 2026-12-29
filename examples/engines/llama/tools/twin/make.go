@@ -241,9 +241,13 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	// pin and the record are always written together
 	opts["figures_build"], opts["figures_digests"] = in.Build, figuresDigests(in.Digests)
 
-	src, err := scriptWithCL(script, settings, in.EngineSettings)
+	// the script with its CL table at the settings. cltable.ForTwin is the
+	// only writer of a twin's table, and the scheduler's differential
+	// (TestR5_MadeTwinReservesAsGo) makes its twins with it too: keep no
+	// list of keys and no second writer here.
+	src, err := cltable.ForTwin(script, lib.Llama, settings, in.EngineSettings)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, refuse("%v", err)
 	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
 		"engines":     map[string]any{"llama": build},
@@ -254,22 +258,6 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		}
 	}
 	return body, notes, nil
-}
-
-// scriptWithCL is a profile script with its CL table set to the settings
-// in force (GET /api/config/settings): every key of the script's own
-// table, refused when the table holds a key the llama library does not
-// read or the settings lack, or lacks a cluster setting the library reads,
-// or when engine_settings.llama (engine) lays another value over a key of
-// the table (cltable.ForTwin). The library is the one this tool was built
-// with (examples/engines/llama/lib), the file the engine package of the
-// same commit carries.
-func scriptWithCL(src string, settings, engine map[string]any) (string, error) {
-	out, err := cltable.ForTwin(src, lib.Llama, settings, engine)
-	if err != nil {
-		return "", refuse("%v", err)
-	}
-	return out, nil
 }
 
 // twinDescription names a twin's profile, script and build.

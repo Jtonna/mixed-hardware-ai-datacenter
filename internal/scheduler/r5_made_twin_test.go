@@ -153,8 +153,8 @@ func madeOptions(t *testing.T, g *polGo, build string) map[string]string {
 }
 
 // newMadeTwin is single.star as the twin tool writes it, on node a: its CL
-// table written by the tool's own writer (cltable.Write, what twin make's
-// scriptWithCL calls) from Go's settings as GET /api/config/settings lists
+// table written by the function twin make itself calls (cltable.ForTwin,
+// the only writer) from Go's settings as GET /api/config/settings lists
 // them (every setting of g's configuration, numbers as JSON decodes them),
 // so the twin carries the cluster's fill reserve because the tool copied
 // it, not because the test set it (release review, wave 1 addendum: the
@@ -172,7 +172,7 @@ func newMadeTwin(t *testing.T, opts map[string]string, build string, g *polGo) *
 		}
 		settings[f.Key] = v
 	}
-	src, err := cltable.Write(profiles.Single, llamalib.Llama, settings)
+	src, err := cltable.ForTwin(profiles.Single, llamalib.Llama, settings, nil)
 	if err != nil {
 		t.Fatalf("the twin tool's CL writer: %v", err)
 	}

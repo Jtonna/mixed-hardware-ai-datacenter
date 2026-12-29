@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
@@ -312,7 +314,7 @@ func madeScript(t *testing.T, f *fakeAPI) string {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	src, err := scriptWithCL(profiles.Single, s, nil)
+	src, err := cltable.ForTwin(profiles.Single, lib.Llama, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

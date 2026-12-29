@@ -1,8 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
 // The tests of PR #91's first review round (twin-cl-prereview.md), one
@@ -91,6 +96,44 @@ func TestSwapRechecksTheEffectiveTable(t *testing.T) {
 		code, _, errs := tool(t, "swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply")
 		if code != 1 || !strings.Contains(errs, "script CL fill_reserve_kib_per_token (engine_settings.llama") || f.profiles["alpha--llama"] != nil {
 			t.Fatalf("cluster %d, engine %d: exit %d %s", c.cluster, c.engine, code, errs)
+		}
+	}
+}
+
+// S5: the script make stores is, byte for byte, what cltable.ForTwin gives
+// (the function the scheduler's made-twin differential makes its twins
+// with), for both scripts, and its table holds every setting the script
+// reads. A writer or a list of keys of make's own would differ here.
+func TestMakeStoresWhatForTwinWrites(t *testing.T) {
+	f, url := splitFleet(t)
+	for k, v := range map[string]any{"fill_reserve_kib_per_token": 8, "ctx_checkpoints": 7, "checkpoint_near_min_step": 11, "ctx_checkpoints_device": 3,
+		"node_host_cache_ram_mib": 5, "cache_ram_mib": 9, "host_no_mmap": true, "host_device_first": true} {
+		if fmt.Sprint(f.settings[k]) == fmt.Sprint(v) {
+			t.Fatalf("%s is %v already: want a value unlike the default", k, v)
+		}
+		f.settings[k] = v
+	}
+	settings := canon(f.settings).(map[string]any)
+	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha,beta", "--build", "b1", "--n-layer", "beta=64", "--apply"); code != 0 {
+		t.Fatal(errs)
+	}
+	for name, src := range map[string]string{"alpha--script": profiles.Single, "beta--script": profiles.Split} {
+		want, err := cltable.ForTwin(src, lib.Llama, settings, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := str(f.profiles[name]["script"])
+		if got != want {
+			t.Errorf("%s: make did not store what ForTwin writes", name)
+		}
+		tb, err := cltable.Parse(got)
+		if err != nil || len(tb) < 7 {
+			t.Fatalf("%s: table %v %v", name, tb, err)
+		}
+		for _, e := range tb {
+			if fmt.Sprint(e.Value) != fmt.Sprint(settings[e.Key]) {
+				t.Errorf("%s: %s = %v, the setting is %v", name, e.Key, e.Value, settings[e.Key])
+			}
 		}
 	}
 }

@@ -104,6 +104,11 @@ func (c *schedCore) arrive(w *waiter) {
 			c.fail(w, e)
 			return
 		}
+		if pr := pathRefusal(p); pr != nil { // queue.go: the profile's configuration, no backoff
+			c.log.Warn("load refused by the model path rule", "profile", p.Name, "message", pr.Message)
+			c.fail(w, pr)
+			return
+		}
 		// The need could not be determined: a load failure for the profile.
 		c.fail(w, err502(err.Error(), nil))
 		c.startBackoff(p.Name)

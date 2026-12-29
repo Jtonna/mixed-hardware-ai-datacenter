@@ -8,6 +8,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
@@ -557,9 +558,29 @@ func (c *schedCore) answerEntry(e *entry, err *Error) {
 	c.deleteEntry(e)
 }
 
+// pathRefusal is the answer for a llama profile whose model path the path
+// rule refuses (modelpath.Check), else nil. It is the profile's configuration,
+// not a failed load: every request gets it, as for an invalid script profile.
+func pathRefusal(p *core.Profile) *Error {
+	if p == nil || p.Kind != core.KindLlama {
+		return nil
+	}
+	err := modelpath.Check(p.Model)
+	if err == nil {
+		return nil
+	}
+	return err503(ReasonScriptRefused, fmt.Sprintf("profile %s: %v", p.Name, err), queueRetryAfter)
+}
+
 // needFailed: the profile's need could not be determined (unreadable model
-// file). That is a load failure for the profile: 502 and backoff.
+// file). That is a load failure for the profile: 502 and backoff. A model
+// path the path rule refuses is answered by pathRefusal, with no backoff.
 func (c *schedCore) needFailed(e *entry, err error) {
+	if pr := pathRefusal(e.prof); pr != nil {
+		c.log.Warn("load refused by the model path rule", "profile", e.prof.Name, "message", pr.Message)
+		c.answerEntry(e, pr) // the refusal is recorded (history requestRefused)
+		return
+	}
 	c.occRefused(e, "refused: memory need unknown") // occupied.go
 	ws := e.waiters
 	e.waiters = nil

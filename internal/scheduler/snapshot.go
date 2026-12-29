@@ -376,6 +376,10 @@ func (c *schedCore) dryPlanOf(profile string, p *core.Profile) (r PlanReport) {
 		return r
 	}
 	req, _, err := c.planNeed(&r, p)
+	if pr := pathRefusal(p); pr != nil { // queue.go: the answer every request gets
+		r.Action, r.Reason = PlanReject, pr.Message
+		return r
+	}
 	if err != nil {
 		r.Action, r.Reason = PlanReject, "memory need unknown: "+err.Error()
 		return r

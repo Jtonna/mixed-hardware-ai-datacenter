@@ -2194,3 +2194,100 @@ def projected_shares(proj, terms, ckpt_total_mib, dequant_cell_bytes):
         s["share_mib"] = s["device_mib"] + s["runtime_mib"] + s["host_mib"]
         out.append(s)
     return out
+
+# ---- Part 5: the planner (R6c): the projection as a probe with helpers ----
+#
+# The Go projection pass (scheduler projpass.go) launches an rpc-server on
+# every node of a hosted placement, runs llama-fit-params against them,
+# then stops them. A script does the same with probe(..., helpers=[...]):
+# projection_input is the tool's run, checked against the Go pass's
+# (projection.go projectionInput) over every hosted run of the scheduler's
+# tests.
+
+FIT_PARAMS = "llama-fit-params"
+
+def projection_input(prof, cl, pl, host, host_last, addrs, model_arg):
+    """The llama-fit-params run of prof on pl, hosted on pl's node host, with
+    node i's rpc-server at addrs[i] (addr() of its helper in a plan): the
+    tool's arguments (without the program; the model as model_arg, which
+    is {file:<model>} in a probe), its environment (the host child's, as the
+    Go pass gives it), devices (the --device list: the tool's line order),
+    order (line i is placement node order[i]) and hosted_at (the host's
+    line). (input, error)."""
+    nodes = pl["nodes"]
+    if len(addrs) != len(nodes):
+        return (None, "instance: %d rpc addresses for %d nodes" % (len(addrs), len(nodes)))
+    q = dict(pl)
+    q["nodes"] = []
+    for i, n in enumerate(nodes):
+        m = dict(n)
+        m["addr"] = addrs[i]
+        q["nodes"].append(m)
+    argv, devices, order, err = project_args_hosted(prof, q, host, host_last, _opt(cl, "host_no_mmap", False), cl, FIT_PARAMS)
+    if err:
+        return (None, err)
+    args = list(argv[1:])
+    for i in range(len(args) - 1):
+        if args[i] == "--model":
+            args[i + 1] = model_arg
+    env = child_env(pl)
+    for n in nodes:
+        if not _opt(n, "local", False):
+            mode = "0"
+            if _opt(cl, "worker_model_dir", False):
+                mode = "required"
+            env = env + [RPC_FILE_LOAD_ENV + "=" + mode]
+            break
+    return ({"args": args, "env": env, "devices": devices, "order": order, "hosted_at": order.index(host)}, "")
+
+def fill_shares(fill, shares):
+    """fillShares: the fill reserve spread over the shares (placement
+    order) by their projected context buffers, else by their model
+    buffers, else evenly; whole on one share. Rounded up."""
+    n = len(shares)
+    if fill <= 0 or n == 0:
+        return [0] * n
+    if n == 1:
+        return [fill]
+    key = "context_mib"
+    total = 0
+    for s in shares:
+        total += max(s[key], 0)
+    if total == 0:
+        key = "model_mib"
+        for s in shares:
+            total += max(s[key], 0)
+    if total == 0:
+        return [(fill + n - 1) // n] * n
+    return [(fill * max(s[key], 0) + total - 1) // total for s in shares]
+
+def reserved_needs(shares, host, host_extra, fill, peaks, shared, margin_measured_mib):
+    """reservedShares of a llama profile: what each node of a placement is
+    charged, from projected_shares' shares put in placement order. host is
+    the host's index (-1 for none) and host_extra what its process adds
+    beside its device (host_overhead_mib on a shared-memory node and the
+    counted host-memory term); fill the load's fill reserve; peaks None, or
+    a stored peak per node (one above share + fill counts whole); shared[i]
+    whether node i's device memory is its system memory. Each result has
+    basis (projected or peak), weights_mib, context_mib, host_mib, fill_mib,
+    total_mib, margin_mib and margin_rule."""
+    fills = fill_shares(fill, shares)
+    out = []
+    for i, s in enumerate(shares):
+        share = s["share_mib"]
+        hm = 0
+        if i == host:
+            hm = s["host_mib"] + host_extra
+            share += host_extra
+        f = fills[i]
+        basis = "projected"
+        if peaks != None and peaks[i] > share + f:
+            share, f, basis = peaks[i], 0, "peak"
+        w = min(s["model_mib"], share)
+        r = {"basis": basis, "weights_mib": w, "context_mib": share - w, "host_mib": hm, "fill_mib": f, "total_mib": share + f,
+             "margin_mib": 0, "margin_rule": "dedicated memory: no per-node margin"}
+        if shared[i]:
+            r["margin_rule"] = "margin_measured_mib"
+            r["margin_mib"] = max(margin_measured_mib, 0)
+        out.append(r)
+    return out

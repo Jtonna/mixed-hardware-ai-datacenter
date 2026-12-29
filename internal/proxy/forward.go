@@ -36,6 +36,13 @@ type Options struct {
 	Path, RawPath string
 	// Body replaces the request body (the replay body from Extract).
 	Body io.ReadCloser
+	// ReadCut, when set, reports whether the caller cut its own read of
+	// the client's body (the multipart prefetch's interrupt sets a read
+	// deadline in the past). Go's server cancels the request's context on
+	// that timeout, so the context alone would take it for the client
+	// leaving; with ReadCut true a cancelled context is not the client
+	// leaving, and a failed forward is answered (502) instead (#65).
+	ReadCut func() bool
 	// StallTimeout is the longest gap between bytes of a streaming response
 	// after its first chunk; 0 disables the check (design 8.4).
 	StallTimeout time.Duration
@@ -244,6 +251,10 @@ type Result struct {
 	PromptPerSecond       float64
 	// Stream is true when the response was an event stream.
 	Stream bool
+	// DuplexErr is why the server could not be asked to keep reading a
+	// passed-through request body after the answer began (fullduplex.go);
+	// the request then went on as before. Nil otherwise.
+	DuplexErr error
 	// Derived says which rates the proxy derived from its own timing
 	// (Options.DeriveRates; derived.go), and FirstData that the first
 	// token time is the stream's first data event (no recognised shape).
@@ -325,9 +336,17 @@ var transport = &http.Transport{
 // the upstream through the request context.
 func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 	sw := &statusWriter{ResponseWriter: w}
+	if markedPassThrough(r) {
+		sw.closeAfter = true
+		res.DuplexErr = fullDuplex(sw) // before the first write
+	}
 	tail := &tailBuf{}
 	var body *watchBody
 	client := r.Context() // the client's own context: did the client leave?
+	// left: the client left. Not when only our own cut of its body read
+	// cancelled the context (Options.ReadCut); a client that is really
+	// gone then shows as a failed write.
+	left := func() bool { return client.Err() != nil && (o.ReadCut == nil || !o.ReadCut()) }
 	var cut atomic.Bool
 	if o.Gone != nil {
 		ctx, cancel := context.WithCancel(client)
@@ -388,7 +407,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			res.Err = err
-			if client.Err() != nil {
+			if left() {
 				return // the client left; nobody to answer
 			}
 			if o.CutBy != nil {
@@ -418,9 +437,9 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		// context ended or a write to it failed, and the copy was cut
 		// short (or never began). A client that hangs up just after the
 		// last byte got the whole answer: that is done.
-		res.ClientLeft = (client.Err() != nil || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
+		res.ClientLeft = (left() || sw.writeFailed) && (res.Aborted || res.Err != nil || sw.status == 0)
 		if res.Status == 0 {
-			if client.Err() != nil {
+			if left() {
 				res.Status = 499
 			} else {
 				res.Status = http.StatusOK
@@ -439,6 +458,7 @@ func Forward(w http.ResponseWriter, r *http.Request, o Options) (res Result) {
 		}
 	}()
 	rp.ServeHTTP(sw, r)
+	sw.final() // nothing written (an implicit answer follows): a 1xx may still have cleared the header
 	return res
 }
 
@@ -487,9 +507,27 @@ type statusWriter struct {
 	http.ResponseWriter
 	status      int
 	writeFailed bool // a write to the client failed: it is gone
+	// closeAfter: the request's body is passed through, so its connection
+	// is never reused (MarkPassThrough set Connection: close before
+	// anything could write). Set again on the final answer:
+	// httputil.ReverseProxy clears the whole response header map after
+	// passing on an upstream 1xx (Got1xxResponse), "100 Continue" included.
+	closeAfter bool
+}
+
+// final sets Connection: close for the final answer, before its header is
+// written, when the request's body is passed through and nothing has been
+// written yet.
+func (s *statusWriter) final() {
+	if s.closeAfter && s.status == 0 {
+		s.Header().Set("Connection", "close")
+	}
 }
 
 func (s *statusWriter) WriteHeader(code int) {
+	if code >= 200 {
+		s.final()
+	}
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}
@@ -498,6 +536,7 @@ func (s *statusWriter) WriteHeader(code int) {
 
 func (s *statusWriter) Write(p []byte) (int, error) {
 	if s.status == 0 {
+		s.final()
 		s.status = http.StatusOK
 	}
 	n, err := s.ResponseWriter.Write(p)
@@ -509,6 +548,7 @@ func (s *statusWriter) Write(p []byte) (int, error) {
 
 func (s *statusWriter) Flush() {
 	if s.status == 0 {
+		s.final()
 		s.status = http.StatusOK
 	}
 	http.NewResponseController(s.ResponseWriter).Flush()

@@ -33,6 +33,9 @@ func nodeLabel(id core.NodeID, n core.Node) string {
 // quarantined nodes, a node without a known address, a forced node that is
 // not in the fleet view.
 func (c *schedCore) waitWhy(p *core.Profile) (Reason, string) {
+	if e := c.gateRefusal(p); e != nil && c.insts[p.Name] == nil { // loadgate.go: no new load can start; an instance still there gives its own reason
+		return e.Reason, e.Message
+	}
 	req, _, err := c.request(p)
 	if err != nil {
 		return ReasonClusterBusy, "memory need unknown: " + err.Error()

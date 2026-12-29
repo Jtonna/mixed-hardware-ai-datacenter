@@ -370,7 +370,7 @@ func TestForward_ClientLeavingMidStreamIsClientLeft(t *testing.T) {
 	res := make(chan Result, 1)
 	f := front(t, Options{Addr: upstreamAddr(up), Live: live}, res)
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "GET", f.URL+"/v1/chat/completions", nil)
+	req, _ := http.NewRequestWithContext(ctx, "POST", f.URL+"/v1/chat/completions", strings.NewReader(`{}`))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

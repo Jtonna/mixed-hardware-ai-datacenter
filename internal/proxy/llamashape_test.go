@@ -72,7 +72,7 @@ func forwardBody(t *testing.T, contentType string, write func(w http.ResponseWri
 	defer up.Close()
 	res := make(chan Result, 1)
 	f := front(t, Options{Addr: upstreamAddr(up), Live: live}, res)
-	resp, err := http.Get(f.URL + "/v1/chat/completions")
+	resp, err := http.Post(f.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}

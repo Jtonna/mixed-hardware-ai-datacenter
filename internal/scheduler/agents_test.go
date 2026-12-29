@@ -260,11 +260,14 @@ func (h *harness) agentReady(profile string) *grant {
 	return h.granted(w)
 }
 
+// A closed load gate refuses the request in the queue (loadgate.go), before
+// any launch: 503 same-build rule with the gate's text (it was a 502
+// failed load from startInstance, which also backed the profile off).
 func TestAgents_LoadGateRefusesTheLoad(t *testing.T) {
 	h := agentsHarness(t)
 	h.c.loadGate = func() error { return errors.New("the host program is build abc1234, the release needs a01665d30") }
 	w := h.request("m")
-	e := h.failed(w, 502, ReasonLoadFailed)
+	e := h.failed(w, 503, ReasonSameBuild)
 	if !strings.Contains(e.Message, "a01665d30") || len(h.wlaunches) != 0 {
 		t.Fatalf("%q %d", e.Message, len(h.wlaunches))
 	}

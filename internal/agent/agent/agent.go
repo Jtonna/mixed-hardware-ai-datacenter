@@ -1322,6 +1322,10 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		devs[i].SharesSystemMemory = launch.TestsSystemMemory(a.opt.SharedMemory, devs[i])
 	}
 	if errors.Is(err, devices.ErrNoDevices) {
+		// pipelineOK is the pipeline's: at its start this keeps the node
+		// not ready and the pipeline retries. A later read (after a launch,
+		// or the re-read after a reap) leaves it as it is, so the node stays
+		// ready with no device figure, the end state of an abandoned read.
 		a.mu.Lock()
 		a.devErr, a.devStuck = err.Error(), false
 		a.devs, a.devsAt = nil, a.deps.Clock.Now()

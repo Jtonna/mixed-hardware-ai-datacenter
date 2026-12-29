@@ -76,6 +76,8 @@ func starDict(m map[string]any) *starlark.Dict {
 			sv = starlark.String(x)
 		case bool:
 			sv = starlark.Bool(x)
+		case float64:
+			sv = starlark.Float(x)
 		case []string:
 			l := make([]starlark.Value, len(x))
 			for i, s := range x {

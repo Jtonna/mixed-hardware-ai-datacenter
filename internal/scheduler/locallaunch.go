@@ -797,6 +797,10 @@ func (c *schedCore) localRoleRefusal(role script.Role, plan script.Plan) string 
 		return "only the serving role of a plan may run there"
 	case len(plan.Roles) < 2:
 		return "the plan needs a role on a node besides it"
+	case len(plan.LogMatch) > 0 || plan.OnEnd:
+		// the log filter is fed by an agent's log stream (pool/generic.go);
+		// this launcher has none, so on_ready would get no lines at every load
+		return "learning from the log of a role on the scheduler's machine is not supported: its plan may not have log_match (nor on_end, which reads the same lines)"
 	}
 	if why := c.local.allows(enginestore.Ref{Engine: role.Engine, Build: role.Build}); why != "" {
 		return why

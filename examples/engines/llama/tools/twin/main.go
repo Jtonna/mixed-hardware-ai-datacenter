@@ -35,7 +35,17 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            the kind: llama profile: single.star for one forced node,
            split.star for force_nodes with tensor_split hosted on the first
            (host: node); without --apply a dry-run import shows the change
+  make     --refresh --profiles a,b --build B [--apply]
+           a llama build change: make each existing twin's figures again on
+           B (P--script, or P once swapped, from its kind: llama original's
+           plan), changing only the figures, their build and the pin;
+           refused while the scheduler still projects with another llama
   plan     --profiles a,b       compare the plan of P and P--script field by field
+  plan     --figures [--profiles a,b] [--build B]
+           check that every twin (or those named) records the figures build
+           of the programs it would launch: its pin, else B (the build about
+           to become active), else the active one; exit 1 names each twin
+           to make again (the pre-check before a llama build change)
   capture  --profile P --out F [--load --apply]
            write P's launched command (from GET /api/status) to F
   capture  --profile P --out F --from-node-file N1 [--from-node-file N2 ...]
@@ -125,7 +135,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		planF, compareF, askA, askB, peaksA, peaksB, recordF                         string
 		seed, maxTokens                                                              int64
 		need                                                                         float64
-		load                                                                         bool
+		load, figures, refresh                                                       bool
 		marker, acceptStaticF                                                        string
 		proofs, nodeFiles                                                            multi
 		wait                                                                         time.Duration
@@ -143,6 +153,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.Int64Var(&seed, "seed", -1, "the request's seed")
 	fs.Int64Var(&maxTokens, "max-tokens", 0, "cap on the output length (0: not sent); not a sampling field")
 	fs.BoolVar(&load, "load", false, "load the profile for this command and unload it after (needs --apply)")
+	fs.BoolVar(&refresh, "refresh", false, "make: make existing twins' figures again on --build (swapped or not), changing only the figures, their build and the pin")
+	fs.BoolVar(&figures, "figures", false, "plan: check each twin's recorded figures build against the build it would launch (--build: the build about to become active)")
 	fs.DurationVar(&wait, "wait", 20*time.Minute, "how long a load or unload may take")
 	fs.StringVar(&file, "file", "", "the record file (one JSON line per profile)")
 	fs.StringVar(&planF, "plan", "", "output of twin plan")
@@ -183,7 +195,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if err != nil {
 			return usageErr(stderr, cmd, err)
 		}
-		res, err := Make(ctx, c, names, build, timeouts, nLayers, cm.apply)
+		res, err := Make(ctx, c, names, build, timeouts, nLayers, refresh, cm.apply)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -191,7 +203,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		n, refused := 0, 0
 		for _, p := range res.Profiles {
 			switch p.Action {
-			case "create":
+			case "create", "refresh":
 				n++
 			case "refused":
 				refused++
@@ -211,6 +223,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		return exitOK
 	case "plan":
+		if figures {
+			res, err := Figures(ctx, c, names, build)
+			if err != nil {
+				return fail(stderr, cmd, err)
+			}
+			emit(stdout, res)
+			bad := 0
+			for _, p := range res.Profiles {
+				if !p.OK {
+					bad++
+					fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Why)
+				}
+			}
+			fmt.Fprintf(stderr, "twin plan --figures: %d twin(s), %d to make again\n", len(res.Profiles), bad)
+			if !res.OK {
+				return exitDiffers
+			}
+			return exitOK
+		}
 		if err := batchSize(names); err != nil {
 			return usageErr(stderr, cmd, err)
 		}

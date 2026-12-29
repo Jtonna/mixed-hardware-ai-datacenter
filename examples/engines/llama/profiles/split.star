@@ -38,6 +38,10 @@
 #                    Go whenever the host's share is above one half)
 #   ready_timeout_s  how long the load may take (required): copy the Go load
 #                    timeout for this placement
+#   figures_build, figures_digests
+#                    the build the device needs were copied on, as in
+#                    single.star: a load of other programs is refused
+#                    ("make the twin again"), and so is a twin without them
 #
 # The host's device is named last (release 0.1.13) only when the host's
 # agent advertises host_device_last, as Go's gate does (deviceorder.go
@@ -47,7 +51,7 @@
 # node is unknown or named twice, cannot run the build, holds another of
 # Potluck's instances, has no room for its need now, or (the host) does not
 # take host launches; and when the options do not describe a split.
-load("@llama//llama.star", "atoi", "hosted_roles")
+load("@llama//llama.star", "atoi", "check_figures", "hosted_roles")
 
 # The cluster settings the llama path reads for a host on a node, as
 # literals (a script cannot read the scheduler's settings until engine
@@ -63,7 +67,7 @@ CL = {
     "host_device_first": False,
 }
 
-KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "n_layer", "ready_timeout_s"]
+KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "n_layer", "ready_timeout_s", "figures_build", "figures_digests"]
 NUMBERED = ["extra_arg_", "node_", "weight_", "device_mib_", "ram_mib_"]
 
 # agent capabilities (agentproto CapHostLaunch, CapHostDeviceLast)
@@ -177,6 +181,8 @@ def plan(req, fleet):
         ids.append(nd.id)
         needs[nd.id] = need
         nodes.append({"id": nd.id, "budget_mib": nd.free_device_mib})
+
+    check_figures(opts, e, [fleet.node(x).platform for x in names])
 
     host = fleet.node(names[0])
     if HOST_LAUNCH not in host.capabilities:

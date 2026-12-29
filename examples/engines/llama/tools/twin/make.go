@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/inforce"
 )
 
 // TwinSuffix and LlamaSuffix name a profile's twin and, after the swap,
@@ -45,7 +46,7 @@ var clKeys = []string{"node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_
 type TwinResult struct {
 	Profile string         `json:"profile"`
 	Twin    string         `json:"twin"`
-	Action  string         `json:"action"` // create, unchanged, refused
+	Action  string         `json:"action"` // create, refresh, unchanged, refused
 	Refused string         `json:"refused,omitempty"`
 	Body    map[string]any `json:"body,omitempty"`
 	Notes   []string       `json:"notes,omitempty"`
@@ -63,6 +64,9 @@ type MakeIn struct {
 	Build    string
 	TimeoutS int64 // --ready-timeout (0: none)
 	NLayer   int64 // --n-layer (-1: none)
+	// Digests are Build's platform digests (GET /api/engines): the
+	// figures are recorded as copied on them (figures.go).
+	Digests map[string]string
 }
 
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
@@ -98,7 +102,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	switch h := str(p["host"]); {
 	case h == "node":
 	case h == "server":
-		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, which no script role can use yet (step R4)")
+		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, and single.star and split.star place no role there (fleet.local), so no twin can serve this way")
 	case split:
 		return nil, nil, refuse("host %q (empty: chosen at load time): Go chooses the host among the forced nodes (hostauto.go chooseHostAs) from figures no script can see yet: each node's memory rows when IT hosts (the projection of that order and the measured peaks), host RAM on a discrete GPU, and the fallback hosts; the twin would fix one choice", h)
 	default:
@@ -139,10 +143,10 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	if hm := obj(plan["host_memory"]); hm != nil && hm["counted"] == true {
 		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); single.star cannot copy that figure")
 	}
-	willTake := map[string]int64{}
+	willTake, rows := map[string]int64{}, map[string]map[string]any{}
 	for _, n := range list(obj(plan["memory"])["nodes"]) {
 		w, _ := num(obj(n)["will_take_mib"])
-		willTake[str(obj(n)["id"])] = w
+		willTake[str(obj(n)["id"])], rows[str(obj(n)["id"])] = w, obj(n)
 	}
 	for _, n := range nodes {
 		if willTake[n] <= 0 {
@@ -154,6 +158,21 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	script := profiles.Single
 	if !split {
 		opts["node"], opts["device_mib"] = node, willTake[node]
+		if draftArgs(list(p["extra_args"])) {
+			return nil, nil, refuse("a draft model (extra_args -md): its buffers are in Go's self-check but not in the plan check's rows, so the twin's buffers_mib cannot be copied")
+		}
+		failed := str(obj(obj(plan["memory"])["projection"])["self_check"]) == "failed"
+		if buf, dev, ok := inforce.Buffers(rowOf(rows[node]), failed); ok {
+			opts["buffers_mib"], opts["buffers_device_mib"] = buf, dev
+		} else {
+			notes = append(notes, "buffers_mib not written: the Go plan's row for "+node+" has no projected figures, so the twin has nothing to check its load log against (twin swap refuses it)")
+		}
+		hm := obj(plan["host_memory"])
+		cell, _ := fnum(hm["cell_mib"])
+		if fam, cellMiB, unknown, ok := inforce.Options(inforce.Checkpoint{Family: str(hm["family"]), CellMiB: cell,
+			SizeUnknown: hm["size_unknown"] == true, FromLog: hm["from_log"] == true}); ok {
+			opts["ckpt_family"], opts["ckpt_cell_mib"], opts["ckpt_unknown"] = fam, cellMiB, unknown
+		}
 	} else {
 		script = profiles.Split
 		var weights []int64
@@ -218,6 +237,10 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	if _, ok := p["needs_mib"]; ok {
 		notes = append(notes, "needs_mib not carried: the device needs are the Go plan's will_take")
 	}
+
+	// the figures hold for this build's programs only (figures.go): the
+	// pin and the record are always written together
+	opts["figures_build"], opts["figures_digests"] = in.Build, figuresDigests(in.Digests)
 
 	src, err := scriptWithCL(script, settings)
 	if err != nil {
@@ -313,7 +336,9 @@ type MakeOut struct {
 
 // Make generates the twins of names and, with apply, imports them in one
 // revision. A profile that is refused stops the batch: nothing is imported.
-func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers map[string]int64, apply bool) (*MakeOut, error) {
+// With refresh it makes existing twins' figures again instead
+// (refresh.go), swapped or not.
+func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers map[string]int64, refresh, apply bool) (*MakeOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
@@ -322,6 +347,10 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		return nil, err
 	}
 	settings, err := c.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	eng, err := c.Engines(ctx, "llama")
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +363,16 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		if !ok {
 			nl = -1
 		}
-		res, err := makeOne(ctx, c, ex, settings, name, MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl})
+		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl}
+		var res madeTwin
+		if refresh {
+			r.Twin, res, err = refreshOne(ctx, c, ex, settings, eng, name, in)
+			if r.Twin == "" {
+				r.Twin = name + TwinSuffix
+			}
+		} else {
+			res, err = makeOne(ctx, c, ex, settings, eng, name, in)
+		}
 		switch {
 		case err != nil:
 			if _, ok := err.(refusal); !ok {
@@ -343,7 +381,7 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 			r.Action, r.Refused, refusedAny = "refused", err.Error(), true
 		default:
 			r.Action, r.Body, r.Notes = res.action, res.body, res.notes
-			if res.action == "create" {
+			if res.action == "create" || res.action == "refresh" {
 				next[r.Twin] = res.body
 				changes++
 			}
@@ -353,7 +391,11 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 	if refusedAny || changes == 0 {
 		return out, nil
 	}
-	body := ex.Body(next, fmt.Sprintf("twin make: %d twin(s) at stage test: %s", changes, strings.Join(names, ", ")))
+	what := fmt.Sprintf("twin make: %d twin(s) at stage test: %s", changes, strings.Join(names, ", "))
+	if refresh {
+		what = fmt.Sprintf("twin make --refresh: the figures of %d twin(s) made again on llama build %s: %s", changes, build, strings.Join(names, ", "))
+	}
+	body := ex.Body(next, what)
 	res, err := c.Import(ctx, body, ex.Revision, !apply)
 	if err != nil {
 		return nil, err
@@ -371,7 +413,7 @@ type madeTwin struct {
 	notes  []string
 }
 
-func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, name string, in MakeIn) (madeTwin, error) {
+func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, eng Engines, name string, in MakeIn) (madeTwin, error) {
 	p, ok := ex.Profiles[name]
 	if !ok {
 		return madeTwin{}, refuse("no profile %s", name)
@@ -386,9 +428,17 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	if in.Build == "" {
 		return madeTwin{}, refuse("--build is required: the twin pins the llama engine build")
 	}
+	d, ok := eng.Builds[in.Build]
+	if !ok || len(d) == 0 {
+		return madeTwin{}, refuse("llama build %s is not in the engine store with programs (GET /api/engines): its figures cannot be recorded", in.Build)
+	}
+	in.Digests = d
 	plan, err := c.Plan(ctx, name)
 	if err != nil {
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)
+	}
+	if err := projectedOn(plan, in.Build); err != nil { // figures.go
+		return madeTwin{}, err
 	}
 	body, notes, err := twinBody(name, p, plan, settings, in)
 	if err != nil {
@@ -433,4 +483,24 @@ func batchSize(names []string) error {
 		seen[n] = true
 	}
 	return nil
+}
+
+// rowOf is a plan check memory row as inforce reads it.
+func rowOf(row map[string]any) inforce.Row {
+	m, ok := num(row["projected_model_mib"])
+	c, _ := num(row["projected_context_mib"])
+	k, _ := num(row["projected_compute_mib"])
+	o, _ := num(row["projected_output_mib"])
+	self, _ := num(row["projected_self_mib"])
+	return inforce.Row{ModelMiB: m, ContextMiB: c, ComputeMiB: k, OutputMiB: o, SelfMiB: self, Projected: ok}
+}
+
+// draftArgs: the arguments name a draft model.
+func draftArgs(args []any) bool {
+	for _, a := range args {
+		if s := str(a); s == "-md" || s == "--model-draft" || strings.HasPrefix(s, "--model-draft=") {
+			return true
+		}
+	}
+	return false
 }

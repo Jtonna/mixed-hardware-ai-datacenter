@@ -594,6 +594,8 @@ type schedCore struct {
 	engines interface {
 		Get(enginestore.Ref) (enginestore.Package, bool)
 	}
+	// meas is the script measurements (measure.go).
+	meas measureState
 	// local runs script roles on the scheduler's own machine
 	// (Options.Local); nil: none may run there.
 	local *LocalLaunch

@@ -61,6 +61,7 @@ type run struct {
 	settingsRead map[string]bool           // engines whose settings the run read
 	linkRead     bool                      // the run read a node's link_mbs
 	stats        int                       // files.stat calls so far
+	measures     map[string]starlark.Value // measured() results of this run (measure.go)
 }
 
 func newRun(ctx context.Context, h Host) *run {
@@ -72,7 +73,10 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
-		"local": starlark.NewBuiltin("fleet.local", r.fleetLocal),
+		// on fleet, not a global, so a script can test for it
+		// (hasattr(fleet, "measured")) and run on an older scheduler too
+		"measured": starlark.NewBuiltin("fleet.measured", r.measured), // measure.go
+		"local":    starlark.NewBuiltin("fleet.local", r.fleetLocal),
 	})
 	fleet.Freeze()
 	r.fleet = fleet
@@ -607,7 +611,8 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		return nil, invalidf("role %s: needs must be mem(...), got %s", name, needsV.Type())
 	}
 	e := ev.e
-	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves}
+	ro := Role{Name: name, Node: n.f.ID, Engine: e.Name, Build: e.Build, Runtime: e.Runtime, Needs: needs.n, Serves: serves,
+		Digest: e.DigestFor(n.f.Platform)}
 	if health != "" && (!strings.HasPrefix(health, "/") || strings.ContainsAny(health, " \t\r\n#")) {
 		return nil, invalidf("role %s: health must be a path starting with /, got %q", name, health)
 	}
@@ -827,15 +832,19 @@ func fail(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	return nil, &failError{msg: msg}
 }
 
-func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (r *run) plan(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var rolesV starlark.Value
 	var api string
 	health, keep := "/health", "on_demand"
 	var timeout starlark.Value = starlark.MakeInt(600)
 	var defaultsV, usageV starlark.Value = starlark.None, starlark.None
+	var logMatch starlark.Value
+	var measureKey string
+	var reduceArgs starlark.Value
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "roles", &rolesV, "api", &api,
 		"health?", &health, "keep?", &keep, "ready_timeout_s?", &timeout,
-		"request_defaults?", &defaultsV, "usage?", &usageV); err != nil {
+		"request_defaults?", &defaultsV, "usage?", &usageV,
+		"log_match?", &logMatch, "measure_key?", &measureKey, "reduce_args?", &reduceArgs); err != nil {
 		return nil, invalidf("%v", err)
 	}
 	it, ok := rolesV.(starlark.Iterable)
@@ -895,6 +904,12 @@ func (r *run) plan(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 	}
 	p.ReadyTimeoutS = int(t)
 	if p.RequestDefaults, p.Usage, err = wireOptions(api, defaultsV, usageV); err != nil {
+		return nil, err
+	}
+	if err := planMeasure(&p, logMatch, measureKey); err != nil { // measure.go
+		return nil, err
+	}
+	if err := planReduceArgs(thread, &p, reduceArgs); err != nil { // measure.go
 		return nil, err
 	}
 

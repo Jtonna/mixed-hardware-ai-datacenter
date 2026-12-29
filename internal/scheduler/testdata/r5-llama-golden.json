@@ -1,0 +1,1455 @@
+[
+ {
+  "name": "measured-load-then-restart",
+  "stored": [
+   {
+    "schema": 1,
+    "profile": "m",
+    "kind": "llama",
+    "model": "m.gguf",
+    "model_bytes": 1073741824,
+    "ctx": 65536,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "total_mib": 8200,
+    "devices": 1,
+    "placement": [
+     "a"
+    ],
+    "split": [
+     1
+    ],
+    "nodes": [
+     {
+      "node": "a",
+      "fraction": 1,
+      "mib": 8200
+     }
+    ],
+    "cause": "load",
+    "measured_at": "2026-11-17T10:00:00Z",
+    "release": "0.1.3",
+    "llama_build": "aaaaaaa1"
+   }
+  ],
+  "ops": [
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 65536,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8200,
+     "devices": 1,
+     "placement": [
+      "a"
+     ],
+     "split": [
+      1
+     ],
+     "nodes": [
+      {
+       "node": "a",
+       "fraction": 1,
+       "mib": 8200
+      }
+     ],
+     "cause": "load",
+     "measured_at": "2026-11-17T10:00:00Z",
+     "release": "0.1.3",
+     "llama_build": "aaaaaaa1"
+    },
+    "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+   },
+   {
+    "last_file": {
+     "Node": "a",
+     "File": "m.gguf",
+     "BootID": "",
+     "At": "2026-11-17T10:00:00Z"
+    },
+    "rec": null,
+    "shape": ""
+   }
+  ],
+  "history": [
+   {
+    "data": {
+     "budgets_mib": [
+      12400
+     ],
+     "measured": true,
+     "need_mib": 8000,
+     "nodes": [
+      "a"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Placement chosen for m: a.",
+    "type": "placementChosen"
+   },
+   {
+    "data": {
+     "bytes_total": 1073741824,
+     "cache_verdict": [
+      {
+       "file_mib": 1024,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the model file's size, until llama.cpp projects it",
+     "need_mib": 8000,
+     "workers": [
+      "192.0.2.2:50052"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Loading m onto a.",
+    "type": "loadStarted"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_start",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load start).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "bytes": 1073741824,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "memory_mib": 8200,
+       "node": "a"
+      }
+     ],
+     "outcome": "ready",
+     "reason": ""
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m finished loading in 0.0 s.",
+    "type": "loadFinished"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_end",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load end).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "configured_mib": 8000,
+     "measured_mib": 8200
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "warn",
+    "summary": "The configured needs_mib of m (8000 MiB) is too low: the load measured 8200 MiB, which is used from now on.",
+    "type": "needsMibTooLow"
+   },
+   {
+    "data": {
+     "highest_mib": 8200,
+     "measured_mib": 8200,
+     "per_node": [
+      {
+       "fraction": 1,
+       "mib": 8200,
+       "node": "a"
+      }
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Measured the memory need of m at 8200 MiB; fit decisions use it for the rest of this run.",
+    "type": "learnedNeed"
+   },
+   {
+    "data": {
+     "cycle_peaks": [
+      {
+       "basis": "projected",
+       "no_settle": "unloaded before one free_average_window after ready",
+       "node": "a",
+       "node_id": "a",
+       "peak_mib": 0,
+       "reserved_mib": 8000,
+       "settle_use_mib": null,
+       "share_mib": 8000
+      }
+     ],
+     "ended_normally": true,
+     "exit": "killed by signal (terminated), stop requested",
+     "loaded_for_s": 0,
+     "profile_ctx": 65536,
+     "profile_kind": "llama",
+     "profile_parallel": 1,
+     "reason": "api",
+     "requests_served": 1,
+     "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m was unloaded (api) after 0s loaded and 1 requests served.",
+    "type": "instanceUnloaded"
+   }
+  ],
+  "learned": {
+   "m": {
+    "MeasuredMiB": 8200,
+    "NeedMiB": 8000,
+    "Source": "the model file's size, until llama.cpp projects it",
+    "ConfiguredMiB": 8000,
+    "EstimatedMiB": 0,
+    "Nodes": [
+     {
+      "Node": "a",
+      "Fraction": 1,
+      "MiB": 8200,
+      "PeakMiB": 0
+     }
+    ],
+    "Restored": true,
+    "MeasuredAt": "2026-11-17T10:00:00Z",
+    "Age": 3600000000000,
+    "MeasuredRelease": "0.1.3",
+    "PeakMiB": 0,
+    "PeakBasis": ""
+   }
+  }
+ },
+ {
+  "name": "worker-oom-kill",
+  "stored": [
+   {
+    "schema": 1,
+    "profile": "m",
+    "kind": "llama",
+    "model": "m.gguf",
+    "model_bytes": 1073741824,
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "total_mib": 8800,
+    "devices": 2,
+    "placement": [
+     "a",
+     "b"
+    ],
+    "cause": "oom_kill",
+    "measured_at": "2026-11-17T10:00:00Z",
+    "release": ""
+   }
+  ],
+  "ops": [
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 4096,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8800,
+     "devices": 2,
+     "placement": [
+      "a",
+      "b"
+     ],
+     "cause": "oom_kill",
+     "measured_at": "2026-11-17T10:00:00Z",
+     "release": ""
+    },
+    "shape": "[\"llama\",\"m.gguf\",4096,1,\"f16\",false,[]]"
+   }
+  ],
+  "history": [
+   {
+    "data": {
+     "budgets_mib": [
+      14000,
+      6800
+     ],
+     "measured": true,
+     "need_mib": 8000,
+     "nodes": [
+      "a",
+      "b"
+     ]
+    },
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Placement chosen for m: a, b.",
+    "type": "placementChosen"
+   },
+   {
+    "data": {
+     "bytes_total": 1073741824,
+     "cache_verdict": [
+      {
+       "file_mib": 512,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      },
+      {
+       "file_mib": 512,
+       "id": "b",
+       "node": "b",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the model file's size, until llama.cpp projects it",
+     "need_mib": 8000,
+     "workers": [
+      "192.0.2.2:50052",
+      "192.0.2.3:50052"
+     ]
+    },
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Loading m onto a, b.",
+    "type": "loadStarted"
+   },
+   {
+    "data": {
+     "available_mib": 15000,
+     "budget_mib": 14000,
+     "reason": "load_start",
+     "total_mib": 16000,
+     "used_mib": 1000
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 15000 MiB available of 16000 MiB (load start).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "exit": {
+      "code": null,
+      "signal": null,
+      "reason": "oom_kill",
+      "age_s": 0,
+      "log_tail": null
+     },
+     "in_flight": 0,
+     "state": "starting"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "error",
+    "summary": "The worker of m on a exited (oom_kill) while the instance was starting.",
+    "type": "workerExited"
+   },
+   {
+    "data": {
+     "exit": "oom_kill",
+     "from_mib": 8000,
+     "to_mib": 8800
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "warn",
+    "summary": "The need of m was raised from 8000 to 8800 MiB after its worker on a was ended by oom_kill.",
+    "type": "learnedNeed"
+   },
+   {
+    "data": {
+     "bytes": 0,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "node": "a"
+      },
+      {
+       "node": "b"
+      }
+     ],
+     "outcome": "failed",
+     "reason": "worker on a exited: oom_kill; the host program then ended: killed by signal (aborted)"
+    },
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "profile": "m",
+    "severity": "error",
+    "summary": "Loading m failed after 0.0 s: worker on a exited: oom_kill; the host program then ended: killed by signal (aborted).",
+    "type": "loadFinished"
+   },
+   {
+    "data": {
+     "available_mib": 15000,
+     "budget_mib": 14000,
+     "reason": "load_end",
+     "total_mib": 16000,
+     "used_mib": 1000
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 15000 MiB available of 16000 MiB (load end).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "for_s": 60,
+     "level": 1
+    },
+    "nodes": [],
+    "profile": "m",
+    "severity": "warn",
+    "summary": "Profile m is backed off for 1m0s after a failed load (level 1).",
+    "type": "profileBackedOff"
+   }
+  ],
+  "learned": {
+   "m": {
+    "MeasuredMiB": 8800,
+    "NeedMiB": 8000,
+    "Source": "the model file's size, until llama.cpp projects it",
+    "ConfiguredMiB": 8000,
+    "EstimatedMiB": 0,
+    "Nodes": null,
+    "Restored": false,
+    "MeasuredAt": "2026-11-17T10:00:00Z",
+    "Age": 0,
+    "MeasuredRelease": "",
+    "PeakMiB": 0,
+    "PeakBasis": ""
+   }
+  }
+ },
+ {
+  "name": "worker-watchdog-while-loading",
+  "stored": [
+   {
+    "schema": 1,
+    "profile": "m",
+    "kind": "llama",
+    "model": "m.gguf",
+    "model_bytes": 1073741824,
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "total_mib": 8800,
+    "devices": 2,
+    "placement": [
+     "a",
+     "b"
+    ],
+    "cause": "watchdog",
+    "measured_at": "2026-11-17T10:00:00Z",
+    "release": ""
+   }
+  ],
+  "ops": [
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 4096,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8800,
+     "devices": 2,
+     "placement": [
+      "a",
+      "b"
+     ],
+     "cause": "watchdog",
+     "measured_at": "2026-11-17T10:00:00Z",
+     "release": ""
+    },
+    "shape": "[\"llama\",\"m.gguf\",4096,1,\"f16\",false,[]]"
+   }
+  ],
+  "history": [
+   {
+    "data": {
+     "budgets_mib": [
+      14000,
+      6800
+     ],
+     "measured": true,
+     "need_mib": 8000,
+     "nodes": [
+      "a",
+      "b"
+     ]
+    },
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Placement chosen for m: a, b.",
+    "type": "placementChosen"
+   },
+   {
+    "data": {
+     "bytes_total": 1073741824,
+     "cache_verdict": [
+      {
+       "file_mib": 512,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      },
+      {
+       "file_mib": 512,
+       "id": "b",
+       "node": "b",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the model file's size, until llama.cpp projects it",
+     "need_mib": 8000,
+     "workers": [
+      "192.0.2.2:50052",
+      "192.0.2.3:50052"
+     ]
+    },
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Loading m onto a, b.",
+    "type": "loadStarted"
+   },
+   {
+    "data": {
+     "available_mib": 15000,
+     "budget_mib": 14000,
+     "reason": "load_start",
+     "total_mib": 16000,
+     "used_mib": 1000
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 15000 MiB available of 16000 MiB (load start).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "exit": {
+      "code": null,
+      "signal": null,
+      "reason": "watchdog",
+      "message": "MemAvailable fell below 1000 MiB",
+      "age_s": 0,
+      "log_tail": null
+     },
+     "in_flight": 0,
+     "state": "starting"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "error",
+    "summary": "The worker of m on a exited (watchdog) while the instance was starting.",
+    "type": "workerExited"
+   },
+   {
+    "data": {
+     "exit": "watchdog",
+     "from_mib": 8000,
+     "to_mib": 8800
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "warn",
+    "summary": "The need of m was raised from 8000 to 8800 MiB after its worker on a was ended by watchdog.",
+    "type": "learnedNeed"
+   },
+   {
+    "data": {
+     "bytes": 0,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "node": "a"
+      },
+      {
+       "node": "b"
+      }
+     ],
+     "outcome": "failed",
+     "reason": "worker on a exited: watchdog (MemAvailable fell below 1000 MiB)"
+    },
+    "nodes": [
+     "a",
+     "b"
+    ],
+    "profile": "m",
+    "severity": "error",
+    "summary": "Loading m failed after 0.0 s: worker on a exited: watchdog (MemAvailable fell below 1000 MiB).",
+    "type": "loadFinished"
+   },
+   {
+    "data": {
+     "available_mib": 15000,
+     "budget_mib": 14000,
+     "reason": "load_end",
+     "total_mib": 16000,
+     "used_mib": 1000
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 15000 MiB available of 16000 MiB (load end).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "for_s": 60,
+     "level": 1
+    },
+    "nodes": [],
+    "profile": "m",
+    "severity": "warn",
+    "summary": "Profile m is backed off for 1m0s after a failed load (level 1).",
+    "type": "profileBackedOff"
+   }
+  ],
+  "learned": {
+   "m": {
+    "MeasuredMiB": 8800,
+    "NeedMiB": 8000,
+    "Source": "the model file's size, until llama.cpp projects it",
+    "ConfiguredMiB": 8000,
+    "EstimatedMiB": 0,
+    "Nodes": null,
+    "Restored": false,
+    "MeasuredAt": "2026-11-17T10:00:00Z",
+    "Age": 0,
+    "MeasuredRelease": "",
+    "PeakMiB": 0,
+    "PeakBasis": ""
+   }
+  }
+ },
+ {
+  "name": "peak-cycles-reserve-on",
+  "stored": [
+   {
+    "schema": 1,
+    "profile": "m",
+    "kind": "llama",
+    "model": "m.gguf",
+    "model_bytes": 1073741824,
+    "ctx": 65536,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "total_mib": 8000,
+    "devices": 1,
+    "placement": [
+     "a"
+    ],
+    "split": [
+     1
+    ],
+    "nodes": [
+     {
+      "node": "a",
+      "fraction": 1,
+      "mib": 8000,
+      "peak_mib": 8700
+     }
+    ],
+    "cause": "load",
+    "measured_at": "2026-11-17T10:02:00Z",
+    "release": "",
+    "peak_at": "2026-11-17T10:02:00Z"
+   }
+  ],
+  "ops": [
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 65536,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8000,
+     "devices": 1,
+     "placement": [
+      "a"
+     ],
+     "split": [
+      1
+     ],
+     "nodes": [
+      {
+       "node": "a",
+       "fraction": 1,
+       "mib": 8000
+      }
+     ],
+     "cause": "load",
+     "measured_at": "2026-11-17T10:00:00Z",
+     "release": ""
+    },
+    "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+   },
+   {
+    "last_file": {
+     "Node": "a",
+     "File": "m.gguf",
+     "BootID": "",
+     "At": "2026-11-17T10:00:00Z"
+    },
+    "rec": null,
+    "shape": ""
+   },
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 65536,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8000,
+     "devices": 1,
+     "placement": [
+      "a"
+     ],
+     "split": [
+      1
+     ],
+     "nodes": [
+      {
+       "node": "a",
+       "fraction": 1,
+       "mib": 8000,
+       "peak_mib": 9500
+      }
+     ],
+     "cause": "load",
+     "measured_at": "2026-11-17T10:00:00Z",
+     "release": "",
+     "peak_at": "2026-11-17T10:00:00Z"
+    },
+    "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+   },
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 65536,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8000,
+     "devices": 1,
+     "placement": [
+      "a"
+     ],
+     "split": [
+      1
+     ],
+     "nodes": [
+      {
+       "node": "a",
+       "fraction": 1,
+       "mib": 8000,
+       "peak_mib": 9500
+      }
+     ],
+     "cause": "load",
+     "measured_at": "2026-11-17T10:01:00Z",
+     "release": "",
+     "peak_at": "2026-11-17T10:00:00Z"
+    },
+    "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+   },
+   {
+    "last_file": {
+     "Node": "a",
+     "File": "m.gguf",
+     "BootID": "",
+     "At": "2026-11-17T10:01:00Z"
+    },
+    "rec": null,
+    "shape": ""
+   },
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 65536,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8000,
+     "devices": 1,
+     "placement": [
+      "a"
+     ],
+     "split": [
+      1
+     ],
+     "nodes": [
+      {
+       "node": "a",
+       "fraction": 1,
+       "mib": 8000,
+       "peak_mib": 9500
+      }
+     ],
+     "cause": "load",
+     "measured_at": "2026-11-17T10:02:00Z",
+     "release": "",
+     "peak_at": "2026-11-17T10:00:00Z"
+    },
+    "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+   },
+   {
+    "last_file": {
+     "Node": "a",
+     "File": "m.gguf",
+     "BootID": "",
+     "At": "2026-11-17T10:02:00Z"
+    },
+    "rec": null,
+    "shape": ""
+   },
+   {
+    "last_file": null,
+    "rec": {
+     "schema": 1,
+     "profile": "m",
+     "kind": "llama",
+     "model": "m.gguf",
+     "model_bytes": 1073741824,
+     "ctx": 65536,
+     "parallel": 1,
+     "kv_quant": "f16",
+     "flash_attn": false,
+     "total_mib": 8000,
+     "devices": 1,
+     "placement": [
+      "a"
+     ],
+     "split": [
+      1
+     ],
+     "nodes": [
+      {
+       "node": "a",
+       "fraction": 1,
+       "mib": 8000,
+       "peak_mib": 8700
+      }
+     ],
+     "cause": "load",
+     "measured_at": "2026-11-17T10:02:00Z",
+     "release": "",
+     "peak_at": "2026-11-17T10:02:00Z"
+    },
+    "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+   }
+  ],
+  "history": [
+   {
+    "data": {
+     "budgets_mib": [
+      12400
+     ],
+     "measured": true,
+     "need_mib": 8000,
+     "nodes": [
+      "a"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Placement chosen for m: a.",
+    "type": "placementChosen"
+   },
+   {
+    "data": {
+     "bytes_total": 1073741824,
+     "cache_verdict": [
+      {
+       "file_mib": 1024,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the model file's size, until llama.cpp projects it",
+     "need_mib": 8000,
+     "workers": [
+      "192.0.2.2:50052"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Loading m onto a.",
+    "type": "loadStarted"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_start",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load start).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "bytes": 1073741824,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "memory_mib": 8000,
+       "node": "a"
+      }
+     ],
+     "outcome": "ready",
+     "reason": ""
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m finished loading in 0.0 s.",
+    "type": "loadFinished"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_end",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load end).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "highest_mib": 8000,
+     "measured_mib": 8000,
+     "per_node": [
+      {
+       "fraction": 1,
+       "mib": 8000,
+       "node": "a"
+      }
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Measured the memory need of m at 8000 MiB; fit decisions use it for the rest of this run.",
+    "type": "learnedNeed"
+   },
+   {
+    "data": {
+     "cycle_peaks": [
+      {
+       "basis": "projected",
+       "no_settle": "unloaded before one free_average_window after ready",
+       "node": "a",
+       "node_id": "a",
+       "peak_mib": 9500,
+       "reserved_mib": 8512,
+       "settle_use_mib": null,
+       "share_mib": 8000
+      }
+     ],
+     "ended_normally": true,
+     "exit": "killed by signal (terminated), stop requested",
+     "loaded_for_s": 0,
+     "profile_ctx": 65536,
+     "profile_kind": "llama",
+     "profile_parallel": 1,
+     "reason": "api",
+     "requests_served": 1,
+     "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m was unloaded (api) after 0s loaded and 1 requests served.",
+    "type": "instanceUnloaded"
+   },
+   {
+    "data": {
+     "budgets_mib": [
+      12400
+     ],
+     "measured": true,
+     "need_mib": 8000,
+     "nodes": [
+      "a"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Placement chosen for m: a.",
+    "type": "placementChosen"
+   },
+   {
+    "data": {
+     "bytes_total": 1073741824,
+     "cache_verdict": [
+      {
+       "file_mib": 1024,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the model file's size, until llama.cpp projects it",
+     "need_mib": 8000,
+     "workers": [
+      "192.0.2.2:50052"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Loading m onto a.",
+    "type": "loadStarted"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_start",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load start).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "bytes": 1073741824,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "memory_mib": 8000,
+       "node": "a"
+      }
+     ],
+     "outcome": "ready",
+     "reason": ""
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m finished loading in 0.0 s.",
+    "type": "loadFinished"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_end",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load end).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "highest_mib": 8000,
+     "measured_mib": 8000,
+     "per_node": [
+      {
+       "fraction": 1,
+       "mib": 8000,
+       "node": "a"
+      }
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Measured the memory need of m at 8000 MiB; fit decisions use it for the rest of this run.",
+    "type": "learnedNeed"
+   },
+   {
+    "data": {
+     "exit": "exit code 1",
+     "in_flight": 1,
+     "requests_served": 1,
+     "state": "ready"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "error",
+    "summary": "The m child exited while the instance was ready (exit code 1) with 1 requests in flight.",
+    "type": "childExited"
+   },
+   {
+    "data": {
+     "cycle_peaks": [
+      {
+       "basis": "peak",
+       "no_settle": "unloaded before one free_average_window after ready",
+       "node": "a",
+       "node_id": "a",
+       "peak_mib": 8900,
+       "reserved_mib": 9500,
+       "settle_use_mib": null,
+       "share_mib": 9500
+      }
+     ],
+     "ended_normally": false,
+     "exit": "exit code 1",
+     "loaded_for_s": 0,
+     "profile_ctx": 65536,
+     "profile_kind": "llama",
+     "profile_parallel": 1,
+     "reason": "child exited",
+     "requests_served": 1,
+     "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "warn",
+    "summary": "m was unloaded (child exited) after 0s loaded and 1 requests served.",
+    "type": "instanceUnloaded"
+   },
+   {
+    "data": {
+     "budgets_mib": [
+      12400
+     ],
+     "measured": true,
+     "need_mib": 8000,
+     "nodes": [
+      "a"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Placement chosen for m: a.",
+    "type": "placementChosen"
+   },
+   {
+    "data": {
+     "bytes_total": 1073741824,
+     "cache_verdict": [
+      {
+       "file_mib": 1024,
+       "id": "a",
+       "node": "a",
+       "verdict": "unknown"
+      }
+     ],
+     "need_basis": "the model file's size, until llama.cpp projects it",
+     "need_mib": 8000,
+     "workers": [
+      "192.0.2.2:50052"
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Loading m onto a.",
+    "type": "loadStarted"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_start",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load start).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "bytes": 1073741824,
+     "bytes_measured": false,
+     "load_s": 0,
+     "nodes_detail": [
+      {
+       "memory_mib": 8000,
+       "node": "a"
+      }
+     ],
+     "outcome": "ready",
+     "reason": ""
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m finished loading in 0.0 s.",
+    "type": "loadFinished"
+   },
+   {
+    "data": {
+     "available_mib": 13400,
+     "budget_mib": 12400,
+     "reason": "load_end",
+     "total_mib": 13400,
+     "used_mib": 0
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Memory on a: 13400 MiB available of 13400 MiB (load end).",
+    "type": "nodeMemory"
+   },
+   {
+    "data": {
+     "highest_mib": 8000,
+     "measured_mib": 8000,
+     "per_node": [
+      {
+       "fraction": 1,
+       "mib": 8000,
+       "node": "a"
+      }
+     ]
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "Measured the memory need of m at 8000 MiB; fit decisions use it for the rest of this run.",
+    "type": "learnedNeed"
+   },
+   {
+    "data": {
+     "cycle_peaks": [
+      {
+       "basis": "peak",
+       "no_settle": "unloaded before one free_average_window after ready",
+       "node": "a",
+       "node_id": "a",
+       "peak_mib": 8700,
+       "reserved_mib": 9500,
+       "settle_use_mib": null,
+       "share_mib": 9500
+      }
+     ],
+     "ended_normally": true,
+     "exit": "killed by signal (terminated), stop requested",
+     "loaded_for_s": 0,
+     "profile_ctx": 65536,
+     "profile_kind": "llama",
+     "profile_parallel": 1,
+     "reason": "api",
+     "requests_served": 1,
+     "shape": "[\"llama\",\"m.gguf\",65536,1,\"f16\",false,[]]"
+    },
+    "nodes": [
+     "a"
+    ],
+    "profile": "m",
+    "severity": "info",
+    "summary": "m was unloaded (api) after 0s loaded and 1 requests served.",
+    "type": "instanceUnloaded"
+   }
+  ],
+  "learned": {
+   "m": {
+    "MeasuredMiB": 8000,
+    "NeedMiB": 8000,
+    "Source": "the model file's size, until llama.cpp projects it",
+    "ConfiguredMiB": 8000,
+    "EstimatedMiB": 0,
+    "Nodes": [
+     {
+      "Node": "a",
+      "Fraction": 1,
+      "MiB": 8000,
+      "PeakMiB": 8700
+     }
+    ],
+    "Restored": false,
+    "MeasuredAt": "2026-11-17T10:02:00Z",
+    "Age": 3660000000000,
+    "MeasuredRelease": "",
+    "PeakMiB": 8700,
+    "PeakBasis": "highest memory 1 nodes gave up while it stayed loaded, last raised on 2026-11-17; used in place of need + fill reserve while fill_reserve_kib_per_token is on"
+   }
+  }
+ }
+]

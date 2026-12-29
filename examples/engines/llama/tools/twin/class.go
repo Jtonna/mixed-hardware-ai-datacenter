@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -252,4 +253,40 @@ func carrierOf(prior map[string]Record, key, profile string) (Record, bool) {
 // carries: r is a passing line on its own load proofs, made on class key.
 func carries(r Record, key string) bool {
 	return r.Pass && r.LoadProof == "own" && r.Class != nil && r.Class.Key == key
+}
+
+// remadeUnchanged refuses a class member whose twin is not exactly what
+// make makes from its P now: a dry make of the member, on the twin's pin,
+// ready timeout and n_layer, must say "unchanged" (review M1, the
+// stricter of its two fixes, and S1). That holds the member's P and twin
+// to each other in what may differ (a ctx or thinking flag edited on one
+// side only), and its copied figures (device_mib, the buffers,
+// ckpt_cell_mib) to its Go plan now, which neither the class key nor plan
+// parity's device need comparison covers.
+func remadeUnchanged(ctx context.Context, c *Client, ex *Export, name string) error {
+	twin := ex.Profiles[name+TwinSuffix]
+	opts := obj(twin["options"])
+	in := MakeIn{Build: str(obj(twin["engines"])["llama"]), NLayer: -1}
+	if t, ok := num(opts["ready_timeout_s"]); ok && str(ex.Profiles[name]["load_timeout"]) == "" {
+		in.TimeoutS = t
+	}
+	if n, ok := num(opts["n_layer"]); ok {
+		in.NLayer = n
+	}
+	settings, err := c.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	eng, err := c.Engines(ctx, "llama")
+	if err != nil {
+		return err
+	}
+	res, err := makeOne(ctx, c, ex, settings, eng, name, in)
+	switch {
+	case err != nil:
+		return fmt.Errorf("refused: %s cannot pass on a class proof: a dry make of it now is refused (%v)", name, err)
+	case res.action != "unchanged":
+		return fmt.Errorf("refused: %s cannot pass on a class proof: its twin is not what make makes from %s now (dry make: %s)", name, name, res.action)
+	}
+	return nil
 }

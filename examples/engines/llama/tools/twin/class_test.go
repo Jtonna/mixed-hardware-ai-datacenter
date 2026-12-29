@@ -415,3 +415,55 @@ func TestRecordKeepsTheMappedModelFiles(t *testing.T) {
 		t.Fatalf("model files %+v", r.ModelFiles)
 	}
 }
+
+// A class member passes on its carrier's proof only while its twin is
+// exactly what make makes from its P now (review M1, the stricter fix, and
+// S1): a ctx or thinking flag edited on one side only, or a copied figure
+// that is not the Go plan's now, is refused at record and at swap.
+func TestClassMemberIsWhatMakeMakesNow(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(f *fakeAPI)
+	}{
+		{"the twin's ctx only", func(f *fakeAPI) { obj(f.profiles[member+TwinSuffix]["options"])["ctx"] = 65536 }},
+		{"P's ctx only", func(f *fakeAPI) { f.profiles[member]["ctx"] = 65536 }},
+		{"the twin's thinking only", func(f *fakeAPI) {
+			obj(f.profiles[member+TwinSuffix]["options"])["extra_arg_2"] = `{"enable_thinking": false}`
+		}},
+		{"a stale buffers_mib", func(f *fakeAPI) { obj(f.profiles[member+TwinSuffix]["options"])["buffers_mib"] = 1 }},
+		{"a stale ckpt_cell_mib", func(f *fakeAPI) { obj(f.profiles[member+TwinSuffix]["options"])["ckpt_cell_mib"] = 99 }},
+	} {
+		t.Run("record/"+c.name, func(t *testing.T) {
+			f, url, rec := classFleet(t)
+			c.edit(f)
+			code, _, errs := recordPlanOnly(t, url, rec, member)
+			if code != 1 || !strings.Contains(errs, "cannot pass on a class proof") {
+				t.Fatalf("exit %d: %s", code, errs)
+			}
+		})
+	}
+	t.Run("swap/Go's buffers moved after the record", func(t *testing.T) {
+		f, url, rec := classFleet(t)
+		if code, r, errs := recordPlanOnly(t, url, rec, member); code != 0 || !r.Pass || r.LoadProof != "class" {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		row := obj(list(obj(f.plans[member]["memory"])["nodes"])[0])
+		row["projected_model_mib"], row["projected_context_mib"], row["projected_compute_mib"] = 5000, 1200, 400
+		code, _, errs := tool(t, "swap", "--api", url, "--profiles", member, "--record", rec, "--apply")
+		if code != 1 || !strings.Contains(errs, "cannot pass on a class proof") || f.profiles[member+LlamaSuffix] != nil {
+			t.Fatalf("swap: exit %d: %s", code, errs)
+		}
+	})
+}
+
+// review S4: a key of another format version is another class.
+func TestClassKeyVersioned(t *testing.T) {
+	p, twin := madePair(t)
+	a, _ := classOf(p, twin)
+	old := classKeyVersion
+	classKeyVersion = old - 1
+	defer func() { classKeyVersion = old }()
+	if b, _ := classOf(p, twin); a.Key == b.Key {
+		t.Fatal("the key does not change with its version")
+	}
+}

@@ -405,7 +405,7 @@ func classStillHolds(ctx context.Context, c *Client, eng **Engines, ex *Export, 
 	if ok, why := figuresHold(class.FiguresDigests, (*eng).Builds[class.Build], class.Build, class.Build); !ok {
 		return fmt.Errorf("the class proof of %s has expired: the programs of build %s changed since (%s)", n, class.Build, why)
 	}
-	return nil
+	return remadeUnchanged(ctx, c, ex, n)
 }
 
 func unswapOne(ex *Export, next map[string]map[string]any, n string) error {

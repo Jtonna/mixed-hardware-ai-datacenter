@@ -192,6 +192,11 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 	}
 	r.Class = &class
 	r.passOn(in.Prior)
+	if r.LoadProof == "class" {
+		if err := remadeUnchanged(ctx, c, ex, in.Profile); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }
 

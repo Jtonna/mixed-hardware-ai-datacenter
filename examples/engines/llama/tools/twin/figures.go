@@ -200,10 +200,19 @@ func projectedOn(plan map[string]any, build string) error {
 }
 
 // llamaCommitOf is the llama commit a llama package build is named after:
-// the name, less a library release's "-lib<commit>" suffix.
+// the name, less a library release's trailing "-lib<commit>" suffix (hex
+// digits only after the last "-lib"; a "-lib" elsewhere is part of the name).
 func llamaCommitOf(build string) string {
-	c, _, _ := strings.Cut(strings.TrimSpace(build), "-lib")
-	return c
+	b := strings.TrimSpace(build)
+	i := strings.LastIndex(b, "-lib")
+	if i <= 0 {
+		return b
+	}
+	tail := b[i+len("-lib"):]
+	if tail == "" || strings.Trim(tail, "0123456789abcdef") != "" {
+		return b
+	}
+	return b[:i]
 }
 
 // sameLlama: two llama commits are the same: equal, or the shorter (at

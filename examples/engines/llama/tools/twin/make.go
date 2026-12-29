@@ -102,7 +102,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	switch h := str(p["host"]); {
 	case h == "node":
 	case h == "server":
-		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, which no script role can use yet (step R4)")
+		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, and single.star and split.star place no role there (fleet.local), so no twin can serve this way")
 	case split:
 		return nil, nil, refuse("host %q (empty: chosen at load time): Go chooses the host among the forced nodes (hostauto.go chooseHostAs) from figures no script can see yet: each node's memory rows when IT hosts (the projection of that order and the measured peaks), host RAM on a discrete GPU, and the fallback hosts; the twin would fix one choice", h)
 	default:

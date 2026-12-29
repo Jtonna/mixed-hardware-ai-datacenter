@@ -52,8 +52,8 @@ come from `P` and from P's Go plan:
 
 `make` refuses a profile, naming the reason, when the scripts cannot run
 it the way Go does:
-- `host: server`: no script role can run on the scheduler's machine yet
-  (step R4);
+- `host: server`: `single.star` and `split.star` place no role on the
+  scheduler's machine (`fleet.local()`, since R4), so no twin serves there;
 - no force_nodes: the placer chooses the nodes (step R7);
 - a split with an empty host word: Go chooses the host at load time among
   the forced nodes (`hostauto.go` chooseHostAs). That choice needs figures

@@ -24,13 +24,17 @@ func TestMakeRefusesFiguresOfAnotherLlama(t *testing.T) {
 		{"no projection build", "", "b1", "the Go plan names no llama build it projected with"},
 		{"projected with the build's llama", "b2", "b2", ""},
 		{"a library release of the projected llama", "b1", "b1-lib1234567", ""},
+		// only a trailing "-lib<hex>" is a library release's suffix
+		{"a name with -lib inside", "b1", "b1-libfix-lib1234567", "the scheduler projects with llama build b1; figures for build b1-libfix-lib1234567 (llama b1-libfix)"},
+		{"a name with -lib inside, projected", "b1-libfix", "b1-libfix-lib1234567", ""},
+		{"a name ending in -lib and no commit", "b1", "b1-libx", "the scheduler projects with llama build b1; figures for build b1-libx (llama b1-libx)"},
 		{"a build whose name starts with the projected one", "b1", "b10", "the scheduler projects with llama build b1; figures for build b10"},
 		{"a short commit of the build's", "0123456", "0123456789abcdef", ""},
 		{"a short commit of another build", "0123457", "0123456789abcdef", "the scheduler projects with llama build 0123457"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url := fleet(t)
-			f.llama["b1-lib1234567"] = f.llama["b1"]
+			f.llama["b1-lib1234567"], f.llama["b1-libfix-lib1234567"], f.llama["b1-libx"] = f.llama["b1"], f.llama["b1"], f.llama["b1"]
 			f.llama["b10"], f.llama["0123456789abcdef"] = f.llama["b2"], f.llama["b2"]
 			obj(obj(f.plans["alpha"]["memory"])["projection"])["llama_build"] = c.projected
 			code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", c.build, "--apply")

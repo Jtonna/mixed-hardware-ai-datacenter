@@ -72,8 +72,10 @@
 //	    together, in device order, as Potluck places its own profiles.
 //	    The candidates, their budgets, what may be evicted and the fleet's
 //	    rules (placement_tolerance_mib, the shared-memory node margins,
-//	    tight fits) are the scheduler's; the script says what it needs,
-//	    and any figure tuned for its engine is a parameter:
+//	    not counted with tight fits on) are the scheduler's; the gate and
+//	    the margin-first tries of a kind llama placement (neverfits.go,
+//	    tight.go) are not applied. The script says what it needs, and any
+//	    figure tuned for its engine is a parameter:
 //	    need_mib           the total over the placement; or a dict of node
 //	                       count to total, when the need depends on how
 //	                       many nodes share it (a count between entries

@@ -13,9 +13,12 @@
 // ever gets the descriptor, and a fork waits for one piece at most, never
 // for the network.
 //
-// A file opened again by its name could have been changed by another writer
-// meanwhile, which a hash over the download does not see. So at each opening
-// its size must be the bytes written so far, else the download fails.
+// The package relies on one writer per path: the caller sees to that. A file
+// opened again by its name could have been changed by another writer
+// meanwhile, which a hash over the download does not see. So at each opening,
+// and after the last close, its size must be the bytes written so far, else
+// the download fails. That is a backstop, not a lock: a change that keeps the
+// size, or one after the last look, is not noticed.
 package progfile
 
 import (
@@ -38,23 +41,27 @@ type File struct {
 // Create makes the file, empty. flag is os.O_EXCL (it must not exist) or
 // os.O_TRUNC (an earlier one is emptied).
 func Create(path string, flag int, perm os.FileMode) (*File, error) {
-	if err := write(path, os.O_CREATE|flag, perm, 0, nil); err != nil {
+	if _, err := write(path, os.O_CREATE|flag, perm, 0, nil); err != nil {
 		return nil, err
 	}
 	return &File{path: path}, nil
 }
 
-// Write implements io.Writer. A failed write of an earlier piece may be
-// reported here or by Finish.
+// Write implements io.Writer. It collects a piece and writes it when it is
+// full; with an error it returns how many bytes of p reached the file. The
+// rest of the last piece is written by Finish.
 func (f *File) Write(p []byte) (int, error) {
 	done := 0
 	for f.err == nil && done < len(p) {
-		n := min(len(p)-done, ChunkBytes-len(f.buf))
+		earlier := len(f.buf) // of the piece, from calls before this one
+		n := min(len(p)-done, ChunkBytes-earlier)
 		f.buf = append(f.buf, p[done:done+n]...)
-		done += n
 		if len(f.buf) == ChunkBytes {
-			f.flush()
+			if wrote := f.flush(); f.err != nil {
+				return done + max(0, wrote-earlier), f.err
+			}
 		}
+		done += n
 	}
 	return done, f.err
 }
@@ -63,8 +70,14 @@ func (f *File) Write(p []byte) (int, error) {
 // written, and the file is complete only when Finish returns nil. After a
 // failed download nothing more is written, and Finish returns err.
 func (f *File) Finish(err error) error {
+	if err == nil && f.err == nil && len(f.buf) > 0 {
+		f.flush()
+	}
 	if err == nil && f.err == nil {
-		f.flush() // also with nothing left: the size is checked once more
+		var fi os.FileInfo
+		if fi, f.err = os.Stat(f.path); f.err == nil {
+			f.err = checkSize(f.path, fi, f.size)
+		}
 	}
 	f.buf = nil
 	if err != nil {
@@ -73,30 +86,39 @@ func (f *File) Finish(err error) error {
 	return f.err
 }
 
-func (f *File) flush() {
-	f.err = write(f.path, os.O_APPEND, 0, f.size, f.buf)
-	f.size += int64(len(f.buf))
+// flush writes the piece and returns how much of it reached the file.
+func (f *File) flush() (n int) {
+	n, f.err = write(f.path, os.O_APPEND, 0, f.size, f.buf)
+	f.size += int64(n)
 	f.buf = f.buf[:0]
+	return n
+}
+
+func checkSize(path string, fi os.FileInfo, want int64) error {
+	if fi.Size() != want {
+		return fmt.Errorf("%s is %d bytes, %d were written: something else changed it", path, fi.Size(), want)
+	}
+	return nil
 }
 
 // write opens the file, which must be size bytes long, writes b and closes
 // it, with no fork meanwhile.
-func write(path string, flag int, perm os.FileMode, size int64, b []byte) error {
+func write(path string, flag int, perm os.FileMode, size int64, b []byte) (n int, err error) {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	out, err := os.OpenFile(path, os.O_WRONLY|flag, perm)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	fi, err := out.Stat()
-	if err == nil && fi.Size() != size {
-		err = fmt.Errorf("%s is %d bytes, %d were written: something else changed it", path, fi.Size(), size)
+	if err == nil {
+		err = checkSize(path, fi, size)
 	}
 	if err == nil && len(b) > 0 {
-		_, err = out.Write(b)
+		n, err = out.Write(b)
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	return err
+	return n, err
 }

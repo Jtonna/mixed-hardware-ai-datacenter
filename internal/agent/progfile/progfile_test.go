@@ -59,6 +59,34 @@ func TestFailedPieceIsReported(t *testing.T) {
 	}
 }
 
+// With an error Write returns the bytes of this call that reached the file,
+// not those only collected.
+func TestWriteCountsWhatReachedTheFile(t *testing.T) {
+	for _, c := range []struct{ before, now, want int }{
+		{0, ChunkBytes, 0},
+		{100, ChunkBytes, 0},
+		{0, 3 * ChunkBytes, 0},
+	} {
+		p := filepath.Join(t.TempDir(), "prog")
+		f, err := Create(p, os.O_EXCL, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := f.Write(make([]byte, c.before)); n != c.before || err != nil {
+			t.Fatal(n, err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := f.Write(make([]byte, c.now)); n != c.want || !os.IsNotExist(err) {
+			t.Errorf("%d then %d bytes: Write returned %d, %v; want %d and the error", c.before, c.now, n, err, c.want)
+		}
+		if n, err := f.Write([]byte("more")); n != 0 || !os.IsNotExist(err) {
+			t.Errorf("after the error: %d, %v", n, err)
+		}
+	}
+}
+
 // After a failed download the buffered rest is dropped.
 func TestFinishAfterAFailedDownloadWritesNothing(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "prog")

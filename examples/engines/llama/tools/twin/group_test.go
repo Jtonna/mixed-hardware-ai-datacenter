@@ -216,7 +216,9 @@ func TestMakeGroupRefusals(t *testing.T) {
 		}, nil, "split over 6 nodes"},
 		{"host server", func(f *fakeAPI, p, plan map[string]any) { p["host"] = "server" }, nil, "host server: llama-server runs on the scheduler's machine, where no twin puts it: name a node"},
 		{"hosted by the scheduler's machine", func(f *fakeAPI, p, plan map[string]any) { delete(plan, "host_node") }, nil, "the Go plan hosts on the scheduler's machine, where no twin puts llama-server: name a node"},
-		{"queues", func(f *fakeAPI, p, plan map[string]any) { plan["action"] = "queue" }, nil, `says "queue", not start`},
+		{"queues", func(f *fakeAPI, p, plan map[string]any) {
+			plan["action"], plan["placement"], plan["host_node"] = "queue", []any{}, ""
+		}, nil, `says "queue", not start`},
 		{"evicts", func(f *fakeAPI, p, plan map[string]any) {
 			plan["victims"] = []any{map[string]any{"profile": "other"}}
 		}, nil, "evicts 1 instance"},

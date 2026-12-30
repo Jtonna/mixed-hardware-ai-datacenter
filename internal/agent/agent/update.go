@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 )
 
 // ErrUpdateNotRepeated is returned by SelfUpdater.Update for a release and
@@ -207,7 +209,9 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 		return fmt.Errorf("download: HTTP %d", resp.StatusCode)
 	}
 	part := u.Exe + ".part"
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	// progfile: the file is started later, so no forked child may inherit it
+	// open for writing.
+	f, err := progfile.Create(part, os.O_TRUNC, 0o755)
 	if err != nil {
 		return err
 	}
@@ -215,10 +219,7 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	body := &idleReader{r: resp.Body, timer: timer, idle: idle}
 	timer.Reset(idle)
 	_, err = io.Copy(io.MultiWriter(f, h), body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = f.Finish(err); err != nil {
 		os.Remove(part)
 		return fmt.Errorf("download: %w", stallErr(err, stalled, idle, body.n, resp.ContentLength))
 	}

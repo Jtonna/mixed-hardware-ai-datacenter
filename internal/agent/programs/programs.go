@@ -6,7 +6,7 @@
 //     is resumed) and the files held are re-hashed;
 //   - fetching happens only while the node is idle;
 //   - free space is checked first;
-//   - a download goes to <name>.part, is checked against the sha256 from the
+//   - a download goes to a file of its own, <name>.<unique>.part, is checked against the sha256 from the
 //     registration, renamed into place and made executable;
 //   - a failed check is retried three times, then reported; every failed
 //     attempt is reported at once (programs_error says it is retried);
@@ -38,6 +38,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
@@ -83,6 +84,15 @@ type Manager struct {
 	attempt           int
 	total, waitingFor int64
 	got               atomic.Int64
+
+	// parts numbers the part files of this process: every attempt has its
+	// own, so a cancelled Sync that is still ending never touches the file
+	// of the one that replaced it.
+	parts atomic.Int64
+	// install is held from the last look at a Sync's context to the rename.
+	// A Sync passes it first, so an earlier one, cancelled by then, has
+	// either renamed already or will not.
+	install sync.Mutex
 }
 
 const (
@@ -278,6 +288,8 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 	m.ready = false
 	m.mu.Unlock()
 	defer m.setPhase("")
+	m.install.Lock()
+	m.install.Unlock()
 	began := time.Now()
 	var need []agentproto.ProgramEntry
 	verified := map[string]agentproto.ProgramEntry{}
@@ -450,17 +462,16 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 		}
 	}
 	final := filepath.Join(m.Dir(), e.Name)
-	part := final + ".part"
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	part := fmt.Sprintf("%s.%d-%d.part", final, os.Getpid(), m.parts.Add(1))
+	// progfile: the file is started later, so no forked child may inherit it
+	// open for writing.
+	f, err := progfile.Create(part, os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h, progress{m: m, timer: timer, idle: idle}), resp.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = f.Finish(err); err != nil {
 		os.Remove(part)
 		return stallErr(err)
 	}
@@ -474,6 +485,12 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 		return fmt.Errorf("sha256 mismatch: got %s, want %s", sum, e.SHA256)
 	}
 	if err := os.Chmod(part, 0o755); err != nil {
+		os.Remove(part)
+		return err
+	}
+	m.install.Lock()
+	defer m.install.Unlock()
+	if err := ctx.Err(); err != nil { // replaced meanwhile: good bytes, but maybe of an older answer
 		os.Remove(part)
 		return err
 	}

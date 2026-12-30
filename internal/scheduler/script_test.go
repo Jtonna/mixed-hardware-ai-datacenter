@@ -71,7 +71,7 @@ var testScriptHost = &fakeScriptHost{
 func (h *harness) runScript(ef effScriptRun) event {
 	t0 := time.Now()
 	reads := &readLog{}
-	plan, err := script.Run(context.Background(), ef.src, ef.req, runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures, reads: reads}, script.Limits{})
+	plan, err := script.Run(context.Background(), ef.src, ef.req, runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures, reads: reads, place: ef.place}, script.Limits{})
 	return evScriptPlanned{profile: ef.profile, gen: ef.gen, plan: plan, err: err, took: time.Since(t0), reads: reads.take()}
 }
 

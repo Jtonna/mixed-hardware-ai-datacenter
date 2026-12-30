@@ -125,9 +125,11 @@ A score names its task by `result` (the `result_id`), or by `step` and `task` (a
 
 ### Choosing profiles
 
-A benchmark names a profile. A profile with `force_nodes` pins the benchmark to chosen nodes, which makes runs comparable. A forced profile is still checked against the nodes' memory, so a test of a model that must not fit uses `expect: {"outcome": "refused"}`. For good results on automatic profiles, give the profile a measured `needs_mib` (runbook section G).
+A benchmark names a profile. A profile whose script names its nodes pins the benchmark to them, which makes runs comparable. A plan is still checked against the nodes' memory, so a test of a model that must not fit uses `expect: {"outcome": "refused"}`. A benchmark of a profile this version stores and does not run is refused at the start.
 
 ### Recipes: one benchmark for every model
+
+**Recipes do not start in this version.** A recipe makes a built-in model profile, and those were removed: a run of one, alone or in a group, is refused at the start with that reason. Stored recipes and the results of past runs stay readable. For one benchmark over several models, make a profile per model and a group that names them. What follows describes the stored ones.
 
 A benchmark with `inputs` instead of `profile` is a recipe. It says what to do (its phases) and leaves open which model, how much context and where. The profile is made from the inputs just before each step, so one recipe serves every model and every placement.
 

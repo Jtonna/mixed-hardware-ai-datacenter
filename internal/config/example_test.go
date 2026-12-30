@@ -4,12 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 )
 
 func TestExampleConfigParses(t *testing.T) {
+	defer BuiltinForTests(BuiltinForTests(false)) // as the shipped program reads it
 	c, err := LoadWithOptions(filepath.Join("..", "..", "configs", "example.yaml"),
 		Options{FileExists: existsAll})
 	if err != nil {
@@ -19,26 +19,11 @@ func TestExampleConfigParses(t *testing.T) {
 	for n := range c.Profiles {
 		got = append(got, n)
 	}
-	sort.Strings(got)
-	want := []string{"gemma-3-12b", "gemma-3-12b:32k", "qwen3-4b"}
-	if len(got) != len(want) {
-		t.Fatalf("profiles = %v, want %v", got, want)
+	if len(got) != 1 || got[0] != "my-program" || len(c.Unsupported) != 0 {
+		t.Fatalf("profiles = %v, not run %v; want my-program", got, c.Unsupported)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("profiles = %v, want %v", got, want)
-		}
-	}
-	if p, isAlias, ok := c.Resolve("qwen-small"); !ok || !isAlias || p.Name != "qwen3-4b" {
-		t.Errorf("alias qwen-small -> %v %v %v, want qwen3-4b", p, isAlias, ok)
-	}
-	if p := c.Profiles["gemma-3-12b:32k"]; p.KVQuant != "q8_0" || !p.FlashAttn || len(p.AllowTiers) != 2 || p.Ctx != 32768 {
-		t.Errorf("gemma 32k variant: %+v", p)
-	}
-	for name, want := range map[string]int{"qwen3-4b": 3400, "gemma-3-12b": 7900, "gemma-3-12b:32k": 0} {
-		if p := c.Profiles[name]; p.NeedsMiB != want {
-			t.Errorf("%s needs_mib = %d, want %d", name, p.NeedsMiB, want)
-		}
+	if p, isAlias, ok := c.Resolve("my-small"); !ok || !isAlias || p.Name != "my-program" || p.NeedsMiB != 3400 {
+		t.Errorf("alias my-small -> %v %v %v, want my-program", p, isAlias, ok)
 	}
 	// The example describes membership agents: consoles by the platform their
 	// agent registers with, a CUDA laptop by hostname, the host by local_node.
@@ -62,7 +47,7 @@ func TestExampleConfigParses(t *testing.T) {
 }
 
 // deploy/seed-config.yaml is configs/example.yaml with a header, the deployment
-// paths and a commented template added: the two must stay in sync.
+// paths added: the two must stay in sync.
 func TestDeployConfigMatchesExample(t *testing.T) {
 	load := func(rel string) *Config {
 		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{FileExists: existsAll})

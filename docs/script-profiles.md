@@ -401,7 +401,7 @@ Anything else is refused with the reason. Such a role:
 
 The llama library's `server_args(prof, pl, cl)` gives the arguments and environment of llama-server hosted there. **A role there names its model with the `MODELS` placeholder** (`MODELS + "/" + model`, or `{file:<rel>}`): the local launcher fills `{models}` with the scheduler's own models folder. No fact or route gives a script that folder, and none is needed; `server_args` sets it this way itself and does not read `cl["models_dir"]`. `examples/engines/llama/server_render_test.go` shows that the scheduler renders exactly the Go path's local child from them.
 
-A script profile cannot be loaded on chosen nodes (`POST /api/load` with `nodes`): its script chooses them; it may read a node name from `req.options`.
+No profile can be loaded on chosen nodes or with other settings for one load (`POST /api/load` with `nodes`, `scope`, `ctx` ...): a script chooses the nodes itself; it may read a node name from `req.options`.
 
 ## Measurements
 

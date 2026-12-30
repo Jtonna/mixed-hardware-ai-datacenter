@@ -93,6 +93,9 @@ func (f *fakeAPI) auto(name string, weights []int, nodes ...string) map[string]a
 	}
 	f.runs = append(f.runs, map[string]any{"measured_at": "2026-12-01T00:00:00Z", "argv": []any{"--tensor-split", "1,1"}, "devices": []any{}},
 		map[string]any{"measured_at": at, "devices": devices, "host_model_mib": 11260, "host_lazy_mib": 10987, "host_compute_mib": 55, "host_output_mib": 1, "argv": []any{"--model", p["model"], "--ctx-size", "32768", "--tensor-split", strings.Join(split, ",")}})
+	if run := obj(f.runs[len(f.runs)-1]); len(nodes) == 1 { // one device: no split on its command line
+		run["argv"] = list(run["argv"])[:4]
+	}
 	f.plans[name+"--script"] = map[string]any{} // whole from its script
 	f.plans[name+"--llama"] = f.plans[name]
 	f.cmds[name+"--script"] = twinCmd
@@ -133,6 +136,15 @@ func TestMakeAutomaticGroupTwin(t *testing.T) {
 	code, out, _ = tool(t, "plan", "--api", url, "--profiles", "beta")
 	if code != 1 || !strings.Contains(out, "share") {
 		t.Fatalf("plan with another split: exit %d %s", code, out)
+	}
+	// on nodes of the group only, whose host has no RAM figure to read
+	f.automatic("gamma", []int{9, 14, 9}, "zone-1", "zone-2", "zone-3")
+	makeGroup(t, url, "gamma", "--n-layer", "gamma=31")
+	if o := obj(f.profiles["gamma--script"]["options"]); o["host_from_group"] != true || fmt.Sprint([]any{o["weight_1"], o["weight_2"], o["weight_3"]}) != "[9 14 9]" {
+		t.Errorf("a group of consoles: %v", o)
+	}
+	if pc := planned(t, url, "gamma"); !pc.Equal {
+		t.Errorf("plan of a group of consoles: %+v", pc.Differences)
 	}
 }
 
@@ -925,6 +937,22 @@ func TestHostRAM(t *testing.T) {
 		o[k] = known - 1
 		if pc := planned(t, url, name); len(pc.Differences) != 1 || !strings.Contains(pc.Differences[0].Field, "host RAM MiB") {
 			t.Errorf("%s with too little: %+v", name, pc.Differences)
+		}
+	}
+	// Go wants more now: the plan differs until a refresh
+	for name, k := range map[string]string{"beta": "ram_mib_1", "gamma": "ram_mib"} {
+		obj(f.profiles[name+"--script"]["options"])[k] = known
+	}
+	f.settings["host_overhead_mib"] = 2024
+	if pc := planned(t, url, "beta"); pc.Equal {
+		t.Error("a larger host_overhead_mib is no difference")
+	}
+	if code, out, errs := tool(t, "make", "--refresh", "--api", url, "--profiles", "beta,gamma", "--build", "b1", "--apply"); code != 0 {
+		t.Fatalf("refresh: exit %d %s %s", code, out, errs)
+	}
+	for _, name := range []string{"beta", "gamma"} {
+		if pc := planned(t, url, name); !pc.Equal {
+			t.Errorf("%s refreshed: %+v", name, pc.Differences)
 		}
 	}
 	o := obj(f.profiles["delta--script"]["options"])

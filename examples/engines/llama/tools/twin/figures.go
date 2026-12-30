@@ -135,6 +135,10 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		recorded := str(opts["figures_digests"])
 		want, known := eng.Builds[fc.Launch]
 		switch {
+		case kindOf(p) == "llama" && ex.Profiles[n+TwinSuffix] != nil:
+			fc.Why = fmt.Sprintf("%s is not swapped yet, so it is no twin: ask for %s%s", n, n, TwinSuffix)
+		case kindOf(p) == "llama":
+			fc.Why = fmt.Sprintf("%s is kind: llama and has no twin", n)
 		case fc.Made == "" || recorded == "":
 			fc.Why = "no build recorded (a twin made by an older twin tool): make the twin again"
 		case !known:
@@ -178,7 +182,7 @@ func figuresHold(recorded string, launch map[string]string, made, build string) 
 // names them and checks every program against), against the projection's
 // commit: equal, or one a prefix of the other of at least 7 characters (a
 // short commit).
-func projectedOn(plan map[string]any, build string) error {
+func projectedOn(profile string, plan map[string]any, build string) error {
 	pr := obj(obj(plan["memory"])["projection"])
 	got := strings.ToLower(strings.TrimSpace(str(pr["llama_build"])))
 	want := strings.ToLower(llamaCommitOf(build))
@@ -187,7 +191,7 @@ func projectedOn(plan map[string]any, build string) error {
 		if why == "" {
 			why = "no projection in the plan"
 		}
-		return refuse("the Go plan names no llama build it projected with (%s): figures for build %s cannot be bound to a build", why, build)
+		return refuse("the Go plan names no llama build it projected with (%s): figures for build %s cannot be bound to a build: run POST /api/projection for %s (body {\"model\": %q}; it loads nothing), then this again", why, build, profile, profile)
 	}
 	if !sameLlama(got, want) {
 		return refuse("the scheduler projects with llama build %s; figures for build %s (llama %s) cannot be made yet: move the scheduler's llama programs to it first (compared by name: the plan names no digest of the programs it projected with)",

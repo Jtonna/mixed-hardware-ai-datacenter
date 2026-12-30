@@ -19,8 +19,10 @@ import (
 // it again, then prove and swap as at first.
 
 // figureOption: the options a refresh rewrites (the figures, their build
-// and digests).
-var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
+// and digests). splitOption: of a group twin its weights too, always with
+// the needs they were split for.
+var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|ram_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
+var splitOption = regexp.MustCompile(`^weight_[0-9]+$`)
 
 // refreshOne makes name's twin's figures again on in.Build.
 func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, eng Engines, name string, in MakeIn) (string, madeTwin, error) {
@@ -48,8 +50,19 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 			in.TimeoutS = v
 		}
 	}
+	for _, k := range []string{"ram_mib", "ram_mib_1"} { // the twin's own, unless --host-ram gives one
+		if v, ok := num(opts[k]); ok && in.HostRAM == 0 {
+			in.HostRAM = v
+		}
+	}
 	if v, ok := num(opts["n_layer"]); ok && in.NLayer < 0 {
 		in.NLayer = v
+	}
+	if in.KeepSplit && isGroupSplit(str(twin["script"])) {
+		ws, _ := twinWeights(opts)
+		for _, w := range ws {
+			in.Weights = append(in.Weights, int64(w))
+		}
 	}
 	d, ok := eng.Builds[in.Build]
 	if !ok || len(d) == 0 {
@@ -63,7 +76,10 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 	if err != nil {
 		return "", madeTwin{}, fmt.Errorf("plan of %s: %w", goName, err)
 	}
-	if err := projectedOn(plan, in.Build); err != nil {
+	if err := projectedOn(goName, plan, in.Build); err != nil {
+		return "", madeTwin{}, err
+	}
+	if in.Nodes, in.Runs, err = groupFacts(ctx, c, goP, plan); err != nil {
 		return "", madeTwin{}, err
 	}
 	gen, notes, err := twinBody(name, goP, plan, settings, in)
@@ -86,13 +102,15 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 func refreshed(twin, gen map[string]any, name string) map[string]any {
 	now := maps.Clone(twin)
 	opts := maps.Clone(obj(twin["options"]))
+	group := isGroupSplit(str(twin["script"]))
+	figure := func(k string) bool { return figureOption.MatchString(k) || group && splitOption.MatchString(k) }
 	for k := range opts {
-		if figureOption.MatchString(k) {
+		if figure(k) {
 			delete(opts, k)
 		}
 	}
 	for k, v := range obj(gen["options"]) {
-		if figureOption.MatchString(k) {
+		if figure(k) {
 			opts[k] = v
 		}
 	}
@@ -104,8 +122,7 @@ func refreshed(twin, gen map[string]any, name string) map[string]any {
 	engines["llama"] = obj(gen["engines"])["llama"]
 	now["engines"] = engines
 	old := str(obj(twin["engines"])["llama"])
-	split := obj(twin["options"])["node_1"] != nil
-	if str(twin["description"]) == twinDescription(name, split, old)+" Made by the twin tool." {
+	if str(twin["description"]) == twinDescription(name, scriptName(obj(twin["options"])), old)+" Made by the twin tool." {
 		now["description"] = gen["description"]
 	}
 	return now

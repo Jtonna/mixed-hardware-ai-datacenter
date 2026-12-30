@@ -70,8 +70,8 @@ func goLaunch(p map[string]any, ctx int64, settings map[string]any) ([]string, m
 // launchDiffs compares the launch in the twin's plan tp with Go's of p.
 func launchDiffs(p, gp, tp, settings map[string]any) []PlanDiff {
 	roles := list(obj(tp["script"])["roles"])
-	if len(roles) != 1 || len(list(p["force_nodes"])) != 1 {
-		return []PlanDiff{{"launch (compared without a load for a one-node twin only: prove this one with twin record)", len(list(p["force_nodes"])), len(roles)}}
+	if fn := len(list(p["force_nodes"])); len(roles) != 1 || fn > 1 || (fn == 0 && len(list(obj(gp["memory"])["nodes"])) != 1) {
+		return []PlanDiff{{"launch (compared without a load for a one-node twin only, or a group twin: prove this one with twin record)", len(list(p["force_nodes"])), len(roles)}}
 	}
 	ctx, ok := num(gp["ctx"]) // what Go launches with
 	if !ok {
@@ -81,10 +81,15 @@ func launchDiffs(p, gp, tp, settings map[string]any) []PlanDiff {
 	if err != nil {
 		return []PlanDiff{{"launch (Go's)", err.Error(), "not compared"}}
 	}
-	role := obj(roles[0])
+	return roleDiffs("launch ", agentproto.ProgramLlamaServer, args, env, obj(roles[0]))
+}
+
+// roleDiffs compares a role of a script plan with the program, arguments
+// and environment Go launches; what starts each difference's name.
+func roleDiffs(what, program string, args []string, env map[string]string, role map[string]any) []PlanDiff {
 	var out []PlanDiff
-	if g, t := agentproto.ProgramLlamaServer, str(role["program"]); g != t {
-		out = append(out, PlanDiff{"launch program", g, t})
+	if t := str(role["program"]); program != t {
+		out = append(out, PlanDiff{what + "program", program, t})
 	}
 	var targs []string
 	for _, a := range list(role["args"]) {
@@ -96,7 +101,7 @@ func launchDiffs(p, gp, tp, settings map[string]any) []PlanDiff {
 		ga, ta := redactArgv(args), redactArgv(targs)
 		for i := 0; i < max(len(args), len(targs)); i++ {
 			if at(args, i) != at(targs, i) || (i < len(args)) != (i < len(targs)) {
-				out = append(out, PlanDiff{fmt.Sprintf("launch argv[%d]", i+1), at(ga, i), at(ta, i)})
+				out = append(out, PlanDiff{fmt.Sprintf("%sargv[%d]", what, i+1), at(ga, i), at(ta, i)})
 			}
 		}
 	}
@@ -111,7 +116,7 @@ func launchDiffs(p, gp, tp, settings map[string]any) []PlanDiff {
 			if secretFlag("-" + k) {
 				g, t = redacted, redacted
 			}
-			out = append(out, PlanDiff{"launch env " + k, g, t})
+			out = append(out, PlanDiff{what + "env " + k, g, t})
 		}
 	}
 	return out

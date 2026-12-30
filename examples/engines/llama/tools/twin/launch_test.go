@@ -127,7 +127,7 @@ func TestMadeTwinPlansGoLaunch(t *testing.T) {
 			if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
 				t.Fatalf("%s, settings %d: %s", name, i, errs)
 			}
-			po, err := comparedPlans(t.Context(), &Client{Base: url}, []string{"alpha"}, true)
+			po, err := comparedPlans(t.Context(), &Client{Base: url}, []string{"alpha"}, true, nil)
 			if err != nil || !po.Equal {
 				t.Errorf("%s, settings %d: %v %+v", name, i, err, po)
 			}
@@ -193,7 +193,7 @@ func TestModelTestWaitsForTheHistory(t *testing.T) {
 		f.event("instanceUnloaded", "alpha--script", 2, map[string]any{"reason": "api", "ended_normally": true})
 	}()
 	at, _ := time.Parse(time.RFC3339, "2026-12-28T08:00:00Z")
-	why, err := loadFaults(t.Context(), c, "alpha--script", at, []string{"node-1"}, 10*time.Millisecond)
+	why, _, err := loadFaults(t.Context(), c, "alpha--script", at, []string{"node-1"}, 10*time.Millisecond, func(historyEvent) *Learned { return nil })
 	f.mu.Lock()
 	for _, x := range f.calls {
 		if strings.HasPrefix(x, "GET /api/history") {

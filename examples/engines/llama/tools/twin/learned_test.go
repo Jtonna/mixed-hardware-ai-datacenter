@@ -86,6 +86,13 @@ func TestALearnedNeedIsANote(t *testing.T) {
 		}
 	}
 	obj(list(obj(f.plans["alpha--script"]["script"])["roles"])[0])["device_mib"] = 6603
+	// as much more of another need is not it
+	role := obj(list(obj(f.plans["alpha--script"]["script"])["roles"])[0])
+	role["device_mib"], role["ram_mib"] = 6436, 167
+	if code, _, errs := tool(t, "swap", "--api", url, "--profiles", "alpha", "--model-test", file); code != 1 || !strings.Contains(errs, "host RAM") {
+		t.Errorf("swap with 167 MiB more RAM: exit %d: %s", code, errs)
+	}
+	role["device_mib"], role["ram_mib"] = 6603, 0
 	// a second test, whose load teaches nothing new, still finds the first
 	f.onLoad = nil
 	if code, v, errs := runModelTest(t, url, file, "alpha"); code != 0 || v["learned"] != nil {
@@ -120,16 +127,17 @@ func TestOtherLearnedNeedsFail(t *testing.T) {
 		text string
 		edit func(e map[string]any)
 	}{
-		"a lower figure":              {lower, nil},
-		"figures that do not add up":  {strings.Replace(learnedText5194, "+165", "+166", 1), nil},
-		"another node":                {strings.Replace(learnedText5194, "node-1", "node-2", 1), nil},
-		"another node's row":          {learnedText5194, data("measure", "llama/x/c65536/0|node-2|llama@files:d1c")},
-		"another profile's words":     {strings.Replace(learnedText5194, "alpha--script", "beta--script", 1), nil},
-		"another warning":             {"alpha--script: the log names a checkpoint of 200 MiB, 100 expected", nil},
-		"a warning beside it":         {learnedText5194 + "; and more", nil},
-		"another event with its text": {learnedText5194, func(e map[string]any) { e["type"] = "loadWarning" }},
-		"an error":                    {learnedText5194, func(e map[string]any) { e["severity"] = "error" }},
-		"after the unload":            {learnedText5194, func(e map[string]any) { e["ts"] = e["ts"].(int64) + 3600_000 }},
+		"a lower figure":                        {lower, nil},
+		"a lower figure above the replaced one": {strings.NewReplacer("5194", "5028", "+165", "-1").Replace(learnedText5194), nil},
+		"figures that do not add up":            {strings.Replace(learnedText5194, "+165", "+166", 1), nil},
+		"another node":                          {strings.Replace(learnedText5194, "node-1", "node-2", 1), nil},
+		"another node's row":                    {learnedText5194, data("measure", "llama/x/c65536/0|node-2|llama@files:d1c")},
+		"another profile's words":               {strings.Replace(learnedText5194, "alpha--script", "beta--script", 1), nil},
+		"another warning":                       {"alpha--script: the log names a checkpoint of 200 MiB, 100 expected", nil},
+		"a warning beside it":                   {learnedText5194 + "; and more", nil},
+		"another event with its text":           {learnedText5194, func(e map[string]any) { e["type"] = "loadWarning" }},
+		"an error":                              {learnedText5194, func(e map[string]any) { e["severity"] = "error" }},
+		"after the unload":                      {learnedText5194, func(e map[string]any) { e["ts"] = e["ts"].(int64) + 3600_000 }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			quickHistory(t)

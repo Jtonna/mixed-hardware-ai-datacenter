@@ -44,7 +44,7 @@ var learnedWarning = regexp.MustCompile(`^the load log disagrees with the memory
 // learnedFrom reads event e of the test load of twin, whose body is body, on
 // node: what it taught, or nil when e is anything else.
 func learnedFrom(e historyEvent, twin, node string, body map[string]any) *Learned {
-	if e.Type != "learnedNeed" || e.Severity != "warn" || e.Summary != twin+": "+str(e.Data["warning"]) || !strings.Contains(str(e.Data["measure"]), "|"+node+"|") {
+	if e.Type != "learnedNeed" || e.Severity != "warn" || !strings.Contains(str(e.Data["measure"]), "|"+node+"|") {
 		return nil
 	}
 	l := learnedText(e.Summary, twin, body)

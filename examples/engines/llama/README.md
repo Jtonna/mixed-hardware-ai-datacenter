@@ -660,6 +660,32 @@ Go's projection rows and self-check marks do for a new build. The twin's
 plan` after the build change and make the twin again when it reports a
 drift.
 
+## Measuring a load's memory: `probe_needs`
+
+`probe_needs(eng, fleet, prof, cl, pl, terms = {}, n_layer = 0)` gives each
+node of `pl` (one or more, hosted on the first) the need the scheduler's
+projection pass gives it, without that pass. It runs `llama-fit-params` as a
+[probe with helpers](../../../docs/script-profiles.md#probes-with-helpers-asynchronous-probes)
+against one `rpc-server` per node and launches nothing itself. It returns
+`None` while the probe runs, then `(needs, shares)` in placement order:
+`needs[i]["total_mib"]` is the node's device need, `shares[i]` what it is
+made of. No profile script uses it yet.
+
+- The engine package must hold `llama-fit-params` as a tool
+  (`--fit-params` when packing), of a build with the JSON output.
+- `cl` also needs `device_overhead_mib`, `host_overhead_mib` and
+  `margin_measured_mib`.
+- `terms` carries what only the scheduler knows today: measured runtime,
+  logged buffers, stored peaks, the counted host memory, checkpoints and the
+  dequant cell. One left out takes the scheduler's figure for "nothing
+  measured".
+- A profile the tool cannot project (a second model file, its own `--fit`
+  flags) is refused with the scheduler's own reason.
+
+Each step is compared with the Go code: the tool's arguments over every
+hosted run of the scheduler's tests, the shares and the needs over every
+reservation there, and the result with the plan check's memory rows.
+
 ## What the library does not do
 
 The library does not choose nodes. It takes the placement as data.

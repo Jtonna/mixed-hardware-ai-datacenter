@@ -2480,3 +2480,165 @@ def projected_shares(proj, terms, ckpt_total_mib, dequant_cell_bytes):
         s["share_mib"] = s["device_mib"] + s["runtime_mib"] + s["host_mib"]
         out.append(s)
     return out
+
+# ---- Part 5: the projection as a probe with helpers ----
+#
+# The Go projection pass (scheduler projpass.go) launches an rpc-server on
+# every node of a hosted placement, runs llama-fit-params against them,
+# then stops them. A script does the same with probe(..., helpers=[...]):
+# _projection_input is the tool's run, checked against the Go pass's
+# (projection.go projectionInput) over every hosted run of the scheduler's
+# tests.
+
+_FIT_PARAMS = "llama-fit-params"
+
+def _projection_input(prof, cl, pl, host, host_last, addrs, model_arg):
+    """The llama-fit-params run of prof on pl, hosted on pl's node host, with
+    node i's rpc-server at addrs[i] (addr() of its helper in a plan): the
+    tool's arguments (without the program; the model as model_arg, which
+    is {file:<model>} in a probe), devices (the --device list: the tool's line order),
+    order (line i is placement node order[i]) and hosted_at (the host's
+    line). (input, error).
+    The Go pass also sets the host child's environment (no CUDA device, how
+    workers read their files); a probe has none, and the tool needs neither:
+    it opens only the devices it is given and loads no tensors."""
+    nodes = pl["nodes"]
+    if len(addrs) != len(nodes):
+        return (None, "instance: %d rpc addresses for %d nodes" % (len(addrs), len(nodes)))
+    q = dict(pl)
+    q["nodes"] = []
+    for i, n in enumerate(nodes):
+        m = dict(n)
+        m["addr"] = addrs[i]
+        q["nodes"].append(m)
+    argv, devices, order, err = project_args_hosted(prof, q, host, host_last, _opt(cl, "host_no_mmap", False), cl, _FIT_PARAMS)
+    if err:
+        return (None, err)
+    args = list(argv[1:])
+    for i in range(len(args) - 1):
+        if args[i] == "--model":
+            args[i + 1] = model_arg
+    return ({"args": args, "devices": devices, "order": order, "hosted_at": order.index(host)}, "")
+
+def _fill_shares(fill, shares):
+    """fillShares: the fill reserve spread over the shares (placement
+    order) by their projected context buffers, else by their model
+    buffers, else evenly; whole on one share. Rounded up."""
+    n = len(shares)
+    if fill <= 0 or n == 0:
+        return [0] * n
+    if n == 1:
+        return [fill]
+    key = "context_mib"
+    total = 0
+    for s in shares:
+        total += max(s[key], 0)
+    if total == 0:
+        key = "model_mib"
+        for s in shares:
+            total += max(s[key], 0)
+    if total == 0:
+        return [(fill + n - 1) // n] * n
+    return [(fill * max(s[key], 0) + total - 1) // total for s in shares]
+
+def _reserved_needs(shares, host, host_extra, fill, peaks, shared, margin_measured_mib):
+    """reservedShares of a llama profile: what each node of a placement is
+    charged, from projected_shares' shares put in placement order. host is
+    the host's index (-1 for none) and host_extra what its process adds
+    beside its device (host_overhead_mib on a shared-memory node and the
+    counted host-memory term); fill the load's fill reserve; peaks None, or
+    a stored peak per node (one above share + fill counts whole); shared[i]
+    whether node i's device memory is its system memory. Each result has
+    basis (projected or peak), weights_mib, context_mib, host_mib, fill_mib,
+    total_mib, margin_mib and margin_rule."""
+    fills = _fill_shares(fill, shares)
+    out = []
+    for i, s in enumerate(shares):
+        share = s["share_mib"]
+        hm = 0
+        if i == host:
+            hm = s["host_mib"] + host_extra
+            share += host_extra
+        f = fills[i]
+        basis = "projected"
+        if peaks != None and peaks[i] > share + f:
+            share, f, basis = peaks[i], 0, "peak"
+        w = min(s["model_mib"], share)
+        r = {"basis": basis, "weights_mib": w, "context_mib": share - w, "host_mib": hm, "fill_mib": f, "total_mib": share + f,
+             "margin_mib": 0, "margin_rule": "dedicated memory: no per-node margin"}
+        if shared[i]:
+            r["margin_rule"] = "margin_measured_mib"
+            r["margin_mib"] = max(margin_measured_mib, 0)
+        out.append(r)
+    return out
+
+def _projected_needs(proj, inp, terms, shared, ckpt_total_mib, dequant_cell_bytes, fill, host_extra, peaks, margin_measured_mib):
+    """(needs, shares): what each node of the placement is charged
+    (_reserved_needs) and the shares it comes from (projected_shares), both in
+    placement order, from proj, fit_parse's reading of the run inp
+    (_projection_input). terms[i] is placement node i's runtime_mib,
+    runtime_src and logged (as projected_shares takes them, without
+    host_mib: the host's line gets projected_host_mib_on on a shared-memory
+    node); shared[i] whether node i's device memory is its system memory.
+    The other arguments are _reserved_needs' and projected_shares'."""
+    order = inp["order"]
+    n = len(order)
+    dev_terms = []
+    for i in range(n):
+        j = order[i]
+        t = terms[j]
+        hm = 0
+        if i == inp["hosted_at"] and shared[j]:
+            hm = projected_host_mib_on({}, {}, proj, True, 0)
+        dev_terms.append({"runtime_mib": t["runtime_mib"], "runtime_src": t["runtime_src"], "host_mib": hm, "logged": t.get("logged")})
+    s = projected_shares(proj, dev_terms, ckpt_total_mib, dequant_cell_bytes)
+    shares = [None] * n
+    for i in range(n):
+        shares[order[i]] = s[i]
+    return (_reserved_needs(shares, order[inp["hosted_at"]], host_extra, fill, peaks, shared, margin_measured_mib), shares)
+
+def probe_needs(eng, fleet, prof, cl, pl, terms = {}, n_layer = 0, worker = "rpc-server"):
+    """_projected_needs of prof on pl, hosted on pl's first node, measured now
+    as the Go projection pass does it: llama-fit-params run as a probe
+    against one helper rpc-server per node of pl (named p1, p2, ...), one
+    node or more. None while the probe runs; else (needs, shares). It
+    launches nothing: what is made of the figures is the script's.
+
+    The helpers get no model folder, also with worker_model_dir on: the tool
+    loads no tensors, and the Go pass gives its workers none either.
+
+    terms gives what the core knows and a script does not; leaving one out
+    takes the Go path's figure with nothing measured: runtime (a list per
+    placement node of runtime_mib, runtime_src and logged; default
+    device_overhead_mib, "setting"), host_term_mib (the counted host memory;
+    0), ckpt_total_mib (0.0), dequant_cell_bytes (4096), peaks (None). The
+    fill reserve, host_overhead_mib and the margin come from cl as in the Go
+    path."""
+    nodes = pl["nodes"]
+    if len(nodes) == 0:
+        fail("instance: placement has no nodes")
+    helpers = []
+    addrs = []
+    for i, n in enumerate(nodes):
+        name = "p%d" % (i + 1)
+        helpers.append(role(fleet.node(n["id"]), eng, program = worker, name = name, args = ["--host", BIND, "--port", PORT]))
+        addrs.append(addr(name))
+    inp, err = _projection_input(prof, cl, pl, 0, host_device_last(prof, cl, pl, n_layer), addrs, "{file:%s}" % prof["model"])
+    if err:
+        fail(err)
+    out = probe(eng, _FIT_PARAMS, inp["args"], helpers = helpers, wait = False)
+    if out == None:
+        return None
+    proj, err = fit_parse(out, inp["devices"], model_bytes(files.path(prof["model"])))
+    if err:
+        fail(err)
+    shared = [fleet.node(n["id"]).shared_memory for n in nodes]
+    runtime = terms.get("runtime")
+    if runtime == None:
+        rt = max(_opt(cl, "device_overhead_mib", 0), 0)
+        runtime = [{"runtime_mib": rt, "runtime_src": "setting", "logged": None} for n in nodes]
+    host_extra = terms.get("host_term_mib", 0)
+    if shared[0]:
+        host_extra += max(_opt(cl, "host_overhead_mib", 0), 0)
+    return _projected_needs(proj, inp, runtime, shared, terms.get("ckpt_total_mib", 0.0), terms.get("dequant_cell_bytes", 4096),
+                           fill_reserve_mib(prof, cl), host_extra, terms.get("peaks"), _opt(cl, "margin_measured_mib", 0))

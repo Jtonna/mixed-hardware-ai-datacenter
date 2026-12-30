@@ -267,7 +267,7 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool, 
 			pc.Differences = append(pc.Differences, PlanDiff{"the host RAM Go wants", ramErr.Error(), "not compared"})
 		}
 		pc.Go, pc.Twin = goName, twinName
-		if l := learnedOf(tests, n+TwinSuffix, ex.Profiles[twinName]); l != nil && !group { // a group twin reads no load log
+		if l := learnedOf(tests, n+TwinSuffix, ex.Profiles[twinName]); l != nil {
 			l.accept(&pc)
 		}
 		pc.Compared++

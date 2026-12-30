@@ -206,6 +206,52 @@ func TestALearnedNeedOnlyGoesUp(t *testing.T) {
 	}
 }
 
+// Only a single.star twin learns. A one-node group twin does not, though the
+// event, the node, the programs and the figures all fit; nor does split.star.
+func TestOnlySingleStarLearns(t *testing.T) {
+	f, url := zoneFleet(t)
+	f.auto("beta", []int{1}, "zone-1")
+	makeGroup(t, url, "beta")
+	made := obj(f.profiles["beta--script"]["options"])
+	if fmt.Sprint(made["workers"]) != "0" || made["host_from_group"] != true {
+		t.Fatalf("not a one-node group twin: %v", made)
+	}
+	text := strings.NewReplacer("alpha", "beta", "node-1", "zone-1").Replace(learnedText5194)
+	event := historyEvent{Type: "learnedNeed", Severity: "warn", Summary: text, Data: map[string]any{"measure": "llama/x/c32768/0|zone-1|llama@files:d1v"}}
+	line := ModelTest{Twin: "beta--script", Platform: vulkanPlatform, Programs: map[string]string{vulkanPlatform: "d1v"}}
+	newLine, oldLine := line, line
+	newLine.Learned = &Learned{Node: "zone-1", LoggedMiB: 5194, ProjectedMiB: 5029, ReplacedMiB: 5027, DeltaMiB: 167}
+	oldLine.Why = []string{"warn event learnedNeed: " + text}
+	for _, c := range []struct {
+		script string
+		drop   []string // the options that make it another script's
+		learns bool
+	}{
+		{"group-split.star", nil, false},
+		{"split.star", []string{"group_platform"}, false},
+		{"single.star", []string{"group_platform", "weight_1"}, true},
+	} {
+		opts := maps.Clone(made)
+		opts["buffers_device_mib"] = int64(5027)
+		for _, k := range c.drop {
+			delete(opts, k)
+		}
+		if got := scriptName(opts); got != c.script {
+			t.Fatalf("the options are %s's, want %s", got, c.script)
+		}
+		body := map[string]any{"options": opts}
+		for from, l := range map[string]*Learned{
+			"its test's event": learnedFrom(event, "beta--script", "zone-1", body),
+			"a line":           learnedOf([]ModelTest{newLine}, "beta--script", body),
+			"an older line":    learnedOf([]ModelTest{oldLine}, "beta--script", body),
+		} {
+			if (l != nil) != c.learns {
+				t.Errorf("%s from %s: learned %v, want learned %v", c.script, from, l, c.learns)
+			}
+		}
+	}
+}
+
 // A twin that learned in a test an older tool failed never warns again, and
 // its plan stays higher: the failed line's reason is read, so the next test
 // runs. On other programs, or with other figures, it does not count.

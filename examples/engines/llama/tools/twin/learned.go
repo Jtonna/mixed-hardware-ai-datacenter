@@ -41,10 +41,14 @@ func (l *Learned) String() string {
 // lib/llama.star) for a load on one node.
 var learnedWarning = regexp.MustCompile(`^the load log disagrees with the memory llama\.cpp projected \((\S+) logged (\d+) MiB, projected (\d+) \(([+-]\d+), tolerance \d+\)\); loads are planned with the logged figures until the llama build changes$`)
 
+// learns: body is a single.star twin, the only one whose learned need is
+// known and accepted. The other scripts' twins learn nothing here.
+func learns(body map[string]any) bool { return scriptName(obj(body["options"])) == "single.star" }
+
 // learnedFrom reads event e of the test load of twin, whose body is body, on
 // node: what it taught, or nil when e is anything else.
 func learnedFrom(e historyEvent, twin, node string, body map[string]any) *Learned {
-	if e.Type != "learnedNeed" || e.Severity != "warn" || !strings.Contains(str(e.Data["measure"]), "|"+node+"|") {
+	if !learns(body) || e.Type != "learnedNeed" || e.Severity != "warn" || !strings.Contains(str(e.Data["measure"]), "|"+node+"|") {
 		return nil
 	}
 	l := learnedText(e.Summary, twin, body)
@@ -78,6 +82,9 @@ func learnedText(summary, twin string, body map[string]any) *Learned {
 // so a new library release does not end it and does not warn again. A line
 // an older tool wrote, which failed on the event, has it in its reasons.
 func learnedOf(tests []ModelTest, twin string, body map[string]any) *Learned {
+	if !learns(body) {
+		return nil
+	}
 	for i := len(tests) - 1; i >= 0; i-- {
 		t := &tests[i]
 		if t.Twin != twin {

@@ -1568,6 +1568,32 @@ def check_figures(opts, e, platforms):
             fail("the twin's figures were made for build %s (%s on %s), this load uses build %s (%s): %s" %
                  (made, recorded.get(p, "no programs"), p, e.build, got, FIGURES_REMAKE))
 
+def figures_for(opts, prof, model_size, platforms, weights = [], n_layer = 0):
+    """What measured figures hold for besides the build's programs
+    (check_figures): the model file (its name and its size in bytes, every
+    shard's: model_bytes), the context, the slots, the KV cache type, flash
+    attention, the extra arguments, the nodes' platforms and the split
+    (weights and n_layer; none on one node), as 16 hex digits. twin figures
+    writes them to the option figures_for with the figures. Fails when opts
+    records others; an opts without the option is not checked (figures from
+    before it, or copied from a plan)."""
+    made = _hex16(fnv1a64("\n".join([
+        "model=" + prof["model"],
+        "model_bytes=%d" % model_size,
+        "ctx=%d" % _opt(prof, "ctx", 0),
+        "parallel=%d" % max(_opt(prof, "parallel", 1), 1),
+        "kv_quant=" + _opt(prof, "kv_quant", ""),
+        "flash_attn=%s" % _opt(prof, "flash_attn", False),
+        "extra_args=" + "\x1f".join(_opt(prof, "extra_args", [])),
+        "platforms=" + ",".join(platforms),
+        "weights=" + ",".join([str(w) for w in weights]),
+        "n_layer=%d" % n_layer,
+    ])))
+    recorded = _text(opts.get("figures_for"))
+    if recorded != "" and recorded != made:
+        fail("the figures (device_mib, buffers) were measured for other inputs (figures_for %s, now %s): the model file, the context, the slots, the KV type, flash attention, the extra arguments, the platforms or the split changed since: run twin figures <profile> --apply" % (recorded, made))
+    return made
+
 # ---- the measure key ----
 #
 # A llama load's measurements are kept under measure_key(prof, pl, cl,
@@ -2640,5 +2666,9 @@ def probe_needs(eng, fleet, prof, cl, pl, terms = {}, n_layer = 0, worker = "rpc
     host_extra = terms.get("host_term_mib", 0)
     if shared[0]:
         host_extra += max(_opt(cl, "host_overhead_mib", 0), 0)
-    return _projected_needs(proj, inp, runtime, shared, terms.get("ckpt_total_mib", 0.0), terms.get("dequant_cell_bytes", 4096),
-                           fill_reserve_mib(prof, cl), host_extra, terms.get("peaks"), _opt(cl, "margin_measured_mib", 0))
+    needs, shares = _projected_needs(proj, inp, runtime, shared, terms.get("ckpt_total_mib", 0.0), terms.get("dequant_cell_bytes", 4096),
+                                     fill_reserve_mib(prof, cl), host_extra, terms.get("peaks"), _opt(cl, "margin_measured_mib", 0))
+    # what the host process takes of its machine, also where the node's
+    # device memory is its own and total_mib holds none of it
+    needs[0]["host_process_mib"] = projected_host_mib_on(prof, cl, proj, shared[0], 0)
+    return needs, shares

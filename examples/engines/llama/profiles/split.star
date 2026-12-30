@@ -42,6 +42,8 @@
 #                    the build the device needs were copied on, as in
 #                    single.star: a load of other programs is refused
 #                    ("make the twin again"), and so is a twin without them
+#   figures_for      what the device needs were measured for besides the
+#                    build, the split included, as in single.star
 #
 # The host's device is named last (release 0.1.13) only when the host's
 # agent advertises host_device_last, as Go's gate does (deviceorder.go
@@ -51,7 +53,7 @@
 # node is unknown or named twice, cannot run the build, holds another of
 # Potluck's instances, has no room for its need now, or (the host) does not
 # take host launches; and when the options do not describe a split.
-load("@llama//llama.star", "atoi", "check_figures", "hosted_roles")
+load("@llama//llama.star", "atoi", "check_figures", "figures_for", "hosted_roles", "model_bytes")
 
 # The cluster settings the llama path reads for a host on a node, as
 # literals (a script cannot read the scheduler's settings until engine
@@ -67,7 +69,7 @@ CL = {
     "host_device_first": False,
 }
 
-KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "n_layer", "ready_timeout_s", "figures_build", "figures_digests"]
+KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "n_layer", "ready_timeout_s", "figures_build", "figures_digests", "figures_for"]
 NUMBERED = ["extra_arg_", "node_", "weight_", "device_mib_", "ram_mib_"]
 
 # agent capabilities (agentproto CapHostLaunch, CapHostDeviceLast)
@@ -182,7 +184,10 @@ def plan(req, fleet):
         needs[nd.id] = need
         nodes.append({"id": nd.id, "budget_mib": nd.free_device_mib})
 
-    check_figures(opts, e, [fleet.node(x).platform for x in names])
+    platforms = [fleet.node(x).platform for x in names]
+    check_figures(opts, e, platforms)
+    model = files.path(prof["model"])
+    figures_for(opts, prof, model_bytes(model), platforms, weights, n_layer)
 
     host = fleet.node(names[0])
     if HOST_LAUNCH not in host.capabilities:
@@ -193,5 +198,5 @@ def plan(req, fleet):
         prof["host_device_first"] = True
 
     pl = {"nodes": nodes, "tensor_split": weights, "host": ids[0]}
-    roles = hosted_roles(e, fleet, prof, CL, pl, files.path(prof["model"]), n_layer = n_layer, needs = needs)
+    roles = hosted_roles(e, fleet, prof, CL, pl, model, n_layer = n_layer, needs = needs)
     return plan(roles, api = "chat", ready_timeout_s = timeout)

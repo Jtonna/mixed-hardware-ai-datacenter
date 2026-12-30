@@ -70,6 +70,12 @@
 #                    on the node is refused ("make the twin again"), and
 #                    so is a twin without them; a build that differs only
 #                    in its library loads
+#   figures_for      what the figures were measured for besides the build
+#                    (the model file and its size, ctx, parallel, kv_quant,
+#                    flash_attn, extra arguments, platform; llama.star
+#                    figures_for), written by twin figures. A load with
+#                    another of them is refused ("run twin figures").
+#                    Left out: not checked
 #   ready_timeout_s  how long the load may take before it fails, in
 #                    seconds. Leave it out to get the Go path's timeout
 #                    (load_timeout_s: 120 s plus twice the model's transfer
@@ -87,7 +93,7 @@
 # To change a twin, change its options. To change the cluster settings,
 # set them in the configuration's engine_settings.llama (one key per name in
 # CL below, same type); a key that is not there takes its value from CL.
-load("@llama//llama.star", "LOG_MATCH", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "host_memory_raise_mib", "host_memory_term",
+load("@llama//llama.star", "LOG_MATCH", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "figures_for", "host_memory_raise_mib", "host_memory_term",
      "hosted_args", "hosted_roles", "learned_need", "live_args", "load_log_on_end", "load_log_on_ready", "load_timeout_s",
      "log_placement", "measure_key", "model_bytes", "peaks_in_use", "remote_shares")
 
@@ -125,7 +131,7 @@ CL = {
 }
 
 KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "node", "ckpt_family", "ckpt_cell_mib", "ckpt_unknown",
-         "device_mib", "buffers_mib", "buffers_device_mib", "ram_mib", "ready_timeout_s", "figures_build", "figures_digests"]
+         "device_mib", "buffers_mib", "buffers_device_mib", "ram_mib", "ready_timeout_s", "figures_build", "figures_digests", "figures_for"]
 EXTRA_ARG = "extra_arg_"
 
 def _int(opts, key, default = None):
@@ -222,6 +228,7 @@ def plan(req, fleet):
     check_figures(opts, e, [n.platform])
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     model = files.path(prof["model"])
+    figures_for(opts, prof, model_bytes(model), [n.platform])
     key = measure_key(prof, pl, cl, model_bytes(model), hosted_args(fleet, prof, cl, pl, model)[0])
 
     # device_mib with nothing measured; what was measured changes it as

@@ -37,6 +37,8 @@
 #   figures_build, figures_digests
 #                    the build the device needs hold for, as in single.star:
 #                    a load of other programs is refused
+#   figures_for      what the device needs were measured for besides the
+#                    build, the split included, as in single.star
 #
 # The llama build is pinned in the profile, engines: {llama: <build>}.
 #
@@ -55,7 +57,7 @@
 # say that it settles. When one is picked, the load waits for it, and the
 # scheduler checks the plan on its settled figures before it starts. A node
 # settling after a projection pass is not listed, so it is never picked.
-load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "fleet_wait", "hosted_args", "hosted_roles", "learned_need",
+load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "figures_for", "fleet_wait", "hosted_args", "hosted_roles", "learned_need",
      "load_timeout_s", "measure_key", "model_bytes", "pick_nodes", "remote_shares")
 
 # The cluster settings the llama path reads for a host on a node: Potluck's
@@ -72,7 +74,7 @@ CL = {
 }
 
 KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "host", "host_from_group", "group_platform", "group_shared_memory", "workers", "n_layer",
-         "ready_timeout_s", "figures_build", "figures_digests"]
+         "ready_timeout_s", "figures_build", "figures_digests", "figures_for"]
 NUMBERED = ["extra_arg_", "weight_", "device_mib_", "ram_mib_"]
 
 # agent capabilities (agentproto CapHostLaunch, CapHostDeviceLast)
@@ -232,6 +234,7 @@ def plan(req, fleet):
     # The launch does not depend on which nodes are picked, so neither
     # does the key: it is made with the slots' names in place of node ids.
     model = files.path(prof["model"])
+    figures_for(opts, prof, model_bytes(model), [host.platform, platform], weights, n_layer)
     pl = {
         "nodes": [{"id": host.id}] + [{"id": "w%d" % i} for i in range(1, slots)],
         "tensor_split": weights if slots > 1 else [],

@@ -19,9 +19,10 @@ import (
 // it again, then prove and swap as at first.
 
 // figureOption: the options a refresh rewrites (the figures, their build
-// and digests). splitOption: of a group twin its weights too, always with
+// and digests; figures_for, which only measured figures have, goes).
+// splitOption: of a group twin its weights too, always with
 // the needs they were split for.
-var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|ram_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
+var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|ram_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests|figures_for)$`)
 var splitOption = regexp.MustCompile(`^weight_[0-9]+$`)
 
 // refreshOne makes name's twin's figures again on in.Build.

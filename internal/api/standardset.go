@@ -72,6 +72,9 @@ import (
 // type, flash attention, extra arguments) names that profile's figure and
 // shape beside its own, in shape_note.
 //
+// A version that does not run built-in profiles (config.Supported) answers no
+// rows and says so in short_problem; the POST is then refused.
+//
 // Nothing here runs at start, at scan, at a download or in a migration:
 // only these two calls.
 
@@ -618,6 +621,10 @@ func (s *Server) buildStandardSet(ctx context.Context, file, asked string) (*sta
 	}
 	if asked == "" {
 		set.ShortProblem = shortProblem(cfg, mf.File, set.Short)
+	}
+	if !config.Supported(string(core.KindLlama)) { // every row would be a built-in profile
+		set.ShortProblem = config.BuiltinRemoved
+		return set, 0, nil
 	}
 
 	ctxs := standardCtxs(mf.ContextLength)

@@ -496,7 +496,7 @@ func TestScript_PlanReportRunsTheScript(t *testing.T) {
 
 func TestScript_LoadOnRefused(t *testing.T) {
 	p := &core.Profile{Name: "s", Kind: core.KindScript}
-	if e := scriptPinErr(p); e.Status != http.StatusBadRequest || !strings.Contains(e.Message, "script chooses the nodes") {
+	if e := pinErr(p); e.Status != http.StatusBadRequest || !strings.Contains(e.Message, "script chooses the nodes") {
 		t.Fatal(e)
 	}
 }

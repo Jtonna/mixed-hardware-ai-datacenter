@@ -604,7 +604,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		e := &scheduler.Error{Status: http.StatusNotFound, Reason: scheduler.ReasonUnknownModel,
-			Message: fmt.Sprintf("model %q not found", ex.Model)}
+			Message: s.conf().NotFoundText(ex.Model)}
 		s.trackRequest(r, r.URL.Path, usage.KindV1, ex.Model, nil, benchRun, ex.User).Ended(refusedEnd(e))
 		writeSchedError(w, e)
 		return
@@ -937,7 +937,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	p, alias, ok := s.resolveModel(model)
 	if !ok {
 		writeSchedError(w, &scheduler.Error{Status: http.StatusNotFound, Reason: scheduler.ReasonUnknownModel,
-			Message: fmt.Sprintf("model %q not found", model)})
+			Message: s.conf().NotFoundText(model)})
 		return
 	}
 	if alias {

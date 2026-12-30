@@ -638,7 +638,7 @@ func (s *Scheduler) Acquire(ctx context.Context, model string) (*Lease, error) {
 func (s *Scheduler) AcquireFor(ctx context.Context, model, benchRun string) (*Lease, error) {
 	p, alias, ok := s.resolve(model)
 	if !ok {
-		return nil, errUnknown(model)
+		return nil, s.unknown(model)
 	}
 	w := &waiter{profile: p.Name, alias: alias, reply: make(chan answer, 1), benchRun: benchRun, reqID: RequestIDFrom(ctx)}
 	if !s.post(ctx, evAcquire{w: w}) {
@@ -703,7 +703,7 @@ func (s *Scheduler) Load(ctx context.Context, model string) error {
 func (s *Scheduler) LoadFor(ctx context.Context, model, benchRun string) error {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
 	w := &waiter{profile: p.Name, synthetic: true, reply: make(chan answer, 1), benchRun: benchRun}
 	if !s.post(ctx, evAcquire{w: w}) {
@@ -730,10 +730,10 @@ func (s *Scheduler) LoadFor(ctx context.Context, model, benchRun string) error {
 func (s *Scheduler) LoadOn(ctx context.Context, model string, nodes []string) error {
 	p, _, ok := s.Config().Resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
-	if isScript(p) {
-		return scriptPinErr(p) // script.go
+	if p.Kind != core.KindLlama {
+		return pinErr(p) // script.go
 	}
 	w := &waiter{profile: p.Name, synthetic: true, reply: make(chan answer, 1), pin: append([]string{}, nodes...)}
 	if !s.post(ctx, evAcquire{w: w}) {
@@ -756,10 +756,10 @@ func (s *Scheduler) LoadOn(ctx context.Context, model string, nodes []string) er
 func (s *Scheduler) PlanOn(ctx context.Context, model string, nodes []string) (PlanReport, error) {
 	p, alias, ok := s.Config().Resolve(model)
 	if !ok {
-		return PlanReport{}, errUnknown(model)
+		return PlanReport{}, s.unknown(model)
 	}
-	if isScript(p) {
-		return PlanReport{Profile: p.Name, Alias: alias, Action: PlanReject, Reason: scriptPinErr(p).Message}, nil
+	if p.Kind != core.KindLlama {
+		return PlanReport{Profile: p.Name, Alias: alias, Action: PlanReject, Reason: pinErr(p).Message}, nil
 	}
 	r, err := askRead(s, ctx, "plan of "+p.Name+" on chosen nodes", func(c *schedCore) PlanReport {
 		if e := c.pinConflict(p); e != nil {
@@ -872,7 +872,7 @@ func (s *Scheduler) Unload(ctx context.Context, model string, force bool) error 
 func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why string) error {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
 	err, qerr := ask(s, ctx, func(c *schedCore) error { return c.unloadFor(p.Name, force, why) })
 	if qerr != nil {
@@ -886,7 +886,7 @@ func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why
 func (s *Scheduler) UnloadOrWithdraw(ctx context.Context, model string, force bool) (Withdrawal, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return Withdrawal{}, errUnknown(model)
+		return Withdrawal{}, s.unknown(model)
 	}
 	type res struct {
 		w   Withdrawal
@@ -911,7 +911,7 @@ func (s *Scheduler) CancelQueued(ctx context.Context, profiles []string) (int, e
 func (s *Scheduler) DropBenchLoads(ctx context.Context, model, run string) (int, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return 0, errUnknown(model)
+		return 0, s.unknown(model)
 	}
 	return ask(s, ctx, func(c *schedCore) int { return c.dropBenchLoads(p.Name, run) })
 }
@@ -922,7 +922,7 @@ func (s *Scheduler) DropBenchLoads(ctx context.Context, model, run string) (int,
 func (s *Scheduler) Drain(ctx context.Context, model string) (*float64, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return nil, errUnknown(model)
+		return nil, s.unknown(model)
 	}
 	type res struct {
 		eta *float64
@@ -939,7 +939,7 @@ func (s *Scheduler) Drain(ctx context.Context, model string) (*float64, error) {
 func (s *Scheduler) Undrain(ctx context.Context, model string) error {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
 	err, qerr := ask(s, ctx, func(c *schedCore) error { return c.undrain(p.Name) })
 	if qerr != nil {
@@ -967,7 +967,7 @@ func (s *Scheduler) DryPlans() int64 { return s.dryPlans.Load() }
 func (s *Scheduler) Plan(ctx context.Context, model string) (PlanReport, error) {
 	p, alias, ok := s.resolve(model)
 	if !ok {
-		return PlanReport{}, errUnknown(model)
+		return PlanReport{}, s.unknown(model)
 	}
 	s.dryPlans.Add(1)
 	if isScript(p) {
@@ -1002,7 +1002,7 @@ func (s *Scheduler) ForgetNeed(ctx context.Context, model string) (bool, error) 
 	}
 	had, err := a.had, a.err
 	if errors.Is(err, ErrNoProfile) {
-		return false, errUnknown(model)
+		return false, s.unknown(model)
 	}
 	return had, err
 }

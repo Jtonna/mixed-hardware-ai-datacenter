@@ -31,7 +31,7 @@ func (c *schedCore) arrive(w *waiter) {
 	}
 	p := c.profile(w.profile)
 	if p == nil {
-		c.fail(w, errUnknown(w.profile))
+		c.fail(w, errUnknown(c.cfg, w.profile))
 		return
 	}
 	if len(w.pin) > 0 { // pin.go: a load on chosen nodes

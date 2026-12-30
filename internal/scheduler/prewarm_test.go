@@ -132,3 +132,25 @@ func TestPrewarm_OnlyWhenQuiet(t *testing.T) {
 		t.Fatalf("%d passes once the node is free", len(h.projects))
 	}
 }
+
+// A stored profile this version does not run (config.Unsupported) is never
+// projected, whatever its stage: neither at start nor on a change of the
+// configuration, nor when asked for.
+func TestPrewarm_NotForUnsupportedProfiles(t *testing.T) {
+	h := prewarmHarness(t)
+	old := h.cfg
+	cfg := *h.cfg
+	cfg.Profiles = map[string]*core.Profile{}
+	cfg.Unsupported = map[string]*core.Profile{"loop": h.cfg.Profiles["loop"]}
+	h.c.pre.pending = nil
+	h.c.cfg = &cfg
+	h.c.prewarmConfig(old)
+	h.c.queuePrewarmAll()
+	h.advance(prewarmSettle + time.Minute)
+	if len(h.projects) != 0 || len(h.c.prewarmDoc().Pending) != 0 {
+		t.Fatalf("passes %d doc %+v", len(h.projects), h.c.prewarmDoc())
+	}
+	if got := h.c.projectNow("loop"); got != "no such profile" {
+		t.Fatalf("asked for: %q", got)
+	}
+}

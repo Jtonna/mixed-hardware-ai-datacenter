@@ -53,12 +53,15 @@ func SameSpec(a, b *ProfileSpec) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(x, y)
 }
 
+// BuiltinRemoved is why a profile of kind llama, or of none, is refused.
+const BuiltinRemoved = "built-in llama profiles were removed; this version runs kind script and command"
+
 // UnsupportedText is what every answer says of a profile this version does
 // not run: the refusal of a write or a use, its entry in the profile list,
 // and the warning of a rollback or restore that puts one back.
 func UnsupportedText(id string, kind core.Kind) string {
 	if kind == core.KindLlama || kind == "" {
-		return fmt.Sprintf("profile %q: kind: built-in llama profiles were removed; this version runs kind script and command. It is kept as stored: export or delete it.", id)
+		return fmt.Sprintf("profile %q: kind: %s. It is kept as stored: export or delete it.", id, BuiltinRemoved)
 	}
 	return fmt.Sprintf("profile %q: kind: unknown kind %q; this version runs kind script and command.", id, kind)
 }

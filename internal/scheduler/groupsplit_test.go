@@ -1,0 +1,174 @@
+package scheduler
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
+)
+
+// The example script examples/engines/llama/profiles/group-split.star in the
+// scheduler: a pinned host and any 2 free nodes of a platform. Which states
+// of a node keep it out, and what a request does when too few are free.
+
+const groupZone, groupPC = "linux-x86_64-vulkan", "linux-x86_64-cuda"
+
+// groupHarness is a host "d" (a discrete GPU) and four shared-memory nodes
+// z1 ... z4 with room for one part each, and the profile "g".
+func groupHarness(t *testing.T) (*harness, *scriptView) {
+	t.Helper()
+	h, sv := scriptHarness(t)
+	h.view.remove("a")
+	delete(sv.facts, "a")
+	pc := sv.facts["d"]
+	pc.Platform, pc.Capabilities = groupPC, []string{agentproto.CapGenericLaunch, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast}
+	pc.Devices = []script.Device{{Kind: "cuda", Name: "CUDA0", TotalMiB: 8000, FreeMiB: 7000}}
+	sv.facts["d"] = pc
+	for i, id := range []string{"z1", "z2", "z3", "z4"} {
+		h.view.set(ps5(id, 11+i, 13000))
+		sv.facts[core.NodeID(id)] = EngineNodeFacts{Name: id, Platform: groupZone, Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 13000}
+	}
+
+	lib, err := os.ReadFile(llamalib.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(llamalib.Path()), "..", "profiles", "group-split.star"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"llama-server", "rpc-server"}
+	testScriptHost.engines["llama/b1"] = script.Engine{Name: "llama", Build: "b1", Runtime: agentproto.RuntimeProgram,
+		Platforms: map[string][]string{groupZone: files, groupPC: files},
+		Digests:   map[string]string{groupZone: "dz", groupPC: "dp"}, Lib: map[string][]byte{"llama.star": lib}}
+	testScriptHost.files["example-9b.gguf"] = 9000
+	t.Cleanup(func() {
+		delete(testScriptHost.engines, "llama/b1")
+		delete(testScriptHost.files, "example-9b.gguf")
+	})
+	p := h.scripted("g", string(src))
+	p.Engines = map[string]string{"llama": "b1"}
+	p.Options = map[string]string{"model": "example-9b.gguf", "ctx": "8192", "host": "d", "group_platform": groupZone, "workers": "2", "n_layer": "40",
+		"weight_1": "20", "weight_2": "40", "weight_3": "40", "device_mib_1": "3000", "device_mib_2": "6000", "device_mib_3": "6000",
+		"figures_build": "b1", "figures_digests": groupZone + "=files:dz," + groupPC + "=files:dp"}
+	return h, sv
+}
+
+// groupWorkers are the nodes of the newest worker launch, sorted; nil when
+// there was none.
+func groupWorkers(h *harness) []core.NodeID {
+	if len(h.wlaunches) == 0 {
+		return nil
+	}
+	var out []core.NodeID
+	for id := range targets(h.lastLaunch()) {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func wantWorkers(t *testing.T, h *harness, want ...core.NodeID) {
+	t.Helper()
+	if got := groupWorkers(h); !slices.Equal(got, want) {
+		t.Fatalf("workers launched on %v, want %v\ntrace:\n%s", got, want, strings.Join(h.trace, "\n"))
+	}
+}
+
+// A node in any of these states gets no part while others are free.
+func TestGroupSplit_NodesThatTakeNoPart(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(h *harness, sv *scriptView)
+	}{
+		{"paused", func(h *harness, _ *scriptView) { h.view.modify("z1", func(n *core.Node) { n.Paused = true }) }},
+		{"held back after a refused launch", func(h *harness, _ *scriptView) { h.c.ns("z1").agentHold = h.clk.Now().Add(time.Hour) }},
+		{"settling after a projection pass", func(h *harness, _ *scriptView) {
+			ns := h.c.ns("z1")
+			ns.passEnded, ns.releasedAt, ns.expectStop, ns.heldChanged = h.clk.Now(), h.clk.Now(), true, h.clk.Now()
+		}},
+		{"excluded", func(h *harness, _ *scriptView) { h.cfg.ExcludeNodes = []string{"z1"} }},
+		{"no_auto", func(h *harness, _ *scriptView) { h.cfg.NoAutoNodes = []string{"z1"} }},
+		{"offline", func(h *harness, _ *scriptView) { h.view.modify("z1", func(n *core.Node) { n.Online = false }) }},
+		{"another platform", func(_ *harness, sv *scriptView) {
+			f := sv.facts["z1"]
+			f.Platform = groupPC
+			sv.facts["z1"] = f
+		}},
+		{"full", func(h *harness, _ *scriptView) { h.view.modify("z1", func(n *core.Node) { n.FreeMiB = 6500 }) }}, // 6000 + 1000 headroom
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, sv := groupHarness(t)
+			c.set(h, sv)
+			h.viewChanged()
+			h.request("g")
+			wantWorkers(t, h, "z2", "z3")
+		})
+	}
+	t.Run("none of them", func(t *testing.T) {
+		h, _ := groupHarness(t)
+		h.request("g")
+		wantWorkers(t, h, "z1", "z2")
+	})
+}
+
+// holdOn loads a one-node model of ours on node id and returns its grant.
+func holdOn(t *testing.T, h *harness, name, id string) *grant {
+	t.Helper()
+	h.scripted(name, strings.ReplaceAll(scriptOn(id, "chat", 6000, 0, "on_demand"), `engine("fake")`, `engine("fake2")`))
+	w := h.request(name)
+	h.healthy(name)
+	return h.granted(w)
+}
+
+// Three of four nodes hold models of ours: the load takes the free one and
+// names one held node. While that one serves, the request waits and nothing
+// is launched; once it is idle past its hold time it is evicted, alone, and
+// the parts start.
+func TestGroupSplit_TooFewFree(t *testing.T) {
+	h, _ := groupHarness(t)
+	h.c.cfg.Defaults.DrainAfter = time.Hour
+	testScriptHost.engines["fake2/b1"] = script.Engine{Name: "fake2", Build: "b1", Runtime: agentproto.RuntimeProgram,
+		Platforms: map[string][]string{groupZone: {"serve"}}, Digests: map[string]string{groupZone: "f2"}}
+	t.Cleanup(func() { delete(testScriptHost.engines, "fake2/b1") })
+	g1 := holdOn(t, h, "m1", "z1")
+	holdOn(t, h, "m2", "z2")
+	holdOn(t, h, "m3", "z3")
+
+	w := h.request("g")
+	h.pending(w)
+	h.advance(h.cfg.Defaults.MinHold + time.Second) // past the hold time; the models still serve
+	h.pending(w)
+	wantWorkers(t, h)
+
+	h.release(g1)
+	h.advance(scriptReplan + time.Second)
+	h.advance(time.Minute) // z1 settles
+	wantWorkers(t, h, "z1", "z4")
+	for _, m := range []string{"m2", "m3"} {
+		h.wantState(m, "ready")
+	}
+}
+
+// No held node to wait for and too few with room: refused at once, naming
+// the shortage. A full node is never used.
+func TestGroupSplit_TooFewWithRoom(t *testing.T) {
+	h, _ := groupHarness(t)
+	for _, id := range []core.NodeID{"z1", "z2", "z3"} {
+		h.view.modify(id, func(n *core.Node) { n.FreeMiB = 6500 })
+	}
+	h.viewChanged()
+	e := h.failed(h.request("g"), http.StatusServiceUnavailable, ReasonScriptRefused)
+	if !strings.Contains(e.Message, "1 of the 2 nodes needed on platform "+groupZone) || e.RetryAfter == 0 {
+		t.Fatalf("%q (retry %v)", e.Message, e.RetryAfter)
+	}
+	wantWorkers(t, h)
+}

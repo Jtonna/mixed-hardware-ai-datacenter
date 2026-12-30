@@ -138,7 +138,7 @@ func (l Loader) unloadOnce(ctx context.Context, profile string) (withdrawn bool,
 	var out map[string]any
 	err = l.C.Do(ctx, "POST", "/api/unload", nil, nil, map[string]any{"model": profile}, &out)
 	var ae *APIError
-	if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Code() == "queued" {
+	if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Reason() == "queued" {
 		return true, nil // only other clients' requests wait
 	}
 	return err == nil && str(out["msg"]) == "withdrawn", err

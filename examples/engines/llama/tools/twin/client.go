@@ -63,15 +63,16 @@ func (e *APIError) Type() string {
 	return b.Error.Type
 }
 
-// Code is the answer's error code ("queued", ...), "" when none.
-func (e *APIError) Code() string {
+// Reason is the answer's error reason ("queued", "busy", ...), "" when none.
+// The error's code is the HTTP status, a number (proxy.WriteError).
+func (e *APIError) Reason() string {
 	var b struct {
 		Error struct {
-			Code string `json:"code"`
+			Reason string `json:"reason"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal([]byte(e.Body), &b)
-	return b.Error.Code
+	return b.Error.Reason
 }
 
 func allowed(method, path string) bool {

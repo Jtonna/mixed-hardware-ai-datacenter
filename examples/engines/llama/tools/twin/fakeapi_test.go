@@ -21,6 +21,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 )
 
 // fakeAPI is a scheduler API with the tool's routes only: a configuration
@@ -345,9 +346,14 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// refused, and of a queue entry only the loads are withdrawn, the
 		// clients' requests ("client") stay
 		m := str(in["model"])
+		// the scheduler's own error body (internal/api/api.go, unload):
+		// code is the HTTP status, and the word is in reason
+		refuse409 := func(message, reason string) {
+			proxy.WriteError(w, http.StatusConflict, message, "invalid_request_error", reason, nil)
+		}
 		x := f.insts[m]
 		if x != nil && (x["state"] == "starting" || fmt.Sprint(x["in_flight"]) != "0") {
-			reply(409, map[string]any{"error": map[string]any{"type": "invalid_request_error", "message": m + " is busy"}})
+			refuse409(m+" is busy", "busy")
 			return
 		}
 		if x == nil {
@@ -357,7 +363,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case len(f.queue) < n:
 				reply(200, map[string]any{"msg": "withdrawn", "model": m, "withdrawn_queued_loads": 1, "still_queued": len(f.queue)})
 			case queued(map[string]any{"queue": canon(f.queue)}, m):
-				reply(409, map[string]any{"error": map[string]any{"type": "invalid_request_error", "code": "queued", "message": m + " is queued"}})
+				refuse409(m+" is not loaded; 1 waiting in the queue for it", "queued")
 			default:
 				reply(200, map[string]any{"msg": "not loaded", "model": m})
 			}

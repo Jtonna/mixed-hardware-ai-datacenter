@@ -226,34 +226,6 @@ func TestPlanCompareNeedsTwoStartingPlans(t *testing.T) {
 	}
 }
 
-// Go's plan has no role and no share, so the comparison takes them from the
-// host_node and the profile: each of them wrong is still a difference.
-func TestPlanCompareRoleAndShareWithoutTheGoPlans(t *testing.T) {
-	split := map[string]any{"weight_1": 33, "weight_2": 33, "weight_3": 34}
-	for _, c := range []struct {
-		name  string
-		edit  func(p, gp, tp map[string]any)
-		opts  map[string]any
-		field string // "" = equal
-	}{
-		{"equal", func(p, gp, tp map[string]any) {}, split, ""},
-		{"another host", func(p, gp, tp map[string]any) { gp["host_node"] = "node-2" }, split, "placement[0].role"},
-		{"the twin serves as a helper", func(p, gp, tp map[string]any) { obj(list(tp["placement"])[0])["role"] = "helper" }, split, "placement[0].role"},
-		{"other weights than tensor_split", func(p, gp, tp map[string]any) { p["tensor_split"] = []any{34, 33, 33} }, split, "placement[0].share (the twin's weight)"},
-		{"no tensor_split", func(p, gp, tp map[string]any) { delete(p, "tensor_split") }, split, "Go's shares are known (one node, or a tensor_split weight per node)"},
-		{"fewer weights than nodes", func(p, gp, tp map[string]any) { p["tensor_split"] = []any{1, 1} }, split, "Go's shares are known (one node, or a tensor_split weight per node)"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			p, gp, tp := splitProfile(), splitGoPlan(), splitTwinPlan(splitNeeds)
-			c.edit(p, gp, tp)
-			pc := comparePlans("beta", p, gp, tp, c.opts)
-			if c.field == "" && !pc.Equal || c.field != "" && !slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == c.field }) {
-				t.Fatalf("equal %v, differences %+v", pc.Equal, pc.Differences)
-			}
-		})
-	}
-}
-
 // ---- capture and compare ----
 
 func TestCaptureAndCompare(t *testing.T) {

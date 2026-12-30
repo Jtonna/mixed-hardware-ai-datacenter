@@ -457,7 +457,7 @@ The proof has six parts, and the record keeps one line per profile:
 
 | Proof | How | Source |
 |---|---|---|
-| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role (Go's from its host_node), share (Go's from tensor_split), host, need per node, the twin's roles on Go's nodes only, pinned build | tool |
+| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build. Go's plan says no role and no share: the role is taken from its `host_node`, the share is 1 on one node, else the `tensor_split` weight | tool |
 | argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
 | env | the same node captures: every role's environment | tool |
 | programs | the same node captures: sha256 of every role's program and of each library it maps | tool |

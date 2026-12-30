@@ -13,8 +13,8 @@ func TestModelTestPlatform(t *testing.T) {
 		for _, p := range []string{name, name + "--script"} {
 			f.plans[p]["host_node"] = node
 			obj(list(f.plans[p]["placement"])[0])["id"] = node
-			obj(list(obj(f.plans[p]["memory"])["nodes"])[0])["id"] = node
 		}
+		obj(list(obj(f.plans[name]["memory"])["nodes"])[0])["id"] = node
 		obj(list(obj(f.plans[name+"--script"]["script"])["roles"])[0])["node"] = node
 	}
 	fleetOn := func(t *testing.T, node string) (*fakeAPI, string, string) {

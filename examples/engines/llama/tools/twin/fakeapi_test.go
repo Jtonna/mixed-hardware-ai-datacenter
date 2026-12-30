@@ -80,6 +80,7 @@ type fakeAPI struct {
 	late       int
 	readyAfter int // a "starting" load is ready after this many status reads (0: never)
 	reads      int // status reads since the load
+	stopReads  int // an unloaded instance is still there, "stopping", for this many status reads
 	platforms  map[string]string
 	historyOff bool
 	onLoad     func()
@@ -290,6 +291,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.reads++
 		}
 		for m, v := range f.insts {
+			if v["state"] == "stopping" {
+				if f.stopReads--; f.stopReads < 0 {
+					delete(f.insts, m)
+				}
+			}
 			if v["state"] == "starting" && f.readyAfter > 0 && f.reads >= f.readyAfter {
 				v["state"], v["waiters"] = "ready", 0
 				f.event("loadFinished", m, 5, map[string]any{"outcome": "ready", "reason": ""})
@@ -357,7 +363,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.event("instanceUnloaded", m, 20, map[string]any{"reason": "api", "ended_normally": true})
-		delete(f.insts, m)
+		if x["state"] = "stopping"; f.stopReads == 0 {
+			delete(f.insts, m)
+		}
 		reply(200, map[string]any{"msg": "ok", "model": m})
 	case "POST /v1/chat/completions":
 		f.chats = append(f.chats, in)

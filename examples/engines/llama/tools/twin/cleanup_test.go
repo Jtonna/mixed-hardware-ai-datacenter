@@ -88,6 +88,19 @@ func TestModelTestLeavesNothing(t *testing.T) {
 		{"another client's request in flight", func(f *fakeAPI) {
 			f.onLoad = func() { twinOf(f)["in_flight"] = 1 }
 		}, 1, "1 request(s) in flight", true},
+		{"it takes a while to stop", func(f *fakeAPI) { f.stopReads = 5 }, 0, "passed", false},
+		{"a client uses it for a while after the late load", func(f *fakeAPI) {
+			f.loadAs, f.readyAfter = "starting", 60
+			f.fault = func(string) string {
+				if in := twinOf(f); in != nil && in["state"] == "ready" {
+					in["in_flight"] = 0
+					if f.reads < 70 {
+						in["in_flight"] = 1
+					}
+				}
+				return ""
+			}
+		}, 1, "was not ready within", false},
 		{"the unload fails twice", nth("POST /api/unload", "500", 1, 2), 0, "passed", false},
 		{"the unload always fails", nth("POST /api/unload", "500", 1, always), 1, "its unload failed", true},
 		{"the status fails for good", nth("GET /api/status", "500", 2, always), 1, "the status cannot be read", true},
@@ -158,6 +171,21 @@ func TestModelTestInterrupted(t *testing.T) {
 				t.Fatalf("exit %d, loaded %v, queued %v: %s", code, f.insts, f.queue, errs)
 			}
 		})
+	}
+}
+
+// A load that goes on after an interrupt gets as long as the test would
+// have waited for it, not only cleanupWait.
+func TestModelTestWaitsForAnInterruptedLoad(t *testing.T) {
+	quick(t)
+	cleanupWait = 10 * time.Millisecond
+	f, url := family(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.loadAs, f.readyAfter, f.onLoad = "starting", 60, cancel
+	code, _, errs := toolCtx(t, ctx, "test", "alpha", "--api", url, "--file", filepath.Join(t.TempDir(), "tests.jsonl"), "--apply", "--wait", "30s")
+	if code != 1 || len(f.insts) != 0 || strings.Contains(errs, "by hand") {
+		t.Fatalf("exit %d, loaded %v: %s", code, f.insts, errs)
 	}
 }
 

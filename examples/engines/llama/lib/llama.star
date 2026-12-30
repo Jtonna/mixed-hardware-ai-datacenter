@@ -35,6 +35,7 @@
 #
 # The file has two parts. Part 1 is what a script can use today:
 # hosted_roles (a host and its RPC workers on nodes), placement_from_fleet,
+# pick_nodes (any free nodes of a platform),
 # and what they call (the split, the profile's arguments, the flag
 # helpers), and REQUEST_DEFAULTS, LIVE_TIMINGS and USAGE for plan(). Part 2 holds the rest of the Go code's ports (llama on the
 # scheduler's own machine, memory projections), which no script role can
@@ -311,6 +312,73 @@ def placement_from_fleet(fleet, eng, count, host_reserve_mib = 0):
         "host": chosen[0].id,
         "host_reserve_mib": host_reserve_mib,
     }
+
+# ---- any free nodes of a group ----
+
+# the agent capability a role that runs a program needs (agentproto
+# CapGenericLaunch); a plan naming a node without it is refused for good
+_GENERIC_LAUNCH = "generic_launch"
+
+def _wait_or_fail(fleet, msg):
+    """The request waits, with msg as the reason, on a scheduler that has
+    fleet.wait; on one without it the load is refused with msg."""
+    if hasattr(fleet, "wait"):
+        fleet.wait(msg)
+    fail(msg)
+
+def pick_nodes(fleet, eng, needs, platform, shared_memory = None, exclude = []):
+    """Any nodes of a group, one for each entry of needs (a list of mem()),
+    as a list in the order of needs.
+
+    The group is the nodes of platform (a name or a list; as their agents
+    report it) and, with shared_memory given, only those whose device memory
+    is (True) or is not (False) system RAM. exclude is a list of nodes
+    already used by the plan, such as a host named by the profile.
+
+    Only a node that takes new load now and has room for the entry's need is
+    picked: never a paused, held back, excluded or no_auto one (fleet.nodes
+    does not list them), and never a full one. Free nodes come first, in a
+    stable order (tier, then id), so the same nodes are used again while
+    they are free. When too few are free, nodes that hold another of
+    Potluck's instances fill up, as few instances as possible: the scheduler
+    evicts an idle one and waits for a busy one, as for any plan that names
+    a held node, and the script runs again while the request waits.
+
+    When the group has too few such nodes, even held ones, there is no plan:
+    the request waits on a scheduler with fleet.wait and is refused, naming
+    the shortage, on one without it."""
+    def size(i):
+        return needs[i].device_mib + needs[i].ram_mib
+
+    out = [None] * len(needs)
+    used = [n.id for n in exclude]
+    holders = [n.held_by for n in exclude if n.held_by != ""]
+
+    # the largest need first: a node with room for it has room for the rest
+    for i in sorted(range(len(needs)), key = size, reverse = True):
+        nodes = [
+            n
+            for n in fleet.nodes(can_run = eng, platform = platform, fits = needs[i])
+            if n.id not in used and _GENERIC_LAUNCH in n.capabilities and
+               (shared_memory == None or n.shared_memory == shared_memory)
+        ]
+        if len(nodes) == 0:
+            _wait_or_fail(fleet, "%d of the %d nodes needed on platform %s can take their part now; none is left with room for device %d MiB and RAM %d MiB" %
+                                 (len(used) - len(exclude), len(needs), platform, needs[i].device_mib, needs[i].ram_mib))
+        tiers = [n.tier for n in nodes]  # fleet.nodes lists the best tier first
+
+        def rank(n):
+            held = 0
+            if n.held_by != "":
+                held = 1 if n.held_by in holders else 2
+            return (held, tiers.index(n.tier), n.id)
+
+        best = sorted(nodes, key = rank)[0]
+        out[i] = best
+        used.append(best.id)
+        if best.held_by != "":
+            holders.append(best.held_by)
+    return out
 
 # ---- the split (args.go splitWeights, QuantizeSplit; split.go) ----
 #

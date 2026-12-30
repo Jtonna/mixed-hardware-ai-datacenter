@@ -93,7 +93,8 @@ func (h *harness) runGenericStart(ef effStart) event {
 		}
 	}
 	ch := &fakeChild{addr: addr, key: ef.generic.Spec.APIKey, port: 50070, argv: append([]string{ef.generic.Spec.Program}, ef.generic.Spec.Args...),
-		exitCh: make(chan instance.ExitStatus, 1), healthyCh: make(chan struct{}), gone: make(chan struct{})}
+		exitCh: make(chan instance.ExitStatus, 1), healthyCh: make(chan struct{}), gone: make(chan struct{}),
+		tail: []string{"loading model", "error: out of memory"}}
 	h.children[ef.iid] = ch
 	return evChildStarted{iid: ef.iid, child: ch}
 }

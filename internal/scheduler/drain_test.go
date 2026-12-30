@@ -10,8 +10,8 @@ import (
 // Drain: the instance admits nothing new, its runs finish, then it stops;
 // a request arriving meanwhile queues and loads it again afterwards.
 func TestDrain_WaitsForRunsThenStops(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g1 := h.ready("m")
 	g2 := h.granted(h.request("m"))
@@ -41,8 +41,8 @@ func TestDrain_WaitsForRunsThenStops(t *testing.T) {
 // The ETA is the longest remaining time of the runs in flight, from the
 // average length of the profile's finished runs.
 func TestDrain_ETAFromRunLengths(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	h.advance(40 * time.Second)
@@ -64,9 +64,9 @@ func TestDrain_ETAFromRunLengths(t *testing.T) {
 // Idle: it stops at once. Loading: refused (force-unload cancels a load).
 // Cancel: it admits again, and the queued request is admitted.
 func TestDrain_IdleLoadingAndCancel(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("m", 8000)
-	h.llama("n", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("m", 8000)
+	h.placed("n", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	h.release(g)
@@ -102,8 +102,8 @@ func TestDrain_IdleLoadingAndCancel(t *testing.T) {
 // finish within shutdown_grace, then everything stops; nothing of the
 // drain is kept (after a restart nothing is loaded and nothing drains).
 func TestDrain_ShutdownMidDrain(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	if _, err := h.c.drain("m"); err != nil {

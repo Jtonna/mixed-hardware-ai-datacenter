@@ -15,30 +15,40 @@ import (
 
 // Design 8.4 (failures) and 8.5 (shutdown).
 
-func TestQuarantine_DoublesPerRepeatAndResetsOnSuccess(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.prober.fail["192.0.2.2:50052"] = probeFail("192.0.2.2:50052")
+// A node whose agent does not answer a launch is quarantined, twice as long
+// each time.
+func TestQuarantine_DoublesPerRepeat(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("m", 20000) // a + b
+	h.autoRoles = false
 	w := h.request("m")
-	want := []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second}
-	for i, d := range want {
-		ns := h.c.nodes["a"]
+	for i, d := range []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second} {
+		h.launched(WorkerResult{Node: "b", Reason: ReasonAgentUnreachable, Message: "no answer"})
+		ns := h.c.nodes["b"]
 		if got := ns.quarUntil.Sub(h.clk.Now()); got != d {
 			t.Fatalf("quarantine %d = %v, want %v", i, got, d)
 		}
-		h.advance(d) // expires; the entry is placed and probed again
+		h.pending(w)
+		n := len(h.wlaunches)
+		h.advance(d - time.Second)
+		if len(h.wlaunches) != n {
+			t.Fatalf("launched during quarantine %d", i)
+		}
+		h.advance(time.Second + scriptReplan) // expires; the entry is placed and launched again
+		if len(h.wlaunches) != n+1 {
+			t.Fatalf("not launched again after quarantine %d", i)
+		}
 	}
-	delete(h.prober.fail, "192.0.2.2:50052")
-	h.advance(240 * time.Second)
-	h.wantState("m", "starting")
-	if ns := h.c.nodes["a"]; ns.quarLevel != 0 || h.c.quarantined("a") {
-		t.Fatalf("quarantine not reset: %+v", ns)
+	h.completeRoles()
+	h.healthy("m")
+	h.granted(w)
+	if h.c.quarantined("b") {
+		t.Fatal("b is still quarantined")
 	}
-	_ = w
 }
 
 func TestQuarantine_CapsAtTenMinutes(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	h.step(evTick{})
 	for i := 0; i < 8; i++ {
 		h.c.quarantine("a", errBoom)
@@ -49,8 +59,8 @@ func TestQuarantine_CapsAtTenMinutes(t *testing.T) {
 }
 
 func TestQuarantinedNodeNeverPlaced(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.step(evTick{})
 	h.c.quarantine("a", errBoom)
 	w := h.request("m")
@@ -61,8 +71,8 @@ func TestQuarantinedNodeNeverPlaced(t *testing.T) {
 }
 
 func TestFailure_ChildExitsDuringStarting_502TailAndBackoff(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	w1 := h.request("m")
 	w2 := h.request("m")
 	h.exit("m", 1)
@@ -85,8 +95,8 @@ func TestFailure_ChildExitsDuringStarting_502TailAndBackoff(t *testing.T) {
 }
 
 func TestFailure_LoadTimeout_502BackoffAndStop(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000, func(p *core.Profile) { p.LoadTimeout = 5 * time.Minute })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000, readyIn(5*time.Minute))
 	h.autoExit = false
 	w := h.request("m")
 	h.advance(5*time.Minute - time.Second)
@@ -100,9 +110,9 @@ func TestFailure_LoadTimeout_502BackoffAndStop(t *testing.T) {
 }
 
 func TestFailure_StartError_502AndBackoff(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.launcher.failNext = errors.New("exec: not found")
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
+	h.hostFail = errors.New("exec: not found")
 	w := h.request("m")
 	e := h.failed(w, http.StatusBadGateway, ReasonLoadFailed)
 	if !strings.Contains(e.Message, "not found") {
@@ -114,19 +124,9 @@ func TestFailure_StartError_502AndBackoff(t *testing.T) {
 	}
 }
 
-func TestFailure_NeedProviderError_IsLoadFailureNotCrash(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 0)
-	h.needErr["m"] = errors.New("model file: open /models/m.gguf: no such file")
-	w := h.request("m")
-	h.failed(w, http.StatusBadGateway, ReasonLoadFailed)
-	w2 := h.request("m")
-	h.failed(w2, http.StatusServiceUnavailable, ReasonBackoff)
-}
-
 func TestBackoff_DoublesAndResetsOnReady(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	for i, d := range []time.Duration{60 * time.Second, 120 * time.Second, 240 * time.Second} {
 		h.request("m")
 		h.exit("m", 1)
@@ -144,8 +144,8 @@ func TestBackoff_DoublesAndResetsOnReady(t *testing.T) {
 
 func TestBackoff_AnswersEntry503(t *testing.T) {
 	// A load of m fails while an entry for m exists: the entry is answered.
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	w1 := h.request("m")
 	// a returned instance creates the entry; simulate one by a node loss requeue
 	in := h.inst("m")
@@ -157,8 +157,8 @@ func TestBackoff_AnswersEntry503(t *testing.T) {
 }
 
 func TestFailure_ChildExitsWhileReady_Absent(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	g := h.ready("m")
 	h.exit("m", 139)
 	h.wantState("m", "absent")
@@ -168,16 +168,13 @@ func TestFailure_ChildExitsWhileReady_Absent(t *testing.T) {
 	}
 }
 
-func TestFailure_NodeLoss_After30sKillsInstance(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+func TestFailure_NodeLoss_KillsInstance(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	h.view.modify("a", func(n *core.Node) { n.Online = false })
-	h.viewChanged()
-	h.advance(29 * time.Second)
-	h.wantState("m", "ready")
-	h.advance(time.Second)
+	h.viewChanged() // the agent's lease has run out: at once
 	h.wantState("m", "stopping")
 	if modes := h.child("m").stopModes(); len(modes) != 1 || modes[0] != instance.StopKill {
 		t.Fatalf("stop modes %v, want SIGKILL", modes)
@@ -186,8 +183,8 @@ func TestFailure_NodeLoss_After30sKillsInstance(t *testing.T) {
 }
 
 func TestFailure_NodeLoss_AbsentFromView(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	h.ready("m")
 	h.view.remove("a")
@@ -196,26 +193,9 @@ func TestFailure_NodeLoss_AbsentFromView(t *testing.T) {
 	h.wantState("m", "stopping")
 }
 
-func TestFailure_NodeLoss_CounterResetsOnReconnect(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.ready("m")
-	h.view.remove("a")
-	h.viewChanged()
-	h.advance(20 * time.Second)
-	h.view.reconnect()
-	h.viewChanged()
-	h.advance(20 * time.Second)
-	h.wantState("m", "ready")
-	h.view.set(ps5("a", 2, 7000))
-	h.viewChanged()
-	h.advance(time.Minute)
-	h.wantState("m", "ready")
-}
-
 func TestFailure_NodeLoss_NotCountedWhileStale(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.cfg.Fleet.StaleAfter = 10 * time.Second // stale before the loss time, whenever the next step runs
 	h.ready("m")
 	h.view.stale()
@@ -225,9 +205,9 @@ func TestFailure_NodeLoss_NotCountedWhileStale(t *testing.T) {
 }
 
 func TestFailure_NodeLossDuringStarting_WaitersRequeued(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 12000)
-	h.llama("m", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 12000)
+	h.placed("m", 12000)
 	h.ready("big")
 	h.cfg.Defaults.DrainAfter = time.Hour
 	h.autoExit = false
@@ -248,10 +228,10 @@ func TestFailure_NodeLossDuringStarting_WaitersRequeued(t *testing.T) {
 }
 
 func TestShutdown_AnswersQueued_StopsStarting_WaitsInFlight_ThenStops(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("busy", 12000)
-	h.llama("loading", 12000)
-	h.llama("queued", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("busy", 12000)
+	h.placed("loading", 12000)
+	h.placed("queued", 12000)
 	h.autoExit = false
 	g := h.ready("busy")
 	wl := h.request("loading")
@@ -277,8 +257,8 @@ func TestShutdown_AnswersQueued_StopsStarting_WaitsInFlight_ThenStops(t *testing
 }
 
 func TestShutdown_GraceExpiresStopsBusy(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	h.ready("m")
 	h.step(evShutdown{})
@@ -289,12 +269,11 @@ func TestShutdown_GraceExpiresStopsBusy(t *testing.T) {
 }
 
 func TestShutdown_DuringLoad(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("pf", 8000)
-	h.llama("launch", 8000)
-	h.autoProbe = false
-	wp := h.request("pf") // in pre-flight
-	h.autoProbe = true
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h.placed("pf", 8000, onNodes("a", "b"))
+	h.placed("launch", 8000)
+	h.autoRoles = false
+	wp := h.request("pf") // its first role is starting
 	h.autoStart = false
 	wl := h.request("launch") // Start pending
 	h.step(evShutdown{})
@@ -302,7 +281,7 @@ func TestShutdown_DuringLoad(t *testing.T) {
 	h.failed(wl, http.StatusServiceUnavailable, ReasonShuttingDown)
 	h.wantState("pf", "absent") // no child: absent at once
 	h.wantState("launch", "stopping")
-	h.completeProbes() // late results are ignored
+	h.completeRoles()  // late results are ignored
 	h.completeStarts() // the late child is stopped
 	h.step(evTick{})
 	if !h.c.finished {
@@ -311,8 +290,8 @@ func TestShutdown_DuringLoad(t *testing.T) {
 }
 
 func TestShutdown_ForceKills(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	h.ready("m")
 	h.step(evShutdown{force: true})
@@ -322,8 +301,8 @@ func TestShutdown_ForceKills(t *testing.T) {
 }
 
 func TestUnload_IdleStops_BusyRefused_ForceKills(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	if err := h.c.unload("m", false); !errors.Is(err, ErrBusy) {
@@ -341,9 +320,9 @@ func TestUnload_IdleStops_BusyRefused_ForceKills(t *testing.T) {
 }
 
 func TestUnloadAllIdle_StopsOnlyIdle(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("idle", 8000)
-	h.llama("busy", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("idle", 8000)
+	h.placed("busy", 8000)
 	h.release(h.ready("idle"))
 	h.ready("busy")
 	reply := make(chan []string, 1)
@@ -376,9 +355,9 @@ func TestShutdown_QueuedWaiterOfDrainingVictimGets503Once(t *testing.T) {
 // failure is logged once.
 func TestSettleFetch_NodeGoneFromFreshViewIsDroppedNotRefetchedForever(t *testing.T) {
 	var logs strings.Builder
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
 	h.c.log = slog.New(slog.NewTextHandler(&logs, nil))
-	h.llama("m", 8000)
+	h.placed("m", 8000)
 	h.release(h.ready("m"))
 	h.exit("m", 0) // the child ran: node a settles
 	h.view.remove("a")
@@ -406,9 +385,9 @@ func TestSettleFetch_NodeGoneFromFreshViewIsDroppedNotRefetchedForever(t *testin
 
 func TestSettleFetch_FailureLoggedOncePerOutageWhileNodeStillListed(t *testing.T) {
 	var logs strings.Builder
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
 	h.c.log = slog.New(slog.NewTextHandler(&logs, nil))
-	h.llama("m", 8000)
+	h.placed("m", 8000)
 	h.release(h.ready("m"))
 	h.view.fetchErr["a"] = errBoom
 	h.exit("m", 0)

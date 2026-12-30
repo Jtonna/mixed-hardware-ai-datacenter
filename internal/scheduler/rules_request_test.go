@@ -5,15 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // Design 8.2: the request path.
 
 func TestStep2_Backoff_FailsFastWith503(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	w := h.request("m")
 	h.exit("m", 1) // load fails → backoff 60 s
 	h.failed(w, http.StatusBadGateway, ReasonLoadFailed)
@@ -28,12 +27,12 @@ func TestStep2_Backoff_FailsFastWith503(t *testing.T) {
 }
 
 func TestStep3_Ready_AdmitsAndCountsInFlight(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	g1 := h.ready("m")
 	w := h.request("m")
 	g2 := h.granted(w)
-	if g1.Addr != "127.0.0.1:5801" || g2.Addr != g1.Addr || g2.Profile != "m" {
+	if g1.Addr != "192.0.2.2:50070" || g2.Addr != g1.Addr || g2.Profile != "m" {
 		t.Fatalf("grants %+v %+v", g1, g2)
 	}
 	if got := h.inst("m").inFlight; got != 2 {
@@ -47,8 +46,8 @@ func TestStep3_Ready_AdmitsAndCountsInFlight(t *testing.T) {
 }
 
 func TestStep3_Starting_WaitsThenAdmittedOnReady(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	w1 := h.request("m")
 	h.wantState("m", "starting")
 	w2 := h.request("m")
@@ -64,9 +63,7 @@ func TestStep3_Starting_WaitsThenAdmittedOnReady(t *testing.T) {
 }
 
 func TestStep3_Draining_JoinsQueueEntry(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("big", 12000)
-	h.llama("other", 12000)
+	h := twoBig(t, onNodes("a"))
 	g := h.ready("big")
 	h.advance(61 * time.Second) // past hold; entry for other must wait drain_after while big is busy
 	wo := h.request("other")
@@ -86,8 +83,8 @@ func TestStep3_Draining_JoinsQueueEntry(t *testing.T) {
 }
 
 func TestStep3_Stopping_JoinsQueueEntry(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	h.release(g)
@@ -111,9 +108,9 @@ func TestStep3_Stopping_JoinsQueueEntry(t *testing.T) {
 }
 
 func TestStep3_NoInstance_CreatesEntryWithCurrentTime(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("big", 12000)
-	h.llama("m", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("big", 12000)
+	h.placed("m", 12000)
 	h.ready("big") // holds a; m cannot fit and big is within hold
 	h.advance(10 * time.Second)
 	w := h.request("m")
@@ -125,9 +122,9 @@ func TestStep3_NoInstance_CreatesEntryWithCurrentTime(t *testing.T) {
 }
 
 func TestStep4_OneEntryPerProfile_SharedByWaiters(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("big", 12000)
-	h.llama("m", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("big", 12000)
+	h.placed("m", 12000)
 	h.ready("big")
 	w1 := h.request("m")
 	h.advance(time.Second)
@@ -141,9 +138,9 @@ func TestStep4_OneEntryPerProfile_SharedByWaiters(t *testing.T) {
 }
 
 func TestStep5_ClientGoneFromEntry_RemovedAndEntryDeleted(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("big", 12000)
-	h.llama("m", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("big", 12000)
+	h.placed("m", 12000)
 	h.ready("big")
 	w1 := h.request("m")
 	w2 := h.request("m")
@@ -157,8 +154,8 @@ func TestStep5_ClientGoneFromEntry_RemovedAndEntryDeleted(t *testing.T) {
 }
 
 func TestStep5_ClientGoneFromStarting_InstanceCarriesOnAndUnloadsByTTL(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	w := h.request("m")
 	h.cancel(w)
 	h.failed(w, StatusClientClosed, ReasonClientGone)
@@ -176,8 +173,8 @@ func TestStep5_ClientGoneFromStarting_InstanceCarriesOnAndUnloadsByTTL(t *testin
 }
 
 func TestStep6_LoadWaiter_RemovedAtReady(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.load("m")
 	h.wantState("m", "starting")
 	if n := len(h.inst("m").waiters); n != 1 {
@@ -190,11 +187,13 @@ func TestStep6_LoadWaiter_RemovedAtReady(t *testing.T) {
 }
 
 func TestStep6_LoadWaiter_RemovedWhenEntryAnsweredWithError(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000, func(p *core.Profile) { p.ForceNodes = []string{"ghost"} })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.knownAbsent(KnownAbsentNode{ID: "ghost", Name: "ghost"})
+	h.placed("m", 8000, onNodes("ghost"))
+	h.viewChanged()
 	h.load("m")
 	h.entry("m")
-	h.advance(601 * time.Second) // queue_timeout: forced nodes unavailable
+	h.advance(601 * time.Second) // forced_node_grace: the named node is gone
 	h.noEntry("m")
 	if len(h.c.waiters) != 0 {
 		t.Fatalf("synthetic waiter still pending: %d", len(h.c.waiters))

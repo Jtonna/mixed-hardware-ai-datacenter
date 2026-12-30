@@ -198,6 +198,7 @@ The profile decides it: a script profile's script, from its options; a command p
 curl -s -X POST $H/api/plan -d '{"model":"my-model-try"}'   # plan first: changes nothing
 curl -s -X POST $H/api/load -d '{"model":"my-model-try"}'
 ```
+
 `POST /api/unload` on a model that is not loaded but waits in the queue withdraws the loads a person queued with `POST /api/load` (the UI, MCP, a script; a benchmark run's loads are its own) and answers 200 `{"msg":"withdrawn","model":…,"withdrawn_queued_loads":N,"cancelled_queued_requests":0,"still_queued":M}`. Queued client requests stay and load the model unless `force` is given, which answers them 503 `unloaded` too. When only client requests or a benchmark run's loads wait and `force` is not given, the answer is 409 `queued`.
 
 ### A machine that is off across a restart

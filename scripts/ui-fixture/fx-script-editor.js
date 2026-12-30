@@ -31,7 +31,7 @@ const DO = {
   error: async () => { await check(); await press('.sed-line'); },
   outdated: async () => { await check(); await edit(); },
   edited: edit,
-  options: async () => { await press('[data-add-option]'); await type('.sed-opt:last-child input', () => 'steps'); },
+  options: async () => { await press('[data-add-option]'); await type('.sed-opt[data-i="3"] input', () => 'steps'); },
   conflict: async () => { await edit(); await press('[data-save]'); await wait(() => /changed the configuration first/.test(document.body.textContent)); },
   review: async () => { await edit(); await press('[data-save]'); await wait(() => $('.diff')); },
   leave: async () => { await edit(); location.hash = '#/profiles'; await wait(() => $('[data-dlg=ask]')); },

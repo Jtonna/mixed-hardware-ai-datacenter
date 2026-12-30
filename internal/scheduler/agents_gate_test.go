@@ -12,7 +12,7 @@ import (
 // gone. The reason is in the node's status.
 func TestAgents_UnplacedNodeTakesNoLoadAndTheRequestWaits(t *testing.T) {
 	for _, why := range []string{UnplacedProgramsNotReady, UnplacedModelSourceUnreachable, UnplacedOrphanLaunch, UnplacedSilent, UnplacedAgentUnreachable} {
-		h := agentsHarness(t)
+		h := agentsPair(t)
 		h.view.setUnplaced("a", why)
 		h.view.setUnplacedMsg("a", "more about "+why)
 		h.viewChanged()
@@ -49,7 +49,7 @@ func TestAgents_UnplacedNodeTakesNoLoadAndTheRequestWaits(t *testing.T) {
 // A node that matches no tier is listed, with its reason, and is outside the
 // pool: never eligible and not counted in capacity.
 func TestAgents_NoTierMatchNodeIsListedAndOutOfThePool(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	h.placed("big", 9000, func(p *core.Profile) { p.TTL = ptrDur(0) }) // fits on a (15000) only
 	h.view.setUnplaced("a", UnplacedNoTierMatch)
 	h.viewChanged()
@@ -69,7 +69,7 @@ func TestAgents_NoTierMatchNodeIsListedAndOutOfThePool(t *testing.T) {
 // The launcher is told when the load is over, so it reads the launches four
 // times a second only during the load (agent contract 6.3).
 func TestAgents_LauncherIsToldWhenTheLoadIsOver(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
 	h.launched(readyIDs())
 	if len(h.wloaded) != 0 {

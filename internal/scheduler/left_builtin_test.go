@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"slices"
@@ -11,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
@@ -22,6 +26,88 @@ import (
 // Tests that stay on built-in profiles because their rule cannot be said on
 // a script profile (each says why). This whole file goes with the built-in
 // planner; nothing outside it uses it.
+
+// ---- from agents_test.go ----
+
+// Left: a script's load shows no upload per worker.
+func TestAgents_PerWorkerProgressFromTheAgent(t *testing.T) {
+	h := agentsHarness(t)
+	h.request("m")
+	h.launched(readyIDs())
+	in := h.inst("m")
+	total, loaded, frac := int64(4<<30), int64(1<<30), 0.25
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "a", Addr: "192.0.2.2:50052",
+		Load: &agentproto.LoadProgress{Fraction: &frac, BytesTotal: &total, BytesLoaded: &loaded, State: agentproto.LoadReceiving}}})
+	ws := h.c.loadWorkers(in, false)
+	var got *LoadWorker
+	for i := range ws {
+		if ws[i].Addr == "192.0.2.2:50052" {
+			got = &ws[i]
+		}
+	}
+	if got == nil || got.State != WorkerReceiving || got.BytesSent == nil || *got.BytesSent != loaded || got.BytesTotal != total {
+		t.Fatalf("workers %+v", ws)
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// A closed load gate refuses the request in the queue (loadgate.go), before
+// any launch: 503 same-build rule with the gate's text (it was a 502
+// failed load from startInstance, which also backed the profile off).
+func TestAgents_LoadGateRefusesTheLoad(t *testing.T) {
+	h := agentsHarness(t)
+	h.c.loadGate = func() error { return errors.New("the host program is build abc1234, the release needs a01665d30") }
+	w := h.request("m")
+	e := h.failed(w, 503, ReasonSameBuild)
+	if !strings.Contains(e.Message, "a01665d30") || len(h.wlaunches) != 0 {
+		t.Fatalf("%q %d", e.Message, len(h.wlaunches))
+	}
+}
+
+// Left: the variable is the built-in launch's; a script writes its own environment.
+//
+// F. The host child of a load with agent workers is told how its workers get
+// the model: LLAMA_RPC_FILE_LOAD=required with worker_model_dir, =0 without.
+func TestAgents_HostChildGetsRPCFileLoadFromWorkerModelDir(t *testing.T) {
+	for _, tc := range []struct {
+		modelDir bool
+		want     string
+	}{{true, "LLAMA_RPC_FILE_LOAD=required"}, {false, "LLAMA_RPC_FILE_LOAD=0"}} {
+		h := agentsHarness(t)
+		h.autoStart = false
+		h.cfg.Defaults.WorkerModelDir = tc.modelDir
+		h.request("m")
+		h.launched(readyIDs())
+		if len(h.starts) != 1 {
+			t.Fatalf("starts %d", len(h.starts))
+		}
+		n := 0
+		for _, kv := range h.starts[0].spec.Env {
+			if strings.HasPrefix(kv, "LLAMA_RPC_FILE_LOAD=") {
+				n++
+				if kv != tc.want {
+					t.Fatalf("worker_model_dir %v: %q, want %q", tc.modelDir, kv, tc.want)
+				}
+			}
+		}
+		if n != 1 {
+			t.Fatalf("worker_model_dir %v: env %v", tc.modelDir, h.starts[0].spec.Env)
+		}
+	}
+	// Fleet membership (no agent workers): left as inherited.
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.autoStart = false
+	h.llama("m", 8000)
+	h.request("m")
+	for _, s := range h.starts {
+		for _, kv := range s.spec.Env {
+			if strings.HasPrefix(kv, "LLAMA_RPC_FILE_LOAD=") {
+				t.Fatalf("set without agent workers: %v", s.spec.Env)
+			}
+		}
+	}
+}
 
 // ---- from evictheld_plan_test.go ----
 
@@ -672,6 +758,81 @@ func TestFailure_NodeLoss_CounterResetsOnReconnect(t *testing.T) {
 	h.wantState("m", "ready")
 }
 
+// ---- from rules_fitbeforeevict_test.go ----
+
+// Left: a script waits for a node whose figure is unknown; it is not refused (nothing is stopped: TestFitFirst_UnknownFigureEvictsNothing).
+//
+// 3: dev is forced onto a (memory figure unknown, nothing on it) and b (qwen
+// loaded). The unknown figure refuses dev, and that happens before qwen is
+// stopped. (As in TestAgents_ForcedNodeWithUnknownFigureIsRefused, a keeps a
+// free figure above min_share, so the placer offers it.)
+func TestFitFirst_AgentsUnknownFigureRefusedBeforeEviction(t *testing.T) {
+	h := unknownFigureBuiltin(t, 13000)
+	e := h.failed(h.request("dev"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
+	if !strings.Contains(e.Message, "node a") || !strings.Contains(e.Message, "memory figure is unknown") {
+		t.Fatalf("message %q", e.Message)
+	}
+	h.nothingStopped("qwen")
+	h.noEntry("dev")
+}
+
+// Left: forced_fit_check in fleet membership; scripts refuse that membership (the rule: TestFitFirst_RefusedBeforeEviction).
+//
+// 4: forced_fit_check reject in fleet membership refuses before eviction.
+func TestFitFirst_FleetRejectRefusedBeforeEviction(t *testing.T) {
+	h := fitFirstFleet(t, config.ForcedFitReject, 14691)
+	e := h.failed(h.request("dev"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
+	h.wantState("qwen", "ready")
+	if st := h.child("qwen").stops; len(st) != 0 {
+		t.Fatalf("qwen's child was stopped: %v", st)
+	}
+	h.noEntry("dev")
+	for _, want := range []string{"a", "14691 MiB", "13000 MiB", "even with nothing loaded", "forced_fit_check is reject"} {
+		if !strings.Contains(e.Message, want) {
+			t.Errorf("message %q lacks %q", e.Message, want)
+		}
+	}
+	if rep := h.c.dryPlan("dev"); rep.Action != PlanReject || !strings.Contains(rep.Reason, "even with nothing loaded") {
+		t.Fatalf("plan %+v", rep)
+	}
+}
+
+// Left: as above, with a pre-flight figure.
+//
+// 4: with a pre-flight override still in force on the held node, that figure
+// was taken while the node was empty, so it is used as is (qwen's share is not
+// added on top of it).
+func TestFitFirst_FleetRejectUsesTheEmptyPreflightFigure(t *testing.T) {
+	h := newHarness(t).nodes(dedicatedPS5("a", 2, 13000))
+	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
+	h.llama("qwen", 3000)
+	h.llama("dev", 14691, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.release(h.ready("qwen")) // pre-flight said 13000 free
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 10000 })
+	h.viewChanged()
+	h.advance(31 * time.Second)
+	e := h.failed(h.request("dev"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
+	h.wantState("qwen", "ready")
+	if !strings.Contains(e.Message, "13000 MiB") || strings.Contains(e.Message, "16000 MiB") {
+		t.Fatalf("message %q", e.Message)
+	}
+}
+
+// Left: as above (the rule: TestFitFirst_FitsOnlyAfterEvictionStillEvicts).
+//
+// 4: reject mode, dev fits once qwen is gone: evicted and started as before.
+func TestFitFirst_FleetRejectFitsAfterEviction(t *testing.T) {
+	h := fitFirstFleet(t, config.ForcedFitReject, 11500)
+	w := h.request("dev")
+	h.wantState("qwen", "absent")
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 13000 })
+	h.advance(3 * time.Second)
+	h.wantState("dev", "starting")
+	h.pending(w)
+}
+
+// ---- from rules_forcedgone_test.go ----
+
 // ---- from rules_fullexclusion_test.go ----
 
 // Left: a script's roles run on the nodes it names; nothing else starts on the scheduler's machine.
@@ -705,6 +866,549 @@ func TestFullExclusion_LlamaHostStillStartsLocally(t *testing.T) {
 	e := h.failed(h.request("big"), http.StatusServiceUnavailable, ReasonDoesNotFit)
 	if !strings.Contains(e.Message, "nodes excluded by config and not counted: a, host-1") {
 		t.Fatalf("error = %+v", e)
+	}
+}
+
+// ---- from rules_history_test.go ----
+
+// Left: upload bytes and memory from the load log are the built-in engine's (the rest: TestHistory_LoadStartedAndFinishedOfAScript).
+func TestHistory_LoadStartedAndFinishedReady(t *testing.T) {
+	h := twoWorkers(t, 2000*mb)
+	st := h.one(history.TLoadStarted)
+	h.show(st)
+	if st.Profile != "m" || st.ModelFile != "m.gguf" || len(st.Nodes) != 2 || st.Nodes[0] != "a" || st.SessionID == "" ||
+		st.Severity != history.Info || st.Ts != h.clk.Now().UnixMilli() || st.Data["need_mib"] != 8000 {
+		t.Fatalf("%+v", st)
+	}
+	h.child("m").setSentPeers(map[string]int64{addrA: 1000 * mb, addrB: 1000 * mb})
+	setLoad(h, "m", rpcDev(addrA, 3900, 100, 50), rpcDev(addrB, 3800, 100, 50))
+	h.advance(20 * time.Second)
+	h.healthy("m")
+	fin := h.show(h.one(history.TLoadFinished, "outcome", "ready"))
+	if fin.SessionID != st.SessionID || fin.Severity != history.Info {
+		t.Fatalf("%+v", fin)
+	}
+	d := fin.Data
+	if d["load_s"].(float64) < 20 || d["bytes"].(int64) != 2000*mb || d["bytes_measured"] != true {
+		t.Fatalf("data %+v", d)
+	}
+	if v := d["avg_mb_s"].(float64); v < 90 || v > 101 { // 2000 MB over about 20 s
+		t.Fatalf("avg_mb_s %v", v)
+	}
+	nodes := d["nodes_detail"].([]map[string]any)
+	if len(nodes) != 2 || nodes[0]["node"] != "a" || nodes[0]["bytes"].(int64) != 1000*mb || nodes[0]["memory_mib"].(float64) != 4050 ||
+		nodes[1]["memory_mib"].(float64) != 3950 {
+		t.Fatalf("nodes_detail %+v", nodes)
+	}
+	h.show(h.one(history.TLearnedNeed))
+	// Memory samples around the load: one per shared-memory node at the start and at the end.
+	var starts, ends int
+	for _, e := range h.of(history.TNodeMemory) {
+		switch e.Data["reason"] {
+		case "load_start":
+			starts++
+		case "load_end":
+			ends++
+		}
+	}
+	if starts != 2 || ends != 2 {
+		t.Fatalf("nodeMemory samples: %d at load start, %d at load end, want 2 and 2", starts, ends)
+	}
+	var mem history.Event
+	for _, e := range h.of(history.TNodeMemory) {
+		if e.Data["reason"] == "load_end" {
+			mem = e
+		}
+	}
+	h.show(mem)
+	if mem.Data["total_mib"] != 16000 || mem.Data["used_mib"] != 1000 || mem.Data["budget_mib"] != 14000 || len(mem.Nodes) != 1 {
+		t.Fatalf("%+v", mem.Data)
+	}
+}
+
+// Left: a script's load has no measured upload that could stall.
+func TestHistory_LoadStalledAndFailed(t *testing.T) {
+	h, _ := stallHarness(t)
+	h.autoExit = false
+	sentAt(h, 549, 0)
+	h.advance(182 * time.Second)
+	st := h.show(h.one(history.TLoadStalled))
+	if st.Severity != history.Error || st.Data["bytes_sent"].(int64) != 549 || st.Data["limit_s"].(float64) != 180 {
+		t.Fatalf("%+v", st)
+	}
+	fin := h.show(h.one(history.TLoadFinished, "outcome", "failed"))
+	if fin.Severity != history.Error || !strings.Contains(fin.Data["reason"].(string), "load stalled") || fin.SessionID != st.SessionID {
+		t.Fatalf("%+v", fin)
+	}
+	bo := h.show(h.one(history.TProfileBackedOff))
+	if bo.Profile != "m" || bo.Data["for_s"].(float64) != 60 {
+		t.Fatalf("%+v", bo)
+	}
+}
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse (the rest: TestHistory_NodeLostWorkerHungAndReturn).
+func TestHistory_NodeLostWorkerHungRecoveryAndReturn(t *testing.T) {
+	h := lostHarnessBuiltin(t, recoveryCfg())
+	g := h.ready("m") // a request in flight
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(31 * time.Second)
+	lost := h.show(h.one(history.TNodeLost))
+	if lost.Severity != history.Error || lost.Nodes[0] != "a" || lost.Profile != "m" || lost.Data["in_flight"] != 1 {
+		t.Fatalf("%+v", lost)
+	}
+	hung := h.show(h.one(history.TWorkerHealth, "state", "hung"))
+	if hung.Severity != history.Error || hung.Nodes[0] != "a" || hung.Data["node_lost"] != true {
+		t.Fatalf("%+v", hung)
+	}
+	h.show(h.one(history.TNodeQuarantined))
+	un := h.show(h.one(history.TInstanceUnloaded, "reason", "node loss"))
+	if un.Severity != history.Warn {
+		t.Fatalf("%+v", un)
+	}
+	req := h.show(h.one(history.TRecoveryRequest))
+	if req.Data["action"] != "restart_rpc_server" || req.Nodes[0] != "a" {
+		t.Fatalf("%+v", req)
+	}
+	resp := h.show(h.one(history.TRecoveryResponse))
+	if resp.Data["http_status"] != 200 || resp.Data["outcome"] != RecoveryStored || resp.Severity != history.Info {
+		t.Fatalf("%+v", resp)
+	}
+	// The node reports what it did.
+	h.view.modify("a", func(n *core.Node) {
+		n.Recovery = core.RecoveryOutcome{Present: true, Action: "restart_rpc_server", At: h.clk.Now().UnixMilli(), Outcome: "ok",
+			Nonce: req.Data["nonce"].(string), DurationMs: 4200}
+	})
+	h.viewChanged()
+	out := h.show(h.one(history.TRecoveryOutcome))
+	if out.Data["ours"] != true || out.Data["outcome"] != "ok" {
+		t.Fatalf("%+v", out)
+	}
+	h.view.modify("a", func(n *core.Node) { n.Online = true })
+	h.viewChanged()
+	ok := h.one(history.TWorkerHealth, "state", "ok")
+	if ok.Severity != history.Info || ok.Data["previous"] != "hung" || ok.Data["hung_for_s"].(float64) < 30 {
+		t.Fatalf("%+v", ok)
+	}
+	_ = g
+}
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse.
+func TestHistory_RecoveryRefusedStopsAndIsRecorded(t *testing.T) {
+	h := hungHarness(t, "a", recoveryCfg(threeSteps))
+	h.rposter.script = []recResp{{status: 409, body: "busy"}}
+	h.goLive()
+	r := h.show(h.one(history.TRecoveryResponse, "http_status", 409))
+	if r.Severity != history.Warn || r.Data["outcome"] != RecoveryRefused || r.Data["body"] != "busy" {
+		t.Fatalf("%+v", r)
+	}
+	s := h.show(h.one(history.TRecoveryStopped))
+	if s.Severity != history.Warn || s.Data["http_status"] != 409 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Left: scripts have no pre-flight probe (the quarantine: TestHistory_QuarantineBeginsAndEnds).
+func TestHistory_PreflightFailureAndQuarantine(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	h.prober.fail[addrA] = probeFail(addrA)
+	h.request("m")
+	e := h.show(h.one(history.TPreflightFailed))
+	if e.Severity != history.Warn || e.Nodes[0] != "a" || e.Data["kind"] == nil {
+		t.Fatalf("%+v", e)
+	}
+	q := h.show(h.one(history.TNodeQuarantined))
+	if q.Data["for_s"].(float64) != 30 || q.Data["level"] != 1 {
+		t.Fatalf("%+v", q)
+	}
+	h.advance(31 * time.Second)
+	h.show(h.one(history.TQuarantineEnded))
+}
+
+// Left: a script has no needs_mib to compare with a load log.
+func TestHistory_NeedsMiBTooLow(t *testing.T) {
+	h := newHarness(t).nodes(psNode("a", 2, 12400))
+	h.llama("m", 10000)
+	h.request("m")
+	setLoad(h, "m", rpcDev(addrA, 10500, 400, 300))
+	h.healthy("m")
+	e := h.show(h.one(history.TNeedsMiBTooLow))
+	if e.Severity != history.Warn || e.Data["configured_mib"] != 10000 || e.Data["measured_mib"] != 11200 {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// ---- from rules_log_test.go ----
+
+// Left: scripts have no pre-flight probe and no local child (the order: TestLog_StartupSequenceOfAScript).
+func TestLog_StartupSequence(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	w := &waiter{profile: "m", alias: true, reply: make(chan answer, 2)}
+	h.step(evAcquire{w: w})
+	h.healthy("m")
+	h.granted(w)
+
+	e := h.mustLog("queue entry created", "profile", "m", "alias", true, "waiters", 1)
+	if e.Level != slog.LevelInfo {
+		t.Errorf("level %v", e.Level)
+	}
+	pc := h.mustLog("placement chosen", "profile", "m", "need_mib", 8000, "measured", true)
+	h.mustHaveAttrs(pc, "nodes", "budgets")
+	h.mustLog("pre-flight ok", "node", "a", "free_mib", 15000)
+	h.mustHaveAttrs(h.mustLog("pre-flight ok", "node", "a"), "duration", "addr")
+	cs := h.mustLog("child started", "profile", "m", "port", 5801, "pid", 6801)
+	if !strings.Contains(cs.Attrs["cmd"].(string), "--rpc 192.0.2.2:50052") {
+		t.Errorf("cmd = %v", cs.Attrs["cmd"])
+	}
+	rd := h.mustLog("instance ready", "profile", "m")
+	h.mustHaveAttrs(rd, "load_duration", "memory_mib")
+
+	order := []string{"queue entry created", "placement chosen", "pre-flight ok", "child started", "instance ready"}
+	last := -1
+	for _, m := range order {
+		i := h.logIndex(m)
+		if i <= last {
+			t.Fatalf("%q out of order (index %d after %d)", m, i, last)
+		}
+		last = i
+	}
+}
+
+// Left: scripts have no pre-flight probe (the quarantine: TestLog_AgentUnreachableQuarantineReleaseAndReturn).
+func TestLog_PreflightFailureQuarantineReleaseAndReturn(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("m", 8000)
+	h.prober.fail["192.0.2.2:50052"] = probeFail("192.0.2.2:50052")
+	h.request("m")
+	pf := h.mustLog("pre-flight failed", "node", "a", "kind", "timeout")
+	if pf.Level != slog.LevelWarn {
+		t.Errorf("level %v", pf.Level)
+	}
+	h.mustHaveAttrs(pf, "err", "duration")
+	q := h.mustLog("node quarantined", "node", "a")
+	if q.Level != slog.LevelWarn {
+		t.Errorf("level %v", q.Level)
+	}
+	h.mustHaveAttrs(q, "until", "for")
+	h.mustLog("instance returned", "profile", "m")
+	if len(h.logs.find("node released from quarantine")) != 0 {
+		t.Fatal("released too early")
+	}
+	h.advance(31 * time.Second)
+	r := h.mustLog("node released from quarantine", "node", "a")
+	if r.Level != slog.LevelInfo {
+		t.Errorf("level %v", r.Level)
+	}
+}
+
+// Left: the variable is the built-in launch's.
+//
+// Defect 2 at the scheduler: a remote-only placement starts its child with
+// CUDA_VISIBLE_DEVICES emptied, a placement with the local node does not.
+func TestLaunchEnvHidesHostGPUOnlyForRemoteOnlyPlacements(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h.autoStart = false
+	h.llama("remote", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.llama("local", 6000, func(p *core.Profile) { p.ForceNodes = []string{"host-1"} })
+	h.request("remote")
+	h.request("local")
+	if len(h.starts) != 2 {
+		t.Fatalf("starts = %d", len(h.starts))
+	}
+	envOf := func(i int) []string { return h.starts[i].spec.Env }
+	if got := strings.Join(envOf(0), ","); got != "CUDA_VISIBLE_DEVICES=" {
+		t.Errorf("remote-only env = %q", got)
+	}
+	if got := envOf(1); len(got) != 0 {
+		t.Errorf("local env = %q", got)
+	}
+}
+
+// Left: device rows of a load log are the built-in engine's.
+//
+// "devices" in the instance ready line counts the GPU/RPC devices the model
+// was placed on, not the host (CPU) rows of the load log.
+func TestLog_InstanceReadyCountsPlacedDevicesNotHostRows(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	h.request("m")
+	h.child("m").load = engine.LoadStats{Devices: []engine.DeviceMem{
+		{Name: "RPC0[192.0.2.2:50052]", ModelMiB: 7000, KVMiB: 500, ComputeMiB: 100},
+		{Name: "CPU_Mapped", Host: true, ModelMiB: 300},
+		{Name: "CPU", Host: true, ComputeMiB: 20},
+	}}
+	h.healthy("m")
+	rd := h.mustLog("instance ready", "profile", "m")
+	if got := rd.Attrs["devices"]; fmt.Sprint(got) != "1" {
+		t.Fatalf("devices = %v, want 1 (one RPC device, two host rows)", got)
+	}
+}
+
+// Left: scripts have no pre-flight probe.
+//
+// The raw probe output stays available at debug level; the warning leads
+// with the real cause, not the expected CUDA noise.
+func TestLog_PreflightFailureLeadsWithCauseAndKeepsRawAtDebug(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	raw := "0.00.021.162 E ggml_cuda_init: failed to initialize CUDA: no CUDA-capable device is detected\n" +
+		"/src/ggml/src/ggml-rpc/ggml-rpc.cpp:653: Failed to connect to 192.0.2.2:50052\n"
+	h.prober.fail["192.0.2.2:50052"] = &instance.ProbeError{Kind: instance.ProbeExit, Addr: "192.0.2.2:50052",
+		Detail: "signal: aborted (core dumped)", Stderr: raw}
+	h.request("m")
+	w := h.mustLog("pre-flight failed", "node", "a")
+	msg := fmt.Sprint(w.Attrs["err"])
+	if !strings.Contains(msg, "Failed to connect to 192.0.2.2:50052") || strings.Contains(msg, "CUDA") {
+		t.Fatalf("warning err = %q", msg)
+	}
+	d := h.mustLog("pre-flight raw output", "node", "a")
+	if d.Level != slog.LevelDebug || !strings.Contains(fmt.Sprint(d.Attrs["stderr"]), "ggml_cuda_init") {
+		t.Fatalf("debug record = %+v", d)
+	}
+}
+
+// ---- from rules_losthung_test.go ----
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse.
+func TestRecovery_RefusedRequestStopsTheSequenceForTheEpisode(t *testing.T) {
+	for _, code := range []int{400, 403, 404, 409, 410, 422, 429} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			h := hungHarness(t, "a", recoveryCfg(threeSteps, func(r *config.Recovery) {
+				r.StepWait = 100 * time.Second
+				r.MinInterval = 60 * time.Second
+			}))
+			h.rposter.script = []recResp{{status: code, body: `{"error":"no"}`}}
+			h.goLive()
+			h.wantPosts(1)
+			h.advance(30 * time.Minute) // far past every step_wait: a refused restart must not be followed by a reboot
+			h.wantPosts(1)
+			w := h.logs.find("recovery sequence stopped", "node", "a")
+			if len(w) != 1 || w[0].Level.String() != "WARN" || fmt.Sprint(w[0].Attrs["status"]) != fmt.Sprint(code) ||
+				w[0].Attrs["action"] != "restart_rpc_server" {
+				t.Fatalf("stopped log %+v", w)
+			}
+			// The stop is for this episode only: a new episode starts the sequence again.
+			h.wprober.setDown(addrA, false)
+			h.advance(15 * time.Second)
+			h.wantHealth("a", HealthOK)
+			h.view.stale()
+			h.wprober.setDown(addrA, true)
+			h.advance(130 * time.Second)
+			h.wantHealth("a", HealthHung)
+			h.goLive()
+			h.advance(70 * time.Second)
+			ps := h.wantPosts(2)
+			if got := ps[1].record(t).Action; got != "restart_rpc_server" {
+				t.Fatalf("the new episode starts the sequence again, but sent %s", got)
+			}
+		})
+	}
+}
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse.
+func TestRecovery_ServerErrorStillRetriesAndEscalates(t *testing.T) {
+	h := hungHarness(t, "a", recoveryCfg(threeSteps, func(r *config.Recovery) { r.StepWait = 100 * time.Second; r.MinInterval = 60 * time.Second }))
+	h.rposter.script = []recResp{{status: 503}, {status: 200}}
+	h.goLive()
+	h.advance(10 * time.Second)
+	h.wantPosts(2) // the first send and its one retry
+	if h.logs.find("recovery sequence stopped") != nil {
+		t.Fatal("a 5xx must not stop the sequence")
+	}
+	h.advance(5 * time.Minute)
+	h.wantPosts(4) // the retry, then restart_docker and reboot
+}
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse, and node loss counts at once there, not after 30 s (the tracking: TestNodeLoss_KeepsTrackingTheNodeAsHungUntilItIsBack).
+func TestNodeLoss_KeepsTrackingTheNodeAsHungUntilItReturns(t *testing.T) {
+	h := lostHarnessBuiltin(t, recoveryCfg())
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(29 * time.Second)
+	h.wantState("m", "ready")
+	if got := h.nodeHealth("a"); got != nil && got.State == HealthHung {
+		t.Fatalf("hung before node loss: %+v", got)
+	}
+	h.advance(2 * time.Second) // 31 s: node loss kills the instance
+	h.wantState("m", "absent")
+	got := h.wantHealth("a", HealthHung)
+	if got.Channels.Heartbeat != ChanSilent || got.Channels.Upload != ChanUnknown || got.Channels.Probe != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	if got.SilentForS["heartbeat"] < 29 {
+		t.Fatalf("silent_for_s %+v: the episode starts when the node went missing", got.SilentForS)
+	}
+	if !h.c.quarantined("a") || h.c.quarantined("b") {
+		t.Fatal("a must be quarantined, b not")
+	}
+	if h.nodeHealth("b") != nil && h.nodeHealth("b").State != HealthOK {
+		t.Fatalf("b: %+v", h.nodeHealth("b"))
+	}
+	// CR-9 review, B8: node loss is logged as node loss, not as a hung worker.
+	if w := h.logs.find("worker hung", "node", "a"); len(w) != 0 {
+		t.Fatalf("node loss logged as worker hung %d times", len(w))
+	}
+	if w := h.logs.find("worker node lost; kept as hung until it is back", "node", "a"); len(w) != 1 {
+		t.Fatalf("node loss logged %d times", len(w))
+	}
+	if q := h.logs.find("node quarantined", "node", "a"); len(q) != 1 || !strings.Contains(fmt.Sprint(q[0].Attrs["err"]), "node lost") ||
+		strings.Contains(fmt.Sprint(q[0].Attrs["err"]), "worker hung") {
+		t.Fatalf("quarantine records %+v", q)
+	}
+	// Still tracked, with no instance using it, for as long as it stays gone.
+	h.advance(10 * time.Minute)
+	h.wantHealth("a", HealthHung)
+	if h.logs.find("worker health no longer tracked") != nil {
+		t.Fatal("tracking dropped while the node is still gone")
+	}
+	// Exactly one recovery request, sent on the live view.
+	ps := h.wantPosts(1)
+	if rec := ps[0].record(t); rec.TargetNodeID != "a" || rec.Action != "restart_rpc_server" {
+		t.Fatalf("record %+v", rec)
+	}
+	if rs := h.recoveryOf("a"); rs == nil || rs.EpisodeStarted == nil || rs.Step != 1 {
+		t.Fatalf("recovery status %+v", rs)
+	}
+	// The node comes back: recovered is logged with the duration, state clears.
+	h.view.modify("a", func(n *core.Node) { n.Online = true })
+	h.viewChanged()
+	w := h.logs.find("worker recovered", "node", "a")
+	if len(w) != 1 || w[0].Level.String() != "INFO" || w[0].Attrs["hung_for"] == nil {
+		t.Fatalf("recovered log %+v", w)
+	}
+	h.advance(time.Second)
+	if got := h.nodeHealth("a"); got != nil {
+		t.Fatalf("health %+v, want cleared", got)
+	}
+	if rs := h.recoveryOf("a"); rs.EpisodeStarted != nil || rs.Step != 0 {
+		t.Fatalf("recovery episode not reset: %+v", rs)
+	}
+	h.advance(10 * time.Minute)
+	h.wantPosts(1)
+}
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse (the state: TestNodeLoss_NodeAbsentFromTheViewIsShownHung).
+func TestNodeLoss_NodeAbsentFromTheViewIsShownHungToo(t *testing.T) {
+	h := lostHarnessBuiltin(t, recoveryCfg())
+	h.view.remove("a")
+	h.viewChanged()
+	h.advance(40 * time.Second)
+	h.wantState("m", "absent")
+	h.wantHealth("a", HealthHung)
+	h.wantPosts(1)
+	h.view.set(ps5("a", 2, 15000))
+	h.viewChanged()
+	h.advance(time.Second)
+	if got := h.nodeHealth("a"); got != nil && got.State == HealthHung {
+		t.Fatalf("still hung: %+v", got)
+	}
+}
+
+// Left: recovery requests are sent in fleet membership only, which scripts refuse (the rule: TestNodeLoss_StaleViewDoesNotDecideItIsBack).
+func TestNodeLoss_StaleViewDoesNotDecideTheNodeIsBack(t *testing.T) {
+	h := lostHarnessBuiltin(t, recoveryCfg())
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(40 * time.Second)
+	h.wantHealth("a", HealthHung)
+	h.view.stale() // no bytes arrive: after stale_after (60 s) the view is not live
+	h.advance(65 * time.Second)
+	h.wantHealth("a", HealthHung)
+	h.view.modify("a", func(n *core.Node) { n.Online = true })
+	h.viewChanged()
+	h.advance(5 * time.Second)
+	h.wantHealth("a", HealthHung) // the return is not believed on a stale view
+	h.view.fresh()
+	h.advance(time.Second)
+	if got := h.nodeHealth("a"); got != nil && got.State == HealthHung {
+		t.Fatalf("still hung: %+v", got)
+	}
+}
+
+// Left: with agents a node is lost at once, before it can be hung.
+//
+// The node-loss rule that fires for a node already hung (heartbeat and probe
+// both silent) leaves it hung with its original episode.
+func TestNodeLoss_AlreadyHungNodeKeepsItsEpisodeStart(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.cfg.Defaults.WorkerProbeInterval = 5 * time.Second
+	h.cfg.Defaults.WorkerSilence = 5 * time.Second
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	h.release(h.ready("m"))
+	h.wprober.setDown(addrA, true)
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(25 * time.Second)
+	got := h.wantHealth("a", HealthHung)
+	since := got.Since
+	h.advance(10 * time.Second) // node loss at 30 s
+	h.wantState("m", "absent")
+	got = h.wantHealth("a", HealthHung)
+	if got.Since != since {
+		t.Fatalf("episode start changed: %d -> %d", since, got.Since)
+	}
+	if n := len(h.logs.find("worker hung", "node", "a")); n != 1 {
+		t.Fatalf("worker hung logged %d times", n)
+	}
+}
+
+// ---- from rules_memsafety_test.go ----
+
+// Left: forced_fit_check applies to built-in profiles only.
+func TestPerNodeFit_ForcedOffIsUnchanged(t *testing.T) {
+	h := forcedThree(t, config.ForcedFitOff, 27793, 10000)
+	w := h.request("f")
+	h.wantState("f", "starting")
+	h.pending(w)
+	if n := len(h.logs.find("forced profile may not fit")); n != 0 {
+		t.Fatalf("off mode logged %d warnings", n)
+	}
+}
+
+// Left: split_skew_margin applies to built-in profiles only.
+func TestPerNodeFit_SplitSkewMarginIsConfigurable(t *testing.T) {
+	h := forcedThree(t, config.ForcedFitReject, 27793, 10000)
+	h.cfg.Defaults.SplitSkewMargin = 0 // 27793 x 34% = 9450 <= 10000
+	w := h.request("f")
+	h.wantState("f", "starting")
+	h.pending(w)
+}
+
+// Left: the shares with the split skew margin (without it: TestPerNodeFit_NamedNodesFitWhenEveryNodeHoldsItsShare).
+func TestPerNodeFit_ForcedFitsWhenEveryNodeHoldsItsShare(t *testing.T) {
+	// Real three-way split, 27793 MiB over budgets of about 12400: 10547,
+	// 10547 and 10868 MiB with the margin.
+	h := forcedThree(t, config.ForcedFitReject, 27793, 12400)
+	w := h.request("f")
+	h.wantState("f", "starting")
+	h.pending(w)
+}
+
+// ---- from rules_neverfits_test.go ----
+
+// Left: forced_fit_check in fleet membership; scripts refuse that membership (the rule: TestNeverFits_HolderYoungerThanMinHold).
+//
+// Fleet membership with forced_fit_check reject: the same refusal at arrival
+// while the holder is younger than min_hold.
+func TestNeverFits_FleetRejectHolderYoung(t *testing.T) {
+	h := newHarness(t).nodes(dedicatedPS5("a", 2, 13000))
+	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
+	h.llama("qwen", 3000, func(p *core.Profile) { p.TTL = ptrDur(time.Hour) })
+	h.llama("dev", 14691, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.release(h.ready("qwen"))
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 10000 })
+	h.viewChanged()
+	e := h.failed(h.request("dev"), http.StatusServiceUnavailable, ReasonForcedDoesNotFit)
+	if !strings.Contains(e.Message, "even with nothing loaded") {
+		t.Fatalf("message %q", e.Message)
+	}
+	h.wantState("qwen", "ready")
+	if rep := h.c.dryPlan("dev"); rep.Action != PlanReject || rep.Reason != e.Message {
+		t.Fatalf("plan %+v", rep)
 	}
 }
 
@@ -749,6 +1453,216 @@ func TestNoAuto_CapacityCheckIgnoresTheNode(t *testing.T) {
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
 	if e.CapacityMiB != 15000 || !strings.Contains(e.Message, "no_auto_nodes") {
 		t.Fatalf("error = %+v", e)
+	}
+}
+
+// ---- from rules_placement_test.go ----
+
+// Left: scripts have no pre-flight probe.
+func TestPreflight_AllSucceed_OverrideAndSplitFromProbe(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 9000), ps5("b", 4, 9000))
+	h.llama("m", 13000)
+	h.prober.free["192.0.2.2:50052"] = 8500
+	h.prober.free["192.0.2.4:50052"] = 9500
+	h.request("m")
+	h.wantNodes("m", "a", "b")
+	argv := h.child("m").Argv()
+	// A shared-memory node's budget is the smaller of the fleet figure (9000 -
+	// 1000 headroom = 8000) and the pre-flight figure (8500 and 9500 minus
+	// 1000): the Vulkan pre-flight overstates what a PS5 can give. The split
+	// is 7500:8000 in 32 steps.
+	if got := argValue(argv, "--tensor-split"); got != "15,17" && got != "17,15" {
+		t.Fatalf("--tensor-split %q, want the smaller of fleet and pre-flight budgets, 7500 and 8000, as 15,17", got)
+	}
+	if got := argValue(argv, "--rpc"); !strings.Contains(got, "192.0.2.2:50052") || !strings.Contains(got, "192.0.2.4:50052") {
+		t.Fatalf("--rpc %q", got)
+	}
+	ns := h.c.nodes["a"]
+	if ns.ovUntil.IsZero() || ns.ovFree != 8500 || !ns.hasPF || ns.emptyPF != 8500 {
+		t.Fatalf("override/empty not recorded: %+v", ns)
+	}
+}
+
+// Left: scripts have no pre-flight probe.
+func TestPreflight_ExactFiguresDoNotFit_ReturnedAndOverrideStopsRepeat(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("m", 12000)
+	h.prober.free["192.0.2.2:50052"] = 9000 // fleet says 15000; a is really fuller
+	h.autoProbe = false
+	w := h.request("m")
+	first := h.nodesOf("m")
+	if !slices.Equal(first, []core.NodeID{"a"}) {
+		t.Fatalf("fixture: first placement %v", first)
+	}
+	h.completeProbes()
+	// Returned, then placed again at once on b: the override on a stops a repeat.
+	h.wantState("m", "starting")
+	h.wantNodes("m", "b")
+	h.completeProbes()
+	h.healthy("m")
+	h.granted(w)
+	if h.c.quarantined("a") {
+		t.Fatalf("a quarantined for a fit failure")
+	}
+}
+
+// Left: scripts have no pre-flight probe.
+func TestPreflight_LocalNotProbed(t *testing.T) {
+	h := newHarness(t).nodes(hostNode(8000))
+	h.llama("m", 6000)
+	h.request("m")
+	if len(h.prober.calls) != 0 {
+		t.Fatalf("probed %v", h.prober.calls)
+	}
+	argv := h.child("m").Argv()
+	if argValue(argv, "--device") != "CUDA0" || argValue(argv, "--rpc") != "" {
+		t.Fatalf("argv %v", argv)
+	}
+}
+
+// Left: scripts have no pre-flight probe.
+func TestOverride_ExpiresAfter10Minutes(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 12000)
+	h.prober.free["192.0.2.2:50052"] = 9000
+	w := h.request("m") // returned: does not fit on the exact figure
+	h.wantState("m", "absent")
+	if got := h.c.freeMiB("a", h.viewNode("a")); got != 9000 {
+		t.Fatalf("free = %d, want override 9000", got)
+	}
+	delete(h.prober.free, "192.0.2.2:50052")
+	h.advance(10*time.Minute - time.Second)
+	h.wantState("m", "absent")
+	h.advance(time.Second)
+	h.wantState("m", "starting") // fleet figure used again
+	_ = w
+}
+
+// Left: scripts have no pre-flight probe.
+func TestOverride_ClearedWhenInstanceReleasedAfterChildRan(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	h.prober.free["192.0.2.2:50052"] = 14000
+	h.release(h.ready("m"))
+	if h.c.nodes["a"].ovUntil.IsZero() {
+		t.Fatalf("no override after pre-flight")
+	}
+	h.step(evUnload{profile: "m"})
+	if !h.c.nodes["a"].ovUntil.IsZero() {
+		t.Fatalf("override kept after release")
+	}
+}
+
+// Left: scripts have no pre-flight probe (a returned entry: TestRule_ReturnedEntryKeepsPlaceInQueue and its like in rules_queue_test.go).
+func TestPreflight_NodeFails_QuarantinedAndReturned(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("big", 12000)
+	h.llama("m", 12000)
+	h.ready("big") // a
+	if h.nodesOf("big")[0] != "a" {
+		t.Fatalf("fixture: big on %v", h.nodesOf("big"))
+	}
+	h.cfg.Defaults.DrainAfter = time.Hour
+	h.prober.fail["192.0.2.4:50052"] = probeFail("192.0.2.4:50052")
+	h.autoProbe = false
+	h.view.modify("b", func(n *core.Node) { n.Online = false })
+	w := h.request("m") // queued: b offline, a busy
+	h.advance(20 * time.Second)
+	created, clock := h.entry("m").created, h.entry("m").clock
+	h.view.modify("b", func(n *core.Node) { n.Online = true })
+	h.viewChanged()
+	h.wantState("m", "starting")
+	h.completeProbes()
+	h.wantState("m", "absent")
+	e := h.entry("m")
+	if !e.created.Equal(created) || e.clock != clock || len(e.waiters) != 1 || e.waiters[0] != w {
+		t.Fatalf("returned entry created %v clock %v waiters %d; want %v %v 1", e.created, e.clock, len(e.waiters), created, clock)
+	}
+	if !h.c.quarantined("b") || h.c.nodes["b"].holder != "" || h.c.nodes["b"].settle != setNone {
+		t.Fatalf("b: quarantined=%v %+v", h.c.quarantined("b"), h.c.nodes["b"])
+	}
+	h.pending(w)
+}
+
+// Left: a refusal by the script carries no figures and a Retry-After (the rule: TestCapacity_NeverHeld_503AtOnceWithFigures).
+func TestCapacity_NeverFits_503AtOnceWithFigures(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), laptop("al", 7000))
+	h.llama("huge", 40000)
+	w := h.request("huge")
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
+	if e.NeedMiB != 40000 || e.RequiredMiB != 40000 || e.CapacityMiB != 15000+7800 {
+		t.Fatalf("figures need %d required %d capacity %d", e.NeedMiB, e.RequiredMiB, e.CapacityMiB)
+	}
+	if e.RetryAfter != 0 {
+		t.Fatalf("Retry-After = %v: the error is permanent, retrying cannot help", e.RetryAfter)
+	}
+	h.noEntry("huge")
+}
+
+// Left: queue_timeout answers a script cluster busy, also while the view is stale (the wait: TestCapacity_SkippedWhileStale_TimesOut).
+func TestCapacity_SkippedWhileStale_TimesOutStale(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("huge", 40000)
+	h.view.stale()
+	h.advance(61 * time.Second)
+	w := h.request("huge")
+	h.pending(w)
+	h.advance(600 * time.Second)
+	h.failed(w, http.StatusServiceUnavailable, ReasonFleetStale)
+}
+
+// Left: fleet.place never offers the scheduler's own machine (with a command profile there: TestEligibility_StaleView_RemoteIneligibleLocalIsFine).
+func TestEligibility_StaleView_RemoteIneligibleLocalOK(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h.llama("m", 6000)
+	h.view.stale()
+	h.advance(61 * time.Second)
+	h.request("m")
+	h.wantNodes("m", "host-1")
+}
+
+// Left: a script that names two nodes with one name is refused at once.
+func TestForced_UnresolvedAndAmbiguousNamesUnavailable(t *testing.T) {
+	a := ps5("a", 2, 15000)
+	b := ps5("b", 4, 15000)
+	a.Hostname, b.Hostname = "twin", "twin"
+	h := newHarness(t).nodes(a, b)
+	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = []string{"twin"} })
+	if _, err := h.view.Resolve("twin"); !errors.As(err, new(*fleet.AmbiguousError)) {
+		t.Fatalf("fixture: %v", err)
+	}
+	w := h.request("f")
+	h.pending(w)
+	h.wantState("f", "absent")
+	h.view.modify("b", func(n *core.Node) { n.Online = false }) // now unambiguous
+	h.viewChanged()
+	h.wantState("f", "starting")
+	h.wantNodes("f", "a")
+}
+
+// Left: the order and split in the built-in launch arguments (for a script: TestNamed_PlacedInTheScriptsOrderWithItsSplit).
+func TestForced_PlacedInConfigOrderWithProfileSplit(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), laptop("al", 7800))
+	h.llama("bench", 1, func(p *core.Profile) {
+		p.ForceNodes = []string{"al", "a"}
+		p.TensorSplit = []int{40, 60}
+	})
+	h.request("bench")
+	argv := h.child("bench").Argv()
+	if argValue(argv, "--rpc") != "192.0.2.3:50052,192.0.2.2:50052" || argValue(argv, "--tensor-split") != "40,60" {
+		t.Fatalf("argv %v", argv)
+	}
+}
+
+// Left: a script states its ready timeout.
+func TestLoadTimeout_FormulaForLlama(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 11e9}
+	h.request("m")
+	// 120 s + 2 × 11e9 / 11e6 s = 2120 s
+	if got := h.inst("m").loadTimeout; got != 2120*time.Second {
+		t.Fatalf("load timeout %v", got)
 	}
 }
 
@@ -892,6 +1806,84 @@ func TestReason_ForcedNodeNotInFleetStillQueues(t *testing.T) {
 	}
 }
 
+// ---- from rules_wording_test.go ----
+
+// Left: fleet membership, which scripts refuse (with agents: TestWording_NamedNodeAbsent).
+func TestWording_ForcedNodeAbsent(t *testing.T) {
+	for _, agents := range []bool{false, true} {
+		h := wordingHarness(t, agents)
+		forcedProfileBuiltin(h, "a", "ghost")
+		w := h.request("f")
+		h.advance(30 * time.Second)
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
+		want, other := "forced node ghost is absent from the fleet (for 30s)", "pool"
+		if agents {
+			want, other = "forced node ghost is absent from the pool (for 30s)", "fleet"
+		}
+		if !strings.Contains(e.Message, want) || strings.Contains(e.Message, other) {
+			t.Errorf("agents %v: message %q, want %q", agents, e.Message, want)
+		}
+		state := forcedAbsent
+		if agents {
+			state = "absent from the pool"
+		}
+		if len(h.logs.find("forced node unavailable; failing the request", "node", "ghost", "state", state)) == 0 {
+			t.Errorf("agents %v: no log line with state %q", agents, state)
+		}
+	}
+}
+
+// Left: fleet membership, which scripts refuse; with agents a script waits with its own words.
+func TestWording_ForcedNodeNotInView(t *testing.T) {
+	for _, agents := range []bool{false, true} {
+		h := wordingHarness(t, agents)
+		h.cfg.Defaults.ForcedNodeGrace = time.Hour
+		h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a", "ghost"} })
+		h.step(evTick{})
+		r := h.c.dryPlan("f")
+		want := "forced node ghost is not in the fleet view"
+		if agents {
+			want = "forced node ghost is not in the pool"
+		}
+		if r.Action != PlanQueue || !strings.Contains(r.Reason, want) {
+			t.Errorf("agents %v: plan %+v, want %q", agents, r, want)
+		}
+	}
+}
+
+// Left: fleet membership, which scripts refuse (with agents: TestWording_SharedBudgetSourceIsTheAgent).
+func TestWording_SharedBudgetSource(t *testing.T) {
+	for _, agents := range []bool{false, true} {
+		h := wordingHarness(t, agents)
+		h.step(evTick{})
+		n, _ := h.c.node("a")
+		_, how := h.c.sharedBudget("a", n)
+		want := "shared memory, headroom kept, from fleet figures"
+		if agents {
+			want = "shared memory, headroom kept, from agent figures"
+		}
+		if how != want {
+			t.Errorf("agents %v: %q, want %q", agents, how, want)
+		}
+	}
+}
+
+// Left: fleet membership, which scripts refuse (with agents: TestWording_ExcludedNodeInPoolLog).
+func TestWording_ExcludedNodeLog(t *testing.T) {
+	for _, agents := range []bool{false, true} {
+		h := wordingHarness(t, agents)
+		h.cfg.ExcludeNodes = []string{"a"}
+		h.step(evTick{})
+		msg := "excluded node in fleet view"
+		if agents {
+			msg = "excluded node in pool"
+		}
+		if len(h.logs.find(msg, "node", "a")) == 0 {
+			t.Errorf("agents %v: no log line %q", agents, msg)
+		}
+	}
+}
+
 // ---- from scenarios_test.go ----
 
 // Left: with agents a node missing from the view ends its instances at once; the 30 s are the fleet feed's.
@@ -962,6 +1954,72 @@ func TestScenario_CommandProfileOnLocalEvictsIdleLLMIncludingLocal(t *testing.T)
 	}
 }
 
+// ---- from snapshot_test.go ----
+
+// Left: device rows of a load log are the built-in engine's.
+func TestStatus_LoadLogMatchedToNodesByEndpoint(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 9000), ps5("b", 4, 9000), hostNode(8000))
+	h.llama("m", 20000)
+	h.request("m")
+	ch := h.child("m")
+	ch.load = engine.LoadStats{Devices: []engine.DeviceMem{
+		{Name: "RPC0[192.0.2.4:50052]", ModelMiB: 4000, KVMiB: 500, ComputeMiB: 300},
+		{Name: "RPC0[192.0.2.2:50052]", ModelMiB: 3000, KVMiB: 400, ComputeMiB: 200},
+		{Name: "CUDA0", ModelMiB: 2000, KVMiB: 100, ComputeMiB: 100},
+		{Name: "CPU", Host: true, ModelMiB: 300},
+	}}
+	st := h.c.statusDoc()
+	if len(st.Instances) != 1 {
+		t.Fatalf("instances %+v", st.Instances)
+	}
+	in := st.Instances[0]
+	byID := map[core.NodeID]PlacedNodeStatus{}
+	for _, n := range in.Nodes {
+		byID[n.ID] = n
+	}
+	if m := byID["b"].Memory; len(m) != 1 || m[0].TotalMiB != 4800 {
+		t.Fatalf("b memory %+v", m)
+	}
+	if m := byID["a"].Memory; len(m) != 1 || m[0].TotalMiB != 3600 {
+		t.Fatalf("a memory %+v", m)
+	}
+	if m := byID["host-1"].Memory; len(m) != 1 || m[0].Name != "CUDA0" {
+		t.Fatalf("host-1 memory %+v", m)
+	}
+	if len(in.HostMemory) != 1 || in.DeviceTotalMiB != 4800+3600+2200 {
+		t.Fatalf("host %+v total %v", in.HostMemory, in.DeviceTotalMiB)
+	}
+}
+
+// Left: a script's command keeps its port placeholder (TestRunning_NoFakePortBeforeTheStart).
+//
+// An instance still in pre-flight has no port yet: /running must not show a
+// fake "--port 0". A llama command is shown without the port flag (the hub
+// still finds --rpc and --ctx-size); a kind: command line is not shown.
+func TestRunning_PreflightCmdHasNoFakePort(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h.llama("m", 8000)
+	h.command("whisper", 2000)
+	h.autoProbe, h.autoStart = false, false
+	h.request("m")
+	h.request("whisper")
+	got := h.c.runningList()
+	if len(got) != 2 {
+		t.Fatalf("running %+v", got)
+	}
+	for _, r := range got {
+		if strings.Contains(r.Cmd, "--port") || strings.Contains(r.Cmd, " 0 ") {
+			t.Errorf("%s: cmd shows a fake port: %q", r.Profile, r.Cmd)
+		}
+	}
+	if m := got[0]; m.Profile != "m" || !strings.Contains(m.Cmd, "--rpc 192.0.2.2:50052") || !strings.Contains(m.Cmd, "--ctx-size 4096") {
+		t.Errorf("llama pre-flight cmd %q", m.Cmd)
+	}
+	if got[1].Cmd != "" {
+		t.Errorf("whisper pre-flight cmd %q, want empty", got[1].Cmd)
+	}
+}
+
 // ---- from unpausepending_test.go ----
 
 // Left: fleet.place does not say why a node was left out, and a script's wait does not promise a start within 2 s (the rule for a named node: TestPlan_UnpausePendingOfANamedNodeIsSaid).
@@ -1003,6 +2061,105 @@ func TestPlan_UnpausePendingSaysStartsSoon(t *testing.T) {
 	h.viewChanged()
 	if r := h.c.dryPlan("m"); r.Action != PlanStart || len(r.Placement) != 1 || r.Placement[0].ID != "ps5-b" {
 		t.Fatalf("after: %s %+v", r.Action, r.Placement)
+	}
+}
+
+// ---- from zonefacts_test.go ----
+
+// Left: the shares are the built-in split (roles: TestZone_ServingNodeIsTheHostAndTheRestHelp).
+func TestZone_HostOnNodeRoleAndShareFromTheSplit(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.c.agents = true
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL, p.Host, p.Parallel = []string{"a", "b", "c"}, []int{40, 35, 25}, ptrDur(0), core.HostNode, 4
+	})
+	w := h.request("m")
+	h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"b": "l-b", "c": "l-c"}})
+	h.healthy("m")
+	h.release(h.granted(w))
+	in := instOf(t, h.c.statusDoc(), "m")
+	if in.Host != HostOnNode || in.HostNode != "a" || in.Parallel != 4 {
+		t.Fatalf("host %q %q parallel %d", in.Host, in.HostNode, in.Parallel)
+	}
+	want := map[core.NodeID]struct {
+		role  string
+		share float64
+	}{"a": {RoleHost, .40}, "b": {RoleHelper, .35}, "c": {RoleHelper, .25}}
+	for _, m := range in.Nodes {
+		if w := want[m.ID]; m.Role != w.role || math.Abs(m.Share-w.share) > 1e-9 {
+			t.Fatalf("member %s: %s %v, want %s %v", m.ID, m.Role, m.Share, w.role, w.share)
+		}
+	}
+	sharesAddUp(t, in)
+}
+
+// Left: a script's nodes are never the scheduler's own machine.
+func TestZone_ServerHostWithItsOwnGPUIsTheHost(t *testing.T) {
+	h := newHarness(t).nodes(hostNode(8000), ps5("a", 2, 15000))
+	h.llama("m", 8000, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"host-1", "a"}, []int{1, 3} })
+	h.ready("m")
+	in := instOf(t, h.c.statusDoc(), "m")
+	if in.Host != HostServer || in.HostNode != "" || in.Parallel != 1 {
+		t.Fatalf("host %q %q parallel %d", in.Host, in.HostNode, in.Parallel)
+	}
+	for _, m := range in.Nodes {
+		switch {
+		case m.ID == "host-1" && (m.Role != RoleHost || m.Share != .25):
+			t.Fatalf("local %+v", m)
+		case m.ID == "a" && (m.Role != RoleHelper || m.Share != .75):
+			t.Fatalf("a %+v", m)
+		}
+	}
+	sharesAddUp(t, in)
+}
+
+// Left: the scheduler's machine hosts for built-in profiles only.
+func TestZone_ServerHostWithRemoteWorkersOnlyHasHelpersByBudget(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h.llama("m", 16000)
+	h.ready("m")
+	in := instOf(t, h.c.statusDoc(), "m")
+	// The scheduler's machine hosts with no layers: not a placed member.
+	if in.Host != HostServer || len(in.Nodes) != 2 {
+		t.Fatalf("%+v", in)
+	}
+	for _, m := range in.Nodes {
+		if m.Role != RoleHelper || m.Share <= 0 {
+			t.Fatalf("member %+v", m)
+		}
+	}
+	sharesAddUp(t, in)
+	// The share is the budget split the child was given, in 32 steps.
+	a, b := in.Nodes[0], in.Nodes[1]
+	if got, want := a.Share, float64(a.BudgetMiB)/float64(a.BudgetMiB+b.BudgetMiB); math.Abs(got-want) > 1.0/llama.SplitSteps {
+		t.Fatalf("share %v, budget fraction %v", got, want)
+	}
+}
+
+// Left: scripts have no pre-flight probe (another cause: TestZone_SetAsideWhenTheAgentIsUnreachable).
+func TestZone_SetAsideAfterAFailedPreflightNamesTheLoad(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	h.prober.fail["192.0.2.2:50052"] = probeFail("192.0.2.2:50052")
+	h.request("m")
+	st := h.c.statusDoc()
+	if len(st.Quarantines) != 1 {
+		t.Fatalf("quarantines %+v", st.Quarantines)
+	}
+	q := st.Quarantines[0]
+	if q.Node != "a" || q.Reason != SetAsidePreflight || q.Profile != "m" || !q.Since.Equal(h.clk.Now()) ||
+		q.Until.Sub(q.Since) != 30*time.Second || q.Level != 1 || q.Message != probeFail("192.0.2.2:50052").Error() {
+		t.Fatalf("quarantine %+v", q)
+	}
+	if n := st.View.Nodes[0]; n.QuarantineReason != SetAsidePreflight || !n.Quarantined.Equal(q.Until) {
+		t.Fatalf("node %+v", n)
+	}
+	// Once it ends the node shows no reason.
+	delete(h.prober.fail, "192.0.2.2:50052")
+	h.advance(31 * time.Second)
+	if n := h.c.statusDoc().View.Nodes[0]; n.QuarantineReason != "" {
+		t.Fatalf("reason after the end: %+v", n)
 	}
 }
 
@@ -1129,6 +2286,132 @@ func hostCase(t *testing.T) *harness {
 	return h
 }
 
+// agentsHarness is agentsHarness on built-in profiles.
+func agentsHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(ps5("a", 2, 15000), laptop("b", 7000))
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.c.agents = true
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	return h
+}
+
+// setLoad is setLoad on built-in profiles.
+func setLoad(h *harness, profile string, devs ...engine.DeviceMem) {
+	h.child(profile).load = engine.LoadStats{Devices: devs}
+}
+
+// rpcDev is rpcDev on built-in profiles.
+func rpcDev(addr string, model, kv, compute float64) engine.DeviceMem {
+	return engine.DeviceMem{Name: "RPC0[" + addr + "]", ModelMiB: model, KVMiB: kv, ComputeMiB: compute}
+}
+
+// argValue is argValue on built-in profiles.
+func argValue(argv []string, flag string) string {
+	for i, a := range argv {
+		if a == flag && i+1 < len(argv) {
+			return argv[i+1]
+		}
+	}
+	return ""
+}
+
+// estHarness is estHarness on built-in profiles.
+func estHarness(t *testing.T, est int) *harness {
+	h := newHarness(t).nodes(psNode("a", 2, 12000))
+	h.cfg.Defaults.DeviceOverheadMiB = 0
+	h.llama("m", 0, func(p *core.Profile) { p.LoadTimeout = time.Hour })
+	h.needs["m"] = NeedInfo{Need: placer.Estimated(est), FileBytes: 1 << 30}
+	return h
+}
+
+// forcedThree is forcedThree on built-in profiles.
+func forcedThree(t *testing.T, mode string, need, cBudget int) *harness {
+	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, cBudget))
+	h.cfg.Defaults.ForcedFitCheck = mode
+	h.llama("f", 0, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b", "c"}, []int{33, 33, 34}, time.Hour
+	})
+	h.needs["f"] = NeedInfo{Need: placer.Measured(need), FileBytes: 1 << 30}
+	return h
+}
+
+// lostHarnessBuiltin is lostHarness on built-in profiles.
+func lostHarnessBuiltin(t *testing.T, rec func(*harness)) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.cfg.Defaults.WorkerProbeInterval = 0 // the real default
+	h.cfg.Fleet.URL = testFleetURL
+	if rec != nil {
+		rec(h)
+	}
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	h.release(h.ready("m"))
+	h.wantState("m", "ready")
+	return h
+}
+
+// wordingHarness is wordingHarness on built-in profiles.
+func wordingHarness(t *testing.T, agents bool) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	if agents {
+		h.cfg.Defaults.Membership = config.MembershipAgents
+		h.cfg.Defaults.WorkerProbeInterval = 0
+		h.c.agents = true
+	}
+	return h
+}
+
+// unknownFigureBuiltin is unknownFigureHarness on built-in profiles.
+func unknownFigureBuiltin(t *testing.T, aFree int) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(ps5("a", 2, 13000), laptop("b", 7000))
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.c.agents = true
+	h.llama("qwen", 3000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+	h.llama("dev", 6000, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"a", "b"}, []int{1, 1} })
+	w := h.request("qwen")
+	h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"b": "l-b"}})
+	h.healthy("qwen")
+	h.release(h.granted(w))
+	h.view.modify("a", func(n *core.Node) { n.FreeUnknown, n.FreeMiB = true, aFree })
+	h.view.modify("b", func(n *core.Node) { n.FreeMiB = 4000 })
+	h.viewChanged()
+	h.advance(31 * time.Second)
+	h.wantState("qwen", "ready")
+	return h
+}
+
+// fitFirstFleet is fitFirstFleet on built-in profiles.
+func fitFirstFleet(t *testing.T, mode string, devNeed int) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(dedicatedPS5("a", 2, 13000))
+	h.cfg.Defaults.ForcedFitCheck = mode
+	h.llama("qwen", 3000, func(p *core.Profile) { p.TTL = ptrDur(time.Hour) })
+	h.llama("dev", devNeed, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.release(h.ready("qwen"))
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 10000 })
+	h.viewChanged()
+	h.advance(11 * time.Minute) // past min_hold and the pre-flight override
+	if ns := h.c.nodes["a"]; ns.ovUntil.After(h.clk.Now()) {
+		t.Fatalf("pre-flight override still in force")
+	}
+	h.wantState("qwen", "ready")
+	return h
+}
+
+// forcedProfileBuiltin is forcedProfile on built-in profiles.
+func forcedProfileBuiltin(h *harness, names ...string) {
+	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = names })
+}
+
 // Left: the reservation gate, the just-released wait and the stale average
 // decide on built-in need figures, and the host's conversation memory is
 // the built-in planner's (the other paths: heldCases, on command profiles).
@@ -1143,4 +2426,16 @@ func TestEvictHeld_BuiltinPathsKeepTheirDecisionAndRecordTheirRule(t *testing.T)
 		{"host memory", "gemma-c", gemmaA, heldHostMemory,
 			[]string{"eviction held back: evicting " + gemmaA + " (idle 2m0s) would not leave room for its conversation memory on the machine that hosts it; ", "this model may hold up to 22,528 MiB of conversation memory there"}, hostCase},
 	})
+}
+
+// Left: the history types only built-in profiles or fleet membership make
+// (the others: TestHistory_EveryTypeHasAnExample). It runs after the tests
+// above, which collect them.
+func TestHistory_EveryBuiltinTypeHasAnExample(t *testing.T) {
+	for _, w := range []string{history.TLoadStalled, history.TRecoveryRequest, history.TRecoveryResponse, history.TRecoveryOutcome,
+		history.TRecoveryStopped, history.TPreflightFailed, history.TLearnedNeed, history.TNeedsMiBTooLow} {
+		if _, ok := examples[w]; !ok {
+			t.Errorf("no example for %s (run the whole file: examples are collected by the tests above)", w)
+		}
+	}
 }

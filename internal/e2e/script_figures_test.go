@@ -393,7 +393,7 @@ func TestTwinFiguresEndToEnd(t *testing.T) {
 		if len(c.running()) != 0 {
 			t.Fatalf("%s is left loaded", name)
 		}
-		if status, body := c.post("/api/config/profiles/"+name+"/promote", "{}"); status != 200 {
+		if status, body := c.post("/api/config/profiles/"+name+"/promote", `{"comment":"tested"}`); status != 200 {
 			t.Fatalf("promote %s: %d %s", name, status, body)
 		}
 		load(name)

@@ -38,7 +38,7 @@ twin figures my-model --apply
 twin test my-model --file tests.jsonl --apply
 
 # 4. in use
-curl -s -X POST $H/api/config/profiles/my-model/promote
+curl -s -X POST $H/api/config/profiles/my-model/promote -d '{"comment":"tested"}'
 ```
 
 `profile new` picks the script from the flags:

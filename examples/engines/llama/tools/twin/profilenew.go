@@ -192,7 +192,7 @@ func CreateNewProfile(ctx context.Context, c *Client, n NewProfile) (*NewProfile
 	out := &NewProfileOut{Profile: n.Name, Body: body, Revision: cfg.Revision, Next: []string{
 		"twin figures " + n.Name + " --apply",
 		"twin test " + n.Name + " --file tests.jsonl --apply",
-		"POST /api/config/profiles/" + n.Name + "/promote",
+		"POST /api/config/profiles/" + n.Name + "/promote {\"comment\": \"...\"}",
 	}}
 	res, err := c.CreateProfile(ctx, n.Name, body, cfg.Revision, !n.Apply)
 	if err != nil {

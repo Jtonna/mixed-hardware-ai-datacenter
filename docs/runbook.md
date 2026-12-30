@@ -441,7 +441,7 @@ twin figures my-model --apply                                # its memory figure
 twin test my-model --file tests.jsonl --apply                # load, one request, unload
 ```
 
-3. `curl -s -X POST $H/api/plan -d '{"model":"my-model"}'` shows where it goes. Then `curl -s -X POST $H/api/config/profiles/my-model/promote`.
+3. `curl -s -X POST $H/api/plan -d '{"model":"my-model"}'` shows where it goes. Then `curl -s -X POST $H/api/config/profiles/my-model/promote -d '{"comment":"tested"}'`.
 ### Delete a model file to the trash, and restore it
 
 Needs the scheduler's models folder mounted read-write (see the note in `deploy/docker-compose.yml`); on a read-only folder both answer 409 `read_only`, "the models folder is read-only here", and change nothing.

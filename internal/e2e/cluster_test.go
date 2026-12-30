@@ -67,8 +67,12 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 
 // options describe one cluster under test.
 type options struct {
-	members  []fakefleet.Member
-	profiles string            // YAML, indented two spaces, placed under "profiles:"
+	members []fakefleet.Member
+	// profiles is YAML, indented two spaces, placed under "profiles:". Its
+	// ${FAKELLAMA} is the path of the fake model server (a kind: command's
+	// program), and a line "# file: <name>" writes a model file that no
+	// profile names.
+	profiles string
 	env      map[string]string // extra environment for the scheduler (and so its children)
 	fleetURL string            // override the fake fleet's URL (e.g. an unreachable one)
 	exclude  string            // YAML list for exclude_nodes, e.g. `["ps5-test*"]`; empty for none
@@ -105,6 +109,9 @@ type cluster struct {
 
 var modelRe = regexp.MustCompile(`(?m)^\s+model:\s*(\S+)`)
 
+// fileRe finds the "# file: <name>" lines of a test's profiles.
+var fileRe = regexp.MustCompile(`(?m)^\s*# file:\s*(\S+)`)
+
 // dirRe finds data_dir and history_dir lines of a test snippet.
 var dirRe = regexp.MustCompile(`(?m)^(data_dir|history_dir):\s*"([^"]+)"`)
 
@@ -116,7 +123,8 @@ func startCluster(t *testing.T, o options) *cluster {
 	if err := os.MkdirAll(models, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range modelRe.FindAllStringSubmatch(o.profiles, -1) {
+	o.profiles = strings.ReplaceAll(o.profiles, "${FAKELLAMA}", filepath.ToSlash(fake))
+	for _, m := range append(modelRe.FindAllStringSubmatch(o.profiles, -1), fileRe.FindAllStringSubmatch(o.profiles, -1)...) {
 		body := []byte("not a real model")
 		if o.ggufModels {
 			body = ggufgen.Bytes(ggufgen.Spec{}) // general.architecture set: the reader needs it

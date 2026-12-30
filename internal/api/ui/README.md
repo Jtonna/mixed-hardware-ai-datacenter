@@ -94,6 +94,9 @@ next/views/placement.js Placement preview: the Ask panel (profile, any zone or o
                        result card; POST /api/plan only (a dry run)
 next/views/profiles.js Profiles: one row per profile, generated ones hidden until asked for, the side
                        panel; the editor (#/profiles/<id>, new, new?from=)
+next/views/profiles/script.js  the editor of a script profile on the same addresses (a new one: new?kind=script):
+                       the text box with line numbers, options, engine builds, Check, earlier versions;
+                       its pure parts (the skeleton, lines, option types) in next/core/scriptedit.js
 ```
 
 `GET /` on the scheduler redirects to `/ui/`.
@@ -429,6 +432,7 @@ For the Configure group. The exact shapes are in `internal/api/config.go`; the d
   `link_mb_s`, `settle`.
 - Section reads are wrapped: `GET /api/config/{profiles|tiers|settings|exclude-nodes|node-overrides|recovery|fleet}`
   -> `{revision, <section>: ...}`; `GET /api/config/profiles/{id}` -> `{revision, id, profile}`.
+- Check without saving: `POST /api/config/check-profile` (`{id, profile}`) -> `{id, revision, messages, plan}`.
 - Writes: `PATCH /api/config/settings` (only the keys to change), `POST /api/config/profiles`
   (`{id, profile}`), `PUT` and `DELETE /api/config/profiles/{id}`, `PUT /api/config/tiers`
   (`{tiers: [...]}`), `PUT /api/config/exclude-nodes`, `PUT /api/config/node-overrides`,

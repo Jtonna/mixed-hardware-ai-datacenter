@@ -877,7 +877,7 @@ func TestHostRAM(t *testing.T) {
 		{"a setting not there", func(f *fakeAPI, p map[string]any) { delete(f.settings, "host_overhead_mib") }, nil, 0, "host_overhead_mib"},
 		{"n-gram speculation only", extra("--spec-type", "ngram-mod"), nil, known, ""},
 		{"a draft in the model", extra("--spec-type", "ngram-mod,draft-mtp"), nil, 0, "pass --host-ram beta=<MiB>, at least that"},
-		{"the same, joined", extra("--spec-type=draft-mtp"), nil, 0, "pass --host-ram beta=<MiB>, at least that"},
+		{"the same, joined", extra("--spec-type=draft-mtp", "-t", "6"), nil, 0, "pass --host-ram beta=<MiB>, at least that"},
 		{"a draft, too little given", extra("--spec-type", "draft-mtp"), []string{"--host-ram", "beta=6000"}, 0, "Go wants 6729 MiB free on gpu-1"},
 		{"a draft, given", extra("--spec-type", "draft-mtp"), []string{"--host-ram", "beta=8192"}, 8192, ""},
 		{"context in host memory", extra("--no-kv-offload"), nil, 0, "pass --host-ram"},

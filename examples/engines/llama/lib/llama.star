@@ -175,7 +175,7 @@ def hosted_args(fleet, prof, cl, pl, model, n_layer = 0):
 # The cluster settings the Go path refuses below zero (config validateDefaults:
 # "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
 # have no rule beyond their type.
-NOT_NEGATIVE = ["node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
+NOT_NEGATIVE = ["cache_ram_mib", "node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
                 "fill_reserve_kib_per_token"]
 
 # The upper bounds of validateDefaults ("defaults: <key>: must be at most

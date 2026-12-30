@@ -32,6 +32,16 @@ func bodiesNow(t *testing.T, url string) *BodyStamp {
 	return stampOf(ex, "alpha")
 }
 
+// clNow is the CL table check a capture of profile made now carries.
+func clNow(t *testing.T, url, profile string) *CLCheck {
+	t.Helper()
+	chk, err := clCheckNow(context.Background(), &Client{Base: url}, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chk
+}
+
 // compareAndRecord writes a and b, compares them with the tool and
 // records alpha from that answer.
 func compareAndRecord(t *testing.T, url string, a, b *Capture) (Record, CompareOut) {
@@ -39,9 +49,12 @@ func compareAndRecord(t *testing.T, url string, a, b *Capture) (Record, CompareO
 	dir := t.TempDir()
 	fa, fb, cmp := filepath.Join(dir, "a.cap"), filepath.Join(dir, "b.cap"), filepath.Join(dir, "cmp.json")
 	a.Bodies, b.Bodies = bodiesNow(t, url), bodiesNow(t, url)
+	if b.CL == nil {
+		b.CL = clNow(t, url, b.Profile)
+	}
 	writeJSON(t, fa, a)
 	writeJSON(t, fb, b)
-	_, out, _ := tool(t, "compare", "--a", fa, "--b", fb)
+	_, out, _ := tool(t, "compare", "--api", url, "--a", fa, "--b", fb)
 	co := decode[CompareOut](t, out)
 	if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
 		t.Fatal(err)
@@ -118,15 +131,22 @@ func TestRecordRefusesAnotherCompare(t *testing.T) {
 	file := func(name string, c *Capture) string {
 		p := filepath.Join(dir, name)
 		c.Bodies = bodiesNow(t, url)
+		if c.CL == nil && c.Profile == "alpha"+TwinSuffix {
+			c.CL = clNow(t, url, c.Profile)
+		}
 		writeJSON(t, p, c)
 		return p
 	}
+	noCL := filepath.Join(dir, "nocl.cap")
+	nc := nodeCapture("alpha--script", host)
+	nc.Bodies = bodiesNow(t, url)
+	writeJSON(t, noCL, nc)
 	a, b := file("a.cap", nodeCapture("alpha", host)), file("b.cap", nodeCapture("alpha--script", host))
 	unchecked := nodeCapture("alpha--script", host)
 	unchecked.Checked = false
 	sameAsA := file("a-copy.cap", nodeCapture("alpha", host))
 	record := func(fa, fb string, edit func(cmp string)) (int, string) {
-		_, out, _ := tool(t, "compare", "--a", fa, "--b", fb)
+		_, out, _ := tool(t, "compare", "--api", url, "--a", fa, "--b", fb)
 		cmp := filepath.Join(t.TempDir(), "cmp.json")
 		if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
 			t.Fatal(err)
@@ -158,6 +178,7 @@ func TestRecordRefusesAnotherCompare(t *testing.T) {
 			writeJSON(t, b, nodeCapture("alpha--script", host, host))
 		}, "changed after the compare"},
 		{"B not checked against its instance", a, file("u.cap", unchecked), nil, "not checked against its loaded instance"},
+		{"B without a CL table check (an older tool's capture)", a, noCL, nil, "carries no check of its CL table"},
 		{"an answer without files", a, b, func(cmp string) {
 			co := decode[CompareOut](t, readFile(t, cmp))
 			co.A, co.B = CompareSide{Profile: "alpha", Checked: true}, CompareSide{Profile: "alpha--script", Checked: true}

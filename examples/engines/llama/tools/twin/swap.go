@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -69,6 +70,8 @@ type SwapResult struct {
 	Action  string   `json:"action"` // swap, unswap, refused
 	Refused string   `json:"refused,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
+	// Warnings are what the operator should know before the import (--model-test).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // SwapOut is the swap or unswap subcommand's answer.
@@ -140,7 +143,13 @@ func setStage(p map[string]any, stage any) {
 // the scheduler's feet. Nothing is unloaded to make room for a swap. The
 // swap takes effect at P's next load: an instance keeps the body it
 // started with.
-func Swap(ctx context.Context, c *Client, names []string, recordFile string, undo, apply bool, acceptStatic []string) (*SwapOut, error) {
+//
+// With a model test file (--model-test) in place of the record, a profile
+// needs a passed model test of its model file and llama build instead of
+// its own six proofs, and every check that needs no load is made for each:
+// modelTests.covers here, and the plans, the settings table, the library
+// and the launch in the recheck. No flag lifts any of them.
+func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestFile string, undo, apply bool, acceptStatic []string) (*SwapOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
@@ -150,19 +159,53 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		}
 	}
 	var recs map[string]Record
-	if !undo {
+	var mts *modelTests
+	switch {
+	case undo && modelTestFile != "":
+		return nil, fmt.Errorf("unswap takes no --model-test: it needs no proof")
+	case undo:
+	case recordFile != "" && modelTestFile != "":
+		return nil, fmt.Errorf("give --record or --model-test, not both")
+	case modelTestFile != "":
+		if len(acceptStatic) > 0 {
+			return nil, fmt.Errorf("--accept-static-needs does not go with --model-test: prove that profile with twin record")
+		}
+		tests, err := readModelTests(modelTestFile)
+		if err != nil {
+			return nil, err
+		}
+		eng, err := c.Engines(ctx, "llama")
+		if err != nil {
+			return nil, err
+		}
+		platforms, err := c.Platforms(ctx)
+		if err != nil {
+			return nil, err
+		}
+		mts = &modelTests{file: modelTestFile, tests: tests, eng: eng, platforms: platforms}
+	default:
 		if recordFile == "" {
-			return nil, fmt.Errorf("--record is required: a swap needs each profile's passing proof record")
+			return nil, fmt.Errorf("--record is required: a swap needs each profile's passing proof record (or --model-test: a passed model test of its model file)")
 		}
 		var err error
 		if recs, err = latestRecords(recordFile); err != nil {
 			return nil, err
 		}
 	}
-	ex, err := c.Export(ctx)
-	if err != nil {
-		return nil, err
+	var cfg *Config // a swap also reads the settings, of the same revision
+	if undo {
+		ex, err := c.Export(ctx)
+		if err != nil {
+			return nil, err
+		}
+		cfg = &Config{Export: ex}
+	} else {
+		var err error
+		if cfg, err = c.ConfigNow(ctx); err != nil {
+			return nil, err
+		}
 	}
+	ex := cfg.Export
 	out := &SwapOut{Revision: ex.Revision}
 	next := cloneProfiles(ex.Profiles)
 	refusedAny := false
@@ -173,7 +216,27 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 			err = unswapOne(ex, next, n)
 			r.Action = "unswap"
 		} else {
-			err = swapOne(ex, next, n, recs)
+			if mts == nil {
+				err = swapOne(ex, next, n, recs)
+			} else if err = swappable(ex, n); err == nil {
+				var mt *ModelTest
+				var node string
+				if mt, node, err = mts.covers(ctx, c, cfg, n); err == nil {
+					swapNames(ex, next, n)
+					r.Notes = append(r.Notes, fmt.Sprintf("model test of %s at %s: %s on llama build %s, node %s, platform %s",
+						mt.Twin, mt.At, mt.Model.File, mt.Build, strings.Join(mt.Nodes, ", "), mt.Platform))
+					if !slices.Contains(mt.Nodes, node) {
+						r.Warnings = append(r.Warnings, fmt.Sprintf("%s runs on node %s, but its model was tested on node %s (the same platform, %s): its first load is the first on %s",
+							n, node, strings.Join(mt.Nodes, ", "), mt.Platform, node))
+					}
+				}
+				if rf := (refusal{}); err != nil && !errors.As(err, &rf) {
+					return nil, err
+				}
+			}
+			if err == nil {
+				err = splitPeaksGate(cfg, n)
+			}
 			if err == nil {
 				err = staticNeedsGate(ctx, c, ex, n, slices.Contains(acceptStatic, n), &r)
 			}
@@ -185,7 +248,8 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 		out.Profiles = append(out.Profiles, r)
 	}
 	if !refusedAny {
-		refusedAny, err = recheck(ctx, c, ex.Revision, names, undo, out)
+		var err error
+		refusedAny, err = recheck(ctx, c, ex.Revision, names, undo, mts != nil, out)
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +282,8 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile string, und
 // status: a load or queue entry of one of the names that lands between
 // this status read and the import still meets the renamed profiles (its
 // queue entries fail). Run swaps at a quiet moment.
-func recheck(ctx context.Context, c *Client, rev int64, names []string, undo bool, out *SwapOut) (refused bool, err error) {
+// launch: the planned command lines are compared too (a swap on a model test).
+func recheck(ctx context.Context, c *Client, rev int64, names []string, undo, launch bool, out *SwapOut) (refused bool, err error) {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return false, err
@@ -239,7 +304,7 @@ func recheck(ctx context.Context, c *Client, rev int64, names []string, undo boo
 	if refused {
 		return true, nil
 	}
-	po, err := Plans(ctx, c, names)
+	po, err := comparedPlans(ctx, c, names, launch)
 	if err != nil {
 		if undo {
 			for i := range out.Profiles {
@@ -271,6 +336,45 @@ func planFields(pc PlanCompare) string {
 		f = append(f, fmt.Sprintf("%s %v vs %v", d.Field, d.Go, d.Twin))
 	}
 	return strings.Join(f, "; ")
+}
+
+// fillReserveKey is the setting that makes Go raise a reservation to the
+// peaks observed on its nodes (reserve.go reserveOn), when above 0.
+const fillReserveKey = "fill_reserve_kib_per_token"
+
+// splitPeaksGate refuses the swap of n when its twin is a split and the
+// fill reserve is on. Go then raises each node's reservation to an observed
+// peak; split.star has no code for that, so the twin would keep its copied
+// figures. No flag lifts it (--accept-static-needs is about another gap):
+// it goes when split.star follows peaks as single.star does. The reserve
+// is on when the setting in effect for a script (engine_settings.llama
+// over the cluster's) is above 0, and also when the cluster's own is: Go
+// reads that one and no engine setting.
+func splitPeaksGate(cfg *Config, n string) error {
+	opts := obj(cfg.Profiles[n+TwinSuffix]["options"])
+	weights, _ := twinWeights(opts)
+	if _, node1 := opts["node_1"]; !node1 && len(weights) == 0 {
+		return nil
+	}
+	for _, x := range []struct {
+		where string
+		m     map[string]any
+		must  bool
+	}{{"the cluster settings", cfg.Settings, true}, {"engine_settings.llama", cfg.EngineSettings, false}} {
+		v, ok := x.m[fillReserveKey]
+		if !ok && !x.must {
+			continue
+		}
+		kib, whole := num(v)
+		if !whole {
+			return fmt.Errorf("%s in %s is not a whole number (%v): cannot tell whether the split twin %s%s would keep up with Go's reservations", fillReserveKey, x.where, v, n, TwinSuffix)
+		}
+		if kib > 0 {
+			return fmt.Errorf("%s%s is a split twin and the fill reserve is on (%s %d in %s): Go raises each node's reservation to its observed peaks, and split.star does not follow observed peaks, so the twin would reserve too little after one; no flag lifts this, keep %s on kind llama until split.star has the peak code",
+				n, TwinSuffix, fillReserveKey, kib, x.where, n)
+		}
+	}
+	return nil
 }
 
 // staticNeedsGate refuses the swap of n when its twin has a role on a
@@ -333,7 +437,8 @@ func learnsOnEveryRole(twin map[string]any) string {
 	return "no " + strings.Join(no, ", ")
 }
 
-func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[string]Record) error {
+// swappable refuses a name that is not a kind: llama profile with a twin.
+func swappable(ex *Export, n string) error {
 	p, ok := ex.Profiles[n]
 	twin, tok := ex.Profiles[n+TwinSuffix]
 	_, done := ex.Profiles[n+LlamaSuffix]
@@ -347,6 +452,20 @@ func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[stri
 	case !tok || kindOf(twin) != "script":
 		return fmt.Errorf("no kind: script twin %s%s", n, TwinSuffix)
 	}
+	return nil
+}
+
+// swapNames writes n's three names after the swap into next.
+func swapNames(ex *Export, next map[string]map[string]any, n string) {
+	next[n], next[n+LlamaSuffix] = swapped(ex.Profiles[n], ex.Profiles[n+TwinSuffix])
+	delete(next, n+TwinSuffix)
+}
+
+func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[string]Record) error {
+	if err := swappable(ex, n); err != nil {
+		return err
+	}
+	p, twin := ex.Profiles[n], ex.Profiles[n+TwinSuffix]
 	r, ok := recs[n]
 	switch {
 	case !ok:
@@ -362,9 +481,7 @@ func swapOne(ex *Export, next map[string]map[string]any, n string, recs map[stri
 	case r.ProfileSHA256 != bodyHash(p) || r.TwinSHA256 != bodyHash(twin):
 		return fmt.Errorf("%s or its twin changed after the record line of %s: prove it again", n, r.At)
 	}
-	newP, llama := swapped(p, twin)
-	next[n], next[n+LlamaSuffix] = newP, llama
-	delete(next, n+TwinSuffix)
+	swapNames(ex, next, n)
 	return nil
 }
 

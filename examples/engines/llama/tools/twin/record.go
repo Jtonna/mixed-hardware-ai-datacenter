@@ -61,7 +61,7 @@ type RecordIn struct {
 // a measurement of an earlier body is refused, so a swap never puts the
 // twin of an old P in place of an edited one.
 func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Record, error) {
-	ex, err := c.Export(ctx)
+	ex, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +104,14 @@ func MakeRecord(ctx context.Context, c *Client, in RecordIn, now time.Time) (*Re
 		if !found {
 			return nil, fmt.Errorf("%s has no plan comparison of %s", in.PlanFile, in.Profile)
 		}
+	}
+	// whatever was measured, the twin must run on the settings now, and on
+	// the library this tool reads
+	if err := twinLibrary(ctx, c, in.Profile+TwinSuffix, t); err != nil {
+		return nil, fmt.Errorf("refused: %w", err)
+	}
+	if d := clCheckOf(ex, in.Profile+TwinSuffix).differences(" now"); len(d) > 0 {
+		return nil, fmt.Errorf("refused: %s%s does not run on the settings now: %s: make the twin again and measure it", in.Profile, TwinSuffix, strings.Join(d, "; "))
 	}
 	if in.CompareFile != "" {
 		var co CompareOut
@@ -181,6 +189,8 @@ func compareOfTwin(co CompareOut, p string) error {
 		return fmt.Errorf("refused: --compare names no capture files and hashes (made by an older twin compare?): compare again")
 	case co.A.SHA256 == co.B.SHA256:
 		return fmt.Errorf("refused: --compare compared a capture file with itself (sha256 %s)", short(co.A.SHA256))
+	case !co.B.CLChecked:
+		return fmt.Errorf("refused: the twin's capture %s carries no check of its CL table against the settings (made by an older twin tool?): capture it again", co.B.File)
 	case !co.A.Checked || !co.B.Checked:
 		return fmt.Errorf("refused: a capture of the comparison was not checked against its loaded instance (A %v, B %v): read node files in while the profile is loaded", co.A.Checked, co.B.Checked)
 	}
@@ -311,8 +321,8 @@ func parseProof(s string) (string, Proof, error) {
 	return name, Proof{Status: status, Evidence: strings.TrimSpace(ev), Source: "operator"}, nil
 }
 
-// appendRecord adds one line to the record file.
-func appendRecord(file string, r *Record) error {
+// appendRecord adds one line, r, to a record or model test file.
+func appendRecord(file string, r any) error {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err

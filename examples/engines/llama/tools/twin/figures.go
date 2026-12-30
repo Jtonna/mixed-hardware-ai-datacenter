@@ -125,10 +125,7 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		}
 		opts := obj(p["options"])
 		fc := FiguresCheck{Profile: n, Made: str(opts["figures_build"])}
-		fc.Launch = str(obj(p["engines"])["llama"])
-		if fc.Launch == "" {
-			fc.Launch = str(opts["build"])
-		}
+		fc.Launch = launchBuild(p)
 		if fc.Launch == "" {
 			fc.Launch = next
 		}

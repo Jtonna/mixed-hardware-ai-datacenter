@@ -542,7 +542,7 @@ func TestNodeCaptureCompare(t *testing.T) {
 	if code != 0 || !slices.ContainsFunc(cb.Notes, func(s string) bool { return strings.Contains(s, "not checked") }) {
 		t.Fatalf("exit %d: %s %v", code, errs, cb.Notes)
 	}
-	code, out, _ := tool(t, "compare", "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "b.cap"))
+	code, out, _ := tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "b.cap"))
 	res := decode[CompareOut](t, out)
 	if code != 0 || res.Result != "equal" || res.Env != "equal" || res.Programs != "equal" || len(res.Allowed) != 2 {
 		t.Fatalf("exit %d: %+v", code, res)
@@ -553,7 +553,7 @@ func TestNodeCaptureCompare(t *testing.T) {
 		return append(hostEnv(folder), "GGML_VK_VISIBLE_DEVICES=1")
 	})
 	ingest("c.cap", ch, cw)
-	code, out, _ = tool(t, "compare", "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "c.cap"))
+	code, out, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "c.cap"))
 	res = decode[CompareOut](t, out)
 	if code != 1 || res.Env != "differ" || !slices.ContainsFunc(res.Differences, func(s string) bool { return strings.Contains(s, "GGML_VK_VISIBLE_DEVICES only in B") }) {
 		t.Fatalf("exit %d: %+v", code, res)
@@ -563,7 +563,7 @@ func TestNodeCaptureCompare(t *testing.T) {
 	c, _ := readCapture(filepath.Join(dir, "b.cap"))
 	c.Roles[1].Libs[0].SHA256 = sha("another build")
 	writeJSON(t, filepath.Join(dir, "d.cap"), c)
-	code, out, _ = tool(t, "compare", "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "d.cap"))
+	code, out, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "d.cap"))
 	if res = decode[CompareOut](t, out); code != 1 || res.Programs != "differ" {
 		t.Fatalf("exit %d: %+v", code, res)
 	}
@@ -571,14 +571,14 @@ func TestNodeCaptureCompare(t *testing.T) {
 	c, _ = readCapture(filepath.Join(dir, "b.cap"))
 	c.Roles[0].Libs[0].SHA256 = ""
 	writeJSON(t, filepath.Join(dir, "e.cap"), c)
-	code, out, _ = tool(t, "compare", "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "e.cap"))
+	code, out, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "e.cap"))
 	if res = decode[CompareOut](t, out); code != 3 || res.Programs != "not measured" {
 		t.Fatalf("exit %d: %+v", code, res)
 	}
 	// an API capture against a node capture: refused as a difference
-	api := &Capture{Format: captureFormat, Source: "api", Roles: ca.Roles[:1]}
+	api := &Capture{Format: captureFormat, Profile: "alpha", Source: "api", Roles: ca.Roles[:1]}
 	writeJSON(t, filepath.Join(dir, "api.cap"), api)
-	if code, _, _ = tool(t, "compare", "--a", filepath.Join(dir, "api.cap"), "--b", filepath.Join(dir, "b.cap")); code != 1 {
+	if code, _, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "api.cap"), "--b", filepath.Join(dir, "b.cap")); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
 }
@@ -647,7 +647,7 @@ func TestRecordFromNodeCaptures(t *testing.T) {
 			t.Fatal(errs)
 		}
 	}
-	_, out, _ := tool(t, "compare", "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "b.cap"))
+	_, out, _ := tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "b.cap"))
 	cmp := filepath.Join(dir, "cmp.json")
 	if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
 		t.Fatal(err)

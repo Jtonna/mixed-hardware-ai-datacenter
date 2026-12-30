@@ -143,6 +143,19 @@ func TestRefreshRefusesOtherChanges(t *testing.T) {
 // package's library.
 func twinLoads(t *testing.T, body map[string]any, f *fakeAPI, b string) error {
 	t.Helper()
+	pl, err := runTwin(t, body, f, b)
+	if err != nil {
+		return err
+	}
+	if len(pl.Roles) == 0 || pl.Roles[0].Build != b {
+		return fmt.Errorf("planned %+v", pl.Roles)
+	}
+	return nil
+}
+
+// runTwin is the plan the twin's script gives there.
+func runTwin(t *testing.T, body map[string]any, f *fakeAPI, b string) (script.Plan, error) {
+	t.Helper()
 	lib, err := os.ReadFile("../../lib/llama.star")
 	if err != nil {
 		t.Fatal(err)
@@ -167,14 +180,7 @@ func twinLoads(t *testing.T, body map[string]any, f *fakeAPI, b string) error {
 	}
 	h := &loadHost{e: e, nodes: []script.NodeFacts{{ID: "node-1", Name: "node-1", Platform: "linux-x86_64-cuda", Tier: "gpu",
 		FreeDeviceMiB: 24000, FreeRAMMiB: 60000, TotalDeviceMiB: 24576, Capabilities: []string{"generic_launch", "host_launch", "host_device_last"}}}}
-	pl, err := script.Run(context.Background(), str(body["script"]), script.Request{Profile: "alpha", Model: "alpha", Options: opts, Engines: pins}, h, script.Limits{})
-	if err != nil {
-		return err
-	}
-	if len(pl.Roles) == 0 || pl.Roles[0].Build != b {
-		return fmt.Errorf("planned %+v", pl.Roles)
-	}
-	return nil
+	return script.Run(context.Background(), str(body["script"]), script.Request{Profile: "alpha", Model: "alpha", Options: opts, Engines: pins}, h, script.Limits{})
 }
 
 type loadHost struct {

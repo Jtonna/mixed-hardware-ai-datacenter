@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,5 +97,55 @@ func TestFinishedOpenIsNotReused(t *testing.T) {
 	}
 	if n := s.count("m.gguf"); n != 2 {
 		t.Fatalf("%d opens, want one per check", n)
+	}
+}
+
+// S5: with maxAbandonedOpens opens stuck for good, a share that answers
+// again lets launches go on: the next open answers and its launch is
+// accepted, and so is every one after it. The bound still holds: when a
+// later open hangs too and grows old, a launch is refused at once and opens
+// nothing.
+func TestStuckOldOpensDoNotRefuseOnceTheShareAnswers(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	var mu sync.Mutex
+	n := 0
+	hangs := map[int]bool{1: true, 2: true, maxAbandonedOpens + 3: true}
+	e := hostEnv(t)
+	e.openModel = func(p string) (io.ReadCloser, error) {
+		mu.Lock()
+		n++
+		h := hangs[n]
+		mu.Unlock()
+		if h {
+			<-stuck
+		}
+		return os.Open(p)
+	}
+	e.cfg.ModelOpenLimit = 300 * time.Millisecond
+	e.m = e.newManager()
+	p := filepath.Join(e.cfg.ModelDir, "m.gguf")
+	check := func() *Refusal {
+		return e.m.checkModelFiles(context.Background(), time.Now(), []string{"m.gguf"}, []string{p})
+	}
+	opens := func() int { mu.Lock(); defer mu.Unlock(); return n }
+	for range maxAbandonedOpens {
+		checkRef(t, check(), 503, "model_file_slow")
+	}
+	for i := range 2 { // the share is back; the old opens stay stuck
+		if ref := check(); ref != nil {
+			t.Fatalf("check %d after the share answered: %+v", i+1, ref)
+		}
+	}
+	checkRef(t, check(), 503, "model_file_slow") // the share hangs again
+	was := opens()
+	if was != maxAbandonedOpens+3 {
+		t.Fatalf("%d opens, want %d", was, maxAbandonedOpens+3)
+	}
+	t0 := time.Now()
+	ref := check()
+	checkRef(t, ref, 503, "model_file_slow")
+	if d := time.Since(t0); d > 150*time.Millisecond || opens() != was || !strings.Contains(ref.Body.Message, "3 earlier opens of it have not answered") {
+		t.Fatalf("after %v, %d opens: %q", d, opens(), ref.Body.Message)
 	}
 }

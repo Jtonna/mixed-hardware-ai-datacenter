@@ -28,8 +28,8 @@ import (
 // An older one is left to finish on its own (abandoned) and a fresh open is
 // started, so no check gets the result of an open started more than one
 // limit before it. At most maxAbandonedOpens abandoned opens per path are
-// kept: with that many still stuck, a check is refused model_file_slow at
-// once and starts nothing, so a dead share holds at most
+// kept: with that many still stuck and the current open old too, a check is
+// refused model_file_slow at once and starts nothing, so a dead share holds at most
 // maxAbandonedOpens+1 goroutines (and file descriptors) per file. Nothing
 // waits for these at shutdown.
 
@@ -123,8 +123,8 @@ func (m *Manager) modelCheckLimit(entered, now time.Time) time.Duration {
 
 // joinOpen makes ch hear the result of path's open as index i: the open in
 // flight if it is younger than ModelOpenLimit, else a fresh one (the old one
-// is abandoned). It returns the open joined, or nil and the number of
-// abandoned opens when maxAbandonedOpens of them are still stuck.
+// is abandoned). It returns the open joined, or nil and the number of stuck
+// opens when the one in flight is old and maxAbandonedOpens are abandoned.
 func (m *Manager) joinOpen(path string, ch chan modelOpenResult, i int, now time.Time) (*modelOpen, int) {
 	m.opensMu.Lock()
 	defer m.opensMu.Unlock()
@@ -142,9 +142,9 @@ func (m *Manager) joinOpen(path string, ch chan modelOpenResult, i int, now time
 		o.abandoned = true
 		m.abandoned[path]++
 		delete(m.opens, path)
-	} else if n := m.abandoned[path]; n >= maxAbandonedOpens {
-		return nil, n
 	}
+	// No open in flight: always open, also with maxAbandonedOpens old ones
+	// still stuck (the last open answered, so the share may be back).
 	o := &modelOpen{started: now, subs: map[chan modelOpenResult]int{ch: i}}
 	m.opens[path] = o
 	go func() {

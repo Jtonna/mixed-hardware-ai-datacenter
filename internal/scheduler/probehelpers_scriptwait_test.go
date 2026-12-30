@@ -3,7 +3,9 @@ package scheduler
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -28,6 +30,7 @@ func TestHelpers_NoJobOnANodeAWaitingScriptMayUse(t *testing.T) {
 		{"its plan is pending", func(_ *harness, e *entry) {
 			e.script.err, e.script.plan = nil, &script.Plan{Pending: []string{"x"}}
 		}, false},
+		{"its instance is still there", func(h *harness, e *entry) { h.c.insts["other"] = &inst{prof: e.prof, state: stStopping} }, false},
 		{"nobody waits", func(_ *harness, e *entry) { e.waiters = nil }, false},
 		{"it has not run yet", func(_ *harness, e *entry) { e.script = nil }, false},
 	} {
@@ -48,5 +51,59 @@ func TestHelpers_NoJobOnANodeAWaitingScriptMayUse(t *testing.T) {
 				t.Fatalf("its own probe: %q", why)
 			}
 		})
+	}
+}
+
+// The whole way: a request whose script asks fleet.place, gets no room and
+// calls fleet.wait keeps a probe's helpers off every node it could get, so
+// it loads as soon as there is room. Once it loads, the helpers start.
+func TestHelpers_FleetWaitKeepsHelpersOffUntilItLoads(t *testing.T) {
+	h, sv := scriptHarness(t)
+	room := func(mib int) {
+		h.view.modify("a", func(n *core.Node) { n.FreeMiB = mib })
+		f := sv.facts["a"]
+		f.MemAvailableMiB = int64(mib)
+		sv.facts["a"] = f
+		h.viewChanged()
+	}
+	room(9000)
+	if why := h.c.helperAdmit(helperWantedOn("k", "s1", "a")); why != "" {
+		t.Fatalf("fixture: a helper cannot go to a at all: %q", why)
+	}
+	h.scripted("big", `
+def plan(req, fleet):
+    e = engine("fake")
+    p = fleet.place(13000, max_nodes = 1, evict = False)
+    if not p.ok:
+        fleet.wait(p.reason)
+    return plan([role(p.nodes[0].node, e, program = "serve", args = ["--port", PORT], name = "serve")], api = "chat", ready_timeout_s = 120)
+`)
+	w := h.request("big")
+	h.pending(w)
+	refused := func() {
+		t.Helper()
+		for _, id := range []core.NodeID{"a", "d"} {
+			h.step(helperWantedOn("k", "s1", id))
+			if len(h.helperRuns) != 0 || !strings.Contains(h.lastHeld(), "may be used by big, which waits") {
+				t.Fatalf("%s: %d jobs, held %q", id, len(h.helperRuns), h.lastHeld())
+			}
+		}
+	}
+	refused()
+	// also after the script has run again and still waits
+	h.advance(scriptReplan + time.Second)
+	h.pending(w)
+	refused()
+	room(15000)
+	h.advance(scriptReplan)
+	h.viewChanged()
+	if len(h.generics) != 1 || h.lastGeneric().Node != "a" {
+		t.Fatalf("%d launches, want one on a once it has room", len(h.generics))
+	}
+	h.healthy("big")
+	h.granted(w)
+	h.step(helperWantedOn("k", "s1", "d"))
+	if len(h.helperRuns) != 1 {
+		t.Fatalf("no helper on d after the load: %q", h.lastHeld())
 	}
 }

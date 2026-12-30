@@ -121,7 +121,7 @@ Which nodes:
   - on a node whose device memory is its system memory, with free memory above its watchdog floor (a helper states no needs);
   - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched);
   - not one that a waiting request for a built-in profile (`kind: llama`) may use: one of its forced nodes, or, without forced nodes, any node its tiers and `no_auto_nodes` allow;
-  - not one that a waiting request may use whose script waits without naming a node (it has no plan that says which): any node `no_auto_nodes` allows. The asking profile's own request does not count.
+  - not one that a waiting request may use whose script waits in `fleet.wait` (it has no plan that names a node): any node `no_auto_nodes` allows. The asking profile's own request does not count.
   
   Otherwise the probe stays pending, with the reason. The scheduler's log has each reason once per probe ("probe with helpers not started"), and the script asks again after 7.5 s at the earliest.
 - **A probe never evicts or waits beside a load:** a busy node is never used.

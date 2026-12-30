@@ -277,13 +277,14 @@ profiles:
    nodes whose device memory is, or is not, system RAM. `ready_timeout_s`
    replaces the timeout worked out from the model's size and the links.
 
-**Which nodes.** `pick_nodes` in the library takes free nodes with room for
-the slot, in a stable order (tier, then id), so the same nodes are used
-again while they are free. A paused, held back, excluded or `no_auto` node
-never gets a part, nor does a full one. When too few are free, nodes that
-hold another model fill up, as few models as possible: the scheduler evicts
-an idle model and waits for a busy one. A script cannot see which of them is
-idle, so a request may wait for a busy model while another could go.
+**Which nodes.** `pick_nodes` in the library takes free members of the group
+first, those with room for the slot, in a stable order (tier, then id), so
+the same nodes are used again while they are free. When too few are free, it
+takes held ones too, as few models as possible, through the scheduler's
+normal eviction, which waits for busy ones and evicts only idle ones. It is
+never a forced unload. A script cannot see which of them is idle, so a
+request may wait for a busy model while another could go. A paused, held
+back, excluded or `no_auto` node never gets a part, nor does a full one.
 
 **When the group is short.** With fewer than K nodes that have room, even
 without the models on them, the split never shrinks and no part is squeezed

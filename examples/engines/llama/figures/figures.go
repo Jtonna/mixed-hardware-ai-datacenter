@@ -482,6 +482,7 @@ func (r *run) finish(ctx context.Context, was, write map[string]any, out *Out, c
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishWait)
 	defer cancel()
 	werr := r.api.Withdraw(ctx, r.temp) // refused or failed: the profile goes all the same
+	var why error                       // the last failure that is not this step's own time limit
 	for {
 		c, err := r.api.Config(ctx)
 		if err == nil {
@@ -510,11 +511,14 @@ func (r *run) finish(ctx context.Context, was, write map[string]any, out *Out, c
 				return cause
 			}
 		}
+		if ctx.Err() == nil || why == nil {
+			why = err
+		}
 		t := time.NewTimer(min(r.in.Poll, time.Second))
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			left := fmt.Errorf("the temporary profile %s COULD NOT BE REMOVED (%w). It never loads a model; the next figures run removes it, or delete it by hand", r.temp, err)
+			left := fmt.Errorf("the temporary profile %s COULD NOT BE REMOVED (%w). It never loads a model; the next figures run removes it, or delete it by hand", r.temp, why)
 			return errors.Join(cause, left, werr)
 		case <-t.C:
 		}

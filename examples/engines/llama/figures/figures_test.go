@@ -43,7 +43,10 @@ type fakeAPI struct {
 	nPlan    int
 }
 
-func (f *fakeAPI) Config(context.Context) (*Config, error) {
+func (f *fakeAPI) Config(ctx context.Context) (*Config, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	settings := map[string]any{}
 	c := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
 	for _, x := range config.SettingFields(config.ScopeSettings) {
@@ -52,7 +55,10 @@ func (f *fakeAPI) Config(context.Context) (*Config, error) {
 	return &Config{Revision: f.rev, Profiles: maps.Clone(f.profiles), Settings: settings, EngineSettings: f.engine}, nil
 }
 
-func (f *fakeAPI) Import(_ context.Context, c *Config, p map[string]map[string]any, _ string) (int64, error) {
+func (f *fakeAPI) Import(ctx context.Context, c *Config, p map[string]map[string]any, _ string) (int64, error) {
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	f.nImport++
 	if f.onImport != nil {
 		if err := f.onImport(f.nImport); err != nil {
@@ -90,7 +96,10 @@ func (f *fakeAPI) Load(_ context.Context, name string) (bool, error) {
 	f.loads = append(f.loads, name)
 	return false, nil
 }
-func (f *fakeAPI) Withdraw(_ context.Context, name string) error {
+func (f *fakeAPI) Withdraw(ctx context.Context, name string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	f.taken = append(f.taken, name)
 	return nil
 }

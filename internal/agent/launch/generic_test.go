@@ -156,6 +156,7 @@ func (g *generic) newManager(ctr runner.Runner) *Manager {
 		d.Container = ctr
 	}
 	d.HostPath = g.hostPath
+	d.OpenModel = e.openModel
 	return New(e.cfg, d)
 }
 

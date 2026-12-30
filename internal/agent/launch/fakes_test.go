@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,6 +229,7 @@ type fakeGate struct {
 	paused    bool
 	ready     bool
 	reachable bool
+	devWait   time.Duration // WaitDevicesRead blocks this long (a device read in progress)
 }
 
 func (g *fakeGate) Paused() bool        { g.mu.Lock(); defer g.mu.Unlock(); return g.paused }
@@ -238,7 +240,13 @@ func (g *fakeGate) ModelSourceReachable() bool {
 	defer g.mu.Unlock()
 	return g.reachable
 }
-func (g *fakeGate) WaitDevicesRead() string { return "" }
+func (g *fakeGate) WaitDevicesRead() string {
+	g.mu.Lock()
+	d := g.devWait
+	g.mu.Unlock()
+	time.Sleep(d)
+	return ""
+}
 
 type fakePrograms struct{ dir string }
 
@@ -294,10 +302,13 @@ type env struct {
 	klog       fakeKLog
 	cfg        Config
 	portErr    error
+	portBusy   int                // the next PortFree calls that answer "in use"
 	device     *agentproto.Device // the device a worker serves; nil: none known
 	probeOK    map[string]bool
 	healthy    bool
-	healthKeys []string // the key each generic health GET carried
+	healthKeys []string                                 // the key each generic health GET carried
+	openModel  func(path string) (io.ReadCloser, error) // Deps.OpenModel (nil: os.Open)
+	probeDelay time.Duration                            // each worker probe takes this long (bounded by its context)
 	exits      chan agentproto.LaunchState
 	errs       []string
 	mu         sync.Mutex
@@ -328,9 +339,20 @@ func (e *env) newManager() *Manager {
 		PortFree: func(addr string, port int) error {
 			e.mu.Lock()
 			defer e.mu.Unlock()
+			if e.portBusy > 0 {
+				e.portBusy--
+				return errors.New("bind: address already in use")
+			}
 			return e.portErr
 		},
 		Probe: func(ctx context.Context, addr string) error {
+			e.mu.Lock()
+			d := e.probeDelay
+			e.mu.Unlock()
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			if e.probeOK[addr] {
@@ -350,8 +372,9 @@ func (e *env) newManager() *Manager {
 			return *e.device, true
 		},
 		Gate: e.gate, Programs: fakePrograms{dir: e.cfg.ProgramRoot},
-		OnExit:  func(st agentproto.LaunchState) { e.exits <- st },
-		OnError: func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
+		OnExit:    func(st agentproto.LaunchState) { e.exits <- st },
+		OnError:   func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
+		OpenModel: e.openModel,
 	})
 }
 

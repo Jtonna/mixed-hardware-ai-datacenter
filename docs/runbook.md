@@ -158,6 +158,8 @@ An active node that gets no load says why in `unplaced` (in `/api/nodes`, in `ag
 | `bad_floor` | The agent's watchdog floor is larger than half its memory or 16384 MiB. | Reinstall the agent with a sensible `--watchdog-floor-mib`. |
 | `host_machine` | The agent on the Potluck host itself. It is never a remote node. | Nothing. |
 
+A load that fails with `model_file_slow` (the agent's launch refusal, agent contract 6.2): the node's model share did not answer an open of the file within 20 s ("model file slow to open"), or the agent had no time left to check it ("model file not checked": the request waited for a device read or another launch, not for the share). It is not a missing file (that is `model_not_found`) and the node is not quarantined. Check the share on that node (the mount, the `potluck-share` container, the server); the next load opens the file again. While the share stays stuck, at most 3 opens per file hang on the node, and with all 3 stuck further launches of that file are refused at once until one of them answers. If the share is back but launches still say "earlier opens of it have not answered", all 3 are stuck in the kernel: restart the agent.
+
 A refused agent logs `agent registration refused` with the reason: `agent_too_old`, `potluck_too_old`, `unsupported_hardware`, `duplicate_id`, `foreign_process`, `removed` or `release_unavailable` (agent contract 4.2).
 
 ### Pause, force unload, remove

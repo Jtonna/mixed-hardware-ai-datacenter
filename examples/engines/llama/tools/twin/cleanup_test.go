@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -316,6 +317,26 @@ func TestModelTestNeverCutsAnotherClient(t *testing.T) {
 			t.Fatalf("exit %d, unloads %d, reads %d, loaded %v: %s", code, unloads(f), reads, f.insts, errs)
 		}
 	})
+}
+
+// The refusals of a plain unload, in the body the scheduler writes: only
+// "queued" says that nothing of this tool is left.
+func TestUnloadRefusals(t *testing.T) {
+	for body, withdrawn := range map[string]bool{
+		`{"error":{"code":409,"message":"alpha--script is not loaded; 1 waiting in the queue for it","param":null,"reason":"queued","type":"invalid_request_error"}}`: true,
+		`{"error":{"code":409,"message":"alpha--script is loading","param":null,"reason":"busy","type":"invalid_request_error"}}`:                                     false,
+		`{"error":{"code":409,"message":"a refusal without a reason","param":null,"type":"invalid_request_error"}}`:                                                   false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(body))
+		}))
+		got, err := Loader{C: &Client{Base: srv.URL}}.unloadOnce(context.Background(), "alpha--script")
+		srv.Close()
+		if got != withdrawn || (err == nil) != withdrawn {
+			t.Errorf("%s: withdrawn %v, %v", body, got, err)
+		}
+	}
 }
 
 // No request of the tool carries force: the word is in no string of its

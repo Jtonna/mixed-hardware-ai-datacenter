@@ -17,6 +17,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // harness drives schedCore.handle directly: no goroutines, no real time.
@@ -570,7 +571,7 @@ func TestMain(m *testing.M) {
 	if code == 0 {
 		code = libraryMatches()
 	}
-	os.Exit(code)
+	os.Exit(llamalib.SaveAnswers("scheduler", code))
 }
 
 // needOracle is the tests' projection: the need (needs_mib, or the need

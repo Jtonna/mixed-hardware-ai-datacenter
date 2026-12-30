@@ -15,6 +15,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 	"go.starlark.net/starlark"
 )
 
@@ -359,7 +360,7 @@ func callStar(t *testing.T, g starlark.StringDict, th *starlark.Thread, name str
 	for i, a := range args {
 		sargs[i] = starOf(a)
 	}
-	v, err := starlark.Call(th, g[name], sargs, nil)
+	v, err := llamalib.CallStar(th, g, name, sargs)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}

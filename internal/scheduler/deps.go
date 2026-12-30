@@ -218,22 +218,7 @@ func (c *ConfigNeeds) DequantCellBytes(p *core.Profile) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	best := 0
-	for il := 0; il < m.TrunkLayers(); il++ {
-		if !m.HasKV(il) {
-			continue
-		}
-		k, err := m.NEmbdKGqa(il)
-		if err != nil {
-			return 0, err
-		}
-		v, err := m.NEmbdVGqa(il)
-		if err != nil {
-			return 0, err
-		}
-		best = max(best, (k+v)*2)
-	}
-	return best, nil
+	return gguf.DequantCellBytes(m)
 }
 
 // Forget drops the cached need of profile name (scoped.go: a scoped name

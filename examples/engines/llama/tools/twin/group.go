@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -126,15 +127,9 @@ func groupFacts(ctx context.Context, c *Client, p, plan map[string]any) (nodes m
 // its CL table. The checks that a group twin passes by its script (needs
 // that follow peaks) hold for that text only.
 func isGroupSplit(src string) bool {
-	a, ok := withoutTable(src)
-	b, _ := withoutTable(profiles.GroupSplit)
+	a, ok := cltable.WithoutTable(src)
+	b, _ := cltable.WithoutTable(profiles.GroupSplit)
 	return ok && a == b
-}
-
-func withoutTable(src string) (string, bool) {
-	head, rest, ok := strings.Cut(src, "\nCL = {\n")
-	_, tail, end := strings.Cut(rest, "\n}\n")
-	return head + "\nCL = {}\n" + tail, ok && end
 }
 
 // groupIn is the shape a group twin copies from the Go plan.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 func TestMain(m *testing.M) {
@@ -17,7 +18,7 @@ func TestMain(m *testing.M) {
 		code = libraryMatches()
 	}
 	harness.Cleanup()
-	os.Exit(code)
+	os.Exit(llamalib.SaveAnswers("fitparams", code))
 }
 
 func runFake(t *testing.T, env []string, timeout time.Duration) (Result, error) {

@@ -1008,6 +1008,7 @@ func TestHostRAM(t *testing.T) {
 			t.Errorf("%s refreshed: %+v", name, pc.Differences)
 		}
 	}
+	f.settings["host_overhead_mib"] = 1024 // as delta was made
 	o := obj(f.profiles["delta--script"]["options"])
 	o["ram_mib_1"], o["ram_mib_2"] = 0, 5
 	if pc := planned(t, url, "delta"); len(pc.Differences) != 1 || !strings.Contains(pc.Differences[0].Field, "part 2: need (host RAM MiB)") {

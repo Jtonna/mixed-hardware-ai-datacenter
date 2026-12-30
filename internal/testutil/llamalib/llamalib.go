@@ -78,10 +78,6 @@ func Load() (*Lib, error) {
 // Call calls a library function with Go arguments (ToStar) and returns its
 // result as Go values (FromStar).
 func (l *Lib) Call(name string, args ...any) (any, error) {
-	fn, ok := l.g[name]
-	if !ok {
-		return nil, fmt.Errorf("the library has no %s", name)
-	}
 	sargs := make(starlark.Tuple, len(args))
 	for i, a := range args {
 		v, err := ToStar(a)
@@ -90,7 +86,7 @@ func (l *Lib) Call(name string, args ...any) (any, error) {
 		}
 		sargs[i] = v
 	}
-	v, err := starlark.Call(&starlark.Thread{Name: name}, fn, sargs, nil)
+	v, err := CallStar(&starlark.Thread{Name: name}, l.g, name, sargs)
 	if err != nil {
 		return nil, err
 	}

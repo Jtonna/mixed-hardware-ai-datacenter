@@ -108,7 +108,7 @@ func TestProbeAsync_RefusalIsHeldThenAskedAgain(t *testing.T) {
 		t.Fatalf("held: %q", pending)
 	}
 	s.async.hold(w.key, "node a is not free", time.Now().Add(-time.Second))
-	if _, pending, _ := h.ProbeAsync(ctx, helperReq("a")); pending != "starting its helpers" {
+	if _, pending, _ := h.ProbeAsync(ctx, helperReq("a")); pending != "starting its helpers (not started before: node a is not free)" {
 		t.Fatalf("after the hold: %q", pending)
 	}
 }

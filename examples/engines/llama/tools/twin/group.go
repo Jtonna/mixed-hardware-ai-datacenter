@@ -353,9 +353,6 @@ func goGroupLaunch(p map[string]any, ctx int64, settings map[string]any, weights
 	cfg := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
 	cfg.Defaults.HostDeviceFirst = first
 	cp := core.Profile{Name: "p", Kind: core.KindLlama, Model: str(p["model"]), Ctx: int(ctx)}
-	for _, a := range list(p["extra_args"]) {
-		cp.ExtraArgs = append(cp.ExtraArgs, str(a))
-	}
 	pl := core.Placement{Host: "host"}
 	for i, w := range weights {
 		id, addr := core.NodeID("host"), "{addr:host}"

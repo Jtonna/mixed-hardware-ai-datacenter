@@ -43,6 +43,7 @@ func zoneFleet(t *testing.T) (*fakeAPI, string) {
 		f.scriptNodes = append(f.scriptNodes, n)
 	}
 	add("gpu-1", cudaPlatform, "CUDA0", false)
+	add("gpu-3", cudaPlatform, "CUDA0", false)
 	for i := 1; i <= 5; i++ {
 		add(fmt.Sprintf("zone-%d", i), vulkanPlatform, "Vulkan0", true)
 	}
@@ -144,6 +145,11 @@ func TestMakeGroupTwin(t *testing.T) {
 	if !pc.Equal {
 		t.Fatalf("other free nodes: %+v", pc.Differences)
 	}
+	// the launch is compared: Go would name another device
+	f.nodeExtra["zone-1"]["devices"] = []any{map[string]any{"name": "Vulkan9", "shares_system_memory": true}}
+	if pc := planned(t, url, "beta"); pc.Equal || !strings.Contains(fmt.Sprint(pc.Differences), "launch of part 1: argv[") {
+		t.Fatalf("another device: %+v", pc.Differences)
+	}
 	// a refresh keeps it as it is
 	if code, out, errs := tool(t, "make", "--refresh", "--api", url, "--profiles", "beta", "--build", "b1", "--apply"); code != 0 || !strings.Contains(out, "unchanged") {
 		t.Fatalf("refresh: %d %s\n%s", code, errs, out)
@@ -166,6 +172,8 @@ func TestMakeGroupTwinByPlacement(t *testing.T) {
 			map[string]any{"node": "gpu-1", "device_mib": 7000, "host_from_group": nil, "workers": nil}, "single.star"},
 		{"a host with its own GPU", []int{20, 6, 6}, []string{"gpu-1", "zone-1", "zone-2"}, nil,
 			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 2, "group_platform": vulkanPlatform, "weight_1": 10, "weight_2": 3, "n_layer": 0}, "group-split.star"},
+		{"workers with their own GPU", []int{3, 1}, []string{"gpu-1", "gpu-3"}, nil,
+			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 1, "group_platform": cudaPlatform, "group_shared_memory": false}, "group-split.star"},
 		{"a forced split", []int{33, 33, 34}, []string{"zone-1", "zone-2", "zone-3"}, func(p map[string]any) {
 			p["force_nodes"], p["tensor_split"], p["host"] = []any{"zone-1", "zone-2", "zone-3"}, []any{33, 33, 34}, "node"
 		}, map[string]any{"host_from_group": true, "weight_1": 33, "weight_3": 34, "node_1": nil}, "group-split.star"},

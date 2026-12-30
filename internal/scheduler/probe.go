@@ -255,6 +255,44 @@ func (h *probeHost) preflight(ctx context.Context, engine, build, tool string, a
 	return probePrep{sb: sb, mode: mode, src: src, listed: listed, real: real, key: key}, nil
 }
 
+// The reasons blockedNow answers. A client reads them, so they name no
+// process, path or uid; the error beside them, for the log, does.
+const (
+	blockedSlot     = "another probe runs on the scheduler's machine now"
+	blockedStranger = "a process that is not a probe runs as the probe sandbox's user on the scheduler's machine, so no tool can run (the scheduler's log names it)"
+	blockedTempDir  = "the scheduler's machine can make no temporary folder for the tool (the scheduler's log has the error)"
+)
+
+// blockedNow says why a probe that passed preflight could not run its tool
+// at this moment: the probe slot is taken, a stranger runs as the sandbox
+// uid, or no temporary folder can be made. Each passes by itself or once
+// someone acts, so the caller waits and asks again; detail is for the log
+// (nil: nothing to look at). A failed sandbox check is err instead: it is
+// kept and answered as an error, as preflight does from then on. The slot is
+// held meanwhile, so no probe of ours is taken for a stranger.
+func (h *probeHost) blockedNow(ctx context.Context, p probePrep) (why string, detail, err error) {
+	select {
+	case probeSem <- struct{}{}:
+		defer func() { <-probeSem }()
+	default:
+		return blockedSlot, nil, nil
+	}
+	if p.mode == probeSandboxed {
+		if err := sandboxUIDFree(p.sb); err != nil {
+			return blockedStranger, err, nil
+		}
+		if err := h.checkSandbox(ctx, p.sb, p.mode); err != nil {
+			return "", nil, err
+		}
+	}
+	dir, err := os.MkdirTemp("", "potluck-probe-")
+	if err != nil {
+		return blockedTempDir, err, nil
+	}
+	os.RemoveAll(dir)
+	return "", nil, nil
+}
+
 // probeWith is Probe with the tool's memory cap memMiB (0: the sandbox's).
 func (h *probeHost) probeWith(ctx context.Context, engine, build, tool string, args []string, memMiB int64) ([]byte, error) {
 	out, _, err := h.probeRun(ctx, engine, build, tool, args, memMiB, 0)

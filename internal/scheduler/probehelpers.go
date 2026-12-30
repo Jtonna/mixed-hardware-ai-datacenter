@@ -74,6 +74,11 @@ const (
 	// helperHoldFor is how long a probe whose tool did not run is not tried
 	// again (the script's replan period).
 	helperHoldFor = scriptReplan
+	// helperHoldMax bounds the hold of a probe with helpers, which doubles
+	// with each job in a row whose tool did not run: at the default
+	// queue_timeout (600 s) a waiting request makes at most 8 such jobs, and
+	// still gets tries late in its wait.
+	helperHoldMax = 32 * helperHoldFor
 	// helperRefusedFor is how long a refused job's reason is answered before
 	// a run asks again: longer than the replan period, so the next run still
 	// finds it, and the one after asks.
@@ -179,6 +184,14 @@ type asyncProbes struct {
 	order   []string // least recently used first
 	running map[string]bool
 	held    map[string]heldWhy
+	notRun  map[string]notRunRow
+	blocked map[string]string // key: why its tool could not run at the last look (blockedNow)
+}
+
+// notRunRow is the last hold of a key whose jobs' tool did not run.
+type notRunRow struct {
+	hold time.Duration
+	at   time.Time
 }
 
 type heldWhy struct {
@@ -187,7 +200,7 @@ type heldWhy struct {
 }
 
 func newAsyncProbes() *asyncProbes {
-	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}}
+	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}, notRun: map[string]notRunRow{}, blocked: map[string]string{}}
 }
 
 func (a *asyncProbes) get(key string) ([]byte, bool) {
@@ -268,6 +281,43 @@ func (a *asyncProbes) heldReason(key string, now time.Time) string {
 // hold; "" when there is none.
 func (a *asyncProbes) lastReason(key string, now time.Time) string {
 	return a.heldReason(key, now.Add(-heldKeep))
+}
+
+// notRunHold is how long key is held now that its job's tool did not run
+// (again): twice the last hold, up to helperHoldMax. One that is
+// helperStartsWindow old is forgotten.
+func (a *asyncProbes) notRunHold(key string, now time.Time) time.Duration {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	maps.DeleteFunc(a.notRun, func(_ string, r notRunRow) bool { return now.Sub(r.at) >= helperStartsWindow })
+	hold := min(max(2*a.notRun[key].hold, helperHoldFor), helperHoldMax)
+	a.notRun[key] = notRunRow{hold: hold, at: now}
+	return hold
+}
+
+// toolRan ends the doubling of key's hold.
+func (a *asyncProbes) toolRan(key string) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	delete(a.notRun, key)
+}
+
+// blockedAnew keeps why key's tool could not run ("": it could) and says
+// whether that is another answer than at the last look.
+func (a *asyncProbes) blockedAnew(key, why string) bool {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	if a.blocked[key] == why {
+		return false
+	}
+	delete(a.blocked, key)
+	if why != "" {
+		if len(a.blocked) >= helperLoggedMax {
+			clear(a.blocked)
+		}
+		a.blocked[key] = why
+	}
+	return true
 }
 
 // started drops key's held reason: its job runs.
@@ -468,7 +518,8 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	}
 	// what can be known here is checked before any helper starts or any
 	// background run is made (review M2): the script gets the error now
-	if _, err := ph.preflight(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB); err != nil {
+	prep, err := ph.preflight(ctx, req.Engine, req.Build, req.Tool, req.Args, req.MemoryMiB)
+	if err != nil {
 		return nil, "", err
 	}
 	if len(req.Helpers) == 0 {
@@ -516,6 +567,19 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	if !h.mayStart {
 		return nil, "a request for the profile starts its helpers first; a plan never starts them", nil
 	}
+	// no helper starts for a tool that could not run now: the request waits,
+	// and its next run (scriptReplan) looks again
+	why, detail, err := ph.blockedNow(ctx, prep)
+	if err != nil {
+		return nil, "", fmt.Errorf("tool %s: %v", req.Tool, err)
+	}
+	if s.async.blockedAnew(key, why) && detail != nil && s.opts.Logger != nil {
+		s.opts.Logger.Warn("probe with helpers not started: the tool cannot run now", "profile", h.profile, "tool", req.Tool, "engine", req.Engine, "build", req.Build,
+			"key", shortBuild(key), "reason", why, "err", detail)
+	}
+	if why != "" {
+		return nil, "its helpers are not started: " + why, nil
+	}
 	if !s.async.begin(key) {
 		return nil, "its helpers run now", nil
 	}
@@ -535,15 +599,27 @@ func (c *schedCore) helperJobMax() time.Duration {
 	return max(c.cfg.Defaults.WorkerStartTimeout, time.Second) + helperJobBound
 }
 
-// builtinWaitsFor is a waiting request's profile of a built-in kind that may
-// use node n ("" when none): one that forces it, or, with no forced nodes,
-// any whose tiers and the no_auto rule allow it. Its nodes are decided at
-// each pass, so unlike a script's plan no list of them is kept.
-func (c *schedCore) builtinWaitsFor(n core.Node) string {
+// waitsWithoutNode: the entry's last script run ended in fleet.wait
+// (scriptwait.go), so there is no plan that says which nodes it waits for.
+func waitsWithoutNode(e *entry) bool {
+	if e.script == nil {
+		return false
+	}
+	_, ok := scriptWaits(e.script.err)
+	return ok
+}
+
+// waitsFor is a waiting request's profile that may use node n though no plan
+// names it ("" when none): one of a built-in kind that forces it, or, with no
+// forced nodes, any whose tiers and the no_auto rule allow it. Its nodes are
+// decided at each pass, so unlike a script's plan no list of them is kept. A
+// script that waits in fleet.wait counts as such a profile without
+// forced nodes; asker, whose probe it is, does not keep itself off.
+func (c *schedCore) waitsFor(n core.Node, asker string) string {
 	for _, name := range slices.Sorted(maps.Keys(c.entries)) {
 		e := c.entries[name]
 		p := e.prof
-		if isScript(p) || localOnly(p) || len(e.waiters) == 0 || c.insts[name] != nil {
+		if localOnly(p) || len(e.waiters) == 0 || c.insts[name] != nil || isScript(p) && (name == asker || !waitsWithoutNode(e)) {
 			continue
 		}
 		if len(p.ForceNodes) > 0 {
@@ -622,7 +698,7 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 				return fmt.Sprintf("helper %s: node %s has no free memory above its watchdog floor", name, c.nodeName(id))
 			}
 		}
-		if pname := c.builtinWaitsFor(n); pname != "" {
+		if pname := c.waitsFor(n, ev.profile); pname != "" {
 			return fmt.Sprintf("helper %s: node %s may be used by %s, which waits", name, c.nodeName(id), pname)
 		}
 		for _, pname := range slices.Sorted(maps.Keys(c.entries)) {
@@ -857,7 +933,8 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			// as a background probe without helpers: no failure is kept, but
 			// the runs the job's end causes do not ask again at once. Held
 			// from here, after the stop, which may take longer than the hold
-			s.async.hold(ef.key, asyncNotRun, s.opts.Clock.Now().Add(helperHoldFor))
+			now := s.opts.Clock.Now()
+			s.async.hold(ef.key, asyncNotRun, now.Add(s.async.notRunHold(ef.key, now)))
 		}
 	}()
 	// checked again: the store or the sandbox may have changed since the
@@ -910,6 +987,9 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		})
 	}
 	out, ran, err := s.probes.probeRun(withPeakSink(withScopeOf(ctx, ef.scope), &ev.peakKiB), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
+	if ran {
+		s.async.toolRan(ef.key)
+	}
 	if err != nil {
 		gone := func() map[core.NodeID]bool {
 			exitMu.Lock()

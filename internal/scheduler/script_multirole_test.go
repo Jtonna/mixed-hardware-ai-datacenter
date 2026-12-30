@@ -233,14 +233,14 @@ def plan(req, fleet):
 	}
 }
 
-// A multi-role script load evicts an idle llama instance on one of its
-// nodes (claiming both nodes), and a llama load evicts it back.
-func TestScript_MultiRole_EvictsLlamaAndIsEvictedByIt(t *testing.T) {
+// A multi-role script load evicts an idle instance on one of its
+// nodes (claiming both nodes), and that one's next load evicts it back.
+func TestScript_MultiRole_EvictsAnotherAndIsEvictedByIt(t *testing.T) {
 	h, _ := scriptHarness(t)
-	h.llama("big", 5000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"d"}, ptrDur(0) })
+	h.placed("big", 5000, onNodes("d"), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.scripted("s", hostAndWorker(3000, 4000, 500))
 	h.cfg.Defaults.MinHold = 0
-	g := h.llamaUp("big", "d")
+	g := h.ready("big")
 	h.release(g)
 	w := h.request("s")
 	if in := h.c.insts["big"]; in != nil && in.state != stStopping {
@@ -250,14 +250,14 @@ func TestScript_MultiRole_EvictsLlamaAndIsEvictedByIt(t *testing.T) {
 		t.Fatalf("the free node is claimed with the held one: a claim %q", h.c.ns("a").claim)
 	}
 	h.settleAll()
-	if len(h.wlaunches) < 2 { // big's own worker launch, then s's helper
+	if len(h.wlaunches) != 1 { // s's helper
 		t.Fatalf("s's helper starts once d is let go (%d launches)\ntrace:\n%s", len(h.wlaunches), strings.Join(h.trace, "\n"))
 	}
 	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
 	h.healthy("s")
 	gs := h.granted(w)
 	h.release(gs)
-	// and the llama profile evicts the whole script instance
+	// and big evicts the whole instance
 	h.request("big")
 	h.advance(30 * time.Second)
 	h.viewChanged()

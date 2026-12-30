@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
 // Tests that stay on built-in profiles because their rule cannot be said on
@@ -220,6 +223,155 @@ func TestLease_HostFirstWithSharesInTheThreeShapes(t *testing.T) {
 	check("console host and helpers", g.Nodes, instOf(t, h.c.statusDoc(), "m").Nodes,
 		[]want{{"a", RoleHost, .5}, {"b", RoleHelper, .3}, {"c", RoleHelper, .2}})
 	h.release(g)
+}
+
+// ---- from loadgate_refusal_test.go ----
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// Issue #57: with llama.cpp's projection in use, a closed gate made
+// projectionWanted skip the pass and projectionRefused never refused, so
+// the request waited the whole queue_timeout and its 503 said "a placement
+// is available". It is refused at once now, with the gate's reason, and no
+// pass or launch runs.
+func TestLoadGate_ProjectionRequestRefusedAtOnce(t *testing.T) {
+	h := loopTight(t)
+	closeGate(h)
+	w := h.request("loop")
+	wantGateRefusal(t, h, w, "loop")
+	if len(h.projects) != 0 || len(h.wlaunches) != 0 {
+		t.Fatalf("passes %d launches %d", len(h.projects), len(h.wlaunches))
+	}
+	// /api/plan and the why output say the same, not "a placement is available"
+	if rep := h.c.dryPlan("loop"); rep.Action != PlanReject || !strings.Contains(rep.Reason, gateText) {
+		t.Fatalf("plan %+v", rep)
+	}
+	if r, why := h.c.waitWhy(h.cfg.Profiles["loop"]); r != ReasonSameBuild || !strings.Contains(why, gateText) {
+		t.Fatalf("why %q %q", r, why)
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// Without the projection the gate refused in startInstance, as a failed
+// load (502) that backed the profile off, so the next request got
+// "backed off" instead of the reason. Both requests now get the gate's
+// refusal, and the profile is not backed off.
+func TestLoadGate_RefusalIsNotAFailedLoad(t *testing.T) {
+	h := agentsHarness(t)
+	closeGate(h)
+	wantGateRefusal(t, h, h.request("m"), "m")
+	if _, on := h.c.backoffActive("m"); on {
+		t.Fatal("the profile was backed off")
+	}
+	wantGateRefusal(t, h, h.request("m"), "m")
+	if len(h.wlaunches) != 0 {
+		t.Fatalf("%d launches", len(h.wlaunches))
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// Point 1: a node that is merely not ready yet is not the gate. With the
+// gate open, a request for a node held after its agent's restart waits,
+// the gate is never named as the reason, and the request loads when the
+// node is ready. (With the gate closed: TestLoadGate_ClosedGateWinsOverANodeNotReady.)
+func TestLoadGate_ANodeNotReadyStillWaits(t *testing.T) {
+	h := agentsHarness(t)
+	h.c.loadGate = func() error { return nil }
+	h.c.ns("a").agentHold = h.clk.Now().Add(30 * time.Second)
+	w := h.request("m")
+	h.pending(w)
+	if r, _ := h.c.waitWhy(h.cfg.Profiles["m"]); r == ReasonSameBuild {
+		t.Fatal("an open gate named as the reason")
+	}
+	h.advance(31 * time.Second)
+	if len(h.wlaunches) != 1 {
+		t.Fatalf("%d launches after the hold", len(h.wlaunches))
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// Point 3: a loaded model keeps serving with the gate closed: its requests
+// are admitted, and /api/plan says serve.
+func TestLoadGate_LoadedModelStillServes(t *testing.T) {
+	h := agentsHarness(t)
+	h.agentReady("m")
+	closeGate(h)
+	w := h.request("m")
+	h.granted(w)
+	if rep := h.c.dryPlan("m"); rep.Action != PlanServe {
+		t.Fatalf("plan %+v", rep)
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// The refusal carries the gate's own text for each of its causes (the
+// texts of Pool.LoadGate and cmd/llm-scheduler hostBuildCheck) and ends
+// cause-neutrally: a restart once the cause is fixed, with /api/system
+// naming it. It never tells to change server_bin when that is not the
+// cause.
+func TestLoadGate_RefusalTextFitsEachCause(t *testing.T) {
+	for name, text := range map[string]string{
+		"no verified release": "Potluck serves no verified program release: programs/0.1.0: llama-server: sha256 mismatch",
+		"build not readable":  "the build of the host program cannot be read, so the same-build rule cannot be checked: exec: \"llama-server\": executable file not found in $PATH",
+		"another build":       gateText,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := agentsHarness(t)
+			h.c.loadGate = func() error { return errors.New(text) }
+			e := h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonSameBuild)
+			if !strings.Contains(e.Message, text) || !strings.Contains(e.Message, "until the scheduler is restarted with that fixed") ||
+				!strings.Contains(e.Message, "/api/system") || strings.Contains(e.Message, "server_bin") {
+				t.Fatalf("%q", e.Message)
+			}
+		})
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// NIT-1: a forced profile that names an excluded node gets the same answer
+// from the queue and from /api/plan when the gate is closed too: the
+// exclusion, which the queue checks first.
+func TestLoadGate_ExclusionFirstInQueueAndPlan(t *testing.T) {
+	h := agentsHarness(t)
+	closeGate(h)
+	h.cfg.ExcludeNodes = []string{"b"}
+	h.viewChanged()
+	e := h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonNodeExcluded)
+	rep := h.c.dryPlan("m")
+	if rep.Action != PlanReject || rep.Reason != e.Message || rep.ExcludedBy == "" {
+		t.Fatalf("plan %+v, queue %q", rep, e.Message)
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// NIT-2: a profile whose instance is still there (draining after an
+// unload while a request waits for it) times out with the instance's
+// reason, not the gate's: the gate only stops new loads.
+func TestLoadGate_WaitWhyWithAnInstanceIsNotTheGate(t *testing.T) {
+	h := agentsHarness(t)
+	h.agentReady("m")
+	closeGate(h)
+	if r, why := h.c.waitWhy(h.cfg.Profiles["m"]); r == ReasonSameBuild || strings.Contains(why, gateText) {
+		t.Fatalf("why %q %q", r, why)
+	}
+}
+
+// Left: the load gate does not apply to scripts (loadgate.go).
+//
+// NIT-3: the gate is static, so with it closed a request is refused at
+// once even when its node is merely not ready yet: waiting for the node
+// cannot open the gate.
+func TestLoadGate_ClosedGateWinsOverANodeNotReady(t *testing.T) {
+	h := agentsHarness(t)
+	closeGate(h)
+	h.c.ns("a").agentHold = h.clk.Now().Add(30 * time.Second)
+	wantGateRefusal(t, h, h.request("m"), "m")
 }
 
 // ---- from nonodes_test.go ----
@@ -571,6 +723,32 @@ func TestPeakCycles_UnloadEventCarriesEveryCyclePeak(t *testing.T) {
 			t.Fatalf("second cycle planned %+v, want 8000", second)
 		}
 	}
+}
+
+// ---- from readingdevices_spin_test.go ----
+
+// Left: the host launch is the built-in engine's; a script's serving role is a generic launch (TestReadingDevicesGenericRefusalDoesNotSpin).
+//
+// Host launches the agent refuses reading_devices on every try are tried at
+// most once per hold period.
+func TestReadingDevicesHostRefusalDoesNotSpin(t *testing.T) {
+	h := hostHarness(t)
+	h.request("m")
+	start, answered, hosts := h.c.now, 0, 0
+	for h.c.now.Before(start.Add(spinWindow)) {
+		if len(h.wlaunches) > answered {
+			answered = len(h.wlaunches)
+			hosts++
+			h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
+				Text: "the agent of a refused the host launch: reading_devices: the agent is restarting for an update; try again in a moment"}
+			h.workersUp()
+			if h.hostFail != nil {
+				t.Fatal("the host was not started after its workers came up")
+			}
+		}
+		h.advance(time.Millisecond)
+	}
+	passesPerHold(t, "host launches", hosts)
 }
 
 // ---- from rules_cacheroom_test.go ----
@@ -2981,6 +3159,37 @@ func TestWorkerHealth_ProbeResultIsAnEventNotAnInlineCall(t *testing.T) {
 	h.wantHealth("a", HealthOK)
 }
 
+// ---- from runner_test.go ----
+
+// Left: a script's load has no measured upload.
+//
+// The real loop reads the byte count off the event loop and folds the
+// result back in: a loading remote instance becomes "measured".
+func TestScheduler_LoadProgressIsMeasuredThroughTheRunner(t *testing.T) {
+	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("upload", 8000))
+	f.launcher.autoHealthy = false
+	f.launcher.sent = 400_000_000
+	if err := f.s.Load(ctxT(t), "upload"); err != nil {
+		t.Fatal(err)
+	}
+	var in InstanceStatus
+	waitFor(t, func() bool {
+		f.clk.Advance(time.Second)
+		st, err := f.s.Status(ctxT(t))
+		if err != nil || len(st.Instances) != 1 {
+			return false
+		}
+		in = st.Instances[0]
+		return in.LoadProgressSource != nil && *in.LoadProgressSource == "measured"
+	})
+	if in.LoadBytesSent == nil || *in.LoadBytesSent != 400_000_000 {
+		t.Fatalf("load_bytes_sent = %v", in.LoadBytesSent)
+	}
+	if r := f.s.Running(); len(r) != 1 || r[0].LoadProgress == nil {
+		t.Fatalf("running %+v", r)
+	}
+}
+
 // ---- from scenarios_test.go ----
 
 // Left: with agents a node missing from the view ends its instances at once; the 30 s are the fleet feed's.
@@ -3048,6 +3257,161 @@ func TestScenario_CommandProfileOnLocalEvictsIdleLLMIncludingLocal(t *testing.T)
 	// The PS5 was released but not claimed.
 	if ns := h.c.nodes["a"]; ns.claim != "" || ns.holder != "" {
 		t.Fatalf("a: %+v", ns)
+	}
+}
+
+// ---- from script_test.go ----
+
+// ---- from script_local_test.go ----
+
+// Left: the machine's budget shared with a built-in host (two script roles there: TestLocalRole_TwoInstancesShareTheMachineBesideLlama; never fits: TestLocalRole_NeverFitsTheMachine).
+//
+// A kind llama host: server load and a script role there count against
+// each other: one sum for the machine.
+func TestLocalRole_SharesTheBudgetWithLlamaHosts(t *testing.T) {
+	h := budgetFleet(t, 15400)
+	sv := &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
+		"ps5-4": {Name: "ps5-4", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}}}
+	h.c.view = sv
+	h.cfg.Defaults.Membership = "agents"
+	h.c.agents = true
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.c.local = locAllowed()
+	h.viewChanged()
+	h.memAvailable(15400) // budget 14,200
+	h.scripted("s", serverShaped("ps5-4", 9000))
+	g := h.localUp("s", "ps5-4")
+	h.release(g)
+	h.advance(2 * time.Minute)
+	h.memAvailable(15400)
+	// gemma-4-12b may hold 12,288: with the role's 9,000 that is over 14,200,
+	// and the idle script instance is unloaded first
+	r := h.c.dryPlan(gemmaA)
+	if r.HostRoom == nil || r.HostRoom.HeldMiB != 9000 || r.Action != PlanEvict || len(r.Victims) != 1 || r.Victims[0].Profile != "s" {
+		t.Fatalf("llama beside a role: %s %+v %+v", r.Action, r.Victims, r.HostRoom)
+	}
+	// and the other way: a role that does not fit beside an idle llama host
+	h2 := localHarness(t, 15400)
+	h2.cfg.Defaults.CountHostMemory = true
+	h2.scripted("big", serverShaped("a", 40000))
+	if r := h2.scriptReport("big"); r.Action != PlanReject || !strings.Contains(r.Reason, "can never fit the scheduler's own machine") ||
+		!strings.Contains(r.Reason, "the role needs 40,000 MiB (ram_mib)") {
+		t.Fatalf("never fits: %s %q", r.Action, r.Reason)
+	}
+}
+
+// ---- from scriptplace_test.go ----
+
+// Left: compares with the built-in path itself (its decisions, kept: TestFleetPlaceDecisions).
+func TestFleetPlaceMatchesGo(t *testing.T) {
+	compared, refusedAlike := 0, map[string]int{}
+	for _, v := range placeVariants {
+		// an idle instance, past its hold, that may be evicted: on b, or on
+		// four of the five consoles (a request that fits the free nodes at a
+		// worse tier is placed there, as Go places it, not by evicting)
+		for _, withInstance := range [][]string{nil, {"b"}, {"a", "b", "c", "g"}} {
+			h := newHarness(t)
+			placeFleet(h)
+			v.set(h)
+			profiles := placeProfiles(h)
+			if withInstance != nil {
+				h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = withInstance })
+				h.release(h.ready("old"))
+				h.advance(time.Minute)
+			}
+			h.viewChanged()
+			for _, p := range profiles {
+				for _, evict := range []bool{false, true} {
+					want := goPlace(h.c, p, evict)
+					in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
+					got, err := in.place(scriptPlaceOf(h.c, p, evict))
+					where := fmt.Sprintf("%s | instance %v | %s | evict %v", v.name, withInstance, p.Name, evict)
+					if err != nil {
+						t.Fatalf("%s: %v", where, err)
+					}
+					if !reflect.DeepEqual(decision(got), decision(want)) {
+						t.Errorf("%s:\n script %+v\n go     %+v", where, got, want)
+					}
+					compared++
+					if !want.OK {
+						refusedAlike[want.Reason]++
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d placements compared, refusals alike %v", compared, refusedAlike)
+	// what the fixture gives: fewer means cases vanished
+	if compared < 200 || refusedAlike[script.PlaceExceedsCapacity] == 0 || refusedAlike[script.PlaceForcedUnavailable] == 0 || refusedAlike[script.PlaceNoFit] == 0 {
+		t.Fatalf("%d compared, refusals %v: the differential lost cases", compared, refusedAlike)
+	}
+}
+
+// ---- from scriptwait_test.go ----
+
+// Left: compares with the built-in path itself (its actions, kept: TestScriptWaitActions).
+//
+// The action a plan check reports for a Go-placed profile and for its
+// script twin (fleet.place, wait on no_fit) is the same on idle and busy
+// fleets: start, evict, queue (wait) or reject (review N1: no_fit used to
+// leave the script only fail, a 503, where Go queues).
+func TestScriptWaitMatchesGoActions(t *testing.T) {
+	fleets := []struct {
+		name string
+		set  func(h *harness)
+	}{
+		{"idle", func(*harness) {}},
+		{"busy-b", func(h *harness) { h.ready("old") }}, // in flight: never evicted
+		{"held-b", func(h *harness) { h.release(h.ready("old")) }},
+		{"evictable-b", func(h *harness) { h.release(h.ready("old")); h.advance(time.Minute) }},
+		{"busy-b-and-a", func(h *harness) { h.ready("old"); h.ready("old2") }},
+	}
+	// Named skips: the Go path holds these to per-node projected rows (the
+	// reservation gate), which a twin cannot see before R6's rows and the
+	// gate retry (backlog R7.9).
+	// One more: Go refuses a forced node absent from the view for a
+	// minute; a script's facts do not say how long a node has been absent.
+	skip := map[string]string{"evicts": "the reservation gate's projected rows (R7.9)",
+		"evictable-b/forced-missing": "how long a node has been absent is not in the script's facts"}
+	compared, skipped, actions := 0, 0, map[PlanAction]int{}
+	for _, f := range fleets {
+		for _, evict := range []bool{false, true} {
+			h := newHarness(t)
+			placeFleet(h)
+			profiles := append(placeProfiles(h), h.llama("on-b", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} }))
+			h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+			h.llama("old2", 9000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+			h.viewChanged()
+			f.set(h)
+			for _, p := range profiles {
+				if skip[p.Name] != "" || skip[f.name+"/"+p.Name] != "" {
+					skipped++
+					continue
+				}
+				if !evict && len(p.ForceNodes) > 0 {
+					continue // a forced Go profile always may evict
+				}
+				want := h.c.dryPlan(p.Name)
+				twin := h.scripted("twin-"+p.Name, placedScript(placeCall(scriptPlaceOf(h.c, p, evict))))
+				nodes := h.c.scriptNodes()
+				plan, err := script.Run(context.Background(), twin.Script, scriptRequest(twin),
+					runHost{nodes: nodes, shared: testScriptHost, place: h.c.scriptPlaceInput(twin, 0, nodes)}, script.Limits{})
+				got := h.c.scriptDryPlan(twin, &plan, err, 0)
+				goAction := want.Action
+				if !evict && goAction == PlanEvict {
+					goAction = PlanQueue // the twin may not evict: it waits for the node
+				}
+				if got.Action != goAction {
+					t.Errorf("%s | evict %v | %s: go %s (%s), script %s (%s)", f.name, evict, p.Name, goAction, want.Reason, got.Action, got.Reason)
+				}
+				compared++
+				actions[got.Action]++
+			}
+		}
+	}
+	t.Logf("%d compared, %d skipped by name: %v", compared, skipped, actions)
+	if compared != 99 || skipped != 12 || actions[PlanStart] == 0 || actions[PlanQueue] == 0 || actions[PlanReject] == 0 || actions[PlanEvict] == 0 {
+		t.Fatalf("actions %v: want start, evict, queue and reject among them", actions)
 	}
 }
 
@@ -3578,6 +3942,111 @@ func twoWorkers(t *testing.T, fileBytes int64, split ...int) *harness {
 	return h
 }
 
+// llamaP is llamaP on built-in profiles.
+func llamaP(name string, needs int, mod ...func(*core.Profile)) *core.Profile {
+	p := &core.Profile{Name: name, Kind: core.KindLlama, Model: name + ".gguf", Ctx: 4096, Parallel: 1, NeedsMiB: needs}
+	for _, m := range mod {
+		m(p)
+	}
+	return p
+}
+
+// wantGateRefusal is wantGateRefusal on built-in profiles.
+func wantGateRefusal(t *testing.T, h *harness, w *waiter, profile string) {
+	t.Helper()
+	e := h.failed(w, http.StatusServiceUnavailable, ReasonSameBuild)
+	if !strings.Contains(e.Message, gateText) || !strings.Contains(e.Message, "profile "+profile) || e.RetryAfter != 0 {
+		t.Fatalf("refusal %+v", e)
+	}
+}
+
+// llamaUp is llamaUp on built-in profiles.
+func (h *harness) llamaUp(name string, nodes ...core.NodeID) *grant {
+	h.t.Helper()
+	w := h.request(name)
+	ids := map[core.NodeID]string{}
+	for _, n := range nodes {
+		ids[n] = "l-" + string(n)
+	}
+	h.step(evWorkersLaunched{iid: h.lastLaunch().spec.IID, res: WorkerResult{LaunchIDs: ids}})
+	h.healthy(name)
+	return h.granted(w)
+}
+
+// placeProfiles is placeProfiles on built-in profiles.
+func placeProfiles(h *harness) []*core.Profile {
+	return []*core.Profile{
+		h.llama("single", 5000),
+		h.llama("pair", 20000),
+		h.llama("triple", 30000),
+		h.llama("four", 42000),
+		h.llama("evicts", 48000),
+		h.llama("capped", 30000, func(p *core.Profile) { p.MaxNodes = 2 }),
+		h.llama("huge", 200000),
+		h.llama("gpus", 9000, func(p *core.Profile) { p.AllowTiers = []int{2} }),
+		h.llama("consoles", 22000, func(p *core.Profile) { p.AllowTiers = []int{1} }),
+		h.llama("forced", 9000, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"c", "a", "d"}, []int{5, 3, 2} }),
+		h.llama("forced-one", 4000, func(p *core.Profile) { p.ForceNodes = []string{"f"} }),
+		h.llama("forced-missing", 4000, func(p *core.Profile) { p.ForceNodes = []string{"a", "nowhere"} }),
+	}
+}
+
+// goPlace is goPlace on built-in profiles.
+func goPlace(c *schedCore, p *core.Profile, evict bool) script.PlaceResult {
+	conv := &placeInput{}
+	if len(p.ForceNodes) == 0 {
+		if err := c.capacity(p); err != nil {
+			return conv.refusal(err)
+		}
+	}
+	req, _, err := c.request(p)
+	if err != nil {
+		panic(err)
+	}
+	// as a plan (dryPlan): the free nodes first (gatedPlace), evictions
+	// only when they give no placement (evictPlan)
+	var victims []string
+	pl, err := placer.Place(req, c.freeCandidates(p))
+	if err != nil && evict {
+		res, perr := placer.Plan(req, c.freeCandidates(p), c.evictables(p, 0))
+		pl, victims, err = res.Placement, res.Victims, perr
+	}
+	if err != nil {
+		return conv.refusal(err)
+	}
+	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), Missing: []string{},
+		NeedMiB: int64(req.Need.MiB), RequiredMiB: int64(req.Need.WithMargin()), MaxNodes: req.MaxNodes}
+	for _, pn := range pl.Nodes {
+		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
+	}
+	return out
+}
+
+// scriptPlaceOf is scriptPlaceOf on built-in profiles.
+func scriptPlaceOf(c *schedCore, p *core.Profile, evict bool) script.PlaceRequest {
+	d := c.cfg.Defaults
+	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), Evict: evict, MinShareMiB: int64(d.MinShareMiB)}
+	for _, t := range p.AllowTiers {
+		req.Tiers = append(req.Tiers, strconv.Itoa(t))
+	}
+	if len(p.ForceNodes) > 0 {
+		req.Nodes = p.ForceNodes
+		return req
+	}
+	req.ReserveMiB, req.PreferLastLoaded = int64(c.fillReserveMiB(p)), p.Model
+	req.MaxNodes = max(d.MaxPool, 1)
+	if p.MaxNodes > 0 && p.MaxNodes < req.MaxNodes {
+		req.MaxNodes = p.MaxNodes
+	}
+	return req
+}
+
+// decision is decision on built-in profiles.
+func decision(r script.PlaceResult) script.PlaceResult {
+	r.Message, r.MaxNodes = "", 0
+	return r
+}
+
 // Left: the reservation gate, the just-released wait and the stale average
 // decide on built-in need figures, and the host's conversation memory is
 // the built-in planner's (the other paths: heldCases, on command profiles).
@@ -3604,4 +4073,19 @@ func TestHistory_EveryBuiltinTypeHasAnExample(t *testing.T) {
 			t.Errorf("no example for %s (run the whole file: examples are collected by the tests above)", w)
 		}
 	}
+}
+
+// placeVariants are the settings the differential runs under.
+var placeVariants = []struct {
+	name string
+	set  func(h *harness)
+}{
+	{"defaults", func(*harness) {}},
+	{"tolerance", func(h *harness) { h.cfg.Defaults.PlacementToleranceMiB = 256 }},
+	{"margins", func(h *harness) {
+		h.cfg.Defaults.MarginMeasuredMiB, h.cfg.Defaults.FillReserveKiBPerToken = 400, 64
+		h.cfg.Defaults.PlacementToleranceMiB = 256
+	}},
+	{"max-pool-3-min-share", func(h *harness) { h.cfg.Defaults.MaxPool, h.cfg.Defaults.MinShareMiB = 3, 8000 }},
+	{"no-auto-b", func(h *harness) { h.cfg.NoAutoNodes = []string{"b"} }},
 }

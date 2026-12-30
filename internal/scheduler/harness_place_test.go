@@ -85,12 +85,17 @@ def plan(req, fleet):
 // placed is a script profile that needs that many MiB; the mods change its
 // options or the profile itself.
 func (h *harness) placed(name string, needs int, mod ...func(*core.Profile)) *core.Profile {
+	p := placedP(name, needs, mod...)
+	h.cfg.Profiles[name] = p
+	return p
+}
+
+func placedP(name string, needs int, mod ...func(*core.Profile)) *core.Profile {
 	p := &core.Profile{Name: name, Kind: core.KindScript, Script: fleetPlaceScript, Options: map[string]string{
 		optNeed: strconv.Itoa(needs), optMaxNodes: "4", optReady: "600"}}
 	for _, m := range mod {
 		m(p)
 	}
-	h.cfg.Profiles[name] = p
 	return p
 }
 

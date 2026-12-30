@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // Random tests (design 11): generated event sequences over a small random
@@ -35,7 +34,7 @@ const (
 	aLoad
 	aCancel
 	aRelease
-	aProbe
+	aRoles
 	aStart
 	aHealthy
 	aCrash
@@ -57,7 +56,7 @@ const (
 )
 
 var actWeights = [nActKinds]int{
-	aRequest: 14, aLoad: 2, aCancel: 4, aRelease: 10, aProbe: 8, aStart: 6, aHealthy: 8,
+	aRequest: 14, aLoad: 2, aCancel: 4, aRelease: 10, aRoles: 8, aStart: 6, aHealthy: 8,
 	aCrash: 2, aStopExit: 8, aFetch: 6, aToggleNode: 2, aMemory: 3, aReconnect: 1, aRestore: 2,
 	aStale: 1, aAdvance: 12, aUnload: 2, aUnloadIdle: 1,
 	aHealthErr: 2, aLoadTimeout: 2, aDropNode: 2, aReaddNode: 3,
@@ -111,8 +110,8 @@ type randWorld struct {
 
 func newRandWorld(seed int64) *randWorld {
 	r := rand.New(rand.NewSource(seed))
-	h := newHarness(panicT{})
-	h.autoProbe, h.autoStart, h.autoExit, h.autoFetch = false, false, false, false
+	h := fleetHarness(panicT{})
+	h.autoRoles, h.autoStart, h.autoExit, h.autoFetch = false, false, false, false
 	w := &randWorld{h: h, leased: map[*waiter]bool{}}
 
 	nodes := []core.Node{hostNode(6000 + 500*r.Intn(5))}
@@ -130,28 +129,30 @@ func newRandWorld(seed int64) *randWorld {
 	for i := 0; i < 3+r.Intn(3); i++ {
 		name := fmt.Sprintf("p%d", i)
 		need := sizes[r.Intn(len(sizes))]
-		p := h.llama(name, need)
+		p := h.placed(name, need)
 		switch r.Intn(8) {
 		case 0:
 			k := 1 + r.Intn(2)
+			var on []string
 			for j := 0; j < k; j++ {
 				id := w.nodeIDs[r.Intn(len(w.nodeIDs))]
-				if !contains(p.ForceNodes, string(id)) {
-					p.ForceNodes = append(p.ForceNodes, string(id))
+				if !contains(on, string(id)) {
+					on = append(on, string(id))
 				}
 			}
 			if r.Intn(4) == 0 {
-				p.ForceNodes = append(p.ForceNodes, "ghost")
+				on = append(on, "ghost")
 			}
+			onNodes(on...)(p)
 		case 1:
-			p.AllowTiers = []int{1, 2}
+			inTiers(1, 2)(p)
 		case 2:
 			p.TTL = ptrDur(0)
 		case 3:
-			h.needs[name] = NeedInfo{Need: placer.Estimated(need / 2), FileBytes: int64(need) << 20}
+			atMost(1 + r.Intn(2))(p)
 		case 4:
 			if r.Intn(3) == 0 {
-				h.needErr[name] = errors.New("model file unreadable")
+				p.Script = "def plan(req, fleet):\n    fail(\"model file unreadable\")\n"
 			}
 		}
 		w.profiles = append(w.profiles, name)
@@ -232,32 +233,27 @@ func (w *randWorld) apply(act action) {
 		w.leases = append(w.leases[:i], w.leases[i+1:]...)
 		w.note("release lease %d (%s)", g.ID, g.Profile)
 		h.step(evRelease{id: g.ID})
-	case aProbe:
-		if len(h.probes) == 0 {
+	case aRoles:
+		if len(h.wlaunches) == 0 {
 			return
 		}
-		i := pick(len(h.probes))
-		ef := h.probes[i]
-		h.probes = append(h.probes[:i], h.probes[i+1:]...)
-		var rs []probeOutcome
-		bad := act.c % len(ef.targets)
-		for j, tg := range ef.targets {
-			n, _ := h.view.get(tg.id)
-			o := probeOutcome{id: tg.id, addr: tg.addr, result: instance.ProbeResult{TotalMiB: n.TotalMiB, FreeMiB: n.FreeMiB}}
-			switch {
-			case act.b%10 == 0 && j == bad:
-				o.err = probeFail(tg.addr)
-			case act.b%10 == 1 && j == bad:
-				o.err = &instance.ProbeError{Kind: instance.ProbeMultipleRPCLines, Addr: tg.addr}
-			case act.b%10 == 2 && j == bad:
-				o.result.FreeMiB = n.FreeMiB / 3 // much less than the fleet says
-			case act.b%10 == 3 && j == bad:
-				o.err = &instance.ProbeError{Kind: instance.ProbeCanceled, Addr: tg.addr, Err: context.Canceled}
-			}
-			rs = append(rs, o)
+		i := pick(len(h.wlaunches))
+		ef := h.wlaunches[i]
+		h.wlaunches = append(h.wlaunches[:i], h.wlaunches[i+1:]...)
+		ev := rolesReady(ef.spec).(evWorkersLaunched)
+		bad := ef.spec.Workers[act.c%len(ef.spec.Workers)].Node
+		switch act.b % 10 {
+		case 0:
+			ev.res = WorkerResult{Node: bad, Reason: ReasonAgentUnreachable, Message: "connect: refused"}
+		case 1:
+			ev.res = WorkerResult{Node: bad, Reason: agentproto.ReasonPaused, Message: "the node is paused"}
+		case 2:
+			ev.res = WorkerResult{Node: bad, Reason: agentproto.ReasonReadingDevices, Message: "reading the devices"}
+		case 3:
+			ev.res = WorkerResult{Node: bad, Reason: "some_new_word", Message: "a word from a newer agent"}
 		}
-		w.note("preflight iid=%d mode=%d", ef.iid, act.b%10)
-		h.step(evPreflight{iid: ef.iid, results: rs})
+		w.note("launches iid=%d mode=%d", ef.spec.IID, act.b%10)
+		h.step(ev)
 	case aStart:
 		if len(h.starts) == 0 {
 			return
@@ -266,10 +262,16 @@ func (w *randWorld) apply(act action) {
 		ef := h.starts[i]
 		h.starts = append(h.starts[:i], h.starts[i+1:]...)
 		if act.b%8 == 0 {
-			h.launcher.failNext = errors.New("exec failed")
+			if ef.generic != nil {
+				h.genericRefuse = func() error { return errors.New("launch failed") }
+			} else {
+				h.launcher.failNext = errors.New("exec failed")
+			}
 		}
 		w.note("start iid=%d fail=%v", ef.iid, act.b%8 == 0)
-		h.step(h.runStart(ef))
+		ev := h.runStart(ef)
+		h.genericRefuse = nil
+		h.step(ev)
 	case aHealthy:
 		var cands []*inst
 		for _, in := range h.c.sortedInsts() {
@@ -471,11 +473,8 @@ func (w *randWorld) quiesce() {
 			h.step(evRelease{id: g.ID})
 			w.harvestAll()
 		}
-		for len(h.probes) > 0 {
-			ef := h.probes[0]
-			h.probes = h.probes[1:]
-			h.step(h.runProbe(ef))
-		}
+		h.launchesEnded() // the agents have seen every ended launch end
+		h.completeRoles()
 		for len(h.starts) > 0 {
 			ef := h.starts[0]
 			h.starts = h.starts[1:]
@@ -500,7 +499,7 @@ func (w *randWorld) quiesce() {
 			h.step(evUnloadIdle{})
 		}
 		h.advance(time.Minute)
-		if len(w.leases) == 0 && len(h.probes) == 0 && len(h.starts) == 0 && len(h.fetches) == 0 &&
+		if len(w.leases) == 0 && len(h.wlaunches) == 0 && len(h.starts) == 0 && len(h.fetches) == 0 &&
 			len(h.c.waiters) == 0 && len(h.c.insts) == 0 && len(h.c.entries) == 0 && len(h.children) == 0 {
 			break
 		}
@@ -513,9 +512,9 @@ func (w *randWorld) checkQuiescent() {
 		panic(harnessFailure{fmt.Sprintf("not quiescent: %d instances, %d entries, %d waiters, %d leases",
 			len(h.c.insts), len(h.c.entries), len(h.c.waiters), len(h.c.leases))})
 	}
-	if len(h.probes)+len(h.starts)+len(h.fetches)+len(h.children) != 0 {
-		panic(harnessFailure{fmt.Sprintf("work left: %d probes %d starts %d fetches %d children",
-			len(h.probes), len(h.starts), len(h.fetches), len(h.children))})
+	if len(h.wlaunches)+len(h.starts)+len(h.fetches)+len(h.children) != 0 {
+		panic(harnessFailure{fmt.Sprintf("work left: %d launches %d starts %d fetches %d children",
+			len(h.wlaunches), len(h.starts), len(h.fetches), len(h.children))})
 	}
 	for _, wt := range w.waiters {
 		if !wt.answered {

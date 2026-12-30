@@ -181,7 +181,7 @@ func TestUnloadOrWithdraw_LoadedBusy(t *testing.T) {
 
 // runner-level UnloadOrWithdraw: the public API method.
 func TestRunner_UnloadOrWithdraw_WithForce(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("m", 8000), llamaP("s", 8000))
+	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000), placedP("s", 8000))
 
 	// Load m first; it will run and occupy the node.
 	if err := f.s.Load(ctxT(t), "m"); err != nil {
@@ -222,7 +222,7 @@ func TestRunner_UnloadOrWithdraw_UnknownModel(t *testing.T) {
 }
 
 func TestRunner_UnloadOrWithdraw_WhenAlreadyLoaded(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("m", 8000))
+	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
 	if err := f.s.Load(ctxT(t), "m"); err != nil {
 		t.Fatal(err)
 	}

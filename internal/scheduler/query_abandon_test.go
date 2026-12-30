@@ -17,7 +17,7 @@ import (
 // while every query-based method is abandoned, then released, and the
 // results are read again after the loop ran the abandoned queries.
 func TestScheduler_AnAbandonedQueryDoesNotWriteTheCallersResult(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("m", 8000))
+	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
 	s := f.s
 	held, release := make(chan struct{}), make(chan struct{})
 	go s.query(context.Background(), func(*schedCore) { close(held); <-release }) //nolint:errcheck

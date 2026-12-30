@@ -60,6 +60,17 @@ func TestGoRoleAndShare(t *testing.T) {
 	}
 }
 
+// Weights that add up to nothing are no share: they never match a profile
+// without weights.
+func TestNoWeightsMatchNoWeights(t *testing.T) {
+	prof := splitProfile()
+	delete(prof, "tensor_split")
+	pc := comparePlans("p", prof, splitGoPlan(), splitTwinPlan(splitNeeds), map[string]any{"weight_1": 0, "weight_2": 0, "weight_3": 0})
+	if pc.Equal || len(pc.Differences) != 3 {
+		t.Fatalf("equal %v: %+v", pc.Equal, pc.Differences)
+	}
+}
+
 // No plan of the fixtures has a field the real ones do not have: a tool
 // that reads one would pass here and refuse every real profile.
 func TestFakePlansHaveTheRealShape(t *testing.T) {

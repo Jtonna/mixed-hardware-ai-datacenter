@@ -13,6 +13,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next scheduler release
 
+- **Example: a llama split over any free nodes of a platform** (feat/llama-group-split; example script and library only): `profiles/group-split.star` puts workers on any K free nodes of one platform and hosts on the node its profile names or on one more node of the platform, with fixed shares and needs per slot that follow observed peaks ([how to write one](../examples/engines/llama/README.md#splitting-over-any-free-nodes-of-a-group)). The llama library gains `pick_nodes`; no existing function changes. No profile uses either until it is written so, and only a llama package built from this tree has the function. Nothing in the scheduler, agent or API changes.
 - **Scripts can ask the scheduler where to place a load** (feat/fleet-place, PR #97, step R7): no change for existing profiles; none uses either call.
   - `fleet.place(need_mib, ...)` answers with the nodes the scheduler's own placer picks for a need, their budgets and shares, and what a load there would evict. It starts and evicts nothing itself: the plan is checked as before, and an automatic placement once more on live figures at the start ([script profiles](script-profiles.md), which also lists what it leaves out compared with a `kind: llama` placement).
   - `fleet.wait(msg)` says "not now": the request stays queued and the script runs again, until `queue_timeout`.

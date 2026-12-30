@@ -2012,6 +2012,108 @@ def tensor_split_arg(prof, pl, cl):
         return ("", "")
     return (",".join([str(v) for v in permute(split, device_order(prof, pl, cl))]), "")
 
+# ---- any free nodes of a group ----
+
+# the agent capability a role that runs a program needs (agentproto
+# CapGenericLaunch); a plan naming a node without it is refused for good
+_GENERIC_LAUNCH = "generic_launch"
+
+def _ranked(nodes, holders):
+    """nodes with the free ones first, then those of an instance in holders,
+    then the other held ones; each by tier (as listed), then id."""
+    tiers = [n.tier for n in nodes]
+
+    def rank(n):
+        held = 0
+        if n.held_by != "":
+            held = 1 if n.held_by in holders else 2
+        return (held, tiers.index(n.tier), n.id)
+
+    return sorted(nodes, key = rank)
+
+def _fill(able, order, used, holders):
+    """One node for each index of order, out of able[index] (nodes, best tier
+    first): (nodes by index, None or the index left without one). used are
+    the node ids taken already, holders the instances that go anyway."""
+    out, used, holders = {}, list(used), list(holders)
+    for i in order:
+        nodes = [n for n in able[i] if n.id not in used]
+        if len(nodes) == 0:
+            return out, i
+        best = _ranked(nodes, holders)[0]
+        out[i] = best
+        used.append(best.id)
+        if best.held_by != "":
+            holders.append(best.held_by)
+    return out, None
+
+def pick_nodes(fleet, eng, needs, platform, shared_memory = None, exclude = [], first = None, evict = True):
+    """Any nodes of a group, one for each entry of needs (a list of mem()),
+    as a list in the order of needs.
+
+    The group is the nodes of platform (a name or a list; as their agents
+    report it) and, with shared_memory given, only those whose device memory
+    is (True) or is not (False) system RAM. exclude is a list of nodes
+    already used by the plan, such as a host named by the profile. With
+    first, a list of nodes, the first entry gets one of those: a host role,
+    which not every node can run.
+
+    Only a node that takes new load now and has room for the entry's need is
+    picked: never a paused, held back, excluded or no_auto one (fleet.nodes
+    does not list them), and never a full one. Free nodes come first, in a
+    stable order (tier, then id), so the same nodes are used again while
+    they are free. When too few are free, nodes that hold another of
+    Potluck's instances fill up, as few instances as possible: the scheduler
+    evicts an idle one and waits for a busy one, as for any plan that names
+    a held node, and the script runs again while the request waits. With
+    evict = False only free nodes are picked.
+
+    When the group has too few such nodes, there is no plan: the request
+    waits, naming the shortage (fleet_wait), and is refused with the same
+    words on a scheduler without fleet.wait."""
+    def size(i):
+        return needs[i].device_mib + needs[i].ram_mib
+
+    used = [n.id for n in exclude]
+    holders = [n.held_by for n in exclude if n.held_by != ""]
+    able = [
+        [
+            n
+            for n in fleet.nodes(can_run = eng, platform = platform, fits = need, evict = evict)
+            if n.id not in used and _GENERIC_LAUNCH in n.capabilities and (evict or n.held_by == "") and
+               (shared_memory == None or n.shared_memory == shared_memory)
+        ]
+        for need in needs
+    ]
+
+    # the largest need first: a node with room for it has room for the rest
+    order = sorted(range(len(needs)), key = size, reverse = True)
+    if first == None:
+        out, short = _fill(able, order, used, holders)
+    else:
+        # each node for the first entry in turn, the rest filled around it:
+        # the choice that sends the fewest instances away wins, the best
+        # ranked node of equals
+        ids = [n.id for n in first]
+        rest = [i for i in order if i != 0]
+        out, short, best = {}, 0, None
+        for h in _ranked([n for n in able[0] if n.id in ids], holders):
+            got, lacks = _fill(able, rest, used + [h.id], holders + [h.held_by])
+            got[0] = h
+            if lacks != None:
+                if best == None and len(got) > len(out):
+                    out, short = got, lacks
+                continue
+            held = [n.held_by for n in got.values() if n.held_by != "" and n.held_by not in holders]
+            score = (len(set(held)), len(held))
+            if best == None or score < best:
+                out, short, best = got, None, score
+    if short != None:
+        part = "the host's part" if first != None and short == 0 else "a part"
+        fleet_wait(fleet, "%d of the %d nodes needed on platform %s can take their part now; none is left with room for %s of device %d MiB and RAM %d MiB" %
+                          (len(out), len(needs), platform, part, needs[short].device_mib, needs[short].ram_mib))
+    return [out[i] for i in range(len(needs))]
+
 # ---- Part 4: the projection's arithmetic (R6) ----
 #
 # fit_parse is a port of internal/fitparams (Parse, parseText, parseJSON);

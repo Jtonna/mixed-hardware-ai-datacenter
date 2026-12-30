@@ -14,6 +14,9 @@ and a `kind: script` profile loads it with
   the script twin of a `kind: llama` profile with `force_nodes` and
   `tensor_split` hosted on its first node. `split_test.go` proves its
   launch equal to Go's over the production split shapes.
+- `profiles/group-split.star`: one model split over any free nodes of one
+  platform, its host among them or named by the profile, with fixed shares
+  and needs per slot ([below](#splitting-over-any-free-nodes-of-a-group)).
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
 - `tools/twin`: a command-line tool that makes `single.star` and
@@ -221,6 +224,85 @@ through the real agent launch manager. The extra arguments stay in order,
 and a managed flag given in `extra_args`, once or twice, is handled as Go
 handles it.
 
+## Splitting over any free nodes of a group
+
+`profiles/group-split.star` runs rpc-server on K nodes of one platform,
+whichever can take a part when the model loads, and llama-server on the node
+the profile names or on one more node of that platform. Use it when the
+machines of a group are interchangeable. The script names no node: a named
+host is in the profile's options, the rest is found by platform.
+
+```yaml
+profiles:
+  example-9b-split:
+    kind: script
+    script: |
+      <the contents of profiles/group-split.star>
+    engines:
+      llama: <build>                        # the exact engine build, pinned
+    options:
+      model: example-9b.gguf                # ctx, kv_quant, flash_attn, extra_arg_<n>:
+      ctx: 32768                            # as in single.star
+      host: gpu-node-1                      # slot 1: llama-server
+      group_platform: linux-amd64-vulkan    # the workers' platform
+      workers: 2                            # slots 2 and 3: any two free nodes of it
+      weight_1: 20                          # each slot's share of the layers
+      weight_2: 40
+      weight_3: 40
+      device_mib_1: 3900                    # what each slot takes on its node
+      device_mib_2: 7200
+      device_mib_3: 7000
+      n_layer: 48                           # the GGUF block_count
+      figures_build: <build>                # the build the needs hold for
+      figures_digests: linux-amd64-cuda=<digest>,linux-amd64-vulkan=<digest>
+```
+
+1. **Pin the build** and record it: `figures_build` is the pinned build,
+   `figures_digests` its programs' digest for the host's platform and the
+   group's (`platform_digests` in `GET /api/engines`). A load of other
+   programs is refused until the needs are checked again.
+2. **Choose the shares.** Give interchangeable workers equal weights. The
+   shares are fixed: they never follow the free memory of the day.
+3. **State each slot's need.** `device_mib_<n>` is everything the part takes
+   on its node, with the room its context needs to grow; the scheduler
+   adds no margin of its own to a script's need. For a split that exists as
+   a `kind: llama` profile, copy each node's `will_take_mib` from
+   `POST /api/plan`. Add `ram_mib_<n>` (all slots or none) where the part
+   takes host RAM besides.
+4. **To host in the group too,** give `host_from_group: true` instead of
+   `host`. Slot 1 keeps its own share and need, and its node is one whose
+   agent can host. `figures_digests` then names the group's platform only.
+   With `workers: 0` the whole model runs on any one node of the group.
+5. **Optional:** `group_shared_memory: true` or `false` narrows the group to
+   nodes whose device memory is, or is not, system RAM. `ready_timeout_s`
+   replaces the timeout worked out from the model's size and the links.
+
+**Which nodes.** `pick_nodes` in the library takes free nodes with room for
+the slot, in a stable order (tier, then id), so the same nodes are used
+again while they are free. A paused, held back, excluded or `no_auto` node
+never gets a part, nor does a full one. When too few are free, nodes that
+hold another model fill up, as few models as possible: the scheduler evicts
+an idle model and waits for a busy one. A script cannot see which of them is
+idle, so a request may wait for a busy model while another could go.
+
+**When the group is short.** With fewer than K nodes that have room, even
+without the models on them, the split never shrinks and no part is squeezed
+in. The request waits (`fleet.wait`, through the library's `fleet_wait`), with
+the shortage as its reason, and the script runs again until enough nodes have
+room or `queue_timeout` ends it. A scheduler from before `fleet.wait` refuses
+the load at once instead (`503 script refused`, with Retry-After). A group
+that can never fill, such as a misspelt platform the build has programs for,
+waits the same way: a script cannot tell a missing node from a paused one.
+A host that takes no new load is handled as any named node.
+
+**Needs follow observed peaks.** The peak a worker left on any listed node of
+the group raises every worker slot whose share is at least that worker's. The
+host's slot follows the named host's own peak, or with `host_from_group` the
+peak of any listed node that hosted this split. The fill reserve need not be
+on. So a node that never ran the part is reserved what the others needed. A
+peak never lowers a need, and the load log is not read. A paused node's peaks
+are not seen while it is paused.
+
 ## Tests
 
 - `lib_diff_test.go`: every library function against its Go counterpart,
@@ -244,6 +326,11 @@ handles it.
   Go path's local child (`LaunchArgs`, `ChildEnv`) on every profile,
   variant and placement: the same argv after the program, the same env
   and the same errors.
+- `group_split_test.go`, `group_host_test.go`: `group-split.star`: which nodes `pick_nodes` takes
+  and never takes, the same plan on every pair of free nodes, the needs
+  from peaks, the refusals, and its launches against the Go split path's for
+  the same shares. `internal/scheduler/groupsplit_test.go` runs it in the
+  scheduler: node states, waiting for a busy model, evicting an idle one.
 - `plan_diff_test.go`: whole plans. The Go host and worker launches and
   the script's roles both go through the real agent launch manager
   (`internal/testutil/agentrender`), which compares program, argv and

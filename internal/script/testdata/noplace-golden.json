@@ -595,7 +595,7 @@
       "Kind": "fail",
       "Msg": "the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): make the twin again (twin make --build \u003cthe build\u003e)",
       "Pos": "@llama//llama.star:1560:13",
-      "Backtrace": "Traceback (most recent call last):\n  profile.star:222:18: in plan entry\n  @llama//llama.star:1560:13: in check_figures\nError in fail: the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): make the twin again (twin make --build \u003cthe build\u003e)",
+      "Backtrace": "Traceback (most recent call last):\n  profile.star:228:18: in plan entry\n  @llama//llama.star:1560:13: in check_figures\nError in fail: the twin's figures (device_mib, buffers) record no build they were copied on (a twin made by an older twin tool): make the twin again (twin make --build \u003cthe build\u003e)",
       "Node": "",
       "Missing": ""
     }

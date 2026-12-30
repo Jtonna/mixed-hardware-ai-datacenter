@@ -1570,13 +1570,30 @@ def check_figures(opts, e, platforms):
 
 _MAX_ARG_FILES = 256  # files.stat calls for one profile's arguments
 
+def _clean_path(name):
+    """The parts of name as a cleaned path (no ".", no empty part, ".." goes
+    back one, by the text alone), None when that leaves its folder. An
+    absolute path stays at its root."""
+    parts = []
+    for p in name.split("/"):
+        if p == "" or p == ".":
+            continue
+        if p != "..":
+            parts.append(p)
+        elif len(parts) > 0:
+            parts.pop()
+        elif not name.startswith("/"):
+            return None
+    return parts
+
 def _arg_files(args):
     """(["<name>=<bytes>"], complete) for every file of the models folder that
     args name (a draft model, a projector, an adapter), in their order; every
     shard's bytes. No option names: any value counts that is such a file, spelled as
     its name, {file:<name>}, {models}/<name> or an absolute path that ends
-    in it ("." parts do not count), alone, after "=", or in a comma list,
-    with or without :<scale>. An argument that names no file adds nothing.
+    in it, cleaned as a path (_clean_path), alone, after "=", or in a comma
+    list, with or without :<scale>. An argument that names no file, or one
+    outside the models folder, adds nothing.
     complete is False when _MAX_ARG_FILES lookups were not enough."""
     out, seen, left = [], {}, _MAX_ARG_FILES
     for a in args:
@@ -1585,12 +1602,14 @@ def _arg_files(args):
         for piece in [v] + v.split(","):
             for name in [piece, piece.rpartition(":")[0]]:
                 absolute = name.startswith("/")
-                parts = [p for p in name.split("/") if p != "."]
-                name = "/".join(parts)
+                parts = _clean_path(name)
+                if parts == None:
+                    continue
+                name = ("/" if absolute else "") + "/".join(parts)
                 if name in seen:
                     continue
                 seen[name] = True
-                starts = range(1, len(parts)) if absolute else [0]
+                starts = range(len(parts)) if absolute else [0]
                 for k in starts:
                     rel = "/".join(parts[k:])
                     if "{" in rel or model_path_check(rel) != "":

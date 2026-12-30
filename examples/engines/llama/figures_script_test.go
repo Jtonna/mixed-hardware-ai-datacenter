@@ -358,6 +358,11 @@ func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
 		{"an absolute path", []string{"-md", "/srv/models/drafts/d.gguf"}},
 		{"with a leading ./", []string{"-md", "./drafts/d.gguf"}},
 		{"with /./ inside", []string{"-md", "drafts/././d.gguf"}},
+		{"back through a folder", []string{"-md", "drafts/a/../d.gguf"}},
+		{"./ and back", []string{"-md", "./a/../drafts/d.gguf"}},
+		{"back, under the models folder", []string{"-md", "{models}/a/../drafts/d.gguf"}},
+		{"back, in an absolute path", []string{"-md", "/srv/models/drafts/a/../d.gguf"}},
+		{"a doubled /", []string{"-md", "drafts//d.gguf"}},
 		{"--flag=value", []string{"--mmproj=drafts/d.gguf"}},
 		{"an adapter with its scale", []string{"--lora-scaled", "a.gguf:0.5,drafts/d.gguf:0.25"}},
 		{"an option nobody listed", []string{"--some-new-file", "drafts/d.gguf"}},
@@ -388,6 +393,20 @@ func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
 	}
 	if err := run(map[string]int64{}, "", odd...); err != nil {
 		t.Errorf("odd arguments: %v", err)
+	}
+	// out of the models folder: ignored, though a file of that name is in it
+	for _, a := range []string{"../d.gguf", "a/../../d.gguf", "{models}/../d.gguf", "./../d.gguf"} {
+		var got []string
+		for _, size := range []int64{100, 101} {
+			m := now.FindStringSubmatch(fmt.Sprint(run(map[string]int64{"d.gguf": size}, "0000000000000000", "-md", a)))
+			if m == nil {
+				t.Fatalf("%s: another hash is not refused", a)
+			}
+			got = append(got, m[1])
+		}
+		if err := run(map[string]int64{"d.gguf": 100}, got[0], "-md", a); got[0] != got[1] || err != nil {
+			t.Errorf("%s: looked up (%v), or an error: %v", a, got, err)
+		}
 	}
 	// more names than are looked up: refused with figures_for, wherever the
 	// file stands; without it the load goes on

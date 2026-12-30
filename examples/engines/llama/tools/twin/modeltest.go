@@ -45,8 +45,11 @@ type ModelTest struct {
 	Nodes      []string        `json:"nodes"`    // where the plan puts the twin
 	Instance   string          `json:"instance"` // instanceID
 	Answer     ModelTestAnswer `json:"answer"`   // the one request
-	Pass       bool            `json:"pass"`
-	Why        []string        `json:"why,omitempty"` // why it did not pass
+	// Learned is what the load's log taught the twin, more than was
+	// projected: a note, not a fault (learned.go).
+	Learned *Learned `json:"learned,omitempty"`
+	Pass    bool     `json:"pass"`
+	Why     []string `json:"why,omitempty"` // why it did not pass
 }
 
 // ModelTestAnswer is the answer to modelTestMessage.
@@ -96,12 +99,14 @@ func (c *Client) ModelFile(ctx context.Context, file string) (ModelFile, error) 
 // staticChecks refuses n's twin unless it is, but for its description and
 // stage, exactly what make would write now on the build it pins: the script
 // with the settings now in its table, every option, and Go's figures now.
+// The split of a group twin of an automatic placement is its own, whatever
+// Go would split now (shareNote).
 // The pinned build must carry the tool's library.
 func staticChecks(ctx context.Context, c *Client, cfg *Config, eng Engines, n string) error {
 	if _, swapped := cfg.Profiles[n+LlamaSuffix]; swapped || kindOf(cfg.Profiles[n]) == "script" {
 		return refuse("%s is already swapped", n)
 	}
-	_, res, err := refreshOne(ctx, c, cfg.Export, cfg.Settings, eng, n, MakeIn{NLayer: -1, EngineSettings: cfg.EngineSettings})
+	_, res, err := refreshOne(ctx, c, cfg.Export, cfg.Settings, eng, n, MakeIn{NLayer: -1, KeepSplit: true, EngineSettings: cfg.EngineSettings})
 	if err != nil {
 		return err
 	}
@@ -177,13 +182,14 @@ var historyWait = 30 * time.Second
 
 // loadFaults reads the events of the twin's instance created at created: it
 // loaded cleanly on nodes (their names) and was unloaded cleanly, and no
-// event of it is a warning or an error. nil when all holds.
-func loadFaults(ctx context.Context, c *Client, twin string, created time.Time, nodes []string, poll time.Duration) ([]string, error) {
+// event of it is a warning or an error. nil when all holds. One warning is
+// no fault: learns reads it, and what it taught is returned.
+func loadFaults(ctx context.Context, c *Client, twin string, created time.Time, nodes []string, poll time.Duration, learns func(historyEvent) *Learned) ([]string, *Learned, error) {
 	deadline := time.Now().Add(historyWait)
 	for {
 		evs, err := c.events(ctx, twin, created.UnixMilli())
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var load, unload *historyEvent
 		for i := range evs {
@@ -196,13 +202,14 @@ func loadFaults(ctx context.Context, c *Client, twin string, created time.Time, 
 		}
 		if (load == nil || unload == nil) && time.Now().Before(deadline) {
 			if err := sleep(ctx, poll); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
 		if load == nil {
-			return []string{"the history has no loadFinished event of the load"}, nil
+			return []string{"the history has no loadFinished event of the load"}, nil, nil
 		}
+		var learned *Learned
 		var out []string
 		if o := str(load.Data["outcome"]); o != "ready" {
 			out = append(out, fmt.Sprintf("the load finished with outcome %q (%s)", o, load.Summary))
@@ -223,10 +230,14 @@ func loadFaults(ctx context.Context, c *Client, twin string, created time.Time, 
 		}
 		for _, e := range evs {
 			if e.Severity != "info" && (e.InstanceKey == "" || e.InstanceKey == load.InstanceKey) {
+				if l := learns(e); l != nil && learned == nil && unload != nil && e.Ts <= unload.Ts {
+					learned = l
+					continue
+				}
 				out = append(out, fmt.Sprintf("%s event %s: %s", e.Severity, e.Type, e.Summary))
 			}
 		}
-		return out, nil
+		return out, learned, nil
 	}
 }
 
@@ -244,7 +255,10 @@ func sameSet(a, b []string) bool {
 //
 // From the load request on, every way out goes through leaveNothing
 // (cleanup.go), with a context an interrupt (ctx ending) does not end.
-func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now func() time.Time) (*ModelTest, error) {
+//
+// earlier are the model tests made before: what one of them taught this twin
+// is accepted in the plan comparison.
+func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now func() time.Time, earlier []ModelTest) (*ModelTest, error) {
 	cfg, err := c.ConfigNow(ctx)
 	if err != nil {
 		return nil, err
@@ -266,7 +280,7 @@ func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now fu
 	if _, err := loadGuard(ctx, c, twin); err != nil {
 		return nil, err
 	}
-	po, err := comparedPlans(ctx, c, []string{name}, true)
+	po, err := comparedPlans(ctx, c, []string{name}, true, earlier)
 	if err != nil {
 		return nil, err
 	}
@@ -344,11 +358,16 @@ func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now fu
 		why("the instance's created time: %v", err)
 		return mt, nil
 	}
-	faults, err := loadFaults(ctx, c, twin, created, names, ld.Poll)
+	faults, learned, err := loadFaults(ctx, c, twin, created, names, ld.Poll, func(e historyEvent) *Learned {
+		if len(ids) != 1 {
+			return nil
+		}
+		return learnedFrom(e, twin, ids[0], body)
+	})
 	if err != nil {
 		why("the event history: %v", err)
 	}
-	mt.Why = append(mt.Why, faults...)
+	mt.Why, mt.Learned = append(mt.Why, faults...), learned
 
 	// what the test is good for must have held to its end
 	if after, err := c.ConfigNow(ctx); err != nil {

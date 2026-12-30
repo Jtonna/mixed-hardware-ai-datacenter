@@ -70,6 +70,9 @@ type SwapResult struct {
 	Action  string   `json:"action"` // swap, unswap, refused
 	Refused string   `json:"refused,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
+	// Learned: the twin needs more than Go by what its model test's load
+	// taught it (learned.go).
+	Learned string `json:"learned,omitempty"`
 	// Warnings are what the operator should know before the import (--model-test).
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -244,7 +247,7 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 	}
 	if !refusedAny {
 		var err error
-		refusedAny, err = recheck(ctx, c, ex.Revision, names, undo, mts != nil, out)
+		refusedAny, err = recheck(ctx, c, ex.Revision, names, undo, mts, out)
 		if err != nil {
 			return nil, err
 		}
@@ -277,8 +280,9 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 // status: a load or queue entry of one of the names that lands between
 // this status read and the import still meets the renamed profiles (its
 // queue entries fail). Run swaps at a quiet moment.
-// launch: the planned command lines are compared too (a swap on a model test).
-func recheck(ctx context.Context, c *Client, rev int64, names []string, undo, launch bool, out *SwapOut) (refused bool, err error) {
+// mts (nil on a swap with --record): the planned command lines are compared
+// too, and what a model test taught its twin is accepted.
+func recheck(ctx context.Context, c *Client, rev int64, names []string, undo bool, mts *modelTests, out *SwapOut) (refused bool, err error) {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return false, err
@@ -299,7 +303,11 @@ func recheck(ctx context.Context, c *Client, rev int64, names []string, undo, la
 	if refused {
 		return true, nil
 	}
-	po, err := comparedPlans(ctx, c, names, launch)
+	var tests []ModelTest
+	if mts != nil {
+		tests = mts.tests
+	}
+	po, err := comparedPlans(ctx, c, names, mts != nil, tests)
 	if err != nil {
 		if undo {
 			for i := range out.Profiles {
@@ -316,6 +324,11 @@ func recheck(ctx context.Context, c *Client, rev int64, names []string, undo, la
 			r.Action, r.Refused, refused = "refused", fmt.Sprintf("the configuration moved from revision %d to %d during the swap: run it again", rev, po.Revision), true
 		case pc.Equal:
 			r.Notes = append(r.Notes, fmt.Sprintf("plans compared again on revision %d: %d fields equal", po.Revision, pc.Compared))
+			for _, x := range pc.Notes {
+				if strings.HasPrefix(x, "learned need accepted") {
+					r.Learned = x
+				}
+			}
 		case undo:
 			r.Notes = append(r.Notes, fmt.Sprintf("plans of %s and %s differ in %d field(s): %s", pc.Go, pc.Twin, len(pc.Differences), planFields(pc)))
 		default:

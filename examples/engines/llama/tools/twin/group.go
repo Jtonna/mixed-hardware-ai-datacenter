@@ -150,8 +150,9 @@ type groupIn struct {
 
 // placeKind says which twin p gets on the Go plan: a group twin (g), a
 // twin of one named node (single), or neither, for a forced split that
-// split.star may still express.
-func placeKind(p, plan map[string]any, nodes map[string]NodeFact, runs []ProjRun) (g *groupIn, single string, err error) {
+// split.star may still express. own, when given, are the weights of an
+// automatic placement in place of Go's split.
+func placeKind(p, plan map[string]any, nodes map[string]NodeFact, runs []ProjRun, own []int64) (g *groupIn, single string, err error) {
 	fn, rows := list(p["force_nodes"]), list(obj(plan["memory"])["nodes"])
 	if len(fn) == 1 {
 		return nil, "", nil
@@ -185,7 +186,15 @@ func placeKind(p, plan map[string]any, nodes map[string]NodeFact, runs []ProjRun
 	if host == "" {
 		return nil, "", refuse("the Go plan hosts on the scheduler's machine, where no twin puts llama-server: name a node as the host in the profile (host: node, the host first in force_nodes), or keep it kind: llama")
 	}
-	ids, weights, err := goParts(p, plan, runs)
+	var ids []string
+	weights := own
+	if len(own) > 0 && len(fn) == 0 {
+		if ids, err = goNodes(plan); err == nil && len(ids) != len(own) {
+			err = refuse("the Go plan uses %d nodes now, the twin %d", len(ids), len(own))
+		}
+	} else {
+		ids, weights, err = goParts(p, plan, runs)
+	}
 	if err != nil {
 		return nil, "", err
 	}

@@ -40,8 +40,6 @@ func TestGoRoleAndShare(t *testing.T) {
 		{"split, no tensor_split", true, func(prof, _, _ map[string]any) { delete(prof, "tensor_split") }, weighed},
 		{"split, a tensor_split of two", true, func(prof, _, _ map[string]any) { prof["tensor_split"] = []any{33, 67} }, weighed},
 		{"split, a tensor_split of zeros", true, func(prof, _, _ map[string]any) { prof["tensor_split"] = []any{0, 0, 0} }, weighed},
-		{"a plan that says its role", false, func(_, gp, _ map[string]any) { obj(list(gp["placement"])[0])["role"] = "helper" }, "placement[0].role"},
-		{"a plan that says its share", false, func(_, gp, _ map[string]any) { obj(list(gp["placement"])[0])["share"] = 0.25 }, "placement[0].share"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			prof, gp, tp, opts := llamaProfile(), goPlan(), twinPlan("b1"), map[string]any(nil)

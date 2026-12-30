@@ -32,6 +32,8 @@ func TestPlanFiguresPreCheck(t *testing.T) {
 		}
 	}
 	check("the twins match their pins", exitOK, `"ok": true`)
+	check("a name not swapped yet", exitDiffers, "alpha is not swapped yet, so it is no twin: ask for alpha--script", "--profiles", "alpha")
+	check("a profile without a twin", exitDiffers, "other is kind: llama and has no twin", "--profiles", "other")
 	check("a build about to become active does not move a pinned twin", exitOK, `"ok": true`, "--build", "b2")
 
 	tw["engines"] = map[string]any{"llama": "b2"}

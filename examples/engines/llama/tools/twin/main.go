@@ -192,7 +192,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.StringVar(&marker, "marker", "", "load: the file to write the loaded instance to; unload: the file load wrote")
 	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
 	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
-	fs.StringVar(&modelTestF, "model-test", "", "swap: the file twin test wrote, in place of --record")
+	fs.StringVar(&modelTestF, "model-test", "", "swap: the file twin test wrote, in place of --record; plan: the same file, for what a test's load taught its twin")
 	fs.StringVar(&acceptStaticF, "accept-static-needs", "", "P,...: the profiles whose twins may swap with static needs on a shared-memory node, each named (only with the release reviewer's agreement for that profile)")
 	if err := fs.Parse(rest); err != nil {
 		return exitUsage
@@ -275,7 +275,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if err := batchSize(names); err != nil {
 			return usageErr(stderr, cmd, err)
 		}
-		res, err := Plans(ctx, c, names)
+		tests, err := earlierTests(modelTestF, false)
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		res, err := Plans(ctx, c, names, tests)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -283,6 +287,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		d := 0
 		for _, p := range res.Profiles {
 			d += len(p.Differences)
+			for _, x := range p.Notes {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, x)
+			}
 			if p.NotCompared != "" {
 				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.NotCompared)
 			}
@@ -452,7 +459,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		tctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		context.AfterFunc(tctx, stop)
-		mt, err := RunModelTest(tctx, c, ld, testP, now)
+		earlier, err := earlierTests(file, true)
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		mt, err := RunModelTest(tctx, c, ld, testP, now, earlier)
 		if err != nil {
 			return fail(stderr, cmd, fmt.Errorf("%w (nothing recorded)", err))
 		}
@@ -460,6 +471,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, mt)
+		if mt.Learned != nil {
+			fmt.Fprintf(stderr, "  note: %s; swap and plan accept exactly that with --model-test %s\n", mt.Learned, file)
+		}
 		if !mt.Pass {
 			for _, w := range mt.Why {
 				fmt.Fprintf(stderr, "  %s\n", w)
@@ -530,6 +544,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			if modelTestF != "" && len(p.Notes) > 0 {
 				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Notes[0]) // the test it is taken on
 			}
+			if p.Learned != "" {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Learned)
+			}
 			for _, w := range p.Warnings {
 				fmt.Fprintf(stderr, "  WARNING: %s\n", w)
 			}
@@ -551,6 +568,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	}
 	fmt.Fprintf(stderr, "twin: unknown command %q (twin help)\n", cmd)
 	return exitUsage
+}
+
+// earlierTests reads a model test file: none without a file, or, with
+// absentOK, when it is not there yet.
+func earlierTests(file string, absentOK bool) ([]ModelTest, error) {
+	if file == "" {
+		return nil, nil
+	}
+	ts, err := readModelTests(file)
+	if absentOK && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return ts, err
 }
 
 func emit(w io.Writer, v any) {

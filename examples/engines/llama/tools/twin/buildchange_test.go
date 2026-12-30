@@ -21,7 +21,7 @@ func TestMakeRefusesFiguresOfAnotherLlama(t *testing.T) {
 		name, projected, build, says string
 	}{
 		{"projected with the old llama", "b1", "b2", "the scheduler projects with llama build b1; figures for build b2 (llama b2) cannot be made yet: move the scheduler's llama programs to it first"},
-		{"no projection build", "", "b1", "the Go plan names no llama build it projected with"},
+		{"no projection build", "", "b1", "run POST /api/projection for alpha (body {\"model\": \"alpha\"}; it loads nothing)"},
 		{"projected with the build's llama", "b2", "b2", ""},
 		{"a library release of the projected llama", "b1", "b1-lib1234567", ""},
 		// only a trailing "-lib<hex>" is a library release's suffix

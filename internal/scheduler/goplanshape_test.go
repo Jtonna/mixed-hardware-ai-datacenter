@@ -41,7 +41,7 @@ func TestGoPlanShape(t *testing.T) {
 					t.Errorf("placement[%d] is %s, want %s", i, n.ID, c.placed[i])
 				}
 				if n.Role != "" || n.Share != 0 {
-					t.Errorf("placement[%d] has role %q, share %v: the twin tool can read them now (goParts, goShares)", i, n.Role, n.Share)
+					t.Errorf("placement[%d] has role %q, share %v: the twin tool can read them now (goParts)", i, n.Role, n.Share)
 				}
 			}
 			if r.Memory.Nodes[0].ID != r.HostNode {
@@ -52,7 +52,7 @@ func TestGoPlanShape(t *testing.T) {
 }
 
 // TestGoPlanNamesItsSplit holds how the twin tool learns an automatic
-// placement's split before a load (autoWeights): the plan names a projection
+// placement's split before a load (planRun): the plan names a projection
 // run by its time, GET /api/needs lists that run with its command line, and
 // the load then launches with that --tensor-split, the host's weight first.
 func TestGoPlanNamesItsSplit(t *testing.T) {

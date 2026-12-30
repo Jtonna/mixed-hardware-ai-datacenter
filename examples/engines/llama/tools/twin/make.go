@@ -62,6 +62,10 @@ type MakeIn struct {
 	TimeoutS int64 // --ready-timeout (0: none)
 	NLayer   int64 // --n-layer (-1: none)
 	HostRAM  int64 // --host-ram (0: none)
+	// KeepSplit: a group twin of an automatic placement keeps the weights
+	// Weights, its own, in place of Go's split now.
+	KeepSplit bool
+	Weights   []int64
 	// Digests are Build's platform digests (GET /api/engines): the
 	// figures are recorded as copied on them (figures.go).
 	Digests map[string]string
@@ -96,7 +100,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	g, single, err := placeKind(p, plan, in.Nodes, in.Runs)
+	g, single, err := placeKind(p, plan, in.Nodes, in.Runs, in.Weights)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -468,7 +472,7 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	if err != nil {
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)
 	}
-	if err := projectedOn(plan, in.Build); err != nil { // figures.go
+	if err := projectedOn(name, plan, in.Build); err != nil { // figures.go
 		return madeTwin{}, err
 	}
 	if in.Nodes, in.Runs, err = groupFacts(ctx, c, p, plan); err != nil {

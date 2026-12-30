@@ -60,7 +60,7 @@ func comparePlans(name string, prof, gp, tp, twinOpts map[string]any, hostRAM in
 		f := fmt.Sprintf("placement[%d].", i)
 		check(f+"id", str(g["id"]), str(t["id"]))
 		check(f+"role", goRole(gp, g), str(t["role"]))
-		gs := goShare(prof, g, i, len(gn))
+		gs := goShare(prof, i, len(gn))
 		ts, _ := fnum(t["share"])
 		if len(weights) > 0 {
 			ts = 0
@@ -100,7 +100,7 @@ func comparePlans(name string, prof, gp, tp, twinOpts map[string]any, hostRAM in
 				dev, ram = dev+d, ram+m
 			}
 		}
-		check("need on "+id+" (device MiB)", g, dev)
+		check(needField(id), g, dev)
 		var want int64
 		if id == str(gp["host_node"]) {
 			want = hostRAM
@@ -142,9 +142,6 @@ func checkPin(pc *PlanCompare, check func(string, any, any), tp map[string]any) 
 // Go's the host is host_node and every other node an RPC worker, "helper"
 // as a script plan calls it.
 func goRole(gp, g map[string]any) string {
-	if r, ok := g["role"]; ok {
-		return str(r)
-	}
 	if id := str(g["id"]); id != "" && id == str(gp["host_node"]) {
 		return "host"
 	}
@@ -155,10 +152,7 @@ func goRole(gp, g map[string]any) string {
 // prof, which its plan does not say either: all of the model on one node,
 // else its tensor_split weight over their sum. -1, no share at all, when
 // the profile has no weight for each node.
-func goShare(prof, g map[string]any, i, n int) float64 {
-	if s, ok := fnum(g["share"]); ok {
-		return s
-	}
+func goShare(prof map[string]any, i, n int) float64 {
 	if n == 1 {
 		return 1
 	}
@@ -227,14 +221,14 @@ type PlanOut struct {
 // kind script and P--llama holds the old body) it compares P--llama's Go
 // plan with P's: the drift check, since Go's figures may move on (a higher
 // learned need, a settings change) while the twin's stay as made.
-func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
-	return comparedPlans(ctx, c, names, false)
+func Plans(ctx context.Context, c *Client, names []string, tests []ModelTest) (*PlanOut, error) {
+	return comparedPlans(ctx, c, names, false, tests)
 }
 
 // comparedPlans is Plans, and with launch it also compares the planned
 // command line and environment of each one-node twin (launch.go) and each
 // group twin (group.go) with Go's.
-func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) (*PlanOut, error) {
+func comparedPlans(ctx context.Context, c *Client, names []string, launch bool, tests []ModelTest) (*PlanOut, error) {
 	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
@@ -273,6 +267,13 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 			pc.Differences = append(pc.Differences, PlanDiff{"the host RAM Go wants", ramErr.Error(), "not compared"})
 		}
 		pc.Go, pc.Twin = goName, twinName
+		if l := learnedOf(tests, n+TwinSuffix, ex.Profiles[twinName]); l != nil && !group { // a group twin reads no load log
+			l.accept(&pc)
+		}
+		pc.Compared++
+		if settings["margin_refuses"] == true {
+			pc.Differences = append(pc.Differences, PlanDiff{"margin_refuses", "on: Go keeps a margin above will_take_mib", "a script keeps none"})
+		}
 		// the twin's CL table against the settings now (cldrift.go)
 		pc.Compared++
 		pc.Differences = append(pc.Differences, clPlanDiffs(ex.Profiles[twinName], settings, cfg.EngineSettings)...)

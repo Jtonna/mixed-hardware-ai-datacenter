@@ -252,7 +252,7 @@ func makeGroup(t *testing.T, url, names string, more ...string) MakeOut {
 
 func planned(t *testing.T, url, name string) PlanCompare {
 	t.Helper()
-	po, err := comparedPlans(t.Context(), &Client{Base: url}, []string{name}, true)
+	po, err := comparedPlans(t.Context(), &Client{Base: url}, []string{name}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

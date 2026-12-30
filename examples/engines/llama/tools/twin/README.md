@@ -146,6 +146,9 @@ a host with its own GPU stays the named one.
 - How the layers are split is not compared after `make`: "plan parity not
   required (owner's rule)". The weights are Go's split when the twin was
   made, and the model's one live test per host platform is their proof.
+  `test` and `swap` keep the twin's own weights when Go would split
+  otherwise now, and still want equal needs. `make --refresh` writes Go's
+  weights now together with the needs Go states for them.
 - `twin plan` compares part by part: the worker count, and for each part
   its platform, shared memory and need. The host is compared by
   name when the twin names it, by kind otherwise. The ids of the group's
@@ -191,7 +194,10 @@ it the way Go does:
   but not in the memory rows;
 - a host RAM figure that no route gives whole, without `--host-ram`;
 - `margin_refuses` on: Go then keeps a margin above `will_take_mib`, and a
-  script does not;
+  script does not (`plan`, `test` and `swap` refuse it too);
+- a Go plan without a projection. The refusal names the call that makes
+  one, which loads nothing: `POST /api/projection` with
+  `{"model": "<profile>"}`;
 - a generated profile;
 - a Go plan that is not `start`, that evicts, or that is not hosted on the
   first of its nodes (for forced nodes: all of them, in order);
@@ -273,14 +279,16 @@ The order (releases.md, "llama build change"):
    `switch.sh`);
 3. `make --refresh --profiles ... --build B2`, a dry run, then
    `--apply`: for each twin, swapped (P, from P--llama's plan) or not
-   (P--script, from P's), it rewrites only the figures, `figures_build`,
-   `figures_digests` and the pin, in one configuration import. It refuses
+   (P--script, from P's), it rewrites only the figures (a group twin's
+   weights with them), `figures_build`, `figures_digests` and the pin, in
+   one configuration import. It refuses
    when anything else would change (the script and its CL table, the
    model, the arguments): unswap, remove the twin, `make`, prove and swap
    again;
 4. `plan --figures` exits 0 (it exits 1 and names every twin whose
    recorded build is not the build it would launch: its pin, else
-   `--build`, else the active one);
+   `--build`, else the active one). Before the swap a twin's name is
+   P--script: `--figures --profiles P` says so and exits 1;
 5. then B2 may become active, and B1 be removed once nothing pins it.
 
 Between 2 and 3 every twin still pinned to B1 loads on B1 with B1's
@@ -347,7 +355,7 @@ build `P--script` pins:
 6. In the scheduler's event history (`GET /api/history`) the load must
    have finished `ready` on the nodes of the plan and have been unloaded
    by this test, ending normally, with no warning or error event for that
-   instance. A scheduler that keeps no history is refused before the load.
+   instance, but for one ("A learned need", below). A scheduler that keeps no history is refused before the load.
 7. The twin, the build's programs and library, and the model file must not
    have changed during the test.
 
@@ -366,6 +374,7 @@ prints it, and it only checks what step 4 says.
 | `twin_sha256` | the twin's body |
 | `nodes`, `instance` | where the plan put it, and the instance loaded |
 | `answer` | `content`, `finish_reason`, `completion_tokens`, `decode_tok_per_s` |
+| `learned` | only when the load taught the twin a higher need: `node`, `build`, `logged_mib`, `projected_mib`, `replaced_mib`, `delta_mib` and the `event` |
 | `pass`, `why` | the verdict, and every reason it did not pass |
 
 `swap --model-test F` uses the newest line of a profile's model file,
@@ -384,6 +393,35 @@ then.
   model instead: it covers the others without a warning.
 - For a group twin the platform is the host's.
 
+### A learned need
+
+After a load, the script compares the buffers in the load log with the
+projected ones. When they differ by more than the tolerance it plans its
+next loads with the logged figure, as Go does for a `kind: llama` profile,
+and the scheduler records a `learnedNeed` warning. The built-in profile
+has not loaded, so it keeps the projection, and from then on the twin
+needs more than Go. For a `single.star` twin that is a note:
+
+- `test` passes when the warning is this event of its own load, on the
+  node of the load, and the logged figure is the HIGHER one. A lower one
+  fails the test, and so does any other warning.
+- `plan --model-test F` and `swap --model-test F` accept a twin that needs
+  more than Go on that node by exactly `delta_mib`: the logged figure less
+  the twin's `buffers_device_mib`, which is what the logged figure takes
+  the place of. One MiB more or less is a difference.
+- `delta_mib` is not the difference the event prints. The event compares
+  with `buffers_mib`, the projection's parts each rounded up;
+  `buffers_device_mib` is llama.cpp's own sum, which may be lower. Example:
+  5194 logged, 5029 projected (+165), 5027 replaced: the need rises by
+  167, from 6436 to 6603.
+- It counts for the twin that was tested only, and while the twin runs the
+  same llama programs (by digest): the scheduler keeps the learned figure
+  as long, so a later test of that twin gives no warning. Keep the file.
+  The line of an older tool that failed on this event is read too.
+
+`swap` prints the figures per profile. A group twin reads no load log, so
+it has no such need.
+
 ### What is checked without a load
 
 `test` checks its own profile, and `swap --model-test` checks every
@@ -394,7 +432,7 @@ profile of the call, tested or not. No flag skips a check, and
   force, every option, and Go's figures (a figure that moved: run
   `make --refresh`).
 - **The library** of the pinned build is the tool's.
-- **The plans are equal**, as in `twin plan`.
+- **The plans are equal**, as in `twin plan`, but for a learned need.
 - **The launch is equal**: the command line and environment in the twin's
   plan against those Go launches for the same profile. Nothing may differ.
   Context size and thinking switch are in both, because each twin is
@@ -602,12 +640,13 @@ the model with the most nodes. A split whose host has at most half of the
 layers needs `--n-layer P=<GGUF block_count>` at `make`.
 
 ```sh
+# refused for want of a projection: POST /api/projection {"model": "<profile>"}, then again
 twin make --profiles $P --build $B > make-dry.json            # look at it
 twin make --profiles $P --build $B --apply > make.json
 twin test alpha --file tests.jsonl --apply                    # one profile per model file and platform; must exit 0
 twin swap --profiles $P --model-test tests.jsonl              # dry run: every check, every profile
 twin swap --profiles $P --model-test tests.jsonl --apply
-twin plan --profiles $P                                       # the drift check
+twin plan --profiles $P --model-test tests.jsonl              # the drift check
 twin unswap --profiles $p --apply                             # the way back
 ```
 

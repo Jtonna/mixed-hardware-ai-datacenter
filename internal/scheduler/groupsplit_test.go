@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,7 +34,7 @@ func groupHarness(t *testing.T) (*harness, *scriptView) {
 	pc.Devices = []script.Device{{Kind: "cuda", Name: "CUDA0", TotalMiB: 8000, FreeMiB: 7000}}
 	sv.facts["d"] = pc
 	for i, id := range []string{"z1", "z2", "z3", "z4"} {
-		h.view.set(ps5(id, 11+i, 13000))
+		h.view.set(sharedMemNode(id, 11+i, 13000))
 		sv.facts[core.NodeID(id)] = EngineNodeFacts{Name: id, Platform: groupZone, Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 13000}
 	}
 
@@ -232,4 +233,10 @@ func TestGroupSplit_TooFewWithRoom(t *testing.T) {
 		t.Fatalf("%q, want the shortage named", e.Message)
 	}
 	wantWorkers(t, h)
+}
+
+// sharedMemNode is a node of the group whose device memory is system RAM.
+func sharedMemNode(id string, n, free int) core.Node {
+	return core.Node{ID: core.NodeID(id), Hostname: id, Online: true, Addr: fmt.Sprintf("192.0.2.%d:50052", n),
+		TotalMiB: 16000, FreeMiB: free, Priority: 1, HeadroomMiB: 1000, SharedMemory: true, LinkMBs: 11, Settle: 3 * time.Second}
 }

@@ -51,6 +51,10 @@
 # Which nodes: pick_nodes in the library. A held node is named only when too
 # few are free: the scheduler evicts an idle model and waits for a busy one,
 # as for an automatic placement. A node without room is never used.
+# A node still settling after a stop counts as free: fleet.nodes() does not
+# say that it settles. When one is picked, the load waits for it, and the
+# scheduler checks the plan on its settled figures before it starts. A node
+# settling after a projection pass is not listed, so it is never picked.
 load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "fleet_wait", "hosted_args", "hosted_roles", "learned_need",
      "load_timeout_s", "measure_key", "model_bytes", "pick_nodes", "remote_shares")
 

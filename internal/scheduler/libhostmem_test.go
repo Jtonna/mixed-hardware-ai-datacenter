@@ -9,6 +9,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // The llama library's host_memory_term (the measure store's, R5) against
@@ -43,7 +44,7 @@ func TestLibraryHostMemoryTermMatchesGo(t *testing.T) {
 		cl := starDict(map[string]any{"ctx_checkpoints": d.CtxCheckpoints, "cache_ram_mib": d.CacheRAMMiB,
 			"node_host_cache_ram_mib": d.NodeHostCacheRAMMiB, "count_host_memory": d.CountHostMemory})
 		ck := starDict(map[string]any{"family": "recurrent", "cell_mib": float64(cell) / (1 << 20)})
-		v, err := starlark.Call(th, g["host_memory_term"], starlark.Tuple{prof, cl, ck, starDict(map[string]any{}), starlark.Bool(host == core.HostNode)}, nil)
+		v, err := llamalib.CallStar(th, g, "host_memory_term", starlark.Tuple{prof, cl, ck, starDict(map[string]any{}), starlark.Bool(host == core.HostNode)})
 		if err != nil {
 			t.Fatal(err)
 		}

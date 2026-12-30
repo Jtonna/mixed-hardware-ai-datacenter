@@ -12,6 +12,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkjson"
 	"go.starlark.net/starlarkstruct"
@@ -79,7 +80,7 @@ func (l r5Lib) call(t *testing.T, out any, name string, args ...any) {
 		}
 		sargs = append(sargs, v)
 	}
-	v, err := starlark.Call(l.th, l.g[name], sargs, nil)
+	v, err := llamalib.CallStar(l.th, l.g, name, sargs)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}

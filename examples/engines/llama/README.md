@@ -686,6 +686,19 @@ Each step is compared with the Go code: the tool's arguments over every
 hosted run of the scheduler's tests, the shares and the needs over every
 reservation there, and the result with the plan check's memory rows.
 
+## The saved answers
+
+What the scheduler's own llama code answers for this library's functions and
+plans is saved as test data, so that it stays checked without that code:
+`internal/testutil/llamalib/testdata/answers-*.json.gz` (each distinct call
+of the comparison tests) and `testdata/saved_plans.json.gz` (one in seven of
+the compared plans). After a wanted change of an answer, or for new cases,
+write them again; nothing is written unless every comparison passes:
+
+```sh
+go test ./examples/engines/llama ./internal/scheduler ./internal/fitparams -args -update-library-answers
+```
+
 ## What the library does not do
 
 The library does not choose nodes. It takes the placement as data.

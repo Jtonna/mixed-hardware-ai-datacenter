@@ -14,6 +14,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // envProfiles names a configuration export (GET /api/config/export) whose
@@ -352,15 +353,11 @@ func loadLib(t *testing.T) (starlark.StringDict, *starlark.Thread) {
 // call calls a library function with Go arguments and returns its result as Go values.
 func call(t *testing.T, g starlark.StringDict, th *starlark.Thread, name string, args ...any) any {
 	t.Helper()
-	fn, ok := g[name]
-	if !ok {
-		t.Fatalf("library has no %s", name)
-	}
 	sargs := make(starlark.Tuple, len(args))
 	for i, a := range args {
 		sargs[i] = toStar(a)
 	}
-	v, err := starlark.Call(th, fn, sargs, nil)
+	v, err := llamalib.CallStar(th, g, name, sargs)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}

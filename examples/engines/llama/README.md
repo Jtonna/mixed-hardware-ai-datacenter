@@ -152,8 +152,11 @@ profiles:
   Potluck's defaults. A value of the wrong type (a string for a number, say)
   is refused, naming the key, and so is a value the Go settings refuse: a
   negative `node_host_cache_ram_mib`, `ctx_checkpoints`,
-  `checkpoint_near_min_step` or `ctx_checkpoints_device` (0 is allowed for
-  each). Other keys under `engine_settings.llama` are
+  `checkpoint_near_min_step`, `ctx_checkpoints_device`,
+  `fill_reserve_kib_per_token`, `device_overhead_mib` or `host_overhead_mib`
+  (0 is allowed for each), a `fill_reserve_kib_per_token` above 1024, or a
+  `host_overhead_mib` above 16384. That holds for every script whose `CL`
+  table has the key. Other keys under `engine_settings.llama` are
   left for other scripts.
 - **`ready_timeout_s`.** Optional. Left out, the twin's timeout is the Go
   path's for its node: `load_timeout_s`, 120 s plus twice the model's
@@ -215,8 +218,42 @@ to start it with the new script and settings.
   --refresh` makes each twin's figures again and moves its pin, then
   `twin plan --figures` must pass ([releases](../../../docs/releases.md),
   "llama build change"; `tools/twin` README). Twins on the old pin keep
-  loading on the old build meanwhile.
+  loading on the old build meanwhile. `twin figures` measures the new
+  figures without a Go plan, so without that order
+  ([below](#measuring-a-profiles-figures-twin-figures)).
+- **And for one set of inputs.** `figures_for`, when the options have it, is
+  a hash of what else the figures depend on:
+  - the model's name and size, `ctx`, `parallel`, `kv_quant`, `flash_attn`,
+    the platforms, the weights and `n_layer`, and whether the host's device
+    memory is system memory;
+  - the extra arguments, and the size of every file of the models folder that
+    they name (a draft model, a projector, an adapter). There is no list of
+    options: any value that is such a file counts, also an alias that merely
+    equals a file's name (a needless but safe refusal once that file changes
+    its size). At most 256 file lookups are made for a profile. One that has
+    `figures_for` and needs more is refused, naming the cap, and so is a
+    `twin figures` run on it;
+  - what the cluster settings put into the figures: the fill reserve, the
+    device checkpoints, `device_overhead_mib`, `host_no_mmap`, the device
+    order, and on a shared-memory host `host_overhead_mib` and, for a split,
+    the counted host memory. For one node the counted host memory is left
+    out, because `single.star` adds it when it plans.
 
+  `figures_for()` in the library refuses a load when one of them changed,
+  naming the way out ("run twin figures <profile> --apply"). `twin figures`
+  writes the option; without it nothing is checked. The hash does not look
+  into the model: for one without context checkpoints a change of
+  `ctx_checkpoints_device` (or, in a split, of the counted host memory)
+  refuses the load too, though the figures would be the same; a new `twin
+  figures` run settles it.
+
+  A script sees a cluster setting in its own `CL` table and in
+  `engine_settings.llama`, not in the scheduler's `defaults`. A change there
+  alone does not refuse a load, and only `twin plan` finds it, only for a
+  twin that still has its original. Running `twin figures` again does not
+  help: it measures with the profile's own table, so with the old value. Put
+  the new value in `engine_settings.llama` too (for `split.star`, which does
+  not read that: in its `CL` table), then run `twin figures`.
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node
 placement is the Go host launch: the same program, argv and environment
@@ -659,6 +696,107 @@ Go's projection rows and self-check marks do for a new build. The twin's
 `device_mib` and buffers are the old build's (and its mark's): run `twin
 plan` after the build change and make the twin again when it reports a
 drift.
+
+## Measuring a load's memory: `probe_needs`
+
+`probe_needs(eng, fleet, prof, cl, pl, terms = {}, n_layer = 0)` gives each
+node of `pl` (one or more, hosted on the first) the need the scheduler's
+projection pass gives it, without that pass. It runs `llama-fit-params` as a
+[probe with helpers](../../../docs/script-profiles.md#probes-with-helpers-asynchronous-probes)
+against one `rpc-server` per node and launches nothing itself. It returns
+`None` while the probe runs, then `(needs, shares)` in placement order:
+`needs[i]["total_mib"]` is the node's device need, `shares[i]` what it is
+made of. `profiles/figures.star` uses it (next section).
+
+- The engine package must hold `llama-fit-params` as a tool
+  (`--fit-params` when packing), of a build with the JSON output.
+- `cl` also needs `device_overhead_mib`, `host_overhead_mib` and
+  `margin_measured_mib`.
+- `terms` carries what only the scheduler knows today: measured runtime,
+  logged buffers, stored peaks, the counted host memory, checkpoints and the
+  dequant cell. One left out takes the scheduler's figure for "nothing
+  measured".
+- A profile the tool cannot project (a second model file, its own `--fit`
+  flags) is refused with the scheduler's own reason.
+
+Each step is compared with the Go code: the tool's arguments over every
+hosted run of the scheduler's tests, the shares and the needs over every
+reservation there, and the result with the plan check's memory rows.
+
+## Measuring a profile's figures: `twin figures`
+
+```sh
+twin figures <profile>                          # old and new figures side by side
+twin figures <profile> --build <B2> --apply     # measure on B2, write the figures and the pin
+```
+
+It measures `device_mib`, the buffers and the checkpoint options of a
+profile of `single.star`, `group-split.star` or `split.star`, with the llama
+build's own tools and without a `kind: llama` original.
+
+1. The tool writes a temporary profile, `<profile>--figures`: the same
+   options, the script `profiles/figures.star`, the pin on the build.
+2. It asks for one load of it. The script starts one `rpc-server` per part,
+   runs `gguf-facts` and `llama-fit-params`, and ends in `fail()` with the
+   figures as its message. **It never gives a plan, so it never loads a
+   model.** The request stays in the history as refused.
+3. The tool reads the figures from the plan check, removes the temporary
+   profile, and with `--apply` writes the options and the pin in the same
+   import. A profile changed in the meantime is not written over.
+
+What to know:
+
+- **The package needs both tools:** `--fit-params` and `--gguf-facts` when
+  packing ([releases](../../../docs/releases.md)). Its library must be the
+  tool's own.
+- **It takes free nodes only** and evicts nothing. While a node is taken it
+  waits and says why (`--wait`). At most two measurements of one profile,
+  and six in all, start in 10 minutes. `queue_timeout` must be longer than
+  `worker_start_timeout` + 195 s, as the default is.
+- **The tool names the nodes** (`figures_node_1` ... in the temporary
+  profile). For a group it takes any free ones, and refuses when the group's
+  nodes differ in device kind, or in size by more than 10 %.
+- **After a run that died** the temporary profile may be left. It can never
+  load a model. The next `twin figures` of any profile removes it, also when
+  another version of the tool left it: it is known by its name, `stage:
+  test` and the first line of its script. While a request for it is still
+  queued (at most `queue_timeout`), it stays: a run for the same profile
+  stops and says so, a run for another profile goes on and notes it. Run
+  the tool again when that request has ended. Until then `/v1/models` lists it,
+  and a client that names it gets a refusal; at worst that request starts
+  the measuring `rpc-server`s once more, on free nodes only.
+- **Not for a profile with a second model file.** `twin figures` cannot
+  measure one whose extra arguments load a draft model, a projector or an
+  adapter: the projection refuses those options. For such a profile the file
+  sizes in `figures_for` are only prepared.
+- **`ram_mib` is not touched.** The answer shows what the llama-server
+  process is projected to take (`host_process_mib`) beside what the options
+  state.
+- **A part takes `device_overhead_mib` (128)** for the driver's own memory,
+  where a figure copied from a Go plan has the measured one.
+- **A figure does not go down for the same load.** Where a part's old need is
+  higher than the measured one, and the build's programs and the inputs are
+  the same as far as the options record them, the higher one stays and the
+  output says "stays"; the buffers of a single node stay with it. After a
+  change of programs or inputs the measured need is written, and the output
+  says "goes DOWN by <n> MiB" with both values. To take the lower one all the
+  same, remove the old `device_mib` option first.
+
+The code is in `figures/`; `tools/twin` only reads the flags and prints.
+
+## The saved answers
+
+What the scheduler's own llama code answers for this library's functions and
+plans is saved as test data, so that it stays checked without that code:
+`internal/testutil/llamalib/testdata/answers-*.json.gz` (each distinct call
+of the comparison tests) and `testdata/saved_plans.json.gz` (one in seven of
+the compared plans). `answers-planner.json.gz` is fixed: no run writes it.
+For the others, after a wanted change of an answer, or for new cases,
+write them again; nothing is written unless every comparison passes:
+
+```sh
+go test ./examples/engines/llama ./internal/scheduler ./internal/fitparams -args -update-library-answers
+```
 
 ## What the library does not do
 

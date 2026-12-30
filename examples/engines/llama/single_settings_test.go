@@ -137,7 +137,7 @@ func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 	src := singleScript(t, nil)
 	ints := []int64{-1 << 31, -5, -1, 0, 1, 2, 32, 2048, 1 << 20}
 	keys, n, refused := 0, 0, 0
-	for _, e := range clDict(&config.Config{Defaults: config.DefaultDefaults()}) {
+	for _, e := range clDict(&config.Config{Defaults: config.DefaultDefaults()}).with("device_overhead_mib", 128).with("host_overhead_mib", 1024) {
 		if !strings.Contains(src, "\n    \""+e.k+"\": ") {
 			continue // clDict has keys single.star's CL does not take
 		}
@@ -174,8 +174,8 @@ func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 			}
 		}
 	}
-	if keys != 10 || refused < 6*3+2 {
-		t.Fatalf("%d keys, %d values tried, %d refused: want the 10 keys of CL, the 3 negative values of each of its 6 ints and fill_reserve_kib_per_token's 2 above 1024 refused", keys, n, refused)
+	if keys != 12 || refused < 8*3+2+1 {
+		t.Fatalf("%d keys, %d values tried, %d refused: want the 12 keys of CL, the 3 negative values of each of its 8 ints, fill_reserve_kib_per_token's 2 above 1024 and host_overhead_mib's 1 above 16384 refused", keys, n, refused)
 	}
 }
 

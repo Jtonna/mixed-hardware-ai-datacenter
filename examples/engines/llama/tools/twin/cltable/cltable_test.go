@@ -206,7 +206,7 @@ func TestDrift(t *testing.T) {
 		{"as made", made, s, nil},
 		{"the reserve changed since", made, with(s, "fill_reserve_kib_per_token", 0.0), []string{"fill_reserve_kib_per_token: changed since make"}},
 		{"worker_model_dir turned off", made, with(s, "worker_model_dir", false), []string{"worker_model_dir: changed since make"}},
-		{"a pre-fix twin (7 keys)", sevenKeys(t, made), s, []string{"cache_ram_mib: read by", "count_host_memory: read by", "fill_reserve_kib_per_token: read by"}},
+		{"a pre-fix twin (7 keys)", sevenKeys(t, made), s, []string{"cache_ram_mib: read by", "count_host_memory: read by", "device_overhead_mib: read by", "fill_reserve_kib_per_token: read by", "host_overhead_mib: read by"}},
 		{"a setting gone", made, without(s, "host_no_mmap"), []string{"host_no_mmap: not in the settings"}},
 		{"a type change", made, with(s, "host_no_mmap", 0.0), []string{"host_no_mmap: setting host_no_mmap is 0, not true or false"}},
 	} {
@@ -234,7 +234,8 @@ func TestDrift(t *testing.T) {
 func sevenKeys(t *testing.T, made string) string {
 	var kept []string
 	for _, l := range strings.Split(made, "\n") {
-		if strings.HasPrefix(l, `    "count_host_memory": `) || strings.HasPrefix(l, `    "fill_reserve_kib_per_token": `) || strings.HasPrefix(l, `    "cache_ram_mib": `) {
+		if strings.HasPrefix(l, `    "count_host_memory": `) || strings.HasPrefix(l, `    "fill_reserve_kib_per_token": `) || strings.HasPrefix(l, `    "cache_ram_mib": `) ||
+			strings.HasPrefix(l, `    "device_overhead_mib": `) || strings.HasPrefix(l, `    "host_overhead_mib": `) {
 			continue
 		}
 		kept = append(kept, l)
@@ -244,6 +245,26 @@ func sevenKeys(t *testing.T, made string) string {
 		t.Fatalf("not 7 keys: %v", tableOf(t, out))
 	}
 	return out
+}
+
+// SameBut lets only the named keys' values differ.
+func TestSameBut(t *testing.T) {
+	a := "load(\"@llama//llama.star\", \"x\")\n\nCL = {\n    \"m\": 1,\n    \"n\": 2,\n}\n\ndef plan(req, fleet):\n    pass\n"
+	for _, c := range []struct {
+		b    string
+		but  []string
+		want bool
+	}{
+		{a, nil, true},
+		{strings.Replace(a, "\"n\": 2", "\"n\": 3", 1), []string{"n"}, true},
+		{strings.Replace(a, "\"n\": 2", "\"n\": 3", 1), []string{"m"}, false},
+		{strings.Replace(a, "    \"n\": 2,\n", "", 1), []string{"n"}, false},
+		{strings.Replace(a, "pass", "return", 1), []string{"n"}, false},
+	} {
+		if got := SameBut(a, c.b, c.but); got != c.want {
+			t.Errorf("%q but %v: %v", c.b, c.but, got)
+		}
+	}
 }
 
 func with(s map[string]any, k string, v any) map[string]any {

@@ -6,6 +6,7 @@ import (
 	"go.starlark.net/starlark"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // The llama library's device checkpoint copies against devckpt.go (R7.5,
@@ -26,7 +27,7 @@ func TestLibraryDevCheckpointsMatchGo(t *testing.T) {
 				p := &core.Profile{Name: "p", Kind: core.KindLlama, Model: "m.gguf", Parallel: par, ExtraArgs: args}
 				prof := starDict(map[string]any{"extra_args": append([]string{}, args...), "parallel": par})
 				cl := starDict(map[string]any{"ctx_checkpoints_device": setting})
-				v, err := starlark.Call(th, g["dev_ckpt_copies"], starlark.Tuple{prof, cl}, nil)
+				v, err := llamalib.CallStar(th, g, "dev_ckpt_copies", starlark.Tuple{prof, cl})
 				if err != nil {
 					t.Fatal(err)
 				}

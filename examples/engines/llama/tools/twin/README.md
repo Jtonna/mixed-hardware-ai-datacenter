@@ -295,6 +295,18 @@ The order (releases.md, "llama build change"):
    P--script: `--figures --profiles P` says so and exits 1;
 5. then B2 may become active, and B1 be removed once nothing pins it.
 
+**Or measure them: `twin figures`.** `twin figures P --build B2` measures
+one profile's figures on B2 with B2's own tools, and with `--apply` writes
+them, `figures_for` and the pin. It needs no `kind: llama` original, no Go
+plan and none of the order above ([how it works](../../README.md#measuring-a-profiles-figures-twin-figures)).
+It exits 0 with the figures as JSON, and 1 with the reason; the profile is
+then as it was.
+
+- A profile whose script is from before `figures_for` gets its figures
+  without that option (it would refuse an unknown one), and a note.
+- `make --refresh` refuses such a twin, as after every change of the
+  scripts: "the script would change too". `twin figures` works on it.
+
 Between 2 and 3 every twin still pinned to B1 loads on B1 with B1's
 figures (the record matches what it launches), as long as B1 stays in the
 store, and the store refuses to remove a pinned build. A twin re-pinned by
@@ -754,6 +766,10 @@ profile, and Go's rendered command line against the scheduler's host
 launch through the agent's launch code. `cleanup_test.go` and
 `interrupt_unix_test.go` cover every way out of a test after its load
 request, and `platform_test.go` the platform.
+
+`measure_test.go` covers `figures` over the API's routes. The run itself
+is tested in `../../figures`, and against a real scheduler with simulated
+nodes in `internal/e2e/script_figures_test.go`.
 
 `group_test.go` covers the group twins on a fake fleet whose plans the
 twin's own script gives: what each placement becomes, every refusal, every

@@ -2,7 +2,9 @@ package llama_test
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,7 +77,7 @@ func TestLoggedByNodeMatchesGo(t *testing.T) {
 			}
 			// a split: the host n1 and, for each endpoint the log names, a worker
 			nodes := []any{map[string]any{"node": "n1", "endpoint": ""}}
-			for key := range hostParts {
+			for _, key := range slices.Sorted(maps.Keys(hostParts)) {
 				if key != "n1" {
 					nodes = append(nodes, map[string]any{"node": "w-" + key, "endpoint": key})
 				}

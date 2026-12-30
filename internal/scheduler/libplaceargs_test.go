@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // The llama library's placement arguments against the Go request (R7.2):
@@ -109,7 +110,7 @@ func (h *harness) libDicts(p *core.Profile) (prof, cl *starlark.Dict) {
 // libPlaceRequest is place_args for p read as fleet.place(need, **args).
 func libPlaceRequest(t *testing.T, g starlark.StringDict, th *starlark.Thread, prof, cl *starlark.Dict, need int) script.PlaceRequest {
 	t.Helper()
-	v, err := starlark.Call(th, g["place_args"], starlark.Tuple{prof, cl}, nil)
+	v, err := llamalib.CallStar(th, g, "place_args", starlark.Tuple{prof, cl})
 	if err != nil {
 		t.Fatalf("place_args: %v", err)
 	}
@@ -166,7 +167,7 @@ func TestLibraryPlaceArgsMatchGo(t *testing.T) {
 					p.Ctx, p.Parallel = sh.ctx, sh.parallel
 					what := fmt.Sprintf("%s kib %d %s ctx %d parallel %d", v.name, kib, p.Name, sh.ctx, sh.parallel)
 					prof, cl := h.libDicts(p)
-					fv, err := starlark.Call(th, g["fill_reserve_mib"], starlark.Tuple{prof, cl}, nil)
+					fv, err := llamalib.CallStar(th, g, "fill_reserve_mib", starlark.Tuple{prof, cl})
 					if err != nil {
 						t.Fatal(err)
 					}

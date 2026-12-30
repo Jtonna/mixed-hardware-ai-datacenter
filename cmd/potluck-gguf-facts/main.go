@@ -6,10 +6,11 @@
 //
 //	gguf-facts --model {file:<rel>} [--kv-quant q8_0] [--ctx-per-slot 8192]
 //
-// The figures come from the same code the Go path uses (scheduler
-// ConfigNeeds: DequantCellBytes, CheckpointOf, LazyInputMiB), so a script
-// that charges with them charges what the Go path would. It runs in the
-// probe sandbox: header reads take a few MiB.
+// The figures come from the same code the Go path uses (gguf
+// DequantCellBytes and LazyInputMiB, estimate Checkpoint; the scheduler's
+// ConfigNeeds only keeps them per file version), so a script that charges
+// with them charges what the Go path would. It runs in the probe sandbox:
+// header reads take a few MiB.
 //
 // Its input is bounded before the figures are read: maxHeaderBytes over the
 // headers of all shards, maxTensors per file, regular files only. It reads
@@ -28,10 +29,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // Schema is the output's schema string.
@@ -148,17 +148,24 @@ func read(abs, kvQuant string, ctxPerSlot int, budget int64) (Facts, error) {
 	if f.FileBytes, err = checkFiles(abs, budget); err != nil {
 		return Facts{}, err
 	}
-	needs := &scheduler.ConfigNeeds{Cfg: &config.Config{ModelsDir: filepath.Dir(abs)}}
-	p := &core.Profile{Kind: core.KindLlama, Model: filepath.Base(abs), KVQuant: kvQuant, Ctx: ctxPerSlot}
-	if f.DequantCellBytes, err = needs.DequantCellBytes(p); err != nil {
-		return Facts{}, err
-	}
-	ck, err := needs.CheckpointOf(p)
+	// the rule every profile's model path follows
+	path, err := modelpath.Join(filepath.Dir(abs), filepath.Base(abs))
 	if err != nil {
 		return Facts{}, err
 	}
+	m, err := gguf.ReadMeta(path)
+	if err != nil {
+		return Facts{}, err
+	}
+	if f.DequantCellBytes, err = gguf.DequantCellBytes(m); err != nil {
+		return Facts{}, err
+	}
+	if kvQuant == "" {
+		kvQuant = "f16"
+	}
+	ck := estimate.Checkpoint(m, kvQuant, ctxPerSlot)
 	f.Checkpoint = Checkpoint{Family: string(ck.Family), CellBytes: ck.CellBytes, Estimate: ck.Estimate, Unknown: ck.Unknown}
-	if f.LazyInputMiB, err = needs.LazyInputMiB(p); err != nil {
+	if f.LazyInputMiB, err = gguf.LazyInputMiB(path); err != nil {
 		return Facts{}, err
 	}
 	return f, nil

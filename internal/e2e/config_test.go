@@ -8,13 +8,13 @@ import (
 // A configuration change through REST takes effect in the running binary
 // without a restart, and is audited with the source the server decided.
 func TestLiveConfigChangeWithoutRestart(t *testing.T) {
-	c := withPS5(t, nil)
+	c := withCommands(t, nil)
 	st := c.jsonGet("/api/config")
 	if st["configured"] != true || st["revision"] != float64(1) {
 		t.Fatalf("imported seed should be revision 1: %v", st["revision"])
 	}
-	// A new profile that reuses an existing model file.
-	code, b, _ := c.do("POST", "/api/config/profiles", `{"id":"fresh","model":"tiny.gguf","ctx":1024,"needs_mib":500,"allow_tiers":[1]}`)
+	// A new profile.
+	code, b, _ := c.do("POST", "/api/config/profiles", `{"id":"fresh",`+commandJSON(t, 1024, 500)+`}`)
 	if code != 201 {
 		t.Fatalf("create: %d %s", code, b)
 	}
@@ -30,7 +30,7 @@ func TestLiveConfigChangeWithoutRestart(t *testing.T) {
 		t.Fatalf("status revision: %v", status["config_revision"])
 	}
 	// The loaded instance is flagged stale once its profile changes, and keeps serving.
-	if code, b, _ = c.do("PUT", "/api/config/profiles/fresh", `{"model":"tiny.gguf","ctx":2048,"needs_mib":500,"allow_tiers":[1]}`); code != 200 {
+	if code, b, _ = c.do("PUT", "/api/config/profiles/fresh", `{`+commandJSON(t, 2048, 500)+`}`); code != 200 {
 		t.Fatalf("update: %d %s", code, b)
 	}
 	stale := false

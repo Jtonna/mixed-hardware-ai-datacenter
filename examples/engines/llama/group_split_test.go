@@ -229,6 +229,28 @@ func TestGroupSplitPicks(t *testing.T) {
 	}
 }
 
+// pick_nodes for another script: several platforms, of which the build runs
+// on some, and no host to leave out.
+func TestPickNodesOnlyWhereTheBuildRuns(t *testing.T) {
+	const src = `load("@llama//llama.star", "pick_nodes")
+
+def plan(req, fleet):
+    e = engine("llama")
+    needs = [mem(device_mib = 5000)]
+    n = pick_nodes(fleet, e, needs, ["linux-arm64-vulkan", "linux-x86_64-vulkan"])[0]
+    return plan([role(n, e, program = "llama-server", name = "host", needs = needs[0], serves = True)], api = "chat")
+`
+	_, facts := groupFleet(3, false)
+	facts[1].Platform = "linux-arm64-vulkan"
+	pl, err := script.Run(t.Context(), src, groupRequest(nil), &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := planNodes(pl); !slices.Equal(got, []string{"zone-2"}) {
+		t.Errorf("picked %v, want zone-2: the build has no programs for zone-1", got)
+	}
+}
+
 // Too few nodes: fleet.wait when the scheduler has it, else a refusal.
 func TestPickNodesWaitsWhereItCan(t *testing.T) {
 	g, th := loadLib(t)

@@ -160,7 +160,7 @@ An active node that gets no load says why in `unplaced` (in `/api/nodes`, in `ag
 
 A load that fails with `model_file_slow` (the agent's launch refusal, agent contract 6.2): the node's model share did not answer an open of the file within 20 s ("model file slow to open"), or the agent had no time left to check it ("model file not checked": the request waited for a device read or another launch, not for the share). It is not a missing file (that is `model_not_found`) and the node is not quarantined. Check the share on that node (the mount, the `potluck-share` container, the server); the next load opens the file again. While the share stays stuck, at most 3 opens per file hang on the node, and with all 3 stuck further launches of that file are refused at once until one of them answers. If the share is back but launches still say "earlier opens of it have not answered", all 3 are stuck in the kernel: restart the agent.
 
-A refused agent logs `agent registration refused` with the reason: `agent_too_old`, `potluck_too_old`, `unsupported_hardware`, `duplicate_id`, `foreign_process`, `removed` or `release_unavailable` (agent contract 4.2).
+A refused agent logs `agent registration refused` with the reason: `agent_too_old`, `potluck_too_old`, `unsupported_hardware`, `duplicate_id`, `foreign_process`, `removed` or `release_unavailable` (agent contract 4.2). Potluck logs the same refusal with the node's id and the reason. The refused machine's address is only in Potluck's printed log (`docker logs potluck 2>&1 | grep 'agent registration refused'`, field `addr`), not in the log store. For `duplicate_id` the node that holds the id is in `GET /api/status` with its address.
 
 ### Pause, force unload, remove
 
@@ -788,7 +788,16 @@ The scheduler's own `llama-server` output (`source:=host`) carries `instance_id`
 
 **Journal and agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges (the last query below), not `instance_key` on journal lines.
 
-**What log records leave out.** Request records have no `client`: it can be the body's OpenAI `user` field, and some clients put an end-user id or e-mail address there. It is in the request log only (see "Request log"); look a request up there by its `request_id`. Potluck's and the agents' own lines about nodes and launches, printed or in the store, and the event records name a node by its id and a launch by its id and outcome, with no launch command line and no node address: an address inside an error text is written `[address]`, and the text after "could not start" is left out. The commands are in `GET /running` and the launch's state, the nodes' addresses in `GET /api/status`, a failed start's text in the answer to the request and in `GET /api/history`. The output of the programs themselves (`source:=host`, `source:=launch`) is passed on as they print it, and may name both.
+**What log records leave out.** Request records have no `client`: it can be the body's OpenAI `user` field, and some clients put an end-user id or e-mail address there. It is in the request log only (see "Request log"); look a request up there by its `request_id`. `requested` is the model name or alias as sent when the configuration knows it; for any other text it is `unknown`, with the text's length in `requested_len`.
+
+Potluck's own lines (`source:=scheduler`), the agents' own lines (`source:=agent`, also those pushed by agents of earlier releases) and the event records name a node by its id and a launch by its id and outcome. They are filtered on their way to the store: an IPv4 address, or an IPv6 address with a port, is written `[address]`, and a launch's command line is left out, also where an error quotes it. Where to read the rest:
+
+- Commands: `GET /running` and the launch's state.
+- Node addresses: `GET /api/status`.
+- The text of a failed start: the answer to the request, and `GET /api/history`.
+- A deprecated alias's caller, and the address of a refused engine import or registration: the printed log (`docker logs potluck`), which has the lines before the filter. Its lines about nodes and launches leave addresses and commands out as well, except for a refused registration.
+
+The output of the programs themselves (`source:=host`, `source:=launch`), the last output lines quoted by "load failed", and the machine's journal (`source:=journal`) are passed on as they were written, so they may name arguments and addresses (no addresses in "load failed").
 
 ```sh
 Q() { curl -s "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "limit=${2:-200}"; }

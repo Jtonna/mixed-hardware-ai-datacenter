@@ -16,11 +16,16 @@ func TestHideDetail(t *testing.T) {
 		"start_failed: could not start: run --name x: exit 1":    "start_failed: could not start (the text is in the launch's state)",
 		"nodes [02:00:00:00:00:01 02:00:00:00:00:02] of 1.12.3.": "nodes [02:00:00:00:00:01 02:00:00:00:00:02] of 1.12.3.",
 		"[02:00:00:00:00:01]":                                    "[02:00:00:00:00:01]",
+		"systemd-run --unit=x -- /p --tag y: exit status 1: no":  "systemd-run (the command is left out)",
 		"nothing to hide":                                        "nothing to hide",
 		"":                                                       "",
 	} {
-		if got := HideDetail(in); got != want {
+		got := HideDetail(in)
+		if got != want {
 			t.Errorf("HideDetail(%q) = %q, want %q", in, got, want)
+		}
+		if again := HideDetail(got); again != got {
+			t.Errorf("filtered twice: %q, want %q", again, got)
 		}
 	}
 }
@@ -40,6 +45,21 @@ func TestHideHandler(t *testing.T) {
 	for _, s := range []string{"n=7", "node=02:00:00:00:00:01", "g.x=", "w.y="} {
 		if !strings.Contains(out, s) {
 			t.Errorf("%q is missing:\n%s", s, out)
+		}
+	}
+}
+
+func TestHideLine(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"_msg":"registered","n":1796918533000001}`:                                                  `{"_msg":"registered","n":1796918533000001}`,
+		`{"_msg":"launch started launch_id=ln-1 port=5 command=\"/p --tag y\"","n":1796918533000001}`: `{"_msg":"launch started launch_id=ln-1 port=5","n":1796918533000001}`,
+		`{"_msg":"launch started launch_id=ln-1 role=worker command=/p"}`:                             `{"_msg":"launch started launch_id=ln-1 role=worker"}`,
+		`{"_msg":"launch start failed err=\"systemd-run --unit=x -- /p --tag y\"","level":"error"}`:   `{"_msg":"launch start failed err=\"systemd-run (the command is left out)","level":"error"}`,
+		`{"_msg":"x","err":"dial tcp 192.0.2.7:50052"}`:                                               `{"_msg":"x","err":"dial tcp [address]"}`,
+		`plain 192.0.2.7`: `plain [address]`,
+	} {
+		if got := HideLine(in); got != want {
+			t.Errorf("HideLine(%s)\n got %s\nwant %s", in, got, want)
 		}
 	}
 }

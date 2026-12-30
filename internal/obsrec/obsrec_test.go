@@ -358,6 +358,16 @@ func TestEventRecordHasNoCommandsOrAddresses(t *testing.T) {
 		"reason": quoted, "err": "dial tcp 192.0.2.7:50052: refused", "kind": "refused",
 		"exit": map[string]any{"message": quoted, "id": uint64(1796918533000001), "log_tail": []string{"to 192.0.2.7:50052"}}}
 	rec := EventRecord(history.Event{Type: history.TLoadFinished, Summary: "Failed: " + quoted, Data: data}, Local{ID: "host-a", Name: "host-a"}, nil)
+	st := &store{}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	w := New(Options{URL: func() string { return srv.URL }})
+	w.Add(rec)
+	w.sendOnce(context.Background())
+	if len(st.got()) != 1 {
+		t.Fatalf("got %v", st.got())
+	}
+	rec = st.got()[0]
 	b, _ := json.Marshal(rec)
 	for _, bad := range []string{"planted-argument", "192.0.2."} {
 		if strings.Contains(string(b), bad) {
@@ -374,5 +384,20 @@ func TestEventRecordHasNoCommandsOrAddresses(t *testing.T) {
 	}
 	if data["reason"] != quoted || data["addr"] == nil {
 		t.Error("the event itself was changed")
+	}
+}
+
+// The model name of a request is sent when the configuration knows it (the
+// row has a profile); any other text only as "unknown" with its length.
+func TestRequestRecordRequested(t *testing.T) {
+	l := Local{ID: "host-a", Name: "host-a"}
+	rec := RequestRecord(usage.Request{ID: 1, Status: "done", Profile: "m", Requested: "m-alias"}, l)
+	if _, ok := rec["requested_len"]; ok || rec["requested"] != "m-alias" {
+		t.Errorf("known: %v", rec)
+	}
+	const text = "planted text 5c1e"
+	rec = RequestRecord(usage.Request{ID: 2, Status: "refused", Requested: text, Message: "model " + text + " not found"}, l)
+	if b, _ := json.Marshal(rec); rec["requested"] != "unknown" || rec["requested_len"] != len(text) || strings.Contains(string(b), "planted") {
+		t.Errorf("unknown: %s", b)
 	}
 }

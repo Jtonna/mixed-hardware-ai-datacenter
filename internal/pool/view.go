@@ -582,6 +582,18 @@ type FeedModelSource struct {
 	Target string `json:"target,omitempty"`
 }
 
+// NodeAt is the id of the active node registered with address addr.
+func (p *Pool) NodeAt(addr string) (string, bool) {
+	p.mu.Lock()
+	defer supervise.Unlocked("pool", p.unlock)
+	for _, id := range p.sortedIDsLocked() {
+		if a := p.agents[id]; a.reg.Addr == addr && !a.lost && !a.left && !p.admin[id].Removed {
+			return id, true
+		}
+	}
+	return "", false
+}
+
 // Facts lists every agent node Potluck knows, removed ones included.
 func (p *Pool) Facts() []NodeFacts {
 	now := p.o.Clock()

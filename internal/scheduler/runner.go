@@ -209,6 +209,7 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+	// for the printed log; what is shipped is filtered for every logger (agent/logship)
 	o.Logger = slog.New(logschema.HideHandler(o.Logger.Handler()))
 	if cfg.AgentsMode() && o.Workers == nil {
 		return nil, errors.New("scheduler: membership agents needs a WorkerLauncher")

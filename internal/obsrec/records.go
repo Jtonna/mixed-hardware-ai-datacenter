@@ -43,11 +43,11 @@ func (l Local) base(source string) map[string]any {
 // nodes and node_ids. data is flattened one level: a scalar value becomes
 // data.<key>, anything else data.<key> as a JSON string (read it back with
 // unpack_json). What the history keeps about commands and addresses is left
-// out (notInRecords), and texts go through logschema.HideDetail.
+// out (notInRecords); texts are filtered by the sender (Writer.Add).
 func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 	rec := l.base(SourceEvent)
 	rec["_time"] = msTime(e.Ts)
-	rec["_msg"] = logschema.HideDetail(e.Summary)
+	rec["_msg"] = e.Summary
 	rec["type"] = e.Type
 	if lv, ok := logschema.ParseLevel(e.Severity); ok {
 		rec[logschema.FieldLevel] = string(lv)
@@ -86,9 +86,7 @@ func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 			if f := float64(x); !math.IsNaN(f) && !math.IsInf(f, 0) {
 				rec[key] = x
 			}
-		case string:
-			rec[key] = logschema.HideDetail(x)
-		case bool, int, int64, uint64, int32, uint32, json.Number:
+		case string, bool, int, int64, uint64, int32, uint32, json.Number:
 			rec[key] = x
 		default:
 			if s, ok := hiddenJSON(x); ok {
@@ -163,7 +161,12 @@ func RequestRecord(r usage.Request, l Local) map[string]any {
 	put(rec, "path", r.Path)
 	rec["stream"] = r.Stream
 	put(rec, "profile", r.Profile)
-	put(rec, "requested", r.Requested)
+	if r.Profile != "" {
+		put(rec, "requested", r.Requested) // a name or alias the configuration knows
+	} else if r.Requested != "" {
+		// the client's own text, which can be anything
+		rec["requested"], rec["requested_len"] = "unknown", len(r.Requested)
+	}
 	put(rec, "model_file", r.ModelFile)
 	put(rec, "short_name", r.ShortName)
 	if r.Ctx > 0 {

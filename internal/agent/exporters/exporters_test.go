@@ -2,12 +2,14 @@ package exporters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -185,4 +187,38 @@ func TestReviveStartsAGoneExporterOncePerPeriod(t *testing.T) {
 	if n := strings.Count(logs.String(), "exporter is not running; starting it again"); n != 1 {
 		t.Fatalf("%d log lines, want 1\n%s", n, logs.String())
 	}
+}
+
+type failRunner struct{ runner.Runner }
+
+func (failRunner) Stop(context.Context, string) error { return nil }
+func (failRunner) Start(context.Context, runner.Spec) (runner.Proc, error) {
+	return nil, errors.New("systemd-run --unit=x -- /p --tag planted-argument-7f3a: exit status 1")
+}
+
+// The error of a failed start quotes the command: the log line does not.
+func TestStartFailureLogHasNoCommand(t *testing.T) {
+	s, _, _, specs := exporterRig(t)
+	var mu sync.Mutex
+	var logs strings.Builder
+	s.Runner, s.MinBackoff, s.MaxBackoff = failRunner{s.Runner}, time.Hour, time.Hour
+	s.Logger = slog.New(slog.NewTextHandler(lockedWriter{&mu, &logs}, nil))
+	text := func() string { mu.Lock(); defer mu.Unlock(); return logs.String() }
+	s.Set(context.Background(), specs)
+	agenttest.Eventually(t, 10*time.Second, "the warning", func() bool { return strings.Contains(text(), "exporter start failed") })
+	s.StopAll()
+	if strings.Contains(text(), "planted-argument") {
+		t.Fatalf("the command is in the log:\n%s", text())
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	b  *strings.Builder
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
 }

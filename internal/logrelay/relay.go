@@ -443,6 +443,9 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 	if r.o.Mask != nil {
 		mask = r.o.Mask() // mask.go: agent, journal and launch lines alike
 	}
+	if source == agentproto.LogSourceAgent {
+		mask = hideAgentLines(mask)
+	}
 	r.pass(w, req, id, false, fields, mask)
 }
 

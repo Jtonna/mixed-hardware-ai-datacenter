@@ -394,8 +394,9 @@ func New(o Options) (*Pool, error) {
 	if o.ExitReadWait <= 0 {
 		o.ExitReadWait = ExitReadWait
 	}
-	o.Logger = slog.New(logschema.HideHandler(o.Logger.Handler()))
-	p := &Pool{o: o, log: o.Logger, agents: map[string]*agent{}, admin: map[string]cfgstore.NodeAdmin{},
+	// The printed log has no node addresses and no commands either; what is
+	// sent to the log store is filtered for every logger (agent/logship).
+	p := &Pool{o: o, log: slog.New(logschema.HideHandler(o.Logger.Handler())), agents: map[string]*agent{}, admin: map[string]cfgstore.NodeAdmin{},
 		notify: make(chan struct{}, 1), unplaced: map[core.NodeID]string{}, unplacedMsg: map[core.NodeID]string{},
 		launches: map[string]*launch{}, byIID: map[uint64][]*launch{}, stopped: map[uint64]bool{}}
 	if o.Store != nil {
@@ -460,7 +461,10 @@ func (p *Pool) register(req agentproto.RegisterRequest) (agentproto.RegisterAnsw
 	now := p.o.Clock()
 	refuse := func(reason, format string, args ...any) (agentproto.RegisterAnswer, *agent) {
 		msg := fmt.Sprintf(format, args...)
-		p.log.Warn("agent registration refused", "id", req.ID, "name", req.Name, "reason", reason, "message", msg)
+		// The one line of the pool printed with addresses: a refused machine is
+		// in no list, so the printed log is the only place that says where it
+		// is. The copy sent to the log store has none (agent/logship).
+		p.o.Logger.Warn("agent registration refused", "id", req.ID, "name", req.Name, "addr", req.Addr, "reason", reason, "message", msg)
 		return agentproto.RegisterAnswer{Accepted: false, Reason: reason, Message: msg}, nil
 	}
 	if req.ID == "" {

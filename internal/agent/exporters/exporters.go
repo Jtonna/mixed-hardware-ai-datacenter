@@ -18,6 +18,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/stats"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 )
 
 // UnitName returns the unit (or child) name of an exporter.
@@ -258,7 +259,7 @@ func (s *Supervisor) loop(ctx context.Context, r *supervised) {
 			err = fmt.Errorf("%s is not verified", r.spec.Name)
 		}
 		if err != nil {
-			s.log().Warn("exporter start failed", "name", r.spec.Name, "err", err)
+			s.log().Warn("exporter start failed", "name", r.spec.Name, "err", logschema.HideDetail(err.Error())) // it can quote the command
 		} else {
 			startedAt := time.Now()
 			s.setUp(r, true)

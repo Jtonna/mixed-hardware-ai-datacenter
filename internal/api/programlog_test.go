@@ -34,7 +34,7 @@ func TestProgramDownloadsAreLogged(t *testing.T) {
 	}
 	logs := e.logs.String()
 	for _, want := range []string{
-		`msg="program download started" release=0.1.0 platform=linux-amd64-vulkan file=rpc-server`,
+		`msg="program download started" release=0.1.0 platform=linux-amd64-vulkan file=rpc-server node=`,
 		`bytes=10`,
 		`msg="program download ended" release=0.1.0 platform=linux-amd64-vulkan file=rpc-server`,
 		`bytes_sent=10 bytes=10 status=200`,
@@ -42,6 +42,10 @@ func TestProgramDownloadsAreLogged(t *testing.T) {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("log has no %q:\n%s", want, logs)
 		}
+	}
+
+	if strings.Contains(logs, "from=") || strings.Contains(logs, "127.0.0.1:") {
+		t.Fatalf("the lines name the node, not its address:\n%s", logs)
 	}
 
 	// A complete range answer (206), a HEAD, a 304 and a 416 are complete

@@ -125,6 +125,11 @@ func (w *Writer) Add(rec map[string]any) {
 	if m, ok := rec["_msg"].(string); !ok || m == "" {
 		rec["_msg"] = fmt.Sprint(rec["source"])
 	}
+	for k, v := range rec {
+		if s, ok := v.(string); ok {
+			rec[k] = logschema.HideDetail(s) // every record passes here (nested data: hiddenJSON)
+		}
+	}
 	b, err := json.Marshal(rec)
 	if err != nil {
 		w.count(func() { w.dropped++ })

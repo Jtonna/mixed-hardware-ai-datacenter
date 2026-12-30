@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -433,17 +434,61 @@ func llamaProfile() map[string]any {
 		"extra_args": []any{"--chat-template-kwargs", `{"enable_thinking": false}`, "-t", "6", "--ctx-checkpoints-device", "0"}}
 }
 
-func goPlan() map[string]any {
-	return map[string]any{"action": "start", "ctx": 65536, "host": "node", "host_node": "node-1", "victims": []any{},
-		"placement": []any{map[string]any{"id": "node-1", "role": "host", "share": 1, "budget_mib": 7518}},
-		"memory": map[string]any{"nodes": []any{map[string]any{"id": "node-1", "will_take_mib": 6841}},
-			"projection": map[string]any{"state": "used", "llama_build": "b1"}}} // the scheduler's own llama (figures.go projectedOn)
+// planPair is a real profile's two plans, the built-in one and its script
+// twin's, with the ids replaced (testdata/plan_pair.json), read as the
+// client reads an answer. Every plan of the fake is made from it, so it has
+// the fields a real one has and no others.
+type planPair struct {
+	Profile     map[string]any `json:"profile"`
+	TwinOptions map[string]any `json:"twin_options"`
+	Settings    map[string]any `json:"settings"`
+	Go          map[string]any `json:"go"`
+	Twin        map[string]any `json:"twin"`
 }
 
+func realPair() planPair {
+	b, err := os.ReadFile("testdata/plan_pair.json")
+	if err != nil {
+		panic(err)
+	}
+	var p planPair
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode(&p); err != nil {
+		panic(err)
+	}
+	return p
+}
+
+// goPlan is the built-in plan of a profile on node-1. Its memory row is one
+// that is not projected (no projected_* buffers) and it has no host memory
+// term, both of which the scheduler leaves out when it has no figures;
+// tests of the buffers add them.
+func goPlan() map[string]any {
+	p := realPair().Go
+	p["host_node"] = "node-1"
+	obj(list(p["placement"])[0])["id"] = "node-1"
+	row := obj(list(obj(p["memory"])["nodes"])[0])
+	row["id"], row["node"], row["basis"] = "node-1", "node-1", "measured"
+	for k := range row {
+		if strings.HasPrefix(k, "projected_") || strings.HasPrefix(k, "runtime_") {
+			delete(row, k)
+		}
+	}
+	delete(p, "host_memory")
+	obj(obj(p["memory"])["projection"])["llama_build"] = "b1" // the scheduler's own llama (figures.go projectedOn)
+	return p
+}
+
+// twinPlan is the plan of its script twin: one role, and no memory section.
 func twinPlan(build string) map[string]any {
-	p := goPlan()
-	p["script"] = map[string]any{"engines": map[string]any{"llama": build}, "ready_timeout_s": 435,
-		"roles": []any{map[string]any{"name": "host", "node": "node-1", "build": build, "device_mib": 6841, "ram_mib": 0, "serves": true}}}
+	p := realPair().Twin
+	p["host_node"] = "node-1"
+	obj(list(p["placement"])[0])["id"] = "node-1"
+	sc := obj(p["script"])
+	sc["engines"] = map[string]any{"llama": build}
+	r := obj(list(sc["roles"])[0])
+	r["node"], r["node_name"], r["build"] = "node-1", "node-1", build
 	return p
 }
 

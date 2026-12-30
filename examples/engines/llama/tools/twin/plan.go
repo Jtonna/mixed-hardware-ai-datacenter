@@ -27,16 +27,17 @@ type PlanCompare struct {
 	Bodies *BodyStamp `json:"bodies"`
 }
 
-// comparePlans compares the plan report of P (kind llama) with its twin's
+// comparePlans compares the plan report of P (kind llama, body prof) with its twin's
 // field by field: the action, the nodes in order with their role and
-// share, the host, the need per node and the pinned build. A script plan
+// share, the host, the need per node and the pinned build. Go's plan says
+// neither role nor share (goRole, goShare). A script plan
 // reports no model shares (the serving role 1, the others 0), so a split
 // twin's shares are its weight options (twinOpts), which its launch uses.
 // Two plans compare only when both would start now without victims, Go's
 // has its memory rows, and the twin's roles run on Go's nodes and no
 // others: two queued plans, or a twin with an extra role elsewhere, are
 // not equal.
-func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
+func comparePlans(name string, prof, gp, tp, twinOpts map[string]any) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
 		pc.Compared++
@@ -59,8 +60,8 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 		g, t := obj(gn[i]), obj(tn[i])
 		f := fmt.Sprintf("placement[%d].", i)
 		check(f+"id", str(g["id"]), str(t["id"]))
-		check(f+"role", str(g["role"]), str(t["role"]))
-		gs, _ := fnum(g["share"])
+		check(f+"role", goRole(gp, g), str(t["role"]))
+		gs := goShare(prof, g, i, len(gn))
 		ts, _ := fnum(t["share"])
 		if len(weights) > 0 {
 			ts = 0
@@ -112,6 +113,44 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	}
 	pc.Equal = len(pc.Differences) == 0
 	return pc
+}
+
+// goRole is the role of the entry g of Go's plan gp. The scheduler writes
+// roles in script plans only (PlacedNodeStatus, scheduler/script.go); in
+// Go's the host is host_node and every other node an RPC worker, "helper"
+// as a script plan calls it.
+func goRole(gp, g map[string]any) string {
+	if r, ok := g["role"]; ok {
+		return str(r)
+	}
+	if id := str(g["id"]); id != "" && id == str(gp["host_node"]) {
+		return "host"
+	}
+	return "helper"
+}
+
+// goShare is the share of entry i of the n in Go's plan of the profile
+// prof, which its plan does not say either: all of the model on one node,
+// else its tensor_split weight over their sum. -1, no share at all, when
+// the profile has no weight for each node.
+func goShare(prof, g map[string]any, i, n int) float64 {
+	if s, ok := fnum(g["share"]); ok {
+		return s
+	}
+	if n == 1 {
+		return 1
+	}
+	ts := list(prof["tensor_split"])
+	var total float64
+	for _, w := range ts {
+		v, _ := fnum(w)
+		total += v
+	}
+	if len(ts) != n || total <= 0 {
+		return -1
+	}
+	w, _ := fnum(ts[i])
+	return w / total
 }
 
 // nodeSet is the sorted ids of a plan's placement and host node.
@@ -195,7 +234,7 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 		if err != nil {
 			return nil, fmt.Errorf("plan of %s: %w", twinName, err)
 		}
-		pc := comparePlans(n, gp, tp, obj(ex.Profiles[twinName]["options"]))
+		pc := comparePlans(n, ex.Profiles[goName], gp, tp, obj(ex.Profiles[twinName]["options"]))
 		pc.Go, pc.Twin = goName, twinName
 		// the twin's CL table against the settings now (cldrift.go)
 		pc.Compared++

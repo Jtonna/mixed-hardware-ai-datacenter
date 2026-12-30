@@ -97,7 +97,7 @@ Its options come from `P` and from P's Go plan:
 | buffers_mib, buffers_device_mib (single) | the Go plan row's buffers in force: `projected_model_mib + projected_context_mib + projected_compute_mib`, which are the logged figures once a load's log disagreed with the projection (`memory.projection.self_check: failed`); buffers_device_mib is the device figure a logged one replaces (`projected_self_mib`, else the buffers, less `projected_output_mib`; the logged buffers themselves when marked). Left out, with a note, when the row is not projected; then `swap` refuses the twin. A draft model (`-md`) is refused: its buffers are not in the rows |
 | ckpt_family, ckpt_cell_mib, ckpt_unknown (single) | the Go plan's `host_memory` (family, cell_mib, size_unknown), always, whatever `count_host_memory` says now: the twin reads that setting when it plans. A size the scheduler read from a log this run is written as unknown (Go forgets it at a restart; the twin learns it from its own loads) |
 | node_1 ... node_N (split) | force_nodes, in order, the host first |
-| weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
+| weight_1 ... weight_N (split) | tensor_split, in the same order |
 | device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
 | n_layer (split) | `--n-layer P=<GGUF block_count>`; 0 when the host's share is above one half (any layer count gives the same device order then) |
 | ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
@@ -130,7 +130,6 @@ it the way Go does:
 - a generated profile;
 - a Go plan that is not `start` on the forced nodes in order, hosted on
   the first, or that evicts;
-- a Go plan whose shares are not the tensor_split weights;
 - a Go plan ctx that differs from the profile's (a trained-context cap);
 - host memory counted by Go (`count_host_memory`);
 - a split whose host share is at most one half, given without
@@ -388,7 +387,7 @@ The proof has six parts, and the record keeps one line per profile:
 
 | Proof | How | Source |
 |---|---|---|
-| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build | tool |
+| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build. Go's plan says no role and no share: the role is taken from its `host_node`, the share is 1 on one node, else the `tensor_split` weight | tool |
 | argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
 | env | the same node captures: every role's environment | tool |
 | programs | the same node captures: sha256 of every role's program and of each library it maps | tool |

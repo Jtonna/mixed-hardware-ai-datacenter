@@ -190,10 +190,6 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 			opts[fmt.Sprintf("node_%d", i+1)] = n
 			opts[fmt.Sprintf("weight_%d", i+1)] = weights[i]
 			opts[fmt.Sprintf("device_mib_%d", i+1)] = willTake[n]
-			// the Go plan's share of each node must be the weight's
-			if sh, ok := fnum(obj(pls[i])["share"]); ok && math.Abs(sh-float64(weights[i])/float64(total)) > 1e-9 {
-				return nil, nil, refuse("the Go plan gives %s a share of %v, tensor_split gives %d/%d", n, sh, weights[i], total)
-			}
 		}
 		// n_layer: the device order's share rule (above 1/(n_layer+1));
 		// with the host above one half any layer count gives the same order

@@ -75,6 +75,10 @@ func newRun(ctx context.Context, h Host) *run {
 	fleet := starlarkstruct.FromStringDict(starlark.String("fleet"), starlark.StringDict{
 		"nodes": starlark.NewBuiltin("fleet.nodes", r.fleetNodes),
 		"node":  starlark.NewBuiltin("fleet.node", r.fleetNode),
+		// place and wait are on fleet, not globals, as measured is: an
+		// older scheduler loads a stored script that names them
+		"place": starlark.NewBuiltin("fleet.place", r.fleetPlace), // place.go
+		"wait":  starlark.NewBuiltin("fleet.wait", wait),          // wait.go
 		// on fleet, not a global, so a script can test for it
 		// (hasattr(fleet, "measured")) and run on an older scheduler too
 		"measured": starlark.NewBuiltin("fleet.measured", r.measured), // measure.go

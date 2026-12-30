@@ -64,6 +64,58 @@
 //	    (docs/script-profiles.md). A role's node given by name or id does
 //	    the same.
 //
+//	fleet.place(need_mib, reserve_mib=0, min_share_mib=0, nodes=None,
+//	            max_nodes=None, tiers=None, evict=True,
+//	            prefer_last_loaded=None)
+//	    The scheduler's own placer (place.go): which nodes hold need_mib
+//	    together, in device order, as Potluck places its own profiles.
+//	    The candidates, their budgets, what may be evicted and the fleet's
+//	    rules (placement_tolerance_mib, the shared-memory node margin,
+//	    not counted with tight fits on) are the scheduler's; the gate and
+//	    the margin-first tries of a kind llama placement (neverfits.go,
+//	    tight.go) are not applied. The script says what it needs, and any
+//	    figure tuned for its engine is a parameter:
+//	    need_mib           the total over the placement, which the budgets'
+//	                       sum must reach (an estimate's own margin is
+//	                       the script's to add); or a dict of node
+//	                       count to total, when the need depends on how
+//	                       many nodes share it (a count between entries
+//	                       takes the entry below it)
+//	    reserve_mib        kept free on every chosen node besides its share
+//	                       (growth while the load runs)
+//	    min_share_mib      a node whose share would be smaller is not used
+//	    nodes              forced: exactly these nodes (nodes, names or
+//	                       ids) in this order, no fit check; tiers and
+//	                       min_share_mib still apply (a node outside them
+//	                       is missing); reserve_mib, max_nodes and
+//	                       prefer_last_loaded are refused with it
+//	    max_nodes, tiers   bounds of an automatic placement (no bound when
+//	                       left out; tiers are names as node.tier gives
+//	                       them)
+//	    evict              True: nodes Potluck's instances hold may be used
+//	                       when the hold rules allow; their profiles are
+//	                       the victims. False: free nodes only
+//	    prefer_last_loaded first among nodes the scheduler counts as equal:
+//	                       those whose last ready load read this catalog
+//	                       file (likely still cached)
+//	    Every figure is 0 to 2**32 MiB, an automatic placement at most 8
+//	    nodes (max_nodes; 8 when it is left out) and a need table 1 to 64
+//	    nodes; a call outside is refused (invalid). A run makes at most 64
+//	    calls, and the search ends at the script's deadline (a timeout).
+//	    The answer is a frozen struct: ok; nodes (each: node, id,
+//	    budget_mib, split_mib: the node's share in the steady split, or 0
+//	    when there is none and the shares are the budgets); victims; and
+//	    when not ok: reason (no_fit, exceeds_capacity, forced_unavailable,
+//	    invalid), message, need_mib, required_mib, capacity_mib,
+//	    max_nodes, missing. How the shares become an engine's own split
+//	    argument is the engine library's (the llama library's
+//	    tensor_split_arg). The scheduler's machine is never one of the
+//	    nodes, nor a node the script does not see. The facts are the ones
+//	    the node facts were read with: one run, one answer. When the plan
+//	    starts, every automatic placement it uses is held again to its
+//	    request on the live figures; if it no longer holds, the plan does
+//	    not launch and the script runs again.
+//
 //	fleet.local()
 //	    The scheduler's own machine (local True), None when there is none.
 //	    It takes only the serving role of a plan that also has a role on a
@@ -227,6 +279,17 @@
 //
 //	fail(msg)
 //	    Refuse the load with msg as the reason.
+//
+//	fleet.wait(msg)
+//	    Not now, with no node to name: the run ends as naming a node that
+//	    takes no new load now does (KindNotNow, Node ""), the request
+//	    waits in its queue with msg as the reason, and the script runs
+//	    again on newer facts until queue_timeout answers it. Say it for
+//	    fleet.place's no_fit and forced_unavailable, as Go queues then;
+//	    exceeds_capacity is a fail (no wait helps). Like fleet.place it is
+//	    on fleet, not a global: a scheduler without them still loads a
+//	    stored script that names them, and hasattr(fleet, "place") tells
+//	    a script which one it runs on.
 //
 //	fleet.measured(key, node, engine_value) -> dict
 //	    What the scheduler measured for key on node (a node value, id or

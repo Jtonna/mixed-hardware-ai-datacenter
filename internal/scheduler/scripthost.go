@@ -117,6 +117,7 @@ func (h *probeHost) FileSize(rel string) (int64, bool) {
 type runHost struct {
 	nodes  []script.NodeFacts
 	shared script.Host
+	place  *placeInput // scriptplace.go: what fleet.place decides on
 	// s runs asynchronous and helper probes (probehelpers.go; nil: none);
 	// mayStart: this run is a request's, which may start helpers (a plan's
 	// never does); profile is the profile whose script runs.

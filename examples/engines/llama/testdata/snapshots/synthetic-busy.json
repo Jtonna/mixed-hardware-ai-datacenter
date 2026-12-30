@@ -1,0 +1,1052 @@
+{
+  "busy": [
+    "chat",
+    "resident"
+  ],
+  "config": {
+    "profiles": {
+      "big": {
+        "ctx": 4096,
+        "model": "big.gguf",
+        "needs_mib": 45000
+      },
+      "chat": {
+        "ctx": 4096,
+        "model": "chat.gguf",
+        "needs_mib": 5000,
+        "ttl": "2h"
+      },
+      "gpus": {
+        "allow_tiers": [
+          2
+        ],
+        "ctx": 4096,
+        "model": "gpus.gguf",
+        "needs_mib": 12000
+      },
+      "onto-idle": {
+        "ctx": 4096,
+        "force_nodes": [
+          "node-b"
+        ],
+        "model": "idle.gguf",
+        "needs_mib": 8000
+      },
+      "pair": {
+        "ctx": 4096,
+        "model": "pair.gguf",
+        "needs_mib": 20000
+      },
+      "resident": {
+        "ctx": 4096,
+        "model": "resident.gguf",
+        "needs_mib": 20000,
+        "ttl": "2h"
+      },
+      "shared-all": {
+        "allow_tiers": [
+          1
+        ],
+        "ctx": 4096,
+        "model": "shared.gguf",
+        "needs_mib": 40000
+      }
+    },
+    "settings": {
+      "membership": "fleet"
+    }
+  },
+  "format": "potluck-plan-snapshot/1",
+  "instances": [
+    {
+      "in_flight": 0,
+      "last_used": "2026-12-27T11:50:00.000Z",
+      "nodes": [
+        {
+          "budget_mib": 12600,
+          "id": "node-b",
+          "role": "helper"
+        },
+        {
+          "budget_mib": 12590,
+          "id": "node-c",
+          "role": "helper"
+        }
+      ],
+      "profile": "resident",
+      "ready_since": "2026-12-27T11:00:00.000Z"
+    },
+    {
+      "in_flight": 1,
+      "last_used": "2026-12-27T11:59:30.000Z",
+      "nodes": [
+        {
+          "budget_mib": 8000,
+          "id": "node-d",
+          "role": "helper"
+        }
+      ],
+      "profile": "chat",
+      "ready_since": "2026-12-27T11:30:00.001Z"
+    }
+  ],
+  "missing": [],
+  "nodes": [
+    {
+      "addr": "node-a:50052",
+      "free_avg_mib": null,
+      "free_mib": 12000,
+      "headroom_mib": 1000,
+      "hostname": "node-a",
+      "id": "node-a",
+      "link_mbs": 11,
+      "local": false,
+      "online": true,
+      "priority": 1,
+      "settle_ms": 3000,
+      "shared_memory": true,
+      "total_mib": 16000
+    },
+    {
+      "addr": "node-b:50052",
+      "free_avg_mib": null,
+      "free_mib": 1000,
+      "headroom_mib": 1000,
+      "hostname": "node-b",
+      "id": "node-b",
+      "link_mbs": 11,
+      "local": false,
+      "online": true,
+      "priority": 1,
+      "settle_ms": 3000,
+      "shared_memory": true,
+      "total_mib": 16000
+    },
+    {
+      "addr": "node-c:50052",
+      "free_avg_mib": null,
+      "free_mib": 1000,
+      "headroom_mib": 1000,
+      "hostname": "node-c",
+      "id": "node-c",
+      "link_mbs": 11,
+      "local": false,
+      "online": true,
+      "priority": 1,
+      "settle_ms": 3000,
+      "shared_memory": true,
+      "total_mib": 16000
+    },
+    {
+      "addr": "node-d:50052",
+      "free_avg_mib": null,
+      "free_mib": 1000,
+      "headroom_mib": 1000,
+      "hostname": "node-d",
+      "id": "node-d",
+      "link_mbs": 11,
+      "local": false,
+      "online": true,
+      "priority": 1,
+      "settle_ms": 3000,
+      "shared_memory": true,
+      "total_mib": 16000
+    },
+    {
+      "addr": "node-e:50052",
+      "free_avg_mib": null,
+      "free_mib": 6500,
+      "headroom_mib": 200,
+      "hostname": "node-e",
+      "id": "node-e",
+      "link_mbs": 110,
+      "local": false,
+      "online": true,
+      "priority": 2,
+      "settle_ms": 8000,
+      "shared_memory": false,
+      "total_mib": 8000
+    },
+    {
+      "addr": "node-f:50052",
+      "free_avg_mib": null,
+      "free_mib": 7000,
+      "headroom_mib": 200,
+      "hostname": "node-f",
+      "id": "node-f",
+      "link_mbs": 110,
+      "local": false,
+      "online": true,
+      "priority": 2,
+      "settle_ms": 8000,
+      "shared_memory": false,
+      "total_mib": 8000
+    },
+    {
+      "addr": "",
+      "free_avg_mib": null,
+      "free_mib": 500,
+      "headroom_mib": 200,
+      "hostname": "node-g",
+      "id": "node-g",
+      "link_mbs": 0,
+      "local": true,
+      "online": true,
+      "priority": 3,
+      "settle_ms": 2000,
+      "shared_memory": false,
+      "total_mib": 8000
+    }
+  ],
+  "plans": {
+    "big": {
+      "action": "evict",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 45000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": false,
+        "fits": false,
+        "hypothetical": false,
+        "nodes": [],
+        "note": "no per-node figures until llama.cpp has projected this placement",
+        "placement_uses_reserved": false,
+        "projection": {
+          "reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
+          "state": "not_run"
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "big",
+      "need_basis": "the model file's size, until llama.cpp projects it",
+      "need_mib": 45000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-b:50052",
+          "budget_mib": 15000,
+          "id": "node-b",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-c:50052",
+          "budget_mib": 15000,
+          "id": "node-c",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-a:50052",
+          "budget_mib": 11000,
+          "id": "node-a",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-f:50052",
+          "budget_mib": 6800,
+          "id": "node-f",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 14063,
+          "id": "node-b",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 14063,
+          "id": "node-c",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 9844,
+          "id": "node-a",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 7032,
+          "id": "node-f",
+          "margin_mib": 0,
+          "memory_mib": 0,
+          "model_mib": 0,
+          "shared": false,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [
+        {
+          "busy": false,
+          "profile": "resident"
+        }
+      ],
+      "warning": ""
+    },
+    "chat": {
+      "action": "serve",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 5000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "ready",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": true,
+        "fits": true,
+        "hypothetical": false,
+        "nodes": [
+          {
+            "available_mib": 5128,
+            "basis": "projected",
+            "context_mib": 128,
+            "fill_reserve_mib": 0,
+            "free_avg_known": false,
+            "free_avg_mib": 1000,
+            "free_now_mib": 1000,
+            "headroom_mib": 1000,
+            "host_overhead_mib": 0,
+            "id": "node-d",
+            "margin_mib": 0,
+            "margin_rule": "margin_measured_mib",
+            "margin_short_mib": 0,
+            "node": "node-d",
+            "placeable_mib": 5128,
+            "projected_model_mib": 5000,
+            "remains_mib": 0,
+            "reserved_by": [
+              {
+                "mib": 5128,
+                "profile": "chat",
+                "state": "ready"
+              }
+            ],
+            "runtime_mib": 128,
+            "runtime_source": "setting",
+            "shared": true,
+            "spare_mib": 0,
+            "tight": false,
+            "total_mib": 16000,
+            "weights_mib": 5000,
+            "will_take_mib": 5128
+          }
+        ],
+        "note": "the profile is loaded: fits says whether it would fit again if reloaded on its nodes; weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher",
+        "placement_uses_reserved": false,
+        "projection": {
+          "llama_build": "0e1a2b3c4",
+          "measured_at": "2026-12-27T10:59:40.000Z",
+          "state": "used",
+          "tool_ms": 1
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "chat",
+      "need_basis": "projected by llama.cpp on 2026-12-27",
+      "need_mib": 5000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-d:50052",
+          "budget_mib": 8000,
+          "id": "node-d",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 5000,
+          "id": "node-d",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 5128,
+          "shared": true,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [],
+      "warning": ""
+    },
+    "gpus": {
+      "action": "start",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 12000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": true,
+        "fits": true,
+        "hypothetical": false,
+        "nodes": [
+          {
+            "available_mib": 6800,
+            "basis": "projected",
+            "context_mib": 128,
+            "fill_reserve_mib": 0,
+            "free_avg_known": false,
+            "free_avg_mib": 7000,
+            "free_now_mib": 7000,
+            "headroom_mib": 200,
+            "host_overhead_mib": 0,
+            "id": "node-f",
+            "margin_mib": 0,
+            "margin_rule": "dedicated memory: no per-node margin",
+            "margin_short_mib": 0,
+            "node": "node-f",
+            "placeable_mib": 6800,
+            "projected_model_mib": 6375,
+            "remains_mib": 297,
+            "reserved_by": [],
+            "runtime_mib": 128,
+            "runtime_source": "setting",
+            "shared": false,
+            "spare_mib": 297,
+            "tight": false,
+            "total_mib": 8000,
+            "weights_mib": 6375,
+            "will_take_mib": 6503
+          },
+          {
+            "available_mib": 6300,
+            "basis": "projected",
+            "context_mib": 128,
+            "fill_reserve_mib": 0,
+            "free_avg_known": false,
+            "free_avg_mib": 6500,
+            "free_now_mib": 6500,
+            "headroom_mib": 200,
+            "host_overhead_mib": 0,
+            "id": "node-e",
+            "margin_mib": 0,
+            "margin_rule": "dedicated memory: no per-node margin",
+            "margin_short_mib": 0,
+            "node": "node-e",
+            "placeable_mib": 6300,
+            "projected_model_mib": 5625,
+            "remains_mib": 547,
+            "reserved_by": [],
+            "runtime_mib": 128,
+            "runtime_source": "setting",
+            "shared": false,
+            "spare_mib": 547,
+            "tight": false,
+            "total_mib": 8000,
+            "weights_mib": 5625,
+            "will_take_mib": 5753
+          }
+        ],
+        "note": "weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher",
+        "placement_uses_reserved": false,
+        "projection": {
+          "llama_build": "0e1a2b3c4",
+          "measured_at": "2026-12-27T10:59:40.000Z",
+          "state": "used",
+          "tool_ms": 1
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "gpus",
+      "need_basis": "projected by llama.cpp on 2026-12-27",
+      "need_mib": 12000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-f:50052",
+          "budget_mib": 6800,
+          "id": "node-f",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-e:50052",
+          "budget_mib": 6300,
+          "id": "node-e",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 6375,
+          "id": "node-f",
+          "margin_mib": 0,
+          "memory_mib": 0,
+          "model_mib": 6503,
+          "shared": false,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 5625,
+          "id": "node-e",
+          "margin_mib": 0,
+          "memory_mib": 0,
+          "model_mib": 5753,
+          "shared": false,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [],
+      "warning": ""
+    },
+    "onto-idle": {
+      "action": "evict",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 8000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": false,
+        "fits": false,
+        "hypothetical": false,
+        "nodes": [],
+        "note": "no per-node figures until llama.cpp has projected this placement",
+        "placement_uses_reserved": false,
+        "projection": {
+          "reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
+          "state": "not_run"
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "onto-idle",
+      "need_basis": "the model file's size, until llama.cpp projects it",
+      "need_mib": 8000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-b:50052",
+          "budget_mib": 15000,
+          "id": "node-b",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 8000,
+          "id": "node-b",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [
+        {
+          "busy": false,
+          "profile": "resident"
+        }
+      ],
+      "warning": ""
+    },
+    "pair": {
+      "action": "start",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 20000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": false,
+        "fits": false,
+        "hypothetical": false,
+        "nodes": [],
+        "note": "no per-node figures until llama.cpp has projected this placement",
+        "placement_uses_reserved": false,
+        "projection": {
+          "reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
+          "state": "not_run"
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "pair",
+      "need_basis": "projected by llama.cpp on 2026-12-27",
+      "need_mib": 20000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-a:50052",
+          "budget_mib": 11000,
+          "id": "node-a",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-f:50052",
+          "budget_mib": 6800,
+          "id": "node-f",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-e:50052",
+          "budget_mib": 6300,
+          "id": "node-e",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "placed before llama.cpp's projection of these nodes: a request runs llama-fit-params first and starts the load only if its figures fit",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 9375,
+          "id": "node-a",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 5625,
+          "id": "node-f",
+          "margin_mib": 0,
+          "memory_mib": 0,
+          "model_mib": 0,
+          "shared": false,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 5000,
+          "id": "node-e",
+          "margin_mib": 0,
+          "memory_mib": 0,
+          "model_mib": 0,
+          "shared": false,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [],
+      "warning": ""
+    },
+    "resident": {
+      "action": "serve",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 20000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "ready",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": true,
+        "fits": true,
+        "hypothetical": false,
+        "nodes": [
+          {
+            "available_mib": 10128,
+            "basis": "projected",
+            "context_mib": 128,
+            "fill_reserve_mib": 0,
+            "free_avg_known": false,
+            "free_avg_mib": 1000,
+            "free_now_mib": 1000,
+            "headroom_mib": 1000,
+            "host_overhead_mib": 0,
+            "id": "node-b",
+            "margin_mib": 0,
+            "margin_rule": "margin_measured_mib",
+            "margin_short_mib": 0,
+            "node": "node-b",
+            "placeable_mib": 10128,
+            "projected_model_mib": 10000,
+            "remains_mib": 0,
+            "reserved_by": [
+              {
+                "mib": 10128,
+                "profile": "resident",
+                "state": "ready"
+              }
+            ],
+            "runtime_mib": 128,
+            "runtime_source": "setting",
+            "shared": true,
+            "spare_mib": 0,
+            "tight": false,
+            "total_mib": 16000,
+            "weights_mib": 10000,
+            "will_take_mib": 10128
+          },
+          {
+            "available_mib": 10128,
+            "basis": "projected",
+            "context_mib": 128,
+            "fill_reserve_mib": 0,
+            "free_avg_known": false,
+            "free_avg_mib": 1000,
+            "free_now_mib": 1000,
+            "headroom_mib": 1000,
+            "host_overhead_mib": 0,
+            "id": "node-c",
+            "margin_mib": 0,
+            "margin_rule": "margin_measured_mib",
+            "margin_short_mib": 0,
+            "node": "node-c",
+            "placeable_mib": 10128,
+            "projected_model_mib": 10000,
+            "remains_mib": 0,
+            "reserved_by": [
+              {
+                "mib": 10128,
+                "profile": "resident",
+                "state": "ready"
+              }
+            ],
+            "runtime_mib": 128,
+            "runtime_source": "setting",
+            "shared": true,
+            "spare_mib": 0,
+            "tight": false,
+            "total_mib": 16000,
+            "weights_mib": 10000,
+            "will_take_mib": 10128
+          }
+        ],
+        "note": "the profile is loaded: fits says whether it would fit again if reloaded on its nodes; weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher",
+        "placement_uses_reserved": false,
+        "projection": {
+          "llama_build": "0e1a2b3c4",
+          "measured_at": "2026-12-27T10:59:40.000Z",
+          "state": "used",
+          "tool_ms": 1
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "resident",
+      "need_basis": "projected by llama.cpp on 2026-12-27",
+      "need_mib": 20000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-b:50052",
+          "budget_mib": 12600,
+          "id": "node-b",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-c:50052",
+          "budget_mib": 12590,
+          "id": "node-c",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 10000,
+          "id": "node-b",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 10128,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 10000,
+          "id": "node-c",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 10128,
+          "shared": true,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [],
+      "warning": ""
+    },
+    "shared-all": {
+      "action": "evict",
+      "alias": false,
+      "capacity_mib": 0,
+      "ctx": 4096,
+      "excluded_by": "",
+      "fill_reserve_kib_per_token": 0,
+      "fit_need_mib": 40000,
+      "generated": false,
+      "growth_history": {
+        "capped_skipped": 0,
+        "kib_per_token": 0,
+        "readings": 0
+      },
+      "host": "server",
+      "host_node": "",
+      "host_overhead_mib": 0,
+      "host_problem": "",
+      "instance": "",
+      "load_mode": "pushed",
+      "measured": true,
+      "memory": {
+        "decides": false,
+        "fits": false,
+        "hypothetical": false,
+        "nodes": [],
+        "note": "no per-node figures until llama.cpp has projected this placement",
+        "placement_uses_reserved": false,
+        "projection": {
+          "reason": "no projection for these device kinds and split yet. This plan does not run it: the first request for the profile runs it before loading, once a node of each device kind is free (it never stops a load for that). The fit cannot be known until it has run",
+          "state": "not_run"
+        },
+        "short_node": "",
+        "shortfall_mib": 0,
+        "tight_fit": false
+      },
+      "model": "shared-all",
+      "need_basis": "projected by llama.cpp on 2026-12-27",
+      "need_mib": 40000,
+      "parallel": 1,
+      "placement": [
+        {
+          "addr": "node-b:50052",
+          "budget_mib": 15000,
+          "id": "node-b",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-c:50052",
+          "budget_mib": 15000,
+          "id": "node-c",
+          "local": false,
+          "memory": []
+        },
+        {
+          "addr": "node-a:50052",
+          "budget_mib": 11000,
+          "id": "node-a",
+          "local": false,
+          "memory": []
+        }
+      ],
+      "reason": "",
+      "reload_from_cache": [
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 15000,
+          "id": "node-b",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 15000,
+          "id": "node-c",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        },
+        {
+          "cache_last_file": "",
+          "cache_note": "",
+          "cache_occupied": false,
+          "file_mib": 10000,
+          "id": "node-a",
+          "margin_mib": 1000,
+          "memory_mib": 16000,
+          "model_mib": 0,
+          "shared": true,
+          "verdict": "unknown"
+        }
+      ],
+      "required_mib": 0,
+      "shape_shared_with": [],
+      "tight_fit": false,
+      "victims": [
+        {
+          "busy": false,
+          "profile": "resident"
+        }
+      ],
+      "warning": ""
+    }
+  },
+  "source": {
+    "config_revision": 1,
+    "recorded_at": "2026-12-27T12:00:00Z",
+    "synthetic": true,
+    "tool": "synthetic"
+  }
+}

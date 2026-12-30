@@ -32,11 +32,13 @@ const usageHead = `twin: prove kind: llama profiles equal to their script twins,
 Usage: twin <command> [flags]
 
 Commands (each prints JSON on stdout and one line on stderr; each is safe to re-run):
-  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--apply]
+  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--host-ram a=MiB,...] [--apply]
            generate each P's twin P--script (kind script, stage test) from
            the kind: llama profile: single.star for one forced node,
-           split.star for force_nodes with tensor_split hosted on the first
-           (host: node); without --apply a dry-run import shows the change
+           group-split.star for an automatic placement or a forced split
+           (any free nodes of the workers' platform), split.star for a
+           forced split over workers of different platforms; without
+           --apply a dry-run import shows the change
   make     --refresh --profiles a,b --build B [--apply]
            a llama build change: make each existing twin's figures again on
            B (P--script, or P once swapped, from its kind: llama original's
@@ -153,19 +155,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		testP, rest = rest[0], rest[1:]
 	}
 	var (
-		profilesF, profileF, build, timeoutsF, nLayersF, out, a, b, promptFile, file string
-		planF, compareF, askA, askB, peaksA, peaksB, recordF                         string
-		seed, maxTokens                                                              int64
-		need                                                                         float64
-		load, figures, refresh                                                       bool
-		marker, acceptStaticF, modelTestF                                            string
-		proofs, nodeFiles                                                            multi
-		wait                                                                         time.Duration
+		profilesF, profileF, build, timeoutsF, nLayersF, hostRAMF, out, a, b, promptFile, file string
+		planF, compareF, askA, askB, peaksA, peaksB, recordF                                   string
+		seed, maxTokens                                                                        int64
+		need                                                                                   float64
+		load, figures, refresh                                                                 bool
+		marker, acceptStaticF, modelTestF                                                      string
+		proofs, nodeFiles                                                                      multi
+		wait                                                                                   time.Duration
 	)
 	fs.StringVar(&profilesF, "profiles", "", "comma-separated profile names")
 	fs.StringVar(&profileF, "profile", "", "one profile name")
 	fs.StringVar(&build, "build", "", "the llama engine build the twins pin")
 	fs.StringVar(&timeoutsF, "ready-timeout", "", "P=seconds,...: the Go load timeout of a profile without load_timeout")
+	fs.StringVar(&hostRAMF, "host-ram", "", "P=MiB,...: the system RAM the host needs free, for a host with memory of its own whose figure no route gives whole (a draft)")
 	fs.StringVar(&nLayersF, "n-layer", "", "P=N,...: a split's model layer count (GGUF block_count), when the host's share is at most one half")
 	fs.StringVar(&out, "out", "", "the capture file to write")
 	fs.Var(&nodeFiles, "from-node-file", "a capture-proc.sh document of one node (repeatable: one per node)")
@@ -189,7 +192,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.StringVar(&marker, "marker", "", "load: the file to write the loaded instance to; unload: the file load wrote")
 	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
 	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
-	fs.StringVar(&modelTestF, "model-test", "", "swap: the file twin test wrote, in place of --record")
+	fs.StringVar(&modelTestF, "model-test", "", "swap: the file twin test wrote, in place of --record; plan: the same file, for what a test's load taught its twin")
 	fs.StringVar(&acceptStaticF, "accept-static-needs", "", "P,...: the profiles whose twins may swap with static needs on a shared-memory node, each named (only with the release reviewer's agreement for that profile)")
 	if err := fs.Parse(rest); err != nil {
 		return exitUsage
@@ -218,7 +221,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if err != nil {
 			return usageErr(stderr, cmd, err)
 		}
-		res, err := Make(ctx, c, names, build, timeouts, nLayers, refresh, cm.apply)
+		hostRAMs, err := parsePerProfile("--host-ram", hostRAMF, 1)
+		if err != nil {
+			return usageErr(stderr, cmd, err)
+		}
+		res, err := Make(ctx, c, names, build, timeouts, nLayers, hostRAMs, refresh, cm.apply)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -268,7 +275,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if err := batchSize(names); err != nil {
 			return usageErr(stderr, cmd, err)
 		}
-		res, err := Plans(ctx, c, names)
+		tests, err := earlierTests(modelTestF, false)
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		res, err := Plans(ctx, c, names, tests)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
@@ -276,6 +287,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		d := 0
 		for _, p := range res.Profiles {
 			d += len(p.Differences)
+			for _, x := range p.Notes {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, x)
+			}
+			if p.NotCompared != "" {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.NotCompared)
+			}
 		}
 		fmt.Fprintf(stderr, "twin plan: %d profile(s), %d difference(s)\n", len(res.Profiles), d)
 		if !res.Equal {
@@ -442,7 +459,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		tctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		context.AfterFunc(tctx, stop)
-		mt, err := RunModelTest(tctx, c, ld, testP, now)
+		earlier, err := earlierTests(file, true)
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		mt, err := RunModelTest(tctx, c, ld, testP, now, earlier)
 		if err != nil {
 			return fail(stderr, cmd, fmt.Errorf("%w (nothing recorded)", err))
 		}
@@ -450,6 +471,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, mt)
+		if mt.Learned != nil {
+			fmt.Fprintf(stderr, "  note: %s; swap and plan accept exactly that with --model-test %s\n", mt.Learned, file)
+		}
 		if !mt.Pass {
 			for _, w := range mt.Why {
 				fmt.Fprintf(stderr, "  %s\n", w)
@@ -520,6 +544,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			if modelTestF != "" && len(p.Notes) > 0 {
 				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Notes[0]) // the test it is taken on
 			}
+			for _, x := range p.Notes {
+				if strings.Contains(x, reservedMore) {
+					fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, x)
+				}
+			}
+			if p.Learned != "" {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Learned)
+			}
 			for _, w := range p.Warnings {
 				fmt.Fprintf(stderr, "  WARNING: %s\n", w)
 			}
@@ -541,6 +573,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	}
 	fmt.Fprintf(stderr, "twin: unknown command %q (twin help)\n", cmd)
 	return exitUsage
+}
+
+// earlierTests reads a model test file: none without a file, or, with
+// absentOK, when it is not there yet.
+func earlierTests(file string, absentOK bool) ([]ModelTest, error) {
+	if file == "" {
+		return nil, nil
+	}
+	ts, err := readModelTests(file)
+	if absentOK && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return ts, err
 }
 
 func emit(w io.Writer, v any) {

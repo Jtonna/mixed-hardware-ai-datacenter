@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
 // fakeAPI is a scheduler API with the tool's routes only: a configuration
@@ -63,6 +65,16 @@ type fakeAPI struct {
 	// render: the plan of a script profile carries the args and env its own
 	// script gives (runTwin), as the scheduler's does
 	render bool
+	// for group twins: nodeExtra are more fields of a node of GET
+	// /api/nodes, scriptNodes the nodes a script sees (nil: node-1 only),
+	// peaks its measured row by node, loadOn the nodes a load uses (nil:
+	// node-1). A script profile whose plan answer is empty gets the whole
+	// plan its script gives.
+	nodeExtra   map[string]map[string]any
+	scriptNodes []script.NodeFacts
+	peaks       map[string]string
+	loadOn      []string
+	runs        []any // GET /api/needs' projection runs
 	// models are the model files GET /api/models/{file} knows: size and
 	// modification time
 	models map[string][2]int64
@@ -92,7 +104,7 @@ type fakeAPI struct {
 // seconds after its load.
 func (f *fakeAPI) event(typ, m string, seconds int64, data map[string]any) {
 	at, _ := time.Parse(time.RFC3339, str(f.insts[m]["created"]))
-	e := map[string]any{"ts": at.UnixMilli() + seconds*1000, "type": typ, "severity": "info", "profile": m, "nodes": []any{"node-1"},
+	e := map[string]any{"ts": at.UnixMilli() + seconds*1000, "type": typ, "severity": "info", "profile": m, "nodes": f.loadedOn(),
 		"instance_key": "in-" + str(f.insts[m]["created"]), "summary": m + ": " + typ, "data": data}
 	if f.onEvent != nil {
 		e = f.onEvent(e)
@@ -201,10 +213,14 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/needs":
+		reply(200, map[string]any{"needs": []any{}, "projection": map[string]any{"projections": f.runs}})
 	case "GET /api/nodes":
 		var nodes []any
 		for _, id := range sortedKeys(f.platforms) {
-			nodes = append(nodes, map[string]any{"id": id, "name": id, "platform": f.platforms[id]})
+			n := map[string]any{"id": id, "name": id, "platform": f.platforms[id]}
+			maps.Copy(n, f.nodeExtra[id])
+			nodes = append(nodes, n)
 		}
 		reply(200, map[string]any{"nodes": nodes})
 	case "GET /api/history":
@@ -277,11 +293,21 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no profile"}})
 			return
 		}
+		if body := f.profiles[str(in["model"])]; body != nil && kindOf(body) != "script" { // as the scheduler answers (TestGoPlanShape)
+			for _, n := range list(p["placement"]) {
+				if n := obj(n); n["role"] != nil || n["share"] != nil {
+					f.t.Errorf("the plan of kind: llama profile %s has a role or a share: the scheduler gives neither", in["model"])
+				}
+			}
+		}
 		if body := f.profiles[str(in["model"])]; f.render && kindOf(body) == "script" {
 			pl, err := runTwin(f.t, body, f, str(obj(body["engines"])["llama"]))
 			if err != nil {
 				reply(500, map[string]any{"error": map[string]any{"type": "script", "message": err.Error()}})
 				return
+			}
+			if len(p) == 0 {
+				p = scriptPlan(pl, str(obj(body["engines"])["llama"]))
 			}
 			for i, r := range list(obj(p["script"])["roles"]) {
 				obj(r)["args"], obj(r)["env"], obj(r)["program"], obj(r)["node_name"] = pl.Roles[i].Args, pl.Roles[i].Env, pl.Roles[i].Program, pl.Roles[i].Node
@@ -410,11 +436,50 @@ func (f *fakeAPI) instance(m, cmd string) map[string]any {
 	in := map[string]any{"profile": m, "state": "ready", "cmd": cmd, "host_node": "node-1", "host": "node",
 		"created": "2026-12-28T08:00:00Z", "in_flight": 0, "waiters": 0,
 		"nodes": []any{map[string]any{"id": "node-1", "role": "host", "share": 1}}}
+	if f.loadOn != nil {
+		var nodes, roles []any
+		for i, n := range f.loadOn {
+			nodes = append(nodes, map[string]any{"id": n})
+			roles = append(roles, map[string]any{"name": fmt.Sprintf("r%d", i), "node": n, "build": "b1", "serves": i == 0})
+		}
+		in["host_node"], in["nodes"], in["script"] = f.loadOn[0], nodes, map[string]any{"roles": roles}
+		return in
+	}
 	if p := f.profiles[m]; p != nil && str(p["kind"]) == "script" {
 		in["script"] = map[string]any{"roles": []any{map[string]any{"name": "host", "node": "node-1", "build": "b1", "serves": true,
 			"env": map[string]any{"LLAMA_RPC_FILE_LOAD": "required"}}}, "measured_peak_mib": 6095}
 	}
 	return in
+}
+
+// loadedOn are the names of the nodes a load uses.
+func (f *fakeAPI) loadedOn() []any {
+	if f.loadOn == nil {
+		return []any{"node-1"}
+	}
+	var out []any
+	for _, n := range f.loadOn {
+		out = append(out, n)
+	}
+	return out
+}
+
+// scriptPlan is the plan report of a script's plan (internal/scheduler
+// script.go): the serving role's share is 1, the others' 0.
+func scriptPlan(pl script.Plan, build string) map[string]any {
+	var places, roles []any
+	host := ""
+	for _, r := range pl.Roles {
+		role, share := "helper", 0
+		if r.Serves {
+			role, share, host = "host", 1, r.Node
+		}
+		places = append(places, map[string]any{"id": r.Node, "role": role, "share": share})
+		roles = append(roles, map[string]any{"name": r.Name, "node": r.Node, "build": r.Build, "serves": r.Serves,
+			"device_mib": r.Needs.DeviceMiB, "ram_mib": r.Needs.RAMMiB})
+	}
+	return map[string]any{"action": "start", "victims": []any{}, "host_node": host, "placement": places,
+		"memory": map[string]any{"nodes": []any{}}, "script": map[string]any{"engines": map[string]any{"llama": build}, "roles": roles}}
 }
 
 func sameProfiles(a, b map[string]map[string]any) bool {

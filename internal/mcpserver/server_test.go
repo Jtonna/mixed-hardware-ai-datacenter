@@ -344,6 +344,7 @@ var expected = map[string]struct {
 	"unload_model":          {`{"model":"gemma","force":true}`, "POST", "/api/unload", "", `{"force":true,"model":"gemma"}`, nil},
 	"update_settings":       {`{"settings":{"queue_timeout":"2m"},"comment":"why","dry_run":true,"if_revision":4}`, "PATCH", "/api/config/settings", "dry_run=1", `{"queue_timeout":"2m"}`, map[string]string{"X-Comment": "why", "If-Match": "4"}},
 	"create_profile":        {`{"profile":{"id":"p","model":"p.gguf"}}`, "POST", "/api/config/profiles", "", `{"id":"p","model":"p.gguf"}`, nil},
+	"check_profile":         {`{"id":"p","profile":{"kind":"script","script":"x"}}`, "POST", "/api/config/check-profile", "", `{"id":"p","profile":{"kind":"script","script":"x"}}`, nil},
 	"update_profile":        {`{"id":"p","profile":{"id":"p","ctx":4096}}`, "PUT", "/api/config/profiles/p", "", `{"ctx":4096,"id":"p"}`, nil},
 	"delete_profile":        {`{"id":"p","comment":"gone"}`, "DELETE", "/api/config/profiles/p", "", "", map[string]string{"X-Comment": "gone"}},
 	"set_tiers":             {`{"value":[{"priority":1}]}`, "PUT", "/api/config/tiers", "", `[{"priority":1}]`, nil},

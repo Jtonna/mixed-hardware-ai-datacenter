@@ -223,6 +223,7 @@ func TestAccessKeys_EnforcementOnRestAndMCP(t *testing.T) {
 		{"POST", "/api/bench/suites/x/run", observer, 403, "permission_denied"},
 		{"PUT", "/api/config/tiers", observer, 403, "permission_denied"},
 		{"POST", "/api/config/import", observer, 403, "permission_denied"},
+		{"POST", "/api/config/check-profile", observer, 403, "permission_denied"}, // changes nothing, but runs a script
 		{"GET", "/api/agents", observer, 403, "owner_only"},
 		{"POST", "/api/agents", observer, 403, "owner_only"},
 		{"POST", "/api/nodes/x/pause", asker, 403, "approval_required"},
@@ -276,7 +277,7 @@ func TestAccessKeys_EnforcementOnRestAndMCP(t *testing.T) {
 		return got
 	}
 	all, obs, bl, ask := names(nil), names(bearer(observer)), names(bearer(blind)), names(bearer(asker))
-	if !all["pause_node"] || !all["load_model"] || !all["get_status"] || !obs["get_status"] || !obs["plan_load"] || obs["pause_node"] || obs["load_model"] || obs["update_settings"] ||
+	if !all["pause_node"] || !all["load_model"] || !all["get_status"] || !obs["get_status"] || !obs["plan_load"] || obs["pause_node"] || obs["load_model"] || obs["update_settings"] || obs["check_profile"] || !all["check_profile"] ||
 		bl["get_status"] || !bl["pause_node"] || !ask["pause_node"] || len(all) <= len(obs) {
 		t.Fatalf("tools/list: all %d, observer %v, blind %v", len(all), obs, bl)
 	}

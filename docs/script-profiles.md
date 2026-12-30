@@ -122,7 +122,7 @@ Which nodes:
   - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched);
   - not one that a waiting request for a built-in profile (`kind: llama`) may use: one of its forced nodes, or, without forced nodes, any node its tiers and `no_auto_nodes` allow.
   
-  Otherwise the probe stays pending, with the reason.
+  Otherwise the probe stays pending, with the reason. The scheduler's log has each reason once per probe ("probe with helpers not started"), and the script asks again after 7.5 s at the earliest.
 - **A probe never evicts or waits beside a load:** a busy node is never used.
 - **During the job:** the node is marked as the job's, so no load, claim or other pass goes there. A request that arrives meanwhile and needs the node is only delayed, by at most `worker_start_timeout` + 195 s (5 s start margin, 120 s for the probe slot, 30 s tool, 15 s stop, 25 s hold when the stop was not confirmed): 210 s with the default 15 s. With a `queue_timeout` that is not longer than that, no helper starts and the probe stays pending with that reason.
 - **Afterwards:** the node is released as after a projection pass, so the next load starts from settled figures.
@@ -134,7 +134,7 @@ Who and how often:
 - **Failures:**
   - A node whose helper was refused or did not get ready gets no helper for 10 minutes. A refusal `reading_devices` (the agent reads its devices again, or is about to restart for an update) is no failure of the node: it takes no new load for 5 s, the start does not count for the bounds above, and the probe is tried again.
   - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
-  - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; one that did not run (no probe slot, the sandbox refused it) is tried again, in the background at most once every 5 s. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
+  - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; one that did not run (no probe slot, the sandbox refused it) is tried again, in the background at most once every 5 s. That holds for a probe with helpers too: the 5 s count from the end of its job, and the start does not count for the bounds above. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
   - A probe that cannot run here (memory_mib above the probe memory cap, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
 - **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
 

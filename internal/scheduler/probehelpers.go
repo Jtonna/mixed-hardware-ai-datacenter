@@ -71,9 +71,18 @@ const (
 	// long (the key is not marked failed: the node was the cause). A helper
 	// that exits at start fails the key instead (its args are the script's).
 	helperCooldown = 10 * time.Minute
-	// helperHoldFor is how long a refused job's reason is answered before
-	// the next run asks again (the script's replan period).
+	// helperHoldFor is how long a probe whose tool did not run is not tried
+	// again (the script's replan period).
 	helperHoldFor = scriptReplan
+	// helperRefusedFor is how long a refused job's reason is answered before
+	// a run asks again: longer than the replan period, so the next run still
+	// finds it, and the one after asks.
+	helperRefusedFor = scriptReplan * 3 / 2
+	// heldKeep is how long after its hold a reason is still shown beside
+	// "starting its helpers" when a run asks again.
+	heldKeep = time.Minute
+	// helperLoggedMax bounds the refusals remembered as logged.
+	helperLoggedMax = 512
 	// asyncNotRun is the pending reason of a background probe whose tool did
 	// not run (no probe slot, the sandbox refused it, no temporary folder):
 	// no failure is kept, so without a hold each answer would run the script,
@@ -148,7 +157,13 @@ type evAsyncProbed struct{}
 // helperState is what the core keeps about helper jobs.
 type helperState struct {
 	starts []helperStart // within helperStartsWindow
+	// logged are the refusals in the log already, by key and reason: a
+	// waiting script asks again every few seconds. A key's go when its job
+	// starts.
+	logged map[helperRefusal]bool
 }
+
+type helperRefusal struct{ key, why string }
 
 type helperStart struct {
 	at    time.Time
@@ -232,7 +247,7 @@ func (a *asyncProbes) hold(key, why string, until time.Time) {
 	delete(a.running, key)
 	a.held[key] = heldWhy{why: why, until: until}
 	for k, h := range a.held {
-		if !until.Before(h.until.Add(helperHoldFor)) {
+		if !until.Before(h.until.Add(heldKeep)) {
 			delete(a.held, k)
 		}
 	}
@@ -247,6 +262,19 @@ func (a *asyncProbes) heldReason(key string, now time.Time) string {
 		return ""
 	}
 	return h.why
+}
+
+// lastReason is the reason key was held for, also for heldKeep after the
+// hold; "" when there is none.
+func (a *asyncProbes) lastReason(key string, now time.Time) string {
+	return a.heldReason(key, now.Add(-heldKeep))
+}
+
+// started drops key's held reason: its job runs.
+func (a *asyncProbes) started(key string) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	delete(a.held, key)
 }
 
 // keyDoc is everything that changes a probe's answer; the key is its hash.
@@ -495,6 +523,9 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 		s.async.end(key)
 		return nil, "", errShutting()
 	}
+	if why := s.async.lastReason(key, s.opts.Clock.Now()); why != "" {
+		return nil, "starting its helpers (not started before: " + why + ")", nil
+	}
 	return nil, "starting its helpers", nil
 }
 
@@ -612,12 +643,28 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 	return ""
 }
 
+// logRefusal logs why a helper job was not started, once per key and reason.
+func (c *schedCore) logRefusal(ev evHelperWanted, why string) {
+	r := helperRefusal{ev.key, why}
+	if c.helpers.logged[r] {
+		return
+	}
+	if c.helpers.logged == nil || len(c.helpers.logged) >= helperLoggedMax {
+		c.helpers.logged = map[helperRefusal]bool{}
+	}
+	c.helpers.logged[r] = true
+	c.log.Info("probe with helpers not started", "profile", ev.profile, "tool", ev.req.Tool, "engine", ev.req.Engine, "build", ev.req.Build,
+		"nodes", c.nodeNames(ev.nodes), "key", shortBuild(ev.key), "reason", why)
+}
+
 // helperWanted takes a request for a helper job.
 func (c *schedCore) helperWanted(ev evHelperWanted) {
 	if why := c.helperAdmit(ev); why != "" {
+		c.logRefusal(ev, why)
 		c.effects = append(c.effects, effHelperHeld{key: ev.key, why: why})
 		return
 	}
+	maps.DeleteFunc(c.helpers.logged, func(r helperRefusal, _ bool) bool { return r.key == ev.key })
 	job := c.next()
 	ps := &projPass{job: job, profile: ev.profile, nodes: slices.Clone(ev.nodes), started: c.now, helper: true}
 	if c.proj.passes == nil {
@@ -678,11 +725,14 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 		ns.helperCool, ns.helperCoolWhy = c.now.Add(helperCooldown), helperReason(e, len(ps.nodes))
 	}
 	if e.reading != "" {
-		// the node takes no new load for devicesReadHold, and the job does
-		// not count for the start bounds: the script asks again after it
+		// the node takes no new load for devicesReadHold: the script asks
+		// again after it
 		if ns := c.ns(e.reading); ns.agentHold.Before(c.now.Add(devicesReadHold)) {
 			ns.agentHold = c.now.Add(devicesReadHold)
 		}
+	}
+	if e.reading != "" || e.step == helperStepNotRun {
+		// the probe never ran, through no fault of the script
 		c.helpers.starts = slices.DeleteFunc(c.helpers.starts, func(s helperStart) bool { return s.job == e.job })
 	}
 	names := c.nodeNames(ps.nodes)
@@ -771,8 +821,9 @@ func (c *schedCore) handleHelpers(ev event) bool {
 func (s *Scheduler) execHelpers(ef effect) bool {
 	switch ef := ef.(type) {
 	case effHelperHeld:
-		s.async.hold(ef.key, ef.why, s.opts.Clock.Now().Add(helperHoldFor))
+		s.async.hold(ef.key, ef.why, s.opts.Clock.Now().Add(helperRefusedFor))
 	case effHelperRun:
+		s.async.started(ef.key)
 		s.goBg("scheduler.probe_helpers", func(ctx context.Context) {
 			s.post(context.Background(), s.runHelperJob(ctx, ef))
 		}, func(p any) {
@@ -802,6 +853,12 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			ev.stopFrom = s.opts.Clock.Now()
 		}
 		ev.unstopped = stopPass(w, effProject{job: ef.job, spec: ef.spec})
+		if ev.step == helperStepNotRun {
+			// as a background probe without helpers: no failure is kept, but
+			// the runs the job's end causes do not ask again at once. Held
+			// from here, after the stop, which may take longer than the hold
+			s.async.hold(ef.key, asyncNotRun, s.opts.Clock.Now().Add(helperHoldFor))
+		}
 	}()
 	// checked again: the store or the sandbox may have changed since the
 	// script's run; nothing is launched for a probe that cannot run

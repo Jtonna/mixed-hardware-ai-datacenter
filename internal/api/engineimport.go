@@ -371,6 +371,10 @@ func (s *Server) handleEngineDelete(w http.ResponseWriter, r *http.Request) {
 		wasLast = last
 		detail = out
 		if !last {
+			if named := s.scriptsNamingBuild(ref); len(named) > 0 {
+				retry = false // a profile does not pass by itself
+				detail = append(detail, named...)
+			}
 			return useMessages(detail)
 		}
 		// The engine's last build: the engine goes with it. The configuration

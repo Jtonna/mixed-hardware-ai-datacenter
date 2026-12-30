@@ -185,7 +185,7 @@ What that gives:
 | `node` | `node` | The node holds the build's set, or may (offline, no report yet, not back since the restart) |
 | `registered_engine` | | The engine is built in (last build only) |
 | `profile_pin` | `profile`, `stage` | The profile pins another build of the engine (last build only) |
-| `script_mention` | `profile`, `stage`, `line` | The profile's script names the engine; `line` is the first (last build only) |
+| `script_mention` | `profile`, `stage`, `line` | The profile's script names the engine; `line` is the first (last build only). For any other build: an option or a string of the script names the build as a whole word, and the script (or a library it loads) may use the engine; `line` is absent when an option names it. A profile whose `engines` field pins the engine counts by its pin only |
 | `script_indirect` | `profile`, `stage`, `line` | The profile's script calls `engine()` with a name that is not a literal, or uses the built-in as a value (`E = engine`) (last build only) |
 | `script_unreadable` | `profile`, `stage` | The profile's script does not parse (last build only) |
 | `library_mention` | `profile`, `stage`, `library`, `line` | A library file the profile loads names the engine; `library` is `@<engine>//<file> (build <build>)` (last build only) |

@@ -34,7 +34,10 @@ import (
 //
 // Refused, with nothing changed:
 //   - while any instance of the file is loaded, loading, draining or
-//     stopping, or a request for one of its profiles is queued;
+//     stopping, or a request for one of its profiles is queued (for a kind:
+//     script profile: the files its plan names);
+//   - while a kind: script profile names the file in its options or script,
+//     loaded or not, also with interrupt (scriptnames.go);
 //   - while a benchmark run that touches the file is queued, running or paused;
 //   - when the name is not one .gguf file in the models folder, or the file is
 //     a link;
@@ -239,21 +242,26 @@ func (s *Server) trashBusy(ctx context.Context, file string, profiles map[string
 	var why []string
 	extra := map[string]any{}
 	profiles = s.withProfilesOnFile(file, profiles) // also a profile that reaches the file by a link or another path
+	use := s.modelFileUse(file)
 	if s.sched != nil {
 		st, err := s.sched.Status(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
+		planned, err := s.queuedOnFile(ctx, use)
+		if err != nil {
+			return nil, nil, err
+		}
 		var insts []map[string]any
 		for _, i := range st.Instances {
-			if _, mine := profiles[i.Profile]; mine || i.ModelFile == file {
+			if instanceOnFile(use, i, profiles) {
 				insts = append(insts, map[string]any{"profile": i.Profile, "state": i.State, "in_flight": i.InFlight, "nodes": zoneNames(st.View.Nodes, i)})
 				why = append(why, fmt.Sprintf("%s is %s", i.Profile, i.State))
 			}
 		}
 		var queued []map[string]any
 		for _, q := range st.Queue {
-			if _, mine := profiles[q.Profile]; mine {
+			if _, mine := profiles[q.Profile]; mine || planned[q.Profile] {
 				queued = append(queued, map[string]any{"profile": q.Profile, "waiters": q.Waiters})
 				why = append(why, fmt.Sprintf("%d request(s) for %s are queued", q.Waiters, q.Profile))
 			}
@@ -313,9 +321,16 @@ func (s *Server) interruptFile(ctx context.Context, file string, profiles map[st
 	insts := []map[string]any{}
 	cut := 0
 	var errs []string
+	use := s.modelFileUse(file)
+	queued := keysOfSpecs(profiles)
+	if planned, err := s.queuedOnFile(ctx, use); err == nil { // an error shows as something left, below
+		for id := range planned {
+			queued = append(queued, id)
+		}
+	}
 	if st, err := s.sched.Status(ctx); err == nil {
 		for _, i := range st.Instances {
-			if _, mine := profiles[i.Profile]; !mine && i.ModelFile != file {
+			if !instanceOnFile(use, i, profiles) {
 				continue
 			}
 			insts = append(insts, map[string]any{"profile": i.Profile, "state": i.State, "in_flight": i.InFlight, "waiters": i.Waiters, "nodes": zoneNames(st.View.Nodes, i)})
@@ -325,7 +340,7 @@ func (s *Server) interruptFile(ctx context.Context, file string, profiles map[st
 			}
 		}
 	}
-	cancelled, err := s.sched.CancelQueued(ctx, keysOfSpecs(profiles))
+	cancelled, err := s.sched.CancelQueued(ctx, queued)
 	if err != nil {
 		errs = append(errs, fmt.Sprintf("queued requests: %v", err))
 	}
@@ -433,6 +448,18 @@ func (s *Server) handleModelDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, inRun := extra["runs"]
+	// a script profile that names the file, loaded or not (scriptnames.go)
+	scriptNamed := func() []string {
+		if interrupt && interruptOverridesScriptNames {
+			return nil
+		}
+		return s.scriptsNamingFile(key)
+	}
+	if named := scriptNamed(); len(named) > 0 {
+		trashRefuse(w, http.StatusConflict, "in_use", fmt.Sprintf("%s is in use and was not deleted: %s. Change or delete each script profile that names it first; interrupt does not override that.",
+			key, strings.Join(append(named, why...), "; ")), extra)
+		return
+	}
 	switch {
 	case len(why) > 0 && interrupt && inRun:
 		trashRefuse(w, http.StatusConflict, "in_use", fmt.Sprintf("%s is in use and was not deleted: %s. interrupt does not stop benchmark runs: cancel them or wait for them first.", key, strings.Join(why, "; ")), extra)
@@ -523,6 +550,11 @@ func (s *Server) handleModelDelete(w http.ResponseWriter, r *http.Request) {
 			msg = fmt.Sprintf("%s was not deleted: its use could not be checked again (%v); the profiles were put back and nothing was moved", key, err)
 		}
 		trashRefuse(w, http.StatusConflict, "loaded_again", msg, nil)
+		return
+	}
+	if named := scriptNamed(); len(named) > 0 { // written meanwhile
+		s.undoDelete(rec, res != nil)
+		trashRefuse(w, http.StatusConflict, "in_use", fmt.Sprintf("%s was not deleted: %s since the delete began; nothing was moved, and profiles that were taken out were put back", key, strings.Join(named, "; ")), nil)
 		return
 	}
 	if s.trashStop("delete:after-config") {

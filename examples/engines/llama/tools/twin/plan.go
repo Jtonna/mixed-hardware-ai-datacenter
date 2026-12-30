@@ -32,14 +32,17 @@ type PlanCompare struct {
 
 // comparePlans compares the plan report of P (kind llama) with its twin's
 // field by field: the action, the nodes in order with their role and
-// share, the host, the need per node and the pinned build. A script plan
+// share, the host, the need per node and the pinned build. The plan of a
+// kind: llama profile has no role and no share (only a loaded instance's
+// status has them), so Go's role is its host_node and Go's share is p's
+// tensor_split, the whole model on one node (goShares). A script plan
 // reports no model shares (the serving role 1, the others 0), so a split
 // twin's shares are its weight options (twinOpts), which its launch uses.
 // Two plans compare only when both would start now without victims, Go's
 // has its memory rows, and the twin's roles run on Go's nodes and no
 // others: two queued plans, or a twin with an extra role elsewhere, are
 // not equal.
-func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
+func comparePlans(name string, p, gp, tp, twinOpts map[string]any) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
 		pc.Compared++
@@ -51,12 +54,20 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	gn, tn := list(gp["placement"]), list(tp["placement"])
 	check("placement nodes", len(gn), len(tn))
 	weights, total := twinWeights(twinOpts)
+	shares := goShares(p, len(gn))
+	check("Go's shares are known (one node, or a tensor_split weight per node)", true, shares != nil || len(gn) == 0)
 	for i := 0; i < len(gn) && i < len(tn); i++ {
 		g, t := obj(gn[i]), obj(tn[i])
 		f := fmt.Sprintf("placement[%d].", i)
 		check(f+"id", str(g["id"]), str(t["id"]))
-		check(f+"role", str(g["role"]), str(t["role"]))
-		gs, _ := fnum(g["share"])
+		role, gs := "helper", 0.0
+		if str(g["id"]) == str(gp["host_node"]) {
+			role = "host"
+		}
+		if i < len(shares) {
+			gs = shares[i]
+		}
+		check(f+"role", role, str(t["role"]))
 		ts, _ := fnum(t["share"])
 		if len(weights) > 0 {
 			ts = 0
@@ -102,6 +113,32 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 	checkPin(&pc, check, tp)
 	pc.Equal = len(pc.Differences) == 0
 	return pc
+}
+
+// goShares is each of the n placed nodes' share of the model for the kind:
+// llama profile p: all of it on one node, else its tensor_split weight over
+// the sum. It is nil when p has no weight per node: Go then splits by
+// budgets, and no plan says how.
+func goShares(p map[string]any, n int) []float64 {
+	if n == 1 {
+		return []float64{1}
+	}
+	ts, total := list(p["tensor_split"]), 0.0
+	out := make([]float64, len(ts))
+	for i, t := range ts {
+		w, ok := fnum(t)
+		if !ok || w < 0 {
+			return nil
+		}
+		out[i], total = w, total+w
+	}
+	if len(ts) != n || total <= 0 {
+		return nil
+	}
+	for i := range out {
+		out[i] /= total
+	}
+	return out
 }
 
 // checkStarts: both plans start now without victims, and Go's has its
@@ -218,9 +255,9 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 			if nodes, err = c.NodeFacts(ctx); err != nil {
 				return nil, err
 			}
-			pc = compareGroupPlans(n, gp, tp, twinOpts, nodes)
+			pc = compareGroupPlans(n, ex.Profiles[goName], gp, tp, twinOpts, nodes)
 		} else {
-			pc = comparePlans(n, gp, tp, twinOpts)
+			pc = comparePlans(n, ex.Profiles[goName], gp, tp, twinOpts)
 		}
 		pc.Go, pc.Twin = goName, twinName
 		// the twin's CL table against the settings now (cldrift.go)

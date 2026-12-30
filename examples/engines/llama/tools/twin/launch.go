@@ -70,7 +70,7 @@ func goLaunch(p map[string]any, ctx int64, settings map[string]any) ([]string, m
 // launchDiffs compares the launch in the twin's plan tp with Go's of p.
 func launchDiffs(p, gp, tp, settings map[string]any) []PlanDiff {
 	roles := list(obj(tp["script"])["roles"])
-	if fn := len(list(p["force_nodes"])); len(roles) != 1 || fn > 1 || (fn == 0 && len(list(gp["placement"])) != 1) {
+	if fn := len(list(p["force_nodes"])); len(roles) != 1 || fn > 1 || (fn == 0 && len(list(obj(gp["memory"])["nodes"])) != 1) {
 		return []PlanDiff{{"launch (compared without a load for a one-node twin only, or a group twin: prove this one with twin record)", len(list(p["force_nodes"])), len(roles)}}
 	}
 	ctx, ok := num(gp["ctx"]) // what Go launches with

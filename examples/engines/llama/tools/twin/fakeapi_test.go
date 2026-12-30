@@ -288,6 +288,13 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no profile"}})
 			return
 		}
+		if body := f.profiles[str(in["model"])]; body != nil && kindOf(body) != "script" { // as the scheduler answers (TestGoPlanShape)
+			for _, n := range list(p["placement"]) {
+				if n := obj(n); n["role"] != nil || n["share"] != nil {
+					f.t.Errorf("the plan of kind: llama profile %s has a role or a share: the scheduler gives neither", in["model"])
+				}
+			}
+		}
 		if body := f.profiles[str(in["model"])]; f.render && kindOf(body) == "script" {
 			pl, err := runTwin(f.t, body, f, str(obj(body["engines"])["llama"]))
 			if err != nil {
@@ -490,13 +497,14 @@ func llamaProfile() map[string]any {
 
 func goPlan() map[string]any {
 	return map[string]any{"action": "start", "ctx": 65536, "host": "node", "host_node": "node-1", "victims": []any{},
-		"placement": []any{map[string]any{"id": "node-1", "role": "host", "share": 1, "budget_mib": 7518}},
+		"placement": []any{map[string]any{"id": "node-1", "budget_mib": 7518}},
 		"memory": map[string]any{"nodes": []any{map[string]any{"id": "node-1", "will_take_mib": 6841}},
 			"projection": map[string]any{"state": "used", "llama_build": "b1"}}} // the scheduler's own llama (figures.go projectedOn)
 }
 
 func twinPlan(build string) map[string]any {
 	p := goPlan()
+	p["placement"] = []any{map[string]any{"id": "node-1", "role": "host", "share": 1, "budget_mib": 7518}}
 	p["script"] = map[string]any{"engines": map[string]any{"llama": build}, "ready_timeout_s": 435,
 		"roles": []any{map[string]any{"name": "host", "node": "node-1", "build": build, "device_mib": 6841, "ram_mib": 0, "serves": true}}}
 	return p

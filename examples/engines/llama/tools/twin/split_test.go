@@ -24,11 +24,7 @@ var splitNeeds = []int{8218, 7018, 6089}
 func splitGoPlan() map[string]any {
 	var pl, rows []any
 	for i, n := range []string{"node-1", "node-2", "node-3"} {
-		role := "helper"
-		if i == 0 {
-			role = "host"
-		}
-		pl = append(pl, map[string]any{"id": n, "role": role, "share": []float64{0.33, 0.33, 0.34}[i], "budget_mib": 11800})
+		pl = append(pl, map[string]any{"id": n, "budget_mib": 11800})
 		rows = append(rows, map[string]any{"id": n, "will_take_mib": splitNeeds[i], "shared": true})
 	}
 	return map[string]any{"action": "start", "ctx": 32768, "host": "node", "host_node": "node-1", "victims": []any{},
@@ -123,7 +119,6 @@ func TestMakeSplitRefusals(t *testing.T) {
 			pl := list(f.plans["beta"]["placement"])
 			pl[1], pl[2] = pl[2], pl[1]
 		}, nil, "does not place the profile on its forced nodes in order"},
-		{"plan share is not the weight", func(f *fakeAPI) { obj(list(f.plans["beta"]["placement"])[2])["share"] = 0.5 }, nil, "gives node-3 a share of 0.5"},
 		{"a node without a need", func(f *fakeAPI) {
 			m := obj(f.plans["beta"]["memory"])
 			m["nodes"] = list(m["nodes"])[:2]
@@ -157,9 +152,6 @@ func TestMakeSplitRefusals(t *testing.T) {
 	t.Run("host above half needs no n_layer", func(t *testing.T) {
 		f, url := splitFleet(t)
 		f.profiles["beta"]["tensor_split"] = []any{60, 20, 20}
-		for i, s := range []float64{0.6, 0.2, 0.2} {
-			obj(list(f.plans["beta"]["placement"])[i])["share"] = s
-		}
 		code, out, errs := tool(t, "make", "--api", url, "--profiles", "beta", "--build", "b1")
 		if code != 0 || !strings.Contains(out, "the host's share is above one half") {
 			t.Fatalf("exit %d: %s\n%s", code, errs, out)

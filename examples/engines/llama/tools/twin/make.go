@@ -147,6 +147,9 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		return nil, nil, refuse("the Go plan evicts %d instance(s): make the twin on an idle node", len(v))
 	}
 	pls := list(plan["placement"])
+	if g != nil || single != "" { // the plan's real nodes (goParts)
+		pls = list(obj(plan["memory"])["nodes"])
+	}
 	var placed []string
 	for _, n := range pls {
 		placed = append(placed, str(obj(n)["id"]))
@@ -178,7 +181,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	script, scriptName := profiles.Single, "single.star"
 	if g != nil {
 		script, scriptName = profiles.GroupSplit, "group-split.star"
-		o, more, err := g.options(name, p, plan, willTake, in.NLayer)
+		o, more, err := g.options(name, willTake, in.NLayer)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -219,10 +222,6 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 			opts[fmt.Sprintf("node_%d", i+1)] = n
 			opts[fmt.Sprintf("weight_%d", i+1)] = weights[i]
 			opts[fmt.Sprintf("device_mib_%d", i+1)] = willTake[n]
-			// the Go plan's share of each node must be the weight's
-			if sh, ok := fnum(obj(pls[i])["share"]); ok && math.Abs(sh-float64(weights[i])/float64(total)) > 1e-9 {
-				return nil, nil, refuse("the Go plan gives %s a share of %v, tensor_split gives %d/%d", n, sh, weights[i], total)
-			}
 		}
 		// n_layer: the device order's share rule (above 1/(n_layer+1));
 		// with the host above one half any layer count gives the same order

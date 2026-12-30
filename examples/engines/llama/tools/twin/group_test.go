@@ -50,25 +50,28 @@ func zoneFleet(t *testing.T) (*fakeAPI, string) {
 	return f, url
 }
 
-// auto adds profile name: placed by Go on nodes (the host first) with
-// weights, needs 7000, 6900, ... MiB; no force_nodes.
+// auto adds profile name as Go plans it now: on nodes (the host first),
+// with needs 7000, 6900, ... MiB. Over two or more nodes it is a forced
+// split with weights, the host SECOND in force_nodes, as the console-hosted
+// ones are. The plan is shaped as the scheduler's own answer for a kind:
+// llama profile (TestGoPlanShape in internal/scheduler): no role and no
+// share, the placement in the placer's order, the memory rows host first.
 func (f *fakeAPI) auto(name string, weights []int, nodes ...string) map[string]any {
 	p := map[string]any{"model": name + ".gguf", "ctx": 32768, "kv_quant": "q8_0", "flash_attn": true, "load_timeout": "8m",
 		"stage": "production", "extra_args": []any{"-t", "6"}}
 	f.models[name+".gguf"] = [2]int64{4096, 1700000000000}
-	total := 0
-	for _, w := range weights {
-		total += w
-	}
-	var pl, rows []any
+	var ids, pl, rows, ts []any
 	for i, n := range nodes {
-		role := "helper"
-		if i == 0 {
-			role = "host"
-		}
 		shared := obj(list(f.nodeExtra[n]["devices"])[0])["shares_system_memory"]
-		pl = append(pl, map[string]any{"id": n, "role": role, "share": float64(weights[i]) / float64(total)})
+		ids, ts = append(ids, n), append(ts, weights[i])
 		rows = append(rows, map[string]any{"id": n, "will_take_mib": 7000 - 100*i, "shared": shared})
+	}
+	if len(nodes) > 1 {
+		ids[0], ids[1], ts[0], ts[1] = ids[1], ids[0], ts[1], ts[0]
+		p["force_nodes"], p["tensor_split"] = ids, ts
+	}
+	for _, n := range ids {
+		pl = append(pl, map[string]any{"id": n, "addr": "", "local": false, "memory": []any{}, "budget_mib": 11800})
 	}
 	f.profiles[name] = p
 	f.plans[name] = map[string]any{"action": "start", "ctx": 32768, "host": "node", "host_node": nodes[0], "victims": []any{},
@@ -106,7 +109,7 @@ func planned(t *testing.T, url, name string) PlanCompare {
 	return po.Profiles[0]
 }
 
-// An automatic placement over alike nodes: every part, the host's too, may
+// A forced split over alike nodes: every part, the host's too, may
 // run on any of them, with the Go plan's shares and needs per part.
 func TestMakeGroupTwin(t *testing.T) {
 	f, url := zoneFleet(t)
@@ -171,14 +174,14 @@ func TestMakeGroupTwinByPlacement(t *testing.T) {
 		{"one node with its own GPU", []int{1}, []string{"gpu-1"}, func(p map[string]any) { p["max_nodes"] = 1 },
 			map[string]any{"node": "gpu-1", "device_mib": 7000, "host_from_group": nil, "workers": nil}, "single.star"},
 		{"a host with its own GPU", []int{20, 6, 6}, []string{"gpu-1", "zone-1", "zone-2"}, nil,
-			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 2, "group_platform": vulkanPlatform, "weight_1": 10, "weight_2": 3, "n_layer": 0}, "group-split.star"},
+			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 2, "group_platform": vulkanPlatform, "weight_1": 20, "weight_2": 6, "n_layer": 0}, "group-split.star"},
 		{"workers with their own GPU", []int{3, 1}, []string{"gpu-1", "gpu-3"}, nil,
 			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 1, "group_platform": cudaPlatform, "group_shared_memory": false}, "group-split.star"},
-		{"a forced split", []int{33, 33, 34}, []string{"zone-1", "zone-2", "zone-3"}, func(p map[string]any) {
-			p["force_nodes"], p["tensor_split"], p["host"] = []any{"zone-1", "zone-2", "zone-3"}, []any{33, 33, 34}, "node"
-		}, map[string]any{"host_from_group": true, "weight_1": 33, "weight_3": 34, "node_1": nil}, "group-split.star"},
-		{"max_nodes kept", []int{1, 1}, []string{"zone-1", "zone-2"}, func(p map[string]any) { p["max_nodes"] = 2 },
-			map[string]any{"workers": 1, "weight_1": 1, "weight_2": 1}, "group-split.star"},
+		{"uneven weights, the host's moved to the front with its node", []int{34, 33, 32}, []string{"zone-1", "zone-2", "zone-3"}, nil,
+			map[string]any{"host_from_group": true, "weight_1": 34, "weight_2": 33, "weight_3": 32, "node_1": nil}, "group-split.star"},
+		{"the host already first", []int{1, 2}, []string{"zone-1", "zone-2"}, func(p map[string]any) {
+			p["force_nodes"], p["tensor_split"], p["host"] = []any{"zone-1", "zone-2"}, []any{1, 2}, "node"
+		}, map[string]any{"workers": 1, "weight_1": 1, "weight_2": 2}, "group-split.star"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url := zoneFleet(t)
@@ -220,7 +223,8 @@ func TestMakeGroupRefusals(t *testing.T) {
 			p["force_nodes"], p["tensor_split"] = []any{"zone-1", "zone-2", "zone-3", "zone-4", "zone-5", "zone-6"}, []any{1, 1, 1, 1, 1, 1}
 		}, nil, "split over 6 nodes: a profile that needs more than 5 stays kind: llama"},
 		{"six nodes in the plan", func(f *fakeAPI, p, plan map[string]any) {
-			plan["placement"] = append(list(plan["placement"]), map[string]any{"id": "a"}, map[string]any{"id": "b"}, map[string]any{"id": "c"})
+			m := obj(plan["memory"])
+			m["nodes"] = append(list(m["nodes"]), map[string]any{"id": "a"}, map[string]any{"id": "b"}, map[string]any{"id": "c"})
 		}, nil, "split over 6 nodes"},
 		{"host server", func(f *fakeAPI, p, plan map[string]any) { p["host"] = "server" }, nil, "host server: llama-server runs on the scheduler's machine, where no twin puts it: name a node"},
 		{"hosted by the scheduler's machine", func(f *fakeAPI, p, plan map[string]any) { delete(plan, "host_node") }, nil, "the Go plan hosts on the scheduler's machine, where no twin puts llama-server: name a node"},
@@ -230,18 +234,30 @@ func TestMakeGroupRefusals(t *testing.T) {
 		{"evicts", func(f *fakeAPI, p, plan map[string]any) {
 			plan["victims"] = []any{map[string]any{"profile": "other"}}
 		}, nil, "evicts 1 instance"},
-		{"places nothing", func(f *fakeAPI, p, plan map[string]any) { plan["placement"] = []any{} }, nil, "places nothing"},
-		{"the host is not first", func(f *fakeAPI, p, plan map[string]any) { plan["host_node"] = "zone-2" }, nil, "host zone-2 is not the first"},
-		{"workers of two kinds", func(f *fakeAPI, p, plan map[string]any) { obj(list(plan["placement"])[2])["id"] = "gpu-1" }, nil, "are not of one kind"},
-		{"an unknown node", func(f *fakeAPI, p, plan map[string]any) { delete(f.platforms, "zone-2") }, nil, "the platform or the device of node zone-2 is not known"},
+		{"places nothing", func(f *fakeAPI, p, plan map[string]any) {
+			delete(p, "force_nodes")
+			plan["memory"] = map[string]any{"nodes": []any{}, "projection": obj(plan["memory"])["projection"]}
+		}, nil, "the Go plan has no memory rows"},
+		{"the host is not first", func(f *fakeAPI, p, plan map[string]any) { plan["host_node"] = "zone-2" }, nil, "host zone-2 is not the first of its memory rows"},
+		{"workers of two kinds of memory", func(f *fakeAPI, p, plan map[string]any) {
+			f.nodeExtra["zone-3"]["devices"] = []any{map[string]any{"name": "Vulkan0", "shares_system_memory": false}}
+		}, nil, "are not of one kind"},
+		{"an automatic placement over several nodes", func(f *fakeAPI, p, plan map[string]any) {
+			delete(p, "force_nodes")
+			delete(p, "tensor_split")
+		}, nil, "an automatic placement over 3 nodes: the plan of a kind: llama profile does not say how the layers are split"},
+		{"no tensor_split", func(f *fakeAPI, p, plan map[string]any) { delete(p, "tensor_split") }, nil, "tensor_split has 0 weights for 3 forced nodes"},
+		{"tensor_split adds up to 0", func(f *fakeAPI, p, plan map[string]any) { p["tensor_split"] = []any{0, 0, 0} }, nil, "tensor_split adds up to 0"},
+		{"a negative weight", func(f *fakeAPI, p, plan map[string]any) { p["tensor_split"] = []any{1, -1, 1} }, nil, "is not a whole number of 0 or more"},
+		{"placed on other nodes than forced", func(f *fakeAPI, p, plan map[string]any) {
+			p["force_nodes"] = []any{"zone-2", "zone-1", "zone-4"}
+		}, nil, "are not the forced nodes, the host first"},
+		{"an unknown node", func(f *fakeAPI, p, plan map[string]any) { delete(f.platforms, "zone-1") }, nil, "the platform or the device of node zone-1 is not known"},
 		{"a host that cannot host", func(f *fakeAPI, p, plan map[string]any) { f.nodeExtra["zone-1"]["capabilities"] = []string{} }, nil, "does not say that it can host"},
-		{"no row", func(f *fakeAPI, p, plan map[string]any) {
-			m := obj(plan["memory"])
-			m["nodes"] = list(m["nodes"])[:2]
+		{"a row without its need", func(f *fakeAPI, p, plan map[string]any) {
+			delete(obj(list(obj(plan["memory"])["nodes"])[2]), "will_take_mib")
 		}, nil, "no memory row (will_take_mib) for zone-3"},
-		{"shares no weights give", func(f *fakeAPI, p, plan map[string]any) { obj(list(plan["placement"])[0])["share"] = 0.123456789012 }, nil, "are not whole-number weights"},
 		{"allow_tiers", func(f *fakeAPI, p, plan map[string]any) { p["allow_tiers"] = []any{"t"} }, nil, "setting allow_tiers"},
-		{"more nodes than max_nodes", func(f *fakeAPI, p, plan map[string]any) { p["max_nodes"] = 2 }, nil, "uses 3 nodes, max_nodes is 2"},
 		{"no n_layer", nil, []string{}, "pass --n-layer beta=<GGUF block_count>"},
 		{"host memory of unknown size", func(f *fakeAPI, p, plan map[string]any) {
 			plan["host_memory"] = map[string]any{"counted": true, "size_unknown": true}
@@ -277,36 +293,6 @@ func TestMakeGroupRefusals(t *testing.T) {
 	}
 }
 
-func TestWeightsOf(t *testing.T) {
-	for _, w := range [][]int64{{1}, {1, 1}, {14, 9, 9}, {33, 33, 34}, {0, 1}, {31, 1}, {12000, 9001, 7}, {1, 1, 1, 1, 1}} {
-		var sum, g int64
-		for _, x := range w {
-			sum += x
-		}
-		var sh []float64
-		for _, x := range w {
-			sh = append(sh, float64(x)/float64(sum))
-		}
-		got, ok := weightsOf(sh)
-		for _, x := range got {
-			g += x
-		}
-		if !ok || len(got) != len(w) {
-			t.Fatalf("%v: %v %v", w, got, ok)
-		}
-		for i := range got {
-			if float64(got[i])/float64(g) != sh[i] {
-				t.Errorf("%v: %v gives another share %d", w, got, i)
-			}
-		}
-	}
-	for _, sh := range [][]float64{nil, {0.5}, {0.5, 0.4}, {-0.5, 1.5}, {0.123456789012, 0.876543210988}} {
-		if w, ok := weightsOf(sh); ok {
-			t.Errorf("%v: weights %v", sh, w)
-		}
-	}
-}
-
 // Every way a group twin's plan may stray from Go's is a difference, but
 // for the ids of the group's nodes; a higher need is a note.
 func TestGroupPlanDifferences(t *testing.T) {
@@ -327,7 +313,10 @@ func TestGroupPlanDifferences(t *testing.T) {
 			sc := obj(tp["script"])
 			sc["roles"] = list(sc["roles"])[:2]
 		}, "parts (nodes)"},
-		{"Go uses fewer nodes", func(f *fakeAPI, gp, tp, opts map[string]any) { gp["placement"] = list(gp["placement"])[:2] }, "parts (nodes)"},
+		{"Go uses fewer nodes", func(f *fakeAPI, gp, tp, opts map[string]any) {
+			m := obj(gp["memory"])
+			m["nodes"] = list(m["nodes"])[:2]
+		}, "Go's nodes and split"},
 		{"another worker count", func(f *fakeAPI, gp, tp, opts map[string]any) { opts["workers"] = 3 }, "parts (the twin's workers option"},
 		{"a node twice", func(f *fakeAPI, gp, tp, opts map[string]any) { role(tp, 2)["node"] = role(tp, 1)["node"] }, "part 3: the node is used once"},
 		{"a worker on another platform", func(f *fakeAPI, gp, tp, opts map[string]any) { role(tp, 2)["node"] = "gpu-1" }, "part 3: platform"},
@@ -346,7 +335,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 		{"the wrong role serves", func(f *fakeAPI, gp, tp, opts map[string]any) { role(tp, 1)["serves"] = true }, "part 2: serves"},
 		{"the host's name", func(f *fakeAPI, gp, tp, opts map[string]any) { role(tp, 0)["name"] = "w0" }, "part 1: role"},
 		{"hosted elsewhere", func(f *fakeAPI, gp, tp, opts map[string]any) { tp["host_node"] = "zone-5" }, "host_node is part 1 (twin)"},
-		{"Go hosts on another part", func(f *fakeAPI, gp, tp, opts map[string]any) { gp["host_node"] = "zone-2" }, "host_node is part 1 (Go)"},
+		{"Go hosts on another part", func(f *fakeAPI, gp, tp, opts map[string]any) { gp["host_node"] = "zone-2" }, "Go's nodes and split"},
 		{"no memory rows", func(f *fakeAPI, gp, tp, opts map[string]any) { gp["memory"] = map[string]any{} }, "Go memory rows"},
 		{"no platform known", func(f *fakeAPI, gp, tp, opts map[string]any) {
 			f.platforms["zone-1"], opts["group_platform"] = "", ""
@@ -371,7 +360,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pc := compareGroupPlans("beta", gp, tp, opts, nodes)
+			pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, opts, nodes)
 			var fields []string
 			for _, d := range pc.Differences {
 				fields = append(fields, d.Field)
@@ -391,7 +380,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 	tp, _ := cl.Plan(t.Context(), "beta--script")
 	nodes, _ := cl.NodeFacts(t.Context())
 	role(tp, 0)["node"], tp["host_node"] = "gpu-2", "gpu-2"
-	if pc := compareGroupPlans("beta", gp, tp, obj(f.profiles["beta--script"]["options"]), nodes); pc.Equal || len(pc.Differences) != 1 || pc.Differences[0].Field != "part 1: the named host" {
+	if pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), nodes); pc.Equal || len(pc.Differences) != 1 || pc.Differences[0].Field != "part 1: the named host" {
 		t.Errorf("another host: %+v", pc.Differences)
 	}
 }

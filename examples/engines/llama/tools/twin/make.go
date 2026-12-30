@@ -61,6 +61,7 @@ type MakeIn struct {
 	Build    string
 	TimeoutS int64 // --ready-timeout (0: none)
 	NLayer   int64 // --n-layer (-1: none)
+	HostRAM  int64 // --host-ram (0: none)
 	// Digests are Build's platform digests (GET /api/engines): the
 	// figures are recorded as copied on them (figures.go).
 	Digests map[string]string
@@ -99,6 +100,10 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	if err != nil {
 		return nil, nil, err
 	}
+	if settings["margin_refuses"] == true {
+		return nil, nil, refuse("margin_refuses is on: Go keeps a margin above will_take_mib and a script does not")
+	}
+	asked := p
 	if single != "" { // an automatic placement on one node with its own GPU
 		q := maps.Clone(p)
 		q["force_nodes"], q["host"] = []any{single}, "node"
@@ -121,6 +126,11 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	default:
 		return nil, nil, refuse("host %q: single.star hosts on the named node only (host: node)", h)
 	}
+	ram, more, err := statedRAM(name, asked, plan, settings, in)
+	if err != nil {
+		return nil, nil, err
+	}
+	notes = append(notes, more...)
 	ts := list(p["tensor_split"])
 	if g != nil {
 		fn = nil
@@ -186,10 +196,24 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		if err != nil {
 			return nil, nil, err
 		}
+		if draftArgs(list(p["extra_args"])) {
+			return nil, nil, refuse("a draft model (extra_args -md): its buffers are in Go's self-check but not in the plan check's rows, so no figure can be copied for it")
+		}
 		maps.Copy(opts, o)
+		for i := range g.nodes {
+			if ram > 0 { // one per part, or none
+				opts[fmt.Sprintf("ram_mib_%d", i+1)] = ram
+				ram = 0
+			} else if opts["ram_mib_1"] != nil {
+				opts[fmt.Sprintf("ram_mib_%d", i+1)] = int64(0)
+			}
+		}
 		notes = append(notes, more...)
 	} else if !split {
 		opts["node"], opts["device_mib"] = node, willTake[node]
+		if ram > 0 {
+			opts["ram_mib"] = ram
+		}
 		if draftArgs(list(p["extra_args"])) {
 			return nil, nil, refuse("a draft model (extra_args -md): its buffers are in Go's self-check but not in the plan check's rows, so the twin's buffers_mib cannot be copied")
 		}
@@ -345,7 +369,7 @@ type MakeOut struct {
 // revision. A profile that is refused stops the batch: nothing is imported.
 // With refresh it makes existing twins' figures again instead
 // (refresh.go), swapped or not.
-func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers map[string]int64, refresh, apply bool) (*MakeOut, error) {
+func Make(ctx context.Context, c *Client, names []string, build string, timeouts, nLayers, hostRAMs map[string]int64, refresh, apply bool) (*MakeOut, error) {
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
@@ -367,7 +391,7 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		if !ok {
 			nl = -1
 		}
-		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl, EngineSettings: cfg.EngineSettings}
+		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl, HostRAM: hostRAMs[name], EngineSettings: cfg.EngineSettings}
 		var res madeTwin
 		if refresh {
 			r.Twin, res, err = refreshOne(ctx, c, ex, settings, eng, name, in)

@@ -10,7 +10,7 @@ import (
 // the plan and in the launch.
 func TestRealPlanPairIsEqual(t *testing.T) {
 	p := realPair()
-	if pc := comparePlans("example", p.Profile, p.Go, p.Twin, p.TwinOptions); !pc.Equal || pc.Compared < 14 {
+	if pc := comparePlans("example", p.Profile, p.Go, p.Twin, p.TwinOptions, 0); !pc.Equal || pc.Compared < 14 {
 		t.Fatalf("%d compared, differences %+v", pc.Compared, pc.Differences)
 	}
 	if d := launchDiffs(p.Profile, p.Go, p.Twin, p.Settings); len(d) != 0 {
@@ -51,7 +51,7 @@ func TestGoRoleAndShare(t *testing.T) {
 			if c.edit != nil {
 				c.edit(prof, gp, tp)
 			}
-			pc := comparePlans("p", prof, gp, tp, opts)
+			pc := comparePlans("p", prof, gp, tp, opts, 0)
 			has := slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == c.field })
 			if c.field == "" && !pc.Equal || c.field != "" && !has {
 				t.Fatalf("equal %v, want a difference in %q: %+v", pc.Equal, c.field, pc.Differences)
@@ -65,7 +65,7 @@ func TestGoRoleAndShare(t *testing.T) {
 func TestNoWeightsMatchNoWeights(t *testing.T) {
 	prof := splitProfile()
 	delete(prof, "tensor_split")
-	pc := comparePlans("p", prof, splitGoPlan(), splitTwinPlan(splitNeeds), map[string]any{"weight_1": 0, "weight_2": 0, "weight_3": 0})
+	pc := comparePlans("p", prof, splitGoPlan(), splitTwinPlan(splitNeeds), map[string]any{"weight_1": 0, "weight_2": 0, "weight_3": 0}, 0)
 	if pc.Equal || len(pc.Differences) != 3 {
 		t.Fatalf("equal %v: %+v", pc.Equal, pc.Differences)
 	}

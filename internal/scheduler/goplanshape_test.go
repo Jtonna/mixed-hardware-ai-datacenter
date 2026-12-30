@@ -119,3 +119,11 @@ func goPlanNamesItsSplit(t *testing.T, shift int) {
 		t.Fatalf("the load splits %v, the run the plan names %v (they must be equal, and uneven to show the order)", got, want)
 	}
 }
+
+// TestHostReserveOfTheTwinTool: the twin tool's group.go holds a copy of
+// hostReserveMiB, since no route gives it.
+func TestHostReserveOfTheTwinTool(t *testing.T) {
+	if hostReserveMiB != 4096 {
+		t.Errorf("hostReserveMiB is %d: change the copy in examples/engines/llama/tools/twin/group.go too", hostReserveMiB)
+	}
+}

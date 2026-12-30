@@ -55,7 +55,9 @@ func zoneFleet(t *testing.T) (*fakeAPI, string) {
 // split with weights, the host SECOND in force_nodes, as the console-hosted
 // ones are. The plan is shaped as the scheduler's own answer for a kind:
 // llama profile (TestGoPlanShape in internal/scheduler): no role and no
-// share, the placement in the placer's order, the memory rows host first.
+// share, the placement in the placer's order, the memory rows host first,
+// and the projection run it names in GET /api/needs, whose devices are the
+// host's last.
 func (f *fakeAPI) auto(name string, weights []int, nodes ...string) map[string]any {
 	p := map[string]any{"model": name + ".gguf", "ctx": 32768, "kv_quant": "q8_0", "flash_attn": true, "load_timeout": "8m",
 		"stage": "production", "extra_args": []any{"-t", "6"}}
@@ -77,25 +79,9 @@ func (f *fakeAPI) auto(name string, weights []int, nodes ...string) map[string]a
 	f.profiles[name] = p
 	f.plans[name] = map[string]any{"action": "start", "ctx": 32768, "host": "node", "host_node": nodes[0], "victims": []any{},
 		"placement": pl, "memory": map[string]any{"nodes": rows, "projection": map[string]any{"state": "used", "llama_build": "b1"}}}
-	f.plans[name+"--script"] = map[string]any{} // whole from its script
-	f.plans[name+"--llama"] = f.plans[name]
-	f.cmds[name+"--script"] = twinCmd
-	f.answers[name+"--script"] = func(int) string { return goodAnswer }
-	return p
-}
-
-// automatic is auto with an automatic placement: the plan's placement does
-// not hold the host, and the split is only in the projection run the plan
-// names (GET /api/needs), whose devices are the host's last.
-func (f *fakeAPI) automatic(name string, weights []int, nodes ...string) map[string]any {
-	p := f.auto(name, weights, nodes...)
-	delete(p, "force_nodes")
-	delete(p, "tensor_split")
-	plan := f.plans[name]
-	m := obj(plan["memory"])
+	m := obj(f.plans[name]["memory"])
 	at := fmt.Sprintf("2026-12-28T07:00:%02d.123Z", len(f.runs))
 	obj(m["projection"])["measured_at"] = at
-	plan["placement"] = slices.DeleteFunc(list(plan["placement"]), func(n any) bool { return obj(n)["id"] == nodes[0] })
 	var devices []any
 	var split []string
 	for i := range nodes {
@@ -106,7 +92,23 @@ func (f *fakeAPI) automatic(name string, weights []int, nodes ...string) map[str
 			"model_mib": row["projected_model_mib"], "context_mib": row["projected_context_mib"], "compute_mib": row["projected_compute_mib"]})
 	}
 	f.runs = append(f.runs, map[string]any{"measured_at": "2026-12-01T00:00:00Z", "argv": []any{"--tensor-split", "1,1"}, "devices": []any{}},
-		map[string]any{"measured_at": at, "devices": devices, "argv": []any{"--model", p["model"], "--ctx-size", "32768", "--tensor-split", strings.Join(split, ",")}})
+		map[string]any{"measured_at": at, "devices": devices, "host_model_mib": 11260, "host_lazy_mib": 10987, "host_compute_mib": 55, "host_output_mib": 1, "argv": []any{"--model", p["model"], "--ctx-size", "32768", "--tensor-split", strings.Join(split, ",")}})
+	f.plans[name+"--script"] = map[string]any{} // whole from its script
+	f.plans[name+"--llama"] = f.plans[name]
+	f.cmds[name+"--script"] = twinCmd
+	f.answers[name+"--script"] = func(int) string { return goodAnswer }
+	return p
+}
+
+// automatic is auto with an automatic placement: the plan's placement does
+// not hold the host, and the split is only in the projection run the plan
+// names.
+func (f *fakeAPI) automatic(name string, weights []int, nodes ...string) map[string]any {
+	p := f.auto(name, weights, nodes...)
+	delete(p, "force_nodes")
+	delete(p, "tensor_split")
+	plan := f.plans[name]
+	plan["placement"] = slices.DeleteFunc(list(plan["placement"]), func(n any) bool { return obj(n)["id"] == nodes[0] })
 	return p
 }
 
@@ -292,9 +294,9 @@ func TestMakeGroupTwinByPlacement(t *testing.T) {
 		{"one shared-memory node", []int{1}, []string{"zone-2"}, nil,
 			map[string]any{"workers": 0, "host_from_group": true, "host": nil, "node": nil, "weight_1": 1, "n_layer": 0}, "group-split.star"},
 		{"one node with its own GPU", []int{1}, []string{"gpu-1"}, func(p map[string]any) { p["max_nodes"] = 1 },
-			map[string]any{"node": "gpu-1", "device_mib": 7000, "host_from_group": nil, "workers": nil}, "single.star"},
+			map[string]any{"node": "gpu-1", "device_mib": 7000, "ram_mib": 273 + 1280 + 55 + 1 + 1024 + 4096, "host_from_group": nil, "workers": nil}, "single.star"},
 		{"a host with its own GPU", []int{20, 6, 6}, []string{"gpu-1", "zone-1", "zone-2"}, nil,
-			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 2, "group_platform": vulkanPlatform, "weight_1": 20, "weight_2": 6, "n_layer": 0}, "group-split.star"},
+			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 2, "ram_mib_1": 6729, "ram_mib_2": 0, "ram_mib_3": 0, "group_platform": vulkanPlatform, "weight_1": 20, "weight_2": 6, "n_layer": 0}, "group-split.star"},
 		{"workers with their own GPU", []int{3, 1}, []string{"gpu-1", "gpu-3"}, nil,
 			map[string]any{"host": "gpu-1", "host_from_group": nil, "workers": 1, "group_platform": cudaPlatform, "group_shared_memory": false}, "group-split.star"},
 		{"uneven weights, the host's moved to the front with its node", []int{34, 33, 32}, []string{"zone-1", "zone-2", "zone-3"}, nil,
@@ -365,7 +367,8 @@ func TestMakeGroupRefusals(t *testing.T) {
 		{"an automatic placement over several nodes", func(f *fakeAPI, p, plan map[string]any) {
 			delete(p, "force_nodes")
 			delete(p, "tensor_split")
-		}, nil, "an automatic placement whose plan names no projection run"},
+			delete(obj(obj(plan["memory"])["projection"]), "measured_at")
+		}, nil, "the plan names no projection run"},
 		{"no tensor_split", func(f *fakeAPI, p, plan map[string]any) { delete(p, "tensor_split") }, nil, "tensor_split has 0 weights for 3 forced nodes"},
 		{"tensor_split adds up to 0", func(f *fakeAPI, p, plan map[string]any) { p["tensor_split"] = []any{0, 0, 0} }, nil, "tensor_split adds up to 0"},
 		{"a negative weight", func(f *fakeAPI, p, plan map[string]any) { p["tensor_split"] = []any{1, -1, 1} }, nil, "is not a whole number of 0 or more"},
@@ -480,7 +483,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, opts, nodes, nil)
+			pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, opts, nodes, nil, 0)
 			var fields []string
 			for _, d := range pc.Differences {
 				fields = append(fields, d.Field)
@@ -500,7 +503,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 	tp, _ := cl.Plan(t.Context(), "beta--script")
 	nodes, _ := cl.NodeFacts(t.Context())
 	role(tp, 0)["node"], tp["host_node"] = "gpu-2", "gpu-2"
-	if pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), nodes, nil); pc.Equal || len(pc.Differences) != 1 || pc.Differences[0].Field != "part 1: the named host" {
+	if pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), nodes, nil, 6729); pc.Equal || len(pc.Differences) != 1 || pc.Differences[0].Field != "part 1: the named host" {
 		t.Errorf("another host: %+v", pc.Differences)
 	}
 }
@@ -652,6 +655,8 @@ func TestMadeGroupTwinPlansGoLaunch(t *testing.T) {
 				}
 				maps.Copy(p, extra)
 				f.plans["beta"]["ctx"] = p["ctx"]
+				argv := list(obj(f.runs[1])["argv"])
+				argv[1], argv[3] = p["model"], fmt.Sprint(p["ctx"])
 				makeGroup(t, url, "beta", "--n-layer", "beta=40")
 				if pc := planned(t, url, "beta"); !pc.Equal {
 					t.Errorf("%s, settings %d, %v: %+v", name, i, nodes, pc.Differences)
@@ -764,6 +769,7 @@ func TestGroupTwinsSwapOnAModelTest(t *testing.T) {
 		}
 		m := f.profiles["beta"]["model"]
 		f.auto("delta", []int{20, 6, 6}, "gpu-1", "zone-1", "zone-2")["model"] = m
+		list(obj(f.runs[len(f.runs)-1])["argv"])[1] = m
 		makeGroup(t, url, "delta")
 		code, out, errs := tool(t, "swap", "--api", url, "--profiles", "delta", "--model-test", file)
 		if code != 1 || !strings.Contains(out+errs, "delta is planned on gpu-1, platform "+cudaPlatform) {
@@ -814,12 +820,120 @@ func TestIsGroupSplit(t *testing.T) {
 func TestSwapWarningsOfANamedHost(t *testing.T) {
 	twin := map[string]any{"script": profiles.GroupSplit, "options": map[string]any{"host": "gpu-1", "workers": 2}}
 	mt := &ModelTest{Nodes: []string{"gpu-1", "zone-1", "zone-2"}, Platform: cudaPlatform}
-	if w := swapWarnings("beta", twin, mt, "gpu-1"); len(w) != 0 {
+	obj(twin["options"])["group_platform"] = vulkanPlatform
+	platforms := map[string]string{"gpu-1": cudaPlatform, "gpu-2": cudaPlatform, "zone-1": vulkanPlatform, "zone-2": vulkanPlatform}
+	other := &ModelTest{Nodes: []string{"gpu-1", "gpu-2"}, Platform: cudaPlatform}
+	if w := swapWarnings("beta", twin, other, "gpu-1", platforms); len(w) != 1 || !strings.Contains(w[0], "tested with a worker on node gpu-2") {
+		t.Errorf("workers of another platform: %v", w)
+	}
+	if w := swapWarnings("beta", twin, mt, "gpu-1", platforms); len(w) != 0 {
 		t.Errorf("the tested host: %q", w)
 	}
 	for _, node := range []string{"gpu-2", "zone-1"} { // a worker's node was not tested as a host
-		if w := swapWarnings("beta", twin, mt, node); len(w) != 1 || !strings.Contains(w[0], "beta runs on node "+node+", but its model was tested on node gpu-1 ") {
+		if w := swapWarnings("beta", twin, mt, node, platforms); len(w) != 1 || !strings.Contains(w[0], "beta runs on node "+node+", but its model was tested on node gpu-1 ") {
 			t.Errorf("%s: %q", node, w)
 		}
+	}
+}
+
+// The host RAM a twin states is what Go wants free there before it hosts,
+// for a host with memory of its own that Go chooses at load; anything the
+// projection run cannot say whole is the operator's to give.
+func TestHostRAM(t *testing.T) {
+	const known = 273 + 1280 + 55 + 1 + 1024 + 4096 // resident, lazy at most host_lazy_resident_mib, compute, output, overhead, reserve
+	extra := func(a ...any) func(f *fakeAPI, p map[string]any) {
+		return func(f *fakeAPI, p map[string]any) { p["extra_args"] = a }
+	}
+	set := func(k string, v any) func(f *fakeAPI, p map[string]any) {
+		return func(f *fakeAPI, p map[string]any) { f.settings[k] = v }
+	}
+	for _, c := range []struct {
+		name string
+		edit func(f *fakeAPI, p map[string]any)
+		args []string
+		want int64  // 0: no ram_mib option
+		says string // a refusal
+	}{
+		{"known", nil, nil, known, ""},
+		{"more, by the operator", nil, []string{"--host-ram", "beta=9000"}, 9000, ""},
+		{"less, by the operator: Go's stays", nil, []string{"--host-ram", "beta=100"}, known, ""},
+		{"the overhead setting", set("host_overhead_mib", 2024), nil, known + 1000, ""},
+		{"the lazy setting", set("host_lazy_resident_mib", 280), nil, known - 1000, ""},
+		{"no lazy reads by the setting", set("host_no_mmap", true), nil, known - 1280 + 10987, ""},
+		{"no lazy reads by an argument", extra("--no-mmap"), nil, known - 1280 + 10987, ""},
+		{"a load mode", extra("--load-mode", "none"), nil, known - 1280 + 10987, ""},
+		{"a setting not there", func(f *fakeAPI, p map[string]any) { delete(f.settings, "host_overhead_mib") }, nil, 0, "host_overhead_mib"},
+		{"n-gram speculation only", extra("--spec-type", "ngram-mod"), nil, known, ""},
+		{"a draft in the model", extra("--spec-type", "ngram-mod,draft-mtp"), nil, 0, "pass --host-ram beta=<MiB>, at least that"},
+		{"the same, joined", extra("--spec-type=draft-mtp"), nil, 0, "pass --host-ram beta=<MiB>, at least that"},
+		{"a draft, too little given", extra("--spec-type", "draft-mtp"), []string{"--host-ram", "beta=6000"}, 0, "Go wants 6729 MiB free on gpu-1"},
+		{"a draft, given", extra("--spec-type", "draft-mtp"), []string{"--host-ram", "beta=8192"}, 8192, ""},
+		{"context in host memory", extra("--no-kv-offload"), nil, 0, "pass --host-ram"},
+		{"a draft model", extra("-md", "draft.gguf"), []string{"--host-ram", "beta=8192"}, 0, "a draft model (extra_args -md)"},
+		{"forced, the host named: Go checks none", func(f *fakeAPI, p map[string]any) {
+			p["force_nodes"], p["tensor_split"], p["host"] = []any{"gpu-1", "zone-1", "zone-2"}, []any{20, 6, 6}, "node"
+		}, nil, 0, ""},
+		{"the same with --host-ram", func(f *fakeAPI, p map[string]any) {
+			p["force_nodes"], p["tensor_split"], p["host"] = []any{"gpu-1", "zone-1", "zone-2"}, []any{20, 6, 6}, "node"
+		}, []string{"--host-ram", "beta=8192"}, 0, "Go checks no host RAM"},
+		{"forced, the host chosen at load", func(f *fakeAPI, p map[string]any) {
+			p["force_nodes"], p["tensor_split"] = []any{"zone-1", "gpu-1", "zone-2"}, []any{6, 20, 6}
+		}, nil, known, ""},
+		{"margin_refuses on", set("margin_refuses", true), nil, 0, "margin_refuses is on"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := zoneFleet(t)
+			p := f.automatic("beta", []int{20, 6, 6}, "gpu-1", "zone-1", "zone-2")
+			if c.edit != nil {
+				c.edit(f, p)
+			}
+			code, out, errs := tool(t, append([]string{"make", "--api", url, "--profiles", "beta", "--build", "b1", "--apply"}, c.args...)...)
+			if (code == 0) != (c.says == "") || !strings.Contains(out+errs, c.says) {
+				t.Fatalf("exit %d, want %q: %s\n%s", code, c.says, out, errs)
+			}
+			if c.says != "" {
+				return
+			}
+			got, _ := num(canon(obj(f.profiles["beta--script"]["options"])["ram_mib_1"]))
+			if got != c.want {
+				t.Errorf("ram_mib_1 %d, want %d", got, c.want)
+			}
+			if pc := planned(t, url, "beta"); !pc.Equal || (got > known) != (len(pc.Notes) > 0 && c.edit == nil) && c.edit == nil {
+				t.Errorf("plan: %+v notes %v", pc.Differences, pc.Notes)
+			}
+			// a refresh keeps the figure, the operator's too
+			if code, out, errs := tool(t, "make", "--refresh", "--api", url, "--profiles", "beta", "--build", "b1"); code != 0 || !strings.Contains(out, "unchanged") {
+				t.Errorf("refresh: exit %d %s %s", code, out, errs)
+			}
+		})
+	}
+	// a shared-memory host states none, and a twin that states too little, or
+	// some where Go wants none, differs
+	f, url := zoneFleet(t)
+	f.auto("beta", []int{20, 6, 6}, "gpu-1", "zone-1", "zone-2")
+	f.auto("gamma", []int{1}, "gpu-1")
+	f.auto("delta", []int{20, 6}, "zone-1", "zone-2")
+	makeGroup(t, url, "beta,gamma,delta")
+	if o := obj(f.profiles["delta--script"]["options"]); o["ram_mib_1"] != nil {
+		t.Errorf("a shared-memory host states %v MiB", o["ram_mib_1"])
+	}
+	for name, k := range map[string]string{"beta": "ram_mib_1", "gamma": "ram_mib"} {
+		if pc := planned(t, url, name); !pc.Equal {
+			t.Errorf("%s: %+v", name, pc.Differences)
+		}
+		o := obj(f.profiles[name+"--script"]["options"])
+		o[k] = known - 1
+		if pc := planned(t, url, name); len(pc.Differences) != 1 || !strings.Contains(pc.Differences[0].Field, "host RAM MiB") {
+			t.Errorf("%s with too little: %+v", name, pc.Differences)
+		}
+	}
+	o := obj(f.profiles["delta--script"]["options"])
+	o["ram_mib_1"], o["ram_mib_2"] = 0, 5
+	if pc := planned(t, url, "delta"); len(pc.Differences) != 1 || !strings.Contains(pc.Differences[0].Field, "part 2: need (host RAM MiB)") {
+		t.Errorf("a worker with host RAM: %+v", pc.Differences)
+	}
+	f.runs = nil
+	if pc := planned(t, url, "gamma"); !slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == "the host RAM Go wants" }) {
+		t.Errorf("without its run: %+v", pc.Differences)
 	}
 }

@@ -39,8 +39,9 @@ type PlanCompare struct {
 // Two plans compare only when both would start now without victims, Go's
 // has its memory rows, and the twin's roles run on Go's nodes and no
 // others: two queued plans, or a twin with an extra role elsewhere, are
-// not equal.
-func comparePlans(name string, prof, gp, tp, twinOpts map[string]any) PlanCompare {
+// not equal. hostRAM is the system RAM Go wants free on the host (hostRAM
+// in group.go), 0 when it checks none.
+func comparePlans(name string, prof, gp, tp, twinOpts map[string]any, hostRAM int64) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
 		pc.Compared++
@@ -98,7 +99,11 @@ func comparePlans(name string, prof, gp, tp, twinOpts map[string]any) PlanCompar
 			}
 		}
 		check("need on "+id+" (device MiB)", g, dev)
-		check("need on "+id+" (host RAM MiB)", 0, ram)
+		var want int64
+		if id == str(gp["host_node"]) {
+			want = hostRAM
+		}
+		checkRAM(&pc, check, "need on "+id+" (host RAM MiB)", want, ram)
 	}
 	checkPin(&pc, check, tp)
 	pc.Equal = len(pc.Differences) == 0
@@ -251,16 +256,19 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 			return nil, fmt.Errorf("plan of %s: %w", twinName, err)
 		}
 		twinOpts, group := obj(ex.Profiles[twinName]["options"]), isGroupSplit(str(ex.Profiles[twinName]["script"]))
+		nodes, runs, err := groupFacts(ctx, c, ex.Profiles[goName], gp)
+		if err != nil {
+			return nil, err
+		}
+		ram, _, ramErr := hostRAM(ex.Profiles[goName], gp, settings, nodes, runs)
 		pc := PlanCompare{}
-		var nodes map[string]NodeFact
-		var runs []ProjRun
 		if group {
-			if nodes, runs, err = groupFacts(ctx, c, ex.Profiles[goName], gp); err != nil {
-				return nil, err
-			}
-			pc = compareGroupPlans(n, ex.Profiles[goName], gp, tp, twinOpts, nodes, runs)
+			pc = compareGroupPlans(n, ex.Profiles[goName], gp, tp, twinOpts, nodes, runs, ram)
 		} else {
-			pc = comparePlans(n, ex.Profiles[goName], gp, tp, twinOpts)
+			pc = comparePlans(n, ex.Profiles[goName], gp, tp, twinOpts, ram)
+		}
+		if ramErr != nil {
+			pc.Differences = append(pc.Differences, PlanDiff{"the host RAM Go wants", ramErr.Error(), "not compared"})
 		}
 		pc.Go, pc.Twin = goName, twinName
 		// the twin's CL table against the settings now (cldrift.go)

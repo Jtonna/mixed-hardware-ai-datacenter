@@ -215,13 +215,13 @@ func TestPlanCompareNeedsTwoStartingPlans(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			gp, tp := goPlan(), twinPlan("b1")
 			c.edit(gp, tp)
-			pc := comparePlans("alpha", llamaProfile(), gp, tp, nil)
+			pc := comparePlans("alpha", llamaProfile(), gp, tp, nil, 0)
 			if pc.Equal || !slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == c.field }) {
 				t.Fatalf("equal %v, differences %+v", pc.Equal, pc.Differences)
 			}
 		})
 	}
-	if pc := comparePlans("alpha", llamaProfile(), goPlan(), twinPlan("b1"), nil); !pc.Equal {
+	if pc := comparePlans("alpha", llamaProfile(), goPlan(), twinPlan("b1"), nil, 0); !pc.Equal {
 		t.Fatalf("the fixtures differ: %+v", pc.Differences)
 	}
 }

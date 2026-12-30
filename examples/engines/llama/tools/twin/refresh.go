@@ -20,7 +20,7 @@ import (
 
 // figureOption: the options a refresh rewrites (the figures, their build
 // and digests).
-var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
+var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|ram_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
 
 // refreshOne makes name's twin's figures again on in.Build.
 func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, eng Engines, name string, in MakeIn) (string, madeTwin, error) {
@@ -46,6 +46,11 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 	if in.TimeoutS == 0 { // the twin's own, unless --ready-timeout gives one
 		if v, ok := num(opts["ready_timeout_s"]); ok && str(goP["load_timeout"]) == "" {
 			in.TimeoutS = v
+		}
+	}
+	for _, k := range []string{"ram_mib", "ram_mib_1"} { // the twin's own, unless --host-ram gives one
+		if v, ok := num(opts[k]); ok && in.HostRAM == 0 {
+			in.HostRAM = v
 		}
 	}
 	if v, ok := num(opts["n_layer"]); ok && in.NLayer < 0 {

@@ -112,6 +112,7 @@ Its options come from `P` and from P's Go plan:
 | group_platform, group_shared_memory (group) | the platform of the Go plan's workers (`GET /api/nodes`), and whether their device memory is system RAM |
 | workers (group) | the Go plan's nodes (its memory rows) less the host; 0 when it uses one |
 | weight_1 ... weight_N (group) | forced nodes: tensor_split, the host's weight moved to the front with its node. Automatic: the split of the projection run the Go plan names (below) |
+| ram_mib (single), ram_mib_1 ... ram_mib_N (group) | only when Go chooses the host at load and the plan's host has device memory of its own: the system RAM Go wants free there before it lets it host. That is the host line of the projection run (the part read from the mapped file at most `host_lazy_resident_mib`), `host_overhead_mib` and a reserve of 4096 MiB. More with `--host-ram P=<MiB>`, which is required for a draft in the model (`--spec-type draft-...`) or a context kept in host memory: their part of the figure is in no route |
 | device_mib_1 ... device_mib_N (group) | the Go plan's `will_take_mib` of each part |
 | n_layer (group) | as for a split |
 | ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
@@ -181,6 +182,8 @@ it the way Go does:
   by budgets or the steady split, which is live state;
 - `max_nodes` (but in a group twin or an automatic placement), `allow_tiers`, `host_device_first`, `load_stall_timeout`,
   `ctx_above_trained` or any other setting it does not know;
+- `margin_refuses` on: Go then keeps a margin above `will_take_mib`, and a
+  script does not;
 - a generated profile;
 - a Go plan that is not `start`, that evicts, or that is not hosted on the
   first of its nodes (for forced nodes: all of them, in order);

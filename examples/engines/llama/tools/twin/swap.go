@@ -223,7 +223,7 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 					swapNames(ex, next, n)
 					r.Notes = append(r.Notes, fmt.Sprintf("model test of %s at %s: %s on llama build %s, node %s, platform %s",
 						mt.Twin, mt.At, mt.Model.File, mt.Build, strings.Join(mt.Nodes, ", "), mt.Platform))
-					r.Warnings = append(r.Warnings, swapWarnings(n, cfg.Profiles[n+TwinSuffix], mt, node)...)
+					r.Warnings = append(r.Warnings, swapWarnings(n, cfg.Profiles[n+TwinSuffix], mt, node, mts.platforms)...)
 				}
 				if rf := (refusal{}); err != nil && !errors.As(err, &rf) {
 					return nil, err

@@ -32,7 +32,7 @@ const usageHead = `twin: prove kind: llama profiles equal to their script twins,
 Usage: twin <command> [flags]
 
 Commands (each prints JSON on stdout and one line on stderr; each is safe to re-run):
-  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--apply]
+  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--host-ram a=MiB,...] [--apply]
            generate each P's twin P--script (kind script, stage test) from
            the kind: llama profile: single.star for one forced node,
            group-split.star for an automatic placement or a forced split
@@ -155,19 +155,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		testP, rest = rest[0], rest[1:]
 	}
 	var (
-		profilesF, profileF, build, timeoutsF, nLayersF, out, a, b, promptFile, file string
-		planF, compareF, askA, askB, peaksA, peaksB, recordF                         string
-		seed, maxTokens                                                              int64
-		need                                                                         float64
-		load, figures, refresh                                                       bool
-		marker, acceptStaticF, modelTestF                                            string
-		proofs, nodeFiles                                                            multi
-		wait                                                                         time.Duration
+		profilesF, profileF, build, timeoutsF, nLayersF, hostRAMF, out, a, b, promptFile, file string
+		planF, compareF, askA, askB, peaksA, peaksB, recordF                                   string
+		seed, maxTokens                                                                        int64
+		need                                                                                   float64
+		load, figures, refresh                                                                 bool
+		marker, acceptStaticF, modelTestF                                                      string
+		proofs, nodeFiles                                                                      multi
+		wait                                                                                   time.Duration
 	)
 	fs.StringVar(&profilesF, "profiles", "", "comma-separated profile names")
 	fs.StringVar(&profileF, "profile", "", "one profile name")
 	fs.StringVar(&build, "build", "", "the llama engine build the twins pin")
 	fs.StringVar(&timeoutsF, "ready-timeout", "", "P=seconds,...: the Go load timeout of a profile without load_timeout")
+	fs.StringVar(&hostRAMF, "host-ram", "", "P=MiB,...: the system RAM the host needs free, for a host with memory of its own whose figure no route gives whole (a draft)")
 	fs.StringVar(&nLayersF, "n-layer", "", "P=N,...: a split's model layer count (GGUF block_count), when the host's share is at most one half")
 	fs.StringVar(&out, "out", "", "the capture file to write")
 	fs.Var(&nodeFiles, "from-node-file", "a capture-proc.sh document of one node (repeatable: one per node)")
@@ -220,7 +221,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		if err != nil {
 			return usageErr(stderr, cmd, err)
 		}
-		res, err := Make(ctx, c, names, build, timeouts, nLayers, refresh, cm.apply)
+		hostRAMs, err := parsePerProfile("--host-ram", hostRAMF, 1)
+		if err != nil {
+			return usageErr(stderr, cmd, err)
+		}
+		res, err := Make(ctx, c, names, build, timeouts, nLayers, hostRAMs, refresh, cm.apply)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}

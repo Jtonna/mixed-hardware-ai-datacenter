@@ -15,3 +15,9 @@ var Single string
 //
 //go:embed split.star
 var Split string
+
+// GroupSplit is group-split.star: one llama.cpp model over any free nodes of
+// one platform, its host named or one of them.
+//
+//go:embed group-split.star
+var GroupSplit string

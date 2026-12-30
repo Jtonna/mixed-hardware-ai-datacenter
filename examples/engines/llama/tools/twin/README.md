@@ -21,9 +21,16 @@ Build it with `go build ./examples/engines/llama/tools/twin`.
 llama engine build `--build` (`engines: {llama: <build>}`). Its script
 depends on how `P` is placed:
 - a profile forced to one node gets `profiles/single.star`;
-- a profile with `force_nodes` and a `tensor_split`, hosted on its first
-  node (`host: node`), gets `profiles/split.star`. llama-server runs on
-  the first node and rpc-server on the others, in the forced order.
+- an automatic placement (no `force_nodes`) and a forced split get
+  `profiles/group-split.star`, a *group twin*: any free nodes of a
+  platform take the parts ("Group twins", below);
+- an automatic placement that Go puts on one node with its own GPU gets
+  `profiles/single.star` on that node: the twin names it, where Go would
+  choose at every load;
+- a forced split whose workers are on nodes of different platforms, with a
+  `tensor_split` and hosted on its first node (`host: node`), gets
+  `profiles/split.star`. llama-server runs on the first node and
+  rpc-server on the others, in the forced order.
 
 Each script has its CL table set to the settings in force
 (`GET /api/config/settings`), written by `cltable`:
@@ -100,6 +107,13 @@ Its options come from `P` and from P's Go plan:
 | weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
 | device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
 | n_layer (split) | `--n-layer P=<GGUF block_count>`; 0 when the host's share is above one half (any layer count gives the same device order then) |
+| host_from_group (group) | true when the Go plan's host is of the workers' kind: a shared-memory node of their platform |
+| host (group) | otherwise: the Go plan's host, by its node id |
+| group_platform, group_shared_memory (group) | the platform of the Go plan's workers (`GET /api/nodes`), and whether their device memory is system RAM |
+| workers (group) | the Go plan's nodes less the host; 0 when it uses one |
+| weight_1 ... weight_N (group) | the smallest whole numbers whose shares are exactly the Go plan's, the host first |
+| device_mib_1 ... device_mib_N (group) | the Go plan's `will_take_mib` of each part |
+| n_layer (group) | as for a split |
 | ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
 
 - `ttl` and `stall_timeout` are copied onto the twin.
@@ -110,29 +124,59 @@ Its options come from `P` and from P's Go plan:
   advertises `host_device_last`. It reads the agent's capabilities from
   the node, the same gate Go uses.
 
+### Group twins
+
+A group twin copies the *shape* of the Go plan at make time: how many
+nodes, each part's share and need, and the kind of host. It does not copy
+which nodes. At each load the script picks free nodes of the platform for
+the parts, for the host's too when the Go plan's host is of the same kind;
+a host with its own GPU stays the named one.
+- `twin plan` compares part by part: the worker count, and for each part
+  its platform, shared memory, share and need. The host is compared by
+  name when the twin names it, by kind otherwise. The ids of the group's
+  nodes are not compared, but no node may be used twice.
+- A need above Go's is allowed and noted: the script raises it to the
+  highest peak of any node of the group, where Go reads the peaks of the
+  nodes it picked. A need below Go's is a difference.
+- The launch is compared for every part: the host's command line with its
+  `--rpc`, `--device` and `--tensor-split`, and each worker's.
+- When Go's automatic placement changes its shape (another node count,
+  other shares), `twin plan` shows it and `swap` refuses: remove the twin
+  and make it again.
+- `max_nodes` is met by the copied shape. `allow_tiers` is refused: a
+  group is a platform, not a list of tiers.
+
 `make` refuses a profile, naming the reason, when the scripts cannot run
 it the way Go does:
-- `host: server`: `single.star` and `split.star` place no role on the
-  scheduler's machine (`fleet.local()`, since R4), so no twin serves there;
-- no force_nodes: the placer chooses the nodes (step R7);
-- a split with an empty host word: Go chooses the host at load time among
-  the forced nodes (`hostauto.go` chooseHostAs). That choice needs figures
-  no script can see yet:
+- `host: server`, or a Go plan hosted by the scheduler's machine: no
+  script places a role there. Name a node as the host in the profile, or
+  keep it `kind: llama`;
+- a profile that needs more than 5 nodes: it stays `kind: llama` until its
+  owner decides on a smaller shape;
+- for a group twin: workers of more than one kind in an automatic
+  placement, a node whose platform or device `GET /api/nodes` does not
+  give, a host whose agent cannot host (`host_launch`), and shares that no
+  whole numbers give;
+- a split over workers of different platforms with an empty host word: Go
+  chooses the host at load time among the forced nodes (`hostauto.go`
+  chooseHostAs). That choice needs figures no script can see yet:
   - each node's memory rows when it hosts;
   - host RAM on a discrete GPU;
   - the fallback hosts.
 
   A twin would fix one choice and lose Go's fallback;
-- a split without one `tensor_split` weight per node: Go then splits by
-  budgets or the steady split, which is live state;
-- `max_nodes`, `allow_tiers`, `host_device_first`, `load_stall_timeout`,
+- such a split without one `tensor_split` weight per node: Go then splits
+  by budgets or the steady split, which is live state;
+- `max_nodes` (but in a group twin or an automatic placement), `allow_tiers`, `host_device_first`, `load_stall_timeout`,
   `ctx_above_trained` or any other setting it does not know;
 - a generated profile;
-- a Go plan that is not `start` on the forced nodes in order, hosted on
-  the first, or that evicts;
+- a Go plan that is not `start`, that evicts, or that is not hosted on the
+  first of its nodes (for forced nodes: all of them, in order);
 - a Go plan whose shares are not the tensor_split weights;
 - a Go plan ctx that differs from the profile's (a trained-context cap);
-- host memory counted by Go (`count_host_memory`);
+- host memory counted by Go (`count_host_memory`), but for a group twin
+  hosted on a shared-memory node, where the term is in the host's need, and
+  only when its size is known;
 - a split whose host share is at most one half, given without
   `--n-layer`;
 - a `P--script` that exists with another body;
@@ -164,8 +208,11 @@ raises one, or a setting or the build changes.
   profile there only with the release reviewer's agreement for that
   profile: the flag takes names (`--accept-static-needs alpha,beta`), never
   the whole batch. The script is parsed: a `load` of `learned_need` in a
-  comment does not count.
-- `swap` refuses every split twin while the fill reserve is on
+  comment does not count. A group twin passes without buffers: it names no
+  nodes, and `group-split.star` raises every part to the peaks of the
+  group. That holds for the script as `make` writes it only (any CL
+  table): a group twin with an edited script is refused.
+- `swap` refuses every `split.star` twin while the fill reserve is on
   (`fill_reserve_kib_per_token` above 0, as `engine_settings.llama` lays it
   over the cluster settings, or in the cluster settings themselves, which
   Go reads). Go then raises each node's reservation to the peaks it
@@ -229,13 +276,13 @@ is the step a shape still needs before the tool can twin it.
 | Shape | Profiles | Script | Needs |
 |---|---|---|---|
 | one forced node, `host: node` | 0 | single.star | nothing: today |
-| forced split with tensor_split, `host: node` | 0 | split.star | nothing: today |
-| forced split with tensor_split, host chosen at load time, a forced node hosts | 8 | (refused) | R5 and R6: the script projects each candidate's need itself |
-| forced split, host chosen at load time, no node can host now (the scheduler's machine hosts) | 1 | (refused) | R5, R6 and R7 |
-| `host: server`, forced nodes (a tensor_split when two or more) | 8 | (refused) | R4: roles on the scheduler's machine |
-| `host: server`, no forced nodes | 1 | (refused) | R7: library placement |
-| automatic placement, a node hosts | 36 | (refused) | R7 |
-| automatic placement, no node can host (the scheduler's machine hosts) | 5 | (refused) | R7 |
+| forced split, a forced node hosts, workers of one kind | 8 with the next row | group-split.star | nothing: today, up to 5 nodes |
+| forced split with tensor_split, workers of different platforms | with the row above | split.star | `host: node` |
+| forced split, no node can host now (the scheduler's machine hosts) | 1 | (refused) | a named host in the profile |
+| `host: server`, forced nodes (a tensor_split when two or more) | 8 | (refused) | a named host in the profile |
+| `host: server`, no forced nodes | 1 | (refused) | a named host in the profile |
+| automatic placement, a node hosts | 36 | group-split.star, or single.star on a node with its own GPU | nothing: today, up to 5 nodes |
+| automatic placement, no node can host (the scheduler's machine hosts) | 5 | (refused) | a named host in the profile |
 | forces a node that is offline | 11 | (refused) | cannot be proven while the node is offline |
 
 Three of the `host: server` profiles with forced nodes were queued at the
@@ -244,7 +291,8 @@ Go plan that starts.
 
 Every one of the 70 profiles has a role on a shared-memory node. The swap
 therefore needs the library's learned needs (R5) or the profile named in
-`--accept-static-needs`, and for a split the fill reserve off as well.
+`--accept-static-needs`, and for a `split.star` twin the fill reserve off
+as well. Group twins need neither.
 
 ## Two ways to a swap
 
@@ -306,7 +354,12 @@ then.
   the test did not run them. Test one profile of the model per platform.
 - **Another node of the same platform is a warning.** The swap prints the
   tested node and platform for each profile, and a `WARNING` line for one
-  planned on another node: its first load is the first there.
+  planned on another node: its first load is the first there. A twin whose
+  host may be any node of the group gets no such line.
+- **A model tested on one node only is a warning for its group twins with
+  workers**: no rpc-server ran in that test. Test the widest twin of the
+  model instead: it covers the others without a warning.
+- For a group twin the platform is the host's.
 
 ### What is checked without a load
 
@@ -322,7 +375,8 @@ profile of the call, tested or not. No flag skips a check, and
 - **The launch is equal**: the command line and environment in the twin's
   plan against those Go launches for the same profile. Nothing may differ.
   Context size and thinking switch are in both, because each twin is
-  compared with its own profile.
+  compared with its own profile. A `split.star` twin's launch is not
+  compared here, so a model test never covers it.
 - **The swap's own gates**: split twins, static needs, nothing loaded or
   queued.
 
@@ -369,7 +423,10 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
 - **Twins on the scheduler's own node are refused.** `GET /api/nodes` gives
   that node no platform, so no model test can count for it. The six proofs
   (`swap --record`) still work.
-- **Split twins are not covered**: use the six proofs.
+- **`split.star` twins are not covered**: use the six proofs. Group twins
+  are.
+- **A group's other nodes are not loaded.** The test ran on the nodes that
+  were free then.
 
 ## The proof
 
@@ -506,7 +563,9 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
 
 ## One batch on model tests, step by step
 
-Up to 8 profiles in a call, all one-node.
+Up to 8 profiles in a call, one-node and group twins. Test the profile of
+the model with the most nodes. A split whose host has at most half of the
+layers needs `--n-layer P=<GGUF block_count>` at `make`.
 
 ```sh
 twin make --profiles $P --build $B > make-dry.json            # look at it
@@ -614,6 +673,12 @@ profile, and Go's rendered command line against the scheduler's host
 launch through the agent's launch code. `cleanup_test.go` and
 `interrupt_unix_test.go` cover every way out of a test after its load
 request, and `platform_test.go` the platform.
+
+`group_test.go` covers the group twins on a fake fleet whose plans the
+twin's own script gives: what each placement becomes, every refusal, every
+way a plan or a launch may stray from Go's, the peaks, and the swap of a
+model's profiles on one test. Go's launch of a split is held to the
+scheduler's host spec through the agent's launch code, as for one node.
 
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh and bash (with the system's awk),

@@ -102,7 +102,7 @@ func TestMakeRefusals(t *testing.T) {
 	}{
 		{"host server", func(f *fakeAPI) { f.profiles["alpha"]["host"] = "server" }, nil, "host server: llama-server runs on the scheduler's machine"},
 		{"host empty", func(f *fakeAPI) { delete(f.profiles["alpha"], "host") }, nil, `host "": single.star hosts on the named node only`},
-		{"no force_nodes", func(f *fakeAPI) { delete(f.profiles["alpha"], "force_nodes") }, nil, "an automatic placement is chosen at load time"},
+		{"no force_nodes, no node facts", func(f *fakeAPI) { delete(f.profiles["alpha"], "force_nodes") }, nil, "the platform or the device of node node-1 is not known"},
 		{"two nodes, no tensor_split", func(f *fakeAPI) { f.profiles["alpha"]["force_nodes"] = []any{"node-1", "node-2"} }, nil, "tensor_split has 0 weights for 2 forced nodes"},
 		{"tensor_split on one node", func(f *fakeAPI) { f.profiles["alpha"]["tensor_split"] = []any{1} }, nil, "tensor_split on a one-node profile"},
 		{"max_nodes", func(f *fakeAPI) { f.profiles["alpha"]["max_nodes"] = 2 }, nil, "setting max_nodes cannot be expressed"},

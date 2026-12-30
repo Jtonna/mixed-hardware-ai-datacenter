@@ -1,0 +1,453 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
+)
+
+// Group twins: profiles/group-split.star for an automatic placement or a
+// forced split. The twin copies the shape of the Go plan (how many nodes,
+// each part's share and need, the host's kind) and leaves the choice of the
+// workers' nodes to the load: any free nodes of their platform. So its
+// checks compare parts, never the ids of the group's nodes.
+
+// maxGroupNodes is the largest split a group twin is made for. A profile
+// that needs more nodes stays kind: llama: its shape is its owner's to
+// decide.
+const maxGroupNodes = 5
+
+// maxWeightSum bounds the search for the whole-number weights of a plan's
+// shares (weightsOf).
+const maxWeightSum = 100000
+
+// NodeFact is what a group twin's checks read of a node (GET /api/nodes).
+type NodeFact struct {
+	Platform string
+	Device   string // its first device's name, as its agent reports it
+	Shared   bool   // that device's memory is system memory
+	Hosts    bool   // its agent can host llama-server
+	HostLast bool   // its agent can name its own device last
+}
+
+// NodeFacts is GET /api/nodes, by node id.
+func (c *Client) NodeFacts(ctx context.Context) (map[string]NodeFact, error) {
+	var v struct {
+		Nodes []struct {
+			ID           string   `json:"id"`
+			Platform     string   `json:"platform"`
+			Capabilities []string `json:"capabilities"`
+			Devices      []struct {
+				Name   string `json:"name"`
+				Shared bool   `json:"shares_system_memory"`
+			} `json:"devices"`
+		} `json:"nodes"`
+	}
+	if err := c.Do(ctx, "GET", "/api/nodes", nil, nil, nil, &v); err != nil {
+		return nil, fmt.Errorf("the nodes: %w", err)
+	}
+	out := map[string]NodeFact{}
+	for _, n := range v.Nodes {
+		f := NodeFact{Platform: n.Platform, Hosts: slices.Contains(n.Capabilities, agentproto.CapHostLaunch),
+			HostLast: slices.Contains(n.Capabilities, agentproto.CapHostDeviceLast)}
+		if len(n.Devices) > 0 {
+			f.Device, f.Shared = n.Devices[0].Name, n.Devices[0].Shared
+		}
+		out[n.ID] = f
+	}
+	return out, nil
+}
+
+// nodesFor is NodeFacts for a profile that may get a group twin, nil for
+// one forced to a single node.
+func nodesFor(ctx context.Context, c *Client, p map[string]any) (map[string]NodeFact, error) {
+	if len(list(p["force_nodes"])) == 1 {
+		return nil, nil
+	}
+	return c.NodeFacts(ctx)
+}
+
+// isGroupSplit: src is this tool's group-split.star, but for the values of
+// its CL table. The checks that a group twin passes by its script (needs
+// that follow peaks) hold for that text only.
+func isGroupSplit(src string) bool {
+	a, ok := withoutTable(src)
+	b, _ := withoutTable(profiles.GroupSplit)
+	return ok && a == b
+}
+
+func withoutTable(src string) (string, bool) {
+	head, rest, ok := strings.Cut(src, "\nCL = {\n")
+	_, tail, end := strings.Cut(rest, "\n}\n")
+	return head + "\nCL = {}\n" + tail, ok && end
+}
+
+// groupIn is the shape a group twin copies from the Go plan.
+type groupIn struct {
+	host      string // the node the plan hosts on
+	fromGroup bool   // the host is one of the group too
+	platform  string // the group's
+	shared    bool   // the group's device memory is system memory
+	nodes     []string
+	weights   []int64
+	needs     []int64
+}
+
+// placeKind says which twin p gets on the Go plan: a group twin (g), a
+// twin of one named node (single), or neither, for a forced split that
+// split.star may still express.
+func placeKind(p, plan map[string]any, nodes map[string]NodeFact) (g *groupIn, single string, err error) {
+	fn, pls := list(p["force_nodes"]), list(plan["placement"])
+	if len(fn) == 1 {
+		return nil, "", nil
+	}
+	if n := max(len(fn), len(pls)); n > maxGroupNodes {
+		return nil, "", refuse("it is split over %d nodes: a profile that needs more than %d stays kind: llama until its owner decides on a smaller shape", n, maxGroupNodes)
+	}
+	if str(p["host"]) == "server" {
+		return nil, "", refuse("host server: llama-server runs on the scheduler's machine, where no twin puts it: name a node as the host in the profile (host: node, the host first in force_nodes), or keep it kind: llama")
+	}
+	// a split across platforms or without a plan is not a group's: the
+	// rules of split.star speak about it
+	var ids []string
+	for _, n := range pls {
+		ids = append(ids, str(obj(n)["id"]))
+	}
+	platforms := map[string]bool{}
+	for _, id := range ids[min(1, len(ids)):] {
+		platforms[nodes[id].Platform] = true
+	}
+	if len(fn) > 0 && (len(ids) != len(fn) || len(platforms) != 1) {
+		return nil, "", nil
+	}
+
+	if a := str(plan["action"]); a != "start" {
+		return nil, "", refuse("the Go plan says %q, not start: make the twin while the profile could start (%s)", a, str(plan["reason"]))
+	}
+	if len(ids) == 0 {
+		return nil, "", refuse("the Go plan places nothing")
+	}
+	host := str(plan["host_node"])
+	if host == "" {
+		return nil, "", refuse("the Go plan hosts on the scheduler's machine, where no twin puts llama-server: name a node as the host in the profile (host: node, the host first in force_nodes), or keep it kind: llama")
+	}
+	if ids[0] != host {
+		return nil, "", refuse("the Go plan's host %s is not the first of its nodes (%v)", host, ids)
+	}
+	for _, id := range ids {
+		if f, ok := nodes[id]; !ok || f.Platform == "" || f.Device == "" {
+			return nil, "", refuse("the platform or the device of node %s is not known (GET /api/nodes)", id)
+		}
+	}
+	hf := nodes[host]
+	if !hf.Hosts {
+		return nil, "", refuse("the agent of node %s does not say that it can host (%s)", host, agentproto.CapHostLaunch)
+	}
+	if len(ids) == 1 {
+		if !hf.Shared {
+			return nil, host, nil // a machine with its own GPU is named, never one of a group
+		}
+		g = &groupIn{host: host, fromGroup: true, platform: hf.Platform, shared: true}
+	} else {
+		w := nodes[ids[1]]
+		for _, id := range ids[2:] {
+			if f := nodes[id]; f.Platform != w.Platform || f.Shared != w.Shared {
+				return nil, "", refuse("the Go plan's workers %v are not of one kind (platform, shared memory): no group holds them", ids[1:])
+			}
+		}
+		g = &groupIn{host: host, fromGroup: hf.Shared && w.Shared && hf.Platform == w.Platform, platform: w.Platform, shared: w.Shared}
+	}
+	g.nodes = ids
+	return g, "", nil
+}
+
+// options completes g from the plan and returns the twin's options that
+// stand for the placement.
+func (g *groupIn) options(name string, p, plan map[string]any, willTake map[string]int64, nLayer int64) (map[string]any, []string, error) {
+	var shares []float64
+	for i, n := range list(plan["placement"]) {
+		sh, ok := fnum(obj(n)["share"])
+		if !ok {
+			return nil, nil, refuse("the Go plan gives %s no share", g.nodes[i])
+		}
+		shares = append(shares, sh)
+		g.needs = append(g.needs, willTake[g.nodes[i]])
+	}
+	var ok bool
+	if g.weights, ok = weightsOf(shares); !ok {
+		return nil, nil, refuse("the Go plan's shares %v are not whole-number weights", shares)
+	}
+	if m, set := num(p["max_nodes"]); set && m > 0 && int64(len(g.nodes)) > m {
+		return nil, nil, refuse("the Go plan uses %d nodes, max_nodes is %d", len(g.nodes), m)
+	}
+	o := map[string]any{"group_platform": g.platform, "group_shared_memory": g.shared, "workers": len(g.nodes) - 1}
+	var notes []string
+	if g.fromGroup {
+		o["host_from_group"] = true
+		notes = append(notes, fmt.Sprintf("every part runs on any free node of platform %s, the host's too; the Go plan had %s", g.platform, strings.Join(g.nodes, ", ")))
+	} else {
+		o["host"] = g.host
+		notes = append(notes, fmt.Sprintf("the host stays %s, the workers run on any free nodes of platform %s; the Go plan had %s", g.host, g.platform, strings.Join(g.nodes[1:], ", ")))
+	}
+	var total int64
+	for i := range g.nodes {
+		o[fmt.Sprintf("weight_%d", i+1)] = g.weights[i]
+		o[fmt.Sprintf("device_mib_%d", i+1)] = g.needs[i]
+		total += g.weights[i]
+	}
+	switch {
+	case nLayer >= 0:
+		o["n_layer"] = nLayer
+	case 2*g.weights[0] > total:
+		o["n_layer"] = int64(0)
+		notes = append(notes, "n_layer 0: the host's share is above one half, so the device order needs no layer count")
+	default:
+		return nil, nil, refuse("n_layer: the host's share %d/%d is at most one half, so the device order depends on the model's layer count, which no allowed route gives: pass --n-layer %s=<GGUF block_count>", g.weights[0], total, name)
+	}
+	return o, append(notes, "the shape is the Go plan's at make time (nodes, shares, will_take per part), a snapshot: twin plan compares it again before the swap"), nil
+}
+
+// weightsOf finds the smallest whole-number weights whose shares are
+// exactly shares (the plan reports weight/sum as a float64, which JSON
+// keeps): with them llama-server gets the same --tensor-split.
+func weightsOf(shares []float64) ([]int64, bool) {
+	if len(shares) == 0 {
+		return nil, false
+	}
+	for sum := int64(1); sum <= maxWeightSum; sum++ {
+		var w []int64
+		var got int64
+		for _, s := range shares {
+			v := int64(math.Round(s * float64(sum)))
+			if v < 0 || float64(v)/float64(sum) != s {
+				break
+			}
+			w, got = append(w, v), got+v
+		}
+		if len(w) == len(shares) && got == sum {
+			return w, true
+		}
+	}
+	return nil, false
+}
+
+// compareGroupPlans is comparePlans for a group twin: part by part, the
+// host's kind and the workers' platform instead of their node ids. A part
+// may be reserved more than Go's (the group's highest peak), never less.
+func compareGroupPlans(name string, gp, tp, twinOpts map[string]any, nodes map[string]NodeFact) PlanCompare {
+	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
+	check := func(field string, g, t any) {
+		pc.Compared++
+		if fmt.Sprint(g) != fmt.Sprint(t) {
+			pc.Differences = append(pc.Differences, PlanDiff{field, g, t})
+		}
+	}
+	checkStarts(check, gp, tp)
+	gn, roles := list(gp["placement"]), list(obj(tp["script"])["roles"])
+	check("parts (nodes)", len(gn), len(roles))
+	check("parts (the twin's workers option and its host)", len(gn), wholeOr(twinOpts["workers"], -1)+1)
+	weights, total := twinWeights(twinOpts)
+	check("shares (the twin's weights)", len(gn), len(weights))
+
+	willTake := map[string]int64{}
+	for _, n := range list(obj(gp["memory"])["nodes"]) {
+		willTake[str(obj(n)["id"])], _ = num(obj(n)["will_take_mib"])
+	}
+	used := map[string]bool{}
+	fromGroup := fmt.Sprint(twinOpts["host_from_group"]) == "true"
+	for i := 0; i < len(gn) && i < len(roles); i++ {
+		g, r := str(obj(gn[i])["id"]), obj(roles[i])
+		t := str(r["node"])
+		f := fmt.Sprintf("part %d", i+1)
+		role := "w" + strconv.Itoa(i)
+		if i == 0 {
+			role = "host"
+			check("host_node is part 1 (Go)", str(gp["host_node"]), g)
+			check("host_node is part 1 (twin)", str(tp["host_node"]), t)
+			if !fromGroup {
+				check(f+": the named host", g, t)
+			}
+		}
+		check(f+": role", role, str(r["name"]))
+		check(f+": serves", i == 0, r["serves"] == true)
+		check(f+": the node is used once", false, used[t])
+		used[t] = true
+		check(f+": platform", known(nodes[g].Platform), nodes[t].Platform)
+		check(f+": shared memory", nodes[g].Shared, nodes[t].Shared)
+		if i > 0 || fromGroup {
+			check(f+": platform (the group's)", known(nodes[g].Platform), str(twinOpts["group_platform"]))
+		}
+		gs, _ := fnum(obj(gn[i])["share"])
+		ts := 0.0
+		if i < len(weights) && total > 0 {
+			ts = float64(weights[i]) / float64(total)
+		}
+		check(f+": share (the twin's weight)", round9(gs), round9(ts))
+
+		dev, _ := num(r["device_mib"])
+		ram, _ := num(r["ram_mib"])
+		stated := wholeOr(twinOpts[fmt.Sprintf("device_mib_%d", i+1)], 0)
+		check(f+": need (device MiB, the twin's option)", willTake[g], stated)
+		if dev > stated {
+			pc.Notes = append(pc.Notes, fmt.Sprintf("%s: the twin reserves %d MiB, %d more than stated: a peak seen on a node of the group", f, dev, dev-stated))
+			dev = stated
+		}
+		check(f+": need (device MiB, the twin's plan; more is allowed)", stated, dev)
+		check(f+": need (host RAM MiB)", 0, ram)
+	}
+	checkPin(&pc, check, tp)
+	pc.Equal = len(pc.Differences) == 0
+	return pc
+}
+
+// known is a platform to compare with, never equal to a missing one.
+func known(platform string) string {
+	if platform == "" {
+		return "(a known platform)"
+	}
+	return platform
+}
+
+func wholeOr(v any, or int64) int64 {
+	if s, ok := v.(string); ok { // stored options are text
+		n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+		if err != nil {
+			return or
+		}
+		return n
+	}
+	if n, ok := num(v); ok {
+		return n
+	}
+	return or
+}
+
+// goGroupLaunch is Go's launch of the llama profile p on a plan's nodes
+// (the host first) with shares, in a script plan's placeholders: the
+// scheduler's own host spec (scheduler.HostSpecFor) written as the agent
+// writes it (internal/agent/launch, manager.go), and an rpc-server per
+// worker. TestGoGroupLaunchIsTheAgents holds it to the real agent.
+func goGroupLaunch(p map[string]any, ctx int64, settings map[string]any, weights []int64, host NodeFact, nLayer int64) (roles [][]string, env map[string]string, err error) {
+	// goLaunch reads the settings strictly and gives the arguments that do
+	// not depend on the split
+	args, env, err := goLaunch(p, ctx, settings)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(weights) < 2 {
+		return [][]string{args}, env, nil
+	}
+	first, ok := settings["host_device_first"].(bool)
+	if !ok {
+		return nil, nil, fmt.Errorf("the setting host_device_first is not true or false (%v)", settings["host_device_first"])
+	}
+	cfg := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
+	cfg.Defaults.HostDeviceFirst = first
+	cp := core.Profile{Name: "p", Kind: core.KindLlama, Model: str(p["model"]), Ctx: int(ctx)}
+	for _, a := range list(p["extra_args"]) {
+		cp.ExtraArgs = append(cp.ExtraArgs, str(a))
+	}
+	pl := core.Placement{Host: "host"}
+	for i, w := range weights {
+		id, addr := core.NodeID("host"), "{addr:host}"
+		if i > 0 {
+			id = core.NodeID(fmt.Sprintf("w%d", i))
+			addr = fmt.Sprintf("{addr:%s}", id)
+		}
+		pl.Nodes, pl.TensorSplit = append(pl.Nodes, core.PlacedNode{ID: id, Addr: addr}), append(pl.TensorSplit, int(w))
+	}
+	facts := scheduler.HostSpecFacts{CanHostDeviceLast: func(core.NodeID) bool { return host.HostLast }}
+	if nLayer > 0 {
+		facts.OutputLayer = func(*core.Profile) (scheduler.OutputLayer, error) {
+			return scheduler.OutputLayer{Layers: int(nLayer)}, nil
+		}
+	}
+	spec := scheduler.HostSpecFor(cfg, cp, pl, facts)
+	var devs, ts []string
+	for i := range spec.Workers {
+		devs = append(devs, fmt.Sprintf("RPC%d", i))
+	}
+	for _, f := range spec.TensorSplit { // the host's first
+		ts = append(ts, strconv.FormatFloat(f, 'f', -1, 64))
+	}
+	if spec.HostDeviceLast {
+		devs, ts = append(devs, host.Device), append(ts[1:], ts[0])
+	} else {
+		devs = append([]string{host.Device}, devs...)
+	}
+	at := slices.Index(args, "--api-key-file")
+	split := []string{"--rpc", strings.Join(spec.Workers, ","), "--device", strings.Join(devs, ","), "--tensor-split", strings.Join(ts, ",")}
+	roles = [][]string{slices.Concat(args[:at], split, args[at:])}
+	worker := []string{"--host", "{bind}", "--port", "{port}"}
+	if settings["worker_model_dir"] == true {
+		worker = append(worker, "--model-dir", "{models}")
+	}
+	for range spec.Workers {
+		roles = append(roles, worker)
+	}
+	return roles, env, nil
+}
+
+// groupLaunchDiffs is launchDiffs for a group twin: every role's program,
+// arguments and environment in the twin's plan against Go's launch of the
+// same shape. The workers' addresses are placeholders on both sides.
+func groupLaunchDiffs(p, gp, tp, twinOpts, settings map[string]any, nodes map[string]NodeFact) []PlanDiff {
+	roles := list(obj(tp["script"])["roles"])
+	var shares []float64
+	for _, n := range list(gp["placement"]) {
+		s, _ := fnum(obj(n)["share"])
+		shares = append(shares, s)
+	}
+	weights, ok := weightsOf(shares)
+	if !ok || len(weights) != len(roles) {
+		return []PlanDiff{{"launch (Go's shares)", shares, fmt.Sprintf("%d role(s)", len(roles))}}
+	}
+	ctx, ok := num(gp["ctx"]) // what Go launches with
+	if !ok {
+		ctx, _ = num(p["ctx"])
+	}
+	argv, env, err := goGroupLaunch(p, ctx, settings, weights, nodes[str(gp["host_node"])], wholeOr(twinOpts["n_layer"], 0))
+	if err != nil {
+		return []PlanDiff{{"launch (Go's)", err.Error(), "not compared"}}
+	}
+	var out []PlanDiff
+	for i, r := range roles {
+		program, want := agentproto.ProgramRPCServer, map[string]string{}
+		if i == 0 {
+			program, want = agentproto.ProgramLlamaServer, env
+		}
+		out = append(out, roleDiffs(fmt.Sprintf("launch of part %d: ", i+1), program, argv[i], want, obj(r))...)
+	}
+	return out
+}
+
+// swapWarnings are a swap's warnings for n's twin, planned on node and
+// taken on the model test mt: a node the model was not tested on, unless any
+// node of the platform may host it, and workers the test did not have.
+func swapWarnings(n string, twin map[string]any, mt *ModelTest, node string) []string {
+	opts, tested := obj(twin["options"]), mt.Nodes
+	var out []string
+	if isGroupSplit(str(twin["script"])) {
+		tested = mt.Nodes[:min(1, len(mt.Nodes))] // the host; the workers' nodes are any
+		if w := wholeOr(opts["workers"], 0); w > 0 && len(mt.Nodes) == 1 {
+			out = append(out, fmt.Sprintf("%s runs on %d nodes, but its model was tested on one node only (%s): its first load is the first with workers", n, w+1, mt.Nodes[0]))
+		}
+		if fmt.Sprint(opts["host_from_group"]) == "true" {
+			return out
+		}
+	}
+	if !slices.Contains(tested, node) {
+		out = append(out, fmt.Sprintf("%s runs on node %s, but its model was tested on node %s (the same platform, %s): its first load is the first on %s",
+			n, node, strings.Join(tested, ", "), mt.Platform, node))
+	}
+	return out
+}

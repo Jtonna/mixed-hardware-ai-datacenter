@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"sort"
@@ -66,11 +67,16 @@ type MakeIn struct {
 	// EngineSettings is engine_settings.llama of the revision read
 	// (Config): what the twin's script lays over its CL table.
 	EngineSettings map[string]any
+	// Nodes are the nodes' facts (nodesFor), for a profile that may get a
+	// group twin.
+	Nodes map[string]NodeFact
 }
 
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
 // of p and the settings in force: single.star for a profile forced to one
-// node, split.star for a forced split hosted on its first node.
+// node, group-split.star for an automatic placement or a forced split whose
+// workers are of one kind (group.go), split.star for another forced split
+// hosted on its first node.
 func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[string]any, []string, error) {
 	var notes []string
 	build, timeoutS := in.Build, in.TimeoutS
@@ -88,18 +94,25 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	g, single, err := placeKind(p, plan, in.Nodes)
+	if err != nil {
+		return nil, nil, err
+	}
+	if single != "" { // an automatic placement on one node with its own GPU
+		q := maps.Clone(p)
+		q["force_nodes"], q["host"] = []any{single}, "node"
+		p = q
+		notes = append(notes, fmt.Sprintf("the twin names node %s, where the Go plan puts the profile: its device memory is its own, so it is no group's", single))
+	}
 	for _, k := range keys {
-		if !carried[k] && !notCarried[k] {
+		if !carried[k] && !notCarried[k] && !(k == "max_nodes" && (g != nil || single != "")) {
 			return nil, nil, refuse("setting %s cannot be expressed by single.star or split.star", k)
 		}
 	}
 	fn := list(p["force_nodes"])
-	if len(fn) == 0 {
-		return nil, nil, refuse("no force_nodes: an automatic placement is chosen at load time by the placer; it waits for library placement (step R7)")
-	}
-	split := len(fn) > 1
+	split := len(fn) > 1 && g == nil
 	switch h := str(p["host"]); {
-	case h == "node":
+	case h == "node" || g != nil:
 	case h == "server":
 		return nil, nil, refuse("host server: llama-server runs on the scheduler's machine, and single.star and split.star place no role there (fleet.local), so no twin can serve this way")
 	case split:
@@ -108,10 +121,16 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		return nil, nil, refuse("host %q: single.star hosts on the named node only (host: node)", h)
 	}
 	ts := list(p["tensor_split"])
+	if g != nil {
+		fn = nil
+		for _, id := range g.nodes {
+			fn = append(fn, id)
+		}
+	}
 	if split && len(ts) != len(fn) {
 		return nil, nil, refuse("tensor_split has %d weights for %d forced nodes: without one weight per node Go splits by budgets or the steady split, live state a twin cannot copy (step R7)", len(ts), len(fn))
 	}
-	if !split && len(ts) > 0 {
+	if !split && g == nil && len(ts) > 0 {
 		return nil, nil, refuse("tensor_split on a one-node profile")
 	}
 	node := str(fn[0])
@@ -139,7 +158,9 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	if pc, ok := num(plan["ctx"]); ok && pc != ctx {
 		return nil, nil, refuse("ctx: the Go plan runs ctx %d, the profile says %d (trained-context cap)", pc, ctx)
 	}
-	if hm := obj(plan["host_memory"]); hm != nil && hm["counted"] == true {
+	if hm := obj(plan["host_memory"]); hm != nil && hm["counted"] == true && g != nil && in.Nodes[node].Shared && hm["size_unknown"] != true {
+		notes = append(notes, "the host's need holds the host memory Go counts there (count_host_memory)")
+	} else if hm != nil && hm["counted"] == true {
 		return nil, nil, refuse("host_memory: Go counts host memory in this node's reservation (count_host_memory); single.star cannot copy that figure")
 	}
 	willTake, rows := map[string]int64{}, map[string]map[string]any{}
@@ -154,8 +175,16 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	}
 
 	opts := map[string]any{"model": str(p["model"]), "ctx": ctx}
-	script := profiles.Single
-	if !split {
+	script, scriptName := profiles.Single, "single.star"
+	if g != nil {
+		script, scriptName = profiles.GroupSplit, "group-split.star"
+		o, more, err := g.options(name, p, plan, willTake, in.NLayer)
+		if err != nil {
+			return nil, nil, err
+		}
+		maps.Copy(opts, o)
+		notes = append(notes, more...)
+	} else if !split {
 		opts["node"], opts["device_mib"] = node, willTake[node]
 		if draftArgs(list(p["extra_args"])) {
 			return nil, nil, refuse("a draft model (extra_args -md): its buffers are in Go's self-check but not in the plan check's rows, so the twin's buffers_mib cannot be copied")
@@ -173,7 +202,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 			opts["ckpt_family"], opts["ckpt_cell_mib"], opts["ckpt_unknown"] = fam, cellMiB, unknown
 		}
 	} else {
-		script = profiles.Split
+		script, scriptName = profiles.Split, "split.star"
 		var weights []int64
 		var total int64
 		for i, w := range ts {
@@ -251,7 +280,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
 		"engines":     map[string]any{"llama": build},
-		"description": twinDescription(name, split, build) + " Made by the twin tool."}
+		"description": twinDescription(name, scriptName, build) + " Made by the twin tool."}
 	for _, k := range []string{"ttl", "stall_timeout"} {
 		if v, ok := p[k]; ok {
 			body[k] = v
@@ -261,8 +290,20 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 }
 
 // twinDescription names a twin's profile, script and build.
-func twinDescription(name string, split bool, build string) string {
-	return fmt.Sprintf("Script twin of %s (%s, llama build %s).", name, map[bool]string{false: "single.star", true: "split.star"}[split], short(build))
+func twinDescription(name, script, build string) string {
+	return fmt.Sprintf("Script twin of %s (%s, llama build %s).", name, script, short(build))
+}
+
+// scriptName is the script a twin with these options runs.
+func scriptName(opts map[string]any) string {
+	weights, _ := twinWeights(opts)
+	switch {
+	case opts["group_platform"] != nil:
+		return "group-split.star"
+	case len(weights) > 0:
+		return "split.star"
+	}
+	return "single.star"
 }
 
 func short(build string) string {
@@ -404,6 +445,9 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 		return madeTwin{}, fmt.Errorf("plan of %s: %w", name, err)
 	}
 	if err := projectedOn(plan, in.Build); err != nil { // figures.go
+		return madeTwin{}, err
+	}
+	if in.Nodes, err = nodesFor(ctx, c, p); err != nil {
 		return madeTwin{}, err
 	}
 	body, notes, err := twinBody(name, p, plan, settings, in)

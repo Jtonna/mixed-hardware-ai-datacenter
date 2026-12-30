@@ -100,8 +100,7 @@ func swapped(p, twin map[string]any) (newP, llama map[string]any) {
 
 // unswapped reverses swapped: P (now the script) back to P--script at
 // stage test, P--llama back to P. The twin's description is made again
-// from its body, as make wrote it: split.star when its options carry
-// weights.
+// from its body, as make wrote it (scriptName).
 func unswapped(p, llama map[string]any, name string) (newP, twin map[string]any) {
 	newP = maps.Clone(llama)
 	twin = maps.Clone(p)
@@ -110,8 +109,7 @@ func unswapped(p, llama map[string]any, name string) (newP, twin map[string]any)
 	for _, f := range nameFields[:2] {
 		delete(twin, f)
 	}
-	weights, _ := twinWeights(obj(p["options"]))
-	twin["description"] = twinDescription(name, len(weights) > 0, str(obj(p["engines"])["llama"])) + " Back at stage test after twin unswap."
+	twin["description"] = twinDescription(name, scriptName(obj(p["options"])), str(obj(p["engines"])["llama"])) + " Back at stage test after twin unswap."
 	twin["stage"] = "test"
 	return newP, twin
 }
@@ -225,10 +223,7 @@ func Swap(ctx context.Context, c *Client, names []string, recordFile, modelTestF
 					swapNames(ex, next, n)
 					r.Notes = append(r.Notes, fmt.Sprintf("model test of %s at %s: %s on llama build %s, node %s, platform %s",
 						mt.Twin, mt.At, mt.Model.File, mt.Build, strings.Join(mt.Nodes, ", "), mt.Platform))
-					if !slices.Contains(mt.Nodes, node) {
-						r.Warnings = append(r.Warnings, fmt.Sprintf("%s runs on node %s, but its model was tested on node %s (the same platform, %s): its first load is the first on %s",
-							n, node, strings.Join(mt.Nodes, ", "), mt.Platform, node))
-					}
+					r.Warnings = append(r.Warnings, swapWarnings(n, cfg.Profiles[n+TwinSuffix], mt, node)...)
 				}
 				if rf := (refusal{}); err != nil && !errors.As(err, &rf) {
 					return nil, err
@@ -349,8 +344,12 @@ const fillReserveKey = "fill_reserve_kib_per_token"
 // it goes when split.star follows peaks as single.star does. The reserve
 // is on when the setting in effect for a script (engine_settings.llama
 // over the cluster's) is above 0, and also when the cluster's own is: Go
-// reads that one and no engine setting.
+// reads that one and no engine setting. group-split.star follows peaks for
+// every part, so its twins pass, but only with the script make writes.
 func splitPeaksGate(cfg *Config, n string) error {
+	if isGroupSplit(str(cfg.Profiles[n+TwinSuffix]["script"])) {
+		return nil
+	}
 	opts := obj(cfg.Profiles[n+TwinSuffix]["options"])
 	weights, _ := twinWeights(opts)
 	if _, node1 := opts["node_1"]; !node1 && len(weights) == 0 {
@@ -407,18 +406,24 @@ func staticNeedsGate(ctx context.Context, c *Client, ex *Export, n string, accep
 
 // learnsOnEveryRole says why a twin profile's needs are static ("" when they
 // are not): its script does not load LearnedNeedFunc, or a node option
-// (node, node_N) has no buffers_mib (buffers_mib_N) above 0.
+// (node, node_N) has no buffers_mib (buffers_mib_N) above 0. A group twin
+// names no nodes and learns every part's need from the group's peaks.
 func learnsOnEveryRole(twin map[string]any) string {
+	if isGroupSplit(str(twin["script"])) {
+		return ""
+	}
 	if !usesLearnedNeeds(str(twin["script"])) {
 		return "the script does not load " + LearnedNeedFunc
 	}
 	opts := obj(twin["options"])
 	var no []string
+	nodes := 0
 	for k := range opts {
 		suffix, ok := strings.CutPrefix(k, "node")
 		if !ok || (suffix != "" && !strings.HasPrefix(suffix, "_")) {
 			continue
 		}
+		nodes++
 		v := opts["buffers_mib"+suffix]
 		if t, ok := v.(string); ok { // stored options are text
 			v = json.Number(strings.TrimSpace(t))
@@ -427,11 +432,11 @@ func learnsOnEveryRole(twin map[string]any) string {
 			no = append(no, "buffers_mib"+suffix)
 		}
 	}
-	if len(no) == 0 && len(opts) > 0 {
-		return ""
+	if nodes == 0 {
+		return "no node option, and its script is not this tool's group-split.star"
 	}
 	if len(no) == 0 {
-		return "no node option"
+		return ""
 	}
 	sort.Strings(no)
 	return "no " + strings.Join(no, ", ")

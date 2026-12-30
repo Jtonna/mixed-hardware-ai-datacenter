@@ -35,8 +35,10 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
   make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--apply]
            generate each P's twin P--script (kind script, stage test) from
            the kind: llama profile: single.star for one forced node,
-           split.star for force_nodes with tensor_split hosted on the first
-           (host: node); without --apply a dry-run import shows the change
+           group-split.star for an automatic placement or a forced split
+           (any free nodes of the workers' platform), split.star for a
+           forced split over workers of different platforms; without
+           --apply a dry-run import shows the change
   make     --refresh --profiles a,b --build B [--apply]
            a llama build change: make each existing twin's figures again on
            B (P--script, or P once swapped, from its kind: llama original's

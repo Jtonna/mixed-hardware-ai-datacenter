@@ -66,6 +66,9 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 	if err := projectedOn(plan, in.Build); err != nil {
 		return "", madeTwin{}, err
 	}
+	if in.Nodes, err = nodesFor(ctx, c, goP); err != nil {
+		return "", madeTwin{}, err
+	}
 	gen, notes, err := twinBody(name, goP, plan, settings, in)
 	if err != nil {
 		return "", madeTwin{}, err
@@ -104,8 +107,7 @@ func refreshed(twin, gen map[string]any, name string) map[string]any {
 	engines["llama"] = obj(gen["engines"])["llama"]
 	now["engines"] = engines
 	old := str(obj(twin["engines"])["llama"])
-	split := obj(twin["options"])["node_1"] != nil
-	if str(twin["description"]) == twinDescription(name, split, old)+" Made by the twin tool." {
+	if str(twin["description"]) == twinDescription(name, scriptName(obj(twin["options"])), old)+" Made by the twin tool." {
 		now["description"] = gen["description"]
 	}
 	return now

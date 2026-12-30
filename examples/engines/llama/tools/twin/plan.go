@@ -22,6 +22,9 @@ type PlanCompare struct {
 	Equal       bool       `json:"equal"`
 	Compared    int        `json:"compared"`
 	Differences []PlanDiff `json:"differences"`
+	// Notes are what is allowed but worth knowing (a group twin's need above
+	// Go's).
+	Notes []string `json:"notes,omitempty"`
 	// Bodies are the planned profiles' bodies (Go's as profile, the
 	// twin's as twin) on the revision the plans were made on.
 	Bodies *BodyStamp `json:"bodies"`
@@ -44,14 +47,7 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 			pc.Differences = append(pc.Differences, PlanDiff{field, g, t})
 		}
 	}
-	for _, x := range []struct {
-		side string
-		plan map[string]any
-	}{{"Go", gp}, {"twin", tp}} {
-		check(x.side+" action (must start now)", "start", str(x.plan["action"]))
-		check(x.side+" victims (must be none)", 0, len(list(x.plan["victims"])))
-	}
-	check("Go memory rows (must be present)", true, len(list(obj(gp["memory"])["nodes"])) > 0)
+	checkStarts(check, gp, tp)
 	gn, tn := list(gp["placement"]), list(tp["placement"])
 	check("placement nodes", len(gn), len(tn))
 	weights, total := twinWeights(twinOpts)
@@ -103,15 +99,34 @@ func comparePlans(name string, gp, tp, twinOpts map[string]any) PlanCompare {
 		check("need on "+id+" (device MiB)", g, dev)
 		check("need on "+id+" (host RAM MiB)", 0, ram)
 	}
+	checkPin(&pc, check, tp)
+	pc.Equal = len(pc.Differences) == 0
+	return pc
+}
+
+// checkStarts: both plans start now without victims, and Go's has its
+// memory rows.
+func checkStarts(check func(string, any, any), gp, tp map[string]any) {
+	for _, x := range []struct {
+		side string
+		plan map[string]any
+	}{{"Go", gp}, {"twin", tp}} {
+		check(x.side+" action (must start now)", "start", str(x.plan["action"]))
+		check(x.side+" victims (must be none)", 0, len(list(x.plan["victims"])))
+	}
+	check("Go memory rows (must be present)", true, len(list(obj(gp["memory"])["nodes"])) > 0)
+}
+
+// checkPin: every role of the twin's plan runs the build it pins.
+func checkPin(pc *PlanCompare, check func(string, any, any), tp map[string]any) {
+	sc := obj(tp["script"])
 	pin := str(obj(sc["engines"])["llama"])
-	for i, r := range roles {
+	for i, r := range list(sc["roles"]) {
 		check(fmt.Sprintf("roles[%d].build (the pin)", i), pin, str(obj(r)["build"]))
 	}
 	if pin == "" {
 		pc.Differences = append(pc.Differences, PlanDiff{"script.engines.llama", "a pinned build", "none"})
 	}
-	pc.Equal = len(pc.Differences) == 0
-	return pc
 }
 
 // nodeSet is the sorted ids of a plan's placement and host node.
@@ -170,8 +185,9 @@ func Plans(ctx context.Context, c *Client, names []string) (*PlanOut, error) {
 	return comparedPlans(ctx, c, names, false)
 }
 
-// comparedPlans is Plans, and with launch it also compares each one-node
-// twin's planned command line and environment with Go's (launch.go).
+// comparedPlans is Plans, and with launch it also compares the planned
+// command line and environment of each one-node twin (launch.go) and each
+// group twin (group.go) with Go's.
 func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) (*PlanOut, error) {
 	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
@@ -195,14 +211,28 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 		if err != nil {
 			return nil, fmt.Errorf("plan of %s: %w", twinName, err)
 		}
-		pc := comparePlans(n, gp, tp, obj(ex.Profiles[twinName]["options"]))
+		twinOpts, group := obj(ex.Profiles[twinName]["options"]), isGroupSplit(str(ex.Profiles[twinName]["script"]))
+		pc := PlanCompare{}
+		var nodes map[string]NodeFact
+		if group {
+			if nodes, err = c.NodeFacts(ctx); err != nil {
+				return nil, err
+			}
+			pc = compareGroupPlans(n, gp, tp, twinOpts, nodes)
+		} else {
+			pc = comparePlans(n, gp, tp, twinOpts)
+		}
 		pc.Go, pc.Twin = goName, twinName
 		// the twin's CL table against the settings now (cldrift.go)
 		pc.Compared++
 		pc.Differences = append(pc.Differences, clPlanDiffs(ex.Profiles[twinName], settings, cfg.EngineSettings)...)
 		if launch {
 			pc.Compared++
-			pc.Differences = append(pc.Differences, launchDiffs(ex.Profiles[goName], gp, tp, settings)...)
+			if group {
+				pc.Differences = append(pc.Differences, groupLaunchDiffs(ex.Profiles[goName], gp, tp, twinOpts, settings, nodes)...)
+			} else {
+				pc.Differences = append(pc.Differences, launchDiffs(ex.Profiles[goName], gp, tp, settings)...)
+			}
 		}
 		pc.Equal = len(pc.Differences) == 0
 		pc.Bodies = &BodyStamp{Revision: ex.Revision, Profile: n, ProfileSHA256: bodyHash(ex.Profiles[goName]), TwinSHA256: bodyHash(ex.Profiles[twinName])}

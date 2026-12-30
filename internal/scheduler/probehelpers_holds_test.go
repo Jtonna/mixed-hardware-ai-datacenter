@@ -20,7 +20,8 @@ func (f slowStop) StopWait(iid uint64) []core.NodeID {
 }
 
 // A helper job whose tool did not run (here: no probe slot) is no failure
-// and no start: its key is held for one replan period from the job's end,
+// and no start: its key is held for one replan period from the job's end
+// (twice as long after each further one, up to helperHoldMax),
 // so the runs its end causes do not start the helpers again at once, and
 // it never uses up the start bounds (review of PR 94, S1).
 func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
@@ -31,7 +32,6 @@ func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
 	helperSlotWait = 50 * time.Millisecond
 	fl := &fakeHelperLauncher{res: WorkerResult{Addrs: map[core.NodeID]string{"a": "192.0.2.1:50100"}}}
 	s.opts.Workers = slowStop{fl, clk}
-	defer holdSlot(t)()
 	ctx := withProbeScope(context.Background(), "src")
 	run := runHost{s: s, nodes: factsA(), mayStart: true, profile: "p"}
 	req := helperReq("a")
@@ -50,7 +50,9 @@ func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
 		if len(h.helperRuns) != try {
 			t.Fatalf("try %d not admitted: %s", try, h.lastHeld())
 		}
+		release := holdSlot(t) // taken between the ask and the tool
 		ev := s.runHelperJob(ctx, effHelperRun{job: 7, key: w.key, scope: w.scope, req: req, spec: helperJobSpec()})
+		release()
 		if ev.step != helperStepNotRun {
 			t.Fatalf("step %q, %v", ev.step, ev.err)
 		}
@@ -63,7 +65,8 @@ func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
 			t.Fatal("the node was cooled down")
 		}
 		// the run the job's end causes, and one just before the hold ends
-		for _, d := range []time.Duration{0, helperHoldFor - time.Second} {
+		hold := min(helperHoldFor<<(try-1), helperHoldMax)
+		for _, d := range []time.Duration{0, hold - time.Second} {
 			clk.Advance(d)
 			if _, pending, err := run.ProbeAsync(ctx, req); err != nil || pending != asyncNotRun {
 				t.Fatalf("try %d, %v after the job: %q %v, want the held reason", try, d, pending, err)
@@ -74,7 +77,7 @@ func TestHelpers_ToolNotRunIsHeldAndNotCounted(t *testing.T) {
 		}
 		clk.Advance(time.Second)
 		h.passStopSeenOn("a")
-		h.advance(helperHoldFor + time.Second)
+		h.advance(hold + time.Second)
 		h.passStopSeenOn("a")
 	}
 	if err := ph.recentFailure(failureKey("p/"+probeScope(ctx), req.Engine, req.Build, req.Tool, "async", []string{key})); err != nil {

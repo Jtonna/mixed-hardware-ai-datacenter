@@ -63,6 +63,17 @@ func (e *APIError) Type() string {
 	return b.Error.Type
 }
 
+// Code is the answer's error code ("queued", ...), "" when none.
+func (e *APIError) Code() string {
+	var b struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal([]byte(e.Body), &b)
+	return b.Error.Code
+}
+
 func allowed(method, path string) bool {
 	for _, r := range Routes {
 		if r.Method == method && pathIs(r.Path, path) {

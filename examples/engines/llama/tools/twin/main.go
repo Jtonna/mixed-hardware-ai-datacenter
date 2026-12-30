@@ -74,6 +74,7 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            the planned node and a clean unload, and append the result to F;
            however it ends, Ctrl-C included, it unloads or withdraws what it
            loaded and checks that it is gone, or says what to unload by hand;
+           it lets a load finish first, and never cuts another client's request;
            refused before the load while the node is busy, or when a check
            that needs no load fails; never evicts
   swap     --profiles a,b --model-test F [--apply]

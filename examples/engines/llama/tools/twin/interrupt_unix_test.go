@@ -15,7 +15,7 @@ func TestCtrlCUnloads(t *testing.T) {
 	quick(t)
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		f, url := family(t)
-		f.loadAs = "starting"
+		f.loadAs, f.readyAfter = "starting", 20
 		f.onLoad = func() {
 			if err := syscall.Kill(syscall.Getpid(), sig); err != nil {
 				t.Error(err)

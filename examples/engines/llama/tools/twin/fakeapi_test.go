@@ -78,7 +78,8 @@ type fakeAPI struct {
 	loadAs string
 	// late: a load shows up only after this many status reads
 	late       int
-	forced     int // unloads with force
+	readyAfter int // a "starting" load is ready after this many status reads (0: never)
+	reads      int // status reads since the load
 	platforms  map[string]string
 	historyOff bool
 	onLoad     func()
@@ -150,6 +151,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+	}
+	if _, ok := in["force"]; ok || strings.Contains(r.URL.RawQuery, "force") {
+		f.t.Errorf("the tool sent force: %s %s", call, body)
 	}
 	reply := func(status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -282,6 +286,15 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(200, p)
 	case "GET /api/status":
+		if f.loads > 0 {
+			f.reads++
+		}
+		for m, v := range f.insts {
+			if v["state"] == "starting" && f.readyAfter > 0 && f.reads >= f.readyAfter {
+				v["state"], v["waiters"] = "ready", 0
+				f.event("loadFinished", m, 5, map[string]any{"outcome": "ready", "reason": ""})
+			}
+		}
 		var insts []any
 		for _, v := range f.insts {
 			if f.late > 0 {
@@ -321,23 +334,31 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(200, map[string]any{"msg": "loading", "model": m})
 	case "POST /api/unload":
-		// as the scheduler: a loading or busy instance only with force, and
-		// a load that is only queued is withdrawn
-		force, _ := in["force"].(bool)
-		if force {
-			f.forced++
-		}
-		if x := f.insts[str(in["model"])]; x != nil && !force && (x["state"] == "starting" || fmt.Sprint(x["in_flight"]) != "0") {
-			reply(409, map[string]any{"error": map[string]any{"type": "invalid_request_error", "message": "busy"}})
+		// as the scheduler without force: a loading or busy instance is
+		// refused, and of a queue entry only the loads are withdrawn, the
+		// clients' requests ("client") stay
+		m := str(in["model"])
+		x := f.insts[m]
+		if x != nil && (x["state"] == "starting" || fmt.Sprint(x["in_flight"]) != "0") {
+			reply(409, map[string]any{"error": map[string]any{"type": "invalid_request_error", "message": m + " is busy"}})
 			return
-		} else if x == nil {
-			f.queue = slices.DeleteFunc(f.queue, func(q map[string]any) bool { return q["profile"] == in["model"] })
 		}
-		if m := str(in["model"]); f.insts[m] != nil {
-			f.event("instanceUnloaded", m, 20, map[string]any{"reason": "api", "ended_normally": true})
+		if x == nil {
+			n := len(f.queue)
+			f.queue = slices.DeleteFunc(f.queue, func(q map[string]any) bool { return q["profile"] == m && q["client"] == nil })
+			switch {
+			case len(f.queue) < n:
+				reply(200, map[string]any{"msg": "withdrawn", "model": m, "withdrawn_queued_loads": 1, "still_queued": len(f.queue)})
+			case queued(map[string]any{"queue": canon(f.queue)}, m):
+				reply(409, map[string]any{"error": map[string]any{"type": "invalid_request_error", "code": "queued", "message": m + " is queued"}})
+			default:
+				reply(200, map[string]any{"msg": "not loaded", "model": m})
+			}
+			return
 		}
-		delete(f.insts, str(in["model"]))
-		reply(200, map[string]any{"msg": "ok"})
+		f.event("instanceUnloaded", m, 20, map[string]any{"reason": "api", "ended_normally": true})
+		delete(f.insts, m)
+		reply(200, map[string]any{"msg": "ok", "model": m})
 	case "POST /v1/chat/completions":
 		f.chats = append(f.chats, in)
 		m := str(in["model"])

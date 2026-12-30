@@ -327,7 +327,7 @@ func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now fu
 	if interrupted {
 		why("interrupted")
 		if ld.Say != nil {
-			ld.Say("interrupted: making sure " + twin + " is unloaded. A second interrupt stops the tool at once and may leave it loaded")
+			ld.Say("interrupted: making sure " + twin + " is unloaded, which waits for a load to finish. A second interrupt stops the tool at once and may leave it loaded")
 		}
 	}
 	id, err = ld.leaveNothing(after, twin, id)

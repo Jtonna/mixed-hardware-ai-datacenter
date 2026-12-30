@@ -332,14 +332,21 @@ However a test ends once its load request was sent, it makes sure that
 the twin is neither loaded nor queued: a load that never gets ready or
 still waits in the queue, a lost answer, a request that fails, a status
 that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
-- It withdraws a queued load, unloads a ready instance, and stops a
-  loading one with `force`, because the scheduler refuses that without it.
-- It repeats this, and reads the status until the twin is gone.
-- It does not cut another client: it waits while requests other than its
-  own use or wait for the twin.
-- When it cannot confirm within 5 minutes, it says so, and gives the call
-  to unload the twin by hand.
-- A second interrupt ends the tool at once, and may leave the twin loaded.
+- It withdraws a queued load. A loading instance it lets finish, for up to
+  `--wait` more, and then unloads it. It reads the status until the twin is
+  gone.
+- It never cuts another client's request. It never sends `force`: the
+  scheduler itself refuses a plain unload while the twin is loading or
+  busy.
+- Once its queued load is withdrawn, a twin that is loaded or queued is
+  another client's, and stays.
+- When the answer to its load request was lost, it cannot tell its own load
+  from another client's. It unloads the twin only when it is idle.
+- A twin still in use after 5 minutes, or still loading after `--wait`,
+  stays loaded. The tool then says so, gives the call to unload it by hand,
+  and exits with an error.
+- After an interrupt it can therefore take as long as the load does. A
+  second interrupt ends the tool at once, and may leave the twin loaded.
 
 ### What a model test does not show
 
@@ -349,8 +356,9 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
   to the scheduler's host launch through the agent's launch code. The
   tool does not check which commit the scheduler runs. Compare the version
   in `GET /api/about`, which a release build ends with its commit, with the
-  tool's commit by hand. When they differ, go on only if the code that
-  builds the launch arguments is the same in both.
+  tool's commit by hand. When they differ, go on only if `git diff` shows
+  that the code that builds the launch arguments is the same in both. The
+  scheduler then needs no new release for this tool.
 - **The model file is known by size and modification time**, as the
   scheduler's catalog gives them. No route gives a hash of its content.
 - **An untested profile is not loaded before its swap.** Its memory peak

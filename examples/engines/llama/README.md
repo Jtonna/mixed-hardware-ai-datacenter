@@ -226,7 +226,7 @@ to start it with the new script and settings.
   `ctx`, `parallel`, `kv_quant`, `flash_attn`, the extra arguments, the
   size of every file of the models folder that they name (a draft model, a
   projector, an adapter; no list of options: any value that is such a file
-  counts), the platforms, the weights and `n_layer`, whether the host's device memory is
+  counts, with at most 256 file lookups per profile), the platforms, the weights and `n_layer`, whether the host's device memory is
   system memory, and what the cluster settings put into the figures: the
   fill reserve, the device checkpoints, `device_overhead_mib`,
   `host_no_mmap`, the device order, and on a shared-memory host
@@ -757,6 +757,10 @@ What to know:
   the tool again when that request has ended. Until then `/v1/models` lists it,
   and a client that names it gets a refusal; at worst that request starts
   the measuring `rpc-server`s once more, on free nodes only.
+- **Not for a profile with a second model file.** `twin figures` cannot
+  measure one whose extra arguments load a draft model, a projector or an
+  adapter: the projection refuses those options. For such a profile the file
+  sizes in `figures_for` are only prepared.
 - **`ram_mib` is not touched.** The answer shows what the llama-server
   process is projected to take (`host_process_mib`) beside what the options
   state.

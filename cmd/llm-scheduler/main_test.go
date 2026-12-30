@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +28,11 @@ func writeConfig(t *testing.T, models, profiles string) string {
 	return p
 }
 
+// commandA is the profile a, a command that needs mib.
+func commandA(mib int) string {
+	return fmt.Sprintf("  a:\n    kind: command\n    cmd: \"engine --port ${PORT}\"\n    needs_mib: %d\n", mib)
+}
+
 func TestVersionFlag(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := realMain([]string{"--version"}, &out, &errb); code != 0 {
@@ -39,19 +45,18 @@ func TestVersionFlag(t *testing.T) {
 
 func TestImportConfigCheckAndRefuse(t *testing.T) {
 	models := t.TempDir()
-	os.WriteFile(filepath.Join(models, "a.gguf"), []byte("x"), 0o644)
-	good := writeConfig(t, models, "  a:\n    model: a.gguf\n    ctx: 1024\n    needs_mib: 100\n")
+	good := writeConfig(t, models, commandA(100))
 	var out, errb bytes.Buffer
 	if code := realMain([]string{"import-config", "--check", good}, &out, &errb); code != 0 {
 		t.Fatalf("good config: exit %d: %s", code, errb.String())
 	}
-	bad := writeConfig(t, models, "  a:\n    model: missing.gguf\n    ctx: 1024\n    needs_mib: 100\n")
+	bad := writeConfig(t, models, strings.Replace(commandA(100), "${PORT}", "8080", 1))
 	out.Reset()
 	errb.Reset()
 	if code := realMain([]string{"import-config", "--check", bad}, &out, &errb); code != 1 {
 		t.Fatalf("bad config: exit %d, want 1", code)
 	}
-	if !strings.Contains(errb.String(), "missing.gguf") {
+	if !strings.Contains(errb.String(), "must contain ${PORT}") {
 		t.Fatalf("errors not printed: %q", errb.String())
 	}
 	if code := realMain([]string{"import-config", "--check", filepath.Join(models, "nope.yaml")}, &out, &errb); code != 1 {
@@ -59,10 +64,26 @@ func TestImportConfigCheckAndRefuse(t *testing.T) {
 	}
 }
 
-func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
+// The check names a model file that is not in the models folder.
+func TestImportConfigCheckNamesAMissingModelFile(t *testing.T) {
 	models := t.TempDir()
 	os.WriteFile(filepath.Join(models, "a.gguf"), []byte("x"), 0o644)
-	file := writeConfig(t, models, "  a:\n    model: a.gguf\n    ctx: 1024\n    needs_mib: 100\n")
+	var out, errb bytes.Buffer
+	if code := realMain([]string{"import-config", "--check", writeConfig(t, models, "  a:\n    model: a.gguf\n    ctx: 1024\n    needs_mib: 100\n")}, &out, &errb); code != 0 {
+		t.Fatalf("good config: exit %d: %s", code, errb.String())
+	}
+	bad := writeConfig(t, models, "  a:\n    model: missing.gguf\n    ctx: 1024\n    needs_mib: 100\n")
+	if code := realMain([]string{"import-config", "--check", bad}, &out, &errb); code != 1 {
+		t.Fatalf("bad config: exit %d, want 1", code)
+	}
+	if !strings.Contains(errb.String(), "missing.gguf") {
+		t.Fatalf("errors not printed: %q", errb.String())
+	}
+}
+
+func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
+	models := t.TempDir()
+	file := writeConfig(t, models, commandA(100))
 	data := t.TempDir()
 	var out, errb bytes.Buffer
 	args := []string{"import-config", "--data-dir", data, "--models-dir", models, file}
@@ -79,7 +100,7 @@ func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
 	}
 	out.Reset()
 	errb.Reset()
-	file2 := writeConfig(t, models, "  a:\n    model: a.gguf\n    ctx: 2048\n    needs_mib: 100\n")
+	file2 := writeConfig(t, models, commandA(200))
 	if code := realMain([]string{"import-config", "--replace", "--data-dir", data, "--models-dir", models, file2}, &out, &errb); code != 0 || !strings.Contains(out.String(), "revision 2") {
 		t.Fatalf("replace: exit %d %q %q", code, out.String(), errb.String())
 	}
@@ -161,9 +182,7 @@ func TestExitCodeAfterShutdown(t *testing.T) {
 }
 
 func TestHistoryStartedAndStoppingEvents(t *testing.T) {
-	models := t.TempDir()
-	os.WriteFile(filepath.Join(models, "a.gguf"), []byte("x"), 0o644)
-	cfg, err := config.Load(writeConfig(t, models, "  a:\n    model: a.gguf\n    ctx: 1024\n    needs_mib: 100\n"))
+	cfg, err := config.Load(writeConfig(t, t.TempDir(), commandA(100)))
 	if err != nil {
 		t.Fatal(err)
 	}

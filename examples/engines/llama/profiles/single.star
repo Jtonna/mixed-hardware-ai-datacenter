@@ -72,7 +72,8 @@
 #                    in its library loads
 #   figures_for      what the figures were measured for besides the build
 #                    (the model file and its size, ctx, parallel, kv_quant,
-#                    flash_attn, extra arguments, platform; llama.star
+#                    flash_attn, extra arguments, platform, the node's kind
+#                    of memory, the settings in the figures; llama.star
 #                    figures_for), written by twin figures. A load with
 #                    another of them is refused ("run twin figures").
 #                    Left out: not checked
@@ -128,6 +129,8 @@ CL = {
     "host_device_first": False,
     "count_host_memory": False,
     "fill_reserve_kib_per_token": 0,
+    "device_overhead_mib": 128,
+    "host_overhead_mib": 1024,
 }
 
 KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "node", "ckpt_family", "ckpt_cell_mib", "ckpt_unknown",
@@ -228,7 +231,7 @@ def plan(req, fleet):
     check_figures(opts, e, [n.platform])
     pl = {"nodes": [{"id": n.id, "budget_mib": n.free_device_mib}], "host": n.id}
     model = files.path(prof["model"])
-    figures_for(opts, prof, model_bytes(model), [n.platform])
+    figures_for(opts, prof, cl, model_bytes(model), [n.platform], [n.shared_memory])
     key = measure_key(prof, pl, cl, model_bytes(model), hosted_args(fleet, prof, cl, pl, model)[0])
 
     # device_mib with nothing measured; what was measured changes it as

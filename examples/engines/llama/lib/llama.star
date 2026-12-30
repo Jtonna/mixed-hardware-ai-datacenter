@@ -176,11 +176,11 @@ def hosted_args(fleet, prof, cl, pl, model, n_layer = 0):
 # "defaults: <key>: must not be negative"); 0 is allowed for each. The bools
 # have no rule beyond their type.
 NOT_NEGATIVE = ["cache_ram_mib", "node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
-                "fill_reserve_kib_per_token"]
+                "fill_reserve_kib_per_token", "device_overhead_mib", "host_overhead_mib"]
 
 # The upper bounds of validateDefaults ("defaults: <key>: must be at most
 # <n>, got <v>").
-AT_MOST = {"fill_reserve_kib_per_token": 1024}
+AT_MOST = {"fill_reserve_kib_per_token": 1024, "host_overhead_mib": 16384}
 
 def cluster_settings(defaults):
     """The cluster settings a script uses: for each key of defaults (the
@@ -1568,15 +1568,31 @@ def check_figures(opts, e, platforms):
             fail("the twin's figures were made for build %s (%s on %s), this load uses build %s (%s): %s" %
                  (made, recorded.get(p, "no programs"), p, e.build, got, FIGURES_REMAKE))
 
-def figures_for(opts, prof, model_size, platforms, weights = [], n_layer = 0):
+def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = [], n_layer = 0):
     """What measured figures hold for besides the build's programs
-    (check_figures): the model file (its name and its size in bytes, every
-    shard's: model_bytes), the context, the slots, the KV cache type, flash
-    attention, the extra arguments, the nodes' platforms and the split
-    (weights and n_layer; none on one node), as 16 hex digits. twin figures
-    writes them to the option figures_for with the figures. Fails when opts
+    (check_figures), as 16 hex digits: the model file (its name and its size
+    in bytes, every shard's: model_bytes), the context, the slots, the KV
+    cache type, flash attention, the extra arguments, the nodes' platforms,
+    the split (weights and n_layer; none on one node), whether the host's
+    device memory is system memory (host_shared: a bool per node that may
+    host), and what the cluster settings cl put into them. Of a setting only
+    its effect on these figures counts: host_overhead_mib is in them on a
+    shared-memory host alone, and the counted host memory in a split's there
+    (a script of one node adds it itself when it plans). twin figures writes
+    the digits to the option figures_for with the figures. Fails when opts
     records others; an opts without the option is not checked (figures from
     before it, or copied from a plan)."""
+    shared = sorted({b: True for b in host_shared})
+    slots = {"nodes": [{"id": str(i)} for i in range(max(len(weights), 1))], "tensor_split": weights if len(weights) > 1 else [], "host": "0"}
+    overhead, host_memory = 0, "none"
+    if True in shared:
+        overhead = max(_opt(cl, "host_overhead_mib", 0), 0)
+        h = parse_host_memory(_opt(prof, "extra_args", []))
+        if len(weights) > 0 and (_opt(cl, "count_host_memory", False) or h["has_ctx"] or h["has_cache"]):
+            host_memory = "%d checkpoints, cache %d" % (
+                h["ctx"] if h["has_ctx"] else _opt(cl, "ctx_checkpoints", 0),
+                h["cache"] if h["has_cache"] else _opt(cl, "node_host_cache_ram_mib", 0),
+            )
     made = _hex16(fnv1a64("\n".join([
         "model=" + prof["model"],
         "model_bytes=%d" % model_size,
@@ -1588,10 +1604,18 @@ def figures_for(opts, prof, model_size, platforms, weights = [], n_layer = 0):
         "platforms=" + ",".join(platforms),
         "weights=" + ",".join([str(w) for w in weights]),
         "n_layer=%d" % n_layer,
+        "host_shared_memory=" + ",".join([str(b) for b in shared]),
+        "host_device_last=%s" % host_device_last(prof, cl, slots, n_layer),
+        "host_no_mmap=%s" % _opt(cl, "host_no_mmap", False),
+        "fill_reserve_mib=%d" % fill_reserve_mib(prof, cl),
+        "device_checkpoints=%d" % dev_ckpt_copies(prof, cl),
+        "device_overhead_mib=%d" % max(_opt(cl, "device_overhead_mib", 0), 0),
+        "host_overhead_mib=%d" % overhead,
+        "host_memory=" + host_memory,
     ])))
     recorded = _text(opts.get("figures_for"))
     if recorded != "" and recorded != made:
-        fail("the figures (device_mib, buffers) were measured for other inputs (figures_for %s, now %s): the model file, the context, the slots, the KV type, flash attention, the extra arguments, the platforms or the split changed since: run twin figures <profile> --apply" % (recorded, made))
+        fail("the figures (device_mib, buffers) were measured for other inputs (figures_for %s, now %s): the model file, the context, the slots, the KV type, flash attention, the extra arguments, the platforms, the split, the host's kind of memory or a cluster setting in the figures changed since: run twin figures <profile> --apply" % (recorded, made))
     return made
 
 # ---- the measure key ----

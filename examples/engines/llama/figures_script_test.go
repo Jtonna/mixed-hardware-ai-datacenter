@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,6 +246,79 @@ func TestFiguresScriptMeasuresEveryForm(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What else the figures hold for: the host's kind of memory and the cluster
+// settings that go into them. A setting that enters no figure of the form
+// refuses nothing.
+func TestFiguresHoldForHostKindAndSettings(t *testing.T) {
+	const checked = "run twin figures <profile> --apply"
+	const own = "--ctx-checkpoints-device"
+	cases := figuresCases(t)
+	for _, c := range figuresCases(t) { // and without the profile's own flag, so the setting counts
+		c.name, c.opts = c.name+", no flag of its own", maps.Clone(c.opts)
+		var args []string
+		for i := 1; c.opts["extra_arg_"+strconv.Itoa(i)] != ""; i++ {
+			args = append(args, c.opts["extra_arg_"+strconv.Itoa(i)])
+			delete(c.opts, "extra_arg_"+strconv.Itoa(i))
+		}
+		i := slices.Index(args, own)
+		if i < 0 {
+			t.Fatalf("%s: no %s to take out", c.name, own)
+		}
+		for j, a := range slices.Delete(args, i, i+2) {
+			c.opts["extra_arg_"+strconv.Itoa(j+1)] = a
+		}
+		cases = append(cases, c)
+	}
+	for _, c := range cases {
+		res, _ := measureCase(t, c)
+		opts := c.withFigures(t, res)
+		split := opts["weight_1"] != ""
+		sharedHost := c.facts[slices.IndexFunc(c.facts, func(n script.NodeFacts) bool { return n.ID == c.on[0] })].SharedMemory
+		run := func(what string, change func([]script.NodeFacts) []script.NodeFacts, es map[string]any, refused bool) {
+			t.Helper()
+			facts := slices.Clone(c.facts)
+			for i := range facts {
+				facts[i].FreeDeviceMiB, facts[i].FreeDeviceMiBIfEvicted, facts[i].FreeRAMMiB = 60000, 60000, 60000
+			}
+			if change != nil {
+				facts = change(facts)
+			}
+			src := c.src
+			if len(opts["node_1"]) > 0 { // split.star runs on its table alone
+				for k, v := range es {
+					old := src
+					src = regexp.MustCompile(`"`+k+`": \w+,`).ReplaceAllString(src, fmt.Sprintf(`"%s": %s,`, k, map[string]string{"true": "True"}[fmt.Sprint(v)]+strings.TrimPrefix(fmt.Sprint(v), "true")))
+					if src == old {
+						t.Fatalf("%s: no %s in the table", c.name, k)
+					}
+				}
+			}
+			req := script.Request{Profile: "p", Model: "p", Options: opts, Engines: map[string]string{"llama": "b1"}, EngineSettings: map[string]map[string]any{"llama": es}}
+			_, err := script.Run(t.Context(), src, req, &figHost{fitHost: fitHost{scriptHost: scriptHost{nodes: facts, eng: llamaEngine(t)}}}, script.Limits{})
+			if refused != (err != nil && strings.Contains(err.Error(), checked)) || !refused && err != nil {
+				t.Errorf("%s: %s: %v, want refused %v", c.name, what, err, refused)
+			}
+		}
+		run("as measured", nil, nil, false)
+		run("the host has the other kind of memory", func(f []script.NodeFacts) []script.NodeFacts {
+			for i := range f {
+				if f[i].ID == c.on[0] {
+					f[i].SharedMemory = !f[i].SharedMemory
+				}
+			}
+			return f
+		}, nil, true)
+		run("fill reserve", nil, map[string]any{"fill_reserve_kib_per_token": int64(16)}, true)
+		run("device checkpoints", nil, map[string]any{"ctx_checkpoints_device": int64(5)}, strings.HasSuffix(c.name, "own"))
+		run("device overhead", nil, map[string]any{"device_overhead_mib": int64(300)}, true)
+		run("no mmap", nil, map[string]any{"host_no_mmap": true}, true)
+		run("host overhead", nil, map[string]any{"host_overhead_mib": int64(3000)}, sharedHost)
+		run("counted host memory", nil, map[string]any{"count_host_memory": true}, split && sharedHost)
+		run("host device first", nil, map[string]any{"host_device_first": true}, len(c.on) > 1)
+		run("a setting of no figure", nil, map[string]any{"checkpoint_near_min_step": int64(512)}, false)
 	}
 }
 

@@ -1,3 +1,8 @@
+# twin-figures-run: a temporary profile of "twin figures"
+#
+# (The line above marks the profile as the tool's to remove, whatever version
+# of it wrote this script: figures.IsRun. Never change it.)
+#
 # The script of a short-lived P--figures profile: it measures the memory
 # figures of the llama profile P, which runs single.star, group-split.star
 # or split.star, and NEVER loads a model. It has no plan(...) call: every
@@ -110,7 +115,7 @@ def plan(req, fleet):
         platforms = [host.platform, opts["group_platform"]]
     if split and HOST_DEVICE_LAST not in host.capabilities:
         prof["host_device_first"] = True
-    holds = figures_for({}, prof, model_bytes(files.path(prof["model"])), platforms, weights, n_layer)
+    holds = figures_for({}, prof, cl, model_bytes(files.path(prof["model"])), platforms, [host.shared_memory], weights, n_layer)
 
     args = ["--model", "{file:%s}" % prof["model"], "--ctx-per-slot", str(prof["ctx"])]
     if prof["kv_quant"] != "":

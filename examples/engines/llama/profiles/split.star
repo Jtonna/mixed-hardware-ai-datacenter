@@ -67,6 +67,11 @@ CL = {
     "host_no_mmap": False,
     "worker_model_dir": False,
     "host_device_first": False,
+    # read by figures_for alone, what measured figures hold for
+    "count_host_memory": False,
+    "fill_reserve_kib_per_token": 0,
+    "device_overhead_mib": 128,
+    "host_overhead_mib": 1024,
 }
 
 KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "build", "n_layer", "ready_timeout_s", "figures_build", "figures_digests", "figures_for"]
@@ -187,7 +192,6 @@ def plan(req, fleet):
     platforms = [fleet.node(x).platform for x in names]
     check_figures(opts, e, platforms)
     model = files.path(prof["model"])
-    figures_for(opts, prof, model_bytes(model), platforms, weights, n_layer)
 
     host = fleet.node(names[0])
     if HOST_LAUNCH not in host.capabilities:
@@ -196,6 +200,7 @@ def plan(req, fleet):
     # (deviceorder.go:89); without it the old order, the host's device first
     if HOST_DEVICE_LAST not in host.capabilities:
         prof["host_device_first"] = True
+    figures_for(opts, prof, CL, model_bytes(model), platforms, [host.shared_memory], weights, n_layer)
 
     pl = {"nodes": nodes, "tensor_split": weights, "host": ids[0]}
     roles = hosted_roles(e, fleet, prof, CL, pl, model, n_layer = n_layer, needs = needs)

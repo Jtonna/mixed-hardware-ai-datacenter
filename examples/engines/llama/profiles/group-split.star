@@ -71,6 +71,11 @@ CL = {
     "host_no_mmap": False,
     "worker_model_dir": False,
     "host_device_first": False,
+    # read by figures_for alone, what measured figures hold for
+    "count_host_memory": False,
+    "fill_reserve_kib_per_token": 0,
+    "device_overhead_mib": 128,
+    "host_overhead_mib": 1024,
 }
 
 KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "host", "host_from_group", "group_platform", "group_shared_memory", "workers", "n_layer",
@@ -234,7 +239,7 @@ def plan(req, fleet):
     # The launch does not depend on which nodes are picked, so neither
     # does the key: it is made with the slots' names in place of node ids.
     model = files.path(prof["model"])
-    figures_for(opts, prof, model_bytes(model), [host.platform, platform], weights, n_layer)
+    figures_for(opts, prof, cl, model_bytes(model), [host.platform, platform], [n.shared_memory for n in hosts], weights, n_layer)
     pl = {
         "nodes": [{"id": host.id}] + [{"id": "w%d" % i} for i in range(1, slots)],
         "tensor_split": weights if slots > 1 else [],

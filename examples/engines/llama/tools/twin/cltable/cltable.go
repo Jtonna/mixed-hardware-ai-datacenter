@@ -98,6 +98,24 @@ func WithoutTable(src string) (string, bool) {
 	return head + "\nCL = {}\n" + tail, ok && end
 }
 
+// SameBut: the scripts a and b are the same but for the values their CL
+// tables give the keys in but.
+func SameBut(a, b string, but []string) bool {
+	x, okA := WithoutTable(a)
+	y, okB := WithoutTable(b)
+	s, errA := Parse(a)
+	t, errB := Parse(b)
+	if !okA || !okB || errA != nil || errB != nil || x != y || len(s) != len(t) {
+		return false
+	}
+	for i := range s {
+		if s[i].Key != t[i].Key || s[i].Value != t[i].Value && !slices.Contains(but, s[i].Key) {
+			return false
+		}
+	}
+	return true
+}
+
 func stringLit(e syntax.Expr) (string, bool) {
 	l, ok := e.(*syntax.Literal)
 	if !ok || l.Token != syntax.STRING {

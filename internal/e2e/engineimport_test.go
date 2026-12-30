@@ -306,7 +306,16 @@ func TestEngineImportWhileRunning(t *testing.T) {
 		t.Fatalf("unload: %d %s", st, body)
 	}
 	c.waitFor("toyx-chat gone", 15*time.Second, func() bool { return c.runningEntryOf("toyx-chat") == nil })
-	// unloaded, but ps5-b still holds the set (its heartbeat's engine_sets)
+	// unloaded, the profile's script still names the build; and ps5-b holds
+	// the set (its heartbeat's engine_sets)
+	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node ps5-b (holds the set)") ||
+		!strings.Contains(out, "profile toyx-chat (stage production): it names build v1 (its script, line") || strings.Contains(out, "instance") {
+		t.Fatalf("rm while the script names it: %d %s", code, out)
+	}
+	if st, body, _ := c.do("DELETE", "/api/config/profiles/toyx-chat", ""); st != 200 {
+		t.Fatalf("delete the profile: %d %s", st, body)
+	}
+	// the profile gone, the node alone keeps it
 	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node ps5-b (holds the set)") ||
 		strings.Contains(out, "profile toyx-chat") || strings.Contains(out, "ps5-a") {
 		t.Fatalf("rm while ps5-b holds it: %d %s", code, out)

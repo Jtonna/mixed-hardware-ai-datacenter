@@ -66,7 +66,12 @@ type twinRun struct {
 
 func (c *figuresCluster) figuresOf(args ...string) *twinRun {
 	c.t.Helper()
-	r := &twinRun{cmd: exec.Command(c.twin, append(append([]string{"figures"}, args...), "--api", c.url)...), out: &syncBuf{}, err: &syncBuf{}, done: make(chan int, 1)}
+	return c.tool(append([]string{"figures"}, args...)...)
+}
+
+func (c *figuresCluster) tool(args ...string) *twinRun {
+	c.t.Helper()
+	r := &twinRun{cmd: exec.Command(c.twin, append(args, "--api", c.url)...), out: &syncBuf{}, err: &syncBuf{}, done: make(chan int, 1)}
 	r.cmd.Stdout, r.cmd.Stderr = r.out, r.err
 	if err := r.cmd.Start(); err != nil {
 		c.t.Fatal(err)
@@ -170,6 +175,7 @@ func startFiguresCluster(t *testing.T) *figuresCluster {
 		}})
 	c := startCluster(t, options{
 		defaults:   "  membership: agents\n",
+		topLevel:   "history_dir: \"" + filepath.ToSlash(filepath.Join(t.TempDir(), "history")) + "\"\n", // twin test reads it
 		args:       []string{"--programs-dir", programs},
 		ggufModels: true,
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort), "LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort),
@@ -355,4 +361,42 @@ func TestTwinFiguresEndToEnd(t *testing.T) {
 		t.Errorf("notes %v", res["notes"])
 	}
 	c.noRunLeft()
+
+	// a new model, from no profile at all: profile new, figures, test, promote
+	for name, where := range map[string][]string{
+		"fresh":   {"--host", "ps5-b"},
+		"fresh:g": {"--group-platform", scriptPlatform, "--host-from-group", "--workers", "1", "--shares", "3,1", "--n-layer", "4"},
+	} {
+		args := append([]string{"profile", "new", name, "--build", "b1", "--model", "m.gguf", "--ctx", "2048"}, where...)
+		c.wait(c.tool(args...), 0)
+		if c.profiles()[name] != nil {
+			t.Fatalf("%s: a dry run created it", name)
+		}
+		c.wait(c.tool(append(args, "--apply")...), 0)
+		if status, body := c.chat(name, false); status == 200 || !strings.Contains(body, "device_mib") {
+			t.Fatalf("%s loads without figures: %d %s", name, status, body)
+		}
+		c.wait(c.figuresOf(name, "--apply"), 0)
+		// the fake model does not know the capital, and the fake agents have
+		// no llama load log: nothing else is wrong with the test
+		r = c.tool("test", name, "--file", filepath.Join(t.TempDir(), "tests.jsonl"), "--apply")
+		c.wait(r, 1)
+		if r.out.String() == "" {
+			t.Fatalf("test %s did not run: %s", name, r.err)
+		}
+		why, _ := jsonOf(t, r.out.String())["why"].([]any)
+		if len(why) == 0 || slices.ContainsFunc(why, func(x any) bool {
+			return !strings.HasPrefix(x.(string), "the answer") && !strings.Contains(x.(string), "the load log names no device")
+		}) {
+			t.Fatalf("%s: %v\n%s", name, why, r.err)
+		}
+		if len(c.running()) != 0 {
+			t.Fatalf("%s is left loaded", name)
+		}
+		if status, body := c.post("/api/config/profiles/"+name+"/promote", "{}"); status != 200 {
+			t.Fatalf("promote %s: %d %s", name, status, body)
+		}
+		load(name)
+		unload(name)
+	}
 }

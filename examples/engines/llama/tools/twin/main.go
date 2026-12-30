@@ -1,5 +1,5 @@
-// Command twin proves kind: llama profiles equal to script twins and swaps
-// their names, a batch at a time (README.md). It talks only to the
+// Command twin makes, measures and tests kind: script profiles of the llama
+// engine (README.md). It talks only to the
 // scheduler API at --api, over the routes listed in its help, and changes
 // nothing without --apply.
 package main
@@ -27,80 +27,59 @@ const (
 	exitIncomplete = 3 // equal where compared, but a part could not be compared
 )
 
-const usageHead = `twin: prove kind: llama profiles equal to their script twins, then swap the names.
+const usageHead = `twin: make, measure and test kind: script profiles of the llama engine.
 
 Usage: twin <command> [flags]
 
 Commands (each prints JSON on stdout and one line on stderr; each is safe to re-run):
-  make     --profiles a,b [--build B] [--ready-timeout a=S,...] [--n-layer a=N,...] [--host-ram a=MiB,...] [--apply]
-           generate each P's twin P--script (kind script, stage test) from
-           the kind: llama profile: single.star for one forced node,
-           group-split.star for an automatic placement or a forced split
-           (any free nodes of the workers' platform), split.star for a
-           forced split over workers of different platforms; without
-           --apply a dry-run import shows the change
-  make     --refresh --profiles a,b --build B [--apply]
-           a llama build change: make each existing twin's figures again on
-           B (P--script, or P once swapped, from its kind: llama original's
-           plan), changing only the figures, their build and the pin;
-           refused while the scheduler still projects with another llama
-  plan     --profiles a,b       compare the plan of P and P--script field by field
-  plan     --figures [--profiles a,b] [--build B]
-           check that every twin (or those named) records the figures build
-           of the programs it would launch: its pin, else B (the build about
-           to become active), else the active one; exit 1 names each twin
-           to make again (the pre-check before a llama build change)
+  profile new <name> --build B --model F.gguf --ctx N [--parallel N] [--kv-quant T] [--flash-attn] [--arg=A ...]
+           --host H                                    the whole model on one node, or
+           --host H | --host-from-group, --group-platform P --workers K --shares a,b,... [--n-layer N] [--shared-memory true|false]
+                                                       split over free nodes of a platform
+           [--ram-mib a,...] [--apply]
+           create a profile for a model at stage test (dry run without
+           --apply). It does not load before its figures are measured:
+           figures --apply, then test, then promote it
   figures  P [--build B] [--wait D] [--apply]
            measure P's memory figures with build B's own tools (P's pin when
            left out) and print them beside those P has. P is a kind script
-           profile of single.star, group-split.star or split.star; it needs
-           no kind: llama original. Even without --apply this writes two
-           configuration revisions (a temporary profile P--figures comes and
-           goes; it never loads a model), starts rpc-server on free nodes
-           for the measurement, evicting nothing, and leaves one refused
-           load in the history. --apply also writes the figures and the pin
-           to P, in one revision
+           profile of single.star, group-split.star or split.star. Even
+           without --apply this writes two configuration revisions (a
+           temporary profile P--figures comes and goes; it never loads a
+           model), starts rpc-server on free nodes for the measurement,
+           evicting nothing, and leaves one refused load in the history.
+           --apply also writes the figures and the pin to P, in one revision
+  plan     --figures [--profiles a,b] [--build B]
+           check that every such profile (or those named) records the figures
+           build of the programs it would launch: its pin, else B (the build
+           about to become active), else the active one; exit 1 names each
+           profile to measure again (the pre-check before a build change)
+  test     P --file F --apply
+           the live test of a profile: load P, send one message, check the
+           answer, unload, check the event history for a clean load on the
+           planned node and a clean unload, and append the result to F;
+           however it ends, Ctrl-C included, it unloads or withdraws what it
+           loaded and checks that it is gone, or says what to unload by hand;
+           it lets a load finish first, and never cuts another client's request;
+           refused before the load while the node is busy, or when a check
+           that needs no load fails; never evicts
   capture  --profile P --out F [--load --apply]
            write P's launched command (from GET /api/status) to F
   capture  --profile P --out F --from-node-file N1 [--from-node-file N2 ...]
            write P's roles as capture-proc.sh read them on each node (argv,
            environment, program and library sha256) to F, checked against
            the status when P is loaded
-  compare  --a F --b F          compare two captures (port, key file, program folder allowed),
-                                and a twin's CL table with the settings now
   ask      --profile P --seed N --prompt-file F [--max-tokens N] [--load --apply]
            one seeded request (sent twice), output hash, token counts, tok/s
-  record   --file F --profile P [--plan F] [--compare F] [--ask-a F --ask-b F --prompt-file F]
-           [--peaks-a n,n --peaks-b n,n --need N]
-           [--proof env|programs|memory=pass:<evidence>, only for what the tool did not measure]
-           append P's proof line to the record file F; every input must be
-           of P's and P--script's bodies as they are now
   load     --profile P --marker F --apply
            load P and wait until ready (for capture-proc.sh on the nodes),
            writing the instance to F; same refusals as --load; never evicts
   unload   --marker F --apply   unload the instance load wrote to F, once no
                                 request is in flight; never another instance
-  test     P --file F --apply
-           the live test of a model: load P--script, send one message, check
-           the answer, unload, check the event history for a clean load on
-           the planned node and a clean unload, and append the result to F;
-           however it ends, Ctrl-C included, it unloads or withdraws what it
-           loaded and checks that it is gone, or says what to unload by hand;
-           it lets a load finish first, and never cuts another client's request;
-           refused before the load while the node is busy, or when a check
-           that needs no load fails; never evicts
-  swap     --profiles a,b --model-test F [--apply]
-           the swap below, on one passed test per model file, llama build and
-           platform instead of each profile's proofs; every check that needs
-           no load is made for each profile, and no flag lifts one; a warning
-           names each profile planned on another node than the tested one
-  swap     --profiles a,b --record F [--apply] [--accept-static-needs a,...]
-           P -> P--llama (stage test), P--script -> P; refuses a twin with
-           static needs on a shared-memory node unless named, and any split
-           twin while the fill reserve is on (see README)
-  unswap   --profiles a,b [--apply]              the way back
   help     this text
 
+Removed with the kind: llama profiles they worked on, each refuses with the
+reason: make, plan (without --figures), compare, record, swap, unswap.
 Common flags: --api URL (default http://127.0.0.1:3122); the API key is read
 from $POTLUCK_API_KEY or --key-file, never from a flag value.
 
@@ -114,9 +93,8 @@ func usage(w io.Writer) {
 	for _, r := range Routes {
 		fmt.Fprintf(w, "  %-5s %-27s %s\n", r.Method, r.Path, r.Why)
 	}
-	fmt.Fprintf(w, "\nAt most %d profiles per make or swap (one config import, one revision). --load never evicts:\n"+
-		"it refuses when anything is queued or loaded on the nodes the plan takes, and unloads only the instance\n"+
-		"it loaded, once no request is in flight.\n", MaxBatch)
+	fmt.Fprintf(w, "\n--load never evicts: it refuses when anything is queued or loaded on the nodes\n"+
+		"the plan takes, and unloads only the instance it loaded, once no request is in flight.\n")
 }
 
 func main() {
@@ -156,6 +134,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		return exitOK
 	}
 	cmd, rest := args[0], args[1:]
+	if cmd == "profile" {
+		return runProfile(ctx, rest, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("twin "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cm common
@@ -210,6 +191,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "twin %s: unexpected argument %q\n", cmd, fs.Arg(0))
 		return exitUsage
+	}
+	if removedCommands[cmd] && !withBuiltins && !(cmd == "plan" && figures) {
+		return fail(stderr, cmd, removedErr(cmd))
 	}
 	c, err := cm.client()
 	if err != nil {

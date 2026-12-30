@@ -490,6 +490,11 @@ func checkRAM(pc *PlanCompare, check func(string, any, any), field string, want,
 // shareNote says what a group twin's comparison leaves out.
 const shareNote = "split shares not compared: plan parity not required (owner's rule); the model's live test is the proof"
 
+// reservedMore marks the note of a part whose twin reserves more than it
+// states (a peak of the group). plan and swap print it: it only goes up, so
+// it stands, but nothing bounds it.
+const reservedMore = ": the twin reserves "
+
 // compareGroupPlans is comparePlans for a group twin: part by part, the
 // host's kind and the workers' platform instead of their node ids. A part
 // may be reserved more than Go's (the group's highest peak), never less.
@@ -550,7 +555,7 @@ func compareGroupPlans(name string, gp, tp, twinOpts map[string]any, nodes map[s
 		stated := wholeOr(twinOpts[fmt.Sprintf("device_mib_%d", i+1)], 0)
 		check(f+": need (device MiB, the twin's option)", willTake[g], stated)
 		if dev > stated {
-			pc.Notes = append(pc.Notes, fmt.Sprintf("%s: the twin reserves %d MiB, %d more than stated: a peak seen on a node of the group", f, dev, dev-stated))
+			pc.Notes = append(pc.Notes, fmt.Sprintf("%s%s%d MiB, %d more than the stated need of %d: a peak seen on a node of the group", f, reservedMore, dev, dev-stated, stated))
 			dev = stated
 		}
 		check(f+": need (device MiB, the twin's plan; more is allowed)", stated, dev)

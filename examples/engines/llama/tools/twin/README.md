@@ -153,9 +153,12 @@ a host with its own GPU stays the named one.
   its platform, shared memory and need. The host is compared by
   name when the twin names it, by kind otherwise. The ids of the group's
   nodes are not compared, but no node may be used twice.
-- A need above Go's is allowed and noted: the script raises it to the
-  highest peak of any node of the group, where Go reads the peaks of the
-  nodes it picked. A need below Go's is a difference.
+- The need a part states is Go's, exactly. What it reserves may be more:
+  the script raises it to the highest peak of any node of the group, where
+  Go reads the peaks of the nodes it picked. It only goes up and there is
+  no cap, so `twin plan` and `swap` print it for each part: the need
+  reserved, the need stated and the difference. A need below Go's is a
+  difference.
 - The launch is compared for every part: the host's command line with its
   `--rpc`, `--device` and `--tensor-split` (Go's command line for the
   twin's weights), and each worker's.
@@ -423,8 +426,9 @@ needs more than Go. For a `single.star` twin that is a note:
 - `swap` then also wants that twin's own newest test to have passed. The
   passed test of another profile of the same model file does not carry it.
 
-`swap` prints the figures per profile. A group twin reads no load log, so
-it has no such need.
+`swap` prints the figures per profile. Only a `single.star` twin learns: a
+twin of another script fails its test on this warning, on one node too,
+and no line of the file raises its need.
 
 ### What is checked without a load
 

@@ -538,15 +538,45 @@ func TestGroupPlanDifferences(t *testing.T) {
 }
 
 // A peak on any node of the group raises the twin's need above the one it
-// states: allowed and said, and swap takes it.
+// states: allowed, and plan and swap both print the stated need, the
+// reserved one and the difference.
 func TestGroupTwinFollowsPeaks(t *testing.T) {
 	f, url := zoneFleet(t)
 	f.auto("beta", []int{14, 9, 9}, "zone-1", "zone-2", "zone-3")
 	makeGroup(t, url, "beta", "--n-layer", "beta=40")
 	f.peaks = map[string]string{"zone-5": `{"role": "w1", "cycle_peak_mib": 7300}`}
 	pc := planned(t, url, "beta")
-	if !pc.Equal || len(pc.Notes) != 2 || !strings.Contains(pc.Notes[0], "part 2: the twin reserves 7300 MiB, 400 more than stated") {
+	if !pc.Equal || len(pc.Notes) != 2 || !strings.Contains(pc.Notes[0], "part 2: the twin reserves 7300 MiB, 400 more than the stated need of 6900") {
 		t.Fatalf("equal %v %+v, notes %q", pc.Equal, pc.Differences, pc.Notes)
+	}
+
+	f, url = zoneFleet(t)
+	one := f.auto("beta", []int{1}, "zone-1")
+	f.auto("gamma", []int{14, 9, 9}, "zone-1", "zone-2", "zone-3")["model"] = one["model"]
+	makeGroup(t, url, "beta,gamma", "--n-layer", "gamma=40")
+	quickHistory(t)
+	f.loadOn = []string{"zone-1"}
+	file := filepath.Join(t.TempDir(), "tests.jsonl")
+	if code, _, errs := runModelTest(t, url, file, "beta"); code != 0 {
+		t.Fatal(errs)
+	}
+	plan := []string{"plan", "--api", url, "--profiles", "beta,gamma"}
+	swap := []string{"swap", "--api", url, "--profiles", "beta,gamma", "--model-test", file}
+	for _, args := range [][]string{plan, swap} {
+		if code, out, errs := tool(t, args...); code != 0 || strings.Contains(out+errs, reservedMore) {
+			t.Errorf("%s without a peak: exit %d: %s", args[0], code, errs)
+		}
+	}
+	f.peaks = map[string]string{"zone-5": `{"role": "w1", "cycle_peak_mib": 7300}`}
+	const says = "part 2: the twin reserves 7300 MiB, 400 more than the stated need of 6900: a peak seen on a node of the group"
+	for _, args := range [][]string{plan, swap, append(swap, "--apply")} {
+		code, out, errs := tool(t, args...)
+		if code != 0 || strings.Count(errs, "  gamma: "+says+"\n") != 1 || strings.Contains(errs, "beta: part") || !strings.Contains(out, `"`+says+`"`) {
+			t.Errorf("%v with a peak: exit %d: %s\n%s", args, code, errs, out)
+		}
+	}
+	if kindOf(f.profiles["gamma"]) != "script" {
+		t.Error("swap did not take the higher need")
 	}
 }
 

@@ -328,6 +328,9 @@ func recheck(ctx context.Context, c *Client, rev int64, names []string, undo boo
 				if strings.HasPrefix(x, "learned need accepted") {
 					r.Learned = x
 				}
+				if strings.Contains(x, reservedMore) {
+					r.Notes = append(r.Notes, x)
+				}
 			}
 			if t := newestTest(tests, pc.Profile+TwinSuffix); r.Learned != "" && (t == nil || !t.Pass) {
 				r.Action, r.Refused, refused = "refused", fmt.Sprintf("%s%s needs more than Go by what its own test load taught it, and its own newest model test did not pass (another profile's test does not count here): run twin test %s", pc.Profile, TwinSuffix, pc.Profile), true

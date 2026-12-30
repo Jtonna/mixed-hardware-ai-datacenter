@@ -544,6 +544,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			if modelTestF != "" && len(p.Notes) > 0 {
 				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Notes[0]) // the test it is taken on
 			}
+			for _, x := range p.Notes {
+				if strings.Contains(x, reservedMore) {
+					fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, x)
+				}
+			}
 			if p.Learned != "" {
 				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Learned)
 			}

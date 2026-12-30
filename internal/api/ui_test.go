@@ -135,7 +135,7 @@ func TestUIHasNoExternalReference(t *testing.T) {
 // next/core/modelactions.js, and only with a comment. The owner withdrew the
 // rule that the page may not load or unload (DECISIONS 24 Nov 05:29: "yes as
 // the mockups show is fine. no setting to turn it off without a release"):
-// the Zones pages load on chosen zones (plan first), drain, take a drain
+// the Zones pages load (plan first), drain, take a drain
 // back, unload and force unload, each behind a confirm dialog with a comment
 // and an audit entry. No other UI file names those routes, and nothing reads
 // the removed page switch ui_model_actions.
@@ -162,8 +162,8 @@ func TestUIModelActionsInOneModule(t *testing.T) {
 	text := uiText(t, home)
 	for _, want := range []string{
 		`api.post('/api/unload', { model, force: !!force, comment: c }, { comment: c })`,
-		`api.post('/api/plan', { model, nodes: nodes.slice() })`,
-		`api.post('/api/load', { model, nodes: nodes.slice() }, { comment: c })`,
+		`api.post('/api/plan', { model })`,
+		`api.post('/api/load', { model }, { comment: c })`,
 		`api.post(path('drain', model), undefined, { comment: c })`,
 		`api.post(path('undrain', model), undefined, { comment: c })`,
 		`if (!c) return noComment();`,

@@ -26,7 +26,7 @@
 import { h, morph } from '../../core/dom.js';
 import { href, navigate, setLeaveGuard } from '../../core/router.js';
 import * as api from '../../core/api.js';
-import { dialog, toast, diffView, skeleton, empty, profileLabel } from '../../core/ui.js';
+import { dialog, toast, diffView, skeleton, empty, profileLabel, isKept } from '../../core/ui.js';
 import { num, plural, ctx as ctxWord } from '../../core/format.js';
 import { bench, loadLists, groupById, benchmarkById, groupTitle, benchTitle, entryOf, matrixWords, phasesOf, notYet, WHY } from './common.js';
 import { kindIcon } from './list.js';
@@ -56,7 +56,7 @@ function loadDocs() {
     ]).then(([sc, pr, te, ts]) => {
       docs.schema = sc;
       const seen = new Set(), all = [];
-      for (const p of (pr.profiles || []).concat(te.profiles || [])) if (p && p.id && !seen.has(p.id)) { seen.add(p.id); all.push(p); }
+      for (const p of (pr.profiles || []).filter(x => !isKept(x)).concat(te.profiles || [])) if (p && p.id && !seen.has(p.id)) { seen.add(p.id); all.push(p); }
       docs.profiles = all;
       docs.taskSets = ts ? ts.task_sets || ts.sets || [] : null;
       docs.err = '';

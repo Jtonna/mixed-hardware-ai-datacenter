@@ -49,11 +49,9 @@ func fixtureURL(t *testing.T, args ...string) string {
 }
 
 // The Placement preview (phase 5, no mockup): the profile picker (generated
-// profiles hidden until asked for or searched), the zones you may choose
-// (a named-only zone stays pickable), and the result card for each verdict
-// of POST /api/plan: make room with victims, cannot be placed, a tight fit,
-// a forced start with a warning on a chosen zone, wait in the queue; the
-// raw answer folded behind "Show the full answer". It writes nothing.
+// profiles hidden until asked for or searched), and the result card for
+// each verdict of POST /api/plan: make room with victims, cannot be placed,
+// a tight fit, wait in the queue; it offers no zones to choose; the raw answer folded behind "Show the full answer". It writes nothing.
 func TestUINextPlacement(t *testing.T) {
 	base := fixtureURL(t, "--catalog", "--named-only", "laptop-02")
 	plan := func(body string) string { return `^POST /api/plan ` + body + `$` }
@@ -69,9 +67,6 @@ func TestUINextPlacement(t *testing.T) {
 			// the banner says "Tight fit." once, then the sentence without its own "tight fit:"
 			"expect": []string{"Would start now", "Tight fit", "Tight", "ps5-05", "Tight fit. 1"}, "absent": []string{"Tight fit. Tight fit", "Tight fit: "}},
 		map[string]any{"name": "placement: waits", "route": "#/placement/qwen3-32b", "status": "fetch", "expect": []string{"Would wait", "No zone can take it now."}},
-		map[string]any{"name": "placement: on a chosen named-only zone", "route": "#/placement/qwen3-14b?zones=02:00:00:00:00:08", "status": "fetch",
-			"expect": []string{"Only these", "Named only", "laptop-02", "1 zone chosen", "Result on 1 chosen zone", "It would start anyway.", "Short"},
-			"has":    []string{"input[data-zone=laptop-02][checked]"}},
 		map[string]any{"name": "placement: pick a profile", "route": "#/placement/qwen3-14b", "status": "fetch", "click": []string{"button.plc-opt[data-profile=gemma-4-12b]"},
 			"hash": "#/placement/gemma-4-12b"},
 		map[string]any{"name": "placement: test profiles, asked for", "route": "#/placement/qwen3-14b?gen=1", "status": "fetch", "expect": []string{"TEST - bench-gemma-4-12b-c16k-n1", "test", "more: search to narrow the list."}},
@@ -79,12 +74,12 @@ func TestUINextPlacement(t *testing.T) {
 		map[string]any{"name": "placement: nothing picked", "route": "#/placement", "status": "fetch", "expect": []string{"Pick a profile"}},
 	}})
 
-	// what the page sends: the profile, and the chosen zones by id
+	// what the page sends: the profile, and no zones, whatever an old address names
 	fetch := fixtureAnswers(t, []string{"--named-only", "laptop-02"}, "/api/profiles", "/api/status")
 	fetch["POST /api/plan"] = map[string]any{"model": "qwen3-14b", "action": "start", "placement": []any{}, "victims": []any{}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
-		map[string]any{"name": "placement: the request", "route": "#/placement/qwen3-14b?zones=02:00:00:00:00:08", "status": fetch["/api/status"],
-			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b","nodes":\["02:00:00:00:00:08"\]\}`)}},
+		map[string]any{"name": "placement: an old address with zones", "route": "#/placement/qwen3-14b?zones=02:00:00:00:00:08", "status": fetch["/api/status"],
+			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b"\}`)}, "absent": []string{"Only these", "Any zone"}, "none": []string{"input[data-zone]"}},
 		map[string]any{"name": "placement: any zone", "route": "#/placement/qwen3-14b", "status": fetch["/api/status"],
 			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b"\}`)}},
 	}})

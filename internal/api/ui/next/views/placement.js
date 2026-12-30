@@ -1,7 +1,7 @@
 // Placement preview (the gear's "Placement preview"; no mockup: inferred
 // from the design language, phase 5). Replaced the classic page
 // (the classic UI is removed). Ask what a request for a profile
-// would do right now, optionally on zones you choose, and read the answer as
+// would do right now, and read the answer as
 // one result card: the verdict with the scheduler's sentence, the memory
 // line, where it would go (zone by zone: usable, free, what it takes, what
 // is left), what it would unload, and where llama-server would run. The raw
@@ -9,17 +9,17 @@
 //
 // A dry run: POST /api/plan writes nothing, loads nothing.
 //
-// Reads: REST GET /api/profiles (the picker), POST /api/plan {model, nodes?}
+// Reads: REST GET /api/profiles (the picker), POST /api/plan {model}
 // (the result), again when the placement picture of the WebSocket status
 // changes; the zones from the status (view.nodes); the catalog for the
 // model's short name.
-// Route: #/placement/<profile>?zones=<id,id>&q=<search>&gen=1
+// Route: #/placement/<profile>?q=<search>&gen=1
 
 import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, hostingOf, pageHead, badge, banner, empty, skeleton, searchField, segmented, fileShort, profileLabel, profileStage } from '../core/ui.js';
+import { liveView, pageHead, badge, banner, empty, skeleton, searchField, fileShort, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { num, gb, mib, ctx, plural } from '../core/format.js';
 import { nodeName, viewNodes, plainReason, plainBasis } from '../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
@@ -57,26 +57,21 @@ registerView({
   mount(el, route) {
     let profiles = null, error = '', plan = null, planError = '', planKey = '', alive = true, raw = false, sig = '', timer = 0;
     const picked = () => route.rest[0] || '';
-    const chosen = () => (route.query.zones ? route.query.zones.split(',').filter(Boolean) : []);
-    const only = () => route.query.only === '1' || chosen().length > 0;
     const search = () => route.query.q || '';
     const showGen = () => route.query.gen === '1';
-    const go = (rest, q) => navigate('placement', rest, Object.assign({ zones: chosen().join(',') || null, q: search() || null, gen: showGen() ? '1' : null, only: route.query.only || null }, q), true);
+    const go = (rest, q) => navigate('placement', rest, Object.assign({ q: search() || null, gen: showGen() ? '1' : null }, q), true);
 
     async function loadProfiles() {
-      try { profiles = (await api.get('/api/profiles')).profiles || []; error = ''; } catch (e) { error = e.message; }
+      try { profiles = ((await api.get('/api/profiles')).profiles || []).filter(p => !isKept(p)); error = ''; } catch (e) { error = e.message; }
       if (alive) view.refresh();
     }
     async function loadPlan(force) {
-      const id = picked();
-      const key = id + '|' + chosen().join(',');
+      const id = picked(), key = id;
       if (!id) { plan = null; planKey = ''; planError = ''; return; }
       if (planKey !== key) { plan = null; planError = ''; planKey = key; raw = false; if (alive) view.refresh(); }
       else if (!force) return;
       try {
-        const body = { model: id };
-        if (chosen().length) body.nodes = chosen();
-        const r = await api.post('/api/plan', body);
+        const r = await api.post('/api/plan', { model: id });
         if (planKey === key) { plan = r; planError = ''; }
       } catch (e) { if (planKey === key) { planError = e.message; plan = null; } }
       if (alive) view.refresh();
@@ -129,28 +124,6 @@ registerView({
           'Show test profiles too (' + num(nGen) + ')') : null);
     }
 
-    function zonesPart(st) {
-      const nodes = viewNodes(st);
-      const pick = chosen();
-      const toggleZone = (id, onNow) => {
-        const next = onNow ? pick.concat(id) : pick.filter(x => x !== id);
-        go(route.rest, { zones: next.join(',') || null, only: '1' });
-      };
-      return h('div.plc-sec', { key: 'zones' },
-        h('div.plc-lab', h('span', 'Zones'), pick.length ? h('span.mut', plural(pick.length, 'zone') + ' chosen') : null),
-        segmented([{ id: 'any', label: 'Any zone' }, { id: 'only', label: 'Only these' }], only() ? 'only' : 'any',
-          v => go(route.rest, v === 'any' ? { zones: null, only: null } : { only: '1' }), 'Where'),
-        only() ? [
-          h('p.plc-note', 'The scheduler places it on the zones you tick, as force_nodes would, without changing the profile.'),
-          !nodes.length ? h('div.plc-none', 'No zone is known yet.') : h('div.plc-zones', { role: 'group', 'aria-label': 'Zones to place it on' }, nodes.map(n => h('label', { class: 'plc-zone check', key: 'z-' + n.id },
-            h('input.cb', { type: 'checkbox', checked: pick.includes(n.id), 'data-zone': n.hostname || n.id, 'aria-label': nodeName(st, n.id), onchange() { toggleZone(n.id, this.checked); } }),
-            h('span.mono', nodeName(st, n.id)),
-            n.auto === false ? badge('Named only', 'line', 'In no_auto_nodes: automatic placement never picks it; a profile that names it, or this preview, may') : null,
-            hostingOf(st, n) ? badge('Hosting', 'line', 'Hosts ' + hostingOf(st, n).models.map(m => m.profile).join(', ') + ': llama-server runs on this machine') : null,
-            n.excluded ? badge('Off', 'dash', hostingOf(st, n) ? 'Not a worker (exclude_nodes); it still hosts' : 'Switched off (exclude_nodes)') : !n.online ? badge('Offline', 'aside') : null))),
-        ] : null);
-    }
-
     // ---- the result ----
     function result(st) {
       const id = picked();
@@ -169,7 +142,7 @@ registerView({
       return h('section.panel.plc-result', { key: 'r-' + planKey, 'aria-label': 'Result' },
         h('div.plc-rhead',
           h('div.grow',
-            h('div.lbl', chosen().length ? 'Result on ' + plural(chosen().length, 'chosen zone') : 'Result'),
+            h('div.lbl', 'Result'),
             h('div.plc-rtitle', h('h2', { title: plan.model, 'data-shown': '' }, p ? profileLabel(p) : plan.model), p && profileLabel(p) !== plan.model ? h('span.mono.mut', plan.model) : null, badge(label, kind), plan.tight_fit ? badge('Tight fit', 'load', 'It fits only without its margin on at least one zone') : null,
               plan.alias ? badge('Asked by an alias', 'n') : null),
             h('div.mut', [p ? shortModel(p.model) : null, p && p.ctx ? ctx(p.ctx) + ' context' : null, p && p.parallel > 1 ? p.parallel + ' slots' : null].filter(Boolean).join(' · '))),
@@ -218,7 +191,7 @@ registerView({
       return [
         pageHead('Placement preview', 'What a request for a profile would do right now. A dry run: nothing is loaded or changed.'),
         h('div.plc', { key: 'plc' },
-          h('section.panel.plc-ask', { key: 'ask', 'aria-label': 'Ask' }, h('div.plc-bar', h('h2', 'Ask the scheduler')), picker(), zonesPart(st)),
+          h('section.panel.plc-ask', { key: 'ask', 'aria-label': 'Ask' }, h('div.plc-bar', h('h2', 'Ask the scheduler')), picker()),
           result(st)),
       ];
     }, ['status', 'conn']);

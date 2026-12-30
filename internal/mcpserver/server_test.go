@@ -601,3 +601,28 @@ func TestResources(t *testing.T) {
 	}
 	_ = url.Values{}
 }
+
+// The profile and load tools say what this version takes: a written kind,
+// script or command, and no zones named by a load or a plan.
+func TestProfileToolsNameTheKindsAndLoadsNameNoZones(t *testing.T) {
+	tools := map[string]*tool{}
+	for _, x := range allTools() {
+		tools[x.Name] = x
+	}
+	for name, want := range map[string]string{
+		"create_profile":    "Its kind must be written: script or command.",
+		"update_profile":    "Its kind must be script or command; a stored profile of another kind can only be read or deleted.",
+		"get_config_schema": "applies_to names the kind a field is for (script or command)",
+		"load_model":        "The profile decides where it goes.",
+	} {
+		if !strings.Contains(tools[name].Desc, want) {
+			t.Errorf("%s: %q lacks %q", name, tools[name].Desc, want)
+		}
+	}
+	for _, name := range []string{"load_model", "plan_load"} {
+		b, _ := json.Marshal(tools[name].Props["nodes"])
+		if !strings.Contains(string(b), "that names zones is refused") {
+			t.Errorf("%s nodes: %s", name, b)
+		}
+	}
+}

@@ -772,12 +772,13 @@
    "section": "identity",
    "type": "enum",
    "enum": [
-    "llama",
+    "script",
     "command"
    ],
-   "default": "llama",
-   "description": "How the profile is started: llama (a llama-server the scheduler places on nodes) or command (a fixed command on the local node).",
-   "restart_required": false
+   "default": null,
+   "description": "How the profile is started: script (a profile script decides which engine builds run where; the scheduler checks its memory needs and launches it through the agents) or command (a fixed command on the local node). It must be written: there is no default.",
+   "restart_required": false,
+   "required": true
   },
   {
    "key": "engine",
@@ -938,6 +939,37 @@
    "description": "Readiness path polled on the command's port.",
    "restart_required": false,
    "applies_to": "command"
+  },
+  {
+   "key": "script",
+   "scope": "profile",
+   "section": "script",
+   "type": "text",
+   "default": null,
+   "description": "The profile script (Starlark, def plan(req, fleet)): it returns the plan of the load, which engine build runs on which node with what arguments and memory needs. Checked on every write. Written with the settings permission like any profile field; the script runtime bounds steps and time but not memory, so only trusted people may write scripts.",
+   "restart_required": false,
+   "required": true,
+   "applies_to": "script"
+  },
+  {
+   "key": "options",
+   "scope": "profile",
+   "section": "script",
+   "type": "map",
+   "default": null,
+   "description": "Profile settings the script reads as req.options: names to strings, numbers or booleans (presented to the script as strings).",
+   "restart_required": false,
+   "applies_to": "script"
+  },
+  {
+   "key": "engines",
+   "scope": "profile",
+   "section": "script",
+   "type": "map",
+   "default": null,
+   "description": "Engine builds this profile pins, engine name to build (for example llama: <build>). For a pinned engine the script's load(\"@<engine>//...\") reads that build's library and engine(\"<engine>\") returns that build, whichever build is active; engine(\"<engine>\", build=...) naming another build is an error. Engines left out get the active build. Only the names are checked on a write; a build missing from the store fails the plan. A pinned build counts as in use: the store refuses to remove it.",
+   "restart_required": false,
+   "applies_to": "script"
   },
   {
    "key": "aliases",

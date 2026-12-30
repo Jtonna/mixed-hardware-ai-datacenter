@@ -479,7 +479,7 @@ export const benchRunId = runId;
 // ---------- --bench editors: the benchmark and group editors (board bench-editors) ----------
 
 const SCHEMA = JSON.parse(readFileSync(new URL('./bench-schema.json', import.meta.url), 'utf8'));
-const ED_PROFILES = [1, 2, 3, 4, 5].map(n => ({ id: rcProfile(n), shown_name: rcShown(n), model: QWEN, model_name: 'Qwen 3.5 4B', ctx: 16384, ctx_real: 16384,
+const ED_PROFILES = [1, 2, 3, 4, 5].map(n => ({ id: rcProfile(n), kind: 'script', shown_name: rcShown(n), model: QWEN, model_name: 'Qwen 3.5 4B', ctx: 16384, ctx_real: 16384,
   stage: n === 1 ? 'production' : 'test', force_nodes: n === 1 ? [] : CONSOLES.slice(0, n), aliases: [] }))
   .concat([{ id: 'test-s1-qwen4b-host', shown_name: 'TEST - s1-qwen4b-host', model: QWEN, model_name: 'Qwen 3.5 4B', ctx: 16384, ctx_real: 16384, stage: 'test', force_nodes: ['scheduler'], aliases: [] }]);
 export const edProfiles = () => clone(ED_PROFILES);

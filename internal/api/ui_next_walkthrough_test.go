@@ -326,8 +326,8 @@ func TestUINextModelPanelToneDown(t *testing.T) {
 			"pageNone": []string{"aside.side [data-act=standard]"}, "notOnPage": []string{"Open the model page"}},
 		map[string]any{"name": "W1: the panel's Restore points column", "route": panel, "status": st,
 			"pageHas": []string{"aside.side th.r[title^=Restore]", "aside.side tr[data-profile='" + first + "'] td[data-restore-points='3'][data-own]"}},
-		map[string]any{"name": "W1: the page's Restore points column and Make standard profiles", "route": "#/models/" + mdlLoaded, "status": st,
-			"has": []string{"[data-restore-points='3'][data-own]", "button[data-act=standard]"}},
+		map[string]any{"name": "W1: the page's Restore points column", "route": "#/models/" + mdlLoaded, "status": st,
+			"has": []string{"[data-restore-points='3'][data-own]"}, "none": []string{"[data-act=standard]"}},
 	}})
 }
 

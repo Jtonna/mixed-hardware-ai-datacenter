@@ -1111,6 +1111,11 @@ export function dropButton(label, options, current, onPick, key) {
 
 export const TEST_PREFIX = 'TEST - ';
 
+// isKept(p): the profile's kind is not one this version runs (or it has none):
+// it is kept as stored, to be exported or deleted, and nothing can use it.
+const RUNS = ['script', 'command'];
+export const isKept = p => !!p && !RUNS.includes(p.kind);
+
 // profileStage(p) -> 'test' | 'production': the server's stage (GET
 // /api/profiles, /api/models), else the rule (generated or forced zones:
 // test).

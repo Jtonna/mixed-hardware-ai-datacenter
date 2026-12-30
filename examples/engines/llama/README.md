@@ -222,30 +222,38 @@ to start it with the new script and settings.
   figures without a Go plan, so without that order
   ([below](#measuring-a-profiles-figures-twin-figures)).
 - **And for one set of inputs.** `figures_for`, when the options have it, is
-  a hash of what else the figures depend on: the model's name and size,
-  `ctx`, `parallel`, `kv_quant`, `flash_attn`, the extra arguments, the
-  size of every file of the models folder that they name (a draft model, a
-  projector, an adapter; no list of options: any value that is such a file
-  counts, with at most 256 file lookups per profile), the platforms, the weights and `n_layer`, whether the host's device memory is
-  system memory, and what the cluster settings put into the figures: the
-  fill reserve, the device checkpoints, `device_overhead_mib`,
-  `host_no_mmap`, the device order, and on a shared-memory host
-  `host_overhead_mib` and, for a split, the counted host memory. For
-  one node the counted host memory is left out, because `single.star` adds
-  it when it plans. The hash does not look into the model: for one without
-  context checkpoints a change of `ctx_checkpoints_device` (or, in a split,
-  of the counted host memory) refuses the load too, though the figures would
-  be the same; a new `twin figures` run settles it. `figures_for()` in the library refuses a load when one of them
-  changed, naming the way out ("run twin figures <profile> --apply"). `twin
-  figures` writes the option; without it nothing is checked. A script sees
-  a cluster setting in its own `CL` table and in `engine_settings.llama`,
-  not in the scheduler's `defaults`. A change there alone does not refuse a
-  load, and only `twin plan` finds it, only for a twin that still has its
-  original. Running `twin figures` again does not help: it measures with the
-  profile's own table, so with the old value. Put the new value in
-  `engine_settings.llama` too (for `split.star`, which does not read that:
-  in its `CL` table), then run `twin figures`.
+  a hash of what else the figures depend on:
+  - the model's name and size, `ctx`, `parallel`, `kv_quant`, `flash_attn`,
+    the platforms, the weights and `n_layer`, and whether the host's device
+    memory is system memory;
+  - the extra arguments, and the size of every file of the models folder that
+    they name (a draft model, a projector, an adapter). There is no list of
+    options: any value that is such a file counts, also an alias that merely
+    equals a file's name (a needless but safe refusal once that file changes
+    its size). At most 256 file lookups are made for a profile. One that has
+    `figures_for` and needs more is refused, naming the cap, and so is a
+    `twin figures` run on it;
+  - what the cluster settings put into the figures: the fill reserve, the
+    device checkpoints, `device_overhead_mib`, `host_no_mmap`, the device
+    order, and on a shared-memory host `host_overhead_mib` and, for a split,
+    the counted host memory. For one node the counted host memory is left
+    out, because `single.star` adds it when it plans.
 
+  `figures_for()` in the library refuses a load when one of them changed,
+  naming the way out ("run twin figures <profile> --apply"). `twin figures`
+  writes the option; without it nothing is checked. The hash does not look
+  into the model: for one without context checkpoints a change of
+  `ctx_checkpoints_device` (or, in a split, of the counted host memory)
+  refuses the load too, though the figures would be the same; a new `twin
+  figures` run settles it.
+
+  A script sees a cluster setting in its own `CL` table and in
+  `engine_settings.llama`, not in the scheduler's `defaults`. A change there
+  alone does not refuse a load, and only `twin plan` finds it, only for a
+  twin that still has its original. Running `twin figures` again does not
+  help: it measures with the profile's own table, so with the old value. Put
+  the new value in `engine_settings.llama` too (for `split.star`, which does
+  not read that: in its `CL` table), then run `twin figures`.
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node
 placement is the Go host launch: the same program, argv and environment

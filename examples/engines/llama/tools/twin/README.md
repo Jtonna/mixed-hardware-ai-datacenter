@@ -366,6 +366,9 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
   six proofs measure tokens and memory for each profile.
 - **The node is the tested profile's.** A profile on another node of the
   same platform is taken on the same test, with a warning.
+- **Twins on the scheduler's own node are refused.** `GET /api/nodes` gives
+  that node no platform, so no model test can count for it. The six proofs
+  (`swap --record`) still work.
 - **Split twins are not covered**: use the six proofs.
 
 ## The proof

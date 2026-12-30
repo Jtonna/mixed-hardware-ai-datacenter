@@ -221,10 +221,19 @@ to start it with the new script and settings.
 - **And for one set of inputs.** `figures_for`, when the options have it, is
   a hash of what else the figures depend on: the model's name and size,
   `ctx`, `parallel`, `kv_quant`, `flash_attn`, the extra arguments, the
-  platforms, the weights and `n_layer`. `figures_for()` in the library
-  refuses a load when one of them changed, naming the way out ("run twin
-  figures <profile> --apply"). `twin figures` writes the option; without it
-  nothing is checked.
+  platforms, the weights and `n_layer`, whether the host's device memory is
+  system memory, and what the cluster settings put into the figures: the
+  fill reserve, the device checkpoints, `device_overhead_mib`,
+  `host_no_mmap`, the device order, and on a shared-memory host
+  `host_overhead_mib` and, for a split, the counted host memory. A setting
+  that does not enter this profile's figures refuses nothing; for one node
+  the counted host memory is such a one, because `single.star` adds it when
+  it plans. `figures_for()` in the library refuses a load when one of them
+  changed, naming the way out ("run twin figures <profile> --apply"). `twin
+  figures` writes the option; without it nothing is checked. A script sees
+  a cluster setting in its own `CL` table and in `engine_settings.llama`,
+  not in the scheduler's `defaults`: a change there alone is found by `twin
+  plan` (for a twin with an original), not by the load.
 
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node
@@ -729,8 +738,12 @@ What to know:
   profile). For a group it takes any free ones, and refuses when the group's
   nodes differ in device kind, or in size by more than 10 %.
 - **After a run that died** the temporary profile may be left. It can never
-  load a model, and the next `twin figures` of any profile removes it,
-  unless a request for it is still queued. Until then `/v1/models` lists it,
+  load a model. The next `twin figures` of any profile removes it, also when
+  another version of the tool left it: it is known by its name, `stage:
+  test` and the first line of its script. While a request for it is still
+  queued (at most `queue_timeout`), it stays: a run for the same profile
+  stops and says so, a run for another profile goes on and notes it. Run
+  the tool again when that request has ended. Until then `/v1/models` lists it,
   and a client that names it gets a refusal; at worst that request starts
   the measuring `rpc-server`s once more, on free nodes only.
 - **`ram_mib` is not touched.** The answer shows what the llama-server
@@ -738,6 +751,13 @@ What to know:
   state.
 - **A part takes `device_overhead_mib` (128)** for the driver's own memory,
   where a figure copied from a Go plan has the measured one.
+- **A figure does not go down for the same load.** Where a part's old need is
+  higher than the measured one, and the build's programs and the inputs are
+  the same as far as the options record them, the higher one stays and the
+  output says "stays"; the buffers of a single node stay with it. After a
+  change of programs or inputs the measured need is written, and the output
+  says "goes DOWN by <n> MiB" with both values. To take the lower one all the
+  same, remove the old `device_mib` option first.
 
 The code is in `figures/`; `tools/twin` only reads the flags and prints.
 

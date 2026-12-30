@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
@@ -559,7 +560,9 @@ func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string,
 	}
 	// O_EXCL: a fetch only ever creates a new file in the fresh .part folder,
 	// so it can never write into a file that exists (a hard link, Dedupe).
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	// progfile: the file is started later, so no forked child may inherit it
+	// open for writing.
+	out, err := progfile.Create(dst, os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}

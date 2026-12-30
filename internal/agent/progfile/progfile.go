@@ -1,0 +1,85 @@
+// Package progfile writes a program file that this process starts afterwards,
+// so that the start cannot fail with "text file busy".
+//
+// Linux refuses to start a file that any process holds open for writing. A
+// child forked for something else (a device read, another launch) holds a
+// copy of every open descriptor until it execs, so a file open for writing
+// during a fork stays open past its Close here. The refusal is about the
+// file, not its name: a rename does not help.
+//
+// A download may last minutes, so syscall.ForkLock is not held for all of
+// it. The file is open only while one piece of at most ChunkBytes, already in
+// memory, is appended, and the lock is held for reading just then: no child
+// ever gets the descriptor, and a fork waits for one piece at most, never
+// for the network.
+package progfile
+
+import (
+	"os"
+	"syscall"
+)
+
+// ChunkBytes is the most that is written under one hold of the lock.
+const ChunkBytes = 1 << 20
+
+// File is a program file being written. It is not open between two pieces.
+type File struct {
+	path string
+	buf  []byte
+	err  error // the first failed write; every later call returns it
+}
+
+// Create makes the file, empty. flag is os.O_EXCL (it must not exist) or
+// os.O_TRUNC (an earlier one is emptied).
+func Create(path string, flag int, perm os.FileMode) (*File, error) {
+	if err := write(path, os.O_CREATE|flag, perm, nil); err != nil {
+		return nil, err
+	}
+	return &File{path: path}, nil
+}
+
+// Write implements io.Writer. A failed write of an earlier piece may be
+// reported here or by Close.
+func (f *File) Write(p []byte) (int, error) {
+	done := 0
+	for f.err == nil && done < len(p) {
+		n := min(len(p)-done, ChunkBytes-len(f.buf))
+		f.buf = append(f.buf, p[done:done+n]...)
+		done += n
+		if len(f.buf) == ChunkBytes {
+			f.flush()
+		}
+	}
+	return done, f.err
+}
+
+// Close writes the rest. The file is complete only when it returns nil.
+func (f *File) Close() error {
+	if f.err == nil && len(f.buf) > 0 {
+		f.flush()
+	}
+	f.buf = nil
+	return f.err
+}
+
+func (f *File) flush() {
+	f.err = write(f.path, os.O_APPEND, 0, f.buf)
+	f.buf = f.buf[:0]
+}
+
+// write opens the file, writes b and closes it, with no fork meanwhile.
+func write(path string, flag int, perm os.FileMode, b []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	out, err := os.OpenFile(path, os.O_WRONLY|flag, perm)
+	if err != nil {
+		return err
+	}
+	if len(b) > 0 {
+		_, err = out.Write(b)
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}

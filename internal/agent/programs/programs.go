@@ -38,6 +38,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
@@ -451,7 +452,9 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 	}
 	final := filepath.Join(m.Dir(), e.Name)
 	part := final + ".part"
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	// progfile: the file is started later, so no forked child may inherit it
+	// open for writing.
+	f, err := progfile.Create(part, os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}

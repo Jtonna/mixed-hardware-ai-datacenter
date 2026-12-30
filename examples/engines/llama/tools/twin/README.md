@@ -394,8 +394,19 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
   busy.
 - Once its queued load is withdrawn, a twin that is loaded or queued is
   another client's, and stays.
-- When the answer to its load request was lost, it cannot tell its own load
-  from another client's. It unloads the twin only when it is idle.
+- It can unload another client's idle copy of the same twin, because it
+  cannot always tell that copy from its own:
+  - the answer to its load request was lost, or was a server error;
+  - the answer to its unload was lost;
+  - the other client's load arrived between the last check and the test's
+    own load;
+  - its own load failed between two status reads, and the other client's
+    load came next.
+- Another person's queued load (`POST /api/load`) of the same twin is
+  withdrawn together with the test's: the scheduler does not tell them
+  apart. A client's queued request stays.
+- In all of these no request is cut. The cost is one more load of a test
+  profile.
 - A twin still in use after 5 minutes, or still loading after `--wait`,
   stays loaded. The tool then says so, gives the call to unload it by hand,
   and exits with an error.

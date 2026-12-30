@@ -8,6 +8,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // figDict is a projection line as the library reads it.
@@ -59,14 +60,14 @@ func TestLibraryHostChargeMatchesGo(t *testing.T) {
 		sd := starlark.NewDict(2)
 		_ = sd.SetKey(starlark.String("host"), figDict(f))
 		_ = sd.SetKey(starlark.String("lazy_split"), starlark.Bool(doc.LazySplit))
-		v, err := starlark.Call(th, g["projected_host_mib_on"], starlark.Tuple{prof, cl, sd, starlark.Bool(shared), starlark.MakeInt(lazyIn)}, nil)
+		v, err := llamalib.CallStar(th, g, "projected_host_mib_on", starlark.Tuple{prof, cl, sd, starlark.Bool(shared), starlark.MakeInt(lazyIn)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := starlark.AsInt32(v); got != want {
 			t.Errorf("args %v no_mmap %v resident %d lazy %d shared %v doc %+v: library %d, go %d", args, noMmap, resident, lazyIn, shared, doc, got, want)
 		}
-		r, err := starlark.Call(th, g["lazy_reads"], starlark.Tuple{prof, starlark.Bool(noMmap)}, nil)
+		r, err := llamalib.CallStar(th, g, "lazy_reads", starlark.Tuple{prof, starlark.Bool(noMmap)})
 		if err != nil {
 			t.Fatal(err)
 		}

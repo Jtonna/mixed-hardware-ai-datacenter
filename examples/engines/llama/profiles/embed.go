@@ -21,3 +21,9 @@ var Split string
 //
 //go:embed group-split.star
 var GroupSplit string
+
+// Figures is figures.star: it measures the memory figures of a profile that
+// runs one of the scripts above and never loads a model (package figures).
+//
+//go:embed figures.star
+var Figures string

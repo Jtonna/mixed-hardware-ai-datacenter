@@ -58,18 +58,14 @@ func (c *ConfigNeeds) LazyInputMiB(p *core.Profile) (int, error) {
 	if e, ok := c.lazies[path]; ok && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
 		return e.mib, nil
 	}
-	var bytes int64
-	for _, f := range gguf.ShardPaths(path) {
-		ts, err := gguf.ReadTensors(f)
-		if err != nil {
-			return 0, err
-		}
-		bytes += gguf.LazyInputBytes(ts)
+	mib, err := gguf.LazyInputMiB(path)
+	if err != nil {
+		return 0, err
 	}
 	if c.lazies == nil {
 		c.lazies = map[string]lazyEntry{}
 	}
-	e := lazyEntry{size: st.Size(), mod: st.ModTime(), mib: int(bytes >> 20)}
+	e := lazyEntry{size: st.Size(), mod: st.ModTime(), mib: mib}
 	c.lazies[path] = e
 	return e.mib, nil
 }

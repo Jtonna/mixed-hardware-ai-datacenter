@@ -7,6 +7,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
 // make --refresh: a twin's figures made again in place, for a llama build
@@ -19,10 +22,23 @@ import (
 // it again, then prove and swap as at first.
 
 // figureOption: the options a refresh rewrites (the figures, their build
-// and digests). splitOption: of a group twin its weights too, always with
+// and digests; figures_for, which only measured figures have, goes).
+// splitOption: of a group twin its weights too, always with
 // the needs they were split for.
-var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|ram_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests)$`)
+var figureOption = regexp.MustCompile(`^(device_mib(_[0-9]+)?|ram_mib(_[0-9]+)?|buffers_mib(_[0-9]+)?|buffers_device_mib(_[0-9]+)?|ckpt_family|ckpt_cell_mib|ckpt_unknown|figures_build|figures_digests|figures_for)$`)
 var splitOption = regexp.MustCompile(`^weight_[0-9]+$`)
+
+// figureSettings are the CL keys a profile script reads only to know what its
+// figures hold for (llama.star figures_for): a refresh sets them with the
+// figures. single.star plans with the last two, so there they are no such keys.
+func figureSettings(script string) []string {
+	keys := []string{"device_overhead_mib", "host_overhead_mib"}
+	a, ok := cltable.WithoutTable(script)
+	if b, _ := cltable.WithoutTable(profiles.Single); !ok || a != b {
+		keys = append(keys, "fill_reserve_kib_per_token", "count_host_memory")
+	}
+	return keys
+}
 
 // refreshOne makes name's twin's figures again on in.Build.
 func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]any, eng Engines, name string, in MakeIn) (string, madeTwin, error) {
@@ -115,6 +131,9 @@ func refreshed(twin, gen map[string]any, name string) map[string]any {
 		}
 	}
 	now["options"] = opts
+	if a, b := str(twin["script"]), str(gen["script"]); cltable.SameBut(a, b, figureSettings(a)) {
+		now["script"] = b
+	}
 	engines := maps.Clone(obj(twin["engines"]))
 	if engines == nil {
 		engines = map[string]any{}

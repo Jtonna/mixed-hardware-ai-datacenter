@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 
 	"go.starlark.net/syntax"
@@ -89,6 +90,32 @@ func Parse(src string) ([]Entry, error) {
 	return out, nil
 }
 
+// WithoutTable is src with its CL table emptied, to compare a script but for
+// the settings written into it; false when it has no table as write writes it.
+func WithoutTable(src string) (string, bool) {
+	head, rest, ok := strings.Cut(src, "\nCL = {\n")
+	_, tail, end := strings.Cut(rest, "\n}\n")
+	return head + "\nCL = {}\n" + tail, ok && end
+}
+
+// SameBut: the scripts a and b are the same but for the values their CL
+// tables give the keys in but.
+func SameBut(a, b string, but []string) bool {
+	x, okA := WithoutTable(a)
+	y, okB := WithoutTable(b)
+	s, errA := Parse(a)
+	t, errB := Parse(b)
+	if !okA || !okB || errA != nil || errB != nil || x != y || len(s) != len(t) {
+		return false
+	}
+	for i := range s {
+		if s[i].Key != t[i].Key || s[i].Value != t[i].Value && !slices.Contains(but, s[i].Key) {
+			return false
+		}
+	}
+	return true
+}
+
 func stringLit(e syntax.Expr) (string, bool) {
 	l, ok := e.(*syntax.Literal)
 	if !ok || l.Token != syntax.STRING {
@@ -152,11 +179,12 @@ func expected(use scriptUse, settings map[string]any) (hold, unknown []string) {
 
 // check refuses a table that holds a key nothing reads or the settings do
 // not have, or lacks a cluster setting that is read.
-func check(src string, table []Entry, lib string, settings map[string]any) error {
+func check(src string, table []Entry, lib string, settings map[string]any, unused ...string) error {
 	use, err := scriptKeys(src, lib)
 	if err != nil {
 		return err
 	}
+	use.keys = lessKeys(use.keys, unused)
 	read := map[string]bool{}
 	for _, k := range use.keys {
 		read[k] = true
@@ -181,6 +209,11 @@ func check(src string, table []Entry, lib string, settings map[string]any) error
 		return fmt.Errorf("the profile script, or the llama library code it reaches, reads %s off the CL table, which GET /api/config/settings does not list and the twin tool does not know as a computed key: a twin would run on the library's default for it (a scheduler of another version than this tool?)", strings.Join(unknown, ", "))
 	}
 	return nil
+}
+
+// lessKeys is keys less those in drop.
+func lessKeys(keys, drop []string) []string {
+	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return slices.Contains(drop, k) })
 }
 
 // settingValue is settings[k] in the type of the table's default (want):
@@ -222,12 +255,12 @@ func wholeNumber(v any) (int64, bool) {
 // write is src with its CL table set to the settings: every key of the
 // table, in its order, with the setting's value. It refuses as check does,
 // and a setting of another type than the table's default.
-func write(src, lib string, settings map[string]any) (string, error) {
+func write(src, lib string, settings map[string]any, unused ...string) (string, error) {
 	table, err := Parse(src)
 	if err != nil {
 		return "", err
 	}
-	if err := check(src, table, lib, settings); err != nil {
+	if err := check(src, table, lib, settings, unused...); err != nil {
 		return "", err
 	}
 	i := strings.Index(src, "\nCL = {\n")
@@ -275,12 +308,16 @@ func write(src, lib string, settings map[string]any) (string, error) {
 // the settings (write), refused when the table it would run on, with
 // engine_settings.llama (engine) laid over it, is not the settings
 // (Drift). make writes every twin's table with it.
-func ForTwin(src, lib string, settings, engine map[string]any) (string, error) {
-	out, err := write(src, lib, settings)
+//
+// unused names settings that the library code src reaches reads only for a
+// placement src never makes, so its table need not hold them. No twin has
+// any; a figures run leaves out what is read for the scheduler's own machine.
+func ForTwin(src, lib string, settings, engine map[string]any, unused ...string) (string, error) {
+	out, err := write(src, lib, settings, unused...)
 	if err != nil {
 		return "", err
 	}
-	d, err := Drift(out, lib, settings, engine)
+	d, err := Drift(out, lib, settings, engine, unused...)
 	if err != nil {
 		return "", err
 	}
@@ -311,7 +348,8 @@ type Diff struct {
 // cluster_settings(CL) (single.star), its CL table with engine laid over it
 // key by key; for one that passes CL on (split.star), its CL table alone,
 // whatever engine says. Nothing: what the twin runs on is the settings.
-func Drift(src, lib string, settings, engine map[string]any) ([]Diff, error) {
+// unused is as in ForTwin.
+func Drift(src, lib string, settings, engine map[string]any, unused ...string) ([]Diff, error) {
 	table, err := Parse(src)
 	if err != nil {
 		return nil, err
@@ -320,6 +358,7 @@ func Drift(src, lib string, settings, engine map[string]any) ([]Diff, error) {
 	if err != nil {
 		return nil, err
 	}
+	use.keys = lessKeys(use.keys, unused)
 	if !use.engine {
 		engine = nil
 	}

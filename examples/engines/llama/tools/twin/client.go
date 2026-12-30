@@ -228,9 +228,17 @@ func (c *Client) Import(ctx context.Context, body map[string]any, ifMatch int64,
 	var r ImportResult
 	err := c.Do(ctx, "POST", "/api/config/import", q, map[string]string{"If-Match": strconv.FormatInt(ifMatch, 10)}, body, &r)
 	if ae, ok := err.(*APIError); ok && ae.Type() == "stale_revision" {
-		return nil, fmt.Errorf("refused: the configuration changed since revision %d was read (revision conflict); nothing was written: re-run", ifMatch)
+		return nil, staleRevision(ifMatch)
 	}
 	return &r, err
+}
+
+// staleRevision is an import refused because the configuration is no longer
+// at this revision.
+type staleRevision int64
+
+func (r staleRevision) Error() string {
+	return fmt.Sprintf("refused: the configuration changed since revision %d was read (revision conflict); nothing was written: re-run", int64(r))
 }
 
 // settingsAt is GET /api/config/settings: every setting's value in force,

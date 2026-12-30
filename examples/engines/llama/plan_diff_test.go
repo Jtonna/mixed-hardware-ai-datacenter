@@ -173,6 +173,7 @@ def plan(req, fleet):
 // keyed by node id.
 func scriptRequests(src string, req script.Request, h *scriptHost, addrOf map[string]string) (map[string]agentproto.LaunchRequest, error) {
 	pl, err := script.Run(context.Background(), src, req, h, script.Limits{})
+	savePlan(src, req, h, pl, err)
 	if err != nil {
 		return nil, err
 	}

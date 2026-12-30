@@ -274,15 +274,7 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 			e.probeDelay = 150 * time.Millisecond
 			e.setProbe("192.0.2.50:50052", true)
 			e.m = e.newManager()
-			e.mu.Lock()
-			e.portErr = errors.New("bind: address already in use")
-			e.mu.Unlock()
-			go func() {
-				time.Sleep(300*time.Millisecond + min(c.delay, 500*time.Millisecond) + 150*time.Millisecond + 100*time.Millisecond)
-				e.mu.Lock()
-				e.portErr = nil
-				e.mu.Unlock()
-			}()
+			e.portBusy = 1 // busy when the port wait starts, free at its next look
 			t0 := time.Now()
 			_, ref := e.m.Start(context.Background(), hostReq("h1", "192.0.2.50:50052"))
 			d := time.Since(t0)
@@ -296,8 +288,12 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 				return
 			}
 			checkRef(t, ref, 503, c.want)
-			if !strings.Contains(ref.Body.Message, "m.gguf: model file slow to open (no answer after 500ms)") {
-				t.Fatalf("message %q", ref.Body.Message)
+			// the time given: what the device read left of the budget (0.5 s,
+			// less when this machine is slow)
+			_, rest, ok := strings.Cut(ref.Body.Message, "m.gguf: model file slow to open (no answer after ")
+			given, err := time.ParseDuration(strings.TrimSuffix(rest, ")"))
+			if !ok || err != nil || given <= 0 || given > 500*time.Millisecond {
+				t.Fatalf("message %q: %v", ref.Body.Message, err)
 			}
 		})
 	}

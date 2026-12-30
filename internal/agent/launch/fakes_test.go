@@ -302,6 +302,7 @@ type env struct {
 	klog       fakeKLog
 	cfg        Config
 	portErr    error
+	portBusy   int                // the next PortFree calls that answer "in use"
 	device     *agentproto.Device // the device a worker serves; nil: none known
 	probeOK    map[string]bool
 	healthy    bool
@@ -338,6 +339,10 @@ func (e *env) newManager() *Manager {
 		PortFree: func(addr string, port int) error {
 			e.mu.Lock()
 			defer e.mu.Unlock()
+			if e.portBusy > 0 {
+				e.portBusy--
+				return errors.New("bind: address already in use")
+			}
 			return e.portErr
 		},
 		Probe: func(ctx context.Context, addr string) error {

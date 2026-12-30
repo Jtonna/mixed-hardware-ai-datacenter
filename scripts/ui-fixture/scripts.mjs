@@ -99,11 +99,14 @@ export function checkAnswer(b, revision) {
 }
 
 export function saveAnswer(method, id, b, dry, revision) {
-  const old = SPECS[id], now = (b && b.profile) || {};
+  const now = (b && b.profile) || {};
+  // one row for each option, as the server answers
+  const flat = p => Object.assign({}, p, { options: undefined }, ...Object.entries((p && p.options) || {}).map(([k, v]) => ({ ['options.' + k]: v })));
+  const old = flat(SPECS[id]), next = flat(now);
   if (id === 'shared-edit') return { status: 409, body: { error: { type: 'stale_revision', message: `the configuration is at revision ${revision + 1}, not ${revision}`, current_revision: revision + 1 } } };
-  const keys = [...new Set([...Object.keys(old || {}), ...Object.keys(now)])].filter(k => k !== 'kind');
+  const keys = [...new Set([...Object.keys(old), ...Object.keys(next)])].filter(k => k !== 'kind');
   const diff = method === 'POST' ? [{ path: 'profiles.' + id, old: null, new: now }]
-    : keys.filter(k => JSON.stringify((old || {})[k]) !== JSON.stringify(now[k])).map(k => ({ path: `profiles.${id}.${k}`, old: (old || {})[k] ?? null, new: now[k] ?? null }));
+    : keys.filter(k => JSON.stringify(old[k]) !== JSON.stringify(next[k])).map(k => ({ path: `profiles.${id}.${k}`, old: old[k] ?? null, new: next[k] ?? null }));
   return { status: 200, body: { revision: dry || !diff.length ? revision : revision + 1, changed: diff.length > 0, dry_run: !!dry, diff, warnings: [], restart_required: [], audit_entry_ids: [] } };
 }
 
@@ -112,7 +115,7 @@ export function auditDoc(q, now, revision) {
   const e = (id, rev, h, actor, source, comment, target, before, after, diff) => ({ id, ts: now - h * H, revision: rev, actor, source, action: before ? 'update' : 'create', section: 'profiles', target, comment, before, after, diff: diff || [] });
   const all = [
     e(91, revision + 1, 0.05, 'agent:profile-tuner', 'mcp', 'room for a longer context', 'shared-edit', SPECS['shared-edit'], SPECS['shared-edit'], [{ path: 'profiles.shared-edit.options.context', old: 8192, new: 16384 }]),
-    e(80, 405, 30, 'agent:profile-tuner', 'mcp', 'the server program was renamed', 'image-maker', spec(OLD), spec(NOW)),
+    e(80, 405, 30, 'agent:profile-tuner', 'mcp', 'the server program was renamed', 'image-maker', spec(OLD), spec(NOW), [{ path: 'profiles.image-maker.options.steps', old: 20, new: 30 }, { path: 'profiles.image-maker.script', old: OLD, new: NOW }]),
     e(77, 398, 52, 'ops', 'ui', 'unload it sooner', 'image-maker', spec(OLD, { ttl: '30m0s' }), spec(OLD)),
     e(70, 380, 300, 'ops', 'ui', 'first version', 'image-maker', null, spec(OLD, { ttl: '30m0s' })),
   ];

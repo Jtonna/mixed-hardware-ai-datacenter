@@ -14,6 +14,9 @@
 //   skeleton    a new script profile          copy      a copy of a script profile
 //   testcopy    "Save as a test copy" of an edited production profile
 //   versions    the earlier versions
+//   review-all  the review with "Show all" open
+//   audit       the Audit page, a changed script open  audit-all   its "Show all" open
+// scripts/ui-fixture-draw.mjs draws them all.
 const state = new URLSearchParams(location.search).get('state') || 'opened';
 const wait = (f, ms = 8000) => new Promise((ok, no) => {
   const t0 = Date.now();
@@ -33,14 +36,18 @@ const DO = {
   edited: edit,
   options: async () => { await press('[data-add-option]'); await type('.sed-opt[data-i="3"] input', () => 'steps'); },
   conflict: async () => { await edit(); await press('[data-save]'); await wait(() => /changed the configuration first/.test(document.body.textContent)); },
-  review: async () => { await edit(); await press('[data-save]'); await wait(() => $('.diff')); },
+  review: async () => { await edit(); await type('.sed-opt[data-opt=steps] input[aria-label=Value]', () => '40'); await press('[data-save]'); await wait(() => $('.diff')); },
+  'review-all': async () => { await DO.review(); await press('.dl-all summary'); },
+  audit: async () => { await press('.ev a[aria-expanded=false]'); await wait(() => $('.dl')); },
+  'audit-all': async () => { await DO.audit(); await press('.dl-all summary'); },
   leave: async () => { await edit(); location.hash = '#/profiles'; await wait(() => $('[data-dlg=ask]')); },
   testcopy: async () => { await edit(); await press('[data-copy]'); await wait(() => $('input[data-pname]')); },
   versions: async () => { await press('[data-versions]'); await wait(() => $('.sed-ver')); },
 };
 (async () => {
-  location.hash = '#/profiles/' + (ROUTE[state] || 'image-maker');
-  await wait(() => $('.sed-text') && $('.sed-pin'));
+  const audit = state.startsWith('audit');
+  location.hash = audit ? '#/audit?target=image-maker' : '#/profiles/' + (ROUTE[state] || 'image-maker');
+  await wait(() => (audit ? $('.ev') : $('.sed-text') && $('.sed-pin')));
   if (DO[state]) await DO[state]();
   if (state !== 'error' && document.activeElement && document.activeElement.blur) document.activeElement.blur();
   document.documentElement.dataset.fx = 'ready';

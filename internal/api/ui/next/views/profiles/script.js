@@ -67,14 +67,20 @@ export function makeScriptEditor(o) {
   // ---- the script ----
   const ta = h('textarea', { class: 'sed-text', wrap: 'off', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Script', rows: 26 });
   ta.value = lines(stored);
-  const gutter = h('div.sed-gutter', { 'aria-hidden': 'true' });
+  // the numbers are moved with the text. The browser sends no scroll event when
+  // the text shrinks and is back at the same place within one frame, so
+  // number() reads the place again on the next frame
+  const nums = h('div'), gutter = h('div.sed-gutter', { 'aria-hidden': 'true' }, nums);
+  const follow = () => { nums.style.transform = 'translateY(' + -ta.scrollTop + 'px)'; };
   let numbered = 0;
   function number() {
     const n = lineCount(ta.value);
-    if (n !== numbered) { numbered = n; gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); }
-    gutter.scrollTop = ta.scrollTop;
+    while (numbered < n) nums.appendChild(h('div', String(++numbered)));
+    while (numbered > n) { nums.lastChild.remove(); numbered--; }
+    follow();
+    requestAnimationFrame(follow);
   }
-  ta.addEventListener('scroll', () => { gutter.scrollTop = ta.scrollTop; });
+  ta.addEventListener('scroll', follow);
   ta.addEventListener('input', () => { number(); changed(); });
   ta.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -96,7 +102,7 @@ export function makeScriptEditor(o) {
     ta.setSelectionRange(a, b);
     ta.scrollTop = Math.max(0, (n - 6) * (ta.scrollHeight / Math.max(1, lineCount(ta.value))));
     ta.scrollLeft = 0;
-    gutter.scrollTop = ta.scrollTop;
+    follow();
     ta.scrollIntoView({ block: 'nearest' });
   }
   const lineLink = n => h('button.sed-line', { type: 'button', 'data-line': String(n), title: 'Select this line', onclick: () => selectLine(n) }, 'line ' + n);

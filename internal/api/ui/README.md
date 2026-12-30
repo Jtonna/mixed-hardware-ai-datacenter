@@ -369,7 +369,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Loading state | `skeleton(lines)` | Pulsing lines; while the first REST answer is on its way. |
 | Form from a schema | `schemaForm({fields, values, onChange, showDefaults})` | `div.form-grid > div.field`. `fields` are schema objects `{key, type, enum, default, min, max, unit, description, restart_required, label}`; types `duration`, `int`, `float`, `bool`, `enum`, `string`, `text`, `list`, anything else as JSON. Dotted keys reach into objects. Returns `{el, values(), validate(), setErrors({key: msg}), changed()}`. Shows "Changed from default", "Edited" and "Needs restart" marks by itself. |
 | Form pieces | `toggle(checked, onChange, label)`, `tagInput(values, onChange, placeholder)` | `button.switch[role=switch]`; `div.tags`. Plain inputs: `input.input`, `select.select`, `textarea.textarea` inside `div.field > label + control + span.help + span.err`; a unit suffix: `div.unit > input.input + span`. Buttons of a form: `div.form-foot`. |
-| Diff | `diffView([{path, old, new}])` | `div.diff > div.diff-row > span.path + span.old + span.new`. The answer of a dry run, an audit entry, a revision. `null` old = "not set", `null` new = "removed". |
+| Diff | `diffView([{path, old, new}])` | `div.diff > div.diff-row > span.path + span.old + span.new`. The answer of a dry run, an audit entry, a revision. `null` old = "not set", `null` new = "removed". A text of several lines: `div.diff-row.lines`, its changed lines with three around them (`core/linediff.js`) and the two whole texts under "Show all". |
 | Dialog | `dialog({title, body, actions: [{label, kind, value, autofocus}], wide})` | Promise of the picked value; Escape or the backdrop gives `undefined`. Focus is trapped and returned. |
 | Confirm | `confirm({title, intro, hits: [{kind, text}], confirmLabel, cancelLabel, danger, extra})` | Promise of a boolean. `hits` are the consequences, one line each (`kind: 'x'` coral = it interrupts or destroys, `'a'` amber, `''` grey = for information). The confirm button names the action ("Run 8 benchmarks"), never "OK". `danger` makes it solid coral and puts the focus on Cancel. |
 | Prompt | `promptText({title, intro, label, value, placeholder})` | Promise of a string or `null`. |
@@ -691,6 +691,10 @@ same at the moment of a load): look at every change with it too, because the
 scripted states are small and tidy and the real one is not. Scenario data for a screen group
 goes into its own file in `cmd/devcluster`. Name screenshots
 `<screen>-<scenario>-<desktop|phone>.png`; they are not kept in the repository.
+
+`node scripts/ui-fixture-draw.mjs --out <folder>` draws the states of the script
+editor and of the changed lines in Audit (`--list` names them) from that fixture
+with the page gate's browser, in a Linux container. It starts the fixture itself.
 
 A fixture without a scheduler: `node scripts/ui-fixture-server.mjs [--port 3122]
 [--state normal|empty|off|loading]` serves `/ui/` (the next overlay, as

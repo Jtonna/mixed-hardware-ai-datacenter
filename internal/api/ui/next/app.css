@@ -459,7 +459,18 @@ code.cmd{font-family:var(--mono);font-size:12px;color:var(--text-2);overflow-wra
 .diff-row .new{color:var(--link);overflow-wrap:anywhere;white-space:pre-wrap}
 .diff-row .old::before{content:"− "}.diff-row .new::before{content:"+ "}
 .diff-row .none{color:var(--mut)}
-@media(max-width:700px){.diff-row{grid-template-columns:1fr}}
+/* a text of several lines: its changed lines (core/linediff.js) */
+.diff-row.lines{grid-template-columns:minmax(0,1fr)}
+.dl-l{display:grid;grid-template-columns:4ch 1ch minmax(0,1fr);gap:0 8px;line-height:18px}
+.dl-l.del{color:var(--coral-text)}
+.dl-l.add{color:var(--link)}
+.dl-n{text-align:right;color:var(--mut);user-select:none}
+.dl-m{user-select:none}
+.dl-t{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;min-height:18px}
+.dl-gap{margin:4px 0;padding:2px 0 2px calc(5ch + 16px);color:var(--mut);border-block:1px solid var(--line)}
+.dl-all summary{cursor:pointer;color:var(--mut)}
+.dl-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 14px;padding-top:8px}
+@media(max-width:700px){.diff-row,.dl-two{grid-template-columns:minmax(0,1fr)}}
 
 /* ---------- dialog, side panel and toast ---------- */
 .backdrop{position:fixed;inset:0;z-index:50;background:var(--overlay);display:flex;align-items:center;justify-content:center;padding:16px}
@@ -1276,14 +1287,16 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 /* the editor of a script profile (views/profiles/script.js) */
 .sed .prf-ebar{flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
 .sed .prf-ebar h2{flex:0 1 auto}
+.sed .prf-ebody>:empty{display:none}
 .sed-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;flex:1 1 auto;min-width:0}
 .sed-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;margin-bottom:8px}
 .sed-h h3{margin:0}
 .sed-box{display:flex;min-width:0;border:1px solid var(--ctl-border);border-radius:var(--r-btn);background:var(--surface);overflow:hidden}
 .sed-box:focus-within{outline:2px solid var(--accent);border-color:var(--accent)}
 .sed-gutter,.sed-text{font-family:var(--mono);font-size:var(--fs-value);font-weight:var(--w-num);line-height:18px;white-space:pre;tab-size:4}
-/* the room at the end is the text box's own sideways scroll bar */
-.sed-gutter{flex:none;min-width:44px;height:0;min-height:100%;overflow:hidden;padding:10px 8px 40px;text-align:right;color:var(--mut);background:var(--inset);border-right:1px solid var(--line);user-select:none}
+/* as high as the text box, whatever its own text needs (contain); script.js
+   moves the numbers with the text */
+.sed-gutter{flex:none;width:50px;contain:size;overflow:hidden;pointer-events:none;padding:10px 8px;text-align:right;color:var(--mut);background:var(--inset);border-right:1px solid var(--line);user-select:none}
 .sed-text{flex:1;min-width:0;height:490px;min-height:140px;padding:10px;border:0;outline:0;background:transparent;color:var(--text);resize:vertical;overflow:auto}
 .sed-run{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0}
 .sed-check{display:flex;flex-direction:column;gap:8px}

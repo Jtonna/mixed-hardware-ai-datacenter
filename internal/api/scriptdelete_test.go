@@ -259,8 +259,7 @@ const (
 
 // A file a script profile names is not deleted: loaded or not (then the
 // profile was never planned), with or without a kind: llama profile of the
-// same file, dry run or not, and not with interrupt either
-// (interruptOverridesScriptNames).
+// same file, dry run or not, and not with interrupt either.
 func TestModelDelete_FileOnlyAScriptProfileNames(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -336,7 +335,44 @@ func TestModelDelete_RecordedFilesOfAnInstance(t *testing.T) {
 	}
 }
 
-// The same for the plan of a queued request.
+// benchRun adds a queued benchmark run whose suite has a step on profile;
+// the returned func takes it out.
+func (se *scriptDelEnv) benchRun(id, profile string) func() {
+	se.t.Helper()
+	if _, err := se.bs.DB().Exec(`INSERT INTO runs (id, suite_id, suite_name, state, queued_at, started_at, finished_at, version, suite) VALUES (?,'s','S','queued',1,0,0,'v',?)`,
+		id, `{"steps":[{"profile":"`+profile+`"}]}`); err != nil {
+		se.t.Fatal(err)
+	}
+	return func() {
+		if _, err := se.bs.DB().Exec(`DELETE FROM runs WHERE id = ?`, id); err != nil {
+			se.t.Fatal(err)
+		}
+	}
+}
+
+// A benchmark run of a profile whose plan alone names the file refuses the
+// delete, with interrupt too, and the instance stays. A run of another
+// profile does not.
+func TestModelDelete_RunOfAProfileOnlyItsPlanNamesTheFile(t *testing.T) {
+	se := newScriptDelEnv(t)
+	se.file("w.gguf", "GGUF-weights")
+	se.profile("c", map[string]any{"kind": "script", "script": computedName, "options": map[string]any{"base": "w"}})
+	se.load("c")
+	se.benchRun("r0", "another")
+	end := se.benchRun("r1", "c")
+	for _, b := range []string{dryDelete, plainDelete, interruptDry, interruptDelete} {
+		se.refused(b, "c is ready", "benchmark run(s) r1 use it")
+	}
+	if se.instance("c") == nil {
+		t.Fatal("the refused interrupt unloaded the instance")
+	}
+	end()
+	if st, m := se.del(interruptDelete); st != 200 || se.has("w.gguf") {
+		t.Fatalf("interrupt without the run: %d %v", st, m)
+	}
+}
+
+// What the plan of a queued request names counts as an instance's does.
 func TestModelDelete_RecordedFilesOfAQueuedPlan(t *testing.T) {
 	se := newScriptDelEnv(t)
 	se.file("w.gguf", "GGUF-weights")
@@ -368,6 +404,10 @@ func TestModelDelete_RecordedFilesOfAQueuedPlan(t *testing.T) {
 	})
 	se.refused(dryDelete, "request(s) for c are queued")
 	se.refused(plainDelete, "request(s) for c are queued")
+	end := se.benchRun("r1", "c")
+	se.refused(interruptDry, "request(s) for c are queued", "benchmark run(s) r1 use it")
+	se.refused(interruptDelete, "request(s) for c are queued", "benchmark run(s) r1 use it")
+	end()
 	if st, m := se.del(interruptDelete); st != 200 || se.has("w.gguf") || !strings.Contains(engToJSON(m["interrupted"]), `"queued_cancelled":1`) {
 		t.Fatalf("interrupt: %d %v", st, m)
 	}
@@ -468,8 +508,8 @@ func TestModelDelete_ScriptProfileWrittenMeanwhile(t *testing.T) {
 	}
 }
 
-// A delete of a file that only kind: llama profiles name is as before,
-// whatever script profiles of other files there are.
+// A file that kind: llama profiles alone name is deleted and takes them with
+// it, whatever script profiles of other files there are.
 func TestModelDelete_LlamaProfilesUnchanged(t *testing.T) {
 	se := newScriptDelEnv(t)
 	se.file("w.gguf", "GGUF-weights")

@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -243,6 +245,10 @@ func (s *Server) trashBusy(ctx context.Context, file string, profiles map[string
 	extra := map[string]any{}
 	profiles = s.withProfilesOnFile(file, profiles) // also a profile that reaches the file by a link or another path
 	use := s.modelFileUse(file)
+	users := map[string]bool{} // the profiles whose benchmark runs touch the file
+	for id := range profiles {
+		users[id] = true
+	}
 	if s.sched != nil {
 		st, err := s.sched.Status(ctx)
 		if err != nil {
@@ -255,9 +261,13 @@ func (s *Server) trashBusy(ctx context.Context, file string, profiles map[string
 		var insts []map[string]any
 		for _, i := range st.Instances {
 			if instanceOnFile(use, i, profiles) {
+				users[i.Profile] = true
 				insts = append(insts, map[string]any{"profile": i.Profile, "state": i.State, "in_flight": i.InFlight, "nodes": zoneNames(st.View.Nodes, i)})
 				why = append(why, fmt.Sprintf("%s is %s", i.Profile, i.State))
 			}
+		}
+		for id := range planned {
+			users[id] = true
 		}
 		var queued []map[string]any
 		for _, q := range st.Queue {
@@ -274,7 +284,7 @@ func (s *Server) trashBusy(ctx context.Context, file string, profiles map[string
 		}
 	}
 	if s.opts.BenchStore != nil {
-		runs, err := s.opts.BenchStore.ActiveRunsNaming(file, keysOfSpecs(profiles))
+		runs, err := s.opts.BenchStore.ActiveRunsNaming(file, slices.Sorted(maps.Keys(users)))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -448,14 +458,10 @@ func (s *Server) handleModelDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, inRun := extra["runs"]
-	// a script profile that names the file, loaded or not (scriptnames.go)
-	scriptNamed := func() []string {
-		if interrupt && interruptOverridesScriptNames {
-			return nil
-		}
-		return s.scriptsNamingFile(key)
-	}
-	if named := scriptNamed(); len(named) > 0 {
+	// a script profile that names the file, loaded or not (scriptnames.go).
+	// Interrupt does not override it: unloading does not end that use, and the
+	// profile is not taken out with the file
+	if named := s.scriptsNamingFile(key); len(named) > 0 {
 		trashRefuse(w, http.StatusConflict, "in_use", fmt.Sprintf("%s is in use and was not deleted: %s. Change or delete each script profile that names it first; interrupt does not override that.",
 			key, strings.Join(append(named, why...), "; ")), extra)
 		return
@@ -552,7 +558,7 @@ func (s *Server) handleModelDelete(w http.ResponseWriter, r *http.Request) {
 		trashRefuse(w, http.StatusConflict, "loaded_again", msg, nil)
 		return
 	}
-	if named := scriptNamed(); len(named) > 0 { // written meanwhile
+	if named := s.scriptsNamingFile(key); len(named) > 0 { // written meanwhile
 		s.undoDelete(rec, res != nil)
 		trashRefuse(w, http.StatusConflict, "in_use", fmt.Sprintf("%s was not deleted: %s since the delete began; nothing was moved, and profiles that were taken out were put back", key, strings.Join(named, "; ")), nil)
 		return

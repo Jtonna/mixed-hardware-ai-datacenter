@@ -29,16 +29,14 @@ import (
 //     script's text (scriptNames), which needs no run and so also holds for
 //     a profile that was never planned.
 //
-// Not seen while nothing of the profile is planned: a name the script puts
-// together when it runs, and a file it finds from another file's name.
-
-// interruptOverridesScriptNames is the DECISION POINT of a model delete
-// with interrupt: whether it goes on although a script profile still names
-// the file in its options or text. false: refused, the profile must be
-// changed or deleted first (unloading does not end that use, and the profile
-// is not taken out with the file as a kind: llama profile is). true: the
-// delete goes on and leaves the profile, whose next load is refused.
-const interruptOverridesScriptNames = false
+// Not seen:
+//
+//   - a name the script puts together when it runs, while nothing of the
+//     profile is planned;
+//   - a name in the text of a library file the script loads;
+//   - a file the script looks at with files.stat and does not open with
+//     files.path, loaded or not: a plan does not record it. The further
+//     parts of a model split into several files are such files.
 
 // nameRune: r is part of a name, so a name beside it is a piece of a longer
 // one. A dot counts only with a name rune after it (hasName).

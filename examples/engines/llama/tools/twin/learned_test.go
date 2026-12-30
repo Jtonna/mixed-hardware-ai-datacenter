@@ -119,6 +119,43 @@ func reducedVersion(t *testing.T) string {
 	return v
 }
 
+// A learned need does not carry a twin whose own newest test failed, though
+// a sibling's test of the same model file passed after it.
+func TestALearnedNeedWantsItsOwnPassedTest(t *testing.T) {
+	quickHistory(t)
+	f, url := learning(t, learnedText5194, 6603, nil)
+	good := f.answers["alpha--script"]
+	f.answers["alpha--script"] = func(int) string { return "I like long walks and good weather." }
+	f.answers["beta--script"] = good
+	file := filepath.Join(t.TempDir(), "tests.jsonl")
+	code, v, errs := runModelTest(t, url, file, "alpha")
+	if code != 1 || v["learned"] == nil {
+		t.Fatalf("alpha's failed test: exit %d: %s %v", code, errs, v)
+	}
+	f.onLoad = nil
+	if code, _, errs := runModelTest(t, url, file, "beta"); code != 0 {
+		t.Fatalf("beta's test: %s", errs)
+	}
+	swap := func(names string) (int, string) {
+		code, _, errs := tool(t, "swap", "--api", url, "--profiles", names, "--model-test", file)
+		return code, errs
+	}
+	if code, errs := swap("alpha"); code != 1 || !strings.Contains(errs, "its own newest model test did not pass") {
+		t.Errorf("swap on beta's test: exit %d: %s", code, errs)
+	}
+	if code, errs := swap("beta"); code != 0 {
+		t.Errorf("beta, which learned nothing: %s", errs)
+	}
+	// test itself is not held back, and its pass is what the swap wants
+	f.answers["alpha--script"] = good
+	if code, _, errs := runModelTest(t, url, file, "alpha"); code != 0 {
+		t.Fatalf("alpha's second test: %s", errs)
+	}
+	if code, errs := swap("alpha"); code != 0 {
+		t.Errorf("swap on its own test: %s", errs)
+	}
+}
+
 // Everything else about a learned need still fails the test.
 func TestOtherLearnedNeedsFail(t *testing.T) {
 	data := func(k string, v any) func(e map[string]any) { return func(e map[string]any) { obj(e["data"])[k] = v } }

@@ -197,7 +197,8 @@ it the way Go does:
   script does not (`plan`, `test` and `swap` refuse it too);
 - a Go plan without a projection. The refusal names the call that makes
   one, which loads nothing: `POST /api/projection` with
-  `{"model": "<profile>"}`;
+  `{"model": "<profile>"}`. It answers 200 even when it can make none: read
+  `result`;
 - a generated profile;
 - a Go plan that is not `start`, that evicts, or that is not hosted on the
   first of its nodes (for forced nodes: all of them, in order);
@@ -417,7 +418,10 @@ needs more than Go. For a `single.star` twin that is a note:
 - It counts for the twin that was tested only, and while the twin runs the
   same llama programs (by digest): the scheduler keeps the learned figure
   as long, so a later test of that twin gives no warning. Keep the file.
-  The line of an older tool that failed on this event is read too.
+  The line of an older tool that failed on this event is read too, for the
+  figure only.
+- `swap` then also wants that twin's own newest test to have passed. The
+  passed test of another profile of the same model file does not carry it.
 
 `swap` prints the figures per profile. A group twin reads no load log, so
 it has no such need.

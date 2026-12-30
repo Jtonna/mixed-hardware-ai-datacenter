@@ -329,6 +329,9 @@ func recheck(ctx context.Context, c *Client, rev int64, names []string, undo boo
 					r.Learned = x
 				}
 			}
+			if t := newestTest(tests, pc.Profile+TwinSuffix); r.Learned != "" && (t == nil || !t.Pass) {
+				r.Action, r.Refused, refused = "refused", fmt.Sprintf("%s%s needs more than Go by what its own test load taught it, and its own newest model test did not pass (another profile's test does not count here): run twin test %s", pc.Profile, TwinSuffix, pc.Profile), true
+			}
 		case undo:
 			r.Notes = append(r.Notes, fmt.Sprintf("plans of %s and %s differ in %d field(s): %s", pc.Go, pc.Twin, len(pc.Differences), planFields(pc)))
 		default:

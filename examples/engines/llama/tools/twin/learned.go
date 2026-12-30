@@ -104,6 +104,16 @@ func learnedOf(tests []ModelTest, twin string, body map[string]any) *Learned {
 	return nil
 }
 
+// newestTest is the newest model test of twin itself, nil when it has none.
+func newestTest(tests []ModelTest, twin string) *ModelTest {
+	for i := len(tests) - 1; i >= 0; i-- {
+		if tests[i].Twin == twin {
+			return &tests[i]
+		}
+	}
+	return nil
+}
+
 // accept takes the device need on l's node out of pc's differences when the
 // twin needs exactly DeltaMiB more than Go there, and says so. Any other
 // difference stays, a smaller or a larger one of the same need too.

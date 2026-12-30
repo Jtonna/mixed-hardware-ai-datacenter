@@ -406,7 +406,7 @@ func (p *Pool) probeOnce(ctx context.Context) {
 	if err != nil {
 		if !p.probeWarn {
 			p.probeWarn = true
-			p.log.Warn("local GPU probe failed; the local node is left out", "cmd", cmd, "err", err)
+			p.log.Warn("local GPU probe failed; the local node is left out", "err", err)
 		}
 		if p.probeOK {
 			p.probeOK = false

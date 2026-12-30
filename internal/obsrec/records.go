@@ -1,6 +1,7 @@
 package obsrec
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -41,11 +42,12 @@ func (l Local) base(source string) map[string]any {
 // Potluck's own (node_id is the local node); the machines it names are in
 // nodes and node_ids. data is flattened one level: a scalar value becomes
 // data.<key>, anything else data.<key> as a JSON string (read it back with
-// unpack_json).
+// unpack_json). What the history keeps about commands and addresses is left
+// out (notInRecords), and texts go through logschema.HideDetail.
 func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 	rec := l.base(SourceEvent)
 	rec["_time"] = msTime(e.Ts)
-	rec["_msg"] = e.Summary
+	rec["_msg"] = logschema.HideDetail(e.Summary)
 	rec["type"] = e.Type
 	if lv, ok := logschema.ParseLevel(e.Severity); ok {
 		rec[logschema.FieldLevel] = string(lv)
@@ -70,6 +72,9 @@ func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 		}
 	}
 	for k, v := range e.Data {
+		if notInRecords[k] {
+			continue
+		}
 		key := "data." + k
 		switch x := v.(type) {
 		case nil:
@@ -81,11 +86,13 @@ func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 			if f := float64(x); !math.IsNaN(f) && !math.IsInf(f, 0) {
 				rec[key] = x
 			}
-		case string, bool, int, int64, uint64, int32, uint32, json.Number:
+		case string:
+			rec[key] = logschema.HideDetail(x)
+		case bool, int, int64, uint64, int32, uint32, json.Number:
 			rec[key] = x
 		default:
-			if b, err := json.Marshal(x); err == nil {
-				rec[key] = string(b)
+			if s, ok := hiddenJSON(x); ok {
+				rec[key] = s
 			}
 		}
 	}
@@ -97,8 +104,51 @@ func EventRecord(e history.Event, l Local, idOf IDOf) map[string]any {
 	return rec
 }
 
+// notInRecords are the data keys of history events that hold a command line,
+// its environment or node addresses. The history itself keeps them.
+var notInRecords = map[string]bool{"argv": true, "env": true, "addr": true, "workers": true, "per_worker_bytes": true}
+
+// hiddenJSON is v as JSON with logschema.HideDetail applied to each string in
+// it (to each, not to the JSON text: a cut text must not cut the JSON).
+func hiddenJSON(v any) (string, bool) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", false
+	}
+	if s := string(b); logschema.HideDetail(s) == s {
+		return s, true
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber() // large ids stay exact
+	var x any
+	if d.Decode(&x) != nil {
+		return "", false
+	}
+	b, err = json.Marshal(hideIn(x))
+	return string(b), err == nil
+}
+
+func hideIn(v any) any {
+	switch x := v.(type) {
+	case string:
+		return logschema.HideDetail(x)
+	case []any:
+		for i := range x {
+			x[i] = hideIn(x[i])
+		}
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[logschema.HideDetail(k)] = hideIn(e)
+		}
+		return out
+	}
+	return v
+}
+
 // RequestRecord is the record of one finished request (S2): the row of the
-// request log, with no prompt, completion or header. node_id is the host
+// request log, with no prompt, completion or header, and without its client
+// (the caller's own "user" value, which can name a person). node_id is the host
 // machine (the local node when the scheduler's machine hosts or the request
 // never ran).
 func RequestRecord(r usage.Request, l Local) map[string]any {
@@ -131,7 +181,6 @@ func RequestRecord(r usage.Request, l Local) map[string]any {
 	put(rec, "instance_key", r.InstanceKey)
 	put(rec, "session_id", r.Session)
 	put(rec, "caller", r.Caller)
-	put(rec, "client", r.Client)
 	put(rec, "bench_run", r.BenchRun)
 	rec["queued_at"] = msTime(r.QueuedAt)
 	rec["wait_ms"] = r.WaitMS

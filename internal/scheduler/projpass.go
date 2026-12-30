@@ -374,7 +374,7 @@ func (c *schedCore) startPassWith(p *core.Profile, pl core.Placement, in projInp
 	c.setProjState(p.Name, ProjectionRunning, "")
 	c.changed = true
 	names := c.nodeNames(ps.nodes)
-	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "probed", len(probes), "key", in.key[:12], "argv", strings.Join(in.argv, " "))
+	c.log.Info("projecting node memory with llama-fit-params", "profile", p.Name, "nodes", names, "probed", len(probes), "key", in.key[:12])
 	summary := fmt.Sprintf("Projecting the memory of %s on %s with llama-fit-params before its first load there.", p.Name, strings.Join(names, ", "))
 	data := map[string]any{"key": in.key, "argv": in.stored, "env": in.env}
 	if c.pre.starting { // prewarm.go

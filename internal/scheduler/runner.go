@@ -16,6 +16,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
@@ -208,6 +209,7 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+	o.Logger = slog.New(logschema.HideHandler(o.Logger.Handler()))
 	if cfg.AgentsMode() && o.Workers == nil {
 		return nil, errors.New("scheduler: membership agents needs a WorkerLauncher")
 	}

@@ -51,8 +51,9 @@ func TestCallBackCheck_UnreachableAgentIsNotPlaceableUntilItAnswers(t *testing.T
 	if n := strings.Count(r.logs.String(), "agent unreachable"); n != 1 {
 		t.Fatalf("%d warnings, want 1:\n%s", n, r.logs.String())
 	}
-	if !strings.Contains(r.logs.String(), "level=WARN msg=\"agent unreachable") || !strings.Contains(r.logs.String(), addr) {
-		t.Fatalf("the warning must be a WARN that names the address:\n%s", r.logs.String())
+	if !strings.Contains(r.logs.String(), "level=WARN msg=\"agent unreachable") || !strings.Contains(r.logs.String(), "id="+id) ||
+		strings.Contains(r.logs.String(), "192.0.2.10") {
+		t.Fatalf("the warning must be a WARN that names the node's id and not its address (the message above has it):\n%s", r.logs.String())
 	}
 	// A registration again of the same unreachable agent does not warn again.
 	r.p.Register(regReq(id))

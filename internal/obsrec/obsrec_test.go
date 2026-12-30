@@ -335,3 +335,44 @@ func TestRequestRecordCarriesDerivedFlags(t *testing.T) {
 		}
 	}
 }
+
+// The caller's "user" value stays in the request log: its record has none.
+func TestRequestRecordHasNoClient(t *testing.T) {
+	r := usage.Request{ID: 7, Status: "done", Kind: "v1", Profile: "m", Client: "planted-user-5c1e", Caller: "key-a"}
+	rec := RequestRecord(r, Local{ID: "host-a", Name: "host-a"})
+	b, _ := json.Marshal(rec)
+	if _, ok := rec["client"]; ok || strings.Contains(string(b), r.Client) {
+		t.Errorf("the record carries the client: %s", b)
+	}
+	if rec["caller"] != "key-a" {
+		t.Errorf("caller = %v", rec["caller"])
+	}
+}
+
+// Commands, their environment and node addresses stay in the history: the
+// record of an event has neither the fields nor the texts that quote them.
+func TestEventRecordHasNoCommandsOrAddresses(t *testing.T) {
+	const quoted = "start_failed: could not start: run --tag planted-argument-7f3a: exit 1"
+	data := map[string]any{"argv": []string{"--tag", "planted-argument-7f3a"}, "env": []string{"A=planted-argument-7f3a"},
+		"addr": "192.0.2.7:50052", "workers": []string{"192.0.2.7:50052"}, "per_worker_bytes": map[string]any{"192.0.2.7:50052": 5},
+		"reason": quoted, "err": "dial tcp 192.0.2.7:50052: refused", "kind": "refused",
+		"exit": map[string]any{"message": quoted, "id": uint64(1796918533000001), "log_tail": []string{"to 192.0.2.7:50052"}}}
+	rec := EventRecord(history.Event{Type: history.TLoadFinished, Summary: "Failed: " + quoted, Data: data}, Local{ID: "host-a", Name: "host-a"}, nil)
+	b, _ := json.Marshal(rec)
+	for _, bad := range []string{"planted-argument", "192.0.2."} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("the record holds %q: %s", bad, b)
+		}
+	}
+	var exit map[string]any
+	if err := json.Unmarshal([]byte(rec["data.exit"].(string)), &exit); err != nil || exit["log_tail"] == nil {
+		t.Errorf("nested data must stay JSON: %v %v", err, rec["data.exit"])
+	}
+	if !strings.Contains(rec["data.exit"].(string), "1796918533000001") || rec["data.kind"] != "refused" ||
+		!strings.Contains(rec["data.reason"].(string), "could not start") {
+		t.Errorf("the outcome is lost: %s", b)
+	}
+	if data["reason"] != quoted || data["addr"] == nil {
+		t.Error("the event itself was changed")
+	}
+}

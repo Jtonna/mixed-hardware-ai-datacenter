@@ -41,6 +41,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/startup"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/stats"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 )
 
 // Options are the agent's install options (section 9) and paths.
@@ -539,7 +540,7 @@ func (a *Agent) setError(msg string) {
 	a.mu.Lock()
 	a.lastErr, a.lastErrAt = msg, a.deps.Clock.Now()
 	a.mu.Unlock()
-	a.log.Warn("last_error", "msg", msg)
+	a.log.Warn("last_error", "msg", logschema.HideDetail(msg))
 }
 
 // --- launch.Gate ---

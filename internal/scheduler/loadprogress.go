@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -279,11 +280,13 @@ func (c *schedCore) workerBytesMap(in *inst) map[string]any {
 	return out
 }
 
-// workerBytesText is "addr=bytes" per worker, for the log.
+// workerBytesText is "node id=bytes" per worker, for the log.
 func (c *schedCore) workerBytesText(in *inst) string {
 	parts := make([]string, 0, len(in.peers))
-	for _, p := range in.peers {
-		parts = append(parts, fmt.Sprintf("%s=%d", p, in.peerSent[p]))
+	for _, pn := range in.placement.Nodes {
+		if slices.Contains(in.peers, pn.Addr) {
+			parts = append(parts, fmt.Sprintf("%s=%d", pn.ID, in.peerSent[pn.Addr]))
+		}
 	}
 	return strings.Join(parts, " ")
 }

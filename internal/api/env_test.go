@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -112,7 +113,9 @@ func (c *fakeChild) Stop(instance.StopMode) {
 	})
 }
 
-const testYAML = `
+// testHead is what the tests' configurations share: one local node, no idle
+// unload.
+const testHead = `
 listen: ":0"
 fleet: {url: "http://127.0.0.1:1", local_node: host-1}
 models_dir: /models
@@ -121,7 +124,33 @@ tiers:
   - match: {local: true}
     priority: 1
     headroom_mib: 256
-profiles:
+profiles:`
+
+// commandYAML is the configuration of newEnv: three fixed commands on the
+// scheduler's machine. Their contexts are in the command only: a profile of
+// kind command has no model file and no context of its own.
+const commandYAML = testHead + `
+  alpha:
+    kind: command
+    cmd: engine --port ${PORT} --ctx-size 4096
+    needs_mib: 1000
+    aliases: [alpha-old]
+  "beta:64k":
+    kind: command
+    cmd: engine --port ${PORT} --ctx-size 65536
+    needs_mib: 7000
+  gamma:
+    kind: command
+    cmd: engine --port ${PORT} --ctx-size 4096
+    needs_mib: 500
+    stall_timeout: 150ms
+`
+
+// testYAML is the same three profiles with a model file and a context, which
+// the scheduler places itself: only for tests of what such a profile has
+// and a command has not (newModelEnv, the scoped loads, the standard set).
+// It goes with them.
+const testYAML = testHead + `
   alpha:
     model: a.gguf
     ctx: 4096
@@ -160,10 +189,23 @@ type syncBuf struct {
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
-// newEnv builds the env. upstream handles whatever the "children" serve.
+// newEnv builds the env on commandYAML. upstream handles whatever the
+// "children" serve.
 func newEnv(t *testing.T, upstream http.Handler, mod ...func(*Options)) *env {
 	t.Helper()
-	cfg, err := config.ParseWithOptions([]byte(testYAML), config.Options{FileExists: func(string) bool { return true }})
+	return newEnvOn(t, commandYAML, upstream, mod...)
+}
+
+// newModelEnv is newEnv on testYAML.
+func newModelEnv(t *testing.T, upstream http.Handler, mod ...func(*Options)) *env {
+	t.Helper()
+	return newEnvOn(t, testYAML, upstream, mod...)
+}
+
+// newEnvOn is newEnv on the configuration yaml.
+func newEnvOn(t *testing.T, yaml string, upstream http.Handler, mod ...func(*Options)) *env {
+	t.Helper()
+	cfg, err := config.ParseWithOptions([]byte(yaml), config.Options{FileExists: func(string) bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +253,35 @@ func newEnv(t *testing.T, upstream http.Handler, mod ...func(*Options)) *env {
 		e.api.Close()
 	})
 	return e
+}
+
+// cmdProfile is a profile as the API takes it (JSON): a fixed command that
+// needs mib. id "" leaves the id out (a PUT); more is further fields.
+func cmdProfile(id string, mib int, more ...string) string {
+	s := fmt.Sprintf(`"kind":"command","cmd":"engine --port ${PORT}","needs_mib":%d`, mib)
+	if id != "" {
+		s = fmt.Sprintf(`"id":%q,`, id) + s
+	}
+	for _, m := range more {
+		s += "," + m
+	}
+	return "{" + s + "}"
+}
+
+// withModelFiles puts files in the catalog as if they were in the models
+// folder.
+func withModelFiles(files ...string) func(*Options) {
+	return func(o *Options) {
+		o.modelFiles = func() []ModelFile {
+			var out []ModelFile
+			for _, f := range files {
+				mf := ModelFileFromName(f)
+				mf.Exists = true
+				out = append(out, mf)
+			}
+			return out
+		}
+	}
 }
 
 func (e *env) advance(d time.Duration) {

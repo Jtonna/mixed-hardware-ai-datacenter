@@ -158,17 +158,38 @@ func TestGroupSplit_TooFewFree(t *testing.T) {
 	}
 }
 
-// No held node to wait for and too few with room: refused at once, naming
-// the shortage. A full node is never used.
+// No held node to wait for and too few with room: the request waits, naming
+// the shortage, and no full node is used. It starts when a node has room
+// again, or is answered at queue_timeout.
 func TestGroupSplit_TooFewWithRoom(t *testing.T) {
-	h, _ := groupHarness(t)
-	for _, id := range []core.NodeID{"z1", "z2", "z3"} {
-		h.view.modify(id, func(n *core.Node) { n.FreeMiB = 6500 })
+	short := "1 of the 2 nodes needed on platform " + groupZone
+	fill := func(h *harness) {
+		for _, id := range []core.NodeID{"z1", "z2", "z3"} {
+			h.view.modify(id, func(n *core.Node) { n.FreeMiB = 6500 }) // 6000 + 1000 headroom needed
+		}
+		h.viewChanged()
 	}
+	h, _ := groupHarness(t)
+	fill(h)
+	w := h.request("g")
+	h.pending(w)
+	if e := h.c.entries["g"]; e == nil || !strings.Contains(e.held.text, short) {
+		t.Fatalf("entry %+v: want it held by the shortage", e)
+	}
+	h.advance(2 * scriptReplan)
+	h.pending(w)
+	wantWorkers(t, h)
+	h.view.modify("z2", func(n *core.Node) { n.FreeMiB = 13000 })
+	h.advance(scriptReplan)
 	h.viewChanged()
-	e := h.failed(h.request("g"), http.StatusServiceUnavailable, ReasonScriptRefused)
-	if !strings.Contains(e.Message, "1 of the 2 nodes needed on platform "+groupZone) || e.RetryAfter == 0 {
-		t.Fatalf("%q (retry %v)", e.Message, e.RetryAfter)
+	wantWorkers(t, h, "z2", "z4")
+
+	h, _ = groupHarness(t)
+	fill(h)
+	w = h.request("g")
+	h.advance(h.cfg.Defaults.QueueTimeout + scriptReplan)
+	if e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy); !strings.Contains(e.Message, short) {
+		t.Fatalf("%q, want the shortage named", e.Message)
 	}
 	wantWorkers(t, h)
 }

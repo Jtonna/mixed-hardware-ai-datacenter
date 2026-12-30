@@ -214,8 +214,8 @@ func TestGroupSplitPicks(t *testing.T) {
 			pl, err := runGroup(t, opts, &scriptHost{nodes: facts, eng: llamaEngine(t)})
 			if c.want == nil {
 				var se *script.Error
-				if !errors.As(err, &se) || se.Kind != script.KindFail || !strings.Contains(se.Msg, c.says) {
-					t.Fatalf("got %v (nodes %v), want a refusal saying %q", err, planNodes(pl), c.says)
+				if !errors.As(err, &se) || se.Kind != script.KindNotNow || !strings.Contains(se.Msg, c.says) {
+					t.Fatalf("got %v (nodes %v), want a wait saying %q", err, planNodes(pl), c.says)
 				}
 				return
 			}
@@ -331,7 +331,7 @@ func TestGroupSplitFollowsPeaks(t *testing.T) {
 			t.Errorf("%s: the key changed with what was measured", c.name)
 		}
 	}
-	// a peak no node has room for ends in a refusal, never a squeezed part
+	// a peak no node has room for ends in a wait, never a squeezed part
 	opts := groupOptions(p, evenSplit)
 	base := &scriptHost{nodes: facts, eng: llamaEngine(t)}
 	first, err := runGroup(t, opts, base)

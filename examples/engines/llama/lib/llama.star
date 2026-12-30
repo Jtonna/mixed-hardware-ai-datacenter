@@ -319,13 +319,6 @@ def placement_from_fleet(fleet, eng, count, host_reserve_mib = 0):
 # CapGenericLaunch); a plan naming a node without it is refused for good
 _GENERIC_LAUNCH = "generic_launch"
 
-def _wait_or_fail(fleet, msg):
-    """The request waits, with msg as the reason, on a scheduler that has
-    fleet.wait; on one without it the load is refused with msg."""
-    if hasattr(fleet, "wait"):
-        fleet.wait(msg)
-    fail(msg)
-
 def pick_nodes(fleet, eng, needs, platform, shared_memory = None, exclude = []):
     """Any nodes of a group, one for each entry of needs (a list of mem()),
     as a list in the order of needs.
@@ -345,8 +338,8 @@ def pick_nodes(fleet, eng, needs, platform, shared_memory = None, exclude = []):
     a held node, and the script runs again while the request waits.
 
     When the group has too few such nodes, even held ones, there is no plan:
-    the request waits on a scheduler with fleet.wait and is refused, naming
-    the shortage, on one without it."""
+    the request waits, naming the shortage (fleet_wait), and is refused with
+    the same words on a scheduler without fleet.wait."""
     def size(i):
         return needs[i].device_mib + needs[i].ram_mib
 
@@ -363,8 +356,8 @@ def pick_nodes(fleet, eng, needs, platform, shared_memory = None, exclude = []):
                (shared_memory == None or n.shared_memory == shared_memory)
         ]
         if len(nodes) == 0:
-            _wait_or_fail(fleet, "%d of the %d nodes needed on platform %s can take their part now; none is left with room for device %d MiB and RAM %d MiB" %
-                                 (len(used) - len(exclude), len(needs), platform, needs[i].device_mib, needs[i].ram_mib))
+            fleet_wait(fleet, "%d of the %d nodes needed on platform %s can take their part now; none is left with room for device %d MiB and RAM %d MiB" %
+                              (len(used) - len(exclude), len(needs), platform, needs[i].device_mib, needs[i].ram_mib))
         tiers = [n.tier for n in nodes]  # fleet.nodes lists the best tier first
 
         def rank(n):

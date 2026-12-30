@@ -4,7 +4,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
+
+// The harness's profiles are still built-in ones; it is a development tool,
+// in no image and no release (config.BuiltinForTests).
+func init() { config.BuiltinForTests(true) }
 
 // The cluster the harness pretends to be: three PS5s, an excluded laptop and
 // the local host machine GPU, with about a dozen profiles. Everything scripted (status,

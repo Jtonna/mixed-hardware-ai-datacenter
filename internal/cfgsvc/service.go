@@ -179,6 +179,7 @@ func New(ctx context.Context, o Options) *Service {
 	boot := o.Parse
 	boot.KeepCtx = keptCtx(r.Doc)   // stored profiles load whatever their ctx
 	boot.KeepArgs = keptArgs(r.Doc) // a load is never a new write: a flag managed later stays loadable
+	boot.KeepUnsupported = config.KeepAllUnsupported
 	cfg, err := config.Build(r.Doc, o.Boot, boot)
 	if err != nil {
 		// A model file that went missing must not stop the scheduler: build without the file check.
@@ -188,6 +189,7 @@ func New(ctx context.Context, o Options) *Service {
 		loose := o.Parse
 		loose.FileExists = func(string) bool { return true }
 		loose.KeepModels, loose.KeepArgs = keptModels(r.Doc), keptArgs(r.Doc)
+		loose.KeepUnsupported = config.KeepAllUnsupported
 		loose.TrainedCtx = nil
 		var err2 error
 		if cfg, err2 = config.Build(r.Doc, o.Boot, loose); err2 != nil {
@@ -200,6 +202,9 @@ func New(ctx context.Context, o Options) *Service {
 	}
 	for _, w := range cfg.HostMemoryArgProblems() {
 		s.log.Warn("stored profile's host memory flag is not in a form the check accepts; the launch uses the cluster value for it", "revision", r.Revision, "detail", w)
+	}
+	if n := len(cfg.Unsupported); n > 0 {
+		s.log.Warn("stored profiles of a kind this version does not run: they are kept as stored and cannot be used", "revision", r.Revision, "profiles", n)
 	}
 	cfg.Revision = r.Revision
 	s.setConfig(cfg)
@@ -320,6 +325,7 @@ func (s *Service) RevisionView(ctx context.Context, n int64) (*View, *cfgstore.R
 	loose.FileExists = func(string) bool { return true }
 	loose.KeepModels = keptModels(r.Doc) // an older revision may name a path the path rule now refuses
 	loose.KeepArgs = keptArgs(r.Doc)
+	loose.KeepUnsupported = config.KeepAllUnsupported
 	loose.TrainedCtx = nil
 	cfg, err := config.Build(r.Doc, s.o.Boot, loose)
 	if err != nil {
@@ -398,6 +404,7 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	parse.KeepModels, parse.KeepArgs = keptModels(before), keptArgs(before)
 	parse.KeepCtx = keptCtx(before)    // a stored ctx above the trained context still loads; a new one is refused
 	parse.ModelNote = s.trashNote(ctx) // a file in the trash is named as such (models slice 3)
+	parse.KeepUnsupported = keptUnsupported(before, m.stored)
 	storedKeep(&parse, m.stored)
 	cfg, err := config.Build(after, s.o.Boot, parse)
 	if err != nil {
@@ -570,6 +577,16 @@ func keptModels(before *config.Document) map[string]string {
 		}
 	}
 	return m
+}
+
+// keptUnsupported lets a write keep the profiles this version does not run
+// (config.Supported) as they are: in the configuration being changed, or as
+// stored elsewhere (a trash record, a revision rolled back to). It makes
+// none and changes none.
+func keptUnsupported(before *config.Document, stored map[string]*config.ProfileSpec) func(string, *config.ProfileSpec) bool {
+	return func(id string, p *config.ProfileSpec) bool {
+		return config.SameSpec(before.Profiles[id], p) || config.SameSpec(stored[id], p)
+	}
 }
 
 // keptCtx is every stored profile's model and ctx: a write that keeps them

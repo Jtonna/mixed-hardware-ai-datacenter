@@ -61,7 +61,7 @@ func built(t *testing.T) (sched, agents string) {
 			return
 		}
 		for _, p := range []string{"llm-scheduler", "potluck-fake-agents"} {
-			cmd := exec.Command("go", "build", "-o", filepath.Join(buildDir, p+exe), "./cmd/"+p)
+			cmd := exec.Command("go", "build", "-tags", "potluck_e2e", "-o", filepath.Join(buildDir, p+exe), "./cmd/"+p) // the test-only switches
 			cmd.Dir = filepath.Join("..", "..")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				buildErr = fmt.Errorf("building %s: %v\n%s", p, err, out)

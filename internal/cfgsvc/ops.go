@@ -62,7 +62,7 @@ func (s *Service) SetStage(ctx context.Context, o WriteOpts, id, stage string) (
 	default:
 		return nil, &ValidationError{Messages: []string{fmt.Sprintf("stage must be %s or %s, got %q", config.StageProduction, config.StageTest, stage)}}
 	}
-	if p := s.Config().Profiles[id]; p != nil {
+	if p := s.Config().Profiles[id]; p != nil { // nil too for one this version does not run: the write refuses it
 		if st, _ := config.EffectiveStage(p); st == stage {
 			return &Result{Revision: s.Revision(), AuditEntryIDs: []int64{}, Diff: []audit.DiffItem{}, Warnings: []string{}, RestartRequired: []string{}}, nil
 		}

@@ -58,7 +58,11 @@ func importConfig(args []string, stdout, stderr io.Writer) int {
 	if *noModels {
 		opts.FileExists = func(string) bool { return true }
 	}
-	imp, err := config.ParseYAMLImport(data, boot, opts)
+	parse := opts
+	if !*check {
+		parse.KeepUnsupported = config.KeepAllUnsupported // the import below knows what is stored and decides
+	}
+	imp, err := config.ParseYAMLImport(data, boot, parse)
 	if err != nil {
 		fmt.Fprintln(stderr, "the file is not a valid configuration:")
 		fmt.Fprintln(stderr, err)

@@ -322,6 +322,74 @@ func TestFiguresHoldForHostKindAndSettings(t *testing.T) {
 	}
 }
 
+// A file the extra arguments name, whatever the option and the spelling, is
+// held by its size: another one under the same name refuses the figures.
+func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
+	_, _, facts, _ := singleFleet()
+	p := twinProfile(t)
+	run := func(files map[string]int64, recorded string, args ...string) error {
+		opts := singleOptions(p, 1)
+		for k := range opts {
+			if strings.HasPrefix(k, "extra_arg_") {
+				delete(opts, k)
+			}
+		}
+		for i, a := range args {
+			opts["extra_arg_"+strconv.Itoa(i+1)] = a
+		}
+		delete(opts, "figures_for")
+		if recorded != "" {
+			opts["figures_for"] = recorded
+		}
+		files[p.Model] = 4096 << 20
+		req := script.Request{Profile: "p", Model: "p", Options: opts, Engines: map[string]string{"llama": "b1"}}
+		_, err := script.Run(t.Context(), profiles.Single, req, &scriptHost{nodes: facts, eng: llamaEngine(t), files: files}, script.Limits{})
+		return err
+	}
+	now := regexp.MustCompile(`now ([0-9a-f]{16})\)`)
+	const refused = "a file they name"
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"a draft by its name", []string{"-md", "drafts/d.gguf"}},
+		{"a draft as {file:}", []string{"--model-draft", "{file:drafts/d.gguf}"}},
+		{"under the models folder", []string{"--model-draft", "{models}/drafts/d.gguf"}},
+		{"an absolute path", []string{"-md", "/srv/models/drafts/d.gguf"}},
+		{"--flag=value", []string{"--mmproj=drafts/d.gguf"}},
+		{"an adapter with its scale", []string{"--lora-scaled", "a.gguf:0.5,drafts/d.gguf:0.25"}},
+		{"an option nobody listed", []string{"--some-new-file", "drafts/d.gguf"}},
+		{"in shards", []string{"-md", "drafts/s-00001-of-00002.gguf"}},
+	} {
+		files := func(size int64) map[string]int64 {
+			return map[string]int64{"drafts/d.gguf": size, "a.gguf": 7, "drafts/s-00001-of-00002.gguf": 5, "drafts/s-00002-of-00002.gguf": size}
+		}
+		m := now.FindStringSubmatch(fmt.Sprint(run(files(100), "0000000000000000", c.args...)))
+		if m == nil {
+			t.Fatalf("%s: another hash is not refused", c.name)
+		}
+		if err := run(files(100), m[1], c.args...); err != nil && strings.Contains(err.Error(), refused) {
+			t.Errorf("%s: the same file is refused: %v", c.name, err)
+		}
+		if err := run(files(101), m[1], c.args...); err == nil || !strings.Contains(err.Error(), refused) {
+			t.Errorf("%s: a file of another size under the same name: %v, want a refusal", c.name, err)
+		}
+		if err := run(files(101), "", c.args...); err != nil && strings.Contains(err.Error(), refused) {
+			t.Errorf("%s: no figures_for, and refused: %v", c.name, err)
+		}
+	}
+	// arguments that name no file, however odd, stop no load
+	odd := []string{"--ctx-checkpoints", "8", "--temp", "0.7", "--x", "", "--kw", `{"a":"b/c","d":[1,2]}`, "--y", "../up.gguf", "--z", "a:b:c,,/"}
+	many := ""
+	for i := range 700 { // more names than are looked at
+		many += fmt.Sprintf("%x,", i+4096)[:4] + ","
+	}
+	odd = append(odd, "--w", many[:3000])
+	if err := run(map[string]int64{}, "", odd...); err != nil {
+		t.Errorf("odd arguments: %v", err)
+	}
+}
+
 // One answer by hand: a node with its own memory, the tool's figures, one
 // device-held checkpoint setting and the runtime.
 func TestFiguresScriptOneNodeByHand(t *testing.T) {

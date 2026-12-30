@@ -180,7 +180,7 @@ NOT_NEGATIVE = ["cache_ram_mib", "node_host_cache_ram_mib", "ctx_checkpoints", "
 
 # The upper bounds of validateDefaults ("defaults: <key>: must be at most
 # <n>, got <v>").
-AT_MOST = {"fill_reserve_kib_per_token": 1024, "host_overhead_mib": 16384}
+_AT_MOST = {"fill_reserve_kib_per_token": 1024, "host_overhead_mib": 16384}
 
 def cluster_settings(defaults):
     """The cluster settings a script uses: for each key of defaults (the
@@ -189,7 +189,7 @@ def cluster_settings(defaults):
     for a bool, a whole number for an int, a string for a string), and so
     does a value the Go settings refuse (a negative value of a key in
     NOT_NEGATIVE: --cache-ram -1 would mean no limit; one above its bound
-    in AT_MOST). Keys of
+    in _AT_MOST). Keys of
     engine_settings("llama") that defaults lacks are left alone: other
     scripts may use them."""
     es = engine_settings("llama")
@@ -203,8 +203,8 @@ def cluster_settings(defaults):
             fail("engine_settings llama %s: want a %s like the script's default (%r), got %s %r" % (k, type(d), d, type(v), v))
         if k in NOT_NEGATIVE and v < 0:
             fail("engine_settings llama %s: must not be negative, got %d" % (k, v))
-        if k in AT_MOST and v > AT_MOST[k]:
-            fail("engine_settings llama %s: must be at most %d, got %d" % (k, AT_MOST[k], v))
+        if k in _AT_MOST and v > _AT_MOST[k]:
+            fail("engine_settings llama %s: must be at most %d, got %d" % (k, _AT_MOST[k], v))
         out[k] = v
     return out
 
@@ -1568,11 +1568,50 @@ def check_figures(opts, e, platforms):
             fail("the twin's figures were made for build %s (%s on %s), this load uses build %s (%s): %s" %
                  (made, recorded.get(p, "no programs"), p, e.build, got, FIGURES_REMAKE))
 
+_MAX_ARG_FILES = 256  # files.stat calls for one profile's arguments
+
+def _arg_files(args):
+    """"<name>=<bytes>" of every file of the models folder that args name (a
+    draft model, a projector, an adapter), in their order; every shard's
+    bytes. No option names: any value counts that is such a file, spelled as
+    its name, {file:<name>}, {models}/<name> or an absolute path that ends
+    in it, alone, after "=", or in a comma list, with or without :<scale>.
+    An argument that names no file adds nothing."""
+    out, seen, left = [], {}, _MAX_ARG_FILES
+    for a in args:
+        v = a.partition("=")[2] if a.startswith("-") else a
+        v = v.replace("{file:", "").replace("{models}/", "").replace("}", "")
+        for piece in [v] + v.split(","):
+            for name in [piece, piece.rpartition(":")[0]]:
+                if name in seen:
+                    continue
+                seen[name] = True
+                parts = name.split("/")
+                starts = range(1, len(parts)) if name.startswith("/") else [0]
+                for k in starts:
+                    rel = "/".join(parts[k:])
+                    if "{" in rel or model_path_check(rel) != "" or left <= 0:
+                        continue
+                    left -= 1
+                    st = files.stat(rel)
+                    if st == None:
+                        continue
+                    size = st.size_bytes
+                    for other in shard_names(rel):
+                        if other != rel and left > 0:
+                            left -= 1
+                            st = files.stat(other)
+                            size += st.size_bytes if st != None else 0
+                    out.append("%s=%d" % (rel, size))
+                    break
+    return out
+
 def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = [], n_layer = 0):
     """What measured figures hold for besides the build's programs
     (check_figures), as 16 hex digits: the model file (its name and its size
     in bytes, every shard's: model_bytes), the context, the slots, the KV
-    cache type, flash attention, the extra arguments, the nodes' platforms,
+    cache type, flash attention, the extra arguments and the size of every
+    file of the models folder they name (_arg_files), the nodes' platforms,
     the split (weights and n_layer; none on one node), whether the host's
     device memory is system memory (host_shared: a bool per node that may
     host), and what the cluster settings cl put into them. Of a setting only
@@ -1601,6 +1640,7 @@ def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = []
         "kv_quant=" + _opt(prof, "kv_quant", ""),
         "flash_attn=%s" % _opt(prof, "flash_attn", False),
         "extra_args=" + "\x1f".join(_opt(prof, "extra_args", [])),
+        "extra_files=" + "\x1f".join(_arg_files(_opt(prof, "extra_args", []))),
         "platforms=" + ",".join(platforms),
         "weights=" + ",".join([str(w) for w in weights]),
         "n_layer=%d" % n_layer,
@@ -1615,7 +1655,7 @@ def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = []
     ])))
     recorded = _text(opts.get("figures_for"))
     if recorded != "" and recorded != made:
-        fail("the figures (device_mib, buffers) were measured for other inputs (figures_for %s, now %s): the model file, the context, the slots, the KV type, flash attention, the extra arguments, the platforms, the split, the host's kind of memory or a cluster setting in the figures changed since: run twin figures <profile> --apply" % (recorded, made))
+        fail("the figures (device_mib, buffers) were measured for other inputs (figures_for %s, now %s): the model file, the context, the slots, the KV type, flash attention, the extra arguments or a file they name, the platforms, the split, the host's kind of memory or a cluster setting in the figures changed since: run twin figures <profile> --apply" % (recorded, made))
     return made
 
 # ---- the measure key ----

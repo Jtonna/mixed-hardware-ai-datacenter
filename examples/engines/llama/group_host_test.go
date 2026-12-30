@@ -189,6 +189,26 @@ def plan(req, fleet):
 	}
 }
 
+// exclude also holds for the first need's own nodes.
+func TestPickNodesExcludeWithFirst(t *testing.T) {
+	src := `load("@llama//llama.star", "pick_nodes")
+
+def plan(req, fleet):
+    e = engine("llama")
+    needs = [mem(device_mib = 5000), mem(device_mib = 6000)]
+    ns = pick_nodes(fleet, e, needs, "` + vulkan + `", exclude = [fleet.node("zone-1")], first = fleet.nodes())
+    return plan([role(ns[i], e, program = ["llama-server", "rpc-server"][i], name = ["host", "w1"][i], needs = needs[i], serves = i == 0) for i in range(2)], api = "chat")
+`
+	_, facts := hostingFleet(3)
+	pl, err := script.Run(t.Context(), src, groupRequest(nil), &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := planNodes(pl); slices.Contains(got, "zone-1") || len(got) != 2 {
+		t.Errorf("picked %v with zone-1 excluded", got)
+	}
+}
+
 // The host's part follows the hosts' peaks on any node of the group.
 func TestGroupHostFollowsPeaks(t *testing.T) {
 	p := twinProfile(t)

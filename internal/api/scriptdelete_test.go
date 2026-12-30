@@ -52,6 +52,7 @@ type openingLauncher struct {
 	mu    sync.Mutex
 	specs []scheduler.GenericLaunchSpec
 	open  []*os.File
+	kids  fakeLauncher // its hold and noExit hooks work on the children started here
 }
 
 func (l *openingLauncher) Launch(context.Context, scheduler.WorkerLaunchSpec, func(scheduler.WorkerReport)) scheduler.WorkerResult {
@@ -71,7 +72,7 @@ func (l *openingLauncher) StartGeneric(_ context.Context, spec scheduler.Generic
 		}
 		l.open = append(l.open, h)
 	}
-	return &fakeChild{port: l.port, exited: make(chan instance.ExitStatus, 1)}, nil
+	return &fakeChild{port: l.port, exited: make(chan instance.ExitStatus, 1), hold: l.kids.holdCh(), l: &l.kids}, nil
 }
 
 type scriptDelEnv struct {
@@ -260,15 +261,19 @@ const (
 // A file a script profile names is not deleted: loaded or not (then the
 // profile was never planned), with or without a kind: llama profile of the
 // same file, dry run or not, and not with interrupt either.
-func TestModelDelete_FileOnlyAScriptProfileNames(t *testing.T) {
+func TestModelDelete_FileOnlyAScriptProfileNames(t *testing.T) { checkFileAScriptNames(t, false) }
+
+func TestModelDelete_FileOnlyAScriptProfileNames_LlamaCopy(t *testing.T) {
+	checkFileAScriptNames(t, true)
+}
+
+func checkFileAScriptNames(t *testing.T, llamaCopy bool) {
 	for _, tc := range []struct {
 		name         string
 		loaded, copy bool
 	}{
-		{"never planned, no llama copy", false, false},
-		{"never planned, llama copy", false, true},
-		{"loaded, no llama copy", true, false},
-		{"loaded, llama copy", true, true},
+		{"never planned", false, llamaCopy},
+		{"loaded", true, llamaCopy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			se := newScriptDelEnv(t)
@@ -475,12 +480,19 @@ func TestModelDelete_WhatNamesTheFile(t *testing.T) {
 // the delete is undone. With kind: llama profiles to take out, their
 // revision does not match any more; without, the names are read again.
 func TestModelDelete_ScriptProfileWrittenMeanwhile(t *testing.T) {
+	checkWrittenMeanwhile(t, false, "in_use", `["late"]`)
+}
+
+func TestModelDelete_ScriptProfileWrittenMeanwhile_LlamaCopy(t *testing.T) {
+	checkWrittenMeanwhile(t, true, "config_refused", `["late","m--llama"]`)
+}
+
+func checkWrittenMeanwhile(t *testing.T, llamaCopy bool, reason, left string) {
 	for _, tc := range []struct {
 		copy         bool
 		reason, left string
 	}{
-		{true, "config_refused", `["late","m--llama"]`},
-		{false, "in_use", `["late"]`},
+		{llamaCopy, reason, left},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			se := newScriptDelEnv(t)

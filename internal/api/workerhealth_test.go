@@ -82,6 +82,18 @@ func healthEnv(t *testing.T) (*env, *healthView, *downProber) {
 // and a recovery poster.
 func healthEnvWith(t *testing.T, extra string, poster scheduler.RecoveryPoster) (*env, *healthView, *downProber) {
 	t.Helper()
+	return healthEnvOn(t, `  big:
+    model: big.gguf
+    ctx: 4096
+    needs_mib: 5000
+    force_nodes: [ps5-a, ps5-b]
+    tensor_split: [1, 1]
+`, extra, poster)
+}
+
+// healthEnvOn is healthEnvWith on the profiles given.
+func healthEnvOn(t *testing.T, profiles, extra string, poster scheduler.RecoveryPoster) (*env, *healthView, *downProber) {
+	t.Helper()
 	cfg, err := config.ParseWithOptions([]byte(`
 listen: ":0"
 fleet: {url: "http://127.0.0.1:1", local_node: host-1}
@@ -94,13 +106,7 @@ tiers:
     headroom_mib: 1000
     link_mb_s: 10
 profiles:
-  big:
-    model: big.gguf
-    ctx: 4096
-    needs_mib: 5000
-    force_nodes: [ps5-a, ps5-b]
-    tensor_split: [1, 1]
-`), config.Options{FileExists: func(string) bool { return true }})
+`+profiles), config.Options{FileExists: func(string) bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +214,7 @@ func TestWorkerHealthStatusAndEvent(t *testing.T) {
 }
 
 func TestWorkerHealthOmittedForANodeNoInstanceUses(t *testing.T) {
-	e, _, _ := healthEnv(t)
+	e, _, _ := healthEnvOn(t, "  c: {kind: command, cmd: \"engine --port ${PORT}\", needs_mib: 100}\n", "", nil)
 	for _, id := range []string{"ps5-a", "ps5-b"} {
 		if _, has := statusNode(t, e, id)["health"]; has {
 			t.Fatalf("%s has health with no instance", id)

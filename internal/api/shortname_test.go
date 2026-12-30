@@ -29,7 +29,7 @@ func modelShortNames(t *testing.T, e *env) map[string]string {
 // /api/models entries carry short_name; a request row carries short_name and
 // the profile's ctx as it was when the request came in.
 func TestShortName_OnModelsAndRequestRows(t *testing.T) {
-	e, st := usageEnv(t, chatOK, nil)
+	e, st := usageEnvOn(t, testYAML, chatOK, nil)
 	if got := modelShortNames(t, e); len(got) != 3 || got["a.gguf"] != "a" || got["b.gguf"] != "b" || got["g.gguf"] != "g" {
 		t.Fatalf("short names %v", got)
 	}

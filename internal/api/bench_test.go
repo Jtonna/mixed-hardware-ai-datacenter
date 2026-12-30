@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
 )
 
-func benchEnv(t *testing.T) *env {
+func benchEnv(t *testing.T) *env { t.Helper(); return benchOn(t, newEnv(t, chatOK)) }
+
+// benchOn turns the benchmark feature on for e.
+func benchOn(t *testing.T, e *env) *env {
 	t.Helper()
-	e := newEnv(t, chatOK)
 	store, err := bench.OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -236,17 +239,33 @@ func TestProfilesEndpoint(t *testing.T) {
 			alpha = p.(map[string]any)
 		}
 	}
-	if alpha == nil || alpha["model"] != "a.gguf" || alpha["ctx"].(float64) != 4096 || alpha["needs_mib"].(float64) != 1000 ||
+	if alpha == nil || alpha["kind"] != "command" || alpha["needs_mib"].(float64) != 1000 ||
 		alpha["needs_mib_configured"].(float64) != 1000 || alpha["needs_basis"] == "" || alpha["aliases"].([]any)[0] != "alpha-old" {
+		t.Fatalf("%v", alpha)
+	}
+	plan := alpha["plan"].(map[string]any)
+	if plan["action"] != "start" || plan["would_start"] != true || len(plan["nodes"].([]any)) != 1 {
+		t.Fatalf("%v", plan)
+	}
+}
+
+// The same list for a profile with a model file: the file, its context, the
+// host, and how its weights would load.
+func TestProfilesEndpoint_ModelFile(t *testing.T) {
+	e := newModelEnv(t, chatOK)
+	var alpha map[string]any
+	for _, p := range getJSONBody(t, e, "/api/profiles")["profiles"].([]any) {
+		if p.(map[string]any)["id"] == "alpha" {
+			alpha = p.(map[string]any)
+		}
+	}
+	if alpha == nil || alpha["model"] != "a.gguf" || alpha["ctx"].(float64) != 4096 {
 		t.Fatalf("%v", alpha)
 	}
 	if alpha["host"] != "server" || alpha["host_node"] != nil {
 		t.Fatalf("host %v", alpha)
 	}
 	plan := alpha["plan"].(map[string]any)
-	if plan["action"] != "start" || plan["would_start"] != true || len(plan["nodes"].([]any)) != 1 {
-		t.Fatalf("%v", plan)
-	}
 	// How the weights would travel, and the reload rule per placed node.
 	if m, _ := plan["load_mode"].(string); m == "" {
 		t.Fatalf("no load_mode: %v", plan)
@@ -281,10 +300,26 @@ func TestStatusIsModelCentric(t *testing.T) {
 		return false
 	})
 	t.Logf("instance: %v", in)
-	if in["profile"] != "alpha" || in["model_file"] != "a.gguf" || in["requests_served"].(float64) != 1 || in["state"] != "ready" ||
+	if in["profile"] != "alpha" || in["requests_served"].(float64) != 1 || in["state"] != "ready" ||
 		in["ready_since"] == nil || in["last_used"] == nil || in["in_flight"].(float64) != 0 || in["load_duration"] == nil ||
 		len(in["nodes"].([]any)) != 1 || in["last_request"].(map[string]any)["tokens_per_second"].(float64) != 12.5 {
 		t.Fatalf("%v", in)
+	}
+}
+
+// An instance names its profile's model file, in the status and in the MCP
+// server's summary of it.
+func TestStatusNamesTheModelFile(t *testing.T) {
+	e := newModelEnv(t, chatOK)
+	if r := e.post("/v1/chat/completions", chat("alpha")); r.StatusCode != 200 {
+		t.Fatal(r.StatusCode)
+	}
+	h := mcpserver.New(e.api, mcpserver.Options{Version: "test"})
+	for what, m := range map[string]map[string]any{"status": getJSONBody(t, e, "/api/status"), "mcp": mcpJSON(t, h, "get_status", `{}`)} {
+		ins := m["instances"].([]any)
+		if len(ins) != 1 || ins[0].(map[string]any)["profile"] != "alpha" || ins[0].(map[string]any)["model_file"] != "a.gguf" {
+			t.Errorf("%s: %v", what, ins)
+		}
 	}
 }
 

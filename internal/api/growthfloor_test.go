@@ -61,7 +61,7 @@ func TestPeakCycles_HighestGrowthOfAShape(t *testing.T) {
 // The plan answer carries growth_history for the planned shape and the
 // fill_reserve_kib_per_token setting.
 func TestPlan_CarriesGrowthHistoryAndTheSetting(t *testing.T) {
-	e := newEnv(t, chatOK)
+	e := newModelEnv(t, chatOK)
 	_, v := e.cdo("POST", "/api/plan", `{"model":"alpha"}`, nil)
 	gh, ok := v["growth_history"].(map[string]any)
 	if !ok || gh["readings"] != 0.0 || gh["kib_per_token"] != 0.0 || gh["capped_skipped"] != 0.0 {

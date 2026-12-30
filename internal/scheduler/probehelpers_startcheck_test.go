@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,6 +85,82 @@ func blockedWindow(t *testing.T, want string, block func(*testing.T) (unblock fu
 		t.Fatalf("%d helper starts and %d records, want 1 and 2", len(fl.specs), n)
 	}
 	return logs
+}
+
+// A cause that comes only after the look (here: the slot is taken between
+// the ask and the tool, every time) still costs a job, so each such job of a
+// probe doubles its hold: at the default queue_timeout a waiting request
+// makes at most 8 jobs, 16 history records, and still gets tries late in its
+// wait. A tool that ran ends the doubling.
+func TestHelpers_ToolNotRunHoldDoubles(t *testing.T) {
+	s, _ := asyncScheduler(t)
+	clk := newFakeClock()
+	s.opts.Clock = clk
+	s.opts.Workers = &fakeHelperLauncher{res: WorkerResult{Addrs: map[core.NodeID]string{"a": "192.0.2.1:50100"}}}
+	defer func(d time.Duration) { helperSlotWait = d }(helperSlotWait)
+	h, _ := scriptHarness(t)
+	ctx := withProbeScope(context.Background(), "src")
+	run := runHost{s: s, nodes: factsA(), mayStart: true, profile: "p"}
+	req := helperReq("a")
+	key := ""
+	job := func(blocked bool) evHelperProbed {
+		t.Helper()
+		helperSlotWait = helperSlotMax
+		if blocked {
+			helperSlotWait = 10 * time.Millisecond
+			defer holdSlot(t)()
+		}
+		s.async.begin(key)
+		return s.runHelperJob(ctx, effHelperRun{job: 7, key: key, scope: "p/" + probeScope(ctx), req: req, spec: helperJobSpec()})
+	}
+	var starts []time.Duration
+	for at := time.Duration(0); at < 600*time.Second; at += scriptReplan {
+		if _, _, err := run.ProbeAsync(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if w, ok := takeWanted(t, s); ok {
+			key = w.key
+			n := len(h.helperRuns)
+			h.step(helperWantedOn(w.key, w.scope, "a"))
+			if len(h.helperRuns) == n {
+				t.Fatalf("after %v: refused: %s", at, h.lastHeld())
+			}
+			ev := job(true)
+			ev.job, ev.stopFrom, ev.unstopped = h.helperRuns[n].job, time.Time{}, nil
+			h.step(ev)
+			h.passStopSeenOn("a")
+			starts = append(starts, at/time.Second)
+		}
+		clk.Advance(scriptReplan)
+		h.advance(scriptReplan)
+		h.passStopSeenOn("a")
+	}
+	if want := []time.Duration{0, 5, 15, 35, 75, 155, 315, 475}; !slices.Equal(starts, want) {
+		t.Fatalf("jobs after %d s, want %d", starts, want)
+	}
+	if n := len(h.histTypes(history.TProbeHelpers)); n != 16 {
+		t.Fatalf("%d history records, want 16", n)
+	}
+	held := func() time.Duration {
+		d := time.Duration(0)
+		for ; s.async.heldReason(key, clk.Now().Add(d)) != ""; d += time.Second {
+		}
+		return d
+	}
+	if job(true); held() != helperHoldMax {
+		t.Fatalf("hold %v, want at most %v", held(), helperHoldMax)
+	}
+	if ev := job(false); ev.err != nil {
+		t.Fatal(ev.err)
+	}
+	if job(true); held() != helperHoldFor {
+		t.Fatalf("hold %v after a tool that ran, want %v", held(), helperHoldFor)
+	}
+	job(true)
+	clk.Advance(helperStartsWindow)
+	if job(true); held() != helperHoldFor {
+		t.Fatalf("hold %v long after the last one, want %v", held(), helperHoldFor)
+	}
 }
 
 func TestHelpers_NoStartWhileTheProbeSlotIsTaken(t *testing.T) {

@@ -74,6 +74,11 @@ const (
 	// helperHoldFor is how long a probe whose tool did not run is not tried
 	// again (the script's replan period).
 	helperHoldFor = scriptReplan
+	// helperHoldMax bounds the hold of a probe with helpers, which doubles
+	// with each job in a row whose tool did not run: at the default
+	// queue_timeout (600 s) a waiting request makes at most 8 such jobs, and
+	// still gets tries late in its wait.
+	helperHoldMax = 32 * helperHoldFor
 	// helperRefusedFor is how long a refused job's reason is answered before
 	// a run asks again: longer than the replan period, so the next run still
 	// finds it, and the one after asks.
@@ -179,7 +184,14 @@ type asyncProbes struct {
 	order   []string // least recently used first
 	running map[string]bool
 	held    map[string]heldWhy
+	notRun  map[string]notRunRow
 	blocked map[string]string // key: why its tool could not run at the last look (blockedNow)
+}
+
+// notRunRow is the last hold of a key whose jobs' tool did not run.
+type notRunRow struct {
+	hold time.Duration
+	at   time.Time
 }
 
 type heldWhy struct {
@@ -188,7 +200,7 @@ type heldWhy struct {
 }
 
 func newAsyncProbes() *asyncProbes {
-	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}, blocked: map[string]string{}}
+	return &asyncProbes{done: map[string][]byte{}, running: map[string]bool{}, held: map[string]heldWhy{}, notRun: map[string]notRunRow{}, blocked: map[string]string{}}
 }
 
 func (a *asyncProbes) get(key string) ([]byte, bool) {
@@ -269,6 +281,25 @@ func (a *asyncProbes) heldReason(key string, now time.Time) string {
 // hold; "" when there is none.
 func (a *asyncProbes) lastReason(key string, now time.Time) string {
 	return a.heldReason(key, now.Add(-heldKeep))
+}
+
+// notRunHold is how long key is held now that its job's tool did not run
+// (again): twice the last hold, up to helperHoldMax. One that is
+// helperStartsWindow old is forgotten.
+func (a *asyncProbes) notRunHold(key string, now time.Time) time.Duration {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	maps.DeleteFunc(a.notRun, func(_ string, r notRunRow) bool { return now.Sub(r.at) >= helperStartsWindow })
+	hold := min(max(2*a.notRun[key].hold, helperHoldFor), helperHoldMax)
+	a.notRun[key] = notRunRow{hold: hold, at: now}
+	return hold
+}
+
+// toolRan ends the doubling of key's hold.
+func (a *asyncProbes) toolRan(key string) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	delete(a.notRun, key)
 }
 
 // blockedAnew keeps why key's tool could not run ("": it could) and says
@@ -899,7 +930,8 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 			// as a background probe without helpers: no failure is kept, but
 			// the runs the job's end causes do not ask again at once. Held
 			// from here, after the stop, which may take longer than the hold
-			s.async.hold(ef.key, asyncNotRun, s.opts.Clock.Now().Add(helperHoldFor))
+			now := s.opts.Clock.Now()
+			s.async.hold(ef.key, asyncNotRun, now.Add(s.async.notRunHold(ef.key, now)))
 		}
 	}()
 	// checked again: the store or the sandbox may have changed since the
@@ -952,6 +984,9 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 		})
 	}
 	out, ran, err := s.probes.probeRun(withPeakSink(withScopeOf(ctx, ef.scope), &ev.peakKiB), ef.req.Engine, ef.req.Build, ef.req.Tool, args, ef.req.MemoryMiB, helperSlotWait)
+	if ran {
+		s.async.toolRan(ef.key)
+	}
 	if err != nil {
 		gone := func() map[core.NodeID]bool {
 			exitMu.Lock()

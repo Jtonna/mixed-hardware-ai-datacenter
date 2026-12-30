@@ -120,6 +120,46 @@ func TestGroupSplit_NodesThatTakeNoPart(t *testing.T) {
 	})
 }
 
+// With host_from_group the host's part keeps off the same nodes: here z1,
+// the first choice, is out.
+func TestGroupSplit_HostFromTheGroup(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(h *harness)
+		host core.NodeID
+	}{
+		{"none", func(*harness) {}, "z1"},
+		{"paused", func(h *harness) { h.view.modify("z1", func(n *core.Node) { n.Paused = true }) }, "z2"},
+		{"held back after a refused launch", func(h *harness) { h.c.ns("z1").agentHold = h.clk.Now().Add(time.Hour) }, "z2"},
+		{"excluded", func(h *harness) { h.cfg.ExcludeNodes = []string{"z1"} }, "z2"},
+		{"full", func(h *harness) { h.view.modify("z1", func(n *core.Node) { n.FreeMiB = 3500 }) }, "z2"}, // 3000 + 1000 headroom
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, sv := groupHarness(t)
+			for _, id := range []core.NodeID{"z1", "z2", "z3", "z4"} {
+				f := sv.facts[id]
+				f.Capabilities = append(f.Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
+				f.Devices = []script.Device{{Kind: "vulkan", Name: "Vulkan0", TotalMiB: 16000, FreeMiB: 13000}}
+				sv.facts[id] = f
+			}
+			o := h.cfg.Profiles["g"].Options
+			delete(o, "host")
+			o["host_from_group"] = "true"
+			o["figures_digests"] = groupZone + "=files:dz"
+			c.set(h)
+			h.viewChanged()
+			h.request("g")
+			workers := groupWorkers(h)
+			if len(workers) != 2 || slices.Contains(workers, c.host) || (c.host != "z1" && slices.Contains(workers, "z1")) {
+				t.Fatalf("workers on %v, want two others than z1 and the host %s", workers, c.host)
+			}
+			if got := h.inst("g").placement.Host; got != c.host {
+				t.Fatalf("host %s, want %s", got, c.host)
+			}
+		})
+	}
+}
+
 // holdOn loads a one-node model of ours on node id and returns its grant.
 func holdOn(t *testing.T, h *harness, name, id string) *grant {
 	t.Helper()

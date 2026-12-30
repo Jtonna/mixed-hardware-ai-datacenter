@@ -339,7 +339,7 @@ func TestGroupSplitFollowsPeaks(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &measuringHost{scriptHost: base, rows: map[string]string{first.MeasureKey + "|zone-1|llama|build:b1": `{"role": "w1", "cycle_peak_mib": 12001}`}}
-	if pl, err := runGroup(t, opts, h); err == nil || !strings.Contains(err.Error(), "none is left with room for device 12001 MiB") {
+	if pl, err := runGroup(t, opts, h); err == nil || !strings.Contains(err.Error(), "none is left with room for a part of device 12001 MiB") {
 		t.Errorf("a peak above every node: %v (nodes %v)", err, planNodes(pl))
 	}
 }

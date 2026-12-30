@@ -1,7 +1,7 @@
-# A kind: script profile that splits one llama.cpp model over a pinned host
-# and any free nodes of a group: llama-server on the node the profile names,
-# rpc-server on K other nodes of one platform, whichever can take a part
-# when the model loads. The shares and the memory needs belong to slots, not
+# A kind: script profile that splits one llama.cpp model over any free nodes
+# of a group: rpc-server on K nodes of one platform, whichever can take a
+# part when the model loads, and llama-server on the node the profile names
+# or on one more node of the group. The shares and the memory needs belong to slots, not
 # to nodes, so the plan is the same whichever nodes are picked. One copy
 # serves many profiles: everything about the profile comes from its options,
 # and no node is named here.
@@ -12,12 +12,15 @@
 #                    as in single.star: the llama settings, the extra
 #                    arguments one option each, numbered from 1
 #   host             the node that runs llama-server (name or id): slot 1
+#   host_from_group  true instead of host: slot 1 is any node of the group
+#                    too, one whose agent can host
 #   group_platform   the platform of the workers' nodes, as their agents
 #                    report it (linux-amd64-vulkan, linux-amd64-cuda)
 #   group_shared_memory
 #                    optional, true or false: only nodes whose device memory
 #                    is, or is not, system RAM
-#   workers          K, how many workers (at least 1): slots 2 ... K+1
+#   workers          K, how many workers: slots 2 ... K+1. 0 only with
+#                    host_from_group: the whole model on any one node
 #   weight_1 ... weight_<K+1>
 #                    each slot's share of the layers (whole numbers, at least
 #                    one above 0; only their ratio counts)
@@ -40,14 +43,15 @@
 # Needs follow observed peaks, always (fill reserve on or off): the peak a
 # worker left on ANY listed node of the group raises every slot whose share
 # is at least that worker's, so a node that never ran the part is reserved
-# what the others needed. The host's slot follows its own peak on the host.
+# what the others needed. The host's slot follows the peaks of hosts: the
+# named node's own, or those on any listed node of the group.
 # A peak only raises a need, never lowers it. The load log is not read, so
 # nothing else is learned.
 #
 # Which nodes: pick_nodes in the library. A held node is named only when too
 # few are free: the scheduler evicts an idle model and waits for a busy one,
 # as for an automatic placement. A node without room is never used.
-load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "hosted_args", "hosted_roles", "learned_need",
+load("@llama//llama.star", "REQUEST_DEFAULTS", "USAGE", "atoi", "check_figures", "cluster_settings", "fleet_wait", "hosted_args", "hosted_roles", "learned_need",
      "load_timeout_s", "measure_key", "model_bytes", "pick_nodes", "remote_shares")
 
 # The cluster settings the llama path reads for a host on a node: Potluck's
@@ -63,7 +67,7 @@ CL = {
     "host_device_first": False,
 }
 
-KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "host", "group_platform", "group_shared_memory", "workers", "n_layer",
+KNOWN = ["model", "ctx", "parallel", "kv_quant", "flash_attn", "host", "host_from_group", "group_platform", "group_shared_memory", "workers", "n_layer",
          "ready_timeout_s", "figures_build", "figures_digests"]
 NUMBERED = ["extra_arg_", "weight_", "device_mib_", "ram_mib_"]
 
@@ -122,15 +126,29 @@ def check_options(opts):
         if not ok:
             fail("unknown option %s" % k)
 
-def slot_needs(fleet, e, key, host, group, weights, stated, profile):
+def group_hosts(group):
+    """The nodes of the group that can host. All of them get the same launch
+    line, that of the first by id: a node whose agent names its device
+    otherwise, or cannot name it last, is left out while others can."""
+    able = [n for n in group if HOST_LAUNCH in n.capabilities and len(n.devices) > 0]
+    able = sorted(able, key = lambda n: (HOST_DEVICE_LAST not in n.capabilities, n.id))
+    return [
+        n
+        for n in able
+        if n.devices[0].name == able[0].devices[0].name and
+           (HOST_DEVICE_LAST in n.capabilities) == (HOST_DEVICE_LAST in able[0].capabilities)
+    ]
+
+def slot_needs(fleet, e, key, hosts, group, weights, stated, profile):
     """Each slot's device need: the stated one, raised to the observed peaks
-    of that slot's role under key. The host's is read on the host; a
-    worker's on every node of the group, from the rows of workers whose
-    share was not larger."""
+    of that slot's role under key. The host's is read on every node that may
+    host; a worker's on every node of the group, from the rows of workers
+    whose share was not larger."""
     out = list(stated)
-    row = fleet.measured(key, host, e)
-    if row.get("role") == "host":
-        out[0] = learned_need(out[0], row, peaks = True, reader = profile)
+    for n in hosts:
+        row = fleet.measured(key, n, e)
+        if row.get("role") == "host":
+            out[0] = learned_need(out[0], row, peaks = True, reader = profile)
     names = {"w%d" % i: weights[i] for i in range(1, len(weights))}
     for n in group:
         row = fleet.measured(key, n, e)
@@ -166,8 +184,11 @@ def plan(req, fleet):
 
     # the slots: 1 the host, 2 ... K+1 the workers
     k = _int(opts, "workers")
-    if k < 1:
-        fail("option workers must be 1 or more (one node: use single.star)")
+    any_host = _bool(opts, "host_from_group")
+    if any_host and "host" in opts:
+        fail("give host or host_from_group: true, not both")
+    if k < 1 and not any_host:
+        fail("option workers must be 1 or more (one named node: use single.star)")
     slots = k + 1
     for key in ["weight_", "device_mib_"]:
         if len(numbered(opts, key)) != slots:
@@ -180,37 +201,48 @@ def plan(req, fleet):
     stated = [_int(opts, "device_mib_%d" % (i + 1)) for i in range(slots)]
     ram = [_int(opts, "ram_mib_%d" % (i + 1), 0) for i in range(slots)]
 
-    # the host is named, so it may be a no_auto node; while it takes no new
-    # load the request waits or is refused as for any named node
-    host = fleet.node(_str(opts, "host"))
+    if platform not in e.platforms:
+        fail("group_platform %s has no programs in llama build %s" % (platform, e.build))
+    group = [n for n in fleet.nodes(platform = platform) if shared == None or n.shared_memory == shared]
+    if any_host:
+        hosts = group_hosts(group)
+        if len(hosts) == 0:
+            fleet_wait(fleet, "no node on platform %s that takes new load now can host" % platform)
+        host = hosts[0]  # for the launch line only: any of hosts may be picked
+    else:
+        # the host is named, so it may be a no_auto node; while it takes no
+        # new load the request waits or is refused as for any named node
+        host = fleet.node(_str(opts, "host"))
+        hosts = [host]
+        group = [n for n in group if n.id != host.id]
     if host.platform not in e.platforms:
         fail("node %s (platform %s) has no programs in llama build %s" % (host.name, host.platform or "unknown", e.build))
     if HOST_LAUNCH not in host.capabilities:
         fail("node %s cannot host: its agent does not advertise %s" % (host.name, HOST_LAUNCH))
-    if platform not in e.platforms:
-        fail("group_platform %s has no programs in llama build %s" % (platform, e.build))
     check_figures(opts, e, [host.platform, platform])
     # as in split.star: the host's device is named last only through an
     # agent that can
     if HOST_DEVICE_LAST not in host.capabilities:
         prof["host_device_first"] = True
 
-    # The launch does not depend on which nodes the workers get, so neither
+    # The launch does not depend on which nodes are picked, so neither
     # does the key: it is made with the slots' names in place of node ids.
     model = files.path(prof["model"])
     pl = {
         "nodes": [{"id": host.id}] + [{"id": "w%d" % i} for i in range(1, slots)],
-        "tensor_split": weights,
+        "tensor_split": weights if slots > 1 else [],
         "host": host.id,
     }
     key = measure_key(prof, pl, cl, model_bytes(model), hosted_args(fleet, prof, cl, pl, model, n_layer)[0])
 
-    group = [n for n in fleet.nodes(platform = platform) if n.id != host.id and (shared == None or n.shared_memory == shared)]
-    device = slot_needs(fleet, e, key, host, group, weights, stated, req.profile)
+    device = slot_needs(fleet, e, key, hosts, group, weights, stated, req.profile)
     needs = [mem(device_mib = device[i], ram_mib = ram[i]) for i in range(slots)]
-    nodes = [host] + pick_nodes(fleet, e, needs[1:], platform, shared_memory = shared, exclude = [host])
+    if any_host:
+        nodes = pick_nodes(fleet, e, needs, platform, shared_memory = shared, first = hosts)
+    else:
+        nodes = [host] + pick_nodes(fleet, e, needs[1:], platform, shared_memory = shared, exclude = [host])
 
-    pl["nodes"] = [{"id": n.id} for n in nodes]
+    pl["nodes"], pl["host"] = [{"id": n.id} for n in nodes], nodes[0].id
     if timeout < 0:
         shares, links = remote_shares(prof, pl, {n.id: n.link_mbs for n in nodes})
         timeout = load_timeout_s(model_bytes(model), shares, links)

@@ -736,6 +736,12 @@ func TestMadeGroupTwinPlansGoLaunch(t *testing.T) {
 	if d := groupLaunchDiffs(f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), s, nodes); len(d) != 1 || !strings.Contains(fmt.Sprint(d), "host_device_first") {
 		t.Errorf("without host_device_first: %v", d)
 	}
+	// a twin without a weight for each part is not compared with a guess
+	o := maps.Clone(obj(f.profiles["beta--script"]["options"]))
+	delete(o, "weight_3")
+	if d := groupLaunchDiffs(f.profiles["beta"], gp, tp, o, canonNumbers(f.settings), nodes); len(d) != 1 || d[0].Field != "launch (the twin's split)" {
+		t.Errorf("a weight too few: %v", d)
+	}
 }
 
 // One model end to end: its profiles' twins made in one call, one test of

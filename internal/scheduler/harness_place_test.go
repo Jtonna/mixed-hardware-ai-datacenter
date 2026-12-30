@@ -2,9 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -247,4 +251,84 @@ func commandP(name string, needs int) *core.Profile {
 // reserveOn makes the reservation gate decide, with these margins.
 func reserveOn(c *config.Config, marginMiB int) {
 	c.Defaults.PlacementUsesReserved, c.Defaults.MarginMeasuredMiB = true, marginMiB
+}
+
+// dedicated is n with memory of its own: free memory is used as reported.
+func dedicated(n core.Node) core.Node {
+	n.SharedMemory = false
+	return n
+}
+
+// launchTargets are a load's launches by node.
+func launchTargets(l effLaunchWorkers) map[core.NodeID]WorkerTarget {
+	out := map[core.NodeID]WorkerTarget{}
+	for _, wt := range l.spec.Workers {
+		out[wt.Node] = wt
+	}
+	return out
+}
+
+// machineMemory posts a reading of the scheduler's machine: mib available
+// of 32,000 MiB in total.
+func (h *harness) machineMemory(mib int) {
+	h.t.Helper()
+	h.step(evLocalMem{mem: LocalMem{AvailableMiB: mib, TotalMiB: 32000}, at: h.clk.Now()})
+}
+
+// machineProcs posts a reading with the host processes' anonymous memory, by
+// profile (MiB).
+func (h *harness) machineProcs(mib, total int, procs map[string]int) {
+	h.t.Helper()
+	by := map[uint64]int{}
+	for p, v := range procs {
+		by[h.inst(p).iid] = v
+	}
+	h.step(evLocalMem{mem: LocalMem{AvailableMiB: mib, TotalMiB: total}, at: h.clk.Now(), procs: by})
+}
+
+// planScript runs p's script against the core's node facts now.
+func planScript(h *harness, p *core.Profile) (*script.Plan, error) {
+	plan, err := script.Run(context.Background(), p.Script, scriptRequest(p), runHost{nodes: h.c.scriptNodes(), shared: testScriptHost}, script.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
+// libPath is the engine library the tests of learned figures use.
+const libPath = "../../examples/engines/llama/lib/llama.star"
+
+// withEngineLib gives the test script host engine llama, builds b1 and b2,
+// with the llama library.
+func withEngineLib(t *testing.T) {
+	src, err := os.ReadFile(libPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := testScriptHost.engines
+	eng := maps.Clone(old)
+	for _, b := range []string{"b1", "b2"} {
+		eng["llama/"+b] = script.Engine{Name: "llama", Build: b, Runtime: agentproto.RuntimeProgram,
+			Platforms: map[string][]string{"linux-x86_64": {"serve", "llama-server", "rpc-server"}}, Lib: map[string][]byte{"llama.star": src}}
+	}
+	testScriptHost.engines = eng
+	t.Cleanup(func() { testScriptHost.engines = old })
+}
+
+// bufferLines are llama-server's buffer lines for the given per-node model
+// buffers, the devices named by name(node).
+func bufferLines(nodes []string, model map[string]float64, name func(string) string) []string {
+	var out []string
+	for _, n := range nodes {
+		m, ok := model[n]
+		if !ok {
+			m = 6000.0
+		}
+		d := name(n)
+		out = append(out,
+			fmt.Sprintf("1.0 I load_tensors: %s model buffer size = %.2f MiB", d, m),
+			fmt.Sprintf("1.1 I llama_kv_cache: %s KV buffer size = %.2f MiB", d, 700.0),
+			fmt.Sprintf("1.2 I sched_reserve: %s compute buffer size = %.2f MiB", d, 300.0))
+	}
+	return out
 }

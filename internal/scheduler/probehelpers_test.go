@@ -402,7 +402,7 @@ func TestHelpers_PendingPlanNeverLaunched(t *testing.T) {
 func runTestRole(t *testing.T, h *harness) script.Role {
 	t.Helper()
 	p := h.cfg.Profiles["s"]
-	plan, err := runTestScript(h, p)
+	plan, err := planScript(h, p)
 	if err != nil || plan == nil || len(plan.Roles) != 1 {
 		t.Fatalf("%v %+v", err, plan)
 	}
@@ -494,30 +494,5 @@ func TestProbe_MemoryCapAtMostTheCap(t *testing.T) {
 	}
 	if _, err := ph.probeWith(context.Background(), "toy", "p1", probeToolName(), []string{"echo"}, 5000); err == nil {
 		t.Fatal("above the cap ran")
-	}
-}
-
-// A helper job is not a projection pass of its profile (review N4): a profile
-// edited from a script to a llama kind while its probe's helpers run does not
-// report, or wait for, a projection that is not one.
-func TestHelpers_JobIsNoProjectionOfTheProfile(t *testing.T) {
-	h := loopTight(t)
-	h.c.view = &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
-		"b": {Name: "b", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 13000}}}
-	h.c.putProjection(h.keyedRow("loop", loopFits))
-	ev := helperWantedOn("k", "s1", "b")
-	ev.profile = "loop"
-	h.step(ev)
-	if len(h.helperRuns) != 1 {
-		t.Fatalf("not admitted: %v", h.helperHeld)
-	}
-	if ps := h.c.passOf("loop"); ps != nil {
-		t.Fatalf("the helper job is loop's projection pass: %+v", ps)
-	}
-	if pp := h.c.planProjection(h.cfg.Profiles["loop"], h.forcedPlacement("loop"), nil); pp == nil || pp.State != ProjectionUsed {
-		t.Fatalf("the plan's projection: %+v", pp)
-	}
-	if got := h.c.projectNow("loop"); got == ProjectRunning {
-		t.Fatal("a projection is said to run")
 	}
 }

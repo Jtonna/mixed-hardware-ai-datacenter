@@ -70,7 +70,7 @@ func groupWorkers(h *harness) []core.NodeID {
 		return nil
 	}
 	var out []core.NodeID
-	for id := range targets(h.lastLaunch()) {
+	for id := range launchTargets(h.lastLaunch()) {
 		out = append(out, id)
 	}
 	slices.Sort(out)

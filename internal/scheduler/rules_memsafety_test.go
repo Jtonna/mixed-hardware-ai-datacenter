@@ -187,7 +187,7 @@ func TestMemoryWatch_UnknownFigureIsNotAReading(t *testing.T) {
 
 func TestMemoryWatch_OnlyWhileLoadingAndOnlySharedNodes(t *testing.T) {
 	// A dedicated-VRAM worker is not watched.
-	h := fleetHarness(t).nodes(dedicatedPS5("a", 2, 15000), dedicatedPS5("b", 4, 15000))
+	h := fleetHarness(t).nodes(dedicated(ps5("a", 2, 15000)), dedicated(ps5("b", 4, 15000)))
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), readyIn(time.Hour))
 	w := h.request("m")
 	freeOf(h, "b", 10)

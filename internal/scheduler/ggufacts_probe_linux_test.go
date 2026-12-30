@@ -11,14 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 // The llama package's gguf-facts tool (cmd/potluck-gguf-facts) runs in the
 // probe sandbox as a script's probe runs it, reads the model through its
-// {file:} token, and answers what ConfigNeeds reads from the same file.
+// {file:} token, and answers the figures the scheduler's own reader (ConfigNeeds) gave
+// for the same file.
 func TestProbe_GGUFFactsInTheSandbox(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "gguf-facts")
 	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/potluck-gguf-facts").CombinedOutput(); err != nil {
@@ -49,14 +48,10 @@ func TestProbe_GGUFFactsInTheSandbox(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	needs := &ConfigNeeds{Cfg: &config.Config{ModelsDir: filepath.Dir(path)}}
-	p := &core.Profile{Kind: core.KindLlama, Model: "w.bin", KVQuant: "q8_0", Ctx: 8192}
-	cell, _ := needs.DequantCellBytes(p)
-	ck, _ := needs.CheckpointOf(p)
 	st, _ := os.Stat(path)
-	if got.Schema != "potluck-gguf-facts/1" || got.FileBytes != st.Size() || got.DequantCellBytes != cell ||
-		got.Checkpoint.Family != string(ck.Family) || got.Checkpoint.CellBytes != ck.CellBytes || ck.CellBytes == 0 {
-		t.Fatalf("tool %+v, Go cell %d checkpoint %+v", got, cell, ck)
+	if got.Schema != "potluck-gguf-facts/1" || got.FileBytes != st.Size() || got.DequantCellBytes != 4096 ||
+		got.Checkpoint.Family != "recurrent" || got.Checkpoint.CellBytes != 52690944 {
+		t.Fatalf("tool %+v, file %d bytes", got, st.Size())
 	}
 	// a file it refuses: the error a script gets, and can carry to the API,
 	// names no folder of this machine

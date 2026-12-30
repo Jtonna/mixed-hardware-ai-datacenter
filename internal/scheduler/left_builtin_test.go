@@ -725,6 +725,113 @@ func TestPeakCycles_UnloadEventCarriesEveryCyclePeak(t *testing.T) {
 	}
 }
 
+// ---- from probehelpers_test.go ----
+
+// Left: scripts have no projection pass.
+//
+// A helper job is not a projection pass of its profile (review N4): a profile
+// edited from a script to a llama kind while its probe's helpers run does not
+// report, or wait for, a projection that is not one.
+func TestHelpers_JobIsNoProjectionOfTheProfile(t *testing.T) {
+	h := loopTight(t)
+	h.c.view = &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
+		"b": {Name: "b", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 13000}}}
+	h.c.putProjection(h.keyedRow("loop", loopFits))
+	ev := helperWantedOn("k", "s1", "b")
+	ev.profile = "loop"
+	h.step(ev)
+	if len(h.helperRuns) != 1 {
+		t.Fatalf("not admitted: %v", h.helperHeld)
+	}
+	if ps := h.c.passOf("loop"); ps != nil {
+		t.Fatalf("the helper job is loop's projection pass: %+v", ps)
+	}
+	if pp := h.c.planProjection(h.cfg.Profiles["loop"], h.forcedPlacement("loop"), nil); pp == nil || pp.State != ProjectionUsed {
+		t.Fatalf("the plan's projection: %+v", pp)
+	}
+	if got := h.c.projectNow("loop"); got == ProjectRunning {
+		t.Fatal("a projection is said to run")
+	}
+}
+
+// ---- from probehelpers_queue_test.go ----
+
+// Left: the built-in twin of TestHelpers_RequestOnlyDelayedByTheJob.
+func TestHelpers_BuiltinRequestOnlyDelayedByTheJob(t *testing.T) {
+	h := builtinAndHelpers(t)
+	h.step(helperWantedOn("k", "s1", "b"))
+	if len(h.helperRuns) != 1 {
+		t.Fatalf("not admitted: %v", h.helperHeld)
+	}
+	w := h.request("loop")
+	h.pending(w)
+	if d := h.c.helperJobMax() - h.cfg.Defaults.WorkerStartTimeout; d != 195*time.Second {
+		t.Fatalf("the job's bound is %v beyond worker_start_timeout; docs/script-profiles.md says 195 s", d)
+	}
+	h.advance(h.c.helperJobMax())
+	h.pending(w)
+	if len(h.wlaunches) != 0 {
+		t.Fatal("a load started on the helper's node")
+	}
+	h.step(evHelperProbed{job: h.helperRuns[0].job})
+	h.pending(w)
+	h.passStopSeen()
+	if len(h.wlaunches) != 1 {
+		t.Fatalf("the request did not load after the job: %d launches", len(h.wlaunches))
+	}
+	if a, ok := h.peek(w); ok && a.err != nil {
+		t.Fatalf("refused: %v", a.err)
+	}
+}
+
+// Left: the built-in twin of TestHelpers_NoJobOnANodeAWaitingScriptMayUse.
+//
+// A request that has waited already could run out of its queue_timeout
+// behind a job that starts now, so none starts on a node it may use; the
+// load then starts as without the probe.
+func TestHelpers_NoJobOnANodeABuiltinRequestWaitsFor(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mod  func(*core.Profile)
+		held bool
+	}{
+		{"forced on it", func(*core.Profile) {}, true},
+		{"no forced nodes", func(p *core.Profile) { p.ForceNodes, p.TensorSplit = nil, nil }, true},
+		{"other tiers only", func(p *core.Profile) { p.ForceNodes, p.TensorSplit, p.AllowTiers = nil, nil, []int{99} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := builtinAndHelpers(t)
+			p := *h.cfg.Profiles["loop"]
+			tc.mod(&p)
+			h.c.entries["loop"] = &entry{prof: &p, waiters: []*waiter{{profile: "loop", reply: make(chan answer, 2)}}}
+			why := h.c.helperAdmit(helperWantedOn("k", "s1", "b"))
+			if held := strings.Contains(why, "may be used by loop, which waits"); held != tc.held {
+				t.Fatalf("held %v (%q), want %v", held, why, tc.held)
+			}
+		})
+	}
+	t.Run("the aged request loads", func(t *testing.T) {
+		h := builtinAndHelpers(t)
+		h.cfg.Defaults.DrainAfter = time.Hour // the model on a is busy: not evicted
+		h.scripted("s", scriptOn("a", "chat", 2000, 0, "on_demand"))
+		busy := h.request("s")
+		h.healthy("s")
+		g := h.granted(busy)
+		w := h.request("loop")
+		h.advance(500 * time.Second)
+		h.pending(w)
+		h.step(helperWantedOn("k", "s1", "b"))
+		if len(h.helperRuns) != 0 {
+			t.Fatal("a helper job started on a node the request waits for")
+		}
+		h.release(g)
+		h.advance(150 * time.Second)
+		if a, ok := h.peek(w); ok && a.err != nil || len(h.wlaunches) != 1 {
+			t.Fatalf("%d launches, answered %v", len(h.wlaunches), a.err)
+		}
+	})
+}
+
 // ---- from readingdevices_spin_test.go ----
 
 // Left: the host launch is the built-in engine's; a script's serving role is a generic launch (TestReadingDevicesGenericRefusalDoesNotSpin).
@@ -1293,6 +1400,19 @@ func TestHistory_NeedsMiBTooLow(t *testing.T) {
 	h.healthy("m")
 	e := h.show(h.one(history.TNeedsMiBTooLow))
 	if e.Severity != history.Warn || e.Data["configured_mib"] != 10000 || e.Data["measured_mib"] != 11200 {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// Left: no worker of a script is watched while its instance runs (script.go gives its nodes no address).
+func TestHistory_WorkerSuspect(t *testing.T) {
+	h := idlePair(t)
+	h.cfg.Defaults.WorkerSilence = 5 * time.Second
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(7 * time.Second)
+	e := h.show(h.one(history.TWorkerHealth, "state", "suspect"))
+	if e.Severity != history.Warn || e.Nodes[0] != "a" {
 		t.Fatalf("%+v", e)
 	}
 }
@@ -4045,6 +4165,19 @@ func scriptPlaceOf(c *schedCore, p *core.Profile, evict bool) script.PlaceReques
 func decision(r script.PlaceResult) script.PlaceResult {
 	r.Message, r.MaxNodes = "", 0
 	return r
+}
+
+// builtinAndHelpers is builtinAndHelpers on built-in profiles.
+func builtinAndHelpers(t *testing.T) *harness {
+	t.Helper()
+	h := loopTight(t)
+	caps := []string{agentproto.CapGenericLaunch}
+	h.c.view = &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
+		"a": {Name: "a", Platform: "linux-x86_64", Capabilities: caps, MemAvailableMiB: 15000},
+		"b": {Name: "b", Platform: "linux-x86_64", Capabilities: caps, MemAvailableMiB: 13000},
+	}}
+	h.c.putProjection(h.keyedRow("loop", loopFits))
+	return h
 }
 
 // Left: the reservation gate, the just-released wait and the stale average

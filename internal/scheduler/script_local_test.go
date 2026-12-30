@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func localHarness(t *testing.T, mem int) *harness {
 	h.c.local = locAllowed()
 	h.viewChanged()
 	if mem > 0 {
-		h.memAvailable(mem)
+		h.machineMemory(mem)
 	}
 	return h
 }
@@ -67,7 +68,7 @@ def plan(req, fleet):
              needs = mem(device_mib = 2000, ram_mib = 100))
     h = role(fleet.local(), e, program = "server", name = "host", serves = True,
              args = ["--host", BIND, "--port", PORT, "--rpc", addr("w1"), "--api-key-file", KEYFILE],
-             needs = mem(ram_mib = ` + itoa(ram) + `))
+             needs = mem(ram_mib = ` + strconv.Itoa(ram) + `))
     return plan([w, h], api = "chat")
 `
 }
@@ -136,7 +137,7 @@ func TestLocalRole_TwoInstancesShareTheMachineBesideLlama(t *testing.T) {
 		t.Fatalf("room %+v", room)
 	}
 	// resident memory read: what a role has resident is gone from MemAvailable already
-	h.memProcs(20000, 32000, map[string]int{"s1": 2500, "s2": 4000})
+	h.machineProcs(20000, 32000, map[string]int{"s1": 2500, "s2": 4000})
 	if room := h.c.localRoom("x", 0, nil); room.HeldMiB != 500 || len(room.Conservative) != 0 {
 		t.Fatalf("room after RssAnon %+v", room)
 	}
@@ -180,7 +181,7 @@ func TestLocalRole_WaitsThenEvictsIdleOnes(t *testing.T) {
 	// idle: s1 is unloaded first, then s2 starts
 	h.release(g1)
 	h.advance(2 * time.Minute)
-	h.memAvailable(9000)
+	h.machineMemory(9000)
 	h.settleAll()
 	h.noInst("s1")
 	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.9:50101"})
@@ -340,7 +341,7 @@ func TestLocalRole_RandomStepsKeepTheInvariants(t *testing.T) {
 					h.exit(p, 1)
 				}
 			case 5:
-				h.memAvailable(6000 + rng.Intn(10000))
+				h.machineMemory(6000 + rng.Intn(10000))
 			}
 			up := 0
 			for _, in := range h.c.insts {
@@ -376,7 +377,7 @@ func TestLocalRole_WithoutALocalProbeNode(t *testing.T) {
 	h.cfg.Defaults.WatchdogFloorMiB = 1000
 	h.c.local = locAllowed()
 	h.viewChanged()
-	h.memAvailable(20000)
+	h.machineMemory(20000)
 	id, _ := h.c.serverMachine()
 	var local *script.NodeFacts
 	for _, f := range h.c.scriptNodes() {

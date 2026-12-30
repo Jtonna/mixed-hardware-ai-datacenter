@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"strings"
 	"testing"
@@ -25,10 +26,10 @@ func hostAndWorker(hostDev, workerDev, workerRAM int) string {
 def plan(req, fleet):
     e = engine("fake")
     w = role("d", e, program = "serve", name = "worker", args = ["--port", PORT, "--host", BIND],
-             needs = mem(device_mib = ` + itoa(workerDev) + `, ram_mib = ` + itoa(workerRAM) + `))
+             needs = mem(device_mib = ` + strconv.Itoa(workerDev) + `, ram_mib = ` + strconv.Itoa(workerRAM) + `))
     h = role("a", e, program = "serve", name = "host", serves = True,
              args = ["--port", PORT, "--peer", addr("worker")], env = {"API_KEY": KEY, "PEERS": addr("worker") + ",x"},
-             needs = mem(device_mib = ` + itoa(hostDev) + `))
+             needs = mem(device_mib = ` + strconv.Itoa(hostDev) + `))
     return plan([w, h], api = "chat", ready_timeout_s = 90)
 `
 }

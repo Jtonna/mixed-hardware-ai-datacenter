@@ -80,7 +80,9 @@ func TestNodeLoss_SendsNothingButStillShowsHung(t *testing.T) {
 	h.wantState("m", "absent")
 	h.wantHealth("a", HealthHung)
 	h.advance(20 * time.Minute)
-	h.wantPosts(0)
+	if ps := h.rposter.all(); len(ps) != 0 {
+		t.Fatalf("%d recovery posts, want none", len(ps))
+	}
 }
 
 func TestNodeLoss_NodeAbsentFromTheViewIsShownHung(t *testing.T) {

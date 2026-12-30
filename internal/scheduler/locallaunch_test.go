@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -240,7 +241,7 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	if err := ch.WaitHealthy(ctx); err != nil {
 		t.Fatalf("not ready (the health poll must carry the key): %v %q", err, ch.Tail(20))
 	}
-	if instance.APIKeyOf(ch) != g.APIKey || instance.AddrOf(ch) != "127.0.0.1:"+itoa(ch.Port()) {
+	if instance.APIKeyOf(ch) != g.APIKey || instance.AddrOf(ch) != "127.0.0.1:"+strconv.Itoa(ch.Port()) {
 		t.Fatalf("key %q addr %q", instance.APIKeyOf(ch), instance.AddrOf(ch))
 	}
 	kf := filepath.Join(l.KeyDir, "42-host.key")
@@ -253,7 +254,7 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	}
 	prog, dir, _ := st.ProgramPath(localRef, localTestPlatform, "bin/server")
 	argv := ch.Argv()
-	want := []string{prog, "--host", "127.0.0.1", "--port", itoa(ch.Port()), "-m", filepath.Join(l.ModelsDir, "m.gguf"), "--api-key-file", kf, "--dir", dir}
+	want := []string{prog, "--host", "127.0.0.1", "--port", strconv.Itoa(ch.Port()), "-m", filepath.Join(l.ModelsDir, "m.gguf"), "--api-key-file", kf, "--dir", dir}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("argv\n got %q\nwant %q", argv, want)
 	}

@@ -153,3 +153,22 @@ func TestNeverFits_FitsAfterEvictionStillWaits(t *testing.T) {
 	h.advance(31 * time.Second)
 	h.wantClaim("dev", "a")
 }
+
+// A command profile too big for the idle local node is refused at once.
+func TestNeverFits_CommandOnTheIdleMachine(t *testing.T) {
+	for _, reserve := range []bool{false, true} {
+		h := fleetHarness(t).nodes(hostNode(7000), psNode("a", 2, 12643))
+		if reserve {
+			reserveOn(h.cfg, 256)
+		}
+		h.command("c", 9000)
+		h.viewChanged()
+		if r := h.plan("c"); r.Action != PlanReject {
+			t.Fatalf("reserve %v: plan %s (%s)", reserve, r.Action, r.Reason)
+		}
+		w := h.request("c")
+		if a, ok := h.peek(w); !ok || a.err == nil {
+			t.Fatalf("reserve %v: not refused at once", reserve)
+		}
+	}
+}

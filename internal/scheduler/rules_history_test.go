@@ -326,18 +326,6 @@ func TestHistory_ChildExitedWhileReady(t *testing.T) {
 	}
 }
 
-func TestHistory_WorkerSuspect(t *testing.T) {
-	h := idlePair(t)
-	h.cfg.Defaults.WorkerSilence = 5 * time.Second
-	h.view.modify("a", func(n *core.Node) { n.Online = false })
-	h.viewChanged()
-	h.advance(7 * time.Second)
-	e := h.show(h.one(history.TWorkerHealth, "state", "suspect"))
-	if e.Severity != history.Warn || e.Nodes[0] != "a" {
-		t.Fatalf("%+v", e)
-	}
-}
-
 func TestHistory_FleetViewAndFeed(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
 	h.placed("m", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })

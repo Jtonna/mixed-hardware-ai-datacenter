@@ -215,7 +215,16 @@ to start it with the new script and settings.
   --refresh` makes each twin's figures again and moves its pin, then
   `twin plan --figures` must pass ([releases](../../../docs/releases.md),
   "llama build change"; `tools/twin` README). Twins on the old pin keep
-  loading on the old build meanwhile.
+  loading on the old build meanwhile. `twin figures` measures the new
+  figures without a Go plan, so without that order
+  ([below](#measuring-a-profiles-figures-twin-figures)).
+- **And for one set of inputs.** `figures_for`, when the options have it, is
+  a hash of what else the figures depend on: the model's name and size,
+  `ctx`, `parallel`, `kv_quant`, `flash_attn`, the extra arguments, the
+  platforms, the weights and `n_layer`. `figures_for()` in the library
+  refuses a load when one of them changed, naming the way out ("run twin
+  figures <profile> --apply"). `twin figures` writes the option; without it
+  nothing is checked.
 
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node
@@ -669,7 +678,7 @@ projection pass gives it, without that pass. It runs `llama-fit-params` as a
 against one `rpc-server` per node and launches nothing itself. It returns
 `None` while the probe runs, then `(needs, shares)` in placement order:
 `needs[i]["total_mib"]` is the node's device need, `shares[i]` what it is
-made of. No profile script uses it yet.
+made of. `profiles/figures.star` uses it (next section).
 
 - The engine package must hold `llama-fit-params` as a tool
   (`--fit-params` when packing), of a build with the JSON output.
@@ -685,6 +694,49 @@ made of. No profile script uses it yet.
 Each step is compared with the Go code: the tool's arguments over every
 hosted run of the scheduler's tests, the shares and the needs over every
 reservation there, and the result with the plan check's memory rows.
+
+## Measuring a profile's figures: `twin figures`
+
+```sh
+twin figures <profile>                          # old and new figures side by side
+twin figures <profile> --build <B2> --apply     # measure on B2, write the figures and the pin
+```
+
+It measures `device_mib`, the buffers and the checkpoint options of a
+profile of `single.star`, `group-split.star` or `split.star`, with the llama
+build's own tools and without a `kind: llama` original.
+
+1. The tool writes a temporary profile, `<profile>--figures`: the same
+   options, the script `profiles/figures.star`, the pin on the build.
+2. It asks for one load of it. The script starts one `rpc-server` per part,
+   runs `gguf-facts` and `llama-fit-params`, and ends in `fail()` with the
+   figures as its message. **It never gives a plan, so it never loads a
+   model.** The request stays in the history as refused.
+3. The tool reads the figures from the plan check, removes the temporary
+   profile, and with `--apply` writes the options and the pin in the same
+   import. A profile changed in the meantime is not written over.
+
+What to know:
+
+- **The package needs both tools:** `--fit-params` and `--gguf-facts` when
+  packing ([releases](../../../docs/releases.md)). Its library must be the
+  tool's own.
+- **It takes free nodes only** and evicts nothing. While a node is taken it
+  waits and says why (`--wait`). At most two measurements of one profile,
+  and six in all, start in 10 minutes. `queue_timeout` must be longer than
+  `worker_start_timeout` + 195 s, as the default is.
+- **The tool names the nodes** (`figures_node_1` ... in the temporary
+  profile). For a group it takes any free ones, and refuses when the group's
+  nodes differ in device kind, or in size by more than 10 %.
+- **After a run that died** the temporary profile may be left. It cannot
+  load, and the next `twin figures` of any profile removes it.
+- **`ram_mib` is not touched.** The answer shows what the llama-server
+  process is projected to take (`host_process_mib`) beside what the options
+  state.
+- **A part takes `device_overhead_mib` (128)** for the driver's own memory,
+  where a figure copied from a Go plan has the measured one.
+
+The code is in `figures/`; `tools/twin` only reads the flags and prints.
 
 ## The saved answers
 

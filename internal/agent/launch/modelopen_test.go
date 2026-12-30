@@ -131,6 +131,12 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	e.m.opensMu.Lock()
+	open, old := len(e.m.opens), len(e.m.abandoned)
+	e.m.opensMu.Unlock()
+	if open != 0 || old != 0 {
+		t.Fatalf("still counted after they answered: %d in flight, %d old", open, old)
+	}
 	if _, ref := e.m.Start(context.Background(), hostReq("h9")); ref != nil {
 		t.Fatalf("after the share answered: %+v", ref)
 	}

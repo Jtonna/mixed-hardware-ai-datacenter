@@ -55,6 +55,9 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 	if !ok || len(d) == 0 {
 		return "", madeTwin{}, refuse("llama build %s is not in the engine store with programs (GET /api/engines): its figures cannot be recorded", in.Build)
 	}
+	if err := sameLibrary(ctx, c, in.Build); err != nil { // library.go
+		return "", madeTwin{}, err
+	}
 	in.Digests = d
 	plan, err := c.Plan(ctx, goName)
 	if err != nil {

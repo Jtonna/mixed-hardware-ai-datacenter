@@ -52,7 +52,10 @@ type Capture struct {
 	// Bodies are the bodies of P and its twin when the capture was made:
 	// record takes it only while they are unchanged (bodies.go).
 	Bodies *BodyStamp `json:"bodies"`
-	Notes  []string   `json:"notes,omitempty"`
+	// CL is the captured script profile's CL table against the settings
+	// when the capture was made (cldrift.go); nil for a kind llama profile.
+	CL    *CLCheck `json:"cl_table,omitempty"`
+	Notes []string `json:"notes,omitempty"`
 }
 
 // CaptureRole is one role's command line, and from a node capture its
@@ -321,6 +324,7 @@ type Loader struct {
 	C    *Client
 	Wait time.Duration
 	Poll time.Duration
+	Say  func(string) // tells the operator something while it runs; may be nil
 }
 
 // instanceID names one instance: its profile and when it was created. An
@@ -395,11 +399,18 @@ func (l Loader) start(ctx context.Context, profile string) error {
 func (l Loader) waitReady(ctx context.Context, profile string) (map[string]any, string, error) {
 	deadline := time.Now().Add(l.Wait)
 	id := ""
-	for absent := 0; ; {
-		st, err := l.C.Status(ctx)
+	for absent, failed := 0, 0; ; {
+		st, err := l.status(ctx)
 		if err != nil {
-			return nil, id, err
+			if failed++; failed >= statusFails || ctx.Err() != nil {
+				return nil, id, fmt.Errorf("the status could not be read %d time(s) in a row: %w", failed, err)
+			}
+			if err := sleep(ctx, l.Poll); err != nil {
+				return nil, id, err
+			}
+			continue
 		}
+		failed = 0
 		in := instanceOf(st, profile)
 		if in != nil && id == "" {
 			id = instanceID(in)
@@ -535,8 +546,11 @@ type CompareSide struct {
 	Profile string `json:"profile"`
 	Source  string `json:"source"`
 	Checked bool   `json:"checked_against_instance"`
-	File    string `json:"file,omitempty"`
-	SHA256  string `json:"sha256,omitempty"`
+	// CLChecked: the capture carries a check of a script profile's CL
+	// table against the settings (cldrift.go).
+	CLChecked bool   `json:"cl_table_checked"`
+	File      string `json:"file,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // compareSides fills A and B from the capture files read.
@@ -571,7 +585,8 @@ func fileSHA256(file string) (string, error) {
 // file and the program's folder excepted.
 func compareCaptures(a, b *Capture) CompareOut {
 	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{},
-		A: CompareSide{Profile: a.Profile, Source: a.Source, Checked: a.Checked}, B: CompareSide{Profile: b.Profile, Source: b.Source, Checked: b.Checked}}
+		A: CompareSide{Profile: a.Profile, Source: a.Source, Checked: a.Checked, CLChecked: a.CL != nil},
+		B: CompareSide{Profile: b.Profile, Source: b.Source, Checked: b.Checked, CLChecked: b.CL != nil}}
 	diff := func(f string, x ...any) { out.Differences = append(out.Differences, fmt.Sprintf(f, x...)) }
 	out.Argv, out.Program, out.Env, out.Programs = "equal", "equal", "equal", "equal"
 	if a.Source != b.Source {
@@ -650,20 +665,26 @@ func compareCaptures(a, b *Capture) CompareOut {
 			diff("%s: model files %v vs %v", name, ra.Files, rb.Files)
 		}
 	}
+	clCompare(a, b, diff)
 	for _, g := range append(slices.Clone(a.NotExposed), b.NotExposed...) {
 		if !slices.Contains(out.NotExposed, g) {
 			out.NotExposed = append(out.NotExposed, g)
 		}
 	}
-	switch {
-	case len(out.Differences) > 0:
-		out.Result = "differ"
-	case len(out.NotExposed) > 0 || out.Env != "equal" || out.Programs != "equal":
-		out.Result = "incomplete"
-	default:
-		out.Result = "equal"
-	}
+	out.settle()
 	return out
+}
+
+// settle sets Result from the parts compared.
+func (o *CompareOut) settle() {
+	switch {
+	case len(o.Differences) > 0:
+		o.Result = "differ"
+	case len(o.NotExposed) > 0 || o.Env != "equal" || o.Programs != "equal":
+		o.Result = "incomplete"
+	default:
+		o.Result = "equal"
+	}
 }
 
 func unionKeys(a, b map[string]string) []string {

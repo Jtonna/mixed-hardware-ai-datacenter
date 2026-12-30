@@ -21,34 +21,42 @@ func splitProfile() map[string]any {
 
 var splitNeeds = []int{8218, 7018, 6089}
 
+// splitGoPlan is goPlan over three nodes: a placement entry and a memory
+// row for each, as the scheduler writes them (no role and no share).
 func splitGoPlan() map[string]any {
+	p := goPlan()
 	var pl, rows []any
 	for i, n := range []string{"node-1", "node-2", "node-3"} {
-		role := "helper"
-		if i == 0 {
-			role = "host"
-		}
-		pl = append(pl, map[string]any{"id": n, "role": role, "share": []float64{0.33, 0.33, 0.34}[i], "budget_mib": 11800})
-		rows = append(rows, map[string]any{"id": n, "will_take_mib": splitNeeds[i], "shared": true})
+		one := goPlan()
+		e, row := obj(list(one["placement"])[0]), obj(list(obj(one["memory"])["nodes"])[0])
+		e["id"], e["budget_mib"] = n, 11800
+		row["id"], row["node"], row["will_take_mib"], row["shared"] = n, n, splitNeeds[i], true
+		pl, rows = append(pl, e), append(rows, row)
 	}
-	return map[string]any{"action": "start", "ctx": 32768, "host": "node", "host_node": "node-1", "victims": []any{},
-		"placement": pl, "memory": map[string]any{"nodes": rows, "projection": map[string]any{"state": "used", "llama_build": "b1"}}}
+	p["ctx"], p["placement"] = 32768, pl
+	obj(p["memory"])["nodes"] = rows
+	return p
 }
 
 // splitTwinPlan is the plan report of the twin make writes: script roles
-// in order, the serving role share 1, the others 0 (script.go).
+// in order, the serving role share 1, the others 0, which the answer
+// leaves out (script.go; PlacedNodeStatus, omitempty).
 func splitTwinPlan(needs []int) map[string]any {
+	p := twinPlan("b1")
 	var pl, roles []any
 	for i, n := range []string{"node-1", "node-2", "node-3"} {
-		role, share, name := "helper", 0.0, fmt.Sprintf("w%d", i)
-		if i == 0 {
-			role, share, name = "host", 1, "host"
+		one := twinPlan("b1")
+		e, r := obj(list(one["placement"])[0]), obj(list(obj(one["script"])["roles"])[0])
+		e["id"], r["node"], r["node_name"], r["device_mib"] = n, n, n, needs[i]
+		if i > 0 {
+			e["role"] = "helper"
+			delete(e, "share")
+			r["name"], r["serves"], r["program"] = fmt.Sprintf("w%d", i), false, "rpc-server"
 		}
-		pl = append(pl, map[string]any{"id": n, "role": role, "share": share})
-		roles = append(roles, map[string]any{"name": name, "node": n, "build": "b1", "device_mib": needs[i], "ram_mib": 0, "serves": i == 0})
+		pl, roles = append(pl, e), append(roles, r)
 	}
-	return map[string]any{"action": "start", "victims": []any{}, "host_node": "node-1", "placement": pl,
-		"memory": map[string]any{"nodes": []any{}}, "script": map[string]any{"engines": map[string]any{"llama": "b1"}, "roles": roles}}
+	p["placement"], obj(p["script"])["roles"] = pl, roles
+	return p
 }
 
 func splitFleet(t *testing.T) (*fakeAPI, string) {
@@ -123,7 +131,6 @@ func TestMakeSplitRefusals(t *testing.T) {
 			pl := list(f.plans["beta"]["placement"])
 			pl[1], pl[2] = pl[2], pl[1]
 		}, nil, "does not place the profile on its forced nodes in order"},
-		{"plan share is not the weight", func(f *fakeAPI) { obj(list(f.plans["beta"]["placement"])[2])["share"] = 0.5 }, nil, "gives node-3 a share of 0.5"},
 		{"a node without a need", func(f *fakeAPI) {
 			m := obj(f.plans["beta"]["memory"])
 			m["nodes"] = list(m["nodes"])[:2]
@@ -157,9 +164,6 @@ func TestMakeSplitRefusals(t *testing.T) {
 	t.Run("host above half needs no n_layer", func(t *testing.T) {
 		f, url := splitFleet(t)
 		f.profiles["beta"]["tensor_split"] = []any{60, 20, 20}
-		for i, s := range []float64{0.6, 0.2, 0.2} {
-			obj(list(f.plans["beta"]["placement"])[i])["share"] = s
-		}
 		code, out, errs := tool(t, "make", "--api", url, "--profiles", "beta", "--build", "b1")
 		if code != 0 || !strings.Contains(out, "the host's share is above one half") {
 			t.Fatalf("exit %d: %s\n%s", code, errs, out)

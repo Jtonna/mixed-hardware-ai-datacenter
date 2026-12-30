@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/inforce"
 )
 
@@ -35,12 +37,6 @@ var (
 	notCarried = map[string]bool{"needs_mib": true, "description": true, "stage": true, "aliases": true,
 		"display_name": true, "kind": true, "engine": true, "generated": true}
 )
-
-// clKeys are the CL table of single.star and split.star, in the files'
-// order. When engine settings (step R3) reach scripts, the scripts read
-// them and this copy goes.
-var clKeys = []string{"node_host_cache_ram_mib", "ctx_checkpoints", "checkpoint_near_min_step", "ctx_checkpoints_device",
-	"host_no_mmap", "worker_model_dir", "host_device_first"}
 
 // TwinResult is what make says about one profile.
 type TwinResult struct {
@@ -67,6 +63,9 @@ type MakeIn struct {
 	// Digests are Build's platform digests (GET /api/engines): the
 	// figures are recorded as copied on them (figures.go).
 	Digests map[string]string
+	// EngineSettings is engine_settings.llama of the revision read
+	// (Config): what the twin's script lays over its CL table.
+	EngineSettings map[string]any
 }
 
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
@@ -191,10 +190,6 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 			opts[fmt.Sprintf("node_%d", i+1)] = n
 			opts[fmt.Sprintf("weight_%d", i+1)] = weights[i]
 			opts[fmt.Sprintf("device_mib_%d", i+1)] = willTake[n]
-			// the Go plan's share of each node must be the weight's
-			if sh, ok := fnum(obj(pls[i])["share"]); ok && math.Abs(sh-float64(weights[i])/float64(total)) > 1e-9 {
-				return nil, nil, refuse("the Go plan gives %s a share of %v, tensor_split gives %d/%d", n, sh, weights[i], total)
-			}
 		}
 		// n_layer: the device order's share rule (above 1/(n_layer+1));
 		// with the host above one half any layer count gives the same order
@@ -242,9 +237,13 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 	// pin and the record are always written together
 	opts["figures_build"], opts["figures_digests"] = in.Build, figuresDigests(in.Digests)
 
-	src, err := scriptWithCL(script, settings)
+	// the script with its CL table at the settings. cltable.ForTwin is the
+	// only writer of a twin's table, and the scheduler's differential
+	// (TestR5_MadeTwinReservesAsGo) makes its twins with it too: keep no
+	// list of keys and no second writer here.
+	src, err := cltable.ForTwin(script, lib.Llama, settings, in.EngineSettings)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, refuse("%v", err)
 	}
 	body := map[string]any{"kind": "script", "stage": "test", "script": src, "options": opts,
 		"engines":     map[string]any{"llama": build},
@@ -255,43 +254,6 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		}
 	}
 	return body, notes, nil
-}
-
-// scriptWithCL is a profile script with its CL table set to the settings
-// in force.
-func scriptWithCL(src string, settings map[string]any) (string, error) {
-	i := strings.Index(src, "\nCL = {\n")
-	if i < 0 {
-		return "", fmt.Errorf("the profile script has no CL table")
-	}
-	j := strings.Index(src[i+1:], "\n}\n")
-	if j < 0 {
-		return "", fmt.Errorf("the profile script's CL table has no end")
-	}
-	var b strings.Builder
-	b.WriteString("CL = {\n")
-	for _, k := range clKeys {
-		v, ok := settings[k]
-		if !ok {
-			return "", refuse("setting %s is not in GET /api/config/settings", k)
-		}
-		switch x := v.(type) {
-		case bool:
-			if x {
-				fmt.Fprintf(&b, "    %q: True,\n", k)
-			} else {
-				fmt.Fprintf(&b, "    %q: False,\n", k)
-			}
-		default:
-			n, ok := num(x)
-			if !ok {
-				return "", refuse("setting %s is %v, not a whole number", k, v)
-			}
-			fmt.Fprintf(&b, "    %q: %d,\n", k, n)
-		}
-	}
-	b.WriteString("}")
-	return src[:i+1] + b.String() + src[i+1+j+2:], nil
 }
 
 // twinDescription names a twin's profile, script and build.
@@ -342,14 +304,11 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 	if err := batchSize(names); err != nil {
 		return nil, err
 	}
-	ex, err := c.Export(ctx)
+	cfg, err := c.ConfigNow(ctx) // the export and the settings of one revision
 	if err != nil {
 		return nil, err
 	}
-	settings, err := c.Settings(ctx)
-	if err != nil {
-		return nil, err
-	}
+	ex, settings := cfg.Export, cfg.Settings
 	eng, err := c.Engines(ctx, "llama")
 	if err != nil {
 		return nil, err
@@ -363,7 +322,7 @@ func Make(ctx context.Context, c *Client, names []string, build string, timeouts
 		if !ok {
 			nl = -1
 		}
-		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl}
+		in := MakeIn{Build: build, TimeoutS: timeouts[name], NLayer: nl, EngineSettings: cfg.EngineSettings}
 		var res madeTwin
 		if refresh {
 			r.Twin, res, err = refreshOne(ctx, c, ex, settings, eng, name, in)
@@ -431,6 +390,9 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	d, ok := eng.Builds[in.Build]
 	if !ok || len(d) == 0 {
 		return madeTwin{}, refuse("llama build %s is not in the engine store with programs (GET /api/engines): its figures cannot be recorded", in.Build)
+	}
+	if err := sameLibrary(ctx, c, in.Build); err != nil { // library.go
+		return madeTwin{}, err
 	}
 	in.Digests = d
 	plan, err := c.Plan(ctx, name)

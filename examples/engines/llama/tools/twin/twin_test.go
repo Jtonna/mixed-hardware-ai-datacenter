@@ -63,8 +63,9 @@ func TestMakeDryRunThenApplyThenUnchanged(t *testing.T) {
 		t.Errorf("twin body %v", body)
 	}
 	src := str(body["script"])
-	if !strings.Contains(src, "\nCL = {\n    \"node_host_cache_ram_mib\": 0,\n") || !strings.Contains(src, `"worker_model_dir": True,`) ||
-		!strings.Contains(src, `"host_device_first": False,`) || !strings.Contains(src, "def plan(req, fleet):") {
+	if !strings.Contains(src, "\nCL = {\n    \"cache_ram_mib\": 2048,\n    \"node_host_cache_ram_mib\": 0,\n") || !strings.Contains(src, `"worker_model_dir": True,`) ||
+		!strings.Contains(src, `"host_device_first": False,`) || !strings.Contains(src, `"count_host_memory": False,`) ||
+		!strings.Contains(src, `"fill_reserve_kib_per_token": 0,`) || !strings.Contains(src, "def plan(req, fleet):") {
 		t.Errorf("the script's CL table is not the live settings:\n%s", src[:min(len(src), 3000)])
 	}
 
@@ -214,13 +215,13 @@ func TestPlanCompareNeedsTwoStartingPlans(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			gp, tp := goPlan(), twinPlan("b1")
 			c.edit(gp, tp)
-			pc := comparePlans("alpha", gp, tp, nil)
+			pc := comparePlans("alpha", llamaProfile(), gp, tp, nil)
 			if pc.Equal || !slices.ContainsFunc(pc.Differences, func(d PlanDiff) bool { return d.Field == c.field }) {
 				t.Fatalf("equal %v, differences %+v", pc.Equal, pc.Differences)
 			}
 		})
 	}
-	if pc := comparePlans("alpha", goPlan(), twinPlan("b1"), nil); !pc.Equal {
+	if pc := comparePlans("alpha", llamaProfile(), goPlan(), twinPlan("b1"), nil); !pc.Equal {
 		t.Fatalf("the fixtures differ: %+v", pc.Differences)
 	}
 }
@@ -248,7 +249,7 @@ func TestCaptureAndCompare(t *testing.T) {
 		t.Fatalf("exit %d, instances %v, calls %v: %s", code, f.insts, f.calls, errs)
 	}
 	// already loaded: captured as it is, left loaded
-	f.profiles["alpha--script"] = map[string]any{"kind": "script"}
+	f.profiles["alpha--script"] = map[string]any{"kind": "script", "script": madeScript(t, f)}
 	f.insts["alpha--script"] = f.instance("alpha--script", twinCmd)
 	code, _, errs = tool(t, "capture", "--api", url, "--profile", "alpha--script", "--out", cb)
 	if code != 0 || f.insts["alpha--script"] == nil {
@@ -260,7 +261,7 @@ func TestCaptureAndCompare(t *testing.T) {
 	}
 
 	// equal argv, env not exposed: incomplete (exit 3), never "equal"
-	code, out, _ := tool(t, "compare", "--a", ca, "--b", cb)
+	code, out, _ := tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
 	res := decode[CompareOut](t, out)
 	if code != 3 || res.Result != "incomplete" || res.Argv != "equal" || res.Env != "not exposed" || len(res.Allowed) != 2 {
 		t.Fatalf("exit %d: %+v", code, res)
@@ -272,7 +273,7 @@ func TestCaptureAndCompare(t *testing.T) {
 	if err := os.WriteFile(cb, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = tool(t, "compare", "--a", ca, "--b", cb)
+	code, out, _ = tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
 	if res = decode[CompareOut](t, out); code != 1 || res.Argv != "differ" || len(res.Differences) != 1 {
 		t.Fatalf("exit %d: %+v", code, res)
 	}
@@ -388,7 +389,7 @@ func proven(t *testing.T, f *fakeAPI, url string, operator ...string) string {
 	ca, cb := filepath.Join(dir, "a.cap"), filepath.Join(dir, "b.cap")
 	write("ca.json", "capture", "--api", url, "--profile", "alpha", "--out", ca, "--load", "--apply")
 	write("cb.json", "capture", "--api", url, "--profile", "alpha--script", "--out", cb, "--load", "--apply")
-	cmp := write("cmp.json", "compare", "--a", ca, "--b", cb)
+	cmp := write("cmp.json", "compare", "--api", url, "--a", ca, "--b", cb)
 	prompt := filepath.Join(dir, "p.txt")
 	_ = os.WriteFile(prompt, []byte("hello"), 0o644)
 	askA := write("ask-a.json", "ask", "--api", url, "--profile", "alpha", "--seed", "42", "--prompt-file", prompt, "--load", "--apply")

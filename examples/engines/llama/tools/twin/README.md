@@ -25,8 +25,68 @@ depends on how `P` is placed:
   node (`host: node`), gets `profiles/split.star`. llama-server runs on
   the first node and rpc-server on the others, in the forced order.
 
-Each script has its CL table set to the settings in force. Its options
-come from `P` and from P's Go plan:
+Each script has its CL table set to the settings in force
+(`GET /api/config/settings`), written by `cltable`:
+- The keys are the script's own CL table, in its order. The tool keeps no
+  list of keys.
+- `make` refuses, naming the key:
+  - a cluster setting that the script reads, or that the library code it
+    reaches reads, when the table lacks it;
+  - a table key that nothing reads;
+  - a key the settings do not have, in the table or read by that code. A
+    key the code computes itself would be named in `computedKeys`
+    (`cltable`); today there is none;
+  - a value of another type than the table's default.
+- "Reads" means `_opt(cl, "<key>", ...)`, `cl.get`, `_dict(cl).get` or
+  `cl[...]`, including keys bound by a comprehension over a list of
+  strings. "The library code it reaches" means the library's top-level
+  statements, the functions the script loads, and every library function
+  those name, to the end. A computed key is refused.
+- Any other use of the table is refused too, naming the line, because a
+  read there would not be seen: another name for it (`c = dict(cl)`,
+  `g = cl.get`), a loop over it, a write, a keyword argument, a function
+  that takes it as a parameter not named `cl`, or code of a second `.star`
+  module. Write new library code with `cl` passed on by position as `cl`.
+- The library read is the one the tool is built with
+  (`examples/engines/llama/lib/llama.star` at the tool's commit). The twin
+  runs the copy in the build it pins, so the two must be the same file:
+  `GET /api/engines/llama/{build}` gives the sha256 of the build's copy,
+  and `make`, `plan`, `compare`, `record`, `test` and `swap` refuse, naming both
+  digests, when it is not the tool's. Build the tool and the engine
+  package from the same commit. For a twin pinned to an older library, use
+  the tool of that library's commit, or make the twin again on a build of
+  this one. `unswap` is not held back: it only notes that the plans were
+  not compared.
+
+The table a `single.star` twin runs on is its CL table with
+`engine_settings.llama` laid over it key by key (the library's
+`cluster_settings`). A `split.star` twin runs on its CL table as it is:
+that script does not read the engine settings. The tool sees which of the
+two a script does, reads the engine settings from the same export as the
+profiles, and compares that effective table with the settings, never the
+CL table alone:
+- `make` refuses a twin when an engine setting lays another value, or a
+  value of another type, over a key of its table;
+- the checks below report it as a difference: "engine_settings.llama sets
+  it over the twin's table". An engine setting equal to the setting, or
+  one the table does not hold, changes nothing.
+
+The table is frozen at make time. When a setting changes on live, Go
+follows it and the twin does not. So these fail parity while the twin's
+effective table is not the settings now:
+- `twin plan`, which also covers swap's recheck and the drift check after
+  the swap;
+- `twin compare`, on both counts: the check each capture of a twin
+  records when it is made, and the same check made again now. It reads the
+  configuration for that, so give it `--api` and the key like the other
+  commands. A capture of a twin without a check (made by an older tool) is
+  a difference: capture it again;
+- `record`, which makes the check now too and refuses, whatever its input
+  files say.
+
+Make the twin again after a settings change.
+
+Its options come from `P` and from P's Go plan:
 
 | Twin option | From |
 |---|---|
@@ -37,7 +97,7 @@ come from `P` and from P's Go plan:
 | buffers_mib, buffers_device_mib (single) | the Go plan row's buffers in force: `projected_model_mib + projected_context_mib + projected_compute_mib`, which are the logged figures once a load's log disagreed with the projection (`memory.projection.self_check: failed`); buffers_device_mib is the device figure a logged one replaces (`projected_self_mib`, else the buffers, less `projected_output_mib`; the logged buffers themselves when marked). Left out, with a note, when the row is not projected; then `swap` refuses the twin. A draft model (`-md`) is refused: its buffers are not in the rows |
 | ckpt_family, ckpt_cell_mib, ckpt_unknown (single) | the Go plan's `host_memory` (family, cell_mib, size_unknown), always, whatever `count_host_memory` says now: the twin reads that setting when it plans. A size the scheduler read from a log this run is written as unknown (Go forgets it at a restart; the twin learns it from its own loads) |
 | node_1 ... node_N (split) | force_nodes, in order, the host first |
-| weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
+| weight_1 ... weight_N (split) | tensor_split, in the same order |
 | device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
 | n_layer (split) | `--n-layer P=<GGUF block_count>`; 0 when the host's share is above one half (any layer count gives the same device order then) |
 | ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
@@ -70,7 +130,6 @@ it the way Go does:
 - a generated profile;
 - a Go plan that is not `start` on the forced nodes in order, hosted on
   the first, or that evicts;
-- a Go plan whose shares are not the tensor_split weights;
 - a Go plan ctx that differs from the profile's (a trained-context cap);
 - host memory counted by Go (`count_host_memory`);
 - a split whose host share is at most one half, given without
@@ -105,6 +164,15 @@ raises one, or a setting or the build changes.
   profile: the flag takes names (`--accept-static-needs alpha,beta`), never
   the whole batch. The script is parsed: a `load` of `learned_need` in a
   comment does not count.
+- `swap` refuses every split twin while the fill reserve is on
+  (`fill_reserve_kib_per_token` above 0, as `engine_settings.llama` lays it
+  over the cluster settings, or in the cluster settings themselves, which
+  Go reads). Go then raises each node's reservation to the peaks it
+  observed, and `split.star` has no code for that: the twin would keep its
+  copied `device_mib_N`, on shared and dedicated memory alike, and the
+  plans would still compare equal until a peak moved Go's. No flag lifts
+  this, `--accept-static-needs` included. It holds until `split.star` has
+  the peak code; until then such a profile stays `kind: llama`.
 - `device_mib` and the buffers are a snapshot of the build's projection,
   and of the mark a disagreeing log left on it, so they hold for that
   build's programs only. `make` records the build and its programs'
@@ -175,7 +243,143 @@ Go plan that starts.
 
 Every one of the 70 profiles has a role on a shared-memory node. The swap
 therefore needs the library's learned needs (R5) or the profile named in
-`--accept-static-needs`.
+`--accept-static-needs`, and for a split the fill reserve off as well.
+
+## Two ways to a swap
+
+| | `swap --model-test F` | `swap --record F` |
+|---|---|---|
+| Live proof | one passed `twin test` per model file, llama build and platform | six proofs per profile ("The proof", below) |
+| For | one-node twins | any twin |
+| Checked for every profile, without a load | everything in "What is checked without a load" | the plans, the settings table and the library |
+
+`swap` takes one of the two files, never both.
+
+## The model test
+
+`twin test P --file F --apply` tests the model file of `P` on the llama
+build `P--script` pins:
+
+1. It makes every check that needs no load (next section). One that fails
+   stops it here.
+2. It refuses when something is loaded on the twin's node, or when
+   anything is queued. It never evicts and does not wait for the node: run
+   it again when the node is free.
+3. It loads `P--script` and sends one message, the same for every model.
+   The request holds the model, the message, `stream: false` and
+   `max_tokens` 4096, and no sampling field.
+4. The answer must end with `finish_reason` `stop`, name the word the
+   message asks for, have at least 3 words, and not repeat one word for
+   more than half of its length.
+5. It unloads its own instance ("Nothing stays loaded", below).
+6. In the scheduler's event history (`GET /api/history`) the load must
+   have finished `ready` on the nodes of the plan and have been unloaded
+   by this test, ending normally, with no warning or error event for that
+   instance. A scheduler that keeps no history is refused before the load.
+7. The twin, the build's programs and library, and the model file must not
+   have changed during the test.
+
+It adds one line to F, passed or not, and exits 1 when it did not pass. A
+test stopped before its load adds no line. Read the answer too: the tool
+prints it, and it only checks what step 4 says.
+
+| Field of a line | What it holds |
+|---|---|
+| `format` | `twin-model-test/1` |
+| `twin`, `at`, `revision` | the profile loaded, when, and the configuration revision |
+| `model` | `file`, `size_bytes`, `modified_ms` |
+| `build`, `programs` | the llama build, and its programs' digest per platform |
+| `platform` | the platform of the node it ran on |
+| `library_sha256` | the library of the tool, which is the build's |
+| `twin_sha256` | the twin's body |
+| `nodes`, `instance` | where the plan put it, and the instance loaded |
+| `answer` | `content`, `finish_reason`, `completion_tokens`, `decode_tok_per_s` |
+| `pass`, `why` | the verdict, and every reason it did not pass |
+
+`swap --model-test F` uses the newest line of a profile's model file,
+build and platform. The line must have passed. It stops counting when the
+build, its programs, the library, or the model file changes: test again
+then.
+
+- **Another platform is refused.** The build has other programs there, and
+  the test did not run them. Test one profile of the model per platform.
+- **Another node of the same platform is a warning.** The swap prints the
+  tested node and platform for each profile, and a `WARNING` line for one
+  planned on another node: its first load is the first there.
+
+### What is checked without a load
+
+`test` checks its own profile, and `swap --model-test` checks every
+profile of the call, tested or not. No flag skips a check, and
+`--accept-static-needs` is refused beside `--model-test`.
+
+- **The twin is what `make` writes now**: its script with the settings in
+  force, every option, and Go's figures (a figure that moved: run
+  `make --refresh`).
+- **The library** of the pinned build is the tool's.
+- **The plans are equal**, as in `twin plan`.
+- **The launch is equal**: the command line and environment in the twin's
+  plan against those Go launches for the same profile. Nothing may differ.
+  Context size and thinking switch are in both, because each twin is
+  compared with its own profile.
+- **The swap's own gates**: split twins, static needs, nothing loaded or
+  queued.
+
+### Nothing stays loaded
+
+However a test ends once its load request was sent, it makes sure that
+the twin is neither loaded nor queued: a load that never gets ready or
+still waits in the queue, a lost answer, a request that fails, a status
+that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
+- It withdraws a queued load. A loading instance it lets finish, for up to
+  `--wait` more, and then unloads it. It reads the status until the twin is
+  gone.
+- It never cuts another client's request. It never sends `force`: the
+  scheduler itself refuses a plain unload while the twin is loading or
+  busy.
+- Once its queued load is withdrawn, a twin that is loaded or queued is
+  another client's, and stays.
+- It can unload another client's idle copy of the same twin, because it
+  cannot always tell that copy from its own:
+  - the answer to its load request was lost, or was a server error;
+  - the answer to its unload was lost;
+  - the other client's load arrived between the last check and the test's
+    own load;
+  - its own load failed between two status reads, and the other client's
+    load came next.
+- Another person's queued load (`POST /api/load`) of the same twin is
+  withdrawn together with the test's: the scheduler does not tell them
+  apart. A client's queued request stays.
+- In all of these no request is cut. The cost is one more load of a test
+  profile.
+- A twin still in use after 5 minutes, or still loading after `--wait`,
+  stays loaded. The tool then says so, gives the call to unload it by hand,
+  and exits with an error.
+- After an interrupt it can therefore take as long as the load does. A
+  second interrupt ends the tool at once, and may leave the twin loaded.
+
+### What a model test does not show
+
+- **Go's command line is worked out, not read.** The plan of a
+  `kind: llama` profile has no command line, so the tool renders it with
+  the scheduler's own function, as of the tool's commit. A test holds that
+  to the scheduler's host launch through the agent's launch code. The
+  tool does not check which commit the scheduler runs. Compare the version
+  in `GET /api/about`, which a release build ends with its commit, with the
+  tool's commit by hand. When they differ, go on only if `git diff` shows
+  that the code that builds the launch arguments is the same in both. The
+  scheduler then needs no new release for this tool.
+- **The model file is known by size and modification time**, as the
+  scheduler's catalog gives them. No route gives a hash of its content.
+- **An untested profile is not loaded before its swap.** Its memory peak
+  at its own context size, its answers and its speed are not measured. The
+  six proofs measure tokens and memory for each profile.
+- **The node is the tested profile's.** A profile on another node of the
+  same platform is taken on the same test, with a warning.
+- **Twins on the scheduler's own node are refused.** `GET /api/nodes` gives
+  that node no platform, so no model test can count for it. The six proofs
+  (`swap --record`) still work.
+- **Split twins are not covered**: use the six proofs.
 
 ## The proof
 
@@ -183,7 +387,7 @@ The proof has six parts, and the record keeps one line per profile:
 
 | Proof | How | Source |
 |---|---|---|
-| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build | tool |
+| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build. Go's plan says no role and no share: the role is taken from its `host_node`, the share is 1 on one node, else the `tensor_split` weight | tool |
 | argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
 | env | the same node captures: every role's environment | tool |
 | programs | the same node captures: sha256 of every role's program and of each library it maps | tool |
@@ -223,7 +427,7 @@ The proof has six parts, and the record keeps one line per profile:
   another source fail all three. record refuses unless A is `P` and B
   `P--script`, the files differ and still hash as compared, and both
   captures were checked against their instance.
-- **Swap safety.** `swap` needs the newest record line of each profile to
+- **Swap safety.** `swap --record` needs the newest record line of each profile to
   pass all six proofs. The line must also have been made on the bodies of
   `P` and `P--script` in force now (sha256 in the line). Just before its
   import, `swap` compares the plans again on the revision it read and
@@ -310,7 +514,21 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
 - Each normalized value is kept, so compare lists it as an allowed
   difference.
 
-## One batch, step by step
+## One batch on model tests, step by step
+
+Up to 8 profiles in a call, all one-node.
+
+```sh
+twin make --profiles $P --build $B > make-dry.json            # look at it
+twin make --profiles $P --build $B --apply > make.json
+twin test alpha --file tests.jsonl --apply                    # one profile per model file and platform; must exit 0
+twin swap --profiles $P --model-test tests.jsonl              # dry run: every check, every profile
+twin swap --profiles $P --model-test tests.jsonl --apply
+twin plan --profiles $P                                       # the drift check
+twin unswap --profiles $p --apply                             # the way back
+```
+
+## One batch on the six proofs, step by step
 
 Up to 8 profiles. The fleet must be idle on their nodes for the loads.
 `load` and `--load` refuse when anything is queued, or loaded on the nodes
@@ -399,6 +617,13 @@ twin unswap --profiles $p --apply
 - a compare answer whose verdict the captures do not give;
 - more than 8 profiles;
 - a route off the list.
+
+`modeltest_test.go` and `launch_test.go` cover the model test: every way a
+test fails, is refused or stops counting, the checks of an untested
+profile, and Go's rendered command line against the scheduler's host
+launch through the agent's launch code. `cleanup_test.go` and
+`interrupt_unix_test.go` cover every way out of a test after its load
+request, and `platform_test.go` the platform.
 
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh and bash (with the system's awk),

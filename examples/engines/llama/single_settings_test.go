@@ -174,8 +174,8 @@ func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 			}
 		}
 	}
-	if keys != 9 || refused < 5*3+2 {
-		t.Fatalf("%d keys, %d values tried, %d refused: want the 9 keys of CL, the 3 negative values of each of its 5 ints and fill_reserve_kib_per_token's 2 above 1024 refused", keys, n, refused)
+	if keys != 10 || refused < 6*3+2 {
+		t.Fatalf("%d keys, %d values tried, %d refused: want the 10 keys of CL, the 3 negative values of each of its 6 ints and fill_reserve_kib_per_token's 2 above 1024 refused", keys, n, refused)
 	}
 }
 

@@ -185,6 +185,8 @@ func placements() []llamacases.Placement {
 
 func toStar(v any) starlark.Value {
 	switch x := v.(type) {
+	case starlark.Value:
+		return x // already a script value (a fleet.place answer)
 	case nil:
 		return starlark.None
 	case bool:

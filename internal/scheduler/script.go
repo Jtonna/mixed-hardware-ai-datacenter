@@ -154,7 +154,11 @@ type scriptRun struct {
 	err     error
 	at      time.Time // when the result came
 	took    time.Duration
-	reads   measureReads // the measurements the run read (measure.go)
+	// place is the fleet.place facts and calls of the run that made plan
+	// (scriptRefit); pending is the running one's, written off the loop
+	// until its result comes.
+	place, pending *placeInput
+	reads          measureReads // the measurements the run read (measure.go)
 	// stale: a measurement the plan read has changed since (measure.go
 	// staleScriptPlan). A stale plan is never used: not to place, not to
 	// start on a claim; the entry waits for the new run.
@@ -209,6 +213,7 @@ type (
 		src     string
 		req     script.Request
 		nodes   []script.NodeFacts
+		place   *placeInput // scriptplace.go
 		// measures are the rows fleet.measured() reads (measure.go)
 		measures measureSnap
 	}
@@ -752,8 +757,9 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		e.script = r
 	}
 	r.gen, r.running = c.next(), true
+	r.pending = c.scriptPlaceInput(e.prof, e.clock, c.scriptNodes())
 	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes(),
-		measures: c.measureSnapshot()})
+		measures: c.measureSnapshot(), place: r.pending})
 	c.changed = true
 	return r, have
 }
@@ -766,6 +772,7 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 	}
 	r := e.script
 	r.running, r.at, r.took, r.reads, r.stale = false, c.now, ev.took, ev.reads, false
+	r.place, r.pending = r.pending, nil
 	r.notNowWhy, r.notNowNode, r.leftNode = "", "", ""
 	c.checkMeasureReads(e) // measure.go: a row it read changed meanwhile
 	if ev.err != nil {
@@ -868,7 +875,7 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		}
 	}()
 	if r.err != nil {
-		if c.scriptNotNow(e, r) || c.scriptLeftWait(e, r) {
+		if c.scriptWait(e, r) || c.scriptNotNow(e, r) || c.scriptLeftWait(e, r) {
 			return
 		}
 		c.refuseScript(e, scriptErr(p, r.err), r)
@@ -901,6 +908,11 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 	v := c.scriptVerdict(chk, e.clock)
 	switch {
 	case v.start:
+		if why := c.scriptRefit(r, chk); why != "" {
+			c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
+			c.scriptTimeout(e, why)
+			return
+		}
 		c.deleteEntry(e)
 		c.startScript(e, *r.plan, chk)
 	case v.wait != "" && len(v.held) > 0:
@@ -986,6 +998,11 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 			c.dropClaim(e)
 			return false
 		}
+	}
+	if why := c.scriptRefit(r, chk); why != "" {
+		c.log.Info("claimed nodes no longer hold the placement the script asked for; claim dropped", "profile", e.prof.Name, "why", why)
+		c.dropClaim(e)
+		return false
 	}
 	c.dropClaim(e)
 	c.deleteEntry(e)
@@ -1501,7 +1518,9 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 	}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
-		if act, why, ok := c.planNotNow(p, runErr); ok {
+		if why, ok := scriptWaits(runErr); ok {
+			r.Action, r.Reason = PlanQueue, why // fleet.wait(msg): scriptwait.go
+		} else if act, why, ok := c.planNotNow(p, runErr); ok {
 			r.Action, r.Reason = act, why // a wait or a node's refusal, never "the script failed"
 		}
 		r.Script = &ScriptView{Error: scriptErrorView(runErr), RunMS: took.Milliseconds(), Engines: maps.Clone(p.Engines)}
@@ -1578,12 +1597,13 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (PlanReport, error) {
 	type facts struct {
 		nodes    []script.NodeFacts
+		place    *placeInput
 		measures measureSnap
 		inst     bool
 		req      script.Request
 	}
 	f, err := askRead(s, ctx, "script facts of "+p.Name, func(c *schedCore) facts {
-		return facts{nodes: c.scriptHostNodes(), measures: c.measureSnapshot(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
+		return facts{nodes: c.scriptHostNodes(), place: c.scriptPlaceInput(p, 0, c.scriptNodes()), measures: c.measureSnapshot(), inst: c.insts[p.Name] != nil, req: scriptRequestOf(p, c.cfg)}
 	})
 	if err != nil {
 		return PlanReport{}, err
@@ -1593,7 +1613,7 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	var took time.Duration
 	if !f.inst {
 		t0 := time.Now()
-		pl, _, err := s.runScript(ctx, p.Script, f.req, f.nodes, f.measures)
+		pl, _, err := s.runScript(ctx, p.Script, f.req, f.nodes, f.measures, f.place)
 		took = time.Since(t0)
 		if err != nil {
 			runErr = err
@@ -1607,18 +1627,18 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 	return askRead(s, ctx, "script plan of "+p.Name, func(c *schedCore) PlanReport { return c.scriptDryPlan(p, plan, runErr, took) })
 }
 
-// runScript runs a profile script against nodes and the measurements ms
-// (off the loop); it returns the measurements the script read. A plan's
-// run, which never starts probe helpers.
-func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap) (script.Plan, measureReads, error) {
-	return s.runScriptAs(ctx, src, req, nodes, ms, false)
+// runScript runs a profile script against nodes, the measurements ms and
+// the fleet.place facts place (off the loop); it returns the measurements
+// the script read. A plan's run, which never starts probe helpers.
+func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput) (script.Plan, measureReads, error) {
+	return s.runScriptAs(ctx, src, req, nodes, ms, place, false)
 }
 
 // runScriptAs is runScript; mayStart: a request's run, which may start probe
 // helpers (probehelpers.go).
-func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, mayStart bool) (script.Plan, measureReads, error) {
+func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput, mayStart bool) (script.Plan, measureReads, error) {
 	reads := &readLog{}
-	h := runHost{nodes: nodes, shared: s.scriptHost, s: s, mayStart: mayStart, profile: req.Profile, measures: ms, reads: reads}
+	h := runHost{nodes: nodes, shared: s.scriptHost, place: place, s: s, mayStart: mayStart, profile: req.Profile, measures: ms, reads: reads}
 	pl, err := script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
 	return pl, reads.take(), err
 }
@@ -1651,7 +1671,7 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, true)
+		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, ef.place, true)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}

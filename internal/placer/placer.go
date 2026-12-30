@@ -1,6 +1,7 @@
 package placer
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -306,11 +307,17 @@ type PlanResult struct {
 // a bound that prunes branches which cannot reach the need, at most
 // C(n, max_pool) subsets (12 870 for n = 16, max_pool = 8), done once.
 func Place(req Request, free []Candidate) (core.Placement, error) {
+	return PlaceContext(context.Background(), req, free)
+}
+
+// PlaceContext is Place with a search that ends when ctx does (the pool
+// search is C(n, k)): it then returns an error wrapping ctx's.
+func PlaceContext(ctx context.Context, req Request, free []Candidate) (core.Placement, error) {
 	nodes, err := prepare(req, free, nil)
 	if err != nil {
 		return core.Placement{}, err
 	}
-	chosen, err := choose(req, nodes, nil)
+	chosen, err := choose(ctx, req, nodes, nil)
 	if err != nil {
 		return core.Placement{}, err
 	}
@@ -339,11 +346,17 @@ func Place(req Request, free []Candidate) (core.Placement, error) {
 //
 // Forced: exactly the forced nodes; victims are their holders.
 func Plan(req Request, free []Candidate, evictable []Evictable) (PlanResult, error) {
+	return PlanContext(context.Background(), req, free, evictable)
+}
+
+// PlanContext is Plan with a search that ends when ctx does, as
+// PlaceContext.
+func PlanContext(ctx context.Context, req Request, free []Candidate, evictable []Evictable) (PlanResult, error) {
 	nodes, err := prepare(req, free, evictable)
 	if err != nil {
 		return PlanResult{}, err
 	}
-	chosen, err := choose(req, nodes, evictable)
+	chosen, err := choose(ctx, req, nodes, evictable)
 	if err != nil {
 		return PlanResult{}, err
 	}
@@ -668,7 +681,7 @@ func prepare(req Request, free []Candidate, ev []Evictable) ([]cand, error) {
 	return out, nil
 }
 
-func choose(req Request, nodes []cand, ev []Evictable) ([]cand, error) {
+func choose(ctx context.Context, req Request, nodes []cand, ev []Evictable) ([]cand, error) {
 	if len(req.Force) > 0 {
 		return chooseForced(req, nodes)
 	}
@@ -679,7 +692,7 @@ func choose(req Request, nodes []cand, ev []Evictable) ([]cand, error) {
 		}
 	}
 	sort.Ints(levels)
-	s := searcher{req: req, ev: ev}
+	s := searcher{req: req, ev: ev, ctx: ctx, stop: new(searchStop)}
 	for _, t := range levels {
 		var level []cand
 		for _, c := range nodes {
@@ -693,7 +706,11 @@ func choose(req Request, nodes []cand, ev []Evictable) ([]cand, error) {
 			}
 		}
 		for k := max(2, req.MinNodes); k <= req.Limit() && k <= len(level); k++ {
-			if best := s.bestPool(level, k); best != nil {
+			best := s.bestPool(level, k)
+			if s.stop.err != nil {
+				return nil, fmt.Errorf("placer: the search was stopped at %d of %d nodes: %w", k, len(level), s.stop.err)
+			}
+			if best != nil {
 				return best, nil
 			}
 		}
@@ -785,6 +802,32 @@ func cmpDur(a, b time.Duration) int {
 type searcher struct {
 	req Request
 	ev  []Evictable
+	// ctx ends the pool search (stop.err is then ctx's error); nil: never.
+	ctx  context.Context
+	stop *searchStop
+}
+
+// searchStop counts the pool search's steps, so ctx is asked only every
+// stopEvery of them, and holds why the search stopped.
+type searchStop struct {
+	steps int
+	err   error
+}
+
+const stopEvery = 1024
+
+// stopped reports whether the search must end now.
+func (s searcher) stopped() bool {
+	if s.stop == nil || s.ctx == nil {
+		return false
+	}
+	if s.stop.err != nil {
+		return true
+	}
+	if s.stop.steps++; s.stop.steps%stopEvery == 0 {
+		s.stop.err = s.ctx.Err()
+	}
+	return s.stop.err != nil
 }
 
 func (s searcher) victims(set []cand) victimKey {
@@ -942,6 +985,9 @@ func (s searcher) bestPool(level []cand, k int) []cand {
 	budgets := make([]int, 0, k)
 	var walk func(start int)
 	walk = func(start int) {
+		if s.stopped() {
+			return
+		}
 		if len(chosen) == k {
 			if !fitsSet(s.req, candidatesOf(chosen)) {
 				return

@@ -50,6 +50,16 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            of the programs it would launch: its pin, else B (the build about
            to become active), else the active one; exit 1 names each twin
            to make again (the pre-check before a llama build change)
+  figures  P [--build B] [--wait D] [--apply]
+           measure P's memory figures with build B's own tools (P's pin when
+           left out) and print them beside those P has. P is a kind script
+           profile of single.star, group-split.star or split.star; it needs
+           no kind: llama original. Even without --apply this writes two
+           configuration revisions (a temporary profile P--figures comes and
+           goes; it never loads a model), starts rpc-server on free nodes
+           for the measurement, evicting nothing, and leaves one refused
+           load in the history. --apply also writes the figures and the pin
+           to P, in one revision
   capture  --profile P --out F [--load --apply]
            write P's launched command (from GET /api/status) to F
   capture  --profile P --out F --from-node-file N1 [--from-node-file N2 ...]
@@ -150,8 +160,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	fs.SetOutput(stderr)
 	var cm common
 	cm.add(fs)
-	testP := "" // test takes its profile as an argument, before the flags
-	if cmd == "test" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	testP := "" // test and figures take their profile as an argument, before the flags
+	if (cmd == "test" || cmd == "figures") && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		testP, rest = rest[0], rest[1:]
 	}
 	var (
@@ -482,6 +492,35 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return exitDiffers
 		}
 		fmt.Fprintf(stderr, "twin test: %s passed on %v (platform %s), appended to %s; read the answer: %q\n", mt.Twin, mt.Nodes, mt.Platform, file, mt.Answer.Content)
+		return exitOK
+	case "figures":
+		if testP == "" || profileF != "" || profilesF != "" {
+			return usageErr(stderr, cmd, errors.New("want: twin figures <profile> [--build B] [--apply]"))
+		}
+		// an interrupt ends the wait; the temporary profile is still removed
+		fctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		context.AfterFunc(fctx, stop)
+		res, err := MeasureFigures(fctx, c, ld, testP, build, cm.apply)
+		if err != nil {
+			return fail(stderr, cmd, err)
+		}
+		emit(stdout, res)
+		for _, x := range res.Options {
+			fmt.Fprintf(stderr, "  %-20s %v -> %v\n", x.Option, orNone(x.Old), orNone(x.New))
+		}
+		fmt.Fprintf(stderr, "  the host process takes %d MiB of its machine's memory beside the device (projected); the profile states %d MiB of host RAM\n", res.HostProcessMiB, res.HostRAMMiB)
+		for _, x := range res.Notes {
+			fmt.Fprintf(stderr, "  note: %s\n", x)
+		}
+		switch {
+		case res.Applied:
+			fmt.Fprintf(stderr, "twin figures: %s: %d option(s) changed, measured on llama build %s, revision %d\n", testP, res.Changed, short(res.Build), res.Revision)
+		case cm.apply:
+			fmt.Fprintf(stderr, "twin figures: %s has these figures and this pin already\n", testP)
+		default:
+			fmt.Fprintf(stderr, "twin figures: %s: %d option(s) would change (--apply to write them)\n", testP, res.Changed)
+		}
 		return exitOK
 	case "load":
 		if profileF == "" || marker == "" {

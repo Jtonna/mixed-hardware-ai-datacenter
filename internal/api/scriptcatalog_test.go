@@ -176,6 +176,17 @@ func TestModelCatalogScriptProfile(t *testing.T) {
 		t.Errorf("instances: %v and %v", n, m)
 	}
 	count := func(m map[string]any) int { return jmap(m["loads"])["count"].(int) }
+	// the need counts once, for the first file; both show it at the profile
+	if fit := jmap(u["fit"]); fit["need_mib"] != nil {
+		t.Errorf("the second file has a need of its own: %v", fit)
+	}
+	if p := u["profiles"].([]map[string]any)[0]; p["id"] != "s" || p["needs_mib"] != 7000.0 {
+		t.Errorf("the profile under its second file: %v", p)
+	}
+	in.ScriptFiles["s"], in.Events = []string{"unused-3b-Q4_K_M.gguf", "gemma.gguf"}, nil // no load measured it
+	if fit := jmap(BuildModelCatalog(in, "unused-3b-Q4_K_M.gguf")[0]["fit"]); fit["need_mib"] != 7000.0 {
+		t.Errorf("the first file's need: %v", fit)
+	}
 	if count(g) != count(before)+1 || count(u) != 0 {
 		t.Errorf("loads: gemma %d (before %d), unused %d", count(g), count(before), count(u))
 	}

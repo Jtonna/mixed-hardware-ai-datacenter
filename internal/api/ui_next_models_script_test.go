@@ -56,3 +56,36 @@ func TestUINextModelsScriptProfiles(t *testing.T) {
 			"page": []string{"1 profile", "alpha"}, "pageNone": []string{"[data-kind=script]"}, "fetchedCount": map[string]int{`^GET /api/config( |$)`: 1}},
 	}})
 }
+
+// A script profile of several files is in the entry of each. It is named after
+// the largest, wherever that one is in the list (after the first by name when
+// they are equally large), and its need counts for that file only.
+func TestUINextScriptProfileOfTwoFiles(t *testing.T) {
+	now := time.Now()
+	row := func(id int, profile string) map[string]any {
+		at := now.Add(-time.Duration(id) * time.Minute).UnixMilli()
+		return map[string]any{"id": id, "kind": "v1", "profile": profile, "status": "done", "caller": "anonymous", "nodes": []any{},
+			"queued_at": at, "started_at": at, "duration_ms": 3900, "tokens_in": 32, "tokens_out": 160}
+	}
+	entry := func(file, short string, size int, profiles ...string) map[string]any {
+		ps := []any{}
+		for _, id := range profiles {
+			ps = append(ps, map[string]any{"id": id, "stage": "production", "shown_name": id, "needs_mib": 5120, "needs_basis": "estimated"})
+		}
+		return map[string]any{"key": file, "kind": "llama", "exists": true, "file": file, "name": short, "short_name": short, "size_bytes": size,
+			"state": "not_loaded", "profile_count": len(ps), "profiles": ps}
+	}
+	fetch := ovFetch(now, []any{row(41, "first-big"), row(42, "last-big"), row(43, "same-size")}, true)
+	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{
+		entry("a-big.gguf", "a-big", 9000000000, "first-big"), entry("b-small.gguf", "b-small", 1000000000, "first-big", "last-big"),
+		entry("c-big.gguf", "c-big", 9000000000, "last-big"), entry("e-same.gguf", "e-same", 2000000000, "same-size"), entry("d-same.gguf", "d-same", 2000000000, "same-size"),
+	}}
+	st := ovStatus(now)
+	needs := func(file string) string { return "div.mr[data-model=" + file + "] span.mdl-needs" }
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "requests: a profile of two files is named after the largest", "route": "#/requests", "status": st, "width": 1536,
+			"expect": []string{"first-big · a-big", "last-big · c-big", "same-size · d-same"}, "absent": []string{"b-small", "e-same"}},
+		map[string]any{"name": "models: the need is the largest file's", "route": "#/models", "status": st, "width": 1536,
+			"text": map[string]any{needs("a-big.gguf"): "~5.0 GB", needs("b-small.gguf"): "–", needs("c-big.gguf"): "~5.0 GB", needs("d-same.gguf"): "~5.0 GB", needs("e-same.gguf"): "–"}},
+	}})
+}

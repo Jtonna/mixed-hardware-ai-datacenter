@@ -431,7 +431,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 	}
 	profileModel := map[string]string{} // profile id -> catalog key
 	// A script profile may use more files. It and its instances are listed
-	// under each; its history, needs and benchmarks count for the first only.
+	// under each; its history, need and benchmarks count for the first only.
 	profileAlso := map[string][]string{}
 	profileCtx := map[string]int{}
 	for _, p := range in.Profiles {
@@ -931,7 +931,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 				pe["needs_mib"], pe["needs_basis"], pe["needs_measured"] = p["needs_mib"], p["needs_basis"], jbool(p["needs_measured"])
 				pe["needs_written"] = jbool(p["needs_written"])
 				// the model's own need is that of its lightest configuration
-				if need == 0 || n < need {
+				if profileModel[jstr(p["id"])] == key && (need == 0 || n < need) {
 					need, needBasis, needMeasured = n, jstr(p["needs_basis"]), jbool(p["needs_measured"])
 				}
 			}

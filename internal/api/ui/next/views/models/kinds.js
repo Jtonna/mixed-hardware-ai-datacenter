@@ -13,14 +13,17 @@ import { plural, num } from '../../core/format.js';
 import { profileStage } from '../../core/ui.js';
 import { state } from '../../core/store.js';
 import { loadConfig } from '../../core/configdata.js';
+import { catalog } from '../../core/catalog.js';
 
 // ---- which profiles are scripts ----
 // The catalog does not carry a profile's kind; the configuration does.
 // needKinds(onRead) reads it (GET /api/config) once per configuration
-// revision and calls onRead when the answer is in. Until then, or when it
-// cannot be read (tried again after 30 s), no profile counts as a script.
-let kinds = {}, kindsRev = null, failedAt = 0;
+// revision and calls the last onRead when the answer is in. Until then, or
+// when it cannot be read (tried again after 30 s), the previous answer stays in
+// use; before the first one no profile counts as a script.
+let kinds = {}, kindsRev = null, failedAt = 0, whenRead = null;
 export function needKinds(onRead) {
+  whenRead = onRead; // the open page's, also while a read is under way
   const rev = state.configRevision || (state.status && state.status.config_revision) || 0;
   if (kindsRev === rev || Date.now() - failedAt < 30000) return;
   kindsRev = rev;
@@ -28,7 +31,7 @@ export function needKinds(onRead) {
     if (kindsRev !== rev) return; // a newer read is on its way
     kinds = {};
     for (const [id, p] of Object.entries((cfg && cfg.profiles) || {})) if (p && p.kind) kinds[id] = p.kind;
-    onRead();
+    whenRead();
   }, () => { if (kindsRev === rev) { kindsRev = null; failedAt = Date.now(); } });
 }
 // isScript(profile) -> true for a kind: script profile
@@ -64,9 +67,11 @@ export const needBasis = p => (p.needs_written ? 'set by hand' : p.needs_measure
 // prodNeeds(m) -> null when no production profile has a need, else
 // {lo, hi, basis}: the production profiles with the smallest and largest
 // need (the same one when there is one), and "measured", "estimated" or
-// "mixed" over the two ends
+// "mixed" over the two ends. A script profile of several files counts for its
+// main one only (core/catalog.js byProfile), as in the server's fit.
+const isMainOf = (m, p) => { const e = catalog.byProfile[p.id]; return !e || e.key === m.key; };
 export function prodNeeds(m) {
-  const ps = splitProfiles(m && m.profiles).prod.filter(p => p.needs_mib > 0).sort((a, b) => a.needs_mib - b.needs_mib);
+  const ps = splitProfiles(m && m.profiles).prod.filter(p => p.needs_mib > 0 && isMainOf(m, p)).sort((a, b) => a.needs_mib - b.needs_mib);
   if (!ps.length) return null;
   const lo = ps[0], hi = ps[ps.length - 1];
   const a = needBasis(lo), b = needBasis(hi);

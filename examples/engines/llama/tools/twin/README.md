@@ -104,14 +104,14 @@ Its options come from `P` and from P's Go plan:
 | buffers_mib, buffers_device_mib (single) | the Go plan row's buffers in force: `projected_model_mib + projected_context_mib + projected_compute_mib`, which are the logged figures once a load's log disagreed with the projection (`memory.projection.self_check: failed`); buffers_device_mib is the device figure a logged one replaces (`projected_self_mib`, else the buffers, less `projected_output_mib`; the logged buffers themselves when marked). Left out, with a note, when the row is not projected; then `swap` refuses the twin. A draft model (`-md`) is refused: its buffers are not in the rows |
 | ckpt_family, ckpt_cell_mib, ckpt_unknown (single) | the Go plan's `host_memory` (family, cell_mib, size_unknown), always, whatever `count_host_memory` says now: the twin reads that setting when it plans. A size the scheduler read from a log this run is written as unknown (Go forgets it at a restart; the twin learns it from its own loads) |
 | node_1 ... node_N (split) | force_nodes, in order, the host first |
-| weight_1 ... weight_N (split) | tensor_split, in the same order; make checks the Go plan's shares against them |
+| weight_1 ... weight_N (split) | tensor_split, in the same order |
 | device_mib_1 ... device_mib_N (split) | the Go plan's `will_take_mib` per node |
 | n_layer (split) | `--n-layer P=<GGUF block_count>`; 0 when the host's share is above one half (any layer count gives the same device order then) |
 | host_from_group (group) | true when the Go plan's host is of the workers' kind: a shared-memory node of their platform |
 | host (group) | otherwise: the Go plan's host, by its node id |
 | group_platform, group_shared_memory (group) | the platform of the Go plan's workers (`GET /api/nodes`), and whether their device memory is system RAM |
-| workers (group) | the Go plan's nodes less the host; 0 when it uses one |
-| weight_1 ... weight_N (group) | the smallest whole numbers whose shares are exactly the Go plan's, the host first |
+| workers (group) | the Go plan's nodes (its memory rows) less the host; 0 when it uses one |
+| weight_1 ... weight_N (group) | forced nodes: tensor_split, the host's weight moved to the front with its node. Automatic: the split of the projection run the Go plan names (below) |
 | device_mib_1 ... device_mib_N (group) | the Go plan's `will_take_mib` of each part |
 | n_layer (group) | as for a split |
 | ready_timeout_s | load_timeout, or `--ready-timeout P=<s>` (see below) |
@@ -131,6 +131,17 @@ nodes, each part's share and need, and the kind of host. It does not copy
 which nodes. At each load the script picks free nodes of the platform for
 the parts, for the host's too when the Go plan's host is of the same kind;
 a host with its own GPU stays the named one.
+- The nodes, their order and their needs come from the plan's memory rows,
+  the host first. The plan's `placement` is the placer's answer from before
+  the host is chosen: the host may stand anywhere in it or be missing, and
+  it may hold more nodes than the load uses.
+- The plan of a `kind: llama` profile does not say how the layers are
+  split. For an automatic placement the plan names the projection run its
+  needs come from (`memory.projection.measured_at`), and `GET /api/needs`
+  lists that run with its command line: its `--tensor-split` is the split
+  the load will use. The run must be of the plan's model and context and
+  have the plan's figures, device by device. Its node names are not
+  compared: a run is kept by device kind and may be of other nodes.
 - `twin plan` compares part by part: the worker count, and for each part
   its platform, shared memory, share and need. The host is compared by
   name when the twin names it, by kind otherwise. The ids of the group's
@@ -155,8 +166,9 @@ it the way Go does:
   owner decides on a smaller shape;
 - for a group twin: workers of more than one kind in an automatic
   placement, a node whose platform or device `GET /api/nodes` does not
-  give, a host whose agent cannot host (`host_launch`), and shares that no
-  whole numbers give;
+  give, a host whose agent cannot host (`host_launch`), a forced split
+  without one `tensor_split` weight per node, and an automatic placement
+  whose projection run is not listed or is not the plan's;
 - a split over workers of different platforms with an empty host word: Go
   chooses the host at load time among the forced nodes (`hostauto.go`
   chooseHostAs). That choice needs figures no script can see yet:
@@ -172,7 +184,6 @@ it the way Go does:
 - a generated profile;
 - a Go plan that is not `start`, that evicts, or that is not hosted on the
   first of its nodes (for forced nodes: all of them, in order);
-- a Go plan whose shares are not the tensor_split weights;
 - a Go plan ctx that differs from the profile's (a trained-context cap);
 - host memory counted by Go (`count_host_memory`), but for a group twin
   hosted on a shared-memory node, where the term is in the host's need, and
@@ -281,8 +292,9 @@ is the step a shape still needs before the tool can twin it.
 | forced split, no node can host now (the scheduler's machine hosts) | 1 | (refused) | a named host in the profile |
 | `host: server`, forced nodes (a tensor_split when two or more) | 8 | (refused) | a named host in the profile |
 | `host: server`, no forced nodes | 1 | (refused) | a named host in the profile |
-| automatic placement, a node hosts | 36 | group-split.star, or single.star on a node with its own GPU | nothing: today, up to 5 nodes |
-| automatic placement, no node can host (the scheduler's machine hosts) | 5 | (refused) | a named host in the profile |
+| automatic placement, a node hosts | 34 | group-split.star, or single.star on a node with its own GPU | nothing: today, up to 5 nodes |
+| automatic placement, no node has room to host | 4 | (refused) | a named host in the profile |
+| automatic placement, queued for a projection of its hosted layout | 3 | (refused until it starts) | a plan that starts |
 | forces a node that is offline | 11 | (refused) | cannot be proven while the node is offline |
 
 Three of the `host: server` profiles with forced nodes were queued at the
@@ -445,7 +457,7 @@ The proof has six parts, and the record keeps one line per profile:
 
 | Proof | How | Source |
 |---|---|---|
-| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role, share, host, need per node, the twin's roles on Go's nodes only, pinned build | tool |
+| plan | `twin plan`: both plans start now with no victims, Go's has memory rows; nodes in order, role (Go's from its host_node), share (Go's from tensor_split), host, need per node, the twin's roles on Go's nodes only, pinned build | tool |
 | argv | node captures of each (below), then `twin compare`: every role byte-identical except the port, the key-file path and the program's folder | tool |
 | env | the same node captures: every role's environment | tool |
 | programs | the same node captures: sha256 of every role's program and of each library it maps | tool |

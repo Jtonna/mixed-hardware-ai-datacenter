@@ -12,8 +12,8 @@ import (
 // it was started for, and every event of the instance carries its key.
 
 func TestTrace_LoadNamesItsCauseAndCarriesTheInstanceKey(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	w1 := &waiter{profile: "m", reply: make(chan answer, 2), reqID: 1796918533000001}
 	w2 := &waiter{profile: "m", reply: make(chan answer, 2), reqID: 1796918533000002}
 	h.step(evAcquire{w: w1})
@@ -48,8 +48,8 @@ func TestTrace_LoadNamesItsCauseAndCarriesTheInstanceKey(t *testing.T) {
 }
 
 func TestTrace_LoadWithoutRequestHasNoCause(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.request("m")
 	h.advance(1)
 	h.healthy("m")
@@ -73,8 +73,8 @@ func TestTrace_RequestIDOnContext(t *testing.T) {
 // profile's current instance (a projection, a refusal); only keyLast keys
 // one, for an event about that instance.
 func TestTrace_SessionlessEventIsKeylessUnlessKeyed(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.request("m")
 	in := h.c.insts["m"]
 	if in == nil {

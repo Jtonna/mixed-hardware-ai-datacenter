@@ -56,7 +56,7 @@ func TestNodeFigures_ScriptWaitsForTheFirstReport(t *testing.T) {
 func TestNodeFigures_LlamaAndScriptSideBySide(t *testing.T) {
 	h, sv := scriptHarness(t)
 	h.scripted("s", pinnedScript)
-	h.llama("m", 2000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+	h.placed("m", 2000, onNodes("d"))
 	registeredNoReport(h, sv)
 	ws := h.request("s")
 	wm := h.request("m")
@@ -121,7 +121,7 @@ func TestNodeFigures_QueueTimeoutEndOfTheWait(t *testing.T) {
 	h, sv := scriptHarness(t)
 	h.cfg.Defaults.QueueTimeout = 30 * time.Second
 	h.scripted("s", pinnedScript)
-	h.llama("m", 2000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+	h.placed("m", 2000, onNodes("d"))
 	registeredNoReport(h, sv)
 	ws := h.request("s")
 	wm := h.request("m")

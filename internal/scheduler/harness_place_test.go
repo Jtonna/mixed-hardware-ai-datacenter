@@ -165,14 +165,21 @@ func (h *harness) launchesEnded() {
 // script profile's script runs on the facts of now.
 func (h *harness) plan(name string) PlanReport {
 	h.t.Helper()
-	p := h.cfg.Profiles[name]
+	p := h.c.cfg.Profiles[name]
 	if !isScript(p) {
 		return h.c.dryPlan(name)
 	}
-	if h.c.insts[name] != nil {
+	return h.planOf(p)
+}
+
+// planOf is the plan report of script profile p, which need not be one of
+// the configuration (a copy with other options, say).
+func (h *harness) planOf(p *core.Profile) PlanReport {
+	h.t.Helper()
+	if h.c.insts[p.Name] != nil {
 		return h.c.scriptDryPlan(p, nil, nil, 0)
 	}
-	plan, err := script.Run(context.Background(), p.Script, scriptRequestOf(p, h.cfg),
+	plan, err := script.Run(context.Background(), p.Script, scriptRequestOf(p, h.c.cfg),
 		runHost{nodes: h.c.scriptHostNodes(), shared: testScriptHost, measures: h.c.measureSnapshot(), reads: &readLog{},
 			place: h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())}, script.Limits{})
 	if err != nil {
@@ -225,4 +232,14 @@ func (v awayView) KnownAbsent() []KnownAbsentNode { return v.absent }
 // knownAbsent sets those machines.
 func (h *harness) knownAbsent(ns ...KnownAbsentNode) {
 	h.c.view = awayView{fleetView: fleetView{h.view}, absent: ns}
+}
+
+// commandP is a command profile for the scheduler's own machine.
+func commandP(name string, needs int) *core.Profile {
+	return &core.Profile{Name: name, Kind: core.KindCommand, Cmd: "serve --port ${PORT}", CheckEndpoint: "/ready", NeedsMiB: needs}
+}
+
+// reserveOn makes the reservation gate decide, with these margins.
+func reserveOn(c *config.Config, marginMiB int) {
+	c.Defaults.PlacementUsesReserved, c.Defaults.MarginMeasuredMiB = true, marginMiB
 }

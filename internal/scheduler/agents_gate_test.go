@@ -50,7 +50,7 @@ func TestAgents_UnplacedNodeTakesNoLoadAndTheRequestWaits(t *testing.T) {
 // pool: never eligible and not counted in capacity.
 func TestAgents_NoTierMatchNodeIsListedAndOutOfThePool(t *testing.T) {
 	h := agentsHarness(t)
-	h.llama("big", 9000, func(p *core.Profile) { p.TTL = ptrDur(0) }) // fits on a (15000) only
+	h.placed("big", 9000, func(p *core.Profile) { p.TTL = ptrDur(0) }) // fits on a (15000) only
 	h.view.setUnplaced("a", UnplacedNoTierMatch)
 	h.viewChanged()
 	s := h.nodeStatus("a")

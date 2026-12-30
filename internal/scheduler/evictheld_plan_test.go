@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // plan() records why it evicts nothing for a queued load (evictheld.go):
@@ -25,9 +24,9 @@ type heldCase struct {
 
 // holdCase: busy is idle but in its hold; m waits for its node.
 func holdCase(t *testing.T) *harness {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(hostNode(7000))
+	h.command("busy", 5000)
+	h.command("m", 5000)
 	h.release(h.ready("busy"))
 	h.drain()
 	h.request("m")
@@ -38,9 +37,9 @@ func holdCase(t *testing.T) *harness {
 // busyCase: busy has a request in flight and m has waited less than
 // drain_after.
 func busyCase(t *testing.T) (*harness, *grant) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(hostNode(7000))
+	h.command("busy", 5000)
+	h.command("m", 5000)
 	g := h.ready("busy")
 	h.advance(time.Hour)
 	h.drain()
@@ -52,96 +51,45 @@ func busyCase(t *testing.T) (*harness, *grant) {
 // noneLoadedCase: nothing of ours is loaded; m waits because something
 // outside the scheduler uses the node's memory.
 func noneLoadedCase(t *testing.T) *harness {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 2000 })
+	h := fleetHarness(t).nodes(hostNode(7000))
+	h.command("m", 5000)
+	h.view.modify("host-1", func(n *core.Node) { n.FreeMiB = 2000 })
 	h.viewChanged()
 	h.request("m")
 	h.drain()
 	return h
 }
 
-// noPlanCase: v is idle and evictable on a, busy holds b; m needs both
-// nodes, so stopping v alone does not make room.
+// noPlanCase: v is idle and evictable, but something outside the scheduler
+// uses memory too, so stopping v does not make room.
 func noPlanCase(t *testing.T) *harness {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("v", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("busy", 8000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-	h.llama("m", 20000)
+	h := fleetHarness(t).nodes(hostNode(7000))
+	h.command("v", 3000)
+	h.command("m", 5000)
 	h.release(h.ready("v"))
-	h.ready("busy")
+	h.view.modify("host-1", func(n *core.Node) { n.FreeMiB = 1000 })
+	h.viewChanged()
 	h.advance(time.Minute)
 	h.request("m")
 	h.drain()
 	return h
 }
 
-// tightCase: the tight-fit rule refuses evicting small (tightfit_test.go).
+// tightCase: the tight-fit rule refuses evicting small: with small's memory
+// counted as freed, mid would keep 165 MiB, below the margin of 300.
 func tightCase(t *testing.T) *harness {
-	h, _ := evictCase(t, 165)
-	h.request("mid")
-	h.drain()
-	return h
-}
-
-// forcedPairCase (never_fits_test.go, AB1 shape): x idle on b, small just
-// left a with the figure still showing it, two forced onto a and b with a
-// need of 2 x need. A small need passes the reservation gate and waits for
-// a's next figures; a large one is short on a even with x stopped.
-func forcedPairCase(need int) func(t *testing.T) *harness {
-	return func(t *testing.T) *harness {
-		h := newHarness(t).nodes(psNode("a", 2, 12643), psNode("b", 4, 12643))
-		liveTight(h)
-		h.llama("x", 4000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-		h.viewChanged()
-		h.release(h.ready("x"))
-		h.view.modify("b", func(n *core.Node) { n.FreeMiB = n.TotalMiB - 4500 })
-		h.advance(time.Minute)
-		unloadLagging(h, "fleet")
-		h.llama("two", 0, func(p *core.Profile) {
-			p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b"}, []int{1, 1}, time.Hour
-		})
-		h.needs["two"] = NeedInfo{Need: placer.Measured(2 * need), FileBytes: 20 << 30}
-		h.request("two")
-		h.drain()
-		return h
-	}
-}
-
-// staleCase (ts1_test.go): the eviction of v waits until the average free
-// figure of the other node counts again after a change there.
-func staleCase(t *testing.T) *harness {
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 2, 12400))
-	h.cfg.Defaults.PlacementUsesReserved = true
-	h.llama("v", 8000)
-	h.llama("m", 20000)
-	h.release(h.ready("v"))
+	n := hostNode(7000)
+	n.SharedMemory = true
+	h := fleetHarness(t).nodes(n)
+	reserveOn(h.cfg, 300)
+	h.command("small", 3000)
+	h.viewChanged()
+	h.release(h.ready("small"))
+	h.view.modify("host-1", func(n *core.Node) { n.FreeMiB -= 3000 })
+	h.viewChanged()
+	h.command("mid", 7000-200-165)
 	h.advance(time.Minute)
-	vn := h.nodesOf("v")[0]
-	other := core.NodeID("a")
-	if vn == other {
-		other = "b"
-	}
-	h.c.ns(other).heldChanged = h.c.now
-	h.view.modify(vn, func(n *core.Node) { n.FreeMiB -= 8000 })
-	h.view.modify(other, func(n *core.Node) { n.FreeAvgMiB, n.FreeAvgKnown = 800, true })
-	h.viewChanged()
-	h.request("m")
-	h.drain()
-	return h
-}
-
-// hostCase (hostbudget_test.go): gemma-c needs gemma-4-12b's console, but
-// with the busy qwen hosted on the same machine its conversation memory
-// would not fit there, and qwen cannot be unloaded.
-func hostCase(t *testing.T) *harness {
-	h := budgetFleet(t, 24000)
-	h.c.needs.(modelCkpts).by["gemma-c"] = gemmaCell
-	h.llama("gemma-c", 12000, func(p *core.Profile) { p.ForceNodes, p.Parallel = []string{"ps5-1"}, 2 })
-	h.viewChanged()
-	loadIdle(h, gemmaA, 24000)
-	h.ready(qwen)
-	h.request("gemma-c")
+	h.request("mid")
 	h.drain()
 	return h
 }
@@ -155,17 +103,9 @@ var heldCases = []heldCase{
 	{"none loaded", "m", "", heldNoEvictable,
 		[]string{"eviction held back: no loaded model to evict"}, noneLoadedCase},
 	{"no plan", "m", "v", heldNoPlan,
-		[]string{"eviction held back: it does not fit even with every evictable model unloaded (v): placer: need 20000 MiB"}, noPlanCase},
+		[]string{"eviction held back: it does not fit even with every evictable model unloaded (v): placer: need 5000 MiB"}, noPlanCase},
 	{"tight fit", "mid", "small", heldTightFit,
-		[]string{"eviction held back: evicting small (idle ", ") was refused by the tight-fit rule: memory reservation: no eviction for a tight fit on a node a victim's memory is counted as freed on: node a would keep 165 MiB spare after stopping small"}, tightCase},
-	{"reservation gate", "two", "x", heldGate,
-		[]string{"eviction held back: evicting x (idle 1m10s) was refused by the reservation gate: memory reservation: short by ", " MiB on a even without the margin"}, forcedPairCase(9000)},
-	{"just released", "two", "x", heldJustReleased,
-		[]string{"eviction held back: evicting x (idle 1m10s) waits for the next figures of a: something of ours just left there and the figure may still show it"}, forcedPairCase(3000)},
-	{"average stale", "m", "v", heldAverageStale,
-		[]string{"eviction held back: evicting v (idle 1m0s) waits until the average free figure of its zones counts again after a release (at most free_average_window, 30s)"}, staleCase},
-	{"host memory", "gemma-c", gemmaA, heldHostMemory,
-		[]string{"eviction held back: evicting " + gemmaA + " (idle 2m0s) would not leave room for its conversation memory on the machine that hosts it; ", "this model may hold up to 22,528 MiB of conversation memory there"}, hostCase},
+		[]string{"eviction held back: evicting small (idle ", ") was refused by the tight-fit rule: memory reservation: no eviction for a tight fit on a node a victim's memory is counted as freed on: node host-1 would keep 165 MiB spare after stopping small"}, tightCase},
 }
 
 func inOrder(s string, parts []string) bool {
@@ -183,7 +123,12 @@ func inOrder(s string, parts []string) bool {
 // nothing is claimed, the occupant is still loaded and ready, and the rule
 // and text are recorded and shown after today's wait reason.
 func TestEvictHeld_EveryPathKeepsItsDecisionAndRecordsItsRule(t *testing.T) {
-	for _, tc := range heldCases {
+	checkHeldCases(t, heldCases)
+}
+
+func checkHeldCases(t *testing.T, cases []heldCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := tc.setup(t)
 			e := h.c.entries[tc.profile]
@@ -231,7 +176,7 @@ func TestEvictHeld_EveryPathKeepsItsDecisionAndRecordsItsRule(t *testing.T) {
 func TestEvictHeld_HoldNamesTheIdleModel(t *testing.T) {
 	h := holdCase(t)
 	wr := h.waitReasonOf("m")
-	if !strings.HasPrefix(wr, "placer: need 8000 MiB") ||
+	if !strings.HasPrefix(wr, "placer: need 5000 MiB") ||
 		!strings.Contains(wr, "; eviction held back: no loaded model can be evicted for it now: busy is in its hold (ready 0s of 30s)") {
 		t.Fatalf("wait reason %q", wr)
 	}
@@ -275,12 +220,11 @@ func TestEvictHeld_BusyNamesDrainAfter(t *testing.T) {
 	h.release(g)
 }
 
-// The tight fit: today's text comes first ("forced nodes in use: a"), the
-// rule and victim after it; small stays loaded.
+// The tight fit: today's text comes first, the rule and victim after it; small stays loaded.
 func TestEvictHeld_TightFitNamesRuleAndVictim(t *testing.T) {
 	h := tightCase(t)
 	wr := h.waitReasonOf("mid")
-	if !strings.HasPrefix(wr, "forced nodes in use: a; eviction held back: evicting small (idle ") ||
+	if !strings.HasPrefix(wr, "placer: need 6635 MiB") ||
 		!strings.Contains(wr, "was refused by the tight-fit rule: memory reservation: no eviction for a tight fit") {
 		t.Fatalf("wait reason %q", wr)
 	}

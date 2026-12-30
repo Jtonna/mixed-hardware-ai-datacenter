@@ -66,7 +66,7 @@ func refreshOne(ctx context.Context, c *Client, ex *Export, settings map[string]
 	if err := projectedOn(plan, in.Build); err != nil {
 		return "", madeTwin{}, err
 	}
-	if in.Nodes, err = nodesFor(ctx, c, goP); err != nil {
+	if in.Nodes, in.Runs, err = groupFacts(ctx, c, goP, plan); err != nil {
 		return "", madeTwin{}, err
 	}
 	gen, notes, err := twinBody(name, goP, plan, settings, in)

@@ -1,7 +1,11 @@
 package scheduler
 
 import (
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
@@ -44,5 +48,74 @@ func TestGoPlanShape(t *testing.T) {
 				t.Errorf("the first memory row is %s, the host %s", r.Memory.Nodes[0].ID, r.HostNode)
 			}
 		})
+	}
+}
+
+// TestGoPlanNamesItsSplit holds how the twin tool learns an automatic
+// placement's split before a load (autoWeights): the plan names a projection
+// run by its time, GET /api/needs lists that run with its command line, and
+// the load then launches with that --tensor-split, the host's weight first.
+func TestGoPlanNamesItsSplit(t *testing.T) {
+	t.Run("host last", func(t *testing.T) { goPlanNamesItsSplit(t, 1) })
+	t.Run("host first (an older agent)", func(t *testing.T) { goPlanNamesItsSplit(t, 0) })
+}
+
+// goPlanNamesItsSplit: shift is how far a device's place in the command
+// line is behind its node's memory row, 1 with the host's device last.
+func goPlanNamesItsSplit(t *testing.T, shift int) {
+	h := autoHarness(t)
+	if shift == 1 {
+		h.c.view = deviceLastView{fakeView: h.view}
+	}
+	h.c.proj.rows = map[string]*projRow{}
+	h.c.needs = outputSizer{NeedProvider: h.c.needs, out: qwen4Output}
+	oracle := h.c.proj.oracle
+	h.c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow { // kept, as a pass's answer is
+		row := oracle(p, pl, in)
+		if row != nil {
+			row.Doc.Argv = in.stored
+			row.Doc.MeasuredAt = t0.Add(time.Duration(len(h.c.proj.rows)+1) * time.Second)
+			h.c.proj.rows[row.Key] = row
+		}
+		return row
+	}
+	h.viewChanged()
+	r := h.c.dryPlan("m")
+	if r.Memory == nil || r.Memory.Projection == nil || r.Memory.Projection.State != "used" {
+		t.Fatalf("the plan names no projection: %+v", r.Memory)
+	}
+	rows := r.Memory.Nodes
+	var runs []ProjectionRow
+	for _, p := range h.c.needsProjection().Projections {
+		if p.MeasuredAt.Equal(r.Memory.Projection.MeasuredAt) {
+			runs = append(runs, p)
+		}
+	}
+	if len(runs) != 1 || len(runs[0].Devices) != len(rows) {
+		t.Fatalf("%d runs of %v: %+v", len(runs), r.Memory.Projection.MeasuredAt, runs)
+	}
+	run := runs[0]
+	arg := func(flag string) []string { return strings.Split(run.Argv[slices.Index(run.Argv, flag)+1], ",") }
+	split := arg("--tensor-split")
+	want, total := make([]float64, len(rows)), 0.0
+	for j, d := range run.Devices {
+		k := (j + shift) % len(rows)
+		if n := rows[k]; d.ModelMiB != n.ProjectedModelMiB || d.ContextMiB != n.ProjectedContextMiB || d.ComputeMiB != n.ProjectedComputeMiB || d.Name != arg("--device")[j] {
+			t.Fatalf("device %d is %+v (--device %v), the plan's row %+v", j, d, arg("--device"), n)
+		}
+		w, err := strconv.ParseFloat(split[j], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[k], total = w, total+w
+	}
+	for i := range want {
+		want[i] /= total
+	}
+	h.request("m")
+	h.workersUpAll()
+	got := h.lastHost().TensorSplit // fractions, the host's first
+	if !slices.Equal(got, want) || got[0] == got[1] {
+		t.Fatalf("the load splits %v, the run the plan names %v (they must be equal, and uneven to show the order)", got, want)
 	}
 }

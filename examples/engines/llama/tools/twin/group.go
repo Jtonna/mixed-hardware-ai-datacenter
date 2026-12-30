@@ -62,13 +62,54 @@ func (c *Client) NodeFacts(ctx context.Context) (map[string]NodeFact, error) {
 	return out, nil
 }
 
-// nodesFor is NodeFacts for a profile that may get a group twin, nil for
-// one forced to a single node.
-func nodesFor(ctx context.Context, c *Client, p map[string]any) (map[string]NodeFact, error) {
-	if len(list(p["force_nodes"])) == 1 {
-		return nil, nil
+// ProjRun is one kept run of llama.cpp's memory projection (GET /api/needs,
+// projection.projections): the command line it ran with, and each device's
+// figures in the order of that line's --device.
+type ProjRun struct {
+	MeasuredAt string       `json:"measured_at"`
+	Argv       []string     `json:"argv"`
+	Devices    []ProjDevice `json:"devices"`
+	// SelfCheck is set when a load's log disagreed with the run: plans then
+	// show its figures instead of Devices'.
+	SelfCheck *struct {
+		Devices []ProjDevice `json:"devices"`
+	} `json:"self_check"`
+}
+
+// ProjDevice is one device of a ProjRun.
+type ProjDevice struct {
+	Model   int64 `json:"model_mib"`
+	Context int64 `json:"context_mib"`
+	Compute int64 `json:"compute_mib"`
+}
+
+// ProjRuns is GET /api/needs' projection runs.
+func (c *Client) ProjRuns(ctx context.Context) ([]ProjRun, error) {
+	var v struct {
+		Projection struct {
+			Projections []ProjRun `json:"projections"`
+		} `json:"projection"`
 	}
-	return c.NodeFacts(ctx)
+	if err := c.Do(ctx, "GET", "/api/needs", nil, nil, nil, &v); err != nil {
+		return nil, fmt.Errorf("the memory projections: %w", err)
+	}
+	return v.Projection.Projections, nil
+}
+
+// groupFacts are the nodes' facts and the projection runs a group twin of p
+// is made or checked with. Read them after p's plan: a run is found by the
+// time the plan names. The nodes are nil for a profile forced to a single
+// node, the runs unless the placement is automatic over several nodes.
+func groupFacts(ctx context.Context, c *Client, p, plan map[string]any) (nodes map[string]NodeFact, runs []ProjRun, err error) {
+	fn := len(list(p["force_nodes"]))
+	if fn == 1 {
+		return nil, nil, nil
+	}
+	if nodes, err = c.NodeFacts(ctx); err != nil || fn > 0 || len(list(obj(plan["memory"])["nodes"])) < 2 {
+		return nodes, nil, err
+	}
+	runs, err = c.ProjRuns(ctx)
+	return nodes, runs, err
 }
 
 // isGroupSplit: src is this tool's group-split.star, but for the values of
@@ -100,7 +141,7 @@ type groupIn struct {
 // placeKind says which twin p gets on the Go plan: a group twin (g), a
 // twin of one named node (single), or neither, for a forced split that
 // split.star may still express.
-func placeKind(p, plan map[string]any, nodes map[string]NodeFact) (g *groupIn, single string, err error) {
+func placeKind(p, plan map[string]any, nodes map[string]NodeFact, runs []ProjRun) (g *groupIn, single string, err error) {
 	fn, rows := list(p["force_nodes"]), list(obj(plan["memory"])["nodes"])
 	if len(fn) == 1 {
 		return nil, "", nil
@@ -130,7 +171,7 @@ func placeKind(p, plan map[string]any, nodes map[string]NodeFact) (g *groupIn, s
 	if host == "" {
 		return nil, "", refuse("the Go plan hosts on the scheduler's machine, where no twin puts llama-server: name a node as the host in the profile (host: node, the host first in force_nodes), or keep it kind: llama")
 	}
-	ids, weights, err := goParts(p, plan)
+	ids, weights, err := goParts(p, plan, runs)
 	if err != nil {
 		return nil, "", err
 	}
@@ -200,11 +241,9 @@ func (g *groupIn) options(name string, willTake map[string]int64, nLayer int64) 
 // the host may stand anywhere in it or be missing, and the count may differ.
 // The plan of a kind: llama profile carries no shares. Of a forced split
 // they are the profile's tensor_split, the host's weight moved to the front
-// with its node (the scheduler's hostedCopy). Of an automatic one over two
-// or more nodes no route gives them, so it is refused: weights that are not
-// the split the needs were projected on could put more layers on a node
-// than its need covers.
-func goParts(p, plan map[string]any) (ids []string, weights []int64, err error) {
+// with its node (the scheduler's hostedCopy). Of an automatic one they are
+// the split of the projection run the plan's needs come from (autoWeights).
+func goParts(p, plan map[string]any, runs []ProjRun) (ids []string, weights []int64, err error) {
 	for _, n := range list(obj(plan["memory"])["nodes"]) {
 		ids = append(ids, str(obj(n)["id"]))
 	}
@@ -219,7 +258,11 @@ func goParts(p, plan map[string]any) (ids []string, weights []int64, err error) 
 	}
 	fn, ts := list(p["force_nodes"]), list(p["tensor_split"])
 	if len(fn) == 0 {
-		return nil, nil, refuse("an automatic placement over %d nodes: the plan of a kind: llama profile does not say how the layers are split, and no allowed route does before a load", len(ids))
+		weights, err := autoWeights(p, plan, runs)
+		if err != nil {
+			return nil, nil, err
+		}
+		return ids, weights, nil
 	}
 	if len(ts) != len(fn) {
 		return nil, nil, refuse("tensor_split has %d weights for %d forced nodes: without one weight per node Go splits by budgets or the steady split, live state that no plan gives", len(ts), len(fn))
@@ -247,10 +290,85 @@ func goParts(p, plan map[string]any) (ids []string, weights []int64, err error) 
 	return ids, weights, nil
 }
 
+// autoWeights are the split weights of an automatic placement, in the order
+// of the plan's memory rows: the --tensor-split of the projection run whose
+// time the plan names. The run must be of p's model and context and have
+// the rows' figures, device by device; anything else is refused, since
+// weights that are not the split the needs were projected on could put more
+// layers on a node than its need covers.
+func autoWeights(p, plan map[string]any, runs []ProjRun) ([]int64, error) {
+	m := obj(plan["memory"])
+	at, state := str(obj(m["projection"])["measured_at"]), str(obj(m["projection"])["state"])
+	if state != "used" || at == "" {
+		return nil, refuse("an automatic placement whose plan names no projection run (state %q): how its layers are split is not known", state)
+	}
+	i := slices.IndexFunc(runs, func(r ProjRun) bool { return r.MeasuredAt == at })
+	if i < 0 {
+		return nil, refuse("GET /api/needs has no projection run of %s, which the plan's needs come from: how the layers are split is not known", at)
+	}
+	run := runs[i]
+	arg := func(flag string) string {
+		if j := slices.Index(run.Argv, flag); j >= 0 && j+1 < len(run.Argv) {
+			return run.Argv[j+1]
+		}
+		return ""
+	}
+	if ctx, _ := num(plan["ctx"]); arg("--model") != str(p["model"]) || arg("--ctx-size") != fmt.Sprint(ctx) {
+		return nil, refuse("the projection run of %s is of %s at ctx %s, not of the plan's %s at ctx %d", at, arg("--model"), arg("--ctx-size"), str(p["model"]), ctx)
+	}
+	devices := run.Devices
+	if run.SelfCheck != nil {
+		devices = run.SelfCheck.Devices
+	}
+	split, rows := strings.Split(arg("--tensor-split"), ","), list(m["nodes"])
+	if len(split) != len(rows) || len(devices) != len(rows) {
+		return nil, refuse("the projection run of %s has %d weights and %d devices for the plan's %d nodes", at, len(split), len(devices), len(rows))
+	}
+	// The devices are in the order of the command line: the host's last, or
+	// first when its agent cannot name it last. The run's node names say
+	// nothing: a run is kept by the kinds of its devices, so it may have
+	// been made on other nodes of those kinds.
+	last := make([]int64, len(rows))
+	first := make([]int64, len(rows))
+	var total int64
+	for j := range split {
+		w, err := strconv.ParseInt(split[j], 10, 64)
+		if err != nil || w < 0 {
+			return nil, refuse("the projection run of %s has the split %s: not whole numbers of 0 or more", at, arg("--tensor-split"))
+		}
+		last[(j+1)%len(rows)], first[j], total = w, w, total+w
+	}
+	if total == 0 {
+		return nil, refuse("the projection run of %s has a split that adds up to 0", at)
+	}
+	fits := func(shift int) bool { // rows[i] has the figures of devices[i-shift]
+		for i := range rows {
+			r, d := obj(rows[i]), devices[(i+len(rows)-shift)%len(rows)]
+			model, _ := num(r["projected_model_mib"])
+			context, _ := num(r["projected_context_mib"])
+			compute, _ := num(r["projected_compute_mib"])
+			if model <= 0 || d.Model != model || d.Context != context || d.Compute != compute {
+				return false
+			}
+		}
+		return true
+	}
+	hostLast, hostFirst := fits(1), fits(0)
+	switch {
+	case hostLast && hostFirst && !slices.Equal(last, first):
+		return nil, refuse("the projection run of %s fits the plan with its host's device first and last: which weight is whose is not known", at)
+	case hostLast:
+		return last, nil
+	case hostFirst:
+		return first, nil
+	}
+	return nil, refuse("the projection run of %s has other figures (model, context, compute per device) than the plan's memory rows", at)
+}
+
 // compareGroupPlans is comparePlans for a group twin: part by part, the
 // host's kind and the workers' platform instead of their node ids. A part
 // may be reserved more than Go's (the group's highest peak), never less.
-func compareGroupPlans(name string, p, gp, tp, twinOpts map[string]any, nodes map[string]NodeFact) PlanCompare {
+func compareGroupPlans(name string, p, gp, tp, twinOpts map[string]any, nodes map[string]NodeFact, runs []ProjRun) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
 		pc.Compared++
@@ -259,7 +377,7 @@ func compareGroupPlans(name string, p, gp, tp, twinOpts map[string]any, nodes ma
 		}
 	}
 	checkStarts(check, gp, tp)
-	gn, goWeights, err := goParts(p, gp)
+	gn, goWeights, err := goParts(p, gp, runs)
 	if err != nil {
 		pc.Differences = append(pc.Differences, PlanDiff{"Go's nodes and split", err.Error(), "not compared"})
 	}
@@ -410,9 +528,9 @@ func goGroupLaunch(p map[string]any, ctx int64, settings map[string]any, weights
 // groupLaunchDiffs is launchDiffs for a group twin: every role's program,
 // arguments and environment in the twin's plan against Go's launch of the
 // same shape. The workers' addresses are placeholders on both sides.
-func groupLaunchDiffs(p, gp, tp, twinOpts, settings map[string]any, nodes map[string]NodeFact) []PlanDiff {
+func groupLaunchDiffs(p, gp, tp, twinOpts, settings map[string]any, nodes map[string]NodeFact, runs []ProjRun) []PlanDiff {
 	roles := list(obj(tp["script"])["roles"])
-	_, weights, err := goParts(p, gp)
+	_, weights, err := goParts(p, gp, runs)
 	if err != nil || len(weights) != len(roles) {
 		return []PlanDiff{{"launch (Go's split)", fmt.Sprintf("%v %v", weights, err), fmt.Sprintf("%d role(s)", len(roles))}}
 	}

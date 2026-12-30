@@ -72,6 +72,7 @@ type fakeAPI struct {
 	scriptNodes []script.NodeFacts
 	peaks       map[string]string
 	loadOn      []string
+	runs        []any // GET /api/needs' projection runs
 	// models are the model files GET /api/models/{file} knows: size and
 	// modification time
 	models map[string][2]int64
@@ -210,6 +211,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/needs":
+		reply(200, map[string]any{"needs": []any{}, "projection": map[string]any{"projections": f.runs}})
 	case "GET /api/nodes":
 		var nodes []any
 		for _, id := range sortedKeys(f.platforms) {

@@ -64,7 +64,8 @@ func (f *fakeAPI) auto(name string, weights []int, nodes ...string) map[string]a
 	for i, n := range nodes {
 		shared := obj(list(f.nodeExtra[n]["devices"])[0])["shares_system_memory"]
 		ids, ts = append(ids, n), append(ts, weights[i])
-		rows = append(rows, map[string]any{"id": n, "will_take_mib": 7000 - 100*i, "shared": shared})
+		rows = append(rows, map[string]any{"id": n, "will_take_mib": 7000 - 100*i, "shared": shared,
+			"projected_model_mib": 5000 - 100*i, "projected_context_mib": 400 + i, "projected_compute_mib": 300 + i})
 	}
 	if len(nodes) > 1 {
 		ids[0], ids[1], ts[0], ts[1] = ids[1], ids[0], ts[1], ts[0]
@@ -81,6 +82,125 @@ func (f *fakeAPI) auto(name string, weights []int, nodes ...string) map[string]a
 	f.cmds[name+"--script"] = twinCmd
 	f.answers[name+"--script"] = func(int) string { return goodAnswer }
 	return p
+}
+
+// automatic is auto with an automatic placement: the plan's placement does
+// not hold the host, and the split is only in the projection run the plan
+// names (GET /api/needs), whose devices are the host's last.
+func (f *fakeAPI) automatic(name string, weights []int, nodes ...string) map[string]any {
+	p := f.auto(name, weights, nodes...)
+	delete(p, "force_nodes")
+	delete(p, "tensor_split")
+	plan := f.plans[name]
+	m := obj(plan["memory"])
+	at := fmt.Sprintf("2026-12-28T07:00:%02d.123Z", len(f.runs))
+	obj(m["projection"])["measured_at"] = at
+	plan["placement"] = slices.DeleteFunc(list(plan["placement"]), func(n any) bool { return obj(n)["id"] == nodes[0] })
+	var devices []any
+	var split []string
+	for i := range nodes {
+		i = (i + 1) % len(nodes)
+		row := obj(list(m["nodes"])[i])
+		split = append(split, fmt.Sprint(weights[i]))
+		devices = append(devices, map[string]any{"name": fmt.Sprintf("RPC%d", len(devices)), "node": "another node of its kind",
+			"model_mib": row["projected_model_mib"], "context_mib": row["projected_context_mib"], "compute_mib": row["projected_compute_mib"]})
+	}
+	f.runs = append(f.runs, map[string]any{"measured_at": "2026-12-01T00:00:00Z", "argv": []any{"--tensor-split", "1,1"}, "devices": []any{}},
+		map[string]any{"measured_at": at, "devices": devices, "argv": []any{"--model", p["model"], "--ctx-size", "32768", "--tensor-split", strings.Join(split, ",")}})
+	return p
+}
+
+// An automatic placement's weights are the split of the projection run its
+// plan names, the host's first; make, plan and the launch read them alike.
+func TestMakeAutomaticGroupTwin(t *testing.T) {
+	f, url := zoneFleet(t)
+	f.automatic("beta", []int{8, 18, 16}, "gpu-1", "zone-1", "zone-2")
+	tw := makeGroup(t, url, "beta", "--n-layer", "beta=41")
+	opts := canon(obj(f.profiles["beta--script"]["options"])).(map[string]any)
+	for k, want := range map[string]any{"host": "gpu-1", "workers": 2.0, "weight_1": 8.0, "weight_2": 18.0, "weight_3": 16.0} {
+		if fmt.Sprint(opts[k]) != fmt.Sprint(want) {
+			t.Errorf("%s is %v, want %v (%v)", k, opts[k], want, tw)
+		}
+	}
+	code, out, errs := tool(t, "plan", "--api", url, "--profiles", "beta")
+	if res := decode[PlanOut](t, out); code != 0 || !res.Equal {
+		t.Fatalf("plan: exit %d %s %+v", code, errs, res)
+	}
+	// Go splits otherwise now: the plan differs
+	obj(f.runs[1])["argv"].([]any)[5] = "17,17,8"
+	code, out, _ = tool(t, "plan", "--api", url, "--profiles", "beta")
+	if code != 1 || !strings.Contains(out, "share") {
+		t.Fatalf("plan with another split: exit %d %s", code, out)
+	}
+}
+
+// Every way the projection run is not the plan's is refused.
+func TestAutomaticSplitRefusals(t *testing.T) {
+	run := func(f *fakeAPI) map[string]any { return obj(f.runs[1]) }
+	dev := func(f *fakeAPI, i int) map[string]any { return obj(list(run(f)["devices"])[i]) }
+	proj := func(f *fakeAPI) map[string]any { return obj(obj(f.plans["beta"]["memory"])["projection"]) }
+	logged := func(f *fakeAPI) []any { // the run's devices, as a load logged them
+		var out []any
+		for i := range list(run(f)["devices"]) {
+			out = append(out, maps.Clone(dev(f, i)))
+			dev(f, i)["model_mib"] = 1
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name string
+		edit func(f *fakeAPI)
+		says string // "": made
+	}{
+		{"as planned", func(f *fakeAPI) {}, ""},
+		{"figures corrected by a load", func(f *fakeAPI) { run(f)["self_check"] = map[string]any{"devices": logged(f)} }, ""},
+		{"the run is not there", func(f *fakeAPI) { f.runs = f.runs[:1] }, "has no projection run of 2026-12-28T07:00:00.123Z"},
+		{"the plan names no run", func(f *fakeAPI) { delete(proj(f), "measured_at") }, "names no projection run"},
+		{"the projection is not used", func(f *fakeAPI) { proj(f)["state"] = "untrusted" }, `names no projection run (state "untrusted")`},
+		{"another model", func(f *fakeAPI) { list(run(f)["argv"])[1] = "other.gguf" }, "is of other.gguf at ctx 32768"},
+		{"another context", func(f *fakeAPI) { list(run(f)["argv"])[3] = "65536" }, "at ctx 65536, not of the plan's"},
+		{"a weight too few", func(f *fakeAPI) { list(run(f)["argv"])[5] = "18,16" }, "has 2 weights and 3 devices for the plan's 3 nodes"},
+		{"a device too few", func(f *fakeAPI) { run(f)["devices"] = list(run(f)["devices"])[:2] }, "has 3 weights and 2 devices"},
+		{"the host's device first", func(f *fakeAPI) {
+			d := list(run(f)["devices"])
+			run(f)["devices"], list(run(f)["argv"])[5] = []any{d[2], d[0], d[1]}, "8,18,16"
+		}, ""},
+		{"the workers' devices the other way", func(f *fakeAPI) {
+			d := list(run(f)["devices"])
+			run(f)["devices"] = []any{d[1], d[0], d[2]}
+		}, "has other figures"},
+		{"alike devices, other weights", func(f *fakeAPI) {
+			for i := range 3 {
+				maps.Copy(obj(list(obj(f.plans["beta"]["memory"])["nodes"])[i]), map[string]any{"projected_model_mib": 1, "projected_context_mib": 1, "projected_compute_mib": 1})
+				maps.Copy(dev(f, i), map[string]any{"model_mib": 1, "context_mib": 1, "compute_mib": 1})
+			}
+		}, "which weight is whose is not known"},
+		{"no figures", func(f *fakeAPI) {
+			for i := range 3 {
+				delete(obj(list(obj(f.plans["beta"]["memory"])["nodes"])[i]), "projected_model_mib")
+				delete(dev(f, i), "model_mib")
+			}
+		}, "has other figures"},
+		{"another model figure", func(f *fakeAPI) { dev(f, 0)["model_mib"] = 1 }, "has other figures"},
+		{"another context figure", func(f *fakeAPI) { dev(f, 0)["context_mib"] = 1 }, "has other figures"},
+		{"another compute figure", func(f *fakeAPI) { dev(f, 0)["compute_mib"] = 1 }, "has other figures"},
+		{"a split of fractions", func(f *fakeAPI) { list(run(f)["argv"])[5] = "0.4,0.4,0.2" }, "not whole numbers of 0 or more"},
+		{"a negative weight", func(f *fakeAPI) { list(run(f)["argv"])[5] = "18,-1,8" }, "not whole numbers of 0 or more"},
+		{"a split of nothing", func(f *fakeAPI) { list(run(f)["argv"])[5] = "0,0,0" }, "adds up to 0"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url := zoneFleet(t)
+			f.automatic("beta", []int{8, 18, 16}, "gpu-1", "zone-1", "zone-2")
+			c.edit(f)
+			code, out, errs := tool(t, "make", "--api", url, "--profiles", "beta", "--build", "b1", "--n-layer", "beta=41", "--apply")
+			if o := obj(f.profiles["beta--script"]["options"]); c.says == "" && fmt.Sprint(canon(o["weight_1"]), canon(o["weight_2"]), canon(o["weight_3"])) != "8 18 16" {
+				t.Errorf("weights %v %v %v", o["weight_1"], o["weight_2"], o["weight_3"])
+			}
+			if (code == 0) != (c.says == "") || !strings.Contains(out+errs, c.says) {
+				t.Fatalf("exit %d, want %q:\n%s\n%s", code, c.says, out, errs)
+			}
+		})
+	}
 }
 
 func (f *fakeAPI) busy(ids ...string) {
@@ -245,7 +365,7 @@ func TestMakeGroupRefusals(t *testing.T) {
 		{"an automatic placement over several nodes", func(f *fakeAPI, p, plan map[string]any) {
 			delete(p, "force_nodes")
 			delete(p, "tensor_split")
-		}, nil, "an automatic placement over 3 nodes: the plan of a kind: llama profile does not say how the layers are split"},
+		}, nil, "an automatic placement whose plan names no projection run"},
 		{"no tensor_split", func(f *fakeAPI, p, plan map[string]any) { delete(p, "tensor_split") }, nil, "tensor_split has 0 weights for 3 forced nodes"},
 		{"tensor_split adds up to 0", func(f *fakeAPI, p, plan map[string]any) { p["tensor_split"] = []any{0, 0, 0} }, nil, "tensor_split adds up to 0"},
 		{"a negative weight", func(f *fakeAPI, p, plan map[string]any) { p["tensor_split"] = []any{1, -1, 1} }, nil, "is not a whole number of 0 or more"},
@@ -360,7 +480,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, opts, nodes)
+			pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, opts, nodes, nil)
 			var fields []string
 			for _, d := range pc.Differences {
 				fields = append(fields, d.Field)
@@ -380,7 +500,7 @@ func TestGroupPlanDifferences(t *testing.T) {
 	tp, _ := cl.Plan(t.Context(), "beta--script")
 	nodes, _ := cl.NodeFacts(t.Context())
 	role(tp, 0)["node"], tp["host_node"] = "gpu-2", "gpu-2"
-	if pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), nodes); pc.Equal || len(pc.Differences) != 1 || pc.Differences[0].Field != "part 1: the named host" {
+	if pc := compareGroupPlans("beta", f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), nodes, nil); pc.Equal || len(pc.Differences) != 1 || pc.Differences[0].Field != "part 1: the named host" {
 		t.Errorf("another host: %+v", pc.Differences)
 	}
 }
@@ -570,7 +690,7 @@ func TestMadeGroupTwinPlansGoLaunch(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.edit(list(obj(tp["script"])["roles"]))
-		d := groupLaunchDiffs(f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), canonNumbers(f.settings), nodes)
+		d := groupLaunchDiffs(f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), canonNumbers(f.settings), nodes, nil)
 		if (c.want == "") != (len(d) == 0) || (c.want != "" && !strings.Contains(fmt.Sprint(d), c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, d, c.want)
 		}
@@ -579,7 +699,7 @@ func TestMadeGroupTwinPlansGoLaunch(t *testing.T) {
 	s := canonNumbers(goSettings(nil))
 	delete(s, "host_device_first")
 	tp, _ := cl.Plan(t.Context(), "beta--script")
-	if d := groupLaunchDiffs(f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), s, nodes); len(d) != 1 || !strings.Contains(fmt.Sprint(d), "host_device_first") {
+	if d := groupLaunchDiffs(f.profiles["beta"], gp, tp, obj(f.profiles["beta--script"]["options"]), s, nodes, nil); len(d) != 1 || !strings.Contains(fmt.Sprint(d), "host_device_first") {
 		t.Errorf("without host_device_first: %v", d)
 	}
 }

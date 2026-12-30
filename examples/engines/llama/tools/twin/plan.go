@@ -251,11 +251,12 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 		twinOpts, group := obj(ex.Profiles[twinName]["options"]), isGroupSplit(str(ex.Profiles[twinName]["script"]))
 		pc := PlanCompare{}
 		var nodes map[string]NodeFact
+		var runs []ProjRun
 		if group {
-			if nodes, err = c.NodeFacts(ctx); err != nil {
+			if nodes, runs, err = groupFacts(ctx, c, ex.Profiles[goName], gp); err != nil {
 				return nil, err
 			}
-			pc = compareGroupPlans(n, ex.Profiles[goName], gp, tp, twinOpts, nodes)
+			pc = compareGroupPlans(n, ex.Profiles[goName], gp, tp, twinOpts, nodes, runs)
 		} else {
 			pc = comparePlans(n, ex.Profiles[goName], gp, tp, twinOpts)
 		}
@@ -266,7 +267,7 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 		if launch {
 			pc.Compared++
 			if group {
-				pc.Differences = append(pc.Differences, groupLaunchDiffs(ex.Profiles[goName], gp, tp, twinOpts, settings, nodes)...)
+				pc.Differences = append(pc.Differences, groupLaunchDiffs(ex.Profiles[goName], gp, tp, twinOpts, settings, nodes, runs)...)
 			} else {
 				pc.Differences = append(pc.Differences, launchDiffs(ex.Profiles[goName], gp, tp, settings)...)
 			}

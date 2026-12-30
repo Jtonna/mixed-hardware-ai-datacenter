@@ -24,6 +24,7 @@ var Routes = []Route{
 	{"GET", "/api/engines/llama/{build}", "one llama build: the sha256 of its lib/llama.star, held against the tool's own copy"},
 	{"GET", "/api/models/{file}", "one model file: its size and time, which a model test is good for"},
 	{"GET", "/api/history", "the event history of a model test's load and unload"},
+	{"GET", "/api/needs", "the memory projections: the split of an automatic placement over several nodes (group twins)"},
 	{"GET", "/api/nodes", "each node's platform (test, swap --model-test)"},
 	{"GET", "/api/status", "status: instances (with their command line) and queue"},
 	{"POST", "/api/load", "load (load, test, and capture/ask --load; --apply only)"},

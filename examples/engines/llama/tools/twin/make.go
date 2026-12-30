@@ -67,9 +67,10 @@ type MakeIn struct {
 	// EngineSettings is engine_settings.llama of the revision read
 	// (Config): what the twin's script lays over its CL table.
 	EngineSettings map[string]any
-	// Nodes are the nodes' facts (nodesFor), for a profile that may get a
-	// group twin.
+	// Nodes are the nodes' facts and Runs the projection runs (groupFacts),
+	// for a profile that may get a group twin.
 	Nodes map[string]NodeFact
+	Runs  []ProjRun
 }
 
 // twinBody generates P's twin from the kind: llama profile p, the Go plan
@@ -94,7 +95,7 @@ func twinBody(name string, p, plan, settings map[string]any, in MakeIn) (map[str
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	g, single, err := placeKind(p, plan, in.Nodes)
+	g, single, err := placeKind(p, plan, in.Nodes, in.Runs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -446,7 +447,7 @@ func makeOne(ctx context.Context, c *Client, ex *Export, settings map[string]any
 	if err := projectedOn(plan, in.Build); err != nil { // figures.go
 		return madeTwin{}, err
 	}
-	if in.Nodes, err = nodesFor(ctx, c, p); err != nil {
+	if in.Nodes, in.Runs, err = groupFacts(ctx, c, p, plan); err != nil {
 		return madeTwin{}, err
 	}
 	body, notes, err := twinBody(name, p, plan, settings, in)

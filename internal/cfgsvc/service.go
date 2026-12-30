@@ -362,6 +362,15 @@ func (s *Service) mutate(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	return res, nil
 }
 
+// writeParse is how a write over the document before is parsed.
+func (s *Service) writeParse(ctx context.Context, before *config.Document) config.Options {
+	parse := s.o.Parse
+	parse.KeepModels, parse.KeepArgs = keptModels(before), keptArgs(before)
+	parse.KeepCtx = keptCtx(before)    // a stored ctx above the trained context still loads; a new one is refused
+	parse.ModelNote = s.trashNote(ctx) // a file in the trash is named as such (models slice 3)
+	return parse
+}
+
 // committed is a change commit made, for its callbacks.
 type committed struct {
 	ticket uint64
@@ -394,10 +403,7 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 		}
 		warnings = w
 	}
-	parse := s.o.Parse
-	parse.KeepModels, parse.KeepArgs = keptModels(before), keptArgs(before)
-	parse.KeepCtx = keptCtx(before)    // a stored ctx above the trained context still loads; a new one is refused
-	parse.ModelNote = s.trashNote(ctx) // a file in the trash is named as such (models slice 3)
+	parse := s.writeParse(ctx, before)
 	storedKeep(&parse, m.stored)
 	cfg, err := config.Build(after, s.o.Boot, parse)
 	if err != nil {

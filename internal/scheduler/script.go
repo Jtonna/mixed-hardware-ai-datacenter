@@ -1516,6 +1516,13 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		r.Action, r.Reason = PlanBackoff, fmt.Sprintf("profile %s is backed off after a failed load (until %s)", p.Name, b.until.Format(time.RFC3339))
 		return r
 	}
+	return c.scriptJudge(p, plan, runErr, took)
+}
+
+// scriptJudge is what the queue would do now with a script run's plan or
+// error, whatever is loaded or backed off under p's name.
+func (c *schedCore) scriptJudge(p *core.Profile, plan *script.Plan, runErr error, took time.Duration) PlanReport {
+	r := PlanReport{Profile: p.Name, Host: core.HostNode}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
 		if why, ok := scriptWaits(runErr); ok {

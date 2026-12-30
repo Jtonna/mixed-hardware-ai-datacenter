@@ -1124,9 +1124,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
-	v := jsonView(rep).(map[string]any)
-	v["model"] = v["profile"]
-	delete(v, "profile")
+	v := planJSON(rep) // profilecheck.go
 	addShapeFacts(v, s.conf(), req.Model)
 	s.addGrowthFacts(v, req.Model, req.scoped())
 	writeJSON(w, http.StatusOK, v)

@@ -35,6 +35,7 @@ func (s *Server) configRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/config/profiles/{id...}", s.cfgProfilePut)
 	m.HandleFunc("DELETE /api/config/profiles/{id...}", s.cfgProfileDelete)
 	m.HandleFunc("POST /api/config/profiles/{rest...}", s.cfgProfileStage) // {id}/promote, {id}/demote
+	m.HandleFunc("POST /api/config/check-profile", s.cfgCheckProfile)      // profilecheck.go
 	m.HandleFunc("GET /api/config/tiers", s.cfgSectionGet("tiers"))
 	m.HandleFunc("PUT /api/config/tiers", s.cfgTiersPut)
 	m.HandleFunc("GET /api/config/settings", s.cfgSectionGet("settings"))

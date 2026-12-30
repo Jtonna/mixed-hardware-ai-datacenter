@@ -42,7 +42,7 @@ const (
 	useNode             = "node"              // a node holds the build's engine set, or may
 	useRegisteredEngine = "registered_engine" // the engine is built in (engine.Lookup)
 	useProfilePin       = "profile_pin"       // a profile's engines field pins another build of the engine
-	useScriptMention    = "script_mention"    // a profile's script names the engine
+	useScriptMention    = "script_mention"    // a profile's script names the engine; or its options or script name the build, when others are listed (scriptnames.go)
 	useScriptIndirect   = "script_indirect"   // a profile's script calls engine() with a name that is not a literal, or uses the built-in as a value (E = engine)
 	useScriptUnreadable = "script_unreadable" // a profile's script does not parse
 	useLibraryMention   = "library_mention"   // a library file the profile loads names the engine

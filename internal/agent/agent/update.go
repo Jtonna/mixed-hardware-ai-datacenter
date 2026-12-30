@@ -219,10 +219,7 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	body := &idleReader{r: resp.Body, timer: timer, idle: idle}
 	timer.Reset(idle)
 	_, err = io.Copy(io.MultiWriter(f, h), body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = f.Finish(err); err != nil {
 		os.Remove(part)
 		return fmt.Errorf("download: %w", stallErr(err, stalled, idle, body.n, resp.ContentLength))
 	}

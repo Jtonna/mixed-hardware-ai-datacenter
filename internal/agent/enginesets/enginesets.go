@@ -572,10 +572,7 @@ func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string,
 		r = io.LimitReader(resp.Body, f.Size+1) // a longer answer fails the size check, not the disk
 	}
 	n, err := io.Copy(io.MultiWriter(out, h), r)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = out.Finish(err); err != nil {
 		return err
 	}
 	if f.Size > 0 && n != f.Size {

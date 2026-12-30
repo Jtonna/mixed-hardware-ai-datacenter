@@ -22,7 +22,7 @@ func TestWriteSizesAndFlags(t *testing.T) {
 		if m, err := io.Copy(f, bytes.NewReader(want)); err != nil || m != int64(n) {
 			t.Fatalf("size %d: copied %d, %v", n, m, err)
 		}
-		if err := f.Close(); err != nil {
+		if err := f.Finish(nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, want) {
@@ -53,7 +53,25 @@ func TestFailedPieceIsReported(t *testing.T) {
 	if _, err := f.Write(make([]byte, ChunkBytes)); !os.IsNotExist(err) {
 		t.Fatalf("write: %v", err)
 	}
-	if err := f.Close(); !os.IsNotExist(err) {
-		t.Fatalf("close: %v", err)
+	if err := f.Finish(nil); !os.IsNotExist(err) {
+		t.Fatalf("finish: %v", err)
+	}
+}
+
+// After a failed download the buffered rest is dropped.
+func TestFinishAfterAFailedDownloadWritesNothing(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "prog")
+	f, err := Create(p, os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, ChunkBytes+100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Finish(io.ErrUnexpectedEOF); err != io.ErrUnexpectedEOF {
+		t.Fatalf("finish: %v", err)
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Size() != ChunkBytes {
+		t.Fatalf("%v, %v; want the first piece only", fi, err)
 	}
 }

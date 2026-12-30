@@ -39,7 +39,7 @@ func Create(path string, flag int, perm os.FileMode) (*File, error) {
 }
 
 // Write implements io.Writer. A failed write of an earlier piece may be
-// reported here or by Close.
+// reported here or by Finish.
 func (f *File) Write(p []byte) (int, error) {
 	done := 0
 	for f.err == nil && done < len(p) {
@@ -53,12 +53,17 @@ func (f *File) Write(p []byte) (int, error) {
 	return done, f.err
 }
 
-// Close writes the rest. The file is complete only when it returns nil.
-func (f *File) Close() error {
-	if f.err == nil && len(f.buf) > 0 {
+// Finish ends the file. err is how the download ended: with nil the rest is
+// written, and the file is complete only when Finish returns nil. After a
+// failed download nothing more is written, and Finish returns err.
+func (f *File) Finish(err error) error {
+	if err == nil && f.err == nil && len(f.buf) > 0 {
 		f.flush()
 	}
 	f.buf = nil
+	if err != nil {
+		return err
+	}
 	return f.err
 }
 

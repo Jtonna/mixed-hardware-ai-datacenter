@@ -64,7 +64,7 @@ def plan(req, fleet):
         nodes = [fleet.node(n) for n in o["nodes"].split(",")]
         shares = [n.free_device_mib_if_evicted for n in nodes]
     else:
-        pl = fleet.place(need_mib = need, max_nodes = int(o["max_nodes"]), prefer_last_loaded = req.profile,
+        pl = fleet.place(need_mib = need, max_nodes = int(o["max_nodes"]), prefer_last_loaded = "script profile " + req.profile,
                          tiers = o["tiers"].split(",") if "tiers" in o else None)
         if pl.reason == "no_fit":
             fleet.wait(pl.message)
@@ -194,7 +194,7 @@ func (h *harness) placeNow(name string) script.PlaceResult {
 	p := h.cfg.Profiles[name]
 	need, _ := strconv.ParseInt(p.Options[optNeed], 10, 64)
 	most, _ := strconv.Atoi(p.Options[optMaxNodes])
-	req := script.PlaceRequest{NeedMiB: need, MaxNodes: most, Evict: true, PreferLastLoaded: name}
+	req := script.PlaceRequest{NeedMiB: need, MaxNodes: most, Evict: true, PreferLastLoaded: lastFileOf(p)}
 	if t := p.Options[optTiers]; t != "" {
 		req.Tiers = strings.Split(t, ",")
 	}

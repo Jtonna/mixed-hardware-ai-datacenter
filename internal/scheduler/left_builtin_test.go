@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -572,6 +573,85 @@ func TestPeakCycles_UnloadEventCarriesEveryCyclePeak(t *testing.T) {
 	}
 }
 
+// ---- from rules_cacheroom_test.go ----
+
+// Left: a script's plan carries no reload-from-cache figures.
+//
+// The plan carries the figures for a node that reports its cache, and none for
+// one that does not; the verdict is the same either way.
+func TestReloadPlanCacheOccupied(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		known    bool
+		cached   int
+		occupied bool
+	}{
+		{"occupied", true, 6959, true},
+		{"not occupied", true, 1184, false},
+		{"no cache figure", false, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := reloadConsole(t, true, 2.7, 2.9)
+			h.view.modify("a", func(n *core.Node) { n.CachedMiB, n.CachedKnown = tc.cached, tc.known })
+			h.viewChanged()
+			r := h.c.dryPlan("m").ReloadFromCache[0]
+			if r.Verdict != ReloadFull || r.CacheOccupied != tc.occupied {
+				t.Fatalf("reload %+v", r)
+			}
+			if !tc.known {
+				if r.CachedNowMiB != nil || r.CacheRoomMiB != nil {
+					t.Fatalf("figures without a cache figure: %+v", r)
+				}
+				return
+			}
+			want := r.MemoryMiB - r.MarginMiB - r.ModelMiB - tc.cached
+			if r.CachedNowMiB == nil || *r.CachedNowMiB != tc.cached || r.CacheRoomMiB == nil || *r.CacheRoomMiB != want {
+				t.Fatalf("reload %+v", r)
+			}
+		})
+	}
+}
+
+// Left: a script's plan carries no reload-from-cache figures (the record: TestLastLoad_KeptPerNode).
+//
+// The scheduler keeps, per node, the model file of the last load that became
+// ready there; the plan uses it.
+func TestReloadPlanCacheLastFile(t *testing.T) {
+	h := reloadConsole(t, true, 2.7, 2.9)
+	h.llama("other", 3000)
+	h.view.modify("a", func(n *core.Node) { n.CachedMiB, n.CachedKnown = 6959, true })
+	h.viewChanged()
+	plan := func() NodeReload { h.t.Helper(); return h.c.dryPlan("m").ReloadFromCache[0] }
+	load := func(profile string) {
+		h.t.Helper()
+		w := h.request(profile)
+		h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-" + profile}})
+		h.healthy(profile)
+		h.release(h.granted(w))
+		if err := h.c.unload(profile, false); err != nil {
+			t.Fatal(err)
+		}
+		h.step(evTick{})
+		h.wantState(profile, "absent")
+		h.advance(4 * time.Second) // settle
+	}
+
+	// Unknown: nothing loaded since the scheduler started.
+	if r := plan(); !r.CacheOccupied || r.CacheLastFile != "" || r.CacheNote != CacheNoteUnknown {
+		t.Fatalf("unknown: %+v", r)
+	}
+	// Another model was the last ready load: flagged, named.
+	load("other")
+	if r := plan(); !r.CacheOccupied || r.CacheLastFile != "other.gguf" || r.CacheNote != "last load on this node was other.gguf" {
+		t.Fatalf("other: %+v", r)
+	}
+	// This model was: not flagged, the numbers stay.
+	load("m")
+	if r := plan(); r.CacheOccupied || r.CacheLastFile != "m.gguf" || r.CacheNote != CacheNoteSameFile || r.CacheRoomMiB == nil || *r.CacheRoomMiB >= r.FileMiB {
+		t.Fatalf("same: %+v", r)
+	}
+}
+
 // ---- from rules_exclude_test.go ----
 
 // Left: fleet.place's refusal does not name the excluded nodes (the waiting: TestExclude_OnlyFittingNodeExcluded_RequestWaits).
@@ -1036,6 +1116,490 @@ func TestHistory_NeedsMiBTooLow(t *testing.T) {
 	e := h.show(h.one(history.TNeedsMiBTooLow))
 	if e.Severity != history.Warn || e.Data["configured_mib"] != 10000 || e.Data["measured_mib"] != 11200 {
 		t.Fatalf("%+v", e)
+	}
+}
+
+// ---- from rules_loadprogress_test.go ----
+
+// Left: a script's load has no measured or estimated upload (its elapsed time: TestLoadProgress_ElapsedOnlyWhileLoading).
+func TestLoadProgress_EstimatedFromSlowestLink(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.advance(50 * time.Second)
+	s := h.loadStatus("m")
+	near(t, "load_elapsed_s", s.LoadElapsedS, 50, 0.5)
+	if s.LoadBytesTotal == nil || *s.LoadBytesTotal != 1100*mb {
+		t.Fatalf("load_bytes_total = %v", s.LoadBytesTotal)
+	}
+	if s.LoadBytesSent != nil {
+		t.Fatalf("load_bytes_sent = %d for an estimate", *s.LoadBytesSent)
+	}
+	near(t, "load_progress", s.LoadProgress, 0.5, 0.01)
+	near(t, "load_eta_s", s.LoadEtaS, 50, 1)
+	if s.LoadProgressSource == nil || *s.LoadProgressSource != "estimated" {
+		t.Fatalf("source = %v", s.LoadProgressSource)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_EstimateCappedBelowOne(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.advance(310 * time.Second) // three times the expected load time, inside the load timeout
+	s := h.loadStatus("m")
+	near(t, "load_progress", s.LoadProgress, 0.99, 1e-9)
+	near(t, "load_eta_s", s.LoadEtaS, 0, 0.5)
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_RateIsSharedBetweenLoadsInProgress(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	for _, n := range []string{"m", "n"} {
+		h.llama(n, 8000)
+		h.needs[n] = NeedInfo{Need: placer.Measured(8000), FileBytes: 1100 * mb}
+		h.request(n)
+	}
+	h.advance(50 * time.Second)
+	for _, n := range []string{"m", "n"} {
+		near(t, n+" load_progress", h.loadStatus(n).LoadProgress, 0.25, 0.01) // 5.5 MB/s each
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_BeforeTheChildRunsNothingIsDone(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.autoProbe = false
+	h.llama("m", 8000)
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 1100 * mb}
+	h.request("m")
+	h.advance(5 * time.Second)
+	s := h.loadStatus("m")
+	near(t, "load_elapsed_s", s.LoadElapsedS, 5, 0.5)
+	near(t, "load_progress", s.LoadProgress, 0, 1e-9)
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_MeasuredWhenTheChildCanBeCounted(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	ch := h.child("m")
+	ch.setSent(0, 0, nil) // not connected yet
+	h.advance(10 * time.Second)
+	ch.setSent(300*mb, 1, nil)
+	h.advance(2 * time.Second)
+	s := h.loadStatus("m")
+	if s.LoadProgressSource == nil || *s.LoadProgressSource != "measured" {
+		t.Fatalf("source = %v", s.LoadProgressSource)
+	}
+	if s.LoadBytesSent == nil || *s.LoadBytesSent != 300*mb {
+		t.Fatalf("load_bytes_sent = %v", s.LoadBytesSent)
+	}
+	near(t, "load_progress", s.LoadProgress, 300.0/1100.0, 1e-3)
+	if s.LoadEtaS == nil || *s.LoadEtaS <= 0 {
+		t.Fatalf("load_eta_s = %v", s.LoadEtaS)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_MeasuredEtaFollowsTheMeasuredRate(t *testing.T) {
+	h := loadingHarness(t, 1000*mb)
+	ch := h.child("m")
+	ch.setSent(0, 0, nil)
+	// 50 MB/s measured: 100 MB more every 2 s.
+	for i := 1; i <= 8; i++ {
+		ch.setSent(int64(i)*100*mb, 1, nil)
+		h.advance(2 * time.Second)
+	}
+	s := h.loadStatus("m") // 800 MB of 1000 MB sent, 200 MB left at 50 MB/s
+	near(t, "load_progress", s.LoadProgress, 0.8, 0.02)
+	near(t, "load_eta_s", s.LoadEtaS, 4, 1.5)
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_MeasuredNeverReachesOneBeforeReady(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.child("m").setSent(1100*mb, 1, nil) // everything acked, model not ready yet
+	h.advance(3 * time.Second)
+	s := h.loadStatus("m")
+	near(t, "load_progress", s.LoadProgress, 0.99, 1e-9)
+	if s.LoadBytesSent == nil || *s.LoadBytesSent != 1100*mb {
+		t.Fatalf("load_bytes_sent = %v", s.LoadBytesSent)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_MeasuredNeverGoesBackwards(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	ch := h.child("m")
+	ch.setSent(500*mb, 1, nil)
+	h.advance(2 * time.Second)
+	ch.setSent(200*mb, 1, nil) // a socket closed: the sum dropped
+	h.advance(2 * time.Second)
+	if s := h.loadStatus("m"); s.LoadBytesSent == nil || *s.LoadBytesSent != 500*mb {
+		t.Fatalf("load_bytes_sent = %v, want 500 MB", s.LoadBytesSent)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_ReadErrorFallsBackToTheEstimate(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	ch := h.child("m")
+	ch.setSent(300*mb, 1, nil)
+	h.advance(2 * time.Second)
+	ch.setSent(0, 0, errors.New("netlink: busy"))
+	h.advance(10 * time.Second)
+	s := h.loadStatus("m")
+	if s.LoadProgressSource == nil || *s.LoadProgressSource != "estimated" || s.LoadBytesSent != nil {
+		t.Fatalf("source %v sent %v after a read error", s.LoadProgressSource, s.LoadBytesSent)
+	}
+	near(t, "load_progress", s.LoadProgress, 12.0/100.0, 0.02)
+	// The scheduler keeps trying: a good read is measured again.
+	ch.setSent(400*mb, 1, nil)
+	h.advance(2 * time.Second)
+	if s := h.loadStatus("m"); s.LoadProgressSource == nil || *s.LoadProgressSource != "measured" {
+		t.Fatalf("source %v after recovery", s.LoadProgressSource)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_NoSocketsYetIsStillAnEstimate(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.child("m").setSent(0, 0, nil) // the child has not connected yet
+	h.advance(5 * time.Second)
+	s := h.loadStatus("m")
+	if s.LoadProgressSource == nil || *s.LoadProgressSource != "estimated" || s.LoadBytesSent != nil {
+		t.Fatalf("source %v sent %v", s.LoadProgressSource, s.LoadBytesSent)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_UnsupportedPlatformIsAskedOnlyOnce(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.advance(30 * time.Second)
+	if n := h.child("m").sentCalls(); n != 1 {
+		t.Fatalf("an unsupported counter was asked %d times", n)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_SampledAtMostOncePerSecond(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	ch := h.child("m")
+	ch.setSent(1*mb, 1, nil)
+	h.advance(20 * time.Second)
+	if n := ch.sentCalls(); n < 15 || n > 21 {
+		t.Fatalf("%d samples in 20 s, want about one per second", n)
+	}
+	// An event storm does not make more samples.
+	before := ch.sentCalls()
+	for i := 0; i < 50; i++ {
+		h.step(evTick{})
+	}
+	if n := ch.sentCalls(); n != before {
+		t.Fatalf("%d extra samples from ticks within the same second", n-before)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_SamplingNeverRunsInsideTheStep(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	ch := h.child("m")
+	ch.setSent(1*mb, 1, nil)
+	h.autoSample = false // the runner would do this off the event loop
+	before := ch.sentCalls()
+	h.advance(10 * time.Second)
+	if n := ch.sentCalls(); n != before {
+		t.Fatalf("the core called SentBytes itself %d times", n-before)
+	}
+	// With no answer ever arriving the status still has an estimate.
+	near(t, "load_progress", h.loadStatus("m").LoadProgress, 0.10, 0.02)
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_SampleAfterTheLoadIsIgnored(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	in := h.inst("m")
+	h.healthy("m")
+	h.step(evLoadSample{iid: in.iid, bytes: 5, sockets: 1}) // late result
+	s := h.loadStatus("m")
+	if s.LoadElapsedS != nil || s.LoadProgress != nil || s.LoadBytesTotal != nil {
+		t.Fatalf("a ready instance shows load fields: %+v", s)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_BytesTotalIsTheRemoteShareOfTheFile(t *testing.T) {
+	h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes = []string{"host-1", "a"}
+		p.TensorSplit = []int{1, 3}
+	})
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 4000 * mb}
+	h.request("m")
+	h.wantState("m", "starting")
+	s := h.loadStatus("m")
+	if s.LoadBytesTotal == nil || *s.LoadBytesTotal != 3000*mb {
+		t.Fatalf("load_bytes_total = %v, want 3000 MB (3/4 of the file goes to the worker)", s.LoadBytesTotal)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_NoKnownLinkSpeedMeansNoEstimate(t *testing.T) {
+	n := ps5("a", 2, 15000)
+	n.LinkMBs = 0
+	h := newHarness(t).nodes(n)
+	h.llama("m", 8000)
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 1100 * mb}
+	h.request("m")
+	h.advance(10 * time.Second)
+	s := h.loadStatus("m")
+	if s.LoadBytesTotal == nil || s.LoadElapsedS == nil {
+		t.Fatalf("status %+v", s)
+	}
+	if s.LoadProgress != nil || s.LoadEtaS != nil || s.LoadProgressSource != nil {
+		t.Fatalf("an estimate without a link speed: %+v", s)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload.
+func TestLoadProgress_RunningListCarriesLoadProgress(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.advance(50 * time.Second)
+	got := h.c.runningList()
+	if len(got) != 1 || got[0].Profile != "m" || got[0].State != RunningStarting {
+		t.Fatalf("running %+v", got)
+	}
+	near(t, "running load_progress", got[0].LoadProgress, 0.5, 0.01)
+	h.healthy("m")
+	if got := h.c.runningList(); got[0].LoadProgress != nil {
+		t.Fatalf("a ready instance has load_progress %v", *got[0].LoadProgress)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload (the lines: TestLoadProgress_LoggedEvery30SecondsUntilReady).
+func TestLoadProgress_LoggedEvery30Seconds(t *testing.T) {
+	h := loadingHarness(t, 1100*mb)
+	h.advance(29 * time.Second)
+	if n := len(h.logs.find("load progress")); n != 0 {
+		t.Fatalf("%d lines before 30 s", n)
+	}
+	h.advance(2 * time.Second)
+	r := h.mustLog("load progress", "profile", "m")
+	h.mustHaveAttrs(r, "elapsed", "percent", "eta", "source", "bytes_total")
+	if r.Level.String() != "INFO" {
+		t.Fatalf("level %v", r.Level)
+	}
+	h.advance(60 * time.Second)
+	if n := len(h.logs.find("load progress", "profile", "m")); n != 3 {
+		t.Fatalf("%d lines after 91 s, want 3", n)
+	}
+	h.healthy("m")
+	h.advance(120 * time.Second)
+	if n := len(h.logs.find("load progress", "profile", "m")); n != 3 {
+		t.Fatalf("logging went on after ready: %d lines", n)
+	}
+}
+
+// ---- from rules_loadreport_test.go ----
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_WorkerTotalsFollowTheTensorSplit(t *testing.T) {
+	h := twoWorkers(t, 4000*mb, 1, 3)
+	r := h.report("m")
+	if len(r.Workers) != 2 || r.Workers[0].BytesTotal != 1000*mb || r.Workers[1].BytesTotal != 3000*mb {
+		t.Fatalf("workers %+v, want 1000 MB and 3000 MB", r.Workers)
+	}
+	if r.Workers[0].Addr != addrA || r.Workers[1].Addr != addrB {
+		t.Fatalf("workers out of --rpc order: %+v", r.Workers)
+	}
+	if r.BytesTotal == nil || *r.BytesTotal != 4000*mb {
+		t.Fatalf("bytes_total = %v", r.BytesTotal)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_EvenSplitGivesEqualShares(t *testing.T) {
+	h := twoWorkers(t, 3000*mb)
+	r := h.report("m")
+	if r.Workers[0].BytesTotal != 1500*mb || r.Workers[1].BytesTotal != 1500*mb {
+		t.Fatalf("workers %+v", r.Workers)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_WorkerTotalsAreCorrectedFromTheChildLog(t *testing.T) {
+	h := twoWorkers(t, 14000*mb)
+	ch := h.child("m")
+	// The real child labels both workers RPC0[...]: the address tells them apart.
+	ch.mu.Lock()
+	ch.load = engine.LoadStats{Devices: []engine.DeviceMem{
+		{Name: "CPU_Mapped", Host: true, ModelMiB: 360},
+		{Name: "RPC0[" + addrA + "]", ModelMiB: 6686.84},
+		{Name: "RPC0[" + addrB + "]", ModelMiB: 6615.53},
+	}}
+	ch.mu.Unlock()
+	r := h.report("m")
+	want0, want1 := int64(math.Round(6686.84*mibBytes)), int64(math.Round(6615.53*mibBytes))
+	if r.Workers[0].BytesTotal != want0 || r.Workers[1].BytesTotal != want1 {
+		t.Fatalf("workers %+v, want %d and %d (MiB x 1048576)", r.Workers, want0, want1)
+	}
+	if r.BytesTotal == nil || *r.BytesTotal != 14000*mb {
+		t.Fatalf("overall bytes_total changed: %v", r.BytesTotal)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_WorkerStatesFollowTheUpload(t *testing.T) {
+	h := twoWorkers(t, 2000*mb) // 1000 MB each
+	ch := h.child("m")
+	step := func(sa, sb int64) *LoadReport {
+		ch.setSentPeers(map[string]int64{addrA: sa, addrB: sb})
+		h.advance(2 * time.Second)
+		return h.report("m")
+	}
+	r := step(200_000, 0) // handshake only
+	wantStates(t, r, "waiting", "waiting")
+	if r.Source == nil || *r.Source != "measured" || r.Workers[0].BytesSent == nil || *r.Workers[0].BytesSent != 200_000 {
+		t.Fatalf("report %+v", r)
+	}
+	r = step(400*mb, 0)
+	wantStates(t, r, "receiving", "waiting")
+	r = step(995*mb, 0) // within 1% of its total
+	wantStates(t, r, "done", "waiting")
+	r = step(1000*mb, 600_000) // b has only handshake bytes
+	wantStates(t, r, "done", "waiting")
+	r = step(900*mb, 5*mib)               // each state follows that worker's own bytes only
+	wantStates(t, r, "done", "receiving") // a stays done: its bytes never go backwards
+	r = step(1000*mb, 1000*mb)
+	wantStates(t, r, "done", "done")
+	if r.Workers[1].BytesSent == nil || *r.Workers[1].BytesSent != 1000*mb {
+		t.Fatalf("workers %+v", r.Workers)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_WorkerBytesNeverGoBackwards(t *testing.T) {
+	h := twoWorkers(t, 2000*mb)
+	ch := h.child("m")
+	ch.setSentPeers(map[string]int64{addrA: 800 * mb, addrB: 0})
+	h.advance(2 * time.Second)
+	ch.setSentPeers(map[string]int64{addrA: 300 * mb, addrB: 10 * mb}) // a's socket closed
+	h.advance(2 * time.Second)
+	r := h.report("m")
+	if *r.Workers[0].BytesSent != 800*mb || *r.Workers[1].BytesSent != 10*mb {
+		t.Fatalf("workers sent %d and %d", *r.Workers[0].BytesSent, *r.Workers[1].BytesSent)
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_EstimateOmitsPerWorkerBytesAndGuessesNoState(t *testing.T) {
+	h := twoWorkers(t, 2200*mb) // no byte counting on this fake child
+	h.advance(30 * time.Second)
+	r := h.report("m")
+	if r.Source == nil || *r.Source != "estimated" || r.Progress == nil || *r.Progress <= 0 || r.BytesSent != nil {
+		t.Fatalf("report %+v", r)
+	}
+	for _, w := range r.Workers {
+		if w.BytesSent != nil || w.State != "waiting" || w.BytesTotal != 1100*mb {
+			t.Fatalf("worker %+v", w)
+		}
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+func TestLoadReport_NoPerWorkerFiguresMeansNoGuessing(t *testing.T) {
+	h := twoWorkers(t, 2000*mb)
+	h.child("m").setSent(500*mb, 1, nil) // a sum without per-worker figures
+	h.advance(2 * time.Second)
+	r := h.report("m")
+	if r.Source == nil || *r.Source != "measured" || r.BytesSent == nil {
+		t.Fatalf("report %+v", r)
+	}
+	for _, w := range r.Workers {
+		if w.BytesSent != nil || w.State != "waiting" {
+			t.Fatalf("worker %+v", w)
+		}
+	}
+}
+
+// Left: a script's load has no measured or estimated upload and lists no workers.
+//
+// Real reading from hardware: the upload order was worker 1, 3, 2, so a worker
+// is never judged by what a later one in the --rpc order has done.
+func TestLoadReport_WorkerStateIgnoresOtherWorkers(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 6, 15000))
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes = []string{"a", "b", "c"}
+		p.TensorSplit = []int{1, 1, 1}
+	})
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 18375686226}
+	h.request("m")
+	h.wantState("m", "starting")
+	peers := h.inst("m").peers
+	if len(peers) != 3 {
+		t.Fatalf("peers = %v", peers)
+	}
+	h.inst("m").workerEst = []int64{6443740692, 5935789507, 5996156027}
+	h.child("m").setSentPeers(map[string]int64{peers[0]: 6443824024, peers[1]: 5142, peers[2]: 4268583552})
+	h.advance(2 * time.Second)
+	wantStates(t, h.report("m"), "done", "waiting", "receiving")
+}
+
+// Left: a script's load report lists no workers (the rest: the test of the same name without Builtin).
+func TestLoadReport_StatusCarriesTheSameReportBuiltin(t *testing.T) {
+	h := twoWorkers(t, 2000*mb)
+	h.advance(5 * time.Second)
+	st := h.loadStatus("m")
+	if st.Load == nil || st.Load.SessionID != h.report("m").SessionID || len(st.Load.Workers) != 2 {
+		t.Fatalf("status load %+v", st.Load)
+	}
+	h.healthy("m")
+	if h.loadStatus("m").Load != nil || h.report("m") != nil {
+		t.Fatal("a ready instance still has a load report")
+	}
+}
+
+// Left: a script's load report lists no workers (the rest: the test of the same name without Builtin).
+func TestRecentLoads_ReadyAttemptBuiltin(t *testing.T) {
+	h := twoWorkers(t, 2000*mb)
+	id := h.report("m").SessionID
+	h.advance(215 * time.Second)
+	h.healthy("m")
+	got := h.recent()
+	if len(got) != 1 {
+		t.Fatalf("recent %+v", got)
+	}
+	o := got[0]
+	if o.SessionID != id || o.Model != "m" || o.Outcome != "ready" || o.Reason != "" ||
+		strings.Join(o.Workers, ",") != addrA+","+addrB || o.FinishedAt != h.clk.Now().UnixMilli() {
+		t.Fatalf("outcome %+v", o)
+	}
+	near(t, "load_s", &o.LoadS, 215, 0.5)
+	if st := h.c.statusDoc(); len(st.RecentLoads) != 1 || st.RecentLoads[0].SessionID != id {
+		t.Fatalf("status recent_loads %+v", st.RecentLoads)
+	}
+}
+
+// Left: a script's load report lists no workers (the rest: the test of the same name without Builtin).
+func TestLoadFeed_StartedAndFinishedEventsBuiltin(t *testing.T) {
+	h := twoWorkers(t, 2000*mb)
+	id := h.report("m").SessionID
+	var started *LoadStart
+	for _, ev := range h.feedLog {
+		if ev.Kind == FeedLoadStarted {
+			started = ev.LoadStarted
+		}
+	}
+	if started == nil || started.SessionID != id || started.Model != "m" || started.StartedAt == 0 ||
+		strings.Join(started.Workers, ",") != addrA+","+addrB {
+		t.Fatalf("started event %+v", started)
+	}
+	h.healthy("m")
+	var fin []*LoadOutcome
+	for _, ev := range h.feedLog {
+		if ev.Kind == FeedLoadFinished {
+			fin = append(fin, ev.Outcome)
+		}
+	}
+	if len(fin) != 1 || !reflect.DeepEqual(*fin[0], h.recent()[0]) {
+		t.Fatalf("finished events %+v, recent %+v", fin, h.recent())
 	}
 }
 
@@ -1806,6 +2370,138 @@ func TestReason_ForcedNodeNotInFleetStillQueues(t *testing.T) {
 	}
 }
 
+// ---- from rules_reloadcache_test.go ----
+
+// Left: a script's plan carries no reload-from-cache figures.
+//
+// The measured case that reloads slowly: 7.0 GB file + 7.5 GB model on a 14
+// GB console. The plan says partial, with the share of the file that stays.
+func TestReloadPlan_PartialOnTheConsole(t *testing.T) {
+	h := reloadConsole(t, true, 7.0, 7.5)
+	rep := h.c.dryPlan("m")
+	if rep.Action != PlanStart || rep.LoadMode != LoadModeFileRead {
+		t.Fatalf("plan %s, mode %q", rep.Action, rep.LoadMode)
+	}
+	if len(rep.ReloadFromCache) != 1 {
+		t.Fatalf("reload %+v", rep.ReloadFromCache)
+	}
+	r := rep.ReloadFromCache[0]
+	if r.ID != "a" || r.Verdict != ReloadPartial || r.CachedPct == nil || *r.CachedPct != 63 {
+		t.Fatalf("reload %+v (pct %v)", r, r.CachedPct)
+	}
+	if r.FileMiB != gbMiB(7.0)+1 && r.FileMiB != gbMiB(7.0) || r.ModelMiB != gbMiB(7.5) || r.MemoryMiB != gbMiB(14) || r.MarginMiB != 2000 || !r.Shared {
+		t.Fatalf("figures %+v", r)
+	}
+}
+
+// Left: a script's plan carries no reload-from-cache figures.
+//
+// The measured case that reloads fast: 2.7 GB + 2.9 GB.
+func TestReloadPlan_FullOnTheConsole(t *testing.T) {
+	h := reloadConsole(t, true, 2.7, 2.9)
+	rep := h.c.dryPlan("m")
+	if len(rep.ReloadFromCache) != 1 || rep.ReloadFromCache[0].Verdict != ReloadFull || rep.ReloadFromCache[0].CachedPct != nil {
+		t.Fatalf("reload %+v", rep.ReloadFromCache)
+	}
+}
+
+// Left: a script's plan carries no reload-from-cache figures.
+//
+// Pushed weights: the worker does not read the file, so the figure is unknown.
+func TestReloadPlan_PushedIsUnknown(t *testing.T) {
+	h := reloadConsole(t, false, 2.7, 2.9)
+	rep := h.c.dryPlan("m")
+	if rep.LoadMode != LoadModePushed || len(rep.ReloadFromCache) != 1 || rep.ReloadFromCache[0].Verdict != ReloadUnknown {
+		t.Fatalf("mode %q reload %+v", rep.LoadMode, rep.ReloadFromCache)
+	}
+}
+
+// Left: a script's plan carries no reload-from-cache figures.
+//
+// The GPU alone (dedicated memory, no remote worker): local load mode; the
+// file share has to fit in the scheduler machine's system memory only.
+func TestReloadPlan_LocalDedicatedGPU(t *testing.T) {
+	h := newHarness(t).nodes(hostNode(7800))
+	h.viewChanged()
+	h.c.localSysMiB = 32000
+	h.llama("m", 7000)
+	h.needs["m"] = NeedInfo{Need: placer.Measured(7000), FileBytes: 7e9}
+	rep := h.c.dryPlan("m")
+	if rep.LoadMode != LoadModeLocal || len(rep.ReloadFromCache) != 1 {
+		t.Fatalf("mode %q reload %+v", rep.LoadMode, rep.ReloadFromCache)
+	}
+	if r := rep.ReloadFromCache[0]; r.Verdict != ReloadFull || r.MemoryMiB != 32000 || r.Shared {
+		t.Fatalf("reload %+v", r)
+	}
+	// Unknown system memory: unknown.
+	h.c.localSysMiB = 0
+	if r := h.c.dryPlan("m").ReloadFromCache[0]; r.Verdict != ReloadUnknown {
+		t.Fatalf("reload %+v", r)
+	}
+}
+
+// Left: a script's plan carries no reload-from-cache figures (the status: TestReload_InstanceCarriesTheLoadMode).
+//
+// A plan with no placement carries neither figure; a loaded instance's plan
+// and its status carry the load mode.
+func TestReloadPlan_InstanceAndQueue(t *testing.T) {
+	h := reloadConsole(t, true, 2.7, 2.9)
+	h.llama("huge", 99000)
+	if rep := h.c.dryPlan("huge"); rep.LoadMode != "" || rep.ReloadFromCache != nil {
+		t.Fatalf("plan without placement: %+v", rep)
+	}
+	w := h.request("m")
+	h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-a"}})
+	h.healthy("m")
+	h.release(h.granted(w))
+	h.advance(time.Second)
+	rep := h.c.dryPlan("m")
+	if rep.Action != PlanServe || rep.LoadMode != LoadModeFileRead || len(rep.ReloadFromCache) != 1 {
+		t.Fatalf("plan %+v", rep)
+	}
+	st := h.c.statusDoc()
+	if len(st.Instances) != 1 || st.Instances[0].LoadMode != LoadModeFileRead {
+		t.Fatalf("status %+v", st.Instances)
+	}
+}
+
+// Left: a script's plan carries no reload-from-cache figures.
+//
+// loadStarted carries the plan's verdict per node as it was when the load
+// was sent (cache_verdict); a later change of the node's cache figure does
+// not change the recorded event.
+func TestLoadStartedCarriesTheCacheVerdict(t *testing.T) {
+	h := reloadConsole(t, true, 7.0, 7.5)
+	h.view.modify("a", func(n *core.Node) { n.CachedMiB, n.CachedKnown = 1184, true })
+	h.viewChanged()
+	plan := h.c.dryPlan("m").ReloadFromCache
+	if len(plan) != 1 || plan[0].Verdict != ReloadPartial || plan[0].CachedPct == nil || plan[0].CacheRoomMiB == nil {
+		t.Fatalf("plan %+v", plan)
+	}
+	want := []map[string]any{{"id": "a", "node": h.c.nodeName("a"), "verdict": ReloadPartial, "file_mib": plan[0].FileMiB,
+		"cached_pct": *plan[0].CachedPct, "cache_room_mib": *plan[0].CacheRoomMiB}}
+
+	w := h.request("m")
+	h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-a"}})
+	h.view.modify("a", func(n *core.Node) { n.CachedMiB = 9000 })
+	h.viewChanged()
+	h.healthy("m")
+	h.release(h.granted(w))
+	got := h.one(history.TLoadStarted).Data["cache_verdict"]
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cache_verdict %#v, want %#v", got, want)
+	}
+
+	// A node that reports no cache figure: no cache_room_mib.
+	h2 := reloadConsole(t, true, 2.7, 2.9)
+	h2.request("m")
+	h2.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-a"}})
+	v := h2.one(history.TLoadStarted).Data["cache_verdict"].([]map[string]any)
+	if len(v) != 1 || v[0]["verdict"] != ReloadFull || v[0]["cache_room_mib"] != nil || v[0]["cached_pct"] != nil {
+		t.Fatalf("cache_verdict %#v", v)
+	}
+}
+
 // ---- from rules_wording_test.go ----
 
 // Left: fleet membership, which scripts refuse (with agents: TestWording_NamedNodeAbsent).
@@ -1882,6 +2578,407 @@ func TestWording_ExcludedNodeLog(t *testing.T) {
 			t.Errorf("agents %v: no log line %q", agents, msg)
 		}
 	}
+}
+
+// ---- from rules_workerhealth_test.go ----
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeNotRunWhileTheWorkerReceivesAnUpload(t *testing.T) {
+	h, _ := stallHarness(t)
+	sentAt(h, 5*mib, 0) // a has at least 1 MiB and is not done: receiving; b is waiting
+	h.advance(25 * time.Second)
+	if got := h.wprober.callsTo(addrA); got != 0 {
+		t.Fatalf("worker a was probed %d times while receiving", got)
+	}
+	if got := h.wprober.callsTo(addrB); got < 2 {
+		t.Fatalf("worker b (waiting) was probed %d times, want it probed every interval", got)
+	}
+	if ha := h.nodeHealth("a"); ha.Channels.Probe != ChanUnknown {
+		t.Fatalf("a probe channel = %s, want unknown (not run)", ha.Channels.Probe)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeNotRunWhileTheUploadIsNotMeasured(t *testing.T) {
+	h, _ := stallHarness(t) // the fake child has no byte counter reading
+	h.advance(60 * time.Second)
+	if a, b := h.wprober.callsTo(addrA), h.wprober.callsTo(addrB); a+b != 0 {
+		t.Fatalf("probed %d+%d times while the upload could not be ruled out", a, b)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_UploadChannelSilentIsSuspectAndRecovers(t *testing.T) {
+	h, _ := stallHarness(t)
+	sentAt(h, 5*mib, 0)
+	h.advance(29 * time.Second)
+	h.wantHealth("a", HealthOK)
+	h.advance(3 * time.Second)
+	got := h.wantHealth("a", HealthSuspect)
+	if got.Channels.Upload != ChanSilent || got.Channels.Heartbeat != ChanOK || got.Channels.Probe != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	if _, ok := got.SilentForS["upload"]; !ok || len(got.SilentForS) != 1 {
+		t.Fatalf("silent_for_s %v, want only upload", got.SilentForS)
+	}
+	h.wantHealth("b", HealthOK) // b receives nothing yet: upload is unknown for it
+	sentAt(h, 6*mib, 0)         // bytes move again
+	h.advance(2 * time.Second)
+	got = h.wantHealth("a", HealthOK)
+	if got.Channels.Upload != ChanOK || len(got.SilentForS) != 0 {
+		t.Fatalf("after growth %+v", got)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_NoProbeWithARequestInFlightByDefault(t *testing.T) {
+	h := idlePair(t)
+	n := h.wprober.callsTo(addrA)
+	g := h.request("m")
+	h.granted(g) // now a request is in flight
+	h.advance(60 * time.Second)
+	if got := h.wprober.callsTo(addrA); got != n {
+		t.Fatalf("probed %d more times with a request in flight", got-n)
+	}
+	if ha := h.nodeHealth("a"); ha.Channels.Probe != ChanUnknown {
+		t.Fatalf("probe channel %s, want unknown while a request runs", ha.Channels.Probe)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeRunsWithARequestInFlightWhenSwitchedOn(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.cfg.Defaults.WorkerProbeDuringInference = true
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	g := h.ready("m") // not released: a request is in flight
+	if h.inst("m").inFlight != 1 {
+		t.Fatalf("in flight = %d", h.inst("m").inFlight)
+	}
+	n := h.wprober.callsTo(addrA)
+	h.advance(35 * time.Second)
+	if got := h.wprober.callsTo(addrA); got-n < 3 {
+		t.Fatalf("probed %d times in 35 s with the switch on, want every 10 s", got-n)
+	}
+	h.release(g)
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeResumesWhenTheRequestEnds(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	g := h.ready("m")
+	h.advance(60 * time.Second)
+	if got := h.wprober.callsTo(addrA); got != 0 {
+		t.Fatalf("probed %d times with a request in flight", got)
+	}
+	h.release(g)
+	h.advance(time.Second)
+	if got := h.wprober.callsTo(addrA); got == 0 {
+		t.Fatal("no probe after the request ended")
+	}
+	h.wantHealth("a", HealthOK)
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_NeverProbesAWorkerNoInstanceUses(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 6, 15000), hostNode(8000))
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	h.release(h.ready("m"))
+	h.advance(60 * time.Second)
+	if got := h.wprober.callsTo("192.0.2.6:50052"); got != 0 {
+		t.Fatalf("unused worker c probed %d times", got)
+	}
+	if h.nodeHealth("c") != nil || h.nodeHealth("host-1") != nil {
+		t.Fatal("an unused or local node has a health object")
+	}
+	if h.wprober.callsTo(addrA) == 0 {
+		t.Fatal("worker a not probed")
+	}
+	// Once the instance is gone, nothing is probed any more.
+	h.step(evUnload{profile: "m", force: true})
+	n := h.wprober.callsTo(addrA)
+	h.advance(60 * time.Second)
+	if got := h.wprober.callsTo(addrA); got != n {
+		t.Fatalf("probed a %d more times after the unload", got-n)
+	}
+	if h.nodeHealth("a") != nil {
+		t.Fatal("health still reported with no instance")
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_OneSilentChannelIsSuspect(t *testing.T) {
+	h := idlePair(t)
+	h.wprober.setDown(addrA, true)
+	h.advance(35 * time.Second) // three failed probes, at 10, 20 and 30 s
+	got := h.wantHealth("a", HealthSuspect)
+	if got.Channels.Probe != ChanSilent || got.Channels.Heartbeat != ChanOK || got.Channels.Upload != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	h.wantHealth("b", HealthOK)
+	if h.logs.find("worker hung") != nil {
+		t.Fatal("hung logged for one silent channel")
+	}
+	if h.c.quarantined("a") {
+		t.Fatal("a suspect worker was quarantined")
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_TwoFailedProbesAreNotSilent(t *testing.T) {
+	h := idlePair(t)
+	h.wprober.setDown(addrA, true)
+	h.advance(15 * time.Second) // probes at 10 and 20 are not both in yet; at most two failures
+	if got := h.nodeHealth("a"); got.Channels.Probe == ChanSilent {
+		t.Fatalf("probe silent after fewer than 3 failures: %+v", got)
+	}
+	h.wprober.setDown(addrA, false)
+	h.advance(60 * time.Second)
+	h.wantHealth("a", HealthOK)
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+//
+// The incident: the machine stops reporting to the fleet manager and its port
+// stops answering, while its container is still "running" and the model is
+// loaded and idle.
+func TestWorkerHealth_HeartbeatAndProbeSilentIsHung(t *testing.T) {
+	h := idlePair(t)
+	h.wprober.setDown(addrA, true) // probes fail at 10, 20, 30 s: silent from 30 s
+	h.advance(10 * time.Second)
+	h.view.modify("a", func(n *core.Node) { n.Online = false }) // heartbeat silent from 40 s
+	h.viewChanged()
+	h.advance(29 * time.Second)
+	h.wantHealth("a", HealthSuspect)
+	if h.logs.find("worker hung") != nil {
+		t.Fatal("hung before the second channel was silent")
+	}
+	h.advance(2 * time.Second)
+
+	recs := h.logs.find("worker hung")
+	if len(recs) != 1 || recs[0].Level.String() != "ERROR" {
+		t.Fatalf("worker hung records: %+v", recs)
+	}
+	r := recs[0].Attrs
+	if r["node"] != core.NodeID("a") || r["addr"] != addrA || r["instances"] != "m" ||
+		!strings.Contains(r["silent"].(string), "heartbeat=") || !strings.Contains(r["silent"].(string), "probe=") {
+		t.Fatalf("attrs %v", r)
+	}
+	if !h.c.quarantined("a") || h.c.quarantined("b") {
+		t.Fatal("node a must be quarantined and b not")
+	}
+	if len(h.logs.find("node quarantined", "node", "a")) != 1 {
+		t.Fatalf("quarantine log %+v", h.logs.find("node quarantined"))
+	}
+	evs := h.healthEvents()
+	found := false
+	for _, e := range evs {
+		if e.Node == "a" && e.Health != nil && e.Health.State == HealthHung {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no hung workerHealth event in %v", evs)
+	}
+	h.advance(5 * time.Minute)
+	if n := len(h.logs.find("worker hung")); n != 1 {
+		t.Fatalf("worker hung logged %d times", n)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_StaleFleetViewDoesNotMakeTheHeartbeatSilent(t *testing.T) {
+	h := idlePair(t)
+	h.view.stale()
+	h.advance(61 * time.Second) // the view is stale now
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(5 * time.Minute)
+	got := h.nodeHealth("a")
+	if got.Channels.Heartbeat != ChanUnknown || got.State != HealthOK {
+		t.Fatalf("a = %+v, want heartbeat unknown and state ok", got)
+	}
+	if _, silent := got.SilentForS["heartbeat"]; silent {
+		t.Fatal("heartbeat reported silent on a stale view")
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeOnlyIsHungAfterThreeTimesTheSilence(t *testing.T) {
+	h := idlePair(t)
+	h.view.stale() // the heartbeat is unknown from 60 s on
+	h.wprober.setDown(addrA, true)
+	h.advance(100 * time.Second) // probe silent since about 30 s: 70 s of silence
+	h.wantHealth("a", HealthSuspect)
+	if h.logs.find("worker hung") != nil {
+		t.Fatal("hung too early")
+	}
+	h.advance(25 * time.Second) // 95 s of silence, above 3 x 30 s
+	got := h.wantHealth("a", HealthHung)
+	if got.Channels.Heartbeat != ChanUnknown || got.Channels.Probe != ChanSilent {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	if len(h.logs.find("worker hung")) != 1 || !h.c.quarantined("a") {
+		t.Fatal("not logged once and quarantined")
+	}
+	h.wantState("m", "ready") // hung does not stop anything
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeAloneIsOnlySuspectWhileTheViewIsLive(t *testing.T) {
+	h := idlePair(t)
+	h.wprober.setDown(addrA, true)
+	h.advance(10 * time.Minute)
+	h.wantHealth("a", HealthSuspect)
+	h.wantState("m", "ready")
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_RecoveryNeedsEveryKnownChannelHealthy(t *testing.T) {
+	h := idlePair(t)
+	h.view.stale()
+	h.wprober.setDown(addrA, true)
+	h.advance(130 * time.Second)
+	h.wantHealth("a", HealthHung)
+
+	h.view.fresh() // the heartbeat is known and ok again, the probe is still silent
+	h.advance(time.Second)
+	h.wantHealth("a", HealthHung)
+	if len(h.logs.find("worker recovered")) != 0 {
+		t.Fatal("recovered while the probe is silent")
+	}
+
+	h.wprober.setDown(addrA, false)
+	h.advance(10 * time.Second)
+	got := h.wantHealth("a", HealthOK)
+	if got.Channels.Probe != ChanOK || got.Channels.Heartbeat != ChanOK || len(got.SilentForS) != 0 {
+		t.Fatalf("after recovery %+v", got)
+	}
+	recs := h.logs.find("worker recovered", "node", "a")
+	if len(recs) != 1 || recs[0].Level.String() != "INFO" || recs[0].Attrs["hung_for"] == nil {
+		t.Fatalf("recovered records %+v", recs)
+	}
+	last := h.healthEvents()
+	if e := last[len(last)-1]; e.Node != "a" || e.Health == nil || e.Health.State != HealthOK {
+		t.Fatalf("last event %+v", e)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+//
+// The default: the connect probe never runs and its channel is always unknown,
+// while the rest of the feature stays on.
+func TestWorkerHealth_ProbeOffByDefaultOtherChannelsStayOn(t *testing.T) {
+	if got := config.DefaultDefaults().WorkerProbeInterval; got != 0 {
+		t.Fatalf("default worker_probe_interval = %v, want 0", got)
+	}
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	h.release(h.ready("m"))
+	h.wprober.setDown(addrA, true)
+	h.advance(10 * time.Minute)
+	if a, b := h.wprober.callsTo(addrA), h.wprober.callsTo(addrB); a+b != 0 {
+		t.Fatalf("probed %d+%d times with the probe off", a, b)
+	}
+	got := h.wantHealth("a", HealthOK)
+	if got.Channels.Probe != ChanUnknown || got.Channels.Heartbeat != ChanOK {
+		t.Fatalf("channels %+v, want probe unknown and heartbeat ok", got.Channels)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeOffUploadChannelStillWorks(t *testing.T) {
+	h, _ := stallHarness(t)
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	sentAt(h, 5*mib, 0)
+	h.advance(32 * time.Second)
+	got := h.wantHealth("a", HealthSuspect)
+	if got.Channels.Upload != ChanSilent || got.Channels.Probe != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	if a, b := h.wprober.callsTo(addrA), h.wprober.callsTo(addrB); a+b != 0 {
+		t.Fatalf("probed %d+%d times with the probe off", a, b)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+//
+// With the probe off, an idle loaded model on a worker whose node stops
+// reporting: suspect from the heartbeat alone, hung after 3 x worker_silence.
+// Node loss (30 s) kills the instance and drops the health object, so the rule
+// is only reachable when 4 x worker_silence is below it: silence 5 s here.
+func TestWorkerHealth_HeartbeatAloneIsSuspectThenHungWithProbeOff(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.WorkerSilence = 5 * time.Second
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	h.release(h.ready("m"))
+	h.view.modify("a", func(n *core.Node) { n.Online = false }) // heartbeat silent from 5 s
+	h.viewChanged()
+	h.advance(4 * time.Second)
+	h.wantHealth("a", HealthOK)
+	h.advance(2 * time.Second)
+	got := h.wantHealth("a", HealthSuspect)
+	if got.Channels.Heartbeat != ChanSilent || got.Channels.Probe != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	h.advance(12 * time.Second) // 11 s of heartbeat silence, below 3 x 5 s
+	h.wantHealth("a", HealthSuspect)
+	if h.logs.find("worker hung") != nil || h.c.quarantined("a") {
+		t.Fatal("hung before 3 x worker_silence")
+	}
+	h.advance(3 * time.Second) // ...and above it now
+	got = h.wantHealth("a", HealthHung)
+	if got.Channels.Heartbeat != ChanSilent || got.Channels.Probe != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	if len(h.logs.find("worker hung")) != 1 || !h.c.quarantined("a") || h.c.quarantined("b") {
+		t.Fatal("not logged once and quarantined (a only)")
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+//
+// The heartbeat-alone rule needs no channel known ok: with the probe enabled
+// and answering, a silent heartbeat stays suspect.
+func TestWorkerHealth_HeartbeatAloneStaysSuspectWhileTheProbeIsOk(t *testing.T) {
+	h := idlePair(t)
+	h.cfg.Defaults.WorkerSilence = 5 * time.Second
+	h.view.modify("a", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(25 * time.Second) // 20 s silent, above 3 x 5 s, still before node loss
+	got := h.wantHealth("a", HealthSuspect)
+	if got.Channels.Probe != ChanOK {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+}
+
+// Left: the nodes a script places have no worker address, so no worker of a script is watched (script.go); only a lost node has a health state (rules_losthung_test.go).
+func TestWorkerHealth_ProbeResultIsAnEventNotAnInlineCall(t *testing.T) {
+	// The core never connects itself: it emits an effect and takes the result
+	// as an event. With the probes held, nothing is decided.
+	h := idlePair(t)
+	h.holdWorkerProbes = true
+	h.wprober.setDown(addrA, true)
+	h.advance(60 * time.Second)
+	if len(h.wprobes) == 0 {
+		t.Fatal("no effWorkerProbe emitted")
+	}
+	if len(h.wprobes) > 2 {
+		t.Fatalf("%d probes emitted while the first of a worker is still pending", len(h.wprobes))
+	}
+	h.wantHealth("a", HealthOK)
 }
 
 // ---- from scenarios_test.go ----
@@ -2410,6 +3507,75 @@ func fitFirstFleet(t *testing.T, mode string, devNeed int) *harness {
 // forcedProfileBuiltin is forcedProfile on built-in profiles.
 func forcedProfileBuiltin(h *harness, names ...string) {
 	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = names })
+}
+
+// idlePair is idlePair on built-in profiles.
+func idlePair(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
+	})
+	h.release(h.ready("m"))
+	h.wantState("m", "ready")
+	return h
+}
+
+// reloadConsole is reloadConsole on built-in profiles.
+func reloadConsole(t *testing.T, fileDir bool, fileGB, modelGB float64) *harness {
+	t.Helper()
+	h := newHarness(t).nodes(ps5("a", 2, 13000))
+	h.cfg.Defaults.Membership = config.MembershipAgents
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.WorkerModelDir = fileDir
+	h.c.agents = true
+	h.view.modify("a", func(n *core.Node) { n.SystemMiB, n.WatchdogFloorMiB = gbMiB(14), 1000 })
+	h.viewChanged()
+	h.llama("m", gbMiB(modelGB))
+	h.needs["m"] = NeedInfo{Need: placer.Measured(gbMiB(modelGB)), FileBytes: int64(fileGB * 1e9)}
+	return h
+}
+
+// wantStates is wantStates on built-in profiles.
+func wantStates(t *testing.T, r *LoadReport, want ...string) {
+	t.Helper()
+	var got []string
+	for _, w := range r.Workers {
+		got = append(got, w.State)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("worker states %v, want %v", got, want)
+	}
+}
+
+// loadingHarness is loadingHarness on built-in profiles.
+func loadingHarness(t *testing.T, fileBytes int64) *harness {
+	h := newHarness(t).nodes(ps5("a", 2, 15000))
+	h.llama("m", 8000)
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: fileBytes}
+	h.request("m")
+	h.wantState("m", "starting")
+	return h
+}
+
+// twoWorkers is twoWorkers on built-in profiles.
+func twoWorkers(t *testing.T, fileBytes int64, split ...int) *harness {
+	t.Helper()
+	if split == nil {
+		split = []int{1, 1}
+	}
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("m", 8000, func(p *core.Profile) {
+		p.ForceNodes = []string{"a", "b"}
+		p.TensorSplit = split
+	})
+	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: fileBytes}
+	h.request("m")
+	h.wantState("m", "starting")
+	if got := h.inst("m").peers; len(got) != 2 {
+		t.Fatalf("peers = %v", got)
+	}
+	return h
 }
 
 // Left: the reservation gate, the just-released wait and the stale average

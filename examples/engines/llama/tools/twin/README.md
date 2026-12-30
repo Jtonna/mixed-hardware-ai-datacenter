@@ -182,6 +182,9 @@ it the way Go does:
   by budgets or the steady split, which is live state;
 - `max_nodes` (but in a group twin or an automatic placement), `allow_tiers`, `host_device_first`, `load_stall_timeout`,
   `ctx_above_trained` or any other setting it does not know;
+- a draft model (`-md`) in a group twin: its buffers are in Go's self-check
+  but not in the memory rows;
+- a host RAM figure that no route gives whole, without `--host-ram`;
 - `margin_refuses` on: Go then keeps a margin above `will_take_mib`, and a
   script does not;
 - a generated profile;

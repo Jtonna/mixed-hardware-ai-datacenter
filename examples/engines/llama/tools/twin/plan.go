@@ -25,6 +25,8 @@ type PlanCompare struct {
 	// Notes are what is allowed but worth knowing (a group twin's need above
 	// Go's).
 	Notes []string `json:"notes,omitempty"`
+	// NotCompared says what a group twin's comparison leaves out (shareNote).
+	NotCompared string `json:"not_compared,omitempty"`
 	// Bodies are the planned profiles' bodies (Go's as profile, the
 	// twin's as twin) on the revision the plans were made on.
 	Bodies *BodyStamp `json:"bodies"`
@@ -263,7 +265,7 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 		ram, _, ramErr := hostRAM(ex.Profiles[goName], gp, settings, nodes, runs)
 		pc := PlanCompare{}
 		if group {
-			pc = compareGroupPlans(n, ex.Profiles[goName], gp, tp, twinOpts, nodes, runs, ram)
+			pc = compareGroupPlans(n, gp, tp, twinOpts, nodes, ram)
 		} else {
 			pc = comparePlans(n, ex.Profiles[goName], gp, tp, twinOpts, ram)
 		}
@@ -277,7 +279,7 @@ func comparedPlans(ctx context.Context, c *Client, names []string, launch bool) 
 		if launch {
 			pc.Compared++
 			if group {
-				pc.Differences = append(pc.Differences, groupLaunchDiffs(ex.Profiles[goName], gp, tp, twinOpts, settings, nodes, runs)...)
+				pc.Differences = append(pc.Differences, groupLaunchDiffs(ex.Profiles[goName], gp, tp, twinOpts, settings, nodes)...)
 			} else {
 				pc.Differences = append(pc.Differences, launchDiffs(ex.Profiles[goName], gp, tp, settings)...)
 			}

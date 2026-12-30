@@ -283,6 +283,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		d := 0
 		for _, p := range res.Profiles {
 			d += len(p.Differences)
+			if p.NotCompared != "" {
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.NotCompared)
+			}
 		}
 		fmt.Fprintf(stderr, "twin plan: %d profile(s), %d difference(s)\n", len(res.Profiles), d)
 		if !res.Equal {

@@ -143,17 +143,21 @@ a host with its own GPU stays the named one.
   the load will use. The run must be of the plan's model and context and
   have the plan's figures, device by device. Its node names are not
   compared: a run is kept by device kind and may be of other nodes.
+- How the layers are split is not compared after `make`: "plan parity not
+  required (owner's rule)". The weights are Go's split when the twin was
+  made, and the model's one live test per host platform is their proof.
 - `twin plan` compares part by part: the worker count, and for each part
-  its platform, shared memory, share and need. The host is compared by
+  its platform, shared memory and need. The host is compared by
   name when the twin names it, by kind otherwise. The ids of the group's
   nodes are not compared, but no node may be used twice.
 - A need above Go's is allowed and noted: the script raises it to the
   highest peak of any node of the group, where Go reads the peaks of the
   nodes it picked. A need below Go's is a difference.
 - The launch is compared for every part: the host's command line with its
-  `--rpc`, `--device` and `--tensor-split`, and each worker's.
+  `--rpc`, `--device` and `--tensor-split` (Go's command line for the
+  twin's weights), and each worker's.
 - When Go's automatic placement changes its shape (another node count,
-  other shares), `twin plan` shows it and `swap` refuses: remove the twin
+  other needs), `twin plan` shows it and `swap` refuses: remove the twin
   and make it again.
 - `max_nodes` is met by the copied shape. `allow_tiers` is refused: a
   group is a platform, not a list of tiers.
@@ -163,7 +167,8 @@ it the way Go does:
 - `host: server`, or a Go plan hosted by the scheduler's machine: no
   script places a role there. Name a node as the host in the profile, or
   keep it `kind: llama`;
-- a profile that needs more than 5 nodes: it stays `kind: llama` until its
+- a profile that needs more than 5 nodes of a group (a named host beside
+  them is not counted): it stays `kind: llama` until its
   owner decides on a smaller shape;
 - for a group twin: workers of more than one kind in an automatic
   placement, a node whose platform or device `GET /api/nodes` does not

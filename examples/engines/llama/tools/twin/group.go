@@ -20,9 +20,9 @@ import (
 // workers' nodes to the load: any free nodes of their platform. So its
 // checks compare parts, never the ids of the group's nodes.
 
-// maxGroupNodes is the largest split a group twin is made for. A profile
-// that needs more nodes stays kind: llama: its shape is its owner's to
-// decide.
+// maxGroupNodes is how many nodes of the group a group twin takes at most; a
+// named host that is not of the group is not counted. A profile that needs
+// more stays kind: llama: its shape is its owner's to decide.
 const maxGroupNodes = 5
 
 // NodeFact is what a group twin's checks read of a node (GET /api/nodes).
@@ -156,8 +156,12 @@ func placeKind(p, plan map[string]any, nodes map[string]NodeFact, runs []ProjRun
 	if len(fn) == 1 {
 		return nil, "", nil
 	}
-	if n := max(len(fn), len(rows)); n > maxGroupNodes {
-		return nil, "", refuse("it is split over %d nodes: a profile that needs more than %d stays kind: llama until its owner decides on a smaller shape", n, maxGroupNodes)
+	n := max(len(fn), len(rows)) // of the group
+	if h, ok := nodes[str(plan["host_node"])]; ok && !h.Shared {
+		n-- // a host with its own GPU is named (below)
+	}
+	if n > maxGroupNodes {
+		return nil, "", refuse("it takes %d nodes of a group: a profile that needs more than %d stays kind: llama until its owner decides on a smaller shape", n, maxGroupNodes)
 	}
 	if str(p["host"]) == "server" {
 		return nil, "", refuse("host server: llama-server runs on the scheduler's machine, where no twin puts it: name a node as the host in the profile (host: node, the host first in force_nodes), or keep it kind: llama")
@@ -245,6 +249,20 @@ func (g *groupIn) options(name string, willTake map[string]int64, nLayer int64) 
 	return o, append(notes, "the shape is the Go plan's at make time (nodes, shares, will_take per part), a snapshot: twin plan compares it again before the swap"), nil
 }
 
+// goNodes are the nodes of a Go plan's memory rows, the host first.
+func goNodes(plan map[string]any) (ids []string, err error) {
+	for _, n := range list(obj(plan["memory"])["nodes"]) {
+		ids = append(ids, str(obj(n)["id"]))
+	}
+	if len(ids) == 0 {
+		return nil, refuse("the Go plan has no memory rows: its nodes and needs are not known yet")
+	}
+	if host := str(plan["host_node"]); ids[0] != host {
+		return nil, refuse("the Go plan's host %s is not the first of its memory rows (%v)", host, ids)
+	}
+	return ids, nil
+}
+
 // goParts are the nodes and split weights a load of the kind: llama profile
 // p gets by its plan, the host first. The nodes are the plan's memory rows:
 // its placement is the placer's answer from before the host is chosen, so
@@ -254,16 +272,11 @@ func (g *groupIn) options(name string, willTake map[string]int64, nLayer int64) 
 // with its node (the scheduler's hostedCopy). Of an automatic one they are
 // the split of the projection run the plan's needs come from (planRun).
 func goParts(p, plan map[string]any, runs []ProjRun) (ids []string, weights []int64, err error) {
-	for _, n := range list(obj(plan["memory"])["nodes"]) {
-		ids = append(ids, str(obj(n)["id"]))
+	if ids, err = goNodes(plan); err != nil {
+		return nil, nil, err
 	}
-	host := str(plan["host_node"])
-	switch {
-	case len(ids) == 0:
-		return nil, nil, refuse("the Go plan has no memory rows: its nodes and needs are not known yet")
-	case ids[0] != host:
-		return nil, nil, refuse("the Go plan's host %s is not the first of its memory rows (%v)", host, ids)
-	case len(ids) == 1:
+	host := ids[0]
+	if len(ids) == 1 {
 		return ids, []int64{1}, nil
 	}
 	fn, ts := list(p["force_nodes"]), list(p["tensor_split"])
@@ -465,10 +478,17 @@ func checkRAM(pc *PlanCompare, check func(string, any, any), field string, want,
 	check(field, want, got)
 }
 
+// shareNote says what a group twin's comparison leaves out.
+const shareNote = "split shares not compared: plan parity not required (owner's rule); the model's live test is the proof"
+
 // compareGroupPlans is comparePlans for a group twin: part by part, the
 // host's kind and the workers' platform instead of their node ids. A part
 // may be reserved more than Go's (the group's highest peak), never less.
-func compareGroupPlans(name string, p, gp, tp, twinOpts map[string]any, nodes map[string]NodeFact, runs []ProjRun, hostRAM int64) PlanCompare {
+//
+// How the layers are split is not compared: the weights came from Go's split
+// when the twin was made, and the model's live test is their proof
+// (shareNote).
+func compareGroupPlans(name string, gp, tp, twinOpts map[string]any, nodes map[string]NodeFact, hostRAM int64) PlanCompare {
 	pc := PlanCompare{Profile: name, Go: name, Twin: name + TwinSuffix, Differences: []PlanDiff{}}
 	check := func(field string, g, t any) {
 		pc.Compared++
@@ -477,19 +497,16 @@ func compareGroupPlans(name string, p, gp, tp, twinOpts map[string]any, nodes ma
 		}
 	}
 	checkStarts(check, gp, tp)
-	gn, goWeights, err := goParts(p, gp, runs)
+	gn, err := goNodes(gp)
 	if err != nil {
-		pc.Differences = append(pc.Differences, PlanDiff{"Go's nodes and split", err.Error(), "not compared"})
+		pc.Differences = append(pc.Differences, PlanDiff{"Go's nodes", err.Error(), "not compared"})
 	}
-	var goTotal int64
-	for _, w := range goWeights {
-		goTotal += w
-	}
+	pc.NotCompared = shareNote
 	roles := list(obj(tp["script"])["roles"])
 	check("parts (nodes)", len(gn), len(roles))
 	check("parts (the twin's workers option and its host)", len(gn), wholeOr(twinOpts["workers"], -1)+1)
-	weights, total := twinWeights(twinOpts)
-	check("shares (the twin's weights)", len(gn), len(weights))
+	weights, _ := twinWeights(twinOpts)
+	check("shares (one weight per part)", len(gn), len(weights))
 
 	willTake := map[string]int64{}
 	for _, n := range list(obj(gp["memory"])["nodes"]) {
@@ -518,11 +535,6 @@ func compareGroupPlans(name string, p, gp, tp, twinOpts map[string]any, nodes ma
 		if i > 0 || fromGroup {
 			check(f+": platform (the group's)", known(nodes[g].Platform), str(twinOpts["group_platform"]))
 		}
-		gs, ts := float64(goWeights[i])/float64(goTotal), 0.0
-		if i < len(weights) && total > 0 {
-			ts = float64(weights[i]) / float64(total)
-		}
-		check(f+": share (the twin's weight)", round9(gs), round9(ts))
 
 		dev, _ := num(r["device_mib"])
 		ram, _ := num(r["ram_mib"])
@@ -631,12 +643,17 @@ func goGroupLaunch(p map[string]any, ctx int64, settings map[string]any, weights
 
 // groupLaunchDiffs is launchDiffs for a group twin: every role's program,
 // arguments and environment in the twin's plan against Go's launch of the
-// same shape. The workers' addresses are placeholders on both sides.
-func groupLaunchDiffs(p, gp, tp, twinOpts, settings map[string]any, nodes map[string]NodeFact, runs []ProjRun) []PlanDiff {
+// same shape with the twin's split (shareNote). The workers' addresses are
+// placeholders on both sides.
+func groupLaunchDiffs(p, gp, tp, twinOpts, settings map[string]any, nodes map[string]NodeFact) []PlanDiff {
 	roles := list(obj(tp["script"])["roles"])
-	_, weights, err := goParts(p, gp, runs)
-	if err != nil || len(weights) != len(roles) {
-		return []PlanDiff{{"launch (Go's split)", fmt.Sprintf("%v %v", weights, err), fmt.Sprintf("%d role(s)", len(roles))}}
+	parts, _ := twinWeights(twinOpts)
+	if len(parts) != len(roles) {
+		return []PlanDiff{{"launch (the twin's split)", fmt.Sprintf("%d weight(s)", len(parts)), fmt.Sprintf("%d role(s)", len(roles))}}
+	}
+	var weights []int64
+	for _, w := range parts {
+		weights = append(weights, int64(w))
 	}
 	ctx, ok := num(gp["ctx"]) // what Go launches with
 	if !ok {

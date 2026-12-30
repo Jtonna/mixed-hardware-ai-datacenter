@@ -187,6 +187,25 @@ func TestOtherLearnedNeedsFail(t *testing.T) {
 	}
 }
 
+// A learned need only goes up. A logged figure above the projected one but
+// below the one it replaces would let the twin need less than Go: neither a
+// new test nor an older line teaches it.
+func TestALearnedNeedOnlyGoesUp(t *testing.T) {
+	quickHistory(t)
+	f, url := learning(t, learnedText5194, 6430, nil)
+	obj(f.profiles["alpha--script"]["options"])["buffers_device_mib"] = 5200 // logged 5194, projected 5029
+	obj(list(obj(f.plans["alpha"]["memory"])["nodes"])[0])["projected_self_mib"] = 5200
+	file := filepath.Join(t.TempDir(), "tests.jsonl")
+	code, v, errs := runModelTest(t, url, file, "alpha")
+	if code != 1 || v["pass"] != false || v["learned"] != nil || !strings.Contains(errs, "learnedNeed") {
+		t.Fatalf("test: exit %d: %s %v", code, errs, v)
+	}
+	// the failed line holds the event's words, and the twin plans 6 MiB less now
+	if code, _, errs := tool(t, "plan", "--api", url, "--profiles", "alpha", "--model-test", file); code != 1 || strings.Contains(errs, "learned need accepted") {
+		t.Errorf("plan at 6430 of 6436 MiB: exit %d: %s", code, errs)
+	}
+}
+
 // A twin that learned in a test an older tool failed never warns again, and
 // its plan stays higher: the failed line's reason is read, so the next test
 // runs. On other programs, or with other figures, it does not count.

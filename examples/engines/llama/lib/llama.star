@@ -1571,40 +1571,47 @@ def check_figures(opts, e, platforms):
 _MAX_ARG_FILES = 256  # files.stat calls for one profile's arguments
 
 def _arg_files(args):
-    """"<name>=<bytes>" of every file of the models folder that args name (a
-    draft model, a projector, an adapter), in their order; every shard's
-    bytes. No option names: any value counts that is such a file, spelled as
+    """(["<name>=<bytes>"], complete) for every file of the models folder that
+    args name (a draft model, a projector, an adapter), in their order; every
+    shard's bytes. No option names: any value counts that is such a file, spelled as
     its name, {file:<name>}, {models}/<name> or an absolute path that ends
-    in it, alone, after "=", or in a comma list, with or without :<scale>.
-    An argument that names no file adds nothing."""
+    in it ("." parts do not count), alone, after "=", or in a comma list,
+    with or without :<scale>. An argument that names no file adds nothing.
+    complete is False when _MAX_ARG_FILES lookups were not enough."""
     out, seen, left = [], {}, _MAX_ARG_FILES
     for a in args:
         v = a.partition("=")[2] if a.startswith("-") else a
         v = v.replace("{file:", "").replace("{models}/", "").replace("}", "")
         for piece in [v] + v.split(","):
             for name in [piece, piece.rpartition(":")[0]]:
+                absolute = name.startswith("/")
+                parts = [p for p in name.split("/") if p != "."]
+                name = "/".join(parts)
                 if name in seen:
                     continue
                 seen[name] = True
-                parts = name.split("/")
-                starts = range(1, len(parts)) if name.startswith("/") else [0]
+                starts = range(1, len(parts)) if absolute else [0]
                 for k in starts:
                     rel = "/".join(parts[k:])
-                    if "{" in rel or model_path_check(rel) != "" or left <= 0:
+                    if "{" in rel or model_path_check(rel) != "":
                         continue
+                    if left <= 0:
+                        return out, False
                     left -= 1
                     st = files.stat(rel)
                     if st == None:
                         continue
                     size = st.size_bytes
                     for other in shard_names(rel):
-                        if other != rel and left > 0:
+                        if other != rel:
+                            if left <= 0:
+                                return out, False
                             left -= 1
                             st = files.stat(other)
                             size += st.size_bytes if st != None else 0
                     out.append("%s=%d" % (rel, size))
                     break
-    return out
+    return out, True
 
 def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = [], n_layer = 0):
     """What measured figures hold for besides the build's programs
@@ -1619,8 +1626,10 @@ def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = []
     shared-memory host alone, and the counted host memory in a split's there
     (a script of one node adds it itself when it plans). twin figures writes
     the digits to the option figures_for with the figures. Fails when opts
-    records others; an opts without the option is not checked (figures from
-    before it, or copied from a plan)."""
+    records others, or when the extra arguments need more than _MAX_ARG_FILES
+    file lookups; an opts without the option is not checked (figures from
+    before it, or copied from a plan). figures.star, which makes the digits,
+    passes an empty opts: over the cap it gets a refusal too."""
     shared = sorted({b: True for b in host_shared})
     slots = {"nodes": [{"id": str(i)} for i in range(max(len(weights), 1))], "tensor_split": weights if len(weights) > 1 else [], "host": "0"}
     overhead, host_memory = 0, "none"
@@ -1632,6 +1641,10 @@ def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = []
                 h["ctx"] if h["has_ctx"] else _opt(cl, "ctx_checkpoints", 0),
                 h["cache"] if h["has_cache"] else _opt(cl, "node_host_cache_ram_mib", 0),
             )
+    recorded = _text(opts.get("figures_for"))
+    named, complete = _arg_files(_opt(prof, "extra_args", []))
+    if not complete and (recorded != "" or len(opts) == 0):
+        fail("the figures (device_mib, buffers) cannot be checked: the extra arguments need more than %d file lookups to find the files they name; shorten the lists in them, or remove the option figures_for to load without the check" % _MAX_ARG_FILES)
     made = _hex16(fnv1a64("\n".join([
         "model=" + prof["model"],
         "model_bytes=%d" % model_size,
@@ -1640,7 +1653,7 @@ def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = []
         "kv_quant=" + _opt(prof, "kv_quant", ""),
         "flash_attn=%s" % _opt(prof, "flash_attn", False),
         "extra_args=" + "\x1f".join(_opt(prof, "extra_args", [])),
-        "extra_files=" + "\x1f".join(_arg_files(_opt(prof, "extra_args", []))),
+        "extra_files=" + "\x1f".join(named),
         "platforms=" + ",".join(platforms),
         "weights=" + ",".join([str(w) for w in weights]),
         "n_layer=%d" % n_layer,
@@ -1653,7 +1666,6 @@ def figures_for(opts, prof, cl, model_size, platforms, host_shared, weights = []
         "host_overhead_mib=%d" % overhead,
         "host_memory=" + host_memory,
     ])))
-    recorded = _text(opts.get("figures_for"))
     if recorded != "" and recorded != made:
         fail("the figures (device_mib, buffers) were measured for other inputs (figures_for %s, now %s): the model file, the context, the slots, the KV type, flash attention, the extra arguments or a file they name, the platforms, the split, the host's kind of memory or a cluster setting in the figures changed since: run twin figures <profile> --apply" % (recorded, made))
     return made

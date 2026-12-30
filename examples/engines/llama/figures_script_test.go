@@ -356,6 +356,8 @@ func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
 		{"a draft as {file:}", []string{"--model-draft", "{file:drafts/d.gguf}"}},
 		{"under the models folder", []string{"--model-draft", "{models}/drafts/d.gguf"}},
 		{"an absolute path", []string{"-md", "/srv/models/drafts/d.gguf"}},
+		{"with a leading ./", []string{"-md", "./drafts/d.gguf"}},
+		{"with /./ inside", []string{"-md", "drafts/././d.gguf"}},
 		{"--flag=value", []string{"--mmproj=drafts/d.gguf"}},
 		{"an adapter with its scale", []string{"--lora-scaled", "a.gguf:0.5,drafts/d.gguf:0.25"}},
 		{"an option nobody listed", []string{"--some-new-file", "drafts/d.gguf"}},
@@ -384,9 +386,39 @@ func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
 	for i := range 700 { // more names than are looked at
 		many += fmt.Sprintf("%x,", i+4096)[:4] + ","
 	}
-	odd = append(odd, "--w", many[:3000])
 	if err := run(map[string]int64{}, "", odd...); err != nil {
 		t.Errorf("odd arguments: %v", err)
+	}
+	// more names than are looked up: refused with figures_for, wherever the
+	// file stands; without it the load goes on
+	const capped = "more than 256 file lookups"
+	for name, args := range map[string][]string{
+		"a long list":                       append(odd, "--w", many[:3000]),
+		"a draft after a long list":         {"--w", many[:3000], "-md", "drafts/d.gguf"},
+		"a draft at the end of a long list": {"--w", many[:3000] + ",drafts/d.gguf"},
+	} {
+		files := map[string]int64{"drafts/d.gguf": 100}
+		if err := run(files, "0000000000000000", args...); err == nil || !strings.Contains(err.Error(), capped) {
+			t.Errorf("%s: %v, want a refusal that names the cap", name, err)
+		}
+		if err := run(files, "", args...); err != nil {
+			t.Errorf("%s, no figures_for: %v", name, err)
+		}
+	}
+	// and a figures run gives no figures it could not check later
+	c := figuresCases(t)[0]
+	c.opts = maps.Clone(c.opts)
+	i := 1
+	for c.opts["extra_arg_"+strconv.Itoa(i)] != "" {
+		i++
+	}
+	c.opts["extra_arg_"+strconv.Itoa(i)], c.opts["extra_arg_"+strconv.Itoa(i+1)] = "--w", many[:3000]
+	delete(c.opts, "build")
+	c.opts["figures_node_1"] = c.on[0]
+	h := &figHost{fitHost: fitHost{scriptHost: scriptHost{nodes: c.facts, eng: llamaEngine(t), files: map[string]int64{p.Model: 4096 << 20}}}}
+	req := script.Request{Profile: "p--figures", Model: "p--figures", Options: c.opts, Engines: map[string]string{"llama": "b1"}}
+	if _, err := script.Run(t.Context(), profiles.Figures, req, h, script.Limits{}); err == nil || !strings.Contains(err.Error(), capped) {
+		t.Errorf("a figures run over the cap: %v", err)
 	}
 }
 

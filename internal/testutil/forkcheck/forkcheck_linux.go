@@ -35,9 +35,18 @@ func ServeWithForks(t testing.TB, w http.ResponseWriter, body []byte, dir string
 			break
 		}
 	}
-	time.Sleep(100 * time.Millisecond) // the writer waits for the network now
-	if open := openForWriting(dir); len(open) > 0 {
-		t.Errorf("open for writing while the download waits for the network: %v", open)
+	// A piece may be under way right now; between two pieces the file is
+	// closed. A writer that keeps it open never gets there: the download
+	// ends only after this wait.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		open := openForWriting(dir)
+		if len(open) == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Errorf("open for writing while the download waits for the network: %v", open)
+			break
+		}
 	}
 	ran := make(chan error, 1)
 	go func() { ran <- exec.Command("/bin/true").Run() }()

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +74,49 @@ func TestFinishAfterAFailedDownloadWritesNothing(t *testing.T) {
 	}
 	if fi, err := os.Stat(p); err != nil || fi.Size() != ChunkBytes {
 		t.Fatalf("%v, %v; want the first piece only", fi, err)
+	}
+}
+
+// Another writer of the same file is noticed at the next piece, or at the
+// end when no piece is left, and nothing more is written.
+func TestAnotherWriterFailsTheDownload(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		before, add int // bytes written before the other writer comes, and after
+		emptied     bool
+	}{
+		{"longer, before the first piece", 100, 0, false},
+		{"longer, between pieces", ChunkBytes, ChunkBytes, false},
+		{"longer, after the last whole piece", ChunkBytes, 0, false},
+		{"emptied, between pieces", ChunkBytes, 5, true},
+	} {
+		p := filepath.Join(t.TempDir(), "prog")
+		f, err := Create(p, os.O_EXCL, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(make([]byte, c.before)); err != nil {
+			t.Fatal(err)
+		}
+		if c.emptied {
+			err = os.Truncate(p, 0)
+		} else {
+			var o *os.File
+			if o, err = os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0); err == nil {
+				o.WriteString("other")
+				err = o.Close()
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		was, _ := os.Stat(p)
+		f.Write(make([]byte, c.add))
+		if err := f.Finish(nil); err == nil || !strings.Contains(err.Error(), "something else changed it") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if fi, err := os.Stat(p); err != nil || fi.Size() != was.Size() {
+			t.Errorf("%s: written on after the other writer: %v, %v", c.name, fi, err)
+		}
 	}
 }

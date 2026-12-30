@@ -12,9 +12,14 @@
 // memory, is appended, and the lock is held for reading just then: no child
 // ever gets the descriptor, and a fork waits for one piece at most, never
 // for the network.
+//
+// A file opened again by its name could have been changed by another writer
+// meanwhile, which a hash over the download does not see. So at each opening
+// its size must be the bytes written so far, else the download fails.
 package progfile
 
 import (
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -25,6 +30,7 @@ const ChunkBytes = 1 << 20
 // File is a program file being written. It is not open between two pieces.
 type File struct {
 	path string
+	size int64 // written so far
 	buf  []byte
 	err  error // the first failed write; every later call returns it
 }
@@ -32,7 +38,7 @@ type File struct {
 // Create makes the file, empty. flag is os.O_EXCL (it must not exist) or
 // os.O_TRUNC (an earlier one is emptied).
 func Create(path string, flag int, perm os.FileMode) (*File, error) {
-	if err := write(path, os.O_CREATE|flag, perm, nil); err != nil {
+	if err := write(path, os.O_CREATE|flag, perm, 0, nil); err != nil {
 		return nil, err
 	}
 	return &File{path: path}, nil
@@ -57,8 +63,8 @@ func (f *File) Write(p []byte) (int, error) {
 // written, and the file is complete only when Finish returns nil. After a
 // failed download nothing more is written, and Finish returns err.
 func (f *File) Finish(err error) error {
-	if err == nil && f.err == nil && len(f.buf) > 0 {
-		f.flush()
+	if err == nil && f.err == nil {
+		f.flush() // also with nothing left: the size is checked once more
 	}
 	f.buf = nil
 	if err != nil {
@@ -68,19 +74,25 @@ func (f *File) Finish(err error) error {
 }
 
 func (f *File) flush() {
-	f.err = write(f.path, os.O_APPEND, 0, f.buf)
+	f.err = write(f.path, os.O_APPEND, 0, f.size, f.buf)
+	f.size += int64(len(f.buf))
 	f.buf = f.buf[:0]
 }
 
-// write opens the file, writes b and closes it, with no fork meanwhile.
-func write(path string, flag int, perm os.FileMode, b []byte) error {
+// write opens the file, which must be size bytes long, writes b and closes
+// it, with no fork meanwhile.
+func write(path string, flag int, perm os.FileMode, size int64, b []byte) error {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	out, err := os.OpenFile(path, os.O_WRONLY|flag, perm)
 	if err != nil {
 		return err
 	}
-	if len(b) > 0 {
+	fi, err := out.Stat()
+	if err == nil && fi.Size() != size {
+		err = fmt.Errorf("%s is %d bytes, %d were written: something else changed it", path, fi.Size(), size)
+	}
+	if err == nil && len(b) > 0 {
 		_, err = out.Write(b)
 	}
 	if cerr := out.Close(); err == nil {

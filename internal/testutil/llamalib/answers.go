@@ -31,6 +31,12 @@ import (
 //
 //	go test ./examples/engines/llama ./internal/scheduler ./internal/fitparams -args -update-library-answers
 
+//
+// The set "planner" is written once and by no run: what the scheduler's
+// projection planner gave for every call of its tests, recorded at commit
+// 44631aec. TestR6cPlannerNeedsEqualPlanMemoryRows holds the same functions
+// to the planner as it is now.
+
 var update = flag.Bool("update-library-answers", false, "rewrite the llama library's saved answers from this package's differential tests")
 
 // Updating says whether this run rewrites saved answers.

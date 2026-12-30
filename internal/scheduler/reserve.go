@@ -222,10 +222,8 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 		return nil, info
 	}
 	peaks, havePeak := c.peakFor(p, pl)
-	fill := c.fillReserveMiB(p)
-	fills := fillShares(fill, proj)
+	fills := fillShares(c.fillReserveMiB(p), proj)
 	host := hostOf(p, pl)
-	hostAt, hostExtra := -1, 0
 	out := make([]reservedShare, len(pl.Nodes))
 	for i, pn := range pl.Nodes {
 		r := reservedShare{ID: pn.ID, Basis: BasisProjected, Proj: &proj[i], ProjRow: row}
@@ -237,7 +235,6 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 			// and the counted host-memory term (hostmem.go)
 			extra := c.hostExtraBesideDevice(pn.ID) + c.hostTermOn(p, pl, pn.ID)
 			r.Host, share = proj[i].host+extra, share+extra
-			hostAt, hostExtra = i, extra
 		}
 		r.Fill = fills[i]
 		if havePeak && peaks[i] > share+r.Fill {
@@ -253,9 +250,6 @@ func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reserv
 			r.Margin = max(d.MarginMeasuredMiB, 0)
 		}
 		out[i] = r
-	}
-	if reservedSeen != nil {
-		reservedSeen(c, pl, proj, hostAt, hostExtra, fill, peaks, havePeak, out)
 	}
 	return out, info
 }

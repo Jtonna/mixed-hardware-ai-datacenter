@@ -571,9 +571,6 @@ func TestMain(m *testing.M) {
 	if code == 0 {
 		code = libraryMatches()
 	}
-	if code == 0 {
-		code = plannerMatches()
-	}
 	os.Exit(llamalib.SaveAnswers("scheduler", code))
 }
 

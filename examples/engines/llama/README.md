@@ -728,8 +728,11 @@ What to know:
 - **The tool names the nodes** (`figures_node_1` ... in the temporary
   profile). For a group it takes any free ones, and refuses when the group's
   nodes differ in device kind, or in size by more than 10 %.
-- **After a run that died** the temporary profile may be left. It cannot
-  load, and the next `twin figures` of any profile removes it.
+- **After a run that died** the temporary profile may be left. It can never
+  load a model, and the next `twin figures` of any profile removes it,
+  unless a request for it is still queued. Until then `/v1/models` lists it,
+  and a client that names it gets a refusal; at worst that request starts
+  the measuring `rpc-server`s once more, on free nodes only.
 - **`ram_mib` is not touched.** The answer shows what the llama-server
   process is projected to take (`host_process_mib`) beside what the options
   state.
@@ -744,7 +747,8 @@ What the scheduler's own llama code answers for this library's functions and
 plans is saved as test data, so that it stays checked without that code:
 `internal/testutil/llamalib/testdata/answers-*.json.gz` (each distinct call
 of the comparison tests) and `testdata/saved_plans.json.gz` (one in seven of
-the compared plans). After a wanted change of an answer, or for new cases,
+the compared plans). `answers-planner.json.gz` is fixed: no run writes it.
+For the others, after a wanted change of an answer, or for new cases,
 write them again; nothing is written unless every comparison passes:
 
 ```sh

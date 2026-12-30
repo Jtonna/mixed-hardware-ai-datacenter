@@ -12,7 +12,7 @@ func TestSavedAnswers(t *testing.T) {
 	for _, s := range []struct {
 		set   string
 		least int // what the committed file holds
-	}{{"library", 44824}, {"scheduler", 12997}, {"fitparams", 492}} {
+	}{{"library", 44824}, {"scheduler", 10185}, {"planner", 2812}, {"fitparams", 492}} {
 		t.Run(s.set, func(t *testing.T) {
 			t.Parallel()
 			calls, err := readAnswers(s.set)

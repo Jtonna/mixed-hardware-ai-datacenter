@@ -8,7 +8,8 @@
 // it, reads the figures from the plan check and removes the profile. The
 // load never happens: figures.star has no plan() call and ends in fail()
 // whatever it finds. That holds for a profile left behind by a run that
-// died, too; the next run removes it.
+// died, too; the next run removes it, once a request for it that is still
+// queued has ended.
 //
 // The package talks to a scheduler only through API, so the program that
 // uses it (tools/twin) keeps its own rules about routes and keys.
@@ -96,7 +97,9 @@ type Out struct {
 	Build string `json:"build"`
 	// Nodes are the nodes measured on, the host first.
 	Nodes []string `json:"nodes"`
-	// Options are the figure options, old and new; Changed how many differ.
+	// Options are the figure options, old and new (what --apply writes);
+	// Changed how many differ. Notes names each part whose measured need is
+	// lower than the one it has.
 	Options []Change `json:"options"`
 	Changed int      `json:"changed"`
 	// Parts is what each part's figure is made of.
@@ -203,6 +206,71 @@ func (r Result) Options(opts map[string]any, digests string, record bool) (map[s
 	return out, nil
 }
 
+// deviceMiB names the options a part's need is in.
+var deviceMiB = regexp.MustCompile(`^device_mib(_[0-9]+)?$`)
+
+// keepHigher puts a part's old need back into now where the measured one is
+// lower and the old one is of the same load: the same programs on every
+// platform it records, and the same inputs as far as it records them. Such a
+// need holds something the measurement does not (the driver's own memory as
+// measured, where a run counts device_overhead_mib), and split.star learns
+// nothing that would raise it again. The notes name each part that is kept,
+// and each that goes down because the old need was for another load.
+func keepHigher(was, now map[string]any, digests string) (notes []string) {
+	same, why := sameLoad(was, now, digests)
+	for _, k := range slices.Sorted(maps.Keys(now)) {
+		if !deviceMiB.MatchString(k) {
+			continue
+		}
+		a, ok := whole(was[k])
+		b, _ := whole(now[k])
+		if !ok || b >= a {
+			continue
+		}
+		if !same {
+			notes = append(notes, fmt.Sprintf("%s goes DOWN by %d MiB, %d -> %d: %s", k, a-b, a, b, why))
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("%s stays %d MiB: %d were measured, %d less, for the same programs and inputs, and the higher of the two is kept", k, a, b, a-b))
+		now[k] = was[k]
+		if k == "device_mib" { // the buffers it was made of go with it
+			for _, x := range []string{"buffers_mib", "buffers_device_mib"} {
+				if v, ok := was[x]; ok {
+					now[x] = v
+				}
+			}
+		}
+	}
+	return notes
+}
+
+// sameLoad says whether the figures of was are for the programs in digests
+// and the inputs of now, or why they are not. What was does not record
+// counts as the same.
+func sameLoad(was, now map[string]any, digests string) (bool, string) {
+	have := byPlatform(digests)
+	for p, d := range byPlatform(text(was["figures_digests"])) {
+		if now, ok := have[p]; ok && now != d {
+			return false, "the old figure was for a build with other programs"
+		}
+	}
+	if a, b := text(was["figures_for"]), text(now["figures_for"]); a != "" && b != "" && a != b {
+		return false, "the old figure was for other inputs (figures_for)"
+	}
+	return true, ""
+}
+
+// byPlatform reads "<platform>=<digest>,...".
+func byPlatform(digests string) map[string]string {
+	out := map[string]string{}
+	for _, x := range strings.Split(digests, ",") {
+		if p, d, ok := strings.Cut(strings.TrimSpace(x), "="); ok {
+			out[p] = d
+		}
+	}
+	return out
+}
+
 // changes are the figure options of a and b, side by side.
 func changes(a, b map[string]any) (out []Change, differ int) {
 	keys := map[string]bool{}
@@ -222,12 +290,15 @@ func changes(a, b map[string]any) (out []Change, differ int) {
 	return out, differ
 }
 
-// IsRun: p is a profile this package made: its script is figures.star, but
-// for the values of its CL table.
-func IsRun(p map[string]any) bool {
-	a, ok := cltable.WithoutTable(str(p["script"]))
-	b, _ := cltable.WithoutTable(profiles.Figures)
-	return str(p["kind"]) == "script" && ok && a == b
+// Marker is the first line of figures.star, in every version of it.
+const Marker = `# twin-figures-run: a temporary profile of "twin figures"`
+
+// IsRun: profile name is one that some version of this package made: by its
+// name, its stage and the script's marker line, not the script's text, so a
+// leftover of another version of the tool is known too.
+func IsRun(name string, p map[string]any) bool {
+	return strings.HasSuffix(name, Suffix) && str(p["kind"]) == "script" && str(p["stage"]) == "test" &&
+		slices.Contains(strings.Split(str(p["script"]), "\n"), Marker)
 }
 
 // OwnMachineSettings are the settings llama.star reads for a part on the
@@ -318,15 +389,16 @@ func Run(ctx context.Context, api API, in In) (*Out, error) {
 	for _, n := range slices.Sorted(maps.Keys(c.Profiles)) {
 		switch {
 		case !strings.HasSuffix(n, Suffix):
-		case !IsRun(c.Profiles[n]):
+		case !IsRun(n, c.Profiles[n]):
 			if n == r.temp {
-				return nil, fmt.Errorf("refused: profile %s is there with another script than this tool's: it is not this tool's to replace; rename or remove it", n)
+				return nil, fmt.Errorf("refused: profile %s is there and no figures run made it (stage test and the marker line of its script are missing): it is not this tool's to replace; rename or remove it", n)
 			}
-			out.Notes = append(out.Notes, fmt.Sprintf("profile %s has a figures run's name and another script than this tool's: left as it is", n))
+			out.Notes = append(out.Notes, fmt.Sprintf("profile %s has a figures run's name, and no figures run made it: left as it is", n))
 		case inUse(st, n):
 			if n == r.temp {
-				return nil, fmt.Errorf("refused: another figures run of %s is in progress (%s is queued)", in.Profile, n)
+				return nil, fmt.Errorf("refused: a request for %s is still queued: another figures run of %s is in progress, or one that died left it. Nothing was changed. When that request has ended (at the latest after queue_timeout), run this again: it removes %s and measures", n, in.Profile, n)
 			}
+			out.Notes = append(out.Notes, fmt.Sprintf("a request for %s is still queued (a run in progress, or one that died): left as it is; the next figures run after that request has ended removes it", n))
 		default:
 			delete(next, n)
 			out.Notes = append(out.Notes, fmt.Sprintf("removed %s, left behind by an earlier run", n))
@@ -350,6 +422,7 @@ func Run(ctx context.Context, api API, in In) (*Out, error) {
 	if err != nil {
 		return nil, r.finish(ctx, p, nil, nil, err)
 	}
+	out.Notes = append(out.Notes, keepHigher(opts, now, in.Digests)...)
 	out.Options, out.Changed = changes(opts, now)
 	out.Parts, out.HostProcessMiB = res.Parts, res.HostProcessMiB
 	for _, k := range []string{"ram_mib", "ram_mib_1"} {
@@ -487,7 +560,7 @@ func (r *run) finish(ctx context.Context, was, write map[string]any, out *Out, c
 		c, err := r.api.Config(ctx)
 		if err == nil {
 			next := maps.Clone(c.Profiles)
-			if IsRun(next[r.temp]) {
+			if IsRun(r.temp, next[r.temp]) {
 				delete(next, r.temp)
 			}
 			comment := "twin figures: remove the temporary profile " + r.temp
@@ -518,7 +591,7 @@ func (r *run) finish(ctx context.Context, was, write map[string]any, out *Out, c
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			left := fmt.Errorf("the temporary profile %s COULD NOT BE REMOVED (%w). It never loads a model; the next figures run removes it, or delete it by hand", r.temp, why)
+			left := fmt.Errorf("the temporary profile %s COULD NOT BE REMOVED (%w). It never loads a model; the next figures run after its request has ended removes it, or delete it by hand", r.temp, why)
 			return errors.Join(cause, left, werr)
 		case <-t.C:
 		}

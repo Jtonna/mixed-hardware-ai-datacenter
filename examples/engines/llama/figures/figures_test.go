@@ -140,7 +140,7 @@ func TestRunShowsAndApplies(t *testing.T) {
 		}
 		temp := f.bodies[0]["p"+Suffix]
 		o := obj(temp["options"])
-		if !IsRun(temp) || o["figures_node_1"] != "node-1" || o["build"] != nil || o["ctx"] != "4096" || obj(temp["engines"])["llama"] != "b2" || temp["aliases"] != nil {
+		if !IsRun("p--figures", temp) || o["figures_node_1"] != "node-1" || o["build"] != nil || o["ctx"] != "4096" || obj(temp["engines"])["llama"] != "b2" || temp["aliases"] != nil {
 			t.Errorf("the temporary profile: %v", temp)
 		}
 		if !slices.Equal(f.loads, []string{"p--figures"}) || !slices.Equal(f.taken, f.loads) || f.nImport != 2 || out.Revision != 9 {
@@ -223,13 +223,13 @@ func lostAnswer(f *fakeAPI) func(int) error {
 		}
 		f.rev++
 		f.profiles = maps.Clone(f.profiles)
-		f.profiles["p"+Suffix] = map[string]any{"kind": "script", "script": profiles.Figures}
+		f.profiles["p"+Suffix] = map[string]any{"kind": "script", "stage": "test", "script": profiles.Figures}
 		return errors.New("connection reset")
 	}
 }
 
 func TestRunRefusals(t *testing.T) {
-	run := map[string]any{"kind": "script", "script": profiles.Figures}
+	run := map[string]any{"kind": "script", "stage": "test", "script": profiles.Figures}
 	for name, c := range map[string]struct {
 		set  func(f *fakeAPI, in *In)
 		want string
@@ -238,7 +238,7 @@ func TestRunRefusals(t *testing.T) {
 		"kind llama":     {func(_ *fakeAPI, in *In) { in.Profile = "q" }, "not kind script"},
 		"a run itself":   {func(f *fakeAPI, in *In) { f.profiles["p--figures"] = run; in.Profile = "p--figures" }, "named as a figures run"},
 		"no nodes":       {func(f *fakeAPI, _ *In) { delete(obj(f.profiles["p"]["options"]), "node") }, "name no node"},
-		"in progress":    {func(f *fakeAPI, _ *In) { f.profiles["p--figures"] = run; f.status = queueOf("p--figures") }, "in progress"},
+		"in progress":    {func(f *fakeAPI, _ *In) { f.profiles["p--figures"] = run; f.status = queueOf("p--figures") }, "When that request has ended (at the latest after queue_timeout), run this again: it removes p--figures"},
 		"not the tool's": {func(f *fakeAPI, _ *In) { f.profiles["p--figures"] = oneProfile() }, "not this tool's to replace"},
 		"conflict":       {func(f *fakeAPI, _ *In) { f.onImport = func(int) error { f.rev++; return nil } }, "configuration changed"},
 	} {
@@ -267,7 +267,9 @@ func queueOf(names ...string) map[string]any {
 // Leftovers go in the run's first import; a run in progress and a profile
 // that only has the name stay.
 func TestRunRemovesLeftovers(t *testing.T) {
-	left := func() map[string]any { return map[string]any{"kind": "script", "script": profiles.Figures} }
+	left := func() map[string]any {
+		return map[string]any{"kind": "script", "stage": "test", "script": profiles.Figures}
+	}
 	f := newFake(failed(answer))
 	f.profiles["p--figures"], f.profiles["a--figures"], f.profiles["b--figures"], f.profiles["c--figures"] = left(), left(), left(), oneProfile()
 	f.status = queueOf("b--figures")
@@ -278,10 +280,102 @@ func TestRunRemovesLeftovers(t *testing.T) {
 	if obj(f.bodies[0]["p--figures"]["options"])["figures_node_1"] != "node-1" || f.bodies[0]["a--figures"] != nil {
 		t.Errorf("after the first import: %v", f.bodies[0])
 	}
-	if f.profiles["b--figures"] == nil || f.profiles["c--figures"] == nil || len(out.Notes) != 3 {
+	if f.profiles["b--figures"] == nil || f.profiles["c--figures"] == nil || len(out.Notes) != 4 || !strings.Contains(fmt.Sprint(out.Notes), "a request for b--figures is still queued") {
 		t.Errorf("notes %q", out.Notes)
 	}
 	f.none(t, oneProfile())
+}
+
+// A leftover of another version of the tool has another script text: its
+// name, stage and marker line tell it. Without one of them it is somebody's.
+func TestRunRemovesAnotherVersionsLeftover(t *testing.T) {
+	other := func() map[string]any {
+		return map[string]any{"kind": "script", "stage": "test", "script": Marker + "\n# another version\ndef plan(req, fleet):\n    fail(\"measuring\")\n"}
+	}
+	for _, name := range []string{"p--figures", "a--figures"} {
+		f := newFake(failed(answer))
+		f.profiles[name] = other()
+		out, err := Run(t.Context(), f, in(false))
+		if err != nil || f.profiles[name] != nil || !strings.Contains(fmt.Sprint(out.Notes), "removed "+name) {
+			t.Errorf("%s: %v, left %v", name, err, f.profiles[name] != nil)
+		}
+	}
+	for what, change := range map[string]func(map[string]any){
+		"stage":  func(p map[string]any) { p["stage"] = "production" },
+		"kind":   func(p map[string]any) { p["kind"] = "llama" },
+		"marker": func(p map[string]any) { p["script"] = strings.Replace(str(p["script"]), "twin-figures-run", "mine", 1) },
+	} {
+		p := other()
+		change(p)
+		if IsRun("p--figures", p) || !IsRun("p--figures", other()) || IsRun("p", other()) {
+			t.Errorf("a profile with another %s counts as a run's", what)
+		}
+	}
+	if !strings.HasPrefix(profiles.Figures, Marker+"\n") {
+		t.Error("figures.star does not begin with the marker line")
+	}
+}
+
+// A queued leftover stops the run; once its request has ended, the next run
+// removes it and measures.
+func TestRunQueuedLeftoverThenEnded(t *testing.T) {
+	f := newFake(failed(answer))
+	f.profiles["p--figures"] = map[string]any{"kind": "script", "stage": "test", "script": profiles.Figures}
+	f.status = queueOf("p--figures")
+	if _, err := Run(t.Context(), f, in(true)); err == nil || f.nImport != 0 || f.profiles["p--figures"] == nil {
+		t.Fatalf("%v after %d imports", err, f.nImport)
+	}
+	f.status = map[string]any{}
+	if _, err := Run(t.Context(), f, in(false)); err != nil {
+		t.Fatal(err)
+	}
+	f.none(t, oneProfile())
+}
+
+// A measured need below the one the profile has: the higher one stays,
+// unless that was for other programs or other inputs. Both are said.
+func TestRunLowerFigure(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  map[string]any // the profile's options
+		want string         // device_mib written
+		bufs string
+		note string
+	}{
+		"same build, copied from a plan": {map[string]any{"figures_digests": "plat=d2"}, "5120", "4500", "device_mib stays 5120 MiB: 5000 were measured, 120 less"},
+		"nothing recorded":               {nil, "5120", "4500", "device_mib stays 5120 MiB"},
+		"a platform the build lacks":     {map[string]any{"figures_digests": "plat=d2,old=d0"}, "5120", "4500", "stays"},
+		"the same inputs":                {map[string]any{"figures_digests": "plat=d2", "figures_for": "00112233aabbccdd"}, "5120", "4500", "stays"},
+		"other programs":                 {map[string]any{"figures_digests": "plat=d1"}, "5000", "4600", "device_mib goes DOWN by 120 MiB, 5120 -> 5000: the old figure was for a build with other programs"},
+		"other inputs":                   {map[string]any{"figures_digests": "plat=d2", "figures_for": "ffffffffffffffff"}, "5000", "4600", "other inputs"},
+	} {
+		for _, apply := range []bool{false, true} {
+			f, x := newFake(failed(answer)), in(apply)
+			x.Digests = "plat=d2"
+			o := obj(f.profiles["p"]["options"])
+			o["device_mib"] = "5120"
+			maps.Copy(o, c.set)
+			out, err := Run(t.Context(), f, x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, ch := range out.Options {
+				got[ch.Option] = text(ch.New)
+			}
+			if got["device_mib"] != c.want || got["buffers_mib"] != c.bufs || !strings.Contains(fmt.Sprint(out.Notes), c.note) {
+				t.Errorf("%s: device_mib %s, buffers %s, notes %q", name, got["device_mib"], got["buffers_mib"], out.Notes)
+			}
+			if w := obj(f.profiles["p"]["options"]); apply && text(w["device_mib"]) != c.want || !apply && text(w["device_mib"]) != "5120" {
+				t.Errorf("%s: apply %v wrote %v", name, apply, w["device_mib"])
+			}
+		}
+	}
+	// per part of a split
+	now := map[string]any{"device_mib_1": int64(10), "device_mib_2": int64(30)}
+	notes := keepHigher(map[string]any{"device_mib_1": "12", "device_mib_2": "20"}, now, "")
+	if text(now["device_mib_1"]) != "12" || text(now["device_mib_2"]) != "30" || len(notes) != 1 || !strings.HasPrefix(notes[0], "device_mib_1 stays 12 MiB") {
+		t.Errorf("%v %q", now, notes)
+	}
 }
 
 // p changed while it was measured: the edit stays, the figures are not
@@ -392,6 +486,7 @@ func TestRunSettings(t *testing.T) {
 	if p["script"] == profiles.Single {
 		t.Fatal("no ctx_checkpoints in single.star's table")
 	}
+	p["script"] = strings.Replace(str(p["script"]), "    \"host_overhead_mib\": 1024,\n", "", 1) // one its table does not have
 	src, err := script(p, c)
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +496,7 @@ func TestRunSettings(t *testing.T) {
 			t.Errorf("no %s in the run's script", want)
 		}
 	}
-	if !IsRun(map[string]any{"kind": "script", "script": src}) {
+	if !IsRun("p--figures", map[string]any{"kind": "script", "stage": "test", "script": src}) {
 		t.Error("the run's script is not known as one")
 	}
 }

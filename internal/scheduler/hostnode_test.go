@@ -553,6 +553,36 @@ func TestHost_LargeNeedAcceptedWhenItFitsRefusedWithFiguresWhenNot(t *testing.T)
 	}
 }
 
+// #74: a host launch refused model_file_slow (the share did not answer an
+// open within the agent's 20 s) is a failed load that names the slow open,
+// never read as a missing model, and the node is not quarantined: the
+// share, not the node, was slow. No scheduler branch is needed for it.
+func TestHost_ModelFileSlowRefusalIsAFailedLoadNotAMissingModel(t *testing.T) {
+	h := hostHarness(t)
+	w := h.request("m")
+	h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonModelFileSlow, Message: "m.gguf: model file slow to open (no answer after 20s)",
+		Text: "the agent of a refused the host launch: model_file_slow: m.gguf: model file slow to open (no answer after 20s)"}
+	h.workersUp()
+	e := h.failed(w, 502, ReasonLoadFailed)
+	if !strings.Contains(e.Message, "model_file_slow") || !strings.Contains(e.Message, "model file slow to open") || strings.Contains(e.Message, "model_not_found") {
+		t.Fatal(e.Message)
+	}
+	if e.Reason == ReasonUnknownModel {
+		t.Fatal("read as an unknown model")
+	}
+	if low := strings.ToLower(e.Message); strings.Contains(low, "missing") || strings.Contains(low, "not found") {
+		t.Fatalf("missing-model wording: %s", e.Message)
+	}
+	if _, on := h.c.backoffActive("m"); !on {
+		t.Fatal("the profile was not backed off")
+	}
+	for _, n := range []core.NodeID{"a", "b"} {
+		if h.c.quarantined(n) {
+			t.Fatalf("node %s quarantined", n)
+		}
+	}
+}
+
 // S4-3: the agent refuses the host launch reading_devices (it reads its
 // devices again after an abandoned read). Not a failed load: no 502, no
 // backoff; the workers are stopped, the host node takes no new load for

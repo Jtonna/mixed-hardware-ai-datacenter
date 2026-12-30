@@ -12,12 +12,14 @@ import { num, gb, gbNum, mib, bytes, tps, dur, ago, until, plural, clock, toMs, 
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
 import { reloadLine } from '../../core/stepfacts.js';
+import { scriptRow, needBasis } from './kinds.js';
 import { nodeName, nodeByAddr, instanceNodeNames, nodeMemory, instanceBadge, healthBadge, machineBadge, findNode, drift, machines, shortReason, plainReason } from '../../core/status.js';
 
 // ---- phrases about a catalog model ----
 
 // sizeLine(m) -> "12B · Q4_K_M · 6.6 GB": what the file is, in one line.
 export function sizeLine(m) {
+  if (scriptRow(m)) return 'A script profile';
   if (m.kind === 'command') return 'A program on this machine';
   return [m.parameters, m.quant, m.size_bytes ? bytes(m.size_bytes) : null].filter(Boolean).join(' · ') || 'Size not known';
 }
@@ -45,6 +47,7 @@ export function fitOf(m, st) {
   const f = m.fit;
   if (m.kind === 'command') {
     const p = (m.profiles || [])[0] || {};
+    if (scriptRow(m)) return { need: p.needs_mib || null, text: 'Where its script places it', sub: p.needs_mib ? needBasis(p) : '', kind: 'script' };
     return { need: p.needs_mib || null, text: 'This machine', sub: 'set in the profile', kind: 'cmd' };
   }
   if (!f || !f.need_mib) return { need: null, text: 'Not known yet', sub: '', kind: 'unknown' };
@@ -76,7 +79,7 @@ export function fitOf(m, st) {
 // measured on when that is more.
 export function runsOnCell(m, st) {
   const f = fitOf(m, st), no = cannotRun(m);
-  if (f.kind === 'none' || f.kind === 'unknown' || f.kind === 'cmd') return h('span', { title: f.title }, f.text, no && f.kind !== 'none' ? h('span.sub', no) : null);
+  if (f.kind === 'none' || f.kind === 'unknown' || f.kind === 'cmd' || f.kind === 'script') return h('span', { title: f.title }, f.text, no && f.kind !== 'none' ? h('span.sub', no) : null);
   return h('span', { title: f.title }, h('span.nowrap', machines(st, f.nodes), f.estimate ? h('span.quiet', ' (estimate)') : null),
     f.ranOn ? h('span.sub', `measured on ${f.ranOn}`) : no ? h('span.sub', no) : null);
 }

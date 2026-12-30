@@ -49,7 +49,7 @@ import { logsLink, profileQuery, padded } from '../core/logs.js';
 import { tipText } from '../core/charts.js';
 import { stateBadge, fitOf, cannotRun, runsOnCell, testRun } from './models/common.js';
 import { mountDetail } from './models/detail.js';
-import { splitProfiles, prodText, testText, prodNeeds, profName, needBasis, zonesFor, restorePoints } from './models/kinds.js';
+import { splitProfiles, prodText, testText, prodNeeds, profName, needBasis, zonesFor, restorePoints, needKinds, isScript, scriptRow } from './models/kinds.js';
 import { trashFooter, hasTrash, deleteModel, deletedText, mountTrash } from './models/trash.js';
 
 // the reasons of what is drawn but not built yet (p7-models-backend-STATUS.md)
@@ -180,7 +180,7 @@ function profCell(m) {
 // and the server's sentences (trashremove.go sizeText): "0.0 GB" reads as nothing.
 const gbOf = v => (v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v >= 100e9 ? 0 : 1 });
 const fileSize = v => (v >= 100e6 ? gbOf(v) + ' GB' : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('en-US') + ' MB' : 'under 1 MB');
-const sizeText = m => (m.kind === 'command' ? 'A program on this machine' : m.size_bytes ? fileSize(m.size_bytes) : DASH);
+const sizeText = m => (scriptRow(m) ? 'A script profile' : m.kind === 'command' ? 'A program on this machine' : m.size_bytes ? fileSize(m.size_bytes) : DASH);
 
 // diskLine(models, disk) -> "5 model files · 50.3 of 240 GB used", amber at 90 %
 function diskLine(models, disk) {
@@ -274,6 +274,7 @@ function runsOnRange(m, st, r) {
 // (views/models/trash.js), or unavailable with the reason
 function deleteButton(m, disk, onDeleted) {
   if (!hasTrash(disk)) return off('button.btn.red', NOT_YET.del, { 'data-act': 'delete' }, 'Delete model');
+  if (scriptRow(m)) return off('button.btn.red', 'No model file is known for this script profile: there is nothing to delete.', { 'data-act': 'delete' }, 'Delete model');
   if (m.kind === 'command') return off('button.btn.red', 'A command profile has no model file to delete.', { 'data-act': 'delete' }, 'Delete model');
   if (m.exists === false) return off('button.btn.red', 'The file is not in the models folder: there is nothing to delete.', { 'data-act': 'delete' }, 'Delete model');
   return h('button.btn.red', { type: 'button', 'data-act': 'delete', onclick: () => deleteModel(m, onDeleted, disk ? disk.models_writable : undefined) }, 'Delete model');
@@ -396,7 +397,7 @@ function modelPanel(st, m, ps) {
   // one profile's row (production table and the test list)
   function profileRow(p) {
     return h('tr', { key: p.id, 'data-profile': p.id },
-          h('td', h('span', { 'data-shown': '' }, profileLabel(p)), profileLabel(p) !== p.id ? h('span.sub.mono', { title: 'The id clients send' }, p.id) : null, loadedProfiles.has(p.id) ? h('span.mdl-pill', { title: 'Loaded now' }, 'Now') : null, p.description ? h('span.sub', p.description) : null,
+          h('td', h('span', { 'data-shown': '' }, profileLabel(p)), profileLabel(p) !== p.id ? h('span.sub.mono', { title: 'The id clients send' }, p.id) : null, loadedProfiles.has(p.id) ? h('span.mdl-pill', { title: 'Loaded now' }, 'Now') : null, isScript(p) ? h('span.sub', { 'data-kind': 'script', title: 'Its script says what runs, where, and with which files' }, 'Script profile') : null, p.description ? h('span.sub', p.description) : null,
             p.parallel > 1 ? h('span.sub', `${num(p.parallel)} requests in parallel`) : null, hostLine(p)),
           h('td.r.mono', p.ctx ? num(p.ctx) : DASH),
           h('td.r', p.needs_mib ? [h('span.mono', num(p.needs_mib) + ' MiB'), h('span.sub', { title: p.needs_basis || null, 'data-basis': needBasis(p) }, needBasis(p))] : h('span.mut', DASH)),
@@ -692,6 +693,7 @@ function mountHome(el, route) {
     const view_ = st || {};
     const failed = (view_.recent_loads || []).filter(l => l.outcome && l.outcome !== 'ready');
     readDisk();
+    if (r.query.model || (models || []).some(m => m.kind === 'command')) needKinds(() => { if (alive) { view.refresh(); if (side) side.redraw(); } });
     if (side) side.redraw();
     return [
       // no header line: the page shows its content only (the owner's note 4,

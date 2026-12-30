@@ -25,7 +25,7 @@ import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
 import { instanceCard, sizeLine, stateBadge, fitOf, planCell } from './common.js';
-import { restorePoints } from './kinds.js';
+import { restorePoints, needKinds, isScript } from './kinds.js';
 import { standardDialog } from './standard.js';
 
 // ---- charts: how it runs, at a glance ----
@@ -233,10 +233,11 @@ function configCard(m, st, showGenerated, toggleGenerated, reload) {
       rows, key: p => p.id, minWidth: 900,
       columns: [
         { label: 'Profile', render: p => h('span', h('span.mono.nowrap', p.id), loaded.has(p.id) ? [' ', badge('Loaded', 'ready')] : null,
+          isScript(p) ? h('span.sub', { 'data-kind': 'script', title: 'Its script says what runs, where, and with which files' }, 'Script profile') : null,
           (p.aliases || []).length ? h('span.sub', 'also ' + p.aliases.join(', ')) : null) },
         { label: 'Made', cls: 'tight', render: p => (p.generated ? h('span.quiet', { title: 'An auto-generated benchmark configuration' }, 'Generated') : 'By hand') },
-        { label: 'Context', cls: 'r', render: p => ctx(p.ctx) },
-        { label: 'Placement', render: p => (p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
+        { label: 'Context', cls: 'r', render: p => (isScript(p) && !p.ctx ? h('span.mut', DASH) : ctx(p.ctx)) },
+        { label: 'Placement', render: p => (isScript(p) ? h('span.quiet', 'By its script') : p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
           : h('span.quiet', 'Automatic')) },
         { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', /^estimated/.test(p.needs_basis || '') ? 'estimated' : /needs_mib/.test(p.needs_basis || '') ? 'set by hand' : 'measured')) : h('span.mut', DASH)) },
         rpCol ? { label: 'Restore points', cls: 'r', title: 'Restore points (context checkpoints) kept on the hosting machine; "own": set in the profile\'s extra arguments',
@@ -352,6 +353,7 @@ export function mountDetail(el, key) {
 
   const render = () => {
     const st = state.status || {};
+    needKinds(() => { if (alive) view.refresh(); });
     const back = backLink('Models', href('models'));
     // the catalog entry is enough for the head, the facts and the fit; the rest follows
     const cur = m ? Object.assign({}, m, catalog.byKey[key] ? { icon: catalog.byKey[key].icon } : null) : catalog.byKey[key] || null;

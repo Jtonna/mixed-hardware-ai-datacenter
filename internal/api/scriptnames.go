@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -72,31 +73,42 @@ func hasName(text, name string, last bool) bool {
 	}
 }
 
-// scriptNames says where profile p (kind script) writes a text that names
-// accepts, "" when nowhere: its options first (name, then value; sorted),
-// then its script. line is the script's line, 0 for an option. A script that
-// does not parse is read as one text.
-func scriptNames(p *core.Profile, names func(text string) bool) (where string, line int) {
+// scriptText is one text written in a kind: script profile and where: an
+// option's name or value (line 0), or a string of its script.
+type scriptText struct {
+	text, where string
+	line        int
+}
+
+// scriptTexts is every text written in profile p (kind script): its options
+// first (name, then value; sorted), then its script. A script that does not
+// parse is one text.
+func scriptTexts(p *core.Profile) []scriptText {
 	keys := make([]string, 0, len(p.Options))
 	for k := range p.Options {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	var out []scriptText
 	for _, k := range keys {
-		if names(k) || names(p.Options[k]) {
-			return "option " + k, 0
-		}
+		out = append(out, scriptText{text: k, where: "option " + k}, scriptText{text: p.Options[k], where: "option " + k})
 	}
 	texts, err := script.Strings(p.Script)
 	if err != nil {
-		if names(p.Script) {
-			return "its script", 0
-		}
-		return "", 0
+		return append(out, scriptText{text: p.Script, where: "its script"})
 	}
 	for _, t := range texts {
-		if names(t.Text) {
-			return fmt.Sprintf("its script, line %d", t.Line), t.Line
+		out = append(out, scriptText{text: t.Text, where: fmt.Sprintf("its script, line %d", t.Line), line: t.Line})
+	}
+	return out
+}
+
+// scriptNames says where profile p (kind script) writes a text that names
+// accepts, "" when nowhere. line is the script's line, 0 for an option.
+func scriptNames(p *core.Profile, names func(text string) bool) (where string, line int) {
+	for _, t := range scriptTexts(p) {
+		if names(t.text) {
+			return t.where, t.line
 		}
 	}
 	return "", 0
@@ -106,12 +118,17 @@ func scriptNames(p *core.Profile, names func(text string) bool) (where string, l
 type modelFileUse struct {
 	root, file string
 	info       os.FileInfo // nil: not there
+	stat       func(path string) (os.FileInfo, error)
 }
 
 func (s *Server) modelFileUse(file string) modelFileUse {
-	u := modelFileUse{root: s.modelDir().Root, file: file}
+	return newModelFileUse(s.modelDir().Root, file, os.Stat)
+}
+
+func newModelFileUse(root, file string, stat func(string) (os.FileInfo, error)) modelFileUse {
+	u := modelFileUse{root: root, file: file, stat: stat}
 	if u.root != "" {
-		if fi, err := os.Stat(filepath.Join(u.root, file)); err == nil {
+		if fi, err := stat(filepath.Join(u.root, file)); err == nil {
 			u.info = fi
 		}
 	}
@@ -125,7 +142,7 @@ func (u modelFileUse) at(rel string) os.FileInfo {
 	if u.root == "" || modelpath.Check(rel) != nil {
 		return nil
 	}
-	fi, err := os.Stat(filepath.Join(u.root, filepath.FromSlash(rel)))
+	fi, err := u.stat(filepath.Join(u.root, filepath.FromSlash(rel)))
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil
 	}
@@ -199,6 +216,113 @@ func (s *Server) scriptsNamingFile(file string) []string {
 	for _, p := range s.scriptProfiles() {
 		if where, _ := scriptNames(p, u.namedIn); where != "" {
 			out = append(out, fmt.Sprintf("script profile %s names it (%s)", p.Name, where))
+		}
+	}
+	return out
+}
+
+// scriptFileCache is what the kind: script profiles write, by file, as
+// scriptFiles last read it.
+type scriptFileCache struct {
+	cfg     *config.Config
+	files   string // the folder's listing then
+	at      time.Time
+	written map[string]map[string]bool // profile -> files
+}
+
+// scriptFilesEvery is how long the catalog's builds reuse what the script
+// profiles write (another configuration or another listing is read at once):
+// reading it is a parse of every script and a stat per path written there.
+const scriptFilesEvery = time.Minute
+
+// scriptFiles is, for each kind: script profile of cfg, the files among files
+// it uses, the largest first: those it names (scriptNames and namedIn) and
+// those an instance's or a queued request's plan names, so a file's row on
+// the Models page lists the script profiles a delete of the file looks at.
+// status is the status document. Call it under the catalog's buildMu.
+func (s *Server) scriptFiles(ctx context.Context, cfg *config.Config, files []ModelFile, status map[string]any) map[string][]string {
+	type statted struct {
+		fi  os.FileInfo
+		err error
+	}
+	stats := map[string]statted{} // one stat per path and build
+	stat := func(p string) (os.FileInfo, error) {
+		r, ok := stats[p]
+		if !ok {
+			r.fi, r.err = os.Stat(p)
+			stats[p] = r
+		}
+		return r.fi, r.err
+	}
+	root := s.modelDir().Root
+	uses := make([]modelFileUse, len(files))
+	listing := root
+	for i, f := range files {
+		uses[i] = newModelFileUse(root, f.File, stat)
+		listing += fmt.Sprintf("\x00%s\x00%v\x00%d\x00%d", f.File, f.Exists, f.SizeBytes, f.ModifiedMS)
+	}
+
+	sc := &s.catalog.scripts
+	if now := s.catalog.now(); sc.cfg != cfg || sc.files != listing || now.Sub(sc.at) >= scriptFilesEvery {
+		// profiles share most of their texts: each is matched once
+		matched := map[string][]string{}
+		filesOf := func(text string) []string {
+			l, ok := matched[text]
+			if !ok {
+				for _, u := range uses {
+					if u.namedIn(text) {
+						l = append(l, u.file)
+					}
+				}
+				matched[text] = l
+			}
+			return l
+		}
+		written := map[string]map[string]bool{}
+		for id, p := range cfg.Profiles {
+			if p == nil || p.Kind != core.KindScript {
+				continue
+			}
+			written[id] = map[string]bool{}
+			for _, t := range scriptTexts(p) {
+				for _, f := range filesOf(t.text) {
+					written[id][f] = true
+				}
+			}
+		}
+		*sc = scriptFileCache{cfg: cfg, files: listing, at: now, written: written}
+	}
+
+	planned := map[string][]string{} // profile -> files its plans name
+	for _, i := range jlist(status["instances"]) {
+		im := jmap(i)
+		id := jstr(im["profile"])
+		if jstr(im["scope"]) != "" {
+			id = jstr(im["production"])
+		}
+		planned[id] = append(planned[id], jstrs(jmap(im["script"])["files"])...)
+	}
+	if queued, err := s.sched.QueuedFiles(ctx); err == nil {
+		for id, fs := range queued {
+			planned[id] = append(planned[id], fs...)
+		}
+	}
+
+	out := map[string][]string{}
+	size := map[string]int64{}
+	for _, f := range files {
+		size[f.File] = f.SizeBytes
+	}
+	for id, w := range sc.written {
+		var l []string
+		for _, u := range uses {
+			if w[u.file] || u.anyOf(planned[id]) {
+				l = append(l, u.file)
+			}
+		}
+		sort.SliceStable(l, func(i, j int) bool { return size[l[i]] > size[l[j]] })
+		if len(l) > 0 {
+			out[id] = l
 		}
 	}
 	return out

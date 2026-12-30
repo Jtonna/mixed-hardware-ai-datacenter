@@ -11,6 +11,30 @@
 
 import { plural, num } from '../../core/format.js';
 import { profileStage } from '../../core/ui.js';
+import { state } from '../../core/store.js';
+import { loadConfig } from '../../core/configdata.js';
+
+// ---- which profiles are scripts ----
+// The catalog does not carry a profile's kind; the configuration does.
+// needKinds(onRead) reads it (GET /api/config) once per configuration
+// revision and calls onRead when the answer is in. Until then, or when it
+// cannot be read (tried again after 30 s), no profile counts as a script.
+let kinds = {}, kindsRev = null, failedAt = 0;
+export function needKinds(onRead) {
+  const rev = state.configRevision || (state.status && state.status.config_revision) || 0;
+  if (kindsRev === rev || Date.now() - failedAt < 30000) return;
+  kindsRev = rev;
+  loadConfig().then(cfg => {
+    if (kindsRev !== rev) return; // a newer read is on its way
+    kinds = {};
+    for (const [id, p] of Object.entries((cfg && cfg.profiles) || {})) if (p && p.kind) kinds[id] = p.kind;
+    onRead();
+  }, () => { if (kindsRev === rev) { kindsRev = null; failedAt = Date.now(); } });
+}
+// isScript(profile) -> true for a kind: script profile
+export const isScript = p => !!p && kinds[p.id] === 'script';
+// scriptRow(m) -> true for the entry of a script profile no model file is known for
+export const scriptRow = m => m.kind === 'command' && isScript((m.profiles || [])[0]);
 
 // isProduction(profile) -> true for a production profile
 export const isProduction = p => !!p && profileStage(p) === 'production';

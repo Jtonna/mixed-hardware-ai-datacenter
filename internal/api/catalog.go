@@ -79,6 +79,8 @@ type catalogCache struct {
 	// between builds of the live channel (catalogPlans). Read and written
 	// only under buildMu.
 	plans planCache
+	// The files the script profiles name (scriptFiles), under buildMu too.
+	scripts scriptFileCache
 	// planRounds counts how often every profile's plan was computed for
 	// the catalog; planReads counts the single plans (tests).
 	planRounds atomic.Int64
@@ -538,6 +540,7 @@ func (s *Server) catalogBuild(ctx context.Context, st any, fresh bool) (*catalog
 		}
 		in.Files = s.files.list(s.conf().ModelsDir, named)
 	}
+	in.ScriptFiles = s.scriptFiles(ctx, s.conf(), in.Files, in.Status)
 	if s.store != nil {
 		in.Icons, _ = s.store.IconTags(ctx)
 		in.Pins = s.modelPins(ctx)
@@ -677,7 +680,7 @@ func (s *Server) handleModelCatalog(w http.ResponseWriter, r *http.Request) {
 
 // handleModelDetail is GET /api/models/{key}: one model with its recent
 // events, its chart series and the benchmarks that use it. The key is the file
-// name, or "command:<profile id>" for a profile of kind command.
+// name, or "command:<profile id>" for a profile without a model file.
 // GET /api/models/{key}/icon is the model's icon (icons.go).
 func (s *Server) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")

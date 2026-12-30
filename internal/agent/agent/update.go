@@ -34,7 +34,8 @@ var ErrUpdateNotRepeated = errors.New("this agent binary was tried before and is
 // One release and sha256 is tried once. The attempt is written to
 // AttemptPath before the restart, so the restarted agent (which is refused
 // again when the binary is stamped with another release than its name says)
-// does not download and exec the same binary every 60 s.
+// does not download and exec the same binary every 60 s. A binary that could
+// not be asked for its release (a timeout, a failed start) is not recorded.
 type SelfUpdater struct {
 	Base    string // http://<potluck>
 	HTTP    *http.Client
@@ -242,12 +243,18 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	}
 	if u.Version != nil {
 		got, err := u.Version(ctx, part)
-		if err != nil || got != info.Release {
+		if err != nil {
+			// Says something about this moment on the node, not about the
+			// build: not recorded, so the next registration tries it again.
+			os.Remove(part)
+			return fmt.Errorf("the agent binary of release %s could not be asked for its release: %w; not installed", info.Release, err)
+		}
+		if got != info.Release {
 			os.Remove(part)
 			if rerr := record(); rerr != nil {
 				return rerr
 			}
-			return fmt.Errorf("the agent binary of release %s reports release %q (%v); not installed", info.Release, got, err)
+			return fmt.Errorf("the agent binary of release %s reports release %q; not installed", info.Release, got)
 		}
 	}
 	// Only the complete, checked file is ever renamed and started.

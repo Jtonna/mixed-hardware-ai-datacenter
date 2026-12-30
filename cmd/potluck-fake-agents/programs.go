@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -61,11 +62,23 @@ func fetchSet(ctx context.Context, potluck, cache, engine, build, platform strin
 		if sha(b) != f.SHA256 {
 			return "", fmt.Errorf("%s: sha256 does not match the manifest", f.Path)
 		}
-		if err := os.WriteFile(dst, b, 0o755); err != nil {
+		if err := writeProgram(dst, b); err != nil {
 			return "", err
 		}
 	}
 	return dir, nil
+}
+
+// writeProgram writes a program file that is started next, with no fork of
+// this process while it is open. The fake nodes share one process: a child
+// forked for one node holds a copy of every open descriptor until it execs,
+// also of another node's program still open for writing, and Linux refuses to
+// start a file that anyone holds so ("text file busy"). The refusal is about
+// the file, not its name, so writing elsewhere and renaming does not help.
+func writeProgram(dst string, b []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(dst, b, 0o755)
 }
 
 func sha(b []byte) string {

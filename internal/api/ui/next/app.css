@@ -1273,6 +1273,52 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .prf-editor .prf-ebody{padding-bottom:40px}
 .prf-esec h3{font-size:var(--fs-label);font-weight:var(--w-head);letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-bottom:10px}
 .prf-efoot{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;padding:10px var(--pad-panel);border-top:1px solid var(--line);background:var(--surface);border-radius:0 0 12px 12px}
+/* the editor of a script profile (views/profiles/script.js) */
+.sed .prf-ebar{flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
+.sed .prf-ebar h2{flex:0 1 auto}
+.sed-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;flex:1 1 auto;min-width:0}
+.sed-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;margin-bottom:8px}
+.sed-h h3{margin:0}
+.sed-box{display:flex;min-width:0;border:1px solid var(--ctl-border);border-radius:var(--r-btn);background:var(--surface);overflow:hidden}
+.sed-box:focus-within{outline:2px solid var(--accent);border-color:var(--accent)}
+.sed-gutter,.sed-text{font-family:var(--mono);font-size:var(--fs-value);font-weight:var(--w-num);line-height:18px;white-space:pre;tab-size:4}
+/* the room at the end is the text box's own sideways scroll bar */
+.sed-gutter{flex:none;min-width:44px;height:0;min-height:100%;overflow:hidden;padding:10px 8px 40px;text-align:right;color:var(--mut);background:var(--inset);border-right:1px solid var(--line);user-select:none}
+.sed-text{flex:1;min-width:0;height:490px;min-height:140px;padding:10px;border:0;outline:0;background:transparent;color:var(--text);resize:vertical;overflow:auto}
+.sed-run{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0}
+.sed-check{display:flex;flex-direction:column;gap:8px}
+.sed-check p{margin:0}
+.sed-res{display:flex;flex-direction:column;gap:8px;min-width:0}
+.sed-res.old{opacity:.65}
+.sed-msg{white-space:pre-wrap;overflow-wrap:anywhere}
+.sed-line{border:0;padding:0;background:none;font:inherit;font-weight:var(--w-label);color:inherit;text-decoration:underline;cursor:pointer}
+.sed-scroll{overflow-x:auto}
+.sed-roles{min-width:640px}
+.sed-roles td{vertical-align:top}
+.sed-roles .sub{display:block;font-size:12px;color:var(--mut)}
+.sed-opts{display:flex;flex-direction:column;gap:8px;max-width:760px}
+.sed-opt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 104px auto;gap:4px 8px;align-items:center}
+.sed-opt .err{grid-column:1/-1;font-size:12px;color:var(--coral-text)}
+.sed-opt .err:empty{display:none}
+.sed-pins{display:flex;flex-direction:column;gap:8px;max-width:760px}
+.sed-pin{display:grid;grid-template-columns:minmax(80px,140px) minmax(0,1fr);gap:4px 12px;align-items:center}
+.sed-pin label{font-weight:var(--w-num);overflow-wrap:anywhere}
+.sed-pin .err{grid-column:2;font-size:12px;color:var(--coral-text)}
+.sed-hist{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.sed-hist p{margin:0}
+.sed-ver{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:32px;border-top:1px solid var(--line)}
+.sed-why{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.sed-foot{flex-wrap:wrap}
+.sed-notes{flex:1 1 320px;min-width:0;font-size:12px;color:var(--text-2)}
+.sed-notes p{margin:0}
+.sed-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
+@media(max-width:640px){
+  .sed-opt{grid-template-columns:minmax(0,1fr) 104px}
+  .sed-opt>:nth-child(1){grid-column:1/-1}
+  .sed-pin{grid-template-columns:minmax(0,1fr)}
+  .sed-pin .err{grid-column:1}
+  .sed-text{height:360px}
+}
 /* Create new zone (core/zonecreate.js, board Zones-Create) */
 .zc{display:flex;flex-direction:column;gap:12px;min-width:0}
 .zc-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}

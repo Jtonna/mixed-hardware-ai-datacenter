@@ -549,6 +549,8 @@ function editView(m, ps) {
       if (ps.editor !== ed) return;
       const spec = cfg && cfg.profiles ? cfg.profiles[id] : null;
       if (!spec) { ed.error = 'There is no profile ' + id + ' in the configuration: it may have been deleted.'; ps.redraw(); return; }
+      // a script profile has an editor page of its own
+      if (spec.kind === 'script') { ps.show(''); navigate('profiles', [id]); return; }
       ed.cfg = cfg;
       ed.el = makeEditor({ fields: fieldsOf(schema, 'profile'), mode: 'edit', id, initial: clone(spec), inPanel: true, exists: () => true,
         onCancel: () => ps.show(''), above: ed.preview,

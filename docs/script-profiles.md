@@ -97,6 +97,77 @@ If it does not, pick another unused id with `LLM_SCHEDULER_PROBE_UID` / `LLM_SCH
 
 **What a probe tool can still do** (residual risk, also with the sandbox): read any file that is readable by every user (world-readable) and return it in its stdout, which reaches the script and through `fail()` messages and plan reports the API; write to world-writable places outside the protected folders (what it owns in `/tmp`, `/var/tmp` and `/dev/shm` is removed after the probe; elsewhere it stays); use the network as the sandbox uid, including the scheduler's own keyless API on the LAN; use CPU (all cores) for up to 30 s per probe; use shared memory past the cap (above); fill the disk under `/tmp` with files of up to 64 MiB each for up to 30 s (its working folder is removed afterwards, files elsewhere are not); and send signals to other processes of the sandbox uid (only probes, one at a time).
 
+### Probes with helpers, asynchronous probes
+
+`probe(engine, tool, args, helpers=[role(...)], wait=False, memory_mib=N)` (`internal/script/probeasync.go`, `internal/scheduler/probehelpers.go`). A **helper** is a `role(...)` value. The scheduler starts it on its node for the probe only, as a generic launch ([agent contract 6.17](agent-contract.md)). The tool's args name a helper with `addr("<helper>")`, which is filled with the address the helper reported. A second engine uses this for the same purpose, measuring memory against processes on the nodes without loading anything: for example a profiling tool against workers on the nodes, or a dry run over a remote backend.
+
+What runs where:
+- **On the node:** the helper's program from the engine set, started by the agent like any role: the agent's user, its runner (OOM score, watchdog floor, a lease that ends the launch if the scheduler goes away), a port from the engine range.
+  - No `expect_mib`/`expect_ram_mib`: the agent makes no fit check.
+  - `files` is empty: nothing is loaded.
+  - A helper has no needs, does not serve, names no model file and not MODELS, has no `files=`, gets no key and names no other address. All of these are refused when the script runs.
+- **Builds:** a helper may be of another engine build than the tool, as any `role()` may; its program must be listed by its own build for the node's platform.
+- **On the scheduler machine:** the tool, in the probe sandbox above.
+- **Order:** the helpers are stopped, and their end waited for, before the answer counts.
+- **Measured peak:** the job's log line and its `probeHelpers` history record carry `peak_mib`, the largest resident set of the tool's process (from its rusage; 0 where not measured). Set `LLM_SCHEDULER_PROBE_MEMORY_MIB` from it when a tool needs more than the cap.
+- **A failed job's record:** the `probeHelpers` record's `reason` (and the node's cooldown reason in plan reports) is short and fixed: the step that failed (`preflight`, `launch: <agent reason code>`, `address`, `tool not run`, `tool` with `exit code N` when the tool exited, `helper ended`, `internal error`), then the number of helpers and of failed nodes; the failed nodes are in `failed_nodes`, named as everywhere in history. The tool's stderr, the agent's message and paths of the scheduler machine are never in the record: they are in the scheduler's log line "probe with helpers failed" (warn), as `err`.
+
+Which nodes:
+- A helper goes only to a node that is all of the following, at the moment the job starts:
+  - free: eligible, not paused, held, claimed, settling or in a projection pass;
+  - not the scheduler's own machine;
+  - taking generic launches;
+  - not cooling down after a helper failure;
+  - on a node whose device memory is its system memory, with free memory above its watchdog floor (a helper states no needs);
+  - not named by another waiting script's current plan (a plan that is itself pending does not count: it is never launched);
+  - not one that a waiting request for a built-in profile (`kind: llama`) may use: one of its forced nodes, or, without forced nodes, any node its tiers and `no_auto_nodes` allow;
+  - not one that a waiting request may use whose script waits in `fleet.wait` (it has no plan that names a node): any node `no_auto_nodes` allows. The asking profile's own request does not count.
+  
+  Otherwise the probe stays pending, with the reason. The scheduler's log has each reason once per probe ("probe with helpers not started"), and the script asks again after 7.5 s at the earliest.
+- **A probe never evicts or waits beside a load:** a busy node is never used.
+- **During the job:** the node is marked as the job's, so no load, claim or other pass goes there. A request that arrives meanwhile and needs the node is only delayed, by at most `worker_start_timeout` + 195 s (5 s start margin, 120 s for the probe slot, 30 s tool, 15 s stop, 25 s hold when the stop was not confirmed): 210 s with the default 15 s. With a `queue_timeout` that is not longer than that, no helper starts and the probe stays pending with that reason.
+- **Afterwards:** the node is released as after a projection pass, so the next load starts from settled figures.
+
+Who and how often:
+- **Who can start one:** only a *request's* script run. A plan (`POST /api/plan`) answers from the cache, or pending with "a plan never starts them".
+- **Concurrency:** one job with helpers at a time.
+- **Rate:** at most 6 job starts per 10 minutes over the fleet, and 2 per asking profile and script text (profiles that share a script do not share its 2). The bounds and the cache are in memory, so a restart runs every key again.
+- **Failures:**
+  - A node whose helper was refused or did not get ready gets no helper for 10 minutes. A refusal `reading_devices` (the agent reads its devices again, or is about to restart for an update) is no failure of the node: it takes no new load for 5 s, the start does not count for the bounds above, and the probe is tried again.
+  - A helper that exits at start (most likely its args, which are the script's) fails the key, not the node.
+  - A tool failure is answered with the failure for 5 minutes (the key backoff above). The cache key covers the tool, every file the helper's build lists for the node's platform, and every shard of a split model named by `{file:}`. Only a tool that ran keeps its failure; one that did not run (no probe slot, the sandbox refused it) is tried again, in the background at most once every 5 s. That holds for a probe with helpers too: the 5 s (longer after several in a row, below) count from the end of its job, and the start does not count for the bounds above. A job's tool waits up to 2 minutes for the slot, apart from its 30 s.
+  - A probe that cannot run here (memory_mib above the probe memory cap, the sandbox refused, the tool's file missing, a Windows script, a `{file:}` the catalog lacks) is refused when the script runs, before any helper starts.
+  - A tool that could not run at this moment starts no helper either: another probe has the slot, a process that is not a probe runs as the sandbox uid, or no temporary folder can be made. The request waits with that reason and looks again at each run of its script (every 5 s). While that lasts there is no start and no `probeHelpers` history record; the scheduler's log names the process or the error once.
+  - A tool that is stopped from running only after its helpers started (the cause came in between) still ends its job as "tool not run", with two history records per job. Each further such job of the probe doubles the 5 s hold, up to 160 s, until a tool ran or 10 minutes have passed: at the default `queue_timeout` a waiting request makes at most 8 such jobs (16 records).
+- **Writers:** whoever can write a `kind: script` profile can start one, through a request (the threat model below). It is the same trust as a role, since the program is one a role could already run there; what is new is only that it runs for a short time on a free node.
+
+Pending:
+- With `wait=False`, `probe` returns `None` until the answer is there.
+- A run that saw a pending probe is **never launched**, whatever plan it returns (`Plan.Pending`; a script error caused by the `None` counts as pending too).
+- The entry waits, and the script runs again when the answer comes (or every 5 s).
+- Helpers need `wait=False`. `wait=False` without helpers runs the tool in the background.
+
+Caching and staleness:
+- **Key.** Answers are cached in memory (512, least recently used goes) by a key of:
+  - the engine, the build and the tool's listed sha256;
+  - the args, with each `{file:<rel>}` as its path, size and modification time;
+  - the memory cap;
+  - per helper: its program's listed sha256, its args, env and health, and its node's facts (platform, device kinds, names and totals, shared memory).
+- **Node facts, not ids:** two nodes with the same facts share answers.
+- **Staleness.** Each of the following is a new key: a new build, bytes replaced under the same build name, a replaced model file, other node hardware. Nothing is persisted: after a restart each key runs once more.
+
+`memory_mib`: the tool's `RLIMIT_DATA` for this call. It may only lower the probe memory cap (`LLM_SCHEDULER_PROBE_MEMORY_MIB`, default 2048); a value above the cap is refused. Only the operator raises the cap, for every probe. For llama-fit-params it should be set from the tool's measured peak on the largest production model.
+
+### The model facts tool
+
+`gguf-facts` is an optional tool of the llama engine package (`cmd/potluck-gguf-facts`). A script runs it with `probe(engine, "gguf-facts", ["--model", <the model's path>, "--kv-quant", "q8_0", "--ctx-per-slot", "8192"], wait=True)`; with `wait=` the answer is cached by the file's size and time, so a replaced model gets new facts. It prints one JSON object (schema `potluck-gguf-facts/1`), computed by the code the scheduler itself uses:
+- `file_bytes`: the model's size, every shard;
+- `dequant_cell_bytes`: f16 bytes per KV cell of the largest attention layer;
+- `checkpoint`: one context checkpoint (`family`, `cell_bytes`, `estimate`, `unknown`);
+- `lazy_input_mib`: what the llama fork reads on demand.
+
+It reads the headers and tensor lists of the model and its shards, never tensor data, and at most 128 MiB of them over all shards and 131072 tensors per file. A shard that links out of the model's folder is refused. Its errors name files without their folder.
+
 ## Threat model
 
 **Who can reach what.** The scheduler's API is keyless on the LAN by design (`internal/access`: a request without a key acts as the default user with full access). So, in a deployment without API keys, **anyone who can reach the scheduler's port can write profiles**, including `kind: script` profiles, and therefore choose a script's probes (which listed tool, which arguments) and its launch plans. The `settings` permission described above only matters once API keys are in use. Since the engine import routes, **the API adds programs**: `POST /api/engines/import` writes a new engine package into the store, `DELETE /api/engines/{engine}/{build}` removes one, and `POST /api/engines/rescan` reloads the folder ([engine-packages.md](engine-packages.md#import)); they need `settings`, which a keyless request has. The switch `LLM_SCHEDULER_ENGINE_IMPORT=off`, an environment setting of the scheduler's machine that the API cannot change, turns all three off. (`llm-scheduler engine import` is a client of that route; no command writes into a running scheduler's store.) No route writes new file content into the models folder.
@@ -154,6 +225,8 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
 
 **What a script can make nodes run.** A script's plan is launched through each node's agent as a generic launch ([agent contract 6.17](agent-contract.md)): only a program (a relative path) inside an engine set in the store (imported through the API: see above) (the node fetches it from the scheduler and checks every file's size and sha256), or a container image by digest that must equal the package's `image.ref`; with **arguments and environment variables chosen by the script** (the agent fills placeholders and checks `{file:}` paths and names, but does not filter variables such as `LD_PRELOAD`); running **as whatever user the node agent runs as** (often root), with the agent's watchdog and memory checks but no other sandbox. A script cannot make a node run a program that is not in an imported engine set, but a program that takes a plugin, script or output path as an argument does what its arguments tell it. This is the same trust as writing a command profile, extended to every node.
 
+**Where a probe's helpers can go.** A script that starts helpers without the llama library can place one on a shared-memory node and use its RAM for engine files; this is the same as roles today. The core checks only that the node is free and has memory above its watchdog floor.
+
 **What the sandbox is for.** It bounds a *benign tool used badly*: arguments chosen to make a listed tool write, allocate, run long or leave processes behind. It does not contain a *malicious package*. A tool still has the network as the sandbox uid, and can call the scheduler's keyless config API, for example to set `server_bin` to a program of its choosing, which then runs as root at the next restart (see above). That is the LAN boundary that already exists, not a new one: whoever can add a package can already reach the API. Only import engine packages you would run as root.
 
 **What probe guarantees, and does not.** Guaranteed on Linux as root (each tested as root in a container, `internal/scheduler/probe_sandbox_linux_test.go`): only listed, hash-checked tools run; no shell; the tool runs as 64999:64999 with no supplementary groups, no capabilities, `no_new_privs`, and cannot take uid 0 back (`TestProbeSandbox_IdentityAndLimits`); it cannot write to the protected folders, and probe is refused when it could (`TestProbeSandbox_Writes`, `TestProbeSandbox_RefusesWritableProtectedPaths`); private memory, file size, processes, open files, stack, core dumps, locked memory and message queues are limited (`TestProbeSandbox_MemoryCap`, `TestProbeSandbox_Writes`); it is killed at the timeout, with the scheduler (`TestProbeSandbox_DiesWithScheduler`), anything it started is killed after it, also after `setsid`, and the next probe runs (`TestProbeSandbox_EscapedDescendant`); a process of the sandbox uid that started before the probe refuses probe and is never killed (`TestProbeSandbox_StrangerOfTheUID`); what it left in the temporary folders is removed, and only that (`TestProbeSandbox_LeftoversRemoved`, `TestCleanUIDFiles_OnlyTheUIDs`); the helper refuses any other invocation (`TestProbeHelper_RefusesOtherInvocations`). Not guaranteed: everything under "What a probe tool can still do" above; memory used through shared mappings; confidentiality of world-readable files; and anything when the development switch is on.
@@ -205,11 +278,47 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
            args = ["--listen-ip", BIND, "--listen-port", PORT], needs = need)
        return plan([r], api = "images")
    ```
-2. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
-3. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a role on the scheduler's own machine breaks its rules (see "Roles on the scheduler's machine"), when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
-4. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.
-5. The scheduler sends each node's agent a generic launch: the role's engine, build, runtime, program or image, arguments and environment (placeholders filled in by the agent), its health path, `expect_mib`/`expect_ram_mib` from the needs, `shm_mib` for a container, the plan's model files (or the role's own, `role(files=)`), and a new per-launch API key. The serving role's health path is its own `role(health=)`, else the plan's `health`. The instance is ready when the serving role's agent reports ready and the scheduler's own `GET` of that health path answers (both GETs send the launch's key as `Authorization: Bearer <key>`, so the health path may be one the engine guards; an agent checking a helper role's `health=` path sends that role's key the same way); it is failed (with backoff) after `ready_timeout_s` (the serving role's own `role(ready_timeout_s=)` when it has one).
-6. From then on the instance is like any other, over all its nodes: leases, eviction, `ttl`, drain, node loss, failure backoff and forced unloads apply to every role. `keep: "always"` is never unloaded by `ttl` (it can still be evicted or unloaded by hand).
+   **Asking the scheduler's placer: `fleet.place`.** Instead of choosing nodes itself, a script can ask the placer that places Potluck's own profiles. It works on the same copy of the facts, so one run always gets one answer. The script says how much memory the whole placement needs, and the scheduler picks the nodes: free ones first, and evictable ones when `evict = True` (the default). The scheduler applies the fleet's own rules: node budgets, `placement_tolerance_mib` and the shared-memory node margins (not counted when tight fits are on, as for the request a `kind: llama` placement starts from). Figures tuned for one engine are the script's to pass. It returns the nodes in device order:
+
+   ```python
+   def plan(req, fleet):
+       p = fleet.place(20000, max_nodes = 3, reserve_mib = 256, prefer_last_loaded = "model.bin")
+       if not p.ok:
+           if p.reason in ("no_fit", "forced_unavailable"):
+               fleet.wait(p.message)                # not now: the request stays queued
+           fail("%s: %s" % (p.reason, p.message))   # exceeds_capacity, invalid
+       # p.nodes: device order, each with .node, .id, .budget_mib and .split_mib
+       # (the node's share in the steady split, 0 when the shares are the budgets);
+       # p.victims: the profiles a load would evict
+       ...
+   ```
+
+   `fleet.place` and `fleet.wait` are on `fleet`, not globals, as `fleet.measured` is. A scheduler from before them loads a stored configuration whose scripts name them: the name is looked up only when the script runs. A script that must also run there tests `hasattr(fleet, "place")` and plans without it otherwise; one that does not gets an error for that profile only, and the scheduler serves the rest. `scripts/scheduler-db-older-check.sh` proves both.
+
+   | Parameter | What the scheduler does with it |
+   |---|---|
+   | `need_mib` | The total the nodes must hold together, with everything the engine uses on them in it: the budgets' sum must reach it. The fleet's measured margin applies on shared-memory nodes. An estimate's own margin is the script's to add. A dict of node count to total (`{1: 9000, 2: 9800}`) gives the total for each size of placement; a count between entries takes the entry below it. |
+   | `reserve_mib` | Kept free on each chosen node besides its share, for growth while the load runs. |
+   | `min_share_mib` | A node whose share would be smaller is not used. |
+   | `nodes` | Forces the placement: exactly these nodes, in this order, with no fit check. A node that cannot be used is listed in `missing`. `tiers` and `min_share_mib` still apply. `reserve_mib`, `max_nodes` and `prefer_last_loaded` are refused with it. |
+   | `max_nodes`, `tiers` | Bound an automatic placement. Nothing is bounded when they are left out. |
+   | `evict` | `True`: nodes Potluck's instances hold may be used when the hold rules allow, and only when the free nodes give no placement (a placement on free nodes is taken even at a worse tier). Their profiles are listed in `victims`. `victims` is an answer only: what the plan evicts is decided when it is evaluated, as for any script plan. |
+   | `prefer_last_loaded` | Among nodes the scheduler counts as equal, those whose last ready load read this catalog file (likely still cached) come first. |
+
+   - Limits: an automatic placement takes at most 8 nodes (`max_nodes` above 8 is refused; 8 when it is left out), a run makes at most 64 calls, and a search that runs into the script's time limit ends the run as a timeout.
+   - The scheduler's own machine is never one of the nodes, and neither is a node the script does not see in `fleet.nodes`.
+   - **What it does not do that a `kind: llama` placement does.** It is the placer's answer on the copied facts, without the checks the Go path adds around it: the gate that refuses a placement whose nodes' reserve rows fail, and the next set it then tries without the short nodes (`internal/scheduler/neverfits.go`); with tight fits on, the first try for a placement that meets the margin everywhere, and the eviction plan that meets the margin when it stops no more instances (`internal/scheduler/tight.go`). So with tight fits on it may answer a placement without the margin where a `kind: llama` profile would take one with it, and a placement the gate would refuse. The plan's roles are still fitted as for any script plan (step 5), and again at the start. The llama library does not add these checks yet.
+   - At the start, and again when claimed nodes are free, every automatic placement the plan uses is checked once more against the nodes' live figures, as a Go placement is. If it no longer holds (memory moved while the script ran), nothing launches and the script runs again.
+   - How the shares become an engine's own split argument is up to its library; the llama library does it in `tensor_split_arg`.
+   - The roles' needs are still checked in step 4, like any plan's.
+
+2. `fleet.wait(msg)` is the script's "not now" when there is no node to name. It ends the run as naming a node that takes no new load now does (`not_now`), and the queue answers it the same way: the request stays queued, held with msg as the reason, the script runs again on newer facts (at least every 5 s) until it returns a plan, and `queue_timeout` answers the request as for any other wait. A plan check reports it as `queue`. Say it for `fleet.place`'s `no_fit` and `forced_unavailable`; `exceeds_capacity` should be a `fail()`, since no wait helps. A node in `fleet.place(nodes=...)` that takes no new load now ends the run as naming it with `fleet.node` does, so a paused or excluded node is refused and an offline one fails after `forced_node_grace`, as for a `kind: llama` profile that forces it.
+
+3. A script error (`fail()`, a runtime error, the step or time limit, an invalid plan) refuses every waiting request with `503 script refused` and the script's message and position. The refusal is in the event history (`requestRefused`) and, for a `/v1` request, in the audit log as `load_refused` (section runtime).
+4. Each role names one node. The plan is refused (`503`) when two roles name the same node, when a role that does not serve uses `addr()` (see "Several roles"), when a role on the scheduler's own machine breaks its rules (see "Roles on the scheduler's machine"), when a node's agent does not advertise `generic_launch` (or `container_launch` for a container engine; reason `node not capable`), or when a role can never fit its node even with nothing of ours on it (reason `does not fit`, naming the role).
+5. Fit, for every role on its node: on a shared-memory node device and system memory are one pool, so `device_mib + ram_mib` must fit the node's budget (free memory less headroom and reservations, the figure the placer uses). On a discrete GPU, `device_mib` must fit the device budget and `ram_mib` the node's available memory above its watchdog floor. All roles fit or nothing starts: when every node is free and every role fits, all nodes are held at once; when every node is free and fitting or held by an idle model of ours, all of them are claimed together and those models evicted (drained when busy), with the usual hold rules. Otherwise nothing is held and the request waits until `queue_timeout`.
+6. The scheduler sends each node's agent a generic launch: the role's engine, build, runtime, program or image, arguments and environment (placeholders filled in by the agent), its health path, `expect_mib`/`expect_ram_mib` from the needs, `shm_mib` for a container, the plan's model files (or the role's own, `role(files=)`), and a new per-launch API key. The serving role's health path is its own `role(health=)`, else the plan's `health`. The instance is ready when the serving role's agent reports ready and the scheduler's own `GET` of that health path answers (both GETs send the launch's key as `Authorization: Bearer <key>`, so the health path may be one the engine guards; an agent checking a helper role's `health=` path sends that role's key the same way); it is failed (with backoff) after `ready_timeout_s` (the serving role's own `role(ready_timeout_s=)` when it has one).
+7. From then on the instance is like any other, over all its nodes: leases, eviction, `ttl`, drain, node loss, failure backoff and forced unloads apply to every role. `keep: "always"` is never unloaded by `ttl` (it can still be evicted or unloaded by hand).
 
 ## Several roles
 

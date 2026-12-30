@@ -37,8 +37,10 @@ type Gate interface {
 	ProgramsReady() bool
 	// ModelSourceReachable is the result of the last finished share probe.
 	ModelSourceReachable() bool
-	// WaitDevicesRead blocks while a device read is in progress (4.3).
-	WaitDevicesRead()
+	// WaitDevicesRead blocks while a device read is in progress (4.3),
+	// except a read after an abandoned one, which may hang as well: then it
+	// returns at once with why, and the launch is refused reading_devices.
+	WaitDevicesRead() string
 }
 
 // Programs gives the verified programs of the current release.
@@ -479,12 +481,28 @@ func (m *Manager) memAvailable() (int64, error) {
 	return mi.AvailableMiB, nil
 }
 
+// WhenIdle runs f only while no launch exists (none starting, loading or
+// running), under the lock that serialises Start, so no launch can start
+// while f runs: a Start arriving meanwhile waits for it, as it waits for any
+// device read. It reports whether f ran.
+func (m *Manager) WhenIdle(f func()) bool {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	if m.CurrentID() != nil {
+		return false
+	}
+	f()
+	return true
+}
+
 // Start runs the checks of 6.2 and starts the launch asynchronously.
 func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agentproto.LaunchState, *Refusal) {
 	entered := time.Now() // the model file check's budget counts from here (modelopen.go)
 	// A launch that arrives during a device read waits for it (4.3).
 	if m.deps.Gate != nil {
-		m.deps.Gate.WaitDevicesRead()
+		if why := m.deps.Gate.WaitDevicesRead(); why != "" {
+			return agentproto.LaunchState{}, refuse(agentproto.ReasonReadingDevices, "%s", why)
+		}
 	}
 	m.startMu.Lock()
 	defer m.startMu.Unlock()

@@ -240,7 +240,13 @@ func (g *fakeGate) ModelSourceReachable() bool {
 	defer g.mu.Unlock()
 	return g.reachable
 }
-func (g *fakeGate) WaitDevicesRead() { g.mu.Lock(); d := g.devWait; g.mu.Unlock(); time.Sleep(d) }
+func (g *fakeGate) WaitDevicesRead() string {
+	g.mu.Lock()
+	d := g.devWait
+	g.mu.Unlock()
+	time.Sleep(d)
+	return ""
+}
 
 type fakePrograms struct{ dir string }
 

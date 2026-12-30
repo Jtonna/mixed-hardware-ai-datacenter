@@ -96,7 +96,10 @@ func TestStartupReport(t *testing.T) {
 		n := e.pl.nBeats()
 		return n > 2 && e.pl.lastBeat().Startup == nil
 	})
-	// A new mark in the file is sent again.
+	// A new mark in the file is sent again: in a beat after the file changed,
+	// whichever beat that is (the next one may already be acknowledged and
+	// carry nothing; see #73).
+	since := e.pl.nBeats()
 	if err := os.WriteFile(marks+".tmp", []byte("boot_progress_start 1.25\nnetwork_ok 9.5\nsome_new_mark 12\ndashboard_up 80\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +107,14 @@ func TestStartupReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	agenttest.Eventually(t, 10*time.Second, "the new external mark", func() bool {
-		s := e.pl.lastBeat().Startup
-		return s != nil && s.ExternalMarks["dashboard_up"] == 80
+		e.pl.mu.Lock()
+		defer e.pl.mu.Unlock()
+		for _, hb := range e.pl.beats[since:] {
+			if s := hb.Startup; s != nil && s.ExternalMarks["dashboard_up"] == 80 {
+				return true
+			}
+		}
+		return false
 	})
 	// The file was only read.
 	if _, err := os.Stat(marks); err != nil {

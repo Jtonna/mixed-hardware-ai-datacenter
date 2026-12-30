@@ -33,9 +33,23 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// Build the fake program before any test runs: a cold build takes tens
+	// of seconds on a loaded runner, which then fell inside the first test
+	// that started an agent (see #85).
+	agenttest.FakeProg(mainTB{})
 	code := m.Run()
 	agenttest.Cleanup()
 	os.Exit(code)
+}
+
+// mainTB is the testing.TB of TestMain: the build's helper calls Helper
+// and, on a failed build, Fatalf.
+type mainTB struct{ testing.TB }
+
+func (mainTB) Helper() {}
+func (mainTB) Fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
 }
 
 // ---- fake Potluck ----

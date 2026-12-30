@@ -181,6 +181,12 @@ const modelSourceHold = 5 * time.Second
 // launch overtook that answer; the next heartbeat (every 2 s) settles it.
 const pausedRefusalHold = 3 * time.Second
 
+// devicesReadHold is how long a node whose launch its agent refused as
+// "reading_devices" is left out of placements: the agent reads its devices
+// again after an abandoned read, which ends within the read's time limit
+// and its kill grace; the request stays queued and is planned again.
+const devicesReadHold = 5 * time.Second
+
 // needRaise is how much a watchdog or OOM kill of a worker raises the
 // profile's learned need: a tenth, at least this many MiB.
 const needRaiseMinMiB = 256
@@ -358,6 +364,18 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 			"node", res.Node, "message", res.Message, "hold", pausedRefusalHold)
 		c.ns(res.Node).agentHold = c.now.Add(pausedRefusalHold)
 		c.returnInst(in, "worker launch refused: the projection pass's launch is still stopping", nil)
+		return
+	}
+	if res.Reason == agentproto.ReasonReadingDevices {
+		// Not a failed load either, and no failed-launch history: the agent
+		// reads its devices again after an abandoned read and refused rather
+		// than make the launch wait behind a read that may hang. The node
+		// takes no new load for a moment and the request is planned again,
+		// with no backoff and no quarantine.
+		c.log.Info("worker launch refused: the node's agent is reading its devices; planning again", "profile", in.prof.Name,
+			"node", res.Node, "message", res.Message, "hold", devicesReadHold)
+		c.ns(res.Node).agentHold = c.now.Add(devicesReadHold)
+		c.returnInst(in, "worker launch refused: the node is reading its devices", nil)
 		return
 	}
 	data := map[string]any{"reason": res.Reason, "message": res.Message}
@@ -595,6 +613,9 @@ func (s *Scheduler) ForceUnloadNode(ctx context.Context, id core.NodeID) (string
 // execAgents performs the agent effects.
 func (s *Scheduler) execAgents(ef effect) bool {
 	w := s.opts.Workers
+	if s.execHelpers(ef) { // probehelpers.go
+		return true
+	}
 	if ef, ok := ef.(effProject); ok {
 		// every llama load is projected first, in fleet membership too
 		// (its rpc-servers are up already: the pass launches nothing)
@@ -638,6 +659,9 @@ func (s *Scheduler) execAgents(ef effect) bool {
 
 // handleAgents applies the agent events.
 func (c *schedCore) handleAgents(ev event) bool {
+	if c.handleHelpers(ev) { // probehelpers.go
+		return true
+	}
 	switch e := ev.(type) {
 	case evWorkersLaunched:
 		c.workersLaunched(e.iid, e.res)

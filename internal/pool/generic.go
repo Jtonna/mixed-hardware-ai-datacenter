@@ -42,7 +42,8 @@ func (p *Pool) EngineFacts(id core.NodeID) (scheduler.EngineNodeFacts, bool) {
 	if a == nil || a.left || a.lost {
 		return scheduler.EngineNodeFacts{}, false
 	}
-	f := scheduler.EngineNodeFacts{Name: a.reg.Name, Platform: a.platform, Capabilities: slices.Clone(a.reg.Capabilities)}
+	f := scheduler.EngineNodeFacts{Name: a.reg.Name, Platform: a.platform, Capabilities: slices.Clone(a.reg.Capabilities),
+		AwaitingFirstReport: a.hb == nil}
 	if a.hb != nil {
 		f.MemAvailableMiB = max(a.hb.MemAvailableMiB, 0)
 		for _, d := range a.hb.Devices {
@@ -87,7 +88,10 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	switch {
 	case ref != nil:
 		p.forget(l, true)
-		return nil, fmt.Errorf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)
+		// Typed, as StartHost's: childStarted plans a reading_devices
+		// refusal again instead of failing the load.
+		return nil, &scheduler.LaunchRefused{Node: l.node, Reason: ref.Reason, Message: ref.Message,
+			Text: fmt.Sprintf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)}
 	case err != nil:
 		p.forget(l, false)
 		var ue *url.Error

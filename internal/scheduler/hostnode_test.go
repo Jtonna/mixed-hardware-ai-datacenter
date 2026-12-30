@@ -581,3 +581,35 @@ func TestHost_ModelFileSlowRefusalIsAFailedLoadNotAMissingModel(t *testing.T) {
 		}
 	}
 }
+
+// S4-3: the agent refuses the host launch reading_devices (it reads its
+// devices again after an abandoned read). Not a failed load: no 502, no
+// backoff; the workers are stopped, the host node takes no new load for
+// devicesReadHold and the request is planned again.
+func TestHost_ReadingDevicesRefusalPlansAgain(t *testing.T) {
+	h := hostHarness(t)
+	w := h.request("m")
+	h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "reading the devices again after an abandoned read",
+		Text: "the agent of a refused the host launch: reading_devices: reading the devices again after an abandoned read"}
+	h.workersUp()
+	h.pending(w)
+	if _, on := h.c.backoffActive("m"); on {
+		t.Fatal("the profile was backed off")
+	}
+	if len(h.wstops) != 1 {
+		t.Fatalf("worker launches stopped: %+v", h.wstops)
+	}
+	h.mustLog("host launch refused: the node's agent is reading its devices; planning again", "node", core.NodeID("a"))
+	n := len(h.wlaunches)
+	h.advance(devicesReadHold - time.Second)
+	if len(h.wlaunches) != n {
+		t.Fatal("tried again before the hold ended")
+	}
+	h.advance(2 * time.Second)
+	if len(h.wlaunches) != n+1 {
+		t.Fatalf("not tried again after the hold: %d launches", len(h.wlaunches))
+	}
+	h.workersUp()
+	h.healthy("m")
+	h.granted(w)
+}

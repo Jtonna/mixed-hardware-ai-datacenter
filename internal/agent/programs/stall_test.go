@@ -195,3 +195,44 @@ func TestRetryThatWorksClearsItsMessage(t *testing.T) {
 		t.Errorf("llama-server attempts %d, want 2", got)
 	}
 }
+
+// Between two attempts programs_status says the agent waits before the next
+// one (not the last attempt's figures), and a total under 1 MiB reads
+// "of 1 MiB", never "of 0 MiB": totals are rounded up, bytes received down.
+func TestStatusDuringTheRetryWaitAndSmallTotals(t *testing.T) {
+	body := bytes.Repeat([]byte("s"), 3000)
+	sum := sha256.Sum256(body)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.Write(body)
+	}))
+	defer srv.Close()
+	m := New(Config{Root: filepath.Join(t.TempDir(), "programs"), Release: "0.1.0", BaseURL: srv.URL,
+		Retries: 2, RetryWait: 2 * time.Second, IdleTimeout: 10 * time.Second})
+	m.Prepare()
+	entries := []entry{{Name: "rpc-server", Path: "/p/rpc-server", SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(body))}}
+	done := make(chan error, 1)
+	go func() { done <- m.Sync(context.Background(), entries, nil) }()
+	want := "waiting 2s before attempt 2 of 2 of rpc-server (file 1 of 1, 1 MiB)"
+	deadline := time.Now().Add(5 * time.Second)
+	for m.Status() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("status %q, want %q", m.Status(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := mibUp(1); got != 1 {
+		t.Errorf("mibUp(1) = %d", got)
+	}
+	if got := mibUp(250 << 20); got != 250 {
+		t.Errorf("mibUp(250 MiB) = %d", got)
+	}
+}

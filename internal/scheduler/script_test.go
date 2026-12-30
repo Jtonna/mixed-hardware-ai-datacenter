@@ -71,12 +71,17 @@ var testScriptHost = &fakeScriptHost{
 func (h *harness) runScript(ef effScriptRun) event {
 	t0 := time.Now()
 	reads := &readLog{}
-	plan, err := script.Run(context.Background(), ef.src, ef.req, runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures, reads: reads}, script.Limits{})
+	plan, err := script.Run(context.Background(), ef.src, ef.req, runHost{nodes: ef.nodes, shared: testScriptHost, measures: ef.measures, reads: reads, place: ef.place}, script.Limits{})
 	return evScriptPlanned{profile: ef.profile, gen: ef.gen, plan: plan, err: err, took: time.Since(t0), reads: reads.take()}
 }
 
 func (h *harness) runGenericStart(ef effStart) event {
 	h.generics = append(h.generics, *ef.generic)
+	if h.genericRefuse != nil {
+		if err := h.genericRefuse(); err != nil {
+			return evChildStarted{iid: ef.iid, err: err}
+		}
+	}
 	if err := h.hostFail; err != nil {
 		h.hostFail = nil
 		return evChildStarted{iid: ef.iid, err: err}
@@ -644,4 +649,31 @@ def plan(req, fleet):
 	if r := h.c.scriptDryPlan(h.cfg.Profiles["s3"], mustPlan(t, h, "s3"), nil, 0); r.Action != PlanEvict || len(r.Victims) != 1 || r.Victims[0].Profile != "s1" {
 		t.Fatalf("s3 plan %s %q %v", r.Action, r.Reason, r.Victims)
 	}
+}
+
+// A script's serving role refused reading_devices (the agent reads its
+// devices again, or is about to restart for an update) is planned again
+// after the hold, as a host launch is: no 502, no backoff, no history.
+func TestScript_ReadingDevicesRefusalPlansAgain(t *testing.T) {
+	h, _ := scriptHarness(t)
+	h.scripted("s", scriptOn("a", "chat", 4000, 500, "on_demand"))
+	h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
+		Text: "the agent of a refused the launch of fake/b1: reading_devices: the agent is restarting for an update; try again in a moment"}
+	w := h.request("s")
+	h.pending(w)
+	if _, on := h.c.backoffActive("s"); on {
+		t.Fatal("the profile was backed off")
+	}
+	h.mustLog("host launch refused: the node's agent is reading its devices; planning again", "node", core.NodeID("a"))
+	n := len(h.generics)
+	h.advance(devicesReadHold - time.Second)
+	if len(h.generics) != n {
+		t.Fatal("tried again before the hold ended")
+	}
+	h.advance(2 * time.Second)
+	if len(h.generics) != n+1 {
+		t.Fatalf("not tried again after the hold: %d launches", len(h.generics))
+	}
+	h.healthy("s")
+	h.granted(w)
 }

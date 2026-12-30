@@ -96,6 +96,9 @@ type Plan struct {
 	// LinkRead: the run read a node's link_mbs, so a change of the tiers'
 	// link speeds makes a cached plan stale.
 	LinkRead bool `json:"-"`
+	// Pending are the asynchronous probes of the run that had no answer yet
+	// (probeasync.go): a plan with any is never launched; it is run again.
+	Pending []string `json:"pending,omitempty"`
 	// RequestDefaults and Usage are the plan's request_defaults and usage
 	// (wire.go): reporting keys the proxy inserts into the requests the
 	// instance serves, and where its responses keep the request log's
@@ -284,7 +287,7 @@ const (
 	KindTimeout  ErrorKind = "timeout"  // the wall-clock limit or the caller's context ended the run
 	KindSteps    ErrorKind = "steps"    // the step limit was hit
 	KindProbe    ErrorKind = "probe"    // a probe failed or printed something that is not JSON
-	KindNotNow   ErrorKind = "not_now"  // the script named a node that takes no new load now (Error.Node)
+	KindNotNow   ErrorKind = "not_now"  // the script named a node that takes no new load now (Error.Node), or called fleet.wait(msg) (Node "")
 	KindInternal ErrorKind = "internal" // a bug in the runtime (a recovered panic)
 )
 
@@ -296,7 +299,8 @@ type Error struct {
 	// The main script is "profile.star"; a library is "@<engine>//<file>".
 	Pos       string
 	Backtrace string // Starlark backtrace, "" when none
-	// Node is the id of the node a KindNotNow error names; "" otherwise.
+	// Node is the id of the node a KindNotNow error names; "" otherwise
+	// (and for fleet.wait(msg), which names none).
 	Node string
 	// Missing is the name or id a KindInvalid "no node" error looked up
 	// (fleet.node, a role's node): the scheduler tells a node that left

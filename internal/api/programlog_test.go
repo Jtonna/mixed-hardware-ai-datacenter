@@ -44,12 +44,15 @@ func TestProgramDownloadsAreLogged(t *testing.T) {
 		}
 	}
 
-	// A complete range answer (206) and a HEAD are complete answers, not
-	// early ends: they are logged as ended, with no WARN.
+	// A complete range answer (206), a HEAD, a 304 and a 416 are complete
+	// answers, not early ends: they are logged as ended, with no WARN.
 	addr := strings.TrimPrefix(e.front.URL, "http://")
 	for _, c := range []struct{ name, req, want string }{
 		{"range", "GET " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n", "bytes_sent=4 bytes=10 status=206"},
 		{"head", "HEAD " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", "bytes_sent=0 bytes=10 status=200"},
+		// answers with no file body: not modified, and a range past the end
+		{"not modified", "GET " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nIf-None-Match: *\r\nConnection: close\r\n\r\n", "bytes=10 status=304"},
+		{"range past the end", "GET " + rpc.Path + " HTTP/1.1\r\nHost: x\r\nRange: bytes=100-\r\nConnection: close\r\n\r\n", "bytes=10 status=416"},
 	} {
 		e.logs.mu.Lock()
 		e.logs.b.Reset()

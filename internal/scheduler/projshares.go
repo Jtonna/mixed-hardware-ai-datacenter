@@ -53,13 +53,7 @@ func (c *schedCore) workerDequantMiB(p *core.Profile, d needstore.ProjectionDoc)
 	if !d.FlashAttn || !d.KVQuant || d.NCtx <= 0 {
 		return 0
 	}
-	per := workerDequantBytesPerCell
-	if s, ok := c.needs.(DequantSizer); ok {
-		if b, err := s.DequantCellBytes(p); err == nil && b > 0 {
-			per = b
-		}
-	}
-	return int((int64(d.NCtx)*int64(per)+(1<<20-1))>>20) + workerDequantSplitMiB
+	return dequantMiB(d.NCtx, c.dequantCellBytes(p))
 }
 
 // projShare is one node's share from a projection (design 3.5):
@@ -105,52 +99,23 @@ func (c *schedCore) projectedShares(p *core.Profile, pl core.Placement, info Nee
 		}
 		return nil, nil
 	}
-	out := make([]projShare, len(pl.Nodes))
-	models := make([]int, len(row.Doc.Devices))
-	for i, d := range row.Doc.Devices {
-		models[i] = d.ModelMiB
-	}
-	ckpts := devCkptShares(c.devCkptCellMiB(p), models)
-	for i, d := range row.Doc.Devices { // --device order; in.order places line i
+	terms := make([]shareTerms, len(row.Doc.Devices))
+	for i := range row.Doc.Devices { // --device order; in.order places line i
 		j := in.order[i]
-		rt, src := c.runtimeOn(pl.Nodes[j].ID)
-		s := projShare{model: d.ModelMiB, context: d.ContextMiB, compute: d.ComputeMiB, output: d.OutputMiB,
-			device: d.DeviceMiB(), runtime: rt, runtimeSrc: src}
-		if row.Doc.ScratchKnown {
-			s.scratch = d.ScratchMiB + draftScratch(d.Draft)
-			if d.Backend == "RPC" {
-				s.dequant = c.workerDequantMiB(p, row.Doc)
-			} else if src == RuntimeFromSetting {
-				// a device in the host process: its scratch is reported, so
-				// the setting (sized for what a worker's process leaves out)
-				// gives way to what the scratch leaves out
-				s.runtime, s.runtimeSrc = 0, RuntimeLocalDefault
-				if d.Backend == "CUDA" {
-					s.runtime = cudaContextMiB
-					if d.Draft != nil {
-						s.runtime += cudaContextMiB
-					}
-				}
-			}
-		}
-		if row.Doc.LazySplit { // the JSON form: self is the tool's own sum (in the text form it is the parts')
-			s.self = d.SelfMiB
-		}
+		t := &terms[i]
+		t.runtime, t.runtimeSrc = c.runtimeOn(pl.Nodes[j].ID)
 		if l, ok := selfChecked(row, i); ok {
-			// a load's log disagreed with the projection (selfcheck.go):
-			// the logged buffers, plus the output buffer the log leaves out
-			s.model, s.context, s.compute, s.self = l.ModelMiB, l.ContextMiB, l.ComputeMiB, 0
-			s.device = l.ModelMiB + l.ContextMiB + l.ComputeMiB + d.OutputMiB
+			t.logged = &l
 		}
 		if i == in.hostedAt {
 			if n, ok := c.node(pl.Nodes[j].ID); ok && n.SharedMemory {
-				s.host = c.projectedHostMiBOn(p, row.Doc, true)
+				t.host = c.projectedHostMiBOn(p, row.Doc, true)
 			}
 		}
-		s.ckpt = ckpts[i]
-		s.device += s.scratch + s.dequant + s.ckpt
-		s.share = s.device + s.runtime + s.host
-		out[j] = s
+	}
+	out := make([]projShare, len(pl.Nodes))
+	for i, s := range shareArith(row.Doc, terms, c.devCkptCellMiB(p), func() int { return c.dequantCellBytes(p) }) {
+		out[in.order[i]] = s
 	}
 	return out, row
 }

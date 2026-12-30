@@ -415,8 +415,10 @@ type nodeState struct {
 
 	missingSince time.Time
 
-	// agentHold: a worker launch on the node was refused with
-	// model_source_unreachable; the node is not used until then (agents.go).
+	// agentHold: a launch on the node was refused (paused,
+	// reading_devices, model_source_unreachable) or a pass launch there was
+	// not confirmed stopped; the node takes no launch and no probe until
+	// then (agents.go, lifecycle.go, projpass.go).
 	agentHold time.Time
 
 	// projecting is the job of the projection pass that runs on the node
@@ -434,6 +436,10 @@ type nodeState struct {
 	// as without probes. probeCoolWhy says why.
 	probeCool    time.Time
 	probeCoolWhy string
+	// helperCool: a probe's helper failed on the node; no helper goes there
+	// until then (probehelpers.go). helperCoolWhy says why.
+	helperCool    time.Time
+	helperCoolWhy string
 	// passEnded is when the last projection pass on the node ended
 	// (projpass.go): a busy refusal soon after is its launch still stopping.
 	passEnded time.Time
@@ -580,6 +586,9 @@ type schedCore struct {
 
 	// proj is the node memory projections (projection.go).
 	proj projState
+	// helpers is what the core keeps about probes with helpers
+	// (probehelpers.go).
+	helpers helperState
 	// pre is the projection pre-warm queue (prewarm.go).
 	pre prewarmState
 	// scriptPeaks is the most a script instance's node gave up for it after

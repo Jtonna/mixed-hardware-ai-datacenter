@@ -52,6 +52,62 @@ const unguardedScript = `
           return plan([r], api = "chat", ready_timeout_s = 30, log_match = ["."])
 `
 
+// placingScript asks the scheduler's placer as a library twin will:
+// fleet.place and fleet.wait only when hasattr(fleet, "place"), else the
+// node by name, so an older scheduler serves it too.
+const placingScript = `
+    script: |
+      def plan(req, fleet):
+          e = engine("toy")
+          n = fleet.node("ps5-a")
+          if hasattr(fleet, "place"):
+              p = fleet.place(4000, nodes = [n])
+              if not p.ok:
+                  fleet.wait(p.message)
+              n = p.nodes[0].node
+          r = role(n, e, program = "toy-server",
+                   args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
+                   needs = mem(device_mib = 4000))
+          return plan([r], api = "chat", ready_timeout_s = 30)
+`
+
+// unguardedPlacingScript calls fleet.place and fleet.wait without testing
+// for them: an older scheduler refuses this profile alone.
+const unguardedPlacingScript = `
+    script: |
+      def plan(req, fleet):
+          e = engine("toy")
+          p = fleet.place(4000, nodes = ["ps5-a"])
+          if not p.ok:
+              fleet.wait(p.message)
+          r = role(p.nodes[0].node, e, program = "toy-server",
+                   args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
+                   needs = mem(device_mib = 4000))
+          return plan([r], api = "chat", ready_timeout_s = 30)
+`
+
+// refusedForPlace: the answer is a scheduler's refusal of a script because
+// its fleet has no place, not some other failure that mentions the word.
+func refusedForPlace(status int, body string) bool {
+	return status == 503 && strings.Contains(body, "script refused") && strings.Contains(body, "struct has no .place attribute")
+}
+
+func TestRefusedForPlaceTakesNoOtherFailure(t *testing.T) {
+	const refusal = `{"error":{"code":503,"message":"script refused: profile toy-placing-unguarded: the script failed (runtime): profile.star:3:12: plan: struct has no .place attribute","reason":"script refused"}}`
+	if !refusedForPlace(503, refusal) {
+		t.Error("the refusal is not taken")
+	}
+	for body, status := range map[string]int{
+		refusal: 500,
+		`{"error":{"code":503,"message":"load failed: the placement on ps5-a did not become ready","reason":"load_failed"}}`:                          503,
+		`{"error":{"code":503,"message":"script refused: profile toy-placing-unguarded: fleet.place: no placement facts","reason":"script refused"}}`: 503,
+	} {
+		if refusedForPlace(status, body) {
+			t.Errorf("%d %s is taken as the refusal", status, body)
+		}
+	}
+}
+
 // importLlamaB1 imports the llama build b1 the clusters of this file run
 // (two fake programs and the package's library) into the store.
 func importLlamaB1(t *testing.T, store string, lib []byte) enginestore.Ref {
@@ -121,8 +177,11 @@ func singleTwin(t *testing.T) string {
 //     single.star, and a measuring script that tests hasattr(fleet,
 //     "measured") as single.star does. A script that
 //     passes plan(log_match=) without testing gets a clean 503 naming the
-//     keyword, and the scheduler stays healthy.
-//  3. This build reads its row back.
+//     keyword, and the scheduler stays healthy. The same for fleet.place
+//     and fleet.wait: a script that tests hasattr(fleet, "place") is
+//     served, one that calls them without testing is refused alone.
+//  3. This build reads its rows back: all it wrote, and any the older
+//     scheduler added only for the profiles it served.
 //
 // A migration of this build that the older code cannot live with (a table
 // or ledger it owns changed, a newer version of its own ledger), or a new
@@ -140,7 +199,9 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 	nodes := []map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}
 	plain := "  toy-plain:\n    kind: script\n" + toyScript("ps5-a", "chat", 4000)
 	measuring := "  toy-r5:\n    kind: script\n" + measuringScript +
-		"  toy-unguarded:\n    kind: script\n" + unguardedScript + singleTwin(t)
+		"  toy-unguarded:\n    kind: script\n" + unguardedScript + singleTwin(t) +
+		"  toy-placing:\n    kind: script\n" + placingScript +
+		"  toy-placing-unguarded:\n    kind: script\n" + unguardedPlacingScript
 	// one node: each profile is unloaded before the next is asked for
 	chat := func(c *scriptCluster, model string) (int, string) {
 		for _, r := range c.running() {
@@ -158,6 +219,11 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 	if status, body := chat(c, "twin"); status != 200 {
 		t.Fatalf("this build did not serve the single.star twin: %d %s", status, body)
 	}
+	for _, m := range []string{"toy-placing", "toy-placing-unguarded"} {
+		if status, body := chat(c, m); status != 200 {
+			t.Fatalf("this build did not serve %s (fleet.place): %d %s", m, status, body)
+		}
+	}
 	rowsOf := func(c *scriptCluster, key string) int {
 		_, b := c.get("/api/measurements?key=" + key)
 		var doc struct {
@@ -173,6 +239,7 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 		return rowsOf(c, "older-check") == 1 && strings.Contains(b, `"key":"llama/twin.gguf/c4096/`)
 	})
 	stopCluster(t, c.cluster)
+	wrote := storedRows(t, dataDir, "this build's measurement store")
 
 	// 2. the older scheduler starts on the file and serves
 	saved := schedBin
@@ -193,12 +260,46 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 		t.Fatalf("the older scheduler's answer to a script passing plan(log_match=): %d %s; want a 503 that names log_match", status, body)
 	}
 	refusal := body
+	if status, body := chat(oc, "toy-placing"); status != 200 {
+		t.Fatalf("the older scheduler did not serve the script that tests for fleet.place: %d %s", status, body)
+	}
+	// an older build with fleet.place serves it; one without refuses it alone
+	if status, body := chat(oc, "toy-placing-unguarded"); status != 200 && !refusedForPlace(status, body) {
+		t.Fatalf("the older scheduler's answer to a script calling fleet.place without testing: %d %s; want 200, or a 503 because fleet has no place", status, body)
+	}
+	if status, body := oc.get("/api/health"); status != 200 {
+		t.Fatalf("the older scheduler is not healthy after the fleet.place refusal: %d %s", status, body)
+	}
 	if status, body := oc.get("/api/health"); status != 200 {
 		t.Fatalf("the older scheduler is not healthy after the refusal: %d %s", status, body)
 	}
 	stopCluster(t, oc.cluster)
 
-	// 3. this build reads its row back
+	// 3. this build reads its rows back: every row it wrote, and any row
+	// the older scheduler added only for a profile it served (an older
+	// build with the measure store, R5 or newer, records its own loads;
+	// one before it adds none)
+	after := storedRows(t, dataDir, "this build's measurement store after the older scheduler")
+	for id := range wrote {
+		if _, ok := after[id]; !ok {
+			t.Errorf("row %s, written by this build, is gone after the older scheduler (rows now: %v)", id, after)
+		}
+	}
+	served := map[string]bool{"toy-plain": true, "twin": true, "toy-r5": true, "toy-placing": true, "toy-placing-unguarded": true}
+	for id, profile := range after {
+		if _, ok := wrote[id]; !ok && !served[profile] {
+			t.Errorf("row %s appeared after the older scheduler for profile %q, which it did not serve", id, profile)
+		}
+	}
+	t.Logf("older scheduler %s: started on this build's scheduler.db, served toy-plain, the single.star twin and toy-r5, refused toy-unguarded (%s); this build read its rows back",
+		older, strings.TrimSpace(refusal))
+}
+
+// storedRows reads the measurement store in dataDir as this build does:
+// every row's ID and the profile that measured it last. A row it cannot
+// read, or a store it cannot open, fails the test.
+func storedRows(t *testing.T, dataDir, what string) map[string]string {
+	t.Helper()
 	st, err := bench.OpenShared(dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -206,14 +307,17 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 	defer st.Close()
 	ms, err := measure.Open(st)
 	if err != nil {
-		t.Fatalf("this build's measurement store after the older scheduler: %v", err)
+		t.Fatalf("%s: %v", what, err)
 	}
 	rows, skipped, err := ms.All()
-	if err != nil || len(skipped) != 0 || len(rows) != 2 {
-		t.Fatalf("rows after the older scheduler: %+v skipped %v err %v", rows, skipped, err)
+	if err != nil || len(skipped) != 0 || len(rows) == 0 {
+		t.Fatalf("%s: rows %+v skipped %v err %v", what, rows, skipped, err)
 	}
-	t.Logf("older scheduler %s: started on this build's scheduler.db, served toy-plain, the single.star twin and toy-r5, refused toy-unguarded (%s); this build read its row back",
-		older, strings.TrimSpace(refusal))
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.ID.String()] = r.Profile
+	}
+	return out
 }
 
 // startScriptClusterIn is startScriptCluster with the scheduler's data

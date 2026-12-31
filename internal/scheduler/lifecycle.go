@@ -3,9 +3,7 @@ package scheduler
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
@@ -71,11 +69,11 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 
 // returnInst is design 7.5's "returned": straight to absent, nodes released
 // without settling, waiters back into the profile's entry with its original
-// creation time and accumulated clock.
-func (c *schedCore) returnInst(in *inst, reason string) {
-	c.log.Info("instance returned", "profile", in.prof.Name, "instance_key", in.key, "reason", reason, "nodes", nodeIDStrings(in.nodeIDs()),
-		"waiters", len(in.waiters))
+// creation time and accumulated clock. outcome and reason are the step's
+// (steps.go).
+func (c *schedCore) returnInst(in *inst, outcome, reason string) {
 	ws := in.waiters
+	c.stepFailed(in, StepReturned, outcome, reason, ws)
 	in.waiters = nil
 	c.removeInst(in, false)
 	c.requeue(in, ws)
@@ -100,6 +98,7 @@ func (c *schedCore) requeue(in *inst, ws []*waiter) {
 func (c *schedCore) launch(in *inst) {
 	p := *in.prof
 	in.loadTimeout, _ = c.cfg.EffectiveLoadTimeout(&p)
+	in.sentAt = c.now
 	c.effects = append(c.effects, effStart{iid: in.iid, spec: instance.StartSpec{
 		Build:       func(port int) ([]string, error) { return instance.ExpandCommand(p.Cmd, port) },
 		HealthPath:  p.CheckEndpoint, // "": /health
@@ -128,12 +127,12 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 			// devices again after an abandoned read. The node takes no new
 			// load for a moment and the request is planned again, with no
 			// backoff, no quarantine and no history.
-			c.log.Info("host launch refused: the node's agent is reading its devices; planning again", "profile", in.prof.Name, "instance_key", in.key,
-				"node", node, "message", err.Error(), "hold", devicesReadHold)
 			c.ns(node).agentHold = c.now.Add(devicesReadHold)
-			c.returnInst(in, "host launch refused: the node is reading its devices")
+			in.fault.node = node
+			c.returnInst(in, StepRefused, startError(err))
 			return
 		}
+		in.fault = fault{node: servingNode(in), text: startError(err)}
 		c.failLoad(in, "starting the child: "+err.Error(), nil, true)
 		return
 	}
@@ -141,11 +140,14 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 	if lf, ok := ch.(instance.LogFiler); ok {
 		in.logFile = lf.LogFile()
 	}
-	attrs := []any{"profile", in.prof.Name, "instance_key", in.key, "pid", ch.PID(), "port", ch.Port()} // the command line is in GET /running
-	if in.logFile != "" {
-		attrs = append(attrs, "log_file", in.logFile)
+	var fields []any // pid, port and the command line are in GET /running
+	if rc, ok := ch.(*instance.RemoteChild); ok && rc.LaunchID != "" {
+		fields = append(fields, "launch_id", rc.LaunchID)
 	}
-	c.log.Info("child started", attrs...)
+	if in.logFile != "" {
+		fields = append(fields, "log_file", in.logFile)
+	}
+	c.instStep(in, StepServerStarted, StepOK, c.now.Sub(in.sentAt), "", fields...)
 	c.beginLoad(in)
 	if in.state == stStopping {
 		c.finishLoad(in, LoadCancelled, cancelReason(in.stopReason))
@@ -180,7 +182,11 @@ func (c *schedCore) healthy(iid uint64, err error) {
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)
-	c.log.Info("instance ready", "profile", in.prof.Name, "instance_key", in.key, "load_duration", in.loadDuration, "waiters", len(in.waiters))
+	need := c.need(in.prof).MiB
+	if in.script != nil {
+		need = in.script.need
+	}
+	c.instStep(in, StepReady, StepOK, in.loadDuration, "", "since_queued_s", stepSecs(c.now.Sub(in.entryCreated)), "need_mib", need)
 	ws := in.waiters
 	in.waiters = nil
 	for _, w := range ws {
@@ -230,8 +236,9 @@ func (c *schedCore) stopInst(in *inst, mode instance.StopMode) {
 		}
 	}
 	in.state, in.stopMode = stStopping, mode
+	in.stopAt = c.now
 	c.changed = true
-	c.log.Info("instance stopping", "profile", in.prof.Name, "instance_key", in.key, "reason", c.stopReasonOf(in), "mode", modeName(mode), "in_flight", in.inFlight)
+	c.instStep(in, StepStopping, StepOK, 0, "", append(c.stopFields(in), "mode", modeName(mode), "in_flight", in.inFlight)...)
 	c.emitState(in, RunningStopping)
 	if in.child != nil {
 		c.effects = append(c.effects, effStop{iid: in.iid, child: in.child, mode: mode})
@@ -274,16 +281,9 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 	c.keys.retire(in.iid, c.now) // keymask.go: masked for a grace period yet
 	c.changed = true
 	c.finishLoad(in, LoadCancelled, cancelReason(in.stopReason)) // only if still open
-	if in.childRan {
-		var loadedFor time.Duration
-		if !in.readyAt.IsZero() {
-			loadedFor = c.now.Sub(in.readyAt)
-		}
-		c.log.Info("instance stopped", "profile", in.prof.Name, "instance_key", in.key, "reason", c.stopReasonOf(in), "loaded_for", loadedFor,
-			"requests_served", in.served, "exit", in.exit)
-		if !in.readyAt.IsZero() {
-			c.historyUnloaded(in)
-		}
+	c.stepUnloaded(in)
+	if in.childRan && !in.readyAt.IsZero() {
+		c.historyUnloaded(in)
 	}
 	c.emitState(in, RunningStopped)
 }
@@ -322,12 +322,14 @@ func (c *schedCore) exited(iid uint64, st instance.ExitStatus, workers []WorkerR
 		c.workerEndedInstance(in, *r, st)
 		return
 	}
+	if !st.Requested && in.state != stStopping {
+		in.fault = fault{node: servingNode(in), exit: exitWord(st), text: "the server exited: " + in.exit}
+	}
 	switch in.state {
 	case stStarting:
 		c.failLoad(in, "child exited during load: "+st.String(), st.Tail, true)
 	default:
 		if in.state != stStopping {
-			c.log.Error("instance exited unexpectedly", "profile", in.prof.Name, "instance_key", in.key, "exit", in.exit, "in_flight", in.inFlight)
 			c.recordInst(in, history.TChildExited, history.Error,
 				fmt.Sprintf("The %s child exited while the instance was %s (%s) with %d requests in flight.", in.prof.Name, in.state, in.exit, in.inFlight),
 				map[string]any{"exit": in.exit, "state": in.state.String(), "in_flight": in.inFlight, "requests_served": in.served})
@@ -357,8 +359,11 @@ func (c *schedCore) failLoadMode(in *inst, msg string, tail []string, gone bool,
 	if len(tail) > failureTailLines {
 		tail = tail[len(tail)-failureTailLines:]
 	}
-	c.log.Error("load failed", "profile", in.prof.Name, "instance_key", in.key, "reason", msg, "exit", in.exit,
-		"waiters", len(in.waiters), "last_lines", strings.Join(lastLines(tail, 10), " | "))
+	why := msg
+	if !in.childRan && in.fault.text != "" {
+		why = in.fault.text // the error's own text can quote the command
+	}
+	c.stepFailed(in, StepFailed, StepFail, why, in.waiters)
 	if in.stopReason == "" {
 		in.stopReason = "load failed"
 	}
@@ -384,8 +389,7 @@ func (c *schedCore) logPlacement(in *inst) {
 	for i, n := range in.placement.Nodes {
 		budgets[i] = n.BudgetMiB
 	}
-	c.log.Info("placement chosen", "profile", in.prof.Name, "instance_key", in.key, "nodes", nodeIDStrings(in.nodeIDs()), "budgets", budgets,
-		"need_mib", need, "measured", measured, "waiters", len(in.waiters))
+	c.stepPlaced(in, need, 1)
 	c.historyPlacement(in, budgets, need, measured) // trace.go
 }
 
@@ -404,15 +408,8 @@ func modeName(m instance.StopMode) string {
 	return "graceful"
 }
 
-func lastLines(lines []string, n int) []string {
-	if len(lines) > n {
-		return lines[len(lines)-n:]
-	}
-	return lines
-}
-
 // stopFor stops an instance and remembers why (the first reason wins), so
-// the "instance stopping" and "instance stopped" lines can say.
+// the stopping and unloaded steps can say.
 func (c *schedCore) stopFor(in *inst, mode instance.StopMode, reason string) {
 	if in.stopReason == "" {
 		in.stopReason = reason

@@ -75,22 +75,29 @@ func (p *Pool) canGenericLocked(id core.NodeID, rt string) (bool, string) {
 // returns its child once the agent accepted it. A refusal is an error that
 // carries the agent's reason and message.
 func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpec) (instance.Child, error) {
+	g := spec.Spec
+	sent := time.Now()
+	step := func(id, outcome, reason string) {
+		p.launchStep(spec.Profile, spec.InstanceKey, launchLine{id: id, node: spec.Node, role: spec.Role, engine: g.Engine, build: g.Build}, outcome, time.Since(sent), reason)
+	}
 	l, addrIP, err := p.holdGeneric(spec)
 	if err != nil {
+		step("", scheduler.StepRefused, string(scheduler.ReasonNotCapable))
 		return nil, err
 	}
-	g := spec.Spec
 	req := agentproto.LaunchRequest{LaunchID: l.id, Role: agentproto.RoleEngine, Release: p.o.PotluckRelease,
 		Label: spec.Label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: spec.MinMemAvailableMiB, Generic: &g}
 	st, ref, err := p.postLaunch(ctx, l.base+agentproto.PathLaunch, req)
 	switch {
 	case ref != nil:
+		step(l.id, scheduler.StepRefused, ref.Reason)
 		p.forget(l, true)
 		// Typed: childStarted plans a reading_devices
 		// refusal again instead of failing the load.
 		return nil, &scheduler.LaunchRefused{Node: l.node, Reason: ref.Reason, Message: ref.Message,
 			Text: fmt.Sprintf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)}
 	case err != nil:
+		step(l.id, scheduler.StepFail, ReasonAgentUnreachable)
 		p.forget(l, false)
 		var ue *url.Error
 		if errors.As(err, &ue) && ctx.Err() == nil {
@@ -111,6 +118,7 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	// The port may only be known once the process is up; the agent reports
 	// it in the launch state, which the first polls read.
 	if port <= 0 {
+		step(l.id, scheduler.StepFail, "the agent named no port")
 		return nil, p.abandonGeneric(h, fmt.Errorf("the agent of %s accepted the launch of %s/%s but named no port", l.name, g.Engine, g.Build))
 	}
 	var lines func(string) // the plan's log filter, when it has log_match
@@ -119,11 +127,11 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	}
 	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, g.APIKey, h.stop, nil, lines)
 	ch.HealthPath = g.HealthPath
+	ch.LaunchID = l.id
 	ch.HealthWithKey = true // the engine got g.APIKey; its health path may need it
 	h.ch = ch
 	l.feed = ch.Feed
-	p.loadLog(spec.Profile, spec.InstanceKey).Info("generic launch sent", "node", l.node, "launch", l.id, "engine", g.Engine, "build", g.Build,
-		"runtime", g.Runtime)
+	step(l.id, scheduler.StepOK, "")
 	h.supervise()
 	return ch, nil
 }

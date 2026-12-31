@@ -653,7 +653,7 @@ func TestScript_ReadingDevicesRefusalPlansAgain(t *testing.T) {
 	if _, on := h.c.backoffActive("s"); on {
 		t.Fatal("the profile was backed off")
 	}
-	h.mustLog("host launch refused: the node's agent is reading its devices; planning again", "node", core.NodeID("a"))
+	h.mustStep("s", StepReturned, "node_id", "a", "outcome", StepRefused)
 	n := len(h.generics)
 	h.advance(devicesReadHold - time.Second)
 	if len(h.generics) != n {

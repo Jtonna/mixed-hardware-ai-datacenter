@@ -59,7 +59,7 @@ func TestNeverFits_HolderYoungerThanMinHold(t *testing.T) {
 	}
 	h.neverFitsRefused(h.request("dev"))
 	h.nothingStopped("first")
-	h.mustLog("script load refused", "profile", "dev", "reason", string(ReasonDoesNotFit))
+	h.mustStep("dev", StepDropped, "outcome", StepRefused)
 }
 
 // The holder has a request in flight (past min_hold): nothing waits for
@@ -106,7 +106,7 @@ func TestNeverFits_RefusedWhileWaiting(t *testing.T) {
 	h.viewChanged()
 	h.neverFitsRefused(w)
 	h.nothingStopped("first")
-	h.mustLog("script load refused", "profile", "dev", "reason", string(ReasonDoesNotFit))
+	h.mustStep("dev", StepDropped, "outcome", StepRefused)
 }
 
 // Waits, not refusals: a named node absent, offline, or with an unknown

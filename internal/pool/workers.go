@@ -89,6 +89,37 @@ func (p *Pool) loadLog(profile, key string) *slog.Logger {
 	return p.log.With("profile", profile, "instance_key", key)
 }
 
+// launchLine is what a launch step names; id is "" for a launch refused
+// before it was sent.
+type launchLine struct {
+	id                  string
+	node                core.NodeID
+	role, engine, build string
+}
+
+// launchStep logs one launch of a load (scheduler/steps.go): took includes
+// the agent's fetch of the programs. A probe's helpers are no load.
+func (p *Pool) launchStep(profile, key string, ll launchLine, outcome string, took time.Duration, reason string) {
+	if key == "" {
+		return
+	}
+	var fields []any
+	if ll.id != "" {
+		fields = append(fields, "launch_id", ll.id)
+	}
+	scheduler.LogLoadStep(p.log, scheduler.LoadStep{Step: scheduler.StepLaunch, Key: key, Profile: profile, Outcome: outcome, Took: took, Reason: reason},
+		append(fields, "node_id", string(ll.node), "role", ll.role, "engine", ll.engine, "build", ll.build)...)
+}
+
+// workerLine is the launchLine of target w's launch id.
+func workerLine(id string, w scheduler.WorkerTarget) launchLine {
+	ll := launchLine{id: id, node: w.Node, role: w.Role}
+	if w.Generic != nil {
+		ll.engine, ll.build = w.Generic.Engine, w.Generic.Build
+	}
+	return ll
+}
+
 func (l *launch) log() *slog.Logger { return l.p.loadLog(l.profile, l.key) }
 
 func (l *launch) stateName() string {
@@ -260,6 +291,11 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		if drop != nil {
 			p.dropLaunches(spec.IID, drop)
 		}
+		for _, w := range spec.Workers {
+			if w.Node == refused.Node {
+				p.launchStep(spec.Profile, spec.InstanceKey, workerLine("", w), scheduler.StepRefused, 0, refused.Reason)
+			}
+		}
 		return *refused
 	}
 
@@ -275,7 +311,16 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		fan.Go(&wg, func() {
 			supervise.Point("pool.launch_send", spec.IID) // test hook, per load
 			req := WorkerLaunchRequest(l.id, p.o.PotluckRelease, spec.Label, spec.Workers[i], cfg.Defaults.WorkerModelDir)
+			at := time.Now()
 			st, ref, err := p.postLaunch(ctx, l.base+agentproto.PathLaunch, req)
+			outcome, reason := scheduler.StepOK, ""
+			switch {
+			case ref != nil:
+				outcome, reason = scheduler.StepRefused, ref.Reason
+			case err != nil:
+				outcome, reason = scheduler.StepFail, ReasonAgentUnreachable
+			}
+			p.launchStep(spec.Profile, spec.InstanceKey, workerLine(l.id, spec.Workers[i]), outcome, time.Since(at), reason)
 			if err == nil && ref == nil {
 				func() {
 					l.mu.Lock()
@@ -318,7 +363,9 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 			return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonAgentUnreachable, Message: r.err.Error()}
 		}
 	}
-	p.loadLog(spec.Profile, spec.InstanceKey).Info("worker launches sent", "launches", ids)
+	if spec.InstanceKey == "" { // a probe's helpers; a load has its launch steps
+		p.loadLog(spec.Profile, "").Info("worker launches sent", "launches", ids)
+	}
 
 	// Wait until every launch is ready, each within its limit: its own
 	// (a script role's ready_timeout_s), else the load's.
@@ -397,8 +444,8 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		}()
 		l.wake() // the supervisor reports what is already known
 	}
-	if addrs != nil {
-		p.loadLog(spec.Profile, spec.InstanceKey).Info("script roles ready", "roles", len(addrs))
+	if addrs != nil && spec.InstanceKey == "" {
+		p.loadLog(spec.Profile, "").Info("script roles ready", "roles", len(addrs))
 	}
 	return scheduler.WorkerResult{LaunchIDs: ids, Addrs: addrs}
 }

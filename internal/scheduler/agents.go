@@ -261,15 +261,15 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		return
 	}
 	name := c.nodeName(res.Node)
+	in.fault.node = res.Node
+	refusal := "a helper launch was refused: " + res.Reason + ": " + res.Message
 	if res.Reason == agentproto.ReasonBusy && c.afterPass(res.Node) {
 		// helperpass.go: the agent still stops a helper job's launch
 		// there. Not the model's fault and not a failed load: the node takes
 		// no new load for a moment and the request is planned again, with no
 		// backoff (as a paused refusal).
-		c.log.Info("worker launch refused busy just after a helper job on the node; planning again", "profile", in.prof.Name, "instance_key", in.key,
-			"node", res.Node, "message", res.Message, "hold", pausedRefusalHold)
 		c.ns(res.Node).agentHold = c.now.Add(pausedRefusalHold)
-		c.returnInst(in, "worker launch refused: a helper job's launch is still stopping")
+		c.returnInst(in, StepRefused, refusal)
 		return
 	}
 	if res.Reason == agentproto.ReasonReadingDevices {
@@ -278,17 +278,14 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		// than make the launch wait behind a read that may hang. The node
 		// takes no new load for a moment and the request is planned again,
 		// with no backoff and no quarantine.
-		c.log.Info("worker launch refused: the node's agent is reading its devices; planning again", "profile", in.prof.Name, "instance_key", in.key,
-			"node", res.Node, "message", res.Message, "hold", devicesReadHold)
 		c.ns(res.Node).agentHold = c.now.Add(devicesReadHold)
-		c.returnInst(in, "worker launch refused: the node is reading its devices")
+		c.returnInst(in, StepRefused, refusal)
 		return
 	}
 	data := map[string]any{"reason": res.Reason, "message": res.Message}
 	if res.Exit != nil {
 		data["exit"] = res.Exit
 	}
-	c.log.Warn("worker launch failed", "profile", in.prof.Name, "instance_key", in.key, "node", res.Node, "reason", res.Reason, "message", res.Message)
 	c.record(history.TWorkerLaunchFailed, history.Warn, in.prof.Name,
 		fmt.Sprintf("The worker launch of %s on %s failed: %s (%s).", in.prof.Name, name, res.Reason, res.Message),
 		[]string{name}, "", data)
@@ -298,24 +295,23 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		// The request stays queued and is tried again after the hold, until
 		// the queue timeout ends it.
 		c.ns(res.Node).agentHold = c.now.Add(modelSourceHold)
-		c.returnInst(in, "worker model source unreachable")
+		c.returnInst(in, StepRefused, refusal)
 	case ReasonAgentUnreachable:
 		c.quarantine(res.Node, setAsideErr(SetAsideAgentUnreachable, in.prof.Name, errors.New(res.Message)))
-		c.returnInst(in, "agent unreachable")
+		c.returnInst(in, StepFail, res.Reason)
 	case agentproto.ReasonPaused:
 		// Not a failed load: the node takes no new load for a moment and the
 		// request is planned again, with no backoff (the agent had not heard
 		// of the unpause yet, or the node was paused meanwhile).
-		c.log.Info("worker launch refused: the node's agent still believes it is paused; planning again", "profile", in.prof.Name, "instance_key", in.key,
-			"node", res.Node, "hold", pausedRefusalHold)
 		c.ns(res.Node).agentHold = c.now.Add(pausedRefusalHold)
-		c.returnInst(in, "worker launch refused: node paused")
+		c.returnInst(in, StepRefused, refusal)
 	default:
 		// would_not_fit (CR-9) ends here too: a failed load with the agent's
 		// reason and message, no quarantine (the node did nothing wrong) and
 		// nothing learned (nothing was started, so nothing was measured).
 		if res.Exit != nil {
 			c.noteScriptKill(in, res.Node, res.Exit) // measure.go
+			in.fault.exit = res.Exit.Reason
 		}
 		c.failLoad(in, fmt.Sprintf("worker launch on %s: %s: %s", name, res.Reason, res.Message), nil, false)
 	}
@@ -343,7 +339,7 @@ func (c *schedCore) workerReported(r WorkerReport) {
 	}
 }
 
-// noteWorkerExit logs and records a worker launch that ended by itself
+// noteWorkerExit records a worker launch that ended by itself
 // (workerExited), notes a memory kill and
 // returns the failure text.
 func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
@@ -356,8 +352,7 @@ func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	if r.Exit.Message != "" {
 		msg += " (" + r.Exit.Message + ")"
 	}
-	c.log.Error("worker launch exited", "profile", in.prof.Name, "instance_key", in.key, "node", r.Node, "role", r.Role, "reason", r.Exit.Reason, "message", r.Exit.Message,
-		"state", in.state.String())
+	in.fault = fault{node: r.Node, exit: r.Exit.Reason, text: msg}
 	c.record(history.TWorkerExited, history.Error, in.prof.Name,
 		fmt.Sprintf("The %s of %s on %s exited (%s) while the instance was %s.", what, in.prof.Name, name, r.Exit.Reason, in.state),
 		[]string{name}, in.sessionID, map[string]any{"exit": r.Exit, "state": in.state.String(), "in_flight": in.inFlight})

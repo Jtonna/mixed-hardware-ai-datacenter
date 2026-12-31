@@ -244,6 +244,10 @@ func (c *schedCore) nodeLost(in *inst, id core.NodeID) {
 	c.keepLostNodeHung(id, in) // design 8.4a: the node stays tracked as hung until it is back
 	ws := in.waiters
 	in.waiters = nil
+	in.fault = fault{node: id, text: "a node of the load was lost"}
+	if len(ws) > 0 { // it was starting: its requests wait again
+		c.stepFailed(in, StepReturned, StepFail, in.fault.text, ws)
+	}
 	c.stopFor(in, stopKill, "node loss")
 	c.requeue(in, ws)
 }

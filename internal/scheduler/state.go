@@ -188,7 +188,13 @@ type inst struct {
 	benchRun   string // the bench run whose request started this instance (history records only)
 	served     int    // requests admitted (logged when the instance stops)
 	stopReason string // why it is being stopped (first reason wins), for the log
-	exit       string // how the child ended, for the log
+	// For the load's step lines (steps.go) only; never read for a decision.
+	fault     fault     // what ended it
+	over      bool      // its failed or returned step was logged
+	sentAt    time.Time // when the serving launch was sent
+	stopAt    time.Time // when it began to stop
+	victimKey string    // the key of the entry it was last evicted for
+	exit      string    // how the child ended, for the log
 }
 
 func (in *inst) nodeIDs() []core.NodeID {
@@ -280,7 +286,12 @@ type entry struct {
 	held       heldReason      // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there
 	heldLogged map[string]bool // the heldReason keys already logged for this entry (evictheld.go)
 	script     *scriptRun      // script.go: the profile script's run for this entry (kind script)
-	turnAt     time.Time       // since when a script entry that could start waits for older ones (script_queueorder.go); else zero
+	// For the entry's step lines (steps.go) only; never read for a decision.
+	plannedLogged string    // the script's result last logged
+	end           *entryEnd // how it ends, when no load is started for it
+	started       bool      // a load is started for it
+	dropLogged    bool
+	turnAt        time.Time // since when a script entry that could start waits for older ones (script_queueorder.go); else zero
 }
 
 func (e *entry) claimed() bool { return e.claim != nil }

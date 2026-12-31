@@ -83,7 +83,7 @@ func TestLogsHoldNoClientIDsOrCommands(t *testing.T) {
 	c.waitFor("the records at the store", 20*time.Second, func() bool {
 		s := sink.got.String()
 		return strings.Count(s, `"source":"request"`) >= 2 && strings.Contains(s, `"type":"loadStarted"`) &&
-			strings.Contains(s, `"type":"loadFinished"`) && strings.Contains(s, `"_msg":"load failed `)
+			strings.Contains(s, `"type":"loadFinished"`) && strings.Contains(s, `"_msg":"load step step=failed `)
 	})
 	for what, text := range map[string]string{"the log store": sink.got.String(), "the printed log": c.stderr.String()} {
 		for _, bad := range []string{user, arg, "PEER_KEYS", "127.0.0.2:", "127.0.0.3:", "127.0.0.4:"} {

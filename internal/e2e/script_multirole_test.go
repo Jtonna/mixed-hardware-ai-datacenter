@@ -388,7 +388,7 @@ func TestScriptMultiRole_HelperKeysMaskedInAgentErrors(t *testing.T) {
 		}
 	}
 	check("the 502 answer", body)
-	c.waitFor("the failure in the scheduler log", 5*time.Second, func() bool { return strings.Contains(c.stderr.String(), "load failed") })
+	c.waitFor("the failure in the scheduler log", 5*time.Second, func() bool { return len(c.stepLines("toy-split", "failed")) > 0 })
 	if strings.Contains(c.stderr.String(), "PEER_KEYS=") {
 		t.Fatalf("the scheduler log quotes the command line:\n%s", c.stderr.String())
 	}

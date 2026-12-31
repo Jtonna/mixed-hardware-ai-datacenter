@@ -77,7 +77,6 @@ func (c *schedCore) evalEntry(e *entry) {
 	}
 	if c.insts[p.Name] == nil && !e.claimed() && len(e.waiters) > 0 {
 		if err := c.gateRefusal(p); err != nil { // loadgate.go: no load can start before a restart
-			c.log.Warn("load gate closed; request refused", "profile", p.Name, "instance_key", e.key, "waiters", len(e.waiters), "reason", err.Message)
 			c.answerEntry(e, err)
 			return
 		}
@@ -133,13 +132,12 @@ func (c *schedCore) place(e *entry) bool {
 	}
 	if c.reserveGate(e.prof, pl, nil) != "" {
 		if ne := c.gateNeverFits(e.prof, pl); ne != nil {
-			c.log.Warn("request cannot fit even with nothing of ours in the way; refused", "profile", e.prof.Name, "instance_key", e.key,
-				"need_mib", ne.NeedMiB, "available_mib", ne.CapacityMiB, "nodes", placementIDs(pl), "reason", ne.Message)
 			c.answerEntry(e, ne)
 			return true
 		}
 		return false
 	}
+	e.started = true
 	c.deleteEntry(e)
 	c.startInstance(e.prof, pl, e.waiters, e)
 	return true
@@ -192,8 +190,11 @@ func (c *schedCore) claimFor(e *entry, nodes []core.PlacedNode, victims []string
 	e.victims = nil
 	e.stoppedAny = false
 	c.changed = true
-	c.log.Info("claim made", "profile", e.prof.Name, "instance_key", e.key, "nodes", nodeIDStrings(e.claim), "victims", slices.Clone(victims),
-		"waiters", len(e.waiters))
+	keys := make([]string, len(victims))
+	for i, v := range victims {
+		keys[i] = c.insts[v].key
+	}
+	c.entryStep(e, StepEvicting, StepOK, c.now.Sub(e.created), "", "victims", slices.Clone(victims), "victim_keys", keys, "nodes", nodeIDStrings(e.claim))
 	c.addVictims(e, victims, why)
 }
 
@@ -214,7 +215,7 @@ func (c *schedCore) addVictims(e *entry, victims []string, why string) {
 				e.clock.Round(time.Second), len(e.waiters)),
 			map[string]any{"victim": v, "for_profile": e.prof.Name, "waited_s": secs(e.clock), "waiters": len(e.waiters),
 				"victim_busy": in.inFlight > 0, "in_flight": in.inFlight})
-		in.victimOf = e.prof.Name
+		in.victimOf, in.victimKey = e.prof.Name, e.key
 		if in.inFlight == 0 {
 			c.stopFor(in, stopGraceful, "evicted for "+e.prof.Name)
 		} else {
@@ -350,6 +351,7 @@ func (c *schedCore) startOnClaim(e *entry) bool {
 	}
 	if err == nil && gate == "" {
 		c.dropClaim(e) // nodes it does not use are released
+		e.started = true
 		c.deleteEntry(e)
 		c.startInstance(e.prof, pl, e.waiters, e)
 		return true
@@ -395,7 +397,7 @@ func (c *schedCore) checkTimeout(e *entry) {
 	}
 	reason, why := c.waitWhy(e.prof)
 	c.occRefused(e, "queue_timeout") // occupied.go
-	c.log.Warn("queue timeout", "profile", e.prof.Name, "instance_key", e.key, "waited", e.clock, "reason", string(reason), "detail", why, "waiters", len(e.waiters))
+	e.endEntry(StepRefused, c.stepReason(nil, "queue_timeout: "+string(reason)+": "+why), e.waiters)
 	c.answerEntry(e, err503(reason, fmt.Sprintf("no room for %s within queue_timeout: %s", e.prof.Name, why), queueRetryAfter))
 }
 
@@ -406,6 +408,7 @@ func (c *schedCore) answerEntry(e *entry, err *Error) {
 	c.occRefused(e, "refused: "+string(err.Reason)) // occupied.go; a timeout said so first
 	ws := e.waiters
 	e.waiters = nil
+	c.refuseEntry(e, err, ws)
 	c.failAll(ws, err)
 	c.dropClaim(e)
 	c.deleteEntry(e)

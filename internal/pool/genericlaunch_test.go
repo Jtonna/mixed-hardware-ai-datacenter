@@ -107,7 +107,7 @@ func TestGenericLaunchLinesHaveTheKey(t *testing.T) {
 	for _, l := range strings.Split(r.logs.String(), "\n") {
 		if strings.Contains(l, id) {
 			n++
-			if !strings.Contains(l, "profile=m instance_key=in-1-31 ") {
+			if !strings.Contains(l, "profile=m ") || !strings.Contains(l, "instance_key=in-1-31 ") {
 				t.Errorf("no key: %s", l)
 			}
 		}
@@ -250,8 +250,13 @@ func TestGenericLaunchRefusedCarriesTheReason(t *testing.T) {
 		}
 	})
 	r.waitNode(a.ID)
-	_, err := r.p.StartGeneric(context.Background(), scheduler.GenericLaunchSpec{IID: 31, Profile: "s", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
+	_, err := r.p.StartGeneric(context.Background(), scheduler.GenericLaunchSpec{IID: 31, Profile: "s", InstanceKey: "in-1-31", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
 		Spec: agentproto.GenericSpec{Engine: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram, Program: "serve", APIKey: testHostKey}})
+	for _, want := range []string{`level=WARN msg="load step" step=launch instance_key=in-1-31 profile=s outcome=refused `, " reason=reading_devices launch_id=ln-", " role=serve engine=fake build=b1"} {
+		if !strings.Contains(r.logs.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, r.logs.String())
+		}
+	}
 	var lr *scheduler.LaunchRefused
 	if !errors.As(err, &lr) || lr.Reason != agentproto.ReasonReadingDevices || lr.Node != core.NodeID(a.ID) {
 		t.Fatalf("%T %v", err, err)

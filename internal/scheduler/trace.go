@@ -50,16 +50,7 @@ const maxCauseIDs = 50
 // waiters) and request_count (all of them). A load asked for by POST
 // /api/load has none and gets none of these fields.
 func causeData(in *inst, data map[string]any) {
-	var ids []int64
-	n := 0
-	for _, w := range in.waiters {
-		if w.reqID != 0 {
-			n++
-			if len(ids) < maxCauseIDs {
-				ids = append(ids, w.reqID)
-			}
-		}
-	}
+	ids, n := waiterIDs(in.waiters)
 	if n == 0 {
 		return
 	}

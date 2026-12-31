@@ -76,7 +76,11 @@ func (c *schedCore) queueWaiter(p *core.Profile, w *waiter) {
 		e = newEntry(p, c.next(), c.now, 0)
 		c.entries[p.Name] = e
 		e.waiters = append(e.waiters, w)
-		c.log.Info("queue entry created", "profile", p.Name, "instance_key", e.key, "alias", w.alias, "waiters", len(e.waiters))
+		var fields []any
+		if w.reqID != 0 {
+			fields = []any{"request_id", w.reqID}
+		}
+		c.entryStep(e, StepQueued, StepOK, 0, "", fields...)
 	} else {
 		e.waiters = append(e.waiters, w)
 		c.log.Debug("request joined queue entry", "profile", p.Name, "instance_key", e.key, "alias", w.alias, "waiters", len(e.waiters))
@@ -228,6 +232,7 @@ func (c *schedCore) admitEntry(in *inst) {
 		c.admitOne(in, e) // script.go: one job at a time
 		return
 	}
+	c.servedEntry(e, in, e.waiters)
 	c.deleteEntry(e)
 	for _, w := range e.waiters {
 		c.admit(in, w)
@@ -241,6 +246,7 @@ func (c *schedCore) admitOne(in *inst, e *entry) {
 	if e.claimed() {
 		return
 	}
+	ws := e.waiters
 	for len(e.waiters) > 0 {
 		w := e.waiters[0]
 		if !w.synthetic && in.inFlight > 0 {
@@ -250,6 +256,9 @@ func (c *schedCore) admitOne(in *inst, e *entry) {
 		c.admit(in, w)
 	}
 	if len(e.waiters) == 0 {
+		if len(ws) > 0 {
+			c.servedEntry(e, in, ws)
+		}
 		c.deleteEntry(e)
 	}
 	c.changed = true
@@ -263,6 +272,7 @@ func (c *schedCore) cancel(w *waiter) {
 	if e := c.entries[w.profile]; e != nil && slices.Contains(e.waiters, w) {
 		e.waiters = slices.DeleteFunc(e.waiters, func(x *waiter) bool { return x == w })
 		if len(e.waiters) == 0 && !e.claimed() {
+			e.endEntry(StepCancelled, "every client left", []*waiter{w})
 			c.deleteEntry(e)
 		}
 	}
@@ -303,6 +313,7 @@ func (c *schedCore) release(id uint64) {
 
 func (c *schedCore) deleteEntry(e *entry) {
 	c.occEnd(e) // occupied.go: started, refused or cancelled
+	c.stepDropped(e)
 	if c.entries[e.prof.Name] == e {
 		delete(c.entries, e.prof.Name)
 	}

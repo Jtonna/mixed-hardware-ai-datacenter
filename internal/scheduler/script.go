@@ -804,6 +804,7 @@ func (c *schedCore) scriptPlanned(ev evScriptPlanned) {
 		r.plan, r.err = &pl, nil
 		c.warnLongReady(e, pl)
 	}
+	c.stepPlanned(e, r)
 	c.changed = true
 }
 
@@ -938,6 +939,7 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 			c.scriptTimeout(e, why)
 			return
 		}
+		e.started = true
 		c.deleteEntry(e)
 		c.startScript(e, *r.plan, chk)
 	case v.wait != "" && len(v.held) > 0:
@@ -1026,6 +1028,7 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		return false
 	}
 	c.dropClaim(e)
+	e.started = true
 	c.deleteEntry(e)
 	c.startScript(e, *r.plan, chk)
 	return true
@@ -1049,22 +1052,19 @@ func (c *schedCore) scriptTimeout(e *entry, why string) {
 	if e.claimed() || e.clock < c.cfg.Defaults.QueueTimeout {
 		return
 	}
-	c.log.Warn("queue timeout", "profile", e.prof.Name, "instance_key", e.key, "waited", e.clock, "reason", string(ReasonClusterBusy), "detail", why, "waiters", len(e.waiters))
+	// why can hold the script's own words: "eviction held back" has it
+	e.endEntry(StepRefused, "queue_timeout: "+string(ReasonClusterBusy), e.waiters)
 	c.answerEntry(e, err503(ReasonClusterBusy, fmt.Sprintf("no room for %s within queue_timeout: %s", e.prof.Name, why), queueRetryAfter))
 }
 
-// refuseScript answers every waiter of e with err and records the refusal
-// with the script's plan or error.
+// refuseScript answers every waiter of e with err, the refusal of r's plan
+// or its error.
 func (c *schedCore) refuseScript(e *entry, err *Error, r *scriptRun) {
-	data := map[string]any{"reason": string(err.Reason), "message": err.Message}
 	var se *script.Error
-	if r != nil && errors.As(r.err, &se) {
-		data["script_error"] = map[string]any{"kind": string(se.Kind), "message": se.Msg, "pos": se.Pos}
+	if err.Reason == ReasonScriptRefused && r != nil && errors.As(r.err, &se) {
+		// not the message: it is the script's own words
+		e.endEntry(StepRefused, string(err.Reason)+": "+string(se.Kind), e.waiters)
 	}
-	if r != nil && r.plan != nil {
-		data["plan"] = planData(*r.plan)
-	}
-	c.log.Warn("script load refused", "profile", e.prof.Name, "instance_key", e.key, "reason", string(err.Reason), "message", err.Message, "detail", data)
 	c.answerEntry(e, err) // the refusal is recorded (history requestRefused) with the script's message and position
 }
 
@@ -1096,7 +1096,6 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 	}
 	nodes := make([]core.PlacedNode, 0, len(chk.roles))
 	budgets := make([]int, 0, len(chk.roles))
-	ids := make([]string, 0, len(chk.roles))
 	need := 0
 	local := false
 	for _, rc := range chk.roles {
@@ -1108,7 +1107,6 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 		b := c.liveBudget(rc.id, rc.node)
 		nodes = append(nodes, core.PlacedNode{ID: rc.id, BudgetMiB: b})
 		budgets = append(budgets, b)
-		ids = append(ids, string(rc.id))
 	}
 	pl := core.Placement{Nodes: nodes, Host: chk.id}
 	if local {
@@ -1143,10 +1141,7 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 	c.insts[p.Name] = in
 	c.changed = true
 	c.emitState(in, RunningStarting)
-	role := chk.role
-	c.log.Info("placement chosen", "profile", p.Name, "instance_key", in.key, "nodes", ids, "budgets", budgets, "need_mib", need,
-		"engine", role.Engine, "build", role.Build, "runtime", role.Runtime, "device_mib", role.Needs.DeviceMiB, "ram_mib", role.Needs.RAMMiB,
-		"roles", len(chk.roles), "api", plan.API, "waiters", len(in.waiters))
+	c.stepPlaced(in, need, len(chk.roles))
 	c.historyPlacement(in, budgets, need, false) // trace.go: with the plan
 	// the serving role's ready timeout: its own, else the plan's
 	in.loadTimeout = time.Duration(max(plan.ReadyTimeoutOf(chk.role), 1)) * time.Second
@@ -1190,7 +1185,6 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 	plan := in.script.plan
 	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, InstanceKey: in.key, Label: in.prof.Name,
 		StartTimeout: time.Duration(max(plan.ReadyTimeoutS, 1)) * time.Second}
-	var names []string
 	for i, rc := range chk.roles {
 		if i == chk.serve {
 			continue
@@ -1206,9 +1200,7 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 			wt.StartTimeout = time.Duration(rc.role.ReadyTimeoutS) * time.Second
 		}
 		spec.Workers = append(spec.Workers, wt)
-		names = append(names, rc.role.Name)
 	}
-	c.log.Info("starting script roles", "profile", in.prof.Name, "instance_key", in.key, "roles", names, "then", chk.role.Name)
 	c.effects = append(c.effects, effLaunchWorkers{spec: spec})
 }
 
@@ -1223,7 +1215,7 @@ func (c *schedCore) scriptRolesReady(in *inst, res WorkerResult) {
 		}
 	}
 	in.script.addrs = addrs
-	c.log.Info("script roles ready", "profile", in.prof.Name, "instance_key", in.key, "roles", len(addrs))
+	c.instStep(in, StepHelpersReady, StepOK, c.now.Sub(in.created), "", "count", len(addrs))
 	c.startScriptServing(in)
 }
 
@@ -1249,7 +1241,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 		Node: id, Role: role.Name, Local: in.script.local, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
 	spec.LogFilter = c.scriptLogFilter(in) // measure.go
 	in.phase = phLaunching
-	c.log.Info("starting generic launch", "profile", p.Name, "instance_key", in.key, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
+	in.sentAt = c.now
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})
 }
 

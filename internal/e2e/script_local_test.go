@@ -255,8 +255,8 @@ func checkTwoServerShaped(t *testing.T, profiles, flag string) {
 			t.Fatalf("%s roles on %v", p, nodes)
 		}
 	}
-	if n := strings.Count(c.stderr.String(), `msg="starting generic launch"`); n != 2 || strings.Count(c.stderr.String(), "node=host-1 role=host") != 2 {
-		t.Fatalf("%d generic launches; want both serving roles on host-1:\n%s", n, c.stderr.String())
+	if n := strings.Count(c.stderr.String(), "node_id=host-1 role=host "); n != 2 {
+		t.Fatalf("%d launch steps; want both serving roles on host-1:\n%s", n, c.stderr.String())
 	}
 	if out := c.agentsOut.String(); strings.Count(out, "--peers") != 0 {
 		t.Fatalf("a serving role ran on an agent:\n%s", out)

@@ -38,8 +38,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 )
 
 // Config configures a Manager.

@@ -494,6 +494,7 @@ type scriptCheck struct {
 	// instead of failing the request.
 	offPin bool
 	wait   string
+	prof   string // the plan's profile (evictedFor)
 	roles  []roleCheck
 	serve  int
 	role   script.Role
@@ -582,7 +583,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 		}
 	}
 	ev, _ := c.view.(EngineFactsView)
-	out := scriptCheck{serve: serve}
+	out := scriptCheck{serve: serve, prof: p.Name}
 	for _, role := range plan.Roles {
 		id := core.NodeID(role.Node)
 		n, ok := c.nodeOrLocal(id)
@@ -659,7 +660,7 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 		case !room.Known:
 			c.noteNotChecked(room)
 		case !room.Fits:
-			hv := c.hostVictims(room, v.victims, clock)
+			hv := c.hostVictims(room, slices.Concat(v.victims, c.evictedFor(chk.prof)), clock)
 			if hv == nil {
 				return scriptVerdict{wait: fmt.Sprintf("role %s on the scheduler's own machine: %s; nothing hosted there is idle to unload: it will NOT start until memory frees on %s",
 					rc.role.Name, room.roleShortWords(), room.Machine)}
@@ -674,6 +675,16 @@ func (c *schedCore) scriptVerdict(chk scriptCheck, clock time.Duration) scriptVe
 	}
 	v.start = len(v.victims) == 0
 	return v
+}
+
+// evictedFor lists the profiles already stopped for profile's waiting entry.
+// The entry does not evict them again: without this, a model that is asked
+// for again would be stopped over and over for a load that does not fit (#116).
+func (c *schedCore) evictedFor(profile string) []string {
+	if e := c.entries[profile]; e != nil {
+		return e.evicted
+	}
+	return nil
 }
 
 // scriptNodeVerdict is scriptVerdict for the roles on nodes.
@@ -703,6 +714,10 @@ func (c *schedCore) scriptNodeVerdict(chk scriptCheck, clock time.Duration) scri
 			// so it may evict there, as a force_nodes profile may.
 			if in := c.insts[ns.holder]; in != nil && !c.noAuto(rc.node) && c.runsOnNoAuto(in) {
 				return scriptVerdict{wait: fmt.Sprintf("node %s is held by %s, which also runs on a no_auto node; only a profile or script that names that node may evict it", c.nodeName(id), ns.holder), held: []string{ns.holder}}
+			}
+			if slices.Contains(c.evictedFor(chk.prof), ns.holder) {
+				return scriptVerdict{wait: fmt.Sprintf("node %s is held by %s, which was already evicted once for this request and is not evicted again: needs %d MiB, %d MiB free",
+					c.nodeName(id), ns.holder, budgetNeed(rc.node, rc.role.Needs), max(c.liveBudget(id, rc.node), 0)), held: []string{ns.holder}}
 			}
 			if in := c.insts[ns.holder]; in != nil && in.victimOf == "" && c.evictable(in, clock) {
 				// Evict only for room the eviction gives: memory used by

@@ -345,6 +345,7 @@ type entry struct {
 	claim      []core.NodeID   // nil when unclaimed
 	victims    []string        // profiles of victim instances
 	stoppedAny bool            // a victim has been stopped (or exited)
+	evicted    []string        // profiles stopped for this entry, also under an earlier claim: a script entry evicts each once (evictedFor)
 	evictHeld  time.Time       // when evictWaits first held its eviction (neverfits.go)
 	occ        *occCase        // its only option was an occupied console (occupied.go)
 	held       heldReason      // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there

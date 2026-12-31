@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
@@ -32,6 +33,16 @@ func (c *schedCore) scriptWait(e *entry, r *scriptRun) bool {
 		return false
 	}
 	c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
+	for _, name := range e.evicted { // fleet.place's words name no node
+		if in := c.insts[name]; in != nil {
+			for _, pn := range in.placement.Nodes {
+				if n, ok := c.node(pn.ID); ok {
+					why += fmt.Sprintf("; node %s is held by %s, which was already evicted once for this request and is not evicted again: %d MiB free",
+						c.nodeName(pn.ID), name, max(c.liveBudget(pn.ID, n), 0))
+				}
+			}
+		}
+	}
 	c.scriptTimeout(e, why)
 	return true
 }

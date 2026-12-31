@@ -401,6 +401,9 @@ func (c *schedCore) stopInst(in *inst, mode instance.StopMode) {
 	if in.victimOf != "" {
 		if e := c.entries[in.victimOf]; e != nil {
 			e.stoppedAny = true
+			if !slices.Contains(e.evicted, in.prof.Name) {
+				e.evicted = append(e.evicted, in.prof.Name)
+			}
 		}
 	}
 	if in.state == stStopping {

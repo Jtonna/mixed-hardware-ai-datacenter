@@ -307,7 +307,7 @@ func (c *schedCore) scriptMeasureReady(in *inst) {
 	lines, dropped := f.Take()
 	role := in.script.role
 	row := c.measureRow(in, role)
-	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
+	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, file: in.modelFile(), src: in.prof.Script, req: scriptRequest(in.prof),
 		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: role.Needs, id: row.ID,
 		info: reduceInfo(in, row, dropped)})
 }
@@ -329,6 +329,7 @@ type (
 	effScriptReduce struct {
 		iid      uint64
 		profile  string
+		file     string // the instance's model file
 		src      string
 		req      script.Request
 		nodes    []script.NodeFacts
@@ -343,6 +344,7 @@ type (
 	evScriptReduced struct {
 		iid     uint64
 		profile string
+		file    string // the effect's
 		id      measure.ID
 		lines   int
 		dropped int
@@ -376,7 +378,7 @@ func (s *Scheduler) execReduce(ef effScriptReduce) {
 }
 
 func (ef effScriptReduce) reduced(res script.Reduced, err error, took time.Duration) evScriptReduced {
-	return evScriptReduced{iid: ef.iid, profile: ef.profile, id: ef.id, lines: len(ef.lines), dropped: ef.info.LinesDropped, res: res, err: err, took: took, end: ef.end, serving: ef.serving}
+	return evScriptReduced{iid: ef.iid, profile: ef.profile, file: ef.file, id: ef.id, lines: len(ef.lines), dropped: ef.info.LinesDropped, res: res, err: err, took: took, end: ef.end, serving: ef.serving}
 }
 
 // scriptReduced keeps what on_ready made of the log. A failure keeps the
@@ -387,6 +389,7 @@ func (c *schedCore) scriptReduced(ev evScriptReduced) {
 		c.scriptServingReduced(ev)
 		return
 	}
+	defer c.fileOfEvents(len(c.hist), ev.file)
 	e, ok := c.meas.rows[ev.id]
 	row := e.row
 	if !ok {
@@ -465,7 +468,7 @@ func (c *schedCore) scriptEndReduce(in *inst) {
 		c.meas.endPending = map[string]int{}
 	}
 	c.meas.endPending[in.prof.Name]++
-	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
+	c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, file: in.modelFile(), src: in.prof.Script, req: scriptRequest(in.prof),
 		nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: role.Needs, id: row.ID,
 		end: true, info: reduceInfo(in, row, gaveWay)})
 }
@@ -494,7 +497,7 @@ func (c *schedCore) scriptServingReduce() {
 		row := c.measureRow(in, s.role)
 		info := reduceInfo(in, row, gaveWay)
 		info.Serving = true
-		c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, src: in.prof.Script, req: scriptRequest(in.prof),
+		c.effects = append(c.effects, effScriptReduce{iid: in.iid, profile: in.prof.Name, file: in.modelFile(), src: in.prof.Script, req: scriptRequest(in.prof),
 			nodes: c.scriptNodes(), measures: c.measureSnapshot(), lines: lines, need: s.role.Needs, id: row.ID,
 			end: true, serving: true, info: info})
 	}

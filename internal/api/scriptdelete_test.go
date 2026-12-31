@@ -84,8 +84,9 @@ type scriptDelEnv struct {
 
 // newScriptDelEnv is a real scheduler (agents membership), configuration
 // service, engine store (toy b1 and b2, b2 active) and API on a real models
-// folder. Only the node and the engine process are fakes.
-func newScriptDelEnv(t *testing.T) *scriptDelEnv {
+// folder. Only the node and the engine process are fakes. mods change the
+// options before both are made.
+func newScriptDelEnv(t *testing.T, mods ...func(*scheduler.Options, *Options)) *scriptDelEnv {
 	t.Helper()
 	te := &trashEnv{dir: t.TempDir()}
 	st, err := bench.OpenStore(t.TempDir())
@@ -133,6 +134,13 @@ func newScriptDelEnv(t *testing.T) *scriptDelEnv {
 			}
 			return fi.Size(), true
 		}}}
+	e := &env{t: t, cfg: cfg, upstream: up, logs: &syncBuf{}}
+	o := Options{Config: svc, Audit: cs, BenchStore: st, Engines: d, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Now: time.Now,
+		trashOps:        &modelfiles.Ops{Mkdir: func(p string, m fs.FileMode) error { return os.Mkdir(p, m) }, Rename: os.Rename, Access: func(string) error { return nil }},
+		trashUnloadWait: time.Second, trashClearEvery: -1, keyExpiryEvery: -1, modelsWritable: func(string) (bool, bool) { return true, true }}
+	for _, m := range mods {
+		m(&so, &o)
+	}
 	withTestProjector(&so, cfg)
 	if sched, err = scheduler.New(cfg, so); err != nil {
 		t.Fatal(err)
@@ -140,10 +148,8 @@ func newScriptDelEnv(t *testing.T) *scriptDelEnv {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { sched.Run(ctx); close(done) }()
-	e := &env{t: t, cfg: cfg, sched: sched, upstream: up, logs: &syncBuf{}}
-	srv = New(cfg, sched, Options{Config: svc, Audit: cs, BenchStore: st, Engines: d, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Now: time.Now,
-		trashOps:        &modelfiles.Ops{Mkdir: func(p string, m fs.FileMode) error { return os.Mkdir(p, m) }, Rename: os.Rename, Access: func(string) error { return nil }},
-		trashUnloadWait: time.Second, trashClearEvery: -1, keyExpiryEvery: -1, modelsWritable: func(string) (bool, bool) { return true, true }})
+	e.sched = sched
+	srv = New(cfg, sched, o)
 	e.api, e.front = srv, httptest.NewServer(srv)
 	t.Cleanup(func() {
 		e.front.CloseClientConnections()

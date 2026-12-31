@@ -211,7 +211,7 @@ type InstanceStatus struct {
 	Created        time.Time
 	ReadySince     time.Time
 	LastUsed       time.Time
-	ModelFile      string // the profile model file (kind llama)
+	ModelFile      string // the profile's model file, or its script's plan's (planfile.go)
 	RequestsServed int    // requests admitted since the instance started
 	LoadDuration   time.Duration
 	LoadDeadline   time.Time // starting, child running

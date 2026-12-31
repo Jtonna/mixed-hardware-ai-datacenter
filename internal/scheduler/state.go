@@ -310,6 +310,7 @@ type grant struct {
 	Instance    uint64
 	InstanceKey string
 	Session     string
+	ModelFile   string // inst.modelFile
 	Nodes       []LeaseNode
 	// Ctx is the context per slot the instance runs with: its server's own
 	// figure once read (/props), else the planned one (realctx.go).

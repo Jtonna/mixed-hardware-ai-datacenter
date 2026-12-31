@@ -80,6 +80,10 @@ type Plan struct {
 	Keep          string   `json:"keep"` // "on_demand" | "always"
 	ReadyTimeoutS int      `json:"ready_timeout_s"`
 	Files         []string `json:"files"` // catalog files the script named via files.path, sorted
+	// MainFile is the first of Files by modelpath.MainFirst (the largest),
+	// written as a profile's model is: relative to the models folder,
+	// forward slashes, no "." part. "" when the plan names no file.
+	MainFile string `json:"-"`
 	// LogMatch are the RE2 patterns of the serving role's log lines the
 	// scheduler keeps for on_ready (measure.go); MeasureKey keys what is
 	// measured ("": the profile's own key, DefaultKeyPrefix + profile).

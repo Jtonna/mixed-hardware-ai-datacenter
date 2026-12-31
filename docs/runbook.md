@@ -329,6 +329,7 @@ What an older image does with what a newer one wrote (images after 0.1.9):
   - **Write them again**, which keeps everything written since: take their values from an export made before the update and send them with `PATCH /api/config/settings`.
   - **Roll the configuration back** to the last revision from before the newer version (`GET /api/config/revisions`, then `POST /api/config/revisions/<n>/rollback`). A rollback restores the whole document, so every configuration change made since that revision is undone, not only these settings. The older image refuses the rollback when a model file that a profile of that revision names is gone.
 - **A stored configuration that no version can read** (`/health` and every route answer `503`, and the reason names a profile or a field, not a schema version): an older image reads the same row, so an image rollback does not help. Restore the database copy (section H).
+- **An export that holds stored built-in profiles:** v119.33 refuses to import an export that holds stored built-in profiles; to recover v119.33 itself, restore the database copy; an older image can import the export. That older image must be from before v119.30: v119.30 to v119.32 refuse such an export too. The import is refused when it would add or change such a profile; a data folder that still holds them unchanged takes it.
 
 Images up to 0.1.9 instead start healthy with built-in defaults and no profiles in both cases. Check `/api/system` and the profile count after any rollback to one of them.
 
@@ -448,7 +449,7 @@ cd /opt/potluck && docker compose stop potluck && sudo cp -a /srv/potluck/data /
 curl -s $H/api/config/export > config-export.json                       # configuration only
 ```
 
-Restore the database: stop `potluck`, replace `scheduler.db`, delete `scheduler.db-wal` and `scheduler.db-shm`, start it. Restore a configuration export into any scheduler: `curl -s -X POST "$H/api/config/import?replace=1" -d @config-export.json`.
+Restore the database: stop `potluck`, replace `scheduler.db`, delete `scheduler.db-wal` and `scheduler.db-shm`, start it. Restore a configuration export into a scheduler (one that holds stored built-in profiles: see section F): `curl -s -X POST "$H/api/config/import?replace=1" -d @config-export.json`.
 
 ---
 

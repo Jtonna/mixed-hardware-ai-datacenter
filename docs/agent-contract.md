@@ -274,7 +274,7 @@ Plain file download with `Content-Length`. The agent:
 1. at start, deletes every `*.part` file in its program folder (nothing is resumed) and re-hashes the files it holds;
 2. fetches only while its role is `idle`;
 3. checks free space first (`/dev/shm` on a RAM-only node) and reports `programs_error` when it is short;
-4. downloads to `<name>.part`, checks the sha256 given at registration, renames into place, sets the executable bit;
+4. downloads to a new file `<name>.<unique>.part` (one per attempt), checks the sha256 given at registration, renames into place, sets the executable bit; no process is started while a piece (at most 1 MiB) of a program file is written, so a stalled program disk holds up every process start of the agent, one piece at a time;
 5. starts the exporters;
 6. reads `devices` with the llama program;
 7. reports `programs_ready: true`.

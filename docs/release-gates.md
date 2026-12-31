@@ -16,7 +16,7 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    - every read answers 200 and parses, the readers' too;
    - every acknowledged write is stored whole, and a write cut by a kill is stored whole or not at all;
    - the configuration revision never goes back;
-   - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles;
+   - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles (one the catalog has under several files counts once);
    - the log has no panic and no `ERROR` line. `--allow-log` names an error the caller expects;
    - after the last stop, every database of the copy passes SQLite's integrity check.
 

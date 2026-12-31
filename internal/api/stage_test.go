@@ -27,9 +27,9 @@ func TestProfileStageFieldsRead(t *testing.T) {
 		}
 		return p
 	}
-	doc.Profiles["alpha"] = spec(`{"model":"a.gguf","ctx":4096,"needs_mib":1000,"stage":"production","display_name":"Alpha"}`)
-	doc.Profiles["gamma"] = spec(`{"model":"g.gguf","ctx":4096,"needs_mib":500}`)
-	doc.Profiles["bench-gamma-1"] = spec(`{"model":"g.gguf","ctx":4096,"needs_mib":500,"force_nodes":["host-1"]}`)
+	doc.Profiles["alpha"] = spec(cmdProfile("", 1000, `"stage":"production","display_name":"Alpha"`))
+	doc.Profiles["gamma"] = spec(cmdProfile("", 500))
+	doc.Profiles["bench-gamma-1"] = spec(cmdProfile("", 500))
 	if _, err := svc.Import(context.Background(), cfgsvc.WriteOpts{Origin: audit.Origin{Source: audit.SourceUI, Actor: "t", Comment: "marks"}}, doc, true); err != nil {
 		t.Fatal(err)
 	}
@@ -78,19 +78,19 @@ func TestProfileStageFieldsRead(t *testing.T) {
 		t.Fatalf("catalog rows with the marks: %d", seen)
 	}
 	// writes (slice B2): a write that sets them writes them
-	if st, m := e.cdo("PUT", "/api/config/profiles/alpha", `{"model":"a.gguf","ctx":4096,"needs_mib":1000,"stage":"test","display_name":"Alpha"}`, nil); st != 200 {
+	if st, m := e.cdo("PUT", "/api/config/profiles/alpha", cmdProfile("", 1000, `"stage":"test","display_name":"Alpha"`), nil); st != 200 {
 		t.Fatalf("set stage: %d %v", st, m)
 	}
 	if p := svc.Config().Profiles["alpha"]; p.Stage != "test" {
 		t.Fatalf("stage not written: %+v", p)
 	}
-	if st, m := e.cdo("PUT", "/api/config/profiles/alpha", `{"model":"a.gguf","ctx":4096,"needs_mib":1000,"stage":"production","display_name":"Alpha"}`, nil); st != 200 {
+	if st, m := e.cdo("PUT", "/api/config/profiles/alpha", cmdProfile("", 1000, `"stage":"production","display_name":"Alpha"`), nil); st != 200 {
 		t.Fatalf("set stage back: %d %v", st, m)
 	}
-	if st, m := e.cdo("PUT", "/api/config/profiles/alpha", `{"model":"a.gguf","ctx":8192,"needs_mib":1000}`, nil); st != 200 {
+	if st, m := e.cdo("PUT", "/api/config/profiles/alpha", cmdProfile("", 2000), nil); st != 200 {
 		t.Fatalf("edit: %d %v", st, m)
 	}
-	if p := svc.Config().Profiles["alpha"]; p.Ctx != 8192 || p.DisplayName != "Alpha" || p.Stage != "production" {
+	if p := svc.Config().Profiles["alpha"]; p.NeedsMiB != 2000 || p.DisplayName != "Alpha" || p.Stage != "production" {
 		t.Fatalf("after the edit %+v", p)
 	}
 }
@@ -101,7 +101,7 @@ func TestProfileStageFieldsRead(t *testing.T) {
 func TestPromoteDemoteRoutes(t *testing.T) {
 	e, svc, cs := cfgEnv(t)
 	doc := svc.Document()
-	p, err := cfgsvc.ParseProfile([]byte(`{"model":"a.gguf","ctx":4096,"needs_mib":1000,"stage":"test"}`))
+	p, err := cfgsvc.ParseProfile([]byte(cmdProfile("", 1000, `"stage":"test"`)))
 	if err != nil {
 		t.Fatal(err)
 	}

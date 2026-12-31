@@ -63,21 +63,33 @@ func projectAlpha(t *testing.T, e *env) {
 // each plan; GET /api/system shows the settings.
 func TestPlanMemorySection(t *testing.T) {
 	e := newEnv(t, chatOK)
+	keys := slices.DeleteFunc(slices.Clone(planMemoryKeys), func(k string) bool { return k == "projection" })
+	testPlanMemorySection(t, e, keys, planMemoryNodeKeys)
+}
+
+// The same with a projection: the section names it, and a projected row its
+// projected parts (no context or compute buffer from the test projector, so
+// those are left out).
+func TestPlanMemorySection_Projected(t *testing.T) {
+	e := newModelEnv(t, chatOK)
 	projectAlpha(t, e)
+	testPlanMemorySection(t, e, planMemoryKeys, append(slices.Clone(planMemoryNodeKeys), "projected_model_mib", "runtime_mib", "runtime_source"))
+}
+
+func testPlanMemorySection(t *testing.T, e *env, keys, nodeKeys []string) {
+	t.Helper()
 	p := jsonOf(t, body(t, e.post("/api/plan", `{"model":"alpha"}`)))
 	m, ok := p["memory"].(map[string]any)
 	if !ok {
 		t.Fatalf("no memory section: %v", p)
 	}
-	sameKeys(t, "memory", m, planMemoryKeys)
+	sameKeys(t, "memory", m, keys)
 	nodes := m["nodes"].([]any)
 	if len(nodes) != 1 || m["fits"] != true || m["hypothetical"] != false {
 		t.Fatalf("memory %v", m)
 	}
 	n := nodes[0].(map[string]any)
-	// a projected row also names its projected parts (no context or compute
-	// buffer from the test projector, so those are left out)
-	sameKeys(t, "memory node", n, append(slices.Clone(planMemoryNodeKeys), "projected_model_mib", "runtime_mib", "runtime_source"))
+	sameKeys(t, "memory node", n, nodeKeys)
 	if n["weights_mib"].(float64)+n["context_mib"].(float64)+n["fill_reserve_mib"].(float64) != n["will_take_mib"].(float64) ||
 		n["available_mib"].(float64)-n["will_take_mib"].(float64)-n["margin_mib"].(float64) != n["remains_mib"].(float64) {
 		t.Fatalf("node does not add up: %v", n)

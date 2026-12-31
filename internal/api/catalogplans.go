@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
 // catalogPlans is the profile entries (with their plans) a catalog build
@@ -27,7 +29,13 @@ func (s *Server) catalogPlans(ctx context.Context, st any, sig string, fresh boo
 		}
 	}
 	c.planRounds.Add(1)
-	entries := s.profileEntriesOf(ctx, cfg)
+	// a loaded script profile keeps the need it had before the load, as
+	// every other kind does
+	entries := s.profileEntriesWith(ctx, cfg, func(e map[string]any, rep scheduler.PlanReport) {
+		if rep.NeedMiB <= 0 && rep.LoadedNeedMiB > 0 {
+			setNeed(e, rep.LoadedNeedMiB, string(scheduler.NeedScript), true)
+		}
+	})
 	*pc = planCache{entries: entries, cfg: cfg, key: key, free: free, sig: sig, at: now}
 	return entries, sig
 }

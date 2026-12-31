@@ -536,6 +536,10 @@ type PlanReport struct {
 	// "measured this run".
 	FitNeedMiB int
 	NeedBasis  string
+	// LoadedNeedMiB is, while a script profile has an instance, the need of
+	// the plan it runs by (what NeedMiB was before the load). It is for the
+	// model catalog and no part of the POST /api/plan answer.
+	LoadedNeedMiB int `view:"-" json:"-"`
 	// Warning is set when defaults.forced_fit_check is warn and the forced
 	// nodes' free memory is below the need: the load would start anyway.
 	Warning string

@@ -51,6 +51,7 @@ It asserts:
   - the configuration revision never goes back
   - the listings agree: /api/profiles, /api/config/profiles and the
     profiles of the model catalog (/api/models) hold the same number
+    (a profile in several entries of the catalog counts once)
   - no panic line and no ERROR line in the scheduler's log (--allow-log
     exempts a line the caller expects, say a copy without a program release)
   - after the last stop, every database of the copy passes SQLite's
@@ -372,9 +373,13 @@ func (c *client) listings(ctx context.Context) (map[string]int, error) {
 		}
 	}
 	n := map[string]int{"profiles": len(prof.Profiles), "config_profiles": len(cfg.Profiles), "models": len(cat.Models), "needs": len(needs.Needs)}
+	ids := map[string]bool{} // a script profile is in the entry of each file it uses
 	for _, m := range cat.Models {
-		n["catalog_profiles"] += len(m.Profiles)
+		for _, p := range m.Profiles {
+			ids[p.ID] = true
+		}
 	}
+	n["catalog_profiles"] = len(ids)
 	return n, nil
 }
 

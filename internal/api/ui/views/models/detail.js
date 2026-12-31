@@ -25,7 +25,7 @@ import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
 import { instanceCard, sizeLine, stateBadge, fitOf, planCell } from './common.js';
-import { restorePoints } from './kinds.js';
+import { restorePoints, needKinds, isScript } from './kinds.js';
 import { standardDialog } from './standard.js';
 
 // ---- charts: how it runs, at a glance ----
@@ -58,7 +58,7 @@ function fitViz(m, st) {
       : `It needs ${gb(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gb(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
-      : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, not loaded yet`));
+      : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));
   return viz('Memory it needs', f.need_mib ? [h('b.fig', gb(f.need_mib)), ' against what the empty cluster gives'] : 'Against what the empty cluster gives',
     [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => gb(b), alt,
       needTip: f.need_mib ? tipText(`Needs ${gb(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
@@ -233,10 +233,11 @@ function configCard(m, st, showGenerated, toggleGenerated, reload) {
       rows, key: p => p.id, minWidth: 900,
       columns: [
         { label: 'Profile', render: p => h('span', h('span.mono.nowrap', p.id), loaded.has(p.id) ? [' ', badge('Loaded', 'ready')] : null,
+          isScript(p) ? h('span.sub', { 'data-kind': 'script', title: 'Its script says what runs, where, and with which files' }, 'Script profile') : null,
           (p.aliases || []).length ? h('span.sub', 'also ' + p.aliases.join(', ')) : null) },
         { label: 'Made', cls: 'tight', render: p => (p.generated ? h('span.quiet', { title: 'An auto-generated benchmark configuration' }, 'Generated') : 'By hand') },
-        { label: 'Context', cls: 'r', render: p => ctx(p.ctx) },
-        { label: 'Placement', render: p => (p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
+        { label: 'Context', cls: 'r', render: p => (isScript(p) && !p.ctx ? h('span.mut', DASH) : ctx(p.ctx)) },
+        { label: 'Placement', render: p => (isScript(p) ? h('span.quiet', 'By its script') : p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
           : h('span.quiet', 'Automatic')) },
         { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', /^estimated/.test(p.needs_basis || '') ? 'estimated' : /needs_mib/.test(p.needs_basis || '') ? 'set by hand' : 'measured')) : h('span.mut', DASH)) },
         rpCol ? { label: 'Restore points', cls: 'r', title: 'Restore points (context checkpoints) kept on the hosting machine; "own": set in the profile\'s extra arguments',
@@ -352,6 +353,7 @@ export function mountDetail(el, key) {
 
   const render = () => {
     const st = state.status || {};
+    needKinds(() => { if (alive) view.refresh(); });
     const back = backLink('Models', href('models'));
     // the catalog entry is enough for the head, the facts and the fit; the rest follows
     const cur = m ? Object.assign({}, m, catalog.byKey[key] ? { icon: catalog.byKey[key].icon } : null) : catalog.byKey[key] || null;
@@ -379,7 +381,7 @@ export function mountDetail(el, key) {
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },
           stat('Needs', f.need ? gbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
-          stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
+          f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
             f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : DASH,
             f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : null, { title: f.title }),
           cur.size_bytes ? stat('File size', bytes(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), bytes(cur.size_bytes).split(' ')[1]) : null,

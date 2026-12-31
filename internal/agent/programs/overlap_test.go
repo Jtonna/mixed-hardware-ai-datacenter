@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 )
 
 // A new registration cancels the running Sync and starts the next without

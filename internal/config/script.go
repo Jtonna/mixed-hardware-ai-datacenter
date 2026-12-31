@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 
@@ -49,6 +50,9 @@ func scriptOptions(v any) (map[string]string, error) {
 		case int64:
 			out[k] = strconv.FormatInt(x, 10)
 		case float64:
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return nil, fmt.Errorf("%q: must be a finite number", k)
+			}
 			out[k] = strconv.FormatFloat(x, 'f', -1, 64)
 		case uint64:
 			out[k] = strconv.FormatUint(x, 10)

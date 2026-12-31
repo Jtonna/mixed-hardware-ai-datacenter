@@ -319,7 +319,11 @@ func (s *Service) Rollback(ctx context.Context, o WriteOpts, n int64) (*Result, 
 // when the database already holds a configuration.
 func (s *Service) Import(ctx context.Context, o WriteOpts, doc *config.Document, replace bool) (*Result, error) {
 	return s.mutate(ctx, o, mutation{action: audit.ActionImport, requireEmpty: !replace, fn: func(d *config.Document) error {
-		*d = *doc.Clone()
+		c, err := doc.Copy()
+		if err != nil {
+			return validationFrom(err)
+		}
+		*d = *c
 		return nil
 	}})
 }

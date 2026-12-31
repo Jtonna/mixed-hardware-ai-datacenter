@@ -57,3 +57,33 @@ bench:
 		t.Fatalf("suite not seeded: %v", err)
 	}
 }
+
+// A script option that is not a finite number is refused by the check and by
+// the import, and what is stored stays.
+func TestImportRefusesAnOptionThatIsNotFinite(t *testing.T) {
+	const head = "local_node: host-1\ndefaults: {membership: agents}\nprofiles:\n"
+	const good = head + "  m-a: {kind: command, cmd: \"engine --port ${PORT}\", needs_mib: 100}\n"
+	const bad = head + "  s: {kind: script, script: \"def plan(req, fleet):\\n  return None\\n\", options: {a: .nan}}\n"
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	run := func(yaml string, args ...string) (int, string) {
+		file := filepath.Join(dir, "c.yaml")
+		if err := os.WriteFile(file, []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errb bytes.Buffer
+		code := realMain(append(append([]string{"import-config"}, args...), "--data-dir", data, file), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	if code, said := run(good); code != 0 {
+		t.Fatalf("exit %d: %s", code, said)
+	}
+	for _, flag := range []string{"--check", "--replace"} {
+		if code, said := run(bad, flag); code != 1 || !strings.Contains(said, "finite") {
+			t.Errorf("%s: exit %d: %s", flag, code, said)
+		}
+	}
+	if code, said := run(good, "--replace"); code != 0 || !strings.Contains(said, "already holds exactly this configuration (revision 1)") {
+		t.Errorf("the stored configuration changed: exit %d: %s", code, said)
+	}
+}

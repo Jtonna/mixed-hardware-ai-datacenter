@@ -38,6 +38,8 @@ func TestScriptProfileRejects(t *testing.T) {
 		{"no plan function", prof("  s:\n    kind: script\n    script: \"x = 1\\n\"\n"), "plan"},
 		{"cmd", scriptProf("    cmd: run\n"), "cmd"},
 		{"engine", scriptProf("    engine: llama\n"), "engine"},
+		{"option not a number", scriptProf("    options:\n      x: .nan\n"), "finite"},
+		{"option without an end", scriptProf("    options:\n      x: -.inf\n"), "finite"},
 		{"bad option", scriptProf("    options:\n      x: [1, 2]\n"), "options"},
 	}
 	for _, tc := range tests {

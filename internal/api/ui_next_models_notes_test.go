@@ -341,7 +341,13 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/ps5-01']"}, "expect": []string{"loading on"}},
 		map[string]any{"name": "adjust b: a loading model in the panel", "route": "#/models?model=" + mdlLoaded, "status": loading, "width": 1536,
 			"pageHas": []string{inst + "[data-state=starting]", inst + " a.mdl-zone[href='#/zones/ps5-01']"},
-			"page":    []string{"Loading now"}},
+			"page":    []string{"Loading now", "for 1 min 20 s"}, "pageNone": []string{inst + " .bar", inst + " [role=progressbar]"}},
+		// how far a load is, is not known: the card says how long it has run and
+		// draws no bar, which would stay empty until the model is ready
+		map[string]any{"name": "a loading model on its page: state and elapsed time, no bar", "route": "#/models/" + mdlLoaded, "status": loading, "width": 1280,
+			"has":    []string{above[0] + " [data-elapsed]", above[0] + " .step[aria-current=step]"},
+			"none":   []string{above[0] + " .bar", above[0] + " [role=progressbar]"},
+			"expect": []string{"Loading for 1 min 20 s", "Load into memory"}, "absent": []string{"%", "Load took"}},
 	}})
 }
 

@@ -7,7 +7,7 @@
 
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
-import { badge, nodeChips, stat, progress, steps, banner, more } from '../../core/ui.js';
+import { badge, nodeChips, stat, steps, banner, more } from '../../core/ui.js';
 import { num, gb, mib, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
@@ -185,12 +185,9 @@ function loadingCard(st, inst, model, open, toggle) {
   return h('section.card', { key: 'inst-' + inst.profile, 'aria-label': inst.profile },
     head(st, inst, model),
     steps(stepItems),
-    h('div.cb', progress({
-      fraction: 0, cls: 'a', label: 'Load in progress',
-      left: h('span.mut', `${dur(Math.round(elapsed))} elapsed`),
-      right: deadline ? h('span', 'Gives up ', until(deadline)) : null,
-      foot: [startedAt ? 'Started ' + clock(startedAt) : '', ''],
-    })),
+    // no bar: how far a load is, is not known
+    h('div.cb.mut', { 'data-elapsed': '' }, ['Loading for ' + dur(Math.round(elapsed)), startedAt ? 'started ' + clock(startedAt) : null, deadline ? ['gives up ', until(deadline)] : null]
+      .filter(Boolean).flatMap((v, k) => [k ? ' · ' : null, v])),
     technical(inst, open, toggle));
 }
 

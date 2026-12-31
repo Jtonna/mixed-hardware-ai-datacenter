@@ -347,10 +347,6 @@ tr.canc td{color:var(--quiet)}
 .nr .fig{text-align:right}
 @media(max-width:860px){.nr{grid-template-columns:1fr auto}.nr>.bar{grid-column:1/-1;order:3}.nr>:nth-child(4){grid-column:1/-1;order:4}.nr .fig{text-align:right}}
 /* progress with a headline */
-.prog{display:flex;flex-direction:column;gap:8px}
-.prog-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 20px;font-weight:var(--w-label)}
-.prog-top .pct{font-size:var(--fs-xl);font-weight:var(--w-head);font-variant-numeric:tabular-nums}
-.prog-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;font-size:12px;color:var(--mut);font-family:var(--mono);font-weight:var(--w-num)}
 /* step tracker */
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;padding:4px var(--pad-panel) 16px}
 .step{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:3px solid var(--fill);min-width:0}

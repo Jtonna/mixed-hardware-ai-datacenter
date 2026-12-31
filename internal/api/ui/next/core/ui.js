@@ -113,18 +113,7 @@ export function memBar(o, label) {
     o.limit != null && o.limit > 0 && o.limit < t ? h('i.lim', { style: 'left:' + pct(o.limit), title: 'New models may fill the zone up to here; the rest is kept free' }) : null);
 }
 
-// progress({fraction: 0.41, cls: 'a', left: node, mid: node, right: node, foot: [l, r], striped: 0.2})
-export function progress(o) {
-  const f = Math.max(0, Math.min(1, o.fraction || 0));
-  const segs = [{ cls: o.cls || 'a', value: f }];
-  if (o.striped) segs.push({ cls: 'ld', value: Math.min(1 - f, o.striped) });
-  return h('div.prog',
-    (o.left || o.mid || o.right) ? h('div.prog-top', o.left || h('span'), o.mid || null, o.right || null) : null,
-    bar(segs, 1, o.label, o.size || 'lg'),
-    o.foot ? h('div.prog-foot', h('span', o.foot[0]), h('span', o.foot[1])) : null);
-}
-
-// steps([{label:'Upload model', note:'4.1 of 7.3 GB', state:'now'}]) state: done | now | fail | ''.
+// steps([{label:'Start the server', note:'Starting', state:'now'}]) state: done | now | fail | ''.
 export function steps(items) {
   return h('div.steps', items.map(s => h('div', { class: 'step ' + (s.state || ''), 'aria-current': s.state === 'now' ? 'step' : null },
     h('b', s.label), h('span', s.note || ' '))));

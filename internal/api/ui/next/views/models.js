@@ -41,7 +41,7 @@ import * as api from '../core/api.js';
 import { liveView, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
 import { num, tps, dur, ago, plural, agoText, dateTime, fileSize, DASH } from '../core/format.js';
-import { staleBanner, nodeName, machines, shortReason, plainReason } from '../core/status.js';
+import { staleBanner, nodeName, drift, machines, shortReason, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
 import { catalog, onCatalog, needCatalog, refreshCatalog } from '../core/catalog.js';
@@ -405,6 +405,8 @@ function loadedBlock(st, insts) {
       const lr = x.last_request;
       const facts = [];
       if (loading) {
+        const l = x.load || {}, el = l.elapsed_s != null ? l.elapsed_s : x.load_elapsed_s;
+        if (el != null) facts.push(h('span', { 'data-elapsed': '' }, 'for ' + dur(Math.round(el + drift()))));
         if (x.waiters > 0) facts.push(plural(x.waiters, 'request') + ' waiting for it');
       } else {
         const inFlight = x.in_flight != null ? x.in_flight : i.in_flight || 0;

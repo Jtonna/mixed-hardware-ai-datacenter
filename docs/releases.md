@@ -8,7 +8,16 @@ Nothing yet.
 
 ## Next scheduler release
 
-Nothing yet.
+- **The code of the built-in llama profiles is gone.** Since v119.30 only `kind: script` and `kind: command` run; this release removes what was left of the other path: its planner, its launch code, its routes, settings and profile fields. What a script or a command profile does is unchanged. A stored profile of another kind is still kept exactly as it was written, listed with the reason it does not run, and not run.
+  - **Routes gone (404):** `GET /api/needs`, `POST /api/needs/forget`, `POST /api/forget-need`, `POST /api/projection`, `GET` and `POST /api/models/{file}/standard-set`. MCP: `load_model` and `plan_load` no longer list `nodes`; one that is still sent is ignored, as `scope` and `ctx` are.
+  - **Settings gone:** `device_overhead_mib`, `device_overhead_setting_only`, `cache_ram_mib`, `node_host_cache_ram_mib`, `local_device`, `forced_fit_check`, `load_stall_timeout`, `split_skew_margin`, `estimate_margin`, `margin_estimated_percent`, `margin_estimated_min_mib`, `fill_reserve_kib_per_token`, `host_overhead_mib`, `host_overhead_setting_only`, `host_no_mmap`, `host_device_first`, `host_lazy_resident_mib`, `auto_host`, `count_host_memory`, `ctx_checkpoints`, `ctx_checkpoints_device`, `checkpoint_near_min_step`, `node_memory_projection`, `fit_params_bin`. A stored one is dropped without a word; an import drops it with a note; a client that writes one gets 400.
+  - **Profile fields gone:** `model`, `ctx`, `parallel`, `kv_quant`, `flash_attn`, `allow_tiers`, `force_nodes`, `tensor_split`, `extra_args`, `max_nodes`, `ctx_above_trained`, `load_stall_timeout`, `host`, `host_device_first`. `engine` takes only `generic`.
+  - **Answers:** `/api/status`, `/running`, `/api/plan`, `/api/profiles`, `/api/models`, `/api/system` and the event history no longer have the fields that only built-in profiles filled: learned needs, memory projection, host overhead and host memory, fill reserve, context, upload progress. A load says how long it has run (`elapsed_s`), not a percentage.
+  - **`kind: command`:** the memory figures read from its log and its context per slot are no longer in the status. Its placement always used `needs_mib`; what an evicted command profile is counted to give back is now its measured use, at most `needs_mib`, where a lower figure in its log could count before.
+  - **Benchmarks:** a recipe and a `context_fill` phase are refused before a load. Stored definitions and past results stay readable.
+  - **Release tools:** `project-accept.sh`, `project-seed.sh`, `project-seed-fit.sh` and `measure-needs.sh` are gone. The placement check of a release is `potluck-gate plans` on a copy of live ([release gates](release-gates.md)); a profile's figures come from its engine package's own tool.
+  - **The database is not touched:** no table, row or migration is removed.
+  - **Going back:** export the configuration and copy the database first. An older image reads the same database and runs the stored built-in profiles. The settings above are gone from the document after the first configuration write of this version: roll the configuration back to the last revision from before, on the older image, and restart it ([runbook](runbook.md#f-update-or-roll-back-the-scheduler)).
 
 ## v119.31 scheduler (UI batch, live since 2026-12-31)
 

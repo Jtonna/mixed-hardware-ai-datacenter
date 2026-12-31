@@ -4,7 +4,7 @@ A candidate build replaces the live scheduler only after its tests and three pro
 
 The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A build is a binary, or `image:NAME` for an image run with `docker run --network host`. Each program copies `--data` (and `--history`, the event history folder, when given) into its own work folder and never writes the source.
 
-1. **Readiness and crash test.** It loops configuration writes on one build while reader goroutines read the listings without a pause (`--readers`, by default three on `/api/profiles`, one on `/v1/models` and one on `/api/needs`). A cycle takes one gate profile from absent back to absent: create, change, delete. It kills the build at random moments within a write and starts it again.
+1. **Readiness and crash test.** It loops configuration writes on one build while reader goroutines read the listings without a pause (`--readers`, by default three on `/api/profiles` and one on `/v1/models`). A cycle takes one gate profile from absent back to absent: create, change, delete. It kills the build at random moments within a write and starts it again.
 
    ```sh
    go build -o bin/potluck-gate ./cmd/potluck-gate
@@ -21,7 +21,7 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    - the log has no panic and no `ERROR` line. `--allow-log` names an error the caller expects;
    - after the last stop, every database of the copy passes SQLite's integrity check.
 
-   Output: one line with the cycles, the writes, the kills, the readers' reads by kind (`listings{list models needs}`), the bad reads, the bad writes and the listing counts, plus the JSON file. Exit 0 PASS, 1 FAIL.
+   Output: one line with the cycles, the writes, the kills, the readers' reads by kind (`listings{list models}`), the bad reads, the bad writes and the listing counts, plus the JSON file. Exit 0 PASS, 1 FAIL.
 
    An earlier readiness test ran 40 seconds of create-and-delete pairs beside the same readers, with no kill and no read-back. `--duration 40s --change=false --kills 0 --verify cycle` runs the same cycles, so its figures compare with that test's.
 

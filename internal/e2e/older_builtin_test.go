@@ -22,8 +22,9 @@ import (
 //  3. The older scheduler starts again: each profile has every field it had.
 //     A setting this build no longer has went with the first revision it
 //     wrote, so the older scheduler runs on its default for it: here the path
-//     of its sizing tool. Set again, as an operator who goes back has to, and
-//     after a restart, every profile loads.
+//     of its sizing tool. A configuration rollback on the older scheduler, to
+//     its own last revision, brings it back (docs/runbook.md, section F),
+//     and after a restart every profile loads.
 //
 // An older scheduler that no longer runs such profiles itself proves nothing:
 // the test fails and says which one to give.
@@ -99,7 +100,8 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 		t.Fatalf("the older scheduler did not serve kept: %d %s", status, body)
 	}
 	tool := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]
-	before := c.jsonGet("/api/config/export")["profiles"].(map[string]any)
+	was := c.jsonGet("/api/config/export")
+	before := was["profiles"].(map[string]any)
 	stopCluster(t, c)
 
 	c = start(shipped, true)
@@ -131,8 +133,11 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; tool == nil || v == tool {
 		t.Fatalf("fit_params_bin was %v and is %v after this build's revision: this build should have dropped it", tool, v)
 	}
-	if status, body, _ := c.do("PATCH", "/api/config/settings", fmt.Sprintf(`{"fit_params_bin":%q}`, tool)); status != 200 {
-		t.Fatalf("the older scheduler does not take its own setting: %d %s", status, body)
+	if status, body := c.post(fmt.Sprintf("/api/config/revisions/%v/rollback", was["revision"]), `{}`); status != 200 {
+		t.Fatalf("the older scheduler does not go back to its own revision %v: %d %s", was["revision"], status, body)
+	}
+	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; v != tool {
+		t.Fatalf("fit_params_bin was %v and is %v after the rollback", tool, v)
 	}
 	stopCluster(t, c)
 	c = start(older, true)

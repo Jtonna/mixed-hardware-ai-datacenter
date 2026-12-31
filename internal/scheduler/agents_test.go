@@ -269,7 +269,7 @@ func TestAgents_LostNodeRequeuesTheWaitersOfAStartingInstance(t *testing.T) {
 // G. The host program aborts within milliseconds of losing a worker, so its
 // exit is seen before the worker's. The launches are read when the child
 // exits: a launch that ended by itself is the failure reason (502, log,
-// history) and a memory kill raises the learned need.
+// history).
 func TestAgents_ChildExitIsAttributedToTheWorkerThatEnded(t *testing.T) {
 	h := agentsPair(t)
 	w := h.request("m")

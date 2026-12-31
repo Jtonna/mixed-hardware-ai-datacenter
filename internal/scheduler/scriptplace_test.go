@@ -128,8 +128,12 @@ func (h *harness) oldOn(nodes ...string) {
 
 // The decisions of fleet.place (node set, order, budgets, steady split,
 // victims, refusal) under the settings that change them. The expected lines
-// are what the placer gave the same needs of built-in profiles
-// (testdata/fleetplace_decisions.txt).
+// were recorded from the placer for the same needs of built-in profiles, which
+// are gone (testdata/fleetplace_decisions.txt). So nothing independent makes
+// them any more. After a wanted change of the placer: run this test, check by
+// hand that each line it reports is what the rules ask for (docs/runbook.md,
+// "Stable placement among equal zones"), and put its "got" text in place of
+// that line. A new case adds its lines the same way, in the order of the loops.
 func TestFleetPlaceDecisions(t *testing.T) {
 	var got []string
 	for _, v := range placeSettings {

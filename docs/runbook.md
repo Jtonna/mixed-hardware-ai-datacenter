@@ -323,6 +323,7 @@ What an older image does with what a newer one wrote (images after 0.1.9):
 - **No database file yet** (a first start): it creates one and starts unconfigured, healthy.
 
 - **Profiles this version stores and does not run** (their kind is not script or command; `GET /api/profiles` gives the reason in their `plan`): an older image that has their kind runs them again, unchanged. The other way is the one to watch: a script profile that replaced such a profile exists only in revisions from its swap on. Going back to a configuration revision from before the swap puts the stored profile back in its place, and this version does not run it: the answer of the rollback names every such profile in a warning. Go back no further than the swap, or start the older image too.
+- **Settings this version no longer has** (the list is in the [release notes](releases.md)): this version reads past them, and the first configuration write drops them from the document. An older image started after that runs on its defaults for them. To bring them back, start the older image, roll the configuration back to the last revision from before the newer version (`GET /api/config/revisions`, then `POST /api/config/revisions/<n>/rollback`), which also undoes what was written since, and restart it: some of them are read at start only.
 
 Images up to 0.1.9 instead start healthy with built-in defaults and no profiles in both cases. Check `/api/system` and the profile count after any rollback to one of them.
 

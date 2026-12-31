@@ -46,6 +46,11 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 			}
 		}
 	}
+	for _, p := range d.Profiles {
+		if p != nil {
+			p.unknown = nil // named above, and dropped
+		}
+	}
 	sort.Strings(unknown)
 	d.Normalize()
 	return d, unknown, nil
@@ -74,7 +79,13 @@ func unknownIn(raw json.RawMessage, t reflect.Type, path string, add func(string
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if reflect.PointerTo(t).Implements(jsonUnmarshaler) || reflect.PointerTo(t).Implements(textUnmarshaler) {
+	if t == reflect.TypeFor[ProfileSpec]() {
+		var k struct{ Kind string }
+		_ = json.Unmarshal(raw, &k)
+		if !Supported(k.Kind) {
+			return // kept whole: no field of it is dropped (keptprofile.go)
+		}
+	} else if reflect.PointerTo(t).Implements(jsonUnmarshaler) || reflect.PointerTo(t).Implements(textUnmarshaler) {
 		return
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {

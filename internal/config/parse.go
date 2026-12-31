@@ -305,6 +305,9 @@ type ProfileSpec struct {
 	Description     string `yaml:"description" json:"description,omitempty"`
 	Stage           string `yaml:"stage" json:"stage,omitempty"`
 	DisplayName     string `yaml:"display_name" json:"display_name,omitempty"`
+
+	kept    json.RawMessage // set: the profile is carried as this text (keptprofile.go)
+	unknown []string        // fields of the decoded JSON that this type does not have
 }
 
 func (r *ProfileSpec) toCore(name string) *core.Profile {

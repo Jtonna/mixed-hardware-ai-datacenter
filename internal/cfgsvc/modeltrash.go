@@ -13,13 +13,12 @@ import (
 // of the configuration in one revision (their specs are kept with the trash
 // record), and restoring it adds them back in one revision.
 
-// ProfileNamesFile reports whether a profile (kind llama) names the model
-// file name in the models folder.
+// ProfileNamesFile reports whether a stored profile of a kind this version
+// does not run names the model file name in the models folder. (A script's
+// files are found through the script, not here.)
 func ProfileNamesFile(p *config.ProfileSpec, file string) bool {
-	if p == nil || p.Kind == "command" || p.Model == "" {
-		return false
-	}
-	return filepath.Clean(filepath.FromSlash(p.Model)) == file
+	m := p.KeptModel()
+	return m != "" && filepath.Clean(filepath.FromSlash(m)) == file
 }
 
 // ProfilesOfFile are the profiles of d that name file, as copies.

@@ -18,7 +18,11 @@ func ParseProfile(b []byte) (*config.ProfileSpec, error) {
 	var p config.ProfileSpec
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	err := dec.Decode(&p)
+	if err == nil {
+		err = p.UnknownFields()
+	}
+	if err != nil {
 		return nil, &ValidationError{Messages: []string{"profile: " + err.Error()}}
 	}
 	return &p, nil
@@ -73,6 +77,9 @@ func (s *Service) SetStage(ctx context.Context, o WriteOpts, id, stage string) (
 		p, ok := d.Profiles[id]
 		if !ok {
 			return fmt.Errorf("profile %q: %w", id, ErrNotFound)
+		}
+		if p.Kept() {
+			return &ValidationError{Messages: []string{config.UnsupportedText(id, core.Kind(p.Kind))}}
 		}
 		cp := *p
 		cp.Stage = stage

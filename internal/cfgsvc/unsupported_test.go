@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +17,16 @@ import (
 
 func scriptSpec() *config.ProfileSpec {
 	return &config.ProfileSpec{Kind: "script", Script: "def plan(req, fleet):\n    return None\n"}
+}
+
+// kept is a profile as an older version stored it.
+func kept(t *testing.T, text string) *config.ProfileSpec {
+	t.Helper()
+	p := &config.ProfileSpec{}
+	if err := json.Unmarshal([]byte(text), p); err != nil || !p.Kept() {
+		t.Fatalf("%s: %v, kept %v", text, err, p.Kept())
+	}
+	return p
 }
 
 // oldEnv is a database an older version wrote, opened by this one: n
@@ -28,9 +39,9 @@ func oldEnv(t *testing.T, n int) (svc *Service, stored *config.Document) {
 	for i := range n {
 		doc.Profiles[fmt.Sprintf("old-%02d", i)] = llama(fmt.Sprintf("model-%d.gguf", i%7), 4096+i)
 	}
-	doc.Profiles["old-00"].Model = "gone.gguf"
-	doc.Profiles["old-01"].Aliases = []string{"old-name"}
-	doc.Profiles["old-02"].Kind = "llama"
+	doc.Profiles["old-00"] = llama("gone.gguf", 4096)
+	doc.Profiles["old-01"] = kept(t, `{"model":"model-1.gguf","ctx":4097,"needs_mib":100,"aliases":["old-name"]}`)
+	doc.Profiles["old-02"] = kept(t, `{"kind":"llama","model":"model-2.gguf","ctx":4098,"needs_mib":100}`)
 	doc.Profiles["s"] = scriptSpec()
 	doc.Profiles["c"] = &config.ProfileSpec{Kind: "command", Cmd: "serve ${PORT}", NeedsMiB: 100}
 	st, err := bench.OpenStore(t.TempDir())
@@ -129,13 +140,12 @@ func TestWritesOfUnsupportedProfilesAreRefused(t *testing.T) {
 	svc, _ := oldEnv(t, 5)
 	rev := svc.Revision()
 
-	_, err := svc.CreateProfile(ctx, ui("x"), "new", &config.ProfileSpec{Kind: "llama", Model: "model-1.gguf"})
+	_, err := svc.CreateProfile(ctx, ui("x"), "new", kept(t, `{"kind":"llama","model":"model-1.gguf"}`))
 	wantRefused(t, "create", err, "new")
 	_, err = svc.CreateProfile(ctx, ui("x"), "new", llama("model-1.gguf", 4096)) // no kind
 	wantRefused(t, "create without kind", err, "new")
-	p := *svc.Document().Profiles["old-03"]
-	p.Description = "edited"
-	_, err = svc.UpdateProfile(ctx, ui("x"), "old-03", &p)
+	edited := kept(t, strings.Replace(specJSON(t, svc.Document(), "old-03"), "{", `{"description":"edited",`, 1))
+	_, err = svc.UpdateProfile(ctx, ui("x"), "old-03", edited)
 	wantRefused(t, "update", err, "old-03")
 	_, err = svc.UpdateProfile(ctx, ui("x"), "s", llama("model-1.gguf", 4096))
 	wantRefused(t, "update of a script", err, "s")
@@ -199,4 +209,114 @@ func TestRollbackAndRestoreOfUnsupportedProfilesWarn(t *testing.T) {
 	if want := config.UnsupportedText("old-01", core.KindLlama); len(res.Warnings) != 1 || res.Warnings[0] != want {
 		t.Fatalf("warnings %q, want only %q", res.Warnings, want)
 	}
+}
+
+// The stored text of a profile this version does not run is the same, byte
+// for byte, through everything that writes the configuration: fields this
+// version has no name for, their order and their spelling included.
+func TestStoredTextOfAnUnsupportedProfileIsKeptByteForByte(t *testing.T) {
+	ctx := context.Background()
+	texts := map[string]string{
+		"a": `{"ctx":4096,"model":"m.gguf","zz_from_elsewhere":{"b":[1,2.50],"a":null},"needs_mib":1000,"ttl":"10m","aliases":["old-a"],"extra_args":["--x","\u003cq\u003e"]}`,
+		"b": `{"kind":"llama","engine":"llama","model":"sub/m.gguf","ctx":2048,"parallel":2,"kv_quant":"q8_0","flash_attn":false,"force_nodes":["n1"],"tensor_split":[1],"max_nodes":2,"host":"server","host_device_first":true,"ctx_above_trained":true,"load_stall_timeout":"3m0s","generated":true,"allow_tiers":[1]}`,
+		"c": `{"kind":"of-a-later-version","model":5,"ttl":{"idle":"1h"},"script":["x"],"needs_mib":"many"}`,
+	}
+	dir := t.TempDir()
+	st, err := bench.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cs, err := cfgstore.Open(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := config.NewDocument()
+	doc.Profiles["s"] = scriptSpec()
+	for id, text := range texts {
+		doc.Profiles[id] = kept(t, text)
+	}
+	if _, _, err := cs.Commit(ctx, cfgstore.Change{Doc: doc, Origin: ui("x").Origin}); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(ctx, Options{Store: cs})
+	// in is what the newest revision's row holds, not what this version reads
+	same := func(what string) {
+		t.Helper()
+		var row string
+		if err := st.DB().QueryRow(`SELECT doc FROM config_revisions ORDER BY revision DESC LIMIT 1`).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		var d struct{ Profiles map[string]json.RawMessage }
+		if err := json.Unmarshal([]byte(row), &d); err != nil {
+			t.Fatal(err)
+		}
+		for id, text := range texts {
+			if string(d.Profiles[id]) != text {
+				t.Errorf("%s: %s is stored as\n%s, was\n%s", what, id, d.Profiles[id], text)
+			}
+		}
+		if len(svc.Config().Unsupported) != len(texts) {
+			t.Errorf("%s: unsupported %v", what, svc.Config().Unsupported)
+		}
+	}
+	check := func(what string, res *Result, err error) {
+		t.Helper()
+		if err != nil || !res.Changed {
+			t.Fatalf("%s: %+v, %v", what, res, err)
+		}
+		same(what)
+	}
+	if e := svc.LoadError(); e != "" {
+		t.Fatal(e)
+	}
+	same("the first revision")
+	first := svc.Revision()
+
+	res, err := svc.PatchSettings(ctx, ui("x"), map[string]any{"ttl": "20m"})
+	check("a setting, without force", res, err)
+	res, err = svc.CreateProfile(ctx, ui("x"), "s2", scriptSpec())
+	check("a new profile", res, err)
+	svc = New(ctx, svc.o)
+	res, err = svc.DeleteProfile(ctx, ui("x"), "s2")
+	check("a delete after a restart", res, err)
+
+	// an export that a client wrote again in another order, with a change
+	b, _ := json.Marshal(svc.Document())
+	var loose map[string]any
+	if err := json.Unmarshal(b, &loose); err != nil {
+		t.Fatal(err)
+	}
+	loose["profiles"].(map[string]any)["a"].(map[string]any)["ttl"] = "10m0s"
+	loose["exclude_nodes"] = []string{"n9"}
+	b, _ = json.MarshalIndent(loose, "", "  ")
+	back, err := config.ParseDocument(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = svc.Import(ctx, ui("x"), back, true)
+	check("an import of the export", res, err)
+
+	res, err = svc.Rollback(ctx, ui("x"), first)
+	check("a rollback", res, err)
+
+	// the delete of the model file takes the profile that names it, as the
+	// text says, and the trash record gives it back
+	taken := ProfilesOfFile(svc.Document(), "m.gguf")
+	if len(taken) != 1 || taken["a"] == nil {
+		t.Fatalf("profiles of m.gguf: %v", taken)
+	}
+	if of := ProfilesOfFile(svc.Document(), "sub/m.gguf"); filepath.Separator == '/' && (len(of) != 1 || of["b"] == nil) {
+		t.Fatalf("profiles of sub/m.gguf: %v", of)
+	}
+	record, _ := json.Marshal(taken)
+	if _, err := svc.RemoveProfiles(ctx, ui("x"), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	back2 := map[string]*config.ProfileSpec{}
+	if err := json.Unmarshal(record, &back2); err != nil {
+		t.Fatal(err)
+	}
+	res, err = svc.AddStoredProfiles(ctx, ui("x"), back2)
+	check("a restore of the file", res, err)
 }

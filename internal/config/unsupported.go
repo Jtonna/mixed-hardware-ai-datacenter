@@ -31,6 +31,9 @@ func SameSpec(a, b *ProfileSpec) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	if a.Kept() || b.Kept() {
+		return sameKept(a, b)
+	}
 	x, err1 := json.Marshal(a)
 	y, err2 := json.Marshal(b)
 	return err1 == nil && err2 == nil && bytes.Equal(x, y)

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,6 +105,11 @@ func ParseDocument(b []byte) (*Document, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(d); err != nil {
 		return nil, fmt.Errorf("configuration document: %w", err)
+	}
+	for _, id := range slices.Sorted(maps.Keys(d.Profiles)) {
+		if err := d.Profiles[id].UnknownFields(); err != nil {
+			return nil, fmt.Errorf("configuration document: profile %q: %w", id, err)
+		}
 	}
 	d.Normalize()
 	return d, nil

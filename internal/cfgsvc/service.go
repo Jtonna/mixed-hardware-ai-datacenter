@@ -376,6 +376,7 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 		return nil, nil, err
 	}
 	after.Normalize()
+	after.KeepStoredText(before)
 	var warnings []string
 	if m.refuse != nil {
 		w, err := m.refuse(before, after, o.Force)

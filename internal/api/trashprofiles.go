@@ -17,15 +17,16 @@ import (
 // one. A stored profile with a path the rule refuses is not looked at: its
 // load is refused, and its file is never touched.
 
-// profileOnFile reports whether profile p (kind llama) names a file that
+// profileOnFile reports whether the kept profile p (config.ProfileSpec.Kept) names a file that
 // resolves to target, the file in the models folder at root. A model path
 // the path rule refuses (a stored profile) is never looked at: such a
 // profile cannot load.
 func profileOnFile(root string, p *config.ProfileSpec, target os.FileInfo) bool {
-	if root == "" || target == nil || p == nil || p.Kind == "command" || p.Model == "" || modelpath.Check(p.Model) != nil {
+	model := p.KeptModel()
+	if root == "" || target == nil || model == "" || modelpath.Check(model) != nil {
 		return false
 	}
-	st, err := os.Stat(filepath.Join(root, filepath.FromSlash(p.Model)))
+	st, err := os.Stat(filepath.Join(root, filepath.FromSlash(model)))
 	return err == nil && os.SameFile(st, target)
 }
 
@@ -76,10 +77,11 @@ func (s *Server) profilesInTrashFolder(id, file string) []string {
 	doc, _ := s.docAt()
 	var out []string
 	for pid, p := range doc.Profiles {
-		if p == nil || p.Kind == "command" || p.Model == "" {
+		model := p.KeptModel()
+		if model == "" {
 			continue
 		}
-		clean := path.Clean(strings.ReplaceAll(p.Model, `\`, "/"))
+		clean := path.Clean(strings.ReplaceAll(model, `\`, "/"))
 		if clean == folder || strings.HasPrefix(clean, folder+"/") || profileOnFile(root, p, target) {
 			out = append(out, pid)
 		}

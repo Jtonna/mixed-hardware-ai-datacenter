@@ -333,6 +333,9 @@ func (s *Server) expandRefusal(ctx context.Context, err error) *bench.StartRefus
 				}
 			}
 		}
+		if p, stored := s.conf().ResolveUnsupported(mp.Profile); stored {
+			return &bench.StartRefusal{Code: "profile_gone", Entry: mp.Benchmark, Msg: mp.Benchmark + " uses the " + config.UnsupportedText(p.Name, p.Kind)}
+		}
 		return &bench.StartRefusal{Code: "profile_gone", Entry: mp.Benchmark, Msg: fmt.Sprintf("%s uses the profile %s, which does not exist any more", mp.Benchmark, mp.Profile)}
 	}
 	msg := err.Error()
@@ -407,6 +410,14 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 						Msg: fmt.Sprintf("%s holds %s, which is listed in bench_not_startable (Settings); nothing of it was started", g.ID, b.Title())})
 				}
 			}
+		}
+	}
+
+	// a recipe loads a built-in profile it makes for itself
+	for _, b := range g.Leaves {
+		if b.Applied != nil && !config.Supported(string(core.KindLlama)) {
+			p.Refusals = append(p.Refusals, &bench.StartRefusal{Code: "profile_gone", Entry: b.Title(),
+				Msg: fmt.Sprintf("%s is a recipe, which makes its own profile: %s", b.Title(), config.BuiltinRemoved)})
 		}
 	}
 

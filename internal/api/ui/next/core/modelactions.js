@@ -1,14 +1,14 @@
 // Model actions: the one place the web UI loads, drains or unloads a model.
 // The owner's decision of 24 Nov (DECISIONS 05:29): the new UI loads and
-// unloads models as the Zones mockups draw it (Load a model on chosen zones,
+// unloads models as the Zones mockups draw it (Load a model,
 // Unload by waiting for the requests or by force, Force unload), each time
 // behind a confirm dialog with a required comment; the audit entry keeps the
 // comment (X-Comment) and is signed by the default user (no X-Actor). There
 // is no setting that switches them off. No other UI file names these routes
 // (TestUIModelActionsInOneModule).
 //
-//   POST /api/plan {model, nodes}     the plan for a load on those zones (changes nothing; an empty nodes list lets the scheduler pick the zones, as it does for a request)
-//   POST /api/load {model, nodes}     load on those zones (202), 409 / 400 with the server's sentence (empty nodes lets the scheduler pick the zones)
+//   POST /api/plan {model}            the plan of a load (changes nothing); where it goes is the profile's and the scheduler's business
+//   POST /api/load {model}            load it (202), 409 / 400 with the server's sentence
 //   POST /api/models/drain/<model>    admit nothing new, unload once the requests in flight end
 //   POST /api/models/undrain/<model>  take the drain back: it admits again
 //   POST /api/unload {model, force, comment}: without force a model that is
@@ -27,19 +27,19 @@ export function unloadModel(api, model, force, comment) {
   return api.post('/api/unload', { model, force: !!force, comment: c }, { comment: c });
 }
 
-// planLoad(api, model, nodes) -> the plan (action start | evict | queue |
+// planLoad(api, model) -> the plan (action start | evict | queue |
 // reject, reason, need_mib, required_mib, placement[].budget_mib,
 // tight_fit, warning, memory). Read only: no comment.
-export function planLoad(api, model, nodes) {
-  return api.post('/api/plan', { model, nodes: nodes.slice() });
+export function planLoad(api, model) {
+  return api.post('/api/plan', { model });
 }
 
-// loadModel(api, model, nodes, comment) -> {msg: "loading", model, nodes}.
+// loadModel(api, model, comment) -> {msg: "loading", model}.
 // The same body as the plan; the comment goes in X-Comment.
-export function loadModel(api, model, nodes, comment) {
+export function loadModel(api, model, comment) {
   const c = need(comment);
   if (!c) return noComment();
-  return api.post('/api/load', { model, nodes: nodes.slice() }, { comment: c });
+  return api.post('/api/load', { model }, { comment: c });
 }
 
 // drainModel(api, model, comment) -> {msg: "draining", model, eta_s?, next_load?}

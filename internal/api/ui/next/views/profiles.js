@@ -34,7 +34,7 @@ import { h } from '../core/dom.js';
 import { registerView, href, navigate } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, pageHead, badge, nodeChips, empty, banner, skeleton, button, schemaForm, searchField, facts, fileShort, dialog, toast, toggle, profileLabel, profileStage } from '../core/ui.js';
+import { liveView, pageHead, badge, nodeChips, empty, banner, skeleton, button, schemaForm, searchField, facts, fileShort, dialog, toast, toggle, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { openPanel, openPanelNow } from '../core/panel.js';
 import { pager } from '../core/pager.js';
 import { num, mib, gb, ctx, plural, dur } from '../core/format.js';
@@ -58,7 +58,8 @@ const VERDICT = {
   backoff: ['Held back', 'aside', 'Its last load failed; a request is refused for now'],
   reject: ['Cannot be placed', 'fail', 'A request would be refused'],
 };
-const verdict = plan => VERDICT[plan && plan.action] || ['Not known', 'n', plan && plan.reason ? plan.reason : ''];
+const NOT_RUN = ['No longer runs', 'fail', 'This version does not run its kind: it is kept as stored'];
+const verdict = (plan, kept) => (kept ? NOT_RUN : VERDICT[plan && plan.action]) || ['Not known', 'n', plan && plan.reason ? plan.reason : ''];
 
 // the model's short name: the catalog's short_name, else made from the file name
 const shortModel = file => { const m = file && catalog.byKey[file]; return (m && (m.short_name || m.name)) || (file ? fileShort(file) : ''); };
@@ -98,10 +99,9 @@ function toForm(p) {
 }
 
 function fromForm(vals, fields, orig) {
-  const kind = vals.kind || 'llama';
   const out = {};
   for (const f of fields) {
-    if (f.applies_to && f.applies_to !== (kind === 'command' ? 'command' : 'llama')) continue;
+    if (f.applies_to && f.applies_to !== vals.kind) continue;
     let v = vals[f.key];
     if (v === undefined || v === '' || v === null) continue;
     if (NUMERIC_LISTS.includes(f.key)) v = (v || []).map(Number).filter(n => !Number.isNaN(n));
@@ -111,7 +111,6 @@ function fromForm(vals, fields, orig) {
   }
   // keys the schema does not list (generated, for example) are kept as they were
   for (const k of Object.keys(orig || {})) if (!fields.some(f => f.key === k) && out[k] === undefined) out[k] = orig[k];
-  if (kind === 'command' || (orig && orig.kind)) out.kind = kind; else delete out.kind;
   return out;
 }
 
@@ -129,15 +128,16 @@ export function makeEditor(o) {
   const idErr = h('span.err', { role: 'alert' });
   const serverBox = h('div');
   const host = h('div.col', { style: 'gap:22px' });
-  const applicable = (f, kind) => !f.applies_to || f.applies_to === (kind === 'command' ? 'command' : 'llama');
+  const applicable = (f, kind) => !f.applies_to || f.applies_to === kind;
   const PLACEHOLDER = { extra_args: '--rope-scaling yarn', force_nodes: 'Zone name, then Enter', allow_tiers: 'Tier number, then Enter', tensor_split: 'One weight per forced zone, then Enter',
     ttl: 'Same as the ttl setting', stall_timeout: 'Same as the stall_timeout setting', load_stall_timeout: 'Same as the load_stall_timeout setting', load_timeout: 'Worked out from the model size',
     needs_mib: '0 = estimate from the model file', model: 'for example gemma-4-12b-it-Q4_K_M.gguf', display_name: 'Shown in place of the id; leave empty to show the id',
-    engine: 'Default for this kind (llama/generic)' };
+    engine: 'Default for this kind (llama/generic)', kind: 'Choose a kind' };
   // a script profile has its own editor (views/profiles/script.js): a new one can
   // be asked for here (o.onScript), an existing profile does not become one
   const enumOf = f => (f.key === 'kind' && !o.onScript ? (f.enum || []).filter(k => k !== 'script') : f.enum);
-  const fieldDef = f => Object.assign({}, f, { label: LABELS[f.key], enum: enumOf(f), type: f.key === 'extra_args' ? 'text' : f.type, placeholder: PLACEHOLDER[f.key],
+  // the kind has no default: a new profile starts with none chosen
+  const fieldDef = f => Object.assign({}, f, f.key === 'kind' ? { nullable: !current.kind } : null, { label: LABELS[f.key], enum: enumOf(f), type: f.key === 'extra_args' ? 'text' : f.type, placeholder: PLACEHOLDER[f.key],
     description: f.key === 'extra_args' ? f.description + ' One argument per line.' : f.description });
   function collect() {
     for (const { form, fields: fs } of forms) {
@@ -147,7 +147,7 @@ export function makeEditor(o) {
     return current;
   }
   function build() {
-    const kind = current.kind || 'llama';
+    const kind = current.kind;
     forms = [];
     const blocks = [];
     const known = new Set(SECTIONS.map(s => s[0]));
@@ -313,7 +313,8 @@ function prfFacts(pairs) {
 function panelBody(id, e, spec) {
   if (!e) return [empty('There is no profile ' + id, 'It may have been deleted, or its name changed.')];
   const plan = e.plan || {};
-  const [label, kind, why] = verdict(plan);
+  const kept = isKept(e);
+  const [label, kind, why] = verdict(plan, kept);
   const inst = ((state.status && state.status.instances) || []).find(i => i.profile === id);
   const force = e.force_nodes || [];
   const rp = restorePoints(e);
@@ -348,13 +349,21 @@ function panelBody(id, e, spec) {
         : h('div', 'Automatic: the scheduler picks the zones at each load.', (e.allow_tiers || []).length ? h('span.mut', ' Tiers ' + e.allow_tiers.join(', ') + ' only.') : null),
       e.host === 'node' ? h('div', hostLine(e)) : null,
       e.blocked_by_exclusion ? h('div.err-t', 'Blocked: a forced zone is switched off (' + e.blocked_by_exclusion + ').') : null),
-    h('section.prf-part', { key: 'plan' }, h('h3', 'Where it would go now'),
+    h('section.prf-part', { key: 'plan' }, h('h3', kept ? 'Kept as stored' : 'Where it would go now'),
       h('div.row', { style: 'gap:8px' }, badge(label, kind, why), whereText(e, plan, inst), plan.tight_fit ? badge('Tight fit', 'load') : null),
       plan.reason ? h('p.mut', { title: plan.reason }, plainReason(plan.reason)) : null,
       plan.warning ? h('p.warn-t', { title: plan.warning }, plainReason(plan.warning)) : null,
       inst ? h('p', inst.stale_profile ? 'A model of this profile is loaded with an older definition.' : 'A model of this profile is loaded now.') : null,
-      h('a', { href: href('placement', [id]) }, 'Open in Placement preview')),
+      kept ? null : h('a', { href: href('placement', [id]) }, 'Open in Placement preview')),
   ];
+}
+
+// exportButton(id, spec) -> saves the profile as stored, in the shape of a
+// configuration document (spec: undefined while it is read, null when it could not be)
+function exportButton(id, spec) {
+  if (!spec) return button('Export', null, '', { 'data-act': 'export', disabled: true, title: spec === null ? 'The profile could not be read' : 'Reading the profile' });
+  return h('a.btn', { 'data-act': 'export', download: id.replace(/[^A-Za-z0-9._-]+/g, '_') + '.json', title: 'Save this profile as a file',
+    href: 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify({ profiles: { [id]: spec } }, null, 2)) }, 'Export');
 }
 
 // deleteProfile(id) -> the review and the DELETE of one profile; resolves to
@@ -382,16 +391,16 @@ export function openProfilePanel(o) {
     title: () => { const e = o.cur(); return e ? h('span', { 'data-shown': '' }, profileLabel(e)) : h('span.mono', id); },
     sub: () => { const e = o.cur(); return e ? [profileLabel(e) !== id ? id : null, shortModel(e.model), e.ctx ? ctx(e.ctx) + ' context' : null].filter(Boolean).join(' · ') : null; },
     body: () => panelBody(id, o.cur(), spec),
-    foot: () => { const e = o.cur(); return e ? [
+    foot: () => { const e = o.cur(); const del = button('Delete', async () => { const r = await deleteProfile(id); if (r && r.saved) o.onDeleted(r); }, 'dng', { 'data-act': 'delete' });
+      return !e ? null : isKept(e) ? [exportButton(id, spec), h('span.grow'), del] : [
       h('a.btn.pri', { href: href('profiles', [id]), 'data-act': 'edit' }, 'Edit'),
       h('a.btn', { href: href('profiles', ['new'], { from: id }), 'data-act': 'copy' }, 'Duplicate'),
       profileStage(e) === 'test'
         ? button('Promote', async () => { if (await changeStage(e, 'production')) o.reload(); }, '', { 'data-act': 'promote', title: 'Make it a production profile (a comment is required)' })
         : button('Demote', async () => { if (await changeStage(e, 'test')) o.reload(); }, '', { 'data-act': 'demote', title: 'Make it a test profile (a comment is required)' }),
       button('Compare with…', () => compareDialog(e, o.all()), '', { 'data-act': 'compare', title: 'Its settings beside any other profile: read only' }),
-      h('span.grow'),
-      button('Delete', async () => { const r = await deleteProfile(id); if (r && r.saved) o.onDeleted(r); }, 'dng', { 'data-act': 'delete' }),
-    ] : null; },
+      h('span.grow'), del,
+    ]; },
     onClose: o.onClose,
   });
   return p;
@@ -522,15 +531,15 @@ registerView({
       let mode = 'edit', initial = null, from = null, newId = '';
       if (id === 'new') {
         mode = route.query.from ? 'dup' : 'new'; from = route.query.from || null;
-        initial = from && profiles[from] ? clone(profiles[from]) : { kind: 'llama' };
+        initial = from && profiles[from] ? clone(profiles[from]) : {};
         if (initial.aliases) delete initial.aliases;
         if (initial.generated) delete initial.generated;
         if (from) newId = from + '-copy';
-        if (mode === 'new') delete initial.kind;
       } else {
         initial = clone(profiles[id]);
         if (!initial) { editor = { missing: id }; return; }
       }
+      if (mode !== 'new' && isKept(initial)) { editor = { kept: from || id }; return; }
       if (mode === 'new' ? route.query.kind === 'script' : initial.kind === 'script') {
         const mine = mode === 'dup' && carried && carried.from === from ? carried : null;
         carried = null;
@@ -599,7 +608,7 @@ registerView({
             h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th', { scope: 'col' }, 'Model'), h('th.r', { scope: 'col' }, 'Context'),
               h('th', { scope: 'col', title: 'Forced zones (force_nodes) or automatic placement; the zones themselves are in the panel' }, 'Zones'), h('th', { scope: 'col' }, 'Now'))),
             h('tbody', shown.map(e => {
-              const [label, kind, why] = verdict(e.plan);
+              const [label, kind, why] = verdict(e.plan, isKept(e));
               const openRow = () => go({ profile: e.id });
               return h('tr', { key: 'p-' + e.id, class: 'click' + (open === e.id ? ' sel' : ''), tabindex: '0', 'data-profile': e.id, 'aria-selected': open === e.id ? 'true' : null,
                 onclick: openRow, onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openRow(); } } },
@@ -621,6 +630,7 @@ registerView({
     function editorPage() {
       if (!cfg || !fields) return h('section.panel', { key: 'ed-wait' }, skeleton(6));
       if (editor && editor.missing) return h('section.panel', { key: 'missing' }, empty('There is no profile ' + editor.missing, 'It may have been deleted. Go back to the list.', h('a.btn.sm', { href: listHref() }, 'Back to the list')));
+      if (editor && editor.kept) return h('section.panel', { key: 'kept' }, empty('The profile ' + editor.kept + ' cannot be edited or copied', 'This version does not run its kind. It is kept as stored: export or delete it.', h('a.btn.sm', { href: listHref({ show: 'all', profile: editor.kept }) }, 'Open it in the list')));
       return editor ? editor.el : null;
     }
 

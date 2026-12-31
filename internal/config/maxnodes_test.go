@@ -40,7 +40,7 @@ func TestMaxNodesRejects(t *testing.T) {
 		{"negative", prof(llama + "    max_nodes: -2\n"), []string{"max_nodes", "at least 1", "got -2"}},
 		{"not an int", prof(llama + "    max_nodes: two\n"), []string{"cannot unmarshal", "into int"}},
 		{"below force_nodes", prof(llama + "    force_nodes: [a, b, c]\n    max_nodes: 2\n"), []string{"max_nodes", "2 is below the 3 nodes force_nodes lists"}},
-		{"command profile", prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 10\n    max_nodes: 1\n"), []string{"max_nodes", "only valid with kind: llama"}},
+		{"command profile", prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 10\n    max_nodes: 1\n"), []string{"max_nodes", "is not used by kind: command"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

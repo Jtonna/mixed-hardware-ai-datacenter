@@ -27,11 +27,11 @@ Add a node (run as root on the node):
 sudo sh potluck-agent-setup --docker --potluck <host>:3122 --model-source share:<host>:/
 ```
 
-Send a request:
+Add a model ([how](docs/install.md#8-add-a-model-and-send-a-request)) and send a request:
 
 ```sh
 curl -s http://<host>:3122/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3-4b","messages":[{"role":"user","content":"Say hello."}]}'
+  -d '{"model":"my-model","messages":[{"role":"user","content":"Say hello."}]}'
 ```
 
 The web UI is at `http://<host>:3122/ui/`.

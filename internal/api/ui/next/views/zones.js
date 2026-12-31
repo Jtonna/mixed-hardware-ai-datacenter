@@ -28,16 +28,16 @@
 // the page is open; GET /api/history?node= for the open zone's events.
 // Writes: the node actions of core/nodeactions.js (pause, unpause, force
 // unload), the group routes of core/groups.js and the model actions of
-// core/modelactions.js (plan then load on chosen zones, wait for the
+// core/modelactions.js (plan then load, wait for the
 // requests then unload, take that back, unload or force unload), each with
 // a comment, signed by the default user. There is no setting that hides the
 // model actions (the owner's decision of 24 Nov).
 
 import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
-import { state, on, listen } from '../core/store.js';
+import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, hostingOf, hostingWords, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, segmented } from '../core/ui.js';
+import { liveView, hostingOf, hostingWords, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { pager } from '../core/pager.js';
 import { num, gb, gbNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';
@@ -224,34 +224,26 @@ function groupChip(doc, members) {
 export const isDraining = inst => !!inst && (inst.drain === true || inst.state === 'draining');
 // drainText(inst) -> "about 40 s left" or "no estimate yet"
 const drainText = inst => (typeof inst.drain_eta_s === 'number' && inst.drain_eta_s >= 0 ? `about ${durShort(Math.max(1, Math.round(inst.drain_eta_s)))} left` : 'no estimate yet');
-// pinnedOf(inst) -> the zones a load on chosen zones named, or []
+// pinnedOf(inst) -> the zones a load named (one made before loads lost that), or []
 const pinnedOf = inst => (inst && Array.isArray(inst.pinned_nodes) ? inst.pinned_nodes : []);
 // modelName(profile) -> the design's short name ("gemma-4-27b:32k"), else the profile id
 const modelName = profile => runModel({ profile }) || profile;
 
-// planView(plan, err, sig, any): the plan for a load on chosen zones, in words:
-// its verdict (the server's sentence for a refusal) and its memory line.
-// any is given only in 'any' mode; it carries nameOf(id) -> the zone's name.
+// planView(plan, err, nameOf): the plan of a load, in words: its verdict (the
+// server's sentence for a refusal), its memory line and where it goes.
+// nameOf(id) -> the zone's name.
 const VERDICT = {
-  start: ['Starts now', 'ready', 'The chosen zones can take it: the load starts at once.'],
+  start: ['Starts now', 'ready', 'It fits: the load starts at once.'],
   serve: ['Already loaded', 'ready', 'It is loaded already.'],
   wait: ['Loading now', 'load', 'It is loading already.'],
-  evict: ['Makes room first', 'q', 'A model on the chosen zones is unloaded first.'],
-  queue: ['Waits', 'n', 'The chosen zones cannot take it now: the load waits in the queue.'],
+  evict: ['Makes room first', 'q', 'A model is unloaded first to make room.'],
+  queue: ['Waits', 'n', 'No zone can take it now: the load waits in the queue.'],
   backoff: ['Held back', 'aside', 'Its last load failed: it is held back for now.'],
   reject: ['Refused', 'fail', ''],
 };
-const ANY_VERDICT = {
-  start: 'It fits: the load starts at once.',
-  serve: 'It is loaded already.',
-  wait: 'No zone can take it now: the load waits in the queue.',
-  evict: 'A model is unloaded first to make room.',
-  queue: 'No zone can take it now: the load waits in the queue.',
-};
-function planView(plan, err, sig, any) {
-  if (!sig) return h('span.mut', 'Choose at least one zone: the plan is read for the zones you choose.');
+function planView(plan, err, nameOf) {
   if (err) return h('div.box.warn', { 'data-verdict': 'error' }, h('div.pt', h('span', h('b', 'The plan was refused: '), err)));
-  if (!plan) return h('span.mut', { 'data-verdict': '' }, any ? 'Asking the scheduler for its plan…' : 'Asking the scheduler for its plan…');
+  if (!plan) return h('span.mut', { 'data-verdict': '' }, 'Asking the scheduler for its plan…');
   const [label, kind, text] = VERDICT[plan.action] || [String(plan.action || 'Not known'), 'n', ''];
   const need = plan.fit_need_mib || plan.need_mib || 0;
   const place = plan.placement || [];
@@ -259,23 +251,20 @@ function planView(plan, err, sig, any) {
   const victims = (plan.victims || []).map(v => v.profile).filter(Boolean);
   const mem = [];
   if (need) mem.push(h('span', { title: num(need) + ' MiB' }, 'Needs ', h('b', gb(need))));
-  if (any && place.length) {
+  if (place.length) {
     mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the zones it picks ', h('b', gb(usable))));
-  } else if (place.length) {
-    mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the chosen zones ', h('b', gb(usable))));
   }
   if (plan.required_mib) mem.push(h('span', { title: num(plan.required_mib) + ' MiB' }, 'it would need ', h('b', gb(plan.required_mib)), ' with the margins'));
   const reason = plan.reason ? String(plan.reason) : '';
-  const anyText = any && ANY_VERDICT[plan.action] ? ANY_VERDICT[plan.action] : text;
   return h('div.col', { style: 'gap:8px', 'data-verdict': plan.action || '' },
     h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, badge(label, kind),
       plan.tight_fit ? badge('Tight fit', 'n', 'It fits only without its safety margin; it starts anyway.') : null,
-      h('span', plan.action === 'reject' ? reason || 'The scheduler refuses this load.' : anyText)),
+      h('span', plan.action === 'reject' ? reason || 'The scheduler refuses this load.' : text)),
     victims.length ? h('div.hit', h('i.a'), h('span', 'It unloads ', h('span.mono', victims.join(', ')), ' first.')) : null,
     plan.action !== 'reject' && reason ? h('div.hit', h('i'), h('span', { title: reason }, plan.action === 'queue' ? 'Why it waits: ' : '', reason)) : null,
     mem.length ? h('div.mut', { 'data-memory': '' }, mem.map((x, i) => [i ? ' · ' : '', x])) : null,
     plan.warning ? h('div.box.warn', h('div.pt', h('span', String(plan.warning)))) : null,
-    any && place.length ? h('div.mut', { 'data-places': '' }, 'It goes on ' + place.map(n => any.nameOf(n.id)).join(', ') + '.') : null);
+    place.length ? h('div.mut', { 'data-places': '' }, 'It goes on ' + place.map(n => nameOf(n.id)).join(', ') + '.') : null);
 }
 
 // The node actions on a selection: a pause on each zone, or the opposite.
@@ -724,173 +713,64 @@ registerView({
         run: c => undrainModel(api, model, c).then(() => toast(`${model} stays loaded`, 'ok')) });
     }
 
-    // ---------- Load a model on chosen zones (Zones-Fleet-Detail) ----------
-    // The plan comes first (POST /api/plan {model, nodes}): its verdict and
-    // memory line; only then Load (loadModel, the same body). The zone
-    // picker lists every zone; one that takes a model only when named (the
-    // laptop, no_auto_nodes) carries its "Named only" badge.
-    // In 'any' mode the plan uses nodes: [] so the scheduler picks the zones.
-    function askLoad(model, ids) {
-      const st = state.status || {};
-      const zones = viewNodes(st).filter(n => n.state !== 'removed' && (agentOf(st, n) || {}).zone_state !== 'removed')
-        .map(n => ({ n, id: n.id, name: n.hostname || (agentOf(st, n) || {}).name || n.id, z: zoneOf(st, n) }))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-      // 'these' when ids is not empty, 'any' when it is empty
-      const where = ids.length ? 'these' : 'any';
-      const picked = new Set(ids.filter(id => zones.some(x => x.id === id)));
-      const nodesNow = () => zones.filter(x => picked.has(x.id)).map(x => x.name);
-      let mode = where;
-      let plan = null, planErr = '', planFor = '', seq = 0;
-      // When model is null (opened from the page button), we need a profile select
-      let profList = null; // list of profile objects
-      let profErr = '';
-      let profileChosen = false;
-      let chosenProfile = '';
-      const isProfileless = model === null;
-      const title = isProfileless ? 'Load a model' : (ids.length ? ['Load ', h('span.mono', model), ' on chosen zones'] : ['Load ', h('span.mono', model)]);
-      const segOpts = [{ id: 'any', label: 'Any zone' }, { id: 'these', label: 'Only these zones' }];
-      // Read profiles if needed (for the profileless case)
-      const ensureProfiles = async () => {
-        if (profList !== null || profErr) return;
-        try { const d = await api.get('/api/profiles'); profList = (d && d.profiles) || []; } catch (e) { profList = []; profErr = (e && e.message) || 'the request failed'; }
-      };
-      return dialog({ title, wide: true, body: close => {
+    // ---------- Load a model ----------
+    // A profile is chosen first, then its plan is read (POST /api/plan): its
+    // verdict, its memory line and the zones it goes on; only then Load
+    // (loadModel, the same body). Where a model goes is the profile's
+    // business: a load cannot name zones.
+    function askLoad() {
+      const zones = viewNodes(state.status || {});
+      const nameOf = id => { const n = zones.find(x => x.id === id || x.hostname === id); return (n && n.hostname) || id; };
+      let model = '', plan = null, planErr = '', seq = 0;
+      return dialog({ title: 'Load a model', wide: true, body: close => {
         const comment = h('textarea.textarea', { rows: 2, maxlength: 400, 'data-field': 'comment', placeholder: 'Why? It is kept in the audit log.', 'aria-label': 'Comment' });
         const err = h('span.err', { role: 'alert' });
         const go = button('Load', null, 'lg pri', { 'data-go': '' });
         const cancel = button('Cancel', () => close(false), 'lg');
         const verdict = h('div', { 'data-plan': '' });
-        // Profile select for the profileless case
-        let profSection = null;
-        let profSelNode = null;
-        if (isProfileless) {
-          profSelNode = h('select.select', { 'data-field': 'profile', 'aria-label': 'Profile', style: 'flex:1', disabled: true,
-            onchange: e => {
-              chosenProfile = e.target.value;
-              profileChosen = !!chosenProfile;
-              redrawBody();
-            } });
-          profSection = h('div.field', h('label', 'Profile'), profSelNode);
-          // Fill options asynchronously when profiles are ready
-          ensureProfiles().then(() => {
-            const list = profList;
-            if (!list) { profSelNode.replaceChildren(h('option', { value: '' }, 'Reading the profiles…')); return; }
-            const opts = list.filter(x => profileStage(x) !== 'test').map(x => {
-              const s = modelName(x.id), n = profileLabel(x);
-              return h('option', { value: x.id, selected: x.id === chosenProfile }, s && s !== x.id ? `${s} · ${n}` : n);
-            });
-            const children = opts.slice();
-            if (list.some(x => profileStage(x) === 'test')) {
-              children.push(h('optgroup', { label: 'Test profiles' },
-                list.filter(x => profileStage(x) === 'test').map(x => {
-                  const s = modelName(x.id), n = profileLabel(x);
-                  return h('option', { value: x.id, selected: x.id === chosenProfile }, s && s !== x.id ? `${s} · ${n}` : n);
-                })));
-            }
-            profSelNode.replaceChildren(...children);
-            profSelNode.disabled = false;
-          });
-        }
-        const goNow = () => {
-          if (isProfileless && !profileChosen) return false;
-          const p = plan;
-          if (!p) return false;
-          if (mode === 'any') return p.action !== 'reject' && p.action !== 'serve' && p.action !== 'wait';
-          const sig = nodesNow().join(',');
-          return planFor === sig && p.action !== 'reject' && sig;
-        };
+        const loads = () => !!plan && !['reject', 'serve', 'wait'].includes(plan.action);
         const draw = () => {
-          const sig = nodesNow().join(',');
-          const planToShow = mode === 'these' ? (planFor === sig ? plan : null) : (planFor === '*' ? plan : null);
-          let anyArg = null;
-          if (mode === 'any' && planToShow) {
-            anyArg = { nameOf: id => {
-              const z = zones.find(x => x.id === id || x.name === id);
-              return z ? z.name : id;
-            }};
-          }
-          // When profileless and no profile chosen, show a static message and disable Load
-          if (isProfileless && !profileChosen) {
-            verdict.replaceChildren(h('span.mut', 'Choose a profile first: the plan is read for it.'));
-            go.disabled = true; go.setAttribute('disabled', '');
-          } else {
-            const dis = !goNow();
-            go.disabled = dis; if (dis) go.setAttribute('disabled', ''); else go.removeAttribute('disabled');
-            verdict.replaceChildren(planView(planToShow, planErr, sig || (mode === 'any' ? '*' : ''), anyArg));
-          }
+          go.disabled = !loads();
+          if (go.disabled) go.setAttribute('disabled', ''); else go.removeAttribute('disabled');
+          verdict.replaceChildren(model ? planView(plan, planErr, nameOf) : h('span.mut', 'Choose a profile first: the plan is read for it.'));
         };
         const askPlan = async () => {
           const my = ++seq;
-          if (isProfileless && !profileChosen) return;
-          const model_ = isProfileless ? chosenProfile : model;
-          const nodes = mode === 'these' ? nodesNow() : [];
-          plan = null; planErr = ''; planFor = mode === 'any' ? '*' : nodes.join(',');
+          plan = null; planErr = '';
           draw();
-          if (mode === 'these' && !nodes.length) return;
-          try { const p = await planLoad(api, model_, nodes); if (my === seq) plan = p; } catch (e) { if (my === seq) planErr = (e && e.message) || 'The plan could not be read.'; }
+          if (!model) return;
+          try { const p = await planLoad(api, model); if (my === seq) plan = p; } catch (e) { if (my === seq) planErr = (e && e.message) || 'The plan could not be read.'; }
           if (my === seq) draw();
         };
-        const pickZone = (name) => {
-          const z = zones.find(x => x.name === name);
-          if (!z) return;
-          if (picked.has(z.id)) picked.delete(z.id);
-          else picked.add(z.id);
-          if (mode === 'these') askPlan();
-        };
-        const picker = h('div.addz', { 'data-picker': '' }, zones.map(x => {
-          const named = x.n.auto === false;
-          return h('label.addrow', { 'data-pick-row': x.name },
-            h('input', { type: 'checkbox', class: 'cb', 'data-pick': x.name, checked: picked.has(x.id), onclick: () => { pickZone(x.name); } }),
-            h('span.mono', x.name),
-            h('span.mut', x.z.label, named ? [' ', badge('Named only', 'n', 'It takes a model only when a profile or a load names it (no_auto_nodes); naming it here does.')] : null));
-        }));
+        const sel = h('select.select', { 'data-field': 'profile', 'aria-label': 'Profile', style: 'flex:1', disabled: true,
+          onchange: e => { model = e.target.value; askPlan(); } }, h('option', { value: '' }, 'Reading the profiles…'));
+        api.get('/api/profiles').then(d => {
+          const list = ((d && d.profiles) || []).filter(x => !isKept(x));
+          const isTest = x => profileStage(x) === 'test';
+          const option = x => { const s = modelName(x.id), n = profileLabel(x); return h('option', { value: x.id }, s && s !== x.id ? `${s} · ${n}` : n); };
+          sel.replaceChildren(h('option', { value: '' }, list.length ? 'Choose a profile' : 'No profile to load'), ...list.filter(x => !isTest(x)).map(option),
+            ...(list.some(isTest) ? [h('optgroup', { label: 'Test profiles' }, list.filter(isTest).map(option))] : []));
+          sel.disabled = !list.length;
+          if (list.length) sel.removeAttribute('disabled');
+        }, e => { sel.replaceChildren(h('option', { value: '' }, 'The profiles could not be read')); err.textContent = (e && e.message) || 'The request failed.'; });
         go.addEventListener('click', async () => {
           const c = comment.value.trim();
           if (!c) { err.textContent = 'A comment is required.'; comment.focus(); return; }
-          const model_ = isProfileless ? chosenProfile : model;
-          if (mode === 'these') {
-            const nodes = nodesNow();
-            if (!nodes.length) { err.textContent = 'Choose at least one zone.'; return; }
-            if (!plan || planFor !== nodes.join(',')) { err.textContent = 'Wait for the plan of these zones.'; return; }
-            if (plan.action === 'reject') { err.textContent = 'The plan refuses this load: nothing is sent.'; return; }
-          } else {
-            if (!plan || planFor !== '*') { err.textContent = 'Wait for the plan.'; return; }
-            if (plan.action === 'reject' || plan.action === 'serve' || plan.action === 'wait') { err.textContent = 'Nothing to load: the plan would do nothing.'; return; }
-          }
+          if (!loads()) { err.textContent = plan ? 'Nothing to load: the plan would do nothing.' : 'Wait for the plan.'; return; }
           err.textContent = '';
           go.disabled = cancel.disabled = true;
           try {
-            const loadNodes = mode === 'any' ? [] : nodesNow();
-            await loadModel(api, model_, loadNodes, c);
-            if (mode === 'any') toast(`Loading ${model_}: the scheduler picks the zones`, 'ok');
-            else toast(`Loading ${model_} on ${loadNodes.join(', ')}`, 'ok');
+            await loadModel(api, model, c);
+            toast(`Loading ${model}`, 'ok');
             close(true); readCounts(); view.refresh();
           } catch (e) { err.textContent = (e && e.message) || 'The request failed.'; cancel.disabled = false; draw(); }
         });
-        // The body wrapper: re-drawn when mode changes
-        const bodyWrap = h('div.col', { style: 'gap:14px' });
-        const redrawBody = () => {
-          const parts = [];
-          if (isProfileless) parts.push(profSection);
-          // When a profile is chosen (profileless case) or mode changes, ask the plan
-          if (isProfileless && profileChosen && !plan) { askPlan(); }
-          parts.push(h('div.seg-wrap', segmented(segOpts, mode, v => { mode = v; askPlan(); redrawBody(); }, 'Where')));
-          if (mode === 'these') {
-            parts.push(h('div.field', h('label', 'Zones'), picker,
-              h('span.mut', { style: 'font-size:12px' }, 'The load goes on these zones only, for this one load; the profile itself is not changed.')));
-          } else if (mode === 'any') {
-            parts.push(h('span.mut', { style: 'font-size:12px' }, 'The scheduler picks the zones, as it does for a request; the profile itself is not changed.'));
-          }
-          parts.push(verdict,
-            h('div.field', h('label', 'Comment (required)'), comment, err),
-            h('div.dlg-foot', cancel, go));
-          bodyWrap.replaceChildren(...parts);
-          draw();
-        };
-        mode = where;
-        if (!isProfileless) { askPlan(); }
-        redrawBody();
-        return bodyWrap;
+        draw();
+        return h('div.col', { style: 'gap:14px' },
+          h('div.field', h('label', 'Profile'), sel, h('span.mut', { style: 'font-size:12px' }, 'It goes where the profile and the scheduler place it, as for a request.')),
+          verdict,
+          h('div.field', h('label', 'Comment (required)'), comment, err),
+          h('div.dlg-foot', cancel, go));
       } });
     }
 
@@ -1010,36 +890,6 @@ registerView({
       } catch (e) { if (week && week.id === id) week = { id, doc: null, error: (e && e.message) || 'the request failed' }; }
       if (alive && side && side.id === id) side.redraw();
     };
-    // the profiles "Load a model" offers (GET /api/profiles, read when a zone
-    // panel first opens and again after a configuration change); the
-    // generated ones (benchmark matrices) are folded into their own group
-    let profs = null; // {list, error}
-    const loadPick = new Map(); // zone id -> the chosen profile
-    const readProfiles = async () => {
-      try { const d = await api.get('/api/profiles'); profs = { list: (d && d.profiles) || [] }; } catch (e) { profs = { list: [], error: (e && e.message) || 'the request failed' }; }
-      if (alive && side) side.redraw();
-    };
-    const offConfig = listen('config', () => { if (profs) readProfiles(); });
-    // profileOptions(profsList, current) -> the option elements for a profile select
-    function profileOptions(profsList, current) {
-      const isGen = x => profileStage(x) === 'test';
-      const label = x => { const s = modelName(x.id), n = profileLabel(x); return s && s !== x.id ? `${s} · ${n}` : n; };
-      const cur_ = current || '';
-      return [h('option', { value: '', selected: !cur_ }, !profsList ? 'Reading the profiles…' : profs.error ? 'The profiles could not be read' : profsList.length ? 'Choose a profile' : 'No profile to load'),
-        profsList ? [profsList.filter(x => !isGen(x)).map(x => h('option', { value: x.id, selected: x.id === cur_ }, label(x))),
-          profsList.some(isGen) ? h('optgroup', { label: 'Test profiles' }, profsList.filter(isGen).map(x => h('option', { value: x.id, selected: x.id === cur_ }, label(x)))) : null] : null];
-    }
-    function loadPart(id) {
-      if (!profs) { readProfiles(); profs = { list: null }; }
-      const list = profs.list;
-      const cur_ = loadPick.get(id) || '';
-      const sel_ = h('select.select', { 'data-zp': 'profile', 'aria-label': 'Choose a profile', disabled: !list || !list.length, style: 'flex:1',
-        onchange: e => { loadPick.set(id, e.target.value); if (side) side.redraw(); } },
-        ...profileOptions(list, cur_));
-      return h('div.gp-acts', { key: 'load' }, sel_,
-        button('Load', () => { const p = loadPick.get(id); if (p) askLoad(p, [id]); }, '', { 'data-zp': 'load', disabled: !cur_,
-          title: profs.error ? 'The profiles could not be read: ' + profs.error : cur_ ? 'Shows the plan for the zones you choose, then loads' : 'Choose a profile first' }));
-    }
     const STATE_SHORT = { use: 'In use', free: 'Free', load: 'Loading', off: 'Switched off' };
     function zoneHead(st, n) {
       const a = agentOf(st, n) || {};
@@ -1166,8 +1016,6 @@ registerView({
         h('div.dh', { key: 'loaded-h' }, h('h3', 'Loaded now')),
         loaded || null,
         hosted,
-        h('div.dh', { key: 'load-h' }, h('h3', 'Load a model')),
-        loadPart(id),
         h('div.dh', { key: 'week-h' }, h('h3', 'Last 7 days'),
           h('span.mut.wkey', 'Idle', h('i.sq.free'), h('i.sq.use2'), h('i.sq.use4'), 'Busy', h('i.sq.down', { style: 'margin-left:8px' }), 'Down')),
         h('div.wgbox', { key: 'week' }, !w || (!w.doc && !w.error) ? h('span.mut', 'Reading the last 7 days…') : w.error ? h('span.err-t', 'The last 7 days could not be read: ' + w.error) : weekGrid(w.doc)),
@@ -1217,7 +1065,7 @@ registerView({
         pillsHere.map(([id, word, key]) => h('button', { class: 'fc' + (show === id ? ' on' : ''), type: 'button', 'aria-pressed': show === id ? 'true' : 'false', 'data-show': id,
           onclick: () => setQuery({ show: show === id ? '' : id }) }, `${num(c[key] || 0)} ${word}`)),
         narrow ? null : button([icon('M10 4v12M4 10h12'), 'Create new zone'], () => createZone({ groups: ((groupsDoc && groupsDoc.groups) || []).map(g => g.name) }).then(made => { if (made) readSoon(); }), 'pri', { 'data-act': 'create', style: 'margin-left:auto' }),
-        narrow ? null : button('Load a model', () => askLoad(null, []), '', { 'data-act': 'load', title: 'Load a model: the scheduler picks the zones, or you choose them' }));
+        narrow ? null : button('Load a model', () => askLoad(), '', { 'data-act': 'load', title: 'Load a model: the profile and the scheduler decide where it goes' }));
       if (!st) return [pills, h('section.w.zfleet', { 'aria-label': 'Zones' }, skeleton(6))];
 
       // filters
@@ -1415,7 +1263,7 @@ registerView({
     syncSide();
     return {
       update(nr) { r = nr; syncSide(); view.refresh(); },
-      unmount() { alive = false; closeMenu(); clearTimeout(soon); offStatus(); offStartups(); offDrop(); offConfig(); if (side) { const s = side; side = null; s.close(); } view.unmount(); },
+      unmount() { alive = false; closeMenu(); clearTimeout(soon); offStatus(); offStartups(); offDrop(); if (side) { const s = side; side = null; s.close(); } view.unmount(); },
     };
   },
 });

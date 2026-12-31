@@ -319,7 +319,7 @@ func applyValue(f *Field, c *Config, v any) {
 
 // profileFields and tierFields describe the profile and tier documents.
 var profileFields = []Field{
-	{Key: "kind", Section: "identity", Type: "enum", Enum: []string{string("llama"), string("command"), string("script")}, Default: "llama", Description: "How the profile is started: llama (a llama-server the scheduler places on nodes), command (a fixed command on the local node) or script (a profile script decides which engine builds run where; the scheduler checks its memory needs and launches it through the agents)."},
+	{Key: "kind", Section: "identity", Type: "enum", Enum: []string{"script", "command"}, Required: true, Description: "How the profile is started: script (a profile script decides which engine builds run where; the scheduler checks its memory needs and launches it through the agents) or command (a fixed command on the local node). It must be written: there is no default."},
 	{Key: "engine", Section: "identity", Type: "enum", Enum: []string{"llama", "generic"}, Nullable: true, Description: "The engine that runs the profile: llama for kind llama, generic for kind command; no other engine yet. Empty: the one the kind implies. Another engine than the kind's is refused."},
 	{Key: "model", Section: "model", Type: "string", AppliesTo: "llama", Required: true, Description: "Model file name under the models directory."},
 	{Key: "ctx", Section: "model", Type: "int", AppliesTo: "llama", Required: true, Min: num(1), Unit: "tokens", Description: "Context size per slot."},

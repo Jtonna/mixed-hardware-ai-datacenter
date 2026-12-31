@@ -19,10 +19,11 @@ and a `kind: script` profile loads it with
   and needs per slot ([below](#splitting-over-any-free-nodes-of-a-group)).
 - `profiles/split3.star`: an example profile that splits a model over
   three nodes (llama-server on the first, rpc-server on the others).
-- `tools/twin`: a command-line tool that makes `single.star` and
-  `split.star` twins of
-  `kind: llama` profiles, proves them equal and swaps the names, a
-  batch at a time ([its README](tools/twin/README.md)).
+- `profiles/template.json`: the profile bodies around `single.star` and
+  `group-split.star` ([Add a model](#add-a-model)).
+- `tools/twin`: the command-line tool that makes the first profile of a
+  model, measures its memory figures and tests it
+  ([its README](tools/twin/README.md)).
 - `hosted_roles(...)`: the roles of a host on a node and its RPC workers,
   with the argv and environment the agent's own host launch would use.
 - Part 1 of the file is `hosted_roles`, `placement_from_fleet` and what
@@ -33,6 +34,32 @@ and a `kind: script` profile loads it with
   `project_args`, `device_order`, ...): llama on the scheduler's own
   machine and memory projections, which no script role can run yet. They
   are tested and kept for the next steps.
+
+## Add a model
+
+With this package in the engine store and the model file in the models folder,
+three commands of `tools/twin` make a profile that loads
+([step by step](tools/twin/README.md#a-new-model-step-by-step)):
+
+```sh
+twin profile new my-model --build <engine build> --model my-model.gguf --ctx 32768 --host <node> --apply
+twin figures my-model --apply
+twin test my-model --file tests.jsonl --apply
+```
+
+By hand, for a shape the tool has no flags for:
+
+1. Take a body of `profiles/template.json` and fill in every `<...>`:
+   `one_node` for `single.star`, `group` for `group-split.star`. For
+   `split.star`, take `one_node` with that script and its own options
+   (`node_1`, `weight_1` ...; the head of each script lists them).
+2. Put the script's text in `script`. Its `CL` table holds Potluck's
+   defaults; a cluster setting you changed goes into the configuration's
+   `engine_settings.llama` (for `split.star`, into its `CL` table).
+3. Create it: `POST /api/config/profiles?dry_run=1` with `"id": "<name>"`
+   added, then without `dry_run`.
+4. Leave the memory figures out (`device_mib` ...): `twin figures <name>
+   --apply` writes them. Until then the script refuses every load.
 
 ## Putting it in an engine package
 
@@ -102,9 +129,11 @@ in with `engine import --merge`.
 ## Running one profile as a script twin
 
 A twin is a `kind: script` profile that runs the same model with the same
-command as an existing `kind: llama` profile hosted on one node. It lets
-the two be compared before one replaces the other. Its `script` is
-`profiles/single.star`, and everything about the profile is in its
+command as a `kind: llama` profile hosted on one node did. **Potluck no
+longer runs `kind: llama` profiles, and nothing makes new twins:** for a new
+model see [Add a model](#add-a-model). This section describes the options of
+`profiles/single.star`, which twins and new profiles share, and how a twin's
+figures relate to the original's. Everything about the profile is in its
 `options`:
 
 ```yaml
@@ -211,16 +240,13 @@ to start it with the new script and settings.
   node, naming both builds ("make the twin again"), and so does a twin
   without the record. A build that differs only in its library loads.
   A script has no projection of its own to fall back to, so failing
-  closed is the only safe answer. **A llama build change has a required
-  order:** the scheduler's own llama programs move to the new llama first
-  (the twin tool copies Go's figures, and Go projects with the
-  scheduler's llama, not with the package a twin pins), then `twin make
-  --refresh` makes each twin's figures again and moves its pin, then
-  `twin plan --figures` must pass ([releases](../../../docs/releases.md),
-  "llama build change"; `tools/twin` README). Twins on the old pin keep
-  loading on the old build meanwhile. `twin figures` measures the new
-  figures without a Go plan, so without that order
-  ([below](#measuring-a-profiles-figures-twin-figures)).
+  closed is the only safe answer. **For a llama build change** run `twin
+  figures <profile> --build <new build> --apply` for each profile: it
+  measures the figures on the new build and moves the pin in one revision
+  ([below](#measuring-a-profiles-figures-twin-figures)). Then `twin plan
+  --figures` must pass. Profiles on the old pin keep loading on the old build
+  meanwhile. (The library's refusal still says "make the twin again (twin
+  make ...)": run `twin figures`.)
 - **And for one set of inputs.** `figures_for`, when the options have it, is
   a hash of what else the figures depend on:
   - the model's name and size, `ctx`, `parallel`, `kv_quant`, `flash_attn`,
@@ -249,8 +275,7 @@ to start it with the new script and settings.
 
   A script sees a cluster setting in its own `CL` table and in
   `engine_settings.llama`, not in the scheduler's `defaults`. A change there
-  alone does not refuse a load, and only `twin plan` finds it, only for a
-  twin that still has its original. Running `twin figures` again does not
+  alone does not refuse a load, and nothing finds it. Running `twin figures` again does not
   help: it measures with the profile's own table, so with the old value. Put
   the new value in `engine_settings.llama` too (for `split.star`, which does
   not read that: in its `CL` table), then run `twin figures`.
@@ -663,8 +688,8 @@ heavier run of either raises it for both. Give a profile its own key
 
 ### Switch day
 
-Make the twin with the twin tool (`tools/twin`, `twin make`); that is
-the one way. It copies from the Go plan check of the profile it replaces
+How a twin made by an earlier version got its figures; nothing makes new
+twins now. The tool copied from the Go plan check of the profile it replaces
 (`POST /api/plan`) the figures in force: `device_mib` is the node's
 `will_take_mib` and `buffers_mib` (with `buffers_device_mib`) the same
 row's model + context + compute buffers, and `ckpt_*` the model's
@@ -693,9 +718,8 @@ keeps everything. A build with other binaries starts new rows: its
 peaks carry over (as Go keeps a profile's learned peaks across builds),
 its load log and self-check mark start again with its first load, as
 Go's projection rows and self-check marks do for a new build. The twin's
-`device_mib` and buffers are the old build's (and its mark's): run `twin
-plan` after the build change and make the twin again when it reports a
-drift.
+`device_mib` and buffers are the old build's (and its mark's): `twin figures
+<profile> --build <new build> --apply` measures them again with the pin.
 
 ## Measuring a load's memory: `probe_needs`
 

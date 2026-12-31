@@ -17,20 +17,17 @@ import (
 	"unicode"
 )
 
-// The model test: one live test per model file and llama build, in place of
-// the six proofs per profile. `twin test P` loads P--script, sends one
-// message, checks the answer, unloads, and checks the scheduler's event
-// history for a clean load on the planned node and a clean unload. `twin
-// swap --model-test` then takes every profile of that model file and build.
-// What needs no load is still checked for every profile, at the test and
-// again at the swap (staticChecks, launchDiffs).
+// The model test: one live test per model file and llama build. `twin test
+// P` loads P, sends one message, checks the answer, unloads, and checks the
+// scheduler's event history for a clean load on the planned node and a clean
+// unload. What needs no load is checked first (testTarget).
 
 const modelTestFormat = "twin-model-test/1"
 
 // ModelTest is one line of the model test file.
 type ModelTest struct {
 	Format string `json:"format"`
-	Twin   string `json:"twin"` // the profile loaded, P--script
+	Twin   string `json:"twin"` // the profile loaded
 	At     string `json:"at"`
 	// What the test is good for: this model file, this llama build with
 	// these programs and this library (the tool's own).
@@ -248,7 +245,7 @@ func sameSet(a, b []string) bool {
 	return slices.Equal(slices.Compact(x), slices.Compact(y))
 }
 
-// RunModelTest loads name's twin, sends the one message, unloads it and
+// RunModelTest loads the script profile name (testTarget), sends the one message, unloads it and
 // judges the run. An error means the test did not run, or could not be
 // judged: nothing is recorded. The tool never evicts: a busy node or a
 // queue stops it before the load.
@@ -267,25 +264,32 @@ func RunModelTest(ctx context.Context, c *Client, ld Loader, name string, now fu
 	if err != nil {
 		return nil, err
 	}
-	if err := staticChecks(ctx, c, cfg, eng, name); err != nil {
+	twin, model := name+TwinSuffix, str(cfg.Profiles[name]["model"])
+	if withBuiltins {
+		err = staticChecks(ctx, c, cfg, eng, name)
+	} else {
+		twin, model, err = testTarget(ctx, c, cfg, eng, name)
+	}
+	if err != nil {
 		return nil, err
 	}
-	twin := name + TwinSuffix
 	body := cfg.Profiles[twin]
 	build := launchBuild(body)
-	mf, err := c.ModelFile(ctx, str(cfg.Profiles[name]["model"]))
+	mf, err := c.ModelFile(ctx, model)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := loadGuard(ctx, c, twin); err != nil {
 		return nil, err
 	}
-	po, err := comparedPlans(ctx, c, []string{name}, true, earlier)
-	if err != nil {
-		return nil, err
-	}
-	if !po.Equal {
-		return nil, refuse("the plans of %s and %s differ: %s", name, twin, planFields(po.Profiles[0]))
+	if withBuiltins {
+		po, err := comparedPlans(ctx, c, []string{name}, true, earlier)
+		if err != nil {
+			return nil, err
+		}
+		if !po.Equal {
+			return nil, refuse("the plans of %s and %s differ: %s", name, twin, planFields(po.Profiles[0]))
+		}
 	}
 	tp, err := c.Plan(ctx, twin)
 	if err != nil {

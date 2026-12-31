@@ -1715,9 +1715,13 @@ func scriptProgram(r script.Role) string {
 	return r.Image
 }
 
-// scriptPinErr refuses a load of a script profile on chosen nodes: its
-// script chooses them (it may read req.options for a node name).
-func scriptPinErr(p *core.Profile) *Error {
+// pinErr refuses a load of p on chosen nodes: a script chooses its own (it
+// may read req.options for a node name), a command runs on the scheduler's
+// machine.
+func pinErr(p *core.Profile) *Error {
+	if !isScript(p) {
+		return badScoped("profile %s is a %s profile: it runs on the scheduler's machine, so it cannot be loaded on chosen nodes", p.Name, p.Kind)
+	}
 	return &Error{Status: http.StatusBadRequest, Reason: ReasonScriptRefused,
 		Message: fmt.Sprintf("profile %s is a script profile: its script chooses the nodes, so it cannot be loaded on chosen ones", p.Name)}
 }

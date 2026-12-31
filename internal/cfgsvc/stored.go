@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
@@ -24,7 +25,9 @@ import (
 //     refuses (llamaflags.Parse: the "=" form, a flag given twice, a bad
 //     value): KeepArgs, unchanged args; the launch uses the cluster value;
 //   - a ctx above the model's trained context: KeepCtx, unchanged model
-//     and ctx.
+//     and ctx;
+//   - a kind this version does not run (config.Supported): KeepUnsupported,
+//     the whole profile unchanged; it cannot be used.
 //
 // Each holds only while the profile keeps the stored value; an ordinary
 // write (create, update, import) gets none of them for a new profile.
@@ -94,7 +97,7 @@ func (s *Service) storedNotes(ps map[string]*config.ProfileSpec, before *config.
 	}
 	above := map[string]*agg{}
 	total := map[string]int{}
-	var paths, late []string
+	var unsupported, paths, late []string
 	for _, id := range sortedKeys(keysOf(ps)) {
 		p := ps[id]
 		if p == nil || p.Kind == "command" {
@@ -105,6 +108,10 @@ func (s *Service) storedNotes(ps map[string]*config.ProfileSpec, before *config.
 			if b := before.Profiles[id]; b != nil && reflect.DeepEqual(b, p) {
 				continue
 			}
+		}
+		if !config.Supported(p.Kind) {
+			unsupported = append(unsupported, config.UnsupportedText(id, core.Kind(p.Kind)))
+			continue // it does not run: nothing else about it matters
 		}
 		if p.Model != "" && modelpath.Check(p.Model) != nil {
 			paths = append(paths, fmt.Sprintf("profile %q names the model path %q, which a new profile may not (%v): it is kept and its load is refused", id, p.Model, modelpath.Check(p.Model)))
@@ -123,7 +130,7 @@ func (s *Service) storedNotes(ps map[string]*config.ProfileSpec, before *config.
 			}
 		}
 	}
-	var out []string
+	out := unsupported
 	models := make([]string, 0, len(above))
 	for k := range above {
 		models = append(models, k)

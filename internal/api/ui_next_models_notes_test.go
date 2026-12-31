@@ -253,7 +253,7 @@ func TestUINextNotesPanelDeeper(t *testing.T) {
 			"click": []string{"aside.side button[data-act=bench]", "aside.side button[data-back]"}, "pageHas": []string{"aside.side section.mdl-cfg"}, "pageNone": []string{"aside.side a.mdl-run"}},
 		map[string]any{"name": "notes 8b: Edit opens the editor in the panel", "route": older, "status": st, "width": 1536,
 			"click": []string{editBtn}, "hash": older,
-			"page":     []string{"Edit gemma-4-12b", "Context size", "Parallel slots", "Description", "Save", "Cancel", "cannot show unsaved values"},
+			"page":     []string{"Edit gemma-4-12b", "Script", "Aliases", "Description", "Save", "Cancel", "cannot show unsaved values"},
 			"pageHas":  []string{"aside.side section.prf-editor.prf-inpanel", "aside.side [data-plan-preview]", "aside.side button[data-back]"},
 			"pageNone": []string{"aside.side a[href^='#/profiles/']", "aside.side section.mdl-cfg"}},
 		map[string]any{"name": "notes 8b: Cancel goes back", "route": older, "status": st, "width": 1536,

@@ -593,13 +593,13 @@ func TestUINextZonesDetail(t *testing.T) {
 				"Memory", "10.7", "of 13.5 GB", "Temperature", "61 °C", "Ping", "not measured", "Machine up", "12 d 4 h",
 				"Link speed", "≥ 104 MB/s", "cold load, 24 Nov 02:14", "Up, last 7 days", "99.5%",
 				"Loaded now", "alpha", "Host 60%", "helper", "node-b", "2 requests", "loaded 38 min ago", "Force unload",
-				"Load a model", "Choose a profile", "Last 7 days", "Idle", "Busy", "Down", "Activity for this zone"},
-			"notOnPage": []string{"ssh 192.0.2.11", "2 runs"},
+				"Last 7 days", "Idle", "Busy", "Down", "Activity for this zone"},
+			"notOnPage": []string{"ssh 192.0.2.11", "2 runs", "Load a model"}, "pageNone": []string{"[data-zp=load]", "select[data-zp=profile]"},
 			"pageHas": []string{"aside.side button.switch[aria-checked=true]", "button[data-zp=terminal][disabled]", "button[data-zp=copy][disabled]", "button[data-zp=reboot][disabled]",
-				"button[data-zp=load][disabled]", "select[data-zp=profile]", "button.red[data-zp=force]", "div.wg[role=img]", "div.cmd[data-zp=ssh]", "a[data-zp=activity]"},
+				"button.red[data-zp=force]", "div.wg[role=img]", "div.cmd[data-zp=ssh]", "a[data-zp=activity]"},
 			"titles": []string{"Ping is not measured yet", "Not available: Potluck cannot restart a machine yet.", "Not available yet: SSH from these pages is left out for now",
-				"Choose a profile first", "At least this fast"},
-			"fetchedQuery": []string{`^GET /api/nodes/availability\?.*node=` + esc(znMac(1)), `^GET /api/profiles`}},
+				"At least this fast"},
+			"fetchedQuery": []string{`^GET /api/nodes/availability\?.*node=` + esc(znMac(1))}},
 		map[string]any{"name": "detail: no cold load yet", "route": "#/zones/node-e", "status": st, "width": wide,
 			"page": []string{"Link speed", "no cold load yet", "Set aside", "home", "Nothing is loaded"}, "notOnPage": []string{"Mbit/s", "0 MB/s"},
 			"titles": []string{"No load has sent this zone a model over the network yet"}},
@@ -746,91 +746,6 @@ func TestUINextZonesDrainAndPinned(t *testing.T) {
 			"page": []string{"on chosen zones"}, "titles": []string{"Loaded on chosen zones: node-a, node-b"}, "pageHas": []string{"[data-pinned]"}},
 		map[string]any{"name": "pinned: an ordinary instance says nothing of it", "route": "#/zones/node-c", "status": pinned, "width": 1600,
 			"pageNone": []string{"[data-pinned]", "[data-draining]"}},
-	))
-}
-
-// Load a model on chosen zones (Zones-Fleet-Detail's "Load a model"): the
-// zone panel offers the profiles (GET /api/profiles; generated ones in their
-// own group); Load opens the dialog with the zone picker (this zone ticked;
-// a zone that takes a model only when named carries its "Named only"
-// badge). The plan comes first (POST /api/plan {"model","nodes"}): its
-// verdict and its memory line; then Load sends POST /api/load with the same
-// body and the comment. A rejecting plan shows the server's sentence and
-// sends no load; a refused load (409 chosen zone unusable, 409 already
-// loaded or queued, 400 unknown zone or named twice) shows the server's
-// sentence in the dialog.
-func TestUINextZonesLoad(t *testing.T) {
-	fleet := znFleet()
-	st := znStatus(fleet)
-	for _, n := range st["view"].(map[string]any)["nodes"].([]any) {
-		if n.(map[string]any)["hostname"] == "node-e" {
-			n.(map[string]any)["auto"] = false // no_auto_nodes: named only
-		}
-	}
-	base := znFetch(fleet, true)
-	base["/api/profiles"] = map[string]any{"profiles": []any{
-		map[string]any{"id": "alpha", "model": "alpha-27b", "ctx": 32768},
-		map[string]any{"id": "gamma", "model": "gamma-4b", "ctx": 8192},
-		map[string]any{"id": "bench-gamma-2048", "model": "gamma-4b", "ctx": 2048, "generated": true},
-	}}
-	with := func(extra map[string]any) map[string]any {
-		f := map[string]any{}
-		for k, v := range base {
-			f[k] = v
-		}
-		for k, v := range extra {
-			f[k] = v
-		}
-		return f
-	}
-	start := map[string]any{"model": "gamma", "action": "start", "placement": []any{map[string]any{"id": znMac(4), "budget_mib": 13100}},
-		"need_mib": 3900, "fit_need_mib": 4095, "tight_fit": true, "warning": "", "reason": ""}
-	reject := map[string]any{"model": "gamma", "action": "reject", "placement": []any{}, "need_mib": 3900, "required_mib": 4300,
-		"reason": "gamma cannot be loaded on the chosen zones: node-g is paused"}
-	err409 := func(reason, msg string) map[string]any {
-		return map[string]any{"$status": 409, "$body": map[string]any{"error": map[string]any{"code": 409, "message": msg, "reason": reason, "type": "invalid_request_error"}}}
-	}
-	typed := func(sel, v string) map[string]any { return map[string]any{"type": sel, "value": v} }
-	pick := []any{typed("select[data-zp=profile]", "gamma"), "button[data-zp=load]"}
-	then := func(more ...any) []any { return append(append([]any{}, pick...), more...) }
-	wide := 1600
-
-	uiExec(t, znSpec(with(map[string]any{"POST /api/plan": start, "POST /api/load": map[string]any{"msg": "loading", "model": "gamma", "nodes": []any{"node-d"}}}),
-		map[string]any{"name": "load: the profiles", "route": "#/zones/node-d", "status": st, "width": wide,
-			"pageHas": []string{"select[data-zp=profile] option[value=gamma]", "select[data-zp=profile] optgroup option[value=bench-gamma-2048]"}},
-		map[string]any{"name": "load: the plan first", "route": "#/zones/node-d", "status": st, "width": wide, "click": then(),
-			"page":         []string{"Load gamma on chosen zones", "Zones", "node-d", "Named only", "Starts now", "Tight fit", "Needs 4.0 GB", "usable on the chosen zones 12.8 GB", "Comment (required)"},
-			"pageHas":      []string{"input[data-pick=node-d][checked]", "[data-pick-row=node-e] .b", "[data-verdict=start]", "[data-memory]"},
-			"fetchedQuery": []string{`^POST /api/plan \{"model":"gamma","nodes":\["node-d"\]\}$`}, "notFetched": []string{`^POST /api/load`}},
-		map[string]any{"name": "load: then the load, same body", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click":        then(typed("textarea[data-field=comment]", "try it here"), "button[data-go]"),
-			"fetchedQuery": []string{`^POST /api/plan \{"model":"gamma","nodes":\["node-d"\]\}$`, `^POST /api/load \{"model":"gamma","nodes":\["node-d"\]\}$`}},
-		map[string]any{"name": "load: a second zone asks again", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click":        then("input[data-pick=node-e]"),
-			"fetchedQuery": []string{`^POST /api/plan \{"model":"gamma","nodes":\["node-d","node-e"\]\}$`}},
-		map[string]any{"name": "load: a comment is required", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click": then("button[data-go]"), "page": []string{"A comment is required."}, "notFetched": []string{`^POST /api/load`}},
-	))
-	uiExec(t, znSpec(with(map[string]any{"POST /api/plan": reject}),
-		map[string]any{"name": "load: the plan refuses", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click":   then(typed("textarea[data-field=comment]", "x"), "button[data-go]"),
-			"page":    []string{"Refused", "gamma cannot be loaded on the chosen zones: node-g is paused", "it would need 4.2 GB with the margins"},
-			"pageHas": []string{"[data-verdict=reject]", "button[data-go][disabled]"}, "notFetched": []string{`^POST /api/load`}},
-	))
-	uiExec(t, znSpec(with(map[string]any{"POST /api/plan": start, "POST /api/load": err409("chosen zone unusable", "gamma cannot be loaded on the chosen zones: node-d is paused")}),
-		map[string]any{"name": "load: 409 chosen zone unusable", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click": then(typed("textarea[data-field=comment]", "x"), "button[data-go]"),
-			"page":  []string{"gamma cannot be loaded on the chosen zones: node-d is paused"}, "pageHas": []string{"div.dlg"}},
-	))
-	uiExec(t, znSpec(with(map[string]any{"POST /api/plan": start, "POST /api/load": err409("already loaded or queued", "gamma is ready: unload it (or let the queued load start) before loading it on chosen nodes")}),
-		map[string]any{"name": "load: 409 already loaded or queued", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click": then(typed("textarea[data-field=comment]", "x"), "button[data-go]"),
-			"page":  []string{"gamma is ready: unload it (or let the queued load start) before loading it on chosen nodes"}},
-	))
-	bad := map[string]any{"$status": 400, "$body": map[string]any{"error": map[string]any{"code": 400, "message": `"node-d" is named twice`, "type": "invalid_request_error"}}}
-	uiExec(t, znSpec(with(map[string]any{"POST /api/plan": bad}),
-		map[string]any{"name": "load: 400 from the plan", "route": "#/zones/node-d", "status": st, "width": wide,
-			"click": then(), "page": []string{"The plan was refused:", `"node-d" is named twice`}, "pageHas": []string{"button[data-go][disabled]"}},
 	))
 }
 

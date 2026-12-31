@@ -22,6 +22,13 @@ var Split string
 //go:embed group-split.star
 var GroupSplit string
 
+// Template is template.json: the profile bodies around Single ("one_node")
+// and GroupSplit ("group"), with <...> where a value is needed. twin profile
+// new fills them.
+//
+//go:embed template.json
+var Template string
+
 // Figures is figures.star: it measures the memory figures of a profile that
 // runs one of the scripts above and never loads a model (package figures).
 //

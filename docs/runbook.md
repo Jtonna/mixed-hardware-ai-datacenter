@@ -190,37 +190,16 @@ curl -s -X POST $H/api/zone-actions/pause -d '{"nodes":["02:00:00:00:00:01","02:
 
 `drain` is "wait for the runs, then unload": every model on the zones admits nothing new and unloads once its runs finish; nothing is cut. Its plan has `runs_wait` and `eta_s` (per model and the longest), from the profile's average run length (absent until a run of it has finished since Potluck started). A request arriving meanwhile queues and loads the model again once it has stopped (pause the zones first to have it placed elsewhere). The plan (and the drain answer) also says `next_load`: "The next load may start on another zone." The load that serves the requests queued meanwhile is placed afresh once the model has stopped: the drained zone may still be releasing its memory then, so another free zone can take it (seen on hardware). One model: `POST /api/models/drain/<model>` (answer `eta_s`, `next_load`), taken back with `POST /api/models/undrain/<model>`; the status shows `drain: true` and `drain_eta_s` while it drains; an instance not drained on request shows neither (its status is as before). A loading model is refused (409; force unload cancels a load). Audited as `unload` with `drain: true`, per zone as `drain`. MCP: `drain_model`, `undrain_model`, `drain_zones`.
 
-### Load a model on chosen zones
+### Where a model loads
+
+The profile decides it: a script profile's script, from its options; a command profile runs on the scheduler's machine. `nodes`, `scope` and `ctx` in the body of a load or a plan are not used any more: they are ignored, and the log has one line with their names. `parallel`, `kv_quant`, `flash_attn`, `host` and `thinking` are refused with 400: the profile decides them. To try a model on another zone or with other settings, make a copy of the profile at stage test, change its options, plan it, load it, and delete it afterwards:
 
 ```sh
-curl -s -X POST $H/api/plan -d '{"model":"gemma","nodes":["node-02","node-03"]}'   # plan first: changes nothing
-curl -s -X POST $H/api/load -d '{"model":"gemma","nodes":["node-02","node-03"]}'
+curl -s -X POST $H/api/plan -d '{"model":"my-model-try"}'   # plan first: changes nothing
+curl -s -X POST $H/api/load -d '{"model":"my-model-try"}'
 ```
-
-`nodes` (ids or names the fleet view holds, in device order) places this one load as `force_nodes` would, without changing the profile: as `force_nodes`, the fit check is skipped and a load that can never fit there is refused. The instance shows `pinned_nodes` in `/api/status` (absent on any other instance) and is not reported stale for them; its next load follows the profile again. Refused with 409 (`already loaded or queued`) while the model is loaded, loading, stopping or queued: unload it first. Refused at once with 409 (`chosen zone unusable`) when a chosen zone is not in the fleet view, lost or offline, excluded, paused (also while an unpause is pending), set aside or outside the pool: a chosen-zones load never waits for such a zone, unlike a configured `force_nodes` profile. Audited as `load` with `nodes`. MCP: `plan_load` and `load_model` take `nodes`.
 
 `POST /api/unload` on a model that is not loaded but waits in the queue withdraws the loads a person queued with `POST /api/load` (the UI, MCP, a script; a benchmark run's loads are its own) and answers 200 `{"msg":"withdrawn","model":…,"withdrawn_queued_loads":N,"cancelled_queued_requests":0,"still_queued":M}`. Queued client requests stay and load the model unless `force` is given, which answers them 503 `unloaded` too. When only client requests or a benchmark run's loads wait and `force` is not given, the answer is 409 `queued`.
-
-### A run-scoped load (a production profile with a run's settings)
-
-```sh
-curl -s -X POST $H/api/plan -d '{"model":"gemma","scope":"run-41","nodes":["node-03"],"ctx":16384}'   # plan first: changes nothing
-curl -s -X POST $H/api/load -d '{"model":"gemma","scope":"run-41","nodes":["node-03"],"ctx":16384}'
-# -> 202 {"msg":"loading","model":"gemma@run-41","production":"gemma","scope":"run-41","nodes":["node-03"]}
-curl -s $H/v1/chat/completions -H 'X-Bench-Run: run-41' -d '{"model":"gemma@run-41","messages":[...]}'
-curl -s -X POST $H/api/unload -d '{"model":"gemma@run-41"}'
-```
-
-A body with `scope` (or any of `ctx`, `parallel`, `kv_quant`, `flash_attn`, `host`, `thinking`) loads the production profile (an id or an alias) under a name of its own, `<production id>@<scope>`, with those settings and, when `nodes` is given, on those zones as `force_nodes` would. The model file is always the production profile's, under the shared model path rule: a scoped body is read strictly, so a field this version does not know (a model file of its own, say) is refused 400, never ignored. A forced unload of a scoped instance answers its requests in flight 503 `unloaded` ("unloaded: gemma@run-41 was unloaded"), as for any instance; production's requests are not touched. A written need (`needs_mib`) belongs to the production shape: a scoped load that changes `ctx`, `parallel`, `kv_quant`, `flash_attn`, `host` or `thinking` does not take it and plans from the estimate or a measurement of its own shape (its plan's `needs_basis` ends "written need not used: shape differs from gemma"); at the production shape the written need applies. Settings not given are the production profile's; `thinking: false` adds `--reasoning-budget 0`, `thinking: true` removes it. The scope is 1 to 64 letters, digits, dots, dashes or underscores (a benchmark run id). The configuration is never written: the scoped profile is held in memory only and is not in `/api/profiles`.
-
-- **Beside production.** Its own name gives it its own instance, queue entry and back-off: production requests (`"model":"gemma"`) are never admitted to it, and requests for `gemma@run-41` never to production's instance. Both share memory like any two instances.
-- **Who.** The same route and permission as any load: `POST /api/load` (Load and unload models), `POST /api/plan` (Observe). Audited as `load` with `scope`, `production`, `nodes` and the settings given.
-- **How long.** While its queue entry or instance lives: a refused load, an unload, an idle unload (ttl) or a stop ends it, and the name then answers 404 `model_not_found`. A deleted production profile ends a queued one; a changed production profile does not change it (it is the run's copy, never reported stale).
-- **Fit on the zones it names.** A scoped load or plan with `nodes` is always checked against those zones, whatever `defaults.forced_fit_check` says: if its own shape's need does not fit them even empty, the plan answers `reject` and the load 503 `forced nodes do not fit`, both with the figures and the words "a scoped load is always fit-checked on the zones it names"; nothing is held. A production profile's `force_nodes` keep the setting as before.
-- **Again.** The same body again attaches to it (202). The same name with other settings is 409 `scoped name in use`. A plain `POST /api/load {"model":"gemma@run-41"}` attaches to a held one. Refusals 400 (`invalid scoped load`): a bad scope or setting, a command profile, `host: node` without `membership: agents`, a scoped name that is a configured id or alias; 409 `chosen zone unusable` as for chosen zones.
-- **Where it shows.** `/api/status` marks the instance with `production` and `scope`; the Models page lists it under its model's Loaded now as "Test run <scope>" and never counts it in production's state. A measurement it makes is its own shape's only: never a derivation source for another shape.
-- **What is recorded.** `/api/status`, `/running`, plans and load sessions name `gemma@run-41`. History events name the production id (`profile: gemma`) with `data.scope: "run-41"` (and `data.bench_run` when the load carried `X-Bench-Run`). Request log rows have `profile: gemma`, `requested: gemma@run-41`, the run's `ctx`, and `bench_run` from the header. Learned needs, peaks and overheads are keyed by shape as always: a run at the production shape adds to production's figures.
-- **An older image** answers a scoped name with 404 `model_not_found`, and ignores `scope` and the settings in a `/api/load` body: it loads the production profile itself (on `nodes`, if given). A caller tells the two apart by the answer and must check it: `jq -e --arg s "$SCOPE" '.scope == $s and .production != null and .model == (.production + "@" + $s)'` on the 202 body. If it fails, the scheduler loaded the production profile instead: unload it (`force`, it is still loading) unless it was loaded before the call, and stop with "this scheduler does not know run-scoped loads; nothing is left loaded". The bench runner's helper (`bench.HTTPAPI.LoadScoped`) does exactly this.
 
 ### A machine that is off across a restart
 
@@ -343,29 +322,17 @@ What an older image does with what a newer one wrote (images after 0.1.9):
 - **Benchmark tables a newer image migrated** (the bench `migrations` ledger ahead of this image, and nothing else): only the benchmarks are off. The scheduler starts as usual: profiles, plans, loads, requests, the UI, the configuration, model pins and trash all work. Every `/api/bench/...` route (the report pages and the MCP bench tools with them) answers `503` with "benchmarks are off: this database's benchmark tables are at version N, this version knows up to M; start a version that knows N or newer", the body also carrying `enabled: false` and `reason`. `GET /api/health` has a Benchmarks row (attention) saying the same, `GET /api/system` has `bench.enabled: false` and `bench.off_reason`, and the start logs one WARN. The bench tables are left exactly as they are: no migration, no backfill, no retention trim, no schedule check, no write. Start an image that knows the version to have benchmarks again.
 - **No database file yet** (a first start): it creates one and starts unconfigured, healthy.
 
+- **Profiles this version stores and does not run** (their kind is not script or command; `GET /api/profiles` gives the reason in their `plan`): an older image that has their kind runs them again, unchanged. The other way is the one to watch: a script profile that replaced such a profile exists only in revisions from its swap on. Going back to a configuration revision from before the swap puts the stored profile back in its place, and this version does not run it: the answer of the rollback names every such profile in a warning. Go back no further than the swap, or start the older image too.
+
 Images up to 0.1.9 instead start healthy with built-in defaults and no profiles in both cases. Check `/api/system` and the profile count after any rollback to one of them.
 
 ---
 
 ## G. Measure `needs_mib`
 
-The estimate from the model file is cautious, and several times too high for models with sliding-window attention (Gemma). Such a profile needs a measured `needs_mib`: the whole footprint (weights, KV cache, compute buffers), with no margin added. The scheduler warns at start about a sliding-window profile without one.
+**A model (a script profile)** has no `needs_mib`: its script states what each part needs. The engine package's own tool measures the figures and writes them into the profile's options, for the example package `twin figures <profile> --apply` ([how it works](../examples/engines/llama/README.md#measuring-a-profiles-figures-twin-figures)).
 
-1. Create a measuring profile with the same `model`, `ctx`, `parallel`, `kv_quant` and `flash_attn` as the profile you size, and `force_nodes` set to the nodes it will really run on (the compute buffer is per device). The commented `gemma-measure` template at the end of `seed-config.yaml` shows the fields.
-
-```sh
-curl -s -X POST $H/api/config/profiles -H 'X-Comment: measure gemma 32k' \
-  -d '{"id":"gemma-measure","model":"gemma-3-12b-it-Q4_K_M.gguf","ctx":32768,"kv_quant":"q8_0","flash_attn":true,"force_nodes":["node-1","laptop-1"]}'
-```
-
-2. Measure, from the repository checkout. The script loads the profile, waits for ready and prints the memory per device, the sum and a `needs_mib` line:
-
-```sh
-sh deploy/scripts/measure-needs.sh $H gemma-measure
-```
-
-3. Put the number in the real profile (`PUT /api/config/profiles/{id}`), unload, and delete the measuring profile.
-
+**A command profile** needs `needs_mib`: everything the program takes on the device, with no margin added. Set a cautious figure, load it, read what the program takes with the device's own tool, and write that figure with `PUT /api/config/profiles/{id}`.
 A successful load also teaches the scheduler the measured size (`learned_needs` in `/api/status`). It is kept across restarts by the shape of the load (kind, model file, context, slots, KV cache type, flash attention, extra arguments) and the number of devices it ran on, not by profile name: profiles of the same shape share it, and deleting, renaming or changing a profile removes nothing. Every device holds its own compute buffer, so a measurement on one node is not used as is for three. The need on k devices is never below a measured total on fewer devices plus the estimate's per-device cost for each extra device, nor below a measured total on more devices less that cost for each missing one; with nothing measured on k or fewer devices it is the total measured on the closest count above, as it was taken. Above the largest measured count the estimate still counts. This applies with every reservation setting off too: a placement on more devices than were measured can queue where it used to start, and a count with its own measurement uses it even when another count measured more. After a restart, a stored figure is not lowered by the first load until that load ends normally (an unload, ttl, eviction or shutdown).
 
 A measurement records the llama build it was made on. A stored measurement is trusted only when that build is both the scheduler's own `llama-server-rpc` build and the build the served release's `release.json` names (what the workers run). Otherwise it only ever raises the need, until a load measures it again. When either build cannot be read at start (a share that is slow right after a boot, a `release.json` briefly unreadable), nothing stored is trusted, and the start logs a warning saying which. Both are then read again in the background (after 5 s, doubling up to every 5 minutes) until they are known; the log line "llama builds known: stored memory needs of this build are trusted" says when trust was decided, and no restart is needed. `GET /api/needs` shows `host_build`, `release` and `served_build` ("" while not known), and for each row that is not trusted, `untrusted_reason`. Its `derivation_check` lists every pair of one model's measurements at two contexts with the error of predicting one from the other (`error_mib`, below 0 an underestimate); a profile is given a derived need in both directions ("derived from the measurement at ctx N") only when its model's pairs are all within `tolerance_mib`; otherwise only upward from a smaller context, with the estimate margin ("derived upward from …"), and never when an upward pair is an underestimate beyond the tolerance. Before any of that, a model with measurements of the same placement shape (device count included) at two or more contexts uses its own line ("own slope of this model on N devices: …") for a placement on N devices only, never carried to another count; a third row on the line within 128 MiB makes it count as measured. To see why a profile has no line: its rows on that count are fewer than two, one is off the line by more than 128 MiB, the line falls, or (a sliding-window model) its context lies between two rows with no third to confirm the line. To stop using a derived figure for one shape, load the profile once: its own measurement replaces it. Measurements made before builds were recorded (0.1.5 and earlier) carry only their release: at start they are stamped with the current build, and trusted, when their release's `release.json` in the programs folder names that same build (log line "stored memory needs stamped with the current llama build"); never by release name alone. Keep the previous release's `programs/<release>/release.json` in place at a rollout (the file alone is enough); without it those measurements count only above the estimate until each profile loads again.
@@ -466,14 +433,16 @@ curl -s -X PATCH $H/api/config/settings -d '{"ttl":null}'              # back to
 ### Add a model
 
 1. Copy the GGUF file into the model folder.
-2. Create the profile, after a dry run:
+2. Create the profile with the engine package's own tool, which knows the engine; the profile starts at stage test. For the example package ([Add a model](../examples/engines/llama/README.md#add-a-model)):
 
 ```sh
-curl -s -X POST "$H/api/config/profiles?dry_run=1" -d '{"id":"qwen3-4b","model":"Qwen3-4B-Q4_K_M.gguf","ctx":16384}'
-curl -s -X POST $H/api/config/profiles -d '{"id":"qwen3-4b","model":"Qwen3-4B-Q4_K_M.gguf","ctx":16384}'
+twin profile new my-model --build <engine build> --model <file>.gguf --ctx 16384 --host <node>           # a dry run
+twin profile new my-model --build <engine build> --model <file>.gguf --ctx 16384 --host <node> --apply
+twin figures my-model --apply                                # its memory figures; without them it does not load
+twin test my-model --file tests.jsonl --apply                # load, one request, unload
 ```
 
-3. It is usable at once. `curl -s -X POST $H/api/plan -d '{"model":"qwen3-4b"}'` shows where it would go.
+3. `curl -s -X POST $H/api/plan -d '{"model":"my-model"}'` shows where it goes. Then `curl -s -X POST $H/api/config/profiles/my-model/promote -d '{"comment":"tested"}'`.
 
 ### Delete a model file to the trash, and restore it
 

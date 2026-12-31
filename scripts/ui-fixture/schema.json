@@ -772,13 +772,13 @@
    "section": "identity",
    "type": "enum",
    "enum": [
-    "llama",
-    "command",
-    "script"
+    "script",
+    "command"
    ],
-   "default": "llama",
-   "description": "How the profile is started: llama (a llama-server the scheduler places on nodes), command (a fixed command on the local node) or script (a profile script decides which engine builds run where; the scheduler checks its memory needs and launches it through the agents).",
-   "restart_required": false
+   "default": null,
+   "description": "How the profile is started: script (a profile script decides which engine builds run where; the scheduler checks its memory needs and launches it through the agents) or command (a fixed command on the local node). It must be written: there is no default.",
+   "restart_required": false,
+   "required": true
   },
   {
    "key": "engine",

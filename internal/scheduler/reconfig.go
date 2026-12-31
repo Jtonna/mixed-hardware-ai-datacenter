@@ -97,8 +97,10 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 					in.waiters = removeWaiter(in.waiters, w)
 				}
 			}
-			err := errUnknown(name)
-			err.Message = fmt.Sprintf("profile %q was deleted by a configuration change", name)
+			err := errUnknown(nc, name)
+			if nc.Unsupported[name] == nil {
+				err.Message = fmt.Sprintf("profile %q was deleted by a configuration change", name)
+			}
 			c.failAll(ws, err)
 			continue
 		}

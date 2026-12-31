@@ -6,7 +6,6 @@
 //                     generated benchmark profiles (generated: true)
 //   profileSpecs()    GET /api/config profiles{} (the editor's source)
 //   testProfiles()    GET /api/profiles/test (the Test profiles page)
-//   standardSet(file, state)   GET and POST /api/models/{file}/standard-set (--stdset)
 //
 // The marking (profiles plan, section 5): two hand-written profiles pinned to
 // zones are marked production, one is left to the rule (test: forced
@@ -92,7 +91,7 @@ export function profileEntries() {
   if (entriesCache) return entriesCache;
   const out = [];
   for (const [id, short, ctx, force, need, action, x] of HAND) {
-    const e = { id, kind: 'llama', model: fileOf(short), ctx, parallel: x.parallel || 1, aliases: x.aliases || [], force_nodes: force, tensor_split: x.tensor_split || [],
+    const e = { id, kind: 'script', model: fileOf(short), ctx, parallel: x.parallel || 1, aliases: x.aliases || [], force_nodes: force, tensor_split: x.tensor_split || [],
       generated: false, needs_mib: need, needs_basis: action === 'reject' ? 'estimated, +5% margin; the estimate is ' + need + ' MiB' : 'measured, needs_mib', needs_measured: action !== 'reject',
       plan: planOf(action, need, force), host: force.length > 1 ? 'node' : 'server' };
     if (x.description) e.description = x.description;
@@ -111,7 +110,7 @@ export function profileEntries() {
         const force = ZONES.filter(z => z.budget > 0).slice(0, Math.min(k, 6)).map(z => z.name);
         const need = Math.round(m.size * 1024 * 1.1 + c / 16);
         const action = need > 30000 ? 'reject' : k % 4 === 0 ? 'queue' : 'start';
-        out.push(marks({ id, kind: 'llama', model: m.file, ctx: c, parallel: 1, aliases: [], force_nodes: force, tensor_split: [], generated: true,
+        out.push(marks({ id, kind: 'script', model: m.file, ctx: c, parallel: 1, aliases: [], force_nodes: force, tensor_split: [], generated: true,
           needs_mib: need, needs_basis: 'estimated, +5% margin; the estimate is ' + need + ' MiB', needs_measured: false, plan: planOf(action, need, force), host: 'server' }, {}));
         i++;
       }
@@ -124,7 +123,7 @@ export function profileEntries() {
 export function profileSpecs() {
   const out = {};
   for (const e of profileEntries()) {
-    const s = { model: e.model, ctx: e.ctx };
+    const s = { kind: 'script', script: 'def plan(req, fleet):\n    return {}\n', options: { model: e.model, ctx: e.ctx } };
     if (e.parallel > 1) s.parallel = e.parallel;
     if (e.force_nodes.length) s.force_nodes = e.force_nodes;
     if (e.tensor_split.length) s.tensor_split = e.tensor_split;
@@ -223,92 +222,4 @@ export function testProfiles(now = Date.now()) {
     i++;
   }
   return { profiles: rows, count: rows.length, production_count: production, models, reasons, history: true };
-}
-
-// standardSet(file, state, short) -> GET /api/models/{file}/standard-set
-// (internal/api/standardset.go) for any file, ?short= as short. The name is
-// the file's production family (its base, gemma-4-27b for the gemma file)
-// unless short names another; "qwen3-14b" (another file's profile) and
-// "TEST - x" are refused. The rows show each state of ruling C:
-//   16k   fits, derived (fits-derived)        ticked
-//   32k   the default; the family has its id at 8k: exists, not written
-//   64k   fits by the estimate only            ticked; now it would unload
-//   128k  fits, measured, every zone (max_pool) ticked
-//   256k  the trained context; by the estimate it does not fit: not ticked
-//         but may be; a figure of another shape named beside it
-// state: ready (the default), nothing (every row exists), error (the read
-// fails), refused (the write fails).
-const STD_TAKEN = { 'qwen3-14b': 'the name qwen3-14b is taken: the profile qwen3-14b is of another file (qwen3-14b-Q5_K_M.gguf)' };
-export function standardSet(file, state, short) {
-  const long = state === 'long'; // as long as live's gemma-4-12b (v85 copy): every row carries four notes
-  if (long) state = 'ready';
-  if (state === 'error') return { status: 503, body: { error: { message: 'the scheduler is shutting down', type: 'server_error', code: 'shutting_down' } } };
-  const bad = m => ({ status: 400, body: { error: { message: m, type: 'invalid_request_error' } } });
-  if (short && STD_TAKEN[short]) return bad(STD_TAKEN[short]);
-  if (short && /^test - /i.test(short)) return bad('the name must not start with "TEST - ": a test profile is shown with it already');
-  if (short && /[@:\s/]/.test(short)) return bad('the name must be one word: no spaces, ":", "@" or "/"');
-  const fam = file.replace(/\.gguf$/i, '').replace(/-?(it-)?Q\d_K(_M)?|-?Q\d_\d$/i, '').toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-|-$/g, '');
-  const name = short || fam;
-  const all = state === 'nothing';
-  const est = ctx => 9000 + ctx / 16;
-  const row = (ctx, id, x) => Object.assign({ id, ctx, state: 'fits-derived', zones_need_count: 1, zones_need_mib: est(ctx), zones_need_source: 'derived', kept: true, selected: !all, tickable: !all, action: 'start', reason: '', zones: ['ps5-05'], zones_may_use: 4, zones_may_use_by_max_pool: true,
-    need_mib: est(ctx), fit_need_mib: est(ctx), need_source: 'derived', need_basis: 'derived from the measurement at ctx 32768', uses_every_zone: false, host: 'server', host_memory_mib: 4096, host_memory_counted: false,
-    host_memory_note: "restore points and prompt cache on the scheduler's machine: up to 4,096 MiB, not counted in what it needs (restore points 0 MiB, prompt cache 4,096 MiB)",
-    exists: all, default: false }, all ? { exists_as: id, exists_note: 'exists, kept as it is', exists_carries: [] } : {}, x);
-  const estRow = ctx => ({ need_source: 'estimate', need_mib: est(ctx), fit_need_mib: Math.ceil(est(ctx) * 1.05), need_basis: 'estimated, +5% margin; the estimate is ' + est(ctx) + ' MiB',
-    need_note: 'the fit uses ' + Math.ceil(est(ctx) * 1.05).toLocaleString('en-US') + ' MiB: the estimate with its 5% margin',
-    shape_note: 'the existing ' + fam + ' (8k) runs at 15,900 MiB (written by hand) with KV q8_0, flash attention; this row would use the default KV type (f16), no flash attention, so that figure is not its own' });
-  const famHas = !short || short === fam;
-  const rows = [
-    row(16384, name + ':16k'),
-    row(32768, name, famHas && !all ? { default: true, exists: true, selected: false, tickable: false, exists_as: fam, state: 'fits', need_source: 'measured for this shape', zones_need_source: 'measured for this shape', need_basis: 'measured this run',
-      exists_note: fam + ' exists at 8k, kept as it is; the standard default would be 32k', exists_carries: ['KV type q8_0', 'flash attention', 'thinking off (the chat-template argument)', 'a hand-written need of 15,900 MiB', 'aliases (gemma-27b)'] }
-      : { default: true, state: 'fits', need_source: 'measured for this shape', zones_need_source: 'measured for this shape', need_basis: 'measured this run' }),
-    row(65536, name + ':64k', Object.assign({ state: 'fits-by-estimate', zones: ['ps5-03', 'ps5-04'], action: 'evict', now_note: 'fits only when other models are unloaded: now it would first unload gemma-4-12b' }, estRow(65536))),
-    row(131072, name + ':128k', { zones: ['ps5-01', 'ps5-02', 'ps5-03', 'ps5-04'], uses_every_zone: true, state: 'fits', need_source: 'measured for this shape', zones_need_source: 'measured for this shape', zones_need_count: 4, need_basis: 'measured this run',
-      every_zone_note: 'this context fits only by using every zone it may use (4: the setting max_pool): nothing else can be placed beside it', host_memory_mib: 10240,
-      host_memory_note: "restore points and prompt cache on the scheduler's machine: up to 10,240 MiB, not counted in what it needs (restore points 6,144 MiB, prompt cache 4,096 MiB)" }),
-    // 256k = the trained context (not above it); only the estimate, and by it it does not fit
-    row(262144, name + ':256k', Object.assign(estRow(262144), { state: 'estimate-does-not-fit', kept: false, selected: false, tickable: !all, action: 'reject', zones: [], host_memory_note: '',
-      zones_need_count: 4, zones_need_mib: 30120, zones_need_source: 'estimate',
-      zones_need_note: "/api/plan shows 25,384 MiB, the need on the count of devices its figure rests on (estimated, +5% margin); with nothing loaded it may use at most 4 zones (the setting max_pool), and on 4 its need is 30,120 MiB (the file estimate): the figure the fit was decided on; the plan's message quotes this one",
-      reason: 'not measured: by the file estimate it does not fit even with nothing loaded (30,120 MiB on 4 zones); the plan says: placer: need 30120 MiB (requires 31626 MiB) exceeds cluster capacity 26000 MiB' })),
-  ];
-  if (long) {
-    const shape = 'the existing ' + fam + ':48k (48k) runs at 8,210 MiB (written by hand) with KV q8_0, flash attention, extra arguments --chat-template-kwargs {"enable_thinking":false}; this row would use the default KV type (f16), no flash attention, no extra arguments, so that figure is not its own';
-    const host = "restore points and prompt cache on the scheduler's machine: up to 12,288 MiB, not counted in what it needs (restore points 10,240 MiB, prompt cache 2,048 MiB)";
-    rows.forEach((r, i) => {
-      Object.assign(r, estRow(r.ctx), { state: 'fits-by-estimate', shape_note: shape, host_memory_note: host });
-      if (i === 0) return; // 16k: the one row left to write
-      Object.assign(r, { exists: true, selected: false, tickable: false, exists_as: r.id,
-        exists_note: r.default ? r.id + ' exists at 8k, kept as it is; the standard default would be 32k (the family has 32k as ' + fam + '-thinking)' : 'exists, kept as it is',
-        exists_carries: ['KV type q8_0', 'flash attention', 'thinking off (the chat-template argument)', 'a hand-written need of 7,850 MiB', 'aliases (' + fam + '-1pool-8k, ' + fam + '-2pool-8k)'] });
-      if (i >= 2) Object.assign(r, { state: 'estimate-does-not-fit', kept: false, action: 'reject',
-        reason: 'not measured: by the file estimate it does not fit even with nothing loaded; the plan says: placer: need 48776 MiB (requires 53263 MiB) exceeds cluster capacity 52268 MiB; short by 995 MiB even without the margin; nodes in no_auto_nodes (used only by profiles that force them) and not counted: laptop-1' });
-    });
-  }
-  const toWrite = rows.filter(r => r.selected).map(r => r.id);
-  return { status: 200, body: { file, short: name, short_source: short ? 'asked' : 'family', family: fam, family_ids: [fam, fam + '-thinking', fam + ':48k'], trained_ctx: 262144, trained_ctx_known: true,
-    note: 'trained at 262,144 tokens: every standard context is at or below it', default_id: name, default_ctx: 32768, max_pool: 4, rows, to_write: toWrite } };
-}
-
-// standardWrite(file, state, body) -> POST /api/models/{file}/standard-set
-// {comment, short, ids}: the comment is required always; ids default to the
-// read's selection, and each must be a row that may be ticked.
-export function standardWrite(file, state, body) {
-  const bad = m => ({ status: 400, body: { error: { message: m, type: 'invalid_request_error' } } });
-  if (!body || !String(body.comment || '').trim()) return bad('a comment is required (body {"comment": "..."} or the X-Comment header)');
-  if (state === 'refused') return { status: 409, body: { error: { message: 'configuration changed since revision 412 (now 413): read it again', type: 'invalid_request_error', code: 'stale' } } };
-  const r0 = standardSet(file, state, body.short || '');
-  if (r0.status !== 200) return r0;
-  const set = r0.body;
-  const ids = Array.isArray(body.ids) ? body.ids : set.to_write;
-  for (const id of ids) {
-    const r = set.rows.find(x => x.id === id);
-    if (!r) return bad(id + " is not one of this call's rows (" + set.rows.map(x => x.id).join(', ') + ')');
-    if (!r.tickable) return bad(id + ' cannot be written: ' + (r.exists ? r.exists_note : r.reason));
-  }
-  const written = set.rows.filter(r => ids.includes(r.id)).map(r => r.id);
-  const skipped = set.rows.filter(r => !ids.includes(r.id)).map(r => ({ id: r.id, reason: r.exists ? r.exists_note : r.tickable ? 'not chosen' : 'not kept: ' + r.reason }));
-  return { status: 200, body: { revision: 413, changed: written.length > 0, file, short: set.short, written, skipped, rows: set.rows, diff: [], warnings: [], audit_entry_ids: [] } };
 }

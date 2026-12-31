@@ -21,7 +21,7 @@ const (
 func (s *Scheduler) Project(ctx context.Context, model string) (string, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return "", errUnknown(model)
+		return "", s.unknown(model)
 	}
 	return ask(s, ctx, func(c *schedCore) string { return c.projectNow(p.Name) })
 }

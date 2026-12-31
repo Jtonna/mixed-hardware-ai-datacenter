@@ -45,7 +45,7 @@ const ctxText = v => (v % 1024 === 0 ? `${ctxShort(v)} (${num(v)})` : num(v));
 const stageOf = sp => (sp.generated || list(sp.force_nodes).length ? 'test' : 'production');
 const STAGE = { test: 'Test', production: 'Production' };
 export const SETTINGS = {
-  kind: { label: 'Kind', show: v => (v === 'command' ? 'A program (command)' : 'A model file (llama-server)'), def: () => 'A model file (llama-server)', dv: () => 'llama' },
+  kind: { label: 'Kind', show: v => ({ command: 'A program (command)', script: 'A script' }[v] || String(v)) },
   model: { label: 'Model file', mono: true },
   ctx: { label: 'Context size', show: ctxText, mono: true },
   ctx_above_trained: { label: 'Context above the trained size', show: v => (v ? 'allowed' : 'not allowed'), def: () => 'not allowed', dv: () => false },

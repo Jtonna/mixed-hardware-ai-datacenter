@@ -600,7 +600,7 @@ func (s *Server) handleV1(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		e := &scheduler.Error{Status: http.StatusNotFound, Reason: scheduler.ReasonUnknownModel,
-			Message: fmt.Sprintf("model %q not found", ex.Model)}
+			Message: s.conf().NotFoundText(ex.Model)}
 		s.trackRequest(r, r.URL.Path, usage.KindV1, ex.Model, nil, benchRun, ex.User).Ended(refusedEnd(e))
 		writeSchedError(w, e)
 		return
@@ -933,7 +933,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	p, alias, ok := s.resolveModel(model)
 	if !ok {
 		writeSchedError(w, &scheduler.Error{Status: http.StatusNotFound, Reason: scheduler.ReasonUnknownModel,
-			Message: fmt.Sprintf("model %q not found", model)})
+			Message: s.conf().NotFoundText(model)})
 		return
 	}
 	if alias {
@@ -1046,9 +1046,87 @@ func (m modelRequest) scopedAudit() map[string]any {
 	return out
 }
 
+// placementFields and behaviourFields are the fields of a load or a plan
+// that were for this one load. No profile this version runs takes them. One
+// that says where to load is ignored; one that says how the model behaves is
+// refused, since a client that asks for it would be misled by the profile's
+// own.
+var (
+	placementFields = []string{"nodes", "scope", "ctx"}
+	behaviourFields = []string{"parallel", "kv_quant", "flash_attn", "host", "thinking"}
+)
+
+// takeFields deletes the named fields from body, as encoding/json matches
+// names, and returns those that were there; one that is null counts as not
+// there.
+func takeFields(body map[string]json.RawMessage, names []string) (had []string) {
+	for _, name := range names {
+		found := false
+		for k, v := range body {
+			if strings.EqualFold(k, name) {
+				delete(body, k)
+				found = found || string(v) != "null"
+			}
+		}
+		if found {
+			had = append(had, name)
+		}
+	}
+	return had
+}
+
+// loadFields applies the rule above to the body of a load or a plan,
+// whatever the values are. The log names the ignored fields, never a value.
+// A model that is not there, or not run, is left to the caller to refuse. A
+// built-in profile, which only tests run now, keeps every field.
+func (s *Server) loadFields(r *http.Request, b []byte) ([]byte, *scheduler.Error) {
+	var to struct {
+		Model string `json:"model"`
+	}
+	var body map[string]json.RawMessage
+	if json.Unmarshal(b, &to) != nil || json.Unmarshal(b, &body) != nil {
+		return b, nil // the caller refuses it
+	}
+	p, _, ok := s.resolveModel(to.Model)
+	if ok && p.Kind == core.KindLlama {
+		return b, nil
+	}
+	if refused := takeFields(body, behaviourFields); ok && len(refused) > 0 {
+		return nil, &scheduler.Error{Status: http.StatusBadRequest, Reason: scheduler.ReasonBadScopedLoad,
+			Message: fmt.Sprintf("%s cannot be set for one load of profile %s: the profile's %s decides it", strings.Join(refused, ", "), p.Name, p.Kind)}
+	}
+	if ignored := takeFields(body, placementFields); len(ignored) > 0 {
+		s.log.Info("fields of a request are not used any more and were ignored: the profile decides", "path", r.URL.Path, "fields", strings.Join(ignored, " "))
+	}
+	out, err := json.Marshal(body)
+	if err != nil {
+		return b, nil
+	}
+	return out, nil
+}
+
 func readModelRequest(w http.ResponseWriter, r *http.Request) (modelRequest, bool) {
-	var req modelRequest
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	return parseModelRequest(w, b, err)
+}
+
+// readLoadRequest is readModelRequest for a load or a plan (loadFields).
+func (s *Server) readLoadRequest(w http.ResponseWriter, r *http.Request) (modelRequest, bool) {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err == nil {
+		var refused *scheduler.Error
+		if b, refused = s.loadFields(r, b); refused != nil {
+			s.writeErr(w, refused)
+			return modelRequest{}, false
+		}
+	}
+	return parseModelRequest(w, b, err)
+}
+
+// parseModelRequest parses the body b, or refuses it (err: it could not be
+// read).
+func parseModelRequest(w http.ResponseWriter, b []byte, err error) (modelRequest, bool) {
+	var req modelRequest
 	if err == nil {
 		err = json.Unmarshal(b, &req)
 	}
@@ -1097,7 +1175,7 @@ func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
-	req, ok := readModelRequest(w, r)
+	req, ok := s.readLoadRequest(w, r)
 	if !ok {
 		return
 	}
@@ -1159,7 +1237,7 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	if s.shuttingDown(w) {
 		return
 	}
-	req, ok := readModelRequest(w, r)
+	req, ok := s.readLoadRequest(w, r)
 	if !ok {
 		return
 	}

@@ -115,7 +115,7 @@ func scopedProfile(cfg *config.Config, p *core.Profile, r ScopedLoad) (*core.Pro
 		return nil, badScoped("scope must be 1 to %d letters, digits, dots, dashes or underscores, got %q", MaxScope, r.Scope)
 	}
 	if p.Kind != core.KindLlama {
-		return nil, badScoped("%s is a command profile: a scoped load is for llama profiles", p.Name)
+		return nil, badScoped("%s is a %s profile: a load cannot change its settings", p.Name, p.Kind)
 	}
 	if err := modelpath.Check(p.Model); err != nil { // the shared rule, as for any profile
 		return nil, badScoped("%s: model %s", p.Name, err)
@@ -365,7 +365,7 @@ func (s *Scheduler) buildScoped(r ScopedLoad) (*core.Profile, error) {
 	cfg := s.Config()
 	p, _, ok := cfg.Resolve(r.Model)
 	if !ok {
-		return nil, errUnknown(r.Model)
+		return nil, s.unknown(r.Model)
 	}
 	sp, err := scopedProfile(cfg, p, r)
 	if err != nil {

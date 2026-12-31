@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -161,6 +164,39 @@ var ErrNotFound = errors.New("not found")
 // Latest returns the newest revision; revision 0 with an empty document when there is none.
 func (s *Store) Latest(ctx context.Context) (*Revision, error) {
 	return s.revision(ctx, 0)
+}
+
+// ReadLatest is Latest of the scheduler database at path, which is opened
+// read-only and not migrated; nil when there is no file or it holds no
+// configuration. It leaves no file beside the database: without a -wal file
+// nothing has it open (a scheduler keeps one while it runs), and it is read
+// as immutable, or SQLite would make a -wal and a -shm that stay.
+func ReadLatest(ctx context.Context, path string) (*Revision, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	mode := "?mode=ro&_pragma=busy_timeout(5000)"
+	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		mode += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+mode)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'config_revisions'`).Scan(&n); err != nil || n == 0 {
+		return nil, err
+	}
+	return (&Store{db: readOnlyDB{db}}).Latest(ctx)
+}
+
+// readOnlyDB is a DB nothing is written to.
+type readOnlyDB struct{ db *sql.DB }
+
+func (r readOnlyDB) DB() *sql.DB { return r.db }
+func (r readOnlyDB) Write(func(*sql.Tx) error) error {
+	return errors.New("the database is open read-only")
 }
 
 // Get returns revision n (0 means the latest).

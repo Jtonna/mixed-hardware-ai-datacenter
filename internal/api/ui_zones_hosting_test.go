@@ -37,8 +37,7 @@ func znHostingStatus() map[string]any {
 
 // The scheduler's machine and a console that host a model read "Hosting",
 // with the models and the host memory they take, on the Zones page, its
-// zone panel, the Overview's zones list and the Placement preview's zone
-// picker; a zone that neither works nor hosts (node-h, excluded) still
+// zone panel and the Overview's zones list; a zone that neither works nor hosts (node-h, excluded) still
 // reads "Switched off".
 func TestUINextZonesHosting(t *testing.T) {
 	st := znHostingStatus()
@@ -60,7 +59,5 @@ func TestUINextZonesHosting(t *testing.T) {
 				"div.zr[data-zone='sched-host'] [data-hosting]": "qwen3.6-35b, qwen4-35b · 12.1 GB in RAM · not a worker (exclude_nodes)",
 			},
 			"expect": []string{"Hosting"}},
-		map[string]any{"name": "placement: the zone picker says it hosts", "route": "#/placement?only=1", "status": st, "width": 1536,
-			"expect": []string{"Only these"}, "pageHas": []string{"label.plc-zone span.b-line[title^=Hosts]"}},
 	))
 }

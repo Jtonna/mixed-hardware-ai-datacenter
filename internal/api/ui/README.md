@@ -75,9 +75,9 @@ next/views/overview.js Overview, the home page (Main board): Tokens, Requests (t
 next/views/requests.js Requests (#/requests): the paged request list behind "All N" (Q3; no mockup yet)
 next/views/report.js   24-hour report behind "View 24-hour report" (no mockup yet)
 next/views/zones.js    Zones: one row per machine (zone); selection with Stop accepting models /
-                       Accept models again; the group and zone panels; Load a model on chosen zones,
+                       Accept models again; the group and zone panels; Load a model,
                        Unload (wait for the requests, or force), Force unload, through modelactions.js
-next/core/modelactions.js  the model actions: plan, load on chosen zones, drain, undrain, unload
+next/core/modelactions.js  the model actions: plan, load, drain, undrain, unload
 next/views/models.js   Models: loaded instances, every model file with size and disk total, the
                        model panel (?model=<key>); #/models/<key> is still views/models/detail.js
 next/views/models/trash.js  the models trash (v65): the list's "Deleted models" row, #/models/deleted
@@ -90,10 +90,11 @@ next/views/settings-bench.js Benchmarks extras: what the retention days would tr
                        /api/bench/removals/preview, once per value of the days, never for 0), the log of trimmed runs
                        (GET /api/bench/removals), and Not startable chosen by name (GET /api/bench/groups and
                        /benchmarks); this module writes nothing, the page's save flow does.
-next/views/placement.js Placement preview: the Ask panel (profile, any zone or only these zones) and the
+next/views/placement.js Placement preview: the Ask panel (the profile) and the
                        result card; POST /api/plan only (a dry run)
 next/views/profiles.js Profiles: one row per profile, generated ones hidden until asked for, the side
-                       panel; the editor (#/profiles/<id>, new, new?from=)
+                       panel; the editor (#/profiles/<id>, new, new?from=); a profile of a kind this
+                       version does not run (ui.js isKept) is read only, with Export and Delete
 next/views/profiles/script.js  the editor of a script profile on the same addresses (a new one: new?kind=script):
                        the text box with line numbers, options, engine builds, Check, earlier versions;
                        its pure parts (the skeleton, lines, option types) in next/core/scriptedit.js
@@ -136,8 +137,8 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
    withdrew the earlier "no load or unload control" rule (DECISIONS, 24 Nov
    05:29: "yes as the mockups show is fine. no setting to turn it off without
    a release"). The Zones pages load and unload models as the mockups draw
-   it: Load a model on chosen zones (the plan first, `POST /api/plan
-   {model, nodes}`, its verdict and memory line, then `POST /api/load` with
+   it: Load a model (the plan first, `POST /api/plan
+   {model}`, its verdict and memory line, then `POST /api/load` with
    the same body), Unload by waiting for the requests (`POST
    /api/models/drain/<model>`, taken back with `/api/models/undrain/<model>`)
    or at once, and Force unload. Each goes through `next/core/modelactions.js`

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
@@ -65,9 +66,12 @@ func (e *Error) Error() string {
 // while it waited (nginx's 499). It is never sent: the client is gone.
 const StatusClientClosed = 499
 
-func errUnknown(model string) *Error {
-	return &Error{Status: http.StatusNotFound, Reason: ReasonUnknownModel, Message: fmt.Sprintf("model %q not found", model)}
+func errUnknown(cfg *config.Config, model string) *Error {
+	return &Error{Status: http.StatusNotFound, Reason: ReasonUnknownModel, Message: cfg.NotFoundText(model)}
 }
+
+// unknown is the 404 for a name no profile runs under.
+func (s *Scheduler) unknown(model string) *Error { return errUnknown(s.Config(), model) }
 
 func err503(r Reason, msg string, retry time.Duration) *Error {
 	if retry < time.Second {

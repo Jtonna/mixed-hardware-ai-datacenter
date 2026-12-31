@@ -58,11 +58,11 @@ Later, after a load, compare it with what the model really took (check 7).
 
 ## 5. `--device` and `--tensor-split` behaviour on a pool of shared-memory workers
 
-Needs two shared-memory workers (or one and the Nvidia laptop) online. Use a forced profile
-(for example the `gemma-measure` template in `config.yaml`).
+Needs two shared-memory workers (or one and the Nvidia laptop) online. Use a profile that splits a
+model over the two with the shares 60 and 40 (here `split-check`).
 
 ```sh
-curl -s -H 'Content-Type: application/json' -d '{"model":"gemma-measure"}' http://127.0.0.1:3122/api/load
+curl -s -H 'Content-Type: application/json' -d '{"model":"split-check"}' http://127.0.0.1:3122/api/load
 curl -s http://127.0.0.1:3122/running
 docker logs potluck 2>&1 | grep -E 'RPC[0-9]+\[|CUDA0' | tail -20
 ```

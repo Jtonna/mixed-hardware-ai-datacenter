@@ -12,6 +12,7 @@ import "testing"
 func TestUINextProfiles(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--catalog"}, "/api/profiles", "/api/models", "/api/config", "/api/config/schema", "/api/status")
 	st := fetch["/api/status"]
+	withProgram(fetch)
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "profiles: the list, test profiles hidden", "route": "#/profiles", "status": st,
 			"expect": []string{"Profiles", "production", "test", "gemma-4-27b-long", "qwen3-32b-split", "Show test profiles too", "302", "10 profiles",
@@ -33,9 +34,13 @@ func TestUINextProfiles(t *testing.T) {
 			"page":    []string{"Placement", "Forced on 3 zones", "Tensor split", "Where it would go now", "Open in Placement preview", "Edit", "Duplicate", "Delete"},
 			"pageHas": []string{"aside.side a[data-act=edit]", "aside.side span.nodes"},
 			"has":     []string{"tr.sel[data-profile=qwen3-32b-split]"}},
-		map[string]any{"name": "profiles: the editor", "route": "#/profiles/gemma-4-12b", "status": st,
-			"expect": []string{"Edit profile", "gemma-4-12b", "Context size", "Placement", "Back to the list", "Save"}, "none": []string{"tr[data-profile=gemma-4-12b]"}},
-		map[string]any{"name": "profiles: a copy", "route": "#/profiles/new?from=gemma-4-12b", "status": st, "expect": []string{"New profile, copied from", "Name"}},
+		map[string]any{"name": "profiles: the editor", "route": "#/profiles/img-cmd", "status": st,
+			"expect": []string{"Edit profile", "img-cmd", "Command", "Memory need", "Back to the list", "Save"}, "absent": []string{"Context size", "Forced zones"}, "none": []string{"tr[data-profile=img-cmd]"}},
+		// the kind has no default: none is chosen, and a save asks for one
+		map[string]any{"name": "profiles: a new one has no kind", "route": "#/profiles/new", "status": st, "click": []string{"button[data-save]"},
+			"has":  []string{`select[id^=f-kind-] option[value=""][selected]`, "select[id^=f-kind-] option[value=script]", "select[id^=f-kind-] option[value=command]"},
+			"none": []string{"select[id^=f-kind-] option[value=llama]", "div.dlg"}, "expect": []string{"Choose a kind", "This is required."}, "absent": []string{"Context size", "Readiness path"}},
+		map[string]any{"name": "profiles: a copy", "route": "#/profiles/new?from=img-cmd", "status": st, "expect": []string{"New profile, copied from", "Name"}},
 		map[string]any{"name": "profiles: a profile that does not exist", "route": "#/profiles/nope", "status": st, "expect": []string{"There is no profile nope"}},
 	}})
 
@@ -44,13 +49,13 @@ func TestUINextProfiles(t *testing.T) {
 	for k, v := range fetch {
 		save[k] = v
 	}
-	save["PUT /api/config/profiles/gemma-4-12b"] = map[string]any{"changed": true, "revision": 413, "diff": []any{map[string]any{"path": "profiles.gemma-4-12b.ctx", "old": 65536, "new": 32768}}}
+	save["PUT /api/config/profiles/img-cmd"] = map[string]any{"changed": true, "revision": 413, "diff": []any{map[string]any{"path": "profiles.img-cmd.needs_mib", "old": 7000, "new": 8000}}}
 	save["GET /api/config/profiles/qwen3-32b"] = map[string]any{"revision": 412, "profile": map[string]any{"model": "qwen3-32b-Q4_K_M.gguf"}}
 	save["DELETE /api/config/profiles/qwen3-32b"] = map[string]any{"changed": true, "revision": 413, "diff": []any{map[string]any{"path": "profiles.qwen3-32b", "old": map[string]any{}}}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": save, "cases": []any{
-		map[string]any{"name": "profiles: save with a comment", "route": "#/profiles/gemma-4-12b", "status": st,
-			"click":        []any{"button[data-save]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "shorter context"}, "div.dlg-foot button.pri"},
-			"fetchedQuery": []string{`^PUT /api/config/profiles/gemma-4-12b\?dry_run=1 \{"profile":\{.*\}\}$`, `^PUT /api/config/profiles/gemma-4-12b \{"profile":\{.*\},"comment":"shorter context"\}$`},
+		map[string]any{"name": "profiles: save with a comment", "route": "#/profiles/img-cmd", "status": st,
+			"click":        []any{"button[data-save]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "more memory"}, "div.dlg-foot button.pri"},
+			"fetchedQuery": []string{`^PUT /api/config/profiles/img-cmd\?dry_run=1 \{"profile":\{.*\}\}$`, `^PUT /api/config/profiles/img-cmd \{"profile":\{.*\},"comment":"more memory"\}$`},
 			"noHeader":     []string{"X-Actor"}},
 	}})
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": save, "cases": []any{
@@ -58,5 +63,45 @@ func TestUINextProfiles(t *testing.T) {
 			"click":        []any{"button[data-act=delete]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "not used"}, "div.dlg-foot button.pri"},
 			"fetchedQuery": []string{`^DELETE /api/config/profiles/qwen3-32b\?dry_run=1`, `^DELETE /api/config/profiles/qwen3-32b$`},
 			"noHeader":     []string{"X-Actor"}},
+	}})
+}
+
+// withProgram adds img-cmd, a profile of kind command, to the configuration
+// a page reads.
+func withProgram(fetch map[string]any) {
+	fetch["/api/config"].(map[string]any)["profiles"].(map[string]any)["img-cmd"] = map[string]any{
+		"kind": "command", "cmd": "img-server --port ${PORT}", "needs_mib": 7000, "check_endpoint": "/v1/models"}
+}
+
+// A profile of a kind this version does not run is kept as stored: the
+// Profiles page says so and gives why, offers Export (the profile as it is
+// stored, in the shape of a configuration document) and Delete and nothing
+// else, and its editor and its copy do not open. No picker offers it.
+func TestUINextKeptProfileReadOnly(t *testing.T) {
+	fetch := fixtureAnswers(t, []string{"--catalog"}, "/api/profiles", "/api/models", "/api/config", "/api/config/schema", "/api/status")
+	st := fetch["/api/status"]
+	why := `profile "old:32k": kind: built-in llama profiles were removed; this version runs kind script and command. It is kept as stored: export or delete it.`
+	list := fetch["/api/profiles"].(map[string]any)
+	list["profiles"] = append(list["profiles"].([]any), map[string]any{"id": "old:32k", "kind": "", "model": "Qwen3-14B-Q4_K_M.gguf", "ctx": 32768, "aliases": []any{},
+		"force_nodes": []any{}, "generated": false, "stage": "production", "stage_set": true, "shown_name": "old:32k",
+		"plan": map[string]any{"action": "reject", "would_start": false, "nodes": []any{}, "reason": why, "instance": ""}})
+	spec := map[string]any{"model": "Qwen3-14B-Q4_K_M.gguf", "ctx": 32768}
+	fetch["/api/config"].(map[string]any)["profiles"].(map[string]any)["old:32k"] = spec
+	one := "/api/config/profiles/old%3A32k"
+	fetch["GET "+one] = map[string]any{"revision": 412, "id": "old:32k", "profile": spec}
+	fetch["DELETE "+one] = map[string]any{"changed": true, "revision": 413, "diff": []any{map[string]any{"path": "profiles.old:32k", "old": spec}}}
+	export := "data:application/json;charset=utf-8,%7B%0A%20%20%22profiles%22%3A%20%7B%0A%20%20%20%20%22old%3A32k%22%3A%20%7B"
+	acts := []string{"aside.side [data-act=edit]", "aside.side [data-act=copy]", "aside.side [data-act=promote]", "aside.side [data-act=demote]", "aside.side [data-act=compare]"}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "kept: the row", "route": "#/profiles?q=old", "status": st, "expect": []string{"old:32k", "No longer runs"}},
+		map[string]any{"name": "kept: the panel, Export and Delete only", "route": "#/profiles?profile=old:32k", "status": st,
+			"page":    []string{"Kept as stored", "No longer runs", "built-in llama profiles were removed", "export or delete it", "Export", "Delete"},
+			"pageHas": []string{"aside.side a[data-act=export][download='old_32k.json'][href^='" + export + "']", "aside.side button[data-act=delete]"}, "pageNone": acts},
+		map[string]any{"name": "kept: no editor", "route": "#/profiles/old:32k", "status": st, "expect": []string{"cannot be edited or copied"}, "none": []string{"button[data-save]"}},
+		map[string]any{"name": "kept: no copy", "route": "#/profiles/new?from=old:32k", "status": st, "expect": []string{"cannot be edited or copied"}, "none": []string{"button[data-save]"}},
+		map[string]any{"name": "kept: not in the Placement preview", "route": "#/placement?q=old", "status": st, "absent": []string{"old:32k"}},
+		map[string]any{"name": "kept: delete", "route": "#/profiles?profile=old:32k", "status": st,
+			"click":        []any{"button[data-act=delete]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "exported"}, "div.dlg-foot button.pri"},
+			"fetchedQuery": []string{`^DELETE ` + one + `\?dry_run=1`, `^DELETE ` + one + `$`}},
 	}})
 }

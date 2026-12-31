@@ -69,6 +69,9 @@ type Config struct {
 	// Recovery is the optional recovery-request feature (design 8.4b).
 	Recovery Recovery
 	Profiles map[string]*core.Profile
+	// Unsupported are the stored profiles of a kind this version does not
+	// run (unsupported.go): listed, exported and deletable, never used.
+	Unsupported map[string]*core.Profile
 	// EngineSettings are engine_settings: per engine, keys to scalars
 	// (string, bool, int64 or float64) that its profile scripts read with
 	// engine_settings(name). The core never interprets them
@@ -512,6 +515,10 @@ type Options struct {
 	// KeepCtx maps a profile to its model and ctx before the write being
 	// checked: a stored profile that keeps both still loads.
 	KeepCtx map[string]KeptCtx
+	// KeepUnsupported reports whether the write being checked may keep the
+	// profile although this version does not run its kind: true for one that
+	// is stored just so. Nil: none may.
+	KeepUnsupported func(id string, p *ProfileSpec) bool
 }
 
 // KeptCtx is a stored profile's model and ctx (Options.KeepCtx).

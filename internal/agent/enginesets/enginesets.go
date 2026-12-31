@@ -33,6 +33,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -407,6 +408,9 @@ func (s *Store) verifyHeld(engine, build, plat string) (Set, []agentproto.Engine
 		if !strings.EqualFold(sum, f.SHA256) || (f.Size > 0 && n != f.Size) {
 			return Set{}, nil, fmt.Errorf("%s does not verify", f.Path)
 		}
+		if err := checkMode(p, f); err != nil {
+			return Set{}, nil, err
+		}
 	}
 	return set, files, nil
 }
@@ -755,6 +759,26 @@ func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string,
 		return err
 	}
 	return os.Chmod(dst, mode)
+}
+
+// checkMode checks that p still has the mode fetchFile gave it: a program
+// that lost its execute bit cannot be started. Windows keeps no such mode.
+func checkMode(p string, f agentproto.EngineFile) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	want, err := fileMode(f)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() || fi.Mode().Perm() != want {
+		return fmt.Errorf("%s has mode %v, want %v", f.Path, fi.Mode(), want)
+	}
+	return nil
 }
 
 // fileMode is the mode a set file gets from its manifest entry.

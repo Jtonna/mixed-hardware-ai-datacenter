@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -244,5 +245,28 @@ func TestStoredContainerSetNeedsNoPlatform(t *testing.T) {
 	r.prepare(s)
 	if h := s.sets["ctr/c1"]; h == nil || h.unchecked {
 		t.Fatalf("%+v", h)
+	}
+}
+
+// A program that lost its execute bit cannot be started: the set does not
+// verify, and is fetched again.
+func TestStoredSetWithAChangedModeFetchedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no execute bit")
+	}
+	r := newRestarted(t)
+	if err := os.Chmod(filepath.Join(r.root, "eng", "b1", "files", "srv"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := r.store(nil)
+	r.prepare(s)
+	r.cur = plat
+	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	if err != nil || len(r.st.requests) == 0 {
+		t.Fatalf("%v, requests %v", err, r.st.requests)
+	}
+	p, _ := set.Program("srv")
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("%v %v", fi, err)
 	}
 }

@@ -149,10 +149,10 @@ func TestPlan_DryRunChangesNothing(t *testing.T) {
 func TestRunning_NoFakePortBeforeTheStart(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
 	h.placed("m", 8000)
-	h.command("c", 2000)
+	h.command("x", 2000)
 	h.autoStart = false
 	h.request("m")
-	h.request("c")
+	h.request("x")
 	got := h.c.runningList()
 	if len(got) != 2 {
 		t.Fatalf("running %+v", got)
@@ -161,6 +161,6 @@ func TestRunning_NoFakePortBeforeTheStart(t *testing.T) {
 		t.Errorf("m's cmd before the start %q", m.Cmd)
 	}
 	if got[1].Cmd != "" {
-		t.Errorf("c's cmd before the start %q, want empty", got[1].Cmd)
+		t.Errorf("x's cmd before the start %q, want empty", got[1].Cmd)
 	}
 }

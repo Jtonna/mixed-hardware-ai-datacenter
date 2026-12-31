@@ -60,15 +60,15 @@ func noneLoadedCase(t *testing.T) *harness {
 	return h
 }
 
-// noPlanCase: v is idle and evictable, but something outside the scheduler
-// uses memory too, so stopping v does not make room.
+// noPlanCase: v is idle and evictable on a, busy holds b; m needs both
+// nodes, so stopping v alone does not make room.
 func noPlanCase(t *testing.T) *harness {
-	h := fleetHarness(t).nodes(hostNode(7000))
-	h.command("v", 3000)
-	h.command("m", 5000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("v", 8000, onNodes("a"))
+	h.placed("busy", 8000, onNodes("b"))
+	h.placed("m", 20000)
 	h.release(h.ready("v"))
-	h.view.modify("host-1", func(n *core.Node) { n.FreeMiB = 1000 })
-	h.viewChanged()
+	h.ready("busy")
 	h.advance(time.Minute)
 	h.request("m")
 	h.drain()
@@ -102,8 +102,6 @@ var heldCases = []heldCase{
 		func(t *testing.T) *harness { h, _ := busyCase(t); return h }},
 	{"none loaded", "m", "", heldNoEvictable,
 		[]string{"eviction held back: no loaded model to evict"}, noneLoadedCase},
-	{"no plan", "m", "v", heldNoPlan,
-		[]string{"eviction held back: it does not fit even with every evictable model unloaded (v): placer: need 5000 MiB"}, noPlanCase},
 	{"tight fit", "mid", "small", heldTightFit,
 		[]string{"eviction held back: evicting small (idle ", ") was refused by the tight-fit rule: memory reservation: no eviction for a tight fit on a node a victim's memory is counted as freed on: node host-1 would keep 165 MiB spare after stopping small"}, tightCase},
 }
@@ -168,6 +166,41 @@ func checkHeldCases(t *testing.T, cases []heldCase) {
 				t.Fatalf("%d log records after more passes, want 1", got)
 			}
 		})
+	}
+}
+
+// The no-plan path. A command's plan and its never-fits refusal count the
+// same empty machine, so only a script profile, which may need several
+// nodes, gets here: nothing is claimed, v stays loaded, and the rule and
+// text are recorded, shown and logged once.
+func TestEvictHeld_NoPlanKeepsItsDecisionAndRecordsItsRule(t *testing.T) {
+	h := noPlanCase(t)
+	check := func() {
+		t.Helper()
+		e := h.entry("m")
+		if e.claimed() || h.inst("v").state != stReady || h.inst("busy").state != stReady {
+			t.Fatalf("claim %v, v %v, busy %v", e.claim, h.inst("v").state, h.inst("busy").state)
+		}
+		if e.held.rule != heldNoPlan || !inOrder(e.held.text, []string{"eviction held back: the script waits: placer: need 20000 MiB (requires 20000 MiB) does not fit the available nodes"}) {
+			t.Fatalf("held %q %q", e.held.rule, e.held.text)
+		}
+		wr := h.waitReasonOf("m")
+		if !strings.HasSuffix(wr, "; "+e.held.text) || strings.HasPrefix(wr, heldPrefix) {
+			t.Fatalf("wait reason %q: want today's text, then the held text", wr)
+		}
+		if got := len(h.logs.find("eviction held back", "profile", "m", "rule", heldNoPlan)); got != 1 {
+			t.Fatalf("%d log records, want 1", got)
+		}
+	}
+	check()
+	for range 3 {
+		h.c.runPasses()
+	}
+	check()
+	h.advance(scriptReplan) // the script is asked again: the same answer
+	check()
+	if got := len(h.logs.find("eviction held back", "profile", "m")); got != 1 {
+		t.Fatalf("%d log records in all, want 1", got)
 	}
 }
 

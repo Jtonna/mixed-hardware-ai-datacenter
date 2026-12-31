@@ -557,6 +557,44 @@ func TestNoNodeLeft_TheLiveLaptopCases(t *testing.T) {
 	}
 }
 
+// ---- from nooption_test.go ----
+
+// Left: a load on chosen nodes (the pinned copy it guards against) and the compared plan rows are the built-in planner's.
+//
+// Loads, plans and statuses that do not use a chosen-zones load are as
+// before: no pinned copy is made, the instance runs the configured profile
+// (the same pointer), the plan is the configured profile's, and the status
+// carries none of the new fields. A configured force_nodes profile too.
+func TestPin_NoOptionChangesNothing(t *testing.T) {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("m", 8000)
+	h.llama("f", 6000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+	h.autoExit = false
+	h.viewChanged()
+	for _, name := range []string{"m", "f"} {
+		if got, want := h.c.dryPlan(name), h.c.dryPlanOf(name, h.c.cfg.Profiles[name]); !reflect.DeepEqual(got, want) {
+			t.Fatalf("plan of %s\n got %+v\nwant %+v", name, got, want)
+		}
+	}
+	h.ready("m")
+	h.load("f")
+	h.healthy("f")
+	h.wantNodes("f", "b")
+	if len(h.c.pins) != 0 {
+		t.Fatalf("pins %v", h.c.pins)
+	}
+	for _, name := range []string{"m", "f"} {
+		in := h.inst(name)
+		if in.prof != h.c.cfg.Profiles[name] {
+			t.Fatalf("%s runs a copy of its profile", name)
+		}
+		st := h.c.instStatus(in)
+		if st.PinnedNodes != nil || st.Drain || st.DrainEtaS != nil || st.StaleProfile {
+			t.Fatalf("%s status %+v", name, st)
+		}
+	}
+}
+
 // ---- from occupied_test.go ----
 
 // Left: occupied-only cases are counted for built-in and command profiles only, never for a script (the rule on a command profile: TestOccupiedOnly_CommandWaitedForTheOccupantToLeave).
@@ -721,6 +759,104 @@ func TestPeakCycles_UnloadEventCarriesEveryCyclePeak(t *testing.T) {
 		}
 		if !reserve && second["reserved_mib"] != 8000 {
 			t.Fatalf("second cycle planned %+v, want 8000", second)
+		}
+	}
+}
+
+// Left: its half with the reserve on: stored peaks reserve memory for built-in profiles only (the rest: the test of the same name without Builtin).
+//
+// The flip list: nothing reads the per-cycle figures for placement. The
+// same cycles run twice, once with the cycle's peaks recorded and once with
+// none (no reading reached the instance); every plan row of every profile
+// is identical while the instance is loaded, and with the reserve off (the
+// figures are then collected and nothing is stored) after every cycle too.
+// With the reserve on a recorded cycle peak becomes the stored peak when the
+// cycle ends (reserve.go, unchanged and tested there); the comparison then
+// stops at the cycle's end.
+func TestPeakCycles_FlipListByEveryRowBuiltin(t *testing.T) {
+	type snap struct {
+		loaded []map[string]PlanReport // while loaded, each cycle
+		after  map[string]PlanReport
+		events []history.Event
+	}
+	run := func(t *testing.T, reserve, record bool) snap {
+		h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
+		if reserve {
+			reserveOnSettings(h)
+		}
+		h.llama("m", 8000, func(p *core.Profile) { p.Ctx = 65536; p.ForceNodes = []string{"a"} })
+		h.llama("other", 0, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"a", "b"}, ptrDur(0) })
+		h.needs["other"] = NeedInfo{Need: placer.Estimated(6000), FileBytes: 1 << 31, DeviceMiB: 100}
+		h.llama("free", 0, func(p *core.Profile) { p.TTL = ptrDur(0) })
+		h.needs["free"] = NeedInfo{Need: placer.Estimated(5000), FileBytes: 1 << 31, DeviceMiB: 100}
+		h.llama("onb", 3000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+		h.viewChanged()
+		plans := func() map[string]PlanReport {
+			out := map[string]PlanReport{}
+			for name := range h.cfg.Profiles {
+				out[name] = h.c.dryPlan(name)
+			}
+			return out
+		}
+		var s snap
+		for i, gave := range []int{9500, 8900, 8700} {
+			h.request("m")
+			setLoad(h, "m", rpcDev(addrA, 7000, 700, 300))
+			h.healthy("m")
+			h.view.modify("a", func(n *core.Node) { n.FreeMiB -= gave })
+			h.viewChanged()
+			if !record {
+				h.inst("m").cyclePeak = nil // as if no reading had reached it
+			}
+			s.loaded = append(s.loaded, plans())
+			if !record {
+				// and none reaches it before the cycle ends (taken after
+				// the plans: the base also feeds the node's measured use)
+				delete(h.inst("m").baseFree, "a")
+			}
+			if i == 1 {
+				in := h.inst("m")
+				h.exitChild(in.iid, instance.ExitStatus{Code: 1})
+				h.step(evViewChanged{})
+			} else {
+				h.step(evUnload{profile: "m", force: true})
+			}
+			h.advance(time.Minute)
+			h.view.modify("a", func(n *core.Node) { n.FreeMiB += gave })
+			h.viewChanged()
+		}
+		s.after = plans()
+		s.events = unloadEvents(h)
+		return s
+	}
+	for _, reserve := range []bool{false, true} {
+		with, without := run(t, reserve, true), run(t, reserve, false)
+		if len(with.events) != 3 || len(without.events) != 3 {
+			t.Fatalf("reserve %v: events %d and %d", reserve, len(with.events), len(without.events))
+		}
+		for i := range with.events {
+			w, wo := cyclePeaksOf(t, with.events[i])[0], cyclePeaksOf(t, without.events[i])[0]
+			if w["peak_mib"] == nil || wo["peak_mib"] != nil {
+				t.Fatalf("reserve %v cycle %d: recorded %+v, not recorded %+v", reserve, i, w, wo)
+			}
+		}
+		for i := range without.loaded {
+			if reserve && i > 0 {
+				break // planned on the stored peak of the cycle before (reserve.go)
+			}
+			for name, want := range without.loaded[i] {
+				if g := with.loaded[i][name]; !reflect.DeepEqual(g, want) {
+					t.Errorf("reserve %v cycle %d: %s while loaded differs with cycle peaks recorded:\n%+v\n%+v", reserve, i, name, g, want)
+				}
+			}
+		}
+		if reserve {
+			continue
+		}
+		for name, want := range without.after {
+			if g := with.after[name]; !reflect.DeepEqual(g, want) {
+				t.Errorf("%s after the cycles differs with cycle peaks recorded:\n%+v\n%+v", name, g, want)
+			}
 		}
 	}
 }
@@ -4180,11 +4316,29 @@ func builtinAndHelpers(t *testing.T) *harness {
 	return h
 }
 
+// noPlanBuiltinCase is noPlanCase on built-in profiles.
+func noPlanBuiltinCase(t *testing.T) *harness {
+	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.llama("v", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.llama("busy", 8000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+	h.llama("m", 20000)
+	h.release(h.ready("v"))
+	h.ready("busy")
+	h.advance(time.Minute)
+	h.request("m")
+	h.drain()
+	return h
+}
+
 // Left: the reservation gate, the just-released wait and the stale average
 // decide on built-in need figures, and the host's conversation memory is
-// the built-in planner's (the other paths: heldCases, on command profiles).
+// the built-in planner's; the no-plan text here is its own (on a script:
+// TestEvictHeld_NoPlanKeepsItsDecisionAndRecordsItsRule; the other paths:
+// heldCases, on command profiles).
 func TestEvictHeld_BuiltinPathsKeepTheirDecisionAndRecordTheirRule(t *testing.T) {
 	checkHeldCases(t, []heldCase{
+		{"no plan", "m", "v", heldNoPlan,
+			[]string{"eviction held back: it does not fit even with every evictable model unloaded (v): placer: need 20000 MiB"}, noPlanBuiltinCase},
 		{"reservation gate", "two", "x", heldGate,
 			[]string{"eviction held back: evicting x (idle 1m10s) was refused by the reservation gate: memory reservation: short by ", " MiB on a even without the margin"}, forcedPairCase(9000)},
 		{"just released", "two", "x", heldJustReleased,

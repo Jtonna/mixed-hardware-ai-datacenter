@@ -17,7 +17,7 @@ import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { state, listen } from '../../core/store.js';
 import * as api from '../../core/api.js';
-import { liveView, badge, stat, table, empty, skeleton, backLink, more, legend, dialog, toast } from '../../core/ui.js';
+import { liveView, badge, stat, table, empty, skeleton, backLink, more, dialog, toast } from '../../core/ui.js';
 import { num, gb, gbNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
 import { staleBanner, machines, plainReason, plainBasis } from '../../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
@@ -391,8 +391,7 @@ export function mountDetail(el, key) {
           open.has('refusal') ? h('div.raw', refusal.message || refusal.reason) : null),
         more(open.has('refusal'), () => toggle('refusal'), 'The scheduler’s words', 'Hide')) : null,
       h('div.sec-title', { key: 't-now' }, h('h2', 'Loaded now'),
-        insts.length ? h('span.note', plural(insts.length, 'instance')) : h('span.note', 'Not loaded. It loads when a request asks for one of its configurations.'),
-        insts.some(i => i.state !== 'starting') ? h('span.right', legend([['m', 'Model'], ['k', 'KV cache'], ['c', 'Compute']])) : null),
+        insts.length ? h('span.note', plural(insts.length, 'instance')) : h('span.note', 'Not loaded. It loads when a request asks for one of its configurations.')),
       insts.map(inst => instanceCard(st, inst, cur, open, toggle)),
       usageCard(cur, st, showAllUsage, () => { showAllUsage = !showAllUsage; view.refresh(); }),
       configCard(cur, st, showGenerated, () => { showGenerated = !showGenerated; view.refresh(); }),

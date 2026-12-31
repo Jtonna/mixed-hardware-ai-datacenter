@@ -21,6 +21,7 @@ Nothing yet.
     | `/api/plan` `generated` (of the planned profile) | `false`; `true` only for a profile the scheduler had made, by its mark or an id that begins with `b-`, `bench-` or `m-` |
     | `/api/plan` `fill_reserve_kib_per_token` | the value of the setting of that name, which is gone: `0` unless it was set |
     | `/api/plan` `placement[].memory` (command profile) | `[]` |
+    | `/api/plan` `memory.note` (command profile; the field stays) | began or ended with "the model file's size is not known, so all of the share is shown as context; weights are the model file's share by the split fraction; ..."; now `""`, or only the sentence about this plan (it is loaded, no node can take it, no placement now) |
     | event `loadStarted` `cache_verdict` (script profile) | one row for each node, `verdict` `"unknown"`, `file_mib` `0` |
     | event `loadStarted` `bytes_total` | `0` |
     | event `loadFinished` `bytes`, `bytes_measured` | `0`, `false` |

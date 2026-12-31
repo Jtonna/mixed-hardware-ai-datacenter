@@ -66,10 +66,6 @@ export function bar(segments, total, label, size) {
       h('span', { class: s.cls, style: `width:${Math.min(100, (s.value / t) * 100).toFixed(2)}%`, title: s.title })));
 }
 
-export function legend(items) {
-  return h('div.legend', items.map(([cls, text]) => h('span', h('span', { class: 'sw ' + cls }), text)));
-}
-
 // copyButton(text, what) -> a small "Copy" button that puts text on the clipboard.
 export function copyButton(text, what) {
   return h('button.copy', { type: 'button', title: 'Copy ' + (what || 'it'), 'aria-label': 'Copy ' + (what || text), onclick: async e => {

@@ -24,7 +24,7 @@ import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
 import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
-import { instanceCard, sizeLine, stateBadge, fitOf, planCell } from './common.js';
+import { instanceCard, sizeLine, stateBadge, fitOf, cannotRun, planCell } from './common.js';
 import { restorePoints, needKinds, isScript, countedUnder } from './kinds.js';
 
 // ---- charts: how it runs, at a glance ----
@@ -381,8 +381,8 @@ export function mountDetail(el, key) {
         h('div.stats', { style: 'padding-top:16px' },
           stat('Needs', f.need ? gbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
           f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
-            f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : DASH,
-            f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : null, { title: f.title }),
+            f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : f.kind === 'unknown' ? h('span', { 'data-unknown': '' }, f.text) : DASH, // unknown: the Models panel's words
+            f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : f.kind === 'unknown' ? cannotRun(cur) || null : null, { title: f.title }),
           cur.size_bytes ? stat('File size', fileSize(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), fileSize(cur.size_bytes).split(' ').pop()) : null,
           cur.context_length ? stat('Trained context', ctx(cur.context_length), 'tokens') : null,
           stat('Configurations', num(cur.profile_count || 0), cur.generated_count ? `${num(hand)} by hand` : null),

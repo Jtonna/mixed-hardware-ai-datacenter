@@ -10,6 +10,7 @@ import (
 // The second file of a script profile has its use counted under the other
 // file: its page does not say below that it has not been loaded. A model
 // file's size is in one unit, decimal GB, in the list, the panel and its page.
+// Where it runs is not known: its page says so in the panel's words, no dash.
 func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 	now := time.Now()
 	entry := func(file string, size int) map[string]any {
@@ -27,8 +28,9 @@ func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 		map[string]any{"name": "models: the sizes in the list", "route": "#/models", "status": st, "width": 1536,
 			"expect": []string{"9.0 GB", "4.9 GB"}},
 		map[string]any{"name": "models: the size in the panel", "route": "#/models?model=b-second.gguf", "status": st, "width": 1536,
-			"page": []string{"4.9 GB"}},
+			"page": []string{"4.9 GB", "Runs on: Not known yet"}},
 		map[string]any{"name": "models: the page of the second file", "route": "#/models/b-second.gguf", "status": st, "width": 1536,
+			"text":   map[string]any{"div.stat span[data-unknown]": "Not known yet"},
 			"expect": []string{"4.9 GB", "No load is listed here", "Its use is counted under a-big.gguf."},
 			"absent": []string{"4.6 GB", "It has not been loaded", "Not loaded yet", "No load or refusal of this model"}},
 		map[string]any{"name": "models: the page of the main file", "route": "#/models/a-big.gguf", "status": st, "width": 1536,

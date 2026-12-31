@@ -1050,9 +1050,61 @@ func (m modelRequest) scopedAudit() map[string]any {
 	return out
 }
 
+// loadOverrides are the fields of a load or a plan that change where or how
+// this one load runs. No profile this version runs takes them.
+var loadOverrides = []string{"nodes", "scope", "ctx", "parallel", "kv_quant", "flash_attn", "host", "thinking"}
+
+// dropOverrides takes loadOverrides out of the body of a load or a plan, so
+// that a client that still sends them gets the load it would get without
+// them, whatever their values are. The log names the fields, never a value.
+// A built-in profile, which only tests run now, keeps them.
+func (s *Server) dropOverrides(r *http.Request, b []byte) []byte {
+	var to struct {
+		Model string `json:"model"`
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(b, &to) != nil || json.Unmarshal(b, &fields) != nil {
+		return b // the caller refuses it
+	}
+	if p, _, ok := s.resolveModel(to.Model); ok && p.Kind == core.KindLlama {
+		return b
+	}
+	var dropped []string
+	for _, name := range loadOverrides {
+		had := false
+		for k := range fields {
+			if strings.EqualFold(k, name) { // as encoding/json matches them
+				delete(fields, k)
+				had = true
+			}
+		}
+		if had {
+			dropped = append(dropped, name)
+		}
+	}
+	if len(dropped) == 0 {
+		return b
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return b
+	}
+	s.log.Info("fields of a request are not used any more and were ignored: the profile decides", "path", r.URL.Path, "fields", strings.Join(dropped, " "))
+	return out
+}
+
 func readModelRequest(w http.ResponseWriter, r *http.Request) (modelRequest, bool) {
+	return readModelBody(w, r, nil)
+}
+
+// readModelBody reads the body of a request that names a model; edit, when
+// given, changes it before it is parsed.
+func readModelBody(w http.ResponseWriter, r *http.Request, edit func(*http.Request, []byte) []byte) (modelRequest, bool) {
 	var req modelRequest
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err == nil && edit != nil {
+		b = edit(r, b)
+	}
 	if err == nil {
 		err = json.Unmarshal(b, &req)
 	}
@@ -1101,7 +1153,7 @@ func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
-	req, ok := readModelRequest(w, r)
+	req, ok := readModelBody(w, r, s.dropOverrides)
 	if !ok {
 		return
 	}
@@ -1165,7 +1217,7 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	if s.shuttingDown(w) {
 		return
 	}
-	req, ok := readModelRequest(w, r)
+	req, ok := readModelBody(w, r, s.dropOverrides)
 	if !ok {
 		return
 	}

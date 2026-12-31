@@ -621,7 +621,7 @@ func TestProfileToolsNameTheKindsAndLoadsNameNoZones(t *testing.T) {
 	}
 	for _, name := range []string{"load_model", "plan_load"} {
 		b, _ := json.Marshal(tools[name].Props["nodes"])
-		if !strings.Contains(string(b), "that names zones is refused") {
+		if !strings.Contains(string(b), "Not used any more and ignored") {
 			t.Errorf("%s nodes: %s", name, b)
 		}
 	}

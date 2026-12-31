@@ -188,29 +188,51 @@ func TestAnswer3_StoredBuiltinProfilesCannotBeUsed(t *testing.T) {
 	}
 }
 
-// Changed answer 4: a load or a plan that names nodes or changes settings
-// is refused for every profile, with what the profile is.
-func TestAnswer4_LoadsWithOverridesAreRefused(t *testing.T) {
+// Changed answer 4: a load or a plan that names zones or changes settings is
+// served as if it did not; the log names the fields and no value.
+func TestAnswer4_LoadOverridesAreDroppedQuietly(t *testing.T) {
 	e := removedEnv(t)
-	for _, c := range []struct{ profile, over, want string }{
-		{"s", `"nodes":["host-1"]`, "its script chooses the nodes"},
-		{"c", `"nodes":["host-1"]`, "is a command profile: it runs on the scheduler's machine"},
-		{"s", `"scope":"x","ctx":2048`, "s is a script profile: a load cannot change its settings"},
-		{"c", `"scope":"x","ctx":2048`, "c is a command profile: a load cannot change its settings"},
-		{"s", `"scope":"x","nodes":["host-1"]`, "s is a script profile: a load cannot change its settings"},
-	} {
-		req := `{"model":"` + c.profile + `",` + c.over + `}`
-		st, m := e.cdo("POST", "/api/load", req, nil)
-		if st != 400 || !strings.Contains(fmt.Sprint(m), c.want) {
-			t.Errorf("load %s: %d %v", req, st, m)
+	const over = `"nodes":["secret-zone"],"scope":"secret-scope","ctx":2048`
+	const all = `"Nodes":"secret-zone","scope":7,"ctx":"secret","parallel":2,"kv_quant":"secret","flash_attn":true,"host":"secret","thinking":false`
+	logged := func(req string) string {
+		t.Helper()
+		var lines []string
+		for _, l := range strings.Split(e.logs.String(), "\n") {
+			if strings.Contains(l, "were ignored") {
+				lines = append(lines, l)
+			}
+			if strings.Contains(l, "secret") {
+				t.Errorf("%s: the log has a value: %s", req, l)
+			}
 		}
-		st, m = e.cdo("POST", "/api/plan", req, nil)
-		if !strings.Contains(fmt.Sprint(m), c.want) || st == 200 && m["action"] != "reject" {
-			t.Errorf("plan %s: %d %v", req, st, m)
+		return strings.Join(lines, "\n")
+	}
+	for _, id := range []string{"s", "c", "old-a", "nobody"} {
+		wantSt, want := e.cdo("POST", "/api/plan", `{"model":"`+id+`"}`, nil)
+		for fields, names := range map[string]string{over: "nodes scope ctx", all: "nodes scope ctx parallel kv_quant flash_attn host thinking"} {
+			req := `{"model":"` + id + `",` + fields + `}`
+			before := logged(req)
+			st, m := e.cdo("POST", "/api/plan", req, nil)
+			if st != wantSt || string(rawJSON(m)) != string(rawJSON(want)) {
+				t.Errorf("plan %s: %d %v, want %d %v", req, st, m, wantSt, want)
+			}
+			line := strings.TrimSpace(strings.TrimPrefix(logged(req), before))
+			if strings.Count(line, "\n") != 0 || !strings.Contains(line, "level=INFO") || !strings.Contains(line, `fields="`+names+`"`) || !strings.Contains(line, "path=/api/plan") {
+				t.Errorf("plan %s: log %q", req, line)
+			}
 		}
 	}
-	if got := e.sched.Running(); len(got) != 0 {
-		t.Fatalf("running: %v", got)
+	before := logged("")
+	st, m := e.cdo("POST", "/api/load", `{"model":"c",`+over+`}`, nil)
+	if st != 202 || m["error"] != nil || m["model"] != "c" || m["msg"] != "loading" || len(m) != 2 {
+		t.Fatalf("load: %d %v", st, m)
+	}
+	if line := strings.TrimSpace(strings.TrimPrefix(logged("load"), before)); !strings.Contains(line, `fields="nodes scope ctx"`) || !strings.Contains(line, "path=/api/load") {
+		t.Errorf("load: log %q", line)
+	}
+	before = logged("")
+	if e.cdo("POST", "/api/plan", `{"model":"s"}`, nil); logged("") != before {
+		t.Error("a plain plan wrote the line")
 	}
 }
 
@@ -256,6 +278,25 @@ func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 	}
 	if n := e.runCount(); n != 0 {
 		t.Fatalf("%d runs", n)
+	}
+}
+
+// The check of an unsaved profile judges it alone: the stored built-in
+// profiles beside it are no reason to refuse it, one written anew is. It is
+// skipped by a version without that route.
+func TestCheckProfileBesideStoredBuiltinProfiles(t *testing.T) {
+	const route = "/api/config/check-profile"
+	if _, ok := routeScopes["POST "+route]; !ok {
+		t.Skip("no " + route + " in this version")
+	}
+	e := removedEnv(t)
+	st, m := e.cdo("POST", route, `{"id":"new","profile":{"kind":"script","script":"`+answerScript+`"}}`, nil)
+	if msgs, ok := m["messages"].([]any); st != 200 || !ok || len(msgs) != 0 || m["plan"] == nil {
+		t.Errorf("a script profile: %d %v", st, m)
+	}
+	st, m = e.cdo("POST", route, `{"id":"new","profile":{"model":"a.gguf","ctx":4096}}`, nil)
+	if msgs, ok := m["messages"].([]any); st != 200 || !ok || len(msgs) != 1 || msgs[0] != removedText("new") {
+		t.Errorf("a built-in profile: %d %v", st, m)
 	}
 }
 

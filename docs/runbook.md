@@ -192,7 +192,7 @@ curl -s -X POST $H/api/zone-actions/pause -d '{"nodes":["02:00:00:00:00:01","02:
 
 ### Where a model loads
 
-The profile decides it: a script profile's script, from its options; a command profile runs on the scheduler's machine. A load or a plan that names zones (`nodes`), or changes a setting for this one load (`scope`, `ctx`, `parallel`, `kv_quant`, `flash_attn`, `host`, `thinking`), is refused for every profile, and the answer says what the profile is. To try a model on another zone or with other settings, make a copy of the profile at stage test, change its options, plan it, load it, and delete it afterwards:
+The profile decides it: a script profile's script, from its options; a command profile runs on the scheduler's machine. The fields that named zones for one load or plan (`nodes`) or changed its settings (`scope`, `ctx`, `parallel`, `kv_quant`, `flash_attn`, `host`, `thinking`) are not used any more: the request is served as if they were absent, and the log has one line with their names. To try a model on another zone or with other settings, make a copy of the profile at stage test, change its options, plan it, load it, and delete it afterwards:
 
 ```sh
 curl -s -X POST $H/api/plan -d '{"model":"my-model-try"}'   # plan first: changes nothing
@@ -443,6 +443,7 @@ twin test my-model --file tests.jsonl --apply                # load, one request
 ```
 
 3. `curl -s -X POST $H/api/plan -d '{"model":"my-model"}'` shows where it goes. Then `curl -s -X POST $H/api/config/profiles/my-model/promote -d '{"comment":"tested"}'`.
+
 ### Delete a model file to the trash, and restore it
 
 Needs the scheduler's models folder mounted read-write (see the note in `deploy/docker-compose.yml`); on a read-only folder both answer 409 `read_only`, "the models folder is read-only here", and change nothing.

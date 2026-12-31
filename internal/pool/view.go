@@ -406,7 +406,7 @@ func (p *Pool) probeOnce(ctx context.Context) {
 	if err != nil {
 		if !p.probeWarn {
 			p.probeWarn = true
-			p.log.Warn("local GPU probe failed; the local node is left out", "cmd", cmd, "err", err)
+			p.log.Warn("local GPU probe failed; the local node is left out", "err", err)
 		}
 		if p.probeOK {
 			p.probeOK = false
@@ -580,6 +580,18 @@ const UnpausePendingMessage = "unpaused; the node takes load once its agent has 
 type FeedModelSource struct {
 	agentproto.ModelSourceState
 	Target string `json:"target,omitempty"`
+}
+
+// NodeAt is the id of the active node registered with address addr.
+func (p *Pool) NodeAt(addr string) (string, bool) {
+	p.mu.Lock()
+	defer supervise.Unlocked("pool", p.unlock)
+	for _, id := range p.sortedIDsLocked() {
+		if a := p.agents[id]; a.reg.Addr == addr && !a.lost && !a.left && !p.admin[id].Removed {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // Facts lists every agent node Potluck knows, removed ones included.

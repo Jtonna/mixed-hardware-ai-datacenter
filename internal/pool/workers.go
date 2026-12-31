@@ -396,7 +396,7 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		l.wake() // the supervisor reports what is already known
 	}
 	if addrs != nil {
-		p.log.Info("script roles ready", "profile", spec.Profile, "addrs", addrs)
+		p.log.Info("script roles ready", "profile", spec.Profile, "roles", len(addrs))
 	}
 	return scheduler.WorkerResult{LaunchIDs: ids, Addrs: addrs}
 }

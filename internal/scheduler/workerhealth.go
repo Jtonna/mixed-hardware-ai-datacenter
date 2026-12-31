@@ -193,7 +193,7 @@ func (c *schedCore) workerProbed(id core.NodeID, gen uint64, err error) {
 	if h.streak >= probeFailuresSilent && h.probeAt.IsZero() {
 		h.probeAt = c.now
 	}
-	c.log.Debug("worker connect probe failed", "node", id, "addr", h.addr, "streak", h.streak, "err", err)
+	c.log.Debug("worker connect probe failed", "node", id, "streak", h.streak, "err", err)
 }
 
 // evalChannels sets the three channel states of h from what is known now.
@@ -403,18 +403,18 @@ func (c *schedCore) setHealth(id core.NodeID, h *workerHealth, u *workerUse, nex
 		// keepLostNodeHung: the node was lost (no report for the loss time;
 		// with agents, its launch's lease ran out). Said as such, not as a
 		// hung worker (CR-9 review).
-		c.log.Error("worker node lost; kept as hung until it is back", "node", id, "addr", h.addr, "silent", c.silentText(h), "instances", insts)
+		c.log.Error("worker node lost; kept as hung until it is back", "node", id, "silent", c.silentText(h), "instances", insts)
 		c.record(history.TWorkerHealth, history.Error, "",
 			fmt.Sprintf("Node %s was lost (%s); its worker is kept as hung and the node quarantined until it is back.", name, c.silentText(h)), []string{name}, "", data)
 		c.quarantine(id, errNodeLost)
 	case next == HealthHung:
-		c.log.Error("worker hung", "node", id, "addr", h.addr, "silent", c.silentText(h), "instances", insts)
+		c.log.Error("worker hung", "node", id, "silent", c.silentText(h), "instances", insts)
 		c.record(history.TWorkerHealth, history.Error, "",
 			fmt.Sprintf("Worker %s is hung (%s); its node is quarantined.", name, c.silentText(h)), []string{name}, "", data)
 		c.quarantine(id, errWorkerHung)
 	case prev == HealthHung:
 		hung := c.now.Sub(prevSince)
-		c.log.Info("worker recovered", "node", id, "addr", h.addr, "hung_for", hung.Round(time.Second))
+		c.log.Info("worker recovered", "node", id, "hung_for", hung.Round(time.Second))
 		data["hung_for_s"] = secs(hung)
 		c.record(history.TWorkerHealth, history.Info, "",
 			fmt.Sprintf("Worker %s recovered after being hung for %s.", name, hung.Round(time.Second)), []string{name}, "", data)
@@ -443,7 +443,7 @@ func (c *schedCore) dropHealth(id core.NodeID, h *workerHealth) {
 		return
 	}
 	if h.state == HealthHung {
-		c.log.Info("worker health no longer tracked", "node", id, "addr", h.addr,
+		c.log.Info("worker health no longer tracked", "node", id,
 			"was", h.state, "for", c.now.Sub(h.since).Round(time.Second), "reason", "no instance uses the worker")
 	}
 	c.emit(FeedWorkerHealth, "", func(e *FeedEvent) { e.Worker = &WorkerHealthEvent{Node: id, Addr: h.addr} })

@@ -1204,7 +1204,7 @@ func (c *schedCore) scriptRolesReady(in *inst, res WorkerResult) {
 		}
 	}
 	in.script.addrs = addrs
-	c.log.Info("script roles ready", "profile", in.prof.Name, "addrs", addrs)
+	c.log.Info("script roles ready", "profile", in.prof.Name, "roles", len(addrs))
 	c.startScriptServing(in)
 }
 

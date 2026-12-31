@@ -228,7 +228,7 @@ func TestWorkerHealth_HeartbeatAndProbeSilentIsHung(t *testing.T) {
 		t.Fatalf("worker hung records: %+v", recs)
 	}
 	r := recs[0].Attrs
-	if r["node"] != core.NodeID("a") || r["addr"] != addrA || r["instances"] != "m" ||
+	if r["node"] != core.NodeID("a") || r["addr"] != nil || r["instances"] != "m" ||
 		!strings.Contains(r["silent"].(string), "heartbeat=") || !strings.Contains(r["silent"].(string), "probe=") {
 		t.Fatalf("attrs %v", r)
 	}

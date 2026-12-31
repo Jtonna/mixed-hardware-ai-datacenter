@@ -557,11 +557,7 @@ func (s *Server) logAlias(r *http.Request, alias, profile string) {
 	if !s.aliasDue(key, now) {
 		return
 	}
-	attrs := []any{"alias", alias, "profile", profile, "caller", caller}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		attrs = append(attrs, "forwarded_for", xff)
-	}
-	s.log.Warn("deprecated model alias used", attrs...)
+	s.log.Warn("deprecated model alias used", "alias", alias, "profile", profile, "caller", caller)
 }
 
 // ---- /v1 ----

@@ -146,6 +146,15 @@ func (s *Server) agentRelease(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, agentproto.ReleaseInfo{Release: rel.Release, Agents: rel.Agents()})
 }
 
+// nodeAt is the id of the node registered with address addr, "unknown" when
+// there is none (an agent behind another address, or another client).
+func (s *Server) nodeAt(addr string) string {
+	if id, ok := s.opts.Pool.NodeAt(addr); ok {
+		return id
+	}
+	return "unknown"
+}
+
 // agentProgram serves one verified file (5.3). Only files named in a
 // folder's SHA256SUMS are served; the file is checked against its size again
 // so a file changed on disk since the start is not handed out.
@@ -174,7 +183,7 @@ func (s *Server) agentProgram(w http.ResponseWriter, r *http.Request) {
 	// Each download is logged at its start and its end with the bytes sent,
 	// so a node that waits for its programs can be told from one whose
 	// download stalled or broke.
-	attrs := []any{"release", r.PathValue("release"), "platform", r.PathValue("platform"), "file", f.Name, "from", r.RemoteAddr}
+	attrs := []any{"release", r.PathValue("release"), "platform", r.PathValue("platform"), "file", f.Name, "node", s.nodeAt(callerOf(r))}
 	s.log.Info("program download started", append(attrs, "bytes", f.Bytes)...)
 	cw := &countingWriter{ResponseWriter: w}
 	began := time.Now()

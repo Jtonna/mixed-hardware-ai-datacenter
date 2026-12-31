@@ -788,7 +788,7 @@ func (c *Client) probeOnce(ctx context.Context) {
 	if err != nil {
 		if !c.probeWarned {
 			c.probeWarned = true
-			c.opts.Logger.Warn("local GPU probe failed, falling back to the fleet entry for the local node", "cmd", c.conf().LocalProbeCmd, "err", err)
+			c.opts.Logger.Warn("local GPU probe failed, falling back to the fleet entry for the local node", "err", err)
 		}
 		if !c.probeOK {
 			return

@@ -54,7 +54,7 @@ func TestScript_MultiRole_RelayMasksHelperKeys(t *testing.T) {
 	line := `{"_msg":"launch start failed","err":"systemd-run --setenv=PEER_KEY=` + key + ` --setenv=API_KEY=` + serveKey + `"}` + "\n"
 	push := func(what string) string {
 		t.Helper()
-		req := httptest.NewRequest("POST", "/api/pool/nodes/a/logs?source=agent", strings.NewReader(line))
+		req := httptest.NewRequest("POST", "/api/pool/nodes/a/logs?source=launch&launch_id=ln-1", strings.NewReader(line))
 		req.Header.Set(agentproto.HeaderAgentStartID, "s1")
 		rec := httptest.NewRecorder()
 		relay.ServeNode(rec, req, "a")

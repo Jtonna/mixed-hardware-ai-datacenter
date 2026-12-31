@@ -510,7 +510,7 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		// A runner's error can quote the command line (systemd-run does),
 		// and the command line can carry the key: it is taken out.
 		msg := redactKey(err.Error(), g.APIKey)
-		m.log.Error("launch start failed", "launch_id", rec.LaunchID, "err", msg)
+		m.log.Error("launch start failed; the text is in the launch's state", "launch_id", rec.LaunchID)
 		m.finishLocked(run, runner.Exit{}, agentproto.ExitStartFailed, "could not start: "+msg)
 		st := m.stateLocked(run)
 		m.mu.Unlock()
@@ -520,7 +520,7 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	st := m.stateLocked(run)
 	m.mu.Unlock()
 	m.log.Info("launch started", "launch_id", rec.LaunchID, "role", rec.Role, "engine", g.Engine, "build", g.Build,
-		"runtime", g.Runtime, "port", port, "command", strings.Join(rec.Command, " "))
+		"runtime", g.Runtime, "port", port)
 	return st, nil
 }
 

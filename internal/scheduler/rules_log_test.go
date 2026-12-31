@@ -62,11 +62,14 @@ func TestLog_StartupSequence(t *testing.T) {
 	pc := h.mustLog("placement chosen", "profile", "m", "need_mib", 8000, "measured", true)
 	h.mustHaveAttrs(pc, "nodes", "budgets")
 	h.mustLog("pre-flight ok", "node", "a", "free_mib", 15000)
-	h.mustHaveAttrs(h.mustLog("pre-flight ok", "node", "a"), "duration", "addr")
+	h.mustHaveAttrs(h.mustLog("pre-flight ok", "node", "a"), "duration")
 	cs := h.mustLog("child started", "profile", "m", "port", 5801, "pid", 6801)
-	if !strings.Contains(cs.Attrs["cmd"].(string), "--rpc 192.0.2.2:50052") {
-		t.Errorf("cmd = %v", cs.Attrs["cmd"])
+	for _, r := range h.logs.all() { // no line holds the command or a helper's address
+		if s := fmt.Sprint(r.Msg, r.Attrs); strings.Contains(s, "--rpc") || strings.Contains(s, "192.0.2.") {
+			t.Errorf("%s", s)
+		}
 	}
+	h.mustHaveAttrs(cs, "port")
 	rd := h.mustLog("instance ready", "profile", "m")
 	h.mustHaveAttrs(rd, "load_duration", "memory_mib")
 

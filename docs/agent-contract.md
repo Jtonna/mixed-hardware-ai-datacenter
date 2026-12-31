@@ -290,7 +290,7 @@ From the agent build that sends `programs_status` on:
 - step 6 has a 30 s limit: llama-server and every process it started are killed then, and the read gives up on the output pipe 5 s after the kill;
 - every failed read is named in `programs_error`. An empty list keeps `programs_ready` false and is read again every 60 s, as before. Any other failure (the time limit, a program that cannot start, output without a device list) leaves the node ready with no device figure, as before (a launch is then held to `MemAvailable`, CR-9), but now says why; the devices are read again after the next launch exits. Before, such a failure was only in the agent's log.
 
-Potluck logs every download at its start ("program download started", with `bytes`) and at its end ("program download ended", with `bytes_sent`, `status` and `seconds`; "program download ended early" when fewer bytes were sent or the client left).
+Potluck logs every download, with the node's id, at its start ("program download started", with `bytes`) and at its end ("program download ended", with `bytes_sent`, `status` and `seconds`; "program download ended early" when fewer bytes were sent or the client left).
 
 ### 5.4 How a node gets and updates the agent
 

@@ -425,24 +425,24 @@ func TestBodyLimit(t *testing.T) {
 	g := newRig(t)
 	big := strings.Repeat("x", MaxBodyBytes+1)
 	// Declared length: refused before anything is read or forwarded.
-	if a := g.push(node1, "s1", "source=agent", big); a.status != http.StatusRequestEntityTooLarge || a.reason != ReasonTooLarge {
+	if a := g.push(node1, "s1", "source=journal", big); a.status != http.StatusRequestEntityTooLarge || a.reason != ReasonTooLarge {
 		t.Fatalf("declared: %d %s", a.status, a.body)
 	}
 	if len(g.stored()) != 0 {
 		t.Fatal("an oversize body with a declared length reached the store")
 	}
 	// No declared length: counted while it streams.
-	a := g.send("POST", nodePath(node1, "source=agent"), chunked{strings.NewReader(big)}, agentproto.HeaderAgentStartID, "s1")
+	a := g.send("POST", nodePath(node1, "source=journal"), chunked{strings.NewReader(big)}, agentproto.HeaderAgentStartID, "s1")
 	if a.status != http.StatusRequestEntityTooLarge || a.reason != ReasonTooLarge {
 		t.Fatalf("chunked: %d %s", a.status, a.body)
 	}
 	// Exactly the limit is accepted, declared or not.
 	exact := big[:MaxBodyBytes]
-	if a := g.push(node2, "s2", "source=agent", exact); a.status != http.StatusNoContent {
+	if a := g.push(node2, "s2", "source=journal", exact); a.status != http.StatusNoContent {
 		t.Fatalf("exact, declared: %d %s", a.status, a.body)
 	}
 	g.advance(time.Minute)
-	if a := g.send("POST", nodePath(node2, "source=agent"), chunked{strings.NewReader(exact)}, agentproto.HeaderAgentStartID, "s2"); a.status != http.StatusNoContent {
+	if a := g.send("POST", nodePath(node2, "source=journal"), chunked{strings.NewReader(exact)}, agentproto.HeaderAgentStartID, "s2"); a.status != http.StatusNoContent {
 		t.Fatalf("exact, chunked: %d %s", a.status, a.body)
 	}
 	c, _ := g.relay.NodeCounters(node1)
@@ -459,28 +459,28 @@ func TestNodeRateLimit(t *testing.T) {
 	g := newRig(t)
 	mib := strings.Repeat("y", 1<<20)
 	for i := range 2 {
-		if a := g.push(node1, "s1", "source=agent", mib); a.status != http.StatusNoContent {
+		if a := g.push(node1, "s1", "source=journal", mib); a.status != http.StatusNoContent {
 			t.Fatalf("batch %d inside the burst: %d %s", i, a.status, a.body)
 		}
 	}
-	a := g.push(node1, "s1", "source=agent", mib)
+	a := g.push(node1, "s1", "source=journal", mib)
 	if a.status != http.StatusTooManyRequests || a.reason != ReasonRateLimited || a.retryAfter != "4" {
 		t.Fatalf("third batch: %d %q Retry-After %q", a.status, a.reason, a.retryAfter)
 	}
 	// Another node has its own budget.
-	if a := g.push(node2, "s2", "source=agent", mib); a.status != http.StatusNoContent {
+	if a := g.push(node2, "s2", "source=journal", mib); a.status != http.StatusNoContent {
 		t.Fatalf("other node: %d %s", a.status, a.body)
 	}
 	g.advance(2 * time.Second)
-	if a := g.push(node1, "s1", "source=agent", mib); a.status != http.StatusTooManyRequests || a.retryAfter != "2" {
+	if a := g.push(node1, "s1", "source=journal", mib); a.status != http.StatusTooManyRequests || a.retryAfter != "2" {
 		t.Fatalf("after 2 s: %d Retry-After %q", a.status, a.retryAfter)
 	}
 	// A small batch fits what has come back.
-	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusNoContent {
+	if a := g.push(node1, "s1", "source=journal", lines); a.status != http.StatusNoContent {
 		t.Fatalf("small batch: %d %s", a.status, a.body)
 	}
 	g.advance(2*time.Second + 100*time.Millisecond)
-	if a := g.push(node1, "s1", "source=agent", mib); a.status != http.StatusNoContent {
+	if a := g.push(node1, "s1", "source=journal", mib); a.status != http.StatusNoContent {
 		t.Fatalf("after 4 s: %d %s", a.status, a.body)
 	}
 	// A body without a declared length is let in while the node has any
@@ -488,19 +488,19 @@ func TestNodeRateLimit(t *testing.T) {
 	// batch into debt and then waits that much longer.
 	g.advance(time.Minute)
 	for i := range 3 {
-		if a := g.send("POST", nodePath(node1, "source=agent"), chunked{strings.NewReader(mib)}, agentproto.HeaderAgentStartID, "s1"); a.status != http.StatusNoContent {
+		if a := g.send("POST", nodePath(node1, "source=journal"), chunked{strings.NewReader(mib)}, agentproto.HeaderAgentStartID, "s1"); a.status != http.StatusNoContent {
 			t.Fatalf("chunked batch %d: %d %s", i, a.status, a.body)
 		}
 	}
-	if a := g.send("POST", nodePath(node1, "source=agent"), chunked{strings.NewReader(mib)}, agentproto.HeaderAgentStartID, "s1"); a.status != http.StatusTooManyRequests {
+	if a := g.send("POST", nodePath(node1, "source=journal"), chunked{strings.NewReader(mib)}, agentproto.HeaderAgentStartID, "s1"); a.status != http.StatusTooManyRequests {
 		t.Fatalf("fourth chunked batch: %d", a.status)
 	}
 	g.advance(3 * time.Second)
-	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusTooManyRequests {
+	if a := g.push(node1, "s1", "source=journal", lines); a.status != http.StatusTooManyRequests {
 		t.Fatalf("while still in debt: %d", a.status)
 	}
 	g.advance(2 * time.Second)
-	if a := g.push(node1, "s1", "source=agent", lines); a.status != http.StatusNoContent {
+	if a := g.push(node1, "s1", "source=journal", lines); a.status != http.StatusNoContent {
 		t.Fatalf("after the debt was paid: %d", a.status)
 	}
 	c, _ := g.relay.NodeCounters(node1)

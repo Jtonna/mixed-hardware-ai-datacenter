@@ -133,7 +133,7 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, spec.APIKey, h.stop, nil, load)
 	h.ch = ch
 	l.feed = ch.Feed // set before the supervisor runs; never changed
-	p.log.Info("host launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "addr", ch.Addr(), "workers", len(spec.Workers))
+	p.log.Info("host launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "workers", len(spec.Workers))
 	h.supervise()
 	return ch, nil
 }

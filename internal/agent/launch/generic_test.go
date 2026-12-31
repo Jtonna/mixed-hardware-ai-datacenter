@@ -858,3 +858,34 @@ func TestGenericSkipsPortsBoundElsewhere(t *testing.T) {
 		t.Fatalf("%+v", ref)
 	}
 }
+
+// The agent's log names a launch, not its command line: neither when it runs
+// nor when the start fails with an error that quotes it. The launch's state
+// has both.
+func TestGenericLogHasNoCommand(t *testing.T) {
+	const arg = "planted-argument-7f3a"
+	for _, fails := range []bool{false, true} {
+		g := newGeneric(t, true)
+		g.writeModel("m.gguf")
+		if fails {
+			g.runner.startErr = errors.New("run-unit -- server --tag " + arg + ": exit status 1")
+		}
+		g.run()
+		req := engineReq("ln-p1")
+		req.Generic.Args = append(req.Generic.Args, "--tag", arg)
+		st, ref := g.m.Start(context.Background(), req)
+		if ref != nil {
+			t.Fatalf("refused: %v", ref)
+		}
+		if b, _ := json.Marshal(st); !strings.Contains(string(b), arg) {
+			t.Errorf("the state lost the command: %s", b)
+		}
+		want := "launch started"
+		if fails {
+			want = "launch start failed"
+		}
+		if out := g.logs.String(); !strings.Contains(out, want) || strings.Contains(out, arg) {
+			t.Errorf("fails=%v: want %q and no command in:\n%s", fails, want, out)
+		}
+	}
+}

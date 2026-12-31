@@ -46,6 +46,11 @@
 // and /api/status agents carry tier / tier_reason as the server gives them,
 // and GET /api/nodes lists the local node.
 //
+// --scripts: script profiles beside the others, GET /api/engines, GET
+// /api/audit, POST /api/config/check-profile and the saves of a script
+// profile (scripts/ui-fixture/scripts.mjs); nothing is kept. The states that
+// need a click: /ui/fx-script-editor.html?state=<state>.
+//
 // --state empty: no request in the period; off: the request log is off
 // (usage.db not open); loading: the request routes never answer.
 //
@@ -123,6 +128,7 @@ import { zonesStatus, counts, groupsDoc, uptimeDoc, fleetStrip } from './ui-fixt
 import { schema as cfgSchema, configDoc, storedConfig, dryRun } from './ui-fixture/config.mjs';
 import { profileEntries, profileSpecs, catalog as cfgCatalog, planAnswer, testProfiles, standardSet, standardWrite } from './ui-fixture/profiles.mjs';
 import { Keys, toolsAnswer } from './ui-fixture/keys.mjs';
+import { scriptEntries, scriptSpecs, isScriptProfile, enginesDoc, checkAnswer, saveAnswer, auditDoc, scriptInstance } from './ui-fixture/scripts.mjs';
 import { modelsDoc, modelsInstances, seedPins, pinRoute } from './ui-fixture/models.mjs';
 import { TRASH_STATES, seedTrash, trashList, withTrash, deleteRoute, restoreRoute, removeRoute } from './ui-fixture/trash.mjs';
 import { BENCH_STATES, benchRoute, rcPost, edProfiles, edPlan, edWrite } from './ui-fixture/bench.mjs';
@@ -166,6 +172,8 @@ const PINNED = argv.includes('--pinned');
 const CONFIG = opt('--config', 'normal');
 // --catalog: GET /api/models answers the profile fixture's six model files (default: none)
 const CATALOG = argv.includes('--catalog');
+// --scripts: script profiles, engine builds and the answers of the script editor (scripts/ui-fixture/scripts.mjs)
+const SCRIPTS = argv.includes('--scripts');
 // --runs-named (with --catalog): the request rows name profiles of that catalog, one of them a test
 // profile and one a profile it no longer has (the Model column names the profile: core/ui.js runProfileCell)
 const RUNS_NAMED = argv.includes('--runs-named');
@@ -269,7 +277,7 @@ const SCHED = { id: 'scheduler', name: 'scheduler', role: 'host' };
 
 // status(now) -> the status of the --zones state
 // with --models the instances are the catalog's (one loaded model, or none)
-const status = now => applyTiers(named(zonesStatus(MODELS_STATE ? modelsInstances(baseStatus(now), MODELS_STATE, mac, INST_DETAIL) : baseStatus(now), now, ZONES, { drain: DRAIN, pinned: PINNED, hostUptime: !NO_HOST_UPTIME })), TIERS);
+const status = now => (SCRIPTS ? scriptInstance : st => st)(applyTiers(named(zonesStatus(MODELS_STATE ? modelsInstances(baseStatus(now), MODELS_STATE, mac, INST_DETAIL) : baseStatus(now), now, ZONES, { drain: DRAIN, pinned: PINNED, hostUptime: !NO_HOST_UPTIME })), TIERS));
 const named = st => { for (const n of (st.view && st.view.nodes) || []) if ((NAMED_ONLY && n.hostname === NAMED_ONLY) || (NAMED_ONLY_ID && n.hostname === NAMED_ONLY_ID)) n.auto = false; return st; };
 // withNamedId(doc, now): --named-only-id appends the zone's id to the stored no_auto_nodes
 const withNamedId = (d, now) => { if (!NAMED_ONLY_ID) return d; const z = (status(now).agents || []).find(a => a.name === NAMED_ONLY_ID); if (z) d.no_auto_nodes = [...(d.no_auto_nodes || []), z.id]; return d; };
@@ -486,6 +494,15 @@ const server = http.createServer((req, res) => {
     if (one && req.method === 'PATCH') return readBody(req, b => send(KEYS.patch(one[1], b || {}, host)));
     if (one && req.method === 'DELETE') return send(KEYS.revoke(one[1], host));
   }
+  if (SCRIPTS) {
+    const rev = cfgDoc().revision, one = /^\/api\/config\/profiles\/([^/]+)$/.exec(p), dry = u.searchParams.get('dry_run');
+    const answer = r => json(res, r.status, r.body);
+    if (p === '/api/config/check-profile' && req.method === 'POST') return readBody(req, b => answer(checkAnswer(b, rev)));
+    if (p === '/api/config/profiles' && req.method === 'POST') return readBody(req, b => answer(saveAnswer('POST', b && b.id, b, dry, rev)));
+    if (one && req.method === 'PUT' && isScriptProfile(decodeURIComponent(one[1]))) return readBody(req, b => answer(saveAnswer('PUT', decodeURIComponent(one[1]), b, dry, rev)));
+    if (p === '/api/engines' && req.method === 'GET') return json(res, 200, enginesDoc());
+    if (p === '/api/audit' && req.method === 'GET') return json(res, 200, auditDoc(u.searchParams, now, rev));
+  }
   const std = /^\/api\/models\/(.+)\/standard-set$/.exec(p);
   if (std && req.method === 'POST') return readBody(req, b => { b = Object.assign({}, b || {}); if (!b.comment && req.headers['x-comment']) b.comment = String(req.headers['x-comment']); const r = standardWrite(decodeURIComponent(std[1]), STDSET, b); json(res, r.status, r.body); });
   if (std && req.method === 'GET') { const r = standardSet(decodeURIComponent(std[1]), STDSET, (u.searchParams.get('short') || '').trim()); return json(res, r.status, r.body); }
@@ -543,9 +560,9 @@ const server = http.createServer((req, res) => {
   if (p === '/api/models/trash' && TRASH_STATE) return json(res, 200, trashList());
   if (BENCH_STATE && p.startsWith('/api/bench/')) { const d = benchRoute(BENCH_STATE, p, u.searchParams, now); return d ? json(res, 200, d) : notFound(res, p); }
   // --bench editors: the editors' profiles first; --models written: its written-need profiles are listed too (the Profiles page beside the Models list)
-  if (p === '/api/profiles') return json(res, 200, { profiles: (BENCH_STATE === 'editors' ? edProfiles() : []).concat(MODELS_STATE === 'written' ? writtenProfiles(catalogDoc(now)) : [], profileEntries()) });
+  if (p === '/api/profiles') return json(res, 200, { profiles: (BENCH_STATE === 'editors' ? edProfiles() : []).concat(MODELS_STATE === 'written' ? writtenProfiles(catalogDoc(now)) : [], SCRIPTS ? scriptEntries() : [], profileEntries()) });
   if (p === '/api/profiles/test') return json(res, 200, testProfiles(now));
-  if (p === '/api/config') { const d = cfgDoc(); return json(res, 200, withNamedId(Object.assign({ updated_at: now - 3 * H, configured: d.revision > 0, tiers: [], exclude_nodes: [], no_auto_nodes: NAMED_ONLY ? [NAMED_ONLY] : [], node_overrides: {} }, d, TIER_LISTS, { profiles: profileSpecs() }), now)); }
+  if (p === '/api/config') { const d = cfgDoc(); return json(res, 200, withNamedId(Object.assign({ updated_at: now - 3 * H, configured: d.revision > 0, tiers: [], exclude_nodes: [], no_auto_nodes: NAMED_ONLY ? [NAMED_ONLY] : [], node_overrides: {} }, d, TIER_LISTS, { profiles: Object.assign(profileSpecs(), SCRIPTS ? scriptSpecs() : {}) }), now)); }
   // what the health popup reads (the Health board's sample, generic names)
   if (p === '/api/about') return json(res, 200, { version: '0.1.5', started_at: now - 12 * 24 * H, now, uptime_s: 12 * 24 * 3600, history: 'on' });
   if (p === '/api/system') return json(res, 200, { version: '0.1.5', started_at: now - 12 * 24 * H, now, uptime_s: 12 * 24 * 3600, read_panics: 0, internal_failures_total: 0,
@@ -558,7 +575,7 @@ const server = http.createServer((req, res) => {
   // here only, for the narrow-width layout checks (TestUILayoutNoOverlap)
   if (req.method === 'GET' && /^\/api\/config\/profiles\/[^/]+$/.test(p)) {
     const id = decodeURIComponent(p.slice('/api/config/profiles/'.length));
-    const sp = profileSpecs()[id];
+    const sp = (SCRIPTS && scriptSpecs()[id]) || profileSpecs()[id];
     if (!sp) return json(res, 404, { error: { message: `no profile ${id}`, type: 'not_found' } });
     const long = ['--ctx-checkpoints', '3', '--cache-ram', '0', '--jinja', '--chat-template-kwargs', '{"enable_thinking":false}', '--override-tensor', 'blk\\.(1[0-9]|2[0-9])\\.ffn_.*_exps\\.=CPU'];
     return json(res, 200, { revision: cfgDoc().revision, id, profile: Object.assign({ kind: 'llama' }, sp, id === 'glm-4.5-air' ? { extra_args: long } : {}) });

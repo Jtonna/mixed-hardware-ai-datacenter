@@ -43,6 +43,7 @@ import { loadSchema, loadConfig, fieldsOf, clone, fieldOfMessage } from '../core
 import { reviewChanges, savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
 import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
 import { restorePoints } from './models/kinds.js';
+import { makeScriptEditor } from './profiles/script.js';
 import { profileDiff, describe } from '../core/profilediff.js';
 
 const PER = 16; // rows a page (as the Zones list)
@@ -133,7 +134,10 @@ export function makeEditor(o) {
     ttl: 'Same as the ttl setting', stall_timeout: 'Same as the stall_timeout setting', load_stall_timeout: 'Same as the load_stall_timeout setting', load_timeout: 'Worked out from the model size',
     needs_mib: '0 = estimate from the model file', model: 'for example gemma-4-12b-it-Q4_K_M.gguf', display_name: 'Shown in place of the id; leave empty to show the id',
     engine: 'Default for this kind (llama/generic)' };
-  const fieldDef = f => Object.assign({}, f, { label: LABELS[f.key], type: f.key === 'extra_args' ? 'text' : f.type, placeholder: PLACEHOLDER[f.key],
+  // a script profile has its own editor (views/profiles/script.js): a new one can
+  // be asked for here (o.onScript), an existing profile does not become one
+  const enumOf = f => (f.key === 'kind' && !o.onScript ? (f.enum || []).filter(k => k !== 'script') : f.enum);
+  const fieldDef = f => Object.assign({}, f, { label: LABELS[f.key], enum: enumOf(f), type: f.key === 'extra_args' ? 'text' : f.type, placeholder: PLACEHOLDER[f.key],
     description: f.key === 'extra_args' ? f.description + ' One argument per line.' : f.description });
   function collect() {
     for (const { form, fields: fs } of forms) {
@@ -152,6 +156,7 @@ export function makeEditor(o) {
       const fs = fields.filter(f => f.section === sec && applicable(f, kind));
       if (!fs.length) continue;
       const form = schemaForm({ fields: fs.map(fieldDef), values: current, showDefaults: false, onChange: (k, v) => {
+        if (k === 'kind' && v === 'script') { o.onScript(); return; }
         current[k] = v;
         if (k === 'kind') { collect(); build(); const sel = host.querySelector('select'); if (sel) sel.focus(); }
       } });
@@ -206,13 +211,15 @@ export function makeEditor(o) {
 
 // saveProfile({pid, prof, exists, getRevision, reload, onInvalid}) -> the
 // review and the write of one profile (a dry run, the diff, a comment the
-// save waits for, If-Match; the audit entry is the server's): POST for a new one,
+// save waits for, If-Match; the audit entry is the server's; o.summary: a node
+// shown above the diff): POST for a new one,
 // PUT for an existing one. Resolves to reviewChanges' answer. Used by the
 // editor page here and by the Models side panel.
 export function saveProfile(o) {
   const { pid, prof, exists } = o;
   const op = exists ? { label: `Change profile ${pid}`, method: 'PUT', path: '/api/config/profiles/' + encodeURIComponent(pid), body: { profile: prof } }
     : { label: `Create profile ${pid}`, method: 'POST', path: '/api/config/profiles', body: { id: pid, profile: prof } };
+  if (o.summary) op.summary = o.summary;
   return reviewChanges({ title: exists ? 'Save profile ' + pid : 'Create profile ' + pid, getRevision: o.getRevision, buildOps: () => [op], reload: o.reload, onInvalid: o.onInvalid, requireComment: true });
 }
 
@@ -495,11 +502,20 @@ registerView({
     needCatalog();
 
     // ---- the editor (its own page) ----
+    let carried = null; // "Save as a test copy": {from, profile}, the text the copy starts with
+    const dropEditor = () => { if (editor && editor.close) editor.close(); editor = null; editorKey = ''; };
+    const afterSave = (r, pid) => {
+      if (!r || !r.saved) return;
+      saved = r; dropEditor();
+      navigate('profiles', [], { q: q() || null, show: showAll() ? 'all' : null, profile: pid });
+      load(); loadEditorData();
+    };
     function syncEditor() {
-      const key = route.rest.join('/') + '?' + (route.query.from || '');
-      if (!route.rest.length) { editor = null; editorKey = ''; return; }
+      const key = route.rest.join('/') + '?' + (route.query.from || '') + '&' + (route.query.kind || '');
+      if (!route.rest.length) { dropEditor(); return; }
       if (!cfg || !fields) return;
       if (editor && editorKey === key) return;
+      dropEditor();
       editorKey = key;
       const id = route.rest[0];
       const profiles = cfg.profiles || {};
@@ -515,17 +531,30 @@ registerView({
         initial = clone(profiles[id]);
         if (!initial) { editor = { missing: id }; return; }
       }
+      if (mode === 'new' ? route.query.kind === 'script' : initial.kind === 'script') {
+        const mine = mode === 'dup' && carried && carried.from === from ? carried : null;
+        carried = null;
+        if (mine) { initial = clone(mine.profile); newId = from + '-test'; }
+        if (mode === 'dup') for (const k of ['aliases', 'generated', 'display_name']) delete initial[k]; // names are one profile's
+        editor = makeScriptEditor({
+          fields, mode, id, from, newId, initial, revision: rev(), edited: !!mine, back: listHref({ profile: mode === 'edit' ? id : from }),
+          exists: v => !!profiles[v],
+          onCopy: profile => { carried = { from: id, profile }; navigate('profiles', ['new'], { from: id }); },
+          onSave: async (pid, prof, { revision, note, setMessages }) => {
+            // the revision the text was read at: only "Re-apply" in the review
+            // moves this save to a newer one; a review closed unsaved leaves it
+            let at = revision;
+            afterSave(await saveProfile({ pid, prof, exists: mode === 'edit', getRevision: () => at, reload: async () => { at = (await loadConfig()).revision; }, onInvalid: setMessages,
+              summary: note ? h('p.warn-t', { 'data-unchecked': '' }, note) : null }), pid);
+          },
+        });
+        return;
+      }
       editor = makeEditor({
         fields, mode, id, from, newId, initial, back: listHref({ profile: mode === 'edit' ? id : from }),
         exists: v => !!profiles[v],
-        onSave: async (pid, prof, setMessages) => {
-          const r = await saveProfile({ pid, prof, exists: !!profiles[pid], getRevision: rev, reload: loadEditorData, onInvalid: setMessages });
-          if (r && r.saved) {
-            saved = r; editor = null; editorKey = '';
-            navigate('profiles', [], { q: q() || null, show: showAll() ? 'all' : null, profile: pid });
-            load(); loadEditorData();
-          }
-        },
+        onScript: mode === 'new' ? () => navigate('profiles', ['new'], { kind: 'script' }) : null,
+        onSave: async (pid, prof, setMessages) => afterSave(await saveProfile({ pid, prof, exists: !!profiles[pid], getRevision: rev, reload: loadEditorData, onInvalid: setMessages }), pid),
       });
     }
 
@@ -610,7 +639,7 @@ registerView({
       ];
     };
     const view = liveView(el, render, ['status', 'conn']);
-    const offStatus = on('status', () => { if (panel) panel.redraw(); });
+    const offStatus = on('status', () => { if (panel) panel.redraw(); if (editor && editor.redraw) editor.redraw(); });
     load();
     if (route.rest.length) loadEditorData();
     return {
@@ -619,7 +648,7 @@ registerView({
         if (route.rest.length && !cfg) loadEditorData();
         syncEditor(); syncPanel(); view.refresh();
       },
-      unmount() { alive = false; watch.off(); offCatalog(); offStatus(); if (panel) { const p = panel; panel = null; p.close(); } view.unmount(); },
+      unmount() { alive = false; dropEditor(); watch.off(); offCatalog(); offStatus(); if (panel) { const p = panel; panel = null; p.close(); } view.unmount(); },
     };
   },
 });

@@ -42,7 +42,27 @@ The llama and command fields (`model`, `ctx`, `parallel`, `force_nodes`, `tensor
 
 **Versions.** A script profile is configuration like any other: it lives in `scheduler.db`, and every create, update or delete is a numbered revision with an audit entry (who, from where, before and after). `GET /api/config/revisions` lists them and `POST /api/config/revisions/{n}/rollback` brings an old script back.
 
-**Who may write a script.** The profile routes (`POST /api/config/profiles`, `PUT /api/config/profiles/{id}`, the MCP `create_profile` and `update_profile` tools, `POST /api/config/import`) need the `settings` permission, the same as every profile edit. Give it only to people you would let run programs on the scheduler machine: a script may run its engines' `tools/` programs there (`probe`). The script runtime bounds a run's steps and wall-clock time but **not its memory**; a hostile script can make the scheduler allocate. The run happens off the scheduler's event loop, so a slow script never stalls scheduling.
+**Who may write a script.** The profile routes (`POST /api/config/profiles`, `PUT /api/config/profiles/{id}`, the MCP `create_profile` and `update_profile` tools, `POST /api/config/import`) and the check of an unsaved profile need the `settings` permission, the same as every profile edit. Give it only to people you would let run programs on the scheduler machine: a script may run its engines' `tools/` programs there (`probe`). The script runtime bounds a run's steps and wall-clock time but **not its memory**; a hostile script can make the scheduler allocate. The run happens off the scheduler's event loop, so a slow script never stalls scheduling.
+
+## Editing and checking a script
+
+**The page.** Profiles, a script profile's **Edit** (`#/profiles/<id>`), or a new one with kind `script`: the script in a plain text box with line numbers, its options, the engine builds it pins, and the display name, description, aliases, `ttl` and `stall_timeout`. **Check** shows what the text on the page would do now, or the script's error with its line. **Save** goes through the usual review (the change, a required comment, the revision the text was read at). A new script profile starts at stage test. "Earlier versions" lists the saves that changed the script, from the audit log, and puts one back into the box.
+
+**The check of an unsaved profile.** `POST /api/config/check-profile {"id": ..., "profile": {...}}` (permission `settings`; MCP tool `check_profile`) takes a whole profile as a write does and answers 200 with:
+
+| Field | Holds |
+|---|---|
+| `revision` | The configuration it was checked against. |
+| `messages` | What a write would refuse; `[]` when it would be accepted. |
+| `plan` | For `kind: script`, the plan as `POST /api/plan` shows it, or the script's error in `plan.script.error` (`kind`, `message`, `pos` as `file:line:column`). `null` for another kind and for a refused field. |
+
+- **It saves and starts nothing.** No revision, audit or history entry, measurement or API family is written, no helper role and no engine tool is started, and no answer is kept that a later plan could read. Queued requests and loaded copies are not touched. The script runs with the limits of a saved one.
+- **"needs a tool run"** is its answer when the script calls `probe()` and no answer of that call is stored. `POST /api/plan` of a saved profile runs a tool that needs no helpers; this check does not, on purpose. **To get the answer:** save the profile at stage test and run the saved check (`POST /api/plan`), or run the figures step. For a probe with helper roles, send the saved test profile a request, or run the figures step.
+- **A loaded or backed-off profile is checked all the same.** `plan.instance` is the state of the loaded copy; its zones count like those of any loaded model, so the plan may say it would unload that copy.
+
+**An agent's loop:** `get_profile`, change the script, `check_profile` until the plan is right, `update_profile` with `if_revision` and every field sent back, on a test copy first.
+
+**When a save takes effect.** A queued request takes the new script at once; a loaded copy keeps its script until its next load. `rollback` restores the whole configuration, not one profile.
 
 ## What runs on the scheduler machine
 

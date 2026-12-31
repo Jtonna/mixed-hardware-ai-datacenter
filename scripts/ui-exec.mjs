@@ -51,6 +51,8 @@
 //               "width": 1440: the window's width for the case (default 1280);
 //               "widthAfter": a width set at the end (a resize)
 //               "focused": "css selector the focused element must match"
+//               "selected": "the text selected in the focused text field"
+//               "values": {"css selector": "what the first field on the page it matches holds"}
 //               "modules" (top level, with "app"): modules loaded before app.js
 //               "links": [{"text": "Overview", "path": "/ui/"}, ...],
 //               "click": ["css selector clicked after the draw", {"type": "css selector", "value": "typed"}, ...],
@@ -255,6 +257,10 @@ class Element extends Node {
   focus() { document.activeElement = this; }
   blur() { if (document.activeElement === this) document.activeElement = null; }
   select() {}
+  // a text field's selection; the end of its text until it is set
+  get selectionStart() { return this._sel ? this._sel[0] : String(this.value).length; }
+  get selectionEnd() { return this._sel ? this._sel[1] : String(this.value).length; }
+  setSelectionRange(a, b) { this._sel = [a, b]; }
   click() { this.dispatchEvent(new FakeEvent('click')); }
   scrollIntoView() {}
   scrollTo() {}
@@ -750,6 +756,14 @@ for (const c of spec.cases) {
   for (const re of c.noHeaderLine || []) { const hit = sentHeaderLines.find(l => new RegExp(re).test(l)); if (hit) errors.push('a header that must not be sent: ' + hit); }
   for (const sel of c.pageHas || []) if (!document.body.querySelector(sel)) errors.push('no element on the page matches: ' + sel);
   for (const sel of c.pageNone || []) if (document.body.querySelector(sel)) errors.push('an element on the page that must not be there: ' + sel);
+  if (c.selected != null) {
+    const f = document.activeElement, got = f ? String(f.value).slice(f.selectionStart, f.selectionEnd) : null;
+    if (got !== c.selected) errors.push('selected is ' + JSON.stringify(got) + ', want ' + JSON.stringify(c.selected));
+  }
+  for (const [sel, want] of Object.entries(c.values || {})) {
+    const f = document.body.querySelector(sel);
+    if (!f || f.value !== want) errors.push(`${sel} holds ${f ? JSON.stringify(f.value) : 'nothing (no such field)'}, want ${JSON.stringify(want)}`);
+  }
   if (c.focused && !(document.activeElement && document.activeElement.matches && document.activeElement.matches(c.focused)))
     errors.push('the focus is on ' + (document.activeElement ? document.activeElement.nodeName + ' ' + JSON.stringify(document.activeElement.getAttribute ? document.activeElement.getAttribute('class') : '') : 'nothing') + ', want ' + c.focused);
   // page: texts that must be anywhere on the page, the shell, side panels and dialogs included

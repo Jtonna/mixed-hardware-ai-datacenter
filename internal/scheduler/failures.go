@@ -234,7 +234,7 @@ func (c *schedCore) lostNode(in *inst) core.NodeID {
 // profile is not backed off.
 func (c *schedCore) nodeLost(in *inst, id core.NodeID) {
 	missing := c.now.Sub(c.ns(id).missingSince)
-	c.log.Error("node lost", "profile", in.prof.Name, "node", id,
+	c.log.Error("node lost", "profile", in.prof.Name, "instance_key", in.key, "node", id,
 		"missing_for", missing, "in_flight", in.inFlight, "waiters", len(in.waiters))
 	c.record(history.TNodeLost, history.Error, in.prof.Name,
 		fmt.Sprintf("Node %s was lost: offline or absent for %s, so the %s instance was killed (%d requests in flight).",

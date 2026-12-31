@@ -122,7 +122,7 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	ch.HealthWithKey = true // the engine got g.APIKey; its health path may need it
 	h.ch = ch
 	l.feed = ch.Feed
-	p.log.Info("generic launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "engine", g.Engine, "build", g.Build,
+	p.loadLog(spec.Profile, spec.InstanceKey).Info("generic launch sent", "node", l.node, "launch", l.id, "engine", g.Engine, "build", g.Build,
 		"runtime", g.Runtime)
 	h.supervise()
 	return ch, nil
@@ -133,7 +133,7 @@ func (p *Pool) abandonGeneric(h *hostRun, err error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if derr := p.deleteLaunch(ctx, h.l.base+agentproto.PathLaunch, h.l.id, true); derr != nil {
-		p.log.Warn("stopping an unusable generic launch failed; its lease ends it", "launch", h.l.id, "err", derr)
+		h.l.log().Warn("stopping an unusable generic launch failed; its lease ends it", "launch", h.l.id, "err", derr)
 	}
 	p.forget(h.l, false)
 	return err

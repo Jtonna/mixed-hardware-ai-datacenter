@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -78,6 +79,17 @@ type launch struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 }
+
+// loadLog is the pool's log for lines about one load: each has its profile
+// and its trace key (none for a probe's helpers).
+func (p *Pool) loadLog(profile, key string) *slog.Logger {
+	if key == "" {
+		return p.log.With("profile", profile)
+	}
+	return p.log.With("profile", profile, "instance_key", key)
+}
+
+func (l *launch) log() *slog.Logger { return l.p.loadLog(l.profile, l.key) }
 
 func (l *launch) stateName() string {
 	l.mu.Lock()
@@ -306,7 +318,7 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 			return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonAgentUnreachable, Message: r.err.Error()}
 		}
 	}
-	p.log.Info("worker launches sent", "profile", spec.Profile, "launches", ids)
+	p.loadLog(spec.Profile, spec.InstanceKey).Info("worker launches sent", "launches", ids)
 
 	// Wait until every launch is ready, each within its limit: its own
 	// (a script role's ready_timeout_s), else the load's.
@@ -386,7 +398,7 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 		l.wake() // the supervisor reports what is already known
 	}
 	if addrs != nil {
-		p.log.Info("script roles ready", "profile", spec.Profile, "roles", len(addrs))
+		p.loadLog(spec.Profile, spec.InstanceKey).Info("script roles ready", "roles", len(addrs))
 	}
 	return scheduler.WorkerResult{LaunchIDs: ids, Addrs: addrs}
 }
@@ -487,7 +499,7 @@ func (p *Pool) renew(ctx context.Context, l *launch) {
 	req, _ := http.NewRequestWithContext(rctx, http.MethodPost, l.base+agentproto.PathLaunch+"/"+l.id+"/lease", nil)
 	resp, err := p.o.HTTP.Do(req)
 	if err != nil {
-		p.log.Debug("lease renewal failed", "launch", l.id, "node", l.node, "err", err)
+		l.log().Debug("lease renewal failed", "launch", l.id, "node", l.node, "err", err)
 		return // the lease decides; the next renewal is on time
 	}
 	io.Copy(io.Discard, resp.Body)
@@ -564,7 +576,7 @@ func (p *Pool) reportIfNeeded(l *launch) {
 			l.reported = true
 		}()
 		p.copyLog(context.Background(), l)
-		p.log.Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", scheduler.MaskKeys(ex.Message, l.mask))
+		l.log().Warn("worker launch exited", "launch", l.id, "node", l.node, "reason", ex.Reason, "message", scheduler.MaskKeys(ex.Message, l.mask))
 		rep(scheduler.WorkerReport{Node: l.node, Addr: l.reportAddr(), Role: l.role, Exit: ex})
 	}
 }
@@ -635,14 +647,14 @@ func (p *Pool) writeLaunchLog(l *launch, role, dropped string, data []byte) {
 	path, ok := logFilePath(p.o.LogDir, name)
 	if !ok {
 		if p.logErrDue(name) {
-			p.log.Error("launch log file name is not inside the log folder; not written", "launch", l.id, "node", l.node, "dir", p.o.LogDir)
+			l.log().Error("launch log file name is not inside the log folder; not written", "launch", l.id, "node", l.node, "dir", p.o.LogDir)
 		}
 		return
 	}
 	f, err := openLaunchLog(path)
 	if err != nil {
 		if p.logErrDue(name) {
-			p.log.Error("launch log file cannot be opened; not written", "launch", l.id, "node", l.node, "file", path, "err", err)
+			l.log().Error("launch log file cannot be opened; not written", "launch", l.id, "node", l.node, "file", path, "err", err)
 		}
 		return
 	}
@@ -718,7 +730,7 @@ func (p *Pool) Exits(ctx context.Context, iid uint64) []scheduler.WorkerReport {
 	var rs []scheduler.WorkerReport
 	for i, l := range ls {
 		if out[i] != nil {
-			p.log.Info("worker launch had ended by itself when the host program ended", "launch", l.id, "node", l.node,
+			l.log().Info("worker launch had ended by itself when the host program ended", "launch", l.id, "node", l.node,
 				"reason", out[i].Reason, "message", out[i].Message)
 			rs = append(rs, scheduler.WorkerReport{IID: iid, Node: l.node, Addr: l.rpcAddr, Exit: out[i]})
 		}
@@ -871,7 +883,7 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 		p.publishLogSnapLocked()
 	}()
 	if lost {
-		p.log.Info("worker launch not stopped: its node is lost", "launch", l.id, "node", l.node)
+		l.log().Info("worker launch not stopped: its node is lost", "launch", l.id, "node", l.node)
 		return
 	}
 	var gone string
@@ -883,15 +895,15 @@ func (p *Pool) stopLaunch(l *launch, force, lost bool) (confirmed bool) {
 	if gone != "" {
 		// The agent restarted and no longer has this launch: a stop would be
 		// answered 409 (its current launch is another one) or find none.
-		p.log.Debug("worker launch not stopped: it ended with its agent", "launch", l.id, "node", l.node, "reason", gone)
+		l.log().Debug("worker launch not stopped: it ended with its agent", "launch", l.id, "node", l.node, "reason", gone)
 		confirmed = true
 		return
 	}
 	ctx, done := context.WithTimeout(context.Background(), 30*time.Second)
 	defer done()
-	p.log.Info("stopping worker launch", "launch", l.id, "node", l.node, "force", force)
+	l.log().Info("stopping worker launch", "launch", l.id, "node", l.node, "force", force)
 	if err := p.deleteLaunch(ctx, l.base+agentproto.PathLaunch, l.id, force); err != nil {
-		p.log.Warn("stopping worker launch failed", "launch", l.id, "node", l.node, "err", err)
+		l.log().Warn("stopping worker launch failed", "launch", l.id, "node", l.node, "err", err)
 	}
 	if force {
 		confirmed = p.forceTail(ctx, l.base, l.id, string(l.node))

@@ -210,6 +210,7 @@ type scriptInst struct {
 type (
 	effScriptRun struct {
 		profile string
+		trace   string // the queue entry's key (trace.go), for the log lines of the run's probes
 		gen     uint64
 		src     string
 		req     script.Request
@@ -774,7 +775,7 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 	}
 	r.gen, r.running, r.from = c.next(), true, c.now
 	r.pending = c.scriptPlaceInput(e.prof, e.clock, c.scriptNodes())
-	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes(),
+	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, trace: e.key, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes(),
 		measures: c.measureSnapshot(), place: r.pending})
 	c.changed = true
 	return r, have
@@ -824,7 +825,7 @@ func (c *schedCore) warnLongReady(e *entry, pl script.Plan) {
 		return
 	}
 	e.longReadyLogged = longest
-	c.log.Warn("script plan ready timeout is over a day", "profile", e.prof.Name, "ready_timeout_s", longest,
+	c.log.Warn("script plan ready timeout is over a day", "profile", e.prof.Name, "instance_key", e.key, "ready_timeout_s", longest,
 		"hint", "a launch that hangs holds its nodes, and stops every queue clock, this long")
 }
 
@@ -903,7 +904,7 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 	if chk.offPin {
 		// a plan for an older pin: run the script again rather than fail
 		// the waiters (applyConfig normally drops such a plan first)
-		c.log.Warn("script plan dropped: not the profile's pinned build", "profile", p.Name, "message", chk.refuse.Message)
+		c.log.Warn("script plan dropped: not the profile's pinned build", "profile", p.Name, "instance_key", e.key, "message", chk.refuse.Message)
 		e.script = nil
 		c.scriptPlan(e)
 		c.scriptTimeout(e, "the profile script is running")
@@ -988,9 +989,9 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 			// the victims are gone but the reading may not show it yet:
 			// decide again on the next figures (a new claim if needed)
 			if room.Unchecked != "" {
-				c.log.Info("the scheduler's machine cannot be checked for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.Unchecked)
+				c.log.Info("the scheduler's machine cannot be checked for the script role; claim dropped", "profile", e.prof.Name, "instance_key", e.key, "role", lr.role.Name, "detail", room.Unchecked)
 			} else {
-				c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "role", lr.role.Name, "detail", room.roleShortWords())
+				c.log.Info("the scheduler's machine has no room yet for the script role; claim dropped", "profile", e.prof.Name, "instance_key", e.key, "role", lr.role.Name, "detail", room.roleShortWords())
 			}
 			c.dropClaim(e)
 			return false
@@ -1014,13 +1015,13 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 		if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
 			// taken by something else for now: not the node's empty size (#116)
-			c.log.Info("claimed node no longer fits the script plan; claim dropped", "profile", e.prof.Name, "node", rc.id, "role", rc.role.Name, "why", why)
+			c.log.Info("claimed node no longer fits the script plan; claim dropped", "profile", e.prof.Name, "instance_key", e.key, "node", rc.id, "role", rc.role.Name, "why", why)
 			c.dropClaim(e)
 			return false
 		}
 	}
 	if why := c.scriptRefit(r, chk); why != "" {
-		c.log.Info("claimed nodes no longer hold the placement the script asked for; claim dropped", "profile", e.prof.Name, "why", why)
+		c.log.Info("claimed nodes no longer hold the placement the script asked for; claim dropped", "profile", e.prof.Name, "instance_key", e.key, "why", why)
 		c.dropClaim(e)
 		return false
 	}
@@ -1048,7 +1049,7 @@ func (c *schedCore) scriptTimeout(e *entry, why string) {
 	if e.claimed() || e.clock < c.cfg.Defaults.QueueTimeout {
 		return
 	}
-	c.log.Warn("queue timeout", "profile", e.prof.Name, "waited", e.clock, "reason", string(ReasonClusterBusy), "detail", why, "waiters", len(e.waiters))
+	c.log.Warn("queue timeout", "profile", e.prof.Name, "instance_key", e.key, "waited", e.clock, "reason", string(ReasonClusterBusy), "detail", why, "waiters", len(e.waiters))
 	c.answerEntry(e, err503(ReasonClusterBusy, fmt.Sprintf("no room for %s within queue_timeout: %s", e.prof.Name, why), queueRetryAfter))
 }
 
@@ -1063,7 +1064,7 @@ func (c *schedCore) refuseScript(e *entry, err *Error, r *scriptRun) {
 	if r != nil && r.plan != nil {
 		data["plan"] = planData(*r.plan)
 	}
-	c.log.Warn("script load refused", "profile", e.prof.Name, "reason", string(err.Reason), "message", err.Message, "detail", data)
+	c.log.Warn("script load refused", "profile", e.prof.Name, "instance_key", e.key, "reason", string(err.Reason), "message", err.Message, "detail", data)
 	c.answerEntry(e, err) // the refusal is recorded (history requestRefused) with the script's message and position
 }
 
@@ -1113,10 +1114,9 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 	if local {
 		pl.Host = "" // the serving role is on the scheduler's machine, which is not placed
 	}
-	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phLaunching, placement: pl,
+	in := &inst{iid: c.next(), key: e.key, prof: p, state: stStarting, phase: phLaunching, placement: pl,
 		created: c.now, waiters: e.waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
 		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), script: &scriptInst{plan: plan, role: chk.role, need: need, local: local}}
-	in.key = instanceKey(c.now, in.iid)
 	for _, w := range e.waiters {
 		if w.benchRun != "" {
 			in.benchRun = w.benchRun
@@ -1144,7 +1144,7 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 	c.changed = true
 	c.emitState(in, RunningStarting)
 	role := chk.role
-	c.log.Info("placement chosen", "profile", p.Name, "nodes", ids, "budgets", budgets, "need_mib", need,
+	c.log.Info("placement chosen", "profile", p.Name, "instance_key", in.key, "nodes", ids, "budgets", budgets, "need_mib", need,
 		"engine", role.Engine, "build", role.Build, "runtime", role.Runtime, "device_mib", role.Needs.DeviceMiB, "ram_mib", role.Needs.RAMMiB,
 		"roles", len(chk.roles), "api", plan.API, "waiters", len(in.waiters))
 	c.historyPlacement(in, budgets, need, false) // trace.go: with the plan
@@ -1208,7 +1208,7 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 		spec.Workers = append(spec.Workers, wt)
 		names = append(names, rc.role.Name)
 	}
-	c.log.Info("starting script roles", "profile", in.prof.Name, "roles", names, "then", chk.role.Name)
+	c.log.Info("starting script roles", "profile", in.prof.Name, "instance_key", in.key, "roles", names, "then", chk.role.Name)
 	c.effects = append(c.effects, effLaunchWorkers{spec: spec})
 }
 
@@ -1223,7 +1223,7 @@ func (c *schedCore) scriptRolesReady(in *inst, res WorkerResult) {
 		}
 	}
 	in.script.addrs = addrs
-	c.log.Info("script roles ready", "profile", in.prof.Name, "roles", len(addrs))
+	c.log.Info("script roles ready", "profile", in.prof.Name, "instance_key", in.key, "roles", len(addrs))
 	c.startScriptServing(in)
 }
 
@@ -1249,7 +1249,7 @@ func (c *schedCore) startScriptServing(in *inst) {
 		Node: id, Role: role.Name, Local: in.script.local, MinMemAvailableMiB: minAvail, Spec: g, MaskKeys: maps.Clone(in.script.keys)}
 	spec.LogFilter = c.scriptLogFilter(in) // measure.go
 	in.phase = phLaunching
-	c.log.Info("starting generic launch", "profile", p.Name, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
+	c.log.Info("starting generic launch", "profile", p.Name, "instance_key", in.key, "node", id, "role", role.Name, "engine", role.Engine, "build", role.Build, "runtime", role.Runtime)
 	c.effects = append(c.effects, effStart{iid: in.iid, generic: &spec})
 }
 
@@ -1659,14 +1659,14 @@ func (s *Scheduler) scriptPlanReport(ctx context.Context, p *core.Profile) (Plan
 // the fleet.place facts place (off the loop); it returns the measurements
 // the script read. A plan's run, which never starts probe helpers.
 func (s *Scheduler) runScript(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput) (script.Plan, measureReads, error) {
-	return s.runScriptAs(ctx, src, req, nodes, ms, place, false)
+	return s.runScriptAs(ctx, src, req, nodes, ms, place, "", false)
 }
 
 // runScriptAs is runScript; mayStart: a request's run, which may start probe
-// helpers (probehelpers.go).
-func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput, mayStart bool) (script.Plan, measureReads, error) {
+// helpers (probehelpers.go); trace is the key of the queue entry it runs for.
+func (s *Scheduler) runScriptAs(ctx context.Context, src string, req script.Request, nodes []script.NodeFacts, ms measureSnap, place *placeInput, trace string, mayStart bool) (script.Plan, measureReads, error) {
 	reads := &readLog{}
-	h := runHost{nodes: nodes, shared: s.scriptHost, place: place, s: s, mayStart: mayStart, profile: req.Profile, measures: ms, reads: reads}
+	h := runHost{nodes: nodes, shared: s.scriptHost, place: place, s: s, mayStart: mayStart, profile: req.Profile, trace: trace, measures: ms, reads: reads}
 	pl, err := script.Run(withProbeScope(ctx, src), src, req, h, s.opts.Scripts.Limits)
 	return pl, reads.take(), err
 }
@@ -1699,7 +1699,7 @@ func (s *Scheduler) Family(model string) string {
 func (s *Scheduler) execScript(ef effScriptRun) {
 	s.goBg("scheduler.script", func(ctx context.Context) {
 		t0 := time.Now()
-		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, ef.place, true)
+		plan, reads, err := s.runScriptAs(ctx, ef.src, ef.req, ef.nodes, ef.measures, ef.place, ef.trace, true)
 		if err == nil {
 			s.noteFamily(ef.profile, plan.API)
 		}

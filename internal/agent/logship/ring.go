@@ -31,9 +31,11 @@ type Key struct {
 	Source   string // agent, launch or journal
 	LaunchID string // only for launch
 	// Profile and Instance name the program a line of Potluck's own host
-	// output comes from (internal/selflog). The agent leaves them empty.
-	Profile  string
-	Instance string
+	// output comes from (internal/selflog), Profile and InstanceKey the load
+	// a line of Potluck's log is about. The agent leaves them empty.
+	Profile     string
+	Instance    string
+	InstanceKey string
 }
 
 // Line is one log line in the ring.

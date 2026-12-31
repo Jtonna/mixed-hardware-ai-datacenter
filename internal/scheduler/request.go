@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -72,15 +73,22 @@ func (c *schedCore) arrive(w *waiter) {
 func (c *schedCore) queueWaiter(p *core.Profile, w *waiter) {
 	e := c.entries[p.Name]
 	if e == nil {
-		e = &entry{prof: p, seq: c.next(), created: c.now}
+		e = newEntry(p, c.next(), c.now, 0)
 		c.entries[p.Name] = e
 		e.waiters = append(e.waiters, w)
-		c.log.Info("queue entry created", "profile", p.Name, "alias", w.alias, "waiters", len(e.waiters))
+		c.log.Info("queue entry created", "profile", p.Name, "instance_key", e.key, "alias", w.alias, "waiters", len(e.waiters))
 	} else {
 		e.waiters = append(e.waiters, w)
-		c.log.Debug("request joined queue entry", "profile", p.Name, "alias", w.alias, "waiters", len(e.waiters))
+		c.log.Debug("request joined queue entry", "profile", p.Name, "instance_key", e.key, "alias", w.alias, "waiters", len(e.waiters))
 	}
 	c.changed = true
+}
+
+// newEntry is a queue entry of p. Its key (trace.go) is made here, from its
+// creation time and seq: an entry restored with both (requeue) has the key it
+// had before, and so has every instance started for it.
+func newEntry(p *core.Profile, seq uint64, created time.Time, clock time.Duration) *entry {
+	return &entry{prof: p, seq: seq, created: created, clock: clock, key: instanceKey(created, seq)}
 }
 
 // localExcluded reports a command profile that cannot run because

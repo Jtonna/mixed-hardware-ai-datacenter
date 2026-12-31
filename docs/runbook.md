@@ -677,11 +677,11 @@ The stream fields are `host`, `service` and `source`. The ids are plain fields, 
 | Id | What it names | Where it is |
 |---|---|---|
 | `request_id` | one request, from the front door | request records; `cause_request_id` and `data.request_ids` of `loadStarted` |
-| `instance_key` (`in-<created ms>-<instance id>`) | one instance, from its creation (before any launch) to its unload | events, requests, stats, every node's `source:=launch` lines, and a node's `journal`/`agent` lines only when the relay can tell the batch is fresh (see below) |
+| `instance_key` (`in-<queued ms>-<queue number>`) | one load, from its queue entry through the plan, every try and a return to the queue, to its unload | Potluck's own lines about the load (`source:=scheduler`), events, requests, stats, the scheduler's own children (`source:=host`), every node's `source:=launch` lines, and a node's `journal`/`agent` lines only when the relay can tell the batch is fresh (see below) |
 | `session_id` (`ld-...`) | one load attempt of the instance | events, requests |
 | `launch_id` (`ln-...`) | one node's part of a load | launch, journal and agent lines, stats |
 
-The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the instance id inside the key) and `profile`.
+The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the number of the instance, which is new at every try of a load and is not the number inside the key), `profile` and `instance_key`.
 
 **Journal and agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges (the last query below), not `instance_key` on journal lines.
 

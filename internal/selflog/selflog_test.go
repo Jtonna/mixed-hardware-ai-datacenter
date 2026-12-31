@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,19 +237,57 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 	}
 }
 
+// A line about a load is sent with the load's key and profile as fields, in a
+// batch of its own; the attributes may be the record's or the logger's. Any
+// other line is sent as before, without them.
+func TestLoadLinesHaveTheKeyAsAField(t *testing.T) {
+	s := newSetup(t)
+	s.log.Info("queued", "profile", "toy", "instance_key", "in-1-5")
+	s.log.With("profile", "toy", "instance_key", "in-1-5").Info("launch sent", "launch", "ln-1")
+	s.log.Info("another load", "profile", "toy", "instance_key", "in-2-9")
+	s.log.Info("no load", "profile", "toy", "instance_key", "")
+	s.log.WithGroup("g").Info("of a group", "instance_key", "in-3-1")
+	s.log.Info("plain")
+	s.run(t)
+	waitFor(t, "every line at the store", func() bool { return len(allLines(s.store.posts())) >= 6 })
+	got := map[string]string{} // the line's message: the fields of its batch
+	for _, p := range s.store.posts() {
+		for _, l := range p.lines {
+			var rec struct {
+				Msg string `json:"_msg"`
+			}
+			if err := json.Unmarshal([]byte(l), &rec); err != nil {
+				t.Fatal(err)
+			}
+			got[rec.Msg] = p.extra["source"] + "|" + p.extra["instance_key"] + "|" + p.extra["profile"]
+		}
+	}
+	want := map[string]string{
+		"queued profile=toy instance_key=in-1-5":                  "scheduler|in-1-5|toy",
+		"launch sent profile=toy instance_key=in-1-5 launch=ln-1": "scheduler|in-1-5|toy",
+		"another load profile=toy instance_key=in-2-9":            "scheduler|in-2-9|toy",
+		`no load profile=toy instance_key=""`:                     "scheduler||",
+		"of a group g.instance_key=in-3-1":                        "scheduler||",
+		"plain":                                                   "scheduler||",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}
+
 // A child's output reaches the store with source host, the profile and the
 // instance id, and its stream.
 func TestChildOutputReachesTheStore(t *testing.T) {
 	s := newSetup(t)
 	s.run(t)
 	waitFor(t, "shipping on", s.ship.ship.On)
-	tap := s.ship.ChildTap("gemma-4-12b:48k", 7)
+	tap := s.ship.ChildTap("gemma-4-12b:48k", 7, "in-1-5")
 	tap.Line("stderr", "load_tensors: loading model")
 	tap.Line("stdout", "server is listening")
 	tap.Close()
 	waitFor(t, "two child lines", func() bool { return len(allLines(s.store.posts())) >= 2 })
 	p := s.store.posts()[0]
-	for k, v := range map[string]string{"source": "host", "profile": "gemma-4-12b:48k", "instance_id": "7", "node_id": "host-a"} {
+	for k, v := range map[string]string{"source": "host", "profile": "gemma-4-12b:48k", "instance_id": "7", "instance_key": "in-1-5", "node_id": "host-a"} {
 		if p.extra[k] != v {
 			t.Errorf("extra_fields %s = %q, want %q", k, p.extra[k], v)
 		}
@@ -284,7 +324,7 @@ func TestChildRateLimit(t *testing.T) {
 	s := newSetup(t, func(o *Options) { o.ChildBytesPerS = 2000 })
 	s.run(t)
 	waitFor(t, "shipping on", s.ship.ship.On)
-	tap := s.ship.ChildTap("p", 1)
+	tap := s.ship.ChildTap("p", 1, "")
 	line := strings.Repeat("y", 99)
 	for range 200 { // 20 000 bytes at once, ten times the rate
 		tap.Line("stdout", line)
@@ -318,7 +358,7 @@ func TestOffShipsNothing(t *testing.T) {
 	s.run(t)
 	waitFor(t, "the ring emptied", func() bool { return s.ship.Ring().Len() == 0 })
 	s.log.Info("not kept")
-	s.ship.ChildTap("p", 1).Line("stdout", "not kept either")
+	s.ship.ChildTap("p", 1, "").Line("stdout", "not kept either")
 	time.Sleep(100 * time.Millisecond)
 	if n := s.store.n.Load(); n != 0 || s.ship.Ring().Len() != 0 {
 		t.Fatalf("logging off: the store got %d requests, the ring holds %d lines", n, s.ship.Ring().Len())
@@ -353,7 +393,7 @@ func TestHungStoreSlowsNeitherChildNorLogging(t *testing.T) {
 	runChild := func(dir string, tap bool) time.Duration {
 		l := &instance.ProcessLauncher{Ports: ports, LogDir: dir, Logger: slog.New(slog.DiscardHandler)}
 		if tap {
-			l.Tap = func(p string, id uint64) instance.ChildTap { return s.ship.ChildTap(p, id) }
+			l.Tap = func(p string, id uint64, key string) instance.ChildTap { return s.ship.ChildTap(p, id, key) }
 		}
 		t0 := time.Now()
 		c, err := l.Start(instance.StartSpec{Build: func(int) ([]string, error) { return []string{exe, "-test.run=^$"}, nil },

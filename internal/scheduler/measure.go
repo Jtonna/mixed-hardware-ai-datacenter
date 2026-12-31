@@ -244,7 +244,7 @@ func (c *schedCore) staleScriptPlan(e *entry, id measure.ID) {
 		return
 	}
 	e.script.at, e.script.stale = time.Time{}, true
-	c.log.Info("a measurement the script plan read has changed; planning again", "profile", e.prof.Name, "row", id.String())
+	c.log.Info("a measurement the script plan read has changed; planning again", "profile", e.prof.Name, "instance_key", e.key, "row", id.String())
 }
 
 // checkMeasureReads makes r old when a row it read changed while the
@@ -521,7 +521,7 @@ func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 	}
 	in.script.servingBusy = false
 	if ev.err != nil {
-		c.log.Warn("the script's on_end failed on the lines so far; the reservation is unchanged", "profile", ev.profile, "err", reduceErrText(ev.err))
+		c.log.Warn("the script's on_end failed on the lines so far; the reservation is unchanged", "profile", ev.profile, "instance_key", in.key, "err", reduceErrText(ev.err))
 		return
 	}
 	if len(ev.res.Needs) == 0 || in.state != stReady {
@@ -538,7 +538,7 @@ func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 			old := r.Needs
 			roles[i].Needs = script.Need{DeviceMiB: max(n.DeviceMiB, old.DeviceMiB), RAMMiB: max(n.RAMMiB, old.RAMMiB)}
 			raised = true
-			c.log.Info("a serving instance's reservation raised by its on_end", "profile", ev.profile, "role", r.Name, "node", r.Node,
+			c.log.Info("a serving instance's reservation raised by its on_end", "profile", ev.profile, "instance_key", in.key, "role", r.Name, "node", r.Node,
 				"device_mib", roles[i].Needs.DeviceMiB, "was_device_mib", old.DeviceMiB, "ram_mib", roles[i].Needs.RAMMiB, "was_ram_mib", old.RAMMiB)
 			if r.Name == in.script.role.Name {
 				in.script.role.Needs = roles[i].Needs
@@ -586,7 +586,7 @@ func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.Ex
 		row.AddKill(measure.Kill{Reason: measure.Cut(ex.Reason), At: c.now, Need: need})
 		c.putMeasure(row)
 		c.killClearsCyclePeaks(in)
-		c.log.Warn("script role killed for memory; recorded in its measurement", "profile", in.prof.Name, "role", r.Name, "node", node,
+		c.log.Warn("script role killed for memory; recorded in its measurement", "profile", in.prof.Name, "instance_key", in.key, "role", r.Name, "node", node,
 			"exit", ex.Reason, "device_mib", need.DeviceMiB, "ram_mib", need.RAMMiB, "row", row.ID.String())
 		c.recordInst(in, history.TLearnedNeed, history.Warn,
 			fmt.Sprintf("The %s role of %s on %s was ended by %s with a stated need of %d MiB device and %d MiB system memory; recorded for its script.",
@@ -674,7 +674,7 @@ func (c *schedCore) scriptLogFilter(in *inst) *measure.Filter {
 	}
 	pats, err := script.CompileLogMatch(in.script.plan.LogMatch)
 	if err != nil { // plan() compiled them already
-		c.log.Warn("the plan's log_match does not compile; its log is not kept", "profile", in.prof.Name, "err", err)
+		c.log.Warn("the plan's log_match does not compile; its log is not kept", "profile", in.prof.Name, "instance_key", in.key, "err", err)
 		return nil
 	}
 	if in.script.plan.OnEnd {

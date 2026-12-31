@@ -1,7 +1,8 @@
 // Package selflog ships Potluck's own lines and the output of the programs
 // it starts to the log store (CR-10, design section 4.5): source scheduler
-// for Potluck's log, source host for a child's output, with profile and
-// instance_id.
+// for Potluck's log, with profile and instance_key when a line is about a
+// load; source host for a child's output, with profile, instance_id and
+// instance_key.
 //
 // It is the agent's shipper (internal/agent/logship) with its producers
 // pointed at the store's intake: one RAM ring (8 MiB by default, oldest lines
@@ -153,6 +154,12 @@ func (s *Shipper) target(k logship.Key) string {
 	if k.Source == agentproto.LogSourceHost {
 		f = append(f, logrelay.Field{Name: logrelay.FieldProfile, Value: k.Profile}, logrelay.Field{Name: logrelay.FieldInstanceID, Value: k.Instance})
 	}
+	if k.InstanceKey != "" {
+		if k.Source == agentproto.LogSourceScheduler {
+			f = append(f, logrelay.Field{Name: logrelay.FieldProfile, Value: k.Profile})
+		}
+		f = append(f, logrelay.Field{Name: logrelay.FieldInstanceKey, Value: k.InstanceKey})
+	}
 	return s.o.InsertURL(f)
 }
 
@@ -185,7 +192,8 @@ func (s *Shipper) Run(ctx context.Context) {
 func (s *Shipper) SetLogger(l *slog.Logger) { s.ship.SetLogger(l) }
 
 // Handler wraps inner: every record is printed by inner as before and copied
-// into the ring as a line of source scheduler.
+// into the ring as a line of source scheduler; one with an instance_key
+// attribute is sent with that key and its profile as fields.
 func (s *Shipper) Handler(inner slog.Handler) slog.Handler {
 	return logship.NewHandlerKey(inner, s.ship, SchedulerKey)
 }
@@ -196,10 +204,11 @@ func (s *Shipper) Ring() *logship.Ring { return s.ship.Ring() }
 // Figures are the sender's counts (nil while nothing is shipped).
 func (s *Shipper) Figures() *agentproto.LogShipping { return s.ship.Figures() }
 
-// ChildTap returns the output tap of one child (instance.ProcessLauncher.Tap).
-func (s *Shipper) ChildTap(profile string, instanceID uint64) *ChildTap {
+// ChildTap returns the output tap of one child (instance.ProcessLauncher.Tap)
+// of the load with trace key instanceKey ("": not known).
+func (s *Shipper) ChildTap(profile string, instanceID uint64, instanceKey string) *ChildTap {
 	return &ChildTap{s: s, rate: float64(s.o.ChildBytesPerS),
-		key: logship.Key{Source: agentproto.LogSourceHost, Profile: profile, Instance: strconv.FormatUint(instanceID, 10)}}
+		key: logship.Key{Source: agentproto.LogSourceHost, Profile: profile, Instance: strconv.FormatUint(instanceID, 10), InstanceKey: instanceKey}}
 }
 
 // ChildTap copies one child's output lines into the ring, at most

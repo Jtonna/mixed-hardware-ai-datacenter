@@ -88,6 +88,35 @@ func TestGenericLaunchIsHeldAndStops(t *testing.T) {
 	}
 }
 
+// Every line of the pool about a load's launch has the load's profile and
+// trace key.
+func TestGenericLaunchLinesHaveTheKey(t *testing.T) {
+	r := newRig(t)
+	a := r.servingAgent(1)
+	r.waitNode(a.ID)
+	spec := r.servingSpec(31, a)
+	spec.InstanceKey = "in-1-31"
+	ch, err := r.p.StartGeneric(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch.Stop(instance.StopGraceful)
+	waitExit(t, ch)
+	id := a.Launches()[0].LaunchID
+	n := 0
+	for _, l := range strings.Split(r.logs.String(), "\n") {
+		if strings.Contains(l, id) {
+			n++
+			if !strings.Contains(l, "profile=m instance_key=in-1-31 ") {
+				t.Errorf("no key: %s", l)
+			}
+		}
+	}
+	if n < 3 {
+		t.Errorf("%d lines name the launch, want sent, stopping and ended:\n%s", n, r.logs.String())
+	}
+}
+
 func TestGenericLaunchForcedStop(t *testing.T) {
 	r := newRig(t)
 	a := r.servingAgent(1)

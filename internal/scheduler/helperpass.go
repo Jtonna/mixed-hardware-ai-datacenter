@@ -14,6 +14,7 @@ import (
 type projPass struct {
 	job     uint64
 	profile string
+	trace   string // the key of the queue entry that asked (trace.go)
 	nodes   []core.NodeID
 	started time.Time
 }

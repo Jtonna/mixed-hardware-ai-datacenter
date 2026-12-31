@@ -321,7 +321,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		}
 	}
 	launcher := &instance.ProcessLauncher{Ports: ports, LogDir: cfg.ChildLogDir, LogKeep: cfg.ChildLogKeep, Logger: log,
-		Tap: func(profile string, id uint64) instance.ChildTap { return self.ChildTap(profile, id) }}
+		Tap: func(profile string, id uint64, key string) instance.ChildTap { return self.ChildTap(profile, id, key) }}
 	if err := launcher.PrepareLogDir(); err != nil {
 		log.Warn("child_log_dir is not usable; children run without full log files", "dir", cfg.ChildLogDir, "err", err)
 		launcher.LogDir = ""

@@ -57,7 +57,7 @@ func (c *schedCore) memoryFigures(in *inst) string {
 // quarantined: it did nothing wrong.
 func (c *schedCore) cancelLowMemoryLoad(in *inst, label string, avail int) {
 	floor := c.cfg.Defaults.LoadMemoryFloorMiB
-	c.log.Error("load cancelled: a node ran low on memory", "profile", in.prof.Name, "node", label,
+	c.log.Error("load cancelled: a node ran low on memory", "profile", in.prof.Name, "instance_key", in.key, "node", label,
 		"available_mib", avail, "floor_mib", floor, "node_memory_mib", c.memoryFigures(in),
 		"elapsed", c.now.Sub(in.created).Round(1e6))
 	c.recordInst(in, history.TLoadLowMemory, history.Error,

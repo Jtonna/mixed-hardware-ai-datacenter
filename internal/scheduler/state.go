@@ -97,8 +97,9 @@ type inst struct {
 	// without its margin only. Empty for any other load.
 	tight []PlanMemoryNode
 	iid   uint64
-	// key is the instance key (trace.go): unique across restarts, set at
-	// creation, carried by its launches, events and requests.
+	// key is the instance key (trace.go): its queue entry's, so a load that
+	// went back to the queue has the same key at its next try. Unique across
+	// restarts; carried by its launches, events and requests.
 	key       string
 	prof      *core.Profile
 	state     instState
@@ -265,6 +266,7 @@ type entry struct {
 	longReadyLogged int
 	prof            *core.Profile
 	seq             uint64
+	key             string // trace.go: the key of this entry and of every instance started for it
 	created         time.Time
 	clock           time.Duration // accumulated unclaimed time
 	waiters         []*waiter

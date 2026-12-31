@@ -16,7 +16,7 @@ func (c *schedCore) loadTimers(in *inst) {
 		return
 	}
 	in.nextLoadLog = c.now.Add(loadLogEvery)
-	c.log.Info("load progress", "profile", in.prof.Name, "elapsed", c.now.Sub(in.created).Round(time.Second))
+	c.log.Info("load progress", "profile", in.prof.Name, "instance_key", in.key, "elapsed", c.now.Sub(in.created).Round(time.Second))
 }
 
 // loadElapsed is how long a starting instance has been starting, in seconds.

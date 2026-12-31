@@ -77,7 +77,7 @@ func (c *schedCore) evalEntry(e *entry) {
 	}
 	if c.insts[p.Name] == nil && !e.claimed() && len(e.waiters) > 0 {
 		if err := c.gateRefusal(p); err != nil { // loadgate.go: no load can start before a restart
-			c.log.Warn("load gate closed; request refused", "profile", p.Name, "waiters", len(e.waiters), "reason", err.Message)
+			c.log.Warn("load gate closed; request refused", "profile", p.Name, "instance_key", e.key, "waiters", len(e.waiters), "reason", err.Message)
 			c.answerEntry(e, err)
 			return
 		}
@@ -133,7 +133,7 @@ func (c *schedCore) place(e *entry) bool {
 	}
 	if c.reserveGate(e.prof, pl, nil) != "" {
 		if ne := c.gateNeverFits(e.prof, pl); ne != nil {
-			c.log.Warn("request cannot fit even with nothing of ours in the way; refused", "profile", e.prof.Name,
+			c.log.Warn("request cannot fit even with nothing of ours in the way; refused", "profile", e.prof.Name, "instance_key", e.key,
 				"need_mib", ne.NeedMiB, "available_mib", ne.CapacityMiB, "nodes", placementIDs(pl), "reason", ne.Message)
 			c.answerEntry(e, ne)
 			return true
@@ -192,7 +192,7 @@ func (c *schedCore) claimFor(e *entry, nodes []core.PlacedNode, victims []string
 	e.victims = nil
 	e.stoppedAny = false
 	c.changed = true
-	c.log.Info("claim made", "profile", e.prof.Name, "nodes", nodeIDStrings(e.claim), "victims", slices.Clone(victims),
+	c.log.Info("claim made", "profile", e.prof.Name, "instance_key", e.key, "nodes", nodeIDStrings(e.claim), "victims", slices.Clone(victims),
 		"waiters", len(e.waiters))
 	c.addVictims(e, victims, why)
 }
@@ -220,7 +220,7 @@ func (c *schedCore) addVictims(e *entry, victims []string, why string) {
 		} else {
 			in.state = stDraining
 			in.drainInFlight = in.inFlight
-			c.log.Info("victim draining", "profile", v, "entry", e.prof.Name, "reason", "evicted for "+e.prof.Name,
+			c.log.Info("victim draining", "profile", v, "instance_key", in.key, "entry", e.prof.Name, "reason", "evicted for "+e.prof.Name,
 				"in_flight", in.inFlight)
 		}
 	}
@@ -359,7 +359,7 @@ func (c *schedCore) startOnClaim(e *entry) bool {
 		ns := c.ns(id)
 		ns.emptyClaim, ns.hasClaim = n.FreeMiB, true
 	}
-	c.log.Info("claimed nodes no longer fit; claim dropped", "profile", e.prof.Name, "nodes", e.claim)
+	c.log.Info("claimed nodes no longer fit; claim dropped", "profile", e.prof.Name, "instance_key", e.key, "nodes", e.claim)
 	c.dropClaim(e)
 	return false
 }
@@ -395,7 +395,7 @@ func (c *schedCore) checkTimeout(e *entry) {
 	}
 	reason, why := c.waitWhy(e.prof)
 	c.occRefused(e, "queue_timeout") // occupied.go
-	c.log.Warn("queue timeout", "profile", e.prof.Name, "waited", e.clock, "reason", string(reason), "detail", why, "waiters", len(e.waiters))
+	c.log.Warn("queue timeout", "profile", e.prof.Name, "instance_key", e.key, "waited", e.clock, "reason", string(reason), "detail", why, "waiters", len(e.waiters))
 	c.answerEntry(e, err503(reason, fmt.Sprintf("no room for %s within queue_timeout: %s", e.prof.Name, why), queueRetryAfter))
 }
 

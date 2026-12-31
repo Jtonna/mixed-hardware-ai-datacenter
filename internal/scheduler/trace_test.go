@@ -4,8 +4,12 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
 // Transaction ids (observability plan, section e): a load names the requests
@@ -20,7 +24,7 @@ func TestTrace_LoadNamesItsCauseAndCarriesTheInstanceKey(t *testing.T) {
 	h.step(evAcquire{w: w2})
 	h.wantState("m", "starting")
 	in := h.c.insts["m"]
-	if want := instanceKey(in.created, in.iid); in.key != want || !strings.HasPrefix(in.key, "in-") {
+	if want := instanceKey(in.entryCreated, in.entrySeq); in.key != want || !strings.HasPrefix(in.key, "in-") {
 		t.Fatalf("instance key %q", in.key)
 	}
 	h.advance(1)
@@ -93,4 +97,77 @@ func TestTrace_SessionlessEventIsKeylessUnlessKeyed(t *testing.T) {
 	if got := h.c.hist[len(h.c.hist)-1].InstanceKey; got != "" {
 		t.Fatalf("an unknown session must not get a key, got %q", got)
 	}
+}
+
+// The key is made with the queue entry: the queue, the instance, the launch,
+// the grant and every line of the load have it, also when the load went back
+// to the queue and was tried again.
+func TestTrace_KeyIsTheSameThroughTheQueueAReturnAndASecondTry(t *testing.T) {
+	h := agentsPair(t)
+	h.holdScripts = true
+	w := h.request("m")
+	e := h.entry("m")
+	key := e.key
+	if key != instanceKey(e.created, e.seq) || !strings.HasPrefix(key, "in-") {
+		t.Fatalf("entry key %q", key)
+	}
+	if h.heldScripts[0].trace != key {
+		t.Fatalf("the script's run has key %q, want %q", h.heldScripts[0].trace, key)
+	}
+	h.holdScripts = false
+	h.step(h.runScript(h.heldScripts[0]))
+	first := h.inst("m")
+	if first.key != key || h.lastLaunch().spec.InstanceKey != key {
+		t.Fatalf("instance %q, launch %q, want %q", first.key, h.lastLaunch().spec.InstanceKey, key)
+	}
+	h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonModelSourceUnreachable, Message: "share probe failed"})
+	if got := h.entry("m").key; got != key {
+		t.Fatalf("back in the queue with key %q, want %q", got, key)
+	}
+	h.advance(6 * time.Second)
+	second := h.inst("m")
+	if second.iid == first.iid || second.key != key || h.lastLaunch().spec.InstanceKey != key {
+		t.Fatalf("second try: iid %d after %d, key %q, launch %q, want %q", second.iid, first.iid, second.key, h.lastLaunch().spec.InstanceKey, key)
+	}
+	h.launched(readyIDs())
+	if g := h.lastGeneric(); g.InstanceKey != key {
+		t.Fatalf("serving launch %q, want %q", g.InstanceKey, key)
+	}
+	h.healthy("m")
+	g := h.granted(w)
+	if g.InstanceKey != key {
+		t.Fatalf("grant %q, want %q", g.InstanceKey, key)
+	}
+	lines := 0
+	for _, r := range h.logs.all() {
+		if r.Attrs["profile"] != "m" {
+			continue
+		}
+		lines++
+		if r.Attrs["instance_key"] != key {
+			t.Errorf("line %q has key %v, want %q", r.Msg, r.Attrs["instance_key"], key)
+		}
+	}
+	if lines < 8 {
+		t.Errorf("only %d lines name the profile", lines)
+	}
+
+	// The next load is another one, with another key.
+	h.release(g)
+	if err := h.c.unload("m", false); err != nil {
+		t.Fatal(err)
+	}
+	h.holdScripts = true
+	h.request("m")
+	if got := h.entry("m").key; got == key {
+		t.Fatalf("a new load has the old key %q", got)
+	}
+}
+
+// A probe's lines carry the key of the queue entry whose script asked for it.
+func TestTrace_ProbeHelperLinesHaveTheAskersKey(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.step(evHelperWanted{key: "k", scope: "s", profile: "p", trace: "in-1-2", nodes: []core.NodeID{"gone"},
+		req: script.ProbeRequest{Tool: "meta", Engine: "toy", Build: "b1", Helpers: helperReq("gone").Helpers}})
+	h.mustLog("probe with helpers not started", "profile", "p", "instance_key", "in-1-2")
 }

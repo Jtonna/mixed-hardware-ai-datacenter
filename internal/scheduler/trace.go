@@ -10,8 +10,9 @@ import (
 
 // Transaction ids for tracing (observability plan, section e). A request
 // keeps the id the request log gave it at the front door (usage row id); an
-// instance gets an instance key when it is created, before any launch, so
-// every launch, event and request of that instance can carry it. A load
+// instance key is made with the queue entry and is the same in the queue, the
+// plan, every try of the load, serving and the unload, so every log line,
+// launch, event and request of that load can carry it. A load
 // started for waiting requests names them as its cause. None of this changes
 // a scheduling decision.
 
@@ -35,10 +36,10 @@ func RequestIDFrom(ctx context.Context) int64 {
 	return id
 }
 
-// instanceKey is unique across restarts: the instance's creation time in
-// unix ms plus its id (which restarts from 1 with the scheduler).
-func instanceKey(at time.Time, iid uint64) string {
-	return fmt.Sprintf("in-%d-%d", at.UnixMilli(), iid)
+// instanceKey is unique across restarts: the queue entry's creation time in
+// unix ms plus its queue number (which restarts from 1 with the scheduler).
+func instanceKey(at time.Time, seq uint64) string {
+	return fmt.Sprintf("in-%d-%d", at.UnixMilli(), seq)
 }
 
 // maxCauseIDs bounds request_ids on one event (a burst of queued requests).

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,6 +172,33 @@ func TestCrashPassesABuildThatKeepsItsWrites(t *testing.T) {
 	}
 	if !regexp.MustCompile(`crash: PASS cycles=15 writes=\d+ kills=4 listings\{list=\d+ models=\d+ needs=\d+\} bad_reads=0 bad_writes=0 counts\[.*config_profiles=\d+.*\] panics=0 errors=0 integrity=ok`).MatchString(out) {
 		t.Fatalf("line %q", out)
+	}
+}
+
+// The catalog lists a script profile under every file it uses: the listings
+// still agree, and a profile the catalog leaves out is still seen.
+func TestListingsCountAProfileOnce(t *testing.T) {
+	answers := map[string]string{
+		"/api/profiles":        `{"profiles":[{"id":"alpha"},{"id":"two-files"}]}`,
+		"/api/config/profiles": `{"revision":1,"profiles":{"alpha":{"model":"alpha.gguf"},"two-files":{"kind":"script"}}}`,
+		"/api/needs":           `{"needs":[]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answers[r.URL.Path]) }))
+	defer srv.Close()
+	for _, c := range []struct {
+		models  string
+		catalog int
+		agree   bool
+	}{
+		{`[{"key":"alpha.gguf","profiles":[{"id":"alpha"},{"id":"two-files"}]},{"key":"draft.gguf","profiles":[{"id":"two-files"}]}]`, 2, true},
+		{`[{"key":"alpha.gguf","profiles":[{"id":"alpha"}]},{"key":"command:two-files","profiles":[{"id":"two-files"}]}]`, 2, true},
+		{`[{"key":"alpha.gguf","profiles":[{"id":"two-files"}]},{"key":"draft.gguf","profiles":[{"id":"two-files"}]}]`, 1, false},
+	} {
+		answers["/api/models"] = `{"models":` + c.models + `}`
+		n, err := newClient(srv.URL).listings(context.Background())
+		if err != nil || n["catalog_profiles"] != c.catalog || agree(n) != c.agree {
+			t.Errorf("%s: %v %v, agree %v; want %d in the catalog, agree %v", c.models, n, err, agree(n), c.catalog, c.agree)
+		}
 	}
 }
 

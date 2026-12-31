@@ -713,8 +713,9 @@ func (a *Agent) Prepare(ctx context.Context) error {
 	if _, err := a.Programs.Prepare(); err != nil {
 		return fmt.Errorf("program folder: %w", err)
 	}
-	// Engine sets: *.part folders go, held sets are checked again. A
-	// failure here only leaves the sets to be fetched again.
+	// Engine sets: *.part folders go, the others are taken up and checked
+	// once the platform is known (pipeline). A failure here only leaves the
+	// sets to be fetched again.
 	if err := a.Engines.Prepare(); err != nil {
 		a.log.Warn("engine sets folder", "err", err)
 	}
@@ -1371,6 +1372,9 @@ func (a *Agent) pipeline(ctx context.Context, gen int, ans agentproto.RegisterAn
 			a.mark(agentproto.StartupMarkProgramsReady)
 		}
 		a.Programs.DeleteOldReleases(a.Launch.CurrentID() != nil)
+		// The platform is known now: the engine sets found at start are
+		// checked. The node is ready meanwhile; a launch checks its own set.
+		a.Engines.CheckPlatform()
 		return
 	}
 }

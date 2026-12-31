@@ -176,7 +176,7 @@ function sentenceOf(e) {
     case 'instanceUnloaded': return [p, ' was unloaded', d.loaded_for_s != null ? ` after ${dur(d.loaded_for_s)}` : '', d.requests_served != null ? ` and ${plural(d.requests_served, 'request')}` : '', '.'];
     case 'learnedNeed': return learnedSentence(e, d, p);
     case 'needsMibTooLow': return ['The memory need set for ', p, ' is too low: ', gib(d.configured_mib), ' set, ', gib(d.measured_mib), ' measured. The measured figure is used.'];
-    case 'nodeMemory': return [gib(d.available_mib), ' free of ', gib(d.total_mib), d.reason ? ` (${String(d.reason).replace(/_/g, ' ')})` : '', '.'];
+    case 'nodeMemory': return [gib(d.available_mib), ' free of ', gib(d.total_mib), ' total', d.reason ? ` (${String(d.reason).replace(/_/g, ' ')})` : '', '.'];
     case 'benchStepFinished': return ['Benchmark ', h('span.mono', d.benchmark || ''),
       d.result === 'not_judged' || d.outcome === 'refused_by_exclusion' ? ' was not judged (the profile forces a node that exclude_nodes names)'
         : d.pass ? ' passed' : d.outcome === 'refused' ? ' was refused' : ' did not pass',

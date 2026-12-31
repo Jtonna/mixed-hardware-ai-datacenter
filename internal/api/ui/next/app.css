@@ -1414,7 +1414,7 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
   .mcp-tbl td{overflow:hidden;text-overflow:ellipsis}
   .mcp-tbl th:nth-child(1){width:34%}
   .mcp-tbl th:nth-child(4){width:96px}
-  .mcp-tbl th:nth-child(6){width:116px}
+  .mcp-tbl th:nth-child(6){width:128px}
   .mcp-tbl .c-go{width:44px}
   .mcp-tbl td.c-go{overflow:visible;text-overflow:clip}
   .mcp-tbl .go .tx{display:none}

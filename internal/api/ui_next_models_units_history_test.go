@@ -143,9 +143,19 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 	// of the usable memory, and says so
 	m["state"] = "ready"
 	m["instances"] = []any{map[string]any{"profile": "a", "state": "ready", "device_total_mib": 7000, "nodes": []any{map[string]any{"id": znMac(1), "role": "host", "share": 1, "budget_mib": 12800,
-		"memory": []any{map[string]any{"device": "GPU0", "model_mib": 6000, "kv_mib": 700, "compute_mib": 300, "total_mib": 7000}}}}}}
+		"memory": []any{map[string]any{"device": "GPU0", "model_mib": 6000, "kv_mib": 700, "compute_mib": 300, "total_mib": 7000}}},
+		map[string]any{"id": znMac(2), "role": "helper", "share": 0, "budget_mib": 12800}}}}
 	st["instances"] = m["instances"]
 	uiExec(t, znSpec(fetch,
 		view("units: the panel, loaded", "#/models?model=a.gguf", "6.8 / 12.5 GiB usable"),
-		view("units: the model's page, loaded", "#/models/a.gguf", "6.8 / 12.5 GiB usable", "against the usable memory of the empty cluster")))
+		view("units: the model's page, loaded", "#/models/a.gguf", "6.8 / 12.5 GiB usable", "– / 12.5 GiB usable", "against the usable memory of the empty cluster")))
+	// a need not known: the chart's caption still says which memory. And an
+	// Activity memory sample names its total
+	m["fit"], m["state"], m["instances"] = nil, "not_loaded", []any{}
+	st["instances"] = []any{}
+	fetch["/api/history"] = map[string]any{"events": []any{map[string]any{"seq": 1, "ts": znNow.UnixMilli() - 60000, "type": "nodeMemory", "severity": "info", "nodes": []any{},
+		"data": map[string]any{"available_mib": 6144, "total_mib": 13312}}}}
+	uiExec(t, znSpec(fetch,
+		view("units: the model's page, need not known", "#/models/a.gguf", "Against the usable memory of the empty cluster"),
+		view("units: Activity, a memory sample", "#/activity", "6.0 GiB free of 13.0 GiB total")))
 }

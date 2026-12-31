@@ -30,7 +30,7 @@ func newTenvWithStoredSet(t *testing.T) *tenv {
 	e.pl.set(func() { e.pl.files[manifest], e.pl.files[file] = mb, prog })
 	e.start()
 	e.waitReady()
-	if _, err := e.a.Engines.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+	if _, _, err := e.a.Engines.Acquire(context.Background(), "eng", "b1", 0); err != nil {
 		t.Fatal(err)
 	}
 	e.a.Engines.Release("eng", "b1")
@@ -53,7 +53,7 @@ func TestAgentStartKeepsStoredEngineSets(t *testing.T) {
 	e.start()
 	e.waitReady()
 	agenttest.Eventually(t, 10*time.Second, "the set in a heartbeat", func() bool { return len(e.pl.lastBeat().EngineSets) == 1 })
-	if _, err := e.a.Engines.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+	if _, _, err := e.a.Engines.Acquire(context.Background(), "eng", "b1", 0); err != nil {
 		t.Fatal("fetched again after the start:", err)
 	}
 }

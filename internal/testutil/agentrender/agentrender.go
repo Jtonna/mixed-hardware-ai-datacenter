@@ -89,9 +89,9 @@ type fakeSets struct {
 	files map[string]bool
 }
 
-func (s fakeSets) Acquire(_ context.Context, engine, build string, _ int64) (enginesets.Set, error) {
+func (s fakeSets) Acquire(_ context.Context, engine, build string, _ int64) (enginesets.Set, bool, error) {
 	return enginesets.Set{Engine: engine, Build: build, Runtime: agentproto.RuntimeProgram, Dir: filepath.Join(s.dir, engine, build),
-		Files: s.files}, nil
+		Files: s.files}, false, nil
 }
 func (fakeSets) Hold(string, string) bool { return true }
 func (fakeSets) Release(string, string)   {}

@@ -43,7 +43,7 @@ func TestDedupeEvictionSkipsSetsThatFreeNothing(t *testing.T) {
 		mustAcquire(t, s, "llama", "b1")
 		s.Release("llama", "b1")
 		mustAcquire(t, s, "own", "b1") // in use: 450 + 600 never fits
-		if _, err := s.Acquire(context.Background(), "new", "b1", 0); !errors.Is(err, ErrNotHeld) {
+		if _, _, err := s.Acquire(context.Background(), "new", "b1", 0); !errors.Is(err, ErrNotHeld) {
 			t.Fatal(err)
 		}
 		if names(s) != "llama/b1,own/b1" {

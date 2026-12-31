@@ -73,7 +73,7 @@ func TestDedupeRemoveFailureStops(t *testing.T) {
 	links := 0
 	s.link = func(oldname, newname string) error { links++; return os.Link(oldname, newname) }
 	s.unlink = func(string) error { return errors.New("injected: cannot remove") }
-	if _, err := s.Acquire(context.Background(), "llama", "b1", 0); !errors.Is(err, ErrNotHeld) {
+	if _, _, err := s.Acquire(context.Background(), "llama", "b1", 0); !errors.Is(err, ErrNotHeld) {
 		t.Fatalf("err %v", err)
 	}
 	if links != 1 {

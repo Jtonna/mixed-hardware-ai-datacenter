@@ -31,7 +31,7 @@ func TestForksDuringAFetch(t *testing.T) {
 	defer srv.Close()
 	var s *Store
 	s, root = newTestStore(t, srv, nil)
-	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	set, _, err := s.Acquire(context.Background(), "eng", "b1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestFetchedProgramStartsWhileOthersFork(t *testing.T) {
 	defer stop.Store(true)
 	for i := range n {
 		b := fmt.Sprintf("b%d", i)
-		set, err := s.Acquire(context.Background(), "eng", b, 0)
+		set, _, err := s.Acquire(context.Background(), "eng", b, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

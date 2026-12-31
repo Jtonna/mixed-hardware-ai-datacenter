@@ -33,6 +33,7 @@ type fakeSets struct {
 	mu       sync.Mutex
 	sets     map[string]enginesets.Set
 	err      error
+	fetched  bool // what Acquire says
 	inUse    map[string]int
 	reserved []int64
 }
@@ -45,19 +46,19 @@ func newFakeSets(dir string) *fakeSets {
 	}}
 }
 
-func (f *fakeSets) Acquire(ctx context.Context, engine, build string, reserve int64) (enginesets.Set, error) {
+func (f *fakeSets) Acquire(ctx context.Context, engine, build string, reserve int64) (enginesets.Set, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reserved = append(f.reserved, reserve)
 	if f.err != nil {
-		return enginesets.Set{}, f.err
+		return enginesets.Set{}, f.fetched, f.err
 	}
 	s, ok := f.sets[engine+"/"+build]
 	if !ok {
-		return enginesets.Set{}, fmt.Errorf("%w: GET manifest: HTTP 404", enginesets.ErrNotHeld)
+		return enginesets.Set{}, true, fmt.Errorf("%w: GET manifest: HTTP 404", enginesets.ErrNotHeld)
 	}
 	f.inUse[engine+"/"+build]++
-	return s, nil
+	return s, f.fetched, nil
 }
 
 func (f *fakeSets) Hold(engine, build string) bool {

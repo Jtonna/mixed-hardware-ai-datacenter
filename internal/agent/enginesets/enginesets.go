@@ -508,11 +508,12 @@ func hashFile(p string) (string, int64, error) {
 
 // Acquire returns the set, fetching it first when it is not held, and marks
 // it in use until Release. reserveMiB is the memory the launch itself will
-// need (RAM-only nodes: the fetch must leave room for it). Errors wrap
-// ErrNotHeld or ErrNoPlatform.
-func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB int64) (Set, error) {
+// need (RAM-only nodes: the fetch must leave room for it). fetched says that
+// the set was not held, so a fetch was tried, also when it failed. Errors
+// wrap ErrNotHeld or ErrNoPlatform.
+func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB int64) (_ Set, fetched bool, _ error) {
 	if !agentproto.ValidEngineName(engine) || !agentproto.ValidEngineName(build) {
-		return Set{}, fmt.Errorf("%w: engine %q build %q are not valid names", ErrNotHeld, engine, build)
+		return Set{}, false, fmt.Errorf("%w: engine %q build %q are not valid names", ErrNotHeld, engine, build)
 	}
 	k := key(engine, build)
 	fm := s.fetchLock(k)
@@ -524,7 +525,7 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 	h := s.sets[k]
 	if h != nil && h.stale(plat) && h.inUse > 0 {
 		s.mu.Unlock()
-		return Set{}, s.notHeld("%s/%s does not verify for this node, and a launch still uses it", engine, build)
+		return Set{}, false, s.notHeld("%s/%s does not verify for this node, and a launch still uses it", engine, build)
 	}
 	if h != nil && !h.stale(plat) {
 		h.inUse++
@@ -532,12 +533,12 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 		set := h.set
 		s.mu.Unlock()
 		s.touch(set)
-		return set, nil
+		return set, false, nil
 	}
 	s.mu.Unlock()
 	set, files, err := s.fetch(ctx, engine, build, plat, reserveMiB)
 	if err != nil {
-		return Set{}, err
+		return Set{}, true, err
 	}
 	h = &held{set: set, files: files, used: s.cfg.Now(), inUse: 1}
 	if set.Runtime == agentproto.RuntimeProgram {
@@ -546,7 +547,7 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 	s.mu.Lock()
 	s.sets[k] = h
 	s.mu.Unlock()
-	return set, nil
+	return set, true, nil
 }
 
 // Hold marks a held set in use without fetching (a launch re-adopted after

@@ -62,7 +62,7 @@ registerView({
 
     const page = () => Math.min(15, Math.max(1, Number(r.query.page) || 1));
     const setPage = n => navigate('components', r.rest, Object.assign({}, r.query, { page: n === 1 ? '' : String(n) }), true);
-    let said = '';
+    const said = h('span.mut.mono', { 'data-said': '' }); // the last dialog's answer
     const openPop = e => {
       const anchor = e.currentTarget || e.target;
       popover({ anchor, label: 'Anchored popover', content: close => [
@@ -76,7 +76,7 @@ registerView({
       body: h('p', 'The body of a 500 px dialog, with its close button in the title row.'),
       comment: withComment ? { label: 'Comment', required: true, placeholder: 'Why, for the audit' } : null,
       actions: [{ label: 'Cancel', value: false }, { label: 'Confirm', kind: 'dng solid', value: true }],
-    }).then(v => { said = JSON.stringify(v === undefined ? null : v); draw(); });
+    }).then(v => { said.textContent = JSON.stringify(v === undefined ? null : v); });
 
     const draw = () => {
       el.replaceChildren(
@@ -95,7 +95,7 @@ registerView({
           h('div', { style: 'display:flex;gap:8px;align-items:center' },
             button('With a comment', openDialog(true), '', { 'data-dlg': 'comment' }),
             button('Without', openDialog(false), '', { 'data-dlg': 'plain' }),
-            said ? h('span.mut.mono', { 'data-said': '' }, said) : null)),
+            said)),
         panel('Search field', null,
           h('div', { style: 'display:flex;gap:12px;align-items:center' },
             searchField('', () => {}, 'Search models', 'demo-sm'),

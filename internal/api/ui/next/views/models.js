@@ -40,7 +40,7 @@ import { state } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, legend, memoryRow, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
-import { num, gb, tps, dur, ago, plural, agoText, dateTime, bytes, DASH } from '../core/format.js';
+import { num, gb, tps, dur, ago, plural, agoText, dateTime, bytes, fileSize, DASH } from '../core/format.js';
 import { staleBanner, nodeName, nodeMemory, machines, shortReason, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
@@ -49,7 +49,7 @@ import { logsLink, profileQuery, padded } from '../core/logs.js';
 import { tipText } from '../core/charts.js';
 import { stateBadge, fitOf, cannotRun, runsOnCell, testRun } from './models/common.js';
 import { mountDetail } from './models/detail.js';
-import { splitProfiles, prodText, testText, prodNeeds, profName, needBasis, zonesFor, restorePoints, needKinds, isScript, scriptRow } from './models/kinds.js';
+import { splitProfiles, prodText, testText, prodNeeds, profName, needBasis, zonesFor, restorePoints, needKinds, isScript, scriptRow, countedUnder } from './models/kinds.js';
 import { trashFooter, hasTrash, deleteModel, deletedText, mountTrash } from './models/trash.js';
 
 // the reasons of what is drawn but not built yet (p7-models-backend-STATUS.md)
@@ -153,10 +153,13 @@ function inUse(m) {
   return h('span.mdl-inuse', { 'data-inuse': '' }, parts.flatMap((x, i) => [i ? ' · ' : null, x]));
 }
 
-// lastUsed(m) -> Now (loaded), Loading, "48 s ago" (exact time on hover) or Never
+// lastUsed(m) -> Now (loaded), Loading, "48 s ago" (exact time on hover) or
+// Never; a dash for a file whose use is counted under another (countedUnder)
 function lastUsed(m) {
   if (m.state === 'ready') return h('time.mdl-now', { title: m.last_active ? dateTime(m.last_active) : 'Loaded now' }, 'Now');
   if (m.state === 'loading') return h('span.mdl-now', 'Loading');
+  const other = countedUnder(m);
+  if (other) return h('span', { title: 'Its use is counted under ' + other, 'data-counted': '' }, DASH);
   return ago(m.last_active, m.history === false ? DASH : 'Never');
 }
 // dayOf(ms) -> "4 Nov 2026"
@@ -179,7 +182,6 @@ function profCell(m) {
 // Below 0.1 GB in MB, below 1 MB "under 1 MB", as the trash page (models/trash.js sizeOf)
 // and the server's sentences (trashremove.go sizeText): "0.0 GB" reads as nothing.
 const gbOf = v => (v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v >= 100e9 ? 0 : 1 });
-const fileSize = v => (v >= 100e6 ? gbOf(v) + ' GB' : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('en-US') + ' MB' : 'under 1 MB');
 const sizeText = m => (scriptRow(m) ? 'A script profile' : m.kind === 'command' ? 'A program on this machine' : m.size_bytes ? fileSize(m.size_bytes) : DASH);
 
 // diskLine(models, disk) -> "5 model files · 50.3 of 240 GB used", amber at 90 %
@@ -545,19 +547,17 @@ function editView(m, ps) {
   const id = ps.editId;
   const cur = (m.profiles || []).find(p => p.id === id) || null;
   if (!ps.editor || ps.editor.id !== id) {
-    const ed = ps.editor = { id, el: null, error: '', cfg: null, preview: h('div.mdl-plan', { 'data-plan-preview': '' }) };
+    const ed = ps.editor = { id, el: null, error: '', preview: h('div.mdl-plan', { 'data-plan-preview': '' }) };
     Promise.all([loadConfig(), loadSchema()]).then(([cfg, schema]) => {
       if (ps.editor !== ed) return;
       const spec = cfg && cfg.profiles ? cfg.profiles[id] : null;
       if (!spec) { ed.error = 'There is no profile ' + id + ' in the configuration: it may have been deleted.'; ps.redraw(); return; }
       // a script profile has an editor page of its own
       if (spec.kind === 'script') { ps.show(''); navigate('profiles', [id]); return; }
-      ed.cfg = cfg;
       ed.el = makeEditor({ fields: fieldsOf(schema, 'profile'), mode: 'edit', id, initial: clone(spec), inPanel: true, exists: () => true,
         onCancel: () => ps.show(''), above: ed.preview,
         onSave: async (pid, prof, setMessages) => {
-          const r = await saveProfile({ pid, prof, exists: true, getRevision: () => (ed.cfg ? ed.cfg.revision : 0),
-            reload: async () => { ed.cfg = await loadConfig(); }, onInvalid: setMessages });
+          const r = await saveProfile({ pid, prof, exists: true, base: spec, revision: cfg.revision, onInvalid: setMessages });
           if (!(r && r.saved)) return;
           let words;
           try { words = planWords(await api.post('/api/plan', { model: pid })); } catch (er) { words = 'has a plan that could not be read (' + er.message + ')'; }
@@ -681,7 +681,7 @@ function mountHome(el, route) {
       sub: () => {
         const m = find();
         if (!m) return null;
-        return [sizeText(m), ' · ', m.added_at ? [h('span', { title: 'The file arrived ' + dateTime(m.added_at) }, 'added ' + dayOf(m.added_at)), ' · '] : null, m.state === 'ready' ? 'loaded now' : m.state === 'loading' ? 'loading now' : m.last_active ? ['last used ', ago(m.last_active)] : 'never used'];
+        return [sizeText(m), ' · ', m.added_at ? [h('span', { title: 'The file arrived ' + dateTime(m.added_at) }, 'added ' + dayOf(m.added_at)), ' · '] : null, m.state === 'ready' ? 'loaded now' : m.state === 'loading' ? 'loading now' : m.last_active ? ['last used ', ago(m.last_active)] : countedUnder(m) ? 'its use is counted under ' + countedUnder(m) : 'never used'];
       },
       body, onClose: () => { if (side === p) { side = null; setQuery({ model: '' }); } },
     });

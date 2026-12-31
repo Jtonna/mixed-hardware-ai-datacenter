@@ -112,7 +112,7 @@ func (s *Service) CheckProfile(ctx context.Context, id string, p *config.Profile
 	}
 	after.Profiles[id] = &cp
 	after.Normalize()
-	cfg, err := config.Build(after, s.o.Boot, s.writeParse(ctx, before))
+	cfg, err := config.Build(after, s.o.Boot, s.writeParse(ctx, before, nil))
 	if err != nil {
 		return nil, s.rev, validationFrom(err)
 	}

@@ -368,12 +368,14 @@ func (s *Service) mutate(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	return res, nil
 }
 
-// writeParse is how a write over the document before is parsed.
-func (s *Service) writeParse(ctx context.Context, before *config.Document) config.Options {
+// writeParse is how a write over the document before is parsed; stored are the
+// profiles the write puts back as they were stored (nil for none).
+func (s *Service) writeParse(ctx context.Context, before *config.Document, stored map[string]*config.ProfileSpec) config.Options {
 	parse := s.o.Parse
 	parse.KeepModels, parse.KeepArgs = keptModels(before), keptArgs(before)
 	parse.KeepCtx = keptCtx(before)    // a stored ctx above the trained context still loads; a new one is refused
 	parse.ModelNote = s.trashNote(ctx) // a file in the trash is named as such (models slice 3)
+	parse.KeepUnsupported = keptUnsupported(before, stored)
 	return parse
 }
 
@@ -409,8 +411,7 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 		}
 		warnings = w
 	}
-	parse := s.writeParse(ctx, before)
-	parse.KeepUnsupported = keptUnsupported(before, m.stored)
+	parse := s.writeParse(ctx, before, m.stored)
 	storedKeep(&parse, m.stored)
 	cfg, err := config.Build(after, s.o.Boot, parse)
 	if err != nil {

@@ -326,13 +326,9 @@ func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 }
 
 // The check of an unsaved profile judges it alone: the stored built-in
-// profiles beside it are no reason to refuse it, one written anew is. It is
-// skipped by a version without that route.
+// profiles beside it are no reason to refuse it, one written anew is.
 func TestCheckProfileBesideStoredBuiltinProfiles(t *testing.T) {
 	const route = "/api/config/check-profile"
-	if _, ok := routeScopes["POST "+route]; !ok {
-		t.Skip("no " + route + " in this version")
-	}
 	e := removedEnv(t)
 	st, m := e.cdo("POST", route, `{"id":"new","profile":{"kind":"script","script":"`+answerScript+`"}}`, nil)
 	if msgs, ok := m["messages"].([]any); st != 200 || !ok || len(msgs) != 0 || m["plan"] == nil {

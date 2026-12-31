@@ -375,6 +375,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
 		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
+		ns.quarLevel = 0                          // the next quarantine starts at the first level (with agents no pre-flight resets it)
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)

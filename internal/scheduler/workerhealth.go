@@ -18,7 +18,8 @@ import (
 // done to it. Killing instances stays with node loss, load stall and the
 // load timeout.
 //
-// Every remote worker that backs an instance (loading or ready) is watched on
+// Every remote worker that backs an instance (loading or ready; for a script,
+// each role that does not serve) is watched on
 // three channels: (A) upload progress, (B) the fleet heartbeat, (C) a plain
 // TCP connect to its rpc address. A and B are always on. C is OFF by default
 // (worker_probe_interval 0): an rpc-server accepts one client and does not

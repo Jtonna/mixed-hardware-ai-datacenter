@@ -4,7 +4,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next agent release
 
-Nothing yet.
+- **A load no longer fails because the agent took the engine's port:** about one in thirty loads that take 40 s, and more of the longer ones, could end with "failed to listen". While the model loaded, the agent's own readiness check could take the port the engine was about to listen on, and hold it for a minute. The agent now makes the check only once something listens on the port. Container launches are checked as before, and a connection of the check to itself never counts as ready. No wire change.
+- **Stored engine files are no longer fetched again after every agent start:** the agent deleted its stored engine sets at each start, because it checked them before it knew the node's platform. They are now kept, and checked once the node is registered. Sets kept in RAM still go when no launch uses them. No wire change.
 
 ## Next scheduler release
 

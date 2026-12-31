@@ -329,7 +329,7 @@ func hostHealthy(ctx context.Context, addr string) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: launch.ReadyTransport}).Do(req)
 	if err != nil {
 		return false
 	}

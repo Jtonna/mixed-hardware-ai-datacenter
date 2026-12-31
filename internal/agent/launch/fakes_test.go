@@ -421,6 +421,15 @@ func (e *env) waitState(want string) agentproto.LaunchState {
 	return st
 }
 
+// readyOn waits for ready with a listener on port, which the readiness
+// check needs, and closes the port again so that an exit does not wait.
+func (e *env) readyOn(port int) {
+	e.t.Helper()
+	e.sockets.set(port, true, false)
+	e.waitState(agentproto.StateReady)
+	e.sockets.set(port, false, false)
+}
+
 // startReady starts a worker and brings it to ready.
 func (e *env) startReady(id string) agentproto.LaunchState {
 	e.t.Helper()

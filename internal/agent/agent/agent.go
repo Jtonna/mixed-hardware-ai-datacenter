@@ -713,8 +713,9 @@ func (a *Agent) Prepare(ctx context.Context) error {
 	if _, err := a.Programs.Prepare(); err != nil {
 		return fmt.Errorf("program folder: %w", err)
 	}
-	// Engine sets: *.part folders go, held sets are checked again. A
-	// failure here only leaves the sets to be fetched again.
+	// Engine sets: *.part folders go, the others are taken up and checked
+	// once the platform is known (pipeline). A failure here only leaves the
+	// sets to be fetched again.
 	if err := a.Engines.Prepare(); err != nil {
 		a.log.Warn("engine sets folder", "err", err)
 	}
@@ -1371,6 +1372,9 @@ func (a *Agent) pipeline(ctx context.Context, gen int, ans agentproto.RegisterAn
 			a.mark(agentproto.StartupMarkProgramsReady)
 		}
 		a.Programs.DeleteOldReleases(a.Launch.CurrentID() != nil)
+		// The platform is known now: the engine sets found at start are
+		// checked. The node is ready meanwhile; a launch checks its own set.
+		a.Engines.CheckPlatform()
 		return
 	}
 }
@@ -1592,6 +1596,11 @@ func (a *Agent) afterLaunchExit() {
 // Heartbeat builds the heartbeat body (4.3).
 func (a *Agent) Heartbeat() agentproto.Heartbeat {
 	now := a.deps.Clock.Now()
+	// Before the device list is copied: the node becomes ready after its
+	// first device read, so a read that ends while this heartbeat is built
+	// gives "not ready" with or without the devices, never "ready" without
+	// the devices it just read.
+	ready := a.ProgramsReady()
 	a.mu.Lock()
 	a.seq++
 	// The agent's clock counts from kernel boot (CLOCK_BOOTTIME), so it is
@@ -1610,7 +1619,7 @@ func (a *Agent) Heartbeat() agentproto.Heartbeat {
 	if ls := a.Launch.State(); ls.State == agentproto.StateStopping {
 		hb.StopReason, hb.StopMessage = ls.StopReason, ls.StopMessage
 	}
-	hb.ProgramsReady, hb.ProgramsError = a.ProgramsReady(), a.programsError()
+	hb.ProgramsReady, hb.ProgramsError = ready, a.programsError()
 	hb.ProgramsStatus = a.programsStatus()
 	st := a.Stats.Snapshot()
 	hb.ModelSource, hb.Devices = a.Source.State(), liveDevices(devs, st) // livedev.go

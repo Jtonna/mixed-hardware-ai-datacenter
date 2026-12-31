@@ -129,7 +129,7 @@ func TestDedupeLinksIdenticalFiles(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// The set's own check, as at an agent start.
-	if _, _, err := s.verifyHeld("llama", "b1"); err != nil {
+	if _, _, err := s.verifyHeld("llama", "b1", plat); err != nil {
 		t.Fatal(err)
 	}
 	s2 := dedupeStore(t, srv, root, rel.shared, nil)
@@ -404,7 +404,7 @@ func TestDedupeProgramsRefreshLeavesTheSet(t *testing.T) {
 	if got, _, _ := hashFile(p); got != sum([]byte(oldBytes)) {
 		t.Fatalf("set file sha256 %s", got)
 	}
-	if _, _, err := s.verifyHeld("llama", "b1"); err != nil {
+	if _, _, err := s.verifyHeld("llama", "b1", plat); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -528,7 +528,7 @@ func TestDedupeOnTmpfs(t *testing.T) {
 	if stat(t, p).Nlink != 1 {
 		t.Fatal("linked across filesystems?")
 	}
-	if _, _, err := s.verifyHeld("llama", "b1"); err != nil {
+	if _, _, err := s.verifyHeld("llama", "b1", plat); err != nil {
 		t.Fatal(err)
 	}
 }

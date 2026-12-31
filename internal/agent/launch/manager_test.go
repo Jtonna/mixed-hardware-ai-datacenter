@@ -580,7 +580,7 @@ func TestHostLaunch(t *testing.T) {
 	e.mu.Lock()
 	e.healthy = true
 	e.mu.Unlock()
-	e.waitState(agentproto.StateReady)
+	e.readyOn(50061)
 	// A strict-mode refusal token wins over the exit status.
 	e.appendLog("h1", "rpc_file_load_required: endpoint=192.0.2.122:50052 reason=identity_mismatch\n")
 	e.settle(5)

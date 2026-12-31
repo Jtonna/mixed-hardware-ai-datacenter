@@ -55,7 +55,7 @@ func TestAnswer4_ZonesLoadNamesNoZones(t *testing.T) {
 			"pageNone":   []string{"option[value=old-gamma]", "input[data-pick]", "div.dlg button[data-seg]"},
 			"notFetched": []string{`^POST /api/plan`}},
 		map[string]any{"name": "load: the plan", "route": "#/zones", "status": st, "width": 1600, "click": loadClicks(),
-			"page":         []string{"Starts now", "Tight fit", "It fits: the load starts at once.", "Needs 4.0 GB", "usable on the zones it picks 12.8 GB", "It goes on node-d.", "Comment (required)"},
+			"page":         []string{"Starts now", "Tight fit", "It fits: the load starts at once.", "Needs 4.0 GiB", "usable on the zones it picks 12.8 GiB", "It goes on node-d.", "Comment (required)"},
 			"pageHas":      []string{"[data-verdict=start]", "[data-memory]", "[data-places]"},
 			"notOnPage":    []string{"chosen zones", "Only these zones"},
 			"fetchedQuery": []string{loadPlanCall}, "notFetched": []string{`^POST /api/load`}},
@@ -82,10 +82,10 @@ func TestUINextZonesLoadHeld(t *testing.T) {
 			"notFetched": []string{`^POST /api/load`}},
 	))
 	reject := map[string]any{"model": "gamma", "action": "reject", "placement": []any{}, "need_mib": 3900, "required_mib": 4300,
-		"reason": "gamma needs 4.2 GB and no zone has it free"}
+		"reason": "gamma needs 4.2 GiB and no zone has it free"}
 	uiExec(t, znSpec(loadFetch(map[string]any{"POST /api/plan": reject}),
 		map[string]any{"name": "load: the plan rejects", "route": "#/zones", "status": st, "width": 1600, "click": held,
-			"page":    []string{"Refused", "gamma needs 4.2 GB and no zone has it free", "it would need 4.2 GB with the margins"},
+			"page":    []string{"Refused", "gamma needs 4.2 GiB and no zone has it free", "it would need 4.2 GiB with the margins"},
 			"pageHas": []string{"[data-verdict=reject]", "button[data-go][disabled]"}, "pageNone": []string{"[data-places]"}, "notFetched": []string{`^POST /api/load`}},
 	))
 	uiExec(t, znSpec(loadFetch(map[string]any{"POST /api/plan": refuse(404, `unknown model "gamma"`, "unknown model")}),

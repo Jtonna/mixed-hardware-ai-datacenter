@@ -5,7 +5,7 @@
 
 import { h } from '../core/dom.js';
 import { table, empty, banner, skeleton } from '../core/ui.js';
-import { ago, plural, gb, num } from '../core/format.js';
+import { ago, plural, num, bytes } from '../core/format.js';
 import * as api from '../core/api.js';
 
 const BASE = '/api/bench';
@@ -151,7 +151,7 @@ function _renderRemovals(st) {
         { label: 'Why', render: r => r.reason },
         { label: 'By', render: r => r.actor },
         { label: 'Kept', render: r => plural(r.steps, 'step') + ', ' + plural(r.measurements, 'measurement') },
-        { label: 'Files freed', render: r => h('span.r', gb(r.file_bytes / 1048576)) },
+        { label: 'Files freed', render: r => h('span.r', bytes(r.file_bytes)) },
       ],
       rows,
       key: r => r.id,

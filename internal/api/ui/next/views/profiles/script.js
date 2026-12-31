@@ -14,7 +14,7 @@ import { state } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { setLeaveGuard } from '../../core/router.js';
 import { badge, banner, button, dialog, schemaForm } from '../../core/ui.js';
-import { gb, mib, ago, num, plural } from '../../core/format.js';
+import { gib, mib, ago, num, plural } from '../../core/format.js';
 import { clone, fieldOfMessage, sourceBadge } from '../../core/configdata.js';
 import { skeleton, placeOf, lineSpan, indentAt, lineCount, optionRows, optionValues, scriptVersions } from '../../core/scriptedit.js';
 
@@ -250,7 +250,7 @@ export function makeScriptEditor(o) {
     const [label, kind] = ACTIONS[plan.action] || [plan.action, 'n'];
     const sc = plan.script || {}, roles = sc.roles || [];
     const victims = (plan.victims || []).map(v => v.profile);
-    const free = v => (v == null ? '' : v < 0 ? 'free: not known' : 'of ' + gb(v) + ' free');
+    const free = v => (v == null ? '' : v < 0 ? 'free: not known' : 'of ' + gib(v) + ' free');
     return h(cls, { 'data-result': 'plan' },
       h('p.sed-verdict', badge(label, kind), victims.length ? ' It would unload ' + victims.join(', ') + '.' : null, plan.reason ? ' ' + plan.reason : null),
       plan.instance ? h('p.mut', `A copy is loaded now (${plan.instance}); it keeps its own script. The check runs the text on this page.`) : null,
@@ -260,8 +260,8 @@ export function makeScriptEditor(o) {
           h('td', x.name || '–', x.serves && roles.length > 1 ? h('span.sub', 'takes the requests') : null),
           h('td', x.node_name || x.node),
           h('td', h('span.mono', x.program || x.image || '–'), h('span.sub', `${x.engine} ${x.build}`)),
-          h('td.r', h('span.mono', { title: mib(x.device_mib) }, gb(x.device_mib)), h('span.sub', free(x.free_device_mib))),
-          h('td.r', h('span.mono', { title: mib(x.ram_mib) }, gb(x.ram_mib)), h('span.sub', free(x.free_ram_mib))),
+          h('td.r', h('span.mono', { title: mib(x.device_mib) }, gib(x.device_mib)), h('span.sub', free(x.free_device_mib))),
+          h('td.r', h('span.mono', { title: mib(x.ram_mib) }, gib(x.ram_mib)), h('span.sub', free(x.free_ram_mib))),
           h('td', x.fits ? 'Yes' : h('span.err-t', x.why || 'No'))))))) : null,
       h('p.mut', Object.keys(sc.engines || {}).length ? ['Pinned: ', h('span.mono', Object.entries(sc.engines).map(([k, v]) => k + ' ' + v).join(', ')), '. '] : 'No build is pinned. ',
         sc.run_ms != null ? `The script ran for ${num(sc.run_ms)} ms. ` : null, `Checked against revision ${num(r.revision)}; the zones can change a moment later.`));

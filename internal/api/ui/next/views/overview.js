@@ -42,7 +42,7 @@ import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
 import { roleShare, runMachines, hostingOf, hostingWords, liveView, spanStepper, button, chips, dropButton, onDropChange, zoneStatus, colourKey, availStrip, availClass, availState, availLevel, tokensChart, tokensLegend,
   runsTable, runLegend, tickRuns, groupClass, dialog, toggle, skeleton } from '../core/ui.js';
-import { num, gb, gbNum, dur, clock, dateTime, DASH } from '../core/format.js';
+import { num, gib, gibNum, dur, clock, dateTime, DASH } from '../core/format.js';
 import { onCatalog, needCatalog } from '../core/catalog.js';
 import { viewNodes } from '../core/status.js';
 import { agentOf, notPlaceable } from '../core/nodeactions.js';
@@ -486,7 +486,7 @@ registerView({
           h('span', zoneStatus(z.square, z.label, z.title)),
           h('span', h('span.zname', z.name), z.chip ? h('span.mut', ' | ' + z.chip) : null),
           h('span', z.doing),
-          h('span', { class: 'mono r' + (off || !z.mem ? ' mut' : '') }, z.mem ? `${gbNum(z.mem.used)} / ${gb(z.mem.total)}` : DASH),
+          h('span', { class: 'mono r' + (off || !z.mem ? ' mut' : '') }, z.mem ? `${gibNum(z.mem.used)} / ${gib(z.mem.total)}` : DASH),
           h('span', { class: 'mono r' + (off || z.temp == null ? ' mut' : '') }, z.temp == null ? DASH : `${num(z.temp)} °C`),
           availStrip(s.cells, s.label));
       });

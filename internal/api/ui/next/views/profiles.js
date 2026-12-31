@@ -37,7 +37,7 @@ import * as api from '../core/api.js';
 import { liveView, pageHead, badge, nodeChips, empty, banner, skeleton, button, schemaForm, searchField, facts, fileShort, dialog, toast, toggle, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { openPanel, openPanelNow } from '../core/panel.js';
 import { pager } from '../core/pager.js';
-import { num, mib, gb, ctx, plural, dur } from '../core/format.js';
+import { num, mib, gib, ctx, plural, dur } from '../core/format.js';
 import { plainReason, plainBasis, machines, nodeName, zoneChips, zoneLabel } from '../core/status.js';
 import { loadSchema, loadConfig, fieldsOf, clone, fieldOfMessage } from '../core/configdata.js';
 import { reviewChanges, savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
@@ -70,7 +70,7 @@ const shortModel = file => { const m = file && catalog.byKey[file]; return (m &&
 export function hostLine(e) {
   if (!e || e.host !== 'node') return null;
   return h('span.sub', { title: 'llama-server runs on this zone, started by its agent; the zone also holds the host process' },
-    'hosted on ' + (e.host_node || 'the first forced zone'), e.host_overhead_mib ? ` · +${gb(e.host_overhead_mib)} for the host` : null,
+    'hosted on ' + (e.host_node || 'the first forced zone'), e.host_overhead_mib ? ` · +${gib(e.host_overhead_mib)} for the host` : null,
     e.host_problem ? h('span.err-t', ' · ' + e.host_problem) : null);
 }
 
@@ -348,11 +348,11 @@ function panelBody(id, e, spec) {
       e.kind === 'command' ? ['Kind', 'command'] : ['Context', e.ctx ? h('span.mono', { 'data-fact': 'ctx' }, ctx(e.ctx)) : '–'],
       (e.parallel || 1) > 1 ? ['Parallel slots', h('span.mono', String(e.parallel))] : null,
       (e.aliases || []).length ? ['Aliases', h('span.mono', e.aliases.join(', '))] : null,
-      e.needs_mib ? ['Memory need', h('span.mono', { title: mib(e.needs_mib) + (e.needs_basis ? ' · ' + e.needs_basis : ''), 'data-fact': 'need' }, gb(e.needs_mib))] : null,
+      e.needs_mib ? ['Memory need', h('span.mono', { title: mib(e.needs_mib) + (e.needs_basis ? ' · ' + e.needs_basis : ''), 'data-fact': 'need' }, gib(e.needs_mib))] : null,
       e.needs_mib && e.needs_basis ? ['Worked out', h('span', { title: e.needs_basis }, plainBasis(e.needs_basis))] : null,
       // the restore points it keeps on the hosting machine, and where the number comes from (build-92 W1)
       rp ? ['Restore points', h('span', { 'data-restore-points': String(rp.n), title: e.host_memory.checkpoints_from || null },
-        h('span.mono', num(rp.n) + ' (' + num(Math.round(rp.mib || 0)) + ' MB)'), rp.own ? ' · its own, from its extra arguments' : ' · the cluster default')] : null,
+        h('span.mono', num(rp.n) + ' (' + num(Math.round(rp.mib || 0)) + ' MiB)'), rp.own ? ' · its own, from its extra arguments' : ' · the cluster default')] : null,
       // its extra arguments as written, and when it unloads (build-92 W2)
       e.kind === 'command' ? null : ['Extra arguments', spec === undefined ? h('span.mut', 'reading…') : spec === null ? h('span.mut', 'could not be read')
         : (xa || []).length ? h('span.mono', { 'data-extra-args': '' }, xa.join(' ')) : h('span.mut', { 'data-extra-args': '' }, 'none')],
@@ -435,7 +435,7 @@ function cmpNeed(r) {
   if (!r || r.status !== 'fulfilled') return h('span.mut', { title: r && r.reason ? r.reason.message : '' }, 'no plan');
   const v = r.value || {};
   if (!v.need_mib) return h('span.mut', v.reason ? plainReason(v.reason) : 'not known');
-  return h('span', { title: mib(v.need_mib) + (v.need_basis ? ' · ' + v.need_basis : '') }, h('span.mono', gb(v.need_mib)), v.need_basis ? h('span.mut', ' · ' + plainBasis(v.need_basis)) : null);
+  return h('span', { title: mib(v.need_mib) + (v.need_basis ? ' · ' + v.need_basis : '') }, h('span.mono', gib(v.need_mib)), v.need_basis ? h('span.mut', ' · ' + plainBasis(v.need_basis)) : null);
 }
 // a row's label: the setting in the page's words; an extra argument names its flag; a key the table does not know stays raw, in mono
 const cmpLabel = d => (d.flag ? h('span', 'Extra argument ', h('span.mono', d.flag)) : d.keyRaw ? h('span.mono', { 'data-raw-key': '' }, d.label) : d.label);

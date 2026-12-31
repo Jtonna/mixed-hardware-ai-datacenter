@@ -68,12 +68,12 @@ func TestUIActivitySentencesAndMachineDetails(t *testing.T) {
 	}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "now": "2026-11-24T12:00:00Z", "tz": "UTC", "fetch": f, "cases": []any{
 		map[string]any{"name": "activity: measured overhead in words", "route": "#/activity", "status": fetch["/api/status"], "width": 1536,
-			"expect": []string{"Measured qwen3-14b: it needs 9.0 GB.",
+			"expect": []string{"Measured qwen3-14b: it needs 9.0 GiB.",
 				"Measured how much memory qwen3-14b takes on its host on ps5-01 with 2 devices beyond the model: 412 MiB. 450 MiB is used from now on.",
 				"Measured how much extra memory qwen3-14b takes on each device on ps5-02 with 1 device: 96 MiB.",
 				"A host memory reading of qwen3-14b on ps5-03 was 99,999 MiB, which cannot be right: it was not used.",
 				"Kept the higher of the host memory readings on ps5-04 with 2 devices: 480 MiB, not 410 MiB.",
-				"The memory need of qwen3-14b was raised from 8.0 GB to 9.0 GB after its worker on ps5-05 was ended (oom killed).",
+				"The memory need of qwen3-14b was raised from 8.0 GiB to 9.0 GiB after its worker on ps5-05 was ended (oom killed).",
 				"qwen3-14b is ready: loaded in 4 s.", "at 105 MB/s"},
 			"absent": []string{"it needs –", "at 0 MB/s", "server words for learnedNeed"}},
 	}})

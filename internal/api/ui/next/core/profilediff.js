@@ -28,7 +28,7 @@ export function splitFlags(args) {
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const num = v => nf0.format(v);
-const gb = v => (Math.abs(v) < 1023.5 ? nf0.format(Math.round(v)) + ' MB' : nf1.format(v / 1024) + ' GB');
+const gib = v => (Math.abs(v) < 1023.5 ? nf0.format(Math.round(v)) + ' MiB' : nf1.format(v / 1024) + ' GiB');
 const ctxShort = v => (v % 1024 === 0 ? v / 1024 + 'k' : nf0.format(v));
 
 const same = (x, y) => JSON.stringify(x === undefined ? null : x) === JSON.stringify(y === undefined ? null : y);
@@ -52,7 +52,7 @@ export const SETTINGS = {
   parallel: { label: 'Parallel slots', show: v => num(v), mono: true, def: () => '1 (the default)', dv: () => 1 },
   kv_quant: { label: 'KV cache precision', mono: true },
   flash_attn: { label: 'Flash attention', show: v => (v ? 'on' : 'off'), def: () => 'off (the default)', dv: () => false },
-  needs_mib: { label: 'Memory need', show: v => (v ? `${gb(v)} (${num(v)} MiB), set by hand` : 'worked out by the plan'), def: () => 'worked out by the plan', dv: () => 0 },
+  needs_mib: { label: 'Memory need', show: v => (v ? `${gib(v)} (${num(v)} MiB), set by hand` : 'worked out by the plan'), def: () => 'worked out by the plan', dv: () => 0 },
   allow_tiers: { label: 'Allowed tiers', show: v => (list(v).length ? list(v).join(', ') : 'any tier'), def: () => 'any tier', dv: () => [] },
   force_nodes: { label: 'Forced zones', show: (v, x) => (list(v).length ? list(v).map(id => x.zone(id)).join(', ') : 'none: the scheduler picks'), def: () => 'none: the scheduler picks', dv: () => [] },
   host: { label: 'Hosted on', show: v => (v === 'node' ? 'a zone (its first forced zone)' : "the scheduler's machine"), def: () => "the scheduler's machine", dv: () => 'server' },

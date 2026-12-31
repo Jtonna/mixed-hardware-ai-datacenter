@@ -30,11 +30,11 @@ func TestUINextModelNeedUnitAndHistoryOff(t *testing.T) {
 	}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "models: the need in the list", "route": "#/models", "status": st, "width": 1536,
-			"text": map[string]any{"div.mr[data-model=a.gguf] span.mdl-needs": "~6.8 GB"}},
+			"text": map[string]any{"div.mr[data-model=a.gguf] span.mdl-needs": "~6.8 GiB"}},
 		map[string]any{"name": "models: the need in the panel", "route": "#/models?model=a.gguf", "status": st, "width": 1536,
-			"page": []string{"needs ~6.8 GB"}, "notOnPage": []string{"7.3 GB"}},
+			"page": []string{"needs ~6.8 GiB"}, "notOnPage": []string{"7.3 GiB"}},
 		// the chart's need and what the zones give are in the same unit
-		page("models: the need on its page", map[string]any{"expect": []string{"6.8 GB", "13.0 GB", "in the kept history"}, "absent": []string{"7.3 GB", "14.0 GB"},
+		page("models: the need on its page", map[string]any{"expect": []string{"6.8 GiB", "13.0 GiB", "7.6 GB", "in the kept history"}, "absent": []string{"7.3 GB", "14.0 GB", "7.1 GiB"},
 			"pageHas": []string{"div.cmp-wrap div.cmp-grid"}}),
 	}})
 	m["history"] = false

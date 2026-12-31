@@ -15,7 +15,7 @@ import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, pageHead, badge, nodeChips, chips, stat, table, empty, skeleton, button, runProfileCell } from '../core/ui.js';
 import { needCatalog, onCatalog } from '../core/catalog.js';
-import { num, gb, bytes, tps, dur, plural, now, dayLabel, dateTime, agoText } from '../core/format.js';
+import { num, gib, bytes, tps, dur, plural, now, dayLabel, dateTime, agoText } from '../core/format.js';
 import { plainReason } from '../core/status.js';
 
 const RANGES = [['1h', '1 h', 3600], ['6h', '6 h', 21600], ['24h', '24 h', 86400], ['7d', '7 d', 604800]];
@@ -72,7 +72,7 @@ function detailOf(e) {
   switch (e.type) {
     case 'loadStarted':
       if (d.bytes_total) parts.push(bytes(d.bytes_total) + ' to upload');
-      if (d.need_mib) parts.push('needs ' + gb(d.need_mib) + (/^estimated/.test(d.need_basis || '') ? ' (estimated)' : ''));
+      if (d.need_mib) parts.push('needs ' + gib(d.need_mib) + (/^estimated/.test(d.need_basis || '') ? ' (estimated)' : ''));
       break;
     case 'loadFinished':
       if (d.bytes) parts.push(bytes(d.bytes) + ' uploaded');
@@ -83,7 +83,7 @@ function detailOf(e) {
       if (d.bytes_total) parts.push(`${bytes(d.bytes_sent || 0)} of ${bytes(d.bytes_total)} sent`);
       break;
     case 'loadCancelledLowMemory':
-      parts.push(`${gb(d.available_mib)} available, the floor is ${gb(d.floor_mib)}`);
+      parts.push(`${gib(d.available_mib)} available, the floor is ${gib(d.floor_mib)}`);
       break;
     case 'requestRefused':
       if (d.waiters > 1) parts.push(plural(d.waiters, 'request'));
@@ -113,7 +113,7 @@ function detailOf(e) {
     case 'needsMibTooLow':
       break;
     case 'nodeMemory':
-      if (d.budget_mib != null) parts.push(`${gb(d.budget_mib)} usable for a model`);
+      if (d.budget_mib != null) parts.push(`${gib(d.budget_mib)} usable for a model`);
       break;
     case 'recoveryRequest':
       if (d.step) parts.push(`step ${d.step} of ${d.of}`);
@@ -148,7 +148,7 @@ function learnedSentence(e, d, p) {
   const on = d.node ? [' on ', h('span.mono', d.node)] : [];
   const devs = d.devices ? ` with ${plural(d.devices, 'device')}` : '';
   const mib = x => num(x) + ' MiB';
-  if (d.measured_mib != null) return ['Measured ', p, ': it needs ', gb(d.measured_mib), '.'];
+  if (d.measured_mib != null) return ['Measured ', p, ': it needs ', gib(d.measured_mib), '.'];
   if (d.host_overhead_mib != null) return ['Measured how much memory ', p, ' takes on its host', on, devs, ' beyond the model: ', mib(d.host_overhead_mib),
     d.in_force_mib != null && d.in_force_mib !== d.host_overhead_mib ? `. ${mib(d.in_force_mib)} is used from now on` : '', '.'];
   if (d.device_overhead_mib != null) return ['Measured how much extra memory ', p, ' takes on each device', on, devs, ': ', mib(d.device_overhead_mib),
@@ -156,7 +156,7 @@ function learnedSentence(e, d, p) {
   if (d.host_overhead_reading_mib != null) return ['A host memory reading of ', p, on, ' was ', mib(d.host_overhead_reading_mib), ', which cannot be right: it was not used.'];
   if (d.device_overhead_reading_mib != null) return ['A per-device memory reading of ', p, on, ' was ', mib(d.device_overhead_reading_mib), ', which cannot be right: it was not used.'];
   if (d.kept_mib != null) return ['Kept the higher of the host memory readings', on, devs, ': ', mib(d.kept_mib), d.was_mib != null ? `, not ${mib(d.was_mib)}` : '', '.'];
-  if (d.to_mib != null) return ['The memory need of ', p, ' was raised', d.from_mib != null ? ` from ${gb(d.from_mib)}` : '', ` to ${gb(d.to_mib)}`,
+  if (d.to_mib != null) return ['The memory need of ', p, ' was raised', d.from_mib != null ? ` from ${gib(d.from_mib)}` : '', ` to ${gib(d.to_mib)}`,
     ' after its worker', on, ' was ended', d.exit ? ` (${String(d.exit).replace(/_/g, ' ')})` : '', '.'];
   return [e.summary || 'Measured ' + (e.profile || 'a model') + '.'];
 }
@@ -175,8 +175,8 @@ function sentenceOf(e) {
     case 'requestRefused': return ['A request for ', p, ' was refused. ', plainReason(d.message || d.reason)];
     case 'instanceUnloaded': return [p, ' was unloaded', d.loaded_for_s != null ? ` after ${dur(d.loaded_for_s)}` : '', d.requests_served != null ? ` and ${plural(d.requests_served, 'request')}` : '', '.'];
     case 'learnedNeed': return learnedSentence(e, d, p);
-    case 'needsMibTooLow': return ['The memory need set for ', p, ' is too low: ', gb(d.configured_mib), ' set, ', gb(d.measured_mib), ' measured. The measured figure is used.'];
-    case 'nodeMemory': return [gb(d.available_mib), ' free of ', gb(d.total_mib), d.reason ? ` (${String(d.reason).replace(/_/g, ' ')})` : '', '.'];
+    case 'needsMibTooLow': return ['The memory need set for ', p, ' is too low: ', gib(d.configured_mib), ' set, ', gib(d.measured_mib), ' measured. The measured figure is used.'];
+    case 'nodeMemory': return [gib(d.available_mib), ' free of ', gib(d.total_mib), d.reason ? ` (${String(d.reason).replace(/_/g, ' ')})` : '', '.'];
     case 'benchStepFinished': return ['Benchmark ', h('span.mono', d.benchmark || ''),
       d.result === 'not_judged' || d.outcome === 'refused_by_exclusion' ? ' was not judged (the profile forces a node that exclude_nodes names)'
         : d.pass ? ' passed' : d.outcome === 'refused' ? ' was refused' : ' did not pass',

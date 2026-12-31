@@ -109,8 +109,8 @@ func TestUINextBenchWalkthroughRefusedField(t *testing.T) {
 	}})
 }
 
-// s5: a memory figure under 1 GB is in MB (as the Models page writes a
-// small size), 1 GB and over in GB with one decimal; the Placement
+// s5: a memory figure under 1 GiB is in MB (as the Models page writes a
+// small size), 1 GiB and over in GB with one decimal; the Placement
 // preview's conversation-memory sentences use that one rule (core/format.js gb).
 func TestUINextPlacementMemoryUnits(t *testing.T) {
 	e := newEnv(t, chatOK)
@@ -128,10 +128,10 @@ func TestUINextPlacementMemoryUnits(t *testing.T) {
 	}
 	small, big := plan(151, 0), plan(1608, 0)
 	cases := []any{
-		map[string]any{"name": "s5: 151 MiB is 151 MB", "route": "#/placement/alpha", "status": status, "fetch": map[string]any{"/api/plan": small},
-			"expect": []string{"Conversation memory of the host process: up to 151 MB (restore points 151 MB, prompt cache 0 MB)"}, "absent": []string{"0.1 GB", "0.0 GB"}},
-		map[string]any{"name": "s5: 1,608 MiB is 1.6 GB", "route": "#/placement/alpha", "status": status, "fetch": map[string]any{"/api/plan": big},
-			"expect": []string{"up to 1.6 GB (restore points 1.6 GB"}},
+		map[string]any{"name": "s5: 151 MiB is 151 MiB", "route": "#/placement/alpha", "status": status, "fetch": map[string]any{"/api/plan": small},
+			"expect": []string{"Conversation memory of the host process: up to 151 MiB (restore points 151 MiB, prompt cache 0 MiB)"}, "absent": []string{"0.1 GiB", "0.0 GiB"}},
+		map[string]any{"name": "s5: 1,608 MiB is 1.6 GiB", "route": "#/placement/alpha", "status": status, "fetch": map[string]any{"/api/plan": big},
+			"expect": []string{"up to 1.6 GiB (restore points 1.6 GiB"}},
 	}
 	uiExec(t, map[string]any{"modules": []string{"views/placement.js"}, "fetch": map[string]any{}, "cases": cases})
 }
@@ -314,7 +314,7 @@ func TestUINextModelPanelToneDown(t *testing.T) {
 			"pageHas":  []string{"aside.side .side-body table.mdl-ptbl", "aside.side .mdl-ptwrap table.mdl-ptbl"},
 			"pageNone": []string{"aside.side .side-body .scroll", "aside.side .mdl-pscroll"}},
 		map[string]any{"name": "W1: the conversation line is one line and names no profile", "route": panel, "status": st,
-			"page":        []string{"Conversation memory: about 50 MB per restore point on the hosting machine · default 32 (1,608 MB) · 1 profile sets its own · counted in what it needs."},
+			"page":        []string{"Conversation memory: about 50 MiB per restore point on the hosting machine · default 32 (1,608 MiB) · 1 profile sets its own · counted in what it needs."},
 			"notOnPageRe": noIDs, "pageCount": map[string]any{"aside.side [data-convmem]": 1}},
 		map[string]any{"name": "W1: no line of profiles under Runs on", "route": panel, "status": st,
 			"pageHas": []string{"aside.side [data-needs]"}, "pageNone": []string{"aside.side .mdl-need-ends"}},

@@ -173,7 +173,7 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
 7. **Phone width (390 px) must work.** Tables go inside `.scroll` (the `table()`
    helper does it) with a `minWidth`; rows of things use `.cols`, `.grid`,
    `.stats`, `.row`, which wrap.
-8. **Copy.** Plain words, short sentences. Units always (`GB`, `tok/s`, `s`;
+8. **Copy.** Plain words, short sentences. Units always (`GiB`, `GB`, `tok/s`, `s`;
    see Units below). Times as "38 min ago" with the absolute time on hover: use `ago()`,
    `until()`, `at()`. Sentence case. No exclamation marks. Say why something
    waits or fails in plain words: pass the scheduler's `wait_reason` or
@@ -186,14 +186,14 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
    "configuration". Profiles whose `generated` is true (benchmark matrices)
    are never listed as rows of their own outside Profiles and a model's page:
    they are counted ("24 generated") and folded behind a toggle.
-10. **Units.** Anything read at a glance is GB with one decimal, and 1 GB is
-   1,024 MiB (2^30 bytes): `gb(mib)`, `gbNum(mib)`, `bytes(n)`. The one
-   exception is the size of a model file, which is decimal GB (1e9 bytes):
-   `fileSize(n)`, in the Models list, panel, page and trash. MiB (`mib()`)
-   appears only in tooltips, in the configuration tables (where the setting
-   itself is in MiB) and in the benchmark figure tables. Rates stay MB/s as
-   the server measured them. A figure is never negative: when two sources
-   disagree, clamp and say so in a note (see the Nodes screen).
+10. **Units.** Anything read at a glance has one decimal. **Memory** is GiB
+   (2^30 bytes, 1,024 MiB): `gib(mib)`, `gibNum(mib)`, on every screen, for
+   needs, free and totals. **Files** are GB (10^9 bytes): `fileSize(n)` (a
+   model file) and `bytes(n)` (an upload, a folder). MiB (`mib()`) appears
+   only in tooltips, in the configuration tables (where the setting itself is
+   in MiB) and in the benchmark figure tables. Rates stay MB/s as the server
+   measured them. A figure is never negative: when two sources disagree,
+   clamp and say so in a note (see the Nodes screen).
 11. **Identifiers and numbers are mono** (`.mono`): profile ids, node names,
    file names, MiB, counts in tables. Prose is Manrope.
 
@@ -343,7 +343,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Node chip | `nodeChip(name)`, `nodeChips(names)` | `span.node` (mono, on `--fill`). Every node name in prose or a table is a chip. |
 | Button | `button(label, onclick, kind)` | `button.btn` + `pri` (one per screen: the main action), `dng` (outline coral), `dng solid` (confirm of a dangerous action), `sm`, `lg`, `ghost`, `icon`. |
 | Stat row | `h('div.stats', stat(label, value, unit, {title, small}))` | `div.stat > span + b (> small)`. Label above, 20 px figure, unit small and muted. |
-| Memory bar | `memoryRow(name, {model_mib, kv_mib, compute_mib, total_mib}, budgetMiB, extra)` | `div.nr`: node name, segmented `.bar` (`m` model, `k` KV cache, `c` compute, `o` other), "used / usable GB", the split. One row per node. Show the legend once per screen: `legend([['m','Model'],['k','KV cache'],['c','Compute']])`. |
+| Memory bar | `memoryRow(name, {model_mib, kv_mib, compute_mib, total_mib}, budgetMiB, extra)` | `div.nr`: node name, segmented `.bar` (`m` model, `k` KV cache, `c` compute, `o` other), "used / usable GiB", the split. One row per node. Show the legend once per screen: `legend([['m','Model'],['k','KV cache'],['c','Compute']])`. |
 | Node memory | `memBar({model, other, total, limit}, ariaLabel)` | `div.membar > div.track > span.m + span.o` and one `i.lim`. One node's whole memory on one track: solid segments for models and other use, the rest of the track is free, and a single marker line where a new model must stop (free minus headroom). No outlined boxes; the marker is left out when it would sit at the end. |
 | Facts (aligned) | `facts([[label, node, title]])` | `dl.facts`: small aligned label / value pairs with mono values (a card footer: address, priority, worker). |
 | Copy | `copyButton(text, what)` | `button.copy`: next to a long identifier that is shown shortened (`shortId(s, 12)`, the full value in the `title`). |
@@ -389,7 +389,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Shell slot | `setShellSlot(name, node or null)` (`core/shell.js`) | Shows a node in the pane above the connection card, or under the top bar at phone width. The benchmark run indicator uses `run`. Update the node in place; the shell never re-creates it. |
 
 Formatting (`core/format.js`): `num(v, digits)`, `mib(v)`, `gib(v)`,
-`bytes(v)` (GB / MB), `fileSize(v)` (a model file's size, decimal GB), `pct(v)`, `tps(v)`, `ctx(v)` ("16k"), `dur(seconds)`
+`gibNum(v)` (memory), `bytes(v)`, `fileSize(v)` (files, decimal GB), `pct(v)`, `tps(v)`, `ctx(v)` ("16k"), `dur(seconds)`
 ("5 min 48 s"), `durShort(seconds)`, `ago(t)`, `until(t)`, `at(t)` (all three
 return a `<time>` with the absolute time as its title), `agoText(t)`,
 `clock(t)`, `dateTime(t)`, `dayLabel(t)`, `plural(n, 'request')`,

@@ -13,7 +13,7 @@ import { href } from '../../core/router.js';
 import { navigate } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { empty, skeleton, banner, backLink, pageHead, dialog } from '../../core/ui.js';
-import { num, mib, gb, dur, DASH } from '../../core/format.js';
+import { num, mib, gib, dur, DASH } from '../../core/format.js';
 import { when } from './common.js';
 
 const V = {
@@ -55,8 +55,8 @@ function fmt(v, unit) {
   if (unit === 's') return show + ' s';
   if (unit === 'tok/s') return show + ' tok/s';
   if (unit === 'ms') return show + ' ms';
-  if (unit === 'MiB') return gb(v);
-  if (unit === 'MiB' || unit === 'mib') return gb(v);
+  if (unit === 'MiB') return gib(v);
+  if (unit === 'MiB' || unit === 'mib') return gib(v);
   if (unit === 'B' || unit === 'bytes') return show + ' B';
   if (unit === 'tok') return show + ' tokens';
   return show + ' ' + unit;

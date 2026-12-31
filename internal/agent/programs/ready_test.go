@@ -82,3 +82,21 @@ func TestSyncCancelledDuringTheLibraryCheck(t *testing.T) {
 		})
 	}
 }
+
+// A Sync cancelled before it begins, whose replacement is done by then,
+// leaves the node ready.
+func TestSyncCancelledBeforeItBegins(t *testing.T) {
+	body := []byte("program")
+	m, _ := overlapManager(t, map[string][]byte{"/p": body}, func(_ string, b io.ReadCloser) io.ReadCloser { return b })
+	if err := m.Sync(context.Background(), progEntry("/p", body), nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.Sync(ctx, progEntry("/p", body), nil); err != context.Canceled {
+		t.Errorf("the cancelled Sync returned %v", err)
+	}
+	if e := m.Error(); !m.Ready() || e != nil {
+		t.Errorf("ready %v, error %v", m.Ready(), e)
+	}
+}

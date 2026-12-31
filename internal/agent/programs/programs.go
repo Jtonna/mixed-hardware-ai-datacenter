@@ -292,6 +292,10 @@ func validName(n string) bool {
 // programs_error says why.
 func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, waitIdle func(context.Context) bool) error {
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil { // as in setError: the next Sync may be done already
+		m.mu.Unlock()
+		return err
+	}
 	m.ready = false
 	m.mu.Unlock()
 	defer m.setPhase("")
@@ -419,7 +423,7 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 			// A retry that worked takes its own attempt message back: the
 			// next file and the library check must not show it.
 			m.mu.Lock()
-			if strings.HasPrefix(m.errMsg, e.Name+": attempt ") {
+			if ctx.Err() == nil && strings.HasPrefix(m.errMsg, e.Name+": attempt ") { // as in setError
 				m.errMsg = ""
 			}
 			m.mu.Unlock()
@@ -433,7 +437,9 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 			// Reported at once, not only after the last attempt: a node
 			// whose downloads keep failing says so within one attempt.
 			m.mu.Lock()
-			m.errMsg = fmt.Sprintf("%s: attempt %d of %d failed: %v; trying again", e.Name, attempt, m.cfg.Retries, last)
+			if ctx.Err() == nil { // as in setError
+				m.errMsg = fmt.Sprintf("%s: attempt %d of %d failed: %v; trying again", e.Name, attempt, m.cfg.Retries, last)
+			}
 			m.mu.Unlock()
 		}
 	}

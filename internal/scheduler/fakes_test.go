@@ -404,7 +404,10 @@ type fakeChild struct {
 	tail      []string
 	autoExit  bool // runner tests: Stop makes the child exit
 	logFile   string
+	mem       []instance.DeviceMem // what its log names
 }
+
+func (c *fakeChild) ReportedMem() []instance.DeviceMem { return c.mem }
 
 func (c *fakeChild) LogFile() string { return c.logFile }
 

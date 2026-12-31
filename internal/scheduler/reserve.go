@@ -2,10 +2,12 @@ package scheduler
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // The memory reservation rule. The check before a launch is the only real
@@ -249,12 +251,30 @@ func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[str
 	return rows, true
 }
 
+// reportedUse is the device memory in's own log names (MiB): only a command
+// profile's log is read, and buffers it put on other machines (named by their
+// address, "RPC0[...]") do not count. ok is false when it names none.
+func (c *schedCore) reportedUse(in *inst) (mib float64, ok bool) {
+	if in.prof.Kind != core.KindCommand || in.child == nil {
+		return 0, false
+	}
+	for _, d := range instance.ReportedMem(in.child) {
+		if !d.Host && !strings.Contains(d.Name, "[") {
+			mib, ok = mib+d.TotalMiB(), true
+		}
+	}
+	return mib, ok
+}
+
 // emptyFree is node id's free figure plus what in, the instance holding it
-// with held MiB reserved, uses there: the free figure the node would have
+// with held MiB reserved, uses there: what its own log names, which other
+// programs cannot raise, else what the node gave up since it was created. The free figure the node would have
 // with nothing of ours loaded. An estimate; the checks made when an instance
 // is placed after the eviction stay.
 func (c *schedCore) emptyFree(in *inst, id core.NodeID, n core.Node, held int) int {
-	if used, known := c.measuredUse(in, id); known {
+	if rep, known := c.reportedUse(in); known {
+		held = min(int(math.Ceil(rep-1e-6)), held)
+	} else if used, known := c.measuredUse(in, id); known {
 		held = min(used, held)
 	}
 	return min(n.FreeMiB+held, n.TotalMiB) // what is freed cannot exceed what is there

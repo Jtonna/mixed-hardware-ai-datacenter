@@ -110,6 +110,9 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 		autoEv[ev.Instance] = true
 	}
 	for _, ev := range c.evictables(forced, clock) {
+		if slices.Contains(c.evictedFor(p.Name), ev.Instance) {
+			continue
+		}
 		var nodes []placer.Candidate
 		for _, cd := range ev.Nodes {
 			if !cd.Local && seen[cd.ID] {

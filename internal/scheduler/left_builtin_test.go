@@ -2689,7 +2689,7 @@ func TestRule_QueueTimeout_503FleetStale(t *testing.T) {
 	h.failed(w, http.StatusServiceUnavailable, ReasonFleetStale)
 }
 
-// Left: a script's waiting request is not kept: once the figure without our instance is recorded lower, it is refused as never fitting (the claim and the figure: TestStep4_NoRoomOnTheClaim_DropsItAndRecordsEmpty).
+// Left: a script's load records no lower empty figure here (#116); its request waits (TestStep4_NoRoomOnTheClaim_DropsItAndKeepsWaiting).
 func TestStep4_RefitFails_DropsClaimAndRecordsEmpty(t *testing.T) {
 	h := twoBigBuiltin(t)
 	h.autoExit = false

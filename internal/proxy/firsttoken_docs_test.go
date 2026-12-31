@@ -41,18 +41,25 @@ func TestFirstTokenReleaseNamed(t *testing.T) {
 	if strings.Contains(section, "this release") {
 		t.Error(`script-profiles.md's First token says "this release" without naming it`)
 	}
-	next := releases[strings.Index(releases, "## Next scheduler release"):]
-	next = next[:strings.Index(next[3:], "\n## ")+3]
-	if !strings.Contains(next, "**"+entry+"**") {
-		t.Fatalf("releases.md's next release has no %q entry", entry)
+	// The entry stands under the release that carries it: a "Next" heading
+	// before the release, a shipped one after it.
+	at := strings.Index(releases, "\n- **"+entry+"**")
+	if at < 0 || !strings.Contains(releases[:at], "\n## ") {
+		t.Fatalf("releases.md has no %q entry under a release heading", entry)
+	}
+	note := releases[at+1:]
+	for _, end := range []string{"\n- **", "\n## "} {
+		if j := strings.Index(note, end); j >= 0 {
+			note = note[:j]
+		}
 	}
 	for _, want := range []string{"`first_token_at`", "`ttft_ms`", "`decode_tps`", "Old rows keep the old meaning", "nothing is renamed",
 		"from " + label + " on" + when + ":", mix} {
-		if !strings.Contains(next, want) {
+		if !strings.Contains(note, want) {
 			t.Errorf("the releases.md entry does not say %s", want)
 		}
 	}
-	if e := next[strings.Index(next, "**"+entry+"**"):]; strings.Contains(e[:strings.Index(e[2:], "\n- **")+2], "this release") {
+	if strings.Contains(note, "this release") {
 		t.Error(`the releases.md entry says "this release" instead of ` + label)
 	}
 	if !strings.Contains(section, mix) {

@@ -72,3 +72,44 @@ func TestQuarantineReset_NotByAnUnfinishedLoad(t *testing.T) {
 	h.wantState("m-a", "starting") // the requeued request loads again
 	loseNode(t, h, 2*quarantineBase)
 }
+
+// Every node of the instance is reset, a helper's as well as the serving
+// role's: each of them held its part of the load that worked.
+func TestQuarantineReset_EveryNodeOfATwoRoleLoad(t *testing.T) {
+	h := quarantineResetHarness(t)
+	h.view.set(append(h.view.Nodes(), core.Node{ID: "node-2", Hostname: "node-2", Online: true, Addr: "192.0.2.3:50052",
+		TotalMiB: 16000, FreeMiB: 15000, Priority: 2, HeadroomMiB: 1000, SharedMemory: true, LinkMBs: 11, Settle: 3 * time.Second})...)
+	h.c.view.(*scriptView).facts["node-2"] = EngineNodeFacts{Name: "node-2", Platform: "linux-x86_64",
+		Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}
+	h.scripted("m-b", `
+def plan(req, fleet):
+    e = engine("fake")
+    w = role("node-2", e, program = "serve", name = "helper", args = ["--port", PORT, "--host", BIND], needs = mem(device_mib = 2000))
+    s = role("node-1", e, program = "serve", name = "serving", serves = True, args = ["--port", PORT, "--peer", addr("helper")],
+             env = {"API_KEY": KEY}, needs = mem(device_mib = 3000))
+    return plan([w, s], api = "chat", ready_timeout_s = 90)
+`)
+	h.viewChanged()
+	nodes := []core.NodeID{"node-1", "node-2"}
+	quarantineBoth := func(want time.Duration) {
+		t.Helper()
+		for _, id := range nodes {
+			h.c.quarantine(id, errBoom)
+			if got := h.c.ns(id).quarUntil.Sub(h.clk.Now()); got != want {
+				t.Errorf("%s quarantined for %v, want %v", id, got, want)
+			}
+		}
+		h.advance(want)
+	}
+	quarantineBoth(quarantineBase)
+	quarantineBoth(2 * quarantineBase)
+
+	w := h.request("m-b")
+	h.rolesUp(map[core.NodeID]string{"node-2": "192.0.2.3:50101"})
+	h.healthy("m-b")
+	h.release(h.granted(w))
+	if got := len(h.nodesOf("m-b")); got != 2 {
+		t.Fatalf("m-b runs on %d nodes, want 2", got)
+	}
+	quarantineBoth(quarantineBase)
+}

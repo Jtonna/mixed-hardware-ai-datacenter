@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
@@ -172,7 +173,18 @@ func TestSteps_NoScriptWordsAndNoCommands(t *testing.T) {
 	h.scripted("s2", scriptOn("a", "chat", 4000, 500, "on_demand"))
 	h.startFail = errors.New("exec: planted-command --key planted")
 	h.request("s2")
-	h.mustStep("s2", StepFailed, "reason", "the program could not be started", "phase", "launching", "node_id", "a")
+	f := h.mustStep("s2", StepFailed, "reason", "the program could not be started", "phase", "launching", "node_id", "a")
+	if ev := h.histTypes(history.TWorkerLaunchFailed); len(ev) != 1 || ev[0].InstanceKey != f.Attrs["instance_key"] ||
+		ev[0].Data["reason"] != "start_failed" || strings.Contains(fmt.Sprint(ev[0]), "planted") {
+		t.Errorf("events %+v", ev)
+	}
+
+	h.scripted("s3", scriptOn("a", "chat", 4000, 500, "on_demand"))
+	h.startFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonLowMemory, Message: "900 MiB", Text: "refused"}
+	h.request("s3")
+	if ev := h.histTypes(history.TWorkerLaunchFailed); len(ev) != 2 || ev[1].Data["reason"] != agentproto.ReasonLowMemory || ev[1].Profile != "s3" {
+		t.Errorf("events %+v", ev)
+	}
 	for _, r := range h.logs.all() {
 		if s := fmt.Sprint(r.Msg, r.Attrs); strings.Contains(s, "planted") {
 			t.Errorf("a line holds it: %s", s)

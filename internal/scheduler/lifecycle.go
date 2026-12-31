@@ -133,6 +133,7 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 			return
 		}
 		in.fault = fault{node: servingNode(in), text: startError(err)}
+		c.historyServingLaunchFailed(in, err)
 		c.failLoad(in, "starting the child: "+err.Error(), nil, true)
 		return
 	}

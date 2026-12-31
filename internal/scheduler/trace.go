@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -71,6 +72,29 @@ func (c *schedCore) instanceKeyOfSession(s string) string {
 		}
 	}
 	return ""
+}
+
+// historyServingLaunchFailed records a serving launch that failed before its
+// process ran (history.TWorkerLaunchFailed, as for a role that does not
+// serve): the load has no session yet, so no loadFinished says it.
+func (c *schedCore) historyServingLaunchFailed(in *inst, err error) {
+	reason, msg := "start_failed", startError(err)
+	var lr *LaunchRefused
+	switch {
+	case errors.As(err, &lr):
+		reason, msg = lr.Reason, lr.Message
+	case msg == ReasonAgentUnreachable:
+		reason, msg = msg, "the node's agent did not take the launch"
+	}
+	var nodes []string
+	on := ""
+	if id := servingNode(in); id != "" {
+		nodes, on = []string{c.nodeName(id)}, " on "+c.nodeName(id)
+	}
+	c.record(history.TWorkerLaunchFailed, history.Warn, in.prof.Name,
+		fmt.Sprintf("The serving launch of %s%s failed: %s (%s).", in.prof.Name, on, reason, msg),
+		nodes, "", map[string]any{"reason": reason, "message": msg})
+	c.keyLast(in)
 }
 
 // historyPlacement records the placement chosen for a new instance, with its

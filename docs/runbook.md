@@ -730,7 +730,7 @@ Q 'source:=scheduler "load step" ~"step=failed " _time:24h | fields _time, insta
 # the same without a log store: grep the key in the printed log (docker logs potluck)
 # one instance's lifecycle, events only
 Q 'source:=event instance_key:="in-1796918533432-56" | sort by (_time) | fields _time, type, _msg'
-# every load that failed: ended other than ready, or failed at a worker launch (before its child started)
+# every load that failed: ended other than ready, or failed at a launch, a helper's or the serving one (before the server ran)
 Q 'source:=event (type:=loadFinished -data.outcome:=ready OR type:=workerLaunchFailed) | fields _time, type, profile, instance_key, data.outcome, data.reason, nodes'
 # hottest machine and lowest clock while serving, last day
 Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'

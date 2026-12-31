@@ -18,14 +18,20 @@ import (
 // done to it. Killing instances stays with node loss, load stall and the
 // load timeout.
 //
-// Every remote worker that backs an instance (loading or ready) is watched on
-// three channels: (A) upload progress, (B) the fleet heartbeat, (C) a plain
-// TCP connect to its rpc address. A and B are always on. C is OFF by default
-// (worker_probe_interval 0): an rpc-server accepts one client and does not
-// call accept() again until it leaves, so extra connections land in the kernel
-// listen backlog, "succeed" whatever the server's state, and fill the backlog
-// until every connect times out. C stays for workers that accept parallel
-// connections. The connect runs off the event loop (effWorkerProbe) and comes
+// Every remote worker that backs an instance (loading or ready) is watched: a
+// built-in load's workers and a script's roles that do not serve, whatever
+// program they run. The three channels are (A) upload progress (never known for
+// a script), (B) the node's heartbeat, (C) a plain TCP connect to the worker's
+// address. C is OFF by default (worker_probe_interval 0): a worker that serves
+// one client at a time does not call accept() again until that client leaves,
+// so extra connections land in the kernel listen backlog, "succeed" whatever
+// the worker's state, and fill the backlog until every connect times out. C is
+// for workers that accept parallel connections.
+//
+// With agents a node that stops reporting is lost at once, so there C alone
+// can find a worker that hangs, and it makes it suspect, not hung.
+//
+// The connect runs off the event loop (effWorkerProbe) and comes
 // back as evWorkerProbe, like every other slow job.
 
 // Worker health states.

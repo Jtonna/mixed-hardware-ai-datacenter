@@ -81,6 +81,28 @@ func TestScriptWorkerHealth_SilentHelperIsSuspectThenHung(t *testing.T) {
 	}
 }
 
+// The case a scheduler with agents meets: the node still reports, only the
+// helper's port is silent. Suspect, however long it lasts: no quarantine, and
+// the instance stays, as for a built-in load
+// (TestWorkerHealth_ProbeAloneIsOnlySuspectWhileTheViewIsLive).
+func TestScriptWorkerHealth_SilentHelperOnALiveNodeIsSuspect(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.wprober.setDown(helperAddr, true)
+	h.advance(10 * time.Minute)
+	got := h.wantHealth("d", HealthSuspect)
+	if got.Channels.Probe != ChanSilent || got.Channels.Heartbeat != ChanOK {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	evs := h.healthEvents()
+	if len(evs) != 1 || evs[0].Node != "d" || evs[0].Health == nil || evs[0].Health.State != HealthSuspect {
+		t.Fatalf("workerHealth events %+v", evs)
+	}
+	if h.logs.find("worker hung") != nil || h.c.quarantined("d") {
+		t.Fatal("a suspect helper's node was quarantined")
+	}
+	h.wantState("m-a", "ready")
+}
+
 // While the instance loads its helper may be receiving, so it is watched but
 // not connected to; the same with a request in flight. The serving role is not
 // a worker and is never probed.

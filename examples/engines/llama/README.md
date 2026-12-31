@@ -412,55 +412,6 @@ are not seen while it is paused.
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
-- `snapshot_test.go`: placement. It replays the plan snapshots in
-  `testdata/snapshots` offline and checks two things. First, the Go
-  placement must reproduce every plan in them. Second, `fleet.place` in a
-  script profile must get the same nodes, budgets and victims as the Go
-  plan (with tight fits off, as in these snapshots; with them on the Go
-  path tries the margin first and fleet.place does not): 18 placements
-  (4 forced, 14 automatic), a count the test pins,
-  with a named list of skips (the profiles whose own instance runs). One
-  snapshot is of a busy fleet: its ready instances are loaded again on
-  their nodes, in the order they became ready, and used at their last use,
-  so plans meet the same instances, idle times and runs in flight (a
-  snapshot with a queued or not-ready profile is not replayed). The
-  snapshots are synthetic, so this is a self-consistency check, not a
-  reproduction of recorded live plans. It becomes one when a snapshot
-  recorded from a live fleet is added.
-
-To record a snapshot of a running scheduler:
-
-```
-go run ./examples/engines/llama/tools/plan-snapshot --api http://HOST:PORT \
-    --out snapshot.json --mapping /private/place/mapping.json
-```
-
-- The tool only reads: it calls GET /api/config/export, GET /api/status and
-  the plan check, and refuses any other call.
-- It writes the snapshot anonymized. It also writes a private mapping,
-  which shows what each generic name stands for. The tool refuses to put
-  the mapping inside a git checkout.
-- A node gets one generic name everywhere, inside profile, benchmark and
-  display names, aliases and messages too. The nodes are the status's,
-  removed agents included, and those only the configuration names
-  (`force_nodes` and the like). The words of a node's name are replaced as
-  well: with a node `tower-llm`, `s1-tower-alone` becomes `s1-node-c-alone`.
-  A word several nodes share becomes `name-N`.
-- Not replaced: common words (`desktop`, `gpu`, `server`; the list is in
-  `snapshot/names.go`), numbers, and words under 3 characters. A word of 3
-  or 4 characters is replaced only where it stands alone, not inside a
-  longer word.
-- `--check snapshot.json` lists anything in a snapshot that still looks
-  like an address, a MAC, a machine name, an e-mail address or a secret,
-  and any field that names nodes with something other than a generic name.
-  Give it `--mapping` too: only then can it find a machine word left in a
-  profile or benchmark name. The tool runs the same check, with the
-  mapping, before it writes, and writes nothing when it finds something.
-- `--redact WORD` (repeatable) replaces a word the tool cannot know, such
-  as a user name or a machine the scheduler no longer knows, wherever it
-  appears. The model root is written as `/models`.
-- Read a recording before you commit it. Script source, descriptions and
-  messages are free text, and no pattern knows every name.
 
   With `requests_live_timings` off, the twin's plain, streamed and
   benchmark requests reach llama-server in the same bytes as the

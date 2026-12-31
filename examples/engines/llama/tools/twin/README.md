@@ -90,8 +90,8 @@ code does not change. What to do:
 | The warning says | Do |
 |---|---|
 | it loads with the values of `engine_settings.llama` | `twin figures P --apply`. It also writes `figures_for`: from then on a load refuses when a setting in the figures changed |
-| its script is from before `figures_for` | replace the script first (below), then `twin figures P --apply`. Without the new script the run measures, but writes no `figures_for`: later loads stay unchecked and the warning stays |
-| its script does not read `engine_settings.llama` | replace the script (below), or put the wanted value in its `CL` table; then `twin figures P --apply` |
+| its script is from before `figures_for` | replace the script first, **and the pin in the same save** when the warning says so (below), then `twin figures P --apply`. Without the new script the run measures, but writes no `figures_for`: later loads stay unchecked and the warning stays |
+| its script does not read `engine_settings.llama` | replace the script, and the pin with it when the warning says so (below), or put the wanted value in its `CL` table; then `twin figures P --apply` |
 | the library refuses every load | correct the value's type in `engine_settings.llama` |
 
 A key **taken out** of `engine_settings.llama` is not listed: the profile falls
@@ -113,10 +113,30 @@ jq '.engine_settings.llama' cfg.json                               # must have e
    in the new script's `CL` table (for P alone).
 2. Where both have the key, the value of `engine_settings.llama` counts from
    now on.
-3. Put the text of the committed script in the profile's `script`
-   (`single.star`, `split.star` or `group-split.star`, the one it has), and use
-   Check in the script editor before saving. The build P pins must carry the
-   library of the same version; `twin figures` refuses another.
+3. **In ONE save, put in the committed script AND pin a build with this tool's
+   library.** The script is `single.star`, `split.star` or `group-split.star`,
+   the one P has; the pin is `engines: {llama: <build>}`. Remove an old
+   `build` option. Use Check in the script editor before saving.
+4. `twin figures P --apply`.
+
+**Why the pin too.** The committed scripts load `figures_for` from the library
+of the build P pins, and an older library does not have it. With only the
+script replaced, every load of P fails, and `twin figures P --apply` refuses
+the old build. `twin plan --figures` names each profile it warns about whose
+build has another library than the tool's. To see it yourself, compare the two
+sha256; they must be equal:
+
+```sh
+curl -s $H/api/engines/llama/<build> | jq -r '.lib[] | select(.path == "llama.star") | .sha256'
+sha256sum examples/engines/llama/lib/llama.star    # of the commit the tool was built from
+```
+
+`GET /api/engines` lists the builds. When none has the library, make and import
+a package first ([how](../../README.md#putting-it-in-an-engine-package)).
+
+**Between steps 3 and 4** P keeps loading if the new build differs from the old
+one only in its library: the programs' digests are the same, so the old figures
+still hold. With other programs its loads are refused until step 4 is done.
 
 `margin_measured_mib` and `worker_model_dir` can be both a cluster setting and
 a key of `engine_settings.llama`. The scheduler uses its own copy. A profile

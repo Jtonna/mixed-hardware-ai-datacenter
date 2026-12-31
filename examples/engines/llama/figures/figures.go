@@ -342,7 +342,7 @@ func script(p map[string]any, c *Config) (string, error) {
 		for _, x := range d {
 			s = append(s, fmt.Sprintf("%s is %v there and %v in the table", x.Key, x.Settings, x.Twin))
 		}
-		return "", fmt.Errorf("the profile's script runs on its own CL table and does not read engine_settings.llama, and the two differ (%s), so a run would measure with values the profile does not load with: put the value you want in the profile's CL table too, or replace the script with the committed one, after checking that every value of the old CL table is in engine_settings.llama (the committed table holds Potluck's defaults)", strings.Join(s, "; "))
+		return "", fmt.Errorf("the profile's script runs on its own CL table and does not read engine_settings.llama, and the two differ (%s), so a run would measure with values the profile does not load with: put the value you want in the profile's CL table too, or replace the script with the committed one and pin the build of this run in the same save, after checking that every value of the old CL table is in engine_settings.llama (the committed table holds Potluck's defaults)", strings.Join(s, "; "))
 	}
 	return out, nil
 }

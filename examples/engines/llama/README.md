@@ -203,9 +203,12 @@ Put every key of that table in `engine_settings.llama`, with the same type:
 export the configuration, add the section, import it back with `If-Match`
 ([script-profiles.md](../../../docs/script-profiles.md#engine-settings) shows
 the commands). Take the values from the profile's table, not from `GET
-/api/config/settings`, which lists fewer and fewer of them. Then replace the
-script; [the twin tool's README](tools/twin/README.md#a-new-engine-build) has
-the check that no value gets lost. With every value moved the plan stays the
+/api/config/settings`, which lists fewer and fewer of them. Then, in ONE
+save, put in the committed script AND pin a build that has this version's
+library, and run `twin figures <profile> --apply`. With the script alone on a
+build with an older library every load fails. [The twin tool's
+README](tools/twin/README.md#a-new-engine-build) has the steps, how to see
+which library a build has, and the check that no value gets lost. With every value moved the plan stays the
 same (`single_settings_test.go`). `ready_timeout_s` becomes optional: drop it to
 get Go's formula from the node's link speed, or keep the copied figure. A
 loaded profile keeps its old plan: unload and load it to start it with the new

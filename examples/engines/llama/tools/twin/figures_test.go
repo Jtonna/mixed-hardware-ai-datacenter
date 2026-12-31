@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 )
 
 // twin plan --figures is the pre-check before a llama build change: exit 1
@@ -67,7 +69,16 @@ func TestPlanFiguresListsChangedSettings(t *testing.T) {
 	p["script"] = strings.ReplaceAll(script, `"figures_for"`, `"figures_of"`)
 	check("an old script", true, "alpha: it loads with", "its script is from before figures_for", "every value of its CL table is in engine_settings.llama",
 		"replace the script with the committed one, then run twin figures alpha --apply")
+	if _, _, errs := tool(t, "plan", "--figures", "--api", url); strings.Contains(errs, "ONE save") {
+		t.Errorf("a pin with the tool's library is to be moved:\n%s", errs)
+	}
+	// and the build it pins has an older library, without figures_for
+	f.libs["b1"] = strings.ReplaceAll(lib.Llama, "figures_for", "figures_of")
+	check("an old script on an older library", true, "in ONE save, put in the committed script AND pin a build with this tool's library, then run twin figures alpha --apply",
+		"the build it loads now, b1, is not known to have it: llama build b1 carries lib/llama.star sha256")
 	p["script"] = script
+	check("a script of now on an older library", true, "run twin figures alpha --build <a build with this tool's library> --apply (the build it loads now, b1,")
+	delete(f.libs, "b1")
 	if _, _, errs := tool(t, "plan", "--figures", "--api", url); strings.Contains(errs, "replace the script") {
 		t.Errorf("a script that knows figures_for is to be replaced:\n%s", errs)
 	}

@@ -87,19 +87,18 @@ type FiguresCheck struct {
 	SettingsWhy string         `json:"changed_settings_why,omitempty"`
 }
 
-// changedSettings fills Settings for the profile body p.
-func (fc *FiguresCheck) changedSettings(p, engine map[string]any) {
+// changedSettings fills Settings for the profile body p. otherLibrary says why
+// the build fc.Launch does not have this tool's library ("": it has).
+func (fc *FiguresCheck) changedSettings(p, engine map[string]any, otherLibrary func(build string) string) {
 	if kindOf(p) != "script" || str(obj(p["options"])["figures_for"]) != "" || len(engine) == 0 {
 		return
 	}
 	src := str(p["script"])
-	next := "run twin figures " + fc.Profile + " --apply"
-	if !figures.RecordsInputs(src) {
-		next = "its script is from before figures_for, and twin figures alone neither protects its loads nor ends this warning. " +
-			"First check that every value of its CL table is in engine_settings.llama (the committed script's table holds Potluck's defaults), " +
-			"replace the script with the committed one, then " + next
-	}
 	d, err := cltable.Changed(src, engine)
+	next := ""
+	if len(d) > 0 {
+		next = fc.next(figures.RecordsInputs(src), otherLibrary(fc.Launch))
+	}
 	switch {
 	case err != nil:
 		fc.SettingsWhy = fmt.Sprintf("its settings could not be compared with engine_settings.llama: %v", err)
@@ -111,6 +110,27 @@ func (fc *FiguresCheck) changedSettings(p, engine map[string]any) {
 	default:
 		fc.Settings, fc.SettingsWhy = d, "it loads with the values of engine_settings.llama, and its figures do not say which values they were measured with: "+next
 	}
+}
+
+// next is what to do so that the profile's figures record their inputs.
+// records: its script knows figures_for; other: why the build it loads does
+// not have this tool's library, which the committed scripts and twin figures
+// need ("": it has).
+func (fc *FiguresCheck) next(records bool, other string) string {
+	run := "run twin figures " + fc.Profile
+	switch {
+	case records && other == "":
+		return run + " --apply"
+	case records:
+		return run + " --build <a build with this tool's library> --apply (" + other + ")"
+	}
+	out := "its script is from before figures_for, and twin figures alone neither protects its loads nor ends this warning. " +
+		"First check that every value of its CL table is in engine_settings.llama (the committed script's table holds Potluck's defaults). "
+	if other == "" {
+		return out + "Then replace the script with the committed one, then " + run + " --apply"
+	}
+	return out + "Then, in ONE save, put in the committed script AND pin a build with this tool's library, then " + run + " --apply. " +
+		"The script alone is not enough, every load could fail: " + other
 }
 
 // FiguresOut is twin plan --figures.
@@ -155,6 +175,17 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		}
 		sort.Strings(names)
 	}
+	asked := map[string]string{} // build -> otherLibrary's answer
+	otherLibrary := func(build string) string {
+		why, ok := asked[build]
+		if !ok {
+			if err := sameLibrary(ctx, c, build); err != nil {
+				why = fmt.Sprintf("the build it loads now, %s, is not known to have it: %v", build, err)
+			}
+			asked[build] = why
+		}
+		return why
+	}
 	out := &FiguresOut{Profiles: []FiguresCheck{}, OK: true}
 	for _, n := range names {
 		p, ok := ex.Profiles[n]
@@ -182,7 +213,7 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		default:
 			fc.OK, fc.Why = figuresHold(recorded, want, fc.Made, fc.Launch)
 		}
-		fc.changedSettings(p, engine)
+		fc.changedSettings(p, engine, otherLibrary)
 		out.OK = out.OK && fc.OK
 		out.Profiles = append(out.Profiles, fc)
 	}

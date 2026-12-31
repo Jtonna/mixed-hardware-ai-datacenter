@@ -25,15 +25,10 @@ func parseErr(yaml string, exists func(string) bool) error {
 }
 
 func TestValidateRejects(t *testing.T) {
-	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
 	command := func(id string) string {
 		return "  " + id + ":\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 1\n"
 	}
-	tests := []struct {
-		name string
-		yaml string
-		want []string // every substring must appear in the error
-	}{
+	checkRejects(t, []rejectCase{
 		{"unknown top-level field", baseHeader + "bogus: 1\nprofiles: {}\n", []string{"bogus"}},
 		{"unknown profile field", prof(command("p") + "    ctxx: 1\n"), []string{"ctxx"}},
 		{"forced_node_grace zero", baseHeader + "defaults: {forced_node_grace: 0}\nprofiles: {}\n", []string{"forced_node_grace", "positive"}},
@@ -59,27 +54,7 @@ func TestValidateRejects(t *testing.T) {
 			[]string{"aliases", `"x"`, "already used"}},
 		{"alias repeated in one list", prof(command("p") + "    aliases: [x, x]\n"),
 			[]string{`profile "p"`, "aliases", `"x"`}},
-		{"force_nodes with allow_tiers", prof(llama + "    force_nodes: [a]\n    allow_tiers: [1]\n"),
-			[]string{`profile "p"`, "force_nodes", "allow_tiers"}},
-		{"tensor_split without force_nodes", prof(llama + "    tensor_split: [1, 2]\n"),
-			[]string{`profile "p"`, "tensor_split", "force_nodes"}},
-		{"tensor_split length differs", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1]\n"),
-			[]string{`profile "p"`, "tensor_split", "length"}},
-		{"tensor_split non-positive", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1, 0]\n"),
-			[]string{`profile "p"`, "tensor_split"}},
-		{"q8 kv without flash_attn", prof(llama + "    kv_quant: q8_0\n"),
-			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
-		{"q4 kv with flash_attn false", prof(llama + "    kv_quant: q4_0\n    flash_attn: false\n"),
-			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
-		{"kv_quant unknown", prof(llama + "    kv_quant: q5_0\n    flash_attn: true\n"),
-			[]string{`profile "p"`, "kv_quant", "q5_0"}},
-		{"ctx missing", prof("  p:\n    model: m.gguf\n"), []string{`profile "p"`, "ctx"}},
-		{"ctx zero", prof("  p:\n    model: m.gguf\n    ctx: 0\n"), []string{`profile "p"`, "ctx", "positive"}},
-		{"parallel zero", prof(llama + "    parallel: 0\n"), []string{`profile "p"`, "parallel", "positive"}},
-		{"parallel negative", prof(llama + "    parallel: -2\n"), []string{`profile "p"`, "parallel"}},
-		{"model missing", prof("  p:\n    ctx: 1\n"), []string{`profile "p"`, "model"}},
 		{"needs_mib negative", prof("  p:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: -1\n"), []string{`profile "p"`, "needs_mib"}},
-		{"allow_tiers below 1", prof(llama + "    allow_tiers: [0]\n"), []string{`profile "p"`, "allow_tiers"}},
 		{"unknown kind", prof("  p:\n    kind: weird\n"), []string{`profile "p"`, "kind", "weird"}},
 		{"negative ttl", prof(command("p") + "    ttl: -5s\n"), []string{`profile "p"`, "ttl"}},
 		{"command without cmd", prof("  c:\n    kind: command\n    needs_mib: 10\n"),
@@ -88,7 +63,6 @@ func TestValidateRejects(t *testing.T) {
 			[]string{`profile "c"`, "needs_mib"}},
 		{"command cmd lacks PORT", prof("  c:\n    kind: command\n    cmd: x\n    needs_mib: 1\n"),
 			[]string{`profile "c"`, "cmd", "${PORT}"}},
-		{"llama with cmd", prof(llama + "    cmd: x\n"), []string{`profile "p"`, "cmd", "kind: command"}},
 		{"tier priority zero", "tiers:\n  - match: { local: true }\n    priority: 0\n", []string{"tiers[0]", "priority"}},
 		{"tier empty match", "tiers:\n  - match: {}\n    priority: 1\n", []string{"tiers[0]", "match"}},
 		{"tier bad glob", "tiers:\n  - match: { hostname: \"[\" }\n    priority: 1\n", []string{"tiers[0]", "hostname"}},
@@ -113,7 +87,45 @@ func TestValidateRejects(t *testing.T) {
 		{"device_overhead_mib negative", baseHeader + "defaults: {device_overhead_mib: -1}\n", []string{"defaults", "device_overhead_mib", "negative"}},
 		{"cache_ram_mib negative", baseHeader + "defaults: {cache_ram_mib: -1}\n", []string{"defaults", "cache_ram_mib", "negative"}},
 		{"bare nonzero duration", baseHeader + "defaults: {ttl: 300}\n", []string{"line 6", "invalid duration"}},
-	}
+	})
+}
+
+// The rules of the fields that only a profile on a model file has.
+func TestValidateRejects_ModelProfiles(t *testing.T) {
+	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
+	checkRejects(t, []rejectCase{
+		{"force_nodes with allow_tiers", prof(llama + "    force_nodes: [a]\n    allow_tiers: [1]\n"),
+			[]string{`profile "p"`, "force_nodes", "allow_tiers"}},
+		{"tensor_split without force_nodes", prof(llama + "    tensor_split: [1, 2]\n"),
+			[]string{`profile "p"`, "tensor_split", "force_nodes"}},
+		{"tensor_split length differs", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1]\n"),
+			[]string{`profile "p"`, "tensor_split", "length"}},
+		{"tensor_split non-positive", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1, 0]\n"),
+			[]string{`profile "p"`, "tensor_split"}},
+		{"q8 kv without flash_attn", prof(llama + "    kv_quant: q8_0\n"),
+			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
+		{"q4 kv with flash_attn false", prof(llama + "    kv_quant: q4_0\n    flash_attn: false\n"),
+			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
+		{"kv_quant unknown", prof(llama + "    kv_quant: q5_0\n    flash_attn: true\n"),
+			[]string{`profile "p"`, "kv_quant", "q5_0"}},
+		{"ctx missing", prof("  p:\n    model: m.gguf\n"), []string{`profile "p"`, "ctx"}},
+		{"ctx zero", prof("  p:\n    model: m.gguf\n    ctx: 0\n"), []string{`profile "p"`, "ctx", "positive"}},
+		{"parallel zero", prof(llama + "    parallel: 0\n"), []string{`profile "p"`, "parallel", "positive"}},
+		{"parallel negative", prof(llama + "    parallel: -2\n"), []string{`profile "p"`, "parallel"}},
+		{"model missing", prof("  p:\n    ctx: 1\n"), []string{`profile "p"`, "model"}},
+		{"allow_tiers below 1", prof(llama + "    allow_tiers: [0]\n"), []string{`profile "p"`, "allow_tiers"}},
+		{"llama with cmd", prof(llama + "    cmd: x\n"), []string{`profile "p"`, "cmd", "kind: command"}},
+	})
+}
+
+type rejectCase struct {
+	name string
+	yaml string
+	want []string // every substring must appear in the error
+}
+
+func checkRejects(t *testing.T, tests []rejectCase) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := parseErr(tt.yaml, nil)

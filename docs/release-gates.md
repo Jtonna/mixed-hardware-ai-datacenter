@@ -72,7 +72,15 @@ bin/potluck-gate tests --out gate/tests --stage "unit=-count=1 -timeout 40m -p 1
 
 Why `-timeout 40m -p 1`: see [CONTRIBUTING](../CONTRIBUTING.md#build-and-test).
 
-**The image and the skips.** Counted runs use the image of `scripts/gate/Dockerfile`, with `POTLUCK_GATE=1` and `-v`, and the record names every skipped test. The expected skips are: the three browser layout tests (`TestUILayoutNoOverlap`, `TestUIOverviewHeaderLayout`, `TestZonesColumnsLineUp`: no Chrome in the image); the tests that run only when asked for (`POTLUCK_MEASURE`, `POTLUCK_OLDER_SCHEDULER` (among them `TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept`, which needs an older build and passes in the older-scheduler check below), real package zips or a real engine folder, and two tmpfs mounts); and, as root, `TestReadOnlyRealFolder`, `TestRemoveTrashedRealReadOnly` and `TestProbe_RefusedWithoutSandboxOrSwitch`. The last three get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), where the tests that say "needs root" skip instead. Any other skip fails the count.
+**The image and the skips.** Counted runs use the image of `scripts/gate/Dockerfile`, with `POTLUCK_GATE=1` and `-v`, and the record names every skipped test. As root there are 15 expected skips:
+
+- No Chrome in the image (3): `TestUILayoutNoOverlap`, `TestUIOverviewHeaderLayout`, `TestZonesColumnsLineUp`.
+- Only when asked for, `POTLUCK_MEASURE` (2): `TestCostAttribution`, `TestPageOpenCostAcrossARestart`.
+- Only with an older scheduler, `POTLUCK_OLDER_SCHEDULER` (4), run by the older-scheduler checks below and by `scripts/engines-older-check.sh`: `TestOlderSchedulerServesOnNewUsageDB`, `TestOlderSchedulerServesOnNewSchedulerDB`, `TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept`, `TestOlderSchedulerServesOnAStoreAfterALastBuildRemoval`.
+- Only with something the image does not have (3): `TestEngineImportRealPackages` (real package zips), `TestLocalLaunch_RealLlamaServerRunAs` (a real engine folder and model), `TestDedupeOnTmpfs` (two tmpfs mounts).
+- Not as root (3): `TestReadOnlyRealFolder`, `TestRemoveTrashedRealReadOnly`, `TestProbe_RefusedWithoutSandboxOrSwitch`.
+
+The last three get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), and must pass there. In that pass `TestLocalLaunch_RealLlamaServerRunAs` and the tests that say "needs root" skip instead. Any other skip fails the count.
 
 A docs-only commit runs the tests that read docs files:
 

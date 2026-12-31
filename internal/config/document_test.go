@@ -77,7 +77,7 @@ exclude_nodes: [ps5-x*]
 node_overrides: {a: {rpc: "192.0.2.3:50052"}}
 recovery: {enabled: true, actions: [restart_rpc_server, reboot]}
 profiles:
-  a: {model: a.gguf, ctx: 1024, needs_mib: 100, ttl: 0, aliases: [al], generated: true}
+  a: {kind: command, cmd: "y --port ${PORT}", needs_mib: 100, ttl: 0, aliases: [al], generated: true}
   c: {kind: command, cmd: "x --port ${PORT}", needs_mib: 10, stall_timeout: 0s}
 `
 	imp, err := ParseYAMLImport([]byte(yml), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})

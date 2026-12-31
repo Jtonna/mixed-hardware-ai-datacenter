@@ -26,14 +26,14 @@ func TestAPIStoredUnknownFields(t *testing.T) {
 	}
 	opts := cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}}
 	first := cfgsvc.New(context.Background(), opts)
-	p, err := cfgsvc.ParseProfile([]byte(`{"model":"q.gguf","ctx":2048,"needs_mib":100}`))
+	p, err := cfgsvc.ParseProfile([]byte(cmdProfile("", 100)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := first.CreateProfile(context.Background(), cfgsvc.WriteOpts{Origin: audit.Origin{Source: audit.SourceUI, Actor: "t"}}, "q", p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB().Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"model":"q.gguf"', '"model":"q.gguf","x_field_from_the_future":"newer"'), '"settings":{}', '"settings":{"x_setting_from_the_future":true},"x_top_from_the_future":{"a":1}')`); err != nil {
+	if _, err := st.DB().Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"kind":"command"', '"kind":"command","x_field_from_the_future":"newer"'), '"settings":{}', '"settings":{"x_setting_from_the_future":true},"x_top_from_the_future":{"a":1}')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,7 +57,7 @@ func TestAPIStoredUnknownFields(t *testing.T) {
 		t.Fatalf("write without force: %d %v", code, m)
 	}
 	// what a client sends is still strict
-	if code, _ := e.cdo("POST", "/api/config/profiles?force=1", `{"id":"n","model":"n.gguf","ctx":2048,"needs_mib":100,"x_field_from_the_future":"x"}`, nil); code != 400 {
+	if code, _ := e.cdo("POST", "/api/config/profiles?force=1", cmdProfile("n", 100, `"x_field_from_the_future":"x"`), nil); code != 400 {
 		t.Fatalf("a client field this version does not know: %d, want 400", code)
 	}
 	if code, m := e.cdo("PUT", "/api/config/exclude-nodes?force=1", `{"exclude_nodes":["x"]}`, nil); code != 200 {

@@ -138,6 +138,40 @@ profiles:
 	}
 }
 
+// The fields a command profile has, set and unset.
+func TestParseCommandProfileFields(t *testing.T) {
+	c := mustParse(t, `
+profiles:
+  a:
+    kind: command
+    cmd: run --port ${PORT}
+    needs_mib: 100
+  "b:64k":
+    kind: command
+    cmd: run --port ${PORT}
+    check_endpoint: /health
+    needs_mib: 7800
+    aliases: [old-b]
+    ttl: 0
+    stall_timeout: 0
+    load_timeout: 30m
+`)
+	a := c.Profiles["a"]
+	if a == nil || a.Name != "a" || a.Kind != "command" || a.Cmd != "run --port ${PORT}" || a.NeedsMiB != 100 || a.CheckEndpoint != "" {
+		t.Fatalf("a = %+v", a)
+	}
+	if a.TTL != nil || a.StallTimeout != nil || a.LoadTimeout != 0 {
+		t.Errorf("unset durations must stay unset: %+v", a)
+	}
+	b := c.Profiles["b:64k"]
+	if b.CheckEndpoint != "/health" || b.NeedsMiB != 7800 || b.Aliases[0] != "old-b" {
+		t.Errorf("b = %+v", b)
+	}
+	if b.TTL == nil || *b.TTL != 0 || b.StallTimeout == nil || *b.StallTimeout != 0 || b.LoadTimeout != 30*time.Minute {
+		t.Errorf("b durations = %+v", b)
+	}
+}
+
 func TestLoadReadsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.yaml")
 	if err := os.WriteFile(path, []byte("listen: \":1\"\nprofiles: {}\n"), 0o600); err != nil {

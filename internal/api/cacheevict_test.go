@@ -83,7 +83,7 @@ func TestCacheEvictEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := &pageCache{rest: 0}
-	e := newEnv(t, chatOK, func(o *Options) { o.Pool, o.fileCache = p, cache })
+	e := newModelEnv(t, chatOK, func(o *Options) { o.Pool, o.fileCache = p, cache })
 	models := t.TempDir()
 	os.WriteFile(filepath.Join(models, "a.gguf"), make([]byte, 2048), 0o644)
 	e.sched.Config().ModelsDir = models
@@ -148,7 +148,7 @@ func TestCacheEvictEndpoint(t *testing.T) {
 }
 
 func TestCacheEvictLocalFailureIsReported(t *testing.T) {
-	e := newEnv(t, chatOK) // no pool, no page cache calls on this system unless Linux
+	e := newModelEnv(t, chatOK) // no pool, no page cache calls on this system unless Linux
 	e.api.opts.fileCache = nil
 	e.sched.Config().ModelsDir = t.TempDir() // a.gguf is missing
 	resp := e.post("/api/cache/evict", `{"model":"alpha","nodes":["n1"],"local":true}`)
@@ -173,7 +173,7 @@ func TestCacheEvictMemberPanicIsThatNodesFailure(t *testing.T) {
 	defer supervise.ResetForTest()
 	defer supervise.Configure(supervise.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Fatal: func(r string) { t.Errorf("escalated: %s", r) }})()
-	e := newEnv(t, chatOK)
+	e := newModelEnv(t, chatOK)
 	models := t.TempDir()
 	os.WriteFile(filepath.Join(models, "a.gguf"), make([]byte, 2048), 0o644)
 	e.sched.Config().ModelsDir = models

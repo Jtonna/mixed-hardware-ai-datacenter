@@ -180,6 +180,7 @@ type scriptInst struct {
 	killed bool
 	plan   script.Plan
 	role   script.Role // the serving role, as planned ({addr:} not filled in)
+	need   int         // the plan's need when it started, counted as PlanReport.NeedMiB
 	// addrs is the host:port each role that does not serve reported, by
 	// role name, once they are ready (multi-role plans).
 	addrs map[string]string
@@ -1095,7 +1096,7 @@ func (c *schedCore) startScript(e *entry, plan script.Plan, chk scriptCheck) {
 	}
 	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phLaunching, placement: pl,
 		created: c.now, waiters: e.waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
-		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), script: &scriptInst{plan: plan, role: chk.role, local: local}}
+		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), script: &scriptInst{plan: plan, role: chk.role, need: need, local: local}}
 	in.key = instanceKey(c.now, in.iid)
 	for _, w := range e.waiters {
 		if w.benchRun != "" {
@@ -1506,6 +1507,9 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		}
 		r.Host, r.HostNode = scriptHost(in)
 		r.Script = c.instScriptView(in)
+		if in.script != nil {
+			r.LoadedNeedMiB = in.script.need
+		}
 		return r
 	}
 	if c.shutdown {

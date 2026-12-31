@@ -224,7 +224,7 @@ func TestUINextZonesSelectionAndPanel(t *testing.T) {
 // model page. Pin, Delete, Add a model and deleted models are drawn as on
 // the board but disabled (no backend yet, phase 7); nothing removes a model.
 func TestUINextModelsListAndPanel(t *testing.T) {
-	e := benchEnv(t)
+	e := benchOn(t, newModelEnv(t, chatOK))
 	var cat struct {
 		Models []struct {
 			Key, Name, File, Kind string

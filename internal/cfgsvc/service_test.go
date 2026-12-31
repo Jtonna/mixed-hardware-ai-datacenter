@@ -52,6 +52,15 @@ func llama(model string, ctx int) *config.ProfileSpec {
 	return p
 }
 
+// cmdSpec is a command profile; needs is the value the tests change.
+func cmdSpec(needs int) *config.ProfileSpec {
+	p, err := ParseProfile([]byte(fmt.Sprintf(`{"kind":"command","cmd":"engine --port ${PORT}","needs_mib":%d}`, needs)))
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
 func TestEmptyDatabaseStartsUnconfigured(t *testing.T) {
 	e := newEnv(t)
 	v := e.svc.View()
@@ -66,23 +75,23 @@ func TestEmptyDatabaseStartsUnconfigured(t *testing.T) {
 func TestProfileLifecycleRevisionsAndAudit(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	res, err := e.svc.CreateProfile(ctx, ui("alex"), "a", llama("a.gguf", 1024))
+	res, err := e.svc.CreateProfile(ctx, ui("alex"), "a", cmdSpec(1024))
 	if err != nil || res.Revision != 1 || len(res.AuditEntryIDs) != 1 || !res.Changed {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if len(e.applied) != 1 || e.applied[0].Revision != 1 || e.applied[0].Profiles["a"] == nil {
 		t.Fatalf("not applied: %+v", e.applied)
 	}
-	if _, err := e.svc.CreateProfile(ctx, ui("x"), "a", llama("a.gguf", 1024)); !errors.Is(err, ErrExists) {
+	if _, err := e.svc.CreateProfile(ctx, ui("x"), "a", cmdSpec(1024)); !errors.Is(err, ErrExists) {
 		t.Fatalf("duplicate create: %v", err)
 	}
-	res, err = e.svc.UpdateProfile(ctx, ui("alex"), "a", llama("a.gguf", 2048))
+	res, err = e.svc.UpdateProfile(ctx, ui("alex"), "a", cmdSpec(2048))
 	if err != nil || res.Revision != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	found := false
 	for _, d := range res.Diff {
-		if d.Path == "profiles.a.ctx" && d.Old == float64(1024) && d.New == float64(2048) {
+		if d.Path == "profiles.a.needs_mib" && d.Old == float64(1024) && d.New == float64(2048) {
 			found = true
 		}
 	}
@@ -94,7 +103,7 @@ func TestProfileLifecycleRevisionsAndAudit(t *testing.T) {
 		t.Fatalf("%+v %v", es, err)
 	}
 	// An unchanged write makes no revision.
-	res, _ = e.svc.UpdateProfile(ctx, ui("alex"), "a", llama("a.gguf", 2048))
+	res, _ = e.svc.UpdateProfile(ctx, ui("alex"), "a", cmdSpec(2048))
 	if res.Changed || res.Revision != 2 || e.svc.Revision() != 2 {
 		t.Fatalf("no-op wrote a revision: %+v", res)
 	}
@@ -106,10 +115,10 @@ func TestProfileLifecycleRevisionsAndAudit(t *testing.T) {
 func TestInvalidChangeIsRejectedAndWritesNothing(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	bad, _ := ParseProfile([]byte(`{"model":"a.gguf","ctx":1024,"kv_quant":"q8_0"}`)) // q8_0 needs flash_attn
+	bad, _ := ParseProfile([]byte(`{"kind":"command","cmd":"engine","needs_mib":100}`)) // no ${PORT}
 	_, err := e.svc.CreateProfile(ctx, ui("x"), "a", bad)
 	var ve *ValidationError
-	if !errors.As(err, &ve) || len(ve.Messages) == 0 || ve.Messages[0] != `profile "a": kv_quant: q8_0 requires flash_attn: true` {
+	if !errors.As(err, &ve) || len(ve.Messages) == 0 || ve.Messages[0] != `profile "a": cmd: must contain ${PORT}` {
 		t.Fatalf("%v", err)
 	}
 	if e.svc.Revision() != 0 || len(e.applied) != 0 {
@@ -162,7 +171,7 @@ func TestDryRunIfMatchAndSettingsReset(t *testing.T) {
 func TestDeleteProfileWarnsAboutBenchmarksAndNeedsForce(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.svc.CreateProfile(ctx, ui("a"), "a", llama("a.gguf", 1024))
+	e.svc.CreateProfile(ctx, ui("a"), "a", cmdSpec(1024))
 	e.refs["a"] = []string{"bench-1"}
 	_, err := e.svc.DeleteProfile(ctx, ui("a"), "a")
 	var re *RefError
@@ -180,7 +189,7 @@ func TestDeleteProfileWarnsAboutBenchmarksAndNeedsForce(t *testing.T) {
 func TestRollbackCreatesNewRevisionAndRestartKeysAreReported(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.svc.CreateProfile(ctx, ui("a"), "a", llama("a.gguf", 1024)) // 1
+	e.svc.CreateProfile(ctx, ui("a"), "a", cmdSpec(1024)) // 1
 	res, _ := e.svc.PatchSettings(ctx, ui("a"), map[string]any{"ws_max_clients": 8.0})
 	if len(res.RestartRequired) != 1 || res.RestartRequired[0] != "settings.ws_max_clients" {
 		t.Fatalf("%+v", res.RestartRequired)
@@ -203,7 +212,7 @@ func TestImportRefusesNonEmptyWithoutReplace(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	doc := config.NewDocument()
-	doc.Profiles["a"] = llama("a.gguf", 1024)
+	doc.Profiles["a"] = cmdSpec(1024)
 	o := WriteOpts{Origin: audit.Origin{Source: audit.SourceImport, Actor: "cli"}}
 	if res, err := e.svc.Import(ctx, o, doc, false); err != nil || res.Revision != 1 {
 		t.Fatalf("%+v %v", res, err)
@@ -211,7 +220,7 @@ func TestImportRefusesNonEmptyWithoutReplace(t *testing.T) {
 	if _, err := e.svc.Import(ctx, o, doc, false); !errors.Is(err, cfgstore.ErrNotEmpty) {
 		t.Fatalf("%v", err)
 	}
-	doc.Profiles["b"] = llama("b.gguf", 1024)
+	doc.Profiles["b"] = cmdSpec(1024)
 	if res, err := e.svc.Import(ctx, o, doc, true); err != nil || res.Revision != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -220,7 +229,7 @@ func TestImportRefusesNonEmptyWithoutReplace(t *testing.T) {
 func TestStartsFromTheStoredRevision(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.svc.CreateProfile(ctx, ui("a"), "a", llama("a.gguf", 1024))
+	e.svc.CreateProfile(ctx, ui("a"), "a", cmdSpec(1024))
 	again := New(ctx, Options{Store: e.cs, Parse: config.Options{FileExists: func(string) bool { return true }}})
 	if again.Revision() != 1 || again.Config().Profiles["a"] == nil || !again.Config().Configured || again.Config().Revision != 1 {
 		t.Fatalf("%d %+v", again.Revision(), again.Config())

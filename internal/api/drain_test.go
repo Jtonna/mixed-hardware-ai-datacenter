@@ -54,7 +54,7 @@ func TestDrain_BusyModelUnloadsAfterItsRun(t *testing.T) {
 // Load on chosen nodes: plan first, then load; the instance names them;
 // a second pinned load while it is loaded is 409; unknown nodes are 400.
 func TestLoadOnChosenNodes(t *testing.T) {
-	e := newEnv(t, chatOK)
+	e := newModelEnv(t, chatOK)
 	status(t, e.post("/api/plan", `{"model":"alpha","nodes":["nope"]}`), http.StatusBadRequest)
 	status(t, e.post("/api/load", `{"model":"alpha","nodes":["host-1","host-1"]}`), http.StatusBadRequest)
 	if b := status(t, e.post("/api/plan", `{"model":"alpha","nodes":["host-1"]}`), 200); !strings.Contains(b, `"action":"start"`) {

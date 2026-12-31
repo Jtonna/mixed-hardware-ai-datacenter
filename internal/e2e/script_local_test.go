@@ -133,24 +133,34 @@ func serverShapedScript(worker string) string {
 `, toyProgram(), worker)
 }
 
-const localProfiles = `  big:
-    model: big.gguf
-    ctx: 4096
-    host: server
-    force_nodes: [ps5-a]
-  toy-b:
+// localProfiles are the two script profiles, localBesideBuiltin and
+// localBesideCommand a big on the scheduler's machine beside them.
+const localProfiles = `  toy-b:
     kind: script
 ` + "%s" + `  toy-c:
     kind: script
 ` + "%s"
 
-// llamaArgv is the argv of the n-th fakellama start of big, without the
-// port (the child range is shared, so the port may differ).
-func llamaArgv(t *testing.T, c *splitCluster, n int) []string {
+const localBesideBuiltin = `  big:
+    model: big.gguf
+    ctx: 4096
+    host: server
+    force_nodes: [ps5-a]
+` + localProfiles
+
+const localBesideCommand = `  big:
+    kind: command
+    cmd: "${FAKELLAMA} --port ${PORT} --big"
+    needs_mib: 1000
+` + localProfiles
+
+// bigArgv is the argv of the n-th fakellama start of big (known by flag),
+// without the port (the child range is shared, so the port may differ).
+func bigArgv(t *testing.T, c *splitCluster, flag string, n int) []string {
 	t.Helper()
 	var seen int
 	for _, s := range c.starts() {
-		if !slices.Contains(s.Argv, "--rpc") {
+		if !slices.Contains(s.Argv, flag) {
 			continue
 		}
 		if seen++; seen == n {
@@ -168,7 +178,17 @@ func llamaArgv(t *testing.T, c *splitCluster, n int) []string {
 }
 
 func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
-	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "pin")
+	checkTwoServerShaped(t, localBesideBuiltin, "--rpc")
+}
+
+func TestScriptLocal_TwoServerShapedBesideACommand(t *testing.T) {
+	checkTwoServerShaped(t, localBesideCommand, "--big")
+}
+
+// checkTwoServerShaped: profiles hold big, whose process has flag on its
+// command line.
+func checkTwoServerShaped(t *testing.T, profiles, flag string) {
+	c := startLocalCluster(t, fmt.Sprintf(profiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "pin")
 
 	// the plan: the serving role on the scheduler's machine, which nothing holds
 	status, body := c.post("/api/plan", `{"model":"toy-b"}`)
@@ -176,11 +196,11 @@ func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
 		t.Fatalf("plan: %d %s", status, body)
 	}
 
-	// kind llama alone first: its llama-server's argv
+	// big alone first: its argv
 	if status, body := c.chat("big", false); status != 200 {
 		t.Fatalf("big: %d %s", status, body)
 	}
-	alone := llamaArgv(t, c, 1)
+	alone := bigArgv(t, c, flag, 1)
 	c.post("/api/unload", `{"model":"big"}`)
 	c.waitFor("big unloaded", 15*time.Second, func() bool { return len(c.running()) == 0 })
 
@@ -202,10 +222,10 @@ func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
 	if want := []string{"big:ready", "toy-b:ready", "toy-c:ready"}; !slices.Equal(got, want) {
 		t.Fatalf("running %v, want %v", got, want)
 	}
-	if beside := llamaArgv(t, c, 2); !slices.Equal(alone, beside) {
-		t.Fatalf("big's llama-server changed beside the script roles:\nalone  %q\nbeside %q", alone, beside)
+	if beside := bigArgv(t, c, flag, 2); !slices.Equal(alone, beside) {
+		t.Fatalf("big's command line changed beside the script roles:\nalone  %q\nbeside %q", alone, beside)
 	}
-	// run as root, the roles run as their own user; llama-server as before
+	// run as root, the roles run as their own user; big as before
 	if os.Geteuid() == 0 {
 		pids := localChildren(t)
 		if len(pids) != 2 {
@@ -216,9 +236,9 @@ func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
 				t.Fatalf("a local role runs as uid %s, want 64998", u)
 			}
 		}
-		for _, pid := range llamaChildren(t) {
+		for _, pid := range bigChildren(t, flag) {
 			if u := procUID(t, pid); u != "0" {
-				t.Fatalf("llama-server runs as uid %s, want the scheduler's 0", u)
+				t.Fatalf("big runs as uid %s, want the scheduler's 0", u)
 			}
 		}
 	}
@@ -402,9 +422,9 @@ func procUID(t *testing.T, pid int) string {
 	return ""
 }
 
-// llamaChildren are the running processes whose command line has --rpc
-// and no --peers: the kind llama load's llama-server.
-func llamaChildren(t *testing.T) []int {
+// bigChildren are the running processes whose command line has flag and no
+// --peers: big's.
+func bigChildren(t *testing.T, flag string) []int {
 	t.Helper()
 	ents, _ := os.ReadDir("/proc")
 	var out []int
@@ -415,12 +435,12 @@ func llamaChildren(t *testing.T) []int {
 		}
 		b, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
 		cl := strings.Split(string(b), "\x00")
-		if slices.Contains(cl, "--rpc") && !slices.Contains(cl, "--peers") {
+		if slices.Contains(cl, flag) && !slices.Contains(cl, "--peers") {
 			out = append(out, pid)
 		}
 	}
 	if len(out) == 0 {
-		t.Fatal("no llama-server process found")
+		t.Fatal("no process of big found")
 	}
 	return out
 }

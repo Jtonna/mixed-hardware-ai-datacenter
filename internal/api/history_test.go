@@ -202,7 +202,7 @@ func TestSchedulerEventsReachTheHistory(t *testing.T) {
 		return len(m["events"].([]any)) == 1
 	})
 	ev := getJSONBody(t, e, "/api/history?type=loadFinished")["events"].([]any)[0].(map[string]any)
-	if ev["profile"] != "alpha" || ev["model_file"] != "a.gguf" || ev["data"].(map[string]any)["outcome"] != "ready" || ev["session_id"] == "" {
+	if ev["profile"] != "alpha" || ev["data"].(map[string]any)["outcome"] != "ready" || ev["session_id"] == "" {
 		t.Fatalf("%v", ev)
 	}
 	rel := getJSONBody(t, e, "/api/history?session_id="+ev["session_id"].(string)+"&order=asc")["events"].([]any)
@@ -215,6 +215,19 @@ func TestSchedulerEventsReachTheHistory(t *testing.T) {
 	if b := body(t, resp); !strings.Contains(b, `"type":"loadFinished"`) {
 		t.Fatalf("export %s", b)
 	}
+}
+
+// An event of a profile with a model file names the file.
+func TestSchedulerEventsNameTheModelFile(t *testing.T) {
+	st := openStore(t)
+	e := newModelEnv(t, chatOK, func(o *Options) { o.History = st })
+	if resp := e.post("/v1/chat/completions", chat("alpha")); resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	eventually(t, "loadFinished with its model file in the history", func() bool {
+		evs := getJSONBody(t, e, "/api/history?type=loadFinished")["events"].([]any)
+		return len(evs) == 1 && evs[0].(map[string]any)["model_file"] == "a.gguf"
+	})
 }
 
 // ---- the page ----

@@ -10,6 +10,30 @@ Nothing yet.
 
 - **One id through a whole load in the log.** `instance_key` is now made when a request queues a load, not when its instance is created. It is the same in the queue, the plan, every try, after a return to the queue, while serving and at the unload. Potluck's own log lines about a load carry it, and so does the output of the programs the scheduler starts itself. In the log store it is a field, with `profile`, on these lines too (`source:=scheduler`, `source:=host`), so `instance_key:="<key>"` finds them.
   - **What changes for a reader:** the number at the end of `instance_key` is the queue number, no longer the instance id. Compare whole keys only. The instance id is still in `instance_id` (`source:=host`) and in the names of the child logs. Keys made before the update stay as they are. A load that went back to the queue keeps its key, so one key can have more than one `placementChosen` or `loadStarted` event.
+- **One log line for each step of a load.** Every load can be followed in Potluck's own log from the queue to the unload: message `load step`, with the step, the key, the profile, the outcome, the time it took and, when it did not go well, the reason. The steps and the queries are in the [runbook](runbook.md#observability-records-and-transaction-ids). The step lines name nodes by id and hold no prompt, key, command, script text or engine output.
+  - **Lines replaced.** A saved query or alert on an old text finds nothing from this release on:
+
+    | Old text | New `step` |
+    |---|---|
+    | "queue entry created" | `queued` |
+    | none | `planned` |
+    | "claim made" | `evicting` |
+    | "placement chosen" | `placed` |
+    | "starting script roles", "starting generic launch", "worker launches sent" (still written for a probe's helpers), "generic launch sent" | `launch`, one for each node |
+    | "script roles ready" (still written for a probe's helpers) | `helpers_ready` |
+    | "child started" | `server_started` |
+    | "instance ready" | `ready` |
+    | "load failed" | `failed` |
+    | "worker launch failed" | `launch` when the node refused it or did not answer; `failed` or `returned` with the reason |
+    | "worker launch exited" from the scheduler (the node pool's line of the same text stays) | `failed`, or `unloaded` with `outcome=failed` when it served |
+    | "instance exited unexpectedly" | `unloaded` with `outcome=failed` |
+    | "instance returned", "worker launch refused ...; planning again", "host launch refused ...; planning again" | `returned` |
+    | "instance stopping" | `stopping` |
+    | "instance stopped" | `unloaded` |
+    | "queue timeout", "script load refused", "load gate closed; request refused", "request cannot fit even with nothing of ours in the way; refused" | `dropped` |
+
+  - **No longer in the log:** the engine's last lines (they were in "load failed"), a refused plan in full, the memory budgets, the pid and the port. The last lines are in the answer to the request and in the child log; a script's own error message is in the answer.
+  - **Reasons renamed on `stopping` and `unloaded`:** `why=idle` was `ttl`, `why=api` was `admin`. The event history keeps its words.
 - **The code of the built-in llama profiles is gone.** Since v119.30 only `kind: script` and `kind: command` run; this release removes what was left of the other path: its planner, its launch code, its routes, settings and profile fields. What a script or a command profile does is unchanged. A stored profile of another kind is still kept exactly as it was written, listed with the reason it does not run, and not run.
   - **Routes gone (404):** `GET /api/needs`, `POST /api/needs/forget`, `POST /api/forget-need`, `POST /api/projection`, `GET` and `POST /api/models/{file}/standard-set`. MCP: `load_model` and `plan_load` no longer list `nodes`; one that is still sent is ignored, as `scope` and `ctx` are.
   - **Settings gone:** `device_overhead_mib`, `device_overhead_setting_only`, `cache_ram_mib`, `node_host_cache_ram_mib`, `local_device`, `forced_fit_check`, `load_stall_timeout`, `split_skew_margin`, `estimate_margin`, `margin_estimated_percent`, `margin_estimated_min_mib`, `fill_reserve_kib_per_token`, `host_overhead_mib`, `host_overhead_setting_only`, `host_no_mmap`, `host_device_first`, `host_lazy_resident_mib`, `auto_host`, `count_host_memory`, `ctx_checkpoints`, `ctx_checkpoints_device`, `checkpoint_near_min_step`, `node_memory_projection`, `fit_params_bin`. A stored one is dropped without a word; an import drops it with a note; a client that writes one gets 400.

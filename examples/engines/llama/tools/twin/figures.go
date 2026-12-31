@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
 // A profile's memory figures (device_mib, buffers_mib, device_mib_N) hold for
@@ -75,6 +77,29 @@ type FiguresCheck struct {
 	Launch string `json:"launch"`
 	OK     bool   `json:"ok"`
 	Why    string `json:"why,omitempty"`
+	// Settings are the values of engine_settings.llama that are not those of
+	// the profile's own CL table, SettingsWhy what that means for it. Only for
+	// a profile without figures_for: the library checks one that has it at
+	// every load. They never make OK false.
+	Settings    []cltable.Diff `json:"changed_settings,omitempty"`
+	SettingsWhy string         `json:"changed_settings_why,omitempty"`
+}
+
+// changedSettings fills Settings for the profile body p.
+func (fc *FiguresCheck) changedSettings(p, engine map[string]any) {
+	if kindOf(p) != "script" || str(obj(p["options"])["figures_for"]) != "" || len(engine) == 0 {
+		return
+	}
+	src := str(p["script"])
+	d, err := cltable.Changed(src, engine)
+	switch {
+	case err != nil:
+		fc.SettingsWhy = fmt.Sprintf("its settings could not be compared with engine_settings.llama: %v", err)
+	case len(d) > 0 && cltable.LaysEngineOver(src):
+		fc.Settings, fc.SettingsWhy = d, "it loads with the values of engine_settings.llama, and its figures do not say which values they were measured with: run twin figures "+fc.Profile+" --apply"
+	case len(d) > 0:
+		fc.Settings, fc.SettingsWhy = d, "its script does not read engine_settings.llama: it stays on the values of its own CL table"
+	}
 }
 
 // FiguresOut is twin plan --figures.
@@ -100,6 +125,10 @@ func hasFigures(p map[string]any) bool {
 // is checked against it.
 func Figures(ctx context.Context, c *Client, names []string, next string) (*FiguresOut, error) {
 	ex, err := c.Export(ctx)
+	if err != nil {
+		return nil, err
+	}
+	engine, err := ex.engineSettings("llama")
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +171,7 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		default:
 			fc.OK, fc.Why = figuresHold(recorded, want, fc.Made, fc.Launch)
 		}
+		fc.changedSettings(p, engine)
 		out.OK = out.OK && fc.OK
 		out.Profiles = append(out.Profiles, fc)
 	}

@@ -97,6 +97,26 @@ func TestProfileNewGroup(t *testing.T) {
 	}
 }
 
+// The script of a new profile gets engine_settings.llama in its table, also
+// from a scheduler whose cluster settings no longer have the llama values.
+func TestProfileNewTakesTheEngineSettings(t *testing.T) {
+	f, url := fleet(t)
+	f.settings = map[string]any{"max_pool": 4, "worker_model_dir": true}
+	f.engineSettings = map[string]map[string]any{"llama": {"ctx_checkpoints": 7}}
+	if code, _, errs := newProfile(t, url, "fresh", "--host", "node-1", "--apply"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	for _, want := range []string{`"ctx_checkpoints": 7,`, `"worker_model_dir": True,`, `"device_overhead_mib": 128,`} {
+		if !strings.Contains(str(f.profiles["fresh"]["script"]), want) {
+			t.Errorf("no %s in the profile's table", want)
+		}
+	}
+	f.engineSettings["llama"]["ctx_checkpoints"] = "7"
+	if code, _, errs := newProfile(t, url, "wrong", "--host", "node-1", "--apply"); code != 1 || !strings.Contains(errs, "ctx_checkpoints is 7, not a whole number") {
+		t.Errorf("a value of another type: exit %d: %s", code, errs)
+	}
+}
+
 func TestProfileNewRefusals(t *testing.T) {
 	one := []string{"--host", "node-1"}
 	group := func(more ...string) []string {

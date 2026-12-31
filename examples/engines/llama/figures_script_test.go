@@ -16,8 +16,8 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/figures"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/testsettings"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -520,12 +520,7 @@ func TestFiguresScriptHasNoPlanCall(t *testing.T) {
 // The CL table as committed is Potluck's defaults, and holds every setting
 // that the script or the library code it reaches reads.
 func TestFiguresScriptSettings(t *testing.T) {
-	cfg := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
-	settings := map[string]any{}
-	for _, f := range config.SettingFields(config.ScopeSettings) {
-		settings[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
-	}
-	src, err := cltable.ForTwin(profiles.Figures, lib.Llama, settings, nil, figures.OwnMachineSettings...)
+	src, err := cltable.ForTwin(profiles.Figures, lib.Llama, testsettings.Defaults(), nil, figures.OwnMachineSettings...)
 	if err != nil {
 		t.Fatal(err)
 	}

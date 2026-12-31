@@ -12,7 +12,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 )
 
-// The tool learns which cluster settings a twin's library code reads from
+// The tool learns which settings a profile's library code reads from
 // the llama.star it was built with (cltable). The profile runs the copy of
 // the build it pins. With another copy there, a setting only that one reads
 // would be missing from the profile's table with nothing to say so. So

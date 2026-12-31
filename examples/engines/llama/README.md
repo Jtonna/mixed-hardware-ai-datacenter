@@ -54,8 +54,8 @@ By hand, for a shape the tool has no flags for:
    `split.star`, take `one_node` with that script and its own options
    (`node_1`, `weight_1` ...; the head of each script lists them).
 2. Put the script's text in `script`. Its `CL` table holds Potluck's
-   defaults; a cluster setting you changed goes into the configuration's
-   `engine_settings.llama` (for `split.star`, into its `CL` table).
+   defaults; a value you want to change goes into the configuration's
+   `engine_settings.llama`, which all three scripts read.
 3. Create it: `POST /api/config/profiles?dry_run=1` with `"id": "<name>"`
    added, then without `dry_run`.
 4. Leave the memory figures out (`device_mib` ...): `twin figures <name>
@@ -273,12 +273,16 @@ to start it with the new script and settings.
   refuses the load too, though the figures would be the same; a new `twin
   figures` run settles it.
 
-  A script sees a cluster setting in its own `CL` table and in
-  `engine_settings.llama`, not in the scheduler's `defaults`. A change there
-  alone does not refuse a load, and nothing finds it. Running `twin figures` again does not
-  help: it measures with the profile's own table, so with the old value. Put
-  the new value in `engine_settings.llama` too (for `split.star`, which does
-  not read that: in its `CL` table), then run `twin figures`.
+  A script sees a setting in its own `CL` table and in
+  `engine_settings.llama`, not in the scheduler's `defaults`: a change there
+  alone reaches no script. Change `engine_settings.llama`, then run `twin
+  figures`. **A profile without `figures_for` loads with the new value on its
+  old figures, and nothing refuses that**: `twin plan --figures` lists each
+  such profile and value ([what to do](tools/twin/README.md#a-new-engine-build)).
+  A profile made from a `split.star` that did not read
+  `engine_settings.llama` yet stays on its own `CL` table: `twin figures`
+  refuses it while the two differ.
+
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node
 placement is the Go host launch: the same program, argv and environment
@@ -368,8 +372,15 @@ are not seen while it is paused.
 
 ## Tests
 
+**What "Go" means here.** The library was ported from the scheduler's own Go
+code for `kind: llama` profiles, and the tests compared the two. What that
+code answered is saved in `testdata/go-answers`, made at commit b1f3d32a,
+the last one that had it. The tests hold the library to those files. They
+**cannot be made again**: do not edit or remove them. A wanted change of the
+library's behaviour needs a new test beside them.
+
 - `lib_diff_test.go`: every library function against its Go counterpart,
-  over the golden fixture, `testdata/profiles.json` and many placements.
+  over `testdata/cases.json` and many placements.
 - `timeout_diff_test.go`: `remote_shares` and `load_timeout_s` against
   `instance.RemoteShares` and `LoadTimeoutFor` on every golden placement,
   several link speeds and model sizes in bytes (whole MiB and not).
@@ -430,13 +441,6 @@ are not seen while it is paused.
     from the two themselves.
 - `draft_test.go`: profiles with speculative decoding (below).
 
-Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
-differential tests over your own profiles as well. Nothing from it is
-written anywhere. To see one case of the plan test in full, set
-`LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
-`4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
-paths' program, argv and environment per node.
-
 ## The proxy: `REQUEST_DEFAULTS` and `USAGE`
 
 The library exports the two arguments a llama twin passes to `plan()`
@@ -488,7 +492,7 @@ neither has the library:
 - `n_layer` (for `host_device_last`) is the model's
   `<arch>.block_count`, MTP blocks included, as the scheduler reads it.
 
-`testdata/profiles.json` has profiles of these shapes (`mtp-*`,
+`testdata/cases.json` has profiles of these shapes (`mtp-*`,
 `draft-model-*`). `draft_test.go` checks the rules above on both paths,
 and the differential tests compare them like every other profile.
 

@@ -51,7 +51,11 @@ Commands (each prints JSON on stdout and one line on stderr; each is safe to re-
            check that every such profile (or those named) records the figures
            build of the programs it would launch: its pin, else B (the build
            about to become active), else the active one; exit 1 names each
-           profile to measure again (the pre-check before a build change)
+           profile to measure again (the pre-check before a build change).
+           It also warns of each value of engine_settings.llama that is not
+           the one in a profile's own CL table, for every profile whose
+           figures do not record their inputs (no option figures_for). No
+           load refuses those; the exit code stays the same
   test     P --file F --apply
            the live test of a profile: load P, send one message, check the
            answer, unload, check the event history for a clean load on the
@@ -190,6 +194,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, res)
+		settingsWarning(stderr, res)
 		bad := 0
 		for _, p := range res.Profiles {
 			if !p.OK {
@@ -412,6 +417,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	}
 	fmt.Fprintf(stderr, "twin: unknown command %q (twin help)\n", cmd)
 	return exitUsage
+}
+
+// settingsWarning lists the changed values of engine_settings.llama that no
+// load refuses (FiguresCheck.Settings).
+func settingsWarning(w io.Writer, res *FiguresOut) {
+	n := 0
+	for _, p := range res.Profiles {
+		if p.SettingsWhy != "" {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	bar := strings.Repeat("!", 72)
+	fmt.Fprintf(w, "%s\nWARNING: engine_settings.llama is not what %d profile(s) without figures_for have in\ntheir CL table. No load refuses this. Check each one:\n", bar, n)
+	for _, p := range res.Profiles {
+		if p.SettingsWhy == "" {
+			continue
+		}
+		fmt.Fprintf(w, "  %s: %s\n", p.Profile, p.SettingsWhy)
+		for _, d := range p.Settings {
+			fmt.Fprintf(w, "    %s: %v in the profile's CL table, %v in engine_settings.llama\n", d.Key, d.Twin, d.Settings)
+		}
+	}
+	fmt.Fprintf(w, "%s\n", bar)
 }
 
 func emit(w io.Writer, v any) {

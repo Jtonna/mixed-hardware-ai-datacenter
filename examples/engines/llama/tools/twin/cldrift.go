@@ -9,8 +9,8 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
-// A profile's CL table is the settings as they were when it was made, or
-// figures were last written. A capture records how the table the profile runs
+// A profile's CL table is the settings as they were when it was made
+// (cltable.InForce). A capture records how the table the profile runs
 // on differs from the settings now.
 
 // clDriftOf is how the table the script profile body runs on (its CL

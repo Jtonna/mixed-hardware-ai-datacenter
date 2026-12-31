@@ -64,7 +64,10 @@ curl -s -X POST $H/api/config/profiles/my-model/promote -d '{"comment":"tested"}
   lacks, that carries another library than the tool's, or that has no
   programs for the node or the platform; a model file or a host the scheduler
   does not know; and a configuration that changed meanwhile.
-- The script gets the cluster settings in force in its `CL` table.
+- The script's `CL` table gets the values of `engine_settings.llama`, and for a
+  key that is not there the cluster setting of the same name; a key in neither
+  keeps Potluck's default. The script reads `engine_settings.llama` itself at
+  every load, so a value changed there later counts too.
 - For a fixed split over nodes of different platforms (`split.star`), or any
   other shape, write the profile by hand from
   [the template](../../profiles/template.json) ([how](../../README.md#add-a-model)).
@@ -76,6 +79,23 @@ moves the pin in the same revision. Until then P stays on its old build.
 Before B2 becomes the active build, `twin plan --figures --build B2` must exit
 0: it names every profile whose recorded figures are not those of the
 programs it would launch.
+
+**Changed settings.** `twin plan --figures` also warns, between two lines of
+`!`, of each value of `engine_settings.llama` that is not the one in a
+profile's own `CL` table. It does so for profiles without the option
+`figures_for`: their figures do not say which values they were measured with,
+so no load refuses. The JSON has the same under `changed_settings`. The exit
+code does not change. What to do:
+
+| The warning says | Do |
+|---|---|
+| it loads with the values of `engine_settings.llama` | `twin figures P --apply`, which also writes `figures_for`: from then on a load refuses when a setting in the figures changed |
+| its script does not read `engine_settings.llama` | put the wanted value in the script's `CL` table, or replace the script with the committed one; then `twin figures P --apply` |
+
+`margin_measured_mib` and `worker_model_dir` can be both a cluster setting and
+a key of `engine_settings.llama`. The scheduler uses its own copy. A profile
+script and this tool use `engine_settings.llama` where it has the key. Change
+both together.
 
 ## The live test
 

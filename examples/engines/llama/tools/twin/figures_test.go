@@ -37,3 +37,37 @@ func TestPlanFiguresPreCheck(t *testing.T) {
 	delete(obj(p["options"]), "figures_digests")
 	check("a build without its digests", exitDiffers, "alpha: no figures recorded")
 }
+
+// A value of engine_settings.llama that is not the one in the CL table of a
+// profile without figures_for is listed loudly, and changes no exit code.
+func TestPlanFiguresListsChangedSettings(t *testing.T) {
+	f, url := fleet(t)
+	p := f.profiles["alpha"]
+	check := func(name string, warns bool, says ...string) {
+		t.Helper()
+		code, out, errs := tool(t, "plan", "--figures", "--api", url)
+		if code != exitOK || strings.Contains(errs, "WARNING") != warns || strings.Contains(out, "changed_settings") != warns {
+			t.Errorf("%s: exit %d, want 0 and a warning: %v\n%s%s", name, code, warns, out, errs)
+		}
+		for _, x := range says {
+			if !strings.Contains(errs, x) {
+				t.Errorf("%s: no %q in\n%s", name, x, errs)
+			}
+		}
+	}
+	check("no engine settings", false)
+	llama := map[string]any{"worker_model_dir": true, "ctx_checkpoints": 32, "max_other": 5}
+	f.engineSettings = map[string]map[string]any{"llama": llama}
+	check("the table's values, and a key it does not have", false)
+	llama["ctx_checkpoints"], llama["host_no_mmap"] = 7, true
+	check("changed", true, "1 profile(s) without figures_for", "alpha: it loads with the values of engine_settings.llama", "run twin figures alpha --apply",
+		"ctx_checkpoints: 32 in the profile's CL table, 7 in engine_settings.llama", "host_no_mmap: false in the profile's CL table, true in", "0 to measure again")
+	script := str(p["script"])
+	p["script"] = strings.Replace(script, "cl = cluster_settings(CL)", "cl = CL", 1)
+	check("a script that does not read them", true, "alpha: its script does not read engine_settings.llama", "ctx_checkpoints: 32 in")
+	p["script"] = "def plan(req, fleet):\n    fail(\"no\")\n"
+	check("a script without a table", true, "alpha: its settings could not be compared with engine_settings.llama")
+	p["script"] = script
+	obj(p["options"])["figures_for"] = "0123456789abcdef"
+	check("figures that record their inputs: the load checks them", false)
+}

@@ -2,28 +2,20 @@ package cltable
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/testsettings"
 )
 
-// goSettings is GET /api/config/settings on a configuration at Potluck's
-// defaults with over set, as JSON decodes it (numbers are float64).
+// goSettings is testsettings.Defaults with over set.
 func goSettings(t *testing.T, over map[string]any) map[string]any {
 	t.Helper()
-	c := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
-	out := map[string]any{}
-	for _, f := range config.SettingFields(config.ScopeSettings) {
-		v := config.SettingValue(c, f.Scope, f.Key)
-		if n, ok := wholeNumber(v); ok {
-			v = float64(n)
-		}
-		out[f.Key] = v
-	}
+	out := testsettings.Defaults()
 	for k, v := range over {
 		if _, ok := out[k]; !ok {
 			t.Fatalf("no setting %s", k)
@@ -117,7 +109,7 @@ func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 		if src == profiles.Single {
 			t.Fatalf("no line for %s in CL", k)
 		}
-		if _, err := write(src, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(src, lib.Llama, s); err == nil || !strings.Contains(err.Error(), "reads the setting "+k+",") {
 			t.Errorf("a table without %s: %v", k, err)
 		}
 		n++
@@ -129,17 +121,17 @@ func TestWriteRefusesAReadSettingTheTableLacks(t *testing.T) {
 		if mut == lib.Llama {
 			t.Fatal("no peaks_in_use in the library")
 		}
-		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the setting "+k+",") {
 			t.Errorf("the library reads %s and the table lacks it: %v", k, err)
 		}
 		// and through a comprehension
 		mut = strings.Replace(lib.Llama, at, at+"    _ = {k: _opt(cl, k, 0) for k in [\""+k+"\"]}\n", 1)
-		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the setting "+k+",") {
 			t.Errorf("the library reads %s in a comprehension and the table lacks it: %v", k, err)
 		}
 		// and in a helper only a reached function calls
 		mut = strings.Replace(lib.Llama, at, at+"    _ = _cl_probe_helper(cl)\n", 1) + "\ndef _cl_probe_helper(cl):\n    return _opt(cl, \"" + k + "\", 0)\n"
-		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting "+k+",") {
+		if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), "reads the setting "+k+",") {
 			t.Errorf("a helper of a reached function reads %s and the table lacks it: %v", k, err)
 		}
 		// a helper nothing reached calls is not the script's
@@ -163,7 +155,6 @@ func TestWriteRefusals(t *testing.T) {
 		want           string
 	}{
 		{"a key nothing reads", strings.Replace(profiles.Single, at, at+"    \"not_a_key\": 1,\n", 1), lib.Llama, s, "CL has not_a_key, which neither"},
-		{"a key the settings lack", profiles.Single, lib.Llama, without(s, "count_host_memory"), "setting count_host_memory is not in GET /api/config/settings"},
 		{"a number for a bool", profiles.Single, lib.Llama, with(s, "count_host_memory", 1.0), "setting count_host_memory is 1, not true or false"},
 		{"a bool for a number", profiles.Single, lib.Llama, with(s, "fill_reserve_kib_per_token", true), "setting fill_reserve_kib_per_token is true, not a whole number"},
 		{"a fraction", profiles.Single, lib.Llama, with(s, "fill_reserve_kib_per_token", 8.5), "not a whole number"},
@@ -176,12 +167,8 @@ func TestWriteRefusals(t *testing.T) {
 	}
 }
 
-// split.star loads no learned-need, peak or host-memory code, so its table
-// is the 7 settings it reads and write takes it as it is. That the table is
-// complete says nothing about peaks: a split twin keeps its copied figures
-// where Go, with the fill reserve on, raises its own to an observed peak.
-// No check here sees that; swap refuses every split twin while the reserve
-// is on (TestSwapRefusesASplitTwinWhileTheFillReserveIsOn).
+// split.star loads no learned-need, peak or host-memory code: its table is
+// the settings it reads, and write takes it as it is.
 func TestSplitTableIsWhatSplitReads(t *testing.T) {
 	s := goSettings(t, live)
 	exp := mustExpect(t, profiles.Split, s)
@@ -204,10 +191,10 @@ func TestDrift(t *testing.T) {
 		want     []string
 	}{
 		{"as made", made, s, nil},
-		{"the reserve changed since", made, with(s, "fill_reserve_kib_per_token", 0.0), []string{"fill_reserve_kib_per_token: changed since make"}},
-		{"worker_model_dir turned off", made, with(s, "worker_model_dir", false), []string{"worker_model_dir: changed since make"}},
+		{"the reserve changed since", made, with(s, "fill_reserve_kib_per_token", 0.0), []string{"fill_reserve_kib_per_token: changed since the table was written"}},
+		{"worker_model_dir turned off", made, with(s, "worker_model_dir", false), []string{"worker_model_dir: changed since the table was written"}},
 		{"a pre-fix twin (7 keys)", sevenKeys(t, made), s, []string{"cache_ram_mib: read by", "count_host_memory: read by", "device_overhead_mib: read by", "fill_reserve_kib_per_token: read by", "host_overhead_mib: read by"}},
-		{"a setting gone", made, without(s, "host_no_mmap"), []string{"host_no_mmap: not in the settings"}},
+		{"a setting gone: the table's value is the only one", made, without(s, "host_no_mmap"), nil},
 		{"a type change", made, with(s, "host_no_mmap", 0.0), []string{"host_no_mmap: setting host_no_mmap is 0, not true or false"}},
 	} {
 		d, err := Drift(c.src, lib.Llama, c.settings, nil)
@@ -260,4 +247,41 @@ func without(s map[string]any, k string) map[string]any {
 	out := with(s, k, nil)
 	delete(out, k)
 	return out
+}
+
+// The settings in force are engine_settings.llama, then the cluster settings,
+// then the script's own value: also when the cluster settings no longer have
+// the engine's names, or have others for them.
+func TestTheEngineSettingsAreTheSettingsInForce(t *testing.T) {
+	engine := map[string]any{"ctx_checkpoints": 7.0, "worker_model_dir": true}
+	for name, settings := range map[string]map[string]any{
+		"the cluster settings have none of them": {"max_pool": 4.0},
+		"no cluster settings":                    nil,
+		"the cluster settings have other values": goSettings(t, map[string]any{"cache_ram_mib": 0.0, "ctx_checkpoints": 9.0}),
+	} {
+		for script, src := range map[string]string{"single": profiles.Single, "group-split": profiles.GroupSplit, "split": profiles.Split} {
+			out, err := ForTwin(src, lib.Llama, settings, engine)
+			if err != nil {
+				t.Fatalf("%s, %s: %v", name, script, err)
+			}
+			want := tableOf(t, src)
+			want["ctx_checkpoints"], want["worker_model_dir"] = int64(7), true
+			if got := tableOf(t, out); !maps.Equal(got, want) {
+				t.Errorf("%s, %s: table %v, want %v", name, script, got, want)
+			}
+			if d, err := Drift(out, lib.Llama, settings, engine); err != nil || len(d) != 0 {
+				t.Errorf("%s, %s: a table just made drifts: %v %v", name, script, d, err)
+			}
+			if d, err := Changed(out, engine); err != nil || len(d) != 0 {
+				t.Errorf("%s, %s: a table just made is changed: %v %v", name, script, d, err)
+			}
+		}
+	}
+	if _, err := ForTwin(profiles.Single, lib.Llama, nil, map[string]any{"ctx_checkpoints": "7"}); err == nil || !strings.Contains(err.Error(), "ctx_checkpoints is 7, not a whole number") {
+		t.Errorf("a value of another type: %v", err)
+	}
+	d, err := Drift(profiles.Single, lib.Llama, nil, map[string]any{"ctx_checkpoints": "7"})
+	if err != nil || len(d) != 1 || !strings.Contains(d[0].Why, "the library refuses the load") {
+		t.Errorf("drift on a value of another type: %v %v", d, err)
+	}
 }

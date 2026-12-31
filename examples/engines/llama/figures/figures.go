@@ -307,26 +307,39 @@ func IsRun(name string, p map[string]any) bool {
 var OwnMachineSettings = []string{"local_device", "models_dir"}
 
 // script is figures.star with the settings the profile p runs on: its own
-// CL table with engine_settings.llama laid over it as its script does, and
-// the settings in force for the keys it does not have.
+// CL table, with engine_settings.llama laid over it when its script does
+// that, and the settings in force for the keys it does not have. figures.star
+// always lays engine_settings.llama over its table, so a p that does not and
+// has another value there cannot be measured.
 func script(p map[string]any, c *Config) (string, error) {
 	src := str(p["script"])
 	table, err := cltable.Parse(src)
 	if err != nil {
 		return "", err
 	}
-	settings := maps.Clone(c.Settings)
-	over := strings.Contains(src, "cluster_settings(")
+	settings := cltable.InForce(c.Settings, c.EngineSettings)
+	over := cltable.LaysEngineOver(src)
 	for _, e := range table {
-		v := e.Value
-		if ev, ok := c.EngineSettings[e.Key]; ok && over {
-			v = ev
-		}
-		if _, ok := settings[e.Key]; ok {
-			settings[e.Key] = v
+		if _, ok := c.EngineSettings[e.Key]; !ok || !over {
+			settings[e.Key] = e.Value
 		}
 	}
-	return cltable.ForTwin(profiles.Figures, lib.Llama, settings, c.EngineSettings, OwnMachineSettings...)
+	out, err := cltable.ForTwin(profiles.Figures, lib.Llama, settings, nil, OwnMachineSettings...)
+	if err != nil {
+		return "", err
+	}
+	d, err := cltable.Changed(out, c.EngineSettings)
+	if err != nil {
+		return "", err
+	}
+	if len(d) > 0 {
+		var s []string
+		for _, x := range d {
+			s = append(s, fmt.Sprintf("%s is %v there and %v in the table", x.Key, x.Settings, x.Twin))
+		}
+		return "", fmt.Errorf("the profile's script runs on its own CL table and does not read engine_settings.llama, and the two differ (%s), so a run would measure with values the profile does not load with: put the value you want in the profile's CL table too, or give the profile the script this tool carries", strings.Join(s, "; "))
+	}
+	return out, nil
 }
 
 // profile is P--figures for the profile p.

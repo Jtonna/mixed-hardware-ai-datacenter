@@ -261,7 +261,7 @@ type Config struct {
 	*Export
 	Settings map[string]any
 	// EngineSettings is the export's engine_settings.llama ({} when none):
-	// what single.star's cluster_settings lays over its CL table.
+	// what a script's cluster_settings lays over its CL table.
 	EngineSettings map[string]any
 }
 

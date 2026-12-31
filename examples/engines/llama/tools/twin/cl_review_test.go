@@ -43,8 +43,25 @@ func TestCaptureChecksTheTable(t *testing.T) {
 	}
 	f.settings["worker_model_dir"] = false
 	c, code, errs := captured(t, f, url)
-	if code != 0 || len(c.CL.Drift) != 1 || c.CL.Drift[0].Key != "worker_model_dir" || !strings.Contains(errs, "CL worker_model_dir: changed since make (settings false, twin true") {
+	if code != 0 || len(c.CL.Drift) != 1 || c.CL.Drift[0].Key != "worker_model_dir" || !strings.Contains(errs, "CL worker_model_dir: changed since the table was written (settings false, twin true") {
 		t.Fatalf("after the change: exit %d %+v: %s", code, c.CL, errs)
+	}
+}
+
+// engine_settings.llama counts before the cluster settings, and a setting that
+// neither has is the table's alone: no difference.
+func TestCaptureChecksTheTableAgainstTheEngineSettings(t *testing.T) {
+	f, url := fleet(t)
+	f.engineSettings = map[string]map[string]any{"llama": {"worker_model_dir": true, "ctx_checkpoints": 7}, "other": {"x": 1}}
+	f.settings = map[string]any{"max_pool": 4, "worker_model_dir": false}
+	if c, code, errs := captured(t, f, url); code != 0 || c.CL == nil || len(c.CL.Drift) != 0 || c.CL.Error != "" {
+		t.Fatalf("exit %d %+v: %s", code, c.CL, errs)
+	}
+	p := f.profiles["alpha"] // a script that does not read them stays on its table
+	p["script"] = strings.Replace(str(p["script"]), "cl = cluster_settings(CL)", "cl = CL", 1)
+	c, code, errs := captured(t, f, url)
+	if code != 0 || len(c.CL.Drift) != 1 || !strings.Contains(errs, "CL ctx_checkpoints: changed since the table was written (settings 7, twin 32") {
+		t.Fatalf("exit %d %+v: %s", code, c.CL, errs)
 	}
 }
 

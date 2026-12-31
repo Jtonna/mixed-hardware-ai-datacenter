@@ -20,8 +20,8 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/testsettings"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
@@ -124,15 +124,10 @@ func newFake(t *testing.T) *fakeAPI {
 	return f
 }
 
-// goSettings is what GET /api/config/settings answers on a configuration
-// at Potluck's defaults with over set: every setting of the settings scope
-// (config.SettingFields), as the route lists them.
+// goSettings is testsettings.Defaults with over set, as GET
+// /api/config/settings lists them.
 func goSettings(over map[string]any) map[string]any {
-	c := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
-	out := map[string]any{}
-	for _, f := range config.SettingFields(config.ScopeSettings) {
-		out[f.Key] = config.SettingValue(c, f.Scope, f.Key)
-	}
+	out := testsettings.Defaults()
 	for k, v := range over {
 		if _, ok := out[k]; !ok {
 			panic("goSettings: no setting " + k)

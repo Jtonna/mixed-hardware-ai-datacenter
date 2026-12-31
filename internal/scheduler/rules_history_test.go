@@ -13,7 +13,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The event history (design 9.1): the core appends a history.Event at every
@@ -415,4 +414,3 @@ func TestHistory_EveryTypeHasAnExample(t *testing.T) {
 
 var _ = config.DefaultRecovery
 var _ = instance.StopKill
-var _ = placer.Measured

@@ -79,9 +79,8 @@ type options struct {
 	defaults string            // extra lines under "defaults:", each indented two spaces and ending in a newline
 	topLevel string            // extra top-level YAML (say a recovery: block), ending in a newline
 	args     []string          // extra scheduler flags (say --programs-dir)
-	// ggufModels writes each model as a small valid GGUF (ggufgen, no tensors) (input
-	// layer 0 MiB) instead of junk bytes: a console host needs a readable
-	// input layer (scheduler/hostinput.go).
+	// ggufModels writes each model as a small valid GGUF (ggufgen, no tensors)
+	// instead of junk bytes.
 	ggufModels bool
 	// keepConfig starts the scheduler on the configuration already in the
 	// data directory: no import-config (a scheduler of another version

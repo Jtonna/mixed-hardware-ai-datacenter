@@ -236,7 +236,7 @@ func TestFleetPlaceDeterministic(t *testing.T) {
 	}
 }
 
-// The request's own settings: the need is a measured one, the reserve is
+// The request's own settings: the need is as given, the reserve is
 // each node's; tiers that are not a priority are refused.
 func TestFleetPlaceRequestRules(t *testing.T) {
 	h := fleetHarness(t)
@@ -245,7 +245,7 @@ func TestFleetPlaceRequestRules(t *testing.T) {
 	p := h.placed("x", 1)
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, ReserveMiB: 300})
-	if err != nil || r.Need != placer.Measured(10000) || r.PerNodeReserveMiB != 300 || r.DeviceOverheadMiB != 0 {
+	if err != nil || r.NeedMiB != 10000 || r.PerNodeReserveMiB != 300 {
 		t.Fatalf("request %+v %v", r, err)
 	}
 	if _, err := in.place(script.PlaceRequest{NeedMiB: 1, Tiers: []string{"gpu"}}); err == nil {
@@ -302,7 +302,7 @@ func TestFleetPlaceNeedTable(t *testing.T) {
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	table := script.PlaceRequest{NeedMiB: 26000, ByCount: []int64{0, 12000, 26000}, MaxNodes: 4}
 	r, err := in.request(table)
-	if err != nil || len(r.ByCount) != 3 || r.ByCount[1].Need != placer.Measured(12000) || r.Need != placer.Measured(26000) {
+	if err != nil || len(r.ByCount) != 3 || r.ByCount[1].NeedMiB != 12000 || r.NeedMiB != 26000 {
 		t.Fatalf("request %+v %v", r, err)
 	}
 	var free []placer.Candidate

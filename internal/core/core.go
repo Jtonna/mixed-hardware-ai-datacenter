@@ -229,8 +229,7 @@ type PlacedNode struct {
 
 // Placement is where an instance will run.
 type Placement struct {
-	Nodes       []PlacedNode // in device order
-	TensorSplit []int        // explicit split (from the profile); nil means derive from BudgetMiB
+	Nodes []PlacedNode // in device order
 	// Host is the node that runs the host process (phase 6); it is Nodes[0].
 	// Empty: the scheduler's machine, as before.
 	Host NodeID

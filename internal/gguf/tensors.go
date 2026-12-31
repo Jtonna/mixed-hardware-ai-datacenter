@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 )
 
 // Tensor is one tensor of a GGUF file: its name and the bytes its data
@@ -116,23 +115,6 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 		out[i] = Tensor{Name: t.name, Bytes: max(end-t.off, 0), Dims: t.dims}
 	}
 	return out, nil
-}
-
-// HostInputBytes is what the tensors of the model's input layer take: the
-// tensors that are not in a block (blk.N.*) and are not the output layer
-// (output*). llama.cpp keeps the input layer (token embeddings, per-layer
-// token tables) in the host process's memory, never on a GPU or RPC device,
-// so on a machine whose GPU memory is its system memory (a console) the
-// host process holds them besides its device share.
-func HostInputBytes(ts []Tensor) int64 {
-	var n int64
-	for _, t := range ts {
-		if strings.HasPrefix(t.Name, "blk.") || strings.HasPrefix(t.Name, "output") {
-			continue
-		}
-		n += t.Bytes
-	}
-	return n
 }
 
 // LazyReadMinBytes is the size above which the llama fork reads a tensor

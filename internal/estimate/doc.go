@@ -1,2 +1,2 @@
-// Package estimate computes the memory need per profile using pure functions.
+// Package estimate holds the sum rule of a fit and the size of a model's context checkpoint, as pure functions.
 package estimate

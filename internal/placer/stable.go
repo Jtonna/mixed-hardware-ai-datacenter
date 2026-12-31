@@ -19,10 +19,7 @@ import (
 //     figure is its smallest member's steady figure.
 //   - Where today's rule compares budgets, the class figures are compared;
 //     within a class the nodes are equal: a warm node (its page cache likely
-//     holds the profile's model file) first, then one with a measured host
-//     overhead of the shape (a host: node profile), then one a stored
-//     measurement of the shape has per-node figures for, then by name, then
-//     by ID.
+//     holds the profile's model file) first, then by name, then by ID.
 //   - A split of two or more nodes is by the class figures (core.PlacedNode
 //     .SplitMiB) when every node holds its share that way on its exact
 //     budget; otherwise it stays the split by exact budget.
@@ -77,12 +74,6 @@ func stableLess(a, b Candidate) bool {
 	if a.Warm != b.Warm {
 		return a.Warm
 	}
-	if a.HostReading != b.HostReading {
-		return a.HostReading
-	}
-	if a.Measured != b.Measured {
-		return a.Measured
-	}
 	if c := cmp.Compare(nameOf(a), nameOf(b)); c != 0 {
 		return c < 0
 	}
@@ -99,11 +90,10 @@ func setClasses(req Request, nodes []cand) {
 	}
 }
 
-// steadyFits: the set splits by its class figures (every node has one, the
-// request carries no explicit split) and every node holds its share of that
-// split on its exact budget.
+// steadyFits: the set splits by its class figures (every node has one) and
+// every node holds its share of that split on its exact budget.
 func steadyFits(req Request, set []Candidate) bool {
-	if len(set) < 2 || len(req.TensorSplit) > 0 {
+	if len(set) < 2 {
 		return false
 	}
 	for _, c := range set {
@@ -113,12 +103,10 @@ func steadyFits(req Request, set []Candidate) bool {
 	}
 	req = req.For(len(set))
 	budgets := make([]int, len(set))
-	ovh := make([]int, len(set))
 	for i, c := range set {
 		budgets[i] = c.BudgetMiB
-		ovh[i] = req.deviceMiB(c.ID, len(set))
 	}
-	return fitsWith(req, budgets, ovh) && sharesFit(req, set, ovh, true)
+	return fits(req, budgets) && sharesFit(req, set, true)
 }
 
 // stablePlacement is toPlacement under the stable order: better tier first,

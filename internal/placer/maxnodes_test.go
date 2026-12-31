@@ -13,7 +13,7 @@ func capNodes() []Candidate {
 }
 
 func capped(need, maxNodes int) Request {
-	return with(base(Measured(need)), func(r *Request) { r.MaxNodes = maxNodes })
+	return with(base(need), func(r *Request) { r.MaxNodes = maxNodes })
 }
 
 func TestMaxNodesPlace(t *testing.T) {

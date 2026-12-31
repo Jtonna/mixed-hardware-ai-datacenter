@@ -710,7 +710,7 @@ func (c *schedCore) freeCandidates(p *core.Profile, named bool) []placer.Candida
 // one) that holds needs_mib, and the margin when it counts.
 func (c *schedCore) request(p *core.Profile) placer.Request {
 	d := c.cfg.Defaults
-	req := placer.Request{Need: placer.Measured(p.NeedsMiB), MaxPool: 1, MinShareMiB: d.MinShareMiB, EqualMiB: d.PlacementToleranceMiB}
+	req := placer.Request{NeedMiB: p.NeedsMiB, MaxPool: 1, MinShareMiB: d.MinShareMiB, EqualMiB: d.PlacementToleranceMiB}
 	if c.marginCounts() {
 		req.MarginMiB = d.MarginMeasuredMiB
 	}

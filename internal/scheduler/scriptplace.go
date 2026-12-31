@@ -100,7 +100,7 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 		if cd.Local || !seen[cd.ID] {
 			continue
 		}
-		cd.Warm, cd.Measured, cd.HostReading = false, false, false // the request's (see place)
+		cd.Warm = false // the request's (see place)
 		in.free = append(in.free, placeCand{cd: cd, noAuto: !autoFree[cd.ID]})
 	}
 	autoEv := map[string]bool{}
@@ -114,7 +114,7 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 		var nodes []placer.Candidate
 		for _, cd := range ev.Nodes {
 			if !cd.Local && seen[cd.ID] {
-				cd.Warm, cd.Measured, cd.HostReading = false, false, false
+				cd.Warm = false
 				nodes = append(nodes, cd)
 			}
 		}
@@ -176,14 +176,14 @@ func (in *placeInput) request(req script.PlaceRequest) (placer.Request, error) {
 		return placer.Request{}, err
 	}
 	r := placer.Request{MaxPool: script.MaxPlacePool, MinShareMiB: int(req.MinShareMiB), EqualMiB: in.equalMiB,
-		PerNodeReserveMiB: int(req.ReserveMiB), MaxNodes: req.MaxNodes, Need: placer.Measured(int(req.NeedMiB))}
+		PerNodeReserveMiB: int(req.ReserveMiB), MaxNodes: req.MaxNodes, NeedMiB: int(req.NeedMiB)}
 	if in.marginCounts && in.marginMeasured > 0 {
 		r.MarginMiB = in.marginMeasured
 	}
 	if len(req.ByCount) > 0 {
 		r.ByCount = make([]placer.CountNeed, len(req.ByCount))
 		for k := 1; k < len(req.ByCount); k++ {
-			r.ByCount[k] = placer.CountNeed{Need: placer.Measured(int(req.ByCount[k])), MarginMiB: r.MarginMiB}
+			r.ByCount[k] = placer.CountNeed{NeedMiB: int(req.ByCount[k]), MarginMiB: r.MarginMiB}
 		}
 	}
 	for _, t := range req.Tiers {
@@ -295,7 +295,7 @@ func (in *placeInput) placeContext(ctx context.Context, req script.PlaceRequest)
 		in.placed = append(in.placed, placedCall{req: r, ids: ids})
 	}
 	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...),
-		NeedMiB: int64(r.Need.MiB), RequiredMiB: int64(r.Need.WithMargin()), MaxNodes: r.MaxNodes, Missing: []string{}}
+		NeedMiB: int64(r.NeedMiB), RequiredMiB: int64(r.NeedMiB), MaxNodes: r.MaxNodes, Missing: []string{}}
 	for _, pn := range pl.Nodes {
 		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
 	}

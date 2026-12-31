@@ -3,7 +3,6 @@ package scheduler
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -555,13 +554,6 @@ func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 		row.SetReducedEnd(ev.profile, ev.res.JSON, c.now)
 		c.putMeasure(row)
 	}
-}
-
-func orEmptyJSON(b json.RawMessage) json.RawMessage {
-	if len(b) == 0 {
-		return json.RawMessage("{}")
-	}
-	return b
 }
 
 // reduceErrText is a reducer failure as stored: the script's position and

@@ -11,32 +11,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 )
 
-// Need is a profile's memory need: measured (needs_mib) or estimated
-// (weights + kv, design 7.2). The two use different fit rules:
-// measured fits when Σ budget ≥ MiB (estimate.FitsMeasured); estimated
-// fits when Σ (budget − device_overhead) ≥ MiB × 1.05
-// (estimate.FitsEstimated).
-type Need struct {
-	MiB      int
-	Measured bool
-	// MarginPermille is the margin on an estimated need, in thousandths
-	// (defaults.estimate_margin). It is
-	// not used for a measured need.
-	MarginPermille int
-}
-
-// Measured returns a measured need (profile needs_mib).
-func Measured(mib int) Need { return Need{MiB: mib, Measured: true} }
-
-// WithMargin is the need the fit rules ask for: MiB for a measured need, MiB
-// raised by the margin for an estimated one.
-func (n Need) WithMargin() int {
-	if n.Measured {
-		return n.MiB
-	}
-	return estimate.MarginMiB(n.MiB, n.MarginPermille)
-}
-
 // ForcedNode is one force_nodes entry. Name is as written in config; ID is
 // what the caller resolved it to under design section 6 (an id, or the
 // hostname of exactly one online member), or empty when it resolves to
@@ -48,27 +22,13 @@ type ForcedNode struct {
 
 // Request is everything about the profile and policy the placer needs.
 type Request struct {
-	Need       Need
+	NeedMiB    int   // what the load takes on all its nodes together
 	AllowTiers []int // permitted tier priorities; empty means all
 	// Force is force_nodes in device order. When non-empty the placement
 	// is exactly these nodes, with no fit check and no max_pool limit.
-	Force             []ForcedNode
-	TensorSplit       []int // profile tensor_split, copied into a forced placement
-	MaxPool           int   // defaults.max_pool, at least 1 (not checked when forced)
-	MinShareMiB       int   // defaults.min_share_mib
-	DeviceOverheadMiB int   // defaults.device_overhead_mib (estimated needs only)
-	// NodeDeviceMiB, when set, is the per-device cost of an estimated need
-	// on node id in a placement of n nodes, in place of DeviceOverheadMiB
-	// (a figure measured on that node for that device count). An unknown id
-	// ("") gets the figure for no node in particular. The bounds of the
-	// search use the lowest over the candidates (lowest), so they stay
-	// optimistic.
-	NodeDeviceMiB func(id core.NodeID, n int) int
-	// SkewPermille is defaults.split_skew_margin in thousandths. When a
-	// placement of two or more nodes includes a shared-memory node, that
-	// node's expected share, need x split fraction x (1 + skew), must fit its
-	// own budget (see FitsNodes). 0 turns the rule off.
-	SkewPermille int
+	Force       []ForcedNode
+	MaxPool     int // the most nodes of a placement, at least 1 (not checked when forced)
+	MinShareMiB int // defaults.min_share_mib
 
 	// The memory reservation rule; all zero keeps the rules above exactly.
 	//
@@ -77,19 +37,15 @@ type Request struct {
 	// counts this much less in the sum rule, and a shared-memory node's
 	// share check adds it.
 	PerNodeReserveMiB int
-	// MarginMiB (a measured need) or MarginPermille with MarginMinMiB (an
-	// estimate) replace the skew margin on shared-memory nodes when set:
-	// share + reserve + margin must fit the node's budget, for a placement of
-	// any size. The share is need x fraction (plus the device overhead for an
-	// estimate); the percent margin is max(share x permille, MarginMinMiB).
-	MarginMiB      int
-	MarginPermille int
-	MarginMinMiB   int
+	// MarginMiB, when above 0, holds each shared-memory node to its own
+	// budget: its share (need x its budget over the sum) + reserve + margin
+	// must fit, for a placement of any size.
+	MarginMiB int
 
 	// ByCount, when set, is the need of a placement of n nodes at index n
 	// (a measured need depends on the device count: each device holds its
-	// own compute buffer). An entry whose Need.MiB is above 0 replaces Need
-	// and the margins above for a set of that many nodes (For).
+	// own compute buffer). An entry whose NeedMiB is above 0 replaces NeedMiB
+	// and MarginMiB for a set of that many nodes (For).
 	ByCount []CountNeed
 
 	// EqualMiB, when above 0, makes the choice among nodes that fit stable
@@ -132,72 +88,20 @@ func (req Request) capped() int {
 	return 0
 }
 
-// CountNeed is the need and margins of a placement of one node count.
+// CountNeed is the need and margin of a placement of one node count.
 type CountNeed struct {
-	Need           Need
-	MarginMiB      int
-	MarginPermille int
-	MarginMinMiB   int
+	NeedMiB   int
+	MarginMiB int
 }
 
 // For is req for a set of n nodes: its ByCount entry in place of the need and
-// margins, when there is one.
+// margin, when there is one.
 func (req Request) For(n int) Request {
-	if n > 0 && n < len(req.ByCount) && req.ByCount[n].Need.MiB > 0 {
+	if n > 0 && n < len(req.ByCount) && req.ByCount[n].NeedMiB > 0 {
 		c := req.ByCount[n]
-		req.Need, req.MarginMiB, req.MarginPermille, req.MarginMinMiB = c.Need, c.MarginMiB, c.MarginPermille, c.MarginMinMiB
+		req.NeedMiB, req.MarginMiB = c.NeedMiB, c.MarginMiB
 	}
 	return req
-}
-
-// deviceMiB is the per-device cost of an estimated need on node id in a
-// placement of n nodes.
-func (req Request) deviceMiB(id core.NodeID, n int) int {
-	if req.NodeDeviceMiB == nil {
-		return req.DeviceOverheadMiB
-	}
-	return req.NodeDeviceMiB(id, n)
-}
-
-// lowest is req with every node's per-device cost the lowest of nodes' for
-// that count: the fit rules with it are a bound that no set of nodes beats
-// (the rules are monotone in the budgets only with one cost for all nodes).
-func (req Request) lowest(nodes []Candidate) Request {
-	if req.NodeDeviceMiB == nil {
-		return req
-	}
-	f := req.NodeDeviceMiB
-	ids := make([]core.NodeID, len(nodes))
-	for i, c := range nodes {
-		ids[i] = c.ID
-	}
-	req.NodeDeviceMiB = func(_ core.NodeID, n int) int {
-		m := f("", n)
-		for _, id := range ids {
-			m = min(m, f(id, n))
-		}
-		return m
-	}
-	return req
-}
-
-// nodeMargins: the request replaces the skew margin with a configured one.
-func (req Request) nodeMargins() bool { return req.MarginMiB > 0 || req.MarginPermille > 0 }
-
-// NodeMarginMiB is the configured margin on a shared-memory node whose share
-// is shareMiB (0 when the request uses the skew margin).
-func (req Request) NodeMarginMiB(shareMiB int) int {
-	switch {
-	case req.MarginMiB > 0:
-		return req.MarginMiB
-	case req.MarginPermille > 0:
-		m := 0
-		if shareMiB > 0 {
-			m = int((int64(shareMiB)*int64(req.MarginPermille) + 999) / 1000)
-		}
-		return max(m, req.MarginMinMiB)
-	}
-	return 0
 }
 
 // Candidate is one node offered to the placer.
@@ -218,7 +122,7 @@ type Candidate struct {
 	BudgetMiB int // live budget (free node) or plan budget (held node), design 7.1
 	// Shared marks a shared-memory node (a PS5): a load that overfills it
 	// takes the whole machine down, so a split placement is checked on this
-	// node's own budget, with the skew margin.
+	// node's own budget, with the margin.
 	Shared bool
 
 	// The stable order (Request.EqualMiB above 0; see stable.go). Name is
@@ -226,15 +130,10 @@ type Candidate struct {
 	// likely holds this profile's model file (the last load that became
 	// ready there used it); SteadyMiB is the node's budget with idle noise
 	// filtered out by the caller (0: BudgetMiB). Fit is always checked on
-	// BudgetMiB. HostReading says the node has a measured host overhead of
-	// the profile's shape (a host: node profile; its host is the first
-	// node); Measured says a stored measurement of the shape has per-node
-	// figures for the node. Both only order nodes of one class.
-	Name        string
-	Warm        bool
-	HostReading bool
-	Measured    bool
-	SteadyMiB   int
+	// BudgetMiB.
+	Name      string
+	Warm      bool
+	SteadyMiB int
 
 	rep int // the steady figure of the node's class (stable.go); 0 when not used
 }
@@ -288,8 +187,7 @@ type PlanResult struct {
 // No level fits: NoFit. Results do not depend on input order.
 //
 // Device order of the returned nodes: better tier first, then larger
-// budget, then ID. Each PlacedNode carries its budget for the tensor
-// split; Placement.TensorSplit is set only for forced placements.
+// budget, then ID. Each PlacedNode carries its budget for the split.
 //
 // Complexity: n usable nodes, L levels. Singles O(n) per level. The pool
 // size and level are found with top-k sums (O(L·n log n)); the best pool
@@ -384,7 +282,6 @@ func CheckCapacity(req Request, eligible []Candidate) error {
 		}
 		return nodes[i].ID < nodes[j].ID
 	})
-	lo := req.lowest(candidatesOf(nodes)) // every eligible node's lowest per-device cost: a bound no set beats
 	if len(nodes) > req.Limit() {
 		nodes = nodes[:req.Limit()] // max_pool, or the profile's max_nodes when lower
 	}
@@ -396,58 +293,27 @@ func CheckCapacity(req Request, eligible []Candidate) error {
 		top[i] = c.Candidate
 	}
 	for k := 1; k <= len(top); k++ {
-		if fitsSet(lo, top[:k]) {
+		if fitsSet(req, top[:k]) {
 			return nil
 		}
 	}
 	req = req.For(len(top))
 	capacity := 0
 	for _, c := range top {
-		b := c.BudgetMiB
-		if !req.Need.Measured {
-			b -= req.deviceMiB(c.ID, len(top))
-		}
-		if b > 0 {
-			capacity += b
+		capacity += max(c.BudgetMiB, 0)
+	}
+	required := req.NeedMiB + len(top)*req.PerNodeReserveMiB // the fill reserve on every node
+	for _, c := range top {
+		if c.Shared { // the margin on every shared node, as fitsSet applies it (review N4)
+			required += max(req.MarginMiB, 0)
 		}
 	}
-	required := required(req.Need)
-	switch {
-	case len(top) == 0:
-		// no candidate node at all (every node excluded, or none in the
-		// profile's tiers): nothing to spread a margin over; the capacity
-		// is 0 and the need is refused as it stands
-	case req.nodeMargins():
-		// the configured margin on every shared node counted, as fitsSet
-		// applies it (review N4)
-		share := (required + len(top) - 1) / len(top)
-		for _, c := range top {
-			if c.Shared {
-				required += req.NodeMarginMiB(share)
-			}
-		}
-	case skewApplies(req, top):
-		required = estimate.MarginMiB(required, req.SkewPermille)
-	}
-	required += len(top) * req.PerNodeReserveMiB // the fill reserve on every node
-	return &NoPlacement{Reason: ExceedsCapacity, NeedMiB: req.Need.MiB, RequiredMiB: required, CapacityMiB: capacity, MaxNodes: req.capped()}
+	return &NoPlacement{Reason: ExceedsCapacity, NeedMiB: req.NeedMiB, RequiredMiB: required, CapacityMiB: capacity, MaxNodes: req.capped()}
 }
 
-// Fits reports whether the given budgets together hold the need under the
-// need's fit rule (design 7.5: re-check on exactly the pre-flighted nodes).
-// A forced request always fits.
-func Fits(req Request, budgetsMiB []int) bool {
-	if len(req.Force) > 0 {
-		return true
-	}
-	return fits(req, budgetsMiB)
-}
-
-// FitsNodes is Fits for a placement whose nodes are known: with two or more
-// nodes, one of them shared-memory, it also holds that node's expected share
-// (need x split fraction x (1 + skew), the fraction being the node's budget
-// over the sum, the split the child is given for an automatic placement) to
-// its own budget. A forced request always fits.
+// FitsNodes reports whether the nodes together hold the need (design 7.5:
+// re-check on exactly the pre-flighted nodes), and each shared-memory node its
+// own share with the margin. A forced request always fits.
 func FitsNodes(req Request, nodes []Candidate) bool {
 	if len(req.Force) > 0 {
 		return true
@@ -462,17 +328,9 @@ type cand struct {
 	owner int // index into evictables; -1 when free
 }
 
+// fits is the sum rule: the budgets, each less the fill reserve, reach the
+// need.
 func fits(req Request, budgets []int) bool {
-	ovh := make([]int, len(budgets))
-	for i := range ovh {
-		ovh[i] = req.deviceMiB("", len(budgets))
-	}
-	return fitsWith(req, budgets, ovh)
-}
-
-// fitsWith is the sum rule with each node's own per-device cost (ovh, for an
-// estimated need).
-func fitsWith(req Request, budgets, ovh []int) bool {
 	req = req.For(len(budgets))
 	if req.PerNodeReserveMiB > 0 {
 		less := make([]int, len(budgets))
@@ -481,112 +339,44 @@ func fitsWith(req Request, budgets, ovh []int) bool {
 		}
 		budgets = less
 	}
-	if req.Need.Measured {
-		return estimate.FitsMeasured(budgets, req.Need.MiB)
-	}
-	var sum int64
-	for i, b := range budgets {
-		if v := b - ovh[i]; v > 0 {
-			sum += int64(v)
-		}
-	}
-	return sum >= int64(estimate.MarginMiB(req.Need.MiB, req.Need.MarginPermille))
-}
-
-// required is what the fit rule asks the summed budgets to reach: the need, or
-// the need raised by its estimate margin (5% unless configured).
-func required(n Need) int { return n.WithMargin() }
-
-// skewApplies: the per-node skew rule covers a placement of two or more nodes
-// of which at least one is shared-memory.
-func skewApplies(req Request, set []Candidate) bool {
-	if req.SkewPermille <= 0 || len(set) < 2 {
-		return false
-	}
-	for _, c := range set {
-		if c.Shared {
-			return true
-		}
-	}
-	return false
+	return estimate.FitsMeasured(budgets, req.NeedMiB)
 }
 
 // fitsSet is the fit rule for a chosen set: the summed budgets reach the
-// need, and (skewApplies) every shared-memory node holds its own expected
-// share. The child splits an automatic placement by budget, as
-// instance.BuildArgs does (weight max(budget, 1)), so a node's fraction is its
-// weight over the sum; its share is need x fraction x (1 + skew), plus the
-// device overhead for an estimated need. A single node takes no margin.
+// need, and with a margin every shared-memory node holds its own share.
 func fitsSet(req Request, set []Candidate) bool {
 	req = req.For(len(set))
 	budgets := make([]int, len(set))
-	ovh := make([]int, len(set))
 	for i, c := range set {
 		budgets[i] = c.BudgetMiB
-		ovh[i] = req.deviceMiB(c.ID, len(set))
 	}
-	if !fitsWith(req, budgets, ovh) {
-		return false
-	}
-	if !req.nodeMargins() && !skewApplies(req, set) {
-		return true
-	}
-	return sharesFit(req, set, ovh, false)
+	return fits(req, budgets) && (req.MarginMiB <= 0 || sharesFit(req, set, false))
 }
 
-// sharesFit holds each node to its share of the need. With steady false the
-// share follows the live budgets (the split a launch uses) and only
-// shared-memory nodes are checked, as before; with steady true it follows
-// the class figures (stable.go) and every node is checked, since that split
-// is not proportional to the budgets it is held to.
-func sharesFit(req Request, set []Candidate, ovh []int, steady bool) bool {
+// sharesFit holds each node to its share of the need, need x weight over the
+// sum of the weights, with the fill reserve and, on a shared-memory node, the
+// margin. With steady false the share follows the live budgets (the split a
+// launch uses) and only shared-memory nodes are checked; with steady true it
+// follows the class figures (stable.go) and every node is checked, since that
+// split is not proportional to the budgets it is held to.
+func sharesFit(req Request, set []Candidate, steady bool) bool {
 	weight := func(c Candidate) int64 {
 		if steady {
 			return int64(max(c.rep, 1))
 		}
 		return int64(max(c.BudgetMiB, 1))
 	}
-	skew := skewApplies(req, set)
 	var sum int64
 	for _, c := range set {
 		sum += weight(c)
 	}
-	need := int64(req.Need.WithMargin())
-	for i, c := range set {
-		if !c.Shared {
-			if !steady {
-				continue
-			}
-			share := (need*weight(c) + sum - 1) / sum
-			if !req.Need.Measured {
-				share += int64(ovh[i])
-			}
-			if share+int64(req.PerNodeReserveMiB) > int64(c.BudgetMiB) {
-				return false
-			}
+	for _, c := range set {
+		if !c.Shared && !steady {
 			continue
 		}
-		var share int64
-		switch {
-		case req.nodeMargins():
-			num := need * weight(c)
-			share = (num + sum - 1) / sum
-			if !req.Need.Measured {
-				share += int64(ovh[i])
-			}
-			share += int64(req.NodeMarginMiB(int(share)))
-		case !skew:
-			share = (need*weight(c) + sum - 1) / sum
-			if !req.Need.Measured {
-				share += int64(ovh[i])
-			}
-		default:
-			num := need * weight(c) * int64(1000+req.SkewPermille)
-			den := sum * 1000
-			share = (num + den - 1) / den
-			if !req.Need.Measured {
-				share += int64(ovh[i])
-			}
+		share := (int64(req.NeedMiB)*weight(c) + sum - 1) / sum
+		if c.Shared {
+			share += int64(max(req.MarginMiB, 0))
 		}
 		if share+int64(req.PerNodeReserveMiB) > int64(c.BudgetMiB) {
 			return false
@@ -600,8 +390,8 @@ func invalid(format string, a ...any) error {
 }
 
 func validateRequest(req Request) error {
-	if req.Need.MiB < 0 {
-		return invalid("negative need %d", req.Need.MiB)
+	if req.NeedMiB < 0 {
+		return invalid("negative need %d", req.NeedMiB)
 	}
 	if len(req.Force) == 0 && req.MaxPool < 1 {
 		return invalid("max_pool %d below 1", req.MaxPool)
@@ -705,7 +495,7 @@ func choose(ctx context.Context, req Request, nodes []cand, ev []Evictable) ([]c
 			}
 		}
 	}
-	return nil, &NoPlacement{Reason: NoFit, NeedMiB: req.Need.MiB, RequiredMiB: required(req.Need), MaxNodes: req.capped()}
+	return nil, &NoPlacement{Reason: NoFit, NeedMiB: req.NeedMiB, RequiredMiB: req.NeedMiB, MaxNodes: req.capped()}
 }
 
 func chooseForced(req Request, nodes []cand) ([]cand, error) {
@@ -724,7 +514,7 @@ func chooseForced(req Request, nodes []cand) ([]cand, error) {
 		out = append(out, c)
 	}
 	if len(missing) > 0 {
-		return nil, &NoPlacement{Reason: ForcedUnavailable, Missing: missing, NeedMiB: req.Need.MiB, RequiredMiB: required(req.Need)}
+		return nil, &NoPlacement{Reason: ForcedUnavailable, Missing: missing, NeedMiB: req.NeedMiB, RequiredMiB: req.NeedMiB}
 	}
 	return out, nil
 }
@@ -751,9 +541,6 @@ func toPlacement(req Request, chosen []cand) core.Placement {
 	p := core.Placement{Nodes: make([]core.PlacedNode, len(nodes))}
 	for i, c := range nodes {
 		p.Nodes[i] = core.PlacedNode{ID: c.ID, Addr: c.Addr, Local: c.Local, BudgetMiB: c.BudgetMiB}
-	}
-	if len(req.Force) > 0 && req.TensorSplit != nil {
-		p.TensorSplit = slices.Clone(req.TensorSplit)
 	}
 	return p
 }
@@ -886,13 +673,10 @@ type poolKey struct {
 	total   int
 	ids     []core.NodeID // sorted
 	// stable.go (EqualMiB): total is the class figures' sum; then more warm
-	// nodes first, then more with a host reading, then more measured; then
-	// the sorted names.
-	stable   bool
-	warm     int
-	host     int
-	measured int
-	names    []string
+	// nodes first; then the sorted names.
+	stable bool
+	warm   int
+	names  []string
 }
 
 func (s searcher) poolKey(set []cand) poolKey {
@@ -904,12 +688,6 @@ func (s searcher) poolKey(set []cand) poolKey {
 			k.names = append(k.names, nameOf(c.Candidate))
 			if c.Warm {
 				k.warm++
-			}
-			if c.HostReading {
-				k.host++
-			}
-			if c.Measured {
-				k.measured++
 			}
 		} else {
 			k.total += c.BudgetMiB
@@ -935,12 +713,6 @@ func poolLess(a, b poolKey) bool {
 		if a.warm != b.warm {
 			return a.warm > b.warm
 		}
-		if a.host != b.host {
-			return a.host > b.host
-		}
-		if a.measured != b.measured {
-			return a.measured > b.measured
-		}
 		if c := slices.Compare(a.names, b.names); c != 0 {
 			return c < 0
 		}
@@ -965,8 +737,7 @@ func (s searcher) bestPool(level []cand, k int) []cand {
 	for i := range top {
 		top[i] = byBudget[i].BudgetMiB
 	}
-	lo := s.req.lowest(candidatesOf(level)) // the bounds: optimistic over every node of the level
-	if !fits(lo, top) {
+	if !fits(s.req, top) {
 		return nil
 	}
 	var best []cand
@@ -992,7 +763,7 @@ func (s searcher) bestPool(level []cand, k int) []cand {
 		for i := start; i+need <= len(byBudget); i++ {
 			// Bound: the best this branch can do is byBudget[i : i+need].
 			bound := append(slices.Clone(budgets), budgetsOf(byBudget[i:i+need])...)
-			if !fits(lo, bound) {
+			if !fits(s.req, bound) {
 				return // later i only have smaller budgets
 			}
 			chosen = append(chosen, byBudget[i])

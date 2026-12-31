@@ -187,15 +187,13 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
    are never listed as rows of their own outside Profiles and a model's page:
    they are counted ("24 generated") and folded behind a toggle.
 10. **Units.** Anything read at a glance is GB with one decimal, and 1 GB is
-   1,024 MiB (2^30 bytes): `gb(mib)`, `gbNum(mib)`, `bytes(n)`. The two
-   exceptions are decimal GB (1e9 bytes): the size of a model file
-   (`fileSize(n)`: Models list, panel, page and trash) and a model's memory
-   need (`needGb(mib)`, `needGbNum(mib)`: Models list, panel and page, and
-   the profile pages). MiB (`mib()`) appears only in tooltips, in the
-   configuration tables (where the setting itself is in MiB) and in the
-   benchmark figure tables. Rates stay MB/s as the server measured them. A
-   figure is never negative: when two sources disagree, clamp and say so in
-   a note (see the Nodes screen).
+   1,024 MiB (2^30 bytes): `gb(mib)`, `gbNum(mib)`, `bytes(n)`. The one
+   exception is the size of a model file, which is decimal GB (1e9 bytes):
+   `fileSize(n)`, in the Models list, panel, page and trash. MiB (`mib()`)
+   appears only in tooltips, in the configuration tables (where the setting
+   itself is in MiB) and in the benchmark figure tables. Rates stay MB/s as
+   the server measured them. A figure is never negative: when two sources
+   disagree, clamp and say so in a note (see the Nodes screen).
 11. **Identifiers and numbers are mono** (`.mono`): profile ids, node names,
    file names, MiB, counts in tables. Prose is Manrope.
 
@@ -391,8 +389,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Shell slot | `setShellSlot(name, node or null)` (`core/shell.js`) | Shows a node in the pane above the connection card, or under the top bar at phone width. The benchmark run indicator uses `run`. Update the node in place; the shell never re-creates it. |
 
 Formatting (`core/format.js`): `num(v, digits)`, `mib(v)`, `gib(v)`,
-`bytes(v)` (GB / MB), `fileSize(v)` (a model file's size, decimal GB),
-`needGb(mib)` / `needGbNum(mib)` (a memory need, decimal GB), `pct(v)`, `tps(v)`, `ctx(v)` ("16k"), `dur(seconds)`
+`bytes(v)` (GB / MB), `fileSize(v)` (a model file's size, decimal GB), `pct(v)`, `tps(v)`, `ctx(v)` ("16k"), `dur(seconds)`
 ("5 min 48 s"), `durShort(seconds)`, `ago(t)`, `until(t)`, `at(t)` (all three
 return a `<time>` with the absolute time as its title), `agoText(t)`,
 `clock(t)`, `dateTime(t)`, `dayLabel(t)`, `plural(n, 'request')`,

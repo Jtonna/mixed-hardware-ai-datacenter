@@ -18,7 +18,7 @@ import { href } from '../../core/router.js';
 import { state, listen } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { liveView, badge, stat, table, empty, skeleton, backLink, more, legend, dialog, toast } from '../../core/ui.js';
-import { num, gb, gbNum, needGb, needGbNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
+import { num, gb, gbNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
 import { staleBanner, machines, plainReason, plainBasis, zoneChips } from '../../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
 import { avatar } from '../../core/avatar.js';
@@ -53,14 +53,14 @@ function fitViz(m, st) {
   const budgets = f.budgets_mib || [];
   const on = budgets.findIndex(b => b >= f.need_mib);
   const alt = !f.need_mib ? 'The memory need is not known yet.'
-    : on < 0 ? `It needs ${needGb(f.need_mib)}, more than the ${needGb(budgets[budgets.length - 1])} the whole empty cluster gives.`
-      : `It needs ${needGb(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${needGb(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
+    : on < 0 ? `It needs ${gb(f.need_mib)}, more than the ${gb(budgets[budgets.length - 1])} the whole empty cluster gives.`
+      : `It needs ${gb(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gb(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
       : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));
-  return viz('Memory it needs', f.need_mib ? [h('b.fig', needGb(f.need_mib)), ' against what the empty cluster gives'] : 'Against what the empty cluster gives',
-    [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => needGb(b), alt,
-      needTip: f.need_mib ? tipText(`Needs ${needGb(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
+  return viz('Memory it needs', f.need_mib ? [h('b.fig', gb(f.need_mib)), ' against what the empty cluster gives'] : 'Against what the empty cluster gives',
+    [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => gb(b), alt,
+      needTip: f.need_mib ? tipText(`Needs ${gb(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
     verdict ? h('p.viz-say', verdict) : null],
     { key: 'v-fit', cls: 'wide', alt });
 }
@@ -87,7 +87,7 @@ function compareViz(m, st) {
       })),
       block('Memory', 'at the smallest context run', ns.map(n => {
         const me = mem[n];
-        return { label: machines(st, n), value: me ? me.memory_mib : null, text: me ? needGb(me.memory_mib) : '', tip: me ? tipText(`${machines(st, n)}: ${needGb(me.memory_mib)}`, [mib(me.memory_mib), me.ctx ? `At ${ctx(me.ctx)} context` : null, me.profile]) : null };
+        return { label: machines(st, n), value: me ? me.memory_mib : null, text: me ? gb(me.memory_mib) : '', tip: me ? tipText(`${machines(st, n)}: ${gb(me.memory_mib)}`, [mib(me.memory_mib), me.ctx ? `At ${ctx(me.ctx)} context` : null, me.profile]) : null };
       })),
       block('Answer speed', 'higher is better', ns.map(n => {
         const b = bench[n];
@@ -381,7 +381,7 @@ export function mountDetail(el, key) {
       cur.kind === 'llama' && !cur.exists ? h('div.banner.err', { role: 'status' }, h('span.grow', h('b', 'The model file is missing. '), 'A profile names ', h('span.mono', cur.file), ', but it is not in the models directory, so it cannot be loaded.')) : null,
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },
-          stat('Needs', f.need ? needGbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
+          stat('Needs', f.need ? gbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
           f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
             f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : f.kind === 'unknown' || f.kind === 'script' ? h('span', { 'data-words': '' }, f.text) : DASH, // not known, or by its script: the Models panel's words
             f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : f.kind === 'unknown' || f.kind === 'script' ? cannotRun(cur) || null : null, { title: f.title }),

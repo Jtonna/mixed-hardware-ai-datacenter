@@ -212,7 +212,7 @@ const hostLine = p => (p.host === 'node'
 
 // needText(mib) -> "~18.5 GB": a tilde, as a need is approximate, and one
 // decimal (the owner's note 7, 25 Nov)
-export const needText = mib => '~' + (mib * 1048576 / 1e9).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
+export const needText = mib => '~' + (mib / 1024).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
 // needRange(r) -> "~3.3 to 5.1 GB", or one figure when the ends read the same
 const needRange = r => (needText(r.lo.needs_mib) === needText(r.hi.needs_mib) ? needText(r.lo.needs_mib)
   : needText(r.lo.needs_mib).replace(/ GB$/, '') + ' to ' + needText(r.hi.needs_mib).slice(1));

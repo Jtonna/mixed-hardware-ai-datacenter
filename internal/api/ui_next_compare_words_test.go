@@ -44,7 +44,7 @@ func TestUINextCompareInPageWords(t *testing.T) {
 		map[string]any{"name": "compare: every known setting in the panel's words", "route": open, "status": st,
 			"click": append(append([]any{}, compare...), "div.dlg button.switch"),
 			"page": []string{"Hosted on", "a zone (its first forced zone)", "the scheduler's machine", "Stage", "Test", "Production (not marked: the rule)",
-				"Memory need", "worked out by the plan", "5.5 GB (5,200 MiB), set by hand", "Context size", "128k (131,072)", "32k (32,768)",
+				"Memory need", "worked out by the plan", "5.1 GB (5,200 MiB), set by hand", "Context size", "128k (131,072)", "32k (32,768)",
 				"Parallel slots", "1 (the default)", "Extra argument --ctx-checkpoints"},
 			"notOnPage": append([]string{"host", "stage", "needs_mib", "force_nodes"}, never...),
 			"pageHas": []string{row("stage") + "[data-diff=diff]", row("parallel") + "[data-diff=same]", row("zz_future") + " td span.mono[data-raw-key]",

@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// A model's memory need is decimal GB, the unit of its file size, in the list,
-// the panel and its page: 7,000 MiB reads 7.3 GB. With the event history off
+// A model's memory need reads the same in the list, the panel and its page, in
+// the unit of the zones it is set beside. With the event history off
 // its page says no past use is known: a dash, not 0, and no header speaks of
 // the kept history.
 func TestUINextModelNeedUnitAndHistoryOff(t *testing.T) {
@@ -30,11 +30,11 @@ func TestUINextModelNeedUnitAndHistoryOff(t *testing.T) {
 	}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "models: the need in the list", "route": "#/models", "status": st, "width": 1536,
-			"text": map[string]any{"div.mr[data-model=a.gguf] span.mdl-needs": "~7.3 GB"}},
+			"text": map[string]any{"div.mr[data-model=a.gguf] span.mdl-needs": "~6.8 GB"}},
 		map[string]any{"name": "models: the need in the panel", "route": "#/models?model=a.gguf", "status": st, "width": 1536,
-			"page": []string{"needs ~7.3 GB"}, "notOnPage": []string{"6.8 GB"}},
+			"page": []string{"needs ~6.8 GB"}, "notOnPage": []string{"7.3 GB"}},
 		// the chart's need and what the zones give are in the same unit
-		page("models: the need on its page", map[string]any{"expect": []string{"7.3 GB", "14.0 GB", "in the kept history"}, "absent": []string{"6.8 GB", "13.0 GB"},
+		page("models: the need on its page", map[string]any{"expect": []string{"6.8 GB", "13.0 GB", "in the kept history"}, "absent": []string{"7.3 GB", "14.0 GB"},
 			"pageHas": []string{"div.cmp-wrap div.cmp-grid"}}),
 	}})
 	m["history"] = false

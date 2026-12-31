@@ -263,17 +263,17 @@ const (
 // same file, dry run or not, and not with interrupt either.
 func TestModelDelete_FileOnlyAScriptProfileNames(t *testing.T) { checkFileAScriptNames(t, false) }
 
-func TestModelDelete_FileOnlyAScriptProfileNames_LlamaCopy(t *testing.T) {
+func TestModelDelete_FileOnlyAScriptProfileNames_BuiltinCopy(t *testing.T) {
 	checkFileAScriptNames(t, true)
 }
 
-func checkFileAScriptNames(t *testing.T, llamaCopy bool) {
+func checkFileAScriptNames(t *testing.T, builtinCopy bool) {
 	for _, tc := range []struct {
 		name         string
 		loaded, copy bool
 	}{
-		{"never planned", false, llamaCopy},
-		{"loaded", true, llamaCopy},
+		{"never planned", false, builtinCopy},
+		{"loaded", true, builtinCopy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			se := newScriptDelEnv(t)
@@ -483,16 +483,16 @@ func TestModelDelete_ScriptProfileWrittenMeanwhile(t *testing.T) {
 	checkWrittenMeanwhile(t, false, "in_use", `["late"]`)
 }
 
-func TestModelDelete_ScriptProfileWrittenMeanwhile_LlamaCopy(t *testing.T) {
+func TestModelDelete_ScriptProfileWrittenMeanwhile_BuiltinCopy(t *testing.T) {
 	checkWrittenMeanwhile(t, true, "config_refused", `["late","m--llama"]`)
 }
 
-func checkWrittenMeanwhile(t *testing.T, llamaCopy bool, reason, left string) {
+func checkWrittenMeanwhile(t *testing.T, builtinCopy bool, reason, left string) {
 	for _, tc := range []struct {
 		copy         bool
 		reason, left string
 	}{
-		{llamaCopy, reason, left},
+		{builtinCopy, reason, left},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			se := newScriptDelEnv(t)

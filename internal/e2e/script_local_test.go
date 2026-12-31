@@ -133,7 +133,7 @@ func serverShapedScript(worker string) string {
 `, toyProgram(), worker)
 }
 
-// localProfiles are the two script profiles, localBesideLlama and
+// localProfiles are the two script profiles, localBesideBuiltin and
 // localBesideCommand a big on the scheduler's machine beside them.
 const localProfiles = `  toy-b:
     kind: script
@@ -141,7 +141,7 @@ const localProfiles = `  toy-b:
     kind: script
 ` + "%s"
 
-const localBesideLlama = `  big:
+const localBesideBuiltin = `  big:
     model: big.gguf
     ctx: 4096
     host: server
@@ -178,7 +178,7 @@ func bigArgv(t *testing.T, c *splitCluster, flag string, n int) []string {
 }
 
 func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
-	checkTwoServerShaped(t, localBesideLlama, "--rpc")
+	checkTwoServerShaped(t, localBesideBuiltin, "--rpc")
 }
 
 func TestScriptLocal_TwoServerShapedBesideACommand(t *testing.T) {

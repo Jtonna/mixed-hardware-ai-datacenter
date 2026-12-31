@@ -188,51 +188,95 @@ func TestAnswer3_StoredBuiltinProfilesCannotBeUsed(t *testing.T) {
 	}
 }
 
-// Changed answer 4: a load or a plan that names zones or changes settings is
-// served as if it did not; the log names the fields and no value.
-func TestAnswer4_LoadOverridesAreDroppedQuietly(t *testing.T) {
-	e := removedEnv(t)
-	const over = `"nodes":["secret-zone"],"scope":"secret-scope","ctx":2048`
-	const all = `"Nodes":"secret-zone","scope":7,"ctx":"secret","parallel":2,"kv_quant":"secret","flash_attn":true,"host":"secret","thinking":false`
-	logged := func(req string) string {
-		t.Helper()
-		var lines []string
-		for _, l := range strings.Split(e.logs.String(), "\n") {
-			if strings.Contains(l, "were ignored") {
-				lines = append(lines, l)
-			}
-			if strings.Contains(l, "secret") {
-				t.Errorf("%s: the log has a value: %s", req, l)
-			}
+// ignoredLines are the log's lines on ignored fields; a value of a request
+// ("secret") must be in no line.
+func ignoredLines(t *testing.T, e *env) []string {
+	t.Helper()
+	var lines []string
+	for _, l := range strings.Split(e.logs.String(), "\n") {
+		if strings.Contains(l, "were ignored") {
+			lines = append(lines, l)
 		}
-		return strings.Join(lines, "\n")
+		if strings.Contains(l, "secret") {
+			t.Errorf("the log has a value: %s", l)
+		}
+	}
+	return lines
+}
+
+// Changed answer 4, first half: a load or a plan that says where to load is
+// served as if it did not; the log names the fields and no value.
+func TestAnswer4_PlacementFieldsAreIgnored(t *testing.T) {
+	e := removedEnv(t)
+	cases := map[string]string{ // the fields sent: the names the log has
+		`"nodes":["secret-zone"]`: "nodes", `"scope":"secret-scope"`: "scope", `"ctx":2048`: "ctx",
+		`"nodes":["secret-zone"],"scope":"secret-scope","ctx":2048`: "nodes scope ctx",
+		`"Nodes":"secret-zone","scope":7,"ctx":"secret"`:            "nodes scope ctx",
+		`"nodes":["secret-zone"],"parallel":null,"scope":null`:      "nodes",
+	}
+	sent := func(path, req, names string, do func()) {
+		t.Helper()
+		before := len(ignoredLines(t, e))
+		do()
+		lines := ignoredLines(t, e)[before:]
+		quoted := "fields=" + names
+		if strings.Contains(names, " ") {
+			quoted = fmt.Sprintf("fields=%q", names)
+		}
+		if len(lines) != 1 || !strings.Contains(lines[0], "level=INFO") || !strings.HasSuffix(lines[0], quoted) || !strings.Contains(lines[0], "path="+path+" ") {
+			t.Errorf("%s %s: log %q", path, req, lines)
+		}
 	}
 	for _, id := range []string{"s", "c", "old-a", "nobody"} {
 		wantSt, want := e.cdo("POST", "/api/plan", `{"model":"`+id+`"}`, nil)
-		for fields, names := range map[string]string{over: "nodes scope ctx", all: "nodes scope ctx parallel kv_quant flash_attn host thinking"} {
+		for fields, names := range cases {
 			req := `{"model":"` + id + `",` + fields + `}`
-			before := logged(req)
-			st, m := e.cdo("POST", "/api/plan", req, nil)
-			if st != wantSt || string(rawJSON(m)) != string(rawJSON(want)) {
-				t.Errorf("plan %s: %d %v, want %d %v", req, st, m, wantSt, want)
-			}
-			line := strings.TrimSpace(strings.TrimPrefix(logged(req), before))
-			if strings.Count(line, "\n") != 0 || !strings.Contains(line, "level=INFO") || !strings.Contains(line, `fields="`+names+`"`) || !strings.Contains(line, "path=/api/plan") {
-				t.Errorf("plan %s: log %q", req, line)
+			sent("/api/plan", req, names, func() {
+				if st, m := e.cdo("POST", "/api/plan", req, nil); st != wantSt || string(rawJSON(m)) != string(rawJSON(want)) {
+					t.Errorf("plan %s: %d %v, want %d %v", req, st, m, wantSt, want)
+				}
+			})
+		}
+	}
+	req := `{"model":"c","nodes":["secret-zone"],"scope":"secret-scope","ctx":2048}`
+	sent("/api/load", req, "nodes scope ctx", func() {
+		if st, m := e.cdo("POST", "/api/load", req, nil); st != 202 || m["model"] != "c" || m["msg"] != "loading" || len(m) != 2 {
+			t.Errorf("load: %d %v", st, m)
+		}
+	})
+	before := len(ignoredLines(t, e))
+	if e.cdo("POST", "/api/plan", `{"model":"s"}`, nil); len(ignoredLines(t, e)) != before {
+		t.Error("a plain plan wrote the line")
+	}
+}
+
+// Changed answer 4, second half: a load or a plan that says how the model
+// behaves is refused as before, and the answer names the field and what
+// decides it. Nothing loads.
+func TestAnswer4_BehaviourFieldsAreRefused(t *testing.T) {
+	e := removedEnv(t)
+	for id, kind := range map[string]string{"s": "script", "c": "command"} {
+		for fields, names := range map[string]string{`"parallel":2`: "parallel", `"kv_quant":"secret"`: "kv_quant", `"flash_attn":true`: "flash_attn",
+			`"host":"secret"`: "host", `"thinking":false`: "thinking", `"parallel":"secret","thinking":true,"nodes":["secret-zone"],"scope":"x"`: "parallel, thinking"} {
+			for _, path := range []string{"/api/load", "/api/plan"} {
+				req := `{"model":"` + id + `",` + fields + `}`
+				st, m := e.cdo("POST", path, req, nil)
+				want := names + " cannot be set for one load of profile " + id + ": the profile's " + kind + " decides it"
+				if er := errOf(m); st != 400 || er["reason"] != "invalid scoped load" || !strings.HasSuffix(fmt.Sprint(er["message"]), want) {
+					t.Errorf("%s %s: %d %v, want %q", path, req, st, m, want)
+				}
 			}
 		}
 	}
-	before := logged("")
-	st, m := e.cdo("POST", "/api/load", `{"model":"c",`+over+`}`, nil)
-	if st != 202 || m["error"] != nil || m["model"] != "c" || m["msg"] != "loading" || len(m) != 2 {
-		t.Fatalf("load: %d %v", st, m)
+	if l := ignoredLines(t, e); len(l) != 0 {
+		t.Errorf("a refused request wrote %q", l)
 	}
-	if line := strings.TrimSpace(strings.TrimPrefix(logged("load"), before)); !strings.Contains(line, `fields="nodes scope ctx"`) || !strings.Contains(line, "path=/api/load") {
-		t.Errorf("load: log %q", line)
+	if got := e.sched.Running(); len(got) != 0 {
+		t.Fatalf("running: %v", got)
 	}
-	before = logged("")
-	if e.cdo("POST", "/api/plan", `{"model":"s"}`, nil); logged("") != before {
-		t.Error("a plain plan wrote the line")
+	// for a profile this version does not run, that is the answer
+	if st, m := e.cdo("POST", "/api/load", `{"model":"old-a","parallel":2}`, nil); st != 404 || !strings.Contains(fmt.Sprint(m), "It is kept as stored") {
+		t.Errorf("old-a: %d %v", st, m)
 	}
 }
 

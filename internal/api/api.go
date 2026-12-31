@@ -1050,61 +1050,87 @@ func (m modelRequest) scopedAudit() map[string]any {
 	return out
 }
 
-// loadOverrides are the fields of a load or a plan that change where or how
-// this one load runs. No profile this version runs takes them.
-var loadOverrides = []string{"nodes", "scope", "ctx", "parallel", "kv_quant", "flash_attn", "host", "thinking"}
+// placementFields and behaviourFields are the fields of a load or a plan
+// that were for this one load. No profile this version runs takes them. One
+// that says where to load is ignored; one that says how the model behaves is
+// refused, since a client that asks for it would be misled by the profile's
+// own.
+var (
+	placementFields = []string{"nodes", "scope", "ctx"}
+	behaviourFields = []string{"parallel", "kv_quant", "flash_attn", "host", "thinking"}
+)
 
-// dropOverrides takes loadOverrides out of the body of a load or a plan, so
-// that a client that still sends them gets the load it would get without
-// them, whatever their values are. The log names the fields, never a value.
-// A built-in profile, which only tests run now, keeps them.
-func (s *Server) dropOverrides(r *http.Request, b []byte) []byte {
+// takeFields deletes the named fields from body, as encoding/json matches
+// names, and returns those that were there; one that is null counts as not
+// there.
+func takeFields(body map[string]json.RawMessage, names []string) (had []string) {
+	for _, name := range names {
+		found := false
+		for k, v := range body {
+			if strings.EqualFold(k, name) {
+				delete(body, k)
+				found = found || string(v) != "null"
+			}
+		}
+		if found {
+			had = append(had, name)
+		}
+	}
+	return had
+}
+
+// loadFields applies the rule above to the body of a load or a plan,
+// whatever the values are. The log names the ignored fields, never a value.
+// A model that is not there, or not run, is left to the caller to refuse. A
+// built-in profile, which only tests run now, keeps every field.
+func (s *Server) loadFields(r *http.Request, b []byte) ([]byte, *scheduler.Error) {
 	var to struct {
 		Model string `json:"model"`
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(b, &to) != nil || json.Unmarshal(b, &fields) != nil {
-		return b // the caller refuses it
+	var body map[string]json.RawMessage
+	if json.Unmarshal(b, &to) != nil || json.Unmarshal(b, &body) != nil {
+		return b, nil // the caller refuses it
 	}
-	if p, _, ok := s.resolveModel(to.Model); ok && p.Kind == core.KindLlama {
-		return b
+	p, _, ok := s.resolveModel(to.Model)
+	if ok && p.Kind == core.KindLlama {
+		return b, nil
 	}
-	var dropped []string
-	for _, name := range loadOverrides {
-		had := false
-		for k := range fields {
-			if strings.EqualFold(k, name) { // as encoding/json matches them
-				delete(fields, k)
-				had = true
-			}
-		}
-		if had {
-			dropped = append(dropped, name)
-		}
+	if refused := takeFields(body, behaviourFields); ok && len(refused) > 0 {
+		return nil, &scheduler.Error{Status: http.StatusBadRequest, Reason: scheduler.ReasonBadScopedLoad,
+			Message: fmt.Sprintf("%s cannot be set for one load of profile %s: the profile's %s decides it", strings.Join(refused, ", "), p.Name, p.Kind)}
 	}
-	if len(dropped) == 0 {
-		return b
+	if ignored := takeFields(body, placementFields); len(ignored) > 0 {
+		s.log.Info("fields of a request are not used any more and were ignored: the profile decides", "path", r.URL.Path, "fields", strings.Join(ignored, " "))
 	}
-	out, err := json.Marshal(fields)
+	out, err := json.Marshal(body)
 	if err != nil {
-		return b
+		return b, nil
 	}
-	s.log.Info("fields of a request are not used any more and were ignored: the profile decides", "path", r.URL.Path, "fields", strings.Join(dropped, " "))
-	return out
+	return out, nil
 }
 
 func readModelRequest(w http.ResponseWriter, r *http.Request) (modelRequest, bool) {
-	return readModelBody(w, r, nil)
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	return parseModelRequest(w, b, err)
 }
 
-// readModelBody reads the body of a request that names a model; edit, when
-// given, changes it before it is parsed.
-func readModelBody(w http.ResponseWriter, r *http.Request, edit func(*http.Request, []byte) []byte) (modelRequest, bool) {
-	var req modelRequest
+// readLoadRequest is readModelRequest for a load or a plan (loadFields).
+func (s *Server) readLoadRequest(w http.ResponseWriter, r *http.Request) (modelRequest, bool) {
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err == nil && edit != nil {
-		b = edit(r, b)
+	if err == nil {
+		var refused *scheduler.Error
+		if b, refused = s.loadFields(r, b); refused != nil {
+			s.writeErr(w, refused)
+			return modelRequest{}, false
+		}
 	}
+	return parseModelRequest(w, b, err)
+}
+
+// parseModelRequest parses the body b, or refuses it (err: it could not be
+// read).
+func parseModelRequest(w http.ResponseWriter, b []byte, err error) (modelRequest, bool) {
+	var req modelRequest
 	if err == nil {
 		err = json.Unmarshal(b, &req)
 	}
@@ -1153,7 +1179,7 @@ func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
-	req, ok := readModelBody(w, r, s.dropOverrides)
+	req, ok := s.readLoadRequest(w, r)
 	if !ok {
 		return
 	}
@@ -1217,7 +1243,7 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 	if s.shuttingDown(w) {
 		return
 	}
-	req, ok := readModelBody(w, r, s.dropOverrides)
+	req, ok := s.readLoadRequest(w, r)
 	if !ok {
 		return
 	}

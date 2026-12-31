@@ -192,7 +192,7 @@ curl -s -X POST $H/api/zone-actions/pause -d '{"nodes":["02:00:00:00:00:01","02:
 
 ### Where a model loads
 
-The profile decides it: a script profile's script, from its options; a command profile runs on the scheduler's machine. The fields that named zones for one load or plan (`nodes`) or changed its settings (`scope`, `ctx`, `parallel`, `kv_quant`, `flash_attn`, `host`, `thinking`) are not used any more: the request is served as if they were absent, and the log has one line with their names. To try a model on another zone or with other settings, make a copy of the profile at stage test, change its options, plan it, load it, and delete it afterwards:
+The profile decides it: a script profile's script, from its options; a command profile runs on the scheduler's machine. `nodes`, `scope` and `ctx` in the body of a load or a plan are not used any more: they are ignored, and the log has one line with their names. `parallel`, `kv_quant`, `flash_attn`, `host` and `thinking` are refused with 400: the profile decides them. To try a model on another zone or with other settings, make a copy of the profile at stage test, change its options, plan it, load it, and delete it afterwards:
 
 ```sh
 curl -s -X POST $H/api/plan -d '{"model":"my-model-try"}'   # plan first: changes nothing

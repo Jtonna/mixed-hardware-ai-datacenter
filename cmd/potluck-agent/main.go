@@ -370,7 +370,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	httpc := &http.Client{Timeout: 5 * time.Second}
 	var a *agent.Agent
 	var upd agent.Updater = agent.SelfUpdater{Base: base, HTTP: &http.Client{Timeout: 10 * time.Minute}, Exe: exe, Restart: restartExec,
-		Version: agent.ExecVersion, AttemptPath: filepath.Join(opt.StateDir, "update-attempt"), Logger: log,
+		Version: agent.ExecVersion, Failed: &agent.CheckBackoff{}, AttemptPath: filepath.Join(opt.StateDir, "update-attempt"), Logger: log,
 		Busy:     func() bool { return a != nil && a.Launch.Busy() },
 		WhenIdle: func(f func()) bool { return a != nil && a.Launch.WhenIdle(f) },
 		BeforeInstall: func(ctx context.Context) func(error) {

@@ -8,7 +8,7 @@
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { badge, nodeChips, stat, bar, memoryRow, progress, steps, banner, more } from '../../core/ui.js';
-import { num, gb, gbNum, mib, bytes, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
+import { num, gb, gbNum, needGb, mib, bytes, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
 import { reloadLine } from '../../core/stepfacts.js';
@@ -100,7 +100,7 @@ export function runsOnCell(m, st) {
 // runsLine(m, st) -> "Runs on 1 zone · 7.2 GB" for a header.
 export function runsLine(m, st) {
   const f = fitOf(m, st);
-  return f.need ? `${f.text} · ${gb(f.need)}` : f.text;
+  return f.need ? `${f.text} · ${needGb(f.need)}` : f.text;
 }
 
 // cannotRun(m) -> a short plain sentence when no configuration of the model

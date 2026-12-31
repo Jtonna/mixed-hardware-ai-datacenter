@@ -28,8 +28,8 @@ export function num(v, digits = 0) {
 }
 // The unit rule (README, "Units"): anything read at a glance is GB with one
 // decimal, where 1 GB = 1,024 MiB = 2^30 bytes. MiB (mib()) is for detail
-// tables and tooltips only. The size of a model file is the exception:
-// fileSize(), decimal GB.
+// tables and tooltips only. The exceptions are the size of a model file
+// (fileSize) and a model's memory need (needGb, needGbNum): decimal GB.
 export const mib = v => (v == null ? DASH : nf0.format(Math.round(v)) + ' MiB');
 // gb(mib) -> "7.2 GB"; gbNum(mib) -> "7.2" (for a figure with its unit set apart).
 // Under 1 GB gb() says MB, as the Models page does for a small size: 151 ->
@@ -50,6 +50,10 @@ export function bytes(v) {
 // 1 MB" for less, as the server's sentences (trashremove.go sizeText).
 export const fileSize = v => (v >= 100e6 ? (v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v >= 100e9 ? 0 : 1 }) + ' GB'
   : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('en-US') + ' MB' : 'under 1 MB');
+// needGb(mib) -> a model's memory need, "7.3 GB": decimal GB, the unit of its
+// file size (MB under 1 GB). needGbNum(mib) -> "7.3" (GB, the unit set apart).
+export const needGbNum = v => (v == null || Number.isNaN(v) ? DASH : nf1.format(v * 1048576 / 1e9));
+export const needGb = v => (v == null || Number.isNaN(v) ? DASH : Math.abs(v) * 1048576 < 999.5e6 ? nf0.format(v * 1.048576) + ' MB' : needGbNum(v) + ' GB');
 // shortId('9958d7dd...', 12) -> the first characters of a long identifier.
 export const shortId = (s, n = 12) => (s && String(s).length > n + 1 ? String(s).slice(0, n) + '…' : s || '');
 export const pct = (v, digits = 0) => (v == null ? DASH : num(v, digits) + '%');

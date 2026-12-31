@@ -695,7 +695,12 @@ a.pd:hover,a.pd:focus-visible{transform:scaleY(1.2);outline:none;filter:brightne
 .rate-n{font-family:var(--mono);font-size:var(--fs-value);font-variant-numeric:tabular-nums;color:var(--text-2);font-weight:var(--w-num)}
 
 /* one against two against three machines */
-.cmp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px 30px}
+/* the four comparisons: in one row where each gets 250px, else two and two,
+   one under another on a phone; never three and one */
+.cmp-wrap{container-type:inline-size}
+.cmp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 30px}
+@container (min-width:1090px){.cmp-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container (max-width:529px){.cmp-grid{grid-template-columns:minmax(0,1fr)}}
 .cmp{display:flex;flex-direction:column;gap:8px;min-width:0}
 .cmp-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .cmp-h b{font-size:12.5px;font-weight:var(--w-head)}

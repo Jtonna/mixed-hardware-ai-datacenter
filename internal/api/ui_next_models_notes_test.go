@@ -81,15 +81,15 @@ func TestUINextNotesNeedsTilde(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "notes 7: the rows", "route": "#/models", "status": st,
 			// the loaded model's two production profiles: a range (adjustment f)
-			"expect": []string{"~17.1 to 20.4 GB", "~5.1 GB"}, "absent": []string{"measured", "estimated"},
+			"expect": []string{"~18.3 to 21.9 GB", "~5.5 GB"}, "absent": []string{"measured", "estimated"},
 			"has":  []string{row(mdlLoaded) + " span[data-basis=measured][title*=measured]", row(mdlNever) + " span[data-basis=estimated][title*=estimated]"},
 			"none": []string{row(mdlLoaded) + " span.sub"}},
 		// build-92 W1: no line of profiles under "Runs on"; the profile at each
 		// end, its figure and how it is known are on the range's hover, and each
 		// profile's own need and basis are in the Configurations table
 		map[string]any{"name": "notes 7: the panel says how it is known", "route": "#/models?model=" + mdlLoaded, "status": st,
-			"page":   []string{"needs ~17.1 to 20.4 GB"},
-			"titles": []string{"gemma-4-27b at 8k ~17.1 GB (measured) … gemma-4-27b:long at 32k ~20.4 GB (measured)"},
+			"page":   []string{"needs ~18.3 to 21.9 GB"},
+			"titles": []string{"gemma-4-27b at 8k ~18.3 GB (measured) … gemma-4-27b:long at 32k ~21.9 GB (measured)"},
 			"pageHas": []string{"aside.side tr[data-profile='gemma-4-27b'] span.sub[data-basis=measured]",
 				"aside.side tr[data-profile='gemma-4-27b:long'] span.sub[data-basis=measured]"}},
 	}})
@@ -347,7 +347,7 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 }
 
 // The reviewer (25 Nov), adjustment f: a model's Needs is the range over
-// its PRODUCTION profiles' needs ("~3.3 to 5.1 GB"; one figure when equal or
+// its PRODUCTION profiles' needs ("~3.6 to 5.5 GB"; one figure when equal or
 // one profile), never a small test configuration's figure; the hover and
 // the panel name the profile at each end, measured or estimated each. "Runs
 // on" in the panel follows the same profiles (a zone range). A file with no
@@ -377,7 +377,7 @@ func TestUINextNotesNeedsRange(t *testing.T) {
 	row := func(k string) string { return "div.mr[data-model='" + k + "'] span.mdl-needs" }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "adjust f: the row shows the production range", "route": "#/models", "status": st,
-			"expect": []string{"~3.3 to 5.1 GB", "~17.1 to 20.4 GB", "~10.9 GB"}, "absent": []string{"~1.8 GB"},
+			"expect": []string{"~3.6 to 5.5 GB", "~18.3 to 21.9 GB", "~11.7 GB"}, "absent": []string{"~1.9 GB"},
 			"has": []string{row(mdlNever) + " span[data-range][data-basis=mixed][title*='at'][title*='16k'][title*='32k'][title*=thinking]",
 				row(mdlLoaded) + " span[data-range][data-basis=measured]",
 				row(mdlRecent) + " span[title*=smallest]"},
@@ -385,12 +385,12 @@ func TestUINextNotesNeedsRange(t *testing.T) {
 			"none": []string{row(mdlRecent) + " span[data-range]"}},
 		map[string]any{"name": "adjust f: the panel names the ends and the zone range", "route": "#/models?model=" + mdlNever, "status": st, "width": 1536,
 			// build-92 W1: the ends on the range's hover, each profile's basis in the table
-			"page":   []string{"needs ~3.3 to 5.1 GB", "Runs on: 1 to 2 "},
-			"titles": []string{"qwen3.5-4b at 16k ~3.3 GB (measured) … qwen3.5-4b-thinking at 32k ~5.1 GB (estimated)"},
+			"page":   []string{"needs ~3.6 to 5.5 GB", "Runs on: 1 to 2 "},
+			"titles": []string{"qwen3.5-4b at 16k ~3.6 GB (measured) … qwen3.5-4b-thinking at 32k ~5.5 GB (estimated)"},
 			"pageHas": []string{"aside.side tr[data-profile='qwen3.5-4b'] span.sub[data-basis=measured]",
 				"aside.side tr[data-profile='qwen3.5-4b-thinking'] span.sub[data-basis=estimated]"},
-			"notOnPage": []string{"~1.8 GB"}},
+			"notOnPage": []string{"~1.9 GB"}},
 		map[string]any{"name": "adjust f: no production profile: the smallest test configuration", "route": "#/models?model=" + mdlRecent, "status": st, "width": 1536,
-			"page": []string{"needs ~10.9 GB", "smallest test configuration"}},
+			"page": []string{"needs ~11.7 GB", "smallest test configuration"}},
 	}})
 }

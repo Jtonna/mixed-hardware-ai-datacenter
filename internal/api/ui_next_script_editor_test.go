@@ -226,7 +226,12 @@ func editorFollowUps(t *testing.T, get func(string, any), base string) {
 	// profile, and the page read it at 412: a write with another If-Match
 	// than 413 meets the conflict, one with 413 answers diff
 	conflict := func(id string, newer func(map[string]any), diff ...any) map[string]any {
-		read := func() map[string]any { var c map[string]any; get("/api/config", &c); return c }
+		read := func() map[string]any {
+			var c map[string]any
+			get("/api/config", &c)
+			c["profiles"].(map[string]any)["speech"] = map[string]any{"kind": "command", "cmd": "server --port ${PORT}", "needs_mib": 9100}
+			return c
+		}
 		now := read()
 		now["revision"] = 413
 		newer(now["profiles"].(map[string]any)[id].(map[string]any))
@@ -237,11 +242,12 @@ func editorFollowUps(t *testing.T, get func(string, any), base string) {
 				"$then": map[string]any{"revision": 413, "changed": true, "dry_run": true, "diff": diff, "warnings": []any{}, "restart_required": []any{}}}}
 	}
 	context := func(p map[string]any) { p["options"].(map[string]any)["context"] = 16384 }
-	longer := func(p map[string]any) { p["ctx"] = 65536 }
+	larger := func(p map[string]any) { p["needs_mib"] = 12000 }
 	row := func(path string, old, now any) any { return map[string]any{"path": path, "old": old, "new": now} }
 	theirs := row("profiles.shared-edit.options.context", 16384, 8192)
 	mine := row("profiles.shared-edit.script", "a", "b")
-	const saved = `^PUT /api/config/profiles/shared-edit \{`
+	need := row("profiles.speech.needs_mib", 12000, 9100)
+	const saved, savedForm = `^PUT /api/config/profiles/shared-edit \{`, `^PUT /api/config/profiles/speech \{`
 	reapply := []any{typed(text, "b"), save, confirm}
 	steps := func(more ...any) []any { return append(append([]any{}, reapply...), more...) }
 
@@ -276,8 +282,11 @@ func editorFollowUps(t *testing.T, get func(string, any), base string) {
 			"click": steps("div.dlg-foot button", save), "page": []string{"Someone else changed the configuration first", "You started from revision 412; it is now revision 413."},
 			"pageNone": []string{tick}, "values": map[string]any{text: "b"}},
 		// the same in the form of a profile that is not a script
-		map[string]any{"name": "Re-apply asks in the ordinary form too", "route": "#/profiles/gemma-4-12b", "fetch": conflict("gemma-4-12b", longer, row("profiles.gemma-4-12b.ctx", 65536, 8192)),
-			"click": []any{save, confirm, why}, "pageHas": []string{tick, confirm + "[disabled]"}},
+		map[string]any{"name": "Re-apply asks in the ordinary form too", "route": "#/profiles/speech", "fetch": conflict("speech", larger, need),
+			"click": []any{save, confirm, why}, "page": []string{"Someone else changed this after you read it."},
+			"pageHas": []string{"section.prf-editor", tick, confirm + "[disabled]"}, "pageNone": []string{text}, "notFetched": []string{savedForm}},
+		map[string]any{"name": "Re-apply saves the ordinary form once that is ticked", "route": "#/profiles/speech", "fetch": conflict("speech", larger, need),
+			"click": []any{save, confirm, why, tick, confirm}, "fetchedQuery": []string{savedForm}, "sentHeader": []string{"^If-Match: 413$"}},
 	}
 	for _, c := range cases {
 		c.(map[string]any)["status"] = "fetch"

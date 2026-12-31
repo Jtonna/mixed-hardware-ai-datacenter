@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -25,11 +27,14 @@ func (c *feedClock) now() time.Time          { c.mu.Lock(); defer c.mu.Unlock();
 func (c *feedClock) advance(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
 // feedEnv is an agents-mode API whose pool runs on a fake clock and has a
-// local node (a local probe that always answers).
+// local node (a local probe that always answers). No agent can be reached:
+// every connection to one fails at once with errNoAgent.
 func feedEnv(t *testing.T, mod ...func(*config.Config)) (*env, *pool.Pool, *feedClock) {
 	t.Helper()
 	return feedEnvOpts(t, nil, mod...)
 }
+
+var errNoAgent = errors.New("no agent in this test")
 
 // feedEnvOpts is feedEnv with a change to the API options (apiMod may be nil).
 func feedEnvOpts(t *testing.T, apiMod func(*Options), mod ...func(*config.Config)) (*env, *pool.Pool, *feedClock) {
@@ -52,6 +57,7 @@ func feedEnvOpts(t *testing.T, apiMod func(*Options), mod ...func(*config.Config
 	}
 	clk := &feedClock{t: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)}
 	p, err := pool.New(pool.Options{Config: func() *config.Config { return cfg }, Programs: pool.Programs{Release: rel}, PotluckRelease: "0.1.0",
+		Dial:  func(context.Context, string, string) (net.Conn, error) { return nil, errNoAgent },
 		Clock: clk.now, RunProbe: func(context.Context, string) ([]byte, error) { return []byte("24576, 1024\n"), nil },
 		HostInfo: func() (float64, string, bool) { return 5000, "fedcba9876543210fedcba9876543210", true }})
 	if err != nil {
@@ -112,6 +118,21 @@ func feedHeartbeat(t *testing.T, p *pool.Pool, id, extra string) {
 	}
 }
 
+// callBackAnswered waits for the first call-back check of a registered node.
+// It runs in the background and its result is in the node's entry, so a test
+// that compares two answers must not start before it.
+func callBackAnswered(t *testing.T, p *pool.Pool, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		for _, f := range p.Facts() {
+			if f.ID == id && strings.Contains(f.UnplacedMessage, errNoAgent.Error()) {
+				return
+			}
+		}
+	}
+	t.Fatalf("the call-back check of %s did not answer", id)
+}
+
 // The feed's agent entries are exactly the agents of /api/status, byte for
 // byte; the local machine is one more entry, marked local, with only the
 // fields that apply to it.
@@ -119,6 +140,7 @@ func TestNodeFeedEntriesAreTheStatusAgents(t *testing.T) {
 	e, p, _ := feedEnv(t)
 	register(t, e, "02:00:00:00:00:01")
 	feedHeartbeat(t, p, "02:00:00:00:00:01", `"host_uptime_s":812.5,"boot_id":"0123456789abcdef0123456789abcdef",`)
+	callBackAnswered(t, p, "02:00:00:00:00:01")
 
 	resp := e.get("/api/status")
 	var st struct {
@@ -158,6 +180,7 @@ func TestNodeFeedSeq(t *testing.T) {
 	e, p, clk := feedEnv(t)
 	register(t, e, "02:00:00:00:00:01")
 	feedHeartbeat(t, p, "02:00:00:00:00:01", `"host_uptime_s":812.5,`)
+	callBackAnswered(t, p, "02:00:00:00:00:01")
 	a := readFeed(t, e)
 	if b := readFeed(t, e); b.Seq != a.Seq {
 		t.Fatalf("nothing changed, seq %d -> %d", a.Seq, b.Seq)

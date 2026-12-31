@@ -85,8 +85,8 @@ func TestStoredSetSurvivesTheAgentStart(t *testing.T) {
 	if !r.onDisk() {
 		t.Fatal("dropped at start")
 	}
-	if len(s.Sets()) != 0 {
-		t.Fatal("a set not checked yet is not reported")
+	if len(s.Sets()) != 1 {
+		t.Fatal("a set not checked yet is reported: the node holds it")
 	}
 	r.cur = plat
 	s.CheckPlatform()
@@ -242,7 +242,7 @@ func TestStoredContainerSetNeedsNoPlatform(t *testing.T) {
 	}
 	s := r.store(nil)
 	r.prepare(s)
-	if got := s.Sets(); len(got) != 1 || got[0].Engine != "ctr" {
-		t.Fatalf("%+v", got)
+	if h := s.sets["ctr/c1"]; h == nil || h.unchecked {
+		t.Fatalf("%+v", h)
 	}
 }

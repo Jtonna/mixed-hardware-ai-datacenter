@@ -593,16 +593,15 @@ func (s *Store) touch(set Set) {
 	os.Chtimes(filepath.Join(s.setDir(set.Engine, set.Build), ManifestFile), now, now)
 }
 
-// Sets lists the held sets for the heartbeat, sorted; a set not checked
-// yet is left out.
+// Sets lists the held sets for the heartbeat, sorted. A set not checked yet
+// is listed too: Potluck does not remove a build that a node holds, and one
+// removed and imported again under the same name would leave this node with
+// the old files.
 func (s *Store) Sets() []agentproto.EngineSet {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]agentproto.EngineSet, 0, len(s.sets))
 	for _, h := range s.sets {
-		if h.unchecked {
-			continue
-		}
 		out = append(out, agentproto.EngineSet{Engine: h.set.Engine, Build: h.set.Build, Bytes: h.set.Bytes})
 	}
 	sort.Slice(out, func(i, j int) bool {

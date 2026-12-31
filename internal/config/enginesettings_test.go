@@ -43,7 +43,11 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	if err != nil || len(unknown) != 0 {
 		t.Fatalf("stored parse: unknown %v, %v", unknown, err)
 	}
-	c2, err := Build(stored.Clone(), Bootstrap{ModelsDir: "/m"}, Options{})
+	again, err := stored.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := Build(again, Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil || !reflect.DeepEqual(c2.EngineSettings, want) {
 		t.Fatalf("after the round trip %#v, %v", c2.EngineSettings, err)
 	}
@@ -91,7 +95,11 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []*Document{doc, doc.Clone()} {
+	again, err := doc.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*Document{doc, again} {
 		got, _ := json.Marshal(d)
 		old, _ := json.Marshal(preR3Document{d.Settings, d.Tiers, d.Profiles, d.ExcludeNodes, d.NoAutoNodes, d.NodeOverrides, d.Recovery, d.Fleet})
 		if string(got) != string(old) {

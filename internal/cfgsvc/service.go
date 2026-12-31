@@ -260,7 +260,7 @@ func (s *Service) View() View {
 	func() {
 		s.mu.Lock()
 		defer supervise.Unlocked("cfgsvc", s.mu.Unlock)
-		rev, upd, doc = s.rev, s.updated, s.doc.Clone()
+		rev, upd, doc = s.rev, s.updated, s.docCopy()
 	}()
 	return s.viewOf(rev, upd, doc, s.Config(), s.loadErr)
 }
@@ -312,7 +312,19 @@ func (s *Service) RevisionView(ctx context.Context, n int64) (*View, *cfgstore.R
 func (s *Service) Document() *config.Document {
 	s.mu.Lock()
 	defer supervise.Unlocked("cfgsvc", s.mu.Unlock)
-	return s.doc.Clone()
+	return s.docCopy()
+}
+
+// docCopy is a copy of the current document for reading; s.mu is held. That
+// document was read from the database or checked by commit, so it can be
+// copied; if ever not, the document itself is given, never an empty one.
+func (s *Service) docCopy() *config.Document {
+	d, err := s.doc.Clone()
+	if err != nil {
+		s.log.Error("the configuration in use cannot be copied", "revision", s.rev, "err", err)
+		return s.doc
+	}
+	return d
 }
 
 type mutation struct {
@@ -365,8 +377,14 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	if len(s.unknown) > 0 && !o.Force {
 		return nil, nil, &UnknownFieldsError{Fields: append([]string(nil), s.unknown...)}
 	}
-	before := s.doc.Clone()
-	after := s.doc.Clone()
+	before, err := s.doc.Clone()
+	if err != nil {
+		return nil, nil, err
+	}
+	after, err := s.doc.Clone()
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := m.fn(after); err != nil {
 		return nil, nil, err
 	}
@@ -374,7 +392,7 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	after.KeepStoredText(before)
 	// Checked and compared below as it will be read back: a kept profile is
 	// written as its text, whatever m.fn did to its typed fields.
-	after, err := after.Copy()
+	after, err = after.Clone()
 	if err != nil {
 		return nil, nil, validationFrom(err)
 	}

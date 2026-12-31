@@ -89,9 +89,9 @@ func (d *Document) Normalize() {
 	}
 }
 
-// Copy is a deep copy: d as it would be stored and read back. It fails for a
+// Clone is a deep copy: d as it would be stored and read back. It fails for a
 // document that cannot be stored (a number that is not finite, for one).
-func (d *Document) Copy() (*Document, error) {
+func (d *Document) Clone() (*Document, error) {
 	b, err := json.Marshal(d)
 	if err != nil {
 		return nil, fmt.Errorf("the configuration cannot be stored: %w", err)
@@ -102,16 +102,6 @@ func (d *Document) Copy() (*Document, error) {
 	}
 	out.Normalize()
 	return out, nil
-}
-
-// Clone is Copy for a document that was stored or read before. Use Copy for
-// any other: Clone gives an EMPTY document for one that cannot be copied.
-func (d *Document) Clone() *Document {
-	out, err := d.Copy()
-	if err != nil {
-		return NewDocument()
-	}
-	return out
 }
 
 func retiredNote(where, key string) string {

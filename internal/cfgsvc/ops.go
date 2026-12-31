@@ -114,7 +114,14 @@ func (s *Service) CheckProfile(ctx context.Context, id string, p *config.Profile
 	if id == "" {
 		return nil, s.rev, &ValidationError{Messages: []string{"profile id must not be empty"}}
 	}
-	before, after := s.doc.Clone(), s.doc.Clone()
+	before, err := s.doc.Clone()
+	if err != nil {
+		return nil, s.rev, err
+	}
+	after, err := s.doc.Clone()
+	if err != nil {
+		return nil, s.rev, err
+	}
 	cp := *p
 	if err := keepMarks(id, before.Profiles[id], &cp); err != nil {
 		return nil, s.rev, err
@@ -309,17 +316,21 @@ func (s *Service) Rollback(ctx context.Context, o WriteOpts, n int64) (*Result, 
 	}
 	// a stored revision is restorable: its profiles are checked as stored
 	// ones (stored.go)
+	doc, err := r.Doc.Clone()
+	if err != nil {
+		return nil, validationFrom(err)
+	}
 	return s.mutate(ctx, o, mutation{action: audit.ActionRollback, fn: func(d *config.Document) error {
-		*d = *r.Doc.Clone()
+		*d = *doc
 		return nil
-	}, stored: r.Doc.Clone().Profiles})
+	}, stored: r.Doc.Profiles})
 }
 
 // Import replaces the configuration with doc. Without replace it is refused
 // when the database already holds a configuration.
 func (s *Service) Import(ctx context.Context, o WriteOpts, doc *config.Document, replace bool) (*Result, error) {
 	return s.mutate(ctx, o, mutation{action: audit.ActionImport, requireEmpty: !replace, fn: func(d *config.Document) error {
-		c, err := doc.Copy()
+		c, err := doc.Clone()
 		if err != nil {
 			return validationFrom(err)
 		}

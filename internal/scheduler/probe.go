@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
@@ -515,16 +516,15 @@ func copyVerified(src, binDir string, f enginestore.File) (string, error) {
 		return "", err
 	}
 	dst := filepath.Join(binDir, path.Base(f.Path))
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	// progfile: the copy is started next, so no child forked for something
+	// else may inherit it open for writing ("text file busy").
+	out, err := progfile.Create(dst, os.O_EXCL, 0o700)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
 	n, cerr := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, f.Size+1))
-	if err := out.Close(); cerr == nil {
-		cerr = err
-	}
-	if cerr != nil {
+	if cerr = out.Finish(cerr); cerr != nil {
 		return "", cerr
 	}
 	if n != f.Size {

@@ -30,11 +30,31 @@ func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 		map[string]any{"name": "models: the size in the panel", "route": "#/models?model=b-second.gguf", "status": st, "width": 1536,
 			"page": []string{"4.9 GB", "Runs on: Not known yet"}},
 		map[string]any{"name": "models: the page of the second file", "route": "#/models/b-second.gguf", "status": st, "width": 1536,
-			"text":   map[string]any{"div.stat span[data-unknown]": "Not known yet"},
+			"text":   map[string]any{"div.stat span[data-words]": "Not known yet"},
 			"expect": []string{"4.9 GB", "No load is listed here", "Its use is counted under a-big.gguf."},
 			"absent": []string{"4.6 GB", "It has not been loaded", "Not loaded yet", "No load or refusal of this model"}},
 		map[string]any{"name": "models: the page of the main file", "route": "#/models/a-big.gguf", "status": st, "width": 1536,
 			"expect": []string{"9.0 GB", "It has not been loaded", "Not loaded yet"}, "absent": []string{"8.4 GB", "No load is listed here"}},
+	}})
+}
+
+// A script profile no model file is known for: its page says under "Runs on"
+// what the panel says, no dash.
+func TestUINextModelScriptProfileWithoutFileRunsOn(t *testing.T) {
+	now := time.Now()
+	m := map[string]any{"key": "command:pictures", "kind": "command", "exists": true, "name": "pictures", "file": "", "brand": "command", "state": "not_loaded",
+		"profile_count": 1, "profiles": []any{map[string]any{"id": "pictures", "stage": "production", "shown_name": "pictures", "needs_mib": 7000, "needs_basis": "estimated"}}}
+	fetch := ovFetch(now, ovRequests(now), true)
+	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{m}, "disk": map[string]any{"trash_count": 0, "models_writable": true}}
+	fetch["/api/models/command:pictures"] = m
+	fetch["/api/config"] = map[string]any{"revision": 3, "profiles": map[string]any{"pictures": map[string]any{"kind": "script", "script": "x"}}}
+	st := ovStatus(now)
+	const words = "Where its script places it"
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "models: the panel of a script profile without a file", "route": "#/models?model=command:pictures", "status": st, "width": 1536,
+			"page": []string{words}},
+		map[string]any{"name": "models: its page", "route": "#/models/command:pictures", "status": st, "width": 1536,
+			"text": map[string]any{"div.stat span[data-words]": words}},
 	}})
 }
 

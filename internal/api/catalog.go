@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -529,6 +530,7 @@ func (s *Server) catalogBuild(ctx context.Context, st any, fresh bool) (*catalog
 		}
 		in.Aggregates, in.RunModels = c.agg, c.runs
 	}
+	planned := s.scriptPlanned(ctx, in.Status)
 	if s.opts.modelFiles != nil {
 		in.Files = s.opts.modelFiles()
 	} else {
@@ -538,9 +540,16 @@ func (s *Server) catalogBuild(ctx context.Context, st any, fresh bool) (*catalog
 				named = append(named, jstr(p["model"]))
 			}
 		}
-		in.Files = s.files.list(s.conf().ModelsDir, named)
+		// and the files only a script names (one in a sub-folder); one that
+		// is not there gets no row
+		scripts := s.scriptNamed(s.conf(), planned)
+		for _, f := range s.files.list(s.conf().ModelsDir, append(scripts, named...)) {
+			if f.Exists || !slices.Contains(scripts, f.File) || slices.Contains(named, f.File) {
+				in.Files = append(in.Files, f)
+			}
+		}
 	}
-	in.ScriptFiles = s.scriptFiles(ctx, s.conf(), in.Files, in.Status)
+	in.ScriptFiles = s.scriptFiles(s.conf(), in.Files, planned)
 	if s.store != nil {
 		in.Icons, _ = s.store.IconTags(ctx)
 		in.Pins = s.modelPins(ctx)

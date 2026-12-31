@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -88,25 +89,51 @@ func (d *Document) Normalize() {
 	}
 }
 
-// Clone is a deep copy.
-func (d *Document) Clone() *Document {
-	b, _ := json.Marshal(d)
+// Clone is a deep copy: d as it would be stored and read back. It fails for a
+// document that cannot be stored (a number that is not finite, for one).
+func (d *Document) Clone() (*Document, error) {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return nil, fmt.Errorf("the configuration cannot be stored: %w", err)
+	}
 	out := NewDocument()
-	_ = json.Unmarshal(b, out)
+	if err := json.Unmarshal(b, out); err != nil {
+		return nil, fmt.Errorf("the configuration cannot be read back: %w", err)
+	}
 	out.Normalize()
-	return out
+	return out, nil
 }
 
-// ParseDocument decodes a stored or imported JSON document, rejecting unknown fields.
-func ParseDocument(b []byte) (*Document, error) {
-	d := NewDocument()
+func retiredNote(where, key string) string {
+	return fmt.Sprintf("%s: %s is not used any more and was left out", where, key)
+}
+
+// ParseDocument decodes an imported JSON document, rejecting unknown fields.
+// Retired settings and profile fields (RetiredSettings) are dropped, so an
+// export of an older version can be imported; notes names them.
+func ParseDocument(b []byte) (d *Document, notes []string, err error) {
+	d = NewDocument()
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(d); err != nil {
-		return nil, fmt.Errorf("configuration document: %w", err)
+		return nil, nil, fmt.Errorf("configuration document: %w", err)
+	}
+	for _, k := range slices.Sorted(maps.Keys(d.Settings)) {
+		if RetiredSettings[k] != "" {
+			delete(d.Settings, k)
+			notes = append(notes, retiredNote("settings", k))
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(d.Profiles)) {
+		for _, k := range d.Profiles[id].dropRetired() {
+			notes = append(notes, retiredNote(fmt.Sprintf("profile %q", id), k))
+		}
+		if err := d.Profiles[id].UnknownFields(); err != nil {
+			return nil, nil, fmt.Errorf("configuration document: profile %q: %w", id, err)
+		}
 	}
 	d.Normalize()
-	return d, nil
+	return d, notes, nil
 }
 
 func newBase(b Bootstrap) *Config {
@@ -130,7 +157,7 @@ func newBase(b Bootstrap) *Config {
 		Logs:            DefaultLogs(),
 		NodeOverrides:   map[string]NodeOverride{},
 		Profiles:        map[string]*core.Profile{},
-		Unsupported:     map[string]*core.Profile{},
+		Unsupported:     map[string]*KeptProfile{},
 	}
 }
 
@@ -181,13 +208,7 @@ func Build(doc *Document, b Bootstrap, o Options) (*Config, error) {
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(doc.EngineSettings)
 	c.Recovery.Actions = trimAll(c.Recovery.Actions)
 	raws, refused := c.addProfiles(doc.Profiles, o)
-	exists := o.FileExists
-	if exists == nil {
-		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
-	}
-	c.modelNote, c.keepArgs = o.ModelNote, o.KeepArgs
-	c.trainedCtx, c.keepCtx = o.TrainedCtx, o.KeepCtx
-	if err := errors.Join(c.validate(raws, c.modelCheck(o, exists)), errors.Join(refused...)); err != nil {
+	if err := errors.Join(c.validate(raws), errors.Join(refused...)); err != nil {
 		return nil, err
 	}
 	c.Configured = true
@@ -210,7 +231,6 @@ type Import struct {
 // value falls back to the file's. The result is validated with Build.
 func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	loose := o
-	loose.FileExists = func(string) bool { return true }
 	loose.KeepUnsupported = KeepAllUnsupported // Build below decides
 	c, raw, rawProfiles, err := parseYAML(data, loose)
 	if err != nil {
@@ -231,6 +251,17 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	b.DataDir = pick(b.DataDir, raw.DataDir, "data_dir", "")
 	b.HistoryDir = pick(b.HistoryDir, raw.HistoryDir, "history_dir", "")
 	b.ChildLogDir = pick(b.ChildLogDir, raw.ChildLogDir, "child_log_dir", "")
+
+	for _, k := range raw.Defaults.retired {
+		imp.Notes = append(imp.Notes, retiredNote("defaults", k))
+	}
+	for _, id := range slices.Sorted(maps.Keys(rawProfiles)) {
+		if p := rawProfiles[id]; p != nil {
+			for _, k := range p.retired {
+				imp.Notes = append(imp.Notes, retiredNote(fmt.Sprintf("profile %q", id), k))
+			}
+		}
+	}
 
 	doc := NewDocument()
 	base := newBase(b)
@@ -269,8 +300,5 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 		return nil, err
 	}
 	imp.Doc, imp.Config = doc, cfg
-	for _, x := range cfg.ExclusionBlocks() {
-		imp.Notes = append(imp.Notes, x.Warning())
-	}
 	return imp, nil
 }

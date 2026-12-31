@@ -17,15 +17,15 @@ import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { state, listen } from '../../core/store.js';
 import * as api from '../../core/api.js';
-import { liveView, badge, stat, table, empty, skeleton, backLink, more, legend, dialog, toast } from '../../core/ui.js';
+import { liveView, badge, stat, table, empty, skeleton, backLink, more, dialog, toast } from '../../core/ui.js';
 import { num, gib, gibNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
-import { staleBanner, machines, plainReason, plainBasis, zoneChips } from '../../core/status.js';
+import { staleBanner, machines, plainReason, plainBasis } from '../../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
 import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
 import { instanceCard, sizeLine, stateBadge, fitOf, cannotRun, planCell } from './common.js';
-import { restorePoints, needKinds, isScript, countedUnder, needBasis } from './kinds.js';
+import { needKinds, isScript, countedUnder, needBasis } from './kinds.js';
 
 // ---- charts: how it runs, at a glance ----
 
@@ -85,9 +85,9 @@ function compareViz(m, st) {
         const v = l && l.avg_mb_s ? l.avg_mb_s : null;
         return { label: machines(st, n), value: v, text: `${num(v)} MB/s`, tip: v ? tipText(`${machines(st, n)}: ${num(v)} MB/s`, [`Average over ${plural(l.count, 'load')}`]) : null };
       })),
-      block('Memory', 'at the smallest context run', ns.map(n => {
+      block('Memory', 'the smallest measured', ns.map(n => {
         const me = mem[n];
-        return { label: machines(st, n), value: me ? me.memory_mib : null, text: me ? gib(me.memory_mib) : '', tip: me ? tipText(`${machines(st, n)}: ${gib(me.memory_mib)}`, [mib(me.memory_mib), me.ctx ? `At ${ctx(me.ctx)} context` : null, me.profile]) : null };
+        return { label: machines(st, n), value: me ? me.memory_mib : null, text: me ? gib(me.memory_mib) : '', tip: me ? tipText(`${machines(st, n)}: ${gib(me.memory_mib)}`, [mib(me.memory_mib), me.profile]) : null };
       })),
       block('Answer speed', 'higher is better', ns.map(n => {
         const b = bench[n];
@@ -219,10 +219,6 @@ function usageCard(m, st, showAll, toggleAll) {
 
 function configCard(m, st, showGenerated, toggleGenerated) {
   const all = m.profiles || [];
-  // the profile's host_memory: from the model's read, else the catalog's copy
-  const cat = catalog.byKey[m.key];
-  const rpOf = p => restorePoints(p) || restorePoints(((cat && cat.profiles) || []).find(x => x.id === p.id));
-  const rpCol = all.some(p => rpOf(p));
   const hand = all.filter(p => !p.generated), gen = all.filter(p => p.generated);
   const loaded = new Set((m.instances || []).map(i => i.profile));
   const rows = showGenerated || !hand.length ? all.slice().sort((a, b) => (a.generated - b.generated) || a.id.localeCompare(b.id)) : hand;
@@ -237,12 +233,8 @@ function configCard(m, st, showGenerated, toggleGenerated) {
           isScript(p) ? h('span.sub', { 'data-kind': 'script', title: 'Its script says what runs, where, and with which files' }, 'Script profile') : null,
           (p.aliases || []).length ? h('span.sub', 'also ' + p.aliases.join(', ')) : null) },
         { label: 'Made', cls: 'tight', render: p => (p.generated ? h('span.quiet', { title: 'An auto-generated benchmark configuration' }, 'Generated') : 'By hand') },
-        { label: 'Context', cls: 'r', render: p => (isScript(p) && !p.ctx ? h('span.mut', DASH) : ctx(p.ctx)) },
-        { label: 'Placement', render: p => (isScript(p) ? h('span.quiet', 'By its script') : p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
-          : h('span.quiet', 'Automatic')) },
+        { label: 'Placement', render: p => h('span.quiet', isScript(p) ? 'By its script' : "The scheduler's machine") },
         { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', needBasis(p))) : h('span.mut', DASH)) },
-        rpCol ? { label: 'Restore points', cls: 'r', title: 'Restore points (context checkpoints) kept on the hosting machine; "own": set in the profile\'s extra arguments',
-          render: p => { const r = rpOf(p); return r ? h('span', { 'data-restore-points': String(r.n), 'data-own': r.own ? '' : null, title: r.mib != null ? num(Math.round(r.mib)) + ' MiB on the hosting machine' : null }, h('span.mono', num(r.n)), r.own ? h('span.mut', ' own') : null) : h('span.mut', DASH); } } : null,
         { label: 'Would it start now', render: p => planCell(p, st) },
         { label: '', cls: 'tight', render: p => h('span.row', { style: 'gap:6px 14px;flex-wrap:nowrap;justify-content:flex-end' },
           h('a', { href: href('placement', [p.id]) }, 'Preview'), h('a', { href: href('profiles', [p.id]) }, 'Edit')) },
@@ -400,8 +392,7 @@ export function mountDetail(el, key) {
           open.has('refusal') ? h('div.raw', refusal.message || refusal.reason) : null),
         more(open.has('refusal'), () => toggle('refusal'), 'The scheduler’s words', 'Hide')) : null,
       h('div.sec-title', { key: 't-now' }, h('h2', 'Loaded now'),
-        insts.length ? h('span.note', plural(insts.length, 'instance')) : h('span.note', 'Not loaded. It loads when a request asks for one of its configurations.'),
-        insts.some(i => i.state !== 'starting') ? h('span.right', legend([['m', 'Model'], ['k', 'KV cache'], ['c', 'Compute']])) : null),
+        insts.length ? h('span.note', plural(insts.length, 'instance')) : h('span.note', 'Not loaded. It loads when a request asks for one of its configurations.')),
       insts.map(inst => instanceCard(st, inst, cur, open, toggle)),
       usageCard(cur, st, showAllUsage, () => { showAllUsage = !showAllUsage; view.refresh(); }),
       configCard(cur, st, showGenerated, () => { showGenerated = !showGenerated; view.refresh(); }),

@@ -1,0 +1,1391 @@
+{
+ "made": "The llama profiles and cluster settings the library's tests run, as Potluck's configuration built them at commit b1f3d32a from two fixture documents of kind: llama profiles. Potluck no longer builds such a profile. testdata/go-answers holds the Go code's answers for exactly these cases: a changed case has none.",
+ "settings": [
+  {
+   "server_bin": "llama-server-rpc",
+   "models_dir": "/models",
+   "local_device": "CUDA0",
+   "cache_ram_mib": 2048,
+   "ctx_checkpoints": 32,
+   "checkpoint_near_min_step": 2048,
+   "ctx_checkpoints_device": 2,
+   "host_device_first": false,
+   "host_no_mmap": false,
+   "node_host_cache_ram_mib": 0,
+   "worker_model_dir": false,
+   "count_host_memory": false,
+   "fill_reserve_kib_per_token": 0,
+   "fit_params_bin": "llama-fit-params",
+   "device_overhead_mib": 128,
+   "host_overhead_mib": 1024,
+   "margin_measured_mib": 0
+  },
+  {
+   "server_bin": "/opt/llama/bin/llama-server",
+   "models_dir": "/models",
+   "local_device": "Vulkan0",
+   "cache_ram_mib": 3048,
+   "ctx_checkpoints": 35,
+   "checkpoint_near_min_step": 0,
+   "ctx_checkpoints_device": 0,
+   "host_device_first": true,
+   "host_no_mmap": true,
+   "node_host_cache_ram_mib": 256,
+   "worker_model_dir": true,
+   "count_host_memory": false,
+   "fill_reserve_kib_per_token": 0,
+   "fit_params_bin": "/opt/llama/bin/llama-fit-params",
+   "device_overhead_mib": 128,
+   "host_overhead_mib": 1024,
+   "margin_measured_mib": 0
+  },
+  {
+   "server_bin": "/opt/llama/llama-server",
+   "models_dir": "/models",
+   "local_device": "Vulkan0",
+   "cache_ram_mib": 1024,
+   "ctx_checkpoints": 4,
+   "checkpoint_near_min_step": 48,
+   "ctx_checkpoints_device": 1,
+   "host_device_first": false,
+   "host_no_mmap": true,
+   "node_host_cache_ram_mib": 128,
+   "worker_model_dir": true,
+   "count_host_memory": false,
+   "fill_reserve_kib_per_token": 0,
+   "fit_params_bin": "/opt/llama/llama-fit-params",
+   "device_overhead_mib": 128,
+   "host_overhead_mib": 1024,
+   "margin_measured_mib": 0
+  },
+  {
+   "server_bin": "/opt/llama/bin/llama-server",
+   "models_dir": "/models",
+   "local_device": "Vulkan0",
+   "cache_ram_mib": 2024,
+   "ctx_checkpoints": 7,
+   "checkpoint_near_min_step": 0,
+   "ctx_checkpoints_device": 0,
+   "host_device_first": true,
+   "host_no_mmap": false,
+   "node_host_cache_ram_mib": 384,
+   "worker_model_dir": false,
+   "count_host_memory": false,
+   "fill_reserve_kib_per_token": 0,
+   "fit_params_bin": "/opt/llama/bin/llama-fit-params",
+   "device_overhead_mib": 128,
+   "host_overhead_mib": 1024,
+   "margin_measured_mib": 0
+  }
+ ],
+ "profiles": [
+  {
+   "input": "golden-fixture",
+   "name": "auto-host-node",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "ctx-above-trained",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 262144,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-checkpoint-cost",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--checkpoint-near-min-step",
+     "32",
+     "--ctx-checkpoints-device",
+     "2"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-draft-model",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "-md",
+     "draft.gguf",
+     "--draft-max",
+     "8"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-fit-flag",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--fit-target",
+     "512"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-host-mem",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--cache-ram",
+     "512",
+     "--ctx-checkpoints",
+     "8",
+     "--top-p",
+     "0.9"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-host-mem-eq",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--cache-ram=0",
+     "--ctx_checkpoints",
+     "3"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-host-mem-short",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "-cram",
+     "0",
+     "-ctxcp",
+     "2"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-host-mem-swa",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--swa-checkpoints",
+     "4"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-mmproj",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--mmproj",
+     "mmproj.gguf"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-no-mmap",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--no-mmap",
+     "--mlock"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "extra-plain",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--temp",
+     "0.7",
+     "--top-k",
+     "40",
+     "--jinja",
+     "--metrics",
+     "--chat-template-file",
+     "/t/template.jinja",
+     "--reasoning-format",
+     "none",
+     "-a",
+     "alias-x"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "f16-fa-off",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 2048,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "forced-2-split",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [
+     3,
+     1
+    ],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "forced-3",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "forced-3-host-node",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "forced-host-device-first",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": true
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "gemma-3-12b",
+   "profile": {
+    "model": "gemma-3-12b-it-Q4_K_M.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "gemma-3-12b:32k",
+   "profile": {
+    "model": "gemma-3-12b-it-Q4_K_M.gguf",
+    "ctx": 32768,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "host-device-first",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": true
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "host-server",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "kind-llama-explicit",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "max-nodes-2",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "people-fields",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "q4-parallel",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 4,
+    "kv_quant": "q4_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "qwen3-4b",
+   "profile": {
+    "model": "Qwen3-4B-Q4_K_M.gguf",
+    "ctx": 16384,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "subdir-model",
+   "profile": {
+    "model": "family/sub/model-Q8_0.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "golden-fixture",
+   "name": "timeouts",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 1,
+    "configured": 0
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "big-ctx",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 131072,
+    "parallel": 1,
+    "kv_quant": "q4_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "draft-model-hf",
+   "profile": {
+    "model": "target.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "-hfd",
+     "example-org/draft-GGUF",
+     "--spec-draft-n-max",
+     "4"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "draft-model-single-node",
+   "profile": {
+    "model": "target.gguf",
+    "ctx": 32768,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "-md",
+     "draft.gguf",
+     "-ngld",
+     "99",
+     "-cd",
+     "8192",
+     "-devd",
+     "CUDA0",
+     "-ctkd",
+     "q8_0",
+     "-ctvd",
+     "q8_0",
+     "--spec-draft-n-max",
+     "16",
+     "--spec-draft-n-min",
+     "1"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "draft-model-split-3",
+   "profile": {
+    "model": "target.gguf",
+    "ctx": 32768,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--spec-draft-model",
+     "draft.gguf",
+     "--spec-draft-ngl",
+     "999",
+     "--spec-draft-device",
+     "RPC0",
+     "--spec-draft-n-max",
+     "8"
+    ],
+    "tensor_split": [
+     2,
+     1,
+     1
+    ],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-ckpt-cost-one",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--checkpoint-near-min-step",
+     "16"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-cram-negative",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--cache-ram",
+     "-1",
+     "--top-k",
+     "5"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-cram-plus",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--cache-ram",
+     "+64",
+     "--min-p",
+     "0.05"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-ctxcp-underscore",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--swa_checkpoints",
+     "6",
+     "--ctx-checkpoints-device",
+     "3"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-fit-ctx",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "-fitc",
+     "4096"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-lora",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--lora",
+     "adapter.gguf"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-managed-dup",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--ctx-checkpoints",
+     "8",
+     "--cache-ram",
+     "64",
+     "-t",
+     "4",
+     "--ctx-checkpoints",
+     "9",
+     "--checkpoint-near-min-step",
+     "16",
+     "--checkpoint-near-min-step",
+     "32"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-mixed",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 8192,
+    "parallel": 2,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "-ub",
+     "1024",
+     "-b",
+     "2048",
+     "--no-mmap",
+     "-ctxcp",
+     "0",
+     "--jinja"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-override-kv",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--override-kv",
+     "qwen3.context_length=int:65536"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-server-only",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--alias",
+     "x",
+     "--metrics",
+     "--slots",
+     "--timeout",
+     "600",
+     "--log-file",
+     "/tmp/l",
+     "--threads",
+     "6"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "extra-spaces",
+   "profile": {
+    "model": "m.gguf",
+    "ctx": 4096,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [
+     "--chat-template-kwargs",
+     "{\"enable_thinking\": false}",
+     "--temp",
+     "0.6"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "f16-explicit",
+   "profile": {
+    "model": "f16.gguf",
+    "ctx": 2048,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "host-node",
+   "profile": {
+    "model": "big.gguf",
+    "ctx": 65536,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-auto",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 131072,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--chat-template-kwargs",
+     "{\"enable_thinking\":false}",
+     "--spec-type",
+     "ngram-mod,draft-mtp",
+     "--spec-draft-n-max",
+     "1",
+     "-ctkd",
+     "q8_0",
+     "-ctvd",
+     "q8_0",
+     "--spec-ngram-mod-n-max",
+     "16",
+     "--spec-ngram-mod-n-min",
+     "8"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-host-memory",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 65536,
+    "parallel": 1,
+    "kv_quant": "q4_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--spec-type",
+     "draft-mtp",
+     "-ctxcp",
+     "8",
+     "--spec-draft-n-max",
+     "2",
+     "--cache-ram",
+     "0",
+     "-ctkd",
+     "q8_0",
+     "--checkpoint-near-min-step",
+     "16",
+     "-ctvd",
+     "q8_0"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-scheduler-host",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 262144,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--chat-template-kwargs",
+     "{\"enable_thinking\":false}",
+     "--spec-type",
+     "ngram-mod,draft-mtp",
+     "--spec-draft-n-max",
+     "1",
+     "-ctkd",
+     "q8_0",
+     "-ctvd",
+     "q8_0",
+     "--spec-ngram-mod-n-max",
+     "16",
+     "--spec-ngram-mod-n-min",
+     "8"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-single-node",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 65536,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--chat-template-kwargs",
+     "{\"enable_thinking\":false}",
+     "--spec-type",
+     "ngram-mod,draft-mtp",
+     "--spec-draft-n-max",
+     "1",
+     "-ctkd",
+     "q8_0",
+     "-ctvd",
+     "q8_0",
+     "--spec-ngram-mod-n-max",
+     "16",
+     "--spec-ngram-mod-n-min",
+     "8"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-split-3",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 98304,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--chat-template-kwargs",
+     "{\"enable_thinking\":false}",
+     "--spec-type",
+     "ngram-mod,draft-mtp",
+     "--spec-draft-n-max",
+     "1",
+     "-ctkd",
+     "q8_0",
+     "-ctvd",
+     "q8_0",
+     "--spec-ngram-mod-n-max",
+     "16",
+     "--spec-ngram-mod-n-min",
+     "8"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-thinking",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 131072,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--chat-template-kwargs",
+     "{\"reasoning_effort\":\"high\"}",
+     "--spec-type",
+     "draft-mtp",
+     "--spec-draft-n-max",
+     "1",
+     "-ctkd",
+     "q8_0",
+     "-ctvd",
+     "q8_0"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "mtp-underscores",
+   "profile": {
+    "model": "mtp-model-00001-of-00002.gguf",
+    "ctx": 32768,
+    "parallel": 1,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--spec_type",
+     "draft-mtp",
+     "--spec_draft_n_max",
+     "3",
+     "--cache_type_k_draft",
+     "q8_0",
+     "--cache_type_v_draft",
+     "q8_0"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "parallel-3",
+   "profile": {
+    "model": "dir/p3.gguf",
+    "ctx": 4096,
+    "parallel": 3,
+    "kv_quant": "q8_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "plain",
+   "profile": {
+    "model": "plain.gguf",
+    "ctx": 8192,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "q4-parallel-2",
+   "profile": {
+    "model": "q4.gguf",
+    "ctx": 2048,
+    "parallel": 2,
+    "kv_quant": "q4_0",
+    "flash_attn": true,
+    "extra_args": [],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "split-2-host-first",
+   "profile": {
+    "model": "big.gguf",
+    "ctx": 16384,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [
+     1,
+     1
+    ],
+    "host_device_first": true
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "split-3-explicit",
+   "profile": {
+    "model": "big.gguf",
+    "ctx": 32768,
+    "parallel": 1,
+    "kv_quant": "f16",
+    "flash_attn": false,
+    "extra_args": [],
+    "tensor_split": [
+     5,
+     3,
+     2
+    ],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  },
+  {
+   "input": "llama-fixture",
+   "name": "twin-single-node",
+   "profile": {
+    "model": "twin.gguf",
+    "ctx": 65536,
+    "parallel": 1,
+    "kv_quant": "q4_0",
+    "flash_attn": true,
+    "extra_args": [
+     "--no-op-offload",
+     "-ncmoe",
+     "18",
+     "-t",
+     "6",
+     "--ctx-checkpoints-device",
+     "0"
+    ],
+    "tensor_split": [],
+    "host_device_first": false
+   },
+   "settings": {
+    "alt": 3,
+    "configured": 2
+   }
+  }
+ ]
+}

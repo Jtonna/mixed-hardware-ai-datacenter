@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,9 +19,14 @@ import (
 //     profiles: one with many fields, one with its kind written, and two with
 //     placement fields.
 //  2. This build, as it ships (no test tags), starts on that database, does
-//     not run them, and writes two revisions of its own.
-//  3. The older scheduler starts again: each profile has every field it had,
-//     and loads.
+//     not run them, and writes revisions of its own, one of them a restore
+//     from the trash that finds the alias of a stored profile taken.
+//  3. The older scheduler starts again: each profile has every field it had.
+//     A setting this build no longer has went with the first revision it
+//     wrote, so the older scheduler runs on its default for it: here the path
+//     of its sizing tool. A configuration rollback on the older scheduler, to
+//     its own last revision, brings it back (docs/runbook.md, section F),
+//     and after a restart every profile loads.
 //
 // An older scheduler that no longer runs such profiles itself proves nothing:
 // the test fails and says which one to give.
@@ -45,7 +52,8 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	o := options{topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n", profiles: `  kept:
+	// the older scheduler sizes these profiles with a tool of its engine
+	o := options{defaults: "  fit_params_bin: \"${FAKELLAMA}\"\n", topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n", profiles: `  kept:
     model: kept.gguf
     ctx: 2048
     parallel: 2
@@ -79,6 +87,11 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
     max_nodes: 2
     host: server
     host_device_first: true
+  trashed:
+    model: trashed.gguf
+    ctx: 2048
+    needs_mib: 500
+    aliases: [trashed-too]
 `}
 	ids := []string{"kept", "written", "placed", "hosted"}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
@@ -93,7 +106,9 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if status, body := c.chat("kept", false); status != 200 {
 		t.Fatalf("the older scheduler did not serve kept: %d %s", status, body)
 	}
-	before := c.jsonGet("/api/config/export")["profiles"].(map[string]any)
+	tool := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]
+	was := c.jsonGet("/api/config/export")
+	before := was["profiles"].(map[string]any)
 	stopCluster(t, c)
 
 	c = start(shipped, true)
@@ -108,13 +123,28 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if status, body := c.post("/api/config/profiles", `{"id":"added","kind":"command","cmd":"/bin/true --port ${PORT}","needs_mib":100}`); status != 201 {
 		t.Fatalf("a new profile: %d %s", status, body)
 	}
+	// a restore from the trash while a script has the alias of the file's
+	// profile: the row it leaves must be one the older scheduler starts on too
+	status, body := c.post("/api/models/delete/trashed.gguf", `{"comment":"x"}`)
+	var item struct {
+		TrashID string `json:"trash_id"`
+	}
+	if err := json.Unmarshal([]byte(body), &item); status != 200 || err != nil {
+		t.Fatalf("delete trashed.gguf: %d %s", status, body)
+	}
+	if status, body := c.post("/api/config/profiles", scriptProfile("taker", "trashed-too")); status != 201 {
+		t.Fatalf("a script with the alias: %d %s", status, body)
+	}
+	if status, body := c.post("/api/models/trash/"+item.TrashID+"/restore", `{"comment":"x","rename_taken":true}`); status != 200 || !strings.Contains(body, `"id":"trashed"`) {
+		t.Fatalf("restore: %d %s", status, body)
+	}
 	revision := c.jsonGet("/api/config/export")["revision"]
 	stopCluster(t, c)
 
 	c = start(older, true)
 	now := c.jsonGet("/api/config/export")
 	profiles := now["profiles"].(map[string]any)
-	if now["revision"] != revision || profiles["added"] == nil {
+	if now["revision"] != revision || profiles["added"] == nil || profiles["taker"] == nil || profiles["trashed"] != nil {
 		t.Fatalf("the older scheduler runs revision %v, this build wrote %v", now["revision"], revision)
 	}
 	for _, id := range ids {
@@ -122,7 +152,27 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 			t.Fatalf("%s after this build: %v\nbefore: %v", id, profiles[id], before[id])
 		}
 	}
-	for name, id := range map[string]string{"kept-too": "kept", "written": "written", "placed": "placed", "hosted": "hosted"} {
+	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; tool == nil || v == tool {
+		t.Fatalf("fit_params_bin was %v and is %v after this build's revision: this build should have dropped it", tool, v)
+	}
+	// this build's own revision loads there once the setting is back
+	if status, body, _ := c.do("PATCH", "/api/config/settings", fmt.Sprintf(`{"fit_params_bin":%q}`, tool)); status != 200 {
+		t.Fatalf("the older scheduler does not take fit_params_bin: %d %s", status, body)
+	}
+	stopCluster(t, c)
+	c = start(older, true)
+	if status, body := c.chat("written", false); status != 200 {
+		t.Fatalf("the older scheduler does not load a profile of this build's revision: %d %s", status, body)
+	}
+	if status, body := c.post(fmt.Sprintf("/api/config/revisions/%v/rollback", was["revision"]), `{}`); status != 200 {
+		t.Fatalf("the older scheduler does not go back to its own revision %v: %d %s", was["revision"], status, body)
+	}
+	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; v != tool {
+		t.Fatalf("fit_params_bin was %v and is %v after the rollback", tool, v)
+	}
+	stopCluster(t, c)
+	c = start(older, true)
+	for name, id := range map[string]string{"kept-too": "kept", "written": "written", "placed": "placed", "hosted": "hosted", "trashed-too": "trashed"} {
 		if status, body := c.chat(name, false); status != 200 {
 			t.Fatalf("the older scheduler does not load %s again: %d %s", id, status, body)
 		}

@@ -108,7 +108,7 @@ messages delivered after the draw), `page` and `notOnPage` (texts anywhere on th
 dialogs included), `links` (`{text, path}`).
 
 Words of the new shell: a zone is one node; Off = excluded, "Not accepting"
-= paused, Set aside = quarantined, Hosting = llama-server of a loaded or
+= paused, Set aside = quarantined, Hosting = the server of a loaded or
 loading model runs there (the scheduler's own machine for `host: server`, a
 zone for `host: node`; `hostingOf` in `next/core/ui.js`, the `hosting`
 zone fact on the server). A zone that hosts reads Hosting with the models,
@@ -344,7 +344,6 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Node chip | `nodeChip(name)`, `nodeChips(names)` | `span.node` (mono, on `--fill`). Every node name in prose or a table is a chip. |
 | Button | `button(label, onclick, kind)` | `button.btn` + `pri` (one per screen: the main action), `dng` (outline coral), `dng solid` (confirm of a dangerous action), `sm`, `lg`, `ghost`, `icon`. |
 | Stat row | `h('div.stats', stat(label, value, unit, {title, small}))` | `div.stat > span + b (> small)`. Label above, 20 px figure, unit small and muted. |
-| Memory bar | `memoryRow(name, {model_mib, kv_mib, compute_mib, total_mib}, budgetMiB, extra)` | `div.nr`: node name, segmented `.bar` (`m` model, `k` KV cache, `c` compute, `o` other), "used / usable GiB", the split. One row per node. Show the legend once per screen: `legend([['m','Model'],['k','KV cache'],['c','Compute']])`. |
 | Node memory | `memBar({model, other, total, limit}, ariaLabel)` | `div.membar > div.track > span.m + span.o` and one `i.lim`. One node's whole memory on one track: solid segments for models and other use, the rest of the track is free, and a single marker line where a new model must stop (free minus headroom). No outlined boxes; the marker is left out when it would sit at the end. |
 | Facts (aligned) | `facts([[label, node, title]])` | `dl.facts`: small aligned label / value pairs with mono values (a card footer: address, priority, worker). |
 | Copy | `copyButton(text, what)` | `button.copy`: next to a long identifier that is shown shortened (`shortId(s, 12)`, the full value in the `title`). |
@@ -427,10 +426,9 @@ For the Configure group. The exact shapes are in `internal/api/config.go`; the d
   `tier`. Sections of the settings scope: `timing`, `capacity`, `runtime`,
   `safety`, `workers`, `retention`, `api`, `bench`. Render forms from this with
   `schemaForm`; do not hard-code a field list.
-  Profile fields: `kind`, `model`, `ctx`, `parallel`, `kv_quant`, `flash_attn`,
-  `needs_mib`, `allow_tiers`, `force_nodes`, `tensor_split`, `extra_args`,
+  Profile fields: `kind`, `engine`, `script`, `options`, `engines`, `needs_mib`,
   `cmd`, `check_endpoint`, `aliases`, `ttl`, `load_timeout`, `stall_timeout`,
-  `load_stall_timeout`. Tier fields: `match.hostname`, `match.role`,
+  `generated`, `stage`, `description`, `display_name`. Tier fields: `match.hostname`, `match.role`,
   `match.source`, `match.local`, `priority`, `headroom_mib`, `shared_memory`,
   `link_mb_s`, `settle`.
 - Section reads are wrapped: `GET /api/config/{profiles|tiers|settings|exclude-nodes|node-overrides|recovery|fleet}`
@@ -473,10 +471,10 @@ model file (`internal/api/models.go`). An entry: `key`
 (the file name, or `command:<profile id>`), `kind`, `file`, `exists`,
 `size_bytes`, `name`, `publisher`, `family`, `parameters`, `quant`,
 `context_length`, `meta_source`, `state` (`ready`, `loading`, `not_loaded`),
-`profiles[]` (`id, ctx, parallel, placement, force_nodes, tensor_split,
+`profiles[]` (`id, placement,
 needs_mib, needs_basis, needs_measured, aliases, generated, plan`),
 `profile_count`, `generated_count`, `startable_count`, `instances[]`,
-`measured[]` (`nodes, memory_mib, profile, ctx, at, source`), `fit`
+`measured[]` (`nodes, memory_mib, profile, at, source`), `fit`
 (`need_mib, basis, min_nodes, ran_on_nodes, node_budget_mib,
 cluster_budget_mib`), `loads` (`count, ready, failed, cancelled, unloads,
 refusals, last, by_nodes[]`), `last_loaded`, `last_active`,
@@ -626,9 +624,8 @@ before drawing a field.
   is the benchmarks left in the active run.
   For a concurrent step `current.profile` is the members joined with " + " and
   `detail.members` lists them. `detail` during a load phase is `{text, load}`
-  where `load` is the scheduler's load object (the one the Models screen draws:
-  `progress`, `eta_s`, `stalled_s`, `workers: [{addr, bytes_total, bytes_sent,
-  state}]`; map `addr` to a node with `nodeByAddr`); during a conversation it is
+  where `load` is the scheduler's load object (`session_id`, `started_at`,
+  `elapsed_s`: how far a load is, is not known); during a conversation it is
   `{text, turn, turns, tokens, max_tokens}`.
   The store keeps it as `state.bench.run` (null when no run is active);
   subscribe with `on('bench', fn)`.

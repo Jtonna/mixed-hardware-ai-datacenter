@@ -25,10 +25,7 @@ func oracleFits(req Request, set []oracleNode) bool {
 	for _, n := range set {
 		b = append(b, n.c.BudgetMiB)
 	}
-	if req.Need.Measured {
-		return estimate.FitsMeasured(b, req.Need.MiB)
-	}
-	return estimate.FitsEstimated(b, req.Need.MiB, req.DeviceOverheadMiB)
+	return estimate.FitsMeasured(b, req.NeedMiB)
 }
 
 // oracleKey flattens the documented total order into a comparable slice.
@@ -177,15 +174,11 @@ func genRandom(r *rand.Rand, withEvictables bool) genCase {
 		}
 		nodes = append(nodes, Candidate{ID: core.NodeID(fmt.Sprintf("n%02d", i)), Priority: 1 + r.Intn(3), BudgetMiB: b, Local: i == 0})
 	}
-	req := Request{MaxPool: 1 + r.Intn(5), DeviceOverheadMiB: 600}
+	req := Request{MaxPool: 1 + r.Intn(5)}
 	if r.Intn(2) == 0 {
 		req.MinShareMiB = 1024
 	}
-	if r.Intn(2) == 0 {
-		req.Need = Measured(r.Intn(40000))
-	} else {
-		req.Need = Estimated(r.Intn(30000))
-	}
+	req.NeedMiB = r.Intn(40000)
 	if r.Intn(3) == 0 {
 		for p := 1; p <= 3; p++ {
 			if r.Intn(2) == 0 {

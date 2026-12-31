@@ -65,7 +65,7 @@ func TestEvictHeldWords_StateNotReady(t *testing.T) {
 // whyNotEvictable says "" exactly for an instance evictables offers.
 func TestEvictHeldWords_AgreesWithEvictables(t *testing.T) {
 	offered := func(h *harness, clock time.Duration) bool {
-		return slices.ContainsFunc(h.c.evictables(h.c.cfg.Profiles["m"], clock), func(e placer.Evictable) bool { return e.Instance == "busy" })
+		return slices.ContainsFunc(h.c.evictables(h.c.cfg.Profiles["m"], clock, false), func(e placer.Evictable) bool { return e.Instance == "busy" })
 	}
 	check := func(name string, h *harness, clock time.Duration) {
 		t.Helper()

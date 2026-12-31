@@ -401,7 +401,7 @@ const brief = r => ({ id: r.id, suite_id: r.suite_id, suite_name: r.suite_name, 
 const GEMMA = { profile: 'gemma-4-12b:64k', profile_name: 'gemma-4-12b:64k', machines: ['ps5-01'], state: 'ready', in_flight: 0, idle_s: 180, by: 'chat-ui' };
 function rcLoad(n, fits) {
   const ms = CONSOLES.slice(0, n).map((name, i) => ({ id: mac2(i + 1), name, takes_mib: Math.round(3400 / n) }));
-  return { profile: rcProfile(n), profile_name: rcShown(n), model: QWEN, model_name: 'Qwen 3.5 4B', steps: 1, machines: ms, need_mib: 3400, need_known: true,
+  return { profile: rcProfile(n), profile_name: rcShown(n), steps: 1, machines: ms, need_mib: 3400, need_known: true,
     action: fits ? 'start' : 'queue', reason: fits ? '' : 'gemma-4-12b:64k is loaded on ps5-01', fits: fits ? 'fits' : 'waits' };
 }
 // Run again (again_of): a definition changed since that run is a warning, not a refusal
@@ -479,9 +479,9 @@ export const benchRunId = runId;
 // ---------- --bench editors: the benchmark and group editors (board bench-editors) ----------
 
 const SCHEMA = JSON.parse(readFileSync(new URL('./bench-schema.json', import.meta.url), 'utf8'));
-const ED_PROFILES = [1, 2, 3, 4, 5].map(n => ({ id: rcProfile(n), kind: 'script', shown_name: rcShown(n), model: QWEN, model_name: 'Qwen 3.5 4B', ctx: 16384, ctx_real: 16384,
-  stage: n === 1 ? 'production' : 'test', force_nodes: n === 1 ? [] : CONSOLES.slice(0, n), aliases: [] }))
-  .concat([{ id: 'test-s1-qwen4b-host', shown_name: 'TEST - s1-qwen4b-host', model: QWEN, model_name: 'Qwen 3.5 4B', ctx: 16384, ctx_real: 16384, stage: 'test', force_nodes: ['scheduler'], aliases: [] }]);
+const ED_PROFILES = [1, 2, 3, 4, 5].map(n => ({ id: rcProfile(n), kind: 'script', shown_name: rcShown(n), model: '',
+  stage: n === 1 ? 'production' : 'test', aliases: [] }))
+  .concat([{ id: 'test-s1-qwen4b-host', shown_name: 'TEST - s1-qwen4b-host', model: '', stage: 'test', aliases: [] }]);
 export const edProfiles = () => clone(ED_PROFILES);
 const TASK_SETS = [{ id: 'coding-basics', version: 2, sha256: 'a'.repeat(64), title: 'Coding basics', tasks: 12, created_at: 1795000000000, results: 4 }];
 
@@ -524,7 +524,7 @@ export function edPlan(model) {
   if (!e) return null;
   if (e.id === 'test-s1-qwen4b-host') return { status: 200, body: { model, ctx: 16384, action: 'start', placement: [{ id: 'scheduler', local: true, role: 'host', share: 1 }], victims: [],
     reason: '', excluded_by: 'scheduler', need_mib: 3400, fit_need_mib: 3400, measured: true, need_basis: 'measured, needs_mib', memory: null } };
-  const n = e.force_nodes.length || 1;
+  const n = ED_PROFILES.indexOf(e) + 1;
   const names = CONSOLES.slice(0, n);
   const take = Math.round(3400 / n);
   return { status: 200, body: { model, ctx: 16384, action: 'start', reason: '', excluded_by: '', need_mib: 3400, fit_need_mib: 3400, measured: true, need_basis: 'measured, needs_mib',

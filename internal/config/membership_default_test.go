@@ -6,7 +6,7 @@ import "testing"
 // registrations). fleet stays a stored, documented legacy value: a stored
 // fleet still reads fleet, a stored agents is unchanged.
 func TestMembershipDefaultIsAgents(t *testing.T) {
-	opts := Options{FileExists: func(string) bool { return true }}
+	opts := Options{}
 	yaml := func(t *testing.T, y string) string {
 		t.Helper()
 		c, err := ParseWithOptions([]byte(y), opts)
@@ -17,7 +17,7 @@ func TestMembershipDefaultIsAgents(t *testing.T) {
 	}
 	doc := func(t *testing.T, j string) string {
 		t.Helper()
-		d, err := ParseDocument([]byte(j))
+		d, _, err := ParseDocument([]byte(j))
 		if err != nil {
 			t.Fatal(err)
 		}

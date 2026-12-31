@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -14,12 +13,10 @@ import (
 )
 
 // Agents membership (agent contract). The pool comes from potluck-agent
-// registrations; a load first starts one worker launch on each remote node
-// (POST /launch, role worker) and only then starts the host child, which
-// connects to the workers. The worker launches replace the pre-flight: no
-// --list-devices probe is run, so nothing holds a worker's single client slot
-// before the child connects. The launches are stopped after the instance has
-// gone (its child exited, or none ran).
+// registrations; a load first starts one launch on the node of each role that
+// does not serve and only then the serving role, which connects to them. The
+// launches are stopped after the instance has gone (its child exited, or none
+// ran).
 //
 // The agent side is behind WorkerLauncher (internal/pool implements it); the
 // core only says what to launch and stop and takes the outcomes as events.
@@ -34,9 +31,6 @@ type WorkerTarget struct {
 	// ExpectMiB is the launch's expect_mib (CR-9): the node's share of the
 	// profile's need. 0 sends none.
 	ExpectMiB int64
-	// Probe sends the launch as a probe (agent contract 6.16): on the probe
-	// port, taken while the node runs another launch (projpass.go).
-	Probe bool
 	// Generic, set, sends the launch as a generic launch (role engine,
 	// agent contract 6.17) of a script plan's role that does not serve
 	// (script.go), not as a worker; Role is the plan's role name. Addr and
@@ -56,7 +50,7 @@ type WorkerLaunchSpec struct {
 	IID     uint64
 	Profile string
 	// InstanceKey is the instance's trace key (trace.go); the pool stamps
-	// it on the launch's log lines. "" for a projection pass.
+	// it on the launch's log lines. "" for a helper job.
 	InstanceKey string
 	Label       string // the model file, for the agent's logs and status
 	Workers     []WorkerTarget
@@ -187,10 +181,6 @@ const pausedRefusalHold = 3 * time.Second
 // and its kill grace; the request stays queued and is planned again.
 const devicesReadHold = 5 * time.Second
 
-// needRaise is how much a watchdog or OOM kill of a worker raises the
-// profile's learned need: a tenth, at least this many MiB.
-const needRaiseMinMiB = 256
-
 type (
 	effLaunchWorkers struct{ spec WorkerLaunchSpec }
 	effStopWorkers   struct {
@@ -249,79 +239,6 @@ func (c *schedCore) agentHeld(id core.NodeID) bool {
 	return ns != nil && c.now.Before(ns.agentHold)
 }
 
-// launchWorkers starts the worker launches of a new instance.
-func (c *schedCore) launchWorkers(in *inst) {
-	c.checkGated(in)
-	in.phase = phWorkers
-	in.workers = true
-	spec := WorkerLaunchSpec{IID: in.iid, Profile: in.prof.Name, InstanceKey: in.key, Label: path.Base(in.prof.Model)}
-	expect := c.launchExpect(in) // tight.go
-	for i, pn := range in.placement.Nodes {
-		if pn.Local {
-			continue
-		}
-		n, _ := c.node(pn.ID)
-		host := pn.ID == in.placement.Host // hostnode.go: the host launch, not a worker
-		// The node's own watchdog floor when its agent reports one (CR-9).
-		floor := int64(c.cfg.Defaults.WatchdogFloorMiB)
-		if n.WatchdogFloorMiB > 0 {
-			floor = int64(n.WatchdogFloorMiB)
-		}
-		// A node whose device shares system memory must have the watchdog
-		// floor plus this load's share of it available: the share it is
-		// expected to take (expect_mib, which carries host_overhead_mib on
-		// the host node). Any other node is asked for the floor only (the
-		// weights go to its own VRAM). Never the node's whole budget: a
-		// forced placement's budget is everything free less headroom, so
-		// floor + budget asks for more than the node has once the floor
-		// exceeds the headroom (always so on a host node, with its
-		// overhead), and the agent refuses a load that fits (release 0.1.9
-		// canary). Only when the share is unknown is the budget used.
-		min := floor
-		if n.SharedMemory {
-			switch {
-			case expect != nil && expect[i] > 0:
-				min += int64(expect[i])
-			default:
-				min += int64(pn.BudgetMiB) + int64(c.hostOverhead(in.prof, in.placement, pn.ID))
-			}
-		}
-		wt := WorkerTarget{Node: pn.ID, Addr: pn.Addr, MinMemAvailableMiB: min}
-		if expect != nil {
-			wt.ExpectMiB = int64(expect[i]) // CR-9: the agent refuses a launch that would not fit
-		}
-		if host {
-			in.hostTarget = wt
-			continue
-		}
-		spec.Workers = append(spec.Workers, wt)
-	}
-	c.log.Info("starting worker launches", "profile", in.prof.Name, "workers", len(spec.Workers))
-	c.effects = append(c.effects, effLaunchWorkers{spec: spec})
-}
-
-// EnvRPCFileLoad tells the host llama-server how its RPC workers get the
-// model: "required" makes every worker read the file itself and fails the
-// load when one cannot; "0" never asks the workers and sends the weights
-// over the worker connection.
-const EnvRPCFileLoad = "LLAMA_RPC_FILE_LOAD"
-
-// rpcFileLoadEnv is the host child's LLAMA_RPC_FILE_LOAD for a load with
-// agent workers: the workers were launched with or without model_dir by the
-// same setting (worker_model_dir), so the host must be told the same thing
-// and not inherit whatever the scheduler's own environment holds. A load
-// without agent workers is left as inherited. (Profiles carry no environment
-// of their own, so there is nothing that could override it.)
-func (c *schedCore) rpcFileLoadEnv(in *inst) []string {
-	if !in.workers || in.prof.Kind == core.KindCommand {
-		return nil
-	}
-	if c.cfg.Defaults.WorkerModelDir {
-		return []string{EnvRPCFileLoad + "=required"}
-	}
-	return []string{EnvRPCFileLoad + "=0"}
-}
-
 // stopWorkers asks for the instance's worker launches to stop. removeInst
 // calls it, so the child has exited (or never ran) by then.
 func (c *schedCore) stopWorkers(in *inst) {
@@ -339,31 +256,20 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		return // stopped meanwhile; removeInst already asked for the stop
 	}
 	in.launchIDs = res.LaunchIDs
-	if res.Reason == "" && in.script != nil {
-		c.scriptRolesReady(in, res) // script.go: the serving role starts with their addresses
-		return
-	}
 	if res.Reason == "" {
-		// Settled as built by CR-5 (agent contract 11.1). The question was: the contract does not say whether the
-		// pre-flight's forced-fit check and fit at exact figures (design 7.5)
-		// still run. They need a probe of the workers, which agents mode does
-		// not do; the child starts on the placement as made. CR-9 restores
-		// the forced fit check before the launches are sent, from the agents'
-		// own figures (forcedfit.go, agentForcedGate).
-		c.log.Info("worker launches ready", "profile", in.prof.Name, "launches", len(res.LaunchIDs))
-		c.launch(in)
+		c.scriptRolesReady(in, res) // script.go: the serving role starts with their addresses
 		return
 	}
 	name := c.nodeName(res.Node)
 	if res.Reason == agentproto.ReasonBusy && c.afterPass(res.Node) {
-		// projpass.go: the agent still stops the projection pass's launch
+		// helperpass.go: the agent still stops a helper job's launch
 		// there. Not the model's fault and not a failed load: the node takes
 		// no new load for a moment and the request is planned again, with no
 		// backoff (as a paused refusal).
-		c.log.Info("worker launch refused busy just after a projection pass on the node; planning again", "profile", in.prof.Name,
+		c.log.Info("worker launch refused busy just after a helper job on the node; planning again", "profile", in.prof.Name,
 			"node", res.Node, "message", res.Message, "hold", pausedRefusalHold)
 		c.ns(res.Node).agentHold = c.now.Add(pausedRefusalHold)
-		c.returnInst(in, "worker launch refused: the projection pass's launch is still stopping", nil)
+		c.returnInst(in, "worker launch refused: a helper job's launch is still stopping")
 		return
 	}
 	if res.Reason == agentproto.ReasonReadingDevices {
@@ -375,7 +281,7 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		c.log.Info("worker launch refused: the node's agent is reading its devices; planning again", "profile", in.prof.Name,
 			"node", res.Node, "message", res.Message, "hold", devicesReadHold)
 		c.ns(res.Node).agentHold = c.now.Add(devicesReadHold)
-		c.returnInst(in, "worker launch refused: the node is reading its devices", nil)
+		c.returnInst(in, "worker launch refused: the node is reading its devices")
 		return
 	}
 	data := map[string]any{"reason": res.Reason, "message": res.Message}
@@ -392,10 +298,10 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		// The request stays queued and is tried again after the hold, until
 		// the queue timeout ends it.
 		c.ns(res.Node).agentHold = c.now.Add(modelSourceHold)
-		c.returnInst(in, "worker model source unreachable", nil)
+		c.returnInst(in, "worker model source unreachable")
 	case ReasonAgentUnreachable:
 		c.quarantine(res.Node, setAsideErr(SetAsideAgentUnreachable, in.prof.Name, errors.New(res.Message)))
-		c.returnInst(in, "agent unreachable", nil)
+		c.returnInst(in, "agent unreachable")
 	case agentproto.ReasonPaused:
 		// Not a failed load: the node takes no new load for a moment and the
 		// request is planned again, with no backoff (the agent had not heard
@@ -403,13 +309,13 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 		c.log.Info("worker launch refused: the node's agent still believes it is paused; planning again", "profile", in.prof.Name,
 			"node", res.Node, "hold", pausedRefusalHold)
 		c.ns(res.Node).agentHold = c.now.Add(pausedRefusalHold)
-		c.returnInst(in, "worker launch refused: node paused", nil)
+		c.returnInst(in, "worker launch refused: node paused")
 	default:
 		// would_not_fit (CR-9) ends here too: a failed load with the agent's
 		// reason and message, no quarantine (the node did nothing wrong) and
 		// nothing learned (nothing was started, so nothing was measured).
 		if res.Exit != nil {
-			c.raiseNeedOnKill(in, res.Node, res.Exit)
+			c.noteScriptKill(in, res.Node, res.Exit) // measure.go
 		}
 		c.failLoad(in, fmt.Sprintf("worker launch on %s: %s: %s", name, res.Reason, res.Message), nil, false)
 	}
@@ -420,12 +326,6 @@ func (c *schedCore) workerReported(r WorkerReport) {
 	in := c.instByIID(r.IID)
 	if in == nil {
 		return
-	}
-	if r.Load != nil && r.Addr != "" {
-		if in.agentLoad == nil {
-			in.agentLoad = map[string]*agentproto.LoadProgress{}
-		}
-		in.agentLoad[r.Addr] = r.Load
 	}
 	if r.Exit == nil || in.state == stStopping {
 		return
@@ -444,7 +344,7 @@ func (c *schedCore) workerReported(r WorkerReport) {
 }
 
 // noteWorkerExit logs and records a worker launch that ended by itself
-// (workerExited), applies the memory-kill rule to the learned need and
+// (workerExited), notes a memory kill and
 // returns the failure text.
 func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	name := c.nodeName(r.Node)
@@ -461,7 +361,7 @@ func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	c.record(history.TWorkerExited, history.Error, in.prof.Name,
 		fmt.Sprintf("The %s of %s on %s exited (%s) while the instance was %s.", what, in.prof.Name, name, r.Exit.Reason, in.state),
 		[]string{name}, in.sessionID, map[string]any{"exit": r.Exit, "state": in.state.String(), "in_flight": in.inFlight})
-	c.raiseNeedOnKill(in, r.Node, r.Exit)
+	c.noteScriptKill(in, r.Node, r.Exit)
 	return msg
 }
 
@@ -519,43 +419,6 @@ func (s *Scheduler) workerExits(iid uint64, st instance.ExitStatus) []WorkerRepo
 		rs[i].IID = iid
 	}
 	return rs
-}
-
-// raiseNeedOnKill raises the profile's learned need after the agent's memory
-// watchdog or the kernel's OOM killer ended a worker (agent contract 6.7).
-//
-// Settled as built by CR-5 (agent contract 11.1). The question was: the contract says such an exit "raises the learned memory
-// need" without an amount; the need is raised by a tenth (at least 256 MiB)
-// and kept, as any learned need (stored across a restart, needs.go).
-func (c *schedCore) raiseNeedOnKill(in *inst, node core.NodeID, ex *agentproto.ExitInfo) {
-	if ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) {
-		return
-	}
-	if isScript(in.prof) {
-		// a script's needs are the script's: the kill is recorded in its
-		// measurement for the script to read, nothing is learned here
-		c.noteScriptKill(in, node, ex) // measure.go
-		return
-	}
-	info, err := c.needAt(in.prof, len(in.placement.Nodes))
-	if err != nil || info.Need.MiB <= 0 {
-		return
-	}
-	raised := info.Need.MiB + max(info.Need.MiB/10, needRaiseMinMiB)
-	l := &learnedNeed{TotalMiB: raised, key: needKeyOf(in.prof), profile: in.prof.Name, at: c.now, release: c.buildRelease, build: c.llamaBuild, cause: string(ex.Reason),
-		placement: in.nodeIDs(), devices: len(in.placement.Nodes), runHigh: raised}
-	if base, ok := c.needs_[in.prof.Name]; ok {
-		l.modelBytes = base.FileBytes
-	}
-	c.putLearned(l)
-	c.storeLearned(l)
-	c.log.Warn("learned need raised after a worker was killed for memory", "profile", in.prof.Name, "node", node,
-		"exit", ex.Reason, "from_mib", info.Need.MiB, "to_mib", raised)
-	c.record(history.TLearnedNeed, history.Warn, in.prof.Name,
-		fmt.Sprintf("The need of %s was raised from %d to %d MiB after its worker on %s was ended by %s.",
-			in.prof.Name, info.Need.MiB, raised, c.nodeName(node), ex.Reason),
-		[]string{c.nodeName(node)}, in.sessionID, map[string]any{"from_mib": info.Need.MiB, "to_mib": raised, "exit": ex.Reason})
-	c.keyLast(in)
 }
 
 // forceUnload is agent contract 7.2's force unload of a node: the instance on
@@ -616,17 +479,6 @@ func (s *Scheduler) execAgents(ef effect) bool {
 	if s.execHelpers(ef) { // probehelpers.go
 		return true
 	}
-	if ef, ok := ef.(effProject); ok {
-		// every llama load is projected first, in fleet membership too
-		// (its rpc-servers are up already: the pass launches nothing)
-		s.goBg("scheduler.project", func(ctx context.Context) {
-			res, unstopped, stopFrom, probeFailed, err := s.runProjectionAt(ctx, w, ef)
-			s.post(context.Background(), evProjected{job: ef.job, res: res, err: err, unstopped: unstopped, stopFrom: stopFrom, probeFailed: probeFailed})
-		}, func(p any) { // whether its launches ended is not known
-			s.post(context.Background(), evProjected{job: ef.job, err: internalErr(p), stopUnknown: true})
-		})
-		return true
-	}
 	if w == nil {
 		return false // fleet membership: no agent effects are made
 	}
@@ -667,8 +519,6 @@ func (c *schedCore) handleAgents(ev event) bool {
 		c.workersLaunched(e.iid, e.res)
 	case evWorkerReport:
 		c.workerReported(e.r)
-	case evProjected:
-		c.projected(e) // projpass.go
 	case evForceUnload:
 		r := c.forceUnload(e.node)
 		if e.reply != nil {
@@ -678,30 +528,4 @@ func (c *schedCore) handleAgents(ev event) bool {
 		return false
 	}
 	return true
-}
-
-// agentWorkerLoad puts each worker's own load figures, as its agent reports
-// them, in place of the sending-side byte counts.
-func (c *schedCore) agentWorkerLoad(in *inst, ws []LoadWorker) {
-	for i := range ws {
-		lp := in.agentLoad[ws[i].Addr]
-		if lp == nil {
-			continue
-		}
-		if lp.BytesTotal != nil && *lp.BytesTotal > 0 {
-			ws[i].BytesTotal = *lp.BytesTotal
-		}
-		if lp.BytesLoaded != nil {
-			b := *lp.BytesLoaded
-			ws[i].BytesSent = &b
-		}
-		switch lp.State {
-		case agentproto.LoadDone:
-			ws[i].State = WorkerDone
-		case agentproto.LoadReceiving:
-			ws[i].State = WorkerReceiving
-		default:
-			ws[i].State = WorkerWaiting
-		}
-	}
 }

@@ -19,8 +19,8 @@ import { registerView, href } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, pageHead, badge, button, dialog, toast, stat, empty, skeleton, memBar, facts, copyButton, more } from '../core/ui.js';
-import { num, mib, gib, gibNum, dur, ago, until, at, plural, toMs, now, shortId, dateTime, DASH } from '../core/format.js';
-import { viewNodes, nodeMemory, staleBanner } from '../core/status.js';
+import { num, mib, gib, gibNum, dur, ago, until, at, plural, now, shortId, dateTime, DASH } from '../core/format.js';
+import { viewNodes, staleBanner } from '../core/status.js';
 import { logsLink, nodeQuery } from '../core/logs.js';
 import { agentsMode, agentOf, notPlaceable, holdsSomething, pauseAction, sendNodeAction, NODE_ACTIONS } from '../core/nodeactions.js';
 import { poolText } from '../core/words.js';
@@ -184,22 +184,16 @@ export function tile(st, n, refresh) {
   const exBy = n.excluded_by || (agent && agent.excluded_by) || '';
   const npOther = np && np.code !== 'paused' && np.code !== 'excluded'; // a reason other than a pause or the exclusion
   const inst = n.holder ? (st.instances || []).find(i => i.profile === n.holder) : null;
-  const placed = inst ? (inst.nodes || []).find(p => p.id === n.id) : null;
-  const mem = placed ? nodeMemory(placed) : null;
   const q = (st.quarantines || []).find(x => x.node === n.id);
   const [label, kind] = stateOf(st, n, inst, agent);
   const usableNode = n.online && !excl && !np; // a paused or not placeable machine takes nothing now
-  // The figures come from two places (the fleet's total, a free figure that a
-  // pre-load check may have measured later), so they can disagree. Nothing
+  // The figures come from two places (the total, the free figure), so they can disagree. Nothing
   // negative is ever shown: "in use" is clamped at 0 and the note says why.
   const total = n.total_mib || 0;
   const freeRaw = Math.max(0, n.free_mib || 0);
   const free = Math.min(freeRaw, total);
   const disagree = total > 0 && freeRaw > total;
-  // what the model placed here is known to hold counts as used even when the free figure says otherwise
-  const model = mem ? Math.min(total, mem.total_mib) : 0;
-  const used = Math.max(0, total - free, model);
-  const other = Math.max(0, used - model);
+  const used = Math.max(0, total - free);
   const usable = Math.min(Math.max(0, n.live_budget_mib || 0), free);
   const headroom = Math.max(0, free - usable);
   // Where the figures come from, in the words of the membership; the scheduler's
@@ -257,12 +251,9 @@ export function tile(st, n, refresh) {
     const txt = { settling: 'Settling after an unload', fetching: 'Reading its free memory after an unload', 'fetch-failed': 'Its free memory could not be read after an unload' }[n.settling] || n.settling;
     note(n.settling === 'fetch-failed' ? 'a' : '', [txt, n.settle_until ? [', ', until(n.settle_until)] : '', '.']);
   }
-  const overridden = toMs(n.override_until) && toMs(n.override_until) > now();
   if (disagree) {
-    note('', [overridden ? 'The last pre-load check measured ' : reports, h('b', gib(freeRaw)), ' free, more than the ', gib(total),
-      ' it reports in total, so free is shown as the total', overridden ? ['; the measured figure is used ', until(n.override_until)] : '', '.']);
-  } else if (overridden) {
-    note('', ['The last pre-load check measured ', h('b', gib(n.override_free_mib)), ' free; that figure is used ', until(n.override_until), '.']);
+    note('', [reports, h('b', gib(freeRaw)), ' free, more than the ', gib(total),
+      ' it reports in total, so free is shown as the total.']);
   }
 
   // the page cache its agent reports (stats.memory.cached_bytes; an older agent sends none)
@@ -282,9 +273,9 @@ export function tile(st, n, refresh) {
     h('div.body',
       h('div.on-it', onIt),
       total ? h('div', { style: 'display:flex;flex-direction:column;gap:3px' },
-        memBar({ model, other, total, limit: usableNode && headroom > 0 ? used + usable : null },
+        memBar({ other: used, total, limit: usableNode && headroom > 0 ? used + usable : null },
           `${name}: ${gib(used)} in use of ${gib(total)}` + (usableNode ? `, ${gib(usable)} usable for a new model` : '')),
-        h('div.memline', h('span', h('b', gibNum(used)), ' GiB in use', model > 0 && other > 0 ? ` · ${gibNum(model)} by the model` : ''), h('span', gibNum(total), ' GiB total'))) : null,
+        h('div.memline', h('span', h('b', gibNum(used)), ' GiB in use'), h('span', gibNum(total), ' GiB total'))) : null,
       excl
         ? h('div.trio', stat('Free', gibNum(free), 'GiB', { small: true, title: mib(free) + asReported }),
           stat('Total', gibNum(total), 'GiB', { small: true, title: mib(total) }))
@@ -334,7 +325,7 @@ registerView({
       return [
         pageHead('Machine details', [h('b', num(online)), ' of ', h('b', num(pool.length)), ' online', bad ? [' · ', h('b.err-t', num(bad)), ' need a look'] : null,
           excluded ? [' · ', h('b', num(excluded)), ' excluded'] : null, paused ? [' · ', h('b', num(paused)), ' paused'] : null, ' · ', h('b', gib(usable)), ' usable now'],
-          h('div.legend', h('span', h('span.sw.m'), 'Model'), h('span', h('span.sw.o'), 'Other use'), h('span', h('span.sw.free'), 'Free'), h('span', h('span.sw.lim'), 'Limit for a new model'))),
+          h('div.legend', h('span', h('span.sw.o'), 'In use'), h('span', h('span.sw.free'), 'Free'), h('span', h('span.sw.lim'), 'Limit for a new model'))),
         staleBanner(),
         nodes.length ? h('div.ngrid', nodes.map(n => tile(st, n, refresh)))
           : h('section.card', agents

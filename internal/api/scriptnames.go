@@ -264,9 +264,6 @@ func (s *Server) scriptPlanned(ctx context.Context, status map[string]any) map[s
 	for _, i := range jlist(status["instances"]) {
 		im := jmap(i)
 		id := jstr(im["profile"])
-		if jstr(im["scope"]) != "" {
-			id = jstr(im["production"])
-		}
 		planned[id] = append(planned[id], jstrs(jmap(im["script"])["files"])...)
 	}
 	if queued, err := s.sched.QueuedFiles(ctx); err == nil {

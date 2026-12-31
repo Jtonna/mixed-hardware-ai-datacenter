@@ -45,7 +45,7 @@ const always = 1 << 30
 // Whatever happens after the load request was sent, twin test ends with
 // the twin neither loaded nor queued, or says so and what to do by hand.
 func TestModelTestLeavesNothing(t *testing.T) {
-	twinOf := func(f *fakeAPI) map[string]any { return f.insts["alpha--script"] }
+	twinOf := func(f *fakeAPI) map[string]any { return f.insts["alpha"] }
 	for _, c := range []struct {
 		name  string
 		setup func(f *fakeAPI)
@@ -63,7 +63,7 @@ func TestModelTestLeavesNothing(t *testing.T) {
 		{"the load answers an error but went through", func(f *fakeAPI) {
 			f.fault = func(call string) string {
 				if call == "POST /api/load" {
-					f.insts["alpha--script"], f.loads = f.instance("alpha--script", twinCmd), 1
+					f.insts["alpha"], f.loads = f.instance("alpha", serverCmd), 1
 					return "500"
 				}
 				return ""
@@ -76,7 +76,7 @@ func TestModelTestLeavesNothing(t *testing.T) {
 			f.loadAs = "starting"
 			f.fault = func(string) string {
 				if f.reads > 60 {
-					delete(f.insts, "alpha--script")
+					delete(f.insts, "alpha")
 				}
 				return ""
 			}
@@ -126,7 +126,7 @@ func TestModelTestLeavesNothing(t *testing.T) {
 			if gone := len(f.insts) == 0 && len(f.queue) == 0; gone == c.left {
 				t.Fatalf("loaded %v, queued %v: %s", f.insts, f.queue, errs)
 			}
-			if hand := strings.Contains(errs, `by hand: POST /api/unload {"model": "alpha--script"}`); hand != c.left {
+			if hand := strings.Contains(errs, `by hand: POST /api/unload {"model": "alpha"}`); hand != c.left {
 				t.Fatalf("says what to unload by hand %v, want %v: %s", hand, c.left, errs)
 			}
 		})
@@ -168,7 +168,7 @@ func TestModelTestInterrupted(t *testing.T) {
 			}
 			file := filepath.Join(t.TempDir(), "tests.jsonl")
 			code, _, errs := toolCtx(t, ctx, "test", "alpha", "--api", url, "--file", file, "--apply")
-			if code != 1 || !strings.Contains(errs, "interrupted: making sure alpha--script is unloaded") || len(f.insts) != 0 || len(f.queue) != 0 || lineCount(t, file) != 1 {
+			if code != 1 || !strings.Contains(errs, "interrupted: making sure alpha is unloaded") || len(f.insts) != 0 || len(f.queue) != 0 || lineCount(t, file) != 1 {
 				t.Fatalf("exit %d, loaded %v, queued %v: %s", code, f.insts, f.queue, errs)
 			}
 		})
@@ -193,11 +193,11 @@ func TestModelTestWaitsForAnInterruptedLoad(t *testing.T) {
 // The twin is a profile any client may ask for. Whatever the test does to
 // clean up, another client's load or request of the same twin goes on.
 func TestModelTestNeverCutsAnotherClient(t *testing.T) {
-	const twin = "alpha--script"
+	const twin = "alpha"
 	// client is another client's instance of the twin: loading for its one
 	// request, then serving it
 	client := func(f *fakeAPI) map[string]any {
-		in := f.instance(twin, twinCmd)
+		in := f.instance(twin, serverCmd)
 		in["state"], in["waiters"], in["created"] = "starting", 1, "2026-12-28T10:00:00Z"
 		f.insts[twin] = in
 		return in
@@ -215,7 +215,7 @@ func TestModelTestNeverCutsAnotherClient(t *testing.T) {
 		}
 		return n
 	}
-	const byHandText = `by hand: POST /api/unload {"model": "alpha--script"}`
+	const byHandText = `by hand: POST /api/unload {"model": "alpha"}`
 
 	// 1: the test's load is queued, a client's request joins it, the test
 	// withdraws its load, and the client's request loads the twin
@@ -323,15 +323,15 @@ func TestModelTestNeverCutsAnotherClient(t *testing.T) {
 // "queued" says that nothing of this tool is left.
 func TestUnloadRefusals(t *testing.T) {
 	for body, withdrawn := range map[string]bool{
-		`{"error":{"code":409,"message":"alpha--script is not loaded; 1 waiting in the queue for it","param":null,"reason":"queued","type":"invalid_request_error"}}`: true,
-		`{"error":{"code":409,"message":"alpha--script is loading","param":null,"reason":"busy","type":"invalid_request_error"}}`:                                     false,
-		`{"error":{"code":409,"message":"a refusal without a reason","param":null,"type":"invalid_request_error"}}`:                                                   false,
+		`{"error":{"code":409,"message":"alpha is not loaded; 1 waiting in the queue for it","param":null,"reason":"queued","type":"invalid_request_error"}}`: true,
+		`{"error":{"code":409,"message":"alpha is loading","param":null,"reason":"busy","type":"invalid_request_error"}}`:                                     false,
+		`{"error":{"code":409,"message":"a refusal without a reason","param":null,"type":"invalid_request_error"}}`:                                           false,
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(body))
 		}))
-		got, err := Loader{C: &Client{Base: srv.URL}}.unloadOnce(context.Background(), "alpha--script")
+		got, err := Loader{C: &Client{Base: srv.URL}}.unloadOnce(context.Background(), "alpha")
 		srv.Close()
 		if got != withdrawn || (err == nil) != withdrawn {
 			t.Errorf("%s: withdrawn %v, %v", body, got, err)

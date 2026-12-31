@@ -154,28 +154,20 @@ func (br *benchRun) stepFacts() {
 	// Roles: the host is the scheduler's machine; the workers are the remote
 	// nodes the instance was placed on (the plan's when it never started).
 	// Each node's share of the model's memory comes from the load record
-	// (history) when it has one, else from the instance.
+	// (history), when it has one.
 	measured := map[string]*float64{}
 	if st.Load != nil {
 		for _, n := range st.Load.Nodes {
 			measured[n.Node] = n.MemoryMiB
 		}
 	}
-	share := func(id string, inst float64) *float64 {
-		if v := measured[name(id)]; v != nil {
-			return v
-		}
-		if inst > 0 {
-			return &inst
-		}
-		return nil
-	}
+	share := func(id string) *float64 { return measured[name(id)] }
 	var roles []NodeRole
 	if localID != "" {
 		r := NodeRole{ID: localID, Node: name(localID), Role: RoleHost}
 		for _, n := range nodes {
 			if n.ID == localID || n.Local {
-				r.MemoryMiB = share(n.ID, n.MemoryMiB)
+				r.MemoryMiB = share(n.ID)
 			}
 		}
 		roles = append(roles, r)
@@ -183,7 +175,7 @@ func (br *benchRun) stepFacts() {
 	if len(nodes) > 0 {
 		for _, n := range nodes {
 			if !n.Local && n.ID != localID {
-				roles = append(roles, NodeRole{ID: n.ID, Node: name(n.ID), Role: RoleWorker, MemoryMiB: share(n.ID, n.MemoryMiB)})
+				roles = append(roles, NodeRole{ID: n.ID, Node: name(n.ID), Role: RoleWorker, MemoryMiB: share(n.ID)})
 			}
 		}
 	} else if plan != nil {
@@ -195,11 +187,4 @@ func (br *benchRun) stepFacts() {
 	}
 	st.Roles = roles
 
-	if plan != nil {
-		st.Reload = nil
-		for _, r := range plan.Reload {
-			r.Node = name(r.ID)
-			st.Reload = append(st.Reload, r)
-		}
-	}
 }

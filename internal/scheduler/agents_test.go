@@ -51,8 +51,8 @@ func (h *harness) histTypes(typ string) []history.Event {
 func TestAgents_WorkerLaunchesReplaceThePreflight(t *testing.T) {
 	h := agentsPair(t)
 	w := h.request("m")
-	if len(h.probes) != 0 || len(h.starts) != 0 {
-		t.Fatal("no probe and no engine that serves before the other launches are ready")
+	if len(h.starts) != 0 {
+		t.Fatal("no engine that serves before the other launches are ready")
 	}
 	l := h.lastLaunch()
 	if len(l.spec.Workers) != 1 || l.spec.Workers[0].Node != "b" || l.spec.Workers[0].MinMemAvailableMiB != 1000 || l.spec.Label != "m" {
@@ -269,7 +269,7 @@ func TestAgents_LostNodeRequeuesTheWaitersOfAStartingInstance(t *testing.T) {
 // G. The host program aborts within milliseconds of losing a worker, so its
 // exit is seen before the worker's. The launches are read when the child
 // exits: a launch that ended by itself is the failure reason (502, log,
-// history) and a memory kill raises the learned need.
+// history).
 func TestAgents_ChildExitIsAttributedToTheWorkerThatEnded(t *testing.T) {
 	h := agentsPair(t)
 	w := h.request("m")

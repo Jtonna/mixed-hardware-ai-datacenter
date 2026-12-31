@@ -544,15 +544,8 @@ func runWhere(f RunFilter) (string, []any) {
 		args = append(args, f.Benchmark, f.Benchmark, f.Benchmark)
 	}
 	if f.Model != "" {
-		q += ` AND id IN (SELECT run_id FROM run_steps WHERE model_file=?`
+		q += ` AND id IN (SELECT run_id FROM run_steps WHERE model_file=?)`
 		args = append(args, f.Model)
-		if len(f.ModelProfiles) > 0 {
-			q += ` OR (model_file='' AND profile IN (?` + strings.Repeat(`,?`, len(f.ModelProfiles)-1) + `))`
-			for _, p := range f.ModelProfiles {
-				args = append(args, p)
-			}
-		}
-		q += `)`
 	}
 	if f.State != "" {
 		q += ` AND state=?`

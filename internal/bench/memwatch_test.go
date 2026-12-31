@@ -9,15 +9,12 @@ import (
 func i64(v int64) *int64 { return &v }
 
 // A step records, per node that took part, the lowest available memory while
-// the model loaded and over the whole step; the roles (host and workers, with
-// each worker's share of the model's memory), the load mode and the plan's
-// reload-from-cache figures. Nodes that took no part are left out.
+// the model loaded and over the whole step; the roles (host and workers)
+// and the load mode. Nodes that took no part are left out.
 func TestStepRecordsLowestMemoryRolesAndLoadMode(t *testing.T) {
 	// The load takes long enough that the first load poll sees it starting.
 	api := newFake().prof("gemma", fakeProf{loadDelay: 250 * time.Millisecond})
 	api.loadMode = LoadModeFileRead
-	pct := 63.0
-	api.reload = []NodeReload{{ID: "n1", Verdict: "partial", CachedPct: &pct, Shared: true, FileMiB: 6676, ModelMiB: 7153}}
 	api.mem = func(id string, loading bool, chats int) *int64 {
 		switch id {
 		case "n0":
@@ -62,11 +59,8 @@ func TestStepRecordsLowestMemoryRolesAndLoadMode(t *testing.T) {
 		t.Fatalf("load %+v", st.Load)
 	}
 	if len(st.Roles) != 2 || st.Roles[0] != (NodeRole{ID: "n0", Node: "host-1", Role: RoleHost}) || st.Roles[1].Node != "ps5-a" ||
-		st.Roles[1].Role != RoleWorker || st.Roles[1].MemoryMiB == nil || *st.Roles[1].MemoryMiB != 7900 {
+		st.Roles[1].Role != RoleWorker {
 		t.Fatalf("roles %+v", st.Roles)
-	}
-	if len(st.Reload) != 1 || st.Reload[0].Node != "ps5-a" || st.Reload[0].Verdict != "partial" || *st.Reload[0].CachedPct != 63 {
-		t.Fatalf("reload %+v", st.Reload)
 	}
 	// The same figures come back from the store and in the benchmark's results.
 	res, err := tm.store.BenchmarkResults("gemma", 10)

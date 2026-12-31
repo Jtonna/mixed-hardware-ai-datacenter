@@ -4,7 +4,7 @@
 // would do right now, and read the answer as
 // one result card: the verdict with the scheduler's sentence, the memory
 // line, where it would go (zone by zone: usable, free, what it takes, what
-// is left), what it would unload, and where llama-server would run. The raw
+// is left), what it would unload, and where the model's server would run. The raw
 // answer is one click away ("Show the full answer"), never a wall of JSON.
 //
 // A dry run: POST /api/plan writes nothing, loads nothing.
@@ -20,7 +20,7 @@ import { registerView, navigate, href } from '../core/router.js';
 import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, pageHead, badge, banner, empty, skeleton, searchField, fileShort, profileLabel, profileStage, isKept } from '../core/ui.js';
-import { num, gib, mib, ctx, plural } from '../core/format.js';
+import { num, gib, mib, plural } from '../core/format.js';
 import { nodeName, viewNodes, plainReason, plainBasis } from '../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
 import { memoryTable } from '../core/reserve.js';
@@ -116,7 +116,7 @@ registerView({
                 return h('button', { class: 'plc-opt' + (on ? ' on' : ''), type: 'button', role: 'option', 'aria-selected': on ? 'true' : 'false', key: 'o-' + p.id, 'data-profile': p.id,
                   onclick: () => go([p.id], {}) },
                   h('span.plc-oname', h('span', { title: p.id, 'data-shown': '' }, profileLabel(p)), isTest(p) ? h('span.plc-gen', 'test') : null),
-                  h('span.plc-osub', [shortModel(p.model), p.ctx ? ctx(p.ctx) + ' context' : null].filter(Boolean).join(' · ')),
+                  h('span.plc-osub', shortModel(p.model)),
                   h('span', { class: 'plc-dot k-' + kind, title: label, 'aria-label': label }));
               }),
               shown.length > list.length ? h('div.plc-none', { key: 'more' }, num(shown.length - list.length) + ' more: search to narrow the list.') : null),
@@ -145,10 +145,9 @@ registerView({
             h('div.lbl', 'Result'),
             h('div.plc-rtitle', h('h2', { title: plan.model, 'data-shown': '' }, p ? profileLabel(p) : plan.model), p && profileLabel(p) !== plan.model ? h('span.mono.mut', plan.model) : null, badge(label, kind), plan.tight_fit ? badge('Tight fit', 'load', 'It fits only without its margin on at least one zone') : null,
               plan.alias ? badge('Asked by an alias', 'n') : null),
-            h('div.mut', [p ? shortModel(p.model) : null, p && p.ctx ? ctx(p.ctx) + ' context' : null, p && p.parallel > 1 ? p.parallel + ' slots' : null].filter(Boolean).join(' · '))),
+            h('div.mut', p ? shortModel(p.model) : '')),
           h('a.btn.sm', { href: href('profiles', [], { profile: plan.model }) }, 'Open the profile')),
         h('div.plc-say', h('p', h('b', sentence)), why ? h('p', { title: plan.reason }, why) : null),
-        plan.warning ? h('div.plc-pad', banner('warn', h('span', h('b', 'It would start anyway. '), h('span', { title: plan.warning }, plainReason(plan.warning))))) : null,
         plan.tight_fit && plan.reason ? h('div.plc-pad', banner('warn', h('span', h('b', 'Tight fit. '), h('span', { title: plan.reason }, tightText(plan.reason))))) : null,
         h('div.plc-mem', { 'aria-label': 'Memory' },
           fig('Needs', need ? gib(need) : 'not known', need ? mib(need) : null, basis || (plan.measured ? 'Measured' : 'Estimated')),
@@ -210,21 +209,12 @@ function fig(label, value, hover, note) {
   return h('div.plc-fig', h('span.lbl', label), h('b', { title: hover || null }, value), note ? h('span.mut', note) : null);
 }
 
-// hostLine(plan, name) -> where llama-server would run (phase 6 hosting)
+// hostLine(plan, name) -> where the model's server would run
 function hostLine(plan, name) {
   if (!plan.host || !(plan.placement || []).length) return null;
   const text = plan.host === 'node'
-    ? ['llama-server would run on ', h('span.mono', name(plan.host_node)), plan.host_overhead_mib ? ', which also holds ' + gib(plan.host_overhead_mib) + ' for the host process' : '', '.']
-    : ["llama-server would run on the scheduler's machine; the zones hold the model."];
-  const hm = plan.host_memory;
-  const conv = hm && (hm.size_unknown || hm.checkpoints_mib + hm.prompt_cache_mib > 0)
-    ? h('p', { 'data-hostmem': '' }, 'Conversation memory of the host process: ', hm.size_unknown ? 'at least ' : 'up to ', gib(hm.checkpoints_mib + hm.prompt_cache_mib),
-      hm.size_unknown ? ` (prompt cache ${gib(hm.prompt_cache_mib)}; restore points NOT included: size not yet known, read at the first load), `
-        : ` (restore points ${gib(hm.checkpoints_mib)}${hm.from_log ? `, size as the server logged it at a load of ${hm.logged_file} at ctx ${hm.logged_ctx}` : ''}, prompt cache ${gib(hm.prompt_cache_mib)}), `,
-      hm.counted ? 'counted in what it needs' : (hm.on_node ? 'not yet counted' : 'not placed'),
-      hm.checkpoints_from ? (hm.checkpoints_from === hm.prompt_cache_from ? `; restore points and prompt cache ${hm.checkpoints_from}.`
-        : `; restore points ${hm.checkpoints_from}, prompt cache ${hm.prompt_cache_from}.`) : '.')
-    : null;
+    ? ["The model's server would run on ", h('span.mono', name(plan.host_node)), '.']
+    : ["The model's server would run on the scheduler's machine."];
   // p33: the scheduler machine's budget for it (scheduler hostbudget.go)
   const hr = plan.host_room;
   const room = !hr ? null
@@ -234,5 +224,5 @@ function hostLine(plan, name) {
       hr.held_mib ? `; the models hosted there may still take up to ${gib(hr.held_mib)}` : '', `; this one up to ${gib(hr.this_mib)}: `,
       hr.fits ? 'it fits.' : (hr.unload || []).length ? hr.unload.join(', ') + ' would be unloaded first.' : "it will not start until memory frees or this profile's limits are lowered."),
       hr.note ? h('p.mut', { 'data-hostroom-note': '' }, hr.note + '.') : null];
-  return h('div.plc-block', h('h3', 'Host'), h('p', text), conv, room, plan.host_problem ? h('p.err-t', 'It cannot host now: ' + plainReason(plan.host_problem)) : null);
+  return h('div.plc-block', h('h3', 'Host'), h('p', text), room);
 }

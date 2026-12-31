@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
 )
 
 func benchEnv(t *testing.T) *env { t.Helper(); return benchOn(t, newEnv(t, chatOK)) }
@@ -249,36 +248,6 @@ func TestProfilesEndpoint(t *testing.T) {
 	}
 }
 
-// The same list for a profile with a model file: the file, its context, the
-// host, and how its weights would load.
-func TestProfilesEndpoint_ModelFile(t *testing.T) {
-	e := newModelEnv(t, chatOK)
-	var alpha map[string]any
-	for _, p := range getJSONBody(t, e, "/api/profiles")["profiles"].([]any) {
-		if p.(map[string]any)["id"] == "alpha" {
-			alpha = p.(map[string]any)
-		}
-	}
-	if alpha == nil || alpha["model"] != "a.gguf" || alpha["ctx"].(float64) != 4096 {
-		t.Fatalf("%v", alpha)
-	}
-	if alpha["host"] != "server" || alpha["host_node"] != nil {
-		t.Fatalf("host %v", alpha)
-	}
-	plan := alpha["plan"].(map[string]any)
-	// How the weights would travel, and the reload rule per placed node.
-	if m, _ := plan["load_mode"].(string); m == "" {
-		t.Fatalf("no load_mode: %v", plan)
-	}
-	rl, _ := plan["reload_from_cache"].([]any)
-	if len(rl) != 1 {
-		t.Fatalf("reload_from_cache %v", plan["reload_from_cache"])
-	}
-	if r := rl[0].(map[string]any); r["node"] == "" || r["verdict"] == "" {
-		t.Fatalf("reload entry %v", r)
-	}
-}
-
 func TestStatusIsModelCentric(t *testing.T) {
 	e := newEnv(t, chatOK)
 	if r := e.post("/v1/chat/completions", chat("alpha")); r.StatusCode != 200 {
@@ -304,22 +273,6 @@ func TestStatusIsModelCentric(t *testing.T) {
 		in["ready_since"] == nil || in["last_used"] == nil || in["in_flight"].(float64) != 0 || in["load_duration"] == nil ||
 		len(in["nodes"].([]any)) != 1 || in["last_request"].(map[string]any)["tokens_per_second"].(float64) != 12.5 {
 		t.Fatalf("%v", in)
-	}
-}
-
-// An instance names its profile's model file, in the status and in the MCP
-// server's summary of it.
-func TestStatusNamesTheModelFile(t *testing.T) {
-	e := newModelEnv(t, chatOK)
-	if r := e.post("/v1/chat/completions", chat("alpha")); r.StatusCode != 200 {
-		t.Fatal(r.StatusCode)
-	}
-	h := mcpserver.New(e.api, mcpserver.Options{Version: "test"})
-	for what, m := range map[string]map[string]any{"status": getJSONBody(t, e, "/api/status"), "mcp": mcpJSON(t, h, "get_status", `{}`)} {
-		ins := m["instances"].([]any)
-		if len(ins) != 1 || ins[0].(map[string]any)["profile"] != "alpha" || ins[0].(map[string]any)["model_file"] != "a.gguf" {
-			t.Errorf("%s: %v", what, ins)
-		}
 	}
 }
 

@@ -11,8 +11,8 @@ import (
 
 // The TEST / PRODUCTION marking (profiles plan, section 5; slice B1: read
 // only). A profile's stage is "test", "production" or not said; not said,
-// the rule decides: generated (the field, else the id) → test, force_nodes
-// → test, else production. An explicit stage always wins, so a profile
+// the rule decides: generated (the field, else the id) → test, else
+// production. An explicit stage always wins, so a profile
 // written with stage production (the standard set) is never shown as test.
 
 const (
@@ -46,7 +46,7 @@ func EffectiveStage(p *core.Profile) (stage string, set bool) {
 	case StageTest, StageProduction:
 		return p.Stage, true
 	}
-	if IsGenerated(p.Name, p.Generated) || len(p.ForceNodes) > 0 {
+	if IsGenerated(p.Name, p.Generated) {
 		return StageTest, false
 	}
 	return StageProduction, false

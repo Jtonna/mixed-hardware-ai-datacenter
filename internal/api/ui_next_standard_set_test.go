@@ -23,12 +23,12 @@ func TestUINextProfilesStage(t *testing.T) {
 			"absent": []string{"qwen3-14b-laptop", "Qwen 128k trial", "TEST - ", "made by hand"}},
 		map[string]any{"name": "profiles: test profiles too, named TEST -", "route": "#/profiles?show=all&q=qwen3-14b-128k", "status": st,
 			"expect": []string{"TEST - Qwen 128k trial", "qwen3-14b-128k", "Held back", "Hide test profiles"}, "has": []string{"tr[data-profile=qwen3-14b-128k] span.plc-gen"}},
-		map[string]any{"name": "profiles: a forced one is test by the rule", "route": "#/profiles?show=all&q=laptop", "status": st,
+		map[string]any{"name": "profiles: a marked one is test", "route": "#/profiles?show=all&q=laptop", "status": st,
 			"expect": []string{"TEST - qwen3-14b-laptop"}, "has": []string{"tr[data-profile=qwen3-14b-laptop] span.plc-gen"}},
 		map[string]any{"name": "profiles: the demote dialog says the name after", "route": "#/profiles?profile=gemma-4-27b", "status": st,
 			"click": []any{"aside.side button[data-act=demote]"}, "pageHas": []string{"div.dlg [data-dlg=demote] [data-after]"}, "page": []string{"Gemma chat", "TEST - Gemma chat"}},
 		map[string]any{"name": "profiles: the panel of a test profile", "route": "#/profiles?show=all&profile=qwen3-14b-laptop", "status": st,
-			"page":    []string{"TEST - qwen3-14b-laptop", "Stage", "Test (forced zones)", "Promote"},
+			"page":    []string{"TEST - qwen3-14b-laptop", "Stage", "Test (marked test)", "Promote"},
 			"pageHas": []string{"aside.side button[data-act=promote]"}, "pageNone": []string{"aside.side button[data-act=demote]"}},
 		map[string]any{"name": "profiles: promote asks a comment and sends the id", "route": "#/profiles?show=all&profile=qwen3-14b-laptop", "status": st,
 			"click":        []any{"aside.side button[data-act=promote]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "in use every day"}, "div.dlg-foot button.pri", "div.dlg-foot button.pri"},
@@ -47,8 +47,8 @@ func TestUINextProfilesStage(t *testing.T) {
 }
 
 // The Test profiles page: one row per test profile with its shown name and
-// id, the context it really runs at, why it is test, who refers to it, its
-// last use and Promote; filters by model and reason; a pager.
+// id, why it is test, who refers to it, its last use and Promote; a filter
+// by reason; a pager.
 func TestUINextTestProfilesPage(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--catalog"}, "/api/profiles/test", "/api/models", "/api/status")
 	st := fetch["/api/status"]
@@ -60,15 +60,8 @@ func TestUINextTestProfilesPage(t *testing.T) {
 		map[string]any{"name": "test profiles: in the gear menu under Profiles", "route": "#/test-profiles", "status": st,
 			"pageHas": []string{"a[href='#/test-profiles']"}, "order": []string{"Test profiles"}},
 		map[string]any{"name": "test profiles: a marked one, shown name and id", "route": "#/test-profiles?reason=marked", "status": st,
-			"expect": []string{"TEST - Qwen 128k trial", "qwen3-14b-128k", "Marked test", "1 test profile"},
+			"expect": []string{"TEST - Qwen 128k trial", "qwen3-14b-128k", "Marked test", "2 test profiles"},
 			"has":    []string{"tr[data-profile=qwen3-14b-128k][data-reason=marked] [data-shown]"}},
-		map[string]any{"name": "test profiles: the real context, not the label", "route": "#/test-profiles?q=bench-qwen3-14b-c64k-n2", "status": st,
-			"expect": []string{"40k", "written 64k, runs at 40k"},
-			"has":    []string{"tr[data-profile=bench-qwen3-14b-c64k-n2] td[data-ctx-real='40960']"}},
-		map[string]any{"name": "test profiles: by model", "route": "#/test-profiles?model=GLM-4.5-Air-Q2_K.gguf", "status": st,
-			"expect": []string{"50 test profiles", "1–25 of 50"}, "absent": []string{"Qwen 128k trial"}},
-		map[string]any{"name": "test profiles: forced zones", "route": "#/test-profiles?reason=forced%20zones", "status": st,
-			"expect": []string{"TEST - qwen3-14b-laptop", "Forced zones", "1 test profile"}},
 		map[string]any{"name": "test profiles: nothing matches", "route": "#/test-profiles?q=zzzz", "status": st, "expect": []string{"No test profile matches"}},
 		map[string]any{"name": "test profiles: promote sends the id", "route": "#/test-profiles?reason=marked", "status": st,
 			"click":        []any{"tr[data-profile=qwen3-14b-128k] button[data-act=promote]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "it works"}, "div.dlg-foot button.pri", "div.dlg-foot button.pri"},
@@ -77,7 +70,7 @@ func TestUINextTestProfilesPage(t *testing.T) {
 	}})
 }
 
-// The Models panel: production profiles by context under their shown names,
+// The Models panel: production profiles under their shown names,
 // one "and N test profiles" line to the Test profiles page. The model's page
 // has no "Make standard profiles": nothing in the scheduler writes profiles.
 func TestAnswer5_ModelPageMakesNoProfiles(t *testing.T) {
@@ -86,7 +79,7 @@ func TestAnswer5_ModelPageMakesNoProfiles(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "models: a test profile is one line to the Test profiles page", "route": "#/models?model=qwen3-14b-Q5_K_M.gguf", "status": st,
 			"page":     []string{"1 test profile"},
-			"pageHas":  []string{"aside.side p.mdl-tests[data-tests='1'] a[href^='#/test-profiles?model=']"},
+			"pageHas":  []string{"aside.side p.mdl-tests[data-tests='1'] a[href='#/test-profiles']"},
 			"pageNone": []string{"aside.side details.mdl-tests", "aside.side table.mdl-ptbl tr[data-profile=qwen3-14b]"}},
 		map[string]any{"name": "models: no button", "route": "#/models/" + mdlLoaded, "status": st,
 			"page": []string{"Configurations", "Open in Profiles"}, "pageNone": []string{"button[data-act=standard]"}, "notOnPage": []string{"standard profiles"}},

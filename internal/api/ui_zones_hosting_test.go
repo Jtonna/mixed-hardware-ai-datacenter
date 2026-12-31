@@ -24,19 +24,14 @@ func znHostingStatus() map[string]any {
 	}
 	st["instances"] = append(is,
 		map[string]any{"profile": "qwen4-35b", "state": "ready", "host": "server", "in_flight": 1, "parallel": 1, "ready_since": znIso(-10 * 60e9),
-			"nodes":       []any{map[string]any{"id": znMac(4), "role": "helper", "share": 1}},
-			"host_memory": []any{map[string]any{"name": "CPU_Mapped", "total_mib": 11259.38}, map[string]any{"name": "CPU", "total_mib": 180.01}}},
+			"nodes": []any{map[string]any{"id": znMac(4), "role": "helper", "share": 1}}},
 		map[string]any{"profile": "qwen3.6-35b", "state": "ready", "host": "server", "in_flight": 0, "parallel": 1, "ready_since": znIso(-10 * 60e9),
-			"nodes":       []any{},
-			"host_memory": []any{map[string]any{"name": "CPU_Mapped", "total_mib": 515.31}, map[string]any{"name": "CPU", "total_mib": 424.09}}})
-	st["server_host_memory"] = map[string]any{"scope": "on the scheduler's machine only", "machine": "sched-host", "checkpoints_mib": 4031, "prompt_cache_mib": 4096,
-		"instances": []any{"qwen3.6-35b", "qwen4-35b"}, "size_unknown": []any{}, "note": "up to 8127 MiB"}
-	st["node_host_memory"] = []any{}
+			"nodes": []any{}})
 	return st
 }
 
 // The scheduler's machine and a console that host a model read "Hosting",
-// with the models and the host memory they take, on the Zones page, its
+// with the models, on the Zones page, its
 // zone panel and the Overview's zones list; a zone that neither works nor hosts (node-h, excluded) still
 // reads "Switched off".
 func TestUINextZonesHosting(t *testing.T) {
@@ -45,18 +40,18 @@ func TestUINextZonesHosting(t *testing.T) {
 	uiExec(t, znSpec(f,
 		map[string]any{"name": "zones: the scheduler's machine hosts, a console hosts and works", "route": "#/zones", "status": st, "width": 1536,
 			"text": map[string]any{
-				"[data-zone='sched-host'] span.stx":       "Hosting · qwen3.6-35b, qwen4-35b · 12.1 GiB in RAM · not a worker (exclude_nodes)",
+				"[data-zone='sched-host'] span.stx":       "Hosting · qwen3.6-35b, qwen4-35b · not a worker (exclude_nodes)",
 				"[data-zone='" + znMac(1) + "'] span.stx": "Hosting · alpha · also a worker: 60%",
 			},
 			"expect": []string{"node-h", "Switched off"},
-			"titles": []string{"Hosts qwen3.6-35b (939 MiB of host memory, from its load log), qwen4-35b (11.2 GiB of host memory, from its load log): llama-server runs on this machine. Context checkpoints and prompt cache may add up to 8127 MiB."}},
+			"titles": []string{"Hosts qwen3.6-35b, qwen4-35b: its server runs on this machine."}},
 		map[string]any{"name": "zones: the hosting machine's panel", "route": "#/zones?zone=sched-host", "status": st, "width": 1536,
-			"page":      []string{"Hosting", "qwen4-35b", "Hosting · 939 MiB of host memory", "Hosting · 11.2 GiB of host memory · checkpoints and prompt cache up to 8127 MiB"},
+			"page":      []string{"Hosting", "qwen4-35b"},
 			"notOnPage": []string{"Nothing is loaded."},
 			"pageHas":   []string{"aside.side [data-hosting='qwen4-35b']", "aside.side [data-hosting='qwen3.6-35b']"}},
 		map[string]any{"name": "overview: the hosting machine", "route": "#/overview", "status": st, "width": 1536,
 			"text": map[string]any{
-				"div.zr[data-zone='sched-host'] [data-hosting]": "qwen3.6-35b, qwen4-35b · 12.1 GiB in RAM · not a worker (exclude_nodes)",
+				"div.zr[data-zone='sched-host'] [data-hosting]": "qwen3.6-35b, qwen4-35b · not a worker (exclude_nodes)",
 			},
 			"expect": []string{"Hosting"}},
 	))

@@ -29,7 +29,7 @@ func TestPlan(t *testing.T) {
 	}{
 		{
 			name: "fewest victims wins over a larger total budget",
-			req:  base(Measured(20000)),
+			req:  base(20000),
 			ev: []Evictable{
 				idle("i1", m, m, nd("a", 1, 10000), nd("b", 1, 10000)),
 				idle("i2", m, m, nd("c", 1, 11000)),
@@ -39,7 +39,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "idle victim preferred over busy, despite the smaller budget",
-			req:  base(Measured(12000)),
+			req:  base(12000),
 			ev: []Evictable{
 				busy("i1", m, nd("p1", 1, 13000)),
 				idle("i2", m, m, nd("p2", 1, 14000)),
@@ -48,7 +48,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "shortest load_duration",
-			req:  base(Measured(12000)),
+			req:  base(12000),
 			ev: []Evictable{
 				idle("i1", 10*m, m, nd("p1", 1, 13000)),
 				idle("i2", 2*m, m, nd("p2", 1, 14000)),
@@ -57,7 +57,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "longest idle",
-			req:  base(Measured(12000)),
+			req:  base(12000),
 			ev: []Evictable{
 				idle("i1", m, 5*m, nd("p1", 1, 13000)),
 				idle("i2", m, 30*m, nd("p2", 1, 14000)),
@@ -66,7 +66,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "all victim criteria equal: smallest budget",
-			req:  base(Measured(12000)),
+			req:  base(12000),
 			ev: []Evictable{
 				idle("i1", m, m, nd("p1", 1, 14000)),
 				idle("i2", m, m, nd("p2", 1, 13000)),
@@ -75,7 +75,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "busy count decides between pools with equal victim counts",
-			req:  base(Measured(20000)),
+			req:  base(20000),
 			ev: []Evictable{
 				busy("i1", m, nd("a", 1, 10000)),
 				idle("i2", m, m, nd("b", 1, 10000)),
@@ -85,13 +85,13 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "instance spanning several nodes: one node claimed, whole instance a victim",
-			req:  base(Measured(12000)),
+			req:  base(12000),
 			ev:   []Evictable{idle("i1", m, m, nd("p1", 1, 13000), nd("p2", 1, 13000))},
 			want: []string{"p1"}, wantVictims: []string{"i1"},
 		},
 		{
 			name: "free nodes combined with victim nodes",
-			req:  base(Measured(12000)),
+			req:  base(12000),
 			free: []Candidate{nd("f", 1, 6000)},
 			ev: []Evictable{
 				idle("i1", 5*m, m, nd("p", 1, 7000)),
@@ -101,7 +101,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "tier rules before victims: two-victim PS5 pool over one-victim pool with the Nvidia laptop",
-			req:  base(Measured(20000)),
+			req:  base(20000),
 			free: []Candidate{nd("p3", 1, 8000)},
 			ev: []Evictable{
 				idle("i1", m, m, nd("p1", 1, 10000)),
@@ -112,7 +112,7 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "pool size before victims: one 2-victim pair over a 1-victim triple",
-			req:  base(Measured(20000)),
+			req:  base(20000),
 			ev: []Evictable{
 				idle("i1", m, m, nd("a", 1, 7000), nd("b", 1, 7000), nd("c", 1, 7000)),
 				idle("i2", m, m, nd("d", 1, 10000)),
@@ -122,13 +122,13 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name: "no evictables behaves like Place",
-			req:  base(Measured(9000)),
+			req:  base(9000),
 			free: []Candidate{nd("a", 1, 5000), nd("b", 1, 4500), nd("c", 1, 6000)},
 			want: []string{"c", "a"}, wantVictims: nil,
 		},
 		{
 			name: "forced: victims are the holders of the forced nodes",
-			req: with(base(Measured(1)), func(r *Request) {
+			req: with(base(1), func(r *Request) {
 				r.Force = []ForcedNode{{Name: "p1", ID: "p1"}, {Name: "f", ID: "f"}}
 			}),
 			free: []Candidate{nd("f", 1, 6000)},
@@ -137,27 +137,27 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			name:       "no plan possible",
-			req:        base(Measured(50000)),
+			req:        base(50000),
 			free:       []Candidate{nd("f", 1, 6000)},
 			ev:         []Evictable{idle("i1", m, m, nd("p1", 1, 13000))},
 			wantReason: NoFit,
 		},
 		{
 			name:       "allow_tiers and min_share apply to held nodes",
-			req:        with(base(Measured(5000)), func(r *Request) { r.AllowTiers = []int{1} }),
+			req:        with(base(5000), func(r *Request) { r.AllowTiers = []int{1} }),
 			ev:         []Evictable{idle("i1", m, m, nd("laptop", 2, 7629), nd("p1", 1, 1000))},
 			wantReason: NoFit,
 		},
 		{
 			name:       "node both free and held is invalid",
-			req:        base(Measured(1)),
+			req:        base(1),
 			free:       []Candidate{nd("a", 1, 6000)},
 			ev:         []Evictable{idle("i1", m, m, nd("a", 1, 7000))},
 			wantReason: InvalidInput,
 		},
 		{
 			name:       "instance listed twice is invalid",
-			req:        base(Measured(1)),
+			req:        base(1),
 			ev:         []Evictable{idle("i1", m, m, nd("a", 1, 7000)), idle("i1", m, m, nd("b", 1, 7000))},
 			wantReason: InvalidInput,
 		},
@@ -199,35 +199,35 @@ func TestCheckCapacity(t *testing.T) {
 		want     NoPlacement // figures when not OK
 	}{
 		{
-			name: "worked check: Devstral 14K on both laptops exceeds capacity",
-			req:  base(Estimated(14828)), eligible: []Candidate{hostNode, laptop},
-			want: NoPlacement{Reason: ExceedsCapacity, NeedMiB: 14828, RequiredMiB: 15570, CapacityMiB: 14324},
+			name: "both laptops together exceeded",
+			req:  base(15525), eligible: []Candidate{hostNode, laptop},
+			want: NoPlacement{Reason: ExceedsCapacity, NeedMiB: 15525, RequiredMiB: 15525, CapacityMiB: 15524},
 		},
-		{name: "worked check: gemma 7800 within capacity", req: base(Measured(7800)), eligible: []Candidate{laptop, hostNode}, wantOK: true},
-		{name: "best max_pool of them: fits", req: with(base(Measured(9000)), func(r *Request) { r.MaxPool = 2 }), eligible: three, wantOK: true},
+		{name: "worked check: gemma 7800 within capacity", req: base(7800), eligible: []Candidate{laptop, hostNode}, wantOK: true},
+		{name: "best max_pool of them: fits", req: with(base(9000), func(r *Request) { r.MaxPool = 2 }), eligible: three, wantOK: true},
 		{
 			name: "best max_pool of them: one more MiB exceeds",
-			req:  with(base(Measured(9001)), func(r *Request) { r.MaxPool = 2 }), eligible: three,
+			req:  with(base(9001), func(r *Request) { r.MaxPool = 2 }), eligible: three,
 			want: NoPlacement{Reason: ExceedsCapacity, NeedMiB: 9001, RequiredMiB: 9001, CapacityMiB: 9000},
 		},
 		{
 			name: "allow_tiers applied",
-			req:  with(base(Measured(7800)), func(r *Request) { r.AllowTiers = []int{1, 2} }), eligible: []Candidate{hostNode, laptop},
+			req:  with(base(7800), func(r *Request) { r.AllowTiers = []int{1, 2} }), eligible: []Candidate{hostNode, laptop},
 			want: NoPlacement{Reason: ExceedsCapacity, NeedMiB: 7800, RequiredMiB: 7800, CapacityMiB: 7629},
 		},
 		{
 			name: "min_share applied",
-			req:  base(Measured(8000)), eligible: []Candidate{nd("a", 1, 7000), nd("b", 1, 1000)},
+			req:  base(8000), eligible: []Candidate{nd("a", 1, 7000), nd("b", 1, 1000)},
 			want: NoPlacement{Reason: ExceedsCapacity, NeedMiB: 8000, RequiredMiB: 8000, CapacityMiB: 7000},
 		},
 		{
 			name: "empty input",
-			req:  base(Measured(1)), eligible: nil,
+			req:  base(1), eligible: nil,
 			want: NoPlacement{Reason: ExceedsCapacity, NeedMiB: 1, RequiredMiB: 1, CapacityMiB: 0},
 		},
 		{
 			name: "forced request always passes",
-			req: with(base(Measured(99999)), func(r *Request) {
+			req: with(base(99999), func(r *Request) {
 				r.Force = []ForcedNode{{Name: "x", ID: "x"}}
 			}),
 			eligible: nil, wantOK: true,
@@ -252,22 +252,26 @@ func TestCheckCapacity(t *testing.T) {
 	}
 }
 
-func TestFits(t *testing.T) {
+func TestFitsNodesSum(t *testing.T) {
 	cases := []struct {
 		name    string
 		req     Request
 		budgets []int
 		want    bool
 	}{
-		{"measured fits", base(Measured(7800)), []int{7895}, true},
-		{"measured does not fit", base(Measured(7800)), []int{7629}, false},
-		{"estimated uses overhead and margin", base(Estimated(14828)), []int{7895, 7629}, false},
-		{"forced always fits", with(base(Measured(99999)), func(r *Request) { r.Force = []ForcedNode{{Name: "x", ID: "x"}} }), nil, true},
+		{"measured fits", base(7800), []int{7895}, true},
+		{"measured does not fit", base(7800), []int{7629}, false},
+		{"two together", base(15524), []int{7895, 7629}, true},
+		{"forced always fits", with(base(99999), func(r *Request) { r.Force = []ForcedNode{{Name: "x", ID: "x"}} }), nil, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Fits(tc.req, tc.budgets); got != tc.want {
-				t.Fatalf("Fits = %v, want %v", got, tc.want)
+			var nodes []Candidate
+			for _, b := range tc.budgets {
+				nodes = append(nodes, nd("", 1, b))
+			}
+			if got := FitsNodes(tc.req, nodes); got != tc.want {
+				t.Fatalf("FitsNodes = %v, want %v", got, tc.want)
 			}
 		})
 	}

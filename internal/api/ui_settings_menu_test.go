@@ -31,7 +31,7 @@ func TestSettingsMenuEntries(t *testing.T) {
 			"pageSeq": map[string]any{"nav[aria-label^=Settings] a.nd b, nav[aria-label^=Settings] a.ni.sub span.grow": []string{
 				"Settings", "Timing", "Capacity", "Safety", "Agents", "Workers", "Runtime", "API", "Health", "Retention", "Central logging", "Benchmarks", "Recovery", "Fleet",
 				"Profiles", "Test profiles", "Tiers and zones", "Placement preview", "Audit", "About"}},
-			"expect": []string{"Safety", "Forced fit check"}},
+			"expect": []string{"Safety", "Margin refuses"}},
 		map[string]any{"name": "settings menu: the first group when none is named", "route": "#/settings", "width": 1536,
 			"pageHas": []string{settingsSub + ".on[data-group=timing][aria-current=page]"}},
 		// another page of the gear's section: no sub-entries
@@ -59,7 +59,7 @@ func TestSettingsMenuMarks(t *testing.T) {
 		map[string]any{"name": "settings menu: picking a group clears the search", "route": "#/settings?q=timeout", "width": 1536,
 			"click":  []string{settingsSub + "[data-group=safety]"},
 			"hash":   "#/settings/safety",
-			"expect": []string{"Forced fit check"}, "none": []string{"h3.setp-sub", row("queue_timeout")},
+			"expect": []string{"Margin refuses"}, "none": []string{"h3.setp-sub", row("queue_timeout")},
 			"pageHas": []string{settingsSub + ".on[data-group=safety]"}, "pageNone": []string{settingsSub + ".dim"}},
 		// leaving the page takes the groups away
 		map[string]any{"name": "settings menu: gone after leaving", "route": "#/settings/safety", "width": 1536,
@@ -81,7 +81,7 @@ func TestSettingsMenuPhone(t *testing.T) {
 		map[string]any{"name": "settings menu at 390: a pick closes the drawer", "route": "#/settings/timing", "width": 390,
 			"click":    []string{open, settingsSub + "[data-group=safety]"},
 			"hash":     "#/settings/safety",
-			"expect":   []string{"Forced fit check"},
+			"expect":   []string{"Margin refuses"},
 			"pageNone": []string{"div.app.menu-open"}},
 	}})
 }
@@ -122,13 +122,13 @@ func TestSettingsPageAloneView(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--config", "normal"}, settingsPaths...)
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "settings page: no list of its own", "route": "#/settings/safety", "width": 1536,
-			"expect":   []string{"Safety", "Forced fit check"},
+			"expect":   []string{"Safety", "Margin refuses"},
 			"has":      []string{"div.setp-bar", "div.setp-pane"},
 			"none":     []string{"nav.setp-menu", "a.setp-gi"},
 			"pageHas":  []string{settingsSub + ".on[data-group=safety]"},
 			"pageNone": []string{".setp-menu", ".setp-gi"}},
 		map[string]any{"name": "settings page at 390: no strip of groups", "route": "#/settings/safety", "width": 390,
-			"expect": []string{"Forced fit check"}, "none": []string{"nav.setp-menu", "a.setp-gi"}},
+			"expect": []string{"Margin refuses"}, "none": []string{"nav.setp-menu", "a.setp-gi"}},
 		map[string]any{"name": "settings page: a search still finds across groups", "route": "#/settings?q=timeout", "width": 1536,
 			"expect": []string{"match", "queue_timeout", "Timing", "Agents"}, "has": []string{"h3.setp-sub"}, "none": []string{"nav.setp-menu"}},
 	}})

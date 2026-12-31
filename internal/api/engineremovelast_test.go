@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
@@ -275,52 +274,6 @@ func TestEngineDelete_LastBuildSeesACommittedWrite(t *testing.T) {
 	}
 	if !d.OnDisk(enginestore.Ref{Engine: "gamma", Build: "v1"}) {
 		t.Fatal("the build went")
-	}
-}
-
-// regTestEngine is an engine registered only by this test file: a name the
-// registry knows that no other code names.
-type regTestEngine struct{ engine.Engine }
-
-func (regTestEngine) Name() string { return "regtest-engine" }
-
-func init() { engine.Register(regTestEngine{}) }
-
-// An engine the registry knows (engine.Lookup: one a non-script profile may
-// name, config/validate.go) keeps its last build, whatever its name: every
-// registered engine is refused by the same rule, and the answer names only
-// the engine the caller sent (r49 review, must-fix 3).
-func TestEngineDelete_ARegisteredEngineKeepsItsLastBuild(t *testing.T) {
-	d := enginestore.Open(t.TempDir())
-	e, _, _ := cfgEnvWith(t, func(o *Options) {
-		o.Engines = d
-		o.SchedulerEngineUses = func(context.Context) ([]scheduler.EngineUse, error) { return nil, nil }
-		o.EngineHolders = func(string, string) []string { return nil }
-	})
-	names := engine.Names()
-	if len(names) < 2 {
-		t.Fatalf("registered engines: %v", names)
-	}
-	for _, eng := range names {
-		if st, m := e.bdo("POST", "/api/engines/import", packArchive(t, platformPkg(t, eng, "v1", "linux-amd64-vulkan", eng)), nil); st != 201 {
-			t.Fatalf("import %s: %d %v", eng, st, m)
-		}
-		if st, m := e.cdo("POST", "/api/engines/"+eng+"/active", `{"build":"v1"}`, nil); st != 200 {
-			t.Fatalf("activate %s: %d %v", eng, st, m)
-		}
-		st, m := e.cdo("DELETE", "/api/engines/"+eng+"/v1", "", nil)
-		reasons := engToJSON(m["reasons"])
-		if st != 409 || !strings.Contains(reasons, "engine "+eng+" is a registered engine") {
-			t.Fatalf("%s: %d %v", eng, st, m)
-		}
-		for _, other := range names {
-			if other != eng && strings.Contains(engToJSON(m), other) {
-				t.Fatalf("%s: the answer names engine %s: %v", eng, other, m)
-			}
-		}
-		if _, ok := d.Active(eng); !ok {
-			t.Fatalf("%s: the last build went", eng)
-		}
 	}
 }
 

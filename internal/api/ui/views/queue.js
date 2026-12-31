@@ -100,22 +100,16 @@ function entryCard(st, e, limitS) {
 }
 
 function loadingCard(st, inst) {
-  const load = inst.load || {};
-  const frac = load.progress != null ? load.progress : inst.load_progress;
-  const eta = load.eta_s != null ? load.eta_s : inst.load_eta_s;
   const names = (inst.nodes || []).map(n => nodeName(st, n.id));
-  const stalled = load.stalled_s != null;
   return h('article', { key: 'l-' + inst.profile, style: 'display:flex;flex-direction:column;gap:14px;padding:18px 20px;border-top:1px solid var(--line)' },
     h('div.row', { style: 'align-items:baseline;gap:6px 14px' },
       h('h3.mono', { style: 'font-size:16px' }, inst.profile),
       h('span.mono.mut', plural(inst.waiters, 'request')),
-      h('span.right', stalled ? badge('Load stalled', 'fail') : badge('Model loading', 'load'))),
+      h('span.right', badge('Model loading', 'load'))),
     h('p', { style: 'font-size:16px;max-width:72ch' },
-      stalled ? `The model is loading, but no new bytes have arrived for ${dur(Math.round(load.stalled_s))}.`
-        : eta != null ? `The model is still loading. About ${dur(eta < 90 ? Math.round(eta) : Math.round(eta / 60) * 60)} left.` : 'The model is still loading.'),
+      'The model is still loading.'),
     h('div.why',
-      h('i', { class: stalled ? 'x' : 'a' }), h('span', 'Loading on ', nodeChips(names), ' · ', h('a', { href: href('models') }, 'see the load')),
-      frac != null ? badge(Math.round(frac * 100) + '%', stalled ? 'aside' : 'load') : h('span')));
+      h('i', { class: 'a' }), h('span', 'Loading on ', nodeChips(names), ' · ', h('a', { href: href('models') }, 'see the load')), h('span')));
 }
 
 function freesNext(st) {
@@ -127,10 +121,6 @@ function freesNext(st) {
   for (const q of st.quarantines || []) items.push({ t: toMs(q.until), what: [nodeChip(nodeName(st, q.node)), ' returns to rotation'], detail: 'It was set aside after a failed check' });
   for (const b of st.backoffs || []) items.push({ t: toMs(b.until), what: [h('span.mono', b.profile), ' may be loaded again'], detail: 'Held back after a failed load' });
   for (const i of st.instances || []) {
-    const eta = i.load && i.load.eta_s != null ? i.load.eta_s : i.load_eta_s;
-    if (i.state === 'starting' && eta != null && !(i.load && i.load.stalled_s != null)) {
-      items.push({ t: now() + eta * 1000, approx: true, what: [h('span.mono', i.profile), ' finishes loading'], detail: i.waiters ? `Then it serves ${plural(i.waiters, 'waiting request')}` : 'Nothing is waiting for it' });
-    }
     if (i.state === 'draining') items.push({ t: null, what: [h('span.mono', i.profile), ' unloads'], when: `after ${plural(i.in_flight || 0, 'request')}`, detail: i.victim_of ? ['Its nodes go to ', h('span.mono', i.victim_of)] : 'It is draining' });
   }
   items.sort((a, b) => (a.t == null) - (b.t == null) || a.t - b.t);

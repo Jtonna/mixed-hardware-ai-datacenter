@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -46,8 +45,8 @@ var twinCL = map[string]any{"ctx_checkpoints_device": int64(2), "host_no_mmap": 
 
 func TestTwinMeasureKey(t *testing.T) {
 	g, th := loadLib(t)
-	cases, _ := profileCases(t)
-	_, _, facts, _ := singleFleet()
+	cases := profileCases(t)
+	_, facts, _ := singleFleet()
 	src := singleScript(t, nil)
 	keys := map[string]string{} // key -> measure_key_text
 	n := 0
@@ -131,7 +130,7 @@ func TestTwinMeasureKey(t *testing.T) {
 // other bytes are other rows.
 func TestTwinRepinKeepsWhatWasLearned(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	src := singleScript(t, nil)
 	opts := singleOptions(p, 6000)
 	base := llamaEngine(t)
@@ -202,7 +201,7 @@ var _ script.MeasureReader = (*recordingHost)(nil)
 // figure leaves it.
 func TestTwinLearnedNeed(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	plain := singleScript(t, nil)
 	reserve := strings.Replace(plain, `"fill_reserve_kib_per_token": 0,`, `"fill_reserve_kib_per_token": 8,`, 1)
 	if reserve == plain {
@@ -257,12 +256,12 @@ func TestTwinLearnedNeed(t *testing.T) {
 // term itself is compared with Go in internal/scheduler
 // r5_hostterm_diff_test.go); host memory not counted adds nothing.
 func TestTwinHostMemory(t *testing.T) {
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	counted := strings.Replace(singleScript(t, nil), `"count_host_memory": False,`, `"count_host_memory": True,`, 1)
 	if counted == singleScript(t, nil) {
 		t.Fatal("no count_host_memory in CL")
 	}
-	p := core.Profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
+	p := profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
 	row := `{"peak_mib": 0, "reduced": {}, "kills": [], "reduced_end": {"v": 1, "host_mem": {"largest_checkpoint_mib": 40.5}}}`
 	for _, c := range []struct {
 		name, src string

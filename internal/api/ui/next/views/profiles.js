@@ -4,11 +4,9 @@
 // placement of every profile and was hard to read. Here:
 //
 //   - one row per profile: name (with its description on one line), the
-//     model's short name, the context, its zones (forced on N, or
-//     automatic), the plan's verdict as a small pill;
+//     model's short name, the plan's verdict as a small pill;
 //   - the placements only in the profile's docked side panel, opened from a
-//     row (?profile=<id>): forced zones, tensor split, allowed tiers, the
-//     host, where it would go now; Edit, Duplicate and Delete there;
+//     row (?profile=<id>): the host, where it would go now; Edit, Duplicate and Delete there;
 //   - a search; the generated benchmark profiles HIDDEN by default (the
 //     server's `generated` flag on GET /api/profiles: the profile's
 //     generated marker, else an id starting bench-, b- or m-), counted and
@@ -37,12 +35,11 @@ import * as api from '../core/api.js';
 import { liveView, pageHead, badge, nodeChips, empty, banner, skeleton, button, schemaForm, searchField, facts, fileShort, dialog, toast, toggle, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { openPanel, openPanelNow } from '../core/panel.js';
 import { pager } from '../core/pager.js';
-import { num, mib, gib, ctx, plural, dur } from '../core/format.js';
-import { plainReason, plainBasis, machines, nodeName, zoneChips, zoneLabel } from '../core/status.js';
+import { num, mib, gib, plural, dur } from '../core/format.js';
+import { plainReason, plainBasis, machines, nodeName } from '../core/status.js';
 import { loadSchema, loadConfig, fieldsOf, clone, fieldOfMessage } from '../core/configdata.js';
 import { reviewChanges, savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
 import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
-import { restorePoints } from './models/kinds.js';
 import { makeScriptEditor } from './profiles/script.js';
 import { profileDiff, describe } from '../core/profilediff.js';
 
@@ -64,48 +61,30 @@ const verdict = (plan, kept) => (kept ? NOT_RUN : VERDICT[plan && plan.action]) 
 // the model's short name: the catalog's short_name, else made from the file name
 const shortModel = file => { const m = file && catalog.byKey[file]; return (m && (m.short_name || m.name)) || (file ? fileShort(file) : ''); };
 
-// hostLine(e) -> where llama-server runs for a profile hosted on a zone
-// (GET /api/profiles: host, host_node, host_overhead_mib, host_problem).
-// Kept with the classic module's name and signature.
+// hostLine(e) -> where the model's server runs for a profile hosted on a zone
+// (GET /api/profiles: host, host_node).
 export function hostLine(e) {
   if (!e || e.host !== 'node') return null;
-  return h('span.sub', { title: 'llama-server runs on this zone, started by its agent; the zone also holds the host process' },
-    'hosted on ' + (e.host_node || 'the first forced zone'), e.host_overhead_mib ? ` · +${gib(e.host_overhead_mib)} for the host` : null,
-    e.host_problem ? h('span.err-t', ' · ' + e.host_problem) : null);
+  return h('span.sub', { title: "The model's server runs on this zone, started by its agent" }, 'hosted on ' + (e.host_node || 'a zone'));
 }
-
-// zonesText(e) -> the Zones cell: "Forced on 3" or "Automatic"
-const zonesText = e => ((e.force_nodes || []).length ? 'Forced on ' + e.force_nodes.length : 'Automatic');
 
 // ---------- the editor (carried over from the classic page) ----------
 
 const LABELS = {
-  kind: 'Kind', engine: 'Engine', model: 'Model file', ctx: 'Context size', parallel: 'Parallel slots', kv_quant: 'KV cache precision', flash_attn: 'Flash attention',
-  needs_mib: 'Memory need', allow_tiers: 'Allowed tiers', force_nodes: 'Forced zones', max_nodes: 'Most zones per load', tensor_split: 'Tensor split', extra_args: 'Extra arguments',
+  kind: 'Kind', engine: 'Engine', needs_mib: 'Memory need',
   cmd: 'Command', check_endpoint: 'Readiness path', aliases: 'Aliases', ttl: 'Idle time before unload', load_timeout: 'Load timeout',
-  stall_timeout: 'Stall timeout', load_stall_timeout: 'Load stall timeout', description: 'Description', display_name: 'Display name',
+  stall_timeout: 'Stall timeout', description: 'Description', display_name: 'Display name',
 };
 // stage is set by Promote and Demote (their own audited calls), not in the
 // editor: the editor leaves it out and the save keeps the stored one
 const NOT_EDITED = ['stage'];
-const SECTIONS = [['identity', 'Identity'], ['model', 'Model'], ['memory', 'Memory'], ['placement', 'Placement'], ['command', 'Command'], ['timing', 'Timing']];
-const NUMERIC_LISTS = ['allow_tiers', 'tensor_split'];
-
-function toForm(p) {
-  const v = clone(p || {});
-  for (const k of NUMERIC_LISTS) if (Array.isArray(v[k])) v[k] = v[k].map(String);
-  if (Array.isArray(v.extra_args)) v.extra_args = v.extra_args.join('\n');
-  return v;
-}
-
+const SECTIONS = [['identity', 'Identity'], ['memory', 'Memory'], ['command', 'Command'], ['timing', 'Timing']];
 function fromForm(vals, fields, orig) {
   const out = {};
   for (const f of fields) {
     if (f.applies_to && f.applies_to !== vals.kind) continue;
     let v = vals[f.key];
     if (v === undefined || v === '' || v === null) continue;
-    if (NUMERIC_LISTS.includes(f.key)) v = (v || []).map(Number).filter(n => !Number.isNaN(n));
-    if (f.key === 'extra_args') v = String(v).split('\n').map(s => s.trim()).filter(Boolean);
     if (Array.isArray(v) && !v.length) continue;
     out[f.key] = v;
   }
@@ -122,23 +101,20 @@ export function makeEditor(o) {
   const { mode, id } = o;
   const fields = o.fields.filter(f => !NOT_EDITED.includes(f.key));
   const orig = o.initial || {};
-  let current = toForm(orig);
+  let current = clone(orig);
   let forms = [];
   const idInput = h('input', { class: 'input mono', type: 'text', value: o.newId || '', placeholder: 'for example gemma-4-12b-48k', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Profile name' });
   const idErr = h('span.err', { role: 'alert' });
   const serverBox = h('div');
   const host = h('div.col', { style: 'gap:22px' });
   const applicable = (f, kind) => !f.applies_to || f.applies_to === kind;
-  const PLACEHOLDER = { extra_args: '--rope-scaling yarn', force_nodes: 'Zone name, then Enter', allow_tiers: 'Tier number, then Enter', tensor_split: 'One weight per forced zone, then Enter',
-    ttl: 'Same as the ttl setting', stall_timeout: 'Same as the stall_timeout setting', load_stall_timeout: 'Same as the load_stall_timeout setting', load_timeout: 'Worked out from the model size',
-    needs_mib: '0 = estimate from the model file', model: 'for example gemma-4-12b-it-Q4_K_M.gguf', display_name: 'Shown in place of the id; leave empty to show the id',
-    engine: 'Default for this kind (llama/generic)', kind: 'Choose a kind' };
+  const PLACEHOLDER = { ttl: 'Same as the ttl setting', stall_timeout: 'Same as the stall_timeout setting', load_timeout: 'Same as the command_load_timeout setting',
+    display_name: 'Shown in place of the id; leave empty to show the id', engine: 'Default (generic)', kind: 'Choose a kind' };
   // a script profile has its own editor (views/profiles/script.js): a new one can
   // be asked for here (o.onScript), an existing profile does not become one
   const enumOf = f => (f.key === 'kind' && !o.onScript ? (f.enum || []).filter(k => k !== 'script') : f.enum);
   // the kind has no default: a new profile starts with none chosen
-  const fieldDef = f => Object.assign({}, f, f.key === 'kind' ? { nullable: !current.kind } : null, { label: LABELS[f.key], enum: enumOf(f), type: f.key === 'extra_args' ? 'text' : f.type, placeholder: PLACEHOLDER[f.key],
-    description: f.key === 'extra_args' ? f.description + ' One argument per line.' : f.description });
+  const fieldDef = f => Object.assign({}, f, f.key === 'kind' ? { nullable: !current.kind } : null, { label: LABELS[f.key], enum: enumOf(f), placeholder: PLACEHOLDER[f.key] });
   function collect() {
     for (const { form, fields: fs } of forms) {
       const v = form.values();
@@ -290,27 +266,24 @@ export async function changeStage(e, to) {
   } catch (err) { toast(verb + ' of ' + e.id + ' refused: ' + err.message, 'err'); return null; }
 }
 
-// testWhy(e) -> why a profile is test, in words: marked, generated, forced zones
+// testWhy(e) -> why a profile is test, in words: marked, generated
 export function testWhy(e) {
   if (e.stage_set && e.stage === 'test') return 'marked test';
   if (e.generated) return 'generated';
-  if ((e.force_nodes || []).length) return 'forced zones';
   return '';
 }
 
 // ---------- the side panel (Profiles and Test profiles) ----------
 
 // readSpec(id) -> the profile as written (GET /api/config/profiles/<id>):
-// its extra arguments, and the settings "Compare with…" compares
+// for Export, and the settings "Compare with…" compares
 const readSpec = async id => ((await api.get('/api/config/profiles/' + encodeURIComponent(id))) || {}).profile || {};
 
 // whereText(profile, plan, instance): names only where they are given
-// (the page rule): a forced profile's own zones, or the machines a loaded
-// instance is on. An automatic profile's plan picks among equal machines
-// and can pick others a moment later, so it says how many.
+// (the page rule): the machines a loaded instance is on. A plan picks among
+// equal machines and can pick others a moment later, so it says how many.
 function whereText(e, plan, inst) {
   const st = state.status || {};
-  if ((e.force_nodes || []).length || e.placement === 'forced') return (plan.nodes || []).length ? [h('span.mut', 'on'), nodeChips(plan.nodes)] : null;
   const on = inst ? (inst.nodes || []).map(n => nodeName(st, n && typeof n === 'object' ? n.id : n)) : [];
   if (on.length) return h('span.row', { style: 'gap:8px', 'data-loaded-on': String(on.length) }, h('span.mut', 'Loaded on'), nodeChips(on));
   const n = (plan.nodes || []).length;
@@ -327,17 +300,13 @@ function prfFacts(pairs) {
   return dl;
 }
 
-// panelBody(id, e, spec): the profile's config (a GET /api/profiles row and,
-// once read, its spec: undefined while reading, null when it could not be read)
-function panelBody(id, e, spec) {
+// panelBody(id, e): the profile's config (a GET /api/profiles row)
+function panelBody(id, e) {
   if (!e) return [empty('There is no profile ' + id, 'It may have been deleted, or its name changed.')];
   const plan = e.plan || {};
   const kept = isKept(e);
   const [label, kind, why] = verdict(plan, kept);
   const inst = ((state.status && state.status.instances) || []).find(i => i.profile === id);
-  const force = e.force_nodes || [];
-  const rp = restorePoints(e);
-  const xa = spec && spec.extra_args;
   return [
     e.description ? h('p.prf-desc', { key: 'desc' }, e.description) : null,
     // the values: sans at the body weight (dl.prf-facts); mono only for ids,
@@ -345,33 +314,23 @@ function panelBody(id, e, spec) {
     h('section.prf-part', { key: 'facts' }, prfFacts([
       ['Model', h('span', { title: e.model }, shortModel(e.model) || e.model || '–')],
       ['Model file', h('span.mono', { title: e.model, 'data-fact': 'file' }, e.model || '–')],
-      e.kind === 'command' ? ['Kind', 'command'] : ['Context', e.ctx ? h('span.mono', { 'data-fact': 'ctx' }, ctx(e.ctx)) : '–'],
-      (e.parallel || 1) > 1 ? ['Parallel slots', h('span.mono', String(e.parallel))] : null,
+      e.kind ? ['Kind', e.kind] : null,
       (e.aliases || []).length ? ['Aliases', h('span.mono', e.aliases.join(', '))] : null,
       e.needs_mib ? ['Memory need', h('span.mono', { title: mib(e.needs_mib) + (e.needs_basis ? ' · ' + e.needs_basis : ''), 'data-fact': 'need' }, gib(e.needs_mib))] : null,
       e.needs_mib && e.needs_basis ? ['Worked out', h('span', { title: e.needs_basis }, plainBasis(e.needs_basis))] : null,
-      // the restore points it keeps on the hosting machine, and where the number comes from (build-92 W1)
-      rp ? ['Restore points', h('span', { 'data-restore-points': String(rp.n), title: e.host_memory.checkpoints_from || null },
-        h('span.mono', num(rp.n) + ' (' + num(Math.round(rp.mib || 0)) + ' MiB)'), rp.own ? ' · its own, from its extra arguments' : ' · the cluster default')] : null,
-      // its extra arguments as written, and when it unloads (build-92 W2)
-      e.kind === 'command' ? null : ['Extra arguments', spec === undefined ? h('span.mut', 'reading…') : spec === null ? h('span.mut', 'could not be read')
-        : (xa || []).length ? h('span.mono', { 'data-extra-args': '' }, xa.join(' ')) : h('span.mut', { 'data-extra-args': '' }, 'none')],
       typeof e.ttl_s === 'number' ? ['Unload when idle', h('span', { 'data-ttl': String(e.ttl_s) }, e.ttl_s > 0 ? 'after ' + dur(e.ttl_s) : 'never')] : null,
       ['Stage', h('span', { 'data-stage': profileStage(e) }, profileStage(e) === 'test' ? 'Test (' + testWhy(e) + ')' : 'Production' + (e.stage_set ? '' : ' (not marked: the rule)'))],
       e.display_name ? ['Display name', e.display_name] : null,
       ['Id', h('span.mono', { 'data-fact': 'id' }, e.id)],
       ['Generated', h('span', { 'data-fact': 'generated' }, e.generated ? 'yes, for benchmarks' : 'no, made by hand')],
     ])),
-    h('section.prf-part', { key: 'placement' }, h('h3', 'Placement'),
-      force.length ? [h('div', h('span.mut', 'Forced on ' + plural(force.length, 'zone') + ': '), zoneChips(state.status || {}, force, plan)),
-        (e.tensor_split || []).length ? h('div', h('span.mut', 'Tensor split: '), h('span.mono', e.tensor_split.join(' / '))) : null]
-        : h('div', 'Automatic: the scheduler picks the zones at each load.', (e.allow_tiers || []).length ? h('span.mut', ' Tiers ' + e.allow_tiers.join(', ') + ' only.') : null),
+    kept ? null : h('section.prf-part', { key: 'placement' }, h('h3', 'Placement'),
+      h('div', e.kind === 'command' ? "It runs on the scheduler's own machine." : 'Its script says which zones it uses, at each load.'),
       e.host === 'node' ? h('div', hostLine(e)) : null,
-      e.blocked_by_exclusion ? h('div.err-t', 'Blocked: a forced zone is switched off (' + e.blocked_by_exclusion + ').') : null),
+      e.blocked_by_exclusion ? h('div.err-t', 'Blocked: a zone it needs is switched off (' + e.blocked_by_exclusion + ').') : null),
     h('section.prf-part', { key: 'plan' }, h('h3', kept ? 'Kept as stored' : 'Where it would go now'),
       h('div.row', { style: 'gap:8px' }, badge(label, kind, why), whereText(e, plan, inst), plan.tight_fit ? badge('Tight fit', 'load') : null),
       plan.reason ? h('p.mut', { title: plan.reason }, plainReason(plan.reason)) : null,
-      plan.warning ? h('p.warn-t', { title: plan.warning }, plainReason(plan.warning)) : null,
       inst ? h('p', inst.stale_profile ? 'A model of this profile is loaded with an older definition.' : 'A model of this profile is loaded now.') : null,
       kept ? null : h('a', { href: href('placement', [id]) }, 'Open in Placement preview')),
   ];
@@ -408,8 +367,8 @@ export function openProfilePanel(o) {
   p = openPanel({
     label: o.label || 'Profile', name: (o.label || 'Profile') + ' ' + id,
     title: () => { const e = o.cur(); return e ? h('span', { 'data-shown': '' }, profileLabel(e)) : h('span.mono', id); },
-    sub: () => { const e = o.cur(); return e ? [profileLabel(e) !== id ? id : null, shortModel(e.model), e.ctx ? ctx(e.ctx) + ' context' : null].filter(Boolean).join(' · ') : null; },
-    body: () => panelBody(id, o.cur(), spec),
+    sub: () => { const e = o.cur(); return e ? [profileLabel(e) !== id ? id : null, shortModel(e.model)].filter(Boolean).join(' · ') : null; },
+    body: () => panelBody(id, o.cur()),
     foot: () => { const e = o.cur(); const del = button('Delete', async () => { const r = await deleteProfile(id); if (r && r.saved) o.onDeleted(r); }, 'dng', { 'data-act': 'delete' });
       return !e ? null : isKept(e) ? [exportButton(id, spec), h('span.grow'), del] : [
       h('a.btn.pri', { href: href('profiles', [id]), 'data-act': 'edit' }, 'Edit'),
@@ -437,13 +396,12 @@ function cmpNeed(r) {
   if (!v.need_mib) return h('span.mut', v.reason ? plainReason(v.reason) : 'not known');
   return h('span', { title: mib(v.need_mib) + (v.need_basis ? ' · ' + v.need_basis : '') }, h('span.mono', gib(v.need_mib)), v.need_basis ? h('span.mut', ' · ' + plainBasis(v.need_basis)) : null);
 }
-// a row's label: the setting in the page's words; an extra argument names its flag; a key the table does not know stays raw, in mono
-const cmpLabel = d => (d.flag ? h('span', 'Extra argument ', h('span.mono', d.flag)) : d.keyRaw ? h('span.mono', { 'data-raw-key': '' }, d.label) : d.label);
+// a row's label: the setting in the page's words; a key the table does not know stays raw, in mono
+const cmpLabel = d => (d.keyRaw ? h('span.mono', { 'data-raw-key': '' }, d.label) : d.label);
 
 // compareDialog(e, all): pick ANY profile (search; production and test) and
 // see "Setting | this profile | the other": the differences only, or every
-// setting with "Show all settings"; extra arguments flag by flag
-// (core/profilediff.js); the two dry plans' need side by side. Read only:
+// setting with "Show all settings" (core/profilediff.js); the two dry plans' need side by side. Read only:
 // two profile reads and two dry plans, no write and no route of its own.
 export function compareDialog(e, all) {
   let q = '', other = null, showAll = false, got = null, err = '', seq = 0;
@@ -467,9 +425,6 @@ export function compareDialog(e, all) {
     if (err) { result.replaceChildren(banner('err', ['The profiles could not be read: ', err])); return; }
     if (!got) { result.replaceChildren(skeleton(4)); return; }
     const rows = profileDiff(got.sa, got.sb, Object.keys(LABELS));
-    // a forced zone by its name: the dry plans' own names, then the zones list, the id only when there is none
-    const plans = [got.pa, got.pb].map(x => (x && x.status === 'fulfilled' ? x.value : null));
-    const zone = id => { for (const pl of plans) { const n = zoneLabel(state.status || {}, id, pl); if (n !== id) return n; } return id; };
     const who = [profileLabel(e), profileLabel(other)];
     const diff = rows.filter(r => !r.same);
     const shown = showAll ? rows : diff;
@@ -480,7 +435,7 @@ export function compareDialog(e, all) {
         h('thead', h('tr', h('th', { scope: 'col' }, 'Setting'), h('th', { scope: 'col' }, profileLabel(e)), h('th', { scope: 'col' }, profileLabel(other)))),
         h('tbody',
           h('tr', { 'data-need': '' }, h('td', 'What it needs (the plan now)'), h('td', { 'data-who': who[0] }, cmpNeed(got.pa)), h('td', { 'data-who': who[1] }, cmpNeed(got.pb))),
-          shown.map(r => { const d = describe(r, got.sa, got.sb, { zone }); return h('tr', { 'data-key': r.key, 'data-flag': r.key.startsWith('extra_args ') ? r.key.slice(11) : null, 'data-diff': r.same ? 'same' : 'diff', 'data-only': r.only || null },
+          shown.map(r => { const d = describe(r, got.sa, got.sb); return h('tr', { 'data-key': r.key, 'data-diff': r.same ? 'same' : 'diff', 'data-only': r.only || null },
             h('td', cmpLabel(d)), h('td', { 'data-who': who[0] }, cmpValue(d.a, d.monoA)), h('td', { 'data-who': who[1] }, cmpValue(d.b, d.monoB))); }))));
   }
   async function pick(x) {
@@ -614,16 +569,15 @@ registerView({
         h('div.prf-bar',
           searchField(q(), v => go({ q: v || null, page: null }), 'Search name, model, alias or description', 'prf-search', { size: 'lg' }),
           nGen ? h('button', { type: 'button', class: 'fc' + (showAll() ? ' on' : ''), 'aria-pressed': showAll() ? 'true' : 'false', 'data-gen': '',
-            title: 'Test profiles: marked test, generated for benchmarks, or pinned to zones. They also have their own page.',
+            title: 'Test profiles: marked test, or generated for benchmarks. They also have their own page.',
             onclick: () => go({ show: showAll() ? null : 'all', page: null }) }, showAll() ? 'Hide test profiles' : 'Show test profiles too', h('span.n', num(nGen))) : null,
           h('span.prf-count.mut', plural(rows.length, 'profile') + (hiddenHits && s ? ' · ' + num(hiddenHits) + ' test profiles match too' : '')),
           nGen ? h('a', { href: href('test-profiles'), 'data-test-page': '' }, 'Test profiles page') : null),
         !rows.length ? empty(all.length ? 'No profile matches' : 'No profiles yet',
-          all.length ? (hiddenHits ? hiddenHits + ' test profiles match. Show the test profiles too to see them.' : 'Change the search.') : 'A profile names a model file and how to load it. Add the first one to let the scheduler place a model.',
+          all.length ? (hiddenHits ? hiddenHits + ' test profiles match. Show the test profiles too to see them.' : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
           all.length ? null : h('a.btn.pri.sm', { href: href('profiles', ['new']) }, 'Add the first profile'))
           : h('div.prf-scroll', h('table.tbl.prf-tbl',
-            h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th', { scope: 'col' }, 'Model'), h('th.r', { scope: 'col' }, 'Context'),
-              h('th', { scope: 'col', title: 'Forced zones (force_nodes) or automatic placement; the zones themselves are in the panel' }, 'Zones'), h('th', { scope: 'col' }, 'Now'))),
+            h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th', { scope: 'col' }, 'Model'), h('th', { scope: 'col' }, 'Now'))),
             h('tbody', shown.map(e => {
               const [label, kind, why] = verdict(e.plan, isKept(e));
               const openRow = () => go({ profile: e.id });
@@ -633,13 +587,11 @@ registerView({
                   h('div.prf-id', h('span', { 'data-shown': '', title: e.id }, profileLabel(e)), e.display_name ? h('span.mono.mut', e.id) : null,
                     isTest(e) ? h('span.plc-gen', { title: testWhy(e) }, 'test') : null, loaded.has(e.id) && e.plan && e.plan.action !== 'serve' ? badge('Loaded', 'use') : null),
                   e.description ? h('div.prf-d', { title: e.description }, e.description) : null),
-                // a command profile runs a program, not a model file: it has no model and no context size
+                // a command profile runs a program, not a model file: it has no model
                 e.kind === 'command'
-                  ? h('td.prf-model', { 'data-cmdprof': '' }, h('span.mut', { title: 'A command profile starts a program on a machine; it loads no model file and has no context size' }, 'command profile'))
+                  ? h('td.prf-model', { 'data-cmdprof': '' }, h('span.mut', { title: 'A command profile starts a program on a machine; it loads no model file' }, 'command profile'))
                   : h('td.prf-model', h('span', { title: e.model }, shortModel(e.model) || '–')),
-                h('td.r', e.kind === 'command' ? null : ctx(e.ctx)),
-                h('td.prf-zones', zonesText(e)),
-                h('td.tight', badge(label, kind, plainReason(e.plan && (e.plan.reason || e.plan.warning)) || why)));
+                h('td.tight', badge(label, kind, plainReason(e.plan && e.plan.reason) || why)));
             })))),
         rows.length > PER ? h('div.prf-foot', pager({ page: pg, pages, total: rows.length, per: PER, range: true, label: 'Profile pages', onPage: n => go({ page: n > 1 ? String(n) : null }) })) : null);
     }

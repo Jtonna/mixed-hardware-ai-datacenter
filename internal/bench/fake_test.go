@@ -87,12 +87,8 @@ type fakeAPI struct {
 	// mem gives a node's available memory for the status (nil: unknown);
 	// loading says whether an instance is starting, chats counts the chat
 	// requests sent so far.
-	mem func(id string, loading bool, chats int) *int64
-	// growth and reserveKiB are the plan's growth_history and fill_reserve_kib_per_token (nil: not said).
-	growth     *GrowthHistory
-	reserveKiB *int
-	loadMode   string       // instances' load_mode
-	reload     []NodeReload // the plan's reload_from_cache
+	mem      func(id string, loading bool, chats int) *int64
+	loadMode string // instances' load_mode
 	// The file cache eviction (POST /api/cache/evict): planNodes are the
 	// nodes the plan names (default n1); evictNode scripts a node's answers
 	// in turn (the last one repeats; default: dropped to 0); evictLocal is
@@ -109,16 +105,6 @@ type fakeAPI struct {
 	strictUnload bool
 	linger       time.Duration
 	stuck        map[string]int
-	// ProfileMaker: the zones the node feed lists, and the profiles the
-	// runner made from a recipe's inputs (id to its last settings).
-	zones   []Zone
-	made    map[string]map[string]any
-	madeN   int // EnsureProfile calls
-	makeErr error
-	// context_fill: the plan's ctx and shape_shared_with (nil: not said).
-	planCtx       int
-	shapeShared   *[]SharedProfile
-	planGenerated *bool // the plan's generated for the profile itself (nil: not said)
 	// reportEvery > 0: each node reports its memory once per interval, as an
 	// agent.s heartbeat does; the status shows the last report and its time
 	// (SampleAt). 0: every status read is a fresh sample taken now. withhold
@@ -126,41 +112,8 @@ type fakeAPI struct {
 	reportEvery time.Duration
 	withhold    func(id string, chats int) bool
 	noTime      func(id string) bool // the node's figure has no sample time (the scheduler's own machine)
-	// ctxServed and ctxNote are every instance's ctx_served and ctx_note in
-	// the status (the server's own context per slot, realctx.go).
-	ctxServed   *int
-	ctxNote     string
 	reportEpoch time.Time
 	reports     map[string]fakeReport
-}
-
-func (f *fakeAPI) Zones(ctx context.Context) ([]Zone, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.log("zones")
-	return append([]Zone(nil), f.zones...), nil
-}
-
-func (f *fakeAPI) EnsureProfile(ctx context.Context, id string, spec map[string]any) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.log("profile " + id)
-	f.madeN++
-	if f.makeErr != nil {
-		return f.makeErr
-	}
-	if f.made == nil {
-		f.made = map[string]map[string]any{}
-	}
-	f.made[id] = spec
-	if f.profs[id] == nil {
-		p := fakeProf{modelFile: spec["model"].(string)}
-		if n, ok := spec["force_nodes"].([]string); ok {
-			p.nodes = n
-		}
-		f.prof(id, p)
-	}
-	return nil
 }
 
 func newFake() *fakeAPI {
@@ -215,12 +168,7 @@ func (f *fakeAPI) Plan(ctx context.Context, model string) (*PlanInfo, error) {
 	if nodes == nil {
 		nodes = []string{"n1"}
 	}
-	var shared *[]SharedProfile
-	if f.shapeShared != nil {
-		s := append([]SharedProfile{}, *f.shapeShared...)
-		shared = &s
-	}
-	return &PlanInfo{Action: "start", Nodes: append([]string(nil), nodes...), LoadMode: f.loadMode, Reload: append([]NodeReload(nil), f.reload...), Ctx: f.planCtx, SharedWith: shared, Generated: f.planGenerated, Growth: f.growth, ReserveKiB: f.reserveKiB,
+	return &PlanInfo{Action: "start", Nodes: append([]string(nil), nodes...),
 		Raw: json.RawMessage(`{"model":"` + model + `","action":"start"}`)}, nil
 }
 
@@ -261,7 +209,7 @@ func (f *fakeAPI) beginLoad(model string, p *fakeProf) {
 			return
 		}
 		in.state = "ready"
-		f.recent = append([]RecentLoad{{SessionID: sid, Model: model, Outcome: "ready", FinishedAt: time.Now().UnixMilli(), LoadS: p.loadS, Workers: []string{"192.0.2.2:50052"}}}, f.recent...)
+		f.recent = append([]RecentLoad{{SessionID: sid, Model: model, Outcome: "ready", FinishedAt: time.Now().UnixMilli(), LoadS: p.loadS}}, f.recent...)
 		var nodes []NodeLoad
 		for _, nn := range p.nodes {
 			b, mem := int64(6700000000), 7900.0
@@ -394,28 +342,15 @@ func (f *fakeAPI) Status(ctx context.Context) (*StatusInfo, error) {
 	for name, in := range f.insts {
 		p := f.profs[name]
 		ii := InstanceInfo{Profile: name, State: in.state, InFlight: in.inflight + f.stuck[name], LogFile: "/var/log/llm-children/" + name + ".log",
-			Cmd: "/opt/llama/llama-server-rpc --model x --rpc 192.0.2.2:50052", DeviceTotalMiB: 7900, LoadMode: f.loadMode}
-		if f.ctxServed != nil || f.ctxNote != "" { // else an older scheduler: no context fields
-			ii.Ctx, ii.CtxServed, ii.CtxNote = f.planCtx, f.ctxServed, f.ctxNote
-		}
+			Cmd: "/opt/engine/serve --model x", LoadMode: f.loadMode}
 		if p != nil {
 			ii.ModelFile = p.modelFile
 			for k := range p.nodes {
-				ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: fmt.Sprintf("n%d", k+1), MemoryMiB: 7900})
+				ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: fmt.Sprintf("n%d", k+1)})
 			}
 		}
 		if in.state == "starting" {
-			prog := 0.5
-			if in.delay > 0 {
-				prog = float64(time.Since(in.started)) / float64(in.delay)
-			}
-			if prog > 0.99 {
-				prog = 0.99
-			}
-			tot := int64(1000)
-			sent := int64(prog * 1000)
-			ii.Load = &LoadInfo{SessionID: "ld-live", BytesSent: &sent, BytesTotal: &tot, Progress: &prog,
-				Raw: json.RawMessage(fmt.Sprintf(`{"session_id":"ld-live","progress":%.4f,"bytes_total":1000,"bytes_sent":%d,"workers":[{"addr":"192.0.2.2:50052","bytes_total":1000,"bytes_sent":%d,"state":"receiving"}]}`, prog, sent, sent))}
+			ii.Load = &LoadInfo{SessionID: "ld-live", Raw: json.RawMessage(`{"session_id":"ld-live"}`)}
 		}
 		st.Instances = append(st.Instances, ii)
 	}
@@ -600,16 +535,6 @@ func (f *fakeAPI) Chat(ctx context.Context, runID string, req ChatRequest, onPro
 		}
 	}
 	return resp, nil
-}
-
-// Tokenize implements Tokenizer: a quarter of the characters, as the chat's prompt_n.
-func (f *fakeAPI) Tokenize(ctx context.Context, profile, text string) (int, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.insts[profile]; !ok {
-		return 0, fmt.Errorf("/tokenize answered 404: model %s is not loaded", profile)
-	}
-	return len(text) / 4, nil
 }
 
 // fakeReport is a node's last memory report: its interval number, figure and time.

@@ -77,9 +77,6 @@ func TestKeyValueLengthAndSliding(t *testing.T) {
 	if v, _ := m.NEmbdVGqa(0); v != 512 {
 		t.Fatalf("v=%d", v)
 	}
-	if n, err := m.KVElemsPerToken(); err != nil || n != 4*(1024+512) {
-		t.Fatalf("n=%d err=%v", n, err)
-	}
 }
 
 func TestSlidingWindowZeroIsFalse(t *testing.T) {
@@ -107,9 +104,6 @@ func TestPerLayerArrays(t *testing.T) {
 		if err != nil || k != w {
 			t.Fatalf("il=%d k=%d err=%v want %d", il, k, err, w)
 		}
-	}
-	if n, _ := m.KVElemsPerToken(); n != 2*(0+256+512) {
-		t.Fatalf("n=%d", n)
 	}
 	if _, err := m.NEmbdKGqa(3); err == nil {
 		t.Fatal("expected out of range error")
@@ -270,7 +264,6 @@ func FuzzRead(f *testing.F) {
 			m.NEmbdKGqa(il)
 			m.NEmbdVGqa(il)
 		}
-		m.KVElemsPerToken()
 	})
 }
 
@@ -313,8 +306,14 @@ func TestHybridKVOnlyOnAttentionLayers(t *testing.T) {
 		if m.FullAttentionInterval != c.interval {
 			t.Errorf("%s: interval %d, want %d", c.name, m.FullAttentionInterval, c.interval)
 		}
-		if n, err := m.KVElemsPerToken(); err != nil || n != c.layers*2*4*256 {
-			t.Errorf("%s: %d KV elements per token (err %v), want %d layers x 2048", c.name, n, err, c.layers)
+		n := 0
+		for il := range int(m.BlockCount) {
+			if m.HasKV(il) {
+				n++
+			}
+		}
+		if n != c.layers {
+			t.Errorf("%s: %d layers with a cache, want %d", c.name, n, c.layers)
 		}
 	}
 }
@@ -377,7 +376,7 @@ func TestSplitShardHostInputSum(t *testing.T) {
 	if fi, _ := os.Stat(p2); fi.Size() != int64(len(d2)) {
 		t.Fatalf("file size %d != d2 len %d", fi.Size(), len(d2))
 	}
-	// shard 2 alone: read tensors, non-block tensors counted
+	// shard 2 alone: read tensors
 	ts, err := ReadTensors(p2)
 	if err != nil {
 		t.Fatalf("shard 2 read tensors: %v", err)
@@ -391,26 +390,6 @@ func TestSplitShardHostInputSum(t *testing.T) {
 	// the last tensor runs to the end of the file, so padding may add a few bytes
 	if ts[0].Bytes < 5000 || ts[0].Bytes > 5000+64 {
 		t.Fatalf("shard 2 tensor bytes %d, want about 5000", ts[0].Bytes)
-	}
-	if n := HostInputBytes(ts); n != ts[0].Bytes {
-		t.Fatalf("shard 2 host input %d, want %d", n, ts[0].Bytes)
-	}
-	// both shards summed via ShardPaths
-	var total int64
-	for _, f := range ShardPaths(p1) {
-		ts, err := ReadTensors(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		total += HostInputBytes(ts)
-	}
-	// shard 1's input layer (token_embd, about 1000 bytes) plus shard 2's
-	ts1, err := ReadTensors(p1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := HostInputBytes(ts1) + ts[0].Bytes; total != want || HostInputBytes(ts1) < 1000 {
-		t.Fatalf("sum %d, want %d (shard 1 %d + shard 2 %d)", total, want, HostInputBytes(ts1), ts[0].Bytes)
 	}
 }
 

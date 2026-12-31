@@ -22,7 +22,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
 )
 
@@ -171,10 +170,10 @@ func TestCrashPassesABuildThatKeepsItsWrites(t *testing.T) {
 	if res.ListingCounts["profiles"] != res.ListingCounts["config_profiles"] || res.ListingCounts["catalog_profiles"] != res.ListingCounts["profiles"] {
 		t.Fatalf("listing counts %v", res.ListingCounts)
 	}
-	if res.Writes < 3*15-4 || res.Listings["list"] == 0 || res.Listings["models"] == 0 || res.Listings["needs"] == 0 {
+	if res.Writes < 3*15-4 || res.Listings["list"] == 0 || res.Listings["models"] == 0 {
 		t.Fatalf("writes %d, readers' reads %v", res.Writes, res.Listings)
 	}
-	if !regexp.MustCompile(`crash: PASS cycles=15 writes=\d+ kills=4 listings\{list=\d+ models=\d+ needs=\d+\} bad_reads=0 bad_writes=0 counts\[.*config_profiles=\d+.*\] panics=0 errors=0 integrity=ok`).MatchString(out) {
+	if !regexp.MustCompile(`crash: PASS cycles=15 writes=\d+ kills=4 listings\{list=\d+ models=\d+\} bad_reads=0 bad_writes=0 counts\[.*config_profiles=\d+.*\] panics=0 errors=0 integrity=ok`).MatchString(out) {
 		t.Fatalf("line %q", out)
 	}
 }
@@ -185,7 +184,6 @@ func TestListingsCountAProfileOnce(t *testing.T) {
 	answers := map[string]string{
 		"/api/profiles":        `{"profiles":[{"id":"alpha"},{"id":"two-files"}]}`,
 		"/api/config/profiles": `{"revision":1,"profiles":{"alpha":{"model":"alpha.gguf"},"two-files":{"kind":"script"}}}`,
-		"/api/needs":           `{"needs":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answers[r.URL.Path]) }))
 	defer srv.Close()
@@ -214,7 +212,6 @@ func TestListingsKnowTheProfilesTheBuildDoesNotRun(t *testing.T) {
 	answers := map[string]string{
 		"/api/config/profiles": `{"revision":1,"profiles":{"runs":{"kind":"script"},"old":{"model":"alpha.gguf"}}}`,
 		"/api/models":          `{"models":[{"key":"alpha.gguf","profiles":[{"id":"runs"}]}]}`,
-		"/api/needs":           `{"needs":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answers[r.URL.Path]) }))
 	defer srv.Close()
@@ -318,7 +315,7 @@ func TestPlansComparesTwoBuildsAndTheWayBack(t *testing.T) {
 
 // realData is a data folder of the real scheduler: a command profile, a
 // script profile with its engine, and a built-in profile an older version
-// stored (olderBuilt), which this one keeps and does not run; and a program
+// stored (storeOlder), which this one keeps and does not run; and a program
 // release.
 func realData(t *testing.T, sched string) (data, models, programs string) {
 	t.Helper()
@@ -337,11 +334,8 @@ func realData(t *testing.T, sched string) (data, models, programs string) {
 			"linux-amd64-vulkan": {"llama-server": []byte("L"), "rpc-server": []byte("R")},
 		}})
 	cfg := filepath.Join(dir, "config.yaml")
-	// fakellama stands in for llama-fit-params (its --version is the
-	// release's llama build)
-	fit := strings.ReplaceAll(harness.BuildFakeLlama(t), `\`, `/`)
 	os.WriteFile(cfg, []byte(`fleet: {local_node: gate-host}
-defaults: {membership: agents, ttl: 0s, fit_params_bin: "`+fit+`"}
+defaults: {membership: agents, ttl: 0s}
 tiers:
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 300, shared_memory: true}
 profiles:
@@ -358,14 +352,12 @@ profiles:
     kind: command
     cmd: beta-server --port ${PORT}
     needs_mib: 500
-  old:
-    model: beta.gguf
-    ctx: 8192
 `), 0o644)
 	data = filepath.Join(dir, "data")
-	if out, err := exec.Command(olderBuilt(t), "import-config", "--data-dir", data, "--models-dir", models, cfg).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sched, "import-config", "--data-dir", data, "--models-dir", models, cfg).CombinedOutput(); err != nil {
 		t.Fatalf("import-config: %v\n%s", err, out)
 	}
+	storeOlder(t, data, "old", `{"model":"beta.gguf","ctx":8192}`)
 	pkg := t.TempDir()
 	if err := enginepkg.Write(pkg, enginepkg.Spec{Engine: "toy", Build: "b1",
 		Platforms: map[string]map[string][]byte{"linux-amd64-vulkan": {"toy-server": []byte("T")}}}); err != nil {
@@ -385,7 +377,7 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 	before := hashDir(t, data)
 	work := filepath.Join(t.TempDir(), "work")
 	o := crashOpts{data: data, models: models, programs: programs, work: work, cycles: 12, kills: 3, seed: 5, slots: 9, change: true, verify: "write",
-		readers: map[string]int{"list": 3, "models": 1, "needs": 1},
+		readers: map[string]int{"list": 3, "models": 1},
 		window:  300 * time.Millisecond, ready: time.Minute,
 		// the test release has no host program: the same-build check refuses loads, which this test does not make
 		allow: []*regexp.Regexp{regexp.MustCompile(`same-build rule`)}}
@@ -449,26 +441,6 @@ func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
 	}
 	if d["old"]["plan.action"] != `"reject"` || !strings.Contains(d["old"]["plan.reason"], "It is kept as stored") {
 		t.Fatalf("old %v", d["old"])
-	}
-}
-
-// A build that runs the stored built-in profile against this one, which
-// does not: only that profile's plan differs, so old-new fails for it
-// alone, and going back changes nothing for either build.
-func TestPlansAgainstABuildThatRunsBuiltinProfiles(t *testing.T) {
-	sched, _ := built(t)
-	data, models, programs := realData(t, sched)
-	o := plansOpts{data: data, models: models, programs: programs, work: filepath.Join(t.TempDir(), "work"), settle: 30 * time.Second, ready: time.Minute,
-		allow: []*regexp.Regexp{regexp.MustCompile(`same-build rule`)}, ignore: regexp.MustCompile(`(^|\.)[a-z_]*(_at|_at_ms)$`), print: 20}
-	o.old, _ = parseSpec(olderBuilt(t))
-	o.new, _ = parseSpec(sched)
-	var out strings.Builder
-	rep, err := runPlans(context.Background(), o, &out)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
-	}
-	if strings.Join(rep.OldNew.IDs, " ") != "old" || rep.WayBackOld.Profiles != 0 || rep.WayBackNew.Profiles != 0 || len(rep.Unsettled) != 0 {
-		t.Fatalf("%+v\n%s", rep, out.String())
 	}
 }
 

@@ -50,18 +50,6 @@ func TestScheduler_AnAbandonedQueryDoesNotWriteTheCallersResult(t *testing.T) {
 		err := s.Unload(abandoned(), "m", false)
 		got = append(got, result{"Unload", err, true})
 	}
-	{
-		had, err := s.ForgetNeed(abandoned(), "m")
-		got = append(got, result{"ForgetNeed", err, !had})
-	}
-	{
-		rows, err := s.LearnedRows(abandoned())
-		got = append(got, result{"LearnedRows", err, rows == nil})
-	}
-	{
-		had, err := s.ForgetShape(abandoned(), "x")
-		got = append(got, result{"ForgetShape", err, !had})
-	}
 	close(release)
 	if _, err := s.Status(ctxT(t)); err != nil { // the loop has run every abandoned query
 		t.Fatal(err)

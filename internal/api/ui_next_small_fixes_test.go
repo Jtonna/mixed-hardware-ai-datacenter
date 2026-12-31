@@ -188,9 +188,8 @@ func TestUIMoreButtonStaysInItsCard(t *testing.T) {
 	}
 }
 
-// Profiles side panel, "Where it would go now": an automatic profile's plan
-// says how many machines ("would load on 1 …"), no names; a forced profile
-// names its own zones; a loaded profile names the machines it is loaded on.
+// Profiles side panel, "Where it would go now": a plan says how many
+// machines ("would load on 1 …"), no names; a loaded profile names the machines it is loaded on.
 func TestUINextProfilesPanelPlanNames(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--catalog"}, "/api/profiles", "/api/models", "/api/config", "/api/config/schema", "/api/status")
 	st := mcpCopy(t, fetch["/api/status"])
@@ -202,11 +201,9 @@ func TestUINextProfilesPanelPlanNames(t *testing.T) {
 	st["instances"] = append(st["instances"].([]any), map[string]any{"profile": "gemma-4-27b", "state": "ready", "in_flight": 0, "waiters": 0, "parallel": 1,
 		"nodes": []any{map[string]any{"id": idOf["ps5-03"], "role": "host", "share": 0.5}, map[string]any{"id": idOf["ps5-04"], "role": "helper", "share": 0.5}}})
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
-		map[string]any{"name": "profiles panel: automatic, a count", "route": "#/profiles?profile=qwen3-14b", "status": st,
+		map[string]any{"name": "profiles panel: a plan, a count", "route": "#/profiles?profile=qwen3-14b", "status": st,
 			"page": []string{"Where it would go now", "would load on 1 "}, "pageHas": []string{"aside.side [data-would='1']"},
 			"pageNone": []string{"aside.side span.nodes"}, "notOnPage": []string{"ps5-05"}},
-		map[string]any{"name": "profiles panel: forced, its names", "route": "#/profiles?profile=qwen3-32b-split", "status": st,
-			"page": []string{"ps5-03", "ps5-04", "ps5-05"}, "pageHas": []string{"aside.side span.nodes"}, "pageNone": []string{"aside.side [data-would]"}},
 		map[string]any{"name": "profiles panel: loaded, where it is loaded", "route": "#/profiles?profile=gemma-4-27b", "status": st,
 			"page": []string{"Loaded on", "ps5-03", "ps5-04"}, "pageHas": []string{"aside.side [data-loaded-on] span.nodes"}, "pageNone": []string{"aside.side [data-would]"}},
 	}})

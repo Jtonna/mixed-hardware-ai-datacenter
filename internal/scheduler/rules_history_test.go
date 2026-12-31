@@ -13,7 +13,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The event history (design 9.1): the core appends a history.Event at every
@@ -99,7 +98,7 @@ func TestHistory_LoadStartedAndFinishedOfAScript(t *testing.T) {
 	if fin.SessionID != st.SessionID || fin.Severity != history.Info {
 		t.Fatalf("%+v", fin)
 	}
-	if fin.Data["load_s"].(float64) < 20 {
+	if fin.Data["load_s"].(float64) < 20 || fmt.Sprint(fin.Data["nodes_detail"]) != "[map[node:a] map[node:b]]" {
 		t.Fatalf("data %+v", fin.Data)
 	}
 	// Memory samples around the load: one per shared-memory node at the start and at the end.
@@ -120,6 +119,20 @@ func TestHistory_LoadStartedAndFinishedOfAScript(t *testing.T) {
 	h.show(mem)
 	if mem.Data["total_mib"] != 16000 || mem.Data["used_mib"] != 1000 || mem.Data["budget_mib"] != 14000 || len(mem.Nodes) != 1 {
 		t.Fatalf("%+v", mem.Data)
+	}
+}
+
+func TestHistory_FailedLoadAndBackoff(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
+	h.request("m")
+	h.exit("m", 1)
+	fin := h.show(h.one(history.TLoadFinished, "outcome", "failed"))
+	if fin.Severity == history.Info || fin.Profile != "m" || fin.Data["reason"] == "" {
+		t.Fatalf("%+v", fin)
+	}
+	if bo := h.show(h.one(history.TProfileBackedOff)); bo.Severity != history.Warn || bo.Profile != "m" {
+		t.Fatalf("%+v", bo)
 	}
 }
 
@@ -401,4 +414,3 @@ func TestHistory_EveryTypeHasAnExample(t *testing.T) {
 
 var _ = config.DefaultRecovery
 var _ = instance.StopKill
-var _ = placer.Measured

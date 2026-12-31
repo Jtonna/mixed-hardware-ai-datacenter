@@ -36,16 +36,15 @@ func TestScriptProfileRejects(t *testing.T) {
 		{"no script", prof("  s:\n    kind: script\n"), "script"},
 		{"syntax error", prof("  s:\n    kind: script\n    script: \"def plan(req, fleet)\\n  oops(\"\n"), "script"},
 		{"no plan function", prof("  s:\n    kind: script\n    script: \"x = 1\\n\"\n"), "plan"},
-		{"model", scriptProf("    model: m.gguf\n"), "model"},
-		{"ctx", scriptProf("    ctx: 4096\n"), "ctx"},
 		{"cmd", scriptProf("    cmd: run\n"), "cmd"},
 		{"engine", scriptProf("    engine: llama\n"), "engine"},
-		{"force_nodes", scriptProf("    force_nodes: [a]\n"), "force_nodes"},
+		{"option not a number", scriptProf("    options:\n      x: .nan\n"), "finite"},
+		{"option without an end", scriptProf("    options:\n      x: -.inf\n"), "finite"},
 		{"bad option", scriptProf("    options:\n      x: [1, 2]\n"), "options"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := parseErr(tc.yaml, nil)
+			err := parseErr(tc.yaml)
 			if err == nil || !strings.Contains(err.Error(), `profile "s"`) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error about profile s naming %q, got %v", tc.want, err)
 			}
@@ -75,7 +74,7 @@ func TestUnreadEngineFieldsPerKind(t *testing.T) {
 		{"command options", prof("  c:\n    kind: command\n    cmd: run --port {port}\n    options:\n      threads: 8\n"), "options: " + notYet},
 		{"command build", prof("  c:\n    kind: command\n    cmd: run --port {port}\n    build: b1\n"), "build: " + notYet},
 	} {
-		err := parseErr(tc.yaml, nil)
+		err := parseErr(tc.yaml)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err %v, want %q", tc.name, err, tc.want)
 		}

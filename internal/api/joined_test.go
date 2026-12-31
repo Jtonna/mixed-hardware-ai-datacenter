@@ -40,7 +40,7 @@ func newJoined(t *testing.T) *joinedEnv {
 		t.Fatal(err)
 	}
 	var e *env
-	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }},
+	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{},
 		Apply:    func(c *config.Config) { e.sched.ApplyConfig(c) },
 		OnChange: func(ev cfgsvc.ChangeEvent) { e.api.PublishConfig(ev) }})
 	hist := openStore(t)

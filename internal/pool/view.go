@@ -643,7 +643,7 @@ func (p *Pool) Facts() []NodeFacts {
 			f.WatchdogFloorMiB, f.FloorMismatch = &fl, floorMismatch(cfg, a)
 		}
 		for _, l := range p.launches {
-			if l.node == core.NodeID(id) && !l.probe {
+			if l.node == core.NodeID(id) {
 				lid := l.id
 				f.PotluckLaunchID, f.LaunchState = &lid, l.stateName()
 			}
@@ -712,17 +712,6 @@ func (p *Pool) ReleaseStatus() map[string]any {
 	}
 	if pr.HostErr != "" {
 		m["host_build_error"] = pr.HostErr
-	}
-	// The projection's tool, shown only while node_memory_projection is on.
-	if c := p.o.Config; c != nil && c() != nil && c().Defaults.NodeMemoryProjection != config.ProjectionOff && c().Defaults.NodeMemoryProjection != "" {
-		fp := map[string]any{"bin": pr.FitParamsBin, "available": pr.FitParamsErr == "" && pr.FitParamsBuild != ""}
-		if pr.FitParamsBuild != "" {
-			fp["build"] = pr.FitParamsBuild
-		}
-		if pr.FitParamsErr != "" {
-			fp["error"] = pr.FitParamsErr
-		}
-		m["fit_params"] = fp
 	}
 	return m
 }

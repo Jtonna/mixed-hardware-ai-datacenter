@@ -25,7 +25,7 @@ func TestScriptProfileEnginePins(t *testing.T) {
 		{"on a command profile", prof("  l:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 1\n    engines:\n      llama: b1\n"), "engines: only valid with kind: script"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := parseErr(tc.yaml, nil)
+			err := parseErr(tc.yaml)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error naming %q, got %v", tc.want, err)
 			}

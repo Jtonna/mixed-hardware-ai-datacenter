@@ -1,24 +1,16 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
-// released runs the rest of a test as the shipped program does: without the
-// built-in profiles.
-func released(t *testing.T) {
-	t.Helper()
-	was := BuiltinForTests(false)
-	t.Cleanup(func() { BuiltinForTests(was) })
-}
-
 const helloScript = "def plan(req, fleet):\n    return None\n"
 
 func TestSupportedKinds(t *testing.T) {
-	released(t)
 	for kind, want := range map[string]bool{"script": true, "command": true, "": false, "llama": false, "weird": false} {
 		if Supported(kind) != want {
 			t.Errorf("%q: supported %v", kind, !want)
@@ -30,13 +22,11 @@ func TestSupportedKinds(t *testing.T) {
 // settings are not checked, only that its names are its own; and it is
 // refused unless the write may keep it.
 func TestUnsupportedProfilesGoInTheirOwnTable(t *testing.T) {
-	released(t)
-	ctx := -5
 	doc := NewDocument()
-	doc.Profiles["old"] = &ProfileSpec{Model: "../gone.gguf", Ctx: &ctx, Aliases: []string{"old-name"}}
-	doc.Profiles["old-named"] = &ProfileSpec{Kind: "llama", Model: "gone.gguf"}
+	doc.Profiles["old"] = storedSpec(t, `{"model":"../gone.gguf","ctx":-5,"aliases":["old-name"]}`)
+	doc.Profiles["old-named"] = storedSpec(t, `{"kind":"llama","model":"gone.gguf"}`)
 	doc.Profiles["s"] = &ProfileSpec{Kind: "script", Script: helloScript, Aliases: []string{"s-name"}}
-	keep := Options{FileExists: func(string) bool { return false }, KeepUnsupported: KeepAllUnsupported}
+	keep := Options{KeepUnsupported: KeepAllUnsupported}
 
 	c, err := Build(doc, Bootstrap{}, keep)
 	if err != nil {
@@ -84,8 +74,27 @@ func TestUnsupportedProfilesGoInTheirOwnTable(t *testing.T) {
 }
 
 func TestUnsupportedKindOfAnotherVersion(t *testing.T) {
-	released(t)
 	if got := UnsupportedText("x", "weird"); strings.Contains(got, "llama") || !strings.Contains(got, `unknown kind "weird"`) {
 		t.Fatalf("text %q", got)
+	}
+}
+
+// storedSpec is a profile as a stored document has it.
+func storedSpec(t *testing.T, text string) *ProfileSpec {
+	t.Helper()
+	p := &ProfileSpec{}
+	if err := json.Unmarshal([]byte(text), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A bad field before kind does not hide the kind: the refusal is about the
+// field.
+func TestABadFieldBeforeTheKind(t *testing.T) {
+	var p ProfileSpec
+	err := json.Unmarshal([]byte(`{"ttl":"abc","kind":"command","cmd":"x ${PORT}"}`), &p)
+	if err == nil || p.Kept() || !strings.Contains(err.Error(), "duration") {
+		t.Fatalf("kept %v, error %v", p.Kept(), err)
 	}
 }

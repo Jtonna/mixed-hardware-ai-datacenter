@@ -3,9 +3,7 @@ package bench
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -163,29 +161,18 @@ func (x *suiteExec) runBenchmark(b *benchspec.Benchmark, idx int, group string, 
 		x.finish(br)
 	}()
 
-	// The use of a recipe: make its profile from the inputs first. A
-	// placement that cannot be met now is a refusal, a result of its own.
-	if b.Applied != nil {
-		if err := x.makeProfile(ctx, b); err != nil {
-			if errors.Is(err, ErrPlacement) {
-				st.Reason = strings.TrimPrefix(err.Error(), ErrPlacement.Error()+": ")
-				br.fail(OutcomeRefused, st.Reason)
-			} else {
-				br.fail(OutcomeError, err.Error())
-			}
-			return st
-		}
+	// A step this version cannot run, from a definition or a queued run of
+	// an older version, is refused before anything loads.
+	if why := CannotRun(b); why != "" {
+		st.Reason = why
+		br.fail(OutcomeRefused, why)
+		return st
 	}
 
 	// What the scheduler says it would do.
 	plan, err := m.o.API.Plan(ctx, b.Profile)
 	if err != nil {
 		br.fail(OutcomeError, "plan: "+err.Error())
-		return st
-	}
-	if why := sharedShapeRefusal(b, plan); why != "" {
-		st.Plan, st.Reason = plan.Raw, why
-		br.fail(OutcomeRefused, why)
 		return st
 	}
 	st.Plan = plan.Raw
@@ -256,8 +243,6 @@ func (br *benchRun) runPhase(i int, p *benchspec.Phase) {
 		br.phaseRequests(i, p, pr)
 	case benchspec.PhaseConversation:
 		br.phaseConversation(i, p, pr)
-	case benchspec.PhaseContextFill:
-		br.phaseContextFill(i, p, pr)
 	case benchspec.PhaseHold:
 		br.phaseHold(i, p, pr)
 	case benchspec.PhaseConcurrent:
@@ -592,29 +577,21 @@ func (br *benchRun) historyRefusal(ctx context.Context, startMS int64, types ...
 	return best
 }
 
-// loadProgress feeds the scheduler's load progress into the progress model.
+// loadProgress feeds a running load into the progress model.
 func (br *benchRun) loadProgress(l *LoadInfo, elapsed time.Duration) {
 	x := br.x
 	x.track(br.track, false, func(t *benchTrack) {
 		t.useDirect = true
-		if l != nil && l.Progress != nil {
-			t.direct = *l.Progress
-		} else {
-			// no measured progress: assume the usual load time, never reaching the end
-			exp := t.phases[maxInt(t.cur, 0)].weight
-			if exp <= 0 {
-				exp = defLoadS
-			}
-			t.direct = 0.95 * clamp01(elapsed.Seconds()/exp)
+		// the scheduler measures no progress: assume the usual load time, never reaching the end
+		exp := t.phases[maxInt(t.cur, 0)].weight
+		if exp <= 0 {
+			exp = defLoadS
 		}
+		t.direct = 0.95 * clamp01(elapsed.Seconds()/exp)
 		if l != nil {
 			t.load = l.Raw
 		}
-		text := fmt.Sprintf("Loading %s", br.b.Profile)
-		if l != nil && l.BytesTotal != nil && l.BytesSent != nil && *l.BytesTotal > 0 {
-			text += fmt.Sprintf(": %.1f of %.1f GB sent", float64(*l.BytesSent)/1e9, float64(*l.BytesTotal)/1e9)
-		}
-		t.detail["text"] = text
+		t.detail["text"] = fmt.Sprintf("Loading %s", br.b.Profile)
 	})
 }
 
@@ -649,7 +626,7 @@ func (br *benchRun) captureLoad(startMS int64, start time.Time, obs *loadObs, re
 	_, last := obs.get()
 	switch {
 	case recent != nil:
-		lr.SessionID, lr.Outcome, lr.Reason, lr.LoadS, lr.Workers, lr.Source = recent.SessionID, recent.Outcome, recent.Reason, recent.LoadS, recent.Workers, "recent_loads"
+		lr.SessionID, lr.Outcome, lr.Reason, lr.LoadS, lr.Source = recent.SessionID, recent.Outcome, recent.Reason, recent.LoadS, "recent_loads"
 	case last != nil:
 		lr.SessionID, lr.Source = last.SessionID, "observed"
 	default:
@@ -666,9 +643,6 @@ func (br *benchRun) captureLoad(startMS int64, start time.Time, obs *loadObs, re
 		if lr.LoadMode == "" {
 			lr.LoadMode = br.loadMode
 		}
-		if lr.LoadMode == "" && br.plan != nil {
-			lr.LoadMode = br.plan.LoadMode
-		}
 	}()
 	if lr.SessionID != "" {
 		if h, err := x.m.o.API.LoadHistory(cctx, lr.SessionID); err == nil && h != nil {
@@ -679,14 +653,6 @@ func (br *benchRun) captureLoad(startMS int64, start time.Time, obs *loadObs, re
 			lr.Bytes, lr.AvgMBs, lr.Nodes = h.Bytes, h.AvgMBs, h.Nodes
 		}
 	}
-	if lr.Bytes == 0 && last != nil {
-		switch {
-		case last.BytesSent != nil && *last.BytesSent > 0:
-			lr.Bytes = *last.BytesSent
-		case last.BytesTotal != nil && ready:
-			lr.Bytes = *last.BytesTotal
-		}
-	}
 	if lr.LoadS == 0 && ready {
 		lr.LoadS = round1(time.Since(start).Seconds())
 		lr.Source = "wall"
@@ -695,26 +661,13 @@ func (br *benchRun) captureLoad(startMS int64, start time.Time, obs *loadObs, re
 		lr.AvgMBs = round1(float64(lr.Bytes) / 1e6 / lr.LoadS)
 	}
 	if in := s.Instance(b.Profile); in != nil && ready {
-		lr.MemoryMiB = in.DeviceTotalMiB
 		if len(lr.Nodes) == 0 {
 			for _, n := range in.Nodes {
 				name := s.Hostnames[n.ID]
 				if name == "" {
 					name = n.ID
 				}
-				mem := n.MemoryMiB
-				nl := NodeLoad{Node: name}
-				if mem > 0 {
-					nl.MemoryMiB = &mem
-				}
-				lr.Nodes = append(lr.Nodes, nl)
-			}
-		}
-		if lr.MemoryMiB == 0 {
-			for _, n := range lr.Nodes {
-				if n.MemoryMiB != nil {
-					lr.MemoryMiB += *n.MemoryMiB
-				}
+				lr.Nodes = append(lr.Nodes, NodeLoad{Node: name})
 			}
 		}
 		if st.LogFile == "" {

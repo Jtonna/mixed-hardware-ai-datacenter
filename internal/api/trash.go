@@ -632,7 +632,7 @@ func (s *Server) addMissingProfiles(ctx context.Context, ps map[string]*config.P
 		return nil, nil
 	}
 	o := cfgsvc.WriteOpts{Origin: audit.Origin{Source: audit.SourceREST, Actor: "potluck (models trash)", Comment: comment}}
-	if _, err := s.opts.Config.AddStoredProfiles(ctx, o, add, "profiles put back"); err != nil {
+	if _, err := s.opts.Config.AddStoredProfiles(ctx, o, add); err != nil {
 		return nil, err
 	}
 	return keysOfSpecs(add), nil
@@ -745,7 +745,7 @@ func (s *Server) handleModelRestore(w http.ResponseWriter, r *http.Request) {
 		o.DryRun, o.Force, o.IfMatch = false, false, nil
 		var ruleHeld map[string]*config.ProfileSpec
 		var ruleWhy map[string]string
-		res, ruleHeld, ruleWhy, err = s.putBack(ctx, o, add, "restored profiles")
+		res, ruleHeld, ruleWhy, err = s.putBack(ctx, o, add)
 		if err != nil {
 			if !fileBack {
 				s.undoRestore(rec)
@@ -815,7 +815,7 @@ func (s *Server) restoreNote(ps map[string]*config.ProfileSpec) string {
 	if s.opts.Config == nil {
 		return all
 	}
-	if notes := s.opts.Config.StoredNotes(ps, "profiles"); len(notes) > 0 {
+	if notes := s.opts.Config.StoredNotes(ps); len(notes) > 0 {
 		return all + "; " + strings.Join(notes, "; ")
 	}
 	return all
@@ -824,12 +824,12 @@ func (s *Server) restoreNote(ps map[string]*config.ProfileSpec) string {
 // putBack adds profiles as stored (one revision). A profile a rule refuses
 // is held back with the refusal (each is tried alone in a dry run to tell
 // which), and the others are added; any other error is returned.
-func (s *Server) putBack(ctx context.Context, o cfgsvc.WriteOpts, add map[string]*config.ProfileSpec, what string) (*cfgsvc.Result, map[string]*config.ProfileSpec, map[string]string, error) {
+func (s *Server) putBack(ctx context.Context, o cfgsvc.WriteOpts, add map[string]*config.ProfileSpec) (*cfgsvc.Result, map[string]*config.ProfileSpec, map[string]string, error) {
 	held, why := map[string]*config.ProfileSpec{}, map[string]string{}
 	if len(add) == 0 {
 		return nil, held, why, nil
 	}
-	res, err := s.opts.Config.AddStoredProfiles(ctx, o, add, what)
+	res, err := s.opts.Config.AddStoredProfiles(ctx, o, add)
 	var ve *cfgsvc.ValidationError
 	if err == nil || !errors.As(err, &ve) {
 		return res, held, why, err
@@ -838,14 +838,14 @@ func (s *Server) putBack(ctx context.Context, o cfgsvc.WriteOpts, add map[string
 	for _, id := range keysOfSpecs(add) {
 		d := o
 		d.DryRun = true
-		if _, e := s.opts.Config.AddStoredProfiles(ctx, d, map[string]*config.ProfileSpec{id: add[id]}, what); e != nil {
+		if _, e := s.opts.Config.AddStoredProfiles(ctx, d, map[string]*config.ProfileSpec{id: add[id]}); e != nil {
 			held[id], why[id] = add[id], e.Error()
 		} else {
 			ok[id] = add[id]
 		}
 	}
 	if len(ok) > 0 {
-		res, err = s.opts.Config.AddStoredProfiles(ctx, o, ok, what)
+		res, err = s.opts.Config.AddStoredProfiles(ctx, o, ok)
 		if errors.As(err, &ve) { // only together: hold them all
 			for id, p := range ok {
 				held[id], why[id] = p, err.Error()
@@ -890,7 +890,8 @@ func (s *Server) undoRestore(rec *cfgstore.TrashRecord) {
 // restorePlan is the profiles a restore adds: ids taken now are refused, or
 // with renameTaken become <id>-restored; a taken alias is refused, or left
 // off. With holdBack, a profile whose name (or alias, without renameTaken)
-// is taken is held back instead, with why. taken lists what is in the way
+// is taken is held back instead, with why; so is a profile kept as text whose
+// alias would have to be left off. taken lists what is in the way
 // when neither option covers it.
 func restorePlan(doc *config.Document, ps map[string]*config.ProfileSpec, renameTaken, holdBack bool) (add map[string]*config.ProfileSpec, renamed map[string]string, dropped []string, taken []string, held map[string]*config.ProfileSpec, why map[string]string) {
 	used := map[string]bool{}
@@ -929,6 +930,10 @@ func restorePlan(doc *config.Document, ps map[string]*config.ProfileSpec, rename
 				continue
 			}
 			keep = append(keep, a)
+		}
+		if len(drop) > 0 && c.Kept() {
+			held[id], why[id] = ps[id], "its name is taken now (alias "+strings.Join(drop, ", alias ")+"), and a profile this version does not run is put back only as it was stored"
+			continue
 		}
 		if len(in) > 0 {
 			if holdBack {
@@ -1141,7 +1146,7 @@ func (s *Server) repairTrash(ctx context.Context) {
 				}
 			}
 			o := cfgsvc.WriteOpts{Origin: audit.Origin{Source: audit.SourceREST, Actor: "potluck (models trash)", Comment: fmt.Sprintf("model restore completed at start (%s)", rec.File)}}
-			_, rh, rw, err := s.putBack(ctx, o, missing, "restored profiles")
+			_, rh, rw, err := s.putBack(ctx, o, missing)
 			if err != nil {
 				interrupted(rec, "a restore stopped after the move; the file is in the folder; its profiles could not be added ("+err.Error()+"); they are kept here")
 				continue

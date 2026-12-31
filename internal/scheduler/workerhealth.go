@@ -159,27 +159,8 @@ func (c *schedCore) workersInUse() map[core.NodeID]*workerUse {
 	return out
 }
 
-// uploadState is the worker's upload state for a loading instance, and
-// whether it is known. It is not known when the instance is not loading a
-// remote model, or when the byte count is only estimated.
-func (c *schedCore) uploadState(in *inst, addr string) (string, bool) {
-	if in.state != stStarting || in.phase != phLoading || in.remoteBytes <= 0 {
-		return "", false
-	}
-	if !in.measured || !in.peerKnown {
-		return "", false
-	}
-	for _, w := range c.loadWorkers(in, true) {
-		if w.Addr == addr {
-			return w.State, true
-		}
-	}
-	return "", false
-}
-
-// probeBlocked says the connect probe must not run now: the worker is being
-// uploaded to (or might be: the upload is not measured, as a script's never
-// is), or an instance that uses it has a request in flight and
+// probeBlocked says the connect probe must not run now: a load that uses
+// the worker is under way (it may be receiving the model), or an instance that uses it has a request in flight and
 // worker_probe_during_inference is off.
 // A worker serves one client at a time and it is not known whether an extra
 // connection disturbs a live session.
@@ -188,10 +169,8 @@ func (c *schedCore) probeBlocked(u *workerUse) bool {
 		return true
 	}
 	for _, in := range u.insts {
-		if in.state == stStarting && in.phase == phLoading && (in.remoteBytes > 0 || in.script != nil) {
-			if st, known := c.uploadState(in, u.addr); !known || st == WorkerReceiving {
-				return true
-			}
+		if in.state == stStarting && in.phase == phLoading {
+			return true
 		}
 		if in.inFlight > 0 && !c.cfg.Defaults.WorkerProbeDuringInference {
 			return true
@@ -225,16 +204,7 @@ func (c *schedCore) evalChannels(id core.NodeID, h *workerHealth, u *workerUse) 
 	h.ch = [nChannels]string{ChanUnknown, ChanUnknown, ChanUnknown}
 	h.silentAt = [nChannels]time.Time{}
 
-	// A: upload progress, only while this worker is receiving.
-	for _, in := range u.insts {
-		if st, known := c.uploadState(in, u.addr); known && st == WorkerReceiving {
-			h.ch[chUpload] = ChanOK
-			if g := in.peerGrowth[u.addr]; !g.IsZero() && !c.now.Before(g.Add(silence)) {
-				h.ch[chUpload], h.silentAt[chUpload] = ChanSilent, g.Add(silence)
-			}
-			break
-		}
-	}
+	// A, upload progress, is never known: nothing counts it.
 
 	// B: the fleet heartbeat; unknown while the view is stale.
 	if c.fresh {
@@ -485,11 +455,6 @@ func (c *schedCore) healthDeadlines(add func(time.Time)) {
 		}
 		if !h.probeAt.IsZero() {
 			add(h.probeAt.Add(probeOnlyFactor * silence))
-		}
-		for _, in := range c.insts {
-			if g := in.peerGrowth[h.addr]; !g.IsZero() && h.ch[chUpload] == ChanOK {
-				add(g.Add(silence))
-			}
 		}
 	}
 }

@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"net/http"
 	"regexp"
 	"slices"
@@ -33,15 +35,32 @@ func removedEnv(t *testing.T) *env {
 	}
 	must("PUT", "/api/config/fleet", `{"url":"http://127.0.0.1:1","local_node":"host-1"}`, 200)
 	must("PUT", "/api/config/tiers", `[{"match":{"local":true},"priority":1,"headroom_mib":256}]`, 200)
-	must("POST", "/api/config/profiles", `{"id":"old-a","model":"a.gguf","ctx":4096,"needs_mib":1000,"aliases":["old-name"],"description":"an old one"}`, 201)
-	must("POST", "/api/config/profiles", `{"id":"old-b","kind":"llama","model":"b.gguf","ctx":4096,"needs_mib":1000}`, 201)
+	must("POST", "/api/config/profiles", cmdProfile("old-a", 1000), 201)
 	must("POST", "/api/config/profiles", `{"id":"s","kind":"script","script":"`+answerScript+`"}`, 201)
 	must("POST", "/api/config/profiles", `{"id":"c","kind":"command","cmd":"serve ${PORT}","needs_mib":100}`, 201)
 	must("POST", "/api/bench/benchmarks", `{"id":"on-old","name":"On old","profile":"old-a","requests":[{"prompt":"hi","max_tokens":4}]}`, 201)
 	must("POST", "/api/bench/benchmarks", `{"id":"recipe","name":"Recipe","inputs":{"ctx":4096,"model":"a.gguf"},"phases":[{"type":"load"},{"type":"unload"}]}`, 201)
-	was := config.BuiltinForTests(false)
-	t.Cleanup(func() { config.BuiltinForTests(was) })
-	must("PATCH", "/api/config/settings", `{"ttl":"20m"}`, 200) // any write: the configuration is built again
+	// the older version's profiles: written into the store as it left them,
+	// and taken into the running configuration as a stored revision
+	cs := e.api.opts.Audit.(*cfgstore.Store)
+	rev, err := cs.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, raw := range map[string]string{
+		"old-a": `{"model":"a.gguf","ctx":4096,"needs_mib":1000,"aliases":["old-name"],"description":"an old one"}`,
+		"old-b": `{"kind":"llama","model":"b.gguf","ctx":4096,"needs_mib":1000}`} {
+		p := &config.ProfileSpec{}
+		if err := json.Unmarshal([]byte(raw), p); err != nil {
+			t.Fatal(err)
+		}
+		rev.Doc.Profiles[id] = p
+	}
+	n, _, err := cs.Commit(context.Background(), cfgstore.Change{Doc: rev.Doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must("POST", fmt.Sprintf("/api/config/revisions/%d/rollback", n), "", 200)
 	if n := len(e.sched.Config().Unsupported); n != 2 {
 		t.Fatalf("%d unsupported profiles", n)
 	}
@@ -114,7 +133,7 @@ func TestAnswer2_SchemaRequiresTheKind(t *testing.T) {
 	if fmt.Sprint(k["enum"]) != "[script command]" || k["required"] != true || k["default"] != nil {
 		t.Fatalf("kind: %v", k)
 	}
-	if seen["model"] == nil || seen["force_nodes"] == nil || seen["script"] == nil {
+	if seen["model"] != nil || seen["force_nodes"] != nil || seen["script"] == nil || seen["cmd"] == nil {
 		t.Fatalf("fields: %v", seen)
 	}
 }
@@ -129,7 +148,6 @@ func TestAnswer3_StoredBuiltinProfilesCannotBeUsed(t *testing.T) {
 			{"POST", "/v1/chat/completions", `{"model":"` + name + `","messages":[]}`},
 			{"POST", "/api/load", `{"model":"` + name + `"}`},
 			{"POST", "/api/plan", `{"model":"` + name + `"}`},
-			{"POST", "/api/projection", `{"model":"` + name + `"}`},
 			{"POST", "/api/unload", `{"model":"` + name + `"}`},
 			{"POST", "/api/cache/evict", `{"model":"` + name + `"}`},
 			{"GET", "/upstream/" + name + "/health", ""},
@@ -280,36 +298,21 @@ func TestAnswer4_BehaviourFieldsAreRefused(t *testing.T) {
 	}
 }
 
-// Changed answer 5, first half: the standard set has no rows and says why;
-// writing it is refused and writes nothing.
-func TestAnswer5_StandardSetIsGone(t *testing.T) {
-	e, svc, _ := ssEnv(t)
-	was := config.BuiltinForTests(false)
-	t.Cleanup(func() { config.BuiltinForTests(was) })
-	for _, q := range []string{"", "?short=mine"} {
-		st, m := e.cdo("GET", "/api/models/gemma-3-12b-Q4_K_M.gguf/standard-set"+q, "", nil)
-		if st != 200 || len(m["rows"].([]any)) != 0 || len(m["to_write"].([]any)) != 0 || m["short_problem"] != config.BuiltinRemoved {
-			t.Fatalf("GET %s: %d %v", q, st, m)
-		}
-	}
-	rev := svc.Revision()
-	st, m := e.cdo("POST", "/api/models/gemma-3-12b-Q4_K_M.gguf/standard-set", `{"comment":"x"}`, nil)
-	if st != 400 || !strings.Contains(fmt.Sprint(m), config.BuiltinRemoved) || svc.Revision() != rev {
-		t.Fatalf("POST: %d %v", st, m)
-	}
-}
-
-// Changed answer 5, second half: a benchmark of a stored built-in profile
+// Changed answer 5: a benchmark of a stored built-in profile
 // and a recipe, alone or in a group, are refused at the start.
 func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 	e := removedEnv(t)
 	if st, m := e.cdo("POST", "/api/bench/groups", `{"id":"g","name":"G","benchmarks":["recipe"],"cooldown_s":0,"comment":"x"}`, nil); st != 201 {
 		t.Fatalf("group: %d %v", st, m)
 	}
+	if st, m := e.cdo("POST", "/api/bench/benchmarks", `{"id":"fill","name":"Fill","profile":"c","phases":[{"type":"load"},{"type":"context_fill","fill_pct":50},{"type":"unload"}]}`, map[string]string{"X-Comment": "x"}); st != 201 {
+		t.Fatalf("a context_fill benchmark: %d %v", st, m)
+	}
 	for path, want := range map[string]string{
+		"/api/bench/benchmarks/fill/run":   "has a context_fill phase",
 		"/api/bench/benchmarks/on-old/run": "On old uses the " + removedText("old-a"),
-		"/api/bench/benchmarks/recipe/run": "is a recipe, which makes its own profile: " + config.BuiltinRemoved,
-		"/api/bench/groups/g/run":          "is a recipe, which makes its own profile: " + config.BuiltinRemoved,
+		"/api/bench/benchmarks/recipe/run": "is a recipe, which made its own profile from a model file",
+		"/api/bench/groups/g/run":          "is a recipe, which made its own profile from a model file",
 	} {
 		st, m := e.cdo("POST", path+"?dry_run=1", `{}`, nil)
 		if st != 200 || m["startable"] != false || refusalCodes(m)[0] != "profile_gone" || !strings.Contains(fmt.Sprint(m["refusals"]), want) {

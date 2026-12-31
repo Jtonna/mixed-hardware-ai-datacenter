@@ -100,9 +100,6 @@ func znStatus(fleet []zn) map[string]any {
 					st = "starting"
 				}
 				in = map[string]any{"profile": z.holder, "state": st, "in_flight": 2, "parallel": 4, "nodes": []any{}, "ready_since": znIso(-38 * time.Minute)}
-				if st == "starting" {
-					in["load_progress"] = 0.49
-				}
 				insts[z.holder] = in
 			}
 			in["nodes"] = append(in["nodes"].([]any), map[string]any{"id": z.id, "role": z.role, "share": z.share})
@@ -297,7 +294,7 @@ func TestUINextZonesFleet(t *testing.T) {
 				"Zone", "Model status", "Used / total", "Temp", "Uptime", "24 h ago", "Availability, hour by hour", "now",
 				"rack-a", "4 · Oberon", "home", "3 · RTX 3070 Ti", "No group",
 				"node-a", "Host 60%", "alpha", "10.7 / 13.5 GiB", "61 °C", "99.5%",
-				"node-b", "Helper 40%", "node-c", "49% loaded", "beta", "node-d", "Free",
+				"node-b", "Helper 40%", "node-c", "Loading", "beta", "node-d", "Free",
 				"node-e", "Set aside", "load failed, back at 16:17", "node-f", "Offline", "gone for 54 min",
 				"node-g", "Switched off", "node-h", "99.1%", "96.2%",
 				"Free", "In use, darker is busier", "Loading", "Down", "Switched off"},

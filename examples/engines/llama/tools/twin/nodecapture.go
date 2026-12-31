@@ -14,7 +14,7 @@ import (
 // profile was loaded: every role's argv, environment and program and
 // library hashes, read from /proc. It closes the API's gap (gapEnv,
 // gapWorkers): `twin capture --from-node-file` turns one file per node
-// into a capture, and compare then covers all of it.
+// into a capture.
 
 const nodeCaptureFormat = "twin-node-capture/1"
 

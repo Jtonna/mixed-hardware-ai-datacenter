@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/testsettings"
 )
 
 const answer = `figures: {"schema":"potluck-figures/1","build":"b2","figures_for":"00112233aabbccdd","host_process_mib":900,` +
@@ -47,12 +47,7 @@ func (f *fakeAPI) Config(ctx context.Context) (*Config, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	settings := map[string]any{}
-	c := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
-	for _, x := range config.SettingFields(config.ScopeSettings) {
-		settings[x.Key] = config.SettingValue(c, x.Scope, x.Key)
-	}
-	return &Config{Revision: f.rev, Profiles: maps.Clone(f.profiles), Settings: settings, EngineSettings: f.engine}, nil
+	return &Config{Revision: f.rev, Profiles: maps.Clone(f.profiles), Settings: testsettings.Defaults(), EngineSettings: f.engine}, nil
 }
 
 func (f *fakeAPI) Import(ctx context.Context, c *Config, p map[string]map[string]any, _ string) (int64, error) {
@@ -498,6 +493,34 @@ func TestRunSettings(t *testing.T) {
 	}
 	if !IsRun("p--figures", map[string]any{"kind": "script", "stage": "test", "script": src}) {
 		t.Error("the run's script is not known as one")
+	}
+}
+
+// The same from a scheduler whose cluster settings no longer have the llama
+// values, for a script that reads engine_settings.llama and for one from
+// before it did, which is measured on its own table or not at all.
+func TestRunSettingsWithoutClusterSettings(t *testing.T) {
+	c := &Config{Settings: map[string]any{"margin_measured_mib": 64.0, "max_pool": 4.0},
+		EngineSettings: map[string]any{"ctx_checkpoints": 7, "host_lazy_resident_mib": 900}}
+	p := oneProfile()
+	p["script"] = profiles.Split
+	src, err := script(p, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"ctx_checkpoints": 7,`, `"margin_measured_mib": 64,`, `"host_lazy_resident_mib": 900,`, `"device_overhead_mib": 128,`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("no %s in the run's script", want)
+		}
+	}
+	old := strings.Replace(profiles.Split, "cl = cluster_settings(CL)", "cl = CL", 1)
+	p["script"] = old
+	if _, err := script(p, c); err == nil || !strings.Contains(err.Error(), "does not read engine_settings.llama, and the two differ (ctx_checkpoints is 7 there and 32 in the table)") {
+		t.Errorf("an old split.star with another value: %v", err)
+	}
+	p["script"] = strings.Replace(old, `"ctx_checkpoints": 32`, `"ctx_checkpoints": 7`, 1)
+	if src, err := script(p, c); err != nil || !strings.Contains(src, `"ctx_checkpoints": 7,`) {
+		t.Errorf("an old split.star with the same value: %v", err)
 	}
 }
 

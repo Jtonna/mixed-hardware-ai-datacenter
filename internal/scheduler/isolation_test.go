@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -75,7 +76,7 @@ func TestNeedsWriterPanicInsideItsLockIsFatal(t *testing.T) {
 	h, fired := supervise.PanicAtForTest(supervise.PointName("scheduler.needs_flush", w), 1)
 	defer supervise.SetHookForTest(h)()
 	w.start()
-	w.queue([]needOp{{shape: "s"}})
+	w.queue([]needOp{{lastFile: &needstore.LastFile{Node: "a"}}})
 	select {
 	case r := <-fatals:
 		if !strings.Contains(r, "inside a scheduler lock") {

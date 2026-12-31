@@ -102,7 +102,7 @@ func TestModelCatalogRecentLoadsAndCharts(t *testing.T) {
 	charts := d["charts"].(map[string]any)
 	loads := charts["loads"].([]map[string]any)
 	if len(loads) != 3 || loads[0]["load_s"].(float64) != 26 || loads[2]["nodes"] != 2 || loads[2]["memory_mib"].(float64) != 7900 ||
-		loads[2]["stayed_s"].(float64) != 120 || loads[2]["requests"].(float64) != 3 || loads[2]["ended"] != "ttl" || loads[2]["ctx"] != 2048 {
+		loads[2]["stayed_s"].(float64) != 120 || loads[2]["requests"].(float64) != 3 || loads[2]["ended"] != "ttl" {
 		t.Errorf("load series, oldest first: %v", loads)
 	}
 	act := charts["activity"].(map[string]any)

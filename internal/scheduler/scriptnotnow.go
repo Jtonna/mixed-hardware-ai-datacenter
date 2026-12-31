@@ -105,7 +105,7 @@ func (c *schedCore) scriptNodeState(id core.NodeID) (why string, final, gone boo
 		// make an unchanged state look changed
 		return "unplaced: " + c.unplaced[id], false, false
 	case c.passSettling(id):
-		return "settling after a projection pass (its memory figures are read again after the pass's launch ended)", false, false
+		return "settling after a helper job (its memory figures are read again after the job's launch ended)", false, false
 	case !c.eligible(id) || c.noNewLoad(id):
 		return "it takes no new load now", false, false // a rule above does not name
 	}
@@ -495,3 +495,10 @@ func (c *schedCore) failGone(e *entry, r *scriptRun, id core.NodeID, state strin
 		"state", state, "for", c.now.Sub(since).Round(time.Second), "waiters", len(e.waiters))
 	c.refuseScript(e, err, r)
 }
+
+// The states of a node a script names, in their fleet wording; c.say gives
+// the wording of membership agents ("absent from the pool").
+const (
+	forcedAbsent  = "absent from the fleet"
+	forcedOffline = "offline in the fleet"
+)

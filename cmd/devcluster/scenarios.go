@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
@@ -60,20 +59,19 @@ func registerScenario(sc scenario) {
 }
 
 var scenarios = []scenario{
-	{Name: "demo", Description: "Default. qwen3.8-27b on two PS5s with 2 in flight, qwen3.5-4b on host-1, gemma-4-12b loading on the third PS5 (about 55%), devstral-24b queued.", Status: scDemo},
+	{Name: "demo", Description: "Default. qwen3.8-27b on two PS5s with 2 in flight, qwen3.5-4b on host-1, gemma-4-12b loading on the third PS5, devstral-24b queued.", Status: scDemo},
 	{Name: "empty", Description: "Nothing loaded, empty queue, all three PS5s online and free.", Status: scEmpty},
 	{Name: "ready", Description: "gemma-4-12b ready on console-1 for 38 min, idle, 212 requests served, last request 14.2 tok/s.", Status: scReady},
 	{Name: "split", Description: "qwen3.8-27b split across all three PS5s with 2 in flight; qwen3.5-4b ready on host-1.", Status: scSplit},
 	{Name: "twins", Description: "devstral-24b on console-1 and bench-devstral-24b on console-2: one model file, two instances; third PS5 free.", Status: scTwins},
-	{Name: "loading", Description: "kimi-dev-72b-iq2s loading across three PS5s, measured progress about 40% (creeping), workers done / receiving / waiting, 1 waiter.", Status: scLoading},
-	{Name: "stalled", Description: "The kimi-dev-72b-iq2s load stalled (stalled_s grows from 48), second worker stuck, its node suspect with upload silent.", Status: scStalled},
+	{Name: "loading", Description: "kimi-dev-72b-iq2s loading across three PS5s, 130 s into the load (elapsed time only), 1 waiter.", Status: scLoading},
 	{Name: "queued", Description: "qwen3.8-27b on three PS5s with 1 in flight; devstral-24b waiting unclaimed, gemma-4-12b claimed with qwen3.8-27b as victim; a backoff and a quarantine.", Status: scQueued},
 	{Name: "refused", Description: "gemma-4-12b ready; a failed kimi-dev-72b-iq2s load 50 s ago with a backoff; fresh requestRefused and loadFinished failed history events.", Status: scRefused},
 	{Name: "hung", Description: "qwen3.8-27b on three PS5s; console-2 hung and quarantined with a pending recovery request; console-3 offline.", Status: scHung},
 	{Name: "stale", Description: "Like ready, but the fleet view is stale and disconnected (age 95 s).", Status: scStale},
 	{Name: "bare", Description: "First start on an empty database (nothing imported): the real configured false and revision 0, no profiles, no tiers (no node eligible), history off, no benchmarks, empty audit. Only with --scenario bare at startup (history cannot be switched off at runtime).", StartupOnly: true, Status: scBare},
 	{Name: "live", Description: "The real scheduler, nothing scripted: a chat request to /v1/chat/completions really loads a model through fakellama."},
-	{Name: "bench-load", Description: "Frozen nightly run: step 7 kimi-72b-load-3w in its load phase at 40% (workers done / receiving / waiting).", Status: scBenchLoad,
+	{Name: "bench-load", Description: "Frozen nightly run: step 7 kimi-72b-load-3w in its load phase at 40%.", Status: scBenchLoad,
 		Bench: &frozenSpec{Suite: "nightly", FreezeLoad: map[string]float64{"bench-kimi-72b-3w": 0.40}, Lead: 270 * time.Second}},
 	{Name: "bench-conversation", Description: "Frozen nightly run: gemma-conversation on bench-gemma-12b-2w, turn 3 of 5 streaming.", Status: scBenchConversation,
 		Bench: &frozenSpec{Suite: "nightly", FreezeChat: map[string]int{"bench-gemma-12b-2w": 3}, Lead: 210 * time.Second}},
@@ -105,7 +103,6 @@ func scEmpty(now time.Time, t time.Duration) *statusBuilder { return newStatus(n
 func scReady(now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
 	b.ready("gemma-4-12b", []string{consoleA.Host}, instOpts{readyAgo: 38 * time.Minute, served: 212, lastTPS: 14.2, lastAgo: 4*time.Minute + 12*time.Second})
-	b.learned("gemma-4-12b", []string{consoleA.Host})
 	return b
 }
 
@@ -119,7 +116,6 @@ func scSplit(now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
 	b.ready("qwen3.8-27b", ps3, instOpts{readyAgo: 1*time.Hour + 12*time.Minute, served: 87, inFlight: 2, lastTPS: 9.8, lastAgo: 41 * time.Second})
 	b.ready("qwen3.5-4b", []string{hostNode.Host}, instOpts{readyAgo: 22 * time.Minute, served: 46, lastTPS: 61.3, lastAgo: 2 * time.Minute})
-	b.learned("qwen3.8-27b", ps3)
 	return b
 }
 
@@ -131,39 +127,19 @@ func scTwins(now time.Time, t time.Duration) *statusBuilder {
 	return b
 }
 
-// creep moves a progress figure forward 0.1% per second from start and wraps
-// inside [start, start+span).
-func creep(start, span float64, t time.Duration) float64 {
-	return start + math.Mod(t.Seconds()*0.001, span)
-}
-
 func scLoading(now time.Time, t time.Duration) *statusBuilder {
-	return loadingOf("kimi-dev-72b-iq2s", now, t, false)
+	return loadingOf("kimi-dev-72b-iq2s", now, t)
 }
 
-func loadingOf(profile string, now time.Time, t time.Duration, stalled bool) *statusBuilder {
+func loadingOf(profile string, now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
-	o := loadOpts{startedAgo: 130*time.Second + t, progress: creep(0.40, 0.25, t), waiters: 1, rateMBs: 80}
-	if stalled {
-		o.progress = 0.40
-		o.stalledS = 48 + t.Seconds()
-	}
-	b.loading(profile, ps3, o)
-	if stalled {
-		since := now.Add(-time.Duration(o.stalledS * float64(time.Second)))
-		b.health(consoleB.Host, "suspect", since.Add(30*time.Second), "silent", "ok", map[string]float64{"upload": round1(o.stalledS)})
-	}
+	b.loading(profile, ps3, loadOpts{startedAgo: 130*time.Second + t, waiters: 1})
 	return b
-}
-
-func scStalled(now time.Time, t time.Duration) *statusBuilder {
-	return loadingOf("kimi-dev-72b-iq2s", now, t, true)
 }
 
 func scQueued(now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
 	b.ready("qwen3.8-27b", ps3, instOpts{readyAgo: 47 * time.Minute, served: 61, inFlight: 1, lastTPS: 9.6, lastAgo: 50 * time.Second, victimOf: "gemma-4-12b", state: "draining"})
-	b.learned("qwen3.8-27b", ps3)
 	b.queue(scheduler.EntryStatus{Profile: "devstral-24b", Created: now.Add(-125 * time.Second), Waiters: 2,
 		WaitReason: "placer: need 12100 MiB (requires 12100 MiB) does not fit the available nodes"})
 	b.queue(scheduler.EntryStatus{Profile: "gemma-4-12b", Created: now.Add(-40 * time.Second), Waiters: 1, Claimed: true,
@@ -179,8 +155,8 @@ func scRefused(now time.Time, t time.Duration) *statusBuilder {
 	b := scReady(now, t)
 	fin := now.Add(-50 * time.Second)
 	b.st.RecentLoads = append(b.st.RecentLoads, scheduler.LoadOutcome{SessionID: sessionID(fin.Add(-71*time.Second), 12), Model: "kimi-dev-72b-iq2s",
-		Workers: []string{consoleA.Addr(), consoleB.Addr(), consoleC.Addr()}, Outcome: scheduler.LoadFailed,
-		Reason: "load stalled: no new bytes acknowledged for 180 s (8.5 of 25.5 GB sent); the child was stopped", FinishedAt: fin.UnixMilli(), LoadS: 71.4})
+		Outcome: scheduler.LoadFailed,
+		Reason:  "the model server ended before it was ready (exit status 1)", FinishedAt: fin.UnixMilli(), LoadS: 71.4})
 	b.st.Backoffs = append(b.st.Backoffs, scheduler.BackoffStatus{Profile: "kimi-dev-72b-iq2s", Until: now.Add(2*time.Minute + 10*time.Second), Level: 1})
 	return b
 }
@@ -188,9 +164,8 @@ func scRefused(now time.Time, t time.Duration) *statusBuilder {
 func scHung(now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
 	b.ready("qwen3.8-27b", ps3, instOpts{readyAgo: 2*time.Hour + 4*time.Minute, served: 190, lastTPS: 9.1, lastAgo: 3*time.Minute + 30*time.Second})
-	b.learned("qwen3.8-27b", ps3)
 	hungSince := now.Add(-62 * time.Second)
-	b.health(consoleB.Host, "hung", hungSince, "silent", "silent", map[string]float64{"heartbeat": 92, "upload": 124})
+	b.health(consoleB.Host, "hung", hungSince, "unknown", "silent", map[string]float64{"heartbeat": 92})
 	q := now.Add(4*time.Minute + 30*time.Second)
 	b.nodes[consoleB.Host].Quarantined = q
 	b.st.Quarantines = append(b.st.Quarantines, scheduler.QuarantineStatus{Node: core.NodeID(consoleB.ID), Until: q, Level: 1})
@@ -209,16 +184,14 @@ func scDemo(now time.Time, t time.Duration) *statusBuilder {
 	two := []string{consoleA.Host, consoleB.Host}
 	b.ready("qwen3.8-27b", two, instOpts{readyAgo: 1*time.Hour + 3*time.Minute, served: 148, inFlight: 2, lastTPS: 10.4, lastAgo: 12 * time.Second})
 	b.ready("qwen3.5-4b", []string{hostNode.Host}, instOpts{readyAgo: 19 * time.Minute, served: 57, lastTPS: 62.7, lastAgo: 75 * time.Second})
-	b.loading("gemma-4-12b", []string{consoleC.Host}, loadOpts{startedAgo: 41*time.Second + t, progress: creep(0.55, 0.3, t), waiters: 2, rateMBs: 101})
+	b.loading("gemma-4-12b", []string{consoleC.Host}, loadOpts{startedAgo: 41*time.Second + t, waiters: 2})
 	b.queue(scheduler.EntryStatus{Profile: "devstral-24b", Created: now.Add(-95 * time.Second), Waiters: 1,
 		WaitReason: "placer: need 12100 MiB (requires 12100 MiB) does not fit the available nodes"})
-	b.learned("qwen3.8-27b", two)
-	b.learned("qwen3.5-4b", []string{hostNode.Host})
 	return b
 }
 
 func scBenchLoad(now time.Time, t time.Duration) *statusBuilder {
-	return loadingOf("bench-kimi-72b-3w", now, t, false)
+	return loadingOf("bench-kimi-72b-3w", now, t)
 }
 
 func scBenchConversation(now time.Time, t time.Duration) *statusBuilder {
@@ -242,7 +215,7 @@ func scBenchConcurrent(now time.Time, t time.Duration) *statusBuilder {
 func scBenchParallel(now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
 	b.ready("qwen3.5-4b", []string{consoleB.Host}, instOpts{readyAgo: 30 * time.Second, served: 3, inFlight: 1, lastTPS: 31.2, lastAgo: 3 * time.Second})
-	b.loading("bench-gemma-12b-1w", []string{consoleA.Host}, loadOpts{startedAgo: 45*time.Second + t, progress: 0.6, rateMBs: 101})
+	b.loading("bench-gemma-12b-1w", []string{consoleA.Host}, loadOpts{startedAgo: 45*time.Second + t})
 	return b
 }
 

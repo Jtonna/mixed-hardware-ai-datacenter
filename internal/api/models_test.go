@@ -105,9 +105,8 @@ func catalogFixture() CatalogInput {
 	   "in_flight": 1, "waiters": 0, "requests_served": 4, "ready_since": "2026-11-19T08:00:00Z", "last_used": "2026-11-19T08:05:00Z",
 	   "load_duration": 28.1, "last_request": {"tokens_per_second": 47.8}},
 	  {"profile": "bench-gemma-2-2048", "model_file": "gemma.gguf", "state": "starting", "phase": "loading", "nodes": [{"id": "aa:02"}, {"id": "aa:03"}],
-	   "created": "2026-11-19T08:06:00Z", "load_progress": 0.4, "load_eta_s": 12, "in_flight": 0, "waiters": 1, "requests_served": 0}
+	   "created": "2026-11-19T08:06:00Z", "in_flight": 0, "waiters": 1, "requests_served": 0}
 	 ],
-	 "learned_needs": {"gemma:8k": {"measured_mib": 7850, "nodes": [{"node": "aa:01", "mib": 7850}]}},
 	 "last_refusals": [{"profile": "big:8k", "at": "2026-11-19T07:00:00Z", "status": 503, "reason": "forced nodes do not fit", "message": "does not fit"}],
 	 "view": {"nodes": [
 	  {"id": "aa:01", "hostname": "ps5-a", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
@@ -115,21 +114,22 @@ func catalogFixture() CatalogInput {
 	  {"id": "aa:03", "hostname": "ps5-c", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
 	  {"id": "aa:04", "hostname": "desk", "eligible": false, "excluded": true, "plan_budget_mib": 8000}]}
 	}`), &status)
-	prof := func(id, model string, ctx int, need float64, generated bool, force []string, start bool) map[string]any {
-		return map[string]any{"id": id, "kind": "llama", "model": model, "ctx": ctx, "parallel": 1, "aliases": []string{}, "force_nodes": force,
-			"tensor_split": []int{}, "generated": generated, "needs_mib": need, "needs_basis": "estimated", "needs_measured": false,
+	prof := func(id string, need float64, generated, start bool) map[string]any {
+		return map[string]any{"id": id, "kind": "script", "model": "", "aliases": []string{}, "generated": generated, "needs_mib": need, "needs_basis": "estimated", "needs_measured": false,
 			"plan": map[string]any{"action": "start", "would_start": start, "nodes": []string{}, "reason": ""}}
 	}
 	return CatalogInput{
 		HistoryOn: true, Status: status,
 		Profiles: []map[string]any{
-			prof("gemma:8k", "gemma.gguf", 8192, 8100, false, nil, true),
-			prof("bench-gemma-2-2048", "gemma.gguf", 2048, 8000, true, []string{"ps5-b", "ps5-c"}, false),
-			prof("big:8k", "big-72B-Q2_K.gguf", 8192, 28650, false, nil, false),
-			prof("huge:8k", "huge-200B-Q2_K.gguf", 8192, 90000, false, nil, false),
-			{"id": "whisper", "kind": "command", "model": "", "aliases": []string{}, "force_nodes": []string{}, "tensor_split": []int{}, "generated": false,
+			prof("gemma:8k", 8100, false, true),
+			prof("bench-gemma-2-2048", 8000, true, false),
+			prof("big:8k", 28650, false, false),
+			prof("huge:8k", 90000, false, false),
+			{"id": "whisper", "kind": "command", "model": "", "aliases": []string{}, "generated": false,
 				"plan": map[string]any{"action": "start", "would_start": true}},
 		},
+		ScriptFiles: map[string][]string{"gemma:8k": {"gemma.gguf"}, "bench-gemma-2-2048": {"gemma.gguf"},
+			"big:8k": {"big-72B-Q2_K.gguf"}, "huge:8k": {"huge-200B-Q2_K.gguf"}},
 		Files: []ModelFile{
 			{File: "gemma.gguf", Exists: true, SizeBytes: 7 << 30, Name: "Gemma 4 12B", Family: "gemma3", Parameters: "12B", Quant: "Q4_K_M", MetaSource: "gguf"},
 			{File: "unused-3b-Q4_K_M.gguf", Exists: true, SizeBytes: 2 << 30, Name: "unused-3b", MetaSource: "file_name"},
@@ -174,7 +174,7 @@ func TestModelCatalogGrouping(t *testing.T) {
 		t.Errorf("gemma: counts %v %v %v", g["profile_count"], g["generated_count"], g["startable_count"])
 	}
 	ps := g["profiles"].([]map[string]any)
-	if ps[0]["id"] != "bench-gemma-2-2048" || ps[0]["generated"] != true || ps[0]["placement"] != "forced" || len(ps[0]["force_nodes"].([]string)) != 2 ||
+	if ps[0]["id"] != "bench-gemma-2-2048" || ps[0]["generated"] != true || ps[0]["placement"] != "automatic" ||
 		ps[1]["id"] != "gemma:8k" || ps[1]["generated"] != false || ps[1]["placement"] != "automatic" {
 		t.Errorf("gemma: profiles %v", ps)
 	}
@@ -203,12 +203,12 @@ func TestModelCatalogInstances(t *testing.T) {
 		t.Fatalf("state %v, instances %v", g["state"], insts)
 	}
 	r, l := insts[0], insts[1]
-	if r["profile"] != "gemma:8k" || r["state"] != "ready" || r["nodes"].([]string)[0] != "ps5-a" || r["memory_mib"].(float64) != 7850 ||
+	if r["profile"] != "gemma:8k" || r["state"] != "ready" || r["nodes"].([]string)[0] != "ps5-a" ||
 		r["in_flight"] != 1 || r["requests_served"] != 4 || r["since"] != "2026-11-19T08:00:00Z" || r["last_request_tps"].(float64) != 47.8 {
 		t.Errorf("ready instance: %v", r)
 	}
 	if l["profile"] != "bench-gemma-2-2048" || l["state"] != "starting" || len(l["nodes"].([]string)) != 2 || l["nodes"].([]string)[1] != "ps5-c" ||
-		l["load_progress"].(float64) != 0.4 || l["since"] != "2026-11-19T08:06:00Z" || l["waiters"] != 1 {
+		l["since"] != "2026-11-19T08:06:00Z" || l["waiters"] != 1 {
 		t.Errorf("loading instance: %v", l)
 	}
 	if got := BuildModelCatalog(catalogFixture(), "big-72B-Q2_K.gguf")[0]; len(got["instances"].([]map[string]any)) != 0 || got["state"] != "not_loaded" {
@@ -238,11 +238,11 @@ func TestModelCatalogHistoryAndFit(t *testing.T) {
 		t.Errorf("last_loaded %v last_active %v served %v (3 from the history + 4 of the loaded instance)", g["last_loaded"], g["last_active"], g["requests_served"])
 	}
 	ms := g["measured"].([]map[string]any)
-	if len(ms) != 2 || ms[0]["nodes"] != 1 || ms[0]["memory_mib"].(float64) != 7850 || ms[0]["source"] != "this run" || ms[1]["nodes"] != 2 || ms[1]["memory_mib"].(float64) != 7900 {
+	if len(ms) != 2 || ms[0]["nodes"] != 1 || ms[0]["memory_mib"].(float64) != 7900 || ms[0]["source"] != "history" || ms[1]["nodes"] != 2 || ms[1]["memory_mib"].(float64) != 7900 {
 		t.Errorf("measured %v", ms)
 	}
 	fit := g["fit"].(map[string]any)
-	if fit["basis"] != "measured" || fit["need_mib"].(float64) != 7850 || fit["min_nodes"] != 1 || fit["ran_on_nodes"] != 1 {
+	if fit["basis"] != "measured" || fit["need_mib"].(float64) != 7900 || fit["min_nodes"] != 1 || fit["ran_on_nodes"] != 1 {
 		t.Errorf("fit %v", fit)
 	}
 	if ev := g["events"].([]history.Event); len(ev) != 4 {
@@ -269,13 +269,6 @@ func TestModelCatalogHistoryAndFit(t *testing.T) {
 	if fit := BuildModelCatalog(in, "huge-200B-Q2_K.gguf")[0]["fit"].(map[string]any); fit["min_nodes"] != 0 {
 		t.Errorf("huge fit %v", fit)
 	}
-}
-
-// The endpoints on a real server: the list groups the test profiles by file
-// (none of which exists under /models), the detail answers by key, an unknown
-// key is 404, and the unload paths next to them keep working as POST only.
-func TestModelCatalogEndpoints_ModelFiles(t *testing.T) {
-	testCatalogEndpoints(t, newModelEnv(t, chatOK), false, "a.gguf", "b.gguf")
 }
 
 // The same for profiles without a model file: one entry each, always there.

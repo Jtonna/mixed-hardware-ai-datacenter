@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -254,7 +253,6 @@ func TestRunRefusedOnTheSchedulersMachine(t *testing.T) {
 func TestRunRefusedOnAnExcludedZone(t *testing.T) {
 	e, _ := startEnv(t)
 	e.setConf(func(c *config.Config) {
-		c.Profiles["gamma"].ForceNodes = []string{"host-1"}
 		c.ExcludeNodes = []string{"host-1"}
 	})
 	st, m := e.jdo("POST", "/api/bench/groups/g/run?dry_run=1", `{}`, nil)
@@ -400,41 +398,6 @@ func TestRunAgainWarnsWhenTheDefinitionChanged(t *testing.T) {
 	w := m["warnings"].([]any)
 	if len(w) != 1 || w[0].(map[string]any)["code"] != "definition_changed" || !strings.Contains(w[0].(map[string]any)["message"].(string), "Alpha check") || m["startable"] != true {
 		t.Fatalf("%v", m)
-	}
-}
-
-// A benchmark whose profile went with its model file to deleted models is
-// refused in plain words, naming the file, when and by whom.
-func TestRunRefusedWhenTheModelIsInDeletedModels(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
-	m, err := bench.NewManager(bench.ManagerOptions{Store: te.bs, API: &bench.HTTPAPI{Base: te.front.URL}, Version: "t",
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), IdlePoll: 5 * time.Millisecond, LoadPoll: 5 * time.Millisecond, ProfileOK: te.api.profileOK})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	m.Start(ctx)
-	t.Cleanup(func() { cancel(); m.Stop(context.Background()) })
-	te.api.opts.Bench = m
-	te.api.opts.benchLocalOK = true
-	if st, b, _ := te.do("POST", "/api/bench/benchmarks", `{"id":"on-a","name":"On a","profile":"a1","requests":[{"prompt":"hi","max_tokens":4}]}`); st != 201 {
-		t.Fatalf("%d %s", st, b)
-	}
-	if st, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"x"}`, trashUI); st != 200 {
-		t.Fatalf("delete: %d %v", st, m)
-	}
-	st, ans := te.jdo("POST", "/api/bench/benchmarks/on-a/run?dry_run=1", `{}`, nil)
-	if st != 200 || ans["startable"] != false || refusalCodes(ans)[0] != "model_deleted" {
-		t.Fatalf("%d %v", st, ans)
-	}
-	msg := ans["refusals"].([]any)[0].(map[string]any)["message"].(string)
-	if !strings.Contains(msg, "a.gguf") || !strings.Contains(msg, "alex") || !strings.Contains(msg, "deleted models") {
-		t.Fatalf("%q", msg)
-	}
-	st, ans = te.jdo("POST", "/api/bench/benchmarks/on-a/run", `{"comment":"x"}`, nil)
-	if st != 422 || errOf(ans)["reason"] != "model_deleted" {
-		t.Fatalf("%d %v", st, ans)
 	}
 }
 

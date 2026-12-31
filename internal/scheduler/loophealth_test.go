@@ -8,9 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The rolling windows keep each slot's longest step; a slot older than the
@@ -88,11 +86,8 @@ func TestLoopHealth_StalledStepIsReadableWithoutTheLoop(t *testing.T) {
 	cfg := testConfig()
 	cfg.LoopStepWarnMs = 20
 	hist := &histCap{}
-	s, err := New(cfg, Options{Clock: clk, View: view, Prober: newFakeProber(view), Launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true},
+	s, err := New(cfg, Options{Clock: clk, View: view, Launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true},
 		WorkerProber: newFakeWorkerProber(), History: hist,
-		Needs: NeedFunc(func(p *core.Profile) (NeedInfo, error) {
-			return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
-		}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)

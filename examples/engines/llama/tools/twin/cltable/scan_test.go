@@ -58,7 +58,7 @@ func TestAnUnknownUseOfTheTableIsRefused(t *testing.T) {
 	}
 	// a read inline off the stored copy is seen as a read
 	for _, read := range []string{"_dict(live.get(\"cl\")).get(" + k + ")", "live[\"cl\"].get(" + k + ")", "_opt(_opt(live, \"cl\", {}), " + k + ", 0)"} {
-		if _, err := write(profiles.Single, inPeaks(t, "_ = _probe({})", "\ndef _probe(live):\n    return "+read+"\n"), s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting placement_tolerance_mib,") {
+		if _, err := write(profiles.Single, inPeaks(t, "_ = _probe({})", "\ndef _probe(live):\n    return "+read+"\n"), s); err == nil || !strings.Contains(err.Error(), "reads the setting placement_tolerance_mib,") {
 			t.Errorf("%s: %v", read, err)
 		}
 	}
@@ -67,7 +67,7 @@ func TestAnUnknownUseOfTheTableIsRefused(t *testing.T) {
 		t.Errorf("a function defined twice: %v", err)
 	}
 	// a while loop is walked like any other statement
-	if _, err := write(profiles.Single, inPeaks(t, "while _opt(cl, "+k+", 0) > 0:\n        break", ""), s); err == nil || !strings.Contains(err.Error(), "reads the cluster setting placement_tolerance_mib,") {
+	if _, err := write(profiles.Single, inPeaks(t, "while _opt(cl, "+k+", 0) > 0:\n        break", ""), s); err == nil || !strings.Contains(err.Error(), "reads the setting placement_tolerance_mib,") {
 		t.Errorf("a read in a while loop: %v", err)
 	}
 }
@@ -102,33 +102,37 @@ func TestAnUnknownUseInTheScriptIsRefused(t *testing.T) {
 }
 
 // M2: engine_settings.llama is laid over the table only by a script that
-// runs on cluster_settings(CL), as single.star does. split.star passes CL
-// on as it is, so an engine setting neither changes a split twin nor hides
-// that its table is not the settings. A script that does both is refused.
+// runs on cluster_settings(CL). A copy of split.star from before it did passes
+// CL on as it is: an engine setting that is not its table's is a drift there,
+// and none for a script that reads it. A script that does both is refused.
 func TestTheEngineSettingsCountOnlyWhereTheScriptReadsThem(t *testing.T) {
 	s := goSettings(t, live)
 	single, err := write(profiles.Single, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	split, err := write(profiles.Split, lib.Llama, s)
+	old := strings.Replace(profiles.Split, "cl = cluster_settings(CL)", "cl = CL", 1)
+	if old == profiles.Split {
+		t.Fatal("split.star does not call cluster_settings")
+	}
+	old, err = write(old, lib.Llama, s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	engine := map[string]any{"host_no_mmap": true}
 	for _, c := range []struct {
 		name, src string
-		settings  map[string]any
 		drifts    bool
 	}{
-		{"single, the engine's value is not the setting", single, s, true},
-		{"split, the engine's value is not the setting", split, s, false},
-		{"single, the setting moved to the engine's value", single, with(s, "host_no_mmap", true), false},
-		{"split, the setting moved to the engine's value", split, with(s, "host_no_mmap", true), true},
+		{"single runs on the engine's value", single, false},
+		{"an old split does not", old, true},
 	} {
-		d, err := Drift(c.src, lib.Llama, c.settings, engine)
+		d, err := Drift(c.src, lib.Llama, s, engine)
 		if err != nil || (len(d) > 0) != c.drifts || (c.drifts && d[0].Key != "host_no_mmap") {
 			t.Errorf("%s: drift %+v (%v), want one: %v", c.name, d, err, c.drifts)
+		}
+		if LaysEngineOver(c.src) == c.drifts {
+			t.Errorf("%s: LaysEngineOver is %v", c.name, !c.drifts)
 		}
 	}
 	const at = "    cl = cluster_settings(CL)\n"
@@ -149,7 +153,7 @@ func TestAReadKeyTheSettingsDoNotListIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	mut := inPeaks(t, "_ = _opt(cl, \"a_new_setting\", 0)", "")
-	const want = "reads a_new_setting off the CL table, which GET /api/config/settings does not list"
+	const want = "reads a_new_setting off the CL table, which neither the table"
 	if _, err := write(profiles.Single, mut, s); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("write: %v", err)
 	}
@@ -159,7 +163,7 @@ func TestAReadKeyTheSettingsDoNotListIsRefused(t *testing.T) {
 	}
 	// a table without a key the settings do not list either: still named
 	const k = "host_no_mmap"
-	if _, err := write(strings.Replace(profiles.Single, "    \""+k+"\": False,\n", "", 1), lib.Llama, without(s, k)); err == nil || !strings.Contains(err.Error(), "reads "+k+" off the CL table, which GET") {
+	if _, err := write(strings.Replace(profiles.Single, "    \""+k+"\": False,\n", "", 1), lib.Llama, without(s, k)); err == nil || !strings.Contains(err.Error(), "reads "+k+" off the CL table, which neither") {
 		t.Errorf("a key neither the table nor the settings have: %v", err)
 	}
 	// a computed key is excused by the list, and by nothing else

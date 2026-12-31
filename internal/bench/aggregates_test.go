@@ -349,7 +349,7 @@ func TestRunRecordsEnvironmentAndEmitsAggregateUpdated(t *testing.T) {
 	tm.bench(`{"id":"b","profile":"gemma","phases":[{"type":"load"},{"type":"unload"}]}`)
 	tm.suite(`{"id":"s","benchmarks":["b"],"only_when_idle":false}`)
 	r := tm.finished(tm.run("s").ID)
-	if r.Env == nil || r.Env.ConfigRevision != "rev-9" || r.Env.LlamaBinary != "llama-server-rpc" || r.Env.SchedulerVersion != "test" {
+	if r.Env == nil || r.Env.ConfigRevision != "rev-9" || r.Env.LlamaBinary != "serve" || r.Env.SchedulerVersion != "test" {
 		t.Fatalf("%+v", r.Env)
 	}
 	// The message is sent after the run is stored as finished, so wait for it

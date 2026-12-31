@@ -16,21 +16,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 // leastCases is what the committed models give: the differential's floor.
 const leastCases = 260
 
-// The built tool, run as probe() runs it, against the Go path's own
-// readers (a fresh ConfigNeeds per model, on the models folder the
-// scheduler would use): every model ggufgen describes, plus variants, over
-// a grid of KV types and contexts. 0 differences.
-func TestFactsMatchConfigNeeds(t *testing.T) {
+// The built tool, run as a script's probe() runs it, against saved figures:
+// every model ggufgen describes, plus variants, over a grid of KV types and
+// contexts. testdata/facts.golden was written by the scheduler's own readers
+// of the release before the built-in planner went; it is never regenerated
+// from the tool. Every case has a line, every line a case.
+func TestFactsMatchTheSavedFigures(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the tool runs on Linux only in these tests")
 	}
@@ -62,27 +60,43 @@ func TestFactsMatchConfigNeeds(t *testing.T) {
 	for n := range models {
 		names = append(names, n)
 	}
+	raw, err := os.ReadFile(filepath.Join("testdata", "facts.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := map[string]string{}
+	for l := range strings.Lines(string(raw)) {
+		f := strings.SplitN(strings.TrimSpace(l), " ", 4)
+		saved[strings.Join(f[:3], " ")] = f[3]
+	}
 	n, bad := 0, []string{}
 	families, cells := map[string]bool{}, map[int64]bool{}
 	for _, name := range names {
 		for _, kv := range []string{"", "f16", "q8_0", "q4_0", "bf16"} {
 			for _, ctx := range []int{0, 512, 8192, 131072} {
 				n++
-				where := fmt.Sprintf("%s kv=%q ctx=%d", name, kv, ctx)
-				want, wantErr := goFacts(dir, name, kv, ctx)
+				where := fmt.Sprintf("%s kv=%s ctx=%d", name, kv, ctx)
+				line, ok := saved[where]
+				if !ok {
+					t.Fatalf("%s: no saved figures", where)
+				}
+				refused := line == "refused"
 				cmd := exec.Command(bin, "--model", filepath.Join(dir, name), "--kv-quant", kv, "--ctx-per-slot", strconv.Itoa(ctx))
 				var out, errb bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &out, &errb
 				runErr := cmd.Run()
 				switch {
-				case wantErr != nil || runErr != nil:
+				case refused || runErr != nil:
 					// both refuse; the tool names the file, never its folder
-					if (wantErr == nil) != (runErr == nil) || out.Len() != 0 || !strings.Contains(errb.String(), name) || strings.Contains(errb.String(), dir) {
-						bad = append(bad, fmt.Sprintf("%s: go error %v, tool %v %q", where, wantErr, runErr, errb.String()))
+					if refused != (runErr != nil) || out.Len() != 0 || !strings.Contains(errb.String(), name) || strings.Contains(errb.String(), dir) {
+						bad = append(bad, fmt.Sprintf("%s: saved %q, tool %v %q", where, line, runErr, errb.String()))
 					}
 					continue
 				}
-				var got Facts
+				var got, want Facts
+				if err := json.Unmarshal([]byte(line), &want); err != nil {
+					t.Fatalf("%s: saved figures: %v", where, err)
+				}
 				dec := json.NewDecoder(&out)
 				dec.DisallowUnknownFields()
 				if err := dec.Decode(&got); err != nil {
@@ -92,44 +106,21 @@ func TestFactsMatchConfigNeeds(t *testing.T) {
 				families[got.Checkpoint.Family] = true
 				cells[got.Checkpoint.CellBytes] = true
 				if !reflect.DeepEqual(got, want) {
-					bad = append(bad, fmt.Sprintf("%s: go %+v, tool %+v", where, want, got))
+					bad = append(bad, fmt.Sprintf("%s: saved %+v, tool %+v", where, want, got))
 				}
 			}
 		}
 	}
 	t.Logf("%d cases, %d differences", n, len(bad))
 	if len(bad) > 0 {
-		t.Fatalf("the tool differs from the Go path:\n%s", strings.Join(bad, "\n"))
+		t.Fatalf("the tool differs from the saved figures:\n%s", strings.Join(bad, "\n"))
 	}
 	if len(families) < 3 || len(cells) < 10 {
 		t.Fatalf("the models vary too little: families %v, %d checkpoint sizes", families, len(cells))
 	}
-	if n < leastCases {
-		t.Fatalf("%d cases, want at least %d", n, leastCases)
+	if n < leastCases || n != len(saved) {
+		t.Fatalf("%d cases of %d saved, want at least %d", n, len(saved), leastCases)
 	}
-}
-
-// goFacts is the Go path's figures for a profile of the model.
-func goFacts(dir, name, kv string, ctx int) (Facts, error) {
-	needs := &scheduler.ConfigNeeds{Cfg: &config.Config{ModelsDir: dir}}
-	p := &core.Profile{Kind: core.KindLlama, Model: name, KVQuant: kv, Ctx: ctx}
-	st, err := os.Stat(filepath.Join(dir, name))
-	if err != nil {
-		return Facts{}, err
-	}
-	f := Facts{Schema: Schema, FileBytes: st.Size()}
-	if f.DequantCellBytes, err = needs.DequantCellBytes(p); err != nil {
-		return Facts{}, err
-	}
-	ck, err := needs.CheckpointOf(p)
-	if err != nil {
-		return Facts{}, err
-	}
-	f.Checkpoint = Checkpoint{Family: string(ck.Family), CellBytes: ck.CellBytes, Estimate: ck.Estimate, Unknown: ck.Unknown}
-	if f.LazyInputMiB, err = needs.LazyInputMiB(p); err != nil {
-		return Facts{}, err
-	}
-	return f, nil
 }
 
 // Usage errors exit non-zero with nothing on stdout.

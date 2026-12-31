@@ -102,7 +102,7 @@ func TestUINextBenchRunAndCancel(t *testing.T) {
 			"pageHas": []string{"div.dlg.wide[data-dlg=run][data-state=form]", "div.dlg tr[data-load='qwen3.5-4b:16k'][data-fits=fits] .b.b-use",
 				"div.dlg [data-opt=wait] input[type=checkbox]:checked", "div.dlg button[data-go=review][disabled]"},
 			"page": []string{"Run", "Qwen 4B load and requests, 1 console", "What will run", "1 benchmark · 4 steps", "Load · Warm-up · Requests · Unload", "At most", "12 min", "bench_max_run_minutes",
-				"Loads this run makes", "Profile", "On", "Takes there", "Now", "qwen3.5-4b:16k", "Qwen 3.5 4B", "ps5-01", "3,400 MiB", "Fits now",
+				"Loads this run makes", "Profile", "On", "Takes there", "Now", "qwen3.5-4b:16k", "ps5-01", "3,400 MiB", "Fits now",
 				"Wait until idle", "Nothing is loaded and nothing is queued: it starts at once.", "Unload other people's idle models", "Off: this run only uses memory that is free.",
 				"Note", "(optional, kept with the run)", "Comment (required)", "Review and start"},
 			"notFetched": []string{`^POST /api/bench/benchmarks/qwen4b-1con/run \{`}},

@@ -92,7 +92,7 @@ func TestGroupSplit_NodesThatTakeNoPart(t *testing.T) {
 	}{
 		{"paused", func(h *harness, _ *scriptView) { h.view.modify("z1", func(n *core.Node) { n.Paused = true }) }},
 		{"held back after a refused launch", func(h *harness, _ *scriptView) { h.c.ns("z1").agentHold = h.clk.Now().Add(time.Hour) }},
-		{"settling after a projection pass", func(h *harness, _ *scriptView) {
+		{"settling after a helper job", func(h *harness, _ *scriptView) {
 			ns := h.c.ns("z1")
 			ns.passEnded, ns.releasedAt, ns.expectStop, ns.heldChanged = h.clk.Now(), h.clk.Now(), true, h.clk.Now()
 		}},

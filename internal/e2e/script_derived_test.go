@@ -19,7 +19,7 @@ func TestScriptProfileDerivedRates(t *testing.T) {
 		t.Fatal("the toy script changed")
 	}
 	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+script,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
 
 	// 41 tokens 25 ms apart after 300 ms: decode at most 40 tok/s; prefill
 	// the 200 prompt tokens read (300 less 100 cached) over at least 300 ms.

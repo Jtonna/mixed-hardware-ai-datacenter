@@ -16,12 +16,12 @@ func TestUINextProfiles(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "profiles: the list, test profiles hidden", "route": "#/profiles", "status": st,
 			"expect": []string{"Profiles", "production", "test", "gemma-4-27b-long", "qwen3-32b-split", "Show test profiles too", "302", "10 profiles",
-				"Would make room", "Cannot be placed", "Would wait", "Forced on 3", "Automatic", "128k", "gemma-4-12b"},
+				"Would make room", "Cannot be placed", "Would wait", "gemma-4-12b"},
 			"has":    []string{"tr[data-profile=gemma-4-27b-long]", "button[data-gen][aria-pressed=false]"},
 			"absent": []string{"bench-gemma-4-12b-c16k-n1", "1–16 of"}},
-		// no placement lists in the table: the zones of a forced profile are only counted
+		// no placement lists in the table: a plan's zones are only counted, in the panel
 		map[string]any{"name": "profiles: no placements in the table", "route": "#/profiles?q=qwen3-32b-split", "status": st,
-			"expect": []string{"qwen3-32b-split", "Forced on 3"}, "absent": []string{"ps5-01", "ps5-02", "Tensor split"}},
+			"expect": []string{"qwen3-32b-split"}, "absent": []string{"ps5-01", "ps5-02", "ps5-03"}},
 		map[string]any{"name": "profiles: test profiles shown, with a pager", "route": "#/profiles?show=all", "status": st,
 			"expect": []string{"bench-gemma-4-12b-c16k-n1", "Hide test profiles", "312 profiles", "1–16 of 312"}, "has": []string{"button[data-gen][aria-pressed=true]"}},
 		map[string]any{"name": "profiles: page 2 from the address", "route": "#/profiles?show=all&page=2", "status": st, "expect": []string{"17–32 of 312"}},
@@ -31,8 +31,8 @@ func TestUINextProfiles(t *testing.T) {
 		map[string]any{"name": "profiles: a row opens the panel", "route": "#/profiles", "status": st, "click": []string{"tr[data-profile=qwen3-32b-split]"},
 			"hash": "#/profiles?profile=qwen3-32b-split"},
 		map[string]any{"name": "profiles: the panel holds the placements", "route": "#/profiles?profile=qwen3-32b-split", "status": st,
-			"page":    []string{"Placement", "Forced on 3 zones", "Tensor split", "Where it would go now", "Open in Placement preview", "Edit", "Duplicate", "Delete"},
-			"pageHas": []string{"aside.side a[data-act=edit]", "aside.side span.nodes"},
+			"page":    []string{"Placement", "Its script says which zones it uses, at each load.", "Where it would go now", "Open in Placement preview", "Edit", "Duplicate", "Delete"},
+			"pageHas": []string{"aside.side a[data-act=edit]"},
 			"has":     []string{"tr.sel[data-profile=qwen3-32b-split]"}},
 		map[string]any{"name": "profiles: the editor", "route": "#/profiles/img-cmd", "status": st,
 			"expect": []string{"Edit profile", "img-cmd", "Command", "Memory need", "Back to the list", "Save"}, "absent": []string{"Context size", "Forced zones"}, "none": []string{"tr[data-profile=img-cmd]"}},
@@ -83,7 +83,7 @@ func TestUINextKeptProfileReadOnly(t *testing.T) {
 	why := `profile "old:32k": kind: built-in llama profiles were removed; this version runs kind script and command. It is kept as stored: export or delete it.`
 	list := fetch["/api/profiles"].(map[string]any)
 	list["profiles"] = append(list["profiles"].([]any), map[string]any{"id": "old:32k", "kind": "", "model": "Qwen3-14B-Q4_K_M.gguf", "ctx": 32768, "aliases": []any{},
-		"force_nodes": []any{}, "generated": false, "stage": "production", "stage_set": true, "shown_name": "old:32k",
+		"generated": false, "stage": "production", "stage_set": true, "shown_name": "old:32k",
 		"plan": map[string]any{"action": "reject", "would_start": false, "nodes": []any{}, "reason": why, "instance": ""}})
 	spec := map[string]any{"model": "Qwen3-14B-Q4_K_M.gguf", "ctx": 32768}
 	fetch["/api/config"].(map[string]any)["profiles"].(map[string]any)["old:32k"] = spec

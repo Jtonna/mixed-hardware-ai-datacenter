@@ -49,16 +49,15 @@ func (c *schedCore) cyclePeakFields(in *inst, data map[string]any) {
 		}
 		if i < len(in.planned) && in.planned[i].ID == pn.ID {
 			r := in.planned[i]
-			e["share_mib"], e["reserved_mib"], e["basis"] = r.Total-r.Fill, r.Total, r.Basis
+			e["share_mib"], e["reserved_mib"], e["basis"] = r.Total, r.Total, r.Basis
 		} else {
 			e["share_mib"], e["reserved_mib"], e["basis"] = nil, nil, nil
 		}
 		nodes = append(nodes, e)
 	}
-	data["shape"] = shapeOf(in.prof)
 	data["ended_normally"] = normalStop(in)
 	data["cycle_peaks"] = nodes
-	data["profile_kind"], data["profile_ctx"], data["profile_parallel"] = string(in.prof.Kind), in.prof.Ctx, max(in.prof.Parallel, 1)
+	data["profile_kind"] = string(in.prof.Kind)
 }
 
 func noPeakWhy(in *inst, id core.NodeID) string {
@@ -101,3 +100,7 @@ func (c *schedCore) noteSettleUse(in *inst) {
 		}
 	}
 }
+
+// deviceMovingMiB: a node whose latest and average free figures differ by
+// more than this is moving; its reading waits.
+const deviceMovingMiB = 128

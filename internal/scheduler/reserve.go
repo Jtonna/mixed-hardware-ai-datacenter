@@ -2,33 +2,24 @@ package scheduler
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
-// The memory reservation rule. Most nodes are shared-memory consoles whose
-// worker takes its device memory in one step, so the check before a launch
-// is the only real protection. A profile's reserved figure on a node is its
-// need share (measured or estimated, as the fit rules have it) plus a fill
-// reserve for the growth while the conversation fills the context. A stored
-// peak can only raise that figure, never lower it: reserved = max(need share
-// + fill reserve, peak), because a peak is not known to have been seen with
-// the context filled. Placement
-// can count a node's memory at the larger of what is reserved there and what
-// the node measures as used, on the smaller of its latest and its average
-// free figure. Every setting defaults to the rules of the release before it
-// (config.Defaults: fill_reserve_kib_per_token, placement_uses_reserved,
-// margin_measured_mib, margin_estimated_percent, margin_estimated_min_mib).
+// The memory reservation rule. The check before a launch is the only real
+// protection of a shared-memory node, so a placement is held to what is
+// reserved on its node: the load's need, plus a margin (margin_measured_mib)
+// on shared memory. With placement_uses_reserved a node's free memory counts
+// at the lower of its latest and its average figure, less what is reserved
+// there and not measured as used yet.
 
-// Bases of a reserved figure (the plan's memory section, the node view).
-const (
-	BasisMeasured  = "measured"
-	BasisPeak      = "peak"
-	BasisEstimated = "estimated"
-)
+// BasisMeasured is the basis of a reserved figure (the plan's memory section,
+// the node view): a stated need.
+const BasisMeasured = "measured"
 
 // avgStale: what is placed on node id changed less than a window ago, so its
 // average free figure still holds samples from before (an unloaded or
@@ -43,253 +34,30 @@ func (c *schedCore) avgStale(id core.NodeID) bool {
 	return w > 0 && ns != nil && !ns.heldChanged.IsZero() && c.now.Before(ns.heldChanged.Add(w))
 }
 
-// reserveOn: the fill reserve is on, and with it stored peaks are used.
-func (c *schedCore) reserveOn() bool { return c.cfg.Defaults.FillReserveKiBPerToken > 0 }
-
-// newMargins: a configured per-node margin replaces the split skew margin.
-func (c *schedCore) newMargins() bool {
-	d := c.cfg.Defaults
-	return d.MarginMeasuredMiB > 0 || d.MarginEstimatedPercent > 0
-}
-
-// newRules: the reservation rule decides every fit (the placer rewrite: it
-// is the only rule).
-func (c *schedCore) newRules() bool { return true }
-
-// ctxTokens is the context the profile's server holds: ctx x parallel.
-func ctxTokens(p *core.Profile) int { return max(p.Ctx, 0) * max(p.Parallel, 1) }
-
-// fillReserveMiB is the fill reserve of p on one node, rounded up; 0 when
-// the reserve is off.
-func (c *schedCore) fillReserveMiB(p *core.Profile) int {
-	kib := c.cfg.Defaults.FillReserveKiBPerToken
-	if kib <= 0 || p.Kind == core.KindCommand {
-		return 0
-	}
-	return int((int64(kib)*int64(ctxTokens(p)) + 1023) / 1024)
-}
-
-// peakFor is the stored per-node peak of p for placement pl (the node set and
-// split it was measured with), and its sum; ok is false when there is none
-// for that placement or the reserve is off.
-func (c *schedCore) peakFor(p *core.Profile, pl core.Placement) (peaks []int, ok bool) {
-	if !c.reserveOn() {
-		return nil, false
-	}
-	l := c.learnedAt(p, len(pl.Nodes))
-	if l == nil || len(pl.Nodes) == 0 || l.deviceOrder != c.deviceOrderOf(p, pl) {
-		return nil, false
-	}
-	fracs := splitFractionsOf(*p, pl)
-	peaks = make([]int, len(pl.Nodes))
-	for i, pn := range pl.Nodes {
-		if _, ok := l.shareFor(pl, fracs, pn.ID); !ok {
-			return nil, false
-		}
-		for _, n := range l.Nodes {
-			if n.ID == pn.ID {
-				peaks[i] = n.PeakMiB
-			}
-		}
-		if peaks[i] <= 0 {
-			return nil, false
-		}
-	}
-	return peaks, true
-}
-
-// peakNeed is the need a placement of k devices is held to by p's stored
-// peaks while the reserve is on: for each measurement with a peak on every
-// node, the peak total less the fill reserve of the placement's nodes, as
-// the placer adds that back on every node. A placement on fewer devices
-// than the peak was measured on keeps the whole peak (the missing nodes'
-// fill reserve is not taken off: review SS4); one on more devices adds the
-// estimator's per-device cost for each extra device. 0 when there is none.
-func (c *schedCore) peakNeed(p *core.Profile, info NeedInfo, k int) int {
-	if !c.reserveOn() || k < 1 {
-		return 0
-	}
-	fill, out := c.fillReserveMiB(p), 0
-	for _, l := range c.learnedOf(p) {
-		sum := 0
-		for _, n := range l.Nodes {
-			if n.PeakMiB <= 0 {
-				sum = 0
-				break
-			}
-			sum += n.PeakMiB
-		}
-		if sum <= 0 || len(l.Nodes) == 0 {
-			continue
-		}
-		j := l.count()
-		out = max(out, sum-min(j, k)*fill+max(k-j, 0)*c.perDeviceCost(info))
-	}
-	return out
-}
-
-// applyReserve adds the reservation rule to a placer request for p with
-// need info: the fill reserve on every node, the stored peaks when they
-// are above need + fill reserve (they only raise the need, never lower it),
-// and the configured per-node margins; for every device count when the
-// request carries a need per count (needcount.go).
-func (c *schedCore) applyReserve(req *placer.Request, p *core.Profile, info NeedInfo) {
-	req.PerNodeReserveMiB = c.fillReserveMiB(p)
-	k := info.Devices
-	if k == 0 {
-		k = max(len(p.ForceNodes), 1)
-	}
-	cn := c.countReserve(p, info, k)
-	req.Need, req.MarginMiB, req.MarginPermille, req.MarginMinMiB = cn.Need, cn.MarginMiB, cn.MarginPermille, cn.MarginMinMiB
-	for i := range req.ByCount {
-		if i > 0 {
-			req.ByCount[i] = c.countReserve(p, info.at(i), i)
-		}
-	}
-	if !c.marginCounts() {
-		// tight.go: no margin is part of the fit (neither a configured
-		// one nor the split skew margin it replaces)
-		req.MarginMiB, req.MarginPermille, req.MarginMinMiB, req.SkewPermille = 0, 0, 0, 0
-		for i := range req.ByCount {
-			req.ByCount[i].MarginMiB, req.ByCount[i].MarginPermille, req.ByCount[i].MarginMinMiB = 0, 0, 0
-		}
-	}
-}
-
-// countReserve is the need and margins of a placement of k devices whose
-// need is info.
-func (c *schedCore) countReserve(p *core.Profile, info NeedInfo, k int) placer.CountNeed {
-	d := c.cfg.Defaults
-	cn := placer.CountNeed{Need: info.Need}
-	if pn := c.peakNeed(p, info, k); pn > info.Need.WithMargin() {
-		cn.Need = placer.Measured(pn)
-	}
-	switch {
-	case cn.Need.Measured && d.MarginMeasuredMiB > 0:
-		cn.MarginMiB = d.MarginMeasuredMiB
-	case !cn.Need.Measured && d.MarginEstimatedPercent > 0:
-		cn.MarginPermille, cn.MarginMinMiB = d.MarginEstimatedPercent*10, d.MarginEstimatedMinMiB
-	}
-	return cn
-}
-
-// reservedShare is what one node of a placement is expected to take for a
-// profile, assuming the context is filled completely, and the margin it is
-// held to.
+// reservedShare is what the node of a one-node placement is expected to take
+// for a profile, and the margin it is held to.
 type reservedShare struct {
 	ID         core.NodeID
-	Weights    int // the node's share of the model file
-	Context    int // the rest of its share: KV cache, compute buffers, overhead
-	Host       int // host_overhead_mib when the node hosts the load (in Context too), plus the counted host-memory term (hostmem.go); 0 otherwise
-	Fill       int // the fill reserve (0 when a peak is used, or the reserve is off)
-	Total      int // Weights + Context + Fill
+	Total      int
 	Basis      string
 	Margin     int
 	MarginRule string
-	// Proj is the node's projected figures when the share comes from a
-	// projection (projshares.go), with the row; nil otherwise.
-	Proj    *projShare
-	ProjRow *projRow
 }
 
-// reservedShares is the reserved figure of p on every node of pl, in
-// placement order, with the margin each node is held to. A llama profile's
-// figure is llama.cpp's projection of pl (projshares.go: model + context +
-// compute + the node's runtime, and on the host node its Host line and
-// host_overhead_mib), the fill reserve beside it, a stored peak above that
-// counting whole. A command profile takes its needs_mib on its one node.
-// Nil when there is no projection of pl yet (or the need is unknown): no
-// llama placement is decided without one (projectionWaits runs it).
-func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) ([]reservedShare, NeedInfo) {
-	info, err := c.needAt(p, len(pl.Nodes))
-	if err != nil || len(pl.Nodes) == 0 {
-		return nil, info
+// reservedShares is the reserved figure of p on the node of pl: the need of a
+// command profile, or of a script instance on one node. Nil when the need is
+// not known, or pl has more nodes (a script's roles state their own needs,
+// which scriptFits checks per node).
+func (c *schedCore) reservedShares(p *core.Profile, pl core.Placement) []reservedShare {
+	info := c.need(p)
+	if info.MiB <= 0 || len(pl.Nodes) != 1 {
+		return nil
 	}
-	d := c.cfg.Defaults
-	if p.Kind != core.KindLlama {
-		if info.Need.MiB <= 0 || len(pl.Nodes) != 1 {
-			return nil, info
-		}
-		r := reservedShare{ID: pl.Nodes[0].ID, Basis: BasisMeasured, Context: info.Need.MiB, Total: info.Need.MiB,
-			MarginRule: "dedicated memory: no per-node margin"}
-		if n, ok := c.node(r.ID); ok && n.SharedMemory && d.MarginMeasuredMiB > 0 {
-			r.Margin, r.MarginRule = d.MarginMeasuredMiB, "margin_measured_mib"
-		}
-		return []reservedShare{r}, info
+	r := reservedShare{ID: pl.Nodes[0].ID, Basis: BasisMeasured, Total: info.MiB, MarginRule: "dedicated memory: no per-node margin"}
+	if n, ok := c.node(r.ID); ok && n.SharedMemory && c.cfg.Defaults.MarginMeasuredMiB > 0 {
+		r.Margin, r.MarginRule = c.cfg.Defaults.MarginMeasuredMiB, "margin_measured_mib"
 	}
-	proj, row := c.projectedShares(p, pl, info)
-	if proj == nil {
-		return nil, info
-	}
-	peaks, havePeak := c.peakFor(p, pl)
-	fills := fillShares(c.fillReserveMiB(p), proj)
-	host := hostOf(p, pl)
-	out := make([]reservedShare, len(pl.Nodes))
-	for i, pn := range pl.Nodes {
-		r := reservedShare{ID: pn.ID, Basis: BasisProjected, Proj: &proj[i], ProjRow: row}
-		share := proj[i].share
-		if host != "" && host == pn.ID {
-			// the host process beside its device: its Host line (in share on
-			// a shared-memory node), host_overhead_mib (on a shared-memory
-			// node; a discrete device's host takes system RAM, hostRAMNeed),
-			// and the counted host-memory term (hostmem.go)
-			extra := c.hostExtraBesideDevice(pn.ID) + c.hostTermOn(p, pl, pn.ID)
-			r.Host, share = proj[i].host+extra, share+extra
-		}
-		r.Fill = fills[i]
-		if havePeak && peaks[i] > share+r.Fill {
-			// a stored peak above the projected share + fill reserve counts whole
-			share, r.Fill, r.Basis = peaks[i], 0, BasisPeak
-		}
-		r.Weights = min(proj[i].model, share)
-		r.Context = share - r.Weights
-		r.Total = share + r.Fill
-		r.MarginRule = "dedicated memory: no per-node margin"
-		if n, ok := c.node(pn.ID); ok && n.SharedMemory {
-			r.MarginRule = "margin_measured_mib"
-			r.Margin = max(d.MarginMeasuredMiB, 0)
-		}
-		out[i] = r
-	}
-	return out, info
-}
-
-// fillShares spreads the fill reserve of a load (fillReserveMiB: the
-// growth while the conversation fills the context) over its devices by
-// their part of llama.cpp's projected context buffers: the growth comes
-// with the context, so a device holding half of the attention layers grows
-// by half. By the model buffers where no device has a context buffer; whole
-// on a load of one device. Rounded up.
-func fillShares(fill int, proj []projShare) []int {
-	out := make([]int, len(proj))
-	if fill <= 0 || len(proj) == 0 {
-		return out
-	}
-	if len(proj) == 1 {
-		out[0] = fill
-		return out
-	}
-	weight := func(s projShare) int { return max(s.context, 0) }
-	sum := 0
-	for _, s := range proj {
-		sum += weight(s)
-	}
-	if sum == 0 {
-		weight = func(s projShare) int { return max(s.model, 0) }
-		for _, s := range proj {
-			sum += weight(s)
-		}
-	}
-	if sum == 0 {
-		for i := range out {
-			out[i] = (fill + len(out) - 1) / len(out)
-		}
-		return out
-	}
-	for i, s := range proj {
-		out[i] = (fill*weight(s) + sum - 1) / sum
-	}
-	return out
+	return []reservedShare{r}
 }
 
 // ---- peaks ----
@@ -299,7 +67,6 @@ func fillShares(fill int, proj []projShare) []int {
 // is measured against it (measured use, peaks).
 func (c *schedCore) recordBaseFree(in *inst) {
 	in.baseFree = map[core.NodeID]int{}
-	in.baseAvail = map[core.NodeID]int{}
 	in.baseUnsettled = map[core.NodeID]bool{}
 	for _, pn := range in.placement.Nodes {
 		if c.unsettledBase(pn.ID) {
@@ -308,12 +75,8 @@ func (c *schedCore) recordBaseFree(in *inst) {
 		if n, ok := c.raw[pn.ID]; ok && !n.FreeUnknown {
 			in.baseFree[pn.ID] = n.FreeMiB
 		}
-		if n, ok := c.raw[pn.ID]; ok && n.SharedMemory && n.MemAvailableMiB > 0 {
-			in.baseAvail[pn.ID] = n.MemAvailableMiB
-		}
 	}
-	in.planned, _ = c.reservedShares(in.prof, in.placement) // peakcycle.go: reported only
-	c.projAtCreate(in)                                      // projresidual.go
+	in.planned = c.reservedShares(in.prof, in.placement) // peakcycle.go: reported only
 }
 
 // unsettledBase: an instance that ran left node id less than one
@@ -326,7 +89,7 @@ func (c *schedCore) unsettledBase(id core.NodeID) bool {
 		return false
 	}
 	if c.passReleased(id) && !c.passSettling(id) {
-		// projpass.go: the last release was a projection pass (no model
+		// helperpass.go: the last release was a helper job's (no model
 		// ran there), and its launch is seen ended with two readings since
 		// (or nothing ran on the node): the figure is a trusted base.
 		return false
@@ -354,12 +117,9 @@ func (c *schedCore) measuredUse(in *inst, id core.NodeID) (int, bool) {
 }
 
 // trackPeaks records, for every loaded instance, the most each node gave up
-// for it in this load-to-unload cycle (in.cyclePeak). Nothing is stored
-// while the cycle runs: endPeakCycle commits the cycle's peaks when it ends,
-// so the reservation of a loaded instance stays the one it was placed with
-// and its drift shows. The cycle's peaks are tracked with the reserve off
-// too, for the instanceUnloaded event only (peakcycle.go); they are stored
-// and used only with the reserve on (endPeakCycle, review N1).
+// for it in this load-to-unload cycle (in.cyclePeak), for a script's
+// measurements (endScriptCycle) and the instanceUnloaded event
+// (peakcycle.go).
 func (c *schedCore) trackPeaks() {
 	for _, in := range c.insts {
 		if in.state != stReady && in.state != stDraining {
@@ -374,65 +134,6 @@ func (c *schedCore) trackPeaks() {
 			}
 		}
 		c.noteSettleUse(in) // peakcycle.go
-	}
-}
-
-// endPeakCycle ends instance in's load-to-unload cycle (removeInst) and
-// commits its peaks beside the learned need (same node set and split). When
-// the cycle ended normally (an unload, a ttl, an eviction, a shutdown) the
-// stored per-node peaks become this cycle's, so one spike holds only until
-// a normal cycle without it ends (review S6); a node not measured in the
-// cycle keeps no peak. When it ended abnormally (a failed worker, a lost
-// node) the peaks can only rise. A peak never lowers a reserved figure
-// below need + fill reserve (reservedShares).
-func (c *schedCore) endPeakCycle(in *inst) {
-	if in.script != nil {
-		c.endScriptCycle(in) // measure.go: the peaks go into the script's measurements
-		return               // no learned need
-	}
-	c.releaseFloor(in)
-	if !c.reserveOn() || in.readyAt.IsZero() || len(in.cyclePeak) == 0 {
-		return
-	}
-	l := c.learnedAt(in.prof, len(in.placement.Nodes))
-	if l == nil || len(l.Nodes) == 0 || !slices.Equal(l.placement, in.nodeIDs()) || l.deviceOrder != in.deviceOrder {
-		return
-	}
-	normal, changed := normalStop(in), false
-	for i := range l.Nodes {
-		n := &l.Nodes[i]
-		p := in.cyclePeak[n.ID]
-		if !normal {
-			p = max(p, n.PeakMiB)
-		}
-		if p != n.PeakMiB {
-			n.PeakMiB, changed = p, true
-		}
-	}
-	if changed {
-		l.peakAt = c.now
-		c.storeLearned(l)
-		c.changed = true
-	}
-}
-
-// releaseFloor: when a load that measured its shape on this device count
-// ends normally, a restored total held above this run's figure no longer
-// holds; the figure becomes the highest this run measured (review SB1).
-func (c *schedCore) releaseFloor(in *inst) {
-	if in.readyAt.IsZero() || !normalStop(in) {
-		return
-	}
-	l := c.learnedAt(in.prof, len(in.placement.Nodes))
-	if l == nil || l.floor == 0 || l.runHigh == 0 {
-		return
-	}
-	l.floor = 0
-	if l.TotalMiB != l.runHigh {
-		c.log.Info("learned memory need lowered after a normal cycle", "profile", in.prof.Name, "from_mib", l.TotalMiB, "to_mib", l.runHigh)
-		l.TotalMiB = l.runHigh
-		c.storeLearned(l)
-		c.changed = true
 	}
 }
 
@@ -460,7 +161,7 @@ func (c *schedCore) reservedOn(id core.NodeID) (in *inst, r reservedShare, ok bo
 	if in == nil {
 		return nil, r, false
 	}
-	shares, _ := c.reservedShares(in.prof, in.placement)
+	shares := c.reservedShares(in.prof, in.placement)
 	for i, pn := range in.placement.Nodes {
 		if pn.ID == id && i < len(shares) {
 			return in, shares[i], true
@@ -484,55 +185,6 @@ func (c *schedCore) unmeasuredReserve(id core.NodeID) int {
 	return max(r.Total-used, 0)
 }
 
-// reservedBudget is the budget placement_uses_reserved places on: the
-// node's free figure, at most its average, less what is reserved there but
-// not measured yet, less headroom. On a shared-memory node the free figure
-// is the fleet's (available memory less the watchdog floor), never the
-// pre-flight's device figure alone: sharedBudgetFrom takes the smaller of
-// the two. liveBudget never lets it above the old path's figure.
-func (c *schedCore) reservedBudget(id core.NodeID, n core.Node) int {
-	free := c.freeMiB(id, n)
-	if n.SharedMemory {
-		free = n.FreeMiB
-	}
-	if n.FreeAvgKnown && !c.avgStale(id) && n.FreeAvgMiB < free {
-		free = n.FreeAvgMiB
-	}
-	free -= c.unmeasuredReserve(id)
-	if n.SharedMemory {
-		b, _ := c.sharedBudgetFrom(id, n, free)
-		return min(b, free-n.HeadroomMiB)
-	}
-	return free - n.HeadroomMiB
-}
-
-// reservedShortfalls is sharedShortfalls under the reservation rule: every
-// shared-memory node of the placement, of any size, must hold its reserved
-// figure plus its margin.
-func (c *schedCore) reservedShortfalls(p *core.Profile, pl core.Placement, empty bool) (out []nodeShort, ok bool) {
-	shares, _ := c.reservedShares(p, pl)
-	for i, pn := range pl.Nodes {
-		if i >= len(shares) {
-			break
-		}
-		n, ok := c.node(pn.ID)
-		if !ok || !n.SharedMemory {
-			continue
-		}
-		usable, how, ok := c.fitUsable(pn.ID, n, empty)
-		if !ok {
-			return nil, false
-		}
-		r := shares[i]
-		if need := r.Total + c.counted(r.Margin); need > usable {
-			fit := fmt.Sprintf("%s: weights %d + context %d + fill reserve %d MiB, margin %d MiB (%s)",
-				r.Basis, r.Weights, r.Context, r.Fill, r.Margin, r.MarginRule)
-			out = append(out, nodeShort{label: nodeLabel(pn.ID, n), share: need, usable: usable, fitText: fit, how: how, empty: empty})
-		}
-	}
-	return out, true
-}
-
 // ---- views ----
 
 // nodeReservation fills the reservation part of a node's status.
@@ -547,8 +199,7 @@ func (c *schedCore) nodeReservation(id core.NodeID, n core.Node, s *NodeStatus) 
 	if !ok {
 		return
 	}
-	s.Reserved = append(s.Reserved, NodeReservation{Profile: in.prof.Name, State: in.state.String(), Basis: r.Basis, Ctx: ctxTokens(in.prof),
-		WeightsMiB: r.Weights, ContextMiB: r.Context, FillReserveMiB: r.Fill, TotalMiB: r.Total})
+	s.Reserved = append(s.Reserved, NodeReservation{Profile: in.prof.Name, State: in.state.String(), Basis: r.Basis, ContextMiB: r.Total, TotalMiB: r.Total})
 	s.ReservedMiB = r.Total
 	if used, known := c.measuredUse(in, id); known {
 		drift := used - r.Total
@@ -560,43 +211,15 @@ func (c *schedCore) nodeReservation(id core.NodeID, n core.Node, s *NodeStatus) 
 	}
 }
 
-// planNote explains the weights and context split of the memory section.
-const planNote = "weights are the model file's share by the split fraction; context is the rest of the share (KV cache, compute buffers, device overhead); will_take adds the fill reserve, or is the stored peak when that is higher"
-
-// planNoteProjected is planNote for rows projected by llama-fit-params.
-const planNoteProjected = "weights are the model buffer llama.cpp projects on the node for this node set and split; context is its context and compute buffers plus the device runtime (projected_*_mib, runtime_mib); will_take adds the fill reserve, or is the stored peak when that is higher"
-
-// projectedWords names the projection in a refusal whose rows use it.
-func projectedWords(rows []PlanMemoryNode) string {
-	for _, r := range rows {
-		if r.Basis == BasisProjected {
-			return "; per-node figures projected by llama-fit-params for this node set and split"
-		}
-	}
-	return ""
-}
-
-// gateOn: a reservation setting is on, so every placement is held to the
-// memory rows (reserveGate); with the defaults the old rules decide alone.
-func (c *schedCore) gateOn() bool { return c.newRules() || c.cfg.Defaults.PlacementUsesReserved }
-
-// memoryRows is, for each node of placement pl, what p will take there with
-// its context filled, what the node has and what remains. The nodes held by
-// a profile in freed (p itself, the victims of an eviction) count at their
-// figure with nothing of ours loaded. ok is false when the need is unknown.
-// The plan's memory section and the reservation gate both use it, so the
-// plan's fits is the decision.
+// memoryRows is, for each node of placement pl, what p will take there, what
+// the node has and what remains. The nodes held by a profile in freed (p
+// itself, the victims of an eviction) count at their figure with nothing of
+// ours loaded; one held by a victim is held to what the node is known to give
+// back (evictedFree) and its row is marked (victimFreed). ok is false when the
+// need is unknown. The plan's memory section and the reservation gate both
+// use it, so the plan's fits is the decision.
 func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[string]bool) (rows []PlanMemoryNode, ok bool) {
-	return c.memoryRowsFor(p, pl, freed, false)
-}
-
-// memoryRowsFor is memoryRows; evict: the profiles in freed other than p
-// are the victims of an eviction about to be decided (reserveGate,
-// planMemory), so what their nodes would have once freed is held to what
-// the node is known to give back (evictedFree) and the row is marked
-// (victimFreed).
-func (c *schedCore) memoryRowsFor(p *core.Profile, pl core.Placement, freed map[string]bool, evict bool) (rows []PlanMemoryNode, ok bool) {
-	shares, _ := c.reservedShares(p, pl)
+	shares := c.reservedShares(p, pl)
 	if shares == nil {
 		return nil, false
 	}
@@ -604,38 +227,20 @@ func (c *schedCore) memoryRowsFor(p *core.Profile, pl core.Placement, freed map[
 		n, _ := c.node(pn.ID)
 		r := shares[i]
 		e := PlanMemoryNode{ID: pn.ID, Node: nodeLabel(pn.ID, n), Shared: n.SharedMemory, TotalMiB: n.TotalMiB,
-			WeightsMiB: r.Weights, ContextMiB: r.Context, FillReserveMiB: r.Fill, WillTakeMiB: r.Total, Basis: r.Basis,
-			FreeNowMiB: c.freeMiB(pn.ID, n), HeadroomMiB: n.HeadroomMiB, MarginMiB: r.Margin, MarginRule: r.MarginRule,
+			ContextMiB: r.Total, WillTakeMiB: r.Total, Basis: r.Basis, FreeNowMiB: n.FreeMiB, HeadroomMiB: n.HeadroomMiB, MarginMiB: r.Margin, MarginRule: r.MarginRule,
 			ReservedBy: []PlanReservedBy{}, AvailableMiB: c.liveBudget(pn.ID, n)}
-		e.HostMemoryMiB = c.hostTermOn(p, pl, pn.ID) // hostmem.go: 0 unless count_host_memory
-		e.HostOverheadMiB = r.Host - e.HostMemoryMiB
-		if h := hostOf(p, pl); h != "" && h == pn.ID {
-			e.HostOverheadSource = HostExtraFromSetting
-			if r.Proj != nil && r.Proj.host > 0 {
-				e.HostOverheadSource = HostFromProjection
-			}
-		}
-		if r.Proj != nil { // projshares.go
-			e.ProjectedModelMiB, e.ProjectedContextMiB, e.ProjectedComputeMiB = r.Proj.model, r.Proj.context, r.Proj.compute
-			e.ProjectedOutputMiB, e.ProjectedSelfMiB = r.Proj.output, r.Proj.self
-			e.RuntimeMiB, e.RuntimeSource = r.Proj.runtime, r.Proj.runtimeSrc
-			e.ProjectedHostMiB = r.Proj.host
-		}
 		e.FreeAvgMiB, e.FreeAvgKnown = e.FreeNowMiB, n.FreeAvgKnown
 		if n.FreeAvgKnown {
 			e.FreeAvgMiB = n.FreeAvgMiB
 		}
 		if in, held, ok := c.reservedOn(pn.ID); ok {
 			e.ReservedBy = append(e.ReservedBy, PlanReservedBy{Profile: in.prof.Name, MiB: held.Total, State: in.state.String()})
-			if free, _, ok := c.emptyFree(pn.ID, n); ok && freed[in.prof.Name] {
-				if evict && in.prof.Name != p.Name {
+			if freed[in.prof.Name] {
+				free := c.emptyFree(in, pn.ID, n, held.Total)
+				if in.prof.Name != p.Name {
 					free, e.victimFreed = c.evictedFree(in, pn.ID, free), true
 				}
-				if n.SharedMemory {
-					e.AvailableMiB, _ = c.sharedBudgetFrom(pn.ID, n, free)
-				} else {
-					e.AvailableMiB = free - n.HeadroomMiB
-				}
+				e.AvailableMiB = free - n.HeadroomMiB
 			}
 		}
 		e.SpareMiB = e.AvailableMiB - e.WillTakeMiB
@@ -646,33 +251,54 @@ func (c *schedCore) memoryRowsFor(p *core.Profile, pl core.Placement, freed map[
 	return rows, true
 }
 
+// reportedUse is what in's own log says it took of the device whose free
+// figure this machine reports (MiB): only a command profile's log is read.
+// ok is false when it names nothing there. It is for emptyFree only. No field
+// of an answer, event or log line carries the reading itself; a plan that
+// counts an eviction shows the sum it is part of (available_mib, "short by N
+// MiB").
+func (c *schedCore) reportedUse(in *inst) (mib float64, ok bool) {
+	if in.prof.Kind != core.KindCommand || in.child == nil {
+		return 0, false
+	}
+	return instance.FirstDeviceMiB(in.child)
+}
+
+// emptyFree is node id's free figure plus what in, the instance holding it
+// with held MiB reserved, uses there: what its own log names, which other
+// programs cannot raise, else what the node gave up since it was created. It
+// is the free figure the node would have with nothing of ours loaded. An
+// estimate; the checks made when an instance is placed after the eviction
+// stay.
+func (c *schedCore) emptyFree(in *inst, id core.NodeID, n core.Node, held int) int {
+	if rep, known := c.reportedUse(in); known {
+		held = min(int(math.Ceil(rep-1e-6)), held)
+	} else if used, known := c.measuredUse(in, id); known {
+		held = min(used, held)
+	}
+	return min(n.FreeMiB+held, n.TotalMiB) // what is freed cannot exceed what is there
+}
+
 // reserveGate is the reservation rule's check of a placement the placer
 // found for p (victims are the profiles an eviction would stop): every node
 // must keep remains_mib >= 0 in memoryRows. It returns why not, or "" when
-// it fits, the gate is off (the defaults) or the need is unknown (the other
-// checks decide then).
+// it fits or the need is unknown.
 func (c *schedCore) reserveGate(p *core.Profile, pl core.Placement, victims []string) (why string) {
 	c.gated = gateMark{profile: p.Name, nodes: placementIDs(pl), step: c.steps}
 	defer func() { c.gated.passed = why == "" }()
-	if !c.gateOn() {
-		return ""
-	}
 	freed := map[string]bool{p.Name: true}
 	for _, v := range victims {
 		freed[v] = true
 	}
-	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
+	rows, ok := c.memoryRows(p, pl, freed)
 	if !ok {
-		if p.Kind == core.KindLlama {
-			return c.notProjectedWhy(p, pl)
-		}
 		return ""
 	}
 	if node, by := c.rowsShort(rows); by > 0 {
 		if !c.marginCounts() {
-			return fmt.Sprintf("memory reservation: short by %d MiB on %s even without the margin (weights + context + fill reserve above what it has, the headroom kept)", by, node) + projectedWords(rows)
+			return fmt.Sprintf("memory reservation: short by %d MiB on %s even without the margin (need above what it has, the headroom kept)", by, node)
 		}
-		return fmt.Sprintf("memory reservation: node %s would be short by %d MiB (weights + context + fill reserve + margin above what it has)", node, by) + projectedWords(rows)
+		return fmt.Sprintf("memory reservation: node %s would be short by %d MiB (need + margin above what it has)", node, by)
 	}
 	return evictMarginShort(rows, victims)
 }
@@ -680,14 +306,14 @@ func (c *schedCore) reserveGate(p *core.Profile, pl core.Placement, victims []st
 // evictMarginShort: an eviction is not started for a tight fit on a node
 // whose figure counts a victim's memory as freed. What a node gives back
 // when a model is stopped is not measured until it is stopped (a real
-// cluster gave back about 270 MiB less than its load log reported), so a
+// cluster gave back about 270 MiB less than was reported), so a
 // load that fits there without its margin may be refused once the victim
 // is gone: the margin must be met on such a node. "" when it is.
 func evictMarginShort(rows []PlanMemoryNode, victims []string) string {
 	for _, r := range rows {
 		if r.victimFreed && r.RemainsMiB < 0 {
 			return fmt.Sprintf("memory reservation: no eviction for a tight fit on a node a victim's memory is counted as freed on: node %s would keep %d MiB spare after stopping %s, below its margin %d MiB (what a node gives back is not known until the model is stopped)",
-				r.Node, r.SpareMiB, strings.Join(victims, ", "), r.MarginMiB) + projectedWords(rows)
+				r.Node, r.SpareMiB, strings.Join(victims, ", "), r.MarginMiB)
 		}
 	}
 	return ""
@@ -706,29 +332,22 @@ func (c *schedCore) evictedFree(in *inst, id core.NodeID, free int) int {
 
 // planMemory is the memory section of a plan: on the placement made (or,
 // with none, on the nodes the profile would be spread over), what each node
-// will take assuming the context is filled, what it has, what is reserved
+// will take, what it has, what is reserved
 // there and what remains. The nodes of the profile's own instance and of the
 // plan's victims count as freed (for a loaded profile: as if reloaded).
 func (c *schedCore) planMemory(p *core.Profile, placed *core.Placement, victims []PlanVictim) *PlanMemory {
-	info, err := c.need(p)
-	if err != nil {
-		return nil
-	}
-	m := &PlanMemory{PlacementUsesReserved: c.cfg.Defaults.PlacementUsesReserved, Decides: c.gateOn(), Note: planNote, Nodes: []PlanMemoryNode{}}
-	if info.FileBytes <= 0 {
-		m.Note = "the model file's size is not known, so all of the share is shown as context; " + planNote
-	}
+	m := &PlanMemory{PlacementUsesReserved: c.cfg.Defaults.PlacementUsesReserved, Decides: true, Nodes: []PlanMemoryNode{}}
 	var pl core.Placement
 	if placed != nil && len(placed.Nodes) > 0 {
 		pl = *placed
 		if c.insts[p.Name] != nil {
-			m.Note = "the profile is loaded: fits says whether it would fit again if reloaded on its nodes; " + m.Note
+			m.Note = "the profile is loaded: fits says whether it would fit again if reloaded on its nodes"
 		}
 	} else {
 		m.Hypothetical = true
 		pl = c.hypotheticalPlacement(p)
 		if len(pl.Nodes) == 0 {
-			m.Note = "no node can take a share of this profile now; " + m.Note
+			m.Note = "no node can take a share of this profile now"
 			return m
 		}
 	}
@@ -736,82 +355,29 @@ func (c *schedCore) planMemory(p *core.Profile, placed *core.Placement, victims 
 	for _, v := range victims {
 		freed[v.Profile] = true
 	}
-	rows, ok := c.memoryRowsFor(p, pl, freed, len(victims) > 0)
+	rows, ok := c.memoryRows(p, pl, freed)
 	if !ok {
-		if p.Kind != core.KindLlama {
-			return nil
-		}
-		// no projection of pl yet: the section says why, with no rows;
-		// the projection decides, when it has run
-		m.Projection = c.planProjection(p, pl, nil)
-		m.Note = "no per-node figures until llama.cpp has projected this placement"
-		m.Decides = false
-		return m
+		return nil
 	}
 	m.Nodes = rows
-	if p.Kind == core.KindLlama {
-		m.Projection = c.planProjection(p, pl, rows)
-		if m.Projection.State == ProjectionUsed {
-			m.Note = strings.Replace(m.Note, planNote, planNoteProjected, 1)
-		}
-	}
 	m.ShortNode, m.ShortfallMiB = c.rowsShort(rows)
 	m.Fits = !m.Hypothetical && m.ShortfallMiB == 0
 	m.TightFit = len(c.markTight(m.Nodes)) > 0 && m.Fits
 	if m.Hypothetical && m.ShortfallMiB == 0 {
-		m.Note = "no placement now although these nodes have the memory: they are held, claimed, settling or not allowed for the profile; " + m.Note
+		m.Note = "no placement now although these nodes have the memory: they are held, claimed, settling or not allowed for the profile"
 	}
 	return m
 }
 
-// hypotheticalPlacement is where a profile with no placement would go: its
-// forced nodes, or the max_pool nodes it may use with the largest budgets,
-// split by budget as an automatic placement is. Free nodes are taken; only
-// when none is free are held ones shown.
+// hypotheticalPlacement is where a command profile with no placement would
+// go: the local node; none when it may not be used now.
 func (c *schedCore) hypotheticalPlacement(p *core.Profile) core.Placement {
-	var pl core.Placement
-	if len(p.ForceNodes) > 0 {
-		for _, name := range p.ForceNodes {
-			id, err := c.view.Resolve(name)
-			if err != nil {
-				continue
-			}
-			n, ok := c.node(id)
-			if !ok {
-				continue
-			}
-			pl.Nodes = append(pl.Nodes, core.PlacedNode{ID: id, Addr: n.Addr, Local: n.Local, BudgetMiB: c.liveBudget(id, n)})
-		}
-		if len(pl.Nodes) == len(p.ForceNodes) && len(p.TensorSplit) > 0 {
-			pl.TensorSplit = slices.Clone(p.TensorSplit)
-		}
-		return pl
-	}
-	var cands, held []core.PlacedNode
 	for _, id := range c.sortedNodeIDs() {
-		n, ok := c.node(id)
-		if !ok || !c.eligible(id) || (localOnly(p) && !n.Local) || c.autoOff(p, n) {
-			continue
-		}
-		if len(p.AllowTiers) > 0 && !slices.Contains(p.AllowTiers, n.Priority) {
-			continue
-		}
-		pn := core.PlacedNode{ID: id, Addr: n.Addr, Local: n.Local, BudgetMiB: c.liveBudget(id, n)}
-		if c.isFree(id) {
-			cands = append(cands, pn)
-		} else {
-			held = append(held, pn)
+		if n, ok := c.node(id); ok && c.eligible(id) && n.Local && localOnly(p) {
+			return core.Placement{Nodes: []core.PlacedNode{{ID: id, Addr: n.Addr, Local: true, BudgetMiB: c.liveBudget(id, n)}}}
 		}
 	}
-	if len(cands) == 0 {
-		cands = held
-	}
-	k := c.poolLimit(p) // max_pool, or the profile's max_nodes (maxnodes.go)
-	if localOnly(p) {
-		k = 1
-	}
-	pl.Nodes = c.stableHypothetical(p, cands, k) // stable.go
-	return pl
+	return core.Placement{}
 }
 
 // gateMark is the latest gate call: the profile, the node set, the step it

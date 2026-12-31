@@ -169,14 +169,7 @@ func (a *scriptedAPI) statusLocked() *statusBuilder {
 			b.ready(in.profile, in.hosts, instOpts{readyAgo: now.Sub(in.vready), inFlight: in.inflight})
 			continue
 		}
-		prog := in.freeze
-		if prog == 0 {
-			prog = 0.99
-			if total := in.readyAt.Sub(in.realStart); total > 0 {
-				prog = math.Min(0.99, float64(time.Since(in.realStart))/float64(total))
-			}
-		}
-		b.loading(in.profile, in.hosts, loadOpts{startedAgo: now.Sub(in.vstart), progress: prog, rateMBs: 101})
+		b.loading(in.profile, in.hosts, loadOpts{startedAgo: now.Sub(in.vstart)})
 	}
 	b.st.RecentLoads = append(b.st.RecentLoads, a.recent...)
 	ver := a.rpcVersion
@@ -203,7 +196,6 @@ func (a *scriptedAPI) tickLocked() {
 		in.ready = true
 		a.seq++
 		sid := fmt.Sprintf("ld-%d-%d", in.vready.UnixMilli(), a.seq)
-		var workers []string
 		var nodes []bench.NodeLoad
 		pd, _ := profileByID(name)
 		total := modelBytes[pd.Model]
@@ -213,15 +205,11 @@ func (a *scriptedAPI) tickLocked() {
 		fr := fractions(pd, len(in.hosts))
 		mem := measuredTotal(name, len(in.hosts))
 		for i, h := range in.hosts {
-			n, _ := nodeByHost(h)
-			if !n.Local {
-				workers = append(workers, n.Addr())
-			}
 			by := int64(float64(total) * fr[i])
 			mi := round1(mem * fr[i])
 			nodes = append(nodes, bench.NodeLoad{Node: h, Bytes: &by, MemoryMiB: &mi})
 		}
-		a.recent = append([]scheduler.LoadOutcome{{SessionID: sid, Model: name, Workers: workers, Outcome: "ready", FinishedAt: in.vready.UnixMilli(), LoadS: loadS}}, a.recent...)
+		a.recent = append([]scheduler.LoadOutcome{{SessionID: sid, Model: name, Outcome: "ready", FinishedAt: in.vready.UnixMilli(), LoadS: loadS}}, a.recent...)
 		if len(a.recent) > 20 {
 			a.recent = a.recent[:20]
 		}

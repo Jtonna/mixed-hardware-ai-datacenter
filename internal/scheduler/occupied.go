@@ -11,15 +11,11 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
-// The owner's counter for sharing a zone (potluck-forced-sharing-note):
-// how often a request's ONLY option was a zone another instance holds.
+// The counter for sharing a zone: how often a request's ONLY option was a zone another instance holds.
 // A queue entry (the requests for one profile waiting together) becomes a
-// case the first time it cannot start on free nodes and:
-//   - a forced profile: one of its forced nodes is held by another
-//     instance ("forced nodes in use");
-//   - an automatic profile: no placement fits the free nodes, but one fits
-//     once the nodes other instances hold count as empty, and every such
-//     placement uses a held node.
+// case the first time it cannot start on free nodes and
+// no placement fits the free nodes, but one fits once the nodes other
+// instances hold count as empty, and every such placement uses a held node.
 //
 // One occupiedOnly history event is recorded when the case ends, with how
 // it ended: waited (started after the occupant left by itself), evicted
@@ -86,23 +82,9 @@ func (c *schedCore) occupiedOnly(p *core.Profile) (nodes []core.NodeID, occupant
 			occupants = append(occupants, who)
 		}
 	}
-	if len(p.ForceNodes) > 0 {
-		for _, name := range p.ForceNodes {
-			id, err := c.view.Resolve(name)
-			if err != nil {
-				continue
-			}
-			if who := holderOf(id); who != "" {
-				add(id, who)
-			}
-		}
-		return nodes, occupants
-	}
-	req, _, err := c.request(p)
-	if err != nil {
-		return nil, nil
-	}
-	cands := slices.Clone(c.freeCandidates(p))
+
+	req := c.request(p)
+	cands := slices.Clone(c.freeCandidates(p, false))
 	if _, err := placer.Place(req, cands); err == nil {
 		return nil, nil // free nodes would do: it waits for something else
 	}
@@ -113,7 +95,7 @@ func (c *schedCore) occupiedOnly(p *core.Profile) (nodes []core.NodeID, occupant
 			continue
 		}
 		held[id] = true
-		cands = append(cands, c.candidate(p, id, n, c.planBudget(id, n), false))
+		cands = append(cands, c.candidate(id, n, c.planBudget(id, n), false))
 	}
 	if len(held) == 0 {
 		return nil, nil
@@ -176,7 +158,7 @@ func (c *schedCore) occEnd(e *entry) {
 	}
 	wait := c.now.Sub(o.began)
 	data := map[string]any{"outcome": outcome, "occupied_nodes": nodeIDStrings(o.nodes), "occupants": slices.Clone(o.occupants),
-		"began": o.began.UnixMilli(), "wait_s": secs(wait), "forced": len(e.prof.ForceNodes) > 0, "waiters": len(e.waiters)}
+		"began": o.began.UnixMilli(), "wait_s": secs(wait), "waiters": len(e.waiters)}
 	if o.how != "" {
 		data["how"] = o.how
 	}

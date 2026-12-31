@@ -154,30 +154,6 @@ func TestEffectiveDurations(t *testing.T) {
 	}
 }
 
-func TestProfilesWithoutNeedsMiB(t *testing.T) {
-	c := mustParse(t, `
-profiles:
-  Gemma: {model: g.gguf, ctx: 1, needs_mib: 5}
-  plain: {model: p.gguf, ctx: 1}
-  zero: {model: z.gguf, ctx: 1, ttl: 0}
-  custom: {model: c.gguf, ctx: 1, load_timeout: 9s}
-  cmd: {kind: command, cmd: "run ${PORT}", needs_mib: 1}
-`)
-	var names []string
-	for _, p := range c.ProfilesWithoutNeedsMiB() {
-		names = append(names, p.Name)
-	}
-	want := []string{"custom", "plain", "zero"}
-	if len(names) != len(want) {
-		t.Fatalf("got %v, want %v (sorted, llama only, needs_mib unset)", names, want)
-	}
-	for i := range want {
-		if names[i] != want[i] {
-			t.Fatalf("got %v, want %v", names, want)
-		}
-	}
-}
-
 func TestExcluded(t *testing.T) {
 	c := mustParse(t, "exclude_nodes: [\"02:00:00:00:00:AB\", \"ps5-abc123\", \"PS5-test*\", host-1]\ntiers:\n  - match: { local: true }\n    priority: 1\n")
 	if got := c.ExcludeNodes; len(got) != 4 {

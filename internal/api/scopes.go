@@ -77,7 +77,7 @@ var routeScopes = map[string]access.Scope{
 	"GET /api/events": access.Observe, "GET /api/health": access.Observe, "GET /api/history": access.Observe,
 	"GET /api/history/export": access.Observe, "GET /api/history/summary": access.Observe, "GET /api/mcp/tools": access.Observe,
 	"GET /api/metrics/activity": access.Observe, "GET /api/models": access.Observe, "GET /api/models/{key...}": access.Observe,
-	"GET /api/needs": access.Observe, "GET /api/measurements": access.Observe, "GET /api/nodes": access.Observe, "GET /api/nodes/availability": access.Observe,
+	"GET /api/measurements": access.Observe, "GET /api/nodes": access.Observe, "GET /api/nodes/availability": access.Observe,
 	"GET /api/nodes/{id}/startups": access.Observe, "GET /api/profiles": access.Observe, "GET /api/requests": access.Observe,
 	"GET /api/requests/summary": access.Observe, "GET /api/requests/{id}": access.Observe, "GET /api/startups": access.Observe,
 	"GET /api/status": access.Observe, "GET /api/system": access.Observe, "GET /running": access.Observe, "GET /ws": access.Observe,
@@ -103,8 +103,7 @@ var routeScopes = map[string]access.Scope{
 	"POST /api/zones/pending": access.Zones, "DELETE /api/zones/pending/{id}": access.Zones,
 
 	// models: load and unload (a benchmark run loads models)
-	"POST /api/projection": access.Models, // runs llama-fit-params; loads nothing
-	"POST /api/load":       access.Models, "POST /api/unload": access.Models, "POST /api/models/unload": access.Models,
+	"POST /api/load": access.Models, "POST /api/unload": access.Models, "POST /api/models/unload": access.Models,
 	"POST /api/models/unload/{model...}": access.Models, "GET /unload": access.Models, "POST /unload": access.Models,
 	"POST /api/nodes/{id}/force-unload": access.Models, "POST /api/cache/evict": access.Models,
 	"POST /api/models/drain/{model...}": access.Models, "POST /api/models/undrain/{model...}": access.Models,
@@ -124,8 +123,7 @@ var routeScopes = map[string]access.Scope{
 	"POST /api/config/profiles/{rest...}":     access.Settings, // {id}/promote and {id}/demote: a profile edit
 	"POST /api/config/revisions/{n}/rollback": access.Settings,
 	"PUT /api/models/{key...}":                access.Settings, "DELETE /api/models/{key...}": access.Settings,
-	"POST /api/models/{key...}": access.Settings, // {file}/standard-set: writes profiles
-	"POST /api/forget-need":     access.Settings, "POST /api/needs/forget": access.Settings, "DELETE /api/nodes/{id}": access.Settings,
+	"DELETE /api/nodes/{id}":     access.Settings,
 	"POST /api/bench/benchmarks": access.Settings, "PUT /api/bench/benchmarks/{id}": access.Settings, "DELETE /api/bench/benchmarks/{id}": access.Settings,
 	"POST /api/bench/external": access.Settings, "PUT /api/bench/external/{id}": access.Settings, "DELETE /api/bench/external/{id}": access.Settings,
 	"POST /api/bench/groups": access.Settings, "PUT /api/bench/groups/{id}": access.Settings, "DELETE /api/bench/groups/{id}": access.Settings,

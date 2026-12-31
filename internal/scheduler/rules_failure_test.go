@@ -112,7 +112,7 @@ func TestFailure_LoadTimeout_502BackoffAndStop(t *testing.T) {
 func TestFailure_StartError_502AndBackoff(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
 	h.placed("m", 8000)
-	h.hostFail = errors.New("exec: not found")
+	h.startFail = errors.New("exec: not found")
 	w := h.request("m")
 	e := h.failed(w, http.StatusBadGateway, ReasonLoadFailed)
 	if !strings.Contains(e.Message, "not found") {

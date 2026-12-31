@@ -10,29 +10,23 @@ import (
 )
 
 // GET /api/profiles/test (observe): the Test profiles page (profiles plan,
-// section 9). One row per test profile: its shown name, id, model, the
-// context it really runs at (the plan's: the trained context when the
-// written ctx is above it), why it is test, who refers to it and its last
+// section 9). One row per test profile: its shown name, id, why it is test, who refers to it and its last
 // use in the history kept.
 
 // Why a profile is test.
 const (
-	testWhyMarked    = "marked"       // stage: test written
-	testWhyGenerated = "generated"    // made by a tool (generated, else its id)
-	testWhyForced    = "forced zones" // force_nodes
+	testWhyMarked    = "marked"    // stage: test written
+	testWhyGenerated = "generated" // made by a tool (generated, else its id)
 )
 
 // testReasons are every reason that applies to p, the first the one shown.
-func testReasons(id string, generated *bool, forced int, stageSet bool) []string {
+func testReasons(id string, generated *bool, stageSet bool) []string {
 	var out []string
 	if stageSet {
 		out = append(out, testWhyMarked)
 	}
 	if config.IsGenerated(id, generated) {
 		out = append(out, testWhyGenerated)
-	}
-	if forced > 0 {
-		out = append(out, testWhyForced)
 	}
 	return out
 }
@@ -114,7 +108,7 @@ func (s *Server) testProfiles(ctx context.Context) map[string]any {
 	}
 	sort.Strings(ids)
 	rows := []map[string]any{}
-	byModel, byReason := map[string]int{}, map[string]int{}
+	byReason := map[string]int{}
 	production := 0
 	for _, id := range ids {
 		p := cfg.Profiles[id]
@@ -123,29 +117,18 @@ func (s *Server) testProfiles(ctx context.Context) map[string]any {
 			production++
 			continue
 		}
-		why := testReasons(id, p.Generated, len(p.ForceNodes), set)
-		row := map[string]any{"id": id, "shown_name": config.ShownName(p), "model": p.Model, "model_name": s.modelName(p.Model),
-			"ctx": p.Ctx, "ctx_real": p.Ctx, "reason": why[0], "reasons": why, "stage_set": set, "aliases": nonNil(p.Aliases),
-			"force_nodes": nonNil(p.ForceNodes),
-			"refs":        map[string]any{"benchmarks": nonNil(benches[id]), "groups": nonNil(groups[id])}, "last_used": nil}
+		why := testReasons(id, p.Generated, set)
+		row := map[string]any{"id": id, "shown_name": config.ShownName(p), "reason": why[0], "reasons": why, "stage_set": set, "aliases": nonNil(p.Aliases),
+			"refs": map[string]any{"benchmarks": nonNil(benches[id]), "groups": nonNil(groups[id])}, "last_used": nil}
 		if p.DisplayName != "" {
 			row["display_name"] = p.DisplayName
-		}
-		if s.sched != nil {
-			if rep, err := s.sched.Plan(ctx, id); err == nil && rep.Ctx > 0 {
-				row["ctx_real"] = rep.Ctx // the trained context when the written one is above it
-				if rep.CtxNote != "" {
-					row["ctx_note"] = rep.CtxNote
-				}
-			}
 		}
 		if t := used[id]; t > 0 {
 			row["last_used"] = t
 		}
-		byModel[p.Model]++
 		byReason[why[0]]++
 		rows = append(rows, row)
 	}
 	return map[string]any{"profiles": rows, "count": len(rows), "production_count": production,
-		"models": byModel, "reasons": byReason, "history": len(evs) > 0}
+		"reasons": byReason, "history": len(evs) > 0}
 }

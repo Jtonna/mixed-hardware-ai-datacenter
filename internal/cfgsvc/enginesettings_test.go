@@ -14,7 +14,7 @@ import (
 // edit an operator makes to an export before importing it back.
 func withEngineSettings(t *testing.T, s *Service, es map[string]map[string]any) *config.Document {
 	t.Helper()
-	d := s.Document().Clone()
+	d := s.Document()
 	d.EngineSettings = es
 	d.Normalize()
 	return d
@@ -64,7 +64,7 @@ func TestEngineSettingsImportRevisionsAndAudit(t *testing.T) {
 		t.Fatalf("events %+v", e.events)
 	}
 	// an unchanged import makes no revision
-	if res, _ := e.svc.Import(ctx, ui("alex"), e.svc.Document().Clone(), true); res.Changed {
+	if res, _ := e.svc.Import(ctx, ui("alex"), e.svc.Document(), true); res.Changed {
 		t.Fatalf("no-op wrote a revision: %+v", res)
 	}
 	// a bad shape is refused at import: nothing written

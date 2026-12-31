@@ -16,11 +16,9 @@
 # download of the prebuilt UI fails the build when the commit does not match "latest".
 #
 # It also builds `llama-fit-params` from the same tree and installs it under
-# that name, for defaults.node_memory_projection (the scheduler runs it with
-# --fit off --fit-print on before a split model's first load). A llama.cpp
-# commit without that target still builds: the image then has no
-# llama-fit-params, GET /api/system says the tool is not available, and the
-# scheduler plans every load with its estimate, as with the setting off.
+# that name. This version of the scheduler does not run it; an older one does
+# (defaults.node_memory_projection), so an image it may go back to keeps it.
+# A llama.cpp commit without that target still builds.
 #
 # The stock pre-fork variant is kept as `rpc-build.Dockerfile.stock` for rollback.
 #
@@ -53,7 +51,7 @@ RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --target llama-server -j ${JOBS}
 # llama-fit-params when this commit has it (see the header); the binaries the
 # final stage takes are gathered in /out under their installed names.
-RUN (cmake --build build --target llama-fit-params -j ${JOBS}       || echo "llama-fit-params is not a target of this llama.cpp commit; node_memory_projection will report the tool missing" >&2)     && mkdir -p /out && cp build/bin/llama-server /out/llama-server-rpc     && if [ -x build/bin/llama-fit-params ]; then cp build/bin/llama-fit-params /out/llama-fit-params; fi
+RUN (cmake --build build --target llama-fit-params -j ${JOBS}       || echo "llama-fit-params is not a target of this llama.cpp commit" >&2)     && mkdir -p /out && cp build/bin/llama-server /out/llama-server-rpc     && if [ -x build/bin/llama-fit-params ]; then cp build/bin/llama-fit-params /out/llama-fit-params; fi
 
 FROM ${BASE_IMAGE:-scratch}
 COPY --from=base-image-check /base-image-ok /tmp/.base-image-ok

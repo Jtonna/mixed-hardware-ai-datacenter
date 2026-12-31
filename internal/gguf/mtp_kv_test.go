@@ -6,12 +6,12 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
-// The need estimate's KV cache counts only the trunk's attention layers, as
+// Only the trunk's attention layers have a KV cache, as
 // the pinned server allocates it (llama-model.cpp create_memory: the hybrid
 // filter_attn and the plain cache's filter both take il < n_layer(), and
 // n_layer() = block_count - nextn_predict_layers): an MTP block at the end
 // keeps no KV cache, whatever the interval says.
-func TestKVElemsPerToken_TrunkOnly(t *testing.T) {
+func TestHasKV_TrunkOnly(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		spec   ggufgen.Spec
@@ -33,12 +33,22 @@ func TestKVElemsPerToken_TrunkOnly(t *testing.T) {
 		{"plain", ggufgen.Spec{Arch: "llama", Blocks: 10, Embd: 1024, Heads: 8, HeadsKV: 2, KeyLength: 128, ValueLength: 128}, 10, 2 * 2 * 128},
 	} {
 		m := metaOf(t, c.spec)
-		got, err := m.KVElemsPerToken()
-		if err != nil {
-			t.Fatal(err)
+		got, layers := 0, 0
+		for il := range int(m.BlockCount) {
+			k, err := m.NEmbdKGqa(il)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := m.NEmbdVGqa(il)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.HasKV(il) {
+				got, layers = got+k+v, layers+1
+			}
 		}
-		if want := c.layers * c.per; got != want {
-			t.Errorf("%s: %d elements per token (%d layers), want %d (%d layers)", c.name, got, got/c.per, want, c.layers)
+		if got != c.layers*c.per || layers != c.layers {
+			t.Errorf("%s: %d elements per token (%d layers), want %d (%d layers)", c.name, got, layers, c.layers*c.per, c.layers)
 		}
 	}
 }

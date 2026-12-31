@@ -76,12 +76,12 @@ func planFree(st any) map[string]int {
 var (
 	planNodeFields = []string{"id", "online", "eligible", "excluded", "excluded_by", "auto", "unplaced", "total_mib",
 		"priority", "holder", "claimed_by", "settling", "quarantined", "reserved_mib"}
-	planInstanceFields = []string{"profile", "state", "nodes", "stale_profile", "drain", "pinned_nodes", "host"}
+	planInstanceFields = []string{"profile", "state", "nodes", "stale_profile", "drain", "host"}
 )
 
 // planKey is what of a status document the plans depend on, besides the
 // free memory: the configuration revision, the nodes' membership and
-// standing, the instances, the learned needs, backoffs and quarantines.
+// standing, the instances, backoffs and quarantines.
 func planKey(st any) string {
 	m, ok := st.(map[string]any)
 	if !ok {
@@ -129,15 +129,10 @@ func planKey(st any) string {
 		sort.Strings(out)
 		return out
 	}
-	learned := map[string]any{}
-	for id, v := range jmap(m["learned_needs"]) { // the figures, not their age
-		lm := jmap(v)
-		learned[id] = []any{lm["need_mib"], lm["measured_mib"], lm["source"], lm["peak_mib"]}
-	}
 	b, _ := json.Marshal(map[string]any{
 		"config_revision": m["config_revision"], "configured": m["configured"], "shutting_down": m["shutting_down"],
 		"connected": view["connected"], "stale": view["stale"], "nodes": nodes, "instances": insts,
-		"learned_needs": learned, "backoffs": named(m["backoffs"], "profile"), "quarantines": named(m["quarantines"], "node", "profile"),
+		"backoffs": named(m["backoffs"], "profile"), "quarantines": named(m["quarantines"], "node", "profile"),
 	})
 	return string(b)
 }

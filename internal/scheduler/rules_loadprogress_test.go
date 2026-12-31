@@ -40,18 +40,13 @@ func TestLoadProgress_ElapsedOnlyWhileLoading(t *testing.T) {
 	h.advance(50 * time.Second)
 	s := h.loadStatus("m")
 	near(t, "load_elapsed_s", s.LoadElapsedS, 50, 0.5)
-	if s.LoadBytesTotal != nil || s.LoadBytesSent != nil || s.LoadProgress != nil || s.LoadEtaS != nil || s.LoadProgressSource != nil {
-		t.Fatalf("a load with no known upload shows upload fields: %+v", s)
-	}
 	got := h.c.runningList()
-	if len(got) != 1 || got[0].Profile != "m" || got[0].State != RunningStarting || got[0].LoadProgress != nil {
+	if len(got) != 1 || got[0].Profile != "m" || got[0].State != RunningStarting {
 		t.Fatalf("running %+v", got)
 	}
-	in := h.inst("m")
 	h.healthy("m")
-	h.step(evLoadSample{iid: in.iid, bytes: 5, sockets: 1}) // late result
 	s = h.loadStatus("m")
-	if s.LoadElapsedS != nil || s.LoadProgress != nil || s.LoadBytesTotal != nil {
+	if s.LoadElapsedS != nil {
 		t.Fatalf("a ready instance shows load fields: %+v", s)
 	}
 }
@@ -81,7 +76,7 @@ func TestLoadProgress_LoggedEvery30SecondsUntilReady(t *testing.T) {
 	}
 }
 
-func TestLoadProgress_LocalOnlyPlacementHasNoUpload(t *testing.T) {
+func TestLoadProgress_ElapsedOfACommandProfile(t *testing.T) {
 	h := fleetHarness(t).nodes(hostNode(7000))
 	h.command("m", 4000)
 	h.request("m")
@@ -89,10 +84,7 @@ func TestLoadProgress_LocalOnlyPlacementHasNoUpload(t *testing.T) {
 	h.advance(12 * time.Second)
 	s := h.loadStatus("m")
 	near(t, "load_elapsed_s", s.LoadElapsedS, 12, 0.5)
-	if s.LoadBytesTotal != nil || s.LoadBytesSent != nil || s.LoadProgress != nil || s.LoadEtaS != nil || s.LoadProgressSource != nil {
-		t.Fatalf("local-only load shows upload fields: %+v", s)
-	}
-	if got := h.c.runningList(); len(got) != 1 || got[0].LoadProgress != nil {
+	if got := h.c.runningList(); len(got) != 1 {
 		t.Fatalf("running %+v", got)
 	}
 }

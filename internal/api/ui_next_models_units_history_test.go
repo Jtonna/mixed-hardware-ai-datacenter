@@ -139,16 +139,15 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 		view("units: the Overview's zones", "#/overview", "Used / total", "0.0 / 13.0 GiB"),
 		view("units: a group's panel", "#/zones/group/rack-a", "of 26 GiB total"),
 		view("units: a zone's panel", "#/zones?zone="+znMac(1), "of 13.0 GiB total")))
-	// loaded: a zone's pair on the Models panel and page is what this model uses
-	// of the usable memory, and says so
+	// loaded: what a model uses is not shown; the page says so beside the
+	// usable memory of each zone
 	m["state"] = "ready"
-	m["instances"] = []any{map[string]any{"profile": "a", "state": "ready", "device_total_mib": 7000, "nodes": []any{map[string]any{"id": znMac(1), "role": "host", "share": 1, "budget_mib": 12800,
-		"memory": []any{map[string]any{"device": "GPU0", "model_mib": 6000, "kv_mib": 700, "compute_mib": 300, "total_mib": 7000}}},
+	m["instances"] = []any{map[string]any{"profile": "a", "state": "ready", "nodes": []any{map[string]any{"id": znMac(1), "role": "host", "share": 1, "budget_mib": 12800},
 		map[string]any{"id": znMac(2), "role": "helper", "share": 0, "budget_mib": 12800}}}}
 	st["instances"] = m["instances"]
 	uiExec(t, znSpec(fetch,
-		view("units: the panel, loaded", "#/models?model=a.gguf", "6.8 / 12.5 GiB usable"),
-		view("units: the model's page, loaded", "#/models/a.gguf", "6.8 / 12.5 GiB usable", "– / 12.5 GiB usable", "against the usable memory of the empty cluster")))
+		view("units: the panel, loaded", "#/models?model=a.gguf", "memory not known"),
+		view("units: the model's page, loaded", "#/models/a.gguf", "– / 12.5 GiB usable", "against the usable memory of the empty cluster")))
 	// a need not known: the chart's caption still says which memory. And an
 	// Activity memory sample names its total
 	m["fit"], m["state"], m["instances"] = nil, "not_loaded", []any{}

@@ -48,7 +48,7 @@ const remake = "make the twin again"
 
 func TestFiguresRefuseAnotherBuild(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	b1, b2, b1lib := builtOn(t, "b1", "d1"), builtOn(t, "b2", "d2"), builtOn(t, "b1-lib7777777", "d1")
 	for _, c := range []struct {
 		name string
@@ -87,7 +87,7 @@ func TestFiguresRefuseAnotherBuild(t *testing.T) {
 // split.star checks every node's platform the same way.
 func TestSplitFiguresRefuseAnotherBuild(t *testing.T) {
 	p, s := splitProfile(t)
-	_, _, facts, _ := splitFleet(s, true)
+	_, facts, _ := splitFleet(s, true)
 	b1, b2 := builtOn(t, "b1", "d1"), builtOn(t, "b2", "d2")
 	for _, c := range []struct {
 		made *script.Engine
@@ -119,7 +119,7 @@ func TestSplitFiguresRefuseAnotherBuild(t *testing.T) {
 // the twin is made again. single.star and split.star refuse an unpinned
 // twin outright; this is the library's own rule for any script.
 func TestFiguresFollowTheActiveBuild(t *testing.T) {
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	src := `load("@llama//llama.star", "check_figures")
 
 def plan(req, fleet):

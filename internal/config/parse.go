@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // DefaultDefaults returns the built-in policy defaults (design section 6).
@@ -24,18 +22,15 @@ func DefaultDefaults() Defaults {
 	return Defaults{
 		TTL: 300 * time.Second, MinHold: 30 * time.Second, MaxHold: 900 * time.Second,
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
-		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second, LoadStallTimeout: 180 * time.Second,
-		ShutdownGrace: 300 * time.Second, MaxPool: 4, DeviceOverheadMiB: 128,
-		MinShareMiB: 1024, CacheRAMMiB: 2048, ServerBin: "llama-server-rpc", LocalDevice: "CUDA0",
-		ForcedNodeGrace: 30 * time.Second, ForcedFitCheck: ForcedFitOff,
-		WorkerSilence:   30 * time.Second,
-		SplitSkewMargin: 0.15, EstimateMargin: 0.05, LoadMemoryFloorMiB: 768,
-		Membership: MembershipAgents, WatchdogFloorMiB: 1000, WorkerStartTimeout: 15 * time.Second,
+		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second,
+		ShutdownGrace: 300 * time.Second, MaxPool: 4,
+		MinShareMiB: 1024, ServerBin: "llama-server-rpc",
+		ForcedNodeGrace:    30 * time.Second,
+		WorkerSilence:      30 * time.Second,
+		LoadMemoryFloorMiB: 768,
+		Membership:         MembershipAgents, WatchdogFloorMiB: 1000, WorkerStartTimeout: 15 * time.Second,
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
-		HostOverheadMiB: 1024, PlacementToleranceMiB: 128, HostLazyResidentMiB: 1280,
-		NodeHostCacheRAMMiB: 0, CtxCheckpoints: 32, CountHostMemory: false,
-		CheckpointNearMinStep: 2048, CtxCheckpointsDevice: 2,
-		NodeMemoryProjection: ProjectionOff, FitParamsBin: "llama-fit-params",
+		PlacementToleranceMiB: 128,
 	}
 }
 
@@ -150,7 +145,7 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 		Recovery:      raw.Recovery.value(),
 		Logs:          raw.Logs.value(),
 		Profiles:      map[string]*core.Profile{},
-		Unsupported:   map[string]*core.Profile{},
+		Unsupported:   map[string]*KeptProfile{},
 	}
 	if raw.Bench.RetentionDays != nil {
 		c.Bench.RetentionDays = *raw.Bench.RetentionDays
@@ -168,16 +163,10 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	}
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(raw.EngineSettings)
 	raws, refused := c.addProfiles(raw.Profiles, o)
-	exists := o.FileExists
-	if exists == nil {
-		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
-	}
 	c.Bench.Enabled = c.DataDir != "" && (raw.Bench.Enabled == nil || *raw.Bench.Enabled)
 	c.benchEnabledSet = raw.Bench.Enabled
 	c.Bench.EnabledSetting = raw.Bench.Enabled == nil || *raw.Bench.Enabled
-	c.modelNote, c.keepArgs = o.ModelNote, o.KeepArgs
-	c.trainedCtx, c.keepCtx = o.TrainedCtx, o.KeepCtx
-	if err := errors.Join(c.validate(raws, c.modelCheck(o, exists)), errors.Join(refused...)); err != nil {
+	if err := errors.Join(c.validate(raws), errors.Join(refused...)); err != nil {
 		return nil, nil, nil, err
 	}
 	return c, &raw, raw.Profiles, nil
@@ -192,30 +181,6 @@ func trimAll(in []string) []string {
 		out[i] = strings.TrimSpace(s)
 	}
 	return out
-}
-
-// modelPath is where a profile's model file is expected.
-func (c *Config) modelPath(p *core.Profile) string { return filepath.Join(c.ModelsDir, p.Model) }
-
-// modelCheck reports whether a profile's model file may be accepted: its
-// path keeps the path rule (internal/modelpath) and the file exists, or
-// the profile keeps the file it pointed at before (o.KeepModels).
-func (c *Config) modelCheck(o Options, exists func(string) bool) func(*core.Profile) bool {
-	return func(p *core.Profile) bool {
-		if m, ok := o.KeepModels[p.Name]; ok && m == p.Model {
-			return true // kept, as a missing file is: also a path the rule refuses
-		}
-		if m, ok := o.KeepPaths[p.Name]; ok && m == p.Model {
-			if modelpath.Check(p.Model) != nil {
-				return true // kept as stored, its file never looked at: its load is refused at plan time
-			}
-			return exists(c.modelPath(p)) // stored elsewhere: the file must be there
-		}
-		if modelpath.Check(p.Model) != nil {
-			return false // the path rule (internal/modelpath), whether the file exists or not
-		}
-		return exists(c.modelPath(p))
-	}
 }
 
 type rawConfig struct {
@@ -285,30 +250,19 @@ type MatchSpec struct {
 // ProfileSpec uses pointers wherever "absent" must be told from zero.
 type ProfileSpec struct {
 	Kind string `yaml:"kind" json:"kind,omitempty"`
-	// Engine names the profile's engine (internal/engine), llama or
-	// generic; empty: the one its kind implies (llama for kind llama,
-	// generic for kind command). It must agree with the kind.
+	// Engine names the profile's engine: generic, for kind command only.
 	Engine string `yaml:"engine" json:"engine,omitempty"`
 	// Build, Files and Options are for later steps of the engine seam.
 	// Until a step reads them they are refused (validateUnreadEngineFields),
 	// so no stored profile carries a field an older release does not know.
 	// The exception is Options of kind script: the script's req.options
 	// (names to strings, numbers or booleans; validateScript).
-	Build         any      `yaml:"build" json:"build,omitempty"`
-	Files         any      `yaml:"files" json:"files,omitempty"`
-	Options       any      `yaml:"options" json:"options,omitempty"`
-	Model         string   `yaml:"model" json:"model,omitempty"`
-	Ctx           *int     `yaml:"ctx" json:"ctx,omitempty"`
-	Parallel      *int     `yaml:"parallel" json:"parallel,omitempty"`
-	KVQuant       string   `yaml:"kv_quant" json:"kv_quant,omitempty"`
-	FlashAttn     *bool    `yaml:"flash_attn" json:"flash_attn,omitempty"`
-	NeedsMiB      int      `yaml:"needs_mib" json:"needs_mib,omitempty"`
-	AllowTiers    []int    `yaml:"allow_tiers" json:"allow_tiers,omitempty"`
-	ForceNodes    []string `yaml:"force_nodes" json:"force_nodes,omitempty"`
-	TensorSplit   []int    `yaml:"tensor_split" json:"tensor_split,omitempty"`
-	ExtraArgs     []string `yaml:"extra_args" json:"extra_args,omitempty"`
-	Cmd           string   `yaml:"cmd" json:"cmd,omitempty"`
-	CheckEndpoint string   `yaml:"check_endpoint" json:"check_endpoint,omitempty"`
+	Build         any    `yaml:"build" json:"build,omitempty"`
+	Files         any    `yaml:"files" json:"files,omitempty"`
+	Options       any    `yaml:"options" json:"options,omitempty"`
+	NeedsMiB      int    `yaml:"needs_mib" json:"needs_mib,omitempty"`
+	Cmd           string `yaml:"cmd" json:"cmd,omitempty"`
+	CheckEndpoint string `yaml:"check_endpoint" json:"check_endpoint,omitempty"`
 	// Script is the profile script (kind script): Starlark source with a
 	// def plan(req, fleet) (internal/script). Every change is a config
 	// revision like any profile field.
@@ -317,41 +271,27 @@ type ProfileSpec struct {
 	// build: the build load("@<engine>//...") reads and engine(<engine>)
 	// returns (see core.Profile.Engines). Only names are checked here; the
 	// store may change later, so a missing build fails the plan instead.
-	Engines   map[string]string `yaml:"engines" json:"engines,omitempty"`
-	Aliases   []string          `yaml:"aliases" json:"aliases,omitempty"`
-	Generated *bool             `yaml:"generated" json:"generated,omitempty"`
-	// MaxNodes: the most nodes one load may use, host and workers counted
-	// (see core.Profile.MaxNodes); nil means no cap of its own.
-	MaxNodes *int `yaml:"max_nodes" json:"max_nodes,omitempty"`
-	// CtxAboveTrained: the profile means a ctx above the model's trained
-	// context (written only when true; see core.Profile.CtxAboveTrained).
-	CtxAboveTrained  *bool     `yaml:"ctx_above_trained" json:"ctx_above_trained,omitempty"`
-	TTL              *duration `yaml:"ttl" json:"ttl,omitempty"`
-	LoadTimeout      duration  `yaml:"load_timeout" json:"load_timeout,omitempty"`
-	StallTimeout     *duration `yaml:"stall_timeout" json:"stall_timeout,omitempty"`
-	LoadStallTimeout *duration `yaml:"load_stall_timeout" json:"load_stall_timeout,omitempty"`
-	Host             string    `yaml:"host" json:"host,omitempty"`
-	// HostDeviceFirst: this profile's loads name the host's device first
-	// (written only when true; see core.Profile.HostDeviceFirst).
-	HostDeviceFirst *bool  `yaml:"host_device_first" json:"host_device_first,omitempty"`
-	Description     string `yaml:"description" json:"description,omitempty"`
-	Stage           string `yaml:"stage" json:"stage,omitempty"`
-	DisplayName     string `yaml:"display_name" json:"display_name,omitempty"`
+	Engines      map[string]string `yaml:"engines" json:"engines,omitempty"`
+	Aliases      []string          `yaml:"aliases" json:"aliases,omitempty"`
+	Generated    *bool             `yaml:"generated" json:"generated,omitempty"`
+	TTL          *duration         `yaml:"ttl" json:"ttl,omitempty"`
+	LoadTimeout  duration          `yaml:"load_timeout" json:"load_timeout,omitempty"`
+	StallTimeout *duration         `yaml:"stall_timeout" json:"stall_timeout,omitempty"`
+	Description  string            `yaml:"description" json:"description,omitempty"`
+	Stage        string            `yaml:"stage" json:"stage,omitempty"`
+	DisplayName  string            `yaml:"display_name" json:"display_name,omitempty"`
+
+	kept    json.RawMessage // set: the profile is carried as this text (keptprofile.go)
+	unknown []string        // fields of the decoded JSON that this type does not have
+	retired []string        // retired fields the YAML file has for it (retiredProfileFields)
 }
 
 func (r *ProfileSpec) toCore(name string) *core.Profile {
 	p := &core.Profile{
-		Name: name, Kind: core.Kind(r.Kind), Engine: r.Engine, Model: r.Model, KVQuant: r.KVQuant,
-		NeedsMiB: r.NeedsMiB, AllowTiers: r.AllowTiers, ForceNodes: r.ForceNodes,
-		TensorSplit: r.TensorSplit, ExtraArgs: r.ExtraArgs, Cmd: r.Cmd,
+		Name: name, Kind: core.Kind(r.Kind), Engine: r.Engine, NeedsMiB: r.NeedsMiB, Cmd: r.Cmd,
 		CheckEndpoint: r.CheckEndpoint, Script: r.Script, Aliases: r.Aliases, Generated: r.Generated,
 		TTL: r.TTL.ptr(), LoadTimeout: time.Duration(r.LoadTimeout), StallTimeout: r.StallTimeout.ptr(),
-		LoadStallTimeout: r.LoadStallTimeout.ptr(), Description: r.Description,
-		Stage: r.Stage, DisplayName: r.DisplayName,
-	}
-	p.HostWord = r.Host
-	if r.Host == core.HostNode && len(r.ForceNodes) > 0 {
-		p.Host = core.HostNode // the first forced node hosts; without force_nodes the scheduler picks (HostWord)
+		Description: r.Description, Stage: r.Stage, DisplayName: r.DisplayName,
 	}
 	if p.Kind == "" {
 		p.Kind = core.KindLlama
@@ -359,30 +299,6 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 	if p.Kind == core.KindScript {
 		p.Options, _ = scriptOptions(r.Options) // validateScript reports a bad value
 		p.Engines = maps.Clone(r.Engines)
-	}
-	if r.Ctx != nil {
-		p.Ctx = *r.Ctx
-	}
-	if r.MaxNodes != nil {
-		p.MaxNodes = *r.MaxNodes
-	}
-	if r.CtxAboveTrained != nil {
-		p.CtxAboveTrained = *r.CtxAboveTrained
-	}
-	if r.HostDeviceFirst != nil {
-		p.HostDeviceFirst = *r.HostDeviceFirst
-	}
-	if r.FlashAttn != nil {
-		p.FlashAttn = *r.FlashAttn
-	}
-	if p.Kind == core.KindLlama {
-		p.Parallel = 1
-		if r.Parallel != nil {
-			p.Parallel = *r.Parallel
-		}
-		if p.KVQuant == "" {
-			p.KVQuant = "f16"
-		}
 	}
 	return p
 }
@@ -424,24 +340,17 @@ type rawDefaults struct {
 	QueueTimeout       duration `yaml:"queue_timeout" json:"queue_timeout,omitempty"`
 	StallTimeout       duration `yaml:"stall_timeout" json:"stall_timeout,omitempty"`
 	CommandLoadTimeout duration `yaml:"command_load_timeout" json:"command_load_timeout,omitempty"`
-	LoadStallTimeout   duration `yaml:"load_stall_timeout" json:"load_stall_timeout,omitempty"`
 	ShutdownGrace      duration `yaml:"shutdown_grace" json:"shutdown_grace,omitempty"`
 	MaxPool            int      `yaml:"max_pool" json:"max_pool,omitempty"`
-	DeviceOverheadMiB  int      `yaml:"device_overhead_mib" json:"device_overhead_mib,omitempty"`
 	MinShareMiB        int      `yaml:"min_share_mib" json:"min_share_mib,omitempty"`
-	CacheRAMMiB        int      `yaml:"cache_ram_mib" json:"cache_ram_mib,omitempty"`
 	ServerBin          string   `yaml:"server_bin" json:"server_bin,omitempty"`
-	LocalDevice        string   `yaml:"local_device" json:"local_device,omitempty"`
 	ForcedNodeGrace    duration `yaml:"forced_node_grace" json:"forced_node_grace,omitempty"`
-	ForcedFitCheck     string   `yaml:"forced_fit_check" json:"forced_fit_check,omitempty"`
 
 	WorkerProbeInterval        duration `yaml:"worker_probe_interval" json:"worker_probe_interval,omitempty"`
 	WorkerSilence              duration `yaml:"worker_silence" json:"worker_silence,omitempty"`
 	WorkerProbeDuringInference bool     `yaml:"worker_probe_during_inference" json:"worker_probe_during_inference,omitempty"`
 
-	SplitSkewMargin    float64 `yaml:"split_skew_margin" json:"split_skew_margin,omitempty"`
-	EstimateMargin     float64 `yaml:"estimate_margin" json:"estimate_margin,omitempty"`
-	LoadMemoryFloorMiB int     `yaml:"load_memory_floor_mib" json:"load_memory_floor_mib,omitempty"`
+	LoadMemoryFloorMiB int `yaml:"load_memory_floor_mib" json:"load_memory_floor_mib,omitempty"`
 
 	Membership       string `yaml:"membership" json:"membership,omitempty"`
 	WorkerModelDir   bool   `yaml:"worker_model_dir" json:"worker_model_dir,omitempty"`
@@ -449,69 +358,88 @@ type rawDefaults struct {
 
 	WorkerStartTimeout duration `yaml:"worker_start_timeout" json:"worker_start_timeout,omitempty"`
 
-	FillReserveKiBPerToken    int      `yaml:"fill_reserve_kib_per_token" json:"fill_reserve_kib_per_token,omitempty"`
-	PlacementUsesReserved     bool     `yaml:"placement_uses_reserved" json:"placement_uses_reserved,omitempty"`
-	ReservedDriftWarnMiB      int      `yaml:"reserved_drift_warn_mib" json:"reserved_drift_warn_mib,omitempty"`
-	MarginMeasuredMiB         int      `yaml:"margin_measured_mib" json:"margin_measured_mib,omitempty"`
-	MarginEstimatedPercent    int      `yaml:"margin_estimated_percent" json:"margin_estimated_percent,omitempty"`
-	MarginEstimatedMinMiB     int      `yaml:"margin_estimated_min_mib" json:"margin_estimated_min_mib,omitempty"`
-	MarginRefuses             bool     `yaml:"margin_refuses" json:"margin_refuses,omitempty"`
-	FreeAverageWindow         duration `yaml:"free_average_window" json:"free_average_window,omitempty"`
-	HostOverheadMiB           int      `yaml:"host_overhead_mib" json:"host_overhead_mib,omitempty"`
-	HostOverheadSettingOnly   bool     `yaml:"host_overhead_setting_only" json:"host_overhead_setting_only,omitempty"`
-	HostNoMmap                bool     `yaml:"host_no_mmap" json:"host_no_mmap,omitempty"`
-	DeviceOverheadSettingOnly bool     `yaml:"device_overhead_setting_only" json:"device_overhead_setting_only,omitempty"`
-	PlacementToleranceMiB     int      `yaml:"placement_tolerance_mib" json:"placement_tolerance_mib,omitempty"`
-	NodeHostCacheRAMMiB       int      `yaml:"node_host_cache_ram_mib" json:"node_host_cache_ram_mib,omitempty"`
-	CtxCheckpoints            int      `yaml:"ctx_checkpoints" json:"ctx_checkpoints,omitempty"`
-	CountHostMemory           bool     `yaml:"count_host_memory" json:"count_host_memory,omitempty"`
-	NodeMemoryProjection      string   `yaml:"node_memory_projection" json:"node_memory_projection,omitempty"`
-	FitParamsBin              string   `yaml:"fit_params_bin" json:"fit_params_bin,omitempty"`
-	AutoHost                  bool     `yaml:"auto_host" json:"auto_host,omitempty"`
-	HostDeviceFirst           bool     `yaml:"host_device_first" json:"host_device_first,omitempty"`
-	HostLazyResidentMiB       int      `yaml:"host_lazy_resident_mib" json:"host_lazy_resident_mib,omitempty"`
-	// pointers: an absent key keeps the default, a written 0 turns the flag off
-	CheckpointNearMinStep *int     `yaml:"checkpoint_near_min_step" json:"checkpoint_near_min_step,omitempty"`
-	CtxCheckpointsDevice  *int     `yaml:"ctx_checkpoints_device" json:"ctx_checkpoints_device,omitempty"`
+	PlacementUsesReserved bool     `yaml:"placement_uses_reserved" json:"placement_uses_reserved,omitempty"`
+	ReservedDriftWarnMiB  int      `yaml:"reserved_drift_warn_mib" json:"reserved_drift_warn_mib,omitempty"`
+	MarginMeasuredMiB     int      `yaml:"margin_measured_mib" json:"margin_measured_mib,omitempty"`
+	MarginRefuses         bool     `yaml:"margin_refuses" json:"margin_refuses,omitempty"`
+	FreeAverageWindow     duration `yaml:"free_average_window" json:"free_average_window,omitempty"`
+	PlacementToleranceMiB int      `yaml:"placement_tolerance_mib" json:"placement_tolerance_mib,omitempty"`
 	ImagesRequestTimeout  duration `yaml:"images_request_timeout" json:"images_request_timeout,omitempty"`
+
+	retired []string // retired keys the file has (RetiredSettings)
 }
 
 func rawDefaultsFrom(d Defaults) rawDefaults {
-	return rawDefaults{duration(d.TTL), duration(d.MinHold), duration(d.MaxHold), duration(d.DrainAfter),
-		duration(d.QueueTimeout), duration(d.StallTimeout), duration(d.CommandLoadTimeout),
-		duration(d.LoadStallTimeout), duration(d.ShutdownGrace), d.MaxPool, d.DeviceOverheadMiB, d.MinShareMiB, d.CacheRAMMiB,
-		d.ServerBin, d.LocalDevice, duration(d.ForcedNodeGrace), d.ForcedFitCheck,
-		duration(d.WorkerProbeInterval), duration(d.WorkerSilence), d.WorkerProbeDuringInference,
-		d.SplitSkewMargin, d.EstimateMargin, d.LoadMemoryFloorMiB,
-		d.Membership, d.WorkerModelDir, d.WatchdogFloorMiB, duration(d.WorkerStartTimeout),
-		d.FillReserveKiBPerToken, d.PlacementUsesReserved, d.ReservedDriftWarnMiB, d.MarginMeasuredMiB,
-		d.MarginEstimatedPercent, d.MarginEstimatedMinMiB, d.MarginRefuses, duration(d.FreeAverageWindow),
-		d.HostOverheadMiB, d.HostOverheadSettingOnly, d.HostNoMmap, d.DeviceOverheadSettingOnly, d.PlacementToleranceMiB,
-		d.NodeHostCacheRAMMiB, d.CtxCheckpoints, d.CountHostMemory, d.NodeMemoryProjection, d.FitParamsBin, d.AutoHost, d.HostDeviceFirst, d.HostLazyResidentMiB,
-		&d.CheckpointNearMinStep, &d.CtxCheckpointsDevice, duration(d.ImagesRequestTimeout)}
+	return rawDefaults{
+		TTL:                        duration(d.TTL),
+		MinHold:                    duration(d.MinHold),
+		MaxHold:                    duration(d.MaxHold),
+		DrainAfter:                 duration(d.DrainAfter),
+		QueueTimeout:               duration(d.QueueTimeout),
+		StallTimeout:               duration(d.StallTimeout),
+		CommandLoadTimeout:         duration(d.CommandLoadTimeout),
+		ShutdownGrace:              duration(d.ShutdownGrace),
+		MaxPool:                    d.MaxPool,
+		MinShareMiB:                d.MinShareMiB,
+		ServerBin:                  d.ServerBin,
+		ForcedNodeGrace:            duration(d.ForcedNodeGrace),
+		WorkerProbeInterval:        duration(d.WorkerProbeInterval),
+		WorkerSilence:              duration(d.WorkerSilence),
+		WorkerProbeDuringInference: d.WorkerProbeDuringInference,
+		LoadMemoryFloorMiB:         d.LoadMemoryFloorMiB,
+		Membership:                 d.Membership,
+		WorkerModelDir:             d.WorkerModelDir,
+		WatchdogFloorMiB:           d.WatchdogFloorMiB,
+		WorkerStartTimeout:         duration(d.WorkerStartTimeout),
+		PlacementUsesReserved:      d.PlacementUsesReserved,
+		ReservedDriftWarnMiB:       d.ReservedDriftWarnMiB,
+		MarginMeasuredMiB:          d.MarginMeasuredMiB,
+		MarginRefuses:              d.MarginRefuses,
+		FreeAverageWindow:          duration(d.FreeAverageWindow),
+		PlacementToleranceMiB:      d.PlacementToleranceMiB,
+		ImagesRequestTimeout:       duration(d.ImagesRequestTimeout),
+	}
 }
 
 func (r rawDefaults) value() Defaults {
-	return Defaults{time.Duration(r.TTL), time.Duration(r.MinHold), time.Duration(r.MaxHold),
-		time.Duration(r.DrainAfter), time.Duration(r.QueueTimeout), time.Duration(r.StallTimeout),
-		time.Duration(r.CommandLoadTimeout), time.Duration(r.LoadStallTimeout), time.Duration(r.ShutdownGrace), r.MaxPool,
-		r.DeviceOverheadMiB, r.MinShareMiB, r.CacheRAMMiB, r.ServerBin, r.LocalDevice,
-		time.Duration(r.ForcedNodeGrace), r.ForcedFitCheck,
-		time.Duration(r.WorkerProbeInterval), time.Duration(r.WorkerSilence), r.WorkerProbeDuringInference,
-		r.SplitSkewMargin, r.EstimateMargin, r.LoadMemoryFloorMiB,
-		r.Membership, r.WorkerModelDir, r.WatchdogFloorMiB, time.Duration(r.WorkerStartTimeout),
-		r.FillReserveKiBPerToken, r.PlacementUsesReserved, r.ReservedDriftWarnMiB, r.MarginMeasuredMiB,
-		r.MarginEstimatedPercent, r.MarginEstimatedMinMiB, r.MarginRefuses, time.Duration(r.FreeAverageWindow),
-		r.HostOverheadMiB, r.HostOverheadSettingOnly, r.HostNoMmap, r.DeviceOverheadSettingOnly, r.PlacementToleranceMiB,
-		r.NodeHostCacheRAMMiB, r.CtxCheckpoints, r.CountHostMemory, r.NodeMemoryProjection, r.FitParamsBin, r.AutoHost, r.HostDeviceFirst, r.HostLazyResidentMiB,
-		intOr(r.CheckpointNearMinStep, 0), intOr(r.CtxCheckpointsDevice, 0), time.Duration(r.ImagesRequestTimeout)}
+	return Defaults{
+		TTL:                        time.Duration(r.TTL),
+		MinHold:                    time.Duration(r.MinHold),
+		MaxHold:                    time.Duration(r.MaxHold),
+		DrainAfter:                 time.Duration(r.DrainAfter),
+		QueueTimeout:               time.Duration(r.QueueTimeout),
+		StallTimeout:               time.Duration(r.StallTimeout),
+		CommandLoadTimeout:         time.Duration(r.CommandLoadTimeout),
+		ShutdownGrace:              time.Duration(r.ShutdownGrace),
+		MaxPool:                    r.MaxPool,
+		MinShareMiB:                r.MinShareMiB,
+		ServerBin:                  r.ServerBin,
+		ForcedNodeGrace:            time.Duration(r.ForcedNodeGrace),
+		WorkerProbeInterval:        time.Duration(r.WorkerProbeInterval),
+		WorkerSilence:              time.Duration(r.WorkerSilence),
+		WorkerProbeDuringInference: r.WorkerProbeDuringInference,
+		LoadMemoryFloorMiB:         r.LoadMemoryFloorMiB,
+		Membership:                 r.Membership,
+		WorkerModelDir:             r.WorkerModelDir,
+		WatchdogFloorMiB:           r.WatchdogFloorMiB,
+		WorkerStartTimeout:         time.Duration(r.WorkerStartTimeout),
+		PlacementUsesReserved:      r.PlacementUsesReserved,
+		ReservedDriftWarnMiB:       r.ReservedDriftWarnMiB,
+		MarginMeasuredMiB:          r.MarginMeasuredMiB,
+		MarginRefuses:              r.MarginRefuses,
+		FreeAverageWindow:          time.Duration(r.FreeAverageWindow),
+		PlacementToleranceMiB:      r.PlacementToleranceMiB,
+		ImagesRequestTimeout:       time.Duration(r.ImagesRequestTimeout),
+	}
 }
 
-func intOr(p *int, d int) int {
-	if p == nil {
-		return d
-	}
-	return *p
+// UnmarshalYAML reads the defaults block. A retired key is noted and
+// ignored, any other key that is no setting is an error.
+func (r *rawDefaults) UnmarshalYAML(n *yaml.Node) error {
+	type plain rawDefaults
+	retired, err := strictYAML(n, (*plain)(r), "config.rawDefaults", func(k string) bool { return RetiredSettings[k] != "" })
+	r.retired = retired
+	return err
 }
 
 type rawRecovery struct {

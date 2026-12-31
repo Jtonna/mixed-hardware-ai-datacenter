@@ -307,7 +307,7 @@ func TestUIExecIgnoresAParentPackageJSON(t *testing.T) {
 }
 
 // 0.1.7 review, S2-1 and S2-2: a run whose only step was refused by an
-// exclusion (the profile forces an excluded node) is drawn as not judged
+// exclusion (the profile needs an excluded node) is drawn as not judged
 // everywhere: never "Failed", "Not met", "did not pass" or a 0 % pass
 // rate, and the step card has no red error edge. (The benchmark pages of
 // 25 Nov: the run's panel and the report say "Not judged"; the lists, which
@@ -320,7 +320,7 @@ func TestUINotJudgedScreens(t *testing.T) {
 	nc := *e.cfg
 	nc.Profiles = maps.Clone(e.cfg.Profiles)
 	fx := *nc.Profiles["alpha"]
-	fx.Name, fx.ForceNodes = "fx", []string{"host-1"}
+	fx.Name = "fx"
 	nc.Profiles["fx"] = &fx
 	nc.ExcludeNodes = []string{"host-1"}
 	e.sched.ApplyConfig(&nc)

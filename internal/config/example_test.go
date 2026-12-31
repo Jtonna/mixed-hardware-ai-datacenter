@@ -9,9 +9,8 @@ import (
 )
 
 func TestExampleConfigParses(t *testing.T) {
-	defer BuiltinForTests(BuiltinForTests(false)) // as the shipped program reads it
 	c, err := LoadWithOptions(filepath.Join("..", "..", "configs", "example.yaml"),
-		Options{FileExists: existsAll})
+		Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +49,7 @@ func TestExampleConfigParses(t *testing.T) {
 // paths added: the two must stay in sync.
 func TestDeployConfigMatchesExample(t *testing.T) {
 	load := func(rel string) *Config {
-		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{FileExists: existsAll})
+		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{})
 		if err != nil {
 			t.Fatalf("%s: %v", rel, err)
 		}
@@ -83,14 +82,14 @@ func TestExampleConfigsDocumentTheMemorySafetyDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"# split_skew_margin: 0.15", "# estimate_margin: 0.05", "# load_memory_floor_mib: 768"} {
+		for _, want := range []string{"# load_memory_floor_mib: 768"} {
 			if !strings.Contains(string(b), want) {
 				t.Errorf("%s lacks %q", rel, want)
 			}
 		}
 	}
 	d := DefaultDefaults()
-	if d.SplitSkewMargin != 0.15 || d.EstimateMargin != 0.05 || d.LoadMemoryFloorMiB != 768 {
+	if d.LoadMemoryFloorMiB != 768 {
 		t.Errorf("defaults %+v", d)
 	}
 }

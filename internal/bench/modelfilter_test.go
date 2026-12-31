@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// Models slice 1: the runs list filters on a model file (the step's file,
-// or for a step recorded without one, its profile among that file's
-// profiles), and the completed runs' (file, profile) pairs are listed once.
+// Models slice 1: the runs list filters on a model file (the step's file),
+// and the completed runs' (file, profile) pairs are listed once.
 func TestStore_RunsByModelAndCompletedRunModels(t *testing.T) {
 	st, err := OpenStore(t.TempDir())
 	if err != nil {
@@ -44,9 +43,6 @@ func TestStore_RunsByModelAndCompletedRunModels(t *testing.T) {
 	}
 	if got := ids(RunFilter{Model: "a.gguf"}); !slices.Equal(got, []string{"r1", "r2"}) {
 		t.Errorf("a.gguf: %v", got)
-	}
-	if got := ids(RunFilter{Model: "a.gguf", ModelProfiles: []string{"a:old", "a:8k"}}); !slices.Equal(got, []string{"r1", "r2", "r3"}) {
-		t.Errorf("a.gguf with its profiles: %v", got)
 	}
 	if got := ids(RunFilter{Model: "a.gguf", State: RunCompleted}); !slices.Equal(got, []string{"r1"}) {
 		t.Errorf("a.gguf completed: %v", got)

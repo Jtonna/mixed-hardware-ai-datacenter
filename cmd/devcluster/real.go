@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -200,6 +201,22 @@ func (rp *replay) modelFiles(events []history.Event) []api.ModelFile {
 		out = append(out, mf)
 	}
 	return out
+}
+
+// catalogInput is the recording as the catalog reads it. Its profiles are
+// built-in ones, which this version does not run: each is given as a script
+// profile that uses the recorded model file, so the catalog groups them.
+func (rp *replay) catalogInput(status map[string]any, events []history.Event) api.CatalogInput {
+	in := api.CatalogInput{Status: status, Events: events, Files: rp.modelFiles(events), HistoryOn: true, ScriptFiles: map[string][]string{}}
+	for _, p := range rp.profiles() {
+		if f, _ := p["model"].(string); f != "" {
+			p = maps.Clone(p)
+			p["kind"] = "script"
+			in.ScriptFiles[fmt.Sprint(p["id"])] = []string{f}
+		}
+		in.Profiles = append(in.Profiles, p)
+	}
+	return in
 }
 
 // plan derives the answer of POST /api/plan from the recorded profile list.
@@ -414,7 +431,8 @@ func (h *harness) serveReal(w http.ResponseWriter, r *http.Request) bool {
 // are the recorded ones, read back from the real history store.
 func (h *harness) realCatalogInput(status map[string]any) api.CatalogInput {
 	ev := h.c.hist.Query(history.Query{Limit: history.MaxLimit}).Events
-	in := api.CatalogInput{Status: status, Profiles: h.rp.profiles(), Events: ev, HistoryOn: h.c.hist.On(), Files: h.rp.modelFiles(ev)}
+	in := h.rp.catalogInput(status, ev)
+	in.HistoryOn = h.c.hist.On()
 	in.Aggregates = h.realAggregates()
 	return in
 }

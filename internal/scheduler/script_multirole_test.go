@@ -95,7 +95,7 @@ func TestScript_MultiRole_HelpersFirstThenServingWithAddrs(t *testing.T) {
 	if len(v.Roles) != 2 || v.Roles[0].Name != "worker" || v.Roles[0].Addr != "192.0.2.3:50101" || v.Roles[1].Addr != "" || !v.Roles[1].Serves {
 		t.Fatalf("view %+v", v.Roles)
 	}
-	if ni := h.c.scriptNeedInfo(in.prof); ni.BaseMiB != 5500 {
+	if ni := h.c.scriptNeedInfo(in.prof); ni.MiB != 5500 {
 		t.Fatalf("need of every role: %+v", ni)
 	}
 	h.release(gr)
@@ -359,7 +359,7 @@ func TestScript_MultiRole_HelperKeyMaskedInAgentText(t *testing.T) {
 			key := h.lastLaunch().spec.Workers[0].Generic.APIKey
 			text := "systemd-run --setenv=PEER_KEY=" + key + " --setenv=API_KEY={key} serve: exec: no such file"
 			if how == "start" {
-				h.hostFail = errors.New("the agent of a refused the launch of fake/b1: start_failed: " + text)
+				h.startFail = errors.New("the agent of a refused the launch of fake/b1: start_failed: " + text)
 			}
 			h.rolesUp(map[core.NodeID]string{"d": "192.0.2.3:50101"})
 			if how == "exit" {
@@ -409,13 +409,7 @@ func TestScript_MultiRole_HelperReportsAndPeaks(t *testing.T) {
 	in := h.inst("s")
 	b := int64(10)
 	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Role: "worker", Load: &agentproto.LoadProgress{BytesLoaded: &b}}})
-	if _, ok := in.agentLoad[""]; ok {
-		t.Fatal("load progress filed under an empty address")
-	}
 	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "d", Addr: "192.0.2.3:50101", Role: "worker", Load: &agentproto.LoadProgress{BytesLoaded: &b}}})
-	if in.agentLoad["192.0.2.3:50101"] == nil {
-		t.Fatalf("load progress %v", in.agentLoad)
-	}
 	in.cyclePeak = map[core.NodeID]int{"a": 700, "d": 1500}
 	h.c.noteScriptPeaks()
 	if in.script.peak != 700 {

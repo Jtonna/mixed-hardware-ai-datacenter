@@ -32,7 +32,7 @@ func TestStoredUnknownFieldsAreToleratedAndBlockWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}}
+	opts := Options{Store: cs, Parse: config.Options{}}
 	ctx := context.Background()
 	old := New(ctx, opts)
 	qwen := cmdSpec(4096)
@@ -125,7 +125,7 @@ func TestForcedNoChangeWriteDropsUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}}
+	opts := Options{Store: cs, Parse: config.Options{}}
 	ctx := context.Background()
 	first := New(ctx, opts)
 	qwen := cmdSpec(4096)

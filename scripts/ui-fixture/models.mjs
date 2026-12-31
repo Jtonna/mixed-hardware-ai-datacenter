@@ -17,9 +17,9 @@
 const GB = 1e9;
 const MIB = 2 ** 20;
 
-function profile(id, ctx, needs, o = {}) {
-  return Object.assign({ id, ctx, parallel: 1, aliases: [], force_nodes: [], tensor_split: [], generated: false, needs_mib: needs, needs_measured: true,
-    needs_basis: 'measured on 2 zones', description: '', placement: 'auto', plan: { action: 'start', would_start: true, nodes: ['ps5-03'], reason: '' }, host: 'server', ttl_s: 600 }, o);
+function profile(id, needs, o = {}) {
+  return Object.assign({ id, aliases: [], generated: false, needs_mib: needs, needs_measured: true,
+    needs_basis: 'measured on 2 zones', description: '', placement: 'automatic', plan: { action: 'start', would_start: true, nodes: ['ps5-03'], reason: '' }, host: 'server', ttl_s: 600 }, o);
 }
 
 function entry(now, o) {
@@ -43,18 +43,18 @@ export function modelsDoc(state, now = Date.now()) {
   const H = 3600e3;
   const files = state === 'none' ? [] : [
     { file: 'gemma-4-27b-it-Q4_K_M.gguf', gb: 16.5, added: Date.UTC(2026, 10, 4, 10, 0), name: 'gemma-4-27b', publisher: 'Google', family: 'Gemma', parameters: '27B', quant: 'Q4_K_M', trained: 131072,
-      profiles: [profile('gemma-4-27b', 8192, 17480, { description: 'The default chat model.' }), profile('gemma-4-27b:long', 32768, 20890, { ttl_s: 0 }),
-        profile('bench-gemma-4-27b-c16k-n2', 16384, 18620, { generated: true, needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 17734 MiB' })],
+      profiles: [profile('gemma-4-27b', 17480, { description: 'The default chat model.' }), profile('gemma-4-27b:long', 20890, { ttl_s: 0 }),
+        profile('bench-gemma-4-27b-c16k-n2', 18620, { generated: true, needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 17734 MiB' })],
       extra: n => ({ state: 'ready', last_loaded: n - 2 * H, last_active: n - 4e3, requests_served: 1840,
-        instances: [{ profile: 'gemma-4-27b', state: 'ready', nodes: ['ps5-01', 'ps5-02'], memory_mib: 17480, in_flight: 2, waiters: 0, requests_served: 1840, last_used: n - 4e3, stale_profile: false }],
+        instances: [{ profile: 'gemma-4-27b', state: 'ready', nodes: ['ps5-01', 'ps5-02'], in_flight: 2, waiters: 0, requests_served: 1840, last_used: n - 4e3, stale_profile: false }],
         bench: { benchmarks: 2, runs: 4, reports: 3 }, loads: { count: 9, failed: 1, recent: [] }, fit: { need_mib: 17480, basis: 'measured', ran_on_nodes: 2, min_nodes: 2 } }) },
     { file: 'qwen3-14b-Q5_K_M.gguf', gb: 10.1, name: 'qwen3-14b', publisher: 'Qwen', family: 'Qwen3', parameters: '14B', quant: 'Q5_K_M', trained: 40960,
-      profiles: [profile('qwen3-14b', 16384, 11200, { force_nodes: ['ps5-04'], placement: 'forced', plan: { action: 'start', would_start: true, nodes: ['ps5-04'], reason: '' } })], extra: n => ({ last_active: n - 48e3, last_loaded: n - 5 * H, requests_served: 312, loads: { count: 3, failed: 0, recent: [] }, fit: { need_mib: 11200, basis: 'measured', ran_on_nodes: 1, min_nodes: 1 } }) },
+      profiles: [profile('qwen3-14b', 11200, { stage: 'test', stage_set: true, shown_name: 'TEST - qwen3-14b', plan: { action: 'start', would_start: true, nodes: ['ps5-04'], reason: '' } })], extra: n => ({ last_active: n - 48e3, last_loaded: n - 5 * H, requests_served: 312, loads: { count: 3, failed: 0, recent: [] }, fit: { need_mib: 11200, basis: 'measured', ran_on_nodes: 1, min_nodes: 1 } }) },
     { file: 'gemma-4-12b-it-Q4_K_M.gguf', gb: 7.3, name: 'gemma-4-12b', publisher: 'Google', family: 'Gemma', parameters: '12B', quant: 'Q4_K_M', trained: 131072,
-      profiles: [profile('gemma-4-12b', 8192, 8400), profile('gemma-4-12b:64k', 65536, 12100, { ttl_s: 1800,  needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 11524 MiB' })],
+      profiles: [profile('gemma-4-12b', 8400), profile('gemma-4-12b:64k', 12100, { ttl_s: 1800,  needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 11524 MiB' })],
       extra: n => ({ last_active: n - 4 * H, last_loaded: n - 6 * H, requests_served: 41, loads: { count: 2, failed: 0, recent: [] }, fit: { need_mib: 8400, basis: 'measured', ran_on_nodes: 1, min_nodes: 1 } }) },
     { file: 'qwen3-4b-Q8_0.gguf', gb: 4.3, name: 'qwen3-4b', publisher: 'Qwen', family: 'Qwen3', parameters: '4B', quant: 'Q8_0', trained: 40960,
-      profiles: [profile('qwen3-4b', 8192, 5200, { needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 4952 MiB' })],
+      profiles: [profile('qwen3-4b', 5200, { needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 4952 MiB' })],
       extra: () => ({ fit: { need_mib: 5200, basis: 'estimated', min_nodes: 1 } }) },
     { file: 'nomic-embed-text-v2.gguf', gb: 0.3, name: 'nomic-embed-text-v2', publisher: 'Nomic', family: 'Nomic BERT', parameters: '475M', quant: 'F16', trained: 8192, profiles: [] },
   ];
@@ -66,7 +66,7 @@ export function modelsDoc(state, now = Date.now()) {
       extra: n => ({ key: 'command:' + name, kind: 'command', file: '', exists: true, size_bytes: 0, raw_name: name, last_active: used ? n - used * 24 * H : null, fit: null }) });
     }
     files.push({ file: 'tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf', gb: 0.7, name: 'tinyllama-1.1b-chat', publisher: 'TinyLlama', family: 'Llama', parameters: '1.1B', quant: 'Q4_K_M', trained: 2048,
-      profiles: [profile('tinyllama', 2048, 700, { needs_written: true, needs_basis: 'measured, needs_mib' })],
+      profiles: [profile('tinyllama', 700, { needs_written: true, needs_basis: 'measured, needs_mib' })],
       extra: n => ({ last_active: n - 98 * 60e3, fit: { need_mib: 700, basis: 'configured', min_nodes: 1 } }) });
   }
   const models = files.map(f => entry(now, f)).sort((a, b) => a.name.localeCompare(b.name));
@@ -82,14 +82,13 @@ export function modelsDoc(state, now = Date.now()) {
 // modelsInstances(status, state, mac, detail) -> the status with the
 // instances the catalog names: gemma-4-27b ready on the first two consoles,
 // or none. detail (--inst-detail): what the scheduler also reports of a
-// ready instance (the memory per zone from the load log, the last finished
-// request, the device total), for the panel's Loaded now block.
+// ready instance (what a zone could give, the last finished request), for the
+// panel's Loaded now block.
 export function modelsInstances(st, state, mac, detail) {
-  const mem = (model, kv, compute) => [{ device: 'GPU0', model_mib: model, kv_mib: kv, compute_mib: compute, total_mib: model + kv + compute }];
-  const extra = detail ? { device_total_mib: 17480, last_request: { tokens_per_second: 14.2, output_tokens: 512, duration_ms: 36100 } } : {};
-  const nodeExtra = i => (detail ? { budget_mib: 12800, memory: i === 1 ? mem(7900, 760, 420) : mem(7420, 640, 340) } : {});
+  const extra = detail ? { last_request: { tokens_per_second: 14.2, output_tokens: 512, duration_ms: 36100 } } : {};
+  const nodeExtra = () => (detail ? { budget_mib: 12800 } : {});
   const insts = state === 'none' ? [] : [Object.assign({ profile: 'gemma-4-27b', state: 'ready', in_flight: 2, waiters: 0, parallel: 1, host: 'server', requests_served: 1840,
-    nodes: [Object.assign({ id: mac(1), role: 'host', share: 0.5 }, nodeExtra(1)), Object.assign({ id: mac(2), role: 'helper', share: 0.5 }, nodeExtra(2))] }, extra)];
+    nodes: [Object.assign({ id: mac(1), role: 'host', share: 0.5 }, nodeExtra()), Object.assign({ id: mac(2), role: 'helper', share: 0.5 }, nodeExtra())] }, extra)];
   return Object.assign({}, st, { instances: insts, queue: [], recent_loads: [] });
 }
 

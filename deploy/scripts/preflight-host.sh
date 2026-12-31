@@ -36,11 +36,8 @@ else
 fi
 
 echo "== 2. Model files referenced by the config"
-# kind: llama profiles: a 4-space-indented 'model:' key. kind: command: any /models/... path.
-{
-  sed -n 's/^    model: *//p' "$CONFIG" | sed 's/ *#.*//; s/^"//; s/"$//'
-  grep -o '/models/[A-Za-z0-9_./-]*' "$CONFIG" | sed 's#^/models/##' || true
-} | sort -u > "$TMP"
+# any /models/... path of a command profile
+{ grep -o '/models/[A-Za-z0-9_./-]*' "$CONFIG" | sed 's#^/models/##' || true; } | sort -u > "$TMP"
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   if [ -f "$MODELS_HOST_DIR/$f" ]; then

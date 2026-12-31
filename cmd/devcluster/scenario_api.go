@@ -131,7 +131,6 @@ func planFor(profile string, st scheduler.Status, now time.Time) scheduler.PlanR
 		r.Instance = in.State
 		r.Placement = nil
 		for _, pn := range in.Nodes {
-			pn.Memory = nil
 			r.Placement = append(r.Placement, pn)
 		}
 		switch in.State {
@@ -325,12 +324,9 @@ func (s *scenarioState) profileEntries() []map[string]any {
 	ps := currentProfiles() // the real configuration's (none when nothing is configured)
 	out := []map[string]any{}
 	for _, p := range ps {
-		e := map[string]any{"id": p.ID, "kind": "llama", "model": p.Model, "ctx": p.Ctx, "parallel": max(p.Parallel, 1),
-			"aliases": nonNil(p.Aliases), "force_nodes": nonNil(p.ForceNodes), "tensor_split": p.TensorSplit, "needs_mib_configured": p.NeedsMiB,
+		e := map[string]any{"id": p.ID, "kind": "script", "model": p.Model, "parallel": 1,
+			"aliases": nonNil(p.Aliases), "needs_mib_configured": 0,
 			"generated": api.IsGeneratedProfile(p.ID, p.Generated)}
-		if p.TensorSplit == nil {
-			e["tensor_split"] = []int{}
-		}
 		rep := planFor(p.ID, b.st, b.now)
 		e["needs_mib"], e["needs_basis"], e["needs_measured"] = rep.NeedMiB, rep.NeedBasis, rep.Measured
 		nodes := []string{}
@@ -339,9 +335,6 @@ func (s *scenarioState) profileEntries() []map[string]any {
 		}
 		plan := map[string]any{"action": string(rep.Action), "would_start": rep.Action == scheduler.PlanStart || rep.Action == scheduler.PlanServe,
 			"nodes": nodes, "reason": rep.Reason, "instance": rep.Instance}
-		if rep.Warning != "" {
-			plan["warning"] = rep.Warning
-		}
 		e["plan"] = plan
 		out = append(out, e)
 	}

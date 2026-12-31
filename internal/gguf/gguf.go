@@ -12,10 +12,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"sync"
-	"time"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // Limits applied while parsing untrusted input.
@@ -604,28 +600,6 @@ func (m *Meta) HasKV(il int) bool {
 	return m.FullAttentionInterval == 0 || (il+1)%int(m.FullAttentionInterval) == 0
 }
 
-// KVElemsPerToken is the sum over the layers that keep a KV cache (HasKV) of
-// n_embd_k_gqa + n_embd_v_gqa, the KV elements stored per cached token for
-// full-context layers.
-func (m *Meta) KVElemsPerToken() (int, error) {
-	if m.BlockCount == 0 {
-		return 0, errors.New("gguf: block_count missing")
-	}
-	total := 0
-	for il := 0; il < int(m.BlockCount); il++ {
-		if !m.HasKV(il) {
-			continue
-		}
-		k, err := m.NEmbdKGqa(il)
-		if err != nil {
-			return 0, err
-		}
-		v, _ := m.NEmbdVGqa(il)
-		total += k + v
-	}
-	return total, nil
-}
-
 // Family is what a model keeps per context checkpoint (the model server's
 // rule, server-context.cpp: a checkpoint is made when the memory cannot
 // roll a sequence back, or uses a sliding window).
@@ -754,53 +728,4 @@ func (m *Meta) RecurrentCellBytes() int64 {
 		r = (conv - 1) * (in + 2*g*st)
 	}
 	return 4 * (st*in + r) * n
-}
-
-// ContextCache reads the trained context (<arch>.context_length) of model
-// files, once per version of a file (size and modification time).
-type ContextCache struct {
-	mu sync.Mutex
-	m  map[string]ctxEntry
-}
-
-type ctxEntry struct {
-	size int64
-	mod  time.Time
-	ctx  int
-	ok   bool
-}
-
-// TrainedCtx is the file's trained context; false when the file or its
-// header cannot be read or names none.
-func (c *ContextCache) TrainedCtx(path string) (int, bool) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return 0, false
-	}
-	e, hit := c.get(path)
-	if hit && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
-		return e.ctx, e.ok
-	}
-	e = ctxEntry{size: st.Size(), mod: st.ModTime()}
-	if meta, err := ReadMeta(path); err == nil && meta.ContextLength > 0 {
-		e.ctx, e.ok = int(meta.ContextLength), true
-	}
-	c.put(path, e)
-	return e.ctx, e.ok
-}
-
-func (c *ContextCache) get(path string) (ctxEntry, bool) {
-	c.mu.Lock()
-	defer supervise.Unlocked("gguf", c.mu.Unlock)
-	e, ok := c.m[path]
-	return e, ok
-}
-
-func (c *ContextCache) put(path string, e ctxEntry) {
-	c.mu.Lock()
-	defer supervise.Unlocked("gguf", c.mu.Unlock)
-	if c.m == nil {
-		c.m = map[string]ctxEntry{}
-	}
-	c.m[path] = e
 }

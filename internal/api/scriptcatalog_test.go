@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,90 +56,6 @@ func (se *scriptDelEnv) folderFile(name, body string) {
 		se.t.Fatal(err)
 	}
 	se.file(name, body)
-}
-
-// A model file's entry lists the script profiles a delete of the file is
-// refused for, and no other: both read one rule. A script profile that names
-// no file keeps an entry of its own.
-func TestCatalog_ScriptProfilesUnderTheFilesTheyName(t *testing.T) {
-	se := newScriptDelEnv(t)
-	se.file("w.gguf", "GGUF-weights")
-	se.file("v.gguf", "GGUF-longer-weights")
-	se.file("old-w.gguf", "GGUF-old")
-	if err := os.Link(filepath.Join(se.dir, "w.gguf"), filepath.Join(se.dir, "alias.gguf")); err != nil {
-		t.Fatal(err)
-	}
-	se.profile("m--copy", map[string]any{"model": "w.gguf", "ctx": 2048, "needs_mib": 100})
-	se.profile("tool", map[string]any{"kind": "command", "cmd": "serve ${PORT} w.gguf", "needs_mib": 10})
-	script := func(id, src string, opts map[string]any) {
-		se.profile(id, map[string]any{"kind": "script", "script": src, "options": opts})
-	}
-	toy := toyScriptFor(`engine("toy")`)
-	script("m", toy, map[string]any{"weights": "w.gguf"})
-	script("folder", toy, map[string]any{"weights": "w.gguf", "mirror": "/elsewhere/v.gguf"})
-	script("both", toy, map[string]any{"weights": "w.gguf", "aux": "v.gguf"})
-	script("longer", toy, map[string]any{"weights": "old-w.gguf"})
-	script("intext", strings.Replace(toy, `req.options["weights"]`, `"v.gguf"`, 1), nil)
-	script("comment", "# w.gguf\n"+computedName, map[string]any{"base": "w"})
-	script("computed", computedName, map[string]any{"base": "w"})
-
-	ids, by := se.catalogOf()
-	for key, want := range map[string]string{
-		"w.gguf":           `["both","folder","m","m--copy"]`,
-		"alias.gguf":       `["both","folder","m"]`,
-		"v.gguf":           `["both","folder","intext"]`,
-		"old-w.gguf":       `["longer"]`,
-		"command:computed": `["computed"]`,
-		"command:comment":  `["comment"]`,
-		"command:tool":     `["tool"]`,
-	} {
-		if got := engToJSON(ids[key]); got != want {
-			t.Errorf("%s lists %s, want %s", key, got, want)
-		}
-	}
-	if len(ids) != 7 {
-		t.Errorf("entries: %v", ids)
-	}
-	se.agree("not loaded")
-	if e := by["w.gguf"]; e["kind"] != "llama" || e["exists"] != true || e["profile_count"] != 4.0 || e["state"] != "not_loaded" {
-		t.Errorf("w.gguf: %v", e)
-	}
-
-	// loaded: both its files say so, the loads count for the first (larger) one
-	se.load("both")
-	eventually(t, "both is ready under its files", func() bool {
-		_, by = se.catalogOf()
-		return by["w.gguf"]["state"] == "ready" && by["v.gguf"]["state"] == "ready"
-	})
-	if w, v := jnum(jmap(by["w.gguf"]["loads"])["count"]), jnum(jmap(by["v.gguf"]["loads"])["count"]); w != 0 {
-		t.Errorf("loads: w.gguf %v, v.gguf %v: the smaller file counts none", w, v)
-	}
-
-	// the live channel's build reuses what it read, but not over a write
-	if st, m := se.cdo("PUT", "/api/config/profiles/longer", engToJSON(map[string]any{"profile": map[string]any{"kind": "script", "script": toy,
-		"options": map[string]any{"weights": "v.gguf"}}}), nil); st != 200 {
-		t.Fatalf("change: %d %v", st, m)
-	}
-	snap, err := se.api.catalogBuild(context.Background(), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := string(snap.raw["v.gguf"]); !strings.Contains(v, `"id":"longer"`) || strings.Contains(string(snap.raw["old-w.gguf"]), `"id":"longer"`) {
-		t.Errorf("after the change, v.gguf: %s", v)
-	}
-	se.agree("after a change")
-
-	// nor over a file that arrives after the profile that names it
-	script("early", toy, map[string]any{"weights": "late.gguf"})
-	if ids, _ := se.catalogOf(); engToJSON(ids["command:early"]) != `["early"]` {
-		t.Errorf("before its file is there: %v", ids)
-	}
-	se.file("late.gguf", "GGUF-late")
-	se.api.catalogDirty(false) // the folder is read again at the next build, whatever asks for one
-	if ids, _ := se.catalogOf(); engToJSON(ids["late.gguf"]) != `["early"]` {
-		t.Errorf("once its file is there: %v", ids)
-	}
-	se.agree("a new file")
 }
 
 // A file in a folder of the models folder that only a script names has an
@@ -283,10 +198,9 @@ func TestModelCatalogScriptProfile(t *testing.T) {
 	in.Now = time.UnixMilli(6000)
 	in.Profiles = append(in.Profiles, map[string]any{"id": "s", "kind": "script", "model": "", "needs_mib": 7000.0, "needs_basis": "measured", "plan": map[string]any{"would_start": true}},
 		map[string]any{"id": "alone", "kind": "script", "model": "", "plan": map[string]any{"would_start": true}})
-	in.ScriptFiles = map[string][]string{"s": {"gemma.gguf", "unused-3b-Q4_K_M.gguf"}}
+	in.ScriptFiles["s"] = []string{"gemma.gguf", "unused-3b-Q4_K_M.gguf"}
 	in.Status["instances"] = append(jlist(in.Status["instances"]),
-		map[string]any{"profile": "s", "state": "ready", "nodes": []any{map[string]any{"id": "aa:01"}}},
-		map[string]any{"profile": "s@e2", "scope": "e2", "production": "s", "state": "ready", "nodes": []any{map[string]any{"id": "aa:01"}}})
+		map[string]any{"profile": "s", "state": "ready", "nodes": []any{map[string]any{"id": "aa:01"}}})
 	in.Events = append(in.Events, in.Events[4])
 	in.Events[len(in.Events)-1].Profile, in.Events[len(in.Events)-1].ModelFile = "s", ""
 	by := map[string]map[string]any{}
@@ -298,7 +212,7 @@ func TestModelCatalogScriptProfile(t *testing.T) {
 	if g["profile_count"] != 3 || u["profile_count"] != 1 || by["command:s"] != nil || by["command:alone"] == nil || by["command:whisper"] == nil {
 		t.Errorf("entries: gemma %v, unused %v, %v", g["profile_count"], u["profile_count"], by)
 	}
-	if n, m := jlist(g["instances"]), jlist(u["instances"]); len(n) != 4 || len(m) != 2 || u["state"] != "ready" {
+	if n, m := jlist(g["instances"]), jlist(u["instances"]); len(n) != 3 || len(m) != 1 || u["state"] != "ready" {
 		t.Errorf("instances: %v and %v", n, m)
 	}
 	count := func(m map[string]any) int { return jmap(m["loads"])["count"].(int) }
@@ -315,5 +229,19 @@ func TestModelCatalogScriptProfile(t *testing.T) {
 	}
 	if count(g) != count(before)+1 || count(u) != 0 {
 		t.Errorf("loads: gemma %d (before %d), unused %d", count(g), count(before), count(u))
+	}
+}
+
+// A plan's shape_shared_with names the other profiles of the same kind, and
+// whether each was generated.
+func TestPlan_ShapeSharedWithNamesTheOtherScripts(t *testing.T) {
+	se := newScriptDelEnv(t)
+	se.file("w.gguf", "GGUF-weights")
+	for _, id := range []string{"m", "n", "b-made"} {
+		se.script(id, `engine("toy")`, nil)
+	}
+	st, m := se.cdo("POST", "/api/plan", `{"model":"m"}`, nil)
+	if got := engToJSON(m["shape_shared_with"]); st != 200 || got != `[{"generated":true,"id":"b-made"},{"generated":false,"id":"n"}]` {
+		t.Fatalf("%d %s", st, got)
 	}
 }

@@ -13,13 +13,12 @@ import (
 // gives the same report.
 func TestReports(t *testing.T) {
 	api := newFake().prof("gemma", fakeProf{})
-	api.zones = placeableZones()
 	tm := newTestMgr(t, api)
 	tm.bench(coldLoadRecipe)
 	tm.suite(`{"id":"g","cooldown_s":0,"only_when_idle":false,"benchmarks":[
 		{"benchmark":"cold-load","inputs":{"model":"a.gguf"},"matrix":{"placement":["any:2","nodes:node-3"]}},
 		{"benchmark":"cold-load","inputs":{"model":"a.gguf","placement":"any:2"}}]}`)
-	r := tm.finished(tm.run("g").ID)
+	r := pastRecipeRun(t, tm, "g", map[int]string{1: `zone "node-3" cannot take a load now (paused)`})
 	ms, err := tm.store.RunMeasurements(r.ID, MeasureQuery{})
 	if err != nil {
 		t.Fatal(err)

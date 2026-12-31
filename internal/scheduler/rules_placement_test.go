@@ -60,7 +60,7 @@ func TestEmpty_ForgottenOnSuccessfulLoad(t *testing.T) {
 	ns := h.c.ns("a")
 	ns.emptyClaim, ns.hasClaim = 9000, true
 	h.ready("m")
-	if ns.hasClaim || ns.hasPF {
+	if ns.hasClaim {
 		t.Fatalf("empty figures kept after a successful load: %+v", ns)
 	}
 	if got := h.c.planBudget("a", h.viewNode("a")); got != 15000 {

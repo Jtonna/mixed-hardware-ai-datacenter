@@ -57,7 +57,7 @@ func TestUINextPlacement(t *testing.T) {
 	plan := func(body string) string { return `^POST /api/plan ` + body + `$` }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "cases": []any{
 		map[string]any{"name": "placement: make room", "route": "#/placement/gemma-4-27b-long", "status": "fetch",
-			"expect": []string{"Placement preview", "Ask the scheduler", "Would make room", "It would claim zones that hold other models", "gemma-4-27b", "128k context",
+			"expect": []string{"Placement preview", "Ask the scheduler", "Would make room", "It would claim zones that hold other models", "gemma-4-27b",
 				"Usable on its zones", "ps5-03", "ps5-04", "ps5-05", "Host", "Helper", "To make room it would unload", "gemma-4-12b-vision", "is idle", "is serving requests", "Show the full answer", "Fits"},
 			"has":    []string{"button.plc-opt[aria-selected=true][data-profile=gemma-4-27b-long]", "details.plc-raw", "table.tbl"},
 			"absent": []string{"bench-gemma", "m-qwen3"}},

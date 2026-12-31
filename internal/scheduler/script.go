@@ -993,8 +993,7 @@ func (c *schedCore) scriptStartOnClaim(e *entry) bool {
 		}
 		dev, ram := c.scriptRoom(rc.id, rc.node, rc.facts, roomNow)
 		if ok, why := scriptFits(rc.node, rc.role.Needs, dev, ram); !ok {
-			ns := c.ns(rc.id)
-			ns.emptyClaim, ns.hasClaim = c.freeMiB(rc.id, rc.node), true
+			// taken by something else for now: not the node's empty size (#116)
 			c.log.Info("claimed node no longer fits the script plan; claim dropped", "profile", e.prof.Name, "node", rc.id, "role", rc.role.Name, "why", why)
 			c.dropClaim(e)
 			return false

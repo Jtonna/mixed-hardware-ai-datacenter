@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1078,7 +1080,23 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, planJSON(rep)) // profilecheck.go
+	v := planJSON(rep) // profilecheck.go
+	if p, _, ok := s.conf().Resolve(req.Model); ok {
+		v["shape_shared_with"] = profilesOfKind(s.conf(), p)
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// profilesOfKind is a plan's shape_shared_with: the other profiles of p's
+// kind by id, each with whether it was generated.
+func profilesOfKind(cfg *config.Config, p *core.Profile) []map[string]any {
+	out := []map[string]any{}
+	for _, id := range slices.Sorted(maps.Keys(cfg.Profiles)) {
+		if q := cfg.Profiles[id]; q.Kind == p.Kind && q.Name != p.Name {
+			out = append(out, map[string]any{"id": id, "generated": IsGeneratedProfile(id, q.Generated)})
+		}
+	}
+	return out
 }
 
 func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {

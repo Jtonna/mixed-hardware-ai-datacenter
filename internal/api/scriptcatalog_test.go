@@ -231,3 +231,17 @@ func TestModelCatalogScriptProfile(t *testing.T) {
 		t.Errorf("loads: gemma %d (before %d), unused %d", count(g), count(before), count(u))
 	}
 }
+
+// A plan's shape_shared_with names the other profiles of the same kind, and
+// whether each was generated.
+func TestPlan_ShapeSharedWithNamesTheOtherScripts(t *testing.T) {
+	se := newScriptDelEnv(t)
+	se.file("w.gguf", "GGUF-weights")
+	for _, id := range []string{"m", "n", "b-made"} {
+		se.script(id, `engine("toy")`, nil)
+	}
+	st, m := se.cdo("POST", "/api/plan", `{"model":"m"}`, nil)
+	if got := engToJSON(m["shape_shared_with"]); st != 200 || got != `[{"generated":true,"id":"b-made"},{"generated":false,"id":"n"}]` {
+		t.Fatalf("%d %s", st, got)
+	}
+}

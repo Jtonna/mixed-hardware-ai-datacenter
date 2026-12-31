@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
@@ -17,7 +18,9 @@ import (
 // with
 //
 //	revision   the configuration it was checked against
-//	messages   what a write would refuse ([] when it would be accepted)
+//	messages   what a write would refuse ([] when it would be accepted); for
+//	           a stored profile of a kind this version does not run, sent
+//	           unchanged: that it is kept as stored and cannot run
 //	plan       for kind script: the plan as POST /api/plan shows it, or the
 //	           script's error with its place in plan.script.error; null when
 //	           there is none (another kind, or a refused field)
@@ -66,6 +69,8 @@ func (s *Server) cfgCheckProfile(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.cfgErr(w, err)
 		return
+	case p == nil: // stored, of a kind this version does not run, and unchanged
+		out["messages"] = []string{config.UnsupportedText(req.ID, core.Kind(spec.Kind))}
 	case p.Kind == core.KindScript:
 		rep, err := s.sched.CheckScript(r.Context(), p)
 		if err != nil {

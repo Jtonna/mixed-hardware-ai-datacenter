@@ -326,7 +326,9 @@ func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 }
 
 // The check of an unsaved profile judges it alone: the stored built-in
-// profiles beside it are no reason to refuse it, one written anew is.
+// profiles beside it are no reason to refuse it, one written anew is,
+// and so is a stored one that is changed. A stored one sent back as it is
+// (get_profile, then check_profile) is told that it is kept and cannot run.
 func TestCheckProfileBesideStoredBuiltinProfiles(t *testing.T) {
 	const route = "/api/config/check-profile"
 	e := removedEnv(t)
@@ -337,6 +339,22 @@ func TestCheckProfileBesideStoredBuiltinProfiles(t *testing.T) {
 	st, m = e.cdo("POST", route, `{"id":"new","profile":{"model":"a.gguf","ctx":4096}}`, nil)
 	if msgs, ok := m["messages"].([]any); st != 200 || !ok || len(msgs) != 1 || msgs[0] != removedText("new") {
 		t.Errorf("a built-in profile: %d %v", st, m)
+	}
+	for _, id := range []string{"old-a", "old-b"} { // without a kind, and kind llama
+		st, m = e.cdo("GET", "/api/config/profiles/"+id, "", nil)
+		stored, ok := m["profile"].(map[string]any)
+		if st != 200 || !ok {
+			t.Fatalf("%s: %d %v", id, st, m)
+		}
+		for _, c := range []struct{ what, description string }{{"unchanged", ""}, {"changed", "another text"}} {
+			if c.description != "" {
+				stored["description"] = c.description
+			}
+			st, m = e.cdo("POST", route, string(rawJSON(map[string]any{"id": id, "profile": stored})), nil)
+			if msgs, ok := m["messages"].([]any); st != 200 || !ok || len(msgs) != 1 || msgs[0] != removedText(id) || m["plan"] != nil {
+				t.Errorf("%s %s: %d %v", id, c.what, st, m)
+			}
+		}
 	}
 }
 

@@ -98,7 +98,9 @@ func (s *Service) UpdateProfile(ctx context.Context, o WriteOpts, id string, p *
 
 // CheckProfile validates p as a write of it under id (new or existing) would
 // be, and answers the profile as the scheduler would get it, with the
-// revision it was checked against. It stores nothing and applies nothing.
+// revision it was checked against. It stores nothing and applies nothing. The
+// profile is nil without an error for a stored one of a kind this version does
+// not run, sent as it is stored: a write keeps it, nothing can run it.
 func (s *Service) CheckProfile(ctx context.Context, id string, p *config.ProfileSpec) (*core.Profile, int64, error) {
 	s.mu.Lock()
 	defer supervise.Unlocked("cfgsvc", s.mu.Unlock)

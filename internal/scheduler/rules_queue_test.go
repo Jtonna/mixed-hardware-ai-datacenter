@@ -282,10 +282,15 @@ func TestStep4_UnusedClaimedNodesReleased(t *testing.T) {
 			t.Fatalf("%s still claimed", id)
 		}
 	}
-	_ = w
+	h.pending(w)
+	h.healthy("one")
+	h.release(h.granted(w))
 }
 
-func TestStep4_NoRoomOnTheClaim_DropsItAndRecordsEmpty(t *testing.T) {
+// Memory that something else takes on the claimed node is not the node's
+// empty size (#116): the claim is dropped and the request keeps waiting, and
+// it loads once the memory is back.
+func TestStep4_NoRoomOnTheClaim_DropsItAndKeepsWaiting(t *testing.T) {
 	h := twoBig(t)
 	h.autoExit = false
 	g := h.ready("big")
@@ -303,15 +308,21 @@ func TestStep4_NoRoomOnTheClaim_DropsItAndRecordsEmpty(t *testing.T) {
 	h.advance(30 * time.Second)
 	h.viewChanged()
 	h.noClaim("other")
-	ns := h.c.nodes["a"]
-	if !ns.hasClaim || ns.emptyClaim != 9000 {
-		t.Fatalf("empty figure not recorded: %+v", ns)
-	}
-	if got := h.c.planBudget("a", h.viewNode("a")); got != 8000 {
-		t.Fatalf("plan budget = %d, want 9000-1000", got)
-	}
-	_ = w
+	h.pending(w)
 	h.wantState("other", "absent")
+	h.advance(time.Minute) // still taken: still waiting, nothing launched
+	h.pending(w)
+	h.wantState("other", "absent")
+	if len(h.generics) != 1 {
+		t.Fatalf("%d launches, want big's only", len(h.generics))
+	}
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 15000 })
+	h.viewChanged()
+	h.advance(scriptReplan + time.Second)
+	h.wantState("other", "starting")
+	h.wantNodes("other", "a")
+	h.healthy("other")
+	h.release(h.granted(w))
 }
 
 func TestStep5_ClaimedNodeOffline_DropsClaimDrainingVictimsReturnToReady(t *testing.T) {

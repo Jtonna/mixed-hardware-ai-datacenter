@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +84,8 @@ func TestFitFirst_FitsOnlyAfterEvictionStillEvicts(t *testing.T) {
 
 // 2, the final check stays: the "nothing loaded" figure is an estimate. Here
 // a gives back less than first was expected to hold, so dev does not start
-// after the eviction, on the real figures.
+// after the eviction, on the real figures. It waits, and says the need and
+// the figure; it is not refused as never fitting (#116).
 func TestFitFirst_CheckAfterEvictionStays(t *testing.T) {
 	h := fitFirstAgents(t, 11500)
 	h.autoExit = false
@@ -100,10 +100,17 @@ func TestFitFirst_CheckAfterEvictionStays(t *testing.T) {
 	if len(h.generics) != 1 {
 		t.Fatalf("%d launches, want first's only", len(h.generics))
 	}
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
-	if !strings.Contains(e.Message, "11500 MiB") || !strings.Contains(e.Message, "11000 MiB") {
-		t.Fatalf("message %q, want the need and the figure after the eviction", e.Message)
+	h.pending(w)
+	if why := h.waitReasonOf("dev"); !strings.Contains(why, "11500 MiB") || !strings.Contains(why, "11000 MiB") {
+		t.Fatalf("wait reason %q, want the need and the figure after the eviction", why)
 	}
+	// The memory comes back: dev starts.
+	h.view.modify("a", func(n *core.Node) { n.FreeMiB = 13000 })
+	h.viewChanged()
+	h.advance(scriptReplan + time.Second)
+	h.wantState("dev", "starting")
+	h.healthy("dev")
+	h.release(h.granted(w))
 }
 
 // 3: an unknown figure comes with FreeMiB 0. dev names a (figure unknown,

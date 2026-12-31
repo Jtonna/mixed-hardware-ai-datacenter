@@ -10,6 +10,14 @@ Nothing yet.
 
 Nothing yet.
 
+## v119.31 scheduler (UI batch, live since 2026-12-31)
+
+Scheduler only; the agent stays 0.1.13. No API change, and no new field, route or setting. (PR #130, with #127 and #129)
+
+- **Saving a profile after someone else changed it** shows which of their newer values the save would replace, and asks first. This holds for every profile form. In the script editor the keyboard keeps its place after a pin or option change. The Models page says under which file a script profile's use is counted. No API, setting or table change.
+- **The Models page** now says the same about a model in its list, panel and page: the file size, where it runs, how its need is known, and that a script profile's second file is counted under another. A refused alias is marked like any other refused field.
+- **The MCP tool `update_profile`** now says that a stored profile of another kind does not run and can only be read, sent back unchanged or deleted. Text only.
+
 ## v119.30 scheduler (R1 batch, live since 2026-12-31)
 
 - **Built-in llama profiles were removed.** This version runs `kind: script` and `kind: command`. A stored profile of another kind, or without one, is kept and not run. **Before the roll-out:** move every such profile you still need to a script profile, and export the configuration. A later release drops them.

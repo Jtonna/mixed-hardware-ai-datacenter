@@ -2,12 +2,16 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 )
 
 const (
@@ -40,6 +44,44 @@ const profilesBasic = `  "tiny:2k":
     needs_mib: 1000
     allow_tiers: [3]
 `
+
+// profilesCommand is the same four as commands on the scheduler's own
+// machine: a small one (with an old alias and a colon in its name), two that
+// do not fit it together, and one more small one.
+const profilesCommand = `  "tiny:2k":
+    kind: command
+    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 2048"
+    needs_mib: 1000
+    aliases: [tiny-old]
+  big-a:
+    kind: command
+    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 4096"
+    needs_mib: 5000
+  big-b:
+    kind: command
+    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 4096"
+    needs_mib: 5000
+  local-only:
+    kind: command
+    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 4096"
+    needs_mib: 1000
+`
+
+// withCommands is a cluster on profilesCommand, with one worker node beside
+// the scheduler's machine.
+func withCommands(t *testing.T, env map[string]string) *cluster {
+	t.Helper()
+	o := options{profiles: profilesCommand, env: env}
+	o.members = append(o.members, ps5(psA, "node-1", "192.0.2.2"))
+	return startCluster(t, o)
+}
+
+// commandJSON is a kind: command profile as the API takes it, without its
+// braces: the fake model server, needing mib.
+func commandJSON(t *testing.T, ctx, mib int) string {
+	t.Helper()
+	return fmt.Sprintf(`"kind":"command","cmd":"%s --port ${PORT} --ctx-size %d","needs_mib":%d`, filepath.ToSlash(harness.BuildFakeLlama(t)), ctx, mib)
+}
 
 func withPS5(t *testing.T, env map[string]string) *cluster {
 	t.Helper()
@@ -76,9 +118,30 @@ func TestChatTriggersPreflightLoadAndStreams(t *testing.T) {
 	}
 }
 
+// The same for a command: one start, its answer streamed through.
+func TestChatStartsACommandAndStreams(t *testing.T) {
+	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5"})
+	status, body := c.chat("tiny:2k", true)
+	if status != 200 {
+		t.Fatalf("status %d: %s", status, body)
+	}
+	for i := 0; i < 5; i++ {
+		if !strings.Contains(body, "tok"+string(rune('0'+i))) {
+			t.Fatalf("chunk %d missing from stream:\n%s", i, body)
+		}
+	}
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Fatalf("stream not terminated:\n%s", body)
+	}
+	starts := c.starts()
+	if len(starts) != 1 || starts[0].Mode != "serve" || !strings.Contains(strings.Join(starts[0].Argv, " "), "--ctx-size 2048") {
+		t.Fatalf("starts = %+v, want one serve with the profile's command line", starts)
+	}
+}
+
 // 2. A second model queues behind the first, evicts it when idle, and loads.
 func TestSecondModelQueuesEvictsFirstAndLoads(t *testing.T) {
-	c := withPS5(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5", "FAKELLAMA_STREAM_DELAY": "300ms"})
+	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5", "FAKELLAMA_STREAM_DELAY": "300ms"})
 	aDone := make(chan int, 1)
 	go func() { s, _ := c.chat("big-a", true); aDone <- s }()
 	c.waitFor("big-a in flight", 20*time.Second, func() bool {
@@ -156,10 +219,33 @@ func TestRunningShapeAndHubRegexes(t *testing.T) {
 	}
 }
 
+// The same shape for a command: cmd is its command line, with the context.
+func TestRunningShapeOfACommand(t *testing.T) {
+	c := withCommands(t, nil)
+	if status, _ := c.chat("tiny:2k", false); status != 200 {
+		t.Fatalf("chat: %d", status)
+	}
+	var raw struct {
+		Running []map[string]any `json:"running"`
+	}
+	_, b := c.get("/running")
+	if err := json.Unmarshal([]byte(b), &raw); err != nil || len(raw.Running) != 1 {
+		t.Fatalf("running = %s (%v)", b, err)
+	}
+	r := raw.Running[0]
+	if r["model"] != "tiny:2k" || r["name"] != "tiny:2k" || r["state"] != "ready" {
+		t.Fatalf("entry = %v", r)
+	}
+	ctx := regexp.MustCompile(`(?:--ctx-size|-c)[= ]+(\d+)`).FindStringSubmatch(r["cmd"].(string))
+	if ctx == nil || ctx[1] != "2048" {
+		t.Fatalf("hub regex on %q: ctx=%v", r["cmd"], ctx)
+	}
+}
+
 // 4. /upstream/{model}/props passes through for a ready model; an unloaded
 // model answers 503 at once and nothing is started.
 func TestUpstreamPropsReadyAndUnloaded(t *testing.T) {
-	c := withPS5(t, nil)
+	c := withCommands(t, nil)
 	c.chat("tiny:2k", false)
 	hubPath := "/upstream/" + strings.ReplaceAll(url.QueryEscape("tiny:2k"), "+", "%20") + "/props" // python quote(safe='')
 	if !strings.Contains(hubPath, "%3A") {
@@ -189,7 +275,7 @@ func TestUpstreamPropsReadyAndUnloaded(t *testing.T) {
 
 // 5. /api/events: initial events, then an inflight upsert/remove pair, parsed as llama.ts does.
 func TestEventsInitialAndInflightPair(t *testing.T) {
-	c := withPS5(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "4", "FAKELLAMA_STREAM_DELAY": "250ms"})
+	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "4", "FAKELLAMA_STREAM_DELAY": "250ms"})
 	ev := c.events()
 	first := ev.next(5 * time.Second)
 	if first.Type != "modelStatus" {
@@ -266,7 +352,7 @@ func TestEventsInitialAndInflightPair(t *testing.T) {
 
 // 6. /api/metrics/activity after a request.
 func TestActivityAfterRequest(t *testing.T) {
-	c := withPS5(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5"})
+	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5"})
 	c.chat("tiny:2k", false)
 	c.chat("tiny:2k", true)
 	data := c.jsonGet("/api/metrics/activity")["data"].([]any)
@@ -290,7 +376,7 @@ func TestActivityAfterRequest(t *testing.T) {
 
 // 7. Aliases resolve (and are logged); unknown models are 404.
 func TestAliasAndUnknownModel(t *testing.T) {
-	c := withPS5(t, nil)
+	c := withCommands(t, nil)
 	if status, body := c.chat("tiny-old", false); status != 200 {
 		t.Fatalf("alias: %d %s", status, body)
 	}
@@ -318,7 +404,7 @@ func TestAliasAndUnknownModel(t *testing.T) {
 
 // 8. POST /api/plan changes nothing.
 func TestPlanChangesNothing(t *testing.T) {
-	c := withPS5(t, nil)
+	c := withCommands(t, nil)
 	status, body := c.post("/api/plan", `{"model":"big-a"}`)
 	if status != 200 {
 		t.Fatalf("plan: %d %s", status, body)
@@ -381,7 +467,7 @@ func TestPreflightFailureQuarantinesAndFallsOver(t *testing.T) {
 
 // 10. A clean exit on SIGTERM / interrupt, with the children gone.
 func TestCleanShutdownOnSignal(t *testing.T) {
-	c := withPS5(t, nil)
+	c := withCommands(t, nil)
 	if status, body := c.chat("tiny:2k", false); status != 200 {
 		t.Fatalf("chat: %d %s", status, body)
 	}
@@ -426,7 +512,7 @@ func waitGone(t *testing.T, u string) {
 // 11. With the fleet feed unreachable, a clear error is logged and the
 // local node still serves.
 func TestFleetUnreachableStillServesLocalNode(t *testing.T) {
-	c := startCluster(t, options{profiles: profilesBasic, fleetURL: "http://127.0.0.1:1"})
+	c := startCluster(t, options{profiles: profilesCommand, fleetURL: "http://127.0.0.1:1"})
 	c.waitFor("the fleet error in the log", 10*time.Second, func() bool {
 		return strings.Contains(c.stderr.String(), "cannot reach the fleet feed")
 	})
@@ -543,6 +629,32 @@ func TestExcludedNodeAppearsMidRunAndReceivesNothing(t *testing.T) {
 		if strings.Contains(r.Cmd, "192.0.2.6") {
 			t.Fatalf("running on the excluded node: %+v", r)
 		}
+	}
+	logs := c.stderr.String()
+	if n := strings.Count(logs, "excluded node in fleet view"); n != 1 {
+		t.Fatalf("first-seen log lines = %d, want 1\n%s", n, logs)
+	}
+	if !strings.Contains(logs, "exclude_nodes configured") {
+		t.Fatalf("startup log lacks the configured entries\n%s", logs)
+	}
+}
+
+// The status and the log of an excluded node that appears mid-run (which
+// loads avoid it is the planner's).
+func TestExcludedNodeAppearsMidRunAndIsShown(t *testing.T) {
+	const late = "aa:bb:cc:00:00:03"
+	c := startCluster(t, options{members: []ps5Member{ps5(psA, "node-1", "192.0.2.2")}, profiles: profilesCommand, exclude: `["NODE-TEST*"]`})
+	if status, body := c.chat("tiny:2k", false); status != 200 {
+		t.Fatalf("first request: %d %s", status, body)
+	}
+	c.fleet.Upsert(ps5(late, "node-test1", "192.0.2.6"))
+	c.fleet.Push()
+	c.waitFor("excluded node in the status view", 10*time.Second, func() bool { return nodeStatus(c, late)["id"] == late })
+	if n := nodeStatus(c, late); n["excluded"] != true || n["eligible"] != false {
+		t.Fatalf("excluded node status = %v, want excluded true and eligible false", n)
+	}
+	if status, body := c.chat("big-a", false); status != 200 {
+		t.Fatalf("big-a: %d %s", status, body)
 	}
 	logs := c.stderr.String()
 	if n := strings.Count(logs, "excluded node in fleet view"); n != 1 {

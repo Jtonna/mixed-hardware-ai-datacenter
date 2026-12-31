@@ -287,9 +287,36 @@ func TestPlansComparesTwoBuildsAndTheWayBack(t *testing.T) {
 	}
 }
 
-// realData is a data folder of the real scheduler: two profiles on generated
-// model files, imported with import-config, and a program release.
+// realData is a data folder of the real scheduler: two profiles (commands)
+// beside two generated model files, imported with import-config, and a
+// program release.
 func realData(t *testing.T, sched string) (data, models, programs string) {
+	t.Helper()
+	return realDataOf(t, sched, `  alpha:
+    kind: command
+    cmd: "engine --port ${PORT}"
+    needs_mib: 3000
+  beta:
+    kind: command
+    cmd: "engine --port ${PORT} --other"
+    needs_mib: 5000
+`)
+}
+
+// realModelData is realData with the profiles on the two model files.
+func realModelData(t *testing.T, sched string) (data, models, programs string) {
+	t.Helper()
+	return realDataOf(t, sched, `  alpha:
+    model: alpha.gguf
+    ctx: 4096
+    needs_mib: 3000
+  beta:
+    model: beta.gguf
+    ctx: 8192
+`)
+}
+
+func realDataOf(t *testing.T, sched, profiles string) (data, models, programs string) {
 	t.Helper()
 	dir := t.TempDir()
 	models = filepath.Join(dir, "models")
@@ -314,14 +341,7 @@ defaults: {membership: agents, ttl: 0s, fit_params_bin: "`+fit+`"}
 tiers:
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 300, shared_memory: true}
 profiles:
-  alpha:
-    model: alpha.gguf
-    ctx: 4096
-    needs_mib: 3000
-  beta:
-    model: beta.gguf
-    ctx: 8192
-`), 0o644)
+`+profiles), 0o644)
 	data = filepath.Join(dir, "data")
 	if out, err := exec.Command(sched, "import-config", "--data-dir", data, "--models-dir", models, cfg).CombinedOutput(); err != nil {
 		t.Fatalf("import-config: %v\n%s", err, out)
@@ -333,7 +353,7 @@ profiles:
 // acknowledged write and never a half one.
 func TestCrashOnTheRealScheduler(t *testing.T) {
 	sched, _ := built(t)
-	data, models, programs := realData(t, sched)
+	data, models, programs := realModelData(t, sched) // the tool's own writes are profiles on the data's model file
 	before := hashDir(t, data)
 	work := filepath.Join(t.TempDir(), "work")
 	o := crashOpts{data: data, models: models, programs: programs, work: work, cycles: 12, kills: 3, seed: 5, slots: 9, change: true, verify: "write",
@@ -355,11 +375,29 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 }
 
 // The real scheduler as OLD and NEW, with a fake fleet: the same build gives
-// the same plans, both ways, and the memory rows of the fake nodes are in
-// the dump.
+// the same plans, both ways, and the dump has them.
 func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
+	d := checkPlansOnTheRealScheduler(t, realData)
+	if d["alpha"]["plan.action"] == "" || d["beta"]["plan.action"] == "" {
+		t.Fatalf("no plans in the dump: %v", d)
+	}
+}
+
+// The same with profiles on model files, whose plans have a projection.
+func TestPlansOnTheRealScheduler_ModelFiles(t *testing.T) {
+	d := checkPlansOnTheRealScheduler(t, realModelData)
+	// no projection has run (a plan never runs one, and the test release has
+	// no host program): the dump names the projection's state and why
+	if d["alpha"]["plan.action"] == "" || d["alpha"]["plan.memory.projection.state"] == "" || d["alpha"]["plan.memory.projection.reason"] == "" {
+		t.Fatalf("alpha's dump has no projection state: %v", d["alpha"])
+	}
+}
+
+// checkPlansOnTheRealScheduler returns the first run's dump.
+func checkPlansOnTheRealScheduler(t *testing.T, dataOf func(*testing.T, string) (string, string, string)) dump {
+	t.Helper()
 	sched, agents := built(t)
-	data, models, programs := realData(t, sched)
+	data, models, programs := dataOf(t, sched)
 	nodes := filepath.Join(t.TempDir(), "nodes.json")
 	os.WriteFile(nodes, []byte(`{"nodes":[
 	 {"id":"02:00:00:00:00:01","name":"node-a","mem_total_mib":16000,"mem_available_mib":14000},
@@ -395,11 +433,7 @@ func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
 	var d dump
 	b, _ := os.ReadFile(filepath.Join(work, "old-1.json"))
 	json.Unmarshal(b, &d)
-	// no projection has run (a plan never runs one, and the test release has
-	// no host program): the dump names the projection's state and why
-	if d["alpha"]["plan.action"] == "" || d["alpha"]["plan.memory.projection.state"] == "" || d["alpha"]["plan.memory.projection.reason"] == "" {
-		t.Fatalf("alpha's dump has no projection state: %v", d["alpha"])
-	}
+	return d
 }
 
 // A database written by a running scheduler is copied whole: the rows still

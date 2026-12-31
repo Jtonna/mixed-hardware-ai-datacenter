@@ -287,7 +287,7 @@ function deleteButton(m, disk, onDeleted) {
 function needsLine(m, st, f) {
   const r = prodNeeds(m);
   if (r) {
-    return h('div', { 'data-needs': '' }, h('span.mut', 'Runs on: '), runsOnRange(m, st, r) || runsOnCell(m, st),
+    return h('div', { 'data-needs': '' }, h('span.mut', 'Runs on: '), (f.on ? null : runsOnRange(m, st, r)) || runsOnCell(m, st),
       h('span.mut', ' · needs '), h('span', { title: needEnds(r) }, needRange(r)));
   }
   const tail = [f.sub, noProd(m) ? 'smallest test configuration' : ''].filter(Boolean).join(' · ');

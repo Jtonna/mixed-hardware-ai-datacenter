@@ -221,9 +221,17 @@ func (s *Server) scriptsNamingFile(file string) []string {
 	return out
 }
 
-// scriptFileCache is what the kind: script profiles write, by file, as
-// scriptFiles last read it.
+// scriptFileCache is what the kind: script profiles write: their texts, the
+// paths among them (scriptNamed), and the files by profile as scriptFiles
+// last read them.
 type scriptFileCache struct {
+	textsCfg *config.Config
+	texts    map[string][]scriptText // profile -> its texts, under textsCfg
+
+	named     []string
+	namedRoot string // the models folder then
+	namedAt   time.Time
+
 	cfg     *config.Config
 	files   string // the folder's listing then
 	at      time.Time
@@ -235,12 +243,83 @@ type scriptFileCache struct {
 // reading it is a parse of every script and a stat per path written there.
 const scriptFilesEvery = time.Minute
 
+// textsOf is scriptTexts of every kind: script profile of cfg, by profile;
+// each script is parsed once per configuration.
+func (sc *scriptFileCache) textsOf(cfg *config.Config) map[string][]scriptText {
+	if sc.textsCfg != cfg {
+		sc.textsCfg, sc.texts, sc.namedAt = cfg, map[string][]scriptText{}, time.Time{}
+		for id, p := range cfg.Profiles {
+			if p != nil && p.Kind == core.KindScript {
+				sc.texts[id] = scriptTexts(p)
+			}
+		}
+	}
+	return sc.texts
+}
+
+// scriptPlanned is, by profile, the files the plans of its instances and
+// its queued request name. status is the status document.
+func (s *Server) scriptPlanned(ctx context.Context, status map[string]any) map[string][]string {
+	planned := map[string][]string{}
+	for _, i := range jlist(status["instances"]) {
+		im := jmap(i)
+		id := jstr(im["profile"])
+		if jstr(im["scope"]) != "" {
+			id = jstr(im["production"])
+		}
+		planned[id] = append(planned[id], jstrs(jmap(im["script"])["files"])...)
+	}
+	if queued, err := s.sched.QueuedFiles(ctx); err == nil {
+		for id, fs := range queued {
+			planned[id] = append(planned[id], fs...)
+		}
+	}
+	return planned
+}
+
+// scriptNamed is the files of the models folder, in whatever folder of it,
+// that a kind: script profile of cfg names by their path: a text that as a
+// whole is one, or a file of planned. A path the path rule refuses (one that
+// is absolute or has a ".." or a dot-folder) is never looked at. The texts
+// are looked up again after scriptFilesEvery. Call it under the catalog's
+// buildMu.
+func (s *Server) scriptNamed(cfg *config.Config, planned map[string][]string) []string {
+	u := modelFileUse{root: s.modelDir().Root, stat: os.Stat}
+	sc := &s.catalog.scripts
+	texts := sc.textsOf(cfg)
+	if now := s.catalog.now(); sc.namedAt.IsZero() || sc.namedRoot != u.root || now.Sub(sc.namedAt) >= scriptFilesEvery {
+		seen := map[string]bool{}
+		sc.named, sc.namedRoot, sc.namedAt = nil, u.root, now
+		for _, l := range texts {
+			for _, t := range l {
+				rel := strings.TrimPrefix(strings.TrimSpace(t.text), "./")
+				if !seen[rel] && u.at(rel) != nil {
+					sc.named = append(sc.named, rel)
+				}
+				seen[rel] = true
+			}
+		}
+	}
+	out := append([]string(nil), sc.named...)
+	for id, files := range planned {
+		if _, ok := texts[id]; !ok {
+			continue
+		}
+		for _, f := range files {
+			if rel := strings.TrimPrefix(f, "./"); u.at(rel) != nil {
+				out = append(out, rel)
+			}
+		}
+	}
+	return out
+}
+
 // scriptFiles is, for each kind: script profile of cfg, the files among files
 // it uses, the largest first: those it names (scriptNames and namedIn) and
-// those an instance's or a queued request's plan names, so a file's row on
-// the Models page lists the script profiles a delete of the file looks at.
-// status is the status document. Call it under the catalog's buildMu.
-func (s *Server) scriptFiles(ctx context.Context, cfg *config.Config, files []ModelFile, status map[string]any) map[string][]string {
+// those of planned (scriptPlanned), so a file's row on the Models page lists
+// the script profiles a delete of the file looks at. Call it under the
+// catalog's buildMu.
+func (s *Server) scriptFiles(cfg *config.Config, files []ModelFile, planned map[string][]string) map[string][]string {
 	type statted struct {
 		fi  os.FileInfo
 		err error
@@ -279,33 +358,15 @@ func (s *Server) scriptFiles(ctx context.Context, cfg *config.Config, files []Mo
 			return l
 		}
 		written := map[string]map[string]bool{}
-		for id, p := range cfg.Profiles {
-			if p == nil || p.Kind != core.KindScript {
-				continue
-			}
+		for id, texts := range sc.textsOf(cfg) {
 			written[id] = map[string]bool{}
-			for _, t := range scriptTexts(p) {
+			for _, t := range texts {
 				for _, f := range filesOf(t.text) {
 					written[id][f] = true
 				}
 			}
 		}
-		*sc = scriptFileCache{cfg: cfg, files: listing, at: now, written: written}
-	}
-
-	planned := map[string][]string{} // profile -> files its plans name
-	for _, i := range jlist(status["instances"]) {
-		im := jmap(i)
-		id := jstr(im["profile"])
-		if jstr(im["scope"]) != "" {
-			id = jstr(im["production"])
-		}
-		planned[id] = append(planned[id], jstrs(jmap(im["script"])["files"])...)
-	}
-	if queued, err := s.sched.QueuedFiles(ctx); err == nil {
-		for id, fs := range queued {
-			planned[id] = append(planned[id], fs...)
-		}
+		sc.cfg, sc.files, sc.at, sc.written = cfg, listing, now, written
 	}
 
 	out := map[string][]string{}

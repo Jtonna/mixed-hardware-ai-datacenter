@@ -26,14 +26,14 @@ func TestApplyFailureTakesTheFatalPath(t *testing.T) {
 	e.svc.o.Apply = func(c *config.Config) { applied++ }
 	h, _ := supervise.PanicAtForTest(supervise.PointName("config.apply", e.svc), 1)
 	defer supervise.SetHookForTest(h)()
-	_, err := e.svc.CreateProfile(context.Background(), ui("x"), "a", llama("a.gguf", 1024))
+	_, err := e.svc.CreateProfile(context.Background(), ui("x"), "a", cmdSpec(1024))
 	if !errors.Is(err, ErrApplyFailed) {
 		t.Fatalf("err %v, want ErrApplyFailed", err)
 	}
 	if len(fatals) != 1 || e.svc.Revision() != 1 || applied != 0 {
 		t.Fatalf("fatals %v, revision %d, applied %d", fatals, e.svc.Revision(), applied)
 	}
-	if _, err := e.svc.CreateProfile(context.Background(), ui("x"), "b", llama("b.gguf", 1024)); err != nil || applied != 1 {
+	if _, err := e.svc.CreateProfile(context.Background(), ui("x"), "b", cmdSpec(1024)); err != nil || applied != 1 {
 		t.Fatalf("the next change: %v, applied %d", err, applied)
 	}
 }
@@ -51,7 +51,7 @@ func TestCommitPanicInsideTheLockIsFatal(t *testing.T) {
 	h, fired := supervise.PanicAtForTest(supervise.PointName("config.commit", e.svc), 1)
 	restore := supervise.SetHookForTest(h)
 	supervise.Guard("test.request", func() {
-		e.svc.CreateProfile(context.Background(), ui("x"), "a", llama("a.gguf", 1024))
+		e.svc.CreateProfile(context.Background(), ui("x"), "a", cmdSpec(1024))
 	}, nil)
 	restore()
 	if fired() != 1 || fatals != 1 {

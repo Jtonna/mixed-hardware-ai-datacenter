@@ -35,7 +35,7 @@ func TestPlanRowFigureNames(t *testing.T) {
 // L left", from the server's figures.
 func TestUIPlanFiguresLine(t *testing.T) {
 	e, _, _ := cfgEnv(t)
-	if st, m := e.cdo("POST", "/api/config/profiles", `{"id":"p1","model":"p1.gguf","ctx":2048,"needs_mib":100}`, nil); st >= 300 {
+	if st, m := e.cdo("POST", "/api/config/profiles", cmdProfile("p1", 100), nil); st >= 300 {
 		t.Fatalf("%d %v", st, m)
 	}
 	row := map[string]any{"id": "02:00:00:00:00:a1", "node": "console-a", "shared": true, "total_mib": 16000.0, "weights_mib": 5000.0, "context_mib": 1000.0,

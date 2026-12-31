@@ -10,8 +10,8 @@ import (
 
 const benchProfiles = `profiles:
   tiny:
-    model: tiny.gguf
-    ctx: 2048
+    kind: command
+    cmd: run ${PORT}
     needs_mib: 1000
 `
 

@@ -58,7 +58,7 @@ function fitViz(m, st) {
       : `It needs ${gb(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gb(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
-      : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, not loaded yet`));
+      : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));
   return viz('Memory it needs', f.need_mib ? [h('b.fig', gb(f.need_mib)), ' against what the empty cluster gives'] : 'Against what the empty cluster gives',
     [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => gb(b), alt,
       needTip: f.need_mib ? tipText(`Needs ${gb(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
@@ -381,7 +381,7 @@ export function mountDetail(el, key) {
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },
           stat('Needs', f.need ? gbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
-          stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
+          f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
             f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : DASH,
             f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : null, { title: f.title }),
           cur.size_bytes ? stat('File size', bytes(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), bytes(cur.size_bytes).split(' ')[1]) : null,

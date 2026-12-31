@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 )
 
 // ErrUpdateNotRepeated is returned by SelfUpdater.Update for a release and

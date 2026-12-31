@@ -25,14 +25,12 @@ func parseErr(yaml string, exists func(string) bool) error {
 }
 
 func TestValidateRejects(t *testing.T) {
-	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
-	tests := []struct {
-		name string
-		yaml string
-		want []string // every substring must appear in the error
-	}{
+	command := func(id string) string {
+		return "  " + id + ":\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 1\n"
+	}
+	checkRejects(t, []rejectCase{
 		{"unknown top-level field", baseHeader + "bogus: 1\nprofiles: {}\n", []string{"bogus"}},
-		{"unknown profile field", prof(llama + "    ctxx: 1\n"), []string{"ctxx"}},
+		{"unknown profile field", prof(command("p") + "    ctxx: 1\n"), []string{"ctxx"}},
 		{"forced_node_grace zero", baseHeader + "defaults: {forced_node_grace: 0}\nprofiles: {}\n", []string{"forced_node_grace", "positive"}},
 		{"forced_node_grace negative", baseHeader + "defaults: {forced_node_grace: -5s}\nprofiles: {}\n", []string{"forced_node_grace", "positive"}},
 		{"split_skew_margin above 1", baseHeader + "defaults: {split_skew_margin: 1.5}\nprofiles: {}\n", []string{"split_skew_margin", "between 0 and 1"}},
@@ -47,45 +45,24 @@ func TestValidateRejects(t *testing.T) {
 		{"history_memory_events zero", baseHeader + "history_memory_events: 0\nprofiles: {}\n", []string{"history_memory_events", "at least 1"}},
 		{"history_memory_events too large", baseHeader + "history_memory_events: 1000000\nprofiles: {}\n", []string{"history_memory_events", "at most"}},
 		{"unknown defaults field", baseHeader + "defaults: {ttll: 5s}\n", []string{"ttll"}},
-		{"duplicate profile name", prof(llama + "  p:\n    model: m.gguf\n    ctx: 1\n"), []string{"p"}},
-		{"alias equals other profile", prof(llama + "  q:\n    model: m.gguf\n    ctx: 1\n    aliases: [p]\n"),
+		{"duplicate profile name", prof(command("p") + command("p")), []string{"p"}},
+		{"alias equals other profile", prof(command("p") + command("q") + "    aliases: [p]\n"),
 			[]string{`profile "q"`, "aliases", `"p"`, "profile name"}},
-		{"alias equals own name", prof(llama + "    aliases: [p]\n"),
+		{"alias equals own name", prof(command("p") + "    aliases: [p]\n"),
 			[]string{`profile "p"`, "aliases", `"p"`}},
-		{"alias used twice across profiles", prof("  p:\n    model: m.gguf\n    ctx: 1\n    aliases: [x]\n  q:\n    model: m.gguf\n    ctx: 1\n    aliases: [x]\n"),
+		{"alias used twice across profiles", prof(command("p") + "    aliases: [x]\n" + command("q") + "    aliases: [x]\n"),
 			[]string{"aliases", `"x"`, "already used"}},
-		{"alias repeated in one list", prof(llama + "    aliases: [x, x]\n"),
+		{"alias repeated in one list", prof(command("p") + "    aliases: [x, x]\n"),
 			[]string{`profile "p"`, "aliases", `"x"`}},
-		{"force_nodes with allow_tiers", prof(llama + "    force_nodes: [a]\n    allow_tiers: [1]\n"),
-			[]string{`profile "p"`, "force_nodes", "allow_tiers"}},
-		{"tensor_split without force_nodes", prof(llama + "    tensor_split: [1, 2]\n"),
-			[]string{`profile "p"`, "tensor_split", "force_nodes"}},
-		{"tensor_split length differs", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1]\n"),
-			[]string{`profile "p"`, "tensor_split", "length"}},
-		{"tensor_split non-positive", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1, 0]\n"),
-			[]string{`profile "p"`, "tensor_split"}},
-		{"q8 kv without flash_attn", prof(llama + "    kv_quant: q8_0\n"),
-			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
-		{"q4 kv with flash_attn false", prof(llama + "    kv_quant: q4_0\n    flash_attn: false\n"),
-			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
-		{"kv_quant unknown", prof(llama + "    kv_quant: q5_0\n    flash_attn: true\n"),
-			[]string{`profile "p"`, "kv_quant", "q5_0"}},
-		{"ctx missing", prof("  p:\n    model: m.gguf\n"), []string{`profile "p"`, "ctx"}},
-		{"ctx zero", prof("  p:\n    model: m.gguf\n    ctx: 0\n"), []string{`profile "p"`, "ctx", "positive"}},
-		{"parallel zero", prof(llama + "    parallel: 0\n"), []string{`profile "p"`, "parallel", "positive"}},
-		{"parallel negative", prof(llama + "    parallel: -2\n"), []string{`profile "p"`, "parallel"}},
-		{"model missing", prof("  p:\n    ctx: 1\n"), []string{`profile "p"`, "model"}},
-		{"needs_mib negative", prof(llama + "    needs_mib: -1\n"), []string{`profile "p"`, "needs_mib"}},
-		{"allow_tiers below 1", prof(llama + "    allow_tiers: [0]\n"), []string{`profile "p"`, "allow_tiers"}},
+		{"needs_mib negative", prof("  p:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: -1\n"), []string{`profile "p"`, "needs_mib"}},
 		{"unknown kind", prof("  p:\n    kind: weird\n"), []string{`profile "p"`, "kind", "weird"}},
-		{"negative ttl", prof(llama + "    ttl: -5s\n"), []string{`profile "p"`, "ttl"}},
+		{"negative ttl", prof(command("p") + "    ttl: -5s\n"), []string{`profile "p"`, "ttl"}},
 		{"command without cmd", prof("  c:\n    kind: command\n    needs_mib: 10\n"),
 			[]string{`profile "c"`, "cmd"}},
 		{"command without needs_mib", prof("  c:\n    kind: command\n    cmd: x ${PORT}\n"),
 			[]string{`profile "c"`, "needs_mib"}},
 		{"command cmd lacks PORT", prof("  c:\n    kind: command\n    cmd: x\n    needs_mib: 1\n"),
 			[]string{`profile "c"`, "cmd", "${PORT}"}},
-		{"llama with cmd", prof(llama + "    cmd: x\n"), []string{`profile "p"`, "cmd", "kind: command"}},
 		{"tier priority zero", "tiers:\n  - match: { local: true }\n    priority: 0\n", []string{"tiers[0]", "priority"}},
 		{"tier empty match", "tiers:\n  - match: {}\n    priority: 1\n", []string{"tiers[0]", "match"}},
 		{"tier bad glob", "tiers:\n  - match: { hostname: \"[\" }\n    priority: 1\n", []string{"tiers[0]", "hostname"}},
@@ -110,7 +87,45 @@ func TestValidateRejects(t *testing.T) {
 		{"device_overhead_mib negative", baseHeader + "defaults: {device_overhead_mib: -1}\n", []string{"defaults", "device_overhead_mib", "negative"}},
 		{"cache_ram_mib negative", baseHeader + "defaults: {cache_ram_mib: -1}\n", []string{"defaults", "cache_ram_mib", "negative"}},
 		{"bare nonzero duration", baseHeader + "defaults: {ttl: 300}\n", []string{"line 6", "invalid duration"}},
-	}
+	})
+}
+
+// The rules of the fields that only a profile on a model file has.
+func TestValidateRejects_ModelProfiles(t *testing.T) {
+	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
+	checkRejects(t, []rejectCase{
+		{"force_nodes with allow_tiers", prof(llama + "    force_nodes: [a]\n    allow_tiers: [1]\n"),
+			[]string{`profile "p"`, "force_nodes", "allow_tiers"}},
+		{"tensor_split without force_nodes", prof(llama + "    tensor_split: [1, 2]\n"),
+			[]string{`profile "p"`, "tensor_split", "force_nodes"}},
+		{"tensor_split length differs", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1]\n"),
+			[]string{`profile "p"`, "tensor_split", "length"}},
+		{"tensor_split non-positive", prof(llama + "    force_nodes: [a, b]\n    tensor_split: [1, 0]\n"),
+			[]string{`profile "p"`, "tensor_split"}},
+		{"q8 kv without flash_attn", prof(llama + "    kv_quant: q8_0\n"),
+			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
+		{"q4 kv with flash_attn false", prof(llama + "    kv_quant: q4_0\n    flash_attn: false\n"),
+			[]string{`profile "p"`, "kv_quant", "flash_attn"}},
+		{"kv_quant unknown", prof(llama + "    kv_quant: q5_0\n    flash_attn: true\n"),
+			[]string{`profile "p"`, "kv_quant", "q5_0"}},
+		{"ctx missing", prof("  p:\n    model: m.gguf\n"), []string{`profile "p"`, "ctx"}},
+		{"ctx zero", prof("  p:\n    model: m.gguf\n    ctx: 0\n"), []string{`profile "p"`, "ctx", "positive"}},
+		{"parallel zero", prof(llama + "    parallel: 0\n"), []string{`profile "p"`, "parallel", "positive"}},
+		{"parallel negative", prof(llama + "    parallel: -2\n"), []string{`profile "p"`, "parallel"}},
+		{"model missing", prof("  p:\n    ctx: 1\n"), []string{`profile "p"`, "model"}},
+		{"allow_tiers below 1", prof(llama + "    allow_tiers: [0]\n"), []string{`profile "p"`, "allow_tiers"}},
+		{"llama with cmd", prof(llama + "    cmd: x\n"), []string{`profile "p"`, "cmd", "kind: command"}},
+	})
+}
+
+type rejectCase struct {
+	name string
+	yaml string
+	want []string // every substring must appear in the error
+}
+
+func checkRejects(t *testing.T, tests []rejectCase) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := parseErr(tt.yaml, nil)
@@ -153,8 +168,11 @@ func TestValidateMissingModelFile(t *testing.T) {
 	if strings.Contains(err.Error(), `profile "ok"`) {
 		t.Errorf("existing model flagged: %v", err)
 	}
-	// Command profiles have no model file and must not be checked.
-	y = prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 5\n")
+}
+
+// Command profiles have no model file and must not be checked.
+func TestValidateCommandHasNoFileCheck(t *testing.T) {
+	y := prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 5\n")
 	if err := parseErr(y, func(p string) bool { t.Errorf("unexpected check of %q", p); return false }); err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +225,26 @@ func TestValidateAcceptsValid(t *testing.T) {
 	}
 }
 
+// The same without a model file.
+func TestValidateAcceptsValidCommands(t *testing.T) {
+	y := prof(`  p:
+    kind: command
+    cmd: run ${PORT}
+    needs_mib: 1
+    aliases: [old]
+  q:
+    kind: command
+    cmd: run ${PORT}
+    needs_mib: 1
+    aliases: [old2]
+`) + "node_overrides:\n  n: { rpc: \"192.0.2.3:50052\" }\n"
+	if err := parseErr(y, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateReportsAllErrors(t *testing.T) {
-	y := prof("  a:\n    ctx: 1\n  b:\n    model: m.gguf\n")
+	y := prof("  a:\n    kind: command\n    needs_mib: 1\n  b:\n    kind: command\n    cmd: run ${PORT}\n")
 	err := parseErr(y, nil)
 	if err == nil || !strings.Contains(err.Error(), `profile "a"`) || !strings.Contains(err.Error(), `profile "b"`) {
 		t.Fatalf("want both profiles reported, got %v", err)
@@ -223,7 +259,7 @@ func TestValidateAcceptsZeroTTLAndStallTimeout(t *testing.T) {
 }
 
 func TestLoadStallTimeoutConfig(t *testing.T) {
-	c := mustParse(t, "defaults: {load_stall_timeout: 45s}\nprofiles:\n  a: {model: m.gguf, ctx: 4096, load_stall_timeout: 0}\n  b: {model: m.gguf, ctx: 4096, load_stall_timeout: 9s}\n  c: {model: m.gguf, ctx: 4096}\n")
+	c := mustParse(t, "defaults: {load_stall_timeout: 45s}\nprofiles:\n  a: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1, load_stall_timeout: 0}\n  b: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1, load_stall_timeout: 9s}\n  c: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1}\n")
 	if c.Defaults.LoadStallTimeout != 45*time.Second {
 		t.Fatalf("default = %v", c.Defaults.LoadStallTimeout)
 	}
@@ -240,7 +276,7 @@ func TestLoadStallTimeoutConfig(t *testing.T) {
 	}
 	for _, y := range []string{
 		baseHeader + "defaults: {load_stall_timeout: -1s}\nprofiles: {}\n",
-		baseHeader + "profiles:\n  a: {model: m.gguf, ctx: 4096, load_stall_timeout: -1s}\n",
+		baseHeader + "profiles:\n  a: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1, load_stall_timeout: -1s}\n",
 	} {
 		if err := parseErr(y, nil); err == nil || !strings.Contains(err.Error(), "load_stall_timeout") {
 			t.Errorf("want a load_stall_timeout error, got %v", err)
@@ -249,7 +285,6 @@ func TestLoadStallTimeoutConfig(t *testing.T) {
 }
 
 func TestValidateExcludeNodes(t *testing.T) {
-	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
 	tests := []struct {
 		name string
 		yaml string
@@ -272,8 +307,12 @@ func TestValidateExcludeNodes(t *testing.T) {
 			}
 		})
 	}
-	// A forced profile that names an excluded node is valid (0.1.7): it is kept
-	// and named by ExclusionBlocks, with the forced name and the entry.
+}
+
+// A forced profile that names an excluded node is valid (0.1.7): it is kept
+// and named by ExclusionBlocks, with the forced name and the entry.
+func TestValidateExcludeNodes_ForcedProfile(t *testing.T) {
+	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
 	for _, c := range []struct{ yaml, node, entry string }{
 		{prof(llama+"    force_nodes: [\"02:00:00:00:00:AB\"]\n") + "exclude_nodes: [\"02:00:00:00:00:ab\"]\n", "02:00:00:00:00:AB", "02:00:00:00:00:ab"},
 		{prof(llama+"    force_nodes: [laptop-1, ps5-test1]\n") + "exclude_nodes: [\"PS5-TEST*\"]\n", "ps5-test1", "PS5-TEST*"},

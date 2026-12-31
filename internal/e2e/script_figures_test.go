@@ -155,7 +155,7 @@ func startFiguresCluster(t *testing.T) *figuresCluster {
 	on := func(ctx string) map[string]string {
 		return map[string]string{"node": "ps5-a", "device_mib": "1", "ctx": ctx}
 	}
-	ps := "  ref:\n    model: m.gguf\n    ctx: 4096\n" + // writes the model file
+	ps := "  # file: m.gguf\n" + // startCluster writes the model file
 		profile("one", profiles.Single, on("4096")) + profile("two", profiles.Single, on("2048")) +
 		profile("three", profiles.Single, on("1024")) + profile("four", profiles.Single, on("512")) +
 		profile("grp", profiles.GroupSplit, map[string]string{"host_from_group": "true", "group_platform": scriptPlatform, "workers": "1",

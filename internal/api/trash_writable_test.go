@@ -10,9 +10,12 @@ import (
 // writing (modelfiles.Writable: the mount's ro/rw, else access(W_OK)), in the
 // catalog's disk block and in GET /api/models/trash, so the page can say
 // "read-only" before an owner tries. Absent when it cannot be told.
-func TestModelsWritableFlag(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
+func TestModelsWritableFlag(t *testing.T) { checkModelsWritableFlag(t, trashFiles) }
+
+func TestModelsWritableFlag_ModelProfiles(t *testing.T) { checkModelsWritableFlag(t, trashProfiles) }
+
+func checkModelsWritableFlag(t *testing.T, start func(*testing.T) *trashEnv) {
+	te := start(t)
 	read := func() (disk, trash map[string]any) {
 		t.Helper()
 		_, m := te.cdo("GET", "/api/models", "", nil)
@@ -44,9 +47,16 @@ func TestModelsWritableFlag(t *testing.T) {
 // Without the test hook the server asks modelfiles.Writable: the field is
 // what it answers on this machine (on Windows: absent), and it writes nothing.
 func TestModelsWritableFlagOnThisMachine(t *testing.T) {
-	te := newTrashEnv(t)
+	checkModelsWritableFlagOnThisMachine(t, trashFiles)
+}
+
+func TestModelsWritableFlagOnThisMachine_ModelProfiles(t *testing.T) {
+	checkModelsWritableFlagOnThisMachine(t, trashProfiles)
+}
+
+func checkModelsWritableFlagOnThisMachine(t *testing.T, start func(*testing.T) *trashEnv) {
+	te := start(t)
 	te.api.opts.modelsWritable = nil
-	te.setup()
 	want, ok := modelfiles.Writable(te.dir)
 	_, m := te.cdo("GET", "/api/models", "", nil)
 	got, has := m["disk"].(map[string]any)["models_writable"]

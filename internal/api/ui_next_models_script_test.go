@@ -57,6 +57,58 @@ func TestUINextModelsScriptProfiles(t *testing.T) {
 	}})
 }
 
+// A loaded script profile: its file says what it needs, as before the load,
+// and the machines it runs on, in the list, the panel and its own page; so
+// does its second file, whose need counts elsewhere. A run-scoped load of it is
+// not production's.
+func TestUINextLoadedScriptProfile(t *testing.T) {
+	now := time.Now()
+	entry := func(file string, size int, id string, fit map[string]any, inst ...any) map[string]any {
+		state := "not_loaded"
+		if len(inst) > 0 && inst[0].(map[string]any)["scope"] == nil {
+			state = "ready"
+		}
+		return map[string]any{"key": file, "kind": "llama", "exists": true, "file": file, "name": file, "short_name": file, "size_bytes": size, "state": state,
+			"profile_count": 1, "instances": inst, "fit": fit, "profiles": []any{map[string]any{"id": id, "stage": "production", "parallel": 1, "needs_mib": 5120,
+				"needs_basis": "the script's plan", "needs_measured": true, "placement": "automatic", "plan": map[string]any{"action": "serve", "would_start": true, "nodes": []any{}, "reason": ""}}}}
+	}
+	fit := func() map[string]any {
+		return map[string]any{"need_mib": 5120, "basis": "configured", "min_nodes": 1, "budgets_mib": []any{8000, 16000}, "cluster_budget_mib": 16000}
+	}
+	run := map[string]any{"profile": "s-two", "state": "ready", "nodes": []any{"node-1", "node-2"}}
+	models := []any{
+		entry("m-a", 9000000000, "s-two", fit(), run),
+		entry("m-b", 1000000000, "s-two", map[string]any{}, run),
+		entry("m-c", 2000000000, "s-idle", fit()),
+		entry("m-d", 2000000000, "s-test", fit(), map[string]any{"profile": "s-test@e2", "scope": "e2", "production": "s-test", "state": "ready", "nodes": []any{"node-1"}}),
+	}
+	fetch := ovFetch(now, ovRequests(now), true)
+	fetch["/api/models"] = map[string]any{"version": 1, "models": models, "disk": map[string]any{"trash_count": 0, "models_writable": true}}
+	for _, m := range models {
+		fetch["/api/models/"+m.(map[string]any)["key"].(string)] = m
+	}
+	kind := map[string]any{"kind": "script", "script": "x"}
+	fetch["/api/config"] = map[string]any{"revision": 3, "profiles": map[string]any{"s-two": kind, "s-idle": kind, "s-test": kind}}
+	st := ovStatus(now)
+	needs := func(file string) string { return "div.mr[data-model=" + file + "] span.mdl-needs" }
+	panel := func(file string, page string, not ...string) map[string]any {
+		return map[string]any{"name": "models: the panel of " + file, "route": "#/models?model=" + file, "status": st, "width": 1536,
+			"page": []string{page, "5,120 MiB"}, "notOnPage": append(not, "Not known yet")}
+	}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "models: the needs of loaded script profiles", "route": "#/models", "status": st, "width": 1536,
+			"text": map[string]any{needs("m-a"): "~5.0 GB", needs("m-b"): "–", needs("m-c"): "~5.0 GB", needs("m-d"): "~5.0 GB"}},
+		panel("m-a", "Runs on: node-1, node-2 · needs ~5.0 GB"),
+		panel("m-b", "Runs on: node-1, node-2", "Runs on: node-1, node-2 · needs"),
+		panel("m-c", "Runs on: 1 zone · needs ~5.0 GB"),
+		panel("m-d", "Runs on: 1 zone · needs ~5.0 GB"),
+		map[string]any{"name": "models: the page of a loaded script profile's file", "route": "#/models/m-a", "status": st, "width": 1536,
+			"expect": []string{"node-1, node-2 loaded now", "Ready on 2 zones", ", loaded now"}, "absent": []string{"Not known yet", "not loaded yet"}},
+		map[string]any{"name": "models: the page of one that is not loaded", "route": "#/models/m-c", "status": st, "width": 1536,
+			"expect": []string{"Should need", "not loaded yet"}, "absent": []string{"node-1, node-2"}},
+	}})
+}
+
 // A script profile of several files is in the entry of each. It is named after
 // the largest, wherever that one is in the list (after the first by name when
 // they are equally large), and its need counts for that file only.

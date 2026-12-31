@@ -184,7 +184,7 @@ func TestModelCatalogWarmCallReadsNothing(t *testing.T) {
 	}
 
 	// a load finishes: the catalog follows, without asking the history store again
-	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "alpha", ModelFile: "a.gguf", Nodes: []string{"host-1"},
+	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "m-a", ModelFile: "a.gguf", Nodes: []string{"host-1"},
 		Data: map[string]any{"outcome": "ready", "load_s": 12.5, "avg_mb_s": 90.0}})
 	eventually(t, "the new load in the catalog", func() bool {
 		for _, m := range get()["models"].([]any) {
@@ -261,7 +261,7 @@ func TestWSModelsTopic(t *testing.T) {
 	if err := json.Unmarshal(w.until(t, "models", 3*time.Second).Data, &full); err != nil || len(full.Models) != 3 || full.Version < 1 || full.Dir != "/models" {
 		t.Fatalf("the snapshot: %v %+v", err, full)
 	}
-	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "beta", ModelFile: "b.gguf", Nodes: []string{"host-1"},
+	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "beta:64k", Nodes: []string{"host-1"},
 		Data: map[string]any{"outcome": "failed", "load_s": 3.0, "reason": "x"}})
 	var d struct {
 		Version, Base int64
@@ -272,7 +272,7 @@ func TestWSModelsTopic(t *testing.T) {
 	if err := json.Unmarshal(w.until(t, "models", 3*time.Second).Data, &d); err != nil {
 		t.Fatal(err)
 	}
-	if d.Base != full.Version || d.Version != full.Version+1 || len(d.Changed) != 1 || d.Changed[0]["key"] != "b.gguf" || len(d.Removed) != 0 || len(d.Order) != 3 {
+	if d.Base != full.Version || d.Version != full.Version+1 || len(d.Changed) != 1 || d.Changed[0]["key"] != "command:beta:64k" || len(d.Removed) != 0 || len(d.Order) != 3 {
 		t.Fatalf("the change message: %+v", d)
 	}
 }
@@ -361,7 +361,7 @@ func TestAgentKeysAttributeActionsInTheAudit(t *testing.T) {
 	}
 
 	// REST with the key, both headers: the change is the agent's
-	profile := func(n string) string { return `{"id":"` + n + `","model":"` + n + `.gguf","ctx":2048,"needs_mib":100}` }
+	profile := func(n string) string { return cmdProfile(n, 100) }
 	if st, m := e.cdo("POST", "/api/config/profiles", profile("r1"), map[string]string{"Authorization": "Bearer " + key, "X-Actor": "someone-else"}); st != 201 {
 		t.Fatalf("REST with Bearer: %d %v", st, m)
 	}
@@ -369,14 +369,14 @@ func TestAgentKeysAttributeActionsInTheAudit(t *testing.T) {
 		t.Fatalf("REST with X-Agent-Key: %d %v", st, m)
 	}
 	// MCP with the key
-	if code, out := mcpCall(mcp, "create_profile", `{"profile":{"id":"m1","model":"m1.gguf","ctx":2048,"needs_mib":100}}`, map[string]string{"Authorization": "Bearer " + key}); code != 200 || strings.Contains(out, `"isError":true`) {
+	if code, out := mcpCall(mcp, "create_profile", `{"profile":`+cmdProfile("m1", 100)+`}`, map[string]string{"Authorization": "Bearer " + key}); code != 200 || strings.Contains(out, `"isError":true`) {
 		t.Fatalf("MCP with the key: %d %s", code, out)
 	}
 	// no key: exactly as before
 	if st, m := e.cdo("POST", "/api/config/profiles", profile("n1"), map[string]string{"X-Actor": "curl"}); st != 201 {
 		t.Fatalf("REST without a key: %d %v", st, m)
 	}
-	if code, out := mcpCall(mcp, "create_profile", `{"profile":{"id":"n2","model":"n2.gguf","ctx":2048,"needs_mib":100}}`, nil); code != 200 || strings.Contains(out, `"isError":true`) {
+	if code, out := mcpCall(mcp, "create_profile", `{"profile":`+cmdProfile("n2", 100)+`}`, nil); code != 200 || strings.Contains(out, `"isError":true`) {
 		t.Fatalf("MCP without a key: %d %s", code, out)
 	}
 	// an OpenAI client's own bearer token is not an agent key and is ignored, as before
@@ -504,12 +504,10 @@ func rawJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 var pngBytes = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
 
 func TestModelIcons(t *testing.T) {
-	e, _, _ := cfgEnv(t)
-	ui := map[string]string{"X-Source": "ui", "X-Actor": "alex", "Content-Type": "image/png"}
-	e.cdo("POST", "/api/config/profiles", `{"id":"g1","model":"gemma-4-12b-it-Q4_K_M.gguf","ctx":2048,"needs_mib":100}`, nil)
-	e.cdo("POST", "/api/config/profiles", `{"id":"g2","model":"gemma-3-27b-it-Q4_K_M.gguf","ctx":2048,"needs_mib":100}`, nil)
-	e.cdo("POST", "/api/config/profiles", `{"id":"q1","model":"Qwen_Qwen3.5-4B-Q4_K_M.gguf","ctx":2048,"needs_mib":100}`, nil)
 	const g1, g2, q1 = "gemma-4-12b-it-Q4_K_M.gguf", "gemma-3-27b-it-Q4_K_M.gguf", "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
+	e, _, _ := cfgEnvWith(t, withModelFiles(g1, g2, q1))
+	ui := map[string]string{"X-Source": "ui", "X-Actor": "alex", "Content-Type": "image/png"}
+	noProfiles(t, e)
 	icons := func() map[string]any {
 		_, m := e.cdo("GET", "/api/models", "", nil)
 		out := map[string]any{}

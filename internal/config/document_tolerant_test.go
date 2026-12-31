@@ -17,8 +17,8 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	  "settings": {"queue_timeout": "90s", "x_setting_from_the_future": 7},
 	  "tiers": [{"match": {"hostname": "ps5-*", "rack": "r1"}, "priority": 1, "glow": true}],
 	  "profiles": {
-	    "qwen": {"kind": "llama", "model": "qwen.gguf", "ctx": 4096, "x_field_from_the_future": "a small model", "ttl": "5m"},
-	    "gemma": {"kind": "llama", "model": "gemma.gguf", "ctx": 2048, "x_field_from_the_future": "another"}
+	    "qwen": {"kind": "command", "cmd": "a --port ${PORT}", "needs_mib": 4096, "x_field_from_the_future": "a small model", "ttl": "5m"},
+	    "gemma": {"kind": "command", "cmd": "b --port ${PORT}", "needs_mib": 2048, "x_field_from_the_future": "another"}
 	  },
 	  "exclude_nodes": ["a"],
 	  "node_overrides": {"a": {"rpc": "192.0.2.1:50052", "weight": 2}},
@@ -37,7 +37,7 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	if !reflect.DeepEqual(unknown, want) {
 		t.Fatalf("unknown fields %q, want %q", unknown, want)
 	}
-	if len(d.Profiles) != 2 || d.Profiles["qwen"].Model != "qwen.gguf" || *d.Profiles["qwen"].Ctx != 4096 || d.Profiles["qwen"].TTL == nil {
+	if len(d.Profiles) != 2 || d.Profiles["qwen"].Cmd != "a --port ${PORT}" || d.Profiles["qwen"].NeedsMiB != 4096 || d.Profiles["qwen"].TTL == nil {
 		t.Fatalf("known profile fields lost: %+v", d.Profiles["qwen"])
 	}
 	if d.Settings["queue_timeout"] != "90s" || d.Settings["x_setting_from_the_future"] != nil {

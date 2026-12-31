@@ -252,7 +252,7 @@ func TestGenericProgramLifecycle(t *testing.T) {
 	g.mu.Lock()
 	g.healthy = true
 	g.mu.Unlock()
-	g.waitState(agentproto.StateReady)
+	g.readyOn(50100)
 	g.mu.Lock()
 	keys := append([]string(nil), g.healthKeys...)
 	g.mu.Unlock()
@@ -506,7 +506,7 @@ func TestGenericOOMFromRunner(t *testing.T) {
 	g.mu.Lock()
 	g.healthy = true
 	g.mu.Unlock()
-	g.waitState(agentproto.StateReady)
+	g.readyOn(50100)
 	g.runner.proc("potluck-launch-ln-o1").finish(runner.Exit{Known: true, Code: 137, Signal: "KILL", OOM: true})
 	st := g.waitState(agentproto.StateExited)
 	if st.Exit.Reason != agentproto.ExitOOMKill {
@@ -653,7 +653,11 @@ func TestGenericLifecycleOnChildRunner(t *testing.T) {
 	os.WriteFile(filepath.Join(e.cfg.ModelDir, "m.gguf"), []byte("model"), 0o644)
 	sets := newFakeSets(setDir)
 	logs := &syncBuffer{}
-	m := New(e.cfg, Deps{Clock: e.clock, Runner: runner.NewChild(), Mem: e.mem, Sockets: e.sockets, Procs: e.procs, KLog: e.klog,
+	var sockets osx.Sockets // the real table where there is one: the program really listens
+	if runtime.GOOS == "linux" {
+		sockets = osx.ProcNetSockets{}
+	}
+	m := New(e.cfg, Deps{Clock: e.clock, Runner: runner.NewChild(), Mem: e.mem, Sockets: sockets, Procs: e.procs, KLog: e.klog,
 		Gate: e.gate, Programs: fakePrograms{dir: e.cfg.ProgramRoot}, Engines: sets,
 		Logger: slog.New(slog.NewTextHandler(logs, nil)),
 		OnExit: func(st agentproto.LaunchState) { e.exits <- st }})

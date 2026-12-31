@@ -222,8 +222,9 @@ func editorFollowUps(t *testing.T, get func(string, any), base string) {
 	refusedCheck := map[string]any{"/api/config/check-profile": map[string]any{"id": "image-maker", "revision": 412, "messages": refused, "plan": nil}}
 	shown := []string{"The server does not accept this profile.", "this text cannot be read", "must be at least 0"}
 
-	// conflict: the first save meets revision 413; the profile then reads as
-	// newer(its spec) made it, and the next dry run and the save answer diff
+	// conflict: the configuration is at revision 413, where newer changed the
+	// profile, and the page read it at 412: a write with another If-Match
+	// than 413 meets the conflict, one with 413 answers diff
 	conflict := func(id string, newer func(map[string]any), diff ...any) map[string]any {
 		read := func() map[string]any { var c map[string]any; get("/api/config", &c); return c }
 		now := read()
@@ -231,9 +232,9 @@ func editorFollowUps(t *testing.T, get func(string, any), base string) {
 		newer(now["profiles"].(map[string]any)[id].(map[string]any))
 		return map[string]any{
 			"/api/config": map[string]any{"$after": "^PUT ", "$before": read(), "$then": now},
-			"/api/config/profiles/" + id: map[string]any{"$after": "^PUT ",
-				"$before": map[string]any{"$status": 409, "$body": map[string]any{"error": map[string]any{"type": "stale_revision", "message": "newer", "current_revision": 413}}},
-				"$then":   map[string]any{"revision": 413, "changed": true, "dry_run": true, "diff": diff, "warnings": []any{}, "restart_required": []any{}}}}
+			"/api/config/profiles/" + id: map[string]any{"$sent": "^If-Match: 413$",
+				"$else": map[string]any{"$status": 409, "$body": map[string]any{"error": map[string]any{"type": "stale_revision", "message": "newer", "current_revision": 413}}},
+				"$then": map[string]any{"revision": 413, "changed": true, "dry_run": true, "diff": diff, "warnings": []any{}, "restart_required": []any{}}}}
 	}
 	context := func(p map[string]any) { p["options"].(map[string]any)["context"] = 16384 }
 	longer := func(p map[string]any) { p["ctx"] = 65536 }
@@ -272,7 +273,8 @@ func editorFollowUps(t *testing.T, get func(string, any), base string) {
 		map[string]any{"name": "Re-apply does not ask about a change of another profile", "route": "#/profiles/shared-edit", "fetch": conflict("shared-edit", func(map[string]any) {}, mine),
 			"click": steps(why, confirm), "pageNone": []string{tick}, "fetchedQuery": []string{saved}},
 		map[string]any{"name": "a review closed after Re-apply leaves the next save at the revision read", "route": "#/profiles/shared-edit", "fetch": conflict("shared-edit", context, theirs, mine),
-			"click": steps("div.dlg-foot button"), "expect": []string{"read at revision 412", "Unsaved edits"}, "values": map[string]any{text: "b"}},
+			"click": steps("div.dlg-foot button", save), "page": []string{"Someone else changed the configuration first", "You started from revision 412; it is now revision 413."},
+			"pageNone": []string{tick}, "values": map[string]any{text: "b"}},
 		// the same in the form of a profile that is not a script
 		map[string]any{"name": "Re-apply asks in the ordinary form too", "route": "#/profiles/gemma-4-12b", "fetch": conflict("gemma-4-12b", longer, row("profiles.gemma-4-12b.ctx", 65536, 8192)),
 			"click": []any{save, confirm, why}, "pageHas": []string{tick, confirm + "[disabled]"}},

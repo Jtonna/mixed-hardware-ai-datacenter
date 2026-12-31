@@ -272,6 +272,31 @@ func TestUINextNotesPanelDeeper(t *testing.T) {
 				`^POST /api/plan \{"model":"gemma-4-12b"\}$`},
 			"hash": older, "page": []string{"Saved gemma-4-12b", "would load on 1 zone"}, "pageHas": []string{"aside.side [data-saved]", "aside.side section.mdl-cfg"}},
 	}})
+
+	// someone else changed the profile after the panel read it at 412: the
+	// save meets the conflict, and "Re-apply" asks about their value alone
+	cfg["revision"] = 412
+	newer := mcpCopy(t, cfg)
+	newer["revision"] = 413
+	newer["profiles"].(map[string]any)["gemma-4-12b"].(map[string]any)["needs_mib"] = 12000
+	fetch["/api/config"] = map[string]any{"$after": "^PUT ", "$before": cfg, "$then": newer}
+	fetch["PUT /api/config/profiles/gemma-4-12b"] = map[string]any{"$sent": "^If-Match: 413$",
+		"$then": map[string]any{"changed": true, "revision": 413, "diff": []any{map[string]any{"path": "profiles.gemma-4-12b.cmd", "old": "a", "new": "b"},
+			map[string]any{"path": "profiles.gemma-4-12b.needs_mib", "old": 12000, "new": 9100}}},
+		"$else": map[string]any{"$status": 409, "$body": map[string]any{"error": map[string]any{"type": "stale_revision", "message": "newer", "current_revision": 413}}}}
+	const confirm, tick = "div.dlg-foot button.pri", "input[data-over]"
+	why := map[string]any{"type": "textarea[aria-label=Comment]", "value": "why"}
+	write := `^PUT /api/config/profiles/gemma-4-12b \{`
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "notes 8b: a conflict names the revision the panel read", "route": older, "status": st, "width": 1536,
+			"click": []any{editBtn, "aside.side button[data-save]"}, "page": []string{"You started from revision 412; it is now revision 413."}, "notFetched": []string{write}},
+		map[string]any{"name": "notes 8b: Re-apply asks about the newer value alone", "route": older, "status": st, "width": 1536,
+			"click": []any{editBtn, "aside.side button[data-save]", confirm, why}, "page": []string{"Someone else changed this after you read it."},
+			"pageHas": []string{tick, confirm + "[disabled]"}, "pageCount": map[string]int{".diff": 2}, "notFetched": []string{write}},
+		map[string]any{"name": "notes 8b: Re-apply saves once ticked", "route": older, "status": st, "width": 1536,
+			"click": []any{editBtn, "aside.side button[data-save]", confirm, why, tick, confirm}, "fetchedCount": map[string]int{write: 1}, "sentHeader": []string{"^If-Match: 413$"},
+			"page": []string{"Saved gemma-4-12b"}},
+	}})
 }
 
 // The reviewer (25 Nov), adjustment b: nothing about a loaded model sits

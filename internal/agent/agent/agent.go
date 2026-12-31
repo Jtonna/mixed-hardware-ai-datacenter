@@ -184,7 +184,11 @@ type Deps struct {
 	// still alive (nil: devices.Abandoned). Once it is not, the devices are
 	// read again.
 	DevicesStuck func() bool
-	HostHealthy  func(ctx context.Context, addr string) bool
+	// SystemDevices lists a backend's devices as read from the system itself,
+	// with no engine program. The agent only compares that list with the one
+	// DevicesRun gives and logs the result (shadow.go). nil: no comparison.
+	SystemDevices func(backend string, stats []agentproto.GPUStat) []hw.SystemDevice
+	HostHealthy   func(ctx context.Context, addr string) bool
 	// ReadChars is a process's read count (launch.Deps.ReadChars); nil: none.
 	ReadChars func(pid int) (int64, error)
 	Updater   Updater
@@ -314,6 +318,8 @@ type Agent struct {
 	devs        []agentproto.Device
 	devsAt      time.Duration
 	devRead     sync.Mutex
+	devShadow   bool   // a device list comparison is running (shadow.go)
+	shadowSaid  string // what it logged last while the engine lists no device
 	gpus        []hw.GPUInfo
 	pipeCancel  context.CancelFunc
 	pipeGen     int
@@ -1419,7 +1425,14 @@ func (a *Agent) readDevices(ctx context.Context) error {
 	a.mu.Lock()
 	gpus := a.gpus
 	a.mu.Unlock()
-	devs, err := devices.Read(ctx, a.deps.DevicesRun, path, env, hw.DeviceGPUs(gpus), a.deps.DevicesTimeout)
+	var printed []devices.Parsed // for the comparison only: it has the descriptions
+	run := func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+		out, err := a.deps.DevicesRun(ctx, path, args, env)
+		printed = devices.Parse(string(out))
+		return out, err
+	}
+	devs, err := devices.Read(ctx, run, path, env, hw.DeviceGPUs(gpus), a.deps.DevicesTimeout)
+	a.shadowDevices(ctx, devs, printed, err) // shadow.go: compared and logged, decides nothing
 	// shares_system_memory is reported as the launch check uses it (CR-9):
 	// true for every device that is held to MemAvailable, so Potluck's
 	// placement figure is min(device free, MemAvailable - floor) there too.

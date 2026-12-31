@@ -403,7 +403,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	}
 	a, err = agent.New(opt, agent.Deps{
 		Clock: clock, Runner: rn, Mem: osx.MemInfoFile{}, Sockets: osx.ProcNetSockets{}, Procs: osx.ProcFS{},
-		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine},
+		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine}, SystemDevices: machine.DeviceList,
 		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: &modelsrc.ExecProber{Exe: exe},
 		DiskFree: osx.StatfsFree, HostHealthy: hostHealthy, ReadChars: osx.ProcFS{}.ReadChars, Updater: upd, HTTP: httpc, Logger: log,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },

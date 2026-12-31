@@ -90,6 +90,22 @@ func ReportedMem(ch Child) []DeviceMem {
 	return nil
 }
 
+// firstDevice is the name such a log gives the machine's first GPU, the one
+// whose free memory the scheduler knows. Buffers on other GPUs, on other
+// machines ("RPC0[...]") and in system memory are not on it.
+const firstDevice = "CUDA0"
+
+// FirstDeviceMiB is what ch's log says it allocated on the machine's first
+// GPU; false when the log names nothing there.
+func FirstDeviceMiB(ch Child) (float64, bool) {
+	for _, d := range ReportedMem(ch) {
+		if d.Name == firstDevice {
+			return d.TotalMiB(), true
+		}
+	}
+	return 0, false
+}
+
 // loadLog accumulates buffer sizes from a child's log output. Feed it
 // complete lines; it ignores everything else. Safe for concurrent use.
 type loadLog struct {

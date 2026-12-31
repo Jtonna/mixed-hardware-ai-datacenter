@@ -8,7 +8,7 @@
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { badge, nodeChips, stat, steps, banner, more } from '../../core/ui.js';
-import { num, gb, mib, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
+import { num, gib, mib, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
 import { scriptRow, isScript, needBasis } from './kinds.js';
@@ -89,10 +89,10 @@ export function runsOnCell(m, st) {
     f.ranOn ? [' · ', h('span.sub', `measured on ${f.ranOn}`)] : no ? [' · ', h('span.sub', no)] : null);
 }
 
-// runsLine(m, st) -> "Runs on 1 zone · 7.2 GB" for a header.
+// runsLine(m, st) -> "Runs on 1 zone · 7.2 GiB" for a header.
 export function runsLine(m, st) {
   const f = fitOf(m, st);
-  return f.need ? `${f.text} · ${gb(f.need)}` : f.text;
+  return f.need ? `${f.text} · ${gib(f.need)}` : f.text;
 }
 
 // cannotRun(m) -> a short plain sentence when no configuration of the model
@@ -164,7 +164,7 @@ function readyCard(st, inst, model, open, toggle) {
     (inst.nodes || []).map(n => {
       const name = nodeName(st, n.id), node = findNode(st, n.id);
       const hb = healthBadge(node) || machineBadge(st, node);
-      return h('div.row', { key: 'on-' + name, style: 'gap:8px;padding:8px 20px' }, h('span.mono', name), hb, n.budget_mib ? h('span.mut', gb(n.budget_mib) + ' usable when it was placed') : null);
+      return h('div.row', { key: 'on-' + name, style: 'gap:8px;padding:8px 20px' }, h('span.mono', name), hb, n.budget_mib ? h('span.mono.mut', { title: mib(n.budget_mib) + ' usable when it was placed; what is used there is not known' }, `– / ${gib(n.budget_mib)} usable`) : null);
     }),
     technical(inst, open, toggle));
 }

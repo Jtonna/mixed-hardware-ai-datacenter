@@ -12,7 +12,7 @@
 
 import { h } from './dom.js';
 import { badge, table } from './ui.js';
-import { mib, gb, DASH } from './format.js';
+import { mib, gib, DASH } from './format.js';
 
 // figuresLine(row) -> "available A − floor F − headroom H = placeable P;
 // after this load about L left" for a shared-memory row (the server's own
@@ -99,5 +99,5 @@ export function memoryTable(mem, name) {
     }),
     mem.nodes.map(figuresLine),
     mem.note ? h('div.note-s', mem.note.replace(/^./, c => c.toUpperCase()) + '.') : null,
-    h('div.note-s', { title: 'GB = 1,024 MiB' }, mem.nodes.length ? `In total it would take ${gb(mem.nodes.reduce((s, row) => s + (row.will_take_mib || 0), 0))}.` : ''));
+    h('div.note-s', { title: 'GiB = 1,024 MiB' }, mem.nodes.length ? `In total it would take ${gib(mem.nodes.reduce((s, row) => s + (row.will_take_mib || 0), 0))}.` : ''));
 }

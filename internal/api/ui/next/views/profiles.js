@@ -35,7 +35,7 @@ import * as api from '../core/api.js';
 import { liveView, pageHead, badge, nodeChips, empty, banner, skeleton, button, schemaForm, searchField, facts, fileShort, dialog, toast, toggle, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { openPanel, openPanelNow } from '../core/panel.js';
 import { pager } from '../core/pager.js';
-import { num, mib, gb, plural, dur } from '../core/format.js';
+import { num, mib, gib, plural, dur } from '../core/format.js';
 import { plainReason, plainBasis, machines, nodeName } from '../core/status.js';
 import { loadSchema, loadConfig, fieldsOf, clone, fieldOfMessage } from '../core/configdata.js';
 import { reviewChanges, savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
@@ -316,7 +316,7 @@ function panelBody(id, e) {
       ['Model file', h('span.mono', { title: e.model, 'data-fact': 'file' }, e.model || '–')],
       e.kind ? ['Kind', e.kind] : null,
       (e.aliases || []).length ? ['Aliases', h('span.mono', e.aliases.join(', '))] : null,
-      e.needs_mib ? ['Memory need', h('span.mono', { title: mib(e.needs_mib) + (e.needs_basis ? ' · ' + e.needs_basis : ''), 'data-fact': 'need' }, gb(e.needs_mib))] : null,
+      e.needs_mib ? ['Memory need', h('span.mono', { title: mib(e.needs_mib) + (e.needs_basis ? ' · ' + e.needs_basis : ''), 'data-fact': 'need' }, gib(e.needs_mib))] : null,
       e.needs_mib && e.needs_basis ? ['Worked out', h('span', { title: e.needs_basis }, plainBasis(e.needs_basis))] : null,
       typeof e.ttl_s === 'number' ? ['Unload when idle', h('span', { 'data-ttl': String(e.ttl_s) }, e.ttl_s > 0 ? 'after ' + dur(e.ttl_s) : 'never')] : null,
       ['Stage', h('span', { 'data-stage': profileStage(e) }, profileStage(e) === 'test' ? 'Test (' + testWhy(e) + ')' : 'Production' + (e.stage_set ? '' : ' (not marked: the rule)'))],
@@ -394,7 +394,7 @@ function cmpNeed(r) {
   if (!r || r.status !== 'fulfilled') return h('span.mut', { title: r && r.reason ? r.reason.message : '' }, 'no plan');
   const v = r.value || {};
   if (!v.need_mib) return h('span.mut', v.reason ? plainReason(v.reason) : 'not known');
-  return h('span', { title: mib(v.need_mib) + (v.need_basis ? ' · ' + v.need_basis : '') }, h('span.mono', gb(v.need_mib)), v.need_basis ? h('span.mut', ' · ' + plainBasis(v.need_basis)) : null);
+  return h('span', { title: mib(v.need_mib) + (v.need_basis ? ' · ' + v.need_basis : '') }, h('span.mono', gib(v.need_mib)), v.need_basis ? h('span.mut', ' · ' + plainBasis(v.need_basis)) : null);
 }
 // a row's label: the setting in the page's words; a key the table does not know stays raw, in mono
 const cmpLabel = d => (d.keyRaw ? h('span.mono', { 'data-raw-key': '' }, d.label) : d.label);

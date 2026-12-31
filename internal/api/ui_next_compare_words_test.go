@@ -39,7 +39,7 @@ func TestUINextCompareInPageWords(t *testing.T) {
 		map[string]any{"name": "compare: every known setting in the panel's words", "route": open, "status": st,
 			"click": append(append([]any{}, compare...), "div.dlg button.switch"),
 			"page": []string{"Stage", "Test", "Production (not marked: the rule)",
-				"Memory need", "5.1 GB (5,200 MiB)", "Generated", "no, made by hand"},
+				"Memory need", "5.1 GiB (5,200 MiB)", "Generated", "no, made by hand"},
 			"notOnPage": append([]string{"stage", "needs_mib"}, never...),
 			"pageHas": []string{row("stage") + "[data-diff=diff]", row("generated") + "[data-diff=same]", row("zz_future") + " td span.mono[data-raw-key]",
 				row("stage") + " td[data-who]"},

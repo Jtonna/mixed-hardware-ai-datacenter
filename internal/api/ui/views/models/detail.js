@@ -18,7 +18,7 @@ import { href } from '../../core/router.js';
 import { state, listen } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { liveView, badge, stat, table, empty, skeleton, backLink, more, dialog, toast } from '../../core/ui.js';
-import { num, gb, gbNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
+import { num, gib, gibNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
 import { staleBanner, machines, plainReason, plainBasis } from '../../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
 import { avatar } from '../../core/avatar.js';
@@ -53,14 +53,14 @@ function fitViz(m, st) {
   const budgets = f.budgets_mib || [];
   const on = budgets.findIndex(b => b >= f.need_mib);
   const alt = !f.need_mib ? 'The memory need is not known yet.'
-    : on < 0 ? `It needs ${gb(f.need_mib)}, more than the ${gb(budgets[budgets.length - 1])} the whole empty cluster gives.`
-      : `It needs ${gb(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gb(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
+    : on < 0 ? `It needs ${gib(f.need_mib)}, more than the ${gib(budgets[budgets.length - 1])} the whole empty cluster gives.`
+      : `It needs ${gib(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gib(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
       : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));
-  return viz('Memory it needs', f.need_mib ? [h('b.fig', gb(f.need_mib)), ' against what the empty cluster gives'] : 'Against what the empty cluster gives',
-    [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => gb(b), alt,
-      needTip: f.need_mib ? tipText(`Needs ${gb(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
+  return viz('Memory it needs', f.need_mib ? [h('b.fig', gib(f.need_mib)), ' against the usable memory of the empty cluster'] : 'Against the usable memory of the empty cluster',
+    [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => gib(b), alt,
+      needTip: f.need_mib ? tipText(`Needs ${gib(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
     verdict ? h('p.viz-say', verdict) : null],
     { key: 'v-fit', cls: 'wide', alt });
 }
@@ -73,8 +73,8 @@ function compareViz(m, st) {
   const max = Math.max(pool, 1, ...[].concat(Object.keys(loads), Object.keys(mem), Object.keys(bench)).map(Number));
   const ns = Array.from({ length: max }, (_, i) => i + 1);
   const block = (title, better, rows) => h('div.cmp', h('div.cmp-h', h('b', title), h('span', better)), compareBars(rows, { label: title + ': ' + rows.map(r => `${r.label} ${r.value != null ? r.text : 'not measured yet'}`).join(', ') }));
-  return viz(`On ${ns.map(n => n).join(', ').replace(/, (\d+)$/, ' and $1')} ${machines(st, 2).replace(/^2 /, '')}`, 'Medians of the loads in the event history and of the benchmark runs',
-    h('div.cmp-grid',
+  return viz(`On ${ns.map(n => n).join(', ').replace(/, (\d+)$/, ' and $1')} ${machines(st, 2).replace(/^2 /, '')}`, m.history === false ? 'Medians of the benchmark runs; the event history is off' : 'Medians of the loads in the event history and of the benchmark runs',
+    h('div.cmp-wrap', h('div.cmp-grid',
       block('Load time', 'lower is better', ns.map(n => {
         const l = loads[n], b = bench[n];
         const v = l ? l.median_s : b && b.load_s ? b.load_s.median : null;
@@ -87,13 +87,13 @@ function compareViz(m, st) {
       })),
       block('Memory', 'the smallest measured', ns.map(n => {
         const me = mem[n];
-        return { label: machines(st, n), value: me ? me.memory_mib : null, text: me ? gb(me.memory_mib) : '', tip: me ? tipText(`${machines(st, n)}: ${gb(me.memory_mib)}`, [mib(me.memory_mib), me.profile]) : null };
+        return { label: machines(st, n), value: me ? me.memory_mib : null, text: me ? gib(me.memory_mib) : '', tip: me ? tipText(`${machines(st, n)}: ${gib(me.memory_mib)}`, [mib(me.memory_mib), me.profile]) : null };
       })),
       block('Answer speed', 'higher is better', ns.map(n => {
         const b = bench[n];
         const v = b && b.decode_tps ? b.decode_tps.median : null;
         return { label: machines(st, n), value: v, text: `${num(v, 1)} tok/s`, tip: v ? tipText(`${machines(st, n)}: ${num(v, 1)} tok/s`, [`Decode speed, median of ${plural(b.decode_tps.count, 'benchmark step')}`]) : null };
-      }))),
+      })))),
     { key: 'v-cmp', cls: 'wide' });
 }
 
@@ -108,12 +108,12 @@ function activityViz(m) {
   const span = b => (useDays ? label(b) : `${clock(b.at, false)} to ${clock(b.at + 3600e3, false)}`);
   const rows = buckets.map(b => Object.assign({}, b, { ok: (b.loads || 0) - (b.failed || 0) }));
   const tot = k => buckets.reduce((s, b) => s + (b[k] || 0), 0);
-  const alt = `In the last ${useDays ? '7 days' : '24 hours'}: ${plural(tot('loads'), 'load')} (${num(tot('failed'))} failed), ${plural(tot('refusals'), 'refused request')}, ${plural(tot('requests'), 'request')} served.`;
+  const alt = m.history === false ? 'The event history is off.' : `In the last ${useDays ? '7 days' : '24 hours'}: ${plural(tot('loads'), 'load')} (${num(tot('failed'))} failed), ${plural(tot('refusals'), 'refused request')}, ${plural(tot('requests'), 'request')} served.`;
   return viz('Activity', useDays ? 'Per day, the last 7 days' : 'Per hour, the last 24 hours', h('div.viz-pair',
     h('div.viz-row', h('span.viz-rl', 'Loads and refused requests'), columns(rows, { series: [{ key: 'ok', color: 'mint' }, { key: 'failed', color: 'coral' }, { key: 'refusals', color: 'amber' }], label, height: 92, alt,
-      tip: b => tipText(span(b), [plural(b.loads || 0, 'load') + (b.failed ? `, ${num(b.failed)} failed` : ''), b.refusals ? plural(b.refusals, 'refused request') : null]), empty: 'No load in this time' })),
+      tip: b => tipText(span(b), [plural(b.loads || 0, 'load') + (b.failed ? `, ${num(b.failed)} failed` : ''), b.refusals ? plural(b.refusals, 'refused request') : null]), empty: m.history === false ? 'Not known' : 'No load in this time' })),
     h('div.viz-row', h('span.viz-rl', 'Requests served'), columns(rows, { series: [{ key: 'requests', color: 'mut' }], label, height: 92, alt: 'Requests served',
-      tip: b => tipText(span(b), [plural(b.requests || 0, 'request') + ' served', 'Counted when the model unloaded']), empty: 'No request counted in this time' }))),
+      tip: b => tipText(span(b), [plural(b.requests || 0, 'request') + ' served', 'Counted when the model unloaded']), empty: m.history === false ? 'Not known' : 'No request counted in this time' }))),
   { key: 'v-act', cls: 'wide', alt, legend: legendItems([[colorSwatch('mint'), 'Loaded'], [colorSwatch('coral'), 'Load failed'], [colorSwatch('amber'), 'Refused request'], [colorSwatch('mut'), 'Requests served, counted at unload']]) });
 }
 
@@ -129,16 +129,16 @@ function chartsCard(m, st) {
     const failed = loads.some(l => l.outcome !== 'ready');
     const said = (list, f) => list.slice(-12).map(f).join(', ');
     const other = countedUnder(m); // its loads are under that file, so "not loaded" would be untrue
-    const altTime = ok.length ? `Load time of the last ${Math.min(12, ok.length)} of ${plural(ok.length, 'load')}, oldest first: ` + said(ok, l => `${dur(l.load_s)} on ${l.nodes}`) + '.' : 'No load is in the kept history.';
-    const altRate = ok.length ? 'Upload speed, oldest first: ' + said(ok.filter(l => l.mb_s), l => `${num(l.mb_s)} MB/s on ${l.nodes}`) + '.' : 'No load is in the kept history.';
+    const altTime = m.history === false ? 'The event history is off.' : ok.length ? `Load time of the last ${Math.min(12, ok.length)} of ${plural(ok.length, 'load')}, oldest first: ` + said(ok, l => `${dur(l.load_s)} on ${l.nodes}`) + '.' : 'No load is in the kept history.';
+    const altRate = m.history === false ? 'The event history is off.' : ok.length ? 'Upload speed, oldest first: ' + said(ok.filter(l => l.mb_s), l => `${num(l.mb_s)} MB/s on ${l.nodes}`) + '.' : 'No load is in the kept history.';
     body.push(
-      viz('Load time', 'Every load in the kept history, in seconds',
-        pointChart({ series: time, unit: 's', label: altTime, empty: other ? 'No load is listed here' : 'Not loaded yet',
-          emptySub: other ? 'Its use is counted under ' + other + '.' : 'A point appears here for every load.' }),
+      viz('Load time', m.history === false ? 'In seconds; the event history is off' : 'Every load in the kept history, in seconds',
+        pointChart({ series: time, unit: 's', label: altTime, empty: other ? 'No load is listed here' : m.history === false ? 'Not known' : 'Not loaded yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : m.history === false ? 'Loads are listed here when the event history is on.' : 'A point appears here for every load.' }),
         { key: 'v-time', alt: altTime, legend: time.length ? shapeLegend(time, failed ? [[colorSwatch('coral'), 'Failed or cancelled']] : null) : null }),
-      viz('Upload speed', 'To the zones, in MB/s',
-        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: other ? 'No load is listed here' : 'Not measured yet',
-          emptySub: other ? 'Its use is counted under ' + other + '.' : 'The speed is known once a load has uploaded the model to a zone.' }),
+      viz('Upload speed', m.history === false ? 'In MB/s; the event history is off' : 'To the zones, in MB/s',
+        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: other ? 'No load is listed here' : m.history === false ? 'Not known' : 'Not measured yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : m.history === false ? 'Loads are listed here when the event history is on.' : 'The speed is known once a load has uploaded the model to a zone.' }),
         { key: 'v-rate', alt: altRate, legend: rate.length ? shapeLegend(rate) : null }),
       compareViz(m, st),
       activityViz(m));
@@ -182,17 +182,18 @@ function usageRows(events) {
 function usageCard(m, st, showAll, toggleAll) {
   const rows = usageRows(m.events);
   const l = m.loads || {}, other = countedUnder(m);
-  const never = other ? DASH : 'never', where = other ? 'counted under ' + other : null;
+  const off = m.history === false; // no past use is known: a dash, not 0 or "never"
+  const never = other || off ? DASH : 'never', where = other ? 'counted under ' + other : null;
   const shown = showAll ? rows : rows.slice(0, 6);
   const loadedNow = new Set((m.instances || []).map(i => i.profile));
   return h('section.card', { key: 'usage' },
     h('div.ch', h('h2', 'Usage'), h('span.note', m.history === false ? 'The event history is off, so past use is not known'
       : `${plural(l.count || 0, 'load')} and ${plural(l.refusals || 0, 'refusal')} in the kept history`)),
     h('div.stats',
-      stat('Requests served', num(m.requests_served || 0), null, { title: 'By the instances that are loaded now and the ones the history has seen unload' }),
+      stat('Requests served', h('span', { 'data-past': '' }, off && !loadedNow.size ? DASH : num(m.requests_served || 0)), null, { title: 'By the instances that are loaded now and the ones the history has seen unload' }),
       stat('Last used', m.state !== 'not_loaded' ? 'now' : ago(m.last_active, never), m.state === 'not_loaded' ? where : null),
       stat('Last loaded', ago(m.last_loaded, never), where),
-      stat('Loads', num(l.ready || 0), (l.failed || 0) + (l.cancelled || 0) ? `ok · ${num((l.failed || 0) + (l.cancelled || 0))} failed` : l.ready ? 'all ok' : null)),
+      stat('Loads', h('span', { 'data-past': '' }, off ? DASH : num(l.ready || 0)), off ? null : (l.failed || 0) + (l.cancelled || 0) ? `ok · ${num((l.failed || 0) + (l.cancelled || 0))} failed` : l.ready ? 'all ok' : null)),
     !m.events ? skeleton(3) : table({
       rows: shown, key: r => r.key, minWidth: 860,
       columns: [
@@ -208,7 +209,7 @@ function usageCard(m, st, showAll, toggleAll) {
           r.note || (r.ended ? 'Unloaded: ' + r.ended + (r.bench ? ' (a benchmark run)' : '') : '')) },
       ],
       empty: other ? empty('No load is listed here', 'Its use is counted under ' + other + '.')
-        : m.history === false ? empty('It has not been loaded', 'Loads are listed here when the event history is on.')
+        : m.history === false ? empty('Not known', 'Loads are listed here when the event history is on.')
           : empty('It has not been loaded', 'No load or refusal of this model is in the kept history.'),
     }),
     rows.length > 6 ? h('div.cs', more(showAll, toggleAll, `Show all ${num(rows.length)}`, 'Show the newest 6')) : null);
@@ -372,7 +373,7 @@ export function mountDetail(el, key) {
       cur.kind === 'llama' && !cur.exists ? h('div.banner.err', { role: 'status' }, h('span.grow', h('b', 'The model file is missing. '), 'A profile names ', h('span.mono', cur.file), ', but it is not in the models directory, so it cannot be loaded.')) : null,
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },
-          stat('Needs', f.need ? gbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
+          stat('Needs', f.need ? gibNum(f.need) : DASH, f.need ? 'GiB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
           f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
             f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : f.kind === 'unknown' || f.kind === 'script' ? h('span', { 'data-words': '' }, f.text) : DASH, // not known, or by its script: the Models panel's words
             f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : f.kind === 'unknown' || f.kind === 'script' ? cannotRun(cur) || null : null, { title: f.title }),

@@ -85,7 +85,7 @@ func TestSettingsBenchTrimLog(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": benchSettingsFetch(t, benchSettingsRemoval), "cases": []any{
 		map[string]any{"name": "bench settings: trimmed so far", "route": "#/settings/bench", "width": 1536,
 			"fetchedQuery": []string{`^GET /api/bench/removals\?limit=50$`},
-			"expect":       []string{"Trimmed so far", "All models: coding", "retention: older than 183 days", "potluck", "2 steps, 40 measurements", "1.5 GB"},
+			"expect":       []string{"Trimmed so far", "All models: coding", "retention: older than 183 days", "potluck", "2 steps, 40 measurements", "1.5 GiB"},
 			"count":        map[string]any{"section.setp-extra[data-extra=removals] tbody tr": 1}},
 	}})
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": benchSettingsFetch(t, []any{}), "cases": []any{

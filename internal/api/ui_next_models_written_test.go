@@ -8,7 +8,7 @@ import (
 // A need written in the profile is shown whatever the plan says (the
 // reviewer's ruling, 26 Nov): live's three "program on this machine" rows
 // showed a dash because their plans reject (the local machine is excluded by
-// config). The row says "~5.3 GB, set by hand" with the reason beside it in
+// config). The row says "~5.3 GiB, set by hand" with the reason beside it in
 // Runs on ("Runs only on host-1, which is excluded"); the panel says
 // "set by hand" with the same reason; a need nobody knows keeps the dash.
 func TestUINextModelsWrittenNeedWhenRejected(t *testing.T) {
@@ -32,12 +32,12 @@ func TestUINextModelsWrittenNeedWhenRejected(t *testing.T) {
 			"expect": []string{"A program on this machine · need set by hand · runs only on host-1, which is excluded", "4.2 GB · need set by hand · "},
 			"absent": []string{"Cannot be placed right now", "GB, set by hand"},
 			// the Needs cell holds the figure alone, as the range rows (v88 refused: the reason was painted over Profiles)
-			"text": map[string]any{"div.mr[data-model='command:image-gen'] span.mdl-needs": "~5.3 GB", "div.mr[data-model=tied-4b] span.mdl-needs": "~3.1 GB"},
+			"text": map[string]any{"div.mr[data-model='command:image-gen'] span.mdl-needs": "~5.3 GiB", "div.mr[data-model=tied-4b] span.mdl-needs": "~3.1 GiB"},
 			"has":  []string{"span.mdl-needs[data-col=needs] span.mut"}}, // gamma: nobody knows its need
 		map[string]any{"name": "models: the panel of the tied file", "route": "#/models?model=tied-4b", "status": ovStatus(now), "width": 1536,
 			// how the need is known: in the Configurations table (the line of profiles under "Runs on" is gone, build-92 W1)
-			"page": []string{"needs ~3.1 GB", "set by hand", "host-1, which is excluded"}, "pageNone": []string{"aside.side .mdl-need-ends"}},
+			"page": []string{"needs ~3.1 GiB", "set by hand", "host-1, which is excluded"}, "pageNone": []string{"aside.side .mdl-need-ends"}},
 		map[string]any{"name": "models: the panel of the program", "route": "#/models?model=command:image-gen", "status": ovStatus(now), "width": 1536,
-			"page": []string{"needs ~5.3 GB", "set by hand", "Runs only on host-1, which is excluded"}},
+			"page": []string{"needs ~5.3 GiB", "set by hand", "Runs only on host-1, which is excluded"}},
 	}})
 }

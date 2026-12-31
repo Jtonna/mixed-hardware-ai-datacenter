@@ -19,7 +19,7 @@ import { registerView, href } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, pageHead, badge, button, dialog, toast, stat, empty, skeleton, memBar, facts, copyButton, more } from '../core/ui.js';
-import { num, mib, gb, gbNum, dur, ago, until, at, plural, now, shortId, dateTime, DASH } from '../core/format.js';
+import { num, mib, gib, gibNum, dur, ago, until, at, plural, now, shortId, dateTime, DASH } from '../core/format.js';
 import { viewNodes, staleBanner } from '../core/status.js';
 import { logsLink, nodeQuery } from '../core/logs.js';
 import { agentsMode, agentOf, notPlaceable, holdsSomething, pauseAction, sendNodeAction, NODE_ACTIONS } from '../core/nodeactions.js';
@@ -252,7 +252,7 @@ export function tile(st, n, refresh) {
     note(n.settling === 'fetch-failed' ? 'a' : '', [txt, n.settle_until ? [', ', until(n.settle_until)] : '', '.']);
   }
   if (disagree) {
-    note('', [reports, h('b', gb(freeRaw)), ' free, more than the ', gb(total),
+    note('', [reports, h('b', gib(freeRaw)), ' free, more than the ', gib(total),
       ' it reports in total, so free is shown as the total.']);
   }
 
@@ -274,15 +274,15 @@ export function tile(st, n, refresh) {
       h('div.on-it', onIt),
       total ? h('div', { style: 'display:flex;flex-direction:column;gap:3px' },
         memBar({ other: used, total, limit: usableNode && headroom > 0 ? used + usable : null },
-          `${name}: ${gb(used)} in use of ${gb(total)}` + (usableNode ? `, ${gb(usable)} usable for a new model` : '')),
-        h('div.memline', h('span', h('b', gbNum(used)), ' GB in use'), h('span', gbNum(total), ' GB total'))) : null,
+          `${name}: ${gib(used)} in use of ${gib(total)}` + (usableNode ? `, ${gib(usable)} usable for a new model` : '')),
+        h('div.memline', h('span', h('b', gibNum(used)), ' GiB in use'), h('span', gibNum(total), ' GiB total'))) : null,
       excl
-        ? h('div.trio', stat('Free', gbNum(free), 'GB', { small: true, title: mib(free) + asReported }),
-          stat('Total', gbNum(total), 'GB', { small: true, title: mib(total) }))
+        ? h('div.trio', stat('Free', gibNum(free), 'GiB', { small: true, title: mib(free) + asReported }),
+          stat('Total', gibNum(total), 'GiB', { small: true, title: mib(total) }))
         : h('div.trio',
-          stat('Usable now', usableNode ? gbNum(usable) : DASH, usableNode ? 'GB' : null, { small: true, title: usableNode ? `${mib(usable)}: the free memory minus the headroom of its tier; what a new model may take right now` : 'Nothing can be placed here now' }),
-          stat('Free', gbNum(free), 'GB', { small: true, title: mib(free) + asReported + (headroom ? `; ${mib(headroom)} of it is kept as headroom` : '') }),
-          stat('When empty', n.plan_budget_mib ? gbNum(n.plan_budget_mib) : DASH, n.plan_budget_mib ? 'GB' : null, { small: true, title: n.plan_budget_mib ? `${mib(n.plan_budget_mib)}: what the scheduler plans with once nothing is loaded here` : null })),
+          stat('Usable now', usableNode ? gibNum(usable) : DASH, usableNode ? 'GiB' : null, { small: true, title: usableNode ? `${mib(usable)}: the free memory minus the headroom of its tier; what a new model may take right now` : 'Nothing can be placed here now' }),
+          stat('Free', gibNum(free), 'GiB', { small: true, title: mib(free) + asReported + (headroom ? `; ${mib(headroom)} of it is kept as headroom` : '') }),
+          stat('When empty', n.plan_budget_mib ? gibNum(n.plan_budget_mib) : DASH, n.plan_budget_mib ? 'GiB' : null, { small: true, title: n.plan_budget_mib ? `${mib(n.plan_budget_mib)}: what the scheduler plans with once nothing is loaded here` : null })),
       n.excluded ? null : reservedPart(n),
       notes.length ? h('div', { style: 'display:flex;flex-direction:column;gap:8px' }, h('div.note-s', { style: 'display:flex;flex-direction:column;gap:8px' }, notes)) : null,
       agent && agent.last_startup ? startupPart(n, agent.last_startup, refresh) : null),
@@ -296,7 +296,7 @@ export function tile(st, n, refresh) {
           return [i ? ' · ' : '', c + ' ', h('span', { class: cls }, txt)];
         }), ['upload', 'heartbeat', 'probe'].every(c => !n.health.channels[c] || n.health.channels[c] === 'unknown') ? h('span.mut', 'no report yet') : null), 'The channels the scheduler watches the worker on'] : null,
         version ? ['Worker', [h('span', { title: version }, shortId(version, 12)), copyButton(version, 'the worker version')], 'The version of its rpc-server: ' + version] : null,
-        cachedMiB != null ? ['File cache', h('span', gb(cachedMiB)), `${mib(cachedMiB)} of memory holds cached files, such as a model file it read. On a machine whose model shares that memory, a reload is fast only while the file stays cached`] : null,
+        cachedMiB != null ? ['File cache', h('span', gib(cachedMiB)), `${mib(cachedMiB)} of memory holds cached files, such as a model file it read. On a machine whose model shares that memory, a reload is fast only while the file stays cached`] : null,
         n.rpc_server_mem_mib ? ['Worker memory', h('span', mib(n.rpc_server_mem_mib)), 'Memory the worker process itself holds'] : null,
         ['Node id', h('span', n.id, logsLink(state.status, ' Logs', nodeQuery(n.id), null, null, 'Open the last hour of this node\'s log lines in a new tab'))],
       ])));
@@ -324,7 +324,7 @@ registerView({
       const usable = pool.filter(n => n.online && !notPlaceable(n, agentOf(st, n))).reduce((s, n) => s + Math.max(0, n.live_budget_mib || 0), 0);
       return [
         pageHead('Machine details', [h('b', num(online)), ' of ', h('b', num(pool.length)), ' online', bad ? [' · ', h('b.err-t', num(bad)), ' need a look'] : null,
-          excluded ? [' · ', h('b', num(excluded)), ' excluded'] : null, paused ? [' · ', h('b', num(paused)), ' paused'] : null, ' · ', h('b', gb(usable)), ' usable now'],
+          excluded ? [' · ', h('b', num(excluded)), ' excluded'] : null, paused ? [' · ', h('b', num(paused)), ' paused'] : null, ' · ', h('b', gib(usable)), ' usable now'],
           h('div.legend', h('span', h('span.sw.o'), 'In use'), h('span', h('span.sw.free'), 'Free'), h('span', h('span.sw.lim'), 'Limit for a new model'))),
         staleBanner(),
         nodes.length ? h('div.ngrid', nodes.map(n => tile(st, n, refresh)))

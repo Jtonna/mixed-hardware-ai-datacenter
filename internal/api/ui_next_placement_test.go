@@ -62,7 +62,7 @@ func TestUINextPlacement(t *testing.T) {
 			"has":    []string{"button.plc-opt[aria-selected=true][data-profile=gemma-4-27b-long]", "details.plc-raw", "table.tbl"},
 			"absent": []string{"bench-gemma", "m-qwen3"}},
 		map[string]any{"name": "placement: cannot be placed", "route": "#/placement/llama-3.3-70b", "status": "fetch",
-			"expect": []string{"Cannot be placed", "A request would be refused at once.", "It would need", "The fleet can hold", "30.5 GB"}, "none": []string{"table.tbl"}},
+			"expect": []string{"Cannot be placed", "A request would be refused at once.", "It would need", "The fleet can hold", "30.5 GiB"}, "none": []string{"table.tbl"}},
 		map[string]any{"name": "placement: a tight fit", "route": "#/placement/gemma-4-12b-fast", "status": "fetch",
 			// the banner says "Tight fit." once, then the sentence without its own "tight fit:"
 			"expect": []string{"Would start now", "Tight fit", "Tight", "ps5-05", "Tight fit. 1"}, "absent": []string{"Tight fit. Tight fit", "Tight fit: "}},

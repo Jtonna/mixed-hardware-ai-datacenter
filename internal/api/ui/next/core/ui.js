@@ -356,6 +356,7 @@ export function tagInput(values, onChange, placeholder) {
     box.replaceChildren(...vals.map((v, i) => h('span.node', v, h('button', { type: 'button', 'aria-label': 'Remove ' + v, onclick: () => { vals.splice(i, 1); draw(); onChange(vals.slice()); } }, '×'))), input);
   }
   draw();
+  box.focus = () => input.focus(); // a form focuses its first invalid field: the box passes it on
   return box;
 }
 

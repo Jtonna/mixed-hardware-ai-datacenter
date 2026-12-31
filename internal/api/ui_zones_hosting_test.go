@@ -7,7 +7,7 @@ import (
 // znHostingStatus is the Zones test fleet with the scheduler's own machine
 // (sched-host: local, excluded, so not a worker) hosting two models whose
 // workers are consoles, as live did on 5 Dec: qwen4-35b ready with its
-// 11.2 GB input table in host memory, qwen3.6-35b ready with 0.9 GB; and
+// 11.2 GiB input table in host memory, qwen3.6-35b ready with 0.9 GiB; and
 // alpha hosted on its console node-a (host: node), which also holds 60% of
 // it. Hosting is not switched off (the owner, 5 Dec).
 func znHostingStatus() map[string]any {

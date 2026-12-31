@@ -27,15 +27,15 @@ import (
 func TestZonesColumnsCSS(t *testing.T) {
 	css := uiText(t, uiNextDir+"app.css")
 	want := ".zfleet{container-type:inline-size}\n" +
-		"@container (max-width:1004px){.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 110px 64px 64px}.fr.v2>:nth-child(7){display:none}}\n" +
-		"@container (max-width:585px){.fr.v2,.fr.v2n{grid-template-columns:16px minmax(0,1fr) minmax(0,1fr) 110px}.fr.v2>:nth-child(n+5){display:none}.fr .gc{min-width:0;overflow:hidden}}"
+		"@container (max-width:1004px){.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 116px 58px 64px}.fr.v2>:nth-child(7){display:none}}\n" +
+		"@container (max-width:585px){.fr.v2,.fr.v2n{grid-template-columns:16px minmax(0,1fr) minmax(0,1fr) 116px}.fr.v2>:nth-child(n+5){display:none}.fr .gc{min-width:0;overflow:hidden}}"
 	i := strings.Index(css, want)
 	if i < 0 {
 		t.Fatalf("app.css lacks the Zones list's column rules:\n%s", want)
 	}
 	for _, rule := range []string{
-		".fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 110px 64px 64px 405px}",
-		".fr.v2n{grid-template-columns:16px 210px minmax(0,1fr) 110px}",
+		".fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 116px 58px 64px 405px}",
+		".fr.v2n{grid-template-columns:16px 210px minmax(0,1fr) 116px}",
 		".zlist{flex:1;min-height:0;overflow:auto}",
 	} {
 		j := strings.Index(css, rule)
@@ -101,7 +101,7 @@ const shown = row => [...row.children].filter(c => getComputedStyle(c).display !
 const hs = shown(head);
 const labels = hs.map(c => c.textContent.trim());
 if (hs.length !== want) errs.push('a list ' + LW + ' px wide shows ' + hs.length + ' columns (' + labels.join(', ') + '), want ' + want);
-for (const w of ['Zone', 'Model status', 'Memory']) if (!labels.includes(w)) errs.push('no heading ' + w + ' at ' + LW + ' px');
+for (const w of ['Zone', 'Model status', 'Used / total']) if (!labels.includes(w)) errs.push('no heading ' + w + ' at ' + LW + ' px');
 if (want >= 6) { if (!labels.includes('Temp')) errs.push('no heading Temp at ' + LW + ' px'); if (!labels.some(l => l.startsWith('Uptime'))) errs.push('no heading Uptime at ' + LW + ' px'); }
 if (want === 7 && !labels.some(l => l.includes('Availability'))) errs.push('no 24-hour strip at ' + LW + ' px');
 if (want < 7 && labels.some(l => l.includes('Availability'))) errs.push('the 24-hour strip is shown at ' + LW + ' px');

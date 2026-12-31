@@ -8,7 +8,7 @@
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const num = v => nf0.format(v);
-const gb = v => (Math.abs(v) < 1023.5 ? nf0.format(Math.round(v)) + ' MB' : nf1.format(v / 1024) + ' GB');
+const gib = v => (Math.abs(v) < 1023.5 ? nf0.format(Math.round(v)) + ' MiB' : nf1.format(v / 1024) + ' GiB');
 
 const same = (x, y) => JSON.stringify(x === undefined ? null : x) === JSON.stringify(y === undefined ? null : y);
 
@@ -23,7 +23,7 @@ const stageOf = sp => (sp.generated ? 'test' : 'production');
 const STAGE = { test: 'Test', production: 'Production' };
 export const SETTINGS = {
   kind: { label: 'Kind', show: v => ({ command: 'A program (command)', script: 'A script' }[v] || String(v)) },
-  needs_mib: { label: 'Memory need', show: v => `${gb(v)} (${num(v)} MiB)` },
+  needs_mib: { label: 'Memory need', show: v => `${gib(v)} (${num(v)} MiB)` },
   cmd: { label: 'Command', show: v => list(v).join(' '), mono: true },
   check_endpoint: { label: 'Readiness path', mono: true },
   aliases: { label: 'Aliases', show: v => (list(v).length ? list(v).join(', ') : 'none'), mono: true, def: () => 'none', dv: () => [] },

@@ -20,7 +20,7 @@ import { registerView, navigate, href } from '../core/router.js';
 import { state, on, listen } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, pageHead, badge, banner, empty, skeleton, searchField, fileShort, profileLabel, profileStage, isKept } from '../core/ui.js';
-import { num, gb, mib, plural } from '../core/format.js';
+import { num, gib, mib, plural } from '../core/format.js';
 import { nodeName, viewNodes, plainReason, plainBasis } from '../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
 import { memoryTable } from '../core/reserve.js';
@@ -150,25 +150,25 @@ registerView({
         h('div.plc-say', h('p', h('b', sentence)), why ? h('p', { title: plan.reason }, why) : null),
         plan.tight_fit && plan.reason ? h('div.plc-pad', banner('warn', h('span', h('b', 'Tight fit. '), h('span', { title: plan.reason }, tightText(plan.reason))))) : null,
         h('div.plc-mem', { 'aria-label': 'Memory' },
-          fig('Needs', need ? gb(need) : 'not known', need ? mib(need) : null, basis || (plan.measured ? 'Measured' : 'Estimated')),
-          fitNeed && fitNeed !== need ? fig('With its margin', gb(fitNeed), mib(fitNeed), 'What the fit rules use') : null,
-          placement.length ? fig('Usable on its zones', gb(room), mib(room), plural(placement.length, 'zone')) : null,
-          plan.required_mib ? fig('It would need', gb(plan.required_mib), mib(plan.required_mib), 'With the safety margins') : null,
-          plan.capacity_mib ? fig('The fleet can hold', gb(plan.capacity_mib), mib(plan.capacity_mib), 'Every zone together') : null),
+          fig('Needs', need ? gib(need) : 'not known', need ? mib(need) : null, basis || (plan.measured ? 'Measured' : 'Estimated')),
+          fitNeed && fitNeed !== need ? fig('With its margin', gib(fitNeed), mib(fitNeed), 'What the fit rules use') : null,
+          placement.length ? fig('Usable on its zones', gib(room), mib(room), plural(placement.length, 'zone')) : null,
+          plan.required_mib ? fig('It would need', gib(plan.required_mib), mib(plan.required_mib), 'With the safety margins') : null,
+          plan.capacity_mib ? fig('The fleet can hold', gib(plan.capacity_mib), mib(plan.capacity_mib), 'Every zone together') : null),
         placement.length ? h('div.plc-zt', h('table.tbl.dense',
           h('thead', h('tr', h('th', { scope: 'col' }, 'Zone'), h('th', { scope: 'col' }, 'Role'), h('th.r', { scope: 'col', title: 'What the scheduler may place there now' }, 'Usable'),
             h('th.r', { scope: 'col' }, 'Free now'), h('th.r', { scope: 'col', title: 'What this load would take there, its context filled' }, 'Takes'), h('th.r', { scope: 'col' }, 'Left'), h('th', { scope: 'col' }, h('span.sr', 'Fits')))),
           h('tbody', placement.map(n => {
             const m = memNodes.get(n.id);
             const left = m ? m.remains_mib : null;
-            const mark = !m ? null : left < 0 ? badge('Short ' + gb(-left), 'fail') : m.tight ? badge('Tight', 'load', 'Less than its margin (' + mib(m.margin_mib) + ') would stay free') : badge('Fits', 'use');
+            const mark = !m ? null : left < 0 ? badge('Short ' + gib(-left), 'fail') : m.tight ? badge('Tight', 'load', 'Less than its margin (' + mib(m.margin_mib) + ') would stay free') : badge('Fits', 'use');
             return h('tr', { key: 'z-' + n.id },
               h('td', h('span.mono', zoneName(n.id)), n.local ? h('span.sub', 'Runs Potluck') : null),
               h('td', n.role ? (n.role === 'host' ? 'Host' : 'Helper') + (n.share ? ' · ' + Math.round(n.share * 100) + '%' : '') : 'All of it'),
-              h('td.r', { title: mib(n.budget_mib) }, gb(n.budget_mib)),
-              h('td.r', m ? { title: mib(m.free_now_mib) } : null, m ? gb(m.free_now_mib) : '–'),
-              h('td.r', m ? { title: mib(m.will_take_mib) + (m.basis ? ', ' + m.basis : '') } : null, m ? gb(m.will_take_mib) : '–'),
-              h('td.r', m ? { title: mib(left) } : null, m ? (left < 0 ? '−' + gb(-left) : gb(left)) : '–'),
+              h('td.r', { title: mib(n.budget_mib) }, gib(n.budget_mib)),
+              h('td.r', m ? { title: mib(m.free_now_mib) } : null, m ? gib(m.free_now_mib) : '–'),
+              h('td.r', m ? { title: mib(m.will_take_mib) + (m.basis ? ', ' + m.basis : '') } : null, m ? gib(m.will_take_mib) : '–'),
+              h('td.r', m ? { title: mib(left) } : null, m ? (left < 0 ? '−' + gib(-left) : gib(left)) : '–'),
               h('td.tight', mark));
           })))) : null,
         (plan.victims || []).length ? h('div.plc-block', h('h3', 'To make room it would unload'),
@@ -218,10 +218,10 @@ function hostLine(plan, name) {
   // p33: the scheduler machine's budget for it (scheduler hostbudget.go)
   const hr = plan.host_room;
   const room = !hr ? null
-    : hr.never ? h('p.err-t', { 'data-hostroom': 'never' }, `${hr.machine} has at most ${gb(Math.max(hr.capacity_mib, 0))} for conversation memory (total ${gb(hr.mem_total_mib)} minus ${gb(hr.floor_mib + hr.headroom_mib)} kept free); this one up to ${gb(hr.this_mib)}: it can never start there.`)
+    : hr.never ? h('p.err-t', { 'data-hostroom': 'never' }, `${hr.machine} has at most ${gib(Math.max(hr.capacity_mib, 0))} for conversation memory (total ${gib(hr.mem_total_mib)} minus ${gib(hr.floor_mib + hr.headroom_mib)} kept free); this one up to ${gib(hr.this_mib)}: it can never start there.`)
     : !hr.known ? h('p.mut', { 'data-hostroom': 'unknown' }, hr.note + '.')
-    : [h('p', { 'data-hostroom': hr.fits ? 'fits' : 'short' }, `${hr.machine} has ${gb(Math.max(hr.budget_mib, 0))} for conversation memory (available ${gb(hr.mem_available_mib)} minus ${gb(hr.floor_mib + hr.headroom_mib)} kept free)`,
-      hr.held_mib ? `; the models hosted there may still take up to ${gb(hr.held_mib)}` : '', `; this one up to ${gb(hr.this_mib)}: `,
+    : [h('p', { 'data-hostroom': hr.fits ? 'fits' : 'short' }, `${hr.machine} has ${gib(Math.max(hr.budget_mib, 0))} for conversation memory (available ${gib(hr.mem_available_mib)} minus ${gib(hr.floor_mib + hr.headroom_mib)} kept free)`,
+      hr.held_mib ? `; the models hosted there may still take up to ${gib(hr.held_mib)}` : '', `; this one up to ${gib(hr.this_mib)}: `,
       hr.fits ? 'it fits.' : (hr.unload || []).length ? hr.unload.join(', ') + ' would be unloaded first.' : "it will not start until memory frees or this profile's limits are lowered."),
       hr.note ? h('p.mut', { 'data-hostroom-note': '' }, hr.note + '.') : null];
   return h('div.plc-block', h('h3', 'Host'), h('p', text), room);

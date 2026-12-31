@@ -71,7 +71,7 @@ func TestUINextNotesMenuWords(t *testing.T) {
 	}})
 }
 
-// Note 7: Needs is written "~18.0 GB" (a tilde: approximate; one decimal)
+// Note 7: Needs is written "~18.0 GiB" (a tilde: approximate; one decimal)
 // with no "measured" under it in the row; how it is known is on hover and
 // in the panel.
 func TestUINextNotesNeedsTilde(t *testing.T) {
@@ -81,15 +81,15 @@ func TestUINextNotesNeedsTilde(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "notes 7: the rows", "route": "#/models", "status": st,
 			// the loaded model's two production profiles: a range (adjustment f)
-			"expect": []string{"~17.1 to 20.4 GB", "~5.1 GB"}, "absent": []string{"measured", "estimated"},
+			"expect": []string{"~17.1 to 20.4 GiB", "~5.1 GiB"}, "absent": []string{"measured", "estimated"},
 			"has":  []string{row(mdlLoaded) + " span[data-basis=measured][title*=measured]", row(mdlNever) + " span[data-basis=estimated][title*=estimated]"},
 			"none": []string{row(mdlLoaded) + " span.sub"}},
 		// build-92 W1: no line of profiles under "Runs on"; the profile at each
 		// end, its figure and how it is known are on the range's hover, and each
 		// profile's own need and basis are in the Configurations table
 		map[string]any{"name": "notes 7: the panel says how it is known", "route": "#/models?model=" + mdlLoaded, "status": st,
-			"page":   []string{"needs ~17.1 to 20.4 GB"},
-			"titles": []string{"gemma-4-27b ~17.1 GB (measured) … gemma-4-27b:long ~20.4 GB (measured)"},
+			"page":   []string{"needs ~17.1 to 20.4 GiB"},
+			"titles": []string{"gemma-4-27b ~17.1 GiB (measured) … gemma-4-27b:long ~20.4 GiB (measured)"},
 			"pageHas": []string{"aside.side tr[data-profile='gemma-4-27b'] span.sub[data-basis=measured]",
 				"aside.side tr[data-profile='gemma-4-27b:long'] span.sub[data-basis=measured]"}},
 	}})
@@ -352,7 +352,7 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 }
 
 // The reviewer (25 Nov), adjustment f: a model's Needs is the range over
-// its PRODUCTION profiles' needs ("~3.3 to 5.1 GB"; one figure when equal or
+// its PRODUCTION profiles' needs ("~3.3 to 5.1 GiB"; one figure when equal or
 // one profile), never a small test configuration's figure; the hover and
 // the panel name the profile at each end, measured or estimated each. "Runs
 // on" in the panel follows the same profiles (a zone range). A file with no
@@ -369,7 +369,7 @@ func TestUINextNotesNeedsRange(t *testing.T) {
 	budgets := []any{4600, 9200, 13800, 18400}
 	for _, x := range doc["models"].([]any) {
 		m := x.(map[string]any)
-		if m["key"] == mdlNever { // as on live: two production profiles and a 2k test configuration measured at 1.8 GB
+		if m["key"] == mdlNever { // as on live: two production profiles and a 2k test configuration measured at 1.8 GiB
 			m["profiles"] = []any{prof("qwen3.5-4b", "production", 3400, true), prof("qwen3.5-4b-thinking", "production", 5200, false), prof("qwen3.5-4b:2k", "test", 1850, true)}
 			m["profile_count"] = 3
 			m["fit"] = map[string]any{"need_mib": 1850, "basis": "measured", "ran_on_nodes": 1, "min_nodes": 1, "budgets_mib": budgets}
@@ -379,7 +379,7 @@ func TestUINextNotesNeedsRange(t *testing.T) {
 	row := func(k string) string { return "div.mr[data-model='" + k + "'] span.mdl-needs" }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "adjust f: the row shows the production range", "route": "#/models", "status": st,
-			"expect": []string{"~3.3 to 5.1 GB", "~17.1 to 20.4 GB", "~10.9 GB"}, "absent": []string{"~1.8 GB"},
+			"expect": []string{"~3.3 to 5.1 GiB", "~17.1 to 20.4 GiB", "~10.9 GiB"}, "absent": []string{"~1.8 GiB"},
 			"has": []string{row(mdlNever) + " span[data-range][data-basis=mixed][title*=thinking]",
 				row(mdlLoaded) + " span[data-range][data-basis=measured]",
 				row(mdlRecent) + " span[title*=smallest]"},
@@ -387,12 +387,12 @@ func TestUINextNotesNeedsRange(t *testing.T) {
 			"none": []string{row(mdlRecent) + " span[data-range]"}},
 		map[string]any{"name": "adjust f: the panel names the ends and the zone range", "route": "#/models?model=" + mdlNever, "status": st, "width": 1536,
 			// build-92 W1: the ends on the range's hover, each profile's basis in the table
-			"page":   []string{"needs ~3.3 to 5.1 GB", "Runs on: 1 to 2 "},
-			"titles": []string{"qwen3.5-4b ~3.3 GB (measured) … qwen3.5-4b-thinking ~5.1 GB (estimated)"},
+			"page":   []string{"needs ~3.3 to 5.1 GiB", "Runs on: 1 to 2 "},
+			"titles": []string{"qwen3.5-4b ~3.3 GiB (measured) … qwen3.5-4b-thinking ~5.1 GiB (estimated)"},
 			"pageHas": []string{"aside.side tr[data-profile='qwen3.5-4b'] span.sub[data-basis=measured]",
 				"aside.side tr[data-profile='qwen3.5-4b-thinking'] span.sub[data-basis=estimated]"},
-			"notOnPage": []string{"~1.8 GB"}},
+			"notOnPage": []string{"~1.8 GiB"}},
 		map[string]any{"name": "adjust f: no production profile: the smallest test configuration", "route": "#/models?model=" + mdlRecent, "status": st, "width": 1536,
-			"page": []string{"needs ~10.9 GB", "smallest test configuration"}},
+			"page": []string{"needs ~10.9 GiB", "smallest test configuration"}},
 	}})
 }

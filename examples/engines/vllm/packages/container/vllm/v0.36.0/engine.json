@@ -1,0 +1,2 @@
+{"schema": 1, "engine": "vllm", "build": "v0.36.0", "runtime": "container",
+ "image": {"ref": "vllm/vllm-openai@sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2"}}

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the vllm of the image this agent runs in (agent-image/Dockerfile).
+command -v vllm >/dev/null 2>&1 || { echo "vllm-serve: no vllm on PATH: run the agent from agent-image/Dockerfile" >&2; exit 127; }
+exec vllm serve "$@"

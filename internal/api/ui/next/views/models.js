@@ -40,7 +40,7 @@ import { state } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, legend, memoryRow, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
-import { num, gb, tps, dur, ago, plural, agoText, dateTime, bytes, DASH } from '../core/format.js';
+import { num, gb, tps, dur, ago, plural, agoText, dateTime, bytes, fileSize, DASH } from '../core/format.js';
 import { staleBanner, nodeName, nodeMemory, machines, shortReason, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
@@ -182,7 +182,6 @@ function profCell(m) {
 // Below 0.1 GB in MB, below 1 MB "under 1 MB", as the trash page (models/trash.js sizeOf)
 // and the server's sentences (trashremove.go sizeText): "0.0 GB" reads as nothing.
 const gbOf = v => (v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v >= 100e9 ? 0 : 1 });
-const fileSize = v => (v >= 100e6 ? gbOf(v) + ' GB' : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('en-US') + ' MB' : 'under 1 MB');
 const sizeText = m => (scriptRow(m) ? 'A script profile' : m.kind === 'command' ? 'A program on this machine' : m.size_bytes ? fileSize(m.size_bytes) : DASH);
 
 // diskLine(models, disk) -> "5 model files · 50.3 of 240 GB used", amber at 90 %

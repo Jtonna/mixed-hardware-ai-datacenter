@@ -439,7 +439,8 @@ export function schemaForm(o) {
         break;
       }
       case 'list':
-        c = tagInput(Array.isArray(cur) ? cur : [], v => { setPath(vals, f.key, v); fire(f.key); }, f.placeholder);
+        // marked invalid on the box of names, as a text field is on its input
+        c = inputs[f.key] = tagInput(Array.isArray(cur) ? cur : [], v => { setPath(vals, f.key, v); setErr(f.key, check(f, v)); fire(f.key); }, f.placeholder);
         break;
       case 'text':
         c = h('textarea.textarea', { id, rows: 4, placeholder: f.placeholder }, cur == null ? '' : String(cur));

@@ -18,7 +18,7 @@ import { href } from '../../core/router.js';
 import { state, listen } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { liveView, badge, stat, table, empty, skeleton, backLink, more, legend, dialog, toast } from '../../core/ui.js';
-import { num, gb, gbNum, mib, bytes, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
+import { num, gb, gbNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
 import { staleBanner, machines, plainReason, plainBasis, zoneChips } from '../../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
 import { avatar } from '../../core/avatar.js';
@@ -128,11 +128,13 @@ function chartsCard(m, st) {
     const ok = loads.filter(l => l.outcome === 'ready' && l.load_s > 0);
     const failed = loads.some(l => l.outcome !== 'ready');
     const said = (list, f) => list.slice(-12).map(f).join(', ');
+    const other = countedUnder(m); // its loads are under that file, so "not loaded" would be untrue
     const altTime = ok.length ? `Load time of the last ${Math.min(12, ok.length)} of ${plural(ok.length, 'load')}, oldest first: ` + said(ok, l => `${dur(l.load_s)} on ${l.nodes}`) + '.' : 'No load is in the kept history.';
     const altRate = ok.length ? 'Upload speed, oldest first: ' + said(ok.filter(l => l.mb_s), l => `${num(l.mb_s)} MB/s on ${l.nodes}`) + '.' : 'No load is in the kept history.';
     body.push(
       viz('Load time', 'Every load in the kept history, in seconds',
-        pointChart({ series: time, unit: 's', label: altTime, empty: 'Not loaded yet', emptySub: 'A point appears here for every load.' }),
+        pointChart({ series: time, unit: 's', label: altTime, empty: other ? 'No load is listed here' : 'Not loaded yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : 'A point appears here for every load.' }),
         { key: 'v-time', alt: altTime, legend: time.length ? shapeLegend(time, failed ? [[colorSwatch('coral'), 'Failed or cancelled']] : null) : null }),
       viz('Upload speed', 'To the zones, in MB/s',
         pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: 'Not measured yet', emptySub: 'The speed is known once a load has uploaded the model to a zone.' }),
@@ -204,7 +206,9 @@ function usageCard(m, st, showAll, toggleAll) {
         { label: 'Then', render: r => h('span.quiet', { title: r.raw ? 'The scheduler says: ' + r.raw : null, style: 'font-size:13px' },
           r.note || (r.ended ? 'Unloaded: ' + r.ended + (r.bench ? ' (a benchmark run)' : '') : '')) },
       ],
-      empty: empty('It has not been loaded', m.history === false ? 'Loads are listed here when the event history is on.' : 'No load or refusal of this model is in the kept history.'),
+      empty: m.history === false ? empty('It has not been loaded', 'Loads are listed here when the event history is on.')
+        : other ? empty('No load is listed here', 'Its use is counted under ' + other + '.')
+          : empty('It has not been loaded', 'No load or refusal of this model is in the kept history.'),
     }),
     rows.length > 6 ? h('div.cs', more(showAll, toggleAll, `Show all ${num(rows.length)}`, 'Show the newest 6')) : null);
 }
@@ -379,7 +383,7 @@ export function mountDetail(el, key) {
           f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
             f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : DASH,
             f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : null, { title: f.title }),
-          cur.size_bytes ? stat('File size', bytes(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), bytes(cur.size_bytes).split(' ')[1]) : null,
+          cur.size_bytes ? stat('File size', fileSize(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), fileSize(cur.size_bytes).split(' ').pop()) : null,
           cur.context_length ? stat('Trained context', ctx(cur.context_length), 'tokens') : null,
           stat('Configurations', num(cur.profile_count || 0), cur.generated_count ? `${num(hand)} by hand` : null),
           stat('Could start now', num(cur.startable_count || 0), `of ${num(cur.profile_count || 0)}`, { title: 'How many of its configurations a request could start right now' })),

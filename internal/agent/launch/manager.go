@@ -1223,11 +1223,11 @@ func (m *Manager) Reset(ctx context.Context) agentproto.ResetAnswer {
 // engine that listens only once its model is loaded cannot take it. A
 // container's port can be published with no listener on this machine, and a
 // table that cannot be read says nothing: the check is made then.
-func (m *Manager) mayListen(rec record) bool {
-	if m.deps.Sockets == nil || rec.Runner == RunnerContainer {
+func (m *Manager) mayListen(port int, container bool) bool {
+	if m.deps.Sockets == nil || container {
 		return true
 	}
-	l, err := m.deps.Sockets.Listening(rec.Port)
+	l, err := m.deps.Sockets.Listening(port)
 	return l || err != nil
 }
 
@@ -1332,6 +1332,7 @@ func (m *Manager) tick(ctx context.Context) {
 	started := r.scan.started
 	modelBytes := r.rec.ModelBytes
 	healthPath, keyPath := r.rec.HealthPath, r.rec.KeyPath
+	container := r.rec.Runner == RunnerContainer
 	m.mu.Unlock()
 
 	// A host's own read of the model file (6.3 load.bytes_loaded): the
@@ -1370,7 +1371,7 @@ func (m *Manager) tick(ctx context.Context) {
 		}
 	}
 	// Readiness (6.3).
-	if !gone && state == agentproto.StateStarting && m.mayListen(r.rec) {
+	if !gone && state == agentproto.StateStarting && m.mayListen(port, container) {
 		ready := false
 		pctx, cancel := context.WithTimeout(ctx, time.Second)
 		if role == agentproto.RoleWorker {

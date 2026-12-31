@@ -153,7 +153,7 @@ func HTTPHealthy(ctx context.Context, url, key string) bool {
 
 // healthClient never follows a redirect, so the key never leaves the
 // engine's own address (a 3xx is not ready).
-var healthClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var healthClient = &http.Client{Transport: ReadyTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func refusePlaceholder(err error) *Refusal {
 	var pe *placeholder.Error

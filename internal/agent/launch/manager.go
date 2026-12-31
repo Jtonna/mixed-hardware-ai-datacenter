@@ -855,8 +855,7 @@ func BindFree(addr string, port int) error {
 // ConnectClose opens a TCP connection and closes it at once, sending no
 // bytes (contract 6.2, probing a worker).
 func ConnectClose(ctx context.Context, addr string) error {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", addr)
+	c, err := dialOther(ctx, net.Dialer{}, "tcp", addr)
 	if err != nil {
 		return err
 	}

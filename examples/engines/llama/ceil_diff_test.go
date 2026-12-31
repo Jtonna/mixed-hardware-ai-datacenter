@@ -44,7 +44,7 @@ func TestCheckpointRoundingMatchesGo(t *testing.T) {
 	gos := openGo(t, "checkpoint-rounding")
 	n, differ := 0, 0
 	for _, cb := range cells {
-		a := gos.says(t, strconv.FormatInt(cb, 10), liveCheckpoints(cb, ns)...)
+		a := gos.saved(t, strconv.FormatInt(cb, 10))
 		shown := a[0].(string) // as the plan check shows it
 		cell, err := strconv.ParseFloat(shown, 64)
 		if err != nil {

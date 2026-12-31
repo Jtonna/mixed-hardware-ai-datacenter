@@ -38,7 +38,7 @@ func TestLoggedByNodeMatchesGo(t *testing.T) {
 		for k := 0; k <= len(all); k++ {
 			lines := all[:k]
 			name := fmt.Sprintf("%s[:%d]", logName, k)
-			snap := gos.says(t, name, liveSnapshot(lines)...) // the devices, then the host memory
+			snap := gos.saved(t, name) // the devices, then the host memory
 			red := callStar(t, g, th, "load_log_reduce", filtered(pats, lines))
 			// one node, the host: every device without an endpoint is its own
 			// (a worker's, named by its endpoint, is no node of this placement)

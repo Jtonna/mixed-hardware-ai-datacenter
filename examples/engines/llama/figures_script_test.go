@@ -86,7 +86,7 @@ type figuresCase struct {
 
 func figuresCases(t *testing.T) []figuresCase {
 	p := twinProfile(t)
-	_, _, one, _ := singleFleet()
+	_, one, _ := singleFleet()
 	shared := slices.Clone(one)
 	shared[0].SharedMemory = true
 	_, group := groupFleet(3, false)
@@ -102,7 +102,7 @@ func figuresCases(t *testing.T) []figuresCase {
 	delete(whole, "host")
 	whole["host_from_group"] = "true"
 	sp, s := splitProfile(t)
-	_, _, sf, _ := splitFleet(s, true)
+	_, sf, _ := splitFleet(s, true)
 	so := splitOptions(sp, s, 40)
 	var named []string
 	for i := 1; so[fmt.Sprintf("node_%d", i)] != ""; i++ {
@@ -325,7 +325,7 @@ func TestFiguresHoldForHostKindAndSettings(t *testing.T) {
 // A file the extra arguments name, whatever the option and the spelling, is
 // held by its size: another one under the same name refuses the figures.
 func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	p := twinProfile(t)
 	run := func(files map[string]int64, recorded string, args ...string) error {
 		opts := singleOptions(p, 1)

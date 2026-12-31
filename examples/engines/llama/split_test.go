@@ -70,7 +70,7 @@ func splitScript(t *testing.T, cl *clSettings) string {
 // splitFleet is shape s as a placement (host first, Host set, the
 // weights as the forced split) and as agents and script facts. lastCap:
 // the host's agent advertises host_device_last.
-func splitFleet(s splitShape, lastCap bool) (placement, []agentrender.Node, []script.NodeFacts, map[string]string) {
+func splitFleet(s splitShape, lastCap bool) ([]agentrender.Node, []script.NodeFacts, map[string]string) {
 	pl := placement{TensorSplit: slices.Clone(s.weights)}
 	for i := range s.weights {
 		pl.Nodes = append(pl.Nodes, remoteNode(fmt.Sprintf("node-%c", 'a'+i), 11+i, 12000))
@@ -94,7 +94,7 @@ func splitFleet(s splitShape, lastCap bool) (placement, []agentrender.Node, []sc
 	if lastCap {
 		facts[0].Capabilities = append(facts[0].Capabilities, agentproto.CapHostDeviceLast)
 	}
-	return pl, an, facts, addrOf
+	return an, facts, addrOf
 }
 
 // splitOptions are the twin's options for p on shape s.
@@ -127,14 +127,13 @@ func TestSplitMatchesGo(t *testing.T) {
 		for _, s := range splitShapes {
 			for _, lastCap := range []bool{true, false} {
 				for _, nLayer := range []int{40, 0} {
-					pl, an, facts, addrOf := splitFleet(s, lastCap)
+					an, facts, addrOf := splitFleet(s, lastCap)
 					where := fmt.Sprintf("%s | %s | host_device_last %v | n_layer %d", c, s.name, lastCap, nLayer)
 					for _, a := range an {
 						if err := root.ModelFile(a.ID, c.p.Model); err != nil {
 							t.Fatal(err)
 						}
 					}
-					live := liveSplit(liveOf(t, c), pl, nLayer, lastCap, root, an)
 					reqs, err := scriptRequests(splitScript(t, &c.cl), script.Request{Profile: "twin", Model: "twin", Options: splitOptions(c.p, s, nLayer)},
 						&scriptHost{nodes: facts, eng: eng}, addrOf)
 					if err != nil {
@@ -146,7 +145,7 @@ func TestSplitMatchesGo(t *testing.T) {
 						continue
 					}
 					for i, a := range an {
-						said := gos.says(t, where+" | "+a.ID, live[a.ID]...)
+						said := gos.saved(t, where+" | "+a.ID)
 						want, wantRef := startedOf(said)
 						got, ref := root.Launch(a, reqs[a.ID])
 						d.check(where+" | "+a.ID, "refusal", wantRef, ref)
@@ -186,7 +185,7 @@ func splitProfile(t *testing.T) (profile, splitShape) {
 // the others in order, each node's need from its options, one timeout.
 func TestSplitPlan(t *testing.T) {
 	p, s := splitProfile(t)
-	_, _, facts, _ := splitFleet(s, true)
+	_, facts, _ := splitFleet(s, true)
 	opts := splitOptions(p, s, 40)
 	opts["ram_mib_1"], opts["ram_mib_2"], opts["ram_mib_3"] = "100", "0", "0"
 	pl, err := script.Run(t.Context(), splitScript(t, nil), script.Request{Profile: "twin", Model: "twin", Options: opts},
@@ -239,7 +238,7 @@ func TestSplitRefuses(t *testing.T) {
 		{"another platform", nil, func(f []script.NodeFacts) { f[1].Platform = "linux-arm64-vulkan" }, "has no programs in llama build b1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, facts, _ := splitFleet(s, true)
+			_, facts, _ := splitFleet(s, true)
 			opts := splitOptions(p, s, 40)
 			if c.opts != nil {
 				c.opts(opts)

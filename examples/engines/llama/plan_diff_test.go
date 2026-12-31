@@ -220,11 +220,10 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			}
 
 			// the Go path
-			live := liveLaunches(liveOf(t, c), pl, nLayer, true, root, an)
 			want := map[string]agentrender.Started{}
 			wantRef := map[string]string{}
 			for _, a := range an {
-				want[a.ID], wantRef[a.ID] = startedOf(gos.says(t, where+" | "+a.ID, live[a.ID]...))
+				want[a.ID], wantRef[a.ID] = startedOf(gos.saved(t, where+" | "+a.ID))
 			}
 
 			// the script path

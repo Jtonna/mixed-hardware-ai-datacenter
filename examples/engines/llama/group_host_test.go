@@ -287,19 +287,8 @@ func TestGroupHostMatchesGo(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", where, err)
 				}
-				ids := planNodes(plan)
-				pl := placement{Host: ids[0], TensorSplit: slices.Clone(weights)}
-				if len(weights) == 1 {
-					pl.TensorSplit = nil
-				}
-				for _, id := range ids {
-					n := remoteNode(id, 0, 12000)
-					n.Addr = addrOf[id]
-					pl.Nodes = append(pl.Nodes, n)
-				}
-				live := liveSplit(liveOf(t, c), pl, 40, lastCap, root, an)
-				for _, id := range ids {
-					want, wantRef := startedOf(gos.says(t, where+" | "+id, live[id]...))
+				for _, id := range planNodes(plan) {
+					want, wantRef := startedOf(gos.saved(t, where+" | "+id))
 					got, ref := root.Launch(nodeOf[id], reqs[id])
 					d.check(where+" | "+id, "refusal", wantRef, ref)
 					d.check(where+" | "+id, "program", want.Program, got.Program)

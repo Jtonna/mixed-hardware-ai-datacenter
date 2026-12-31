@@ -42,7 +42,7 @@ func r6Plans(t *testing.T) []r6Plan {
 	var out []r6Plan
 	cases := profileCases(t)
 	for _, c := range cases {
-		_, _, facts, _ := singleFleet()
+		_, facts, _ := singleFleet()
 		plan, err := runSingle(t, singleScript(t, &c.cl), singleOptions(c.p, 6841), facts)
 		out = append(out, r6PlanOf(t, "single/"+c.String(), plan, err))
 	}

@@ -110,7 +110,7 @@ func TestLibraryMatchesGo(t *testing.T) {
 		prof, cl := profDict(c.p), clDict(c.cl)
 		where := c.String()
 
-		a := gos.says(t, where, liveHostArgs(liveOf(t, c))...)
+		a := gos.saved(t, where)
 		d.check(where, "host_launch_args", a[0], call(t, g, th, "host_launch_args", prof, cl))
 		d.check(where, "want_host_device_last", a[1], call(t, g, th, "want_host_device_last", prof, c.cl.HostDeviceFirst))
 
@@ -118,7 +118,7 @@ func TestLibraryMatchesGo(t *testing.T) {
 			pl := pc.Placement
 			w := where + " | " + pc.Name
 			pd := plDict(pl)
-			a := gos.says(t, w, liveLibrary(liveOf(t, c), pl)...)
+			a := gos.saved(t, w)
 
 			r := tuple(call(t, g, th, "build_args", prof, pd, 41000, cl))
 			d.check(w, "build_args", a[0], r[0])
@@ -186,7 +186,7 @@ func TestQuantizeSplitMatchesGo(t *testing.T) {
 				w[j] = next(20000)
 			}
 		}
-		a := gos.says(t, fmt.Sprint(w), liveQuantize(w))
+		a := gos.saved(t, fmt.Sprint(w))
 		d.check(fmt.Sprint(w), "quantize_split", a[0], call(t, g, th, "quantize_split", w))
 	}
 	d.report(t, 3000)

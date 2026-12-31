@@ -127,7 +127,7 @@ def plan(req, fleet):
 	var d diffs
 	for _, c := range shardCases {
 		dir := c.write(t)
-		want := gos.says(t, c.name, liveFileBytes(t, dir, c.model))[0].(int64)
+		want := gos.saved(t, c.name)[0].(int64)
 		h := &dirHost{scriptHost: scriptHost{eng: llamaEngine(t)}, dir: dir}
 		_, err := script.Run(context.Background(), probe, script.Request{Profile: "p", Model: "p", Options: map[string]string{"model": c.model}}, h, script.Limits{})
 		got := int64(-1)
@@ -138,7 +138,7 @@ def plan(req, fleet):
 		}
 		d.check(c.name, "model_bytes", want, got)
 		for _, link := range []float64{0, 0.09, 11, 117.5} {
-			pl, _, facts, _ := singleFleet()
+			_, facts, _ := singleFleet()
 			facts[0].LinkMBs = link
 			h.nodes = facts
 			opts := singleOptions(p, 6841)
@@ -149,7 +149,7 @@ def plan(req, fleet):
 				t.Fatalf("%s, link %v: %v", c.name, link, err)
 			}
 			w := c.name + " | link " + strconv.FormatFloat(link, 'f', -1, 64)
-			a := gos.says(t, w, liveTimeouts(liveOf(t, twinCase(t)), pl, map[string]float64{singleNode: link}, want)...)
+			a := gos.saved(t, w)
 			d.check(w, "ready_timeout_s", a[2], plan.ReadyTimeoutS)
 			d.check(w, "files", []string{c.model}, slices.Clone(plan.Files))
 		}

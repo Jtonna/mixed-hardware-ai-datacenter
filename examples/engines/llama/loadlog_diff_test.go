@@ -261,7 +261,7 @@ func TestLoadLogReduceMatchesGo(t *testing.T) {
 			got := callGo(t, g, th, "load_log_reduce", kept).(map[string]any)
 			where := fmt.Sprintf("%s[:%d]", name, k)
 			// the devices, then the host memory
-			want := gos.says(t, where, liveSnapshot(lines[:k])...)
+			want := gos.saved(t, where)
 			wd, gd := want[:len(want)-1], got["devices"].([]any)
 			d.check(where, "device count", len(wd), len(gd))
 			for i := 0; i < min(len(wd), len(gd)); i++ {

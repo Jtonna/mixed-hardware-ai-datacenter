@@ -65,11 +65,11 @@ func singleOptions(p profile, deviceMiB int) map[string]string {
 
 // singleFleet is the twin's one-node placement as the agents and the
 // script see it.
-func singleFleet() (placement, []agentrender.Node, []script.NodeFacts, map[string]string) {
+func singleFleet() ([]agentrender.Node, []script.NodeFacts, map[string]string) {
 	pl := placement{Host: singleNode, Nodes: []placedNode{remoteNode(singleNode, 11, 7518)}}
 	an, facts := fleetOf(pl, false)
 	pl.Nodes[0].Addr = fmt.Sprintf("%s:%d", an[0].Bind, agentrender.Port)
-	return pl, an, facts, map[string]string{singleNode: pl.Nodes[0].Addr}
+	return an, facts, map[string]string{singleNode: pl.Nodes[0].Addr}
 }
 
 func runSingle(t *testing.T, src string, opts map[string]string, facts []script.NodeFacts) (script.Plan, error) {
@@ -88,7 +88,7 @@ func runSinglePinned(t *testing.T, src string, opts map[string]string, facts []s
 // agree; a build option that disagrees with the pin is refused.
 func TestSingleBuildFromThePin(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	pinned := map[string]string{"llama": "b1"}
 	for _, c := range []struct {
 		name   string
@@ -130,12 +130,12 @@ func TestSingleMatchesGo(t *testing.T) {
 	var d diffs
 	started := map[string]int{}
 	for _, c := range cases {
-		pl, an, facts, addrOf := singleFleet()
+		an, facts, addrOf := singleFleet()
 		where := c.String()
 		if err := root.ModelFile(an[0].ID, c.p.Model); err != nil {
 			t.Fatal(err)
 		}
-		want, wantRef := startedOf(gos.says(t, where, liveLaunches(liveOf(t, c), pl, intp(0), true, root, an)[singleNode]...))
+		want, wantRef := startedOf(gos.saved(t, where))
 		reqs, err := scriptRequests(singleScript(t, &c.cl), script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841)},
 			&scriptHost{nodes: facts, eng: llamaEngine(t)}, addrOf)
 		if err != nil {
@@ -185,11 +185,11 @@ func TestSingleDefaultsAreConfigDefaults(t *testing.T) {
 		if c.input != "llama-fixture" || c.name != "twin-single-node" || c.variant != "configured" {
 			continue
 		}
-		pl, an, facts, addrOf := singleFleet()
+		an, facts, addrOf := singleFleet()
 		if err := root.ModelFile(an[0].ID, c.p.Model); err != nil {
 			t.Fatal(err)
 		}
-		want, _ := startedOf(gos.says(t, c.String(), liveLaunches(liveDefaults(liveOf(t, c)), pl, intp(0), true, root, an)[singleNode]...))
+		want, _ := startedOf(gos.saved(t, c.String()))
 		reqs, err := scriptRequests(singleScript(t, nil), script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841)},
 			&scriptHost{nodes: facts, eng: llamaEngine(t)}, addrOf)
 		if err != nil {
@@ -225,7 +225,7 @@ func twinProfile(t *testing.T) profile {
 // need and timeout from the options; host RAM only when given.
 func TestSinglePlan(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	for _, ram := range []string{"", "10311"} {
 		opts := singleOptions(p, 6841)
 		if ram != "" {
@@ -286,7 +286,7 @@ func TestSingleRefuses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, facts, _ := singleFleet()
+			_, facts, _ := singleFleet()
 			opts := singleOptions(p, 6841)
 			if c.opts != nil {
 				c.opts(opts)

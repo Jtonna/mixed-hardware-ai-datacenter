@@ -38,12 +38,12 @@ func TestSingleReadsEngineSettings(t *testing.T) {
 	started := map[string]int{}
 	src := singleScript(t, nil)
 	for _, c := range cases {
-		pl, an, facts, addrOf := singleFleet()
+		an, facts, addrOf := singleFleet()
 		where := c.String()
 		if err := root.ModelFile(an[0].ID, c.p.Model); err != nil {
 			t.Fatal(err)
 		}
-		want, wantRef := startedOf(gos.says(t, where, liveLaunches(liveOf(t, c), pl, intp(0), true, root, an)[singleNode]...))
+		want, wantRef := startedOf(gos.saved(t, where))
 		req := script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841), EngineSettings: llamaSettings(c.cl)}
 		reqs, err := scriptRequests(src, req, &scriptHost{nodes: facts, eng: llamaEngine(t)}, addrOf)
 		if err != nil {
@@ -76,7 +76,7 @@ func TestSingleTimeoutFromLink(t *testing.T) {
 	gos := openGo(t, "single-timeout")
 	var d diffs
 	for _, link := range []float64{0, 0.09, 0.5, 11, 117.5, 1250} {
-		pl, _, facts, _ := singleFleet()
+		_, facts, _ := singleFleet()
 		facts[0].LinkMBs = link
 		opts := singleOptions(p, 6841)
 		delete(opts, "ready_timeout_s")
@@ -86,7 +86,7 @@ func TestSingleTimeoutFromLink(t *testing.T) {
 		}
 		where := "link " + strconv.FormatFloat(link, 'f', -1, 64)
 		// scriptHost: every file is 4096 MiB
-		a := gos.says(t, where, liveTimeouts(liveOf(t, twinCase(t)), pl, map[string]float64{singleNode: link}, 4096<<20)...)
+		a := gos.saved(t, where)
 		d.check(where, "ready_timeout_s", a[2], got.ReadyTimeoutS)
 		opts["ready_timeout_s"] = "435"
 		if got, _ := runSingle(t, singleScript(t, nil), opts, facts); got.ReadyTimeoutS != 435 {
@@ -100,7 +100,7 @@ func TestSingleTimeoutFromLink(t *testing.T) {
 // does not know are left for other scripts.
 func TestSingleEngineSettingsTypes(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	run := func(kv map[string]any) error {
 		_, err := script.Run(t.Context(), singleScript(t, nil), script.Request{Profile: "twin", Model: "twin", Options: singleOptions(p, 6841),
 			EngineSettings: map[string]map[string]any{"llama": kv}}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
@@ -128,7 +128,7 @@ func TestSingleEngineSettingsTypes(t *testing.T) {
 // both sides of each rule (pre-review finding 2: the sign check was lost).
 func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	src := singleScript(t, nil)
 	ints := []int64{-1 << 31, -5, -1, 0, 1, 2, 32, 2048, 1 << 20}
 	gos := openGo(t, "settings-refused")
@@ -150,7 +150,7 @@ func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 			t.Fatalf("%s: a %T in CL; add its values here", e.k, e.v)
 		}
 		for _, v := range values {
-			goRefused := gos.says(t, e.k+" = "+fmtValue(v), liveRefuses(t, e.k, fmtValue(v)))[0].(bool)
+			goRefused := gos.saved(t, e.k+" = "+fmtValue(v))[0].(bool)
 			_, err := script.Run(t.Context(), src, script.Request{Profile: "twin", Model: "twin", Options: singleOptions(p, 6841),
 				EngineSettings: map[string]map[string]any{"llama": {e.k: v}}}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
 			libRefused := err != nil && strings.Contains(err.Error(), "engine_settings llama "+e.k+":")

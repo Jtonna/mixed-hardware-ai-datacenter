@@ -23,7 +23,7 @@ func TestSingleGoldenPlans(t *testing.T) {
 	cases := profileCases(t)
 	checked := 0
 	var r5 r5Fields // r5fields_test.go
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	out := map[string]any{}
 	for _, c := range cases {
 		for _, committed := range []bool{true, false} {

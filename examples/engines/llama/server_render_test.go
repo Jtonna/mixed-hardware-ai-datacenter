@@ -50,7 +50,7 @@ func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 		for _, pc := range placements() {
 			pl := pc.Placement
 			w := c.String() + " | " + pc.Name
-			a := gos.says(t, w, liveServer(liveOf(t, c), pl)...)
+			a := gos.saved(t, w)
 			v, err := starlark.Call(th, fn, starlark.Tuple{toStar(prof), toStar(plDict(pl)), toStar(cl)}, nil)
 			if err != nil {
 				t.Fatalf("%s: server_args: %v", w, err)

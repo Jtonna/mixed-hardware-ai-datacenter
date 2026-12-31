@@ -17,7 +17,7 @@ import (
 // twin is made, is refused by twin make (TestMakeRefusals, "host memory
 // counted").
 func TestTwinReadsCountHostMemoryWhenItPlans(t *testing.T) {
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	p := profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
 	opts := singleOptions(p, 2000)
 	opts["ckpt_family"], opts["ckpt_cell_mib"], opts["ckpt_unknown"] = "recurrent", "50.25", "false"

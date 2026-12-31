@@ -29,7 +29,7 @@ const singlePlansGolden = "testdata/single_plans_golden.json"
 // request_defaults and usage are the library's.
 func singlePlan(t *testing.T) script.Plan {
 	t.Helper()
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	pl, err := runSingle(t, singleScript(t, nil), singleOptions(twinProfile(t), 6841), facts)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func liveTimingsPlan(t *testing.T) script.Plan {
 	if strings.Count(out, "LIVE_TIMINGS") != strings.Count(src, "LIVE_TIMINGS")+2 {
 		t.Fatal("single.star no longer loads and passes REQUEST_DEFAULTS")
 	}
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	pl, err := runSingle(t, out, singleOptions(twinProfile(t), 6841), facts)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestLibraryUsageMatchesTheBuiltInReader(t *testing.T) {
 			req = `{"model":"m","stream":true,"messages":[]}`
 		}
 		var builtIn tailreplay.Record
-		if err := json.Unmarshal([]byte(gos.says(t, tail.Name, liveUsage(t, tail, req))[0].(string)), &builtIn); err != nil {
+		if err := json.Unmarshal([]byte(gos.saved(t, tail.Name)[0].(string)), &builtIn); err != nil {
 			t.Fatal(err)
 		}
 		mapped := tailreplay.Replay(t, tail, req, proxy.Options{Usage: pl.Usage})
@@ -131,7 +131,7 @@ func TestLibraryLiveTimingsMatchTheBuiltInRewrite(t *testing.T) {
 	gos := openGo(t, "live-timings")
 	same := 0
 	for _, b := range bodies {
-		a := gos.says(t, b, liveTimings(t, b)...)
+		a := gos.saved(t, b)
 		want, wantOK := a[0].(string), a[1].(bool)
 		got, gotOK := rewritten(t, b, func(e *proxy.Extracted) bool { return e.ApplyDefaults(pl.RequestDefaults) })
 		if got != want || gotOK != wantOK {
@@ -170,7 +170,7 @@ func rewritten(t *testing.T, b string, rewrite func(*proxy.Extracted) bool) (str
 // those two are the library's.
 func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
 	cases := profileCases(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	type rec struct {
 		Case string         `json:"case"`
 		Plan map[string]any `json:"plan,omitempty"`

@@ -43,7 +43,7 @@ func TestLoadTimeoutMatchesGo(t *testing.T) {
 					lk = lk.with(n.ID, links[i%len(links)])
 				}
 				w := fmt.Sprintf("%s | %s | links %d", c.input+"/"+c.name, pc.Name, li)
-				a := gos.says(t, w, liveTimeouts(liveOf(t, c), pl, linkOf, fileSizes...)...)
+				a := gos.saved(t, w)
 				r := tuple(call(t, g, th, "remote_shares", prof, plDict(pl), lk))
 				d.check(w, "remote_shares fractions", a[0], r[0])
 				d.check(w, "remote_shares links", a[1], r[1])

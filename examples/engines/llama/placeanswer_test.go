@@ -27,7 +27,7 @@ func TestTensorSplitFromAPlaceAnswerMatchesGo(t *testing.T) {
 				continue
 			}
 			w := c.String() + " | " + pc.Name
-			a := gos.says(t, w, liveTensorSplit(liveOf(t, c), pl)...)
+			a := gos.saved(t, w)
 			goRefused, want := a[0].(bool), a[1].(string)
 			pd, perr := starlark.Call(th, g["placement_of"], starlark.Tuple{answerOf(pl), toStar(nonNilI(pl.TensorSplit)),
 				starlark.String(pl.Host), starlark.MakeInt(pl.HostReserveMiB), starlark.Bool(pl.HostDeviceFirst)}, nil)

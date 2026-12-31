@@ -114,8 +114,22 @@ func (c *schedCore) historyLoadStarted(in *inst) {
 	c.sampleLoadMemory(in, "load_start")
 }
 
+// loadFigures is each node of a load, with the memory a command profile's own
+// log names there.
+func (c *schedCore) loadFigures(in *inst) []map[string]any {
+	out := make([]map[string]any, 0, len(in.placement.Nodes))
+	for _, pn := range in.placement.Nodes {
+		f := map[string]any{"node": c.nodeName(pn.ID)}
+		if mib, ok := c.reportedUse(in); ok { // a command profile has one node
+			f["memory_mib"] = round(mib, 1)
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 func (c *schedCore) historyLoadFinished(in *inst, o LoadOutcome) {
-	data := map[string]any{"outcome": o.Outcome, "reason": o.Reason, "load_s": o.LoadS}
+	data := map[string]any{"outcome": o.Outcome, "reason": o.Reason, "load_s": o.LoadS, "nodes_detail": c.loadFigures(in)}
 	var sev, summary string
 	switch o.Outcome {
 	case LoadReady:

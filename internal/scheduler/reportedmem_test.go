@@ -41,6 +41,9 @@ func TestEvictionCountsWhatACommandsLogNames(t *testing.T) {
 		if st.DeviceTotalMiB != tc.total {
 			t.Errorf("%s: device total %v, want %v", tc.name, st.DeviceTotalMiB, tc.total)
 		}
+		if got := h.c.loadFigures(h.inst("flux"))[0]["memory_mib"]; tc.mem != nil && got != 2000.0 || tc.mem == nil && got != nil {
+			t.Errorf("%s: the load's event says %v", tc.name, got)
+		}
 		if tc.mem != nil && (len(st.Nodes[0].Memory) != 1 || st.Nodes[0].Memory[0].TotalMiB != 2000 || len(st.Unmatched) != 1 || len(st.HostMemory) != 1) {
 			t.Errorf("%s: %+v, unmatched %+v, host %+v", tc.name, st.Nodes, st.Unmatched, st.HostMemory)
 		}

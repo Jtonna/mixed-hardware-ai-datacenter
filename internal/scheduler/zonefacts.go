@@ -106,8 +106,12 @@ func (c *schedCore) memberRoles(in *inst, s *InstanceStatus) {
 		return
 	}
 	s.Host, s.HostNode = scriptHost(in)
+	sum := 0
+	for _, n := range s.Nodes {
+		sum += max(n.BudgetMiB, 1)
+	}
 	for i := range s.Nodes {
-		s.Nodes[i].Role, s.Nodes[i].Share = RoleHelper, 1/float64(len(s.Nodes))
+		s.Nodes[i].Role, s.Nodes[i].Share = RoleHelper, float64(max(s.Nodes[i].BudgetMiB, 1))/float64(sum)
 		if s.Nodes[i].ID == in.placement.Host {
 			s.Nodes[i].Role = RoleHost
 		}

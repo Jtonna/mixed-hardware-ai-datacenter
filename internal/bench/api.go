@@ -102,24 +102,26 @@ type LoadInfo struct {
 	Raw       json.RawMessage
 }
 
-// InstanceNodeInfo is one placed node of an instance.
+// InstanceNodeInfo is one placed node of an instance with its measured memory.
 type InstanceNodeInfo struct {
-	ID    string
-	Local bool
+	ID        string
+	Local     bool
+	MemoryMiB float64
 }
 
 // InstanceInfo is one instance of /api/status.
 type InstanceInfo struct {
-	Profile   string
-	State     string
-	InFlight  int
-	Waiters   int
-	LogFile   string
-	Cmd       string
-	ModelFile string
-	Load      *LoadInfo
-	Nodes     []InstanceNodeInfo
-	LoadMode  string // file_read, pushed, local; empty from an older scheduler
+	Profile        string
+	State          string
+	InFlight       int
+	Waiters        int
+	LogFile        string
+	Cmd            string
+	ModelFile      string
+	DeviceTotalMiB float64
+	Load           *LoadInfo
+	Nodes          []InstanceNodeInfo
+	LoadMode       string // file_read, pushed, local; empty from an older scheduler
 }
 
 // WorkerInfo is a node of the scheduler's view with what it reports about its rpc-server.
@@ -402,21 +404,25 @@ func (h *HTTPAPI) Unload(ctx context.Context, model string, force bool) (*Unload
 type statusWire struct {
 	Time      string `json:"time"`
 	Instances []struct {
-		Profile   string `json:"profile"`
-		State     string `json:"state"`
-		InFlight  int    `json:"in_flight"`
-		Waiters   int    `json:"waiters"`
-		LogFile   string `json:"log_file"`
-		Cmd       string `json:"cmd"`
-		ModelFile string `json:"model_file"`
-		LoadMode  string `json:"load_mode"`
-		Load      *struct {
+		Profile        string  `json:"profile"`
+		State          string  `json:"state"`
+		InFlight       int     `json:"in_flight"`
+		Waiters        int     `json:"waiters"`
+		LogFile        string  `json:"log_file"`
+		Cmd            string  `json:"cmd"`
+		ModelFile      string  `json:"model_file"`
+		DeviceTotalMiB float64 `json:"device_total_mib"`
+		LoadMode       string  `json:"load_mode"`
+		Load           *struct {
 			SessionID string  `json:"session_id"`
 			ElapsedS  float64 `json:"elapsed_s"`
 		} `json:"load"`
 		Nodes []struct {
-			ID    string `json:"id"`
-			Local bool   `json:"local"`
+			ID     string `json:"id"`
+			Local  bool   `json:"local"`
+			Memory []struct {
+				TotalMiB float64 `json:"total_mib"`
+			} `json:"memory"`
 		} `json:"nodes"`
 	} `json:"instances"`
 	Queue       []json.RawMessage `json:"queue"`
@@ -503,7 +509,7 @@ func ParseStatus(raw []byte) (*StatusInfo, error) {
 	}
 	for i, in := range w.Instances {
 		ii := InstanceInfo{Profile: in.Profile, State: in.State, InFlight: in.InFlight, Waiters: in.Waiters, LogFile: in.LogFile,
-			Cmd: in.Cmd, ModelFile: in.ModelFile, LoadMode: in.LoadMode}
+			Cmd: in.Cmd, ModelFile: in.ModelFile, LoadMode: in.LoadMode, DeviceTotalMiB: in.DeviceTotalMiB}
 		if in.Load != nil {
 			li := &LoadInfo{SessionID: in.Load.SessionID, ElapsedS: in.Load.ElapsedS}
 			if i < len(envelope.Instances) {
@@ -512,7 +518,11 @@ func ParseStatus(raw []byte) (*StatusInfo, error) {
 			ii.Load = li
 		}
 		for _, n := range in.Nodes {
-			ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: n.ID, Local: n.Local})
+			var mem float64
+			for _, m := range n.Memory {
+				mem += m.TotalMiB
+			}
+			ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: n.ID, Local: n.Local, MemoryMiB: mem})
 		}
 		out.Instances = append(out.Instances, ii)
 	}
@@ -568,8 +578,7 @@ func (h *HTTPAPI) LoadHistory(ctx context.Context, sessionID string) (*HistoryLo
 	}
 	var d struct {
 		Events []struct {
-			Nodes []string `json:"nodes"`
-			Data  struct {
+			Data struct {
 				LoadS       float64 `json:"load_s"`
 				Bytes       float64 `json:"bytes"`
 				AvgMBs      float64 `json:"avg_mb_s"`
@@ -588,15 +597,6 @@ func (h *HTTPAPI) LoadHistory(ctx context.Context, sessionID string) (*HistoryLo
 		return nil, nil
 	}
 	e := d.Events[0].Data
-	if len(e.NodesDetail) == 0 {
-		// this version writes the nodes' names only (nodes_detail is in the
-		// events of older versions)
-		out := &HistoryLoad{LoadS: e.LoadS}
-		for _, n := range d.Events[0].Nodes {
-			out.Nodes = append(out.Nodes, NodeLoad{Node: n})
-		}
-		return out, nil
-	}
 	out := &HistoryLoad{LoadS: e.LoadS, Bytes: int64(e.Bytes), AvgMBs: e.AvgMBs}
 	for _, n := range e.NodesDetail {
 		nl := NodeLoad{Node: n.Node, MemoryMiB: n.MemoryMiB}

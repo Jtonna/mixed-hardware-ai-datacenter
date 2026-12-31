@@ -8,7 +8,7 @@
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { badge, nodeChips, stat, steps, banner, more } from '../../core/ui.js';
-import { num, gb, mib, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
+import { num, gb, gbNum, mib, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
 import { scriptRow, isScript, needBasis } from './kinds.js';
@@ -148,6 +148,8 @@ function technical(inst, open, toggle) {
 function readyCard(st, inst, model, open, toggle) {
   const lr = inst.last_request;
   const serving = inst.in_flight > 0;
+  // a command profile's own log may name its memory; no other profile's does
+  const host = (inst.host_memory || []).reduce((s, d) => s + (d.total_mib || 0), 0);
   return h('section.card', { key: 'inst-' + inst.profile, 'aria-label': inst.profile },
     head(st, inst, model),
     inst.victim_of ? h('div.cb', banner('warn', ['It is being unloaded to make room for ', h('span.mono', inst.victim_of), serving ? ', once its requests in flight finish.' : '.'])) : null,
@@ -159,7 +161,9 @@ function readyCard(st, inst, model, open, toggle) {
       stat('Ready', ago(inst.ready_since)),
       stat('Last used', serving ? 'now' : ago(inst.last_used, 'not yet')),
       stat('Load took', dur(inst.load_duration)),
-      stat('Served', num(inst.requests_served || 0), inst.requests_served === 1 ? 'request' : 'requests')),
+      stat('Served', num(inst.requests_served || 0), inst.requests_served === 1 ? 'request' : 'requests'),
+      inst.device_total_mib > 0 ? stat('Memory', gbNum(inst.device_total_mib), 'GB', { title: mib(inst.device_total_mib) + ' on the zones, from its own log' }) : null,
+      host > 0 ? stat('Host RAM', gbNum(host), 'GB', { title: mib(host) + ' on the machine that runs the scheduler' }) : null),
     (inst.nodes || []).map(n => {
       const name = nodeName(st, n.id), node = findNode(st, n.id);
       const hb = healthBadge(node) || machineBadge(st, node);
@@ -174,12 +178,10 @@ function loadingCard(st, inst, model, open, toggle) {
   const startedAt = load.started_at || toMs(inst.created);
   const deadline = toMs(inst.load_deadline);
   const phase = inst.phase || 'loading';
-  const order = ['preflight', 'launching', 'loading'];
-  const at_ = p => (order.indexOf(phase) > order.indexOf(p) ? 'done' : phase === p ? 'now' : '');
+  const up = phase === 'loading'; // its server runs
   const stepItems = [
-    { label: 'Pre-load check', state: at_('preflight'), note: phase === 'preflight' ? 'Checking free memory on the zones' : 'Passed' },
-    { label: 'Start the server', state: at_('launching'), note: phase === 'launching' ? 'Starting' : phase === 'loading' ? 'Running' : '' },
-    { label: 'Load into memory', state: phase === 'loading' ? 'now' : '', note: '' },
+    { label: 'Start the server', state: up ? 'done' : 'now', note: up ? 'Running' : 'Starting' },
+    { label: 'Load into memory', state: up ? 'now' : '', note: '' },
     { label: 'Ready', state: '', note: 'Not known yet' },
   ];
   return h('section.card', { key: 'inst-' + inst.profile, 'aria-label': inst.profile },

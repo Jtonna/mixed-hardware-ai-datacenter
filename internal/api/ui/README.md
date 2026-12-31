@@ -624,9 +624,8 @@ before drawing a field.
   is the benchmarks left in the active run.
   For a concurrent step `current.profile` is the members joined with " + " and
   `detail.members` lists them. `detail` during a load phase is `{text, load}`
-  where `load` is the scheduler's load object (the one the Models screen draws:
-  `progress`, `eta_s`, `stalled_s`, `workers: [{addr, bytes_total, bytes_sent,
-  state}]`; map `addr` to a node with `nodeByAddr`); during a conversation it is
+  where `load` is the scheduler's load object (`session_id`, `started_at`,
+  `elapsed_s`: how far a load is, is not known); during a conversation it is
   `{text, turn, turns, tokens, max_tokens}`.
   The store keeps it as `state.bench.run` (null when no run is active);
   subscribe with `on('bench', fn)`.

@@ -86,8 +86,9 @@ type MemberFacts struct {
 // HostedFacts is one model a zone serves: its profile and the instance's
 // state.
 type HostedFacts struct {
-	Profile string `json:"profile"`
-	State   string `json:"state"`
+	Profile       string `json:"profile"`
+	State         string `json:"state"`
+	HostMemoryMiB int    `json:"host_memory_mib"` // the system memory a command profile's own log names
 }
 
 // SetAsideFacts is a quarantine: its reason word (preflight_failed,

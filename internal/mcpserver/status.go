@@ -38,7 +38,7 @@ func deriveStatus(doc map[string]any, args map[string]any) any {
 	for _, x := range arr(doc["instances"]) {
 		in := mp(x)
 		o := pick(in, "profile", "model_file", "state", "phase", "in_flight", "waiters", "requests_served", "ready_since", "last_used",
-			"load_duration", "victim_of", "last_request", "load_elapsed_s")
+			"load_duration", "device_total_mib", "victim_of", "last_request", "load_elapsed_s")
 		nodes := []any{}
 		for _, y := range arr(in["nodes"]) {
 			pn := mp(y)
@@ -49,6 +49,15 @@ func deriveStatus(doc map[string]any, args map[string]any) any {
 			}
 			if v, ok := pn["budget_mib"]; ok {
 				n["budget_mib"] = v
+			}
+			var mem float64
+			for _, d := range arr(pn["memory"]) {
+				if f, ok := mp(d)["total_mib"].(float64); ok {
+					mem += f
+				}
+			}
+			if mem > 0 {
+				n["memory_mib"] = mem
 			}
 			nodes = append(nodes, n)
 		}

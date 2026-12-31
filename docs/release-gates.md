@@ -16,7 +16,8 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    - every read answers 200 and parses, the readers' too;
    - every acknowledged write is stored whole, and a write cut by a kill is stored whole or not at all;
    - the configuration revision never goes back;
-   - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles;
+   - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles (one the catalog has under several files counts once);
+     a stored profile the build does not run is not in the catalog, and is counted apart (`not_run_profiles`);
    - the log has no panic and no `ERROR` line. `--allow-log` names an error the caller expects;
    - after the last stop, every database of the copy passes SQLite's integrity check.
 
@@ -32,6 +33,13 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    ```
 
    Each run dumps every profile's need and every field of its plan, including each node's memory row (`will_take_mib`, `basis`, `host_overhead_mib` and its source). It then runs OLD again on the data NEW touched, and NEW again: **the way back**. Both re-runs must match their first dumps. Each comparison prints the number of profiles whose plan differs and the rows (profile, field, old, new); `plans.json` has them all. Each run also gets one line: the build's version, the plan actions counted, the memory rows, that run's panic and `ERROR` lines, and, after its stop, the integrity check of each database with its need tables and migrations ledgers. The exit status is 0, unless `--fail-on` names what the caller expects: `old-new` (the builds plan alike), `way-back` (both re-runs equal) and `runs` (every run clean).
+
+   **For the release that stops running built-in profiles, do not use `--fail-on old-new`.** It fails whenever such a profile is stored: OLD plans it, NEW answers why it does not run it. Run with `--fail-on way-back,runs`, then list the differing rows of the profiles NEW does run. The list must be empty, or each row explained:
+
+   ```sh
+   jq -n --slurpfile p gate/plans/plans.json --slurpfile n gate/plans/new-1.json \
+       '[$p[0].old_new.rows[] | select(($n[0][.id]["plan.reason"] // "") | contains("It is kept as stored") | not)]'
+   ```
 
    The nodes file can mirror a running scheduler's fleet without its addresses: `potluck-fake-agents --from-status http://192.0.2.20:3122/api/nodes --print > gate/nodes.json`.
 

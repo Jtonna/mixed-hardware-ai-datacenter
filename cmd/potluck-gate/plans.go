@@ -30,7 +30,8 @@ that one copy:
   4. NEW  -> dump new-2
 For each run it starts the scheduler, starts the fake fleet when --nodes is
 given (potluck-fake-agents --nodes FILE, its agents on --addr-base and the
-scheduler's test agent ports), waits until every fake agent is active, and
+scheduler's test agent ports, taking the launches of script profiles),
+waits until every fake agent is active and has sent a heartbeat, and
 reads GET /api/profiles until two reads in a row agree (--settle). A dump is,
 per profile: the profile's need (needs_mib, needs_basis, needs_measured) and
 every field of its plan, flattened: plan.action, plan.need_mib,
@@ -50,7 +51,9 @@ database of the copy with its need tables and migrations ledgers.
 
 The exit status is 0 whatever the differences, unless --fail-on names what
 the caller expects: old-new (no difference between the builds), way-back
-(both re-runs equal), runs (every run clean and settled). 2 when a run could
+(both re-runs equal), runs (every run clean and settled). Where NEW does not
+run a stored profile that OLD runs, old-new always fails: docs/release-gates.md
+says how to list the other rows. 2 when a run could
 not be made.
 
 flags:
@@ -90,7 +93,7 @@ func plansMain(argv []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.work, "work", "", "the work folder (default: a new temporary folder)")
 	fs.StringVar(&o.out, "out", "", "the folder for the dumps and plans.json (default: <work>)")
 	fs.DurationVar(&o.settle, "settle", 60*time.Second, "how long to wait for two equal reads of the plans in a row")
-	fs.DurationVar(&o.ready, "ready", 3*time.Minute, "how long a start may take (until /health and all fake agents are active)")
+	fs.DurationVar(&o.ready, "ready", 3*time.Minute, "how long a start may take (until /health and all fake agents are ready)")
 	fs.StringVar(&ignore, "ignore", `(^|\.)[a-z_]*(_at|_at_ms)$`, "a regular expression: fields whose path matches are left out")
 	fs.StringVar(&failOn, "fail-on", "", "exit 1 on: old-new (the builds differ), way-back (a re-run differs), runs (a panic or ERROR line, a database that fails its check, plans that did not settle); comma separated")
 	fs.IntVar(&o.print, "print", 200, "differing rows printed per comparison (all are in plans.json)")
@@ -587,7 +590,7 @@ func planRun(ctx context.Context, o plansOpts, spec schedSpec, name, data, histo
 		}
 		defer af.Close()
 		fa = exec.Command(o.fakeAgents, "--scheduler", sched.base, "--nodes", o.nodes, "--addr-base", o.addrBase,
-			"--agent-port", strconv.Itoa(agentPort), "--worker-port", strconv.Itoa(workerPort))
+			"--agent-port", strconv.Itoa(agentPort), "--worker-port", strconv.Itoa(workerPort), "--accept-generic")
 		fa.Stdout, fa.Stderr = af, af
 		if err := fa.Start(); err != nil {
 			return nil, fmt.Errorf("starting the fake agents: %w", err)
@@ -645,7 +648,8 @@ func settledDump(ctx context.Context, c *client, o plansOpts) (dump, bool, error
 	}
 }
 
-// waitAgents waits until n agents are active in GET /api/status.
+// waitAgents waits until n agents are active in GET /api/status and have sent
+// a heartbeat (programs_ready): before it nothing is placed on them.
 func waitAgents(ctx context.Context, c *client, n int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	got := 0
@@ -653,12 +657,13 @@ func waitAgents(ctx context.Context, c *client, n int, timeout time.Duration) er
 		var st struct {
 			Agents []struct {
 				State string `json:"state"`
+				Ready bool   `json:"programs_ready"`
 			} `json:"agents"`
 		}
 		if code, _, err := c.call(ctx, http.MethodGet, "/api/status", nil, &st); err == nil && code == http.StatusOK {
 			got = 0
 			for _, a := range st.Agents {
-				if a.State == "active" {
+				if a.State == "active" && a.Ready {
 					got++
 				}
 			}
@@ -668,7 +673,7 @@ func waitAgents(ctx context.Context, c *client, n int, timeout time.Duration) er
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return fmt.Errorf("%d of %d fake agents active after %s", got, n, timeout)
+	return fmt.Errorf("%d of %d fake agents active and ready after %s", got, n, timeout)
 }
 
 // freePort is a port free on host now, outside the ephemeral range, that the

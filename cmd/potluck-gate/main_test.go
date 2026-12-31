@@ -61,7 +61,7 @@ func built(t *testing.T) (sched, agents string) {
 			return
 		}
 		for _, p := range []string{"llm-scheduler", "potluck-fake-agents"} {
-			cmd := exec.Command("go", "build", "-tags", "potluck_e2e", "-o", filepath.Join(buildDir, p+exe), "./cmd/"+p) // the test-only switches
+			cmd := exec.Command("go", "build", "-o", filepath.Join(buildDir, p+exe), "./cmd/"+p) // as they ship: no test-only switch
 			cmd.Dir = filepath.Join("..", "..")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				buildErr = fmt.Errorf("building %s: %v\n%s", p, err, out)
@@ -73,6 +73,23 @@ func built(t *testing.T) (sched, agents string) {
 		t.Fatal(buildErr)
 	}
 	return filepath.Join(buildDir, "llm-scheduler"+exe), filepath.Join(buildDir, "potluck-fake-agents"+exe)
+}
+
+// olderBuilt is an llm-scheduler that still stores built-in profiles, as an
+// older version did: this tree's, with the end-to-end tests' build tag. The
+// tests import with it; every scheduler under test is built's.
+func olderBuilt(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "llm-scheduler-older")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("go", "build", "-tags", "potluck_e2e", "-o", bin, "./cmd/llm-scheduler")
+	cmd.Dir = filepath.Join("..", "..")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building the older scheduler: %v\n%s", err, out)
+	}
+	return bin
 }
 
 // fakeBin is a copy of this test binary named name (old, new, ...), to run

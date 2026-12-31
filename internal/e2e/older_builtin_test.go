@@ -13,11 +13,12 @@ import (
 // TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept: the way back for
 // built-in profiles, which this version stores and does not run.
 //
-//  1. The older scheduler (POTLUCK_OLDER_SCHEDULER, as above) imports a
-//     built-in profile with many fields.
+//  1. The older scheduler (POTLUCK_OLDER_SCHEDULER, as above) imports built-in
+//     profiles: one with many fields, one with its kind written, and two with
+//     placement fields.
 //  2. This build, as it ships (no test tags), starts on that database, does
-//     not run the profile, and writes two revisions of its own.
-//  3. The older scheduler starts again: the profile has every field it had,
+//     not run them, and writes two revisions of its own.
+//  3. The older scheduler starts again: each profile has every field it had,
 //     and loads.
 //
 // An older scheduler that no longer runs such profiles itself has nothing
@@ -50,7 +51,29 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
     display_name: Kept
     description: a built-in profile
     stage: production
+  written:
+    kind: llama
+    engine: llama
+    model: written.gguf
+    ctx: 2048
+    needs_mib: 500
+  placed:
+    model: placed.gguf
+    ctx: 2048
+    needs_mib: 500
+    force_nodes: [ps5-a]
+    tensor_split: [1]
+  hosted:
+    kind: llama
+    model: hosted.gguf
+    ctx: 2048
+    needs_mib: 500
+    allow_tiers: [1]
+    max_nodes: 2
+    host: server
+    host_device_first: true
 `}
+	ids := []string{"kept", "written", "placed", "hosted"}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
 	start := func(bin string, keep bool) *cluster {
 		saved := schedBin
@@ -65,11 +88,11 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	} else if status != 200 {
 		t.Fatalf("the older scheduler did not serve kept: %d %s", status, body)
 	}
-	before := c.jsonGet("/api/config/export")["profiles"].(map[string]any)["kept"]
+	before := c.jsonGet("/api/config/export")["profiles"].(map[string]any)
 	stopCluster(t, c)
 
 	c = start(shipped, true)
-	for _, name := range []string{"kept", "kept-too"} {
+	for _, name := range append([]string{"kept-too"}, ids...) {
 		if status, body := c.chat(name, false); status != 404 {
 			t.Fatalf("this build's answer for %s: %d %s", name, status, body)
 		}
@@ -89,11 +112,22 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if now["revision"] != revision || profiles["added"] == nil {
 		t.Fatalf("the older scheduler runs revision %v, this build wrote %v", now["revision"], revision)
 	}
-	if !reflect.DeepEqual(profiles["kept"], before) {
-		t.Fatalf("kept after this build: %v\nbefore: %v", profiles["kept"], before)
+	for _, id := range ids {
+		if before[id] == nil || !reflect.DeepEqual(profiles[id], before[id]) {
+			t.Fatalf("%s after this build: %v\nbefore: %v", id, profiles[id], before[id])
+		}
 	}
-	if status, body := c.chat("kept-too", false); status != 200 {
-		t.Fatalf("the older scheduler does not load kept again: %d %s", status, body)
+	for name, id := range map[string]string{"kept-too": "kept", "written": "written", "placed": "placed", "hosted": "hosted"} {
+		if status, body := c.chat(name, false); status != 200 {
+			t.Fatalf("the older scheduler does not load %s again: %d %s", id, status, body)
+		}
+		c.waitFor(id+" loaded", 15*time.Second, func() bool {
+			for _, r := range c.running() {
+				if r.Model == id {
+					return true
+				}
+			}
+			return false
+		})
 	}
-	c.waitFor("kept loaded", 15*time.Second, func() bool { return len(c.running()) == 1 && c.running()[0].Model == "kept" })
 }

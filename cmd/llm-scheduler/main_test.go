@@ -85,6 +85,49 @@ func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
 	}
 }
 
+// import-config --check answers as the import would, also for a file that
+// carries a stored profile this version does not run; it writes nothing.
+func TestImportConfigCheckAgreesWithTheImport(t *testing.T) {
+	models := t.TempDir()
+	os.WriteFile(filepath.Join(models, "a.gguf"), []byte("x"), 0o644)
+	const added = "  c:\n    kind: command\n    cmd: serve ${PORT}\n    needs_mib: 100\n"
+	kept := "  a:\n    model: a.gguf\n    ctx: 1024\n    needs_mib: 100\n    aliases: [b]\n"
+	run := func(args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := realMain(append([]string{"import-config", "--models-dir", models}, args...), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	data, empty := t.TempDir(), t.TempDir()
+	if code, out := run("--data-dir", data, writeConfig(t, models, kept)); code != 0 {
+		t.Fatalf("the older version's import: %d %s", code, out)
+	}
+	was := config.BuiltinForTests(false)
+	t.Cleanup(func() { config.BuiltinForTests(was) })
+	for _, c := range []struct {
+		name, data, profiles string
+		want                 int
+	}{
+		{"unchanged beside a new one", data, kept + added, 0},
+		{"changed", data, strings.Replace(kept, "1024", "2048", 1) + added, 1},
+		{"another name", data, strings.Replace(kept, "  a:", "  z:", 1), 1},
+		{"nothing stored", empty, kept + added, 1},
+	} {
+		file := writeConfig(t, models, c.profiles)
+		check, out := run("--check", "--data-dir", c.data, file)
+		if check != c.want || c.want == 1 && !strings.Contains(out, "It is kept as stored") {
+			t.Errorf("%s: check %d, want %d: %s", c.name, check, c.want, out)
+		}
+		if c.data == empty {
+			if l, _ := os.ReadDir(empty); len(l) != 0 {
+				t.Errorf("the check made %v", l)
+			}
+		}
+		if imported, out := run("--replace", "--data-dir", c.data, file); imported != check {
+			t.Errorf("%s: import %d, check %d: %s", c.name, imported, check, out)
+		}
+	}
+}
+
 func TestUnknownFlagIsUsageError(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := realMain([]string{"--bogus"}, &out, &errb); code != 2 {

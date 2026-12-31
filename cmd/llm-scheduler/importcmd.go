@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ func importConfig(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	bf := bindBootstrapDefaults(fs, false)
 	replace := fs.Bool("replace", false, "replace a configuration the database already has (a new revision; the old one stays in the history)")
-	check := fs.Bool("check", false, "only validate the file and print what would be imported")
+	check := fs.Bool("check", false, "only validate the file (with the stored configuration, read only) and print what would be imported")
 	noModels := fs.Bool("no-model-check", false, "do not require the model files to exist")
 	actor := fs.String("actor", "", "name recorded in the audit log (default: the OS user)")
 	force := fs.Bool("force", false, "write even when the stored configuration has fields this version does not know (a newer version wrote them; they are dropped)")
@@ -59,8 +60,17 @@ func importConfig(args []string, stdout, stderr io.Writer) int {
 		opts.FileExists = func(string) bool { return true }
 	}
 	parse := opts
-	if !*check {
-		parse.KeepUnsupported = config.KeepAllUnsupported // the import below knows what is stored and decides
+	parse.KeepUnsupported = config.KeepAllUnsupported // the import below knows what is stored and decides
+	if *check {
+		// nothing is imported below: decide by the stored configuration here,
+		// as the import would
+		stored, err := cfgstore.ReadLatest(context.Background(), filepath.Join(boot.DataDir, bench.DBFile))
+		if err != nil {
+			fmt.Fprintln(stderr, "note: the stored configuration cannot be read, so the file is checked as if none were stored:", err)
+		}
+		parse.KeepUnsupported = func(id string, p *config.ProfileSpec) bool {
+			return stored != nil && config.SameSpec(stored.Doc.Profiles[id], p)
+		}
 	}
 	imp, err := config.ParseYAMLImport(data, boot, parse)
 	if err != nil {

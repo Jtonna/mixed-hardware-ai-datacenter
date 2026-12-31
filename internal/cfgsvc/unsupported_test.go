@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )

@@ -43,6 +43,11 @@ func (r *ProfileSpec) KeptModel() string {
 func (r *ProfileSpec) UnmarshalJSON(b []byte) error {
 	r.kept, r.unknown = nil, nil
 	err := json.Unmarshal(b, (*plainSpec)(r))
+	if err != nil { // decoding stopped at a bad field, perhaps before kind
+		var k struct{ Kind any }
+		_ = json.Unmarshal(b, &k)
+		r.Kind, _ = k.Kind.(string)
+	}
 	if !Supported(r.Kind) {
 		var text bytes.Buffer
 		if err := json.Compact(&text, b); err != nil {

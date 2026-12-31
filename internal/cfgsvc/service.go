@@ -372,6 +372,9 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	}
 	after.Normalize()
 	after.KeepStoredText(before)
+	// Checked and compared below as it will be read back: a kept profile is
+	// written as its text, whatever m.fn did to its typed fields.
+	after = after.Clone()
 	var warnings []string
 	if m.refuse != nil {
 		w, err := m.refuse(before, after, o.Force)

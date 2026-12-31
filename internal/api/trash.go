@@ -890,7 +890,8 @@ func (s *Server) undoRestore(rec *cfgstore.TrashRecord) {
 // restorePlan is the profiles a restore adds: ids taken now are refused, or
 // with renameTaken become <id>-restored; a taken alias is refused, or left
 // off. With holdBack, a profile whose name (or alias, without renameTaken)
-// is taken is held back instead, with why. taken lists what is in the way
+// is taken is held back instead, with why; so is a profile kept as text whose
+// alias would have to be left off. taken lists what is in the way
 // when neither option covers it.
 func restorePlan(doc *config.Document, ps map[string]*config.ProfileSpec, renameTaken, holdBack bool) (add map[string]*config.ProfileSpec, renamed map[string]string, dropped []string, taken []string, held map[string]*config.ProfileSpec, why map[string]string) {
 	used := map[string]bool{}
@@ -929,6 +930,10 @@ func restorePlan(doc *config.Document, ps map[string]*config.ProfileSpec, rename
 				continue
 			}
 			keep = append(keep, a)
+		}
+		if len(drop) > 0 && c.Kept() {
+			held[id], why[id] = ps[id], "its name is taken now (alias "+strings.Join(drop, ", alias ")+"), and a profile this version does not run is put back only as it was stored"
+			continue
 		}
 		if len(in) > 0 {
 			if holdBack {

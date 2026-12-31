@@ -8,16 +8,9 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
-// released runs the rest of a test as the shipped program does: without the
-// built-in profiles.
-func released(t *testing.T) {
-	t.Helper()
-}
-
 const helloScript = "def plan(req, fleet):\n    return None\n"
 
 func TestSupportedKinds(t *testing.T) {
-	released(t)
 	for kind, want := range map[string]bool{"script": true, "command": true, "": false, "llama": false, "weird": false} {
 		if Supported(kind) != want {
 			t.Errorf("%q: supported %v", kind, !want)
@@ -29,7 +22,6 @@ func TestSupportedKinds(t *testing.T) {
 // settings are not checked, only that its names are its own; and it is
 // refused unless the write may keep it.
 func TestUnsupportedProfilesGoInTheirOwnTable(t *testing.T) {
-	released(t)
 	doc := NewDocument()
 	doc.Profiles["old"] = storedSpec(t, `{"model":"../gone.gguf","ctx":-5,"aliases":["old-name"]}`)
 	doc.Profiles["old-named"] = storedSpec(t, `{"kind":"llama","model":"gone.gguf"}`)
@@ -82,7 +74,6 @@ func TestUnsupportedProfilesGoInTheirOwnTable(t *testing.T) {
 }
 
 func TestUnsupportedKindOfAnotherVersion(t *testing.T) {
-	released(t)
 	if got := UnsupportedText("x", "weird"); strings.Contains(got, "llama") || !strings.Contains(got, `unknown kind "weird"`) {
 		t.Fatalf("text %q", got)
 	}
@@ -96,4 +87,14 @@ func storedSpec(t *testing.T, text string) *ProfileSpec {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// A bad field before kind does not hide the kind: the refusal is about the
+// field.
+func TestABadFieldBeforeTheKind(t *testing.T) {
+	var p ProfileSpec
+	err := json.Unmarshal([]byte(`{"ttl":"abc","kind":"command","cmd":"x ${PORT}"}`), &p)
+	if err == nil || p.Kept() || !strings.Contains(err.Error(), "duration") {
+		t.Fatalf("kept %v, error %v", p.Kept(), err)
+	}
 }

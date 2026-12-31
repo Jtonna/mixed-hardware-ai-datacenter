@@ -53,7 +53,7 @@
 #   ckpt_family, ckpt_cell_mib, ckpt_unknown
 #                    the model's context checkpoint as the Go plan check
 #                    shows it under host_memory (family, cell_mib,
-#                    size_unknown), always written by the twin tool.
+#                    size_unknown), written by twin figures.
 #                    Leave them out for a model without checkpoints.
 #                    When host memory is counted (CL count_host_memory,
 #                    read when the twin plans, or the model's own
@@ -63,12 +63,12 @@
 #                    checkpoints are the largest the twin's own loads
 #                    logged
 #   figures_build, figures_digests
-#                    the llama build the figures above were copied on and
-#                    the digest of its programs per platform
-#                    ("<platform>=<digest>,..."), written by twin make
+#                    the llama build the figures above were measured on
+#                    and the digest of its programs per platform
+#                    ("<platform>=<digest>,..."), written by twin figures
 #                    with the pin. A load whose build runs other programs
-#                    on the node is refused ("make the twin again"), and
-#                    so is a twin without them; a build that differs only
+#                    on the node is refused, and so is a profile without
+#                    them (run twin figures); a build that differs only
 #                    in its library loads
 #   figures_for      what the figures were measured for besides the build
 #                    (the model file and its size, ctx, parallel, kv_quant,

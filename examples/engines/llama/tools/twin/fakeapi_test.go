@@ -20,8 +20,8 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/testsettings"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
@@ -65,7 +65,7 @@ type fakeAPI struct {
 	// render: the plan of a script profile carries the args and env its own
 	// script gives (runTwin), as the scheduler's does
 	render bool
-	// for group twins: nodeExtra are more fields of a node of GET
+	// nodeExtra are more fields of a node of GET
 	// /api/nodes, scriptNodes the nodes a script sees (nil: node-1 only),
 	// peaks its measured row by node, loadOn the nodes a load uses (nil:
 	// node-1). A script profile whose plan answer is empty gets the whole
@@ -74,7 +74,6 @@ type fakeAPI struct {
 	scriptNodes []script.NodeFacts
 	peaks       map[string]string
 	loadOn      []string
-	runs        []any // GET /api/needs' projection runs
 	// models are the model files GET /api/models/{file} knows: size and
 	// modification time
 	models map[string][2]int64
@@ -125,15 +124,10 @@ func newFake(t *testing.T) *fakeAPI {
 	return f
 }
 
-// goSettings is what GET /api/config/settings answers on a configuration
-// at Potluck's defaults with over set: every setting of the settings scope
-// (config.SettingFields), as the route lists them.
+// goSettings is testsettings.Defaults with over set, as GET
+// /api/config/settings lists them.
 func goSettings(over map[string]any) map[string]any {
-	c := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
-	out := map[string]any{}
-	for _, f := range config.SettingFields(config.ScopeSettings) {
-		out[f.Key] = config.SettingValue(c, f.Scope, f.Key)
-	}
+	out := testsettings.Defaults()
 	for k, v := range over {
 		if _, ok := out[k]; !ok {
 			panic("goSettings: no setting " + k)
@@ -213,8 +207,6 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
-	case "GET /api/needs":
-		reply(200, map[string]any{"needs": []any{}, "projection": map[string]any{"projections": f.runs}})
 	case "GET /api/nodes":
 		var nodes []any
 		for _, id := range sortedKeys(f.platforms) {
@@ -308,13 +300,6 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			reply(404, map[string]any{"error": map[string]any{"type": "not_found", "message": "no profile"}})
 			return
-		}
-		if body := f.profiles[str(in["model"])]; body != nil && kindOf(body) != "script" { // as the scheduler answers (TestGoPlanShape)
-			for _, n := range list(p["placement"]) {
-				if n := obj(n); n["role"] != nil || n["share"] != nil {
-					f.t.Errorf("the plan of kind: llama profile %s has a role or a share: the scheduler gives neither", in["model"])
-				}
-			}
 		}
 		if body := f.profiles[str(in["model"])]; f.render && kindOf(body) == "script" {
 			pl, err := runTwin(f.t, body, f, str(obj(body["engines"])["llama"]))
@@ -507,86 +492,47 @@ func sameProfiles(a, b map[string]map[string]any) bool {
 	return fmt.Sprint(u) == fmt.Sprint(v)
 }
 
-// ---- the fixtures: one profile on one node, as the first twin was ----
+// ---- the fixtures: one profile on one node ----
 
-const (
-	goCmd   = "llama-server --host 192.0.2.50 --port 50061 -m /models/example.gguf -c 65536 --parallel 1 --api-key-file /run/potluck/launch/ln-1.key --n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 -ctk q4_0 -ctv q4_0 --flash-attn on --chat-template-kwargs '{\"enable_thinking\": false}' -t 6 --ctx-checkpoints-device 0"
-	twinCmd = "llama-server --host 192.0.2.50 --port 50100 -m /models/example.gguf -c 65536 --parallel 1 --api-key-file /run/potluck/launch/ln-2.key --n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 -ctk q4_0 -ctv q4_0 --flash-attn on --chat-template-kwargs '{\"enable_thinking\": false}' -t 6 --ctx-checkpoints-device 0"
-)
+const serverCmd = "llama-server --host 192.0.2.50 --port 50061 -m /models/example.gguf -c 65536 --parallel 1 --api-key-file /run/potluck/launch/ln-1.key --n-gpu-layers 999 --fit off --jinja --cache-ram 0 --ctx-checkpoints 32 -lv 4 --checkpoint-near-min-step 2048 -ctk q4_0 -ctv q4_0 --flash-attn on --chat-template-kwargs '{\"enable_thinking\": false}' -t 6 --ctx-checkpoints-device 0"
 
-func llamaProfile() map[string]any {
-	return map[string]any{"model": "example.gguf", "ctx": 65536, "kv_quant": "q4_0", "flash_attn": true, "needs_mib": 5953,
-		"force_nodes": []any{"node-1"}, "host": "node", "load_timeout": "7m15s", "stage": "production",
-		"aliases": []any{"example"}, "description": "An example model on one node.",
-		"extra_args": []any{"--chat-template-kwargs", `{"enable_thinking": false}`, "-t", "6", "--ctx-checkpoints-device", "0"}}
-}
-
-// planPair is a real profile's two plans, the built-in one and its script
-// twin's, with the ids replaced (testdata/plan_pair.json), read as the
-// client reads an answer. Every plan of the fake is made from it, so it has
-// the fields a real one has and no others.
-type planPair struct {
-	Profile     map[string]any `json:"profile"`
-	TwinOptions map[string]any `json:"twin_options"`
-	Settings    map[string]any `json:"settings"`
-	Go          map[string]any `json:"go"`
-	Twin        map[string]any `json:"twin"`
-}
-
-func realPair() planPair {
-	b, err := os.ReadFile("testdata/plan_pair.json")
+// twinPlan is the plan of the script profile on node-1: a real one with its
+// ids replaced (testdata/plan.json), read as the client reads an answer, so it
+// has the fields a real one has and no others.
+func twinPlan(build string) map[string]any {
+	b, err := os.ReadFile("testdata/plan.json")
 	if err != nil {
 		panic(err)
 	}
-	var p planPair
+	var p map[string]any
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	if err := dec.Decode(&p); err != nil {
 		panic(err)
 	}
-	return p
-}
-
-// goPlan is the built-in plan of a profile on node-1. Its memory row is one
-// that is not projected (no projected_* buffers) and it has no host memory
-// term, both of which the scheduler leaves out when it has no figures;
-// tests of the buffers add them.
-func goPlan() map[string]any {
-	p := realPair().Go
-	p["host_node"] = "node-1"
-	obj(list(p["placement"])[0])["id"] = "node-1"
-	row := obj(list(obj(p["memory"])["nodes"])[0])
-	row["id"], row["node"], row["basis"] = "node-1", "node-1", "measured"
-	for k := range row {
-		if strings.HasPrefix(k, "projected_") || strings.HasPrefix(k, "runtime_") {
-			delete(row, k)
-		}
-	}
-	delete(p, "host_memory")
-	obj(obj(p["memory"])["projection"])["llama_build"] = "b1" // the scheduler's own llama (figures.go projectedOn)
-	return p
-}
-
-// twinPlan is the plan of its script twin: one role, and no memory section.
-func twinPlan(build string) map[string]any {
-	p := realPair().Twin
-	p["host_node"] = "node-1"
-	obj(list(p["placement"])[0])["id"] = "node-1"
 	sc := obj(p["script"])
 	sc["engines"] = map[string]any{"llama": build}
-	r := obj(list(sc["roles"])[0])
-	r["node"], r["node_name"], r["build"] = "node-1", "node-1", build
+	obj(list(sc["roles"])[0])["build"] = build
 	return p
 }
 
-// fleet sets up the fake with profile "alpha" (and its plans and command).
+// scriptProfile is single.star on node-1 with its figures, as twin profile new
+// and twin figures leave it.
+func scriptProfile(t *testing.T, f *fakeAPI) map[string]any {
+	return map[string]any{"kind": "script", "stage": "test", "script": madeScript(t, f), "engines": map[string]any{"llama": "b1"},
+		"options": map[string]any{"node": "node-1", "model": "example.gguf", "ctx": 65536, "kv_quant": "q4_0", "flash_attn": true, "ready_timeout_s": 435,
+			"extra_arg_1": "--chat-template-kwargs", "extra_arg_2": `{"enable_thinking": false}`, "extra_arg_3": "-t", "extra_arg_4": "6",
+			"extra_arg_5": "--ctx-checkpoints-device", "extra_arg_6": "0",
+			"device_mib": 6841, "figures_build": "b1", "figures_digests": figuresDigests(f.llama["b1"])}}
+}
+
+// fleet sets up the fake with profile "alpha" (and its plan and command) and
+// "other", which runs another model.
 func fleet(t *testing.T) (*fakeAPI, string) {
 	f := newFake(t)
-	f.profiles["alpha"] = llamaProfile()
-	f.profiles["other"] = map[string]any{"model": "other.gguf", "ctx": 8192, "force_nodes": []any{"node-2"}, "host": "node"}
-	f.plans["alpha"] = goPlan()
-	f.plans["alpha--script"] = twinPlan("b1")
-	f.cmds["alpha"], f.cmds["alpha--script"] = goCmd, twinCmd
+	f.profiles["alpha"] = scriptProfile(t, f)
+	f.profiles["other"] = map[string]any{"kind": "script", "script": "def plan(req, fleet):\n    fail(\"no\")\n", "options": map[string]any{"model": "other.gguf"}}
+	f.plans["alpha"], f.cmds["alpha"] = twinPlan("b1"), serverCmd
 	return f, f.start(t)
 }
 
@@ -622,7 +568,7 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// madeScript is single.star with its CL table at f's settings, as make
+// madeScript is single.star with its CL table at f's settings, as profile new
 // writes it.
 func madeScript(t *testing.T, f *fakeAPI) string {
 	t.Helper()

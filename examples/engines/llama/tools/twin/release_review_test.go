@@ -12,114 +12,13 @@ import (
 // The release review's findings (potluck-notes twin-lead-review.md): each
 // test fails on the tool before its fix.
 
-// measured runs every measurement of alpha against the fake (make, plan,
-// both captures, compare, both asks) and returns the files, for a record
-// made later.
-type measuredFiles struct {
-	dir, plan, cmp, askA, askB, prompt string
-}
-
-func measured(t *testing.T, url string, maxTokens string) measuredFiles {
-	t.Helper()
-	m := measuredFiles{dir: t.TempDir()}
-	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
-		t.Fatal(errs)
-	}
-	write := func(name string, args ...string) string {
-		code, out, errs := tool(t, args...)
-		if code != 0 && code != 3 {
-			t.Fatalf("%v: exit %d: %s", args, code, errs)
-		}
-		p := filepath.Join(m.dir, name)
-		if err := os.WriteFile(p, []byte(out), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	m.plan = write("plan.json", "plan", "--api", url, "--profiles", "alpha")
-	ca, cb := filepath.Join(m.dir, "a.cap"), filepath.Join(m.dir, "b.cap")
-	write("ca.json", "capture", "--api", url, "--profile", "alpha", "--out", ca, "--load", "--apply")
-	write("cb.json", "capture", "--api", url, "--profile", "alpha--script", "--out", cb, "--load", "--apply")
-	m.cmp = write("cmp.json", "compare", "--api", url, "--a", ca, "--b", cb)
-	m.prompt = filepath.Join(m.dir, "p.txt")
-	_ = os.WriteFile(m.prompt, []byte("In three sentences, explain why the sky is blue."), 0o644)
-	ask := []string{"--seed", "42", "--prompt-file", m.prompt, "--load", "--apply"}
-	if maxTokens != "" {
-		ask = append(ask, "--max-tokens", maxTokens)
-	}
-	m.askA = write("ask-a.json", append([]string{"ask", "--api", url, "--profile", "alpha"}, ask...)...)
-	m.askB = write("ask-b.json", append([]string{"ask", "--api", url, "--profile", "alpha--script"}, ask...)...)
-	return m
-}
-
-// record records alpha from m; extra replaces or adds flags.
-func (m measuredFiles) record(t *testing.T, url string, extra ...string) (int, Record, string) {
-	t.Helper()
-	args := []string{"record", "--api", url, "--file", filepath.Join(m.dir, "r.jsonl"), "--profile", "alpha", "--plan", m.plan, "--compare", m.cmp,
-		"--ask-a", m.askA, "--ask-b", m.askB, "--prompt-file", m.prompt, "--peaks-a", "5937,5940,5935", "--peaks-b", "5950,5948,5951", "--need", "6841"}
-	args = append(args, operatorArgs()...)
-	code, out, errs := tool(t, append(args, extra...)...)
-	var r Record
-	if code == 0 {
-		r = decode[Record](t, out)
-	}
-	return code, r, errs
-}
-
-func operatorArgs() []string {
-	var out []string
-	for _, o := range operatorPass {
-		out = append(out, "--proof", o)
-	}
-	return out
-}
-
-// TestRecordRefusesMeasurementsOfAnEditedBody (MF1): P (or its twin)
-// edited after it was measured. Without the fix record passes, stores the
-// new bodies' hashes, and the swap then replaces the edited P with the
-// twin of its old body, dropping the edit.
-func TestRecordRefusesMeasurementsOfAnEditedBody(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		edit func(f *fakeAPI)
-		says string
-	}{
-		{"P's extra_args after the captures", func(f *fakeAPI) {
-			p := f.profiles["alpha"]
-			p["extra_args"] = append(slices.Clone(p["extra_args"].([]any)), "--flash-attn", "on")
-		}, "alpha changed after it"},
-		{"P's kv_quant after the captures", func(f *fakeAPI) { f.profiles["alpha"]["kv_quant"] = "q8_0" }, "alpha changed after it"},
-		{"the twin's script after the captures", func(f *fakeAPI) {
-			f.profiles["alpha--script"]["script"] = str(f.profiles["alpha--script"]["script"]) + "\n# edited\n"
-		}, "alpha--script changed after it"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f, url := fleet(t)
-			m := measured(t, url, "")
-			c.edit(f)
-			f.revision++
-			code, _, errs := m.record(t, url)
-			if code != 1 || !strings.Contains(errs, c.says) {
-				t.Fatalf("record of measurements of the old body: exit %d: %s", code, errs)
-			}
-		})
-	}
-	// unedited, the same measurements record and pass
-	f, url := fleet(t)
-	m := measured(t, url, "")
-	if code, r, errs := m.record(t, url); code != 0 || !r.Pass {
-		t.Fatalf("exit %d, pass %v: %s", code, r.Pass, errs)
-	}
-	_ = f
-}
-
 // TestStaleInstanceIsRefused (MF1): an instance loaded before its profile
 // was edited runs the old body (the status marks it stale_profile); a
 // capture from the status, a read-in of node files and an ask of it are
 // refused.
 func TestStaleInstanceIsRefused(t *testing.T) {
 	f, url := fleet(t)
-	stale := f.instance("alpha", goCmd)
+	stale := f.instance("alpha", serverCmd)
 	stale["stale_profile"] = true
 	f.insts["alpha"] = stale
 	dir := t.TempDir()
@@ -138,37 +37,6 @@ func TestStaleInstanceIsRefused(t *testing.T) {
 		"cmd":   renderCommand(append(hostArgv("/opt/rel")[:21], "--api-key", "{key}", hostArgv("")[23], hostArgv("")[24]))}
 	if code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha", "--out", filepath.Join(dir, "n.cap"), "--from-node-file", ah, "--from-node-file", aw); code != 1 || !strings.Contains(errs, "stale_profile") {
 		t.Fatalf("read-in against a stale instance: exit %d: %s", code, errs)
-	}
-}
-
-// TestRecordComparesTheCapturesItself (SF3): a compare answer edited to
-// say "equal" over captures that differ is refused; record does not take
-// a verdict it did not reach itself.
-func TestRecordComparesTheCapturesItself(t *testing.T) {
-	f, url := fleet(t)
-	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
-		t.Fatal(errs)
-	}
-	dir := t.TempDir()
-	ca, cb := filepath.Join(dir, "a.cap"), filepath.Join(dir, "b.cap")
-	f.insts["alpha"] = f.instance("alpha", goCmd)
-	f.insts["alpha--script"] = f.instance("alpha--script", strings.Replace(twinCmd, "-t 6", "-t 8", 1))
-	for _, x := range []struct{ p, out string }{{"alpha", ca}, {"alpha--script", cb}} {
-		if code, _, errs := tool(t, "capture", "--api", url, "--profile", x.p, "--out", x.out); code != 0 {
-			t.Fatal(errs)
-		}
-	}
-	_, out, _ := tool(t, "compare", "--api", url, "--a", ca, "--b", cb)
-	co := decode[CompareOut](t, out)
-	if co.Argv != "differ" {
-		t.Fatalf("the captures should differ: %+v", co)
-	}
-	co.Result, co.Argv, co.Differences = "equal", "equal", []string{}
-	cmp := filepath.Join(dir, "cmp.json")
-	writeJSON(t, cmp, co)
-	code, out, errs := tool(t, "record", "--api", url, "--file", filepath.Join(dir, "r.jsonl"), "--profile", "alpha", "--compare", cmp)
-	if code != 1 || !strings.Contains(errs, "the captures it names compare differ") {
-		t.Fatalf("an edited verdict: exit %d: %s\n%s", code, errs, out)
 	}
 }
 
@@ -295,8 +163,8 @@ func TestURLQueriesAreHidden(t *testing.T) {
 }
 
 // TestUnreadableMapsAreNotMeasured (review nit): a process whose maps
-// cannot be read has no known libraries or model files; two such captures
-// do not compare "equal" on programs.
+// cannot be read has no known libraries or model files, and the capture says so
+// instead of an empty list.
 func TestUnreadableMapsAreNotMeasured(t *testing.T) {
 	sh := shells(t)
 	root := writeOneProc(t, []string{"--port", "1"}, []string{"PATH=/usr/bin"}, "dir")
@@ -315,8 +183,8 @@ func TestUnreadableMapsAreNotMeasured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if co := compareCaptures(c, c); co.Programs != "not measured" || co.Result != "incomplete" {
-		t.Fatalf("two captures without maps: programs %s, result %s", co.Programs, co.Result)
+	if r := c.Roles[0]; r.MapsError == "" || r.Libs != nil || r.Files != nil || !strings.Contains(strings.Join(r.Notes, "; "), "not read") {
+		t.Fatalf("a capture without maps: %+v", r)
 	}
 }
 
@@ -338,21 +206,24 @@ func TestHostMismatchDoesNotEchoASecret(t *testing.T) {
 	}
 }
 
-// TestOutputsAreOperatorOnly (review nit): captures, markers and records
-// are written 0600.
+// TestOutputsAreOperatorOnly (review nit): captures, markers and model test
+// files are written 0600.
 func TestOutputsAreOperatorOnly(t *testing.T) {
 	f, url := fleet(t)
 	dir := t.TempDir()
-	m := measured(t, url, "")
-	if code, _, errs := m.record(t, url); code != 0 {
+	f.answers["alpha"] = func(int) string { return goodAnswer }
+	capt, tests := filepath.Join(dir, "a.cap"), filepath.Join(dir, "tests.jsonl")
+	if code, _, errs := tool(t, "capture", "--api", url, "--profile", "alpha", "--out", capt, "--load", "--apply"); code != 0 {
+		t.Fatal(errs)
+	}
+	if code, _, errs := runModelTest(t, url, tests, "alpha"); code != 0 {
 		t.Fatal(errs)
 	}
 	mk := filepath.Join(dir, "alpha.load.json")
 	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--marker", mk, "--apply"); code != 0 {
 		t.Fatal(errs)
 	}
-	_ = f
-	for _, p := range []string{filepath.Join(m.dir, "a.cap"), filepath.Join(m.dir, "r.jsonl"), mk} {
+	for _, p := range []string{capt, tests, mk} {
 		st, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
@@ -360,86 +231,5 @@ func TestOutputsAreOperatorOnly(t *testing.T) {
 		if st.Mode().Perm() != 0o600 {
 			t.Errorf("%s is %v, want 0600", filepath.Base(p), st.Mode().Perm())
 		}
-	}
-}
-
-// TestTokensProofNeedsTheAgreedPromptAndALength (N4): a tokens proof from
-// a request cut at a few tokens, or from asks of another prompt than the
-// agreed one, does not pass.
-func TestTokensProofNeedsTheAgreedPromptAndALength(t *testing.T) {
-	t.Run("--max-tokens 1", func(t *testing.T) {
-		_, url := fleet(t)
-		m := measured(t, url, "1")
-		code, r, errs := m.record(t, url)
-		if code != 0 || r.Proofs["tokens"].Status != "fail" || r.Pass {
-			t.Fatalf("exit %d, tokens %+v: %s", code, r.Proofs["tokens"], errs)
-		}
-	})
-	t.Run("another prompt", func(t *testing.T) {
-		_, url := fleet(t)
-		m := measured(t, url, "")
-		agreed := filepath.Join(m.dir, "agreed.txt")
-		_ = os.WriteFile(agreed, []byte("the agreed prompt"), 0o644)
-		code, r, errs := m.record(t, url, "--prompt-file", agreed)
-		if code != 0 || r.Proofs["tokens"].Status != "fail" || r.Pass {
-			t.Fatalf("exit %d, tokens %+v: %s", code, r.Proofs["tokens"], errs)
-		}
-	})
-	t.Run("the agreed prompt, a real length", func(t *testing.T) {
-		_, url := fleet(t)
-		m := measured(t, url, "512")
-		if code, r, errs := m.record(t, url); code != 0 || r.Proofs["tokens"].Status != "pass" {
-			t.Fatalf("exit %d, tokens %+v: %s", code, r.Proofs["tokens"], errs)
-		}
-	})
-}
-
-// TestStaticNeedsAcceptedPerProfile (N5): a commented-out load of
-// learned_need does not count (the script is parsed), and static needs on
-// a shared-memory node are accepted only for the profiles named.
-func TestStaticNeedsAcceptedPerProfile(t *testing.T) {
-	swap := func(t *testing.T, script func(string) string, args ...string) (int, string, *fakeAPI) {
-		f, url := fleet(t)
-		rec := proven(t, f, url, operatorPass...)
-		obj(list(obj(f.plans["alpha"]["memory"])["nodes"])[0])["shared"] = true
-		if script != nil {
-			tw := f.profiles["alpha--script"]
-			tw["script"] = script(str(tw["script"]))
-			recs, err := latestRecords(rec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r := recs["alpha"]
-			r.TwinSHA256 = bodyHash(tw)
-			if err := appendRecord(rec, &r); err != nil {
-				t.Fatal(err)
-			}
-		}
-		code, _, errs := tool(t, append([]string{"swap", "--api", url, "--profiles", "alpha", "--record", rec, "--apply"}, args...)...)
-		return code, errs, f
-	}
-	commented := func(s string) string {
-		return withoutLearnedNeed(s) + "\n# load(\"@llama//llama.star\", \"learned_need\")\nX = \"load(\\\"@llama//llama.star\\\", \\\"learned_need\\\")\"\n"
-	}
-	if code, errs, f := swap(t, commented); code != 1 || !strings.Contains(errs, "static needs") || f.profiles["alpha--llama"] != nil {
-		t.Fatalf("a commented-out load counted: exit %d: %s", code, errs)
-	}
-	if code, errs, f := swap(t, nil, "--accept-static-needs"); code != 2 || f.profiles["alpha--llama"] != nil {
-		t.Fatalf("a batch-wide accept: exit %d: %s", code, errs)
-	}
-	if code, errs, f := swap(t, nil, "--accept-static-needs", "beta"); code != 1 || !strings.Contains(errs, "names beta") || f.profiles["alpha--llama"] != nil {
-		t.Fatalf("an accept naming another profile: exit %d: %s", code, errs)
-	}
-	if code, errs, f := swap(t, nil, "--accept-static-needs", "alpha"); code != 0 || f.profiles["alpha--llama"] == nil {
-		t.Fatalf("alpha named: exit %d: %s", code, errs)
-	}
-}
-
-// TestUnswapDescribesASplitTwin (N6): unswap names the twin's own script.
-func TestUnswapDescribesASplitTwin(t *testing.T) {
-	p := map[string]any{"kind": "script", "stage": "production", "options": map[string]any{"weight_1": 2, "weight_2": 1}, "engines": map[string]any{"llama": "b1"}}
-	_, twin := unswapped(p, llamaProfile(), "alpha")
-	if d := str(twin["description"]); !strings.Contains(d, "split.star") || !strings.Contains(d, "b1") {
-		t.Fatalf("description %q", d)
 	}
 }

@@ -10,10 +10,6 @@ import (
 	"strings"
 )
 
-// minAskTokens is the least --max-tokens a tokens proof takes (0, no cap,
-// is fine): a few tokens of output prove little about two paths.
-const minAskTokens = 256
-
 // AskOut is one seeded request's record.
 type AskOut struct {
 	Profile string `json:"profile"`
@@ -121,25 +117,4 @@ func Ask(ctx context.Context, c *Client, profile string, messages []any, promptS
 		out.Result = "not comparable"
 	}
 	return out, nil
-}
-
-// tokensProof compares the records of P and its twin, sent with the
-// agreed prompt (prompt: its sha256) and the same length cap, of at least
-// minAskTokens or none.
-func tokensProof(a, b *AskOut, prompt string) (string, string) {
-	switch {
-	case a.PromptSHA256 != prompt || b.PromptSHA256 != prompt:
-		return "fail", fmt.Sprintf("the asks' prompts (%s, %s) are not the agreed prompt (%s, --prompt-file)", short(a.PromptSHA256), short(b.PromptSHA256), short(prompt))
-	case a.MaxTokens != b.MaxTokens:
-		return "fail", fmt.Sprintf("the asks' --max-tokens differ (%d vs %d)", a.MaxTokens, b.MaxTokens)
-	case a.MaxTokens != 0 && a.MaxTokens < minAskTokens:
-		return "fail", fmt.Sprintf("--max-tokens %d: a tokens proof needs at least %d, or no cap", a.MaxTokens, minAskTokens)
-	case !a.Comparable || !b.Comparable:
-		return "not comparable", "the same request gave different output twice on one path: the profile's settings are not deterministic"
-	case a.Seed != b.Seed:
-		return "fail", fmt.Sprintf("seeds differ (%d vs %d)", a.Seed, b.Seed)
-	case a.OutputSHA256 != b.OutputSHA256 || a.Runs[0].CompletionTokens != b.Runs[0].CompletionTokens || a.Runs[0].PromptTokens != b.Runs[0].PromptTokens:
-		return "fail", fmt.Sprintf("output %s/%d tokens vs %s/%d tokens", short(a.OutputSHA256), a.Runs[0].CompletionTokens, short(b.OutputSHA256), b.Runs[0].CompletionTokens)
-	}
-	return "pass", fmt.Sprintf("seed %d: output %s, %d/%d tokens on both", a.Seed, short(a.OutputSHA256), a.Runs[0].PromptTokens, a.Runs[0].CompletionTokens)
 }

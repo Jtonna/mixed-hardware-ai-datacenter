@@ -64,7 +64,10 @@ curl -s -X POST $H/api/config/profiles/my-model/promote -d '{"comment":"tested"}
   lacks, that carries another library than the tool's, or that has no
   programs for the node or the platform; a model file or a host the scheduler
   does not know; and a configuration that changed meanwhile.
-- The script gets the cluster settings in force in its `CL` table.
+- The script's `CL` table gets the values of `engine_settings.llama`, and for a
+  key that is not there the cluster setting of the same name; a key in neither
+  keeps Potluck's default. The script reads `engine_settings.llama` itself at
+  every load, so a value changed there later counts too.
 - For a fixed split over nodes of different platforms (`split.star`), or any
   other shape, write the profile by hand from
   [the template](../../profiles/template.json) ([how](../../README.md#add-a-model)).
@@ -76,6 +79,72 @@ moves the pin in the same revision. Until then P stays on its old build.
 Before B2 becomes the active build, `twin plan --figures --build B2` must exit
 0: it names every profile whose recorded figures are not those of the
 programs it would launch.
+
+**Changed settings.** `twin plan --figures` also warns, between two lines of
+`!`, of each value of `engine_settings.llama` that is not the one in a
+profile's own `CL` table. It does so for profiles without the option
+`figures_for`: their figures do not say which values they were measured with,
+so no load refuses. The JSON has the same under `changed_settings`. The exit
+code does not change. What to do:
+
+| The warning says | Do |
+|---|---|
+| it loads with the values of `engine_settings.llama` | `twin figures P --apply`. It also writes `figures_for`: from then on a load refuses when a setting in the figures changed |
+| its script is from before `figures_for` | replace the script first, **and the pin in the same save** when the warning says so (below), then `twin figures P --apply`. Without the new script the run measures, but writes no `figures_for`: later loads stay unchecked and the warning stays |
+| its script does not read `engine_settings.llama` | replace the script, and the pin with it when the warning says so (below), or put the wanted value in its `CL` table; then `twin figures P --apply` |
+| the library refuses every load | correct the value's type in `engine_settings.llama` |
+
+A key **taken out** of `engine_settings.llama` is not listed: the profile falls
+back to its own `CL` table, and the tool cannot know the old value. Run `twin
+figures P --apply` for the profiles that used it.
+
+**Replacing a profile's script with the committed one.** The committed `CL`
+table holds Potluck's defaults, so a tuned value that stands only in the old
+table is lost without a word. Compare the two first:
+
+```sh
+curl -s $H/api/config/export > cfg.json
+jq -r '.profiles["P"].script' cfg.json | sed -n '/^CL = {/,/^}/p'   # the old table
+jq '.engine_settings.llama' cfg.json                               # must have every key of it
+```
+
+1. For a key that is missing in the second, put the old value in
+   `engine_settings.llama` (it then counts for every profile that reads it) or
+   in the new script's `CL` table (for P alone).
+2. Where both have the key, the value of `engine_settings.llama` counts from
+   now on.
+3. **In ONE save, put in the committed script AND pin a build with this tool's
+   library.** The script is `single.star`, `split.star` or `group-split.star`,
+   the one P has; the pin is `engines: {llama: <build>}`. Remove an old
+   `build` option. Use Check in the script editor before saving.
+4. `twin figures P --apply`.
+
+A profile that pins no build needs `twin figures P --build <build> --apply`,
+which writes the pin too.
+
+**Why the pin too.** The committed scripts load `figures_for` from the library
+of the build P pins, and an older library does not have it. With only the
+script replaced, every load of P fails, and `twin figures P --apply` refuses
+the old build. `twin plan --figures` names each profile it warns about whose
+build has another library than the tool's. To see it yourself, compare the two
+sha256; they must be equal:
+
+```sh
+curl -s $H/api/engines/llama/<build> | jq -r '.lib[] | select(.path == "llama.star") | .sha256'
+sha256sum examples/engines/llama/lib/llama.star    # of the commit the tool was built from
+```
+
+`GET /api/engines` lists the builds. When none has the library, make and import
+a package first ([how](../../README.md#putting-it-in-an-engine-package)).
+
+**Between steps 3 and 4** P keeps loading if the new build differs from the old
+one only in its library: the programs' digests are the same, so the old figures
+still hold. With other programs its loads are refused until step 4 is done.
+
+`margin_measured_mib` and `worker_model_dir` can be both a cluster setting and
+a key of `engine_settings.llama`. The scheduler uses its own copy. A profile
+script and this tool use `engine_settings.llama` where it has the key. Change
+both together.
 
 ## The live test
 
@@ -162,6 +231,7 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
   were free then.
 - **Speed and answers in depth.** `twin ask` sends one seeded request twice
   and prints the output's hash, token counts and speed.
+
 ## Node captures
 
 `capture-proc.sh` (in this folder) runs on a node while a profile is
@@ -243,11 +313,10 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
 - `measure_test.go` covers `figures` over the API's routes; the run itself is
   tested in `../../figures`.
 - `modeltest_test.go`, `cleanup_test.go` and `interrupt_unix_test.go`: every
-  way a test fails or ends after its load request; `platform_test.go` the
-  platform.
-- The tests of the removed commands' code (`twin_test.go`, `group_test.go`
-  and others) turn that code on for themselves (`removed.go`); it goes with
-  the code of the `kind: llama` profiles.
+  way a test fails or ends after its load request.
+- `twin_test.go` covers the routes, `capture`, `ask`, `load` and `unload`;
+  `figures_test.go` covers `plan --figures`.
+
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh and bash (with the system's awk),
   with busybox alone (a PATH holding only busybox's applets, so its sh,
@@ -267,7 +336,7 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
   checks each is an HMAC equal to Go's under the test salt, never in
   clear or as a plain sha256, and that the salt is not printed.
 - It also runs over a real child process.
-- It reads the files in and compares them, with these refusals: other
+- It reads the files in, with these refusals: other
   nodes than the instance's, a node's processes other than its roles, a
   host that is not the instance's, two hosts on one node, no label, a
   statement in place of a measurement.

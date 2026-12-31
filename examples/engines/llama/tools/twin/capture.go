@@ -2,14 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,7 +12,7 @@ import (
 )
 
 // What the API does not expose for a running instance. A capture names
-// them, and compare cannot pass a proof that needs them.
+// them.
 const (
 	gapEnv     = "the environment of every role (no route reports a launched process's environment)"
 	gapWorkers = "the argv of RPC workers (status reports only the serving role's command)"
@@ -49,8 +44,7 @@ type Capture struct {
 	// Profile (an API capture always is; a node capture when it was read
 	// in while the profile was loaded, crossCheck).
 	Checked bool `json:"checked_against_instance"`
-	// Bodies are the bodies of P and its twin when the capture was made:
-	// record takes it only while they are unchanged (bodies.go).
+	// Bodies is the profile's body when the capture was made (bodies.go).
 	Bodies *BodyStamp `json:"bodies"`
 	// CL is the captured script profile's CL table against the settings
 	// when the capture was made (cldrift.go); nil for a kind llama profile.
@@ -73,7 +67,7 @@ type CaptureRole struct {
 	Libs      []CaptureLib      `json:"libs,omitempty"`
 	Files     []CaptureFile     `json:"files,omitempty"` // node captures: the model files mapped (nil from the API)
 	// MapsError: the process's maps could not be read, so its libraries
-	// and model files are not known (compare: programs not measured).
+	// and model files are not known.
 	MapsError string   `json:"maps_error,omitempty"`
 	Notes     []string `json:"notes,omitempty"`
 }
@@ -516,221 +510,10 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// ---- compare ----
-
-// CompareOut is the compare subcommand's answer.
-type CompareOut struct {
-	// A and B say what was compared, so record can tell P's capture and
-	// its twin's from any two files.
-	A    CompareSide `json:"a"`
-	B    CompareSide `json:"b"`
-	Argv string      `json:"argv"` // equal, differ
-	Env  string      `json:"env"`  // equal, differ, not exposed
-	// Program is the programs' names; Programs the sha256 of every role's
-	// program and libraries: equal, differ, or not measured (an API
-	// capture, or a file that could not be read).
-	Program     string   `json:"program"`
-	Programs    string   `json:"programs"`
-	Differences []string `json:"differences"`
-	Allowed     []string `json:"allowed_differences"`
-	NotExposed  []string `json:"not_exposed"`
-	// Result: equal (exit 0), differ (exit 1), incomplete (exit 3: equal
-	// where compared, but a part was not exposed or not measured).
-	Result string `json:"result"`
-}
-
-// CompareSide is one capture of a comparison: its profile and source,
-// whether it was checked against the loaded instance, and the file and
-// its sha256 when compare read it from a file.
-type CompareSide struct {
-	Profile string `json:"profile"`
-	Source  string `json:"source"`
-	Checked bool   `json:"checked_against_instance"`
-	// CLChecked: the capture carries a check of a script profile's CL
-	// table against the settings (cldrift.go).
-	CLChecked bool   `json:"cl_table_checked"`
-	File      string `json:"file,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-}
-
-// compareSides fills A and B from the capture files read.
-func (o *CompareOut) compareSides(fileA, fileB string) error {
-	for _, x := range []struct {
-		side *CompareSide
-		file string
-	}{{&o.A, fileA}, {&o.B, fileB}} {
-		abs, err := filepath.Abs(x.file)
-		if err != nil {
-			return err
-		}
-		h, err := fileSHA256(abs)
-		if err != nil {
-			return err
-		}
-		x.side.File, x.side.SHA256 = abs, h
-	}
-	return nil
-}
-
-func fileSHA256(file string) (string, error) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:]), nil
-}
-
-// compareCaptures compares two captures byte for byte, the port, the key
-// file and the program's folder excepted.
-func compareCaptures(a, b *Capture) CompareOut {
-	out := CompareOut{Differences: []string{}, Allowed: []string{}, NotExposed: []string{},
-		A: CompareSide{Profile: a.Profile, Source: a.Source, Checked: a.Checked, CLChecked: a.CL != nil},
-		B: CompareSide{Profile: b.Profile, Source: b.Source, Checked: b.Checked, CLChecked: b.CL != nil}}
-	diff := func(f string, x ...any) { out.Differences = append(out.Differences, fmt.Sprintf(f, x...)) }
-	out.Argv, out.Program, out.Env, out.Programs = "equal", "equal", "equal", "equal"
-	if a.Source != b.Source {
-		diff("sources: %s vs %s (compare two API captures or two node captures)", a.Source, b.Source)
-	}
-	if a.SaltID != b.SaltID {
-		diff("salts: %q vs %q (capture P and its twin with the same batch salt, or every hashed value differs)", a.SaltID, b.SaltID)
-	}
-	if len(a.Roles) != len(b.Roles) {
-		diff("roles: %d vs %d", len(a.Roles), len(b.Roles))
-	}
-	for i := 0; i < len(a.Roles) && i < len(b.Roles); i++ {
-		ra, rb := a.Roles[i], b.Roles[i]
-		name := fmt.Sprintf("role %d (%s on %s)", i, ra.Role, ra.Node)
-		if ra.Node != rb.Node || ra.Role != rb.Role {
-			diff("role %d: %s on %s vs %s on %s", i, ra.Role, ra.Node, rb.Role, rb.Node)
-		}
-		if ra.Program != rb.Program {
-			diff("%s: program %s vs %s", name, ra.Program, rb.Program)
-			out.Program = "differ"
-		}
-		if ra.Folder != rb.Folder {
-			out.Allowed = append(out.Allowed, fmt.Sprintf("%s: program folder %q vs %q", name, ra.Folder, rb.Folder))
-		}
-		for _, k := range []string{"port", "keyfile", "rpc_ports"} {
-			if ra.Removed[k] != rb.Removed[k] {
-				out.Allowed = append(out.Allowed, fmt.Sprintf("%s: %s %s vs %s", name, k, ra.Removed[k], rb.Removed[k]))
-			}
-		}
-		if !slices.Equal(ra.Argv, rb.Argv) {
-			out.Argv = "differ"
-			for j := 0; j < max(len(ra.Argv), len(rb.Argv)); j++ {
-				if x, y := at(ra.Argv, j), at(rb.Argv, j); x != y {
-					diff("%s: argv[%d] %q vs %q", name, j+1, x, y)
-				}
-			}
-		}
-		if ra.Env == nil || rb.Env == nil {
-			if out.Env == "equal" {
-				out.Env = "not exposed"
-			}
-		} else {
-			for _, k := range unionKeys(ra.Env, rb.Env) {
-				x, okx := ra.Env[k]
-				y, oky := rb.Env[k]
-				switch {
-				case !okx:
-					out.Env = "differ"
-					diff("%s: env %s only in B", name, k)
-				case !oky:
-					out.Env = "differ"
-					diff("%s: env %s only in A", name, k)
-				case x != y:
-					out.Env = "differ"
-					diff("%s: env %s=%q vs %q", name, k, x, y)
-				}
-			}
-		}
-		if ra.ExeSHA256 == "" || rb.ExeSHA256 == "" || hasUnread(ra.Libs) || hasUnread(rb.Libs) || ra.MapsError != "" || rb.MapsError != "" {
-			if out.Programs == "equal" {
-				out.Programs = "not measured"
-			}
-		} else {
-			if ra.ExeSHA256 != rb.ExeSHA256 {
-				out.Programs = "differ"
-				diff("%s: program sha256 %s vs %s", name, ra.ExeSHA256, rb.ExeSHA256)
-			}
-			if !slices.Equal(ra.Libs, rb.Libs) {
-				out.Programs = "differ"
-				diff("%s: libraries %s vs %s", name, libList(ra.Libs), libList(rb.Libs))
-			}
-		}
-		// the model files, where both captures carry them: full path and size
-		if ra.Files != nil && rb.Files != nil && !slices.Equal(ra.Files, rb.Files) {
-			out.Argv = "differ"
-			diff("%s: model files %v vs %v", name, ra.Files, rb.Files)
-		}
-	}
-	clCompare(a, b, diff)
-	for _, g := range append(slices.Clone(a.NotExposed), b.NotExposed...) {
-		if !slices.Contains(out.NotExposed, g) {
-			out.NotExposed = append(out.NotExposed, g)
-		}
-	}
-	out.settle()
-	return out
-}
-
-// settle sets Result from the parts compared.
-func (o *CompareOut) settle() {
-	switch {
-	case len(o.Differences) > 0:
-		o.Result = "differ"
-	case len(o.NotExposed) > 0 || o.Env != "equal" || o.Programs != "equal":
-		o.Result = "incomplete"
-	default:
-		o.Result = "equal"
-	}
-}
-
-func unionKeys(a, b map[string]string) []string {
-	var out []string
-	for k := range a {
-		out = append(out, k)
-	}
-	for k := range b {
-		if _, ok := a[k]; !ok {
-			out = append(out, k)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-func hasUnread(libs []CaptureLib) bool {
-	return slices.ContainsFunc(libs, func(l CaptureLib) bool { return l.SHA256 == "" })
-}
-
-func libList(libs []CaptureLib) string {
-	var s []string
-	for _, l := range libs {
-		s = append(s, path.Base(l.Path)+"@"+short(l.SHA256))
-	}
-	return "[" + strings.Join(s, " ") + "]"
-}
-
+// at is s[i], "(none)" past its end.
 func at(s []string, i int) string {
 	if i < len(s) {
 		return s[i]
 	}
 	return "(none)"
-}
-
-func readCapture(file string) (*Capture, error) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
-	var c Capture
-	if err := json.Unmarshal(b, &c); err != nil {
-		return nil, fmt.Errorf("%s: %v", file, err)
-	}
-	if c.Format != captureFormat {
-		return nil, fmt.Errorf("%s: not a capture (format %q)", file, c.Format)
-	}
-	return &c, nil
 }

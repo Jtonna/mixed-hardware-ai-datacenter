@@ -1,0 +1,117 @@
+{
+ "action": "start",
+ "alias": false,
+ "capacity_mib": 0,
+ "ctx": 0,
+ "excluded_by": "",
+ "fill_reserve_kib_per_token": 8,
+ "fit_need_mib": 6841,
+ "generated": false,
+ "growth_history": {
+  "kib_per_token": 0,
+  "readings": 0,
+  "capped_skipped": 0
+ },
+ "host": "node",
+ "host_node": "node-1",
+ "host_overhead_mib": 0,
+ "host_problem": "",
+ "instance": "",
+ "load_mode": "",
+ "measured": true,
+ "model": "example",
+ "need_basis": "the script's plan",
+ "need_mib": 6841,
+ "parallel": 1,
+ "placement": [
+  {
+   "addr": "",
+   "budget_mib": 7518,
+   "id": "node-1",
+   "local": false,
+   "memory": [],
+   "role": "host",
+   "share": 1
+  }
+ ],
+ "reason": "",
+ "reload_from_cache": [],
+ "required_mib": 0,
+ "script": {
+  "api": "chat",
+  "engines": {
+   "llama": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+  },
+  "files": [
+   "example.gguf"
+  ],
+  "health": "/health",
+  "keep": "on_demand",
+  "ready_timeout_s": 435,
+  "roles": [
+   {
+    "args": [
+     "--host",
+     "{bind}",
+     "--port",
+     "{port}",
+     "-m",
+     "{file:example.gguf}",
+     "-c",
+     "65536",
+     "--parallel",
+     "1",
+     "--api-key-file",
+     "{keyfile}",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off",
+     "--jinja",
+     "--cache-ram",
+     "0",
+     "--ctx-checkpoints",
+     "32",
+     "-lv",
+     "4",
+     "--checkpoint-near-min-step",
+     "2048",
+     "-ctk",
+     "q4_0",
+     "-ctv",
+     "q4_0",
+     "--flash-attn",
+     "on",
+     "--no-op-offload",
+     "-ncmoe",
+     "18",
+     "-t",
+     "6",
+     "--ctx-checkpoints-device",
+     "0"
+    ],
+    "build": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+    "device_mib": 6841,
+    "engine": "llama",
+    "env": {
+     "LLAMA_RPC_FILE_LOAD": "required"
+    },
+    "fits": true,
+    "free_device_mib": 7518,
+    "free_ram_mib": 44278,
+    "name": "host",
+    "node": "node-1",
+    "node_name": "node-1",
+    "program": "llama-server",
+    "ram_mib": 0,
+    "runtime": "program",
+    "serves": true
+   }
+  ],
+  "run_ms": 3
+ },
+ "shape_shared_with": [],
+ "tight_fit": false,
+ "victims": [],
+ "warning": ""
+}

@@ -8,10 +8,8 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // profiles/group-split.star with host_from_group: the host is one more part
@@ -27,7 +25,7 @@ func hostingFleet(n int) ([]agentrender.Node, []script.NodeFacts) {
 	return an, facts
 }
 
-func groupHostOptions(p core.Profile, weights []int) map[string]string {
+func groupHostOptions(p profile, weights []int) map[string]string {
 	o := groupOptions(p, weights)
 	delete(o, "host")
 	o["host_from_group"] = "true"
@@ -251,16 +249,17 @@ func TestGroupHostFollowsPeaks(t *testing.T) {
 // The launches of a shape hosted in the group are the built-in path's, with
 // workers and without.
 func TestGroupHostMatchesGo(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	eng := llamaEngine(t)
+	gos := openGo(t, "group-host")
 	var d diffs
 	launches := 0
 	for _, c := range cases {
 		if c.p.HostDeviceFirst {
 			continue
 		}
-		src := groupScript(t, c.cfg)
+		src := groupScript(t, &c.cl)
 		for _, weights := range [][]int{evenSplit, {60, 40}, {1, 30, 30}, {20, 20, 20, 20, 20}, {100}} {
 			for _, lastCap := range []bool{true, false} {
 				an, facts := hostingFleet(6)
@@ -288,23 +287,8 @@ func TestGroupHostMatchesGo(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", where, err)
 				}
-				ids := planNodes(plan)
-				pl := core.Placement{Host: core.NodeID(ids[0]), TensorSplit: slices.Clone(weights)}
-				if len(weights) == 1 {
-					pl.TensorSplit = nil
-				}
-				for _, id := range ids {
-					n := llamacases.Remote(id, 0, 12000)
-					n.Addr = addrOf[id]
-					pl.Nodes = append(pl.Nodes, n)
-				}
-				hreq, wreqs := goSplitRequests(c.p, pl, c.cfg, 40, lastCap)
-				for i, id := range ids {
-					goReq := hreq
-					if i > 0 {
-						goReq = wreqs[i-1]
-					}
-					want, wantRef := root.Launch(nodeOf[id], goReq)
+				for _, id := range planNodes(plan) {
+					want, wantRef := startedOf(gos.saved(t, where+" | "+id))
 					got, ref := root.Launch(nodeOf[id], reqs[id])
 					d.check(where+" | "+id, "refusal", wantRef, ref)
 					d.check(where+" | "+id, "program", want.Program, got.Program)

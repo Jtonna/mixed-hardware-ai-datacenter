@@ -7,7 +7,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -41,17 +40,17 @@ func r6PlanOf(t *testing.T, name string, plan script.Plan, err error) r6Plan {
 
 func r6Plans(t *testing.T) []r6Plan {
 	var out []r6Plan
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	for _, c := range cases {
-		_, _, facts, _ := singleFleet()
-		plan, err := runSingle(t, singleScript(t, c.cfg), singleOptions(c.p, 6841), facts)
+		_, facts, _ := singleFleet()
+		plan, err := runSingle(t, singleScript(t, &c.cl), singleOptions(c.p, 6841), facts)
 		out = append(out, r6PlanOf(t, "single/"+c.String(), plan, err))
 	}
 	src, err := os.ReadFile("profiles/split3.star")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "n1", BudgetMiB: 12000}, {ID: "n2", BudgetMiB: 12000}, {ID: "n3", BudgetMiB: 6000}}}
+	pl := placement{Nodes: []placedNode{{ID: "n1", BudgetMiB: 12000}, {ID: "n2", BudgetMiB: 12000}, {ID: "n3", BudgetMiB: 6000}}}
 	_, facts := fleetOf(pl, true)
 	plan, err := script.Run(context.Background(), string(src), script.Request{Profile: "split3", Model: "split3"},
 		&scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})

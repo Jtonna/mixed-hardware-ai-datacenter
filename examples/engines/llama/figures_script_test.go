@@ -16,8 +16,8 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/figures"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/lib"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/testsettings"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -86,7 +86,7 @@ type figuresCase struct {
 
 func figuresCases(t *testing.T) []figuresCase {
 	p := twinProfile(t)
-	_, _, one, _ := singleFleet()
+	_, one, _ := singleFleet()
 	shared := slices.Clone(one)
 	shared[0].SharedMemory = true
 	_, group := groupFleet(3, false)
@@ -102,7 +102,7 @@ func figuresCases(t *testing.T) []figuresCase {
 	delete(whole, "host")
 	whole["host_from_group"] = "true"
 	sp, s := splitProfile(t)
-	_, _, sf, _ := splitFleet(s, true)
+	_, sf, _ := splitFleet(s, true)
 	so := splitOptions(sp, s, 40)
 	var named []string
 	for i := 1; so[fmt.Sprintf("node_%d", i)] != ""; i++ {
@@ -325,7 +325,7 @@ func TestFiguresHoldForHostKindAndSettings(t *testing.T) {
 // A file the extra arguments name, whatever the option and the spelling, is
 // held by its size: another one under the same name refuses the figures.
 func TestFiguresHoldForFilesTheArgumentsName(t *testing.T) {
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	p := twinProfile(t)
 	run := func(files map[string]int64, recorded string, args ...string) error {
 		opts := singleOptions(p, 1)
@@ -520,12 +520,7 @@ func TestFiguresScriptHasNoPlanCall(t *testing.T) {
 // The CL table as committed is Potluck's defaults, and holds every setting
 // that the script or the library code it reaches reads.
 func TestFiguresScriptSettings(t *testing.T) {
-	cfg := &config.Config{Defaults: config.DefaultDefaults(), Logs: config.DefaultLogs()}
-	settings := map[string]any{}
-	for _, f := range config.SettingFields(config.ScopeSettings) {
-		settings[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
-	}
-	src, err := cltable.ForTwin(profiles.Figures, lib.Llama, settings, nil, figures.OwnMachineSettings...)
+	src, err := cltable.ForTwin(profiles.Figures, lib.Llama, testsettings.Defaults(), nil, figures.OwnMachineSettings...)
 	if err != nil {
 		t.Fatal(err)
 	}

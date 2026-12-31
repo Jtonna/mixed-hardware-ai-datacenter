@@ -50,6 +50,15 @@ func TestGenericLaunch_LostStopEndsTheLeaseRenewals(t *testing.T) {
 	if got := a.Leases(); got != n {
 		t.Errorf("lease renewed %d more times after the lost stop: the launch would never end", got-n)
 	}
+	// until the agent reports the end the role counts as running
+	select {
+	case st := <-ch.Exited():
+		t.Fatalf("reported as ended before the agent said so: %+v", st)
+	default:
+	}
+	if n := len(r.p.HeldLaunches()); n != 1 {
+		t.Fatalf("%d launches held in the gap, want 1", n)
+	}
 	a.ExitLaunch(agentproto.ExitLeaseExpired, "")
 	if st := waitExit(t, ch); !strings.HasPrefix(st.Reason, agentproto.ExitLeaseExpired) {
 		t.Fatalf("%+v", st)

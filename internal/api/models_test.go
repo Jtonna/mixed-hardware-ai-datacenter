@@ -274,8 +274,19 @@ func TestModelCatalogHistoryAndFit(t *testing.T) {
 // The endpoints on a real server: the list groups the test profiles by file
 // (none of which exists under /models), the detail answers by key, an unknown
 // key is 404, and the unload paths next to them keep working as POST only.
+func TestModelCatalogEndpoints_ModelFiles(t *testing.T) {
+	testCatalogEndpoints(t, newModelEnv(t, chatOK), false, "a.gguf", "b.gguf")
+}
+
+// The same for profiles without a model file: one entry each, always there.
 func TestModelCatalogEndpoints(t *testing.T) {
-	e := newEnv(t, chatOK)
+	testCatalogEndpoints(t, newEnv(t, chatOK), true, "command:alpha", "command:beta:64k")
+}
+
+// testCatalogEndpoints: exists is what the entries say of themselves, first
+// and second the first two keys.
+func testCatalogEndpoints(t *testing.T, e *env, exists bool, first, second string) {
+	t.Helper()
 	resp := e.get("/api/models")
 	if resp.StatusCode != 200 {
 		t.Fatalf("GET /api/models: %d %s", resp.StatusCode, body(t, resp))
@@ -300,17 +311,17 @@ func TestModelCatalogEndpoints(t *testing.T) {
 		t.Fatalf("%+v", doc)
 	}
 	for _, m := range doc.Models {
-		if m.Exists || m.State != "not_loaded" || len(m.Profiles) != 1 || m.Profiles[0].Generated || m.Profiles[0].Plan["action"] == nil || m.Instances == nil {
+		if m.Exists != exists || m.State != "not_loaded" || len(m.Profiles) != 1 || m.Profiles[0].Generated || m.Profiles[0].Plan["action"] == nil || m.Instances == nil {
 			t.Errorf("model %+v", m)
 		}
 	}
-	if doc.Models[0].Key != "a.gguf" || doc.Models[0].Profiles[0].ID != "alpha" {
+	if doc.Models[0].Key != first || doc.Models[0].Profiles[0].ID != "alpha" {
 		t.Errorf("first model %+v", doc.Models[0])
 	}
-	resp = e.get("/api/models/b.gguf")
+	resp = e.get("/api/models/" + second)
 	var one map[string]any
-	if err := json.Unmarshal([]byte(body(t, resp)), &one); err != nil || resp.StatusCode != 200 || one["key"] != "b.gguf" || one["events"] == nil {
-		t.Errorf("GET /api/models/b.gguf: %d %v %v", resp.StatusCode, err, one)
+	if err := json.Unmarshal([]byte(body(t, resp)), &one); err != nil || resp.StatusCode != 200 || one["key"] != second || one["events"] == nil {
+		t.Errorf("GET /api/models/%s: %d %v %v", second, resp.StatusCode, err, one)
 	}
 	if resp = e.get("/api/models/nope.gguf"); resp.StatusCode != 404 {
 		t.Errorf("unknown model: status %d", resp.StatusCode)

@@ -58,7 +58,7 @@ func TestUIHostOnNodeDraws(t *testing.T) {
 	}})
 
 	// new shell: the model panel, from the catalog
-	b := benchEnv(t)
+	b := benchOn(t, newModelEnv(t, chatOK))
 	var cat map[string]any
 	if err := json.Unmarshal([]byte(body(t, b.get("/api/models"))), &cat); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestUIHostOnNodeDraws(t *testing.T) {
 // The description goes through /api/config (as written) and /api/profiles.
 func TestProfileDescriptionInTheAPI(t *testing.T) {
 	e, _, _ := cfgEnv(t)
-	if st, m := e.cdo("POST", "/api/config/profiles", `{"id":"d1","model":"d1.gguf","ctx":2048,"needs_mib":100,"description":"for people"}`, nil); st >= 300 {
+	if st, m := e.cdo("POST", "/api/config/profiles", cmdProfile("d1", 100, `"description":"for people"`), nil); st >= 300 {
 		t.Fatalf("%d %v", st, m)
 	}
 	if b := body(t, e.get("/api/config")); !strings.Contains(b, `"description":"for people"`) {
@@ -101,7 +101,7 @@ func TestProfileDescriptionInTheAPI(t *testing.T) {
 			t.Fatalf("%v", m)
 		}
 	}
-	if st, _ := e.cdo("POST", "/api/config/profiles", `{"id":"d2","model":"d2.gguf","ctx":2048,"description":"a\nb"}`, nil); st != 400 && st != 422 {
+	if st, _ := e.cdo("POST", "/api/config/profiles", cmdProfile("d2", 100, `"description":"a\nb"`), nil); st != 400 && st != 422 {
 		t.Fatalf("a two-line description: %d", st)
 	}
 }

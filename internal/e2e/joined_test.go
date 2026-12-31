@@ -52,7 +52,7 @@ func TestJoinedSystemEndToEnd(t *testing.T) {
 	if cfg := tool("get_config", `{}`); cfg["revision"] != 1.0 || cfg["configured"] != true {
 		t.Fatalf("seed not imported: %v", cfg["revision"])
 	}
-	if r := tool("create_profile", `{"profile":{"id":"joined","model":"tiny.gguf","ctx":1024,"needs_mib":500,"allow_tiers":[1]},"comment":"e2e","actor":"joiner"}`); r["revision"] != 2.0 {
+	if r := tool("create_profile", `{"profile":{"id":"joined",`+modelServerJSON(1024, 500)+`},"comment":"e2e","actor":"joiner"}`); r["revision"] != 2.0 {
 		t.Fatalf("create_profile: %v", r)
 	}
 	if st, body := c.get("/api/config/profiles"); st != 200 || !strings.Contains(body, `"joined"`) {

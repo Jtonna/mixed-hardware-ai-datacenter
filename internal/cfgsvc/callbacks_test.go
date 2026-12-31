@@ -37,7 +37,7 @@ func TestCallbacksMayReadTheServiceAndKeepOrder(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if _, err := e.svc.CreateProfile(context.Background(), ui("x"), id, llama(id+".gguf", 1024)); err != nil {
+				if _, err := e.svc.CreateProfile(context.Background(), ui("x"), id, cmdSpec(1024)); err != nil {
 					t.Error(err)
 				}
 			}()

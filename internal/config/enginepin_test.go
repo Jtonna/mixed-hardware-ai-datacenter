@@ -22,7 +22,7 @@ func TestScriptProfileEnginePins(t *testing.T) {
 		{"build with a slash", scriptProf("    engines:\n      llama: b/1\n"), `engines: llama: "b/1" is not a build name`},
 		{"empty build", scriptProf("    engines:\n      llama: \"\"\n"), `engines: llama: "" is not a build name`},
 		{"not a map of strings", scriptProf("    engines: [llama]\n"), "cannot unmarshal !!seq into map[string]string"},
-		{"on a llama profile", prof("  l:\n    model: m.gguf\n    ctx: 4096\n    engines:\n      llama: b1\n"), "engines: only valid with kind: script"},
+		{"on a command profile", prof("  l:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 1\n    engines:\n      llama: b1\n"), "engines: only valid with kind: script"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := parseErr(tc.yaml, nil)

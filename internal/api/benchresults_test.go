@@ -11,11 +11,9 @@ import (
 // GET /api/bench/results/models on a real run (the store's own rules are in
 // internal/bench TestResultsByModel): the run's model file with its step,
 // the load's seconds, and the figures it did not measure left out (a tasks
-// phase is not a request phase: no tok/s, no first token). The group list
-// carries task_count, the tasks a run of the group sends (the board's
-// "72 tasks").
-func TestBenchResultsByModelAndTaskCount(t *testing.T) {
-	e := benchEnvChat(t, tasksChat)
+// phase is not a request phase: no tok/s, no first token).
+func TestBenchResultsByModel(t *testing.T) {
+	e := benchOn(t, newModelEnv(t, tasksChat))
 	if st, b, _ := e.do("GET", "/api/bench/results/models", ""); st != 200 || strings.TrimSpace(b) != `{"contexts":[],"ctx":0,"models":[],"run":""}` {
 		t.Fatalf("empty: %d %s", st, b)
 	}
@@ -93,9 +91,15 @@ func TestBenchResultsByModelAndTaskCount(t *testing.T) {
 	if row := jsonOf(t, b)["models"].([]any)[0].(map[string]any); row["file_gone"] != true || row["trash_id"] != "0a0b0c0d0e0f" {
 		t.Fatalf("a gone file in the trash: %s", b)
 	}
+}
 
-	// the group's task count: the stored set's three tasks; plus an inline set of two
-	_, b, _ = e.do("GET", "/api/bench/groups", "")
+// The group list carries task_count, the tasks a run of the group sends (the
+// board's "72 tasks").
+func TestBenchGroupTaskCount(t *testing.T) {
+	e := benchEnvChat(t, tasksChat)
+	runTasks(t, e)
+	// the stored set's three tasks; plus an inline set of two
+	_, b, _ := e.do("GET", "/api/bench/groups", "")
 	if g := jsonOf(t, b)["groups"].([]any)[0].(map[string]any); g["task_count"] != float64(3) {
 		t.Fatalf("task_count %v: %s", g["task_count"], b)
 	}

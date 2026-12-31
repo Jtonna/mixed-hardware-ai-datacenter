@@ -40,6 +40,9 @@ func TestValidateNoAutoNodes(t *testing.T) {
 	if err := parseErr(forced+"no_auto_nodes: [\"laptop-*\"]\nexclude_nodes: [laptop-1]\n", nil); err != nil {
 		t.Fatalf("force_nodes on an excluded node refused: %v", err)
 	}
+}
+
+func TestValidateNoAutoNodes_Entries(t *testing.T) {
 	for _, tt := range []struct{ name, yaml, want string }{
 		{"empty entry", baseHeader + "no_auto_nodes: [\"\"]\n", "empty"},
 		{"bad glob", baseHeader + "no_auto_nodes: [\"ps5-[\"]\n", "invalid glob"},

@@ -35,14 +35,16 @@ func TestStoredUnknownFieldsAreToleratedAndBlockWrites(t *testing.T) {
 	opts := Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}}
 	ctx := context.Background()
 	old := New(ctx, opts)
-	if _, err := old.CreateProfile(ctx, ui("a"), "qwen", llama("qwen.gguf", 4096)); err != nil {
+	qwen := cmdSpec(4096)
+	qwen.Cmd = "qwen --port ${PORT}"
+	if _, err := old.CreateProfile(ctx, ui("a"), "qwen", qwen); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.CreateProfile(ctx, ui("a"), "gemma", llama("gemma.gguf", 2048)); err != nil {
+	if _, err := old.CreateProfile(ctx, ui("a"), "gemma", cmdSpec(2048)); err != nil {
 		t.Fatal(err)
 	}
 	// "the newer version" rewrites the latest revision with two fields more
-	if _, err := st.DB().Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"model":"qwen.gguf"', '"model":"qwen.gguf","x_field_from_the_future":"small and quick"'), '"settings":{}', '"settings":{"x_setting_from_the_future":true},"x_top_from_the_future":{"a":1}') WHERE revision = 2`); err != nil {
+	if _, err := st.DB().Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"cmd":"qwen --port ${PORT}"', '"cmd":"qwen --port ${PORT}","x_field_from_the_future":"small and quick"'), '"settings":{}', '"settings":{"x_setting_from_the_future":true},"x_top_from_the_future":{"a":1}') WHERE revision = 2`); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := cs.Latest(ctx); err != nil || !reflect.DeepEqual(r.Unknown, []string{"profiles.*.x_field_from_the_future", "settings.x_setting_from_the_future", "x_top_from_the_future"}) {
@@ -52,7 +54,7 @@ func TestStoredUnknownFieldsAreToleratedAndBlockWrites(t *testing.T) {
 	var logs bytes.Buffer
 	opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	s := New(ctx, opts)
-	if s.LoadError() != "" || s.Revision() != 2 || len(s.Config().Profiles) != 2 || s.Config().Profiles["qwen"].Ctx != 4096 || !s.Config().Configured {
+	if s.LoadError() != "" || s.Revision() != 2 || len(s.Config().Profiles) != 2 || s.Config().Profiles["qwen"].NeedsMiB != 4096 || !s.Config().Configured {
 		t.Fatalf("not serving what it understands: err %q rev %d profiles %d", s.LoadError(), s.Revision(), len(s.Config().Profiles))
 	}
 	want := []string{"profiles.*.x_field_from_the_future", "settings.x_setting_from_the_future", "x_top_from_the_future"}
@@ -67,7 +69,7 @@ func TestStoredUnknownFieldsAreToleratedAndBlockWrites(t *testing.T) {
 
 	// every write is refused without force, dry runs too
 	writes := map[string]func(WriteOpts) error{
-		"create":  func(o WriteOpts) error { _, err := s.CreateProfile(ctx, o, "new", llama("n.gguf", 1024)); return err },
+		"create":  func(o WriteOpts) error { _, err := s.CreateProfile(ctx, o, "new", cmdSpec(1024)); return err },
 		"exclude": func(o WriteOpts) error { _, err := s.SetExcludeNodes(ctx, o, []string{"x"}); return err },
 		"setting": func(o WriteOpts) error {
 			_, err := s.PatchSettings(ctx, o, map[string]any{"queue_timeout": "90s"})
@@ -103,7 +105,7 @@ func TestStoredUnknownFieldsAreToleratedAndBlockWrites(t *testing.T) {
 	if r, err := cs.Latest(ctx); err != nil || len(r.Unknown) != 0 || len(r.Doc.Profiles) != 2 {
 		t.Fatalf("revision 3: %v %+v", err, r)
 	}
-	if _, err := s.CreateProfile(ctx, ui("b"), "new", llama("n.gguf", 1024)); err != nil {
+	if _, err := s.CreateProfile(ctx, ui("b"), "new", cmdSpec(1024)); err != nil {
 		t.Fatalf("writes are still refused: %v", err)
 	}
 }
@@ -126,13 +128,15 @@ func TestForcedNoChangeWriteDropsUnknownFields(t *testing.T) {
 	opts := Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}}
 	ctx := context.Background()
 	first := New(ctx, opts)
-	if _, err := first.CreateProfile(ctx, ui("a"), "qwen", llama("qwen.gguf", 4096)); err != nil {
+	qwen := cmdSpec(4096)
+	qwen.Cmd = "qwen --port ${PORT}"
+	if _, err := first.CreateProfile(ctx, ui("a"), "qwen", qwen); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := first.PatchSettings(ctx, ui("a"), map[string]any{"queue_timeout": "90s"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB().Exec(`UPDATE config_revisions SET doc = replace(doc, '"model":"qwen.gguf"', '"model":"qwen.gguf","x_field_from_the_future":1') WHERE revision = 2`); err != nil {
+	if _, err := st.DB().Exec(`UPDATE config_revisions SET doc = replace(doc, '"cmd":"qwen --port ${PORT}"', '"cmd":"qwen --port ${PORT}","x_field_from_the_future":1') WHERE revision = 2`); err != nil {
 		t.Fatal(err)
 	}
 	s := New(ctx, opts)

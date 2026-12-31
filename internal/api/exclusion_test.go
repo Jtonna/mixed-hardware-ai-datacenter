@@ -78,13 +78,13 @@ func TestExclusionWithForcedProfiles(t *testing.T) {
 	}
 }
 
-// 0.1.7 review, ES1: a forced instance that is loaded when its node is
+// 0.1.7 review, ES1: an instance that is loaded when its node is
 // excluded keeps running and serving (it is not drained). The write that
 // excludes the node says so, under loaded_on_excluded_nodes and as a
 // warning, with the profile, the nodes, the entries and since when.
 func TestExclusionListsInstancesStillLoaded(t *testing.T) {
 	e, _, _ := cfgEnv(t)
-	if st, m := e.cdo("POST", "/api/config/profiles", `{"id":"f1","model":"f1.gguf","ctx":2048,"needs_mib":100,"force_nodes":["host-1"]}`, nil); st != 200 && st != 201 {
+	if st, m := e.cdo("POST", "/api/config/profiles", cmdProfile("f1", 100), nil); st != 200 && st != 201 {
 		t.Fatalf("create: %d %v", st, m)
 	}
 	if resp := e.post("/v1/chat/completions", chat("f1")); resp.StatusCode != 200 {

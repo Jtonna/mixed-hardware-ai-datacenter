@@ -14,6 +14,16 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
+// seedYAML is a seed file with two profiles; qwen's needs_mib is found once
+// in the stored document.
+const seedYAML = `listen: "127.0.0.1:0"
+local_node: host-1
+defaults: {membership: agents}
+profiles:
+  qwen: {kind: command, cmd: "engine --port ${PORT}", needs_mib: 3001}
+  gemma: {kind: command, cmd: "engine --port ${PORT}", needs_mib: 3000}
+`
+
 // importSeed makes a database with two profiles (import-config), as a
 // running install has, and returns the data directory.
 func importSeed(t *testing.T) string {
@@ -22,7 +32,7 @@ func importSeed(t *testing.T) string {
 	data, models := filepath.Join(dir, "data"), filepath.Join(dir, "models")
 	os.MkdirAll(models, 0o755)
 	file := filepath.Join(dir, "seed.yaml")
-	os.WriteFile(file, []byte("listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles:\n  qwen: {model: qwen.gguf, ctx: 4096, needs_mib: 3000}\n  gemma: {model: gemma.gguf, ctx: 2048, needs_mib: 3000}\n"), 0o644)
+	os.WriteFile(file, []byte(seedYAML), 0o644)
 	var out, errb strings.Builder
 	if code := realMain([]string{"import-config", "--data-dir", data, "--models-dir", models, "--no-model-check", file}, &out, &errb); code != 0 {
 		t.Fatalf("import: %d %s", code, errb.String())

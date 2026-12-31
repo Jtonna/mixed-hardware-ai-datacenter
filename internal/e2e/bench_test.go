@@ -3,12 +3,15 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 	"github.com/coder/websocket"
 )
 
@@ -23,11 +26,45 @@ const benchProfiles = profilesBasic + `  too-big:
 // big: llama profiles are sized by llama.cpp's projection, not needs_mib.
 var benchFit = map[string]string{"too-big.gguf": "context=99000"}
 
+// modelServer is a script that runs the fake model server on node-1, a node
+// of its own: benchmarks never load on the scheduler's machine.
+func modelServer(ctx, mib int) string {
+	return fmt.Sprintf(`def plan(req, fleet):
+    r = role(fleet.node("node-1"), engine("toy"), program = %q,
+             args = ["--host", BIND, "--port", PORT, "--ctx-size", "%d"], env = {"API_KEY": KEY},
+             needs = mem(device_mib = %d))
+    return plan([r], api = "chat", ready_timeout_s = 30)
+`, toyProgram(), ctx, mib)
+}
+
+// modelServerJSON is a profile of modelServer as the API takes it, without
+// its braces.
+func modelServerJSON(ctx, mib int) string {
+	b, _ := json.Marshal(modelServer(ctx, mib))
+	return `"kind":"script","script":` + string(b)
+}
+
+// benchCluster has a small model and one too big for its node, as scripts
+// on node-1, and a data and a history folder.
 func benchCluster(t *testing.T) *cluster {
 	t.Helper()
+	program, err := os.ReadFile(harness.BuildFakeLlama(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := `  "tiny:2k": {aliases: [tiny-old], ` + modelServerJSON(2048, 1000) + "}\n  too-big: {" + modelServerJSON(4096, 99000) + "}\n"
+	return startProgramCluster(t, program, options{profiles: profiles, topLevel: benchFolders(t)},
+		[]map[string]any{node("02:00:00:00:00:01", "node-1", 14000)}).cluster
+}
+
+func benchFolders(t *testing.T) string {
 	dir := t.TempDir()
-	top := "data_dir: \"" + filepath.ToSlash(filepath.Join(dir, "data")) + "\"\nhistory_dir: \"" + filepath.ToSlash(filepath.Join(dir, "history")) + "\"\n"
-	o := options{profiles: benchProfiles, topLevel: top, fit: benchFit}
+	return "data_dir: \"" + filepath.ToSlash(filepath.Join(dir, "data")) + "\"\nhistory_dir: \"" + filepath.ToSlash(filepath.Join(dir, "history")) + "\"\n"
+}
+
+func benchClusterOf(t *testing.T, profiles string, fit map[string]string) *cluster {
+	t.Helper()
+	o := options{profiles: profiles, topLevel: benchFolders(t), fit: fit}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
 	return startCluster(t, o)
 }
@@ -168,7 +205,7 @@ collect:
 
 // With the bench_enabled setting off the feature is off and the rest works.
 func TestBenchOffWhenSettingOff(t *testing.T) {
-	o := options{profiles: profilesBasic, topLevel: "bench:\n  enabled: false\n"}
+	o := options{profiles: profilesCommand, topLevel: "bench:\n  enabled: false\n"}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
 	c := startCluster(t, o)
 	st, b, _ := c.do("GET", "/api/bench/suites", "")
@@ -247,8 +284,8 @@ func TestBenchPhasesEndToEnd(t *testing.T) {
 	}
 	env := detail["env"].(map[string]any)
 	t.Logf("run environment: %v", env)
-	if env["scheduler_version"] == "" || s1["model_file"] != "tiny.gguf" {
-		t.Fatalf("env %v model %v", env, s1["model_file"])
+	if env["scheduler_version"] == "" {
+		t.Fatalf("env %v", env)
 	}
 	if got := c.runningModels(); len(got) != 0 {
 		t.Fatalf("the run left models loaded: %v", got)
@@ -303,7 +340,7 @@ func TestBenchPhasesEndToEnd(t *testing.T) {
 	// aggregates and the schema
 	ag := mustStatus(t, c, "GET", "/api/bench/aggregates", "", 200)
 	t.Logf("aggregates: %v", ag["benchmarks"])
-	if ag["runs_considered"].(float64) != 1 || len(ag["benchmarks"].([]any)) != 2 || len(ag["by_model"].([]any)) != 1 {
+	if ag["runs_considered"].(float64) != 1 || len(ag["benchmarks"].([]any)) != 2 {
 		t.Fatalf("%v", ag)
 	}
 	var cb map[string]any
@@ -319,6 +356,57 @@ func TestBenchPhasesEndToEnd(t *testing.T) {
 	// nine phase types and nine templates since context_fill; the suite options are listed too
 	if len(sc["phase_types"].([]any)) != 9 || len(sc["templates"].([]any)) != 9 || len(sc["suite_options"].([]any)) != 5 {
 		t.Fatalf("%v", sc)
+	}
+}
+
+// A run's step names the model file of a profile that has one, and the
+// aggregates group by it.
+func TestBenchStepNamesTheModelFile(t *testing.T) {
+	c := benchClusterOf(t, benchProfiles, benchFit)
+	mustStatus(t, c, "POST", "/api/bench/benchmarks", `{"id":"load-only","name":"Load only","profile":"tiny:2k","phases":[{"type":"load"},{"type":"unload"}]}`, 201)
+	run := mustStatus(t, c, "POST", "/api/bench/benchmarks/load-only/run", `{"comment":"e2e"}`, 202)
+	r := runDoc(t, c, run["id"].(string))
+	if s := r["steps"].([]any)[0].(map[string]any); r["state"] != "completed" || s["model_file"] != "tiny.gguf" {
+		t.Fatalf("%v: model %v", r["state"], s["model_file"])
+	}
+	if ag := mustStatus(t, c, "GET", "/api/bench/aggregates", "", 200); len(ag["by_model"].([]any)) != 1 {
+		t.Fatalf("%v", ag)
+	}
+}
+
+// A load-only benchmark of a script that can never fit: the step, its phase
+// and the export name the scheduler's refusal, and nothing was loaded.
+func TestBenchLoadPhaseRefused(t *testing.T) {
+	c := benchCluster(t)
+	mustStatus(t, c, "POST", "/api/bench/benchmarks", `{"id":"big-load","name":"Big load","profile":"too-big","timeout_s":30,
+	  "phases":[{"type":"load"}],"expect":{"outcome":"refused"}}`, 201)
+	run := mustStatus(t, c, "POST", "/api/bench/benchmarks/big-load/run", `{"comment":"e2e"}`, 202)
+	id := run["id"].(string)
+	r := runDoc(t, c, id)
+	if r["state"] != "completed" {
+		t.Fatalf("run ended %v: %v", r["state"], r["error"])
+	}
+	st := r["steps"].([]any)[0].(map[string]any)
+	reason, _ := st["reason"].(string)
+	if st["outcome"] != "refused" || st["http_status"].(float64) != 503 || !strings.Contains(reason, "does not fit") {
+		t.Fatalf("step: %v", st)
+	}
+	if st["expect"].(map[string]any)["pass"] != true {
+		t.Fatalf("expectation: %v", st["expect"])
+	}
+	ph := st["phases"].([]any)[0].(map[string]any)
+	if ph["outcome"] != "refused" || !strings.Contains(ph["error"].(string), "does not fit") {
+		t.Fatalf("phase: %v", ph)
+	}
+	if h := c.jsonGet("/api/history?type=loadStarted&profile=too-big"); len(h["events"].([]any)) != 0 {
+		t.Fatalf("a load started: %v", h)
+	}
+	if h := c.jsonGet("/api/history?type=requestRefused&profile=too-big"); len(h["events"].([]any)) == 0 {
+		t.Fatalf("no requestRefused record: %v", h)
+	}
+	_, md, _ := c.do("GET", "/api/bench/runs/"+id+"/export?format=md", "")
+	if !strings.Contains(md, "| Big load | too-big |") || !strings.Contains(md, "refused, passed") || strings.Contains(md, "failed, failed") {
+		t.Fatalf("markdown:\n%s", md)
 	}
 }
 

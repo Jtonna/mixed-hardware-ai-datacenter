@@ -160,7 +160,7 @@ func TestStoredFieldFromANewerVersionKeepsTheConfiguration(t *testing.T) {
 	data, models := filepath.Join(dir, "data"), filepath.Join(dir, "models")
 	os.MkdirAll(models, 0o755)
 	file := filepath.Join(dir, "seed.yaml")
-	os.WriteFile(file, []byte("listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles:\n  qwen: {model: qwen.gguf, ctx: 4096, needs_mib: 3000}\n  gemma: {model: gemma.gguf, ctx: 2048, needs_mib: 3000}\n"), 0o644)
+	os.WriteFile(file, []byte(seedYAML), 0o644)
 	var out, errb strings.Builder
 	if code := realMain([]string{"import-config", "--data-dir", data, "--models-dir", models, "--no-model-check", file}, &out, &errb); code != 0 {
 		t.Fatalf("import: %d %s", code, errb.String())
@@ -169,7 +169,7 @@ func TestStoredFieldFromANewerVersionKeepsTheConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := db.Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"model":"qwen.gguf"', '"model":"qwen.gguf","x_field_from_the_future":"from a newer version"'), '"settings":{', '"x_top_from_the_future":{"a":1},"settings":{"x_setting_from_the_future":true,')`)
+	res, err := db.Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"needs_mib":3001', '"needs_mib":3001,"x_field_from_the_future":"from a newer version"'), '"settings":{', '"x_top_from_the_future":{"a":1},"settings":{"x_setting_from_the_future":true,')`)
 	if n, _ := res.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("edit: %v %d", err, n)
 	}
@@ -198,13 +198,13 @@ func TestInvalidStoredConfigurationIsUnhealthy(t *testing.T) {
 	data, models := filepath.Join(dir, "data"), filepath.Join(dir, "models")
 	os.MkdirAll(models, 0o755)
 	file := filepath.Join(dir, "seed.yaml")
-	os.WriteFile(file, []byte("listen: \"127.0.0.1:0\"\nprofiles:\n  qwen: {model: qwen.gguf, ctx: 4096, needs_mib: 3000}\n"), 0o644)
+	os.WriteFile(file, []byte("listen: \"127.0.0.1:0\"\nprofiles:\n  qwen: {kind: command, cmd: \"engine --port ${PORT}\", needs_mib: 3000}\n"), 0o644)
 	var out, errb strings.Builder
 	if code := realMain([]string{"import-config", "--data-dir", data, "--models-dir", models, "--no-model-check", file}, &out, &errb); code != 0 {
 		t.Fatalf("import: %d %s", code, errb.String())
 	}
 	db, _ := sql.Open("sqlite", filepath.Join(data, bench.DBFile))
-	if _, err := db.Exec(`UPDATE config_revisions SET doc = replace(doc, '"ctx":4096', '"ctx":-1')`); err != nil {
+	if _, err := db.Exec(`UPDATE config_revisions SET doc = replace(doc, '"needs_mib":3000', '"needs_mib":-1')`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

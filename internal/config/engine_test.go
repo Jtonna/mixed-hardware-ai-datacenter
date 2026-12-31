@@ -18,23 +18,35 @@ func buildOne(t *testing.T, spec *ProfileSpec) (*Config, error) {
 func TestProfileEngineField(t *testing.T) {
 	ctx := 4096
 	llama := func(e string) *ProfileSpec { return &ProfileSpec{Model: "m.gguf", Ctx: &ctx, Engine: e} }
+	checkEngineField(t, []engineFieldCase{
+		{"llama, none", llama(""), ""},
+		{"llama, llama", llama("llama"), ""},
+		{"unknown", llama("vllm"), `engine: unknown engine "vllm" (want generic or llama)`},
+		{"llama kind, generic engine", llama("generic"), `engine: "generic" does not run kind: llama profiles (kind llama runs with engine llama)`},
+	})
+}
+
+func TestProfileEngineField_Command(t *testing.T) {
 	command := func(e string) *ProfileSpec {
 		return &ProfileSpec{Kind: "command", Cmd: "srv --port ${PORT}", NeedsMiB: 100, Engine: e}
 	}
-	for _, tc := range []struct {
-		name string
-		spec *ProfileSpec
-		err  string
-	}{
-		{"llama, none", llama(""), ""},
-		{"llama, llama", llama("llama"), ""},
+	checkEngineField(t, []engineFieldCase{
 		{"command, none", command(""), ""},
 		{"command, generic", command("generic"), ""},
-		{"unknown", llama("vllm"), `engine: unknown engine "vllm" (want generic or llama)`},
 		{"unknown on command", command("vllm"), `engine: unknown engine "vllm"`},
-		{"llama kind, generic engine", llama("generic"), `engine: "generic" does not run kind: llama profiles (kind llama runs with engine llama)`},
 		{"command kind, llama engine", command("llama"), `engine: "llama" does not run kind: command profiles`},
-	} {
+	})
+}
+
+type engineFieldCase struct {
+	name string
+	spec *ProfileSpec
+	err  string
+}
+
+func checkEngineField(t *testing.T, cases []engineFieldCase) {
+	t.Helper()
+	for _, tc := range cases {
 		c, err := buildOne(t, tc.spec)
 		switch {
 		case tc.err == "" && err != nil:
@@ -57,7 +69,7 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 		{"options", `{"threads":8}`},
 		{"build", `""`},
 	} {
-		in := `{"profiles":{"p":{"model":"m.gguf","ctx":4096,"` + tc.field + `":` + tc.value + `}}}`
+		in := `{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"` + tc.field + `":` + tc.value + `}}}`
 		want := `profile "p": ` + tc.field + `: not supported yet (no engine reads it in this release)`
 		d, err := ParseDocument([]byte(in))
 		if err != nil {
@@ -74,7 +86,7 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 			t.Errorf("stored %s %s: err %v, want %q", tc.field, tc.value, err, want)
 		}
 	}
-	pd, err := ParseDocument([]byte(`{"profiles":{"p":{"model":"m.gguf","ctx":4096,"engine":"llama"}}}`))
+	pd, err := ParseDocument([]byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"engine":"generic"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

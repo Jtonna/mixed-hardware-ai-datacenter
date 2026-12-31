@@ -38,7 +38,7 @@ func mcpPost(t *testing.T, c *cluster, sid, body string) (*http.Response, string
 // a load, all over HTTP against the real binary; REST on the same port keeps
 // working.
 func TestMCPEndToEnd(t *testing.T) {
-	c := withPS5(t, nil)
+	c := withCommands(t, nil)
 	resp, b := mcpPost(t, c, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}`)
 	var init struct {
 		Result struct {

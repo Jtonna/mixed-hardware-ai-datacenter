@@ -3,12 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/devices"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
@@ -21,21 +21,35 @@ const shadowMsg = "device list shadow"
 // taken after the device read. A variable for tests.
 var shadowNvidiaWait = 20 * time.Second
 
+// shadowLimit is when a comparison that has not ended is logged as
+// shadowTimeout. A variable for tests.
+var shadowLimit = 40 * time.Second
+
 // Values of the line's result.
 const (
-	shadowEqual       = "equal"        // name, card's vendor, total and shares_system_memory are the same
-	shadowDifferent   = "different"    // differs names what is not
-	shadowNoFigure    = "no_figure"    // the rest is equal, but the system gives no total
-	shadowOnlyOld     = "only_old"     // the system's own list has no device here
-	shadowOnlyNew     = "only_new"     // the engine's list has no device here
-	shadowNotCompared = "not_compared" // the engine's list could not be read; why says it
+	shadowEqual       = "equal"           // name, card's vendor, total and the integrated flag are the same
+	shadowUnordered   = "equal_unordered" // equal, but so is another device of the list: the order is not proven
+	shadowDifferent   = "different"       // differs names what is not
+	shadowNoFigure    = "no_figure"       // the rest is equal, but the system gives no total
+	shadowOnlyOld     = "only_old"        // the system's own list has no device here
+	shadowOnlyNew     = "only_new"        // the engine's list has no device here
+	shadowNotCompared = "not_compared"    // the engine's list could not be read; why says it
+	shadowTimeout     = "timeout"         // the comparison has not ended: a read of a system file hangs
+	shadowSkipped     = "skipped"         // an earlier comparison has not ended
+	shadowFailed      = "failed"          // the comparison panicked; why says how
 )
 
 // shadowDevices compares the device list just read with the engine's program
-// (old, printed as its lines, and the read's error) with the one read from the system itself, and
-// logs the result. It decides nothing, changes nothing and holds nothing up:
-// it runs beside the agent, one at a time (a driver that hangs a read of a
-// system file keeps that one, and no other starts).
+// (old, printed as its lines, and the read's error) with the one read from the
+// system itself, and logs the result. It decides nothing, changes nothing and
+// holds nothing up: it runs beside the agent, one at a time (a driver that
+// hangs a read of a system file keeps that one, and no other starts).
+//
+// Both lists have the raw integrated flag, before --shared-memory: that rule
+// reports every Vulkan device as sharing and would hide a difference.
+//
+// While the engine lists no device, the agent reads again every minute: the
+// lines are then logged once, and again only when they change.
 func (a *Agent) shadowDevices(ctx context.Context, old []agentproto.Device, printed []devices.Parsed, readErr error) {
 	if a.deps.SystemDevices == nil {
 		return
@@ -49,16 +63,30 @@ func (a *Agent) shadowDevices(ctx context.Context, old []agentproto.Device, prin
 		nvidia = nvidia || g.Vendor == agentproto.VendorNvidia
 	}
 	a.mu.Unlock()
+	old = append([]agentproto.Device(nil), old...)
+	say := func(result string, attrs ...any) {
+		if a.shadowNews(len(old) == 0, result+fmt.Sprint(attrs...)) {
+			a.log.Info(shadowMsg, append([]any{"result", result, "backend", backend}, attrs...)...)
+		}
+	}
 	if busy {
-		a.log.Info("device list comparison skipped: an earlier one is still running")
+		say(shadowSkipped)
 		return
 	}
-	old = append([]agentproto.Device(nil), old...)
 	readAt := time.Now()
 	go func() {
-		defer func() { a.mu.Lock(); a.devShadow = false; a.mu.Unlock() }()
+		late := time.AfterFunc(shadowLimit, func() { say(shadowTimeout) })
+		defer func() {
+			if p := recover(); p != nil {
+				say(shadowFailed, "why", fmt.Sprint(p))
+			}
+			late.Stop()
+			a.mu.Lock()
+			a.devShadow = false
+			a.mu.Unlock()
+		}()
 		if len(old) == 0 && readErr != nil && !errors.Is(readErr, devices.ErrNoDevices) {
-			a.log.Info(shadowMsg, "result", shadowNotCompared, "backend", backend, "why", readErr)
+			say(shadowNotCompared, "why", readErr)
 			return
 		}
 		st := a.Stats.Snapshot()
@@ -69,14 +97,32 @@ func (a *Agent) shadowDevices(ctx context.Context, old []agentproto.Device, prin
 			st = a.Stats.Snapshot()
 		}
 		list := a.deps.SystemDevices(backend, st.GPUs)
-		for i := range list {
-			list[i].SharesSystemMemory = launch.TestsSystemMemory(a.opt.SharedMemory, list[i].Device)
+		key := "" // the list without its free memory, which changes all the time
+		for _, d := range list {
+			key += fmt.Sprint(d.Name, d.PCI, d.TotalMiB, d.SharesSystemMemory, ";")
+		}
+		if !a.shadowNews(len(old) == 0, "list:"+key) {
+			return
 		}
 		launched := a.Launch.CurrentID() != nil
 		for _, row := range compareDevices(old, printed, list) {
 			a.log.Info(shadowMsg, append(row, "backend", backend, "launch", launched)...)
 		}
 	}()
+}
+
+// shadowNews reports whether a line is to be logged: always while the engine
+// lists devices, else only when key is not that of the last one.
+func (a *Agent) shadowNews(noDevice bool, key string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !noDevice {
+		a.shadowSaid = ""
+		return true
+	}
+	news := a.shadowSaid != key
+	a.shadowSaid = key
+	return news
 }
 
 // scrapedSince reports whether the Nvidia statistics were taken after t. A
@@ -89,7 +135,8 @@ func scrapedSince(st agentproto.Stats, t time.Time) bool {
 // compareDevices returns the log attributes of each line. Devices are
 // compared by position. Names count positions, so another order shows in the
 // vendor of the card that the engine's description names, and for two cards of
-// one vendor in the total; the line has both cards' names.
+// one vendor in the total; the line has both cards' names. Two cards of one
+// vendor with the same total can be swapped unseen: shadowUnordered.
 // Free memory is only reported, never part of the result: the two lists are
 // not read at the same moment.
 func compareDevices(old []agentproto.Device, printed []devices.Parsed, list []hw.SystemDevice) [][]any {
@@ -126,13 +173,15 @@ func compareDevices(old []agentproto.Device, printed []devices.Parsed, list []hw
 				differs = append(differs, "total")
 			}
 			if o.SharesSystemMemory != s.SharesSystemMemory {
-				differs = append(differs, "shares")
+				differs = append(differs, "integrated")
 			}
 			switch {
 			case len(differs) > 0:
 				result = shadowDifferent
 			case s.TotalMiB == hw.Unknown:
 				result = shadowNoFigure
+			case hasTwin(list, i):
+				result = shadowUnordered
 			}
 		}
 		row := []any{"result", result, "index", i, "count_old", len(old), "count_new", len(list),
@@ -141,8 +190,19 @@ func compareDevices(old []agentproto.Device, printed []devices.Parsed, list []hw
 		if o.FreeMiB != hw.Unknown && s.FreeMiB != hw.Unknown {
 			row = append(row, "free_diff_mib", s.FreeMiB-o.FreeMiB)
 		}
-		rows = append(rows, append(row, "shares_old", o.SharesSystemMemory, "shares_new", s.SharesSystemMemory,
+		rows = append(rows, append(row, "integrated_old", o.SharesSystemMemory, "integrated_new", s.SharesSystemMemory,
 			"differs", strings.Join(differs, ","), "figure", s.Figure, "pci", s.PCI, "card_old", card, "card_new", s.Model))
 	}
 	return rows
+}
+
+// hasTwin reports whether another device of the list has the vendor, total
+// and integrated flag of the i-th.
+func hasTwin(list []hw.SystemDevice, i int) bool {
+	for j, d := range list {
+		if j != i && d.Vendor == list[i].Vendor && d.TotalMiB == list[i].TotalMiB && d.SharesSystemMemory == list[i].SharesSystemMemory {
+			return true
+		}
+	}
+	return false
 }

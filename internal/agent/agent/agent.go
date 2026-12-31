@@ -317,7 +317,8 @@ type Agent struct {
 	devs        []agentproto.Device
 	devsAt      time.Duration
 	devRead     sync.Mutex
-	devShadow   bool // a device list comparison is running (shadow.go)
+	devShadow   bool   // a device list comparison is running (shadow.go)
+	shadowSaid  string // what it logged last while the engine lists no device
 	gpus        []hw.GPUInfo
 	pipeCancel  context.CancelFunc
 	pipeGen     int
@@ -1430,13 +1431,13 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		return out, err
 	}
 	devs, err := devices.Read(ctx, run, path, env, hw.DeviceGPUs(gpus), a.deps.DevicesTimeout)
+	a.shadowDevices(ctx, devs, printed, err) // shadow.go: compared and logged, decides nothing
 	// shares_system_memory is reported as the launch check uses it (CR-9):
 	// true for every device that is held to MemAvailable, so Potluck's
 	// placement figure is min(device free, MemAvailable - floor) there too.
 	for i := range devs {
 		devs[i].SharesSystemMemory = launch.TestsSystemMemory(a.opt.SharedMemory, devs[i])
 	}
-	a.shadowDevices(ctx, devs, printed, err) // shadow.go: compared and logged, decides nothing
 	if errors.Is(err, devices.ErrNoDevices) {
 		// pipelineOK is the pipeline's: at its start this keeps the node
 		// not ready and the pipeline retries. A later read (after a launch,

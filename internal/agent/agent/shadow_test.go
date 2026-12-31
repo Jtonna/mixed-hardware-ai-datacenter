@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,10 +58,13 @@ func TestCompareDevices(t *testing.T) {
 	}{
 		{"equal, free memory apart", old, []hw.SystemDevice{n, a}, "equal: equal:"},
 		{"another order", old, []hw.SystemDevice{sysDev("Vulkan0", 14947, 14900, true, "amd"), sysDev("Vulkan1", 8000, 7990, false, "nvidia")},
-			"different:card,total,shares different:card,total,shares"},
+			"different:card,total,integrated different:card,total,integrated"},
 		{"another order of cards of one size", old[:1], []hw.SystemDevice{sysDev("Vulkan0", 8000, 7900, false, "amd")}, "different:card"},
 		{"one MiB apart", old[:1], []hw.SystemDevice{sysDev("Vulkan0", 8001, 7900, false, "nvidia")}, "different:total"},
 		{"another name", old[:1], []hw.SystemDevice{sysDev("CUDA0", 8000, 7900, false, "nvidia")}, "different:name"},
+		{"another integrated flag", old[:1], []hw.SystemDevice{sysDev("Vulkan0", 8000, 7900, true, "nvidia")}, "different:integrated"},
+		{"two cards alike", []agentproto.Device{old[0], {Name: "Vulkan1", TotalMiB: 8000}},
+			[]hw.SystemDevice{n, sysDev("Vulkan1", 8000, 7990, false, "nvidia")}, "equal_unordered: different:card"},
 		{"no total", old[:1], []hw.SystemDevice{sysDev("Vulkan0", hw.Unknown, hw.Unknown, false, "nvidia")}, "no_figure:"},
 		{"only in the engine's list", old, []hw.SystemDevice{n}, "equal: only_old:"},
 		{"only in the system's list", old[:1], []hw.SystemDevice{n, a}, "equal: only_new:"},
@@ -106,9 +110,9 @@ func TestShadowDecidesNothing(t *testing.T) {
 		return logs.shadow()
 	}
 	l := lines(2)
-	// shares_new is true: --shared-memory auto holds a Vulkan device to MemAvailable.
-	if l[0]["result"] != "different" || l[0]["differs"] != "total" || l[0]["total_old_mib"] != 14336.0 || l[0]["free_diff_mib"] != 1.0-14010 ||
-		l[0]["shares_new"] != true || l[0]["launch"] != false || l[1]["result"] != "only_new" {
+	// The raw flags: --shared-memory auto would make both true on Vulkan.
+	if l[0]["result"] != "different" || l[0]["differs"] != "total,integrated" || l[0]["total_old_mib"] != 14336.0 || l[0]["free_diff_mib"] != 1.0-14010 ||
+		l[0]["integrated_old"] != true || l[0]["integrated_new"] != false || l[0]["launch"] != false || l[1]["result"] != "only_new" {
 		t.Fatalf("%v", l)
 	}
 	e.a.afterLaunchExit()
@@ -119,12 +123,17 @@ func TestShadowDecidesNothing(t *testing.T) {
 }
 
 // A system read that hangs holds up neither the agent nor a later device read,
-// and no second one starts beside it.
+// no second one starts beside it, and the log says so.
 func TestShadowThatHangs(t *testing.T) {
+	was := shadowLimit
+	shadowLimit = 100 * time.Millisecond
+	t.Cleanup(func() { shadowLimit = was })
+	var logs logLines
 	hang := make(chan struct{})
 	var mu sync.Mutex
 	calls := 0
 	e := newTenvWith(t, func(_ *Options, d *Deps) {
+		d.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 		d.SystemDevices = func(string, []agentproto.GPUStat) []hw.SystemDevice {
 			mu.Lock()
 			calls++
@@ -142,10 +151,71 @@ func TestShadowThatHangs(t *testing.T) {
 		d := e.pl.lastBeat().Devices
 		return len(d) == 1 && d[0].FreeMiB == 9000
 	})
+	agenttest.Eventually(t, 10*time.Second, "the timeout and skipped lines", func() bool {
+		got := map[any]bool{}
+		for _, l := range logs.shadow() {
+			got[l["result"]] = true
+		}
+		return got["timeout"] && got["skipped"] && len(got) == 2
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if calls != 1 {
 		t.Fatalf("%d system reads, want 1", calls)
+	}
+}
+
+// A comparison that panics is logged, and the agent runs on.
+func TestShadowThatPanics(t *testing.T) {
+	var logs logLines
+	e := newTenvWith(t, func(_ *Options, d *Deps) {
+		d.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		d.SystemDevices = func(string, []agentproto.GPUStat) []hw.SystemDevice { panic("bad file") }
+	})
+	e.start()
+	e.waitReady()
+	for n := 1; n <= 2; n++ { // the second shows that the first has given the way free
+		agenttest.Eventually(t, 10*time.Second, "a line for the panic", func() bool { return len(logs.shadow()) == n })
+		if l := logs.shadow()[n-1]; l["result"] != "failed" || l["why"] != "bad file" {
+			t.Fatalf("%v", l)
+		}
+		agenttest.Eventually(t, 10*time.Second, "the comparison has ended", func() bool {
+			e.a.mu.Lock()
+			defer e.a.mu.Unlock()
+			return !e.a.devShadow
+		})
+		e.a.afterLaunchExit()
+	}
+}
+
+// While the engine lists no device, the agent reads again and again: the line
+// comes once, and again when the system's own list changes, not when only its
+// free memory does.
+func TestShadowSaysNoDeviceOnce(t *testing.T) {
+	var logs logLines
+	var calls, free, total atomic.Int64
+	total.Store(8000)
+	e := newTenvWith(t, func(_ *Options, d *Deps) {
+		d.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		d.SystemDevices = func(string, []agentproto.GPUStat) []hw.SystemDevice {
+			calls.Add(1)
+			return []hw.SystemDevice{sysDev("Vulkan0", total.Load(), free.Add(1), false, "amd")}
+		}
+	})
+	e.devOut.Store("Available devices:\n  (none)\n")
+	e.start()
+	more := func() {
+		n := calls.Load() + 5
+		agenttest.Eventually(t, 10*time.Second, "five more comparisons", func() bool { return calls.Load() >= n })
+	}
+	more()
+	if l := logs.shadow(); len(l) != 1 || l[0]["result"] != "only_new" {
+		t.Fatalf("%v", l)
+	}
+	total.Store(9000)
+	more()
+	if l := logs.shadow(); len(l) != 2 || l[1]["total_new_mib"] != 9000.0 {
+		t.Fatalf("%v", l)
 	}
 }
 

@@ -41,7 +41,8 @@ type SystemDevice struct {
 //     Vulkan0, Vulkan1, ...
 //
 // A GPU whose device node is missing (a container that was not given it) is
-// left out. Memory: an AMD GPU's comes from the kernel (an integrated one's is
+// left out; for Nvidia only the driver's control node is looked at, so a
+// container given one of two cards lists both. Memory: an AMD GPU's comes from the kernel (an integrated one's is
 // VRAM plus GTT, a discrete one's VRAM). The Nvidia driver has no file for it,
 // so stats, the agent's GPU statistics, gives total less what the driver
 // reserves. For any other GPU it is Unknown.

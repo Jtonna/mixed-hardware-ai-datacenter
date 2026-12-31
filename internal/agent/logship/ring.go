@@ -31,8 +31,8 @@ type Key struct {
 	Source   string // agent, launch or journal
 	LaunchID string // only for launch
 	// Profile and Instance name the program a line of Potluck's own host
-	// output comes from (internal/selflog), Profile and InstanceKey the load
-	// a line of Potluck's log is about. The agent leaves them empty.
+	// output comes from (internal/selflog), InstanceKey its load. The agent
+	// leaves them empty.
 	Profile     string
 	Instance    string
 	InstanceKey string
@@ -51,12 +51,18 @@ type Line struct {
 	Stream     string
 	Truncated  bool
 	TimeSource string // "arrival" when the line's own time could not be used
+	// InstanceKey and Profile name the load a line of Potluck's own log is
+	// about. They are the line's and not the Key's: a queue for each load
+	// would grow without bound while the store is away. The agent leaves them
+	// empty.
+	InstanceKey string
+	Profile     string
 
 	seq uint64
 }
 
 func (l *Line) size() int {
-	return lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource)
+	return lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource) + len(l.InstanceKey) + len(l.Profile)
 }
 
 type queue struct {

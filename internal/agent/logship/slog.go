@@ -24,8 +24,9 @@ type Handler struct {
 	key    Key
 	attrs  string // attributes of WithAttrs, already formatted
 	prefix string // group prefix, "a.b."
-	// byLoad: a line with an instance_key goes into the ring under that load
-	// (loadKey). load holds those attributes when WithAttrs gave them.
+	// byLoad: a line with an instance_key attribute carries it and its profile
+	// as fields (Line.InstanceKey). load holds those attributes when WithAttrs
+	// gave them.
 	byLoad bool
 	load   loadAttrs
 }
@@ -36,8 +37,8 @@ type loadAttrs struct{ key, profile string }
 // The attributes loadAttrs holds. Only top-level ones count: inside a group
 // they are the group's own.
 const (
-	attrInstanceKey = "instance_key"
-	attrProfile     = "profile"
+	attrInstanceKey = fieldInstanceKey
+	attrProfile     = fieldProfile
 )
 
 func (a *loadAttrs) take(prefix string, at slog.Attr) {
@@ -52,24 +53,14 @@ func (a *loadAttrs) take(prefix string, at slog.Attr) {
 	}
 }
 
-// loadKey is the ring key of a line about load a: h's own key when the line
-// names no load.
-func (h *Handler) loadKey(a loadAttrs) Key {
-	k := h.key
-	if h.byLoad && a.key != "" {
-		k.InstanceKey, k.Profile = a.key, a.profile
-	}
-	return k
-}
-
 // NewHandler wraps inner; the lines go into the ring under AgentKey.
 func NewHandler(inner slog.Handler, ship *Shipper) *Handler {
 	return &Handler{inner: inner, ship: ship, key: AgentKey}
 }
 
 // NewHandlerKey wraps inner; the lines go into the ring under k (Potluck's
-// own lines use source scheduler), a line with an instance_key attribute
-// under k with that key and its profile, so both are sent as fields.
+// own lines use source scheduler); one with an instance_key attribute is
+// sent with that key and its profile as fields of the line.
 func NewHandlerKey(inner slog.Handler, ship *Shipper, k Key) *Handler {
 	return &Handler{inner: inner, ship: ship, key: k, byLoad: true}
 }
@@ -92,7 +83,11 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 		writeAttr(&b, h.prefix, a)
 		return true
 	})
-	h.ship.Add(h.loadKey(load), Line{Mono: h.ship.Now(), Msg: b.String(), Level: levelWord(r.Level)})
+	l := Line{Mono: h.ship.Now(), Msg: b.String(), Level: levelWord(r.Level)}
+	if h.byLoad && load.key != "" {
+		l.InstanceKey, l.Profile = load.key, load.profile
+	}
+	h.ship.Add(h.key, l)
 	return err
 }
 

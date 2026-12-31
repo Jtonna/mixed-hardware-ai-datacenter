@@ -2,6 +2,7 @@ package logrelay
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -88,8 +89,9 @@ func cleanValue(v string) string {
 //
 // A field with an empty value is left out of extra_fields (the store refuses
 // an empty value) and is in ignore_fields instead, so a line cannot set it
-// either. No name is in both lists.
-func storeQuery(fields []Field) string {
+// either. No name is in both lists. A name in perLine is in neither: the
+// lines carry it themselves (Potluck's own lines only, InsertURL).
+func storeQuery(fields []Field, perLine ...string) string {
 	var extra []string
 	set := map[string]bool{}
 	for _, f := range fields {
@@ -102,7 +104,7 @@ func storeQuery(fields []Field) string {
 	}
 	var ignore []string
 	for _, n := range trustedFields {
-		if !set[n] {
+		if !set[n] && !slices.Contains(perLine, n) {
 			ignore = append(ignore, n)
 		}
 	}

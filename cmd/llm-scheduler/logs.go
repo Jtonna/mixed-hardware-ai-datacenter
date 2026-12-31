@@ -59,9 +59,9 @@ func newLogRelay(conf func() *config.Config, getPool func() *pool.Pool, mask fun
 func newSelfLog(relay func() *logrelay.Relay, conf func() *config.Config) *selflog.Shipper {
 	return selflog.New(selflog.Options{
 		On: func() bool { r := relay(); return r != nil && r.StoreOn() },
-		InsertURL: func(f []logrelay.Field) string {
+		InsertURL: func(f []logrelay.Field, perLine ...string) string {
 			if r := relay(); r != nil {
-				return r.InsertURL(f)
+				return r.InsertURL(f, perLine...)
 			}
 			return ""
 		},

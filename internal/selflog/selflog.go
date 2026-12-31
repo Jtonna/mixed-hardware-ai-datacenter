@@ -49,10 +49,11 @@ const (
 type Options struct {
 	// On reports whether Potluck's lines go to the store now (a store
 	// address and logs_enabled); InsertURL builds the store's intake address
-	// for a set of trusted fields. Both must not block (logrelay.Relay's
+	// for a set of trusted fields, and the names of those the lines carry
+	// themselves. Both must not block (logrelay.Relay's
 	// StoreOn and InsertURL).
 	On        func() bool
-	InsertURL func([]logrelay.Field) string
+	InsertURL func(fields []logrelay.Field, perLine ...string) string
 	// Node is the local node's id and name, read when a batch is sent.
 	Node    func() (id, name string)
 	Release string
@@ -151,13 +152,13 @@ func (s *Shipper) target(k logship.Key) string {
 	f := []logrelay.Field{{Name: logrelay.FieldNodeID, Value: id}, {Name: logrelay.FieldNodeName, Value: name},
 		{Name: logrelay.FieldPlatform, Value: s.o.Platform}, {Name: logrelay.FieldRelease, Value: s.o.Release},
 		{Name: logrelay.FieldSource, Value: k.Source}}
+	if k.Source == agentproto.LogSourceScheduler { // a line about a load names it (logship.Line)
+		return s.o.InsertURL(f, logrelay.FieldInstanceKey, logrelay.FieldProfile)
+	}
 	if k.Source == agentproto.LogSourceHost {
 		f = append(f, logrelay.Field{Name: logrelay.FieldProfile, Value: k.Profile}, logrelay.Field{Name: logrelay.FieldInstanceID, Value: k.Instance})
 	}
 	if k.InstanceKey != "" {
-		if k.Source == agentproto.LogSourceScheduler {
-			f = append(f, logrelay.Field{Name: logrelay.FieldProfile, Value: k.Profile})
-		}
 		f = append(f, logrelay.Field{Name: logrelay.FieldInstanceKey, Value: k.InstanceKey})
 	}
 	return s.o.InsertURL(f)
@@ -193,7 +194,7 @@ func (s *Shipper) SetLogger(l *slog.Logger) { s.ship.SetLogger(l) }
 
 // Handler wraps inner: every record is printed by inner as before and copied
 // into the ring as a line of source scheduler; one with an instance_key
-// attribute is sent with that key and its profile as fields.
+// attribute has that key and its profile as fields of the line.
 func (s *Shipper) Handler(inner slog.Handler) slog.Handler {
 	return logship.NewHandlerKey(inner, s.ship, SchedulerKey)
 }

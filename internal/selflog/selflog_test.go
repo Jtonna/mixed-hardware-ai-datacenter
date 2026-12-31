@@ -217,7 +217,7 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 			t.Errorf("extra_fields %s = %q, want %q (%v)", k, p.extra[k], v, p.extra)
 		}
 	}
-	if !strings.Contains(p.query["ignore_fields"], "profile") || p.query["_stream_fields"] != "source,node_id,unit" {
+	if p.query["ignore_fields"] != "launch_id,actor,client_addr" || p.query["_stream_fields"] != "source,node_id,unit" {
 		t.Errorf("store arguments: %v", p.query)
 	}
 	l := allLines(s.store.posts())
@@ -237,9 +237,9 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 	}
 }
 
-// A line about a load is sent with the load's key and profile as fields, in a
-// batch of its own; the attributes may be the record's or the logger's. Any
-// other line is sent as before, without them.
+// A line about a load is stored with the load's key and profile as fields; the
+// attributes may be the record's or the logger's. Any other line is stored as
+// before, without them. All of them go in one batch.
 func TestLoadLinesHaveTheKeyAsAField(t *testing.T) {
 	s := newSetup(t)
 	s.log.Info("queued", "profile", "toy", "instance_key", "in-1-5")
@@ -250,16 +250,21 @@ func TestLoadLinesHaveTheKeyAsAField(t *testing.T) {
 	s.log.Info("plain")
 	s.run(t)
 	waitFor(t, "every line at the store", func() bool { return len(allLines(s.store.posts())) >= 6 })
-	got := map[string]string{} // the line's message: the fields of its batch
+	got := map[string]string{} // the line's message: its fields as the store keeps them
 	for _, p := range s.store.posts() {
 		for _, l := range p.lines {
-			var rec struct {
-				Msg string `json:"_msg"`
-			}
+			rec := map[string]any{}
 			if err := json.Unmarshal([]byte(l), &rec); err != nil {
 				t.Fatal(err)
 			}
-			got[rec.Msg] = p.extra["source"] + "|" + p.extra["instance_key"] + "|" + p.extra["profile"]
+			for _, n := range strings.Split(p.query["ignore_fields"], ",") {
+				delete(rec, n) // as the store does
+			}
+			for k, v := range p.extra {
+				rec[k] = v
+			}
+			str := func(k string) string { s, _ := rec[k].(string); return s }
+			got[str("_msg")] = str("source") + "|" + str("instance_key") + "|" + str("profile")
 		}
 	}
 	want := map[string]string{
@@ -272,6 +277,9 @@ func TestLoadLinesHaveTheKeyAsAField(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
+	}
+	if n := len(s.store.posts()); n != 1 {
+		t.Errorf("%d posts, want 1", n)
 	}
 }
 

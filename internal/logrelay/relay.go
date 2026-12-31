@@ -260,12 +260,13 @@ func (r *Relay) RecordURL() string {
 
 // InsertURL is the store's intake address with these fields set for the whole
 // request (and every other trusted field ignored), as the pass-through sends
-// it. "" without a store. Potluck's own sender posts there directly.
-func (r *Relay) InsertURL(fields []Field) string {
+// it. "" without a store. Potluck's own sender posts there directly; perLine
+// names the trusted fields its lines carry themselves, which are not ignored.
+func (r *Relay) InsertURL(fields []Field, perLine ...string) string {
 	if r.insert == "" {
 		return ""
 	}
-	return r.insert + "?" + storeQuery(fields)
+	return r.insert + "?" + storeQuery(fields, perLine...)
 }
 
 // Revision is the revision of the logs object, 0 while logging is off. It is

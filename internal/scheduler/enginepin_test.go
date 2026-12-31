@@ -114,9 +114,9 @@ func TestEngineUses_ProfilePin(t *testing.T) {
 		t.Fatalf("with the instance: %+v", u)
 	}
 	// a pin on a profile of another kind means nothing (config refuses it)
-	h.cfg.Profiles["llama-like"] = &core.Profile{Name: "llama-like", Kind: core.KindLlama, Engines: map[string]string{"fake": "b2"}}
+	h.cfg.Profiles["plain"] = &core.Profile{Name: "plain", Kind: core.KindCommand, Engines: map[string]string{"fake": "b2"}}
 	for _, x := range h.c.engineUses() {
-		if x.Profile == "llama-like" {
+		if x.Profile == "plain" {
 			t.Fatalf("a non-script profile's pin counted: %+v", x)
 		}
 	}

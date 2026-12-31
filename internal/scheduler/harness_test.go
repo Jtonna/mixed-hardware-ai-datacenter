@@ -75,6 +75,9 @@ type harness struct {
 	wforce    []core.NodeID
 	wloaded   []uint64 // effWorkersLoaded
 	projects  []effProject
+	// autoRoles: a load's launches are ready at once, and an ended one is
+	// seen ended with fresh figures (fleetHarness, harness_place_test.go).
+	autoRoles bool
 
 	// Probes with helpers (probehelpers_test.go).
 	helperHeld []effHelperHeld
@@ -268,8 +271,14 @@ func (h *harness) drain() {
 			}
 		case effLaunchWorkers:
 			h.wlaunches = append(h.wlaunches, ef)
+			if h.autoRoles {
+				h.queue = append(h.queue, rolesReady(ef.spec))
+			}
 		case effStopWorkers:
 			h.wstops = append(h.wstops, ef)
+			if h.autoRoles {
+				h.launchesEnded()
+			}
 		case effForceNode:
 			h.wforce = append(h.wforce, ef.node)
 		case effWorkersLoaded:

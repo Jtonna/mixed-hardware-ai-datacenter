@@ -6,15 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
-// Memory safety on shared-memory nodes (memfit.go): the per-node fit with the
-// split skew margin, the margin on an estimate, learned needs, the memory
-// watch during a load, and concurrent placements.
+// Memory safety on shared-memory nodes: the per-node fit, the memory watch
+// during a load, and concurrent placements.
 
 // psNode is a PS5 whose live and plan budgets (free and total minus the 1000
 // MiB headroom) are both budget.
@@ -26,50 +22,32 @@ func psNode(id string, n, budget int) core.Node {
 
 // ---- A: per-node fit, forced placements ----
 
-// forcedThree has three PS5s with budgets 12400, 12400 and cBudget, and a
-// forced profile "f" split 33/33/34 whose need is need MiB (measured).
-func forcedThree(t *testing.T, mode string, need, cBudget int) *harness {
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, cBudget))
-	h.cfg.Defaults.ForcedFitCheck = mode
-	h.llama("f", 0, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b", "c"}, []int{33, 33, 34}, time.Hour
-	})
-	h.needs["f"] = NeedInfo{Need: placer.Measured(need), FileBytes: 1 << 30}
+// namedThree has three nodes with budgets 12400, 12400 and cBudget, and a
+// profile "f" that names them, split 33/33/34, whose need is need MiB.
+func namedThree(t *testing.T, need, cBudget int) *harness {
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, cBudget))
+	h.placed("f", need, onNodes("a", "b", "c"), splitAs(33, 33, 34), readyIn(time.Hour))
 	return h
 }
 
-func TestPerNodeFit_ForcedOffIsUnchanged(t *testing.T) {
-	h := forcedThree(t, config.ForcedFitOff, 27793, 10000)
+// A profile that names its nodes starts when every node holds its share, and
+// not when one of them does not, whatever the others have left.
+func TestPerNodeFit_NamedNodesFitWhenEveryNodeHoldsItsShare(t *testing.T) {
+	// Real three-way split, 27793 MiB over budgets of about 12400: 9171,
+	// 9171 and 9449 MiB.
+	h := namedThree(t, 27793, 12400)
 	w := h.request("f")
 	h.wantState("f", "starting")
 	h.pending(w)
-	if n := len(h.logs.find("forced profile may not fit")); n != 0 {
-		t.Fatalf("off mode logged %d warnings", n)
-	}
-}
 
-func TestPerNodeFit_ForcedFitsWhenEveryNodeHoldsItsShare(t *testing.T) {
-	// Real three-way split, 27793 MiB over budgets of about 12400: 10547,
-	// 10547 and 10868 MiB with the margin.
-	h := forcedThree(t, config.ForcedFitReject, 27793, 12400)
-	w := h.request("f")
-	h.wantState("f", "starting")
-	h.pending(w)
+	h = namedThree(t, 27793, 9400)
+	h.request("f")
+	h.wantState("f", "absent")
 }
 
 func TestPerNodeFit_SingleNodeTakesNoMargin(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400))
-	h.cfg.Defaults.ForcedFitCheck = config.ForcedFitReject
-	h.llama("f", 0, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.needs["f"] = NeedInfo{Need: placer.Measured(12400), FileBytes: 1 << 30}
-	w := h.request("f")
-	h.wantState("f", "starting")
-	h.pending(w)
-}
-
-func TestPerNodeFit_SplitSkewMarginIsConfigurable(t *testing.T) {
-	h := forcedThree(t, config.ForcedFitReject, 27793, 10000)
-	h.cfg.Defaults.SplitSkewMargin = 0 // 27793 x 34% = 9450 <= 10000
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400))
+	h.placed("f", 12400, onNodes("a"))
 	w := h.request("f")
 	h.wantState("f", "starting")
 	h.pending(w)
@@ -80,8 +58,8 @@ func TestPerNodeFit_SplitSkewMarginIsConfigurable(t *testing.T) {
 func TestPerNodeFit_AutoFourNodePlacementFitsEachNodesOwnBudget(t *testing.T) {
 	// One small node: the budgets are the weights of the split, so the small
 	// node's share is small too.
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 3000))
-	h.llama("m", 20000)
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 3000))
+	h.placed("m", 20000)
 	w := h.request("m")
 	h.wantState("m", "starting")
 	h.pending(w)
@@ -97,35 +75,14 @@ func TestPerNodeFit_AutoFourNodePlacementFitsEachNodesOwnBudget(t *testing.T) {
 	}
 }
 
-// ---- B: margin on an estimate ----
-
-// estHarness has one PS5 with a budget of 12000 MiB and a profile whose need
-// is the estimate est (no needs_mib).
-func estHarness(t *testing.T, est int) *harness {
-	h := newHarness(t).nodes(psNode("a", 2, 12000))
-	h.cfg.Defaults.DeviceOverheadMiB = 0
-	h.llama("m", 0, func(p *core.Profile) { p.LoadTimeout = time.Hour })
-	h.needs["m"] = NeedInfo{Need: placer.Estimated(est), FileBytes: 1 << 30}
-	return h
-}
+// ---- B: no margin on a stated need ----
 
 func TestEstimateMargin_NeedsMiBIsUsedAsIs(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12000))
-	h.llama("m", 12000) // needs_mib: no margin
+	h := fleetHarness(t).nodes(psNode("a", 2, 12000))
+	h.placed("m", 12000) // the stated need: no margin
 	w := h.request("m")
 	h.wantState("m", "starting")
 	h.pending(w)
-}
-
-// ---- B: learning measured sizes ----
-
-// setLoad gives the profile's child the memory the load log would report.
-func setLoad(h *harness, profile string, devs ...engine.DeviceMem) {
-	h.child(profile).load = engine.LoadStats{Devices: devs}
-}
-
-func rpcDev(addr string, model, kv, compute float64) engine.DeviceMem {
-	return engine.DeviceMem{Name: "RPC0[" + addr + "]", ModelMiB: model, KVMiB: kv, ComputeMiB: compute}
 }
 
 // ---- C: memory watch during a load ----
@@ -134,11 +91,8 @@ func rpcDev(addr string, model, kv, compute float64) engine.DeviceMem {
 // load timeout, so only the watch can end it.
 func watchHarness(t *testing.T) (*harness, *waiter) {
 	t.Helper()
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
-	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b"}, []int{1, 1}, time.Hour
-	})
-	h.needs["m"] = NeedInfo{Need: placer.Measured(8000), FileBytes: 1 << 30}
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
+	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), readyIn(time.Hour))
 	w := h.request("m")
 	h.wantState("m", "starting")
 	return h, w
@@ -233,10 +187,8 @@ func TestMemoryWatch_UnknownFigureIsNotAReading(t *testing.T) {
 
 func TestMemoryWatch_OnlyWhileLoadingAndOnlySharedNodes(t *testing.T) {
 	// A dedicated-VRAM worker is not watched.
-	h := newHarness(t).nodes(dedicatedPS5("a", 2, 15000), dedicatedPS5("b", 4, 15000))
-	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.LoadTimeout = []string{"a", "b"}, []int{1, 1}, time.Hour
-	})
+	h := fleetHarness(t).nodes(dedicated(ps5("a", 2, 15000)), dedicated(ps5("b", 4, 15000)))
+	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), readyIn(time.Hour))
 	w := h.request("m")
 	freeOf(h, "b", 10)
 	h.pending(w)
@@ -270,9 +222,9 @@ func TestMemoryWatch_FleetMemAvailableFieldIsRead(t *testing.T) {
 // instance goes the node is unusable until its settle time has passed and the
 // fleet figures have been fetched fresh.
 func TestConcurrent_InFlightLoadReservesItsNodes(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400))
-	h.llama("first", 10000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
-	h.llama("second", 10000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400))
+	h.placed("first", 10000, readyIn(time.Hour))
+	h.placed("second", 10000, readyIn(time.Hour))
 	w1 := h.request("first")
 	w2 := h.request("second")
 	h.wantState("first", "starting")
@@ -293,9 +245,9 @@ func TestConcurrent_InFlightLoadReservesItsNodes(t *testing.T) {
 }
 
 func TestConcurrent_AfterTheFirstLoadGoesTheNodeSettlesAndIsReReadBeforeReuse(t *testing.T) {
-	h := newHarness(t).nodes(psNode("a", 2, 12400))
-	h.llama("first", 10000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
-	h.llama("second", 10000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400))
+	h.placed("first", 10000, readyIn(time.Hour))
+	h.placed("second", 10000, onNodes("a"), readyIn(time.Hour))
 	h.autoFetch = false
 	h.request("first")
 	w2 := h.request("second")
@@ -321,9 +273,9 @@ func TestConcurrent_AfterTheFirstLoadGoesTheNodeSettlesAndIsReReadBeforeReuse(t 
 func TestConcurrent_TwoEntriesNeverShareANodeAcrossSeveralNodes(t *testing.T) {
 	// Three nodes, two profiles each needing two: only one can be placed; the
 	// other must not be given a node the first holds.
-	h := newHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 12400))
-	h.llama("one", 20000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
-	h.llama("two", 20000, func(p *core.Profile) { p.LoadTimeout = time.Hour })
+	h := fleetHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400), psNode("c", 6, 12400))
+	h.placed("one", 20000, readyIn(time.Hour))
+	h.placed("two", 20000, readyIn(time.Hour))
 	h.request("one")
 	h.request("two")
 	h.wantState("one", "starting")

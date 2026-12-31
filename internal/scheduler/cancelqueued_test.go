@@ -10,10 +10,10 @@ import (
 // unloaded, as a forced unload answers a loading instance's waiters, and its
 // entry goes with its claim. Other profiles' entries and instances stay.
 func TestCancelQueued_AnswersWaitersUnloadedAndDropsTheEntry(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
-	h.llama("other", 100)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("busy", 8000)
+	h.placed("m", 8000)
+	h.placed("other", 100)
 	g := h.ready("busy")
 	w1, w2 := h.request("m"), h.request("m")
 	h.pending(w1)

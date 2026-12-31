@@ -93,7 +93,8 @@ func (h *harness) runGenericStart(ef effStart) event {
 		}
 	}
 	ch := &fakeChild{addr: addr, key: ef.generic.Spec.APIKey, port: 50070, argv: append([]string{ef.generic.Spec.Program}, ef.generic.Spec.Args...),
-		exitCh: make(chan instance.ExitStatus, 1), healthyCh: make(chan struct{}), gone: make(chan struct{})}
+		exitCh: make(chan instance.ExitStatus, 1), healthyCh: make(chan struct{}), gone: make(chan struct{}),
+		tail: []string{"loading model", "error: out of memory"}}
 	h.children[ef.iid] = ch
 	return evChildStarted{iid: ef.iid, child: ch}
 }
@@ -189,20 +190,6 @@ func (h *harness) unloadNow(profile string) {
 	}
 	h.drain()
 	h.step(evViewChanged{})
-}
-
-// llamaUp loads llama profile name in agents mode: the worker launches
-// report up, the server is healthy, and the lease is returned.
-func (h *harness) llamaUp(name string, nodes ...core.NodeID) *grant {
-	h.t.Helper()
-	w := h.request(name)
-	ids := map[core.NodeID]string{}
-	for _, n := range nodes {
-		ids[n] = "l-" + string(n)
-	}
-	h.step(evWorkersLaunched{iid: h.lastLaunch().spec.IID, res: WorkerResult{LaunchIDs: ids}})
-	h.healthy(name)
-	return h.granted(w)
 }
 
 func (h *harness) noInst(profile string) {
@@ -303,32 +290,32 @@ func TestScript_DiscreteNodeRAMShortWaitsThenTimesOut(t *testing.T) {
 	}
 }
 
-func TestScript_EvictsLlamaAndIsEvictedByIt(t *testing.T) {
+func TestScript_EvictsAnotherAndIsEvictedByIt(t *testing.T) {
 	h, _ := scriptHarness(t)
-	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"a"}, ptrDur(0) })
+	h.placed("big", 12000, onNodes("a"), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.scripted("s", scriptOn("a", "chat", 10000, 0, "on_demand"))
 	h.cfg.Defaults.MinHold = 0
-	// llama first, then the script profile evicts it
-	g := h.llamaUp("big", "a")
+	// big first, then s evicts it
+	g := h.ready("big")
 	h.release(g)
 	w := h.request("s")
 	if in := h.c.insts["big"]; in != nil && in.state != stStopping {
 		t.Fatalf("big is evicted for s: %s\ntrace:\n%s", in.state, strings.Join(h.trace, "\n"))
 	}
 	h.settleAll()
-	if len(h.generics) != 1 {
+	if len(h.generics) != 2 { // big's, then s's
 		t.Fatalf("the script load starts once a is let go (%d launches)\ntrace:\n%s", len(h.generics), strings.Join(h.trace, "\n"))
 	}
 	h.healthy("s")
 	gs := h.granted(w)
 	h.release(gs)
-	// and the llama profile evicts the script instance
+	// and big evicts s
 	w2 := h.request("big")
 	h.advance(30 * time.Second) // s's hold (its load took 27 s) ends
 	h.viewChanged()
 	if in := h.c.insts["s"]; in != nil && in.state != stStopping {
 		e := h.c.entries["big"]
-		t.Fatalf("s is evicted for big: %s; entry %+v; plan %+v\nlogs:\n%s", in.state, e, h.c.dryPlan("big"), h.logs.all()[max(0, len(h.logs.all())-15):])
+		t.Fatalf("s is evicted for big: %s; entry %+v; plan %+v\nlogs:\n%s", in.state, e, h.plan("big"), h.logs.all()[max(0, len(h.logs.all())-15):])
 	}
 	h.settleAll()
 	h.wantState("big", "starting")
@@ -578,10 +565,10 @@ func TestScript_PlanNeedOnDiscreteAndShared(t *testing.T) {
 func TestScript_NoEvictionForMemoryThatIsNotOurs(t *testing.T) {
 	h, sv := scriptHarness(t)
 	h.view.modify("d", func(n *core.Node) { n.SystemMiB = 16000 }) // with nothing on it, plenty
-	h.llama("big", 2000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"d"}, ptrDur(0) })
+	h.placed("big", 2000, onNodes("d"), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.scripted("s", scriptOn("d", "chat", 1000, 3000, "on_demand"))
 	h.cfg.Defaults.MinHold = 0
-	h.release(h.llamaUp("big", "d"))
+	h.release(h.ready("big"))
 	f := sv.facts["d"]
 	f.MemAvailableMiB = 1000 + int64(h.cfg.Defaults.WatchdogFloorMiB) // 1000 above the floor: something else took the rest
 	sv.facts["d"] = f

@@ -19,7 +19,7 @@ import (
 func TestReadQueryPanicIsRecovered(t *testing.T) {
 	supervise.ResetForTest()
 	defer supervise.ResetForTest()
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("m", 8000), llamaP("boom", 4000))
+	f := startScheduler(t, []core.Node{hostNode(7000)}, commandP("m", 3000), commandP("boom", 2000))
 	var boom atomic.Bool
 	panicky := NeedFunc(func(p *core.Profile) (NeedInfo, error) {
 		if boom.Load() && p.Name == "boom" {
@@ -84,7 +84,7 @@ func TestReadQueryPanicIsRecovered(t *testing.T) {
 // A panic in a state-changing event is not recovered: it still stops the
 // scheduler, as before (isolation comes with 0.1.8).
 func TestStateChangingPanicIsNotRecovered(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	defer func() {
 		if recover() == nil {
 			t.Fatal("a panic in a state-changing query was swallowed")

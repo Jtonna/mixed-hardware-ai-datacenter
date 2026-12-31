@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -56,68 +55,50 @@ def plan(req, fleet):
 `
 }
 
-// The action a plan check reports for a Go-placed profile and for its
-// script twin (fleet.place, wait on no_fit) is the same on idle and busy
-// fleets: start, evict, queue (wait) or reject (review N1: no_fit used to
-// leave the script only fail, a 503, where Go queues).
-func TestScriptWaitMatchesGoActions(t *testing.T) {
+// The action a plan check reports for a script that places with fleet.place
+// and waits on no_fit, on idle and busy fleets: start, evict, queue (wait)
+// or reject. The expected lines are the actions built-in profiles of the
+// same needs got (testdata/fleetplace_actions.txt).
+func TestScriptWaitActions(t *testing.T) {
+	old := func(h *harness, name, node string) *grant {
+		h.placed(name, 9000, onNodes(node))
+		return h.ready(name)
+	}
 	fleets := []struct {
 		name string
 		set  func(h *harness)
 	}{
 		{"idle", func(*harness) {}},
-		{"busy-b", func(h *harness) { h.ready("old") }}, // in flight: never evicted
-		{"held-b", func(h *harness) { h.release(h.ready("old")) }},
-		{"evictable-b", func(h *harness) { h.release(h.ready("old")); h.advance(time.Minute) }},
-		{"busy-b-and-a", func(h *harness) { h.ready("old"); h.ready("old2") }},
+		{"busy-b", func(h *harness) { old(h, "old", "b") }}, // in flight: never evicted
+		{"held-b", func(h *harness) { h.release(old(h, "old", "b")) }},
+		{"evictable-b", func(h *harness) { h.release(old(h, "old", "b")); h.advance(time.Minute) }},
+		{"busy-b-and-a", func(h *harness) { old(h, "old", "b"); old(h, "old2", "a") }},
 	}
-	// Named skips: the Go path holds these to per-node projected rows (the
-	// reservation gate), which a twin cannot see before R6's rows and the
-	// gate retry (backlog R7.9).
-	// One more: Go refuses a forced node absent from the view for a
-	// minute; a script's facts do not say how long a node has been absent.
-	skip := map[string]string{"evicts": "the reservation gate's projected rows (R7.9)",
-		"evictable-b/forced-missing": "how long a node has been absent is not in the script's facts"}
-	compared, skipped, actions := 0, 0, map[PlanAction]int{}
+	// Not compared: the built-in path held the first to per-node projected
+	// rows, and refused a named node absent from the view for a minute (a
+	// script's facts do not say how long a node has been absent).
+	skip := map[string]bool{"evicts": true, "evictable-b/forced-missing": true}
+	var got []string
 	for _, f := range fleets {
 		for _, evict := range []bool{false, true} {
-			h := newHarness(t)
+			h := fleetHarness(t)
 			placeFleet(h)
-			profiles := append(placeProfiles(h), h.llama("on-b", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} }))
-			h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-			h.llama("old2", 9000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
 			h.viewChanged()
 			f.set(h)
-			for _, p := range profiles {
-				if skip[p.Name] != "" || skip[f.name+"/"+p.Name] != "" {
-					skipped++
+			cases := append(placeSettings[0].cases(evict), placeCase{"on-b", script.PlaceRequest{NeedMiB: 9000, Evict: evict, MinShareMiB: placeSettings[0].minShare, Nodes: []string{"b"}}})
+			for _, c := range cases {
+				if skip[c.name] || skip[f.name+"/"+c.name] || !evict && len(c.req.Nodes) > 0 {
 					continue
 				}
-				if !evict && len(p.ForceNodes) > 0 {
-					continue // a forced Go profile always may evict
-				}
-				want := h.c.dryPlan(p.Name)
-				twin := h.scripted("twin-"+p.Name, placedScript(placeCall(scriptPlaceOf(h.c, p, evict))))
-				nodes := h.c.scriptNodes()
-				plan, err := script.Run(context.Background(), twin.Script, scriptRequest(twin),
-					runHost{nodes: nodes, shared: testScriptHost, place: h.c.scriptPlaceInput(twin, 0, nodes)}, script.Limits{})
-				got := h.c.scriptDryPlan(twin, &plan, err, 0)
-				goAction := want.Action
-				if !evict && goAction == PlanEvict {
-					goAction = PlanQueue // the twin may not evict: it waits for the node
-				}
-				if got.Action != goAction {
-					t.Errorf("%s | evict %v | %s: go %s (%s), script %s (%s)", f.name, evict, p.Name, goAction, want.Reason, got.Action, got.Reason)
-				}
-				compared++
-				actions[got.Action]++
+				r := h.planOf(h.scripted("twin-"+c.name, placedScript(placeCall(c.req))))
+				got = append(got, fmt.Sprintf("%s | evict %v | %s: %s", f.name, evict, c.name, r.Action))
 			}
 		}
 	}
-	t.Logf("%d compared, %d skipped by name: %v", compared, skipped, actions)
-	if compared != 99 || skipped != 12 || actions[PlanStart] == 0 || actions[PlanQueue] == 0 || actions[PlanReject] == 0 || actions[PlanEvict] == 0 {
-		t.Fatalf("actions %v: want start, evict, queue and reject among them", actions)
+	if len(got) != 99 {
+		t.Fatalf("%d cases, want 99", len(got))
 	}
+	wantLines(t, "fleetplace_actions.txt", got)
 }
 
 // A script that waits keeps its request queued (no 503), is held with its

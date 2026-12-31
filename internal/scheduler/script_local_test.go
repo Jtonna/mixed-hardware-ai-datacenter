@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func localHarness(t *testing.T, mem int) *harness {
 	h.c.local = locAllowed()
 	h.viewChanged()
 	if mem > 0 {
-		h.memAvailable(mem)
+		h.machineMemory(mem)
 	}
 	return h
 }
@@ -67,7 +68,7 @@ def plan(req, fleet):
              needs = mem(device_mib = 2000, ram_mib = 100))
     h = role(fleet.local(), e, program = "server", name = "host", serves = True,
              args = ["--host", BIND, "--port", PORT, "--rpc", addr("w1"), "--api-key-file", KEYFILE],
-             needs = mem(ram_mib = ` + itoa(ram) + `))
+             needs = mem(ram_mib = ` + strconv.Itoa(ram) + `))
     return plan([w, h], api = "chat")
 `
 }
@@ -136,7 +137,7 @@ func TestLocalRole_TwoInstancesShareTheMachineBesideLlama(t *testing.T) {
 		t.Fatalf("room %+v", room)
 	}
 	// resident memory read: what a role has resident is gone from MemAvailable already
-	h.memProcs(20000, 32000, map[string]int{"s1": 2500, "s2": 4000})
+	h.machineProcs(20000, 32000, map[string]int{"s1": 2500, "s2": 4000})
 	if room := h.c.localRoom("x", 0, nil); room.HeldMiB != 500 || len(room.Conservative) != 0 {
 		t.Fatalf("room after RssAnon %+v", room)
 	}
@@ -150,35 +151,13 @@ func TestLocalRole_TwoInstancesShareTheMachineBesideLlama(t *testing.T) {
 	}
 }
 
-// A kind llama host: server load and a script role there count against
-// each other: one sum for the machine.
-func TestLocalRole_SharesTheBudgetWithLlamaHosts(t *testing.T) {
-	h := budgetFleet(t, 15400)
-	sv := &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
-		"ps5-4": {Name: "ps5-4", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}}}
-	h.c.view = sv
-	h.cfg.Defaults.Membership = "agents"
-	h.c.agents = true
-	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.local = locAllowed()
-	h.viewChanged()
-	h.memAvailable(15400) // budget 14,200
-	h.scripted("s", serverShaped("ps5-4", 9000))
-	g := h.localUp("s", "ps5-4")
-	h.release(g)
-	h.advance(2 * time.Minute)
-	h.memAvailable(15400)
-	// gemma-4-12b may hold 12,288: with the role's 9,000 that is over 14,200,
-	// and the idle script instance is unloaded first
-	r := h.c.dryPlan(gemmaA)
-	if r.HostRoom == nil || r.HostRoom.HeldMiB != 9000 || r.Action != PlanEvict || len(r.Victims) != 1 || r.Victims[0].Profile != "s" {
-		t.Fatalf("llama beside a role: %s %+v %+v", r.Action, r.Victims, r.HostRoom)
-	}
-	// and the other way: a role that does not fit beside an idle llama host
-	h2 := localHarness(t, 15400)
-	h2.cfg.Defaults.CountHostMemory = true
-	h2.scripted("big", serverShaped("a", 40000))
-	if r := h2.scriptReport("big"); r.Action != PlanReject || !strings.Contains(r.Reason, "can never fit the scheduler's own machine") ||
+// A role that can never fit the scheduler's own machine is refused, with
+// its need.
+func TestLocalRole_NeverFitsTheMachine(t *testing.T) {
+	h := localHarness(t, 15400)
+	h.cfg.Defaults.CountHostMemory = true
+	h.scripted("big", serverShaped("a", 40000))
+	if r := h.scriptReport("big"); r.Action != PlanReject || !strings.Contains(r.Reason, "can never fit the scheduler's own machine") ||
 		!strings.Contains(r.Reason, "the role needs 40,000 MiB (ram_mib)") {
 		t.Fatalf("never fits: %s %q", r.Action, r.Reason)
 	}
@@ -202,7 +181,7 @@ func TestLocalRole_WaitsThenEvictsIdleOnes(t *testing.T) {
 	// idle: s1 is unloaded first, then s2 starts
 	h.release(g1)
 	h.advance(2 * time.Minute)
-	h.memAvailable(9000)
+	h.machineMemory(9000)
 	h.settleAll()
 	h.noInst("s1")
 	h.rolesUp(map[core.NodeID]string{"d": "192.0.2.9:50101"})
@@ -362,7 +341,7 @@ func TestLocalRole_RandomStepsKeepTheInvariants(t *testing.T) {
 					h.exit(p, 1)
 				}
 			case 5:
-				h.memAvailable(6000 + rng.Intn(10000))
+				h.machineMemory(6000 + rng.Intn(10000))
 			}
 			up := 0
 			for _, in := range h.c.insts {
@@ -398,7 +377,7 @@ func TestLocalRole_WithoutALocalProbeNode(t *testing.T) {
 	h.cfg.Defaults.WatchdogFloorMiB = 1000
 	h.c.local = locAllowed()
 	h.viewChanged()
-	h.memAvailable(20000)
+	h.machineMemory(20000)
 	id, _ := h.c.serverMachine()
 	var local *script.NodeFacts
 	for _, f := range h.c.scriptNodes() {

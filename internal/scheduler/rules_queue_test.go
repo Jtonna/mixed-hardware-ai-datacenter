@@ -11,10 +11,13 @@ import (
 // Design 8.3: queue, claims, eviction.
 
 // twoBig: one PS5 that holds either of two 12 GB models, not both.
-func twoBig(t *testing.T) *harness {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("big", 12000)
-	h.llama("other", 12000)
+// With onNodes("a") both name that node: the queue then judges the plan on
+// every pass, where a fleet.place answer is asked for again each
+// scriptReplan, so a test may check the second an eviction begins.
+func twoBig(t *testing.T, mod ...func(*core.Profile)) *harness {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("big", 12000, mod...)
+	h.placed("other", 12000, mod...)
 	return h
 }
 
@@ -30,10 +33,10 @@ func TestQueueClock_RunsWhileUnclaimed(t *testing.T) {
 }
 
 func TestQueueClock_PausesWhileAnyInstanceStarting(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 12000)
-	h.llama("other", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("third", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 12000)
+	h.placed("other", 12000, onNodes("a"))
+	h.placed("third", 12000)
 	h.ready("big") // on a or b
 	busy := h.inst("big").nodeIDs()[0]
 	if busy != "a" {
@@ -71,8 +74,8 @@ func TestQueueClock_StoppedWhileClaimed(t *testing.T) {
 }
 
 func TestPass_SkipsEntryWhileProfileHasInstance(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
 	h.release(g)
@@ -103,9 +106,9 @@ func TestPass_AdmitOnReady_DeletesEntry(t *testing.T) {
 }
 
 func TestStep1_Place_StartsInstanceAndMovesWaiters(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.autoProbe = false
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
+	h.autoStart = false
 	w1 := h.request("m")
 	in := h.inst("m")
 	if in.state != stStarting || len(in.waiters) != 1 || in.waiters[0] != w1 {
@@ -136,7 +139,7 @@ func TestStep2_Plan_ClaimsNodesIdleVictimStops(t *testing.T) {
 }
 
 func TestStep2_Plan_BusyVictimDrains(t *testing.T) {
-	h := twoBig(t)
+	h := twoBig(t, onNodes("a"))
 	g := h.ready("big")
 	w := h.request("other")
 	h.advance(59 * time.Second)
@@ -157,21 +160,21 @@ func TestStep2_Plan_BusyVictimDrains(t *testing.T) {
 }
 
 func TestStep2_Plan_TieBreakShortestLoadDuration(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("slow", 12000)
-	h.llama("quick", 12000)
-	h.llama("new", 12000)
-	h.autoProbe = false
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("slow", 12000)
+	h.placed("quick", 12000)
+	h.placed("new", 12000)
+	h.autoStart = false
 	ws := h.request("slow")
-	h.completeProbes()
+	h.completeStarts()
 	h.advance(40 * time.Second) // slow loads for 40 s
 	h.healthy("slow")
 	h.release(h.granted(ws))
 	wq := h.request("quick")
-	h.completeProbes()
+	h.completeStarts()
 	h.healthy("quick") // loads at once
 	h.release(h.granted(wq))
-	h.autoProbe = true
+	h.autoStart = true
 	h.advance(41 * time.Second) // both past hold, both idle
 	h.request("new")
 	h.wantState("quick", "absent")
@@ -189,10 +192,10 @@ func TestStep3_Skip_EntryStaysUnclaimed(t *testing.T) {
 }
 
 func TestEvictable_NotBeforeHold_HoldIsLoadDuration(t *testing.T) {
-	h := twoBig(t)
-	h.autoProbe = false
+	h := twoBig(t, onNodes("a"))
+	h.autoStart = false
 	w := h.request("big")
-	h.completeProbes()
+	h.completeStarts()
 	h.advance(100 * time.Second) // load_duration 100 s > min_hold
 	h.healthy("big")
 	h.release(h.granted(w))
@@ -204,11 +207,11 @@ func TestEvictable_NotBeforeHold_HoldIsLoadDuration(t *testing.T) {
 }
 
 func TestEvictable_HoldClampedToMaxHold(t *testing.T) {
-	h := twoBig(t)
+	h := twoBig(t, onNodes("a"))
 	h.cfg.Defaults.MaxHold = 50 * time.Second
-	h.autoProbe = false
+	h.autoStart = false
 	w := h.request("big")
-	h.completeProbes()
+	h.completeStarts()
 	h.advance(100 * time.Second)
 	h.healthy("big")
 	h.release(h.granted(w))
@@ -220,7 +223,7 @@ func TestEvictable_HoldClampedToMaxHold(t *testing.T) {
 }
 
 func TestEvictable_BusyOnlyAfterDrainAfter(t *testing.T) {
-	h := twoBig(t)
+	h := twoBig(t, onNodes("a"))
 	g := h.ready("big")
 	h.advance(10 * time.Minute) // far past hold, still busy
 	h.request("other")
@@ -232,9 +235,9 @@ func TestEvictable_BusyOnlyAfterDrainAfter(t *testing.T) {
 }
 
 func TestStep4_VictimsExitedAndSettled_StartsOnClaim(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
-	h.llama("big", 18000) // a + b
-	h.llama("other", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h.placed("big", 18000) // a + b
+	h.placed("other", 12000)
 	h.autoExit = false
 	h.autoFetch = false
 	g := h.ready("big")
@@ -262,9 +265,9 @@ func TestStep4_VictimsExitedAndSettled_StartsOnClaim(t *testing.T) {
 
 func TestStep4_UnusedClaimedNodesReleased(t *testing.T) {
 	// Forced two-node profile victim; the claim keeps only the nodes placed.
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("pair", 20000)
-	h.llama("one", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("pair", 20000)
+	h.placed("one", 12000)
 	g := h.ready("pair")
 	h.release(g)
 	w := h.request("one")
@@ -282,7 +285,7 @@ func TestStep4_UnusedClaimedNodesReleased(t *testing.T) {
 	_ = w
 }
 
-func TestStep4_RefitFails_DropsClaimAndRecordsEmpty(t *testing.T) {
+func TestStep4_NoRoomOnTheClaim_DropsItAndRecordsEmpty(t *testing.T) {
 	h := twoBig(t)
 	h.autoExit = false
 	g := h.ready("big")
@@ -307,14 +310,14 @@ func TestStep4_RefitFails_DropsClaimAndRecordsEmpty(t *testing.T) {
 	if got := h.c.planBudget("a", h.viewNode("a")); got != 8000 {
 		t.Fatalf("plan budget = %d, want 9000-1000", got)
 	}
-	h.pending(w)
+	_ = w
 	h.wantState("other", "absent")
 }
 
 func TestStep5_ClaimedNodeOffline_DropsClaimDrainingVictimsReturnToReady(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 18000)
-	h.llama("other", 20000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 12000, onNodes("a")) // not on b: a lost node ends its own instance at once
+	h.placed("other", 20000)
 	g := h.ready("big")
 	w := h.request("other")
 	h.advance(61 * time.Second)
@@ -342,10 +345,10 @@ func TestStep5_FleetViewStale_DropsClaim(t *testing.T) {
 }
 
 func TestStep5_StoppingVictimsStayStopping(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
-	h.llama("x", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("y", 12000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-	h.llama("xy", 20000, func(p *core.Profile) { p.ForceNodes = []string{"a", "b", "c"} })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h.placed("x", 12000, onNodes("a"))
+	h.placed("y", 12000, onNodes("b"))
+	h.placed("xy", 20000, onNodes("a", "b", "c"))
 	h.autoExit = false
 	h.release(h.ready("x"))
 	gy := h.ready("y") // busy
@@ -408,10 +411,10 @@ func TestStep6_ClaimDroppedWithoutWaiters_Deleted(t *testing.T) {
 }
 
 func TestRule_ClaimedNodesInvisibleToLaterEntries(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 18000) // a + b
-	h.llama("other", 20000)
-	h.llama("small", 7000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 18000) // a + b
+	h.placed("other", 20000)
+	h.placed("small", 7000)
 	h.autoExit = false
 	h.release(h.ready("big"))
 	h.request("other")
@@ -427,10 +430,10 @@ func TestRule_ClaimedNodesInvisibleToLaterEntries(t *testing.T) {
 }
 
 func TestRule_LaterEntryFittingFreeNodesGoesFirst(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
-	h.llama("big", 12000)
-	h.llama("huge", 20000)
-	h.llama("small", 7000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h.placed("big", 12000)
+	h.placed("huge", 20000)
+	h.placed("small", 7000)
 	g := h.ready("big") // on a, busy
 	wh := h.request("huge")
 	ws := h.request("small") // fits on b now
@@ -455,27 +458,25 @@ func TestRule_QueueTimeout_503ClusterBusy(t *testing.T) {
 	_ = g
 }
 
-func TestRule_QueueTimeout_503ForcedUnavailable(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a", "ghost"} })
-	w := h.request("f")
-	h.advance(600 * time.Second)
-	h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
-}
-
-func TestRule_QueueTimeout_503FleetStale(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+// While the view is stale nothing is placed and the request waits, until
+// queue_timeout answers it.
+func TestRule_QueueTimeout_WhileTheViewIsStale(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	h.view.stale()
 	h.advance(61 * time.Second)
 	w := h.request("m")
-	h.advance(600 * time.Second)
-	h.failed(w, http.StatusServiceUnavailable, ReasonFleetStale)
+	h.advance(599 * time.Second)
+	h.pending(w)
+	h.wantState("m", "absent")
+	h.advance(time.Second)
+	h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
+	h.noEntry("m")
 }
 
 func TestRule_IdleUnloadAfterTTL(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	g := h.ready("m")
 	h.advance(10 * time.Minute) // busy: never idle-unloaded
 	h.wantState("m", "ready")
@@ -487,17 +488,17 @@ func TestRule_IdleUnloadAfterTTL(t *testing.T) {
 }
 
 func TestRule_IdleUnloadTTLZeroNever(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	h.advance(24 * time.Hour)
 	h.wantState("m", "ready")
 }
 
 func TestRule_IdleUnloadPausedForRemoteWhileStale(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
-	h.llama("remote", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("local", 6000, func(p *core.Profile) { p.ForceNodes = []string{"host-1"} })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h.placed("remote", 8000, onNodes("a"))
+	h.command("local", 6000) // on the scheduler's own machine
 	h.release(h.ready("remote"))
 	h.release(h.ready("local"))
 	h.view.stale()

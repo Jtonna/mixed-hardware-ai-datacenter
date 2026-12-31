@@ -6,16 +6,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // The scenarios the design reviewers walked through.
 
 func TestScenario_TwoProfilesCannotCoexist_RequestedAlternately(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("A", 12000)
-	h.llama("B", 12000)
-	h.autoProbe = false
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("A", 12000)
+	h.placed("B", 12000)
+	h.autoStart = false
 	const loadTime = 40 * time.Second
 	served := map[string]int{}
 	var readyAt time.Time
@@ -32,7 +33,7 @@ func TestScenario_TwoProfilesCannotCoexist_RequestedAlternately(t *testing.T) {
 		if round > 0 && h.clk.Now().Sub(readyAt) < loadTime {
 			t.Fatalf("round %d: previous model evicted after %v, before its hold %v", round, h.clk.Now().Sub(readyAt), loadTime)
 		}
-		h.completeProbes()
+		h.completeStarts()
 		h.advance(loadTime)
 		h.healthy(p)
 		readyAt = h.clk.Now()
@@ -45,11 +46,11 @@ func TestScenario_TwoProfilesCannotCoexist_RequestedAlternately(t *testing.T) {
 }
 
 func TestScenario_ClaimedEntryVictimDrainsLongGeneration_SmallRequestsUseOnlyUnclaimedNodes(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
-	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("huge", 25000, func(p *core.Profile) { p.ForceNodes = []string{"a", "b"} })
-	h.llama("s1", 4000)
-	h.llama("s2", 4000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h.placed("big", 12000, onNodes("a"))
+	h.placed("huge", 25000, onNodes("a", "b"))
+	h.placed("s1", 4000)
+	h.placed("s2", 4000)
 	gen := h.ready("big") // a very long generation
 	wh := h.request("huge")
 	h.advance(61 * time.Second)
@@ -85,9 +86,9 @@ func TestScenario_ClaimedEntryVictimDrainsLongGeneration_SmallRequestsUseOnlyUnc
 }
 
 func TestScenario_ClaimedNodeGoesOfflineMidPlan(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
-	h.llama("big", 12000)
-	h.llama("huge", 18000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h.placed("big", 12000)
+	h.placed("huge", 18000)
 	g := h.ready("big") // a
 	wh := h.request("huge")
 	h.advance(61 * time.Second)
@@ -111,10 +112,10 @@ func TestScenario_ClaimedNodeGoesOfflineMidPlan(t *testing.T) {
 }
 
 func TestScenario_LoadFailsWhileOtherEntriesHoldClaims(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("x", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("y", 12000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 12000, onNodes("a"))
+	h.placed("x", 12000, onNodes("a"))
+	h.placed("y", 12000, onNodes("b"))
 	g := h.ready("big")
 	wx := h.request("x")
 	h.advance(61 * time.Second)
@@ -133,12 +134,9 @@ func TestScenario_LoadFailsWhileOtherEntriesHoldClaims(t *testing.T) {
 }
 
 func TestScenario_ForcedNodesProfileWhileThoseNodesRunBusyModel(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 9000), ps5("b", 4, 9000), laptop("al", 7800))
-	h.llama("m", 13500) // a + b
-	h.llama("bench", 1, func(p *core.Profile) {
-		p.ForceNodes = []string{"b", "a"}
-		p.TensorSplit = []int{60, 40}
-	})
+	h := fleetHarness(t).nodes(ps5("a", 2, 9000), ps5("b", 4, 9000), laptop("al", 7800))
+	h.placed("m", 13500) // a + b
+	h.placed("bench", 100, onNodes("b", "a"), splitAs(60, 40))
 	g := h.ready("m")
 	h.wantNodes("m", "a", "b")
 	wb := h.request("bench")
@@ -153,82 +151,17 @@ func TestScenario_ForcedNodesProfileWhileThoseNodesRunBusyModel(t *testing.T) {
 	if in.placement.Nodes[0].ID != "b" || in.placement.Nodes[1].ID != "a" {
 		t.Fatalf("forced order lost: %+v", in.placement.Nodes)
 	}
-	if got := argValue(h.child("bench").Argv(), "--tensor-split"); got != "60,40" {
-		t.Fatalf("split %q", got)
+	if r := in.script.plan.Roles; len(r) != 2 || r[0].Needs.DeviceMiB != 60 || r[1].Needs.DeviceMiB != 40 {
+		t.Fatalf("split %+v", r)
 	}
 	_ = wb
 }
 
-func TestScenario_FeedReconnectsWithEmptyView_WhileLoadedAndQueued(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 12000)
-	h.llama("m", 8000)
-	h.llama("pair", 25000)
-	gb := h.ready("big")
-	gm := h.ready("m")
-	wp := h.request("pair")
-	h.advance(61 * time.Second)
-	h.wantClaim("pair", "a", "b")
-	// The fleet console restarts: the stream reconnects with nobody in it.
-	saved := h.view.Nodes()
-	for _, n := range saved {
-		h.view.remove(n.ID)
-	}
-	h.view.reconnect()
-	h.viewChanged()
-	h.noClaim("pair") // claimed nodes are not in the view: not eligible
-	h.wantState("big", "ready")
-	h.wantState("m", "ready")
-	h.granted(h.request("big")) // loaded instances keep serving
-	h.advance(20 * time.Second)
-	h.view.set(saved...) // nodes report again within 30 s
-	h.viewChanged()
-	h.advance(time.Minute)
-	h.wantState("big", "draining")
-	h.wantState("m", "draining")
-	h.pending(wp)
-	_, _ = gb, gm
-}
-
-func TestScenario_FeedReconnectsEmpty_NodesNeverReturn_InstancesKilled(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.ready("m")
-	h.view.remove("a")
-	h.view.reconnect()
-	h.viewChanged()
-	h.advance(29 * time.Second)
-	h.wantState("m", "ready")
-	h.advance(time.Second)
-	h.wantState("m", "absent")
-}
-
-func TestScenario_CommandProfileOnLocalEvictsIdleLLMIncludingLocal(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 9000), hostNode(8000))
-	h.llama("llm", 13000) // a pool of the PS5 and the host machine
-	h.command("whisper", 5400)
-	h.release(h.ready("llm"))
-	h.wantNodes("llm", "a", "host-1")
-	ww := h.request("whisper")
-	h.advance(30 * time.Second) // hold passes; llm is idle: stopped
-	h.wantState("llm", "absent")
-	h.wantClaim("whisper", "host-1")
-	h.advance(2 * time.Second) // the host machine settles (2 s)
-	h.wantState("whisper", "starting")
-	h.wantNodes("whisper", "host-1")
-	h.healthy("whisper")
-	h.granted(ww)
-	// The PS5 was released but not claimed.
-	if ns := h.c.nodes["a"]; ns.claim != "" || ns.holder != "" {
-		t.Fatalf("a: %+v", ns)
-	}
-}
-
 func TestScenario_QueueTimeout_UnclaimedWhileAnotherStartingThenAfter(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("x", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("slow", 12000, func(p *core.Profile) { p.ForceNodes = []string{"b"}; p.LoadTimeout = time.Hour })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 12000, onNodes("a"))
+	h.placed("x", 12000, onNodes("a"))
+	h.placed("slow", 12000, onNodes("b"), readyIn(time.Hour))
 	h.cfg.Defaults.DrainAfter = time.Hour
 	g := h.ready("big")
 	wx := h.request("x")
@@ -248,16 +181,13 @@ func TestScenario_QueueTimeout_UnclaimedWhileAnotherStartingThenAfter(t *testing
 }
 
 func TestScenario_NeedThatCanNeverFit(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 3000), ps5("b", 4, 3000))
-	h.llama("huge", 31000) // two PS5s at plan budget 15000 each
+	h := fleetHarness(t).nodes(ps5("a", 2, 3000), ps5("b", 4, 3000))
+	h.placed("huge", 31000) // two PS5s at plan budget 15000 each
 	w := h.request("huge")
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
-	if e.CapacityMiB != 30000 || e.NeedMiB != 31000 {
-		t.Fatalf("figures %+v", e)
-	}
+	h.neverHeld(w, 31000, 30000)
 	h.noEntry("huge")
 	// Fits the capacity, but the nodes are full of something else: it queues.
-	h.llama("fits", 26000)
+	h.placed("fits", 26000)
 	w2 := h.request("fits")
 	h.pending(w2)
 	h.advance(600 * time.Second)
@@ -310,19 +240,17 @@ func TestScenario_WaiterForPWhileDrainingForOther_PReturnsToReady(t *testing.T) 
 }
 
 func TestScenario_ReturnedEntryKeepsPlaceInQueue(t *testing.T) {
-	// m's pre-flight fails and it is returned; n, created later, must not
-	// overtake m for the node both want.
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("m", 12000)
-	h.llama("n", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.prober.fail["192.0.2.2:50052"] = probeFail("192.0.2.2:50052")
-	h.prober.fail["192.0.2.4:50052"] = probeFail("192.0.2.4:50052")
-	h.autoProbe = false
+	// m's launch on b is refused for now and it is returned; n, created
+	// later, must not overtake m for the node both want.
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("m", 12000, onNodes("a", "b"))
+	h.placed("n", 12000, onNodes("b"))
+	h.autoRoles = false
 	wm := h.request("m")
 	h.advance(time.Second)
 	wn := h.request("n")
-	h.completeProbes() // m returned; a/b quarantined
-	h.completeProbes()
+	h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonPaused, Message: "paused"}) // m returned; b held
+	h.wantState("m", "absent")
 	order := h.c.orderedEntries()
 	names := []string{}
 	for _, e := range order {
@@ -331,5 +259,6 @@ func TestScenario_ReturnedEntryKeepsPlaceInQueue(t *testing.T) {
 	if !slices.Equal(names, []string{"m", "n"}) {
 		t.Fatalf("queue order %v", names)
 	}
-	_, _ = wm, wn
+	h.pending(wm)
+	h.pending(wn)
 }

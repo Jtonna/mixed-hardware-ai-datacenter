@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,13 +18,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
-
-// fleet.place against the Go path: for a kind: llama profile, the script
-// request that says the same need (its needs_mib, its fill reserve, its
-// force_nodes, tensor_split, max_nodes and allow_tiers) must get exactly
-// the node set, order, budgets, steady split, victims and refusal that the
-// Go path's placer call gets (capacity, then Place or Plan, state.go
-// request), under the settings that change the placer's answer.
 
 // placeFleet is five consoles and two discrete GPUs, no scheduler machine.
 func placeFleet(h *harness) {
@@ -48,162 +42,136 @@ func placeAgents(h *harness) *scriptView {
 	return sv
 }
 
-// placeProfiles are the llama profiles of the differential.
-func placeProfiles(h *harness) []*core.Profile {
-	return []*core.Profile{
-		h.llama("single", 5000),
-		h.llama("pair", 20000),
-		h.llama("triple", 30000),
-		h.llama("four", 42000),
-		h.llama("evicts", 48000),
-		h.llama("capped", 30000, func(p *core.Profile) { p.MaxNodes = 2 }),
-		h.llama("huge", 200000),
-		h.llama("gpus", 9000, func(p *core.Profile) { p.AllowTiers = []int{2} }),
-		h.llama("consoles", 22000, func(p *core.Profile) { p.AllowTiers = []int{1} }),
-		h.llama("forced", 9000, func(p *core.Profile) { p.ForceNodes, p.TensorSplit = []string{"c", "a", "d"}, []int{5, 3, 2} }),
-		h.llama("forced-one", 4000, func(p *core.Profile) { p.ForceNodes = []string{"f"} }),
-		h.llama("forced-missing", 4000, func(p *core.Profile) { p.ForceNodes = []string{"a", "nowhere"} }),
+// placeCase is one fleet.place request of the decision tests.
+type placeCase struct {
+	name string
+	req  script.PlaceRequest
+}
+
+// placeSetting is a set of the scheduler's settings and the figures a
+// script passes with its requests under them.
+type placeSetting struct {
+	name                        string
+	set                         func(h *harness)
+	reserve, maxNodes, minShare int64
+}
+
+var placeSettings = []placeSetting{
+	{"defaults", func(*harness) {}, 0, 4, 1024},
+	{"tolerance", func(h *harness) { h.cfg.Defaults.PlacementToleranceMiB = 256 }, 0, 4, 1024},
+	{"margins", func(h *harness) {
+		h.cfg.Defaults.MarginMeasuredMiB, h.cfg.Defaults.PlacementToleranceMiB = 400, 256
+	}, 256, 4, 1024},
+	{"max-3-min-share", func(*harness) {}, 0, 3, 8000},
+	{"no-auto-b", func(h *harness) { h.cfg.NoAutoNodes = []string{"b"} }, 0, 4, 1024},
+}
+
+// cases are the requests of the decision tests: one node to a pool, a node
+// cap, a need nothing holds, tiers, and named nodes (one of them missing).
+func (s placeSetting) cases(evict bool) []placeCase {
+	auto := func(name string, need, most int64, tiers ...string) placeCase {
+		return placeCase{name, script.PlaceRequest{NeedMiB: need, Evict: evict, ReserveMiB: s.reserve, MaxNodes: int(min(most, s.maxNodes)),
+			MinShareMiB: s.minShare, Tiers: tiers, PreferLastLoaded: "script profile " + name}}
+	}
+	named := func(name string, need int64, nodes ...string) placeCase {
+		return placeCase{name, script.PlaceRequest{NeedMiB: need, Evict: evict, MinShareMiB: s.minShare, Nodes: nodes}}
+	}
+	return []placeCase{
+		auto("single", 5000, 99), auto("pair", 20000, 99), auto("triple", 30000, 99), auto("four", 42000, 99), auto("evicts", 48000, 99),
+		auto("capped", 30000, 2), auto("huge", 200000, 99), auto("gpus", 9000, 99, "2"), auto("consoles", 22000, 99, "1"),
+		named("forced", 9000, "c", "a", "d"), named("forced-one", 4000, "f"), named("forced-missing", 4000, "a", "nowhere"),
 	}
 }
 
-// goPlace is the Go path's placer answer for p, as fleet.place reports it.
-func goPlace(c *schedCore, p *core.Profile, evict bool) script.PlaceResult {
-	conv := &placeInput{}
-	if len(p.ForceNodes) == 0 {
-		if err := c.capacity(p); err != nil {
-			return conv.refusal(err)
+// placeLine is a result in one line, without its words.
+func placeLine(r script.PlaceResult) string {
+	if !r.OK {
+		return fmt.Sprintf("%s missing %v need %d of %d", r.Reason, r.Missing, r.NeedMiB, r.CapacityMiB)
+	}
+	var ns []string
+	for _, n := range r.Nodes {
+		ns = append(ns, fmt.Sprintf("%s:%d:%d", n.ID, n.BudgetMiB, n.SplitMiB))
+	}
+	return fmt.Sprintf("ok %s evicts %v need %d required %d", strings.Join(ns, ","), r.Victims, r.NeedMiB, r.RequiredMiB)
+}
+
+// wantLines compares lines with a file of testdata, line by line.
+func wantLines(t *testing.T, file string, got []string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n")), "\n")
+	for i := range max(len(want), len(got)) {
+		var w, g string
+		if i < len(want) {
+			w = want[i]
+		}
+		if i < len(got) {
+			g = got[i]
+		}
+		if w != g {
+			t.Errorf("line %d\n got  %s\n want %s", i+1, g, w)
 		}
 	}
-	req, _, err := c.request(p)
-	if err != nil {
-		panic(err)
-	}
-	// as a plan (dryPlan): the free nodes first (gatedPlace), evictions
-	// only when they give no placement (evictPlan)
-	var victims []string
-	pl, err := placer.Place(req, c.freeCandidates(p))
-	if err != nil && evict {
-		res, perr := placer.Plan(req, c.freeCandidates(p), c.evictables(p, 0))
-		pl, victims, err = res.Placement, res.Victims, perr
-	}
-	if err != nil {
-		return conv.refusal(err)
-	}
-	out := script.PlaceResult{OK: true, Victims: append([]string{}, victims...), Missing: []string{},
-		NeedMiB: int64(req.Need.MiB), RequiredMiB: int64(req.Need.WithMargin()), MaxNodes: req.MaxNodes}
-	for _, pn := range pl.Nodes {
-		out.Nodes = append(out.Nodes, script.PlacedNode{ID: string(pn.ID), BudgetMiB: int64(pn.BudgetMiB), SplitMiB: int64(pn.SplitMiB)})
-	}
-	return out
 }
 
-// scriptPlaceOf is the fleet.place request that says what p says, as the
-// llama library will pass it: the engine's tuned figures (max_pool,
-// min_share_mib) are the library's parameters, the fleet's rules are
-// core's. The profiles' needs are measured (needs_mib), so no per-node
-// cost is passed (a measured need contains it). A forced placement takes
-// its nodes, tiers and min_share_mib (a forced node outside them is
-// missing): it has no fit check and keeps the order given.
-func scriptPlaceOf(c *schedCore, p *core.Profile, evict bool) script.PlaceRequest {
-	d := c.cfg.Defaults
-	req := script.PlaceRequest{NeedMiB: int64(p.NeedsMiB), Evict: evict, MinShareMiB: int64(d.MinShareMiB)}
-	for _, t := range p.AllowTiers {
-		req.Tiers = append(req.Tiers, strconv.Itoa(t))
-	}
-	if len(p.ForceNodes) > 0 {
-		req.Nodes = p.ForceNodes
-		return req
-	}
-	req.ReserveMiB, req.PreferLastLoaded = int64(c.fillReserveMiB(p)), p.Model
-	req.MaxNodes = max(d.MaxPool, 1)
-	if p.MaxNodes > 0 && p.MaxNodes < req.MaxNodes {
-		req.MaxNodes = p.MaxNodes
-	}
-	return req
+// oldOn loads profile "old" on these nodes; it is idle and past its hold.
+func (h *harness) oldOn(nodes ...string) {
+	h.t.Helper()
+	h.placed("old", 9000, onNodes(nodes...))
+	h.release(h.ready("old"))
+	h.advance(time.Minute)
+	h.viewChanged()
 }
 
-// placeVariants are the settings the differential runs under.
-var placeVariants = []struct {
-	name string
-	set  func(h *harness)
-}{
-	{"defaults", func(*harness) {}},
-	{"tolerance", func(h *harness) { h.cfg.Defaults.PlacementToleranceMiB = 256 }},
-	{"margins", func(h *harness) {
-		h.cfg.Defaults.MarginMeasuredMiB, h.cfg.Defaults.FillReserveKiBPerToken = 400, 64
-		h.cfg.Defaults.PlacementToleranceMiB = 256
-	}},
-	{"max-pool-3-min-share", func(h *harness) { h.cfg.Defaults.MaxPool, h.cfg.Defaults.MinShareMiB = 3, 8000 }},
-	{"no-auto-b", func(h *harness) { h.cfg.NoAutoNodes = []string{"b"} }},
-}
-
-func TestFleetPlaceMatchesGo(t *testing.T) {
-	compared, refusedAlike := 0, map[string]int{}
-	for _, v := range placeVariants {
+// The decisions of fleet.place (node set, order, budgets, steady split,
+// victims, refusal) under the settings that change them. The expected lines
+// are what the placer gave the same needs of built-in profiles
+// (testdata/fleetplace_decisions.txt).
+func TestFleetPlaceDecisions(t *testing.T) {
+	var got []string
+	for _, v := range placeSettings {
 		// an idle instance, past its hold, that may be evicted: on b, or on
 		// four of the five consoles (a request that fits the free nodes at a
-		// worse tier is placed there, as Go places it, not by evicting)
+		// worse tier is placed there, not by evicting)
 		for _, withInstance := range [][]string{nil, {"b"}, {"a", "b", "c", "g"}} {
-			h := newHarness(t)
+			h := fleetHarness(t)
 			placeFleet(h)
 			v.set(h)
-			profiles := placeProfiles(h)
 			if withInstance != nil {
-				h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = withInstance })
-				h.release(h.ready("old"))
-				h.advance(time.Minute)
+				h.oldOn(withInstance...)
 			}
 			h.viewChanged()
-			for _, p := range profiles {
-				for _, evict := range []bool{false, true} {
-					want := goPlace(h.c, p, evict)
-					in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
-					got, err := in.place(scriptPlaceOf(h.c, p, evict))
-					where := fmt.Sprintf("%s | instance %v | %s | evict %v", v.name, withInstance, p.Name, evict)
+			p := h.placed("x", 1)
+			for _, evict := range []bool{false, true} {
+				for _, c := range v.cases(evict) {
+					where := fmt.Sprintf("%s | instance %v | %s | evict %v", v.name, withInstance, c.name, evict)
+					r, err := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes()).place(c.req)
 					if err != nil {
 						t.Fatalf("%s: %v", where, err)
 					}
-					if !reflect.DeepEqual(decision(got), decision(want)) {
-						t.Errorf("%s:\n script %+v\n go     %+v", where, got, want)
-					}
-					compared++
-					if !want.OK {
-						refusedAlike[want.Reason]++
-					}
+					got = append(got, where+": "+placeLine(r))
 				}
 			}
 		}
 	}
-	t.Logf("%d placements compared, refusals alike %v", compared, refusedAlike)
-	// what the fixture gives: fewer means cases vanished
-	if compared < 200 || refusedAlike[script.PlaceExceedsCapacity] == 0 || refusedAlike[script.PlaceForcedUnavailable] == 0 || refusedAlike[script.PlaceNoFit] == 0 {
-		t.Fatalf("%d compared, refusals %v: the differential lost cases", compared, refusedAlike)
-	}
+	wantLines(t, "fleetplace_decisions.txt", got)
 }
 
-// decision is a result without its words: the message and the cap it
-// names differ by design (core names the script's max_nodes, the Go path
-// max_pool or the profile's), the decision does not.
-func decision(r script.PlaceResult) script.PlaceResult {
-	r.Message, r.MaxNodes = "", 0
-	return r
-}
-
-// The differential must see the features it claims to compare: a steady
+// The decision tests must see the features they claim to pin: a steady
 // split under the tolerance, victims when an instance may be evicted, and
 // a forced placement.
 func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	placeFleet(h)
 	h.cfg.Defaults.PlacementToleranceMiB = 256
-	ps := placeProfiles(h)
-	h.llama("old", 9000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-	h.release(h.ready("old"))
-	h.advance(time.Minute)
-	h.viewChanged()
+	x := h.placed("x", 1)
+	h.oldOn("b")
 	steady, victims, forced := false, false, false
-	for _, p := range ps {
-		got, err := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes()).place(scriptPlaceOf(h.c, p, true))
+	for _, p := range placeSettings[1].cases(true) {
+		got, err := h.c.scriptPlaceInput(x, 0, h.c.scriptNodes()).place(p.req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,28 +179,26 @@ func TestFleetPlaceCoversSplitsAndVictims(t *testing.T) {
 			steady = steady || n.SplitMiB > 0
 		}
 		victims = victims || len(got.Victims) > 0
-		forced = forced || (p.Name == "forced" && got.OK && len(got.Nodes) == 3)
+		forced = forced || (p.name == "forced" && got.OK && len(got.Nodes) == 3)
 	}
 	if !steady || !victims || !forced {
 		t.Fatalf("steady split %v, victims %v, forced %v: want all", steady, victims, forced)
 	}
 }
 
-// The scheduler's machine is never a candidate, even when the Go path
-// would place a llama load there.
+// The scheduler's machine is never a candidate, even when it has the most
+// room.
 func TestFleetPlaceNeverTheLocalNode(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	h.nodes(hostNode(7800), laptop("d", 3000))
 	placeAgents(h)
-	p := h.llama("m", 6000)
+	p := h.placed("m", 6000)
+	h.command("c", 6000)
 	h.viewChanged()
-	if want := goPlace(h.c, p, true); !want.OK || want.Nodes[0].ID != "host-1" {
-		t.Fatalf("fixture: Go places %+v, want the local node", want)
+	if r := h.plan("c"); r.Action != PlanStart || r.Placement[0].ID != "host-1" {
+		t.Fatalf("fixture: a command of the same need: %+v, want it on the local node", r)
 	}
-	got, err := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes()).place(scriptPlaceOf(h.c, p, true))
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := h.placeNow("m")
 	if got.OK || got.Reason != script.PlaceNoFit {
 		t.Fatalf("fleet.place %+v: want no_fit (only d, 2800 MiB live, is a candidate)", got)
 	}
@@ -245,22 +211,22 @@ func TestFleetPlaceNeverTheLocalNode(t *testing.T) {
 // Same facts, same request: same answer, whatever the order the facts were
 // copied in.
 func TestFleetPlaceDeterministic(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	placeFleet(h)
 	h.cfg.Defaults.PlacementToleranceMiB = 256
-	ps := placeProfiles(h)
+	x := h.placed("x", 1)
 	h.viewChanged()
 	rng := rand.New(rand.NewSource(7))
-	for _, p := range ps {
-		in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
-		req := scriptPlaceOf(h.c, p, true)
+	for _, p := range placeSettings[1].cases(true) {
+		in := h.c.scriptPlaceInput(x, 0, h.c.scriptNodes())
+		req := p.req
 		first, _ := in.place(req)
 		for i := 0; i < 20; i++ {
 			rng.Shuffle(len(in.free), func(a, b int) { in.free[a], in.free[b] = in.free[b], in.free[a] })
 			rng.Shuffle(len(in.capacity), func(a, b int) { in.capacity[a], in.capacity[b] = in.capacity[b], in.capacity[a] })
 			got, _ := in.place(req)
 			if !reflect.DeepEqual(got, first) {
-				t.Fatalf("%s: shuffled facts gave %+v, first %+v", p.Name, got, first)
+				t.Fatalf("%s: shuffled facts gave %+v, first %+v", p.name, got, first)
 			}
 		}
 	}
@@ -269,10 +235,10 @@ func TestFleetPlaceDeterministic(t *testing.T) {
 // The request's own settings: the need is a measured one, the reserve is
 // each node's; tiers that are not a priority are refused.
 func TestFleetPlaceRequestRules(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	placeFleet(h)
 	h.viewChanged()
-	p := h.llama("x", 1)
+	p := h.placed("x", 1)
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	r, err := in.request(script.PlaceRequest{NeedMiB: 10000, ReserveMiB: 300})
 	if err != nil || r.Need != placer.Measured(10000) || r.PerNodeReserveMiB != 300 || r.DeviceOverheadMiB != 0 {
@@ -325,10 +291,10 @@ def plan(req, fleet):
 // A need table by node count is the placer's ByCount: the same answer as
 // the placer given that table, and a different one from the flat need.
 func TestFleetPlaceNeedTable(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	placeFleet(h)
 	h.viewChanged()
-	p := h.llama("x", 1)
+	p := h.placed("x", 1)
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	table := script.PlaceRequest{NeedMiB: 26000, ByCount: []int64{0, 12000, 26000}, MaxNodes: 4}
 	r, err := in.request(table)
@@ -365,9 +331,9 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 	f.Add(int64(9000), int64(0), int64(1024), uint8(1))
 	f.Add(int64(13600), int64(1)<<40, int64(0), uint8(2))
 	f.Add(int64(-5), int64(-1), int64(0), uint8(9))
-	h := newHarness(f)
+	h := fleetHarness(f)
 	placeFleet(h)
-	p := h.llama("fuzz", 1)
+	p := h.placed("fuzz", 1)
 	h.viewChanged()
 	in := h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 	f.Fuzz(func(t *testing.T, need, reserve, minShare int64, count uint8) {
@@ -401,11 +367,11 @@ func FuzzFleetPlaceNeverOverplaces(f *testing.F) {
 // "d" fitted). A forced name the script does not see is missing; a node
 // without an agent still counts in the capacity check, as in Go.
 func TestFleetPlaceOnlyNodesTheScriptSees(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	placeFleet(h)
 	sv := h.c.view.(*scriptView)
 	delete(sv.facts, "g") // the largest free node, 12600 MiB
-	p := h.llama("x", 1)
+	p := h.placed("x", 1)
 	h.viewChanged()
 	nodes := h.c.scriptNodes()
 	for _, f := range nodes {
@@ -503,7 +469,7 @@ func worstFleet(h *harness, n int) *placeInput {
 	}
 	h.nodes(ns...)
 	placeAgents(h)
-	p := h.llama("worst", 1)
+	p := h.placed("worst", 1)
 	h.viewChanged()
 	return h.c.scriptPlaceInput(p, 0, h.c.scriptNodes())
 }
@@ -512,7 +478,7 @@ func worstFleet(h *harness, n int) *placeInput {
 // a script run that makes it ends as a timeout (review N2: one call took
 // 2.75 s at 24 nodes with pool 8 and did not finish at 32).
 func TestFleetPlaceStopsAtTheDeadline(t *testing.T) {
-	h := newHarness(t)
+	h := fleetHarness(t)
 	in := worstFleet(h, 40)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -526,7 +492,7 @@ def plan(req, fleet):
     fleet.place(79999, max_nodes = 8)
     fail("not reached")
 `
-	in = worstFleet(newHarness(t), 40)
+	in = worstFleet(fleetHarness(t), 40)
 	t0 = time.Now()
 	_, err = script.Run(context.Background(), src, script.Request{Profile: "w"}, runHost{nodes: nil, shared: testScriptHost, place: in},
 		script.Limits{Timeout: 200 * time.Millisecond})
@@ -554,7 +520,7 @@ def plan(req, fleet):
 func BenchmarkFleetPlaceWorstCase(b *testing.B) {
 	for _, n := range []int{8, 16, 24} {
 		b.Run(fmt.Sprintf("nodes-%d", n), func(b *testing.B) {
-			in := worstFleet(newHarness(b), n)
+			in := worstFleet(fleetHarness(b), n)
 			for b.Loop() {
 				in.calls = 0
 				if _, err := in.place(script.PlaceRequest{NeedMiB: 79999, MaxNodes: 8}); err != nil {

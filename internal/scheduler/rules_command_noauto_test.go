@@ -12,7 +12,7 @@ import (
 // reason naming exclude_nodes. The dry-run plan says the same as the request.
 
 func TestCommandProfile_LocalNodeInNoAutoNodesStillRunsIt(t *testing.T) {
-	h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
 	h.cfg.NoAutoNodes = []string{"host-1"}
 	h.command("whisper", 1000)
 	h.step(evTick{})
@@ -21,8 +21,8 @@ func TestCommandProfile_LocalNodeInNoAutoNodesStillRunsIt(t *testing.T) {
 	}
 	h.ready("whisper")
 	h.wantNodes("whisper", "host-1")
-	// An automatic llama profile still keeps off the no_auto local node.
-	h.llama("m", 6000)
+	// A script asking fleet.place still keeps off the no_auto local node.
+	h.placed("m", 6000)
 	h.ready("m")
 	h.wantNodes("m", "a")
 }
@@ -30,7 +30,7 @@ func TestCommandProfile_LocalNodeInNoAutoNodesStillRunsIt(t *testing.T) {
 func TestCommandProfile_LocalNodeInNoAutoNodesMayBeEvictedFor(t *testing.T) {
 	// The local node holds an idle command profile; another command profile
 	// that needs the room may evict it, although the node is in no_auto_nodes.
-	h := newHarness(t).nodes(hostNode(7000))
+	h := fleetHarness(t).nodes(hostNode(7000))
 	h.cfg.NoAutoNodes = []string{"host-1"}
 	h.command("whisper", 5000)
 	h.command("flux", 5000)
@@ -42,7 +42,7 @@ func TestCommandProfile_LocalNodeInNoAutoNodesMayBeEvictedFor(t *testing.T) {
 }
 
 func TestCommandProfile_ExcludedLocalNodeRejectsIt(t *testing.T) {
-	h := newHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
 	h.cfg.ExcludeNodes = []string{"host-1"}
 	h.cfg.NoAutoNodes = []string{"host-1"}
 	h.command("whisper", 1000)

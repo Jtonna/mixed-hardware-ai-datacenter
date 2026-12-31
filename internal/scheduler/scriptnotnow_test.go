@@ -241,9 +241,9 @@ func TestScriptNotNow_OfflineFailsAfterTheForcedGrace(t *testing.T) {
 	t.Run("offline before the request", func(t *testing.T) {
 		h, _ := scriptHarness(t)
 		h.scripted("s", pinnedScript)
-		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		h.placed("other", 1000, onNodes("d"))
 		offline(h, true)
-		w, wf := h.request("s"), h.request("forced")
+		w, wf := h.request("s"), h.request("other")
 		notNowWaits(t, h, w, "offline")
 		h.pending(wf)
 		h.advance(grace(h) - time.Second)
@@ -253,7 +253,7 @@ func TestScriptNotNow_OfflineFailsAfterTheForcedGrace(t *testing.T) {
 		goneErr(t, h, w)
 		ef := h.failed(wf, http.StatusServiceUnavailable, ReasonForcedUnavailable)
 		if ef.RetryAfter == 0 {
-			t.Fatal("kind llama: no Retry-After")
+			t.Fatal("other: no Retry-After")
 		}
 		// offline for longer than the grace: refused as soon as the script ran
 		w = h.request("s")
@@ -586,8 +586,8 @@ func TestScriptNotNow_PauseKeepsWaitingRequests(t *testing.T) {
 	})
 	t.Run("waiting on a busy plan, then paused", func(t *testing.T) {
 		h, _ := scriptHarness(t)
-		h.llama("big", 2000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
-		h.release(h.llamaUp("big", "d"))
+		h.placed("big", 2000, onNodes("d"))
+		h.release(h.ready("big"))
 		h.scripted("s", pinnedScript)
 		w := h.request("s")
 		h.pending(w) // held by big, which cannot be evicted yet
@@ -604,7 +604,7 @@ func TestScriptNotNow_PauseKeepsWaitingRequests(t *testing.T) {
 // A pause does not stop the grace of an offline node: as kind llama, whose
 // failFastForced ignores a pause and whose pause refuses at arrival only
 // (request.go:81, :88). (a) offline, a request waits, then paused: 503
-// offline at the grace, with a forced kind llama profile on the same node
+// offline at the grace, with another profile that names the same node
 // answered at the same moment. (b) the mirror: paused while a request
 // waits, then offline: 503 offline at the grace from the offline. (c) a new
 // request for a node both paused and offline: refused "paused" at once, as
@@ -622,9 +622,9 @@ func TestScriptNotNow_PausedAndOffline(t *testing.T) {
 	t.Run("offline, waiting, then paused", func(t *testing.T) {
 		h, _ := scriptHarness(t)
 		h.scripted("s", pinnedScript)
-		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		h.placed("other", 1000, onNodes("d"))
 		set(h, func(n *core.Node) { n.Online = false })
-		w, wf := h.request("s"), h.request("forced")
+		w, wf := h.request("s"), h.request("other")
 		notNowWaits(t, h, w, "offline")
 		h.advance(10 * time.Second)
 		set(h, func(n *core.Node) { n.Paused = true })
@@ -638,9 +638,9 @@ func TestScriptNotNow_PausedAndOffline(t *testing.T) {
 	t.Run("paused while waiting, then offline", func(t *testing.T) {
 		h, _ := scriptHarness(t)
 		h.scripted("s", pinnedScript)
-		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		h.placed("other", 1000, onNodes("d"))
 		h.c.ns("d").agentHold = h.clk.Now().Add(time.Hour)
-		w, wf := h.request("s"), h.request("forced")
+		w, wf := h.request("s"), h.request("other")
 		notNowWaits(t, h, w, "held after")
 		set(h, func(n *core.Node) { n.Paused = true })
 		h.advance(scriptReplan + time.Second)
@@ -657,14 +657,14 @@ func TestScriptNotNow_PausedAndOffline(t *testing.T) {
 	t.Run("a new request for a paused, offline node", func(t *testing.T) {
 		h, _ := scriptHarness(t)
 		h.scripted("s", pinnedScript)
-		h.llama("forced", 1000, func(p *core.Profile) { p.ForceNodes = []string{"d"} })
+		h.placed("other", 1000, onNodes("d"))
 		set(h, func(n *core.Node) { n.Online, n.Paused = false, true })
-		w, wf := h.request("s"), h.request("forced")
+		w, wf := h.request("s"), h.request("other")
 		if e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable); !strings.Contains(e.Message, notNowPaused) {
 			t.Fatalf("script: %s", e.Message)
 		}
 		if e := h.failed(wf, http.StatusServiceUnavailable, ReasonForcedUnavailable); !strings.Contains(e.Message, "paused") {
-			t.Fatalf("kind llama: %s", e.Message)
+			t.Fatalf("other: %s", e.Message)
 		}
 	})
 }

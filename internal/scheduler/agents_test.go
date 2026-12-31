@@ -1,29 +1,23 @@
 package scheduler
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
-// agentsHarness is a harness in agents membership with two remote nodes
-// and a profile split over both.
-func agentsHarness(t *testing.T) *harness {
+// agentsPair is a harness with two remote nodes and a profile with a role on
+// each: a serves, b helps. The launch of b's role is answered by hand.
+func agentsPair(t *testing.T) *harness {
 	t.Helper()
-	h := newHarness(t).nodes(ps5("a", 2, 15000), laptop("b", 7000))
-	h.cfg.Defaults.Membership = config.MembershipAgents
-	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.agents = true
-	h.llama("m", 8000, func(p *core.Profile) {
-		p.ForceNodes, p.TensorSplit, p.TTL = []string{"a", "b"}, []int{1, 1}, ptrDur(0)
-	})
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), laptop("b", 7000))
+	h.autoRoles = false
+	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	return h
 }
 
@@ -41,7 +35,7 @@ func (h *harness) launched(res WorkerResult) {
 }
 
 func readyIDs() WorkerResult {
-	return WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-a", "b": "l-b"}}
+	return WorkerResult{LaunchIDs: map[core.NodeID]string{"b": "l-b"}}
 }
 
 func (h *harness) histTypes(typ string) []history.Event {
@@ -55,31 +49,26 @@ func (h *harness) histTypes(typ string) []history.Event {
 }
 
 func TestAgents_WorkerLaunchesReplaceThePreflight(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
 	if len(h.probes) != 0 || len(h.starts) != 0 {
-		t.Fatal("no probe and no child before the worker launches are ready")
+		t.Fatal("no probe and no engine that serves before the other launches are ready")
 	}
 	l := h.lastLaunch()
-	if len(l.spec.Workers) != 2 || l.spec.Label != "m.gguf" {
+	if len(l.spec.Workers) != 1 || l.spec.Workers[0].Node != "b" || l.spec.Workers[0].MinMemAvailableMiB != 1000 || l.spec.Label != "m" {
 		t.Fatalf("spec %+v", l.spec)
-	}
-	for _, wt := range l.spec.Workers {
-		switch wt.Node {
-		case "a": // shared memory: budget plus the watchdog floor
-			if wt.MinMemAvailableMiB <= 1000 || wt.Addr != "192.0.2.2:50052" {
-				t.Fatalf("a %+v", wt)
-			}
-		case "b":
-			if wt.MinMemAvailableMiB != 1000 {
-				t.Fatalf("b %+v", wt)
-			}
-		}
 	}
 	if h.inst("m").phase != phWorkers {
 		t.Fatalf("phase %v", h.inst("m").phase)
 	}
+	if len(h.generics) != 0 {
+		t.Fatal("the serving role was launched before the others are ready")
+	}
 	h.launched(readyIDs())
+	// shared memory: the role's need plus the watchdog floor
+	if g := h.lastGeneric(); g.Node != "a" || g.MinMemAvailableMiB != 1000+4000 {
+		t.Fatalf("a %+v", g)
+	}
 	h.healthy("m")
 	g := h.granted(w)
 	if len(h.wstops) != 0 {
@@ -97,7 +86,7 @@ func TestAgents_WorkerLaunchesReplaceThePreflight(t *testing.T) {
 }
 
 func TestAgents_RefusalFailsTheLoadWithTheAgentsReason(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
 	h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonLowMemory, Message: "MemAvailable 900 MiB is below 1000"})
 	e := h.failed(w, 502, ReasonLoadFailed)
@@ -114,9 +103,9 @@ func TestAgents_RefusalFailsTheLoadWithTheAgentsReason(t *testing.T) {
 }
 
 func TestAgents_ModelSourceUnreachableKeepsTheRequestQueued(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
-	h.launched(WorkerResult{Node: "a", Reason: agentproto.ReasonModelSourceUnreachable, Message: "share probe failed"})
+	h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonModelSourceUnreachable, Message: "share probe failed"})
 	h.pending(w)
 	h.wantState("m", "absent")
 	n := len(h.wlaunches)
@@ -133,13 +122,12 @@ func TestAgents_ModelSourceUnreachableKeepsTheRequestQueued(t *testing.T) {
 	h.granted(w)
 }
 
-func TestAgents_ExitedLaunchFailsTheInstanceAndRaisesTheNeed(t *testing.T) {
-	h := agentsHarness(t)
+func TestAgents_ExitedLaunchFailsTheInstance(t *testing.T) {
+	h := agentsPair(t)
 	w := h.request("m")
 	h.launched(readyIDs())
 	in := h.inst("m")
-	_, _ = h.c.need(in.prof)
-	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "a", Addr: "192.0.2.2:50052",
+	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "b",
 		Exit: &agentproto.ExitInfo{Reason: agentproto.ExitWatchdog, Message: "MemAvailable fell below 1000 MiB"}}})
 	h.failed(w, 502, ReasonLoadFailed)
 	h.step(evTick{})
@@ -150,7 +138,7 @@ func TestAgents_ExitedLaunchFailsTheInstanceAndRaisesTheNeed(t *testing.T) {
 }
 
 func TestAgents_ExitWhileReadyStopsTheInstance(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	g := h.agentReady("m")
 	in := h.inst("m")
 	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "b", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitCrashed}}})
@@ -163,7 +151,7 @@ func TestAgents_ExitWhileReadyStopsTheInstance(t *testing.T) {
 }
 
 func TestAgents_LostNodeEndsTheInstanceAtOnce(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	h.release(h.agentReady("m"))
 	h.view.modify("a", func(n *core.Node) { n.Online = false })
 	h.viewChanged()
@@ -180,7 +168,7 @@ func TestAgents_LostNodeEndsTheInstanceAtOnce(t *testing.T) {
 // A forced profile on a paused node is refused at once with the true reason
 // (fifth review N2); after the unpause a new request launches.
 func TestAgents_PausedNodeTakesNoNewLoad(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	h.view.modify("a", func(n *core.Node) { n.Paused = true })
 	h.viewChanged()
 	if e := h.failed(h.request("m"), 503, ReasonForcedUnavailable); !strings.Contains(e.Message, "paused") {
@@ -198,7 +186,7 @@ func TestAgents_PausedNodeTakesNoNewLoad(t *testing.T) {
 }
 
 func TestAgents_ForceUnloadKillsAndForcesTheNode(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	h.release(h.agentReady("m"))
 	var r forceResult
 	h.step(evQuery{fn: func(c *schedCore) { r = c.forceUnload("a") }})
@@ -217,7 +205,7 @@ func TestAgents_ForceUnloadKillsAndForcesTheNode(t *testing.T) {
 }
 
 func TestAgents_StopDuringWorkerLaunchStopsTheLaunches(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	h.load("m")
 	if err := h.c.unload("m", true); err != nil {
 		t.Fatal(err)
@@ -231,26 +219,6 @@ func TestAgents_StopDuringWorkerLaunchStopsTheLaunches(t *testing.T) {
 	h.wantState("m", "absent")
 }
 
-func TestAgents_PerWorkerProgressFromTheAgent(t *testing.T) {
-	h := agentsHarness(t)
-	h.request("m")
-	h.launched(readyIDs())
-	in := h.inst("m")
-	total, loaded, frac := int64(4<<30), int64(1<<30), 0.25
-	h.step(evWorkerReport{r: WorkerReport{IID: in.iid, Node: "a", Addr: "192.0.2.2:50052",
-		Load: &agentproto.LoadProgress{Fraction: &frac, BytesTotal: &total, BytesLoaded: &loaded, State: agentproto.LoadReceiving}}})
-	ws := h.c.loadWorkers(in, false)
-	var got *LoadWorker
-	for i := range ws {
-		if ws[i].Addr == "192.0.2.2:50052" {
-			got = &ws[i]
-		}
-	}
-	if got == nil || got.State != WorkerReceiving || got.BytesSent == nil || *got.BytesSent != loaded || got.BytesTotal != total {
-		t.Fatalf("workers %+v", ws)
-	}
-}
-
 // agentReady runs a request through the worker launches to ready.
 func (h *harness) agentReady(profile string) *grant {
 	h.t.Helper()
@@ -260,24 +228,11 @@ func (h *harness) agentReady(profile string) *grant {
 	return h.granted(w)
 }
 
-// A closed load gate refuses the request in the queue (loadgate.go), before
-// any launch: 503 same-build rule with the gate's text (it was a 502
-// failed load from startInstance, which also backed the profile off).
-func TestAgents_LoadGateRefusesTheLoad(t *testing.T) {
-	h := agentsHarness(t)
-	h.c.loadGate = func() error { return errors.New("the host program is build abc1234, the release needs a01665d30") }
-	w := h.request("m")
-	e := h.failed(w, 503, ReasonSameBuild)
-	if !strings.Contains(e.Message, "a01665d30") || len(h.wlaunches) != 0 {
-		t.Fatalf("%q %d", e.Message, len(h.wlaunches))
-	}
-}
-
 // Force unload clears a bad state: requests waiting for the instance fail at
 // once with an error naming the force unload and the node (they do not go
 // back to the queue). Node loss, by contrast, requeues them.
 func TestAgents_ForceUnloadFailsTheWaitersOfAStartingInstance(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m") // the instance waits for its worker launches
 	h.pending(w)
 	var r forceResult
@@ -303,7 +258,7 @@ func TestAgents_ForceUnloadFailsTheWaitersOfAStartingInstance(t *testing.T) {
 }
 
 func TestAgents_LostNodeRequeuesTheWaitersOfAStartingInstance(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
 	h.view.modify("a", func(n *core.Node) { n.Online = false })
 	h.viewChanged()
@@ -316,11 +271,10 @@ func TestAgents_LostNodeRequeuesTheWaitersOfAStartingInstance(t *testing.T) {
 // exits: a launch that ended by itself is the failure reason (502, log,
 // history) and a memory kill raises the learned need.
 func TestAgents_ChildExitIsAttributedToTheWorkerThatEnded(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
 	h.launched(readyIDs())
 	in := h.inst("m")
-	_, _ = h.c.need(in.prof)
 	ch := h.children[in.iid]
 	if ch == nil || !ch.exit(instance.ExitStatus{Code: -1, Signal: "aborted"}) {
 		t.Fatal("no child to end")
@@ -345,7 +299,7 @@ func TestAgents_ChildExitIsAttributedToTheWorkerThatEnded(t *testing.T) {
 // G. No launch ended by itself: the child's exit is the reason, as before.
 // A ready instance whose worker ended is recorded as workerExited.
 func TestAgents_ChildExitWithoutAWorkerExitAndOnAReadyInstance(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	w := h.request("m")
 	h.launched(readyIDs())
 	h.exit("m", 1)
@@ -356,7 +310,7 @@ func TestAgents_ChildExitWithoutAWorkerExitAndOnAReadyInstance(t *testing.T) {
 		t.Fatal("a worker exit was recorded")
 	}
 
-	h = agentsHarness(t)
+	h = agentsPair(t)
 	h.release(h.agentReady("m"))
 	in := h.inst("m")
 	ch := h.children[in.iid]
@@ -367,47 +321,5 @@ func TestAgents_ChildExitWithoutAWorkerExitAndOnAReadyInstance(t *testing.T) {
 	h.wantState("m", "absent")
 	if len(h.histTypes(history.TWorkerExited)) != 1 || len(h.histTypes(history.TLearnedNeed)) != 1 || len(h.histTypes(history.TChildExited)) != 0 {
 		t.Fatalf("history %+v", h.histLog)
-	}
-}
-
-// F. The host child of a load with agent workers is told how its workers get
-// the model: LLAMA_RPC_FILE_LOAD=required with worker_model_dir, =0 without.
-func TestAgents_HostChildGetsRPCFileLoadFromWorkerModelDir(t *testing.T) {
-	for _, tc := range []struct {
-		modelDir bool
-		want     string
-	}{{true, "LLAMA_RPC_FILE_LOAD=required"}, {false, "LLAMA_RPC_FILE_LOAD=0"}} {
-		h := agentsHarness(t)
-		h.autoStart = false
-		h.cfg.Defaults.WorkerModelDir = tc.modelDir
-		h.request("m")
-		h.launched(readyIDs())
-		if len(h.starts) != 1 {
-			t.Fatalf("starts %d", len(h.starts))
-		}
-		n := 0
-		for _, kv := range h.starts[0].spec.Env {
-			if strings.HasPrefix(kv, "LLAMA_RPC_FILE_LOAD=") {
-				n++
-				if kv != tc.want {
-					t.Fatalf("worker_model_dir %v: %q, want %q", tc.modelDir, kv, tc.want)
-				}
-			}
-		}
-		if n != 1 {
-			t.Fatalf("worker_model_dir %v: env %v", tc.modelDir, h.starts[0].spec.Env)
-		}
-	}
-	// Fleet membership (no agent workers): left as inherited.
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.autoStart = false
-	h.llama("m", 8000)
-	h.request("m")
-	for _, s := range h.starts {
-		for _, kv := range s.spec.Env {
-			if strings.HasPrefix(kv, "LLAMA_RPC_FILE_LOAD=") {
-				t.Fatalf("set without agent workers: %v", s.spec.Env)
-			}
-		}
 	}
 }

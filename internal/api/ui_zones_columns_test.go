@@ -101,7 +101,7 @@ const shown = row => [...row.children].filter(c => getComputedStyle(c).display !
 const hs = shown(head);
 const labels = hs.map(c => c.textContent.trim());
 if (hs.length !== want) errs.push('a list ' + LW + ' px wide shows ' + hs.length + ' columns (' + labels.join(', ') + '), want ' + want);
-for (const w of ['Zone', 'Model status', 'Memory']) if (!labels.includes(w)) errs.push('no heading ' + w + ' at ' + LW + ' px');
+for (const w of ['Zone', 'Model status', 'Used / total']) if (!labels.includes(w)) errs.push('no heading ' + w + ' at ' + LW + ' px');
 if (want >= 6) { if (!labels.includes('Temp')) errs.push('no heading Temp at ' + LW + ' px'); if (!labels.some(l => l.startsWith('Uptime'))) errs.push('no heading Uptime at ' + LW + ' px'); }
 if (want === 7 && !labels.some(l => l.includes('Availability'))) errs.push('no 24-hour strip at ' + LW + ' px');
 if (want < 7 && labels.some(l => l.includes('Availability'))) errs.push('the 24-hour strip is shown at ' + LW + ' px');

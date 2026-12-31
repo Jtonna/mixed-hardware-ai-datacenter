@@ -176,7 +176,7 @@ function readyCard(st, inst, model, open, toggle) {
       const hb = healthBadge(findNode(st, n.id)) || machineBadge(st, findNode(st, n.id));
       if (!mem.total_mib) {
         return h('div.nr', { key: 'mem-' + name }, h('span.mono', name, hb ? [' ', hb] : null), bar([], 1, 'No memory report'),
-          h('span.mono.fig.mut', n.budget_mib ? `– / ${gib(n.budget_mib)}` : DASH), h('span.mut.split', 'No memory was reported for this zone'));
+          h('span.mono.fig.mut', n.budget_mib ? `– / ${gib(n.budget_mib)} usable` : DASH), h('span.mut.split', 'No memory was reported for this zone'));
       }
       return memoryRow(name, mem, n.budget_mib, hb);
     }),

@@ -135,7 +135,17 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 		view("units: the Models list", "#/models", "~6.8 GiB", "7.6 GB"),
 		view("units: the panel", "#/models?model=a.gguf", "needs ~6.8 GiB", "7.6 GB"),
 		view("units: the model's page", "#/models/a.gguf", "6.8 GiB", "13.0 GiB", "7.6 GB"),
-		view("units: the Zones page", "#/zones", "0.0 / 13.0 GiB", "0 / 26 GiB"),
-		view("units: a group's panel", "#/zones/group/rack-a", "of 26 GiB"),
-		view("units: a zone's panel", "#/zones?zone="+znMac(1), "13.0 GiB")))
+		view("units: the Zones page", "#/zones", "Used / total", "0.0 / 13.0 GiB", "0 / 26 GiB"),
+		view("units: the Overview's zones", "#/overview", "Used / total", "0.0 / 13.0 GiB"),
+		view("units: a group's panel", "#/zones/group/rack-a", "of 26 GiB total"),
+		view("units: a zone's panel", "#/zones?zone="+znMac(1), "of 13.0 GiB total")))
+	// loaded: a zone's pair on the Models panel and page is what this model uses
+	// of the usable memory, and says so
+	m["state"] = "ready"
+	m["instances"] = []any{map[string]any{"profile": "a", "state": "ready", "device_total_mib": 7000, "nodes": []any{map[string]any{"id": znMac(1), "role": "host", "share": 1, "budget_mib": 12800,
+		"memory": []any{map[string]any{"device": "GPU0", "model_mib": 6000, "kv_mib": 700, "compute_mib": 300, "total_mib": 7000}}}}}}
+	st["instances"] = m["instances"]
+	uiExec(t, znSpec(fetch,
+		view("units: the panel, loaded", "#/models?model=a.gguf", "6.8 / 12.5 GiB usable"),
+		view("units: the model's page, loaded", "#/models/a.gguf", "6.8 / 12.5 GiB usable", "against the usable memory of the empty cluster")))
 }

@@ -476,7 +476,7 @@ registerView({
           fs('Memory', MEMS, memF, 'mem'), fs('Temperature', TEMPS, tempF, 'temp')));
       const dayEnd = !p.current;
       const axis = h('div.zr.axr', { key: 'axis' },
-        h('span.lbl', 'Status'), h('span.lbl', 'Zone'), h('span.lbl', 'Doing'), h('span.lbl.r', 'Memory'), h('span.lbl.r', 'Temp'),
+        h('span.lbl', 'Status'), h('span.lbl', 'Zone'), h('span.lbl', 'Doing'), h('span.lbl.r', 'Used / total'), h('span.lbl.r', 'Temp'),
         h('span.lbl.strip-h', h('span', dayEnd ? shortDay(p.stripDay) + ' 00:00' : '24 h ago'),
           h('span', 'Availability, hour by hour'), h('span', dayEnd ? '24:00' : 'now')));
       const list = rows.map(z => {

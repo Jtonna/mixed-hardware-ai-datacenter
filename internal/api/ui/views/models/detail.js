@@ -58,7 +58,7 @@ function fitViz(m, st) {
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
       : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));
-  return viz('Memory it needs', f.need_mib ? [h('b.fig', gib(f.need_mib)), ' against what the empty cluster gives'] : 'Against what the empty cluster gives',
+  return viz('Memory it needs', f.need_mib ? [h('b.fig', gib(f.need_mib)), ' against the usable memory of the empty cluster'] : 'Against the usable memory of the empty cluster',
     [fitBar({ need: f.need_mib, budgets, label: n => machines(st, n), budgetText: b => gib(b), alt,
       needTip: f.need_mib ? tipText(`Needs ${gib(f.need_mib)}`, [mib(f.need_mib), fo.title]) : null }),
     verdict ? h('p.viz-say', verdict) : null],

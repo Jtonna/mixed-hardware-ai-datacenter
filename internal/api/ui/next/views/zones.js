@@ -826,7 +826,7 @@ registerView({
           button('Add zones', () => addAsk(name), '', { 'data-gp': 'add' }),
           button([icon('M16 10a6 6 0 1 1-2-4.5M16 4v4h-4', 15), 'Reboot all'], null, 'red', { 'data-gp': 'reboot', disabled: true, title: REBOOT_WHY, style: 'margin-left:auto' })),
         h('div.f2', { key: 'facts' },
-          fact('Memory', h('b', num(used), h('span.mut.of', ` of ${num(total)} GiB`)), h('div.mb', { role: 'img', 'aria-label': `${pct}% of memory in use` }, h('span', { style: `width:${pct}%` }))),
+          fact('Memory', h('b', num(used), h('span.mut.of', ` of ${num(total)} GiB total`)), h('div.mb', { role: 'img', 'aria-label': `${pct}% of memory in use` }, h('span', { style: `width:${pct}%` }))),
           fact('Temperature, average', h('b', typeof t.avg_c === 'number' ? `${num(Math.round(t.avg_c))} °C` : DASH)),
           fact('Hottest', h('b', typeof t.hottest_c === 'number' && t.hottest_c ? `${num(Math.round(t.hottest_c))} °C` : DASH), t.hottest_name ? h('span.mono.mut', { style: 'font-size:12px' }, t.hottest_name) : null),
           fact('In use', h('b', num((doc.counts && doc.counts.in_use) || 0), h('span.mut.of', ` of ${plural(count, 'zone')}`))),
@@ -997,7 +997,7 @@ registerView({
           button([icon('M3 5h14v10H3zM6 9l2 1.5L6 12M10 12h4', 15), 'Open terminal'], null, '', { 'data-zp': 'terminal', disabled: true, title: SSH_WHY }),
           button([icon('M16 10a6 6 0 1 1-2-4.5M16 4v4h-4', 15), 'Reboot'], null, 'red', { 'data-zp': 'reboot', disabled: true, title: REBOOT_WHY })),
         h('div.f2', { key: 'facts' },
-          fact('Memory', mem ? h('b', gibNum(mem.used), h('span.mut.of', ` of ${gib(mem.total)}`)) : h('b.mut', DASH),
+          fact('Memory', mem ? h('b', gibNum(mem.used), h('span.mut.of', ` of ${gib(mem.total)} total`)) : h('b.mut', DASH),
             mem ? h('div.mb', { role: 'img', 'aria-label': `${Math.round(mem.used / mem.total * 100)}% of memory in use` }, h('span', { style: `width:${Math.round(mem.used / mem.total * 100)}%` })) : null),
           fact('Temperature', h('b', temp == null ? DASH : `${num(temp)} °C`)),
           fact('Ping', h('b.mut', { title: 'Ping is not measured yet: the agent does not time its heartbeat to Potluck (it needs the agent track).' }, 'not measured')),
@@ -1221,7 +1221,7 @@ registerView({
 
       const head = h('div', { class: grid + ' fhd', key: 'head', role: 'row' },
         h('input', { class: 'cb', type: 'checkbox', checked: allTicked, 'aria-label': 'Select all', 'data-sel': 'all', disabled: !shownZones.length, onclick: () => tickMany(shownZones, !allTicked) }),
-        h('span.lbl', 'Zone'), h('span.lbl', 'Model status'), h('span.lbl.r', 'Memory'),
+        h('span.lbl', 'Zone'), h('span.lbl', 'Model status'), h('span.lbl.r', 'Used / total'),
         narrow ? null : [h('span.lbl.r', 'Temp'),
           h('span.lbl.r', { title: upTitle }, since ? h('span.uph', 'Uptime', h('small', 'since ' + since)) : 'Uptime'),
           h('span.lbl.strip-h', h('span', '24 h ago'), h('span', 'Availability, hour by hour'), h('span', { style: 'color:var(--ink)' }, 'now'))]);

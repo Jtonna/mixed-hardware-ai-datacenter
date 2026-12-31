@@ -82,7 +82,7 @@ export function memoryRow(name, mem, budget, extra) {
     h('span.mono', name, extra ? [' ', extra] : null),
     bar([{ cls: 'm', value: mem.model_mib, title: 'Model ' + mib(mem.model_mib) }, { cls: 'k', value: mem.kv_mib, title: 'KV cache ' + mib(mem.kv_mib) },
       { cls: 'c', value: mem.compute_mib, title: 'Compute ' + mib(mem.compute_mib) }, { cls: 'o', value: other, title: 'Other ' + mib(other) }], budget, label),
-    h('span.mono.fig', { title: budget ? `${mib(mem.total_mib)} of ${mib(budget)} usable` : mib(mem.total_mib) }, budget ? `${gibNum(mem.total_mib)} / ${gib(budget)}` : gib(mem.total_mib)),
+    h('span.mono.fig', { title: budget ? `${mib(mem.total_mib)} of ${mib(budget)} usable` : mib(mem.total_mib) }, budget ? `${gibNum(mem.total_mib)} / ${gib(budget)} usable` : gib(mem.total_mib)),
     h('span.mut.split', { title: `${mib(mem.model_mib)} model, ${mib(mem.kv_mib)} KV cache, ${mib(mem.compute_mib)} compute` }, split.join(' · ')));
 }
 

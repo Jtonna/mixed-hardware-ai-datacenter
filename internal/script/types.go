@@ -192,7 +192,7 @@ type NodeFacts struct {
 	EngineSets   []EngineRef // engine sets the node holds now (heartbeat engine_sets)
 
 	// NotNow, when not "", is why a node the scheduler knows takes no new
-	// load now (settling after a projection pass, its agent not registered
+	// load now (settling after a helper job, its agent not registered
 	// again since the scheduler started, paused, offline, ...); its other
 	// facts are not filled in. fleet.nodes() never lists it. Naming it
 	// (fleet.node(name), a role's node by name or id) ends the run with a

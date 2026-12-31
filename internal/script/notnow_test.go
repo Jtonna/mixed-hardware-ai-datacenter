@@ -12,7 +12,7 @@ import (
 // with a not-now one.
 func TestNodeNotNow(t *testing.T) {
 	h := newHost()
-	h.nodes = append(h.nodes, NodeFacts{ID: "n9", Name: "busy", NotNow: "settling after a projection pass"},
+	h.nodes = append(h.nodes, NodeFacts{ID: "n9", Name: "busy", NotNow: "settling after a helper job"},
 		NodeFacts{ID: "n8", Name: "big", NotNow: "paused by an operator"})
 	src := func(body string) string {
 		return "def plan(req, fleet):\n    " + body + "\n    return plan([role(\"n1\", engine(\"llama\"), program = \"server\", serves = True, args = [\"--port\", PORT])], api = \"chat\")\n"
@@ -28,7 +28,7 @@ func TestNodeNotNow(t *testing.T) {
 			t.Fatalf("%s: %v (%+v)", c.name, err, se)
 		}
 		wantErr(t, err, KindNotNow, `node "`)
-		wantErr(t, err, KindNotNow, "takes no new load now: settling after a projection pass")
+		wantErr(t, err, KindNotNow, "takes no new load now: settling after a helper job")
 	}
 	_, err := runScript(t, h, src(`
     for n in fleet.nodes():

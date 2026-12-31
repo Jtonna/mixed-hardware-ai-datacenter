@@ -134,7 +134,7 @@ What runs where:
 
 Which nodes:
 - A helper goes only to a node that is all of the following, at the moment the job starts:
-  - free: eligible, not paused, held, claimed, settling or in a projection pass;
+  - free: eligible, not paused, held, claimed, settling or used by a helper job;
   - not the scheduler's own machine;
   - taking generic launches;
   - not cooling down after a helper failure;
@@ -145,7 +145,7 @@ Which nodes:
   Otherwise the probe stays pending, with the reason. The scheduler's log has each reason once per probe ("probe with helpers not started"), and the script asks again after 7.5 s at the earliest.
 - **A probe never evicts or waits beside a load:** a busy node is never used.
 - **During the job:** the node is marked as the job's, so no load, claim or other pass goes there. A request that arrives meanwhile and needs the node is only delayed, by at most `worker_start_timeout` + 195 s (5 s start margin, 120 s for the probe slot, 30 s tool, 15 s stop, 25 s hold when the stop was not confirmed): 210 s with the default 15 s. With a `queue_timeout` that is not longer than that, no helper starts and the probe stays pending with that reason.
-- **Afterwards:** the node is released as after a projection pass, so the next load starts from settled figures.
+- **Afterwards:** the node is released to settle, so the next load starts from settled figures.
 
 Who and how often:
 - **Who can start one:** only a *request's* script run. A plan (`POST /api/plan`) answers from the cache, or pending with "a plan never starts them".
@@ -270,8 +270,8 @@ What import does **not** add: it cannot overwrite a build or a file the store ho
 
    | The node's state | What the request gets |
    |---|---|
-   | Takes new load: in a projection pass, holding or claimed by an instance of ours, settling (`settle`) | the node is returned with its figures and `held_by`; the plan waits, evicts or starts as for any node |
-   | Settling after a projection pass (its figures are read again after the pass's launch ended), held for a few seconds after a refused or unconfirmed launch there, quarantined, its settle check failed, its unpause not yet at its agent, unplaced for a reason that passes (`programs_not_ready`, `model_source_unreachable`, `orphan_launch`, `silent`, `agent_unreachable`), no address or no active agent yet, or a stale node view | **waits** in the queue, as a request for a busy placement does. The script runs again as soon as the node's state changes, and at least every 5 s; once the node takes load the plan runs and the load starts. The wait ends at `queue_timeout` (`503 cluster_busy`, the message names the node and its state), or at once with `no node` if the node is removed meanwhile |
+   | Takes new load: used by a helper job, holding or claimed by an instance of ours, settling (`settle`) | the node is returned with its figures and `held_by`; the plan waits, evicts or starts as for any node |
+   | Settling after a helper job (its figures are read again after the job's launch ended), held for a few seconds after a refused or unconfirmed launch there, quarantined, its settle check failed, its unpause not yet at its agent, unplaced for a reason that passes (`programs_not_ready`, `model_source_unreachable`, `orphan_launch`, `silent`, `agent_unreachable`), no address or no active agent yet, or a stale node view | **waits** in the queue, as a request for a busy placement does. The script runs again as soon as the node's state changes, and at least every 5 s; once the node takes load the plan runs and the load starts. The wait ends at `queue_timeout` (`503 cluster_busy`, the message names the node and its state), or at once with `no node` if the node is removed meanwhile |
 | Offline (its agent lost), or a machine of the previous run whose agent has not registered again since the restart | **waits** as above, but no longer than `defaults.forced_node_grace` (30 s) of the node being offline or absent in a live view: then `503 forced_unavailable` with Retry-After, "node <name> named by the script is offline in the pool (for 30s); profile <p> cannot start until it is back...", recorded as a refusal in the history. A node back within the grace is used. A machine of the previous run counts only when it was last seen within 10 minutes of that run's end; one lost long before is `no node` at once. The grace runs from the scheduler's start, and 30 s is shorter than the 65 s an agent may take to register again after a restart, so in the first minute after a restart a request can be refused for a machine on its way back |
    | Paused by an operator | a request that arrives while the node is paused is refused at once, `503 forced_unavailable` with Retry-After, "...takes no new load: paused by an operator"; a request that was already waiting when the node was paused keeps waiting and is served after the unpause (a roll-out canary pauses a node for minutes), up to `queue_timeout`. A pause does not stop the offline or absent grace: a node that is paused and also offline or absent fails a waiting request at `forced_node_grace` from when it went; a new request for such a node is refused "paused" at once |
    | Excluded by `exclude_nodes` | refused at once: `503 node_excluded`, no Retry-After |

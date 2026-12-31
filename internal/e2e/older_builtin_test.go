@@ -133,6 +133,15 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; tool == nil || v == tool {
 		t.Fatalf("fit_params_bin was %v and is %v after this build's revision: this build should have dropped it", tool, v)
 	}
+	// this build's own revision loads there once the setting is back
+	if status, body, _ := c.do("PATCH", "/api/config/settings", fmt.Sprintf(`{"fit_params_bin":%q}`, tool)); status != 200 {
+		t.Fatalf("the older scheduler does not take fit_params_bin: %d %s", status, body)
+	}
+	stopCluster(t, c)
+	c = start(older, true)
+	if status, body := c.chat("written", false); status != 200 {
+		t.Fatalf("the older scheduler does not load a profile of this build's revision: %d %s", status, body)
+	}
 	if status, body := c.post(fmt.Sprintf("/api/config/revisions/%v/rollback", was["revision"]), `{}`); status != 200 {
 		t.Fatalf("the older scheduler does not go back to its own revision %v: %d %s", was["revision"], status, body)
 	}

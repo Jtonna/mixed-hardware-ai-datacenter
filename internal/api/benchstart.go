@@ -411,10 +411,10 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 		}
 	}
 
-	// a recipe made its own profile, which this version does not
+	// what this version cannot run: a recipe, a context_fill phase
 	for _, b := range g.Leaves {
-		if b.Applied != nil {
-			p.Refusals = append(p.Refusals, &bench.StartRefusal{Code: "profile_gone", Entry: b.Title(), Msg: bench.CannotRun(b)})
+		if why := bench.CannotRun(b); why != "" {
+			p.Refusals = append(p.Refusals, &bench.StartRefusal{Code: "profile_gone", Entry: b.Title(), Msg: why})
 		}
 	}
 

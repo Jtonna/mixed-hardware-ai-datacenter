@@ -305,7 +305,11 @@ func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 	if st, m := e.cdo("POST", "/api/bench/groups", `{"id":"g","name":"G","benchmarks":["recipe"],"cooldown_s":0,"comment":"x"}`, nil); st != 201 {
 		t.Fatalf("group: %d %v", st, m)
 	}
+	if st, m := e.cdo("POST", "/api/bench/benchmarks", `{"id":"fill","name":"Fill","profile":"c","phases":[{"type":"load"},{"type":"context_fill","fill_pct":50},{"type":"unload"}]}`, map[string]string{"X-Comment": "x"}); st != 201 {
+		t.Fatalf("a context_fill benchmark: %d %v", st, m)
+	}
 	for path, want := range map[string]string{
+		"/api/bench/benchmarks/fill/run":   "has a context_fill phase",
 		"/api/bench/benchmarks/on-old/run": "On old uses the " + removedText("old-a"),
 		"/api/bench/benchmarks/recipe/run": "is a recipe, which made its own profile from a model file",
 		"/api/bench/groups/g/run":          "is a recipe, which made its own profile from a model file",

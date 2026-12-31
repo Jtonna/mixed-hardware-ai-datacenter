@@ -105,7 +105,7 @@ func (c *schedCore) scriptNodeState(id core.NodeID) (why string, final, gone boo
 		// make an unchanged state look changed
 		return "unplaced: " + c.unplaced[id], false, false
 	case c.passSettling(id):
-		return "settling after a projection pass (its memory figures are read again after the pass's launch ended)", false, false
+		return "settling after a helper job (its memory figures are read again after the job's launch ended)", false, false
 	case !c.eligible(id) || c.noNewLoad(id):
 		return "it takes no new load now", false, false // a rule above does not name
 	}

@@ -81,7 +81,7 @@ func TestScriptNotNow_HelperJobThenSettling(t *testing.T) {
 		t.Fatal("d is not settling after the pass")
 	}
 	h.advance(scriptReplan + time.Second) // the plan is run again while d settles
-	notNowWaits(t, h, w, "settling after a projection pass")
+	notNowWaits(t, h, w, "settling after a helper job")
 	// fleet.nodes() leaves d out, fleet.node("d") says why: the same facts
 	var listed, notNow bool
 	for _, f := range h.c.scriptHostNodes() {

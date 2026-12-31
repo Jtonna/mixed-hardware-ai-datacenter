@@ -871,7 +871,9 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.scriptTimeout(e, "the profile script is running")
 		return
 	}
-	defer func() { // judged against a result: no longer arrivals
+	turn := e.turnAt
+	e.turnAt = timeZero // olderScriptsFirst sets it again while e waits its turn
+	defer func() {      // judged against a result: no longer arrivals
 		for _, w := range e.waiters {
 			w.scriptJudged = true
 		}
@@ -908,9 +910,7 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		}
 	}
 	v := c.scriptVerdict(chk, e.clock)
-	if v.wait != "" {
-		e.turnAt = timeZero
-	} else if c.olderScriptsFirst(e) { // script_queueorder.go
+	if v.wait == "" && c.olderScriptsFirst(e, turn) { // script_queueorder.go
 		const why = "the script of an older request is asked first"
 		c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
 		c.scriptTimeout(e, why)

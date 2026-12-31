@@ -114,3 +114,57 @@ func TestScriptQueue_EachOlderRequestIsAskedOnce(t *testing.T) {
 		t.Fatalf("%d script runs, want 3", got)
 	}
 }
+
+// The order holds for every hold that ends, not just the first: a request
+// that had its chance once and went back to waiting asks the older ones again.
+func TestScriptQueue_OrderHoldsAtTheNextHoldToo(t *testing.T) {
+	for shift := range 6 {
+		t.Run((time.Duration(shift) * time.Second).String(), func(t *testing.T) {
+			h, hold := overtakeFleet(t, askPlace)
+			h.scripted("old-2", askPlace)
+			tick := func(n int) {
+				for range n {
+					h.advance(time.Second)
+					h.viewChanged()
+				}
+			}
+			h.advance(hold - 6*time.Second)
+			old := h.request("old")
+			h.advance(time.Second)
+			old2 := h.request("old-2")
+			h.advance(time.Second)
+			young := h.request("young")
+			tick(12)
+			h.healthy("old")
+			l := h.granted(old)
+
+			// young's next run takes 2 s, so it and old-2 no longer run together
+			h.holdScripts = true
+			for i := 0; i < 10 && len(h.heldScripts) < 2; i++ {
+				h.advance(time.Second)
+			}
+			if len(h.heldScripts) != 2 {
+				t.Fatalf("held runs %d, want old-2's and young's", len(h.heldScripts))
+			}
+			for _, name := range []string{"old-2", "young"} {
+				for _, ef := range h.heldScripts {
+					if ef.profile == name {
+						h.step(h.runScript(ef))
+					}
+				}
+				h.advance(2 * time.Second)
+			}
+			h.holdScripts, h.heldScripts = false, nil
+
+			tick(shift)
+			h.release(l)
+			tick(int(h.c.hold(h.inst("old"))/time.Second) + 12)
+			if got := h.lastGeneric().Profile; got != "old-2" {
+				t.Fatalf("%s starts next, want old-2", got)
+			}
+			h.healthy("old-2")
+			h.granted(old2)
+			h.pending(young)
+		})
+	}
+}

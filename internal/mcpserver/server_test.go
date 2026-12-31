@@ -443,6 +443,23 @@ func TestArgumentValidation(t *testing.T) {
 	}
 }
 
+// An agent that still says where a load goes is served: the argument goes to
+// the route, which ignores it and logs that. The schema does not name it.
+func TestRetiredLoadArguments(t *testing.T) {
+	for name, path := range map[string]string{"load_model": "/api/load", "plan_load": "/api/plan"} {
+		f := &fakeInner{body: `{}`}
+		out := callTool(t, newTest(f), nil, name, `{"model":"m","nodes":["n1"],"scope":7,"ctx":"4096"}`)
+		if out.IsError || len(f.reqs) != 1 || f.reqs[0].Path != path || f.reqs[0].Body != `{"ctx":"4096","model":"m","nodes":["n1"],"scope":7}` {
+			t.Errorf("%s: %+v, requests %+v", name, out, f.reqs)
+		}
+		for _, a := range []string{"parallel", "kv_quant", "flash_attn", "host", "thinking"} {
+			if out := callTool(t, newTest(f), nil, name, `{"model":"m","`+a+`":1}`); !out.IsError {
+				t.Errorf("%s took %s", name, a)
+			}
+		}
+	}
+}
+
 func TestErrorsAndNotMerged(t *testing.T) {
 	f := &fakeInner{status: 404, body: `{"error":{"message":"no such path: /api/config","type":"invalid_request_error","code":404}}`}
 	h := newTest(f)
@@ -622,8 +639,10 @@ func TestProfileToolsNameTheKindsAndLoadsNameNoZones(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"load_model", "plan_load"} {
-		if _, ok := tools[name].Props["nodes"]; ok {
-			t.Errorf("%s takes nodes", name)
+		for _, a := range retiredLoadArgs {
+			if _, ok := tools[name].Props[a]; ok {
+				t.Errorf("%s names %s", name, a)
+			}
 		}
 	}
 }

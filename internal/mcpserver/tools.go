@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,10 @@ type tool struct {
 	Query   []string // arguments sent as query parameters, same name
 	Body    []string // arguments gathered into the JSON object body
 	BodyArg string   // or: the argument whose value is the whole body
+	// Retired are arguments a client may still send: the schema does not name
+	// them, and any value is passed on in the body for the route to ignore
+	// (with its line in the log).
+	Retired []string
 	Pre     func(args map[string]any)
 	// Derive reshapes the parsed JSON answer (status-based tools).
 	Derive func(doc map[string]any, args map[string]any) any
@@ -77,6 +82,10 @@ func (t *tool) schema() map[string]any {
 	return map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}
 }
 
+// retiredLoadArgs are those of a load and a plan: they said where one load
+// goes. The profile decides that.
+var retiredLoadArgs = []string{"nodes", "scope", "ctx"}
+
 func (t *tool) annotations() map[string]any {
 	a := map[string]any{"readOnlyHint": t.ReadOnly, "openWorldHint": false}
 	if !t.ReadOnly {
@@ -91,7 +100,7 @@ func (t *tool) annotations() map[string]any {
 func (t *tool) validate(args map[string]any) error {
 	props := t.schema()["properties"].(map[string]any)
 	for k := range args {
-		if _, ok := props[k]; !ok {
+		if _, ok := props[k]; !ok && !slices.Contains(t.Retired, k) {
 			return fmt.Errorf("unknown argument %q", k)
 		}
 	}
@@ -101,9 +110,11 @@ func (t *tool) validate(args map[string]any) error {
 		}
 	}
 	for k, v := range args {
-		sc := props[k].(P)
+		sc, ok := props[k].(P)
+		if !ok {
+			continue // retired
+		}
 		typ, _ := sc["type"].(string)
-		ok := true
 		switch typ {
 		case "string":
 			_, ok = v.(string)
@@ -193,7 +204,7 @@ func (t *tool) build(args map[string]any) (restReq, error) {
 		}
 	} else if len(t.Body) > 0 {
 		m := map[string]any{}
-		for _, k := range t.Body {
+		for _, k := range slices.Concat(t.Body, t.Retired) {
 			if v, ok := args[k]; ok {
 				m[k] = v
 			}
@@ -257,7 +268,7 @@ func allTools() []*tool {
 		rd("list_model_files", "The model catalog: one entry per model file the cluster has (not per profile), with its name, size, quantization, how many configurations (profiles) use it, whether it is loaded and on which nodes, the memory it was measured to need per node count, load times from the history, the last refusal and benchmark figures (bench.reports: its completed benchmark runs), when the file was added (added_at, its modification time), and each configuration's idle unload in seconds (ttl_s, 0 = never). Its disk block has models_writable: false when the models folder is read-only here (deleting and restoring model files cannot work), true when it can be written, absent when the scheduler cannot tell. Use it to answer \"which models are there\"; list_profiles lists every configuration instead.", nil, nil, "GET", "/api/models"),
 		rd("get_model_file", "One model of the catalog by file name (or command:<profile id> for a command profile), with its configurations, current instances, recent history events and the benchmarks that use it.", P{"file": s("The model file name as list_model_files shows it in key, for example gemma-4-12b-it-Q4_K_M.gguf.")}, []string{"file"}, "GET", "/api/models/{file}"),
 		{Name: "plan_load", Desc: "Dry run: what would happen if this model were requested now (placement, which instances would be evicted, or why it cannot be placed). Changes nothing. Call this before load_model. parallel, kv_quant, flash_attn, host and thinking are refused: the profile decides them.",
-			Props: P{"model": s("Profile id or alias.")}, Required: []string{"model"}, ReadOnly: true, Method: "POST", Path: "/api/plan", Body: []string{"model"}},
+			Props: P{"model": s("Profile id or alias.")}, Required: []string{"model"}, ReadOnly: true, Method: "POST", Path: "/api/plan", Body: []string{"model"}, Retired: retiredLoadArgs},
 		rd("query_history", "Search the persisted event history (loads, refusals, stalls, node loss, recoveries, evictions). Newest first by default.", P{
 			"since": i("Only events at or after this unix time in milliseconds."), "until": i("Only events before this unix time in milliseconds."),
 			"type": s("Comma-separated event types, for example loadFinished,nodeLost."), "severity": en("Minimum severity.", "info", "warn", "error"),
@@ -356,7 +367,7 @@ func allTools() []*tool {
 
 		// ---- write ----
 		{Name: "load_model", Desc: "Start loading a model ahead of time. Returns at once (HTTP 202); a load takes minutes, so poll get_status. Run plan_load first to see whether it fits and what it would evict. The profile decides where it goes and how it runs: parallel, kv_quant, flash_attn, host and thinking are refused.",
-			Props: P{"model": s("Profile id or alias.")}, Required: []string{"model"}, Method: "POST", Path: "/api/load", Body: []string{"model"}},
+			Props: P{"model": s("Profile id or alias.")}, Required: []string{"model"}, Method: "POST", Path: "/api/load", Body: []string{"model"}, Retired: retiredLoadArgs},
 		{Name: "unload_model", Desc: "Stop a loaded model. Without force it only stops an instance with no requests in flight. force=true cuts off running generations: use it only when the owner asked.",
 			Props: P{"model": s("Profile id or alias."), "force": b("Stop even if requests are in flight (they are cut off). Default false.")}, Required: []string{"model"}, Destructive: true, Idempotent: true,
 			Method: "POST", Path: "/api/unload", Body: []string{"model", "force"}},

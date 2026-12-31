@@ -70,9 +70,9 @@ type splitCluster struct {
 // startSplitCluster runs the scheduler with an engine store holding the toy
 // engine's real program, and three fake nodes (ps5-a at 127.0.0.2, ps5-b
 // at .3, ps5-c at .4) that run it.
-func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *splitCluster {
+func startSplitCluster(t *testing.T, profiles string) *splitCluster {
 	t.Helper()
-	return startSplitClusterOf(t, profiles, fit, splitNodes())
+	return startSplitClusterOf(t, profiles, splitNodes())
 }
 
 func splitNodes() []map[string]any {
@@ -81,13 +81,13 @@ func splitNodes() []map[string]any {
 }
 
 // startSplitClusterOf is startSplitCluster with the three nodes given.
-func startSplitClusterOf(t *testing.T, profiles string, fit map[string]string, nodes []map[string]any) *splitCluster {
+func startSplitClusterOf(t *testing.T, profiles string, nodes []map[string]any) *splitCluster {
 	t.Helper()
-	return startProgramCluster(t, buildToyEngine(t), options{profiles: profiles, fit: fit}, nodes)
+	return startProgramCluster(t, buildToyEngine(t), options{profiles: profiles}, nodes)
 }
 
 // startProgramCluster is startSplitClusterOf with the toy engine's program
-// given, and o's profiles, fit, topLevel, args and env.
+// given, and o's profiles, topLevel, args and env.
 func startProgramCluster(t *testing.T, program []byte, o options, nodes []map[string]any) *splitCluster {
 	t.Helper()
 	src := t.TempDir()
@@ -114,7 +114,6 @@ func startProgramCluster(t *testing.T, program []byte, o options, nodes []map[st
 		args:     append([]string{"--programs-dir", programs}, o.args...),
 		env:      env,
 		profiles: o.profiles,
-		fit:      o.fit,
 		topLevel: o.topLevel,
 	})
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
@@ -226,7 +225,7 @@ func (c *splitCluster) endedSince(offset int) []string {
 // running view lists every role with its address, and an unload stops the
 // host before the workers.
 func TestScriptMultiRole_HostGetsTheWorkersAddrs(t *testing.T) {
-	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+splitScript(3000, 3000), nil)
+	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+splitScript(3000, 3000))
 	status, body := c.post("/api/plan", `{"model":"toy-split"}`)
 	if status != 200 || !strings.Contains(body, `"start"`) || strings.Count(body, `"fits":true`) != 3 {
 		t.Fatalf("plan: %d %s", status, body)
@@ -271,7 +270,7 @@ func TestScriptMultiRole_HostGetsTheWorkersAddrs(t *testing.T) {
 // TestScriptMultiRole_WorkerDiesMidServe: a worker that exits while the
 // instance serves ends the whole instance; the next request loads it again.
 func TestScriptMultiRole_WorkerDiesMidServe(t *testing.T) {
-	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+splitScript(3000, 3000), nil)
+	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+splitScript(3000, 3000))
 	if status, body := c.chat("toy-split", false); status != 200 {
 		t.Fatalf("chat: %d %s", status, body)
 	}
@@ -299,7 +298,7 @@ func TestScriptMultiRole_WorkerDiesMidServe(t *testing.T) {
 // TestScriptMultiRole_OneRoleNeverFits: one role that can never fit its
 // node refuses the load; nothing starts on any node and nothing stays held.
 func TestScriptMultiRole_OneRoleNeverFits(t *testing.T) {
-	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+splitScript(3000, 40000), nil)
+	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+splitScript(3000, 40000))
 	status, body := c.chat("toy-split", false)
 	if status != 503 || !strings.Contains(body, "role w2 can never fit") {
 		t.Fatalf("chat: %d %s", status, body)
@@ -322,17 +321,6 @@ func TestScriptMultiRole_OneRoleNeverFits(t *testing.T) {
 	}
 }
 
-// TestScriptMultiRole_EvictionWithLlama: the split instance evicts a llama
-// (fakellama) profile on one of its worker nodes, and the llama profile
-// evicts the whole split instance back.
-func TestScriptMultiRole_EvictionWithLlama(t *testing.T) {
-	checkSplitEviction(t, `  big:
-    model: big.gguf
-    ctx: 4096
-    force_nodes: [ps5-b]
-`, map[string]string{"big.gguf": "context=9000"})
-}
-
 // The same with a one-role script on that worker node.
 func TestScriptMultiRole_EvictionOfAScript(t *testing.T) {
 	checkSplitEviction(t, fmt.Sprintf(`  big:
@@ -342,13 +330,13 @@ func TestScriptMultiRole_EvictionOfAScript(t *testing.T) {
           r = role(fleet.node("ps5-b"), engine("toy"), program = %q, env = {"API_KEY": KEY},
                    args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = 9000))
           return plan([r], api = "chat", ready_timeout_s = 30)
-`, toyProgram()), nil)
+`, toyProgram()))
 }
 
-func checkSplitEviction(t *testing.T, big string, fit map[string]string) {
+func checkSplitEviction(t *testing.T, big string) {
 	c := startSplitCluster(t, big+`  toy-split:
     kind: script
-`+splitScript(9000, 3000), fit)
+`+splitScript(9000, 3000))
 	if status, body := c.chat("big", false); status != 200 {
 		t.Fatalf("big: %d %s", status, body)
 	}
@@ -381,7 +369,7 @@ func TestScriptMultiRole_HelperKeysMaskedInAgentErrors(t *testing.T) {
 	if src == splitScript(3000, 3000) {
 		t.Fatal("script not changed")
 	}
-	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+src, nil)
+	c := startSplitCluster(t, "  toy-split:\n    kind: script\n"+src)
 	status, body := c.chat("toy-split", false)
 	if status != 502 || !strings.Contains(body, "start_failed") {
 		t.Fatalf("chat: %d %s", status, body)

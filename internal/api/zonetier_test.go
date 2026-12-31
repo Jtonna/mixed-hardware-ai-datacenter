@@ -77,7 +77,7 @@ func tierEnvStored(t *testing.T, tiers []config.TierRule, store bool) (*env, *po
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}})
+	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{}})
 	e := newEnv(t, chatOK, func(o *Options) { o.Pool, o.Config, o.Audit = p, svc, cs })
 	var specs []config.TierSpec
 	for _, tr := range tiers {

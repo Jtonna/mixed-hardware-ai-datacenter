@@ -540,10 +540,10 @@ func TestSourceAndActor(t *testing.T) {
 }
 
 func TestStatusSummary(t *testing.T) {
-	full := `{"time":"t","shutting_down":false,"instances":[{"profile":"gemma","state":"starting","model_file":"g.gguf","cmd":"HUGE","in_flight":0,"load_progress":0.4,"load_eta_s":30,
-	 "nodes":[{"id":"aa","addr":"x","budget_mib":9000,"memory":[{"name":"RPC0","total_mib":4000},{"name":"CPU","total_mib":500}]}]}],
+	full := `{"time":"t","shutting_down":false,"instances":[{"profile":"gemma","state":"starting","model_file":"g.gguf","cmd":"HUGE","in_flight":0,
+	 "nodes":[{"id":"aa","addr":"x","budget_mib":9000}]}],
 	 "queue":[{"profile":"big","age":3,"waiters":2,"claimed":false,"wait_reason":"does not fit","created":"c"}],
-	 "quarantines":[],"backoffs":[],"recent_loads":[1,2,3,4,5,6,7],"learned_needs":{"gemma":{}},
+	 "quarantines":[],"backoffs":[],"recent_loads":[1,2,3,4,5,6,7],
 	 "view":{"age":1.5,"connected":true,"stale":false,"nodes":[{"id":"aa","hostname":"ps5-1","online":true,"unplaced":"agent_unreachable","unplaced_message":"cannot reach 192.0.2.2:50060","total_mib":12000,"free_mib":11000,"addr":"192.0.2.2","priority":1}]}}`
 	h := newTest(&fakeInner{body: full})
 	out := callTool(t, h, nil, "get_status", `{}`)
@@ -553,10 +553,10 @@ func TestStatusSummary(t *testing.T) {
 	}
 	in := st["instances"].([]any)[0].(map[string]any)
 	n0 := in["nodes"].([]any)[0].(map[string]any)
-	if in["profile"] != "gemma" || in["load_progress"] != 0.4 || in["cmd"] != nil || n0["hostname"] != "ps5-1" || n0["memory_mib"] != 4500.0 {
+	if in["profile"] != "gemma" || in["cmd"] != nil || n0["hostname"] != "ps5-1" || n0["budget_mib"] != 9000.0 {
 		t.Errorf("instance: %v", in)
 	}
-	if len(st["recent_loads"].([]any)) != 5 || st["learned_needs"] != nil || len(st["queue"].([]any)) != 1 {
+	if len(st["recent_loads"].([]any)) != 5 || len(st["queue"].([]any)) != 1 {
 		t.Errorf("summary: %v", st)
 	}
 	if nd := st["nodes"].([]any)[0].(map[string]any); nd["addr"] != nil || nd["hostname"] != "ps5-1" ||
@@ -568,7 +568,7 @@ func TestStatusSummary(t *testing.T) {
 	}
 	var verbose map[string]any
 	json.Unmarshal([]byte(callTool(t, h, nil, "get_status", `{"verbose":true}`).Content[0].Text), &verbose)
-	if verbose["learned_needs"] == nil {
+	if l, _ := verbose["recent_loads"].([]any); len(l) != 7 {
 		t.Error("verbose must return the full object")
 	}
 	var q map[string]any

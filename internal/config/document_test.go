@@ -7,10 +7,8 @@ import (
 	"time"
 )
 
-func always(string) bool { return true }
-
 func TestEmptyDocumentBuildsDefaults(t *testing.T) {
-	c, err := Build(NewDocument(), Bootstrap{}, Options{FileExists: always})
+	c, err := Build(NewDocument(), Bootstrap{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +78,7 @@ profiles:
   a: {kind: command, cmd: "y --port ${PORT}", needs_mib: 100, ttl: 0, aliases: [al], generated: true}
   c: {kind: command, cmd: "x --port ${PORT}", needs_mib: 10, stall_timeout: 0s}
 `
-	imp, err := ParseYAMLImport([]byte(yml), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	imp, err := ParseYAMLImport([]byte(yml), Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +93,7 @@ profiles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := Build(doc, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	c, err := Build(doc, Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +118,7 @@ profiles:
 func TestBuildReportsExistingValidationMessages(t *testing.T) {
 	doc := NewDocument()
 	doc.Settings["min_hold"], doc.Settings["max_hold"] = "10s", "5s"
-	_, err := Build(doc, Bootstrap{}, Options{FileExists: always})
+	_, err := Build(doc, Bootstrap{}, Options{})
 	if err == nil || !strings.Contains(err.Error(), "defaults: max_hold: must be at least min_hold") {
 		t.Fatalf("%v", err)
 	}

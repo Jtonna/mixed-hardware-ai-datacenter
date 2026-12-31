@@ -5,20 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"strings"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
-
-// released runs the rest of a test as the shipped program does: without the
-// built-in profiles.
-func released(t *testing.T) {
-	t.Helper()
-	was := config.BuiltinForTests(false)
-	t.Cleanup(func() { config.BuiltinForTests(was) })
-}
 
 func scriptSpec() *config.ProfileSpec {
 	return &config.ProfileSpec{Kind: "script", Script: "def plan(req, fleet):\n    return None\n"}
@@ -30,7 +24,6 @@ func scriptSpec() *config.ProfileSpec {
 func oldEnv(t *testing.T, n int) (svc *Service, stored *config.Document) {
 	t.Helper()
 	ctx := context.Background()
-	old, _ := storedEnv(t)
 	doc := config.NewDocument()
 	for i := range n {
 		doc.Profiles[fmt.Sprintf("old-%02d", i)] = llama(fmt.Sprintf("model-%d.gguf", i%7), 4096+i)
@@ -40,17 +33,23 @@ func oldEnv(t *testing.T, n int) (svc *Service, stored *config.Document) {
 	doc.Profiles["old-02"].Kind = "llama"
 	doc.Profiles["s"] = scriptSpec()
 	doc.Profiles["c"] = &config.ProfileSpec{Kind: "command", Cmd: "serve ${PORT}", NeedsMiB: 100}
-	if _, err := old.Import(ctx, ui("x"), doc, true); err != nil {
+	st, err := bench.OpenStore(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	released(t)
-	o := old.o
-	o.Parse.FileExists = func(p string) bool { return !strings.HasSuffix(p, "gone.gguf") }
-	svc = New(ctx, o)
+	t.Cleanup(func() { st.Close() })
+	cs, err := cfgstore.Open(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cs.Commit(ctx, cfgstore.Change{Doc: doc, Origin: ui("x").Origin}); err != nil {
+		t.Fatal(err)
+	}
+	svc = New(ctx, Options{Store: cs})
 	if e := svc.LoadError(); e != "" {
 		t.Fatalf("start: %s", e)
 	}
-	return svc, old.Document()
+	return svc, doc
 }
 
 func specJSON(t *testing.T, d *config.Document, id string) string {
@@ -193,7 +192,7 @@ func TestRollbackAndRestoreOfUnsupportedProfilesWarn(t *testing.T) {
 	if _, err := svc.RemoveProfiles(ctx, ui("x"), []string{"old-01"}); err != nil {
 		t.Fatal(err)
 	}
-	res, err = svc.AddStoredProfiles(ctx, ui("x"), taken, "restored profiles")
+	res, err = svc.AddStoredProfiles(ctx, ui("x"), taken)
 	if err != nil {
 		t.Fatal(err)
 	}

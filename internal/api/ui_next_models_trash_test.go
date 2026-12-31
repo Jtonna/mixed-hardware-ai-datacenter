@@ -1,10 +1,7 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -438,128 +435,6 @@ func withoutFlag(doc any, in string) map[string]any {
 	delete(inner, "models_writable")
 	out[in] = inner
 	return out
-}
-
-// The same screens on a real scheduler with a throwaway models folder
-// (trashEnv): the footer row and the view from the server's own answers, a
-// delete from the panel (the dry run, then the delete) and a restore from
-// the view go through to the server and move the files; then, with the
-// folder read-only, the delete dialog shows the server's read_only refusal
-// as its own state and nothing moves.
-func TestUINextModelsTrashOnARealServer(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
-	st, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"not used any more"}`, trashUI)
-	if st != 200 {
-		t.Fatalf("delete a.gguf: %d %v", st, m)
-	}
-	id := m["trash_id"].(string)
-	short := ""
-	for k, x := range catalogKeys(t, te.env) {
-		if k == "b.gguf" {
-			short, _ = x["short_name"].(string)
-		}
-	}
-	if short == "" {
-		short = "b.gguf"
-	}
-	run := func(cases ...any) {
-		t.Helper()
-		uiExec(t, map[string]any{"shell": "next", "app": true, "base": te.front.URL,
-			"passWrites": []string{`^POST /api/models/delete/b\.gguf `, `^POST /api/models/delete/a\.gguf `, `^POST /api/models/trash/` + id + `/restore `}, "cases": cases})
-	}
-	comment := func(text string) map[string]any {
-		return map[string]any{"type": "div.dlg textarea.dlg-comment", "value": text}
-	}
-	te.trained.Store("a.gguf", 2048) // a2 (8,192) is stored above it: restored all the same, with the warning
-	run(
-		map[string]any{"name": "real: the footer row", "route": "#/models", "status": "fetch",
-			// the test's files are a few bytes: "under 1 MB", never "0.0 GB" (the reviewer, 26 Nov)
-			"expect": []string{"under 1 MB in deleted models", "1 file", "nothing is removed automatically yet", "View"}, "has": []string{"a.tbar[data-act=trash]"},
-			// the list's rows write a tiny file's size the same way as the trash: "under 1 MB", never "0.0 GB"
-			"absent": []string{"0.0 GB"}},
-		map[string]any{"name": "real: the view", "route": "#/models/deleted", "status": "fetch",
-			"expect": []string{"a.gguf", "2 profiles", "Kept until"}, "has": []string{"div.mr.del[data-trash='" + id + "'][data-state=trashed]"}},
-		map[string]any{"name": "real: the panel", "route": "#/models/deleted?item=" + id, "status": "fetch",
-			"page": []string{"by alex", "not used any more", "a1", "a2", "2,048", "8,192", "100 MiB", "200 MiB"}, "pageHas": []string{"aside.side button[data-act=restore]"}},
-		map[string]any{"name": "real: delete b.gguf from its panel", "route": "#/models?model=b.gguf", "status": "fetch",
-			"click":        []any{"aside.side button[data-act=delete]", map[string]any{"type": "div.dlg input[data-confirm]", "value": short}, comment("tidy up"), "div.dlg button[data-go]"},
-			"fetchedQuery": []string{`^POST /api/models/delete/b\.gguf\?dry_run=1 `, `^POST /api/models/delete/b\.gguf \{"comment":"tidy up"\}$`},
-			"expect":       []string{"Deleted b.gguf", "1 profile left the configuration"}},
-		map[string]any{"name": "real: restore a.gguf", "route": "#/models/deleted?item=" + id, "status": "fetch",
-			"click": []any{"aside.side button[data-act=restore]", comment("needed again"), "div.dlg button[data-go]"},
-			"page": []string{"Restored a.gguf", "2 profiles are back", "They come back as they were stored",
-				"1 of the 2 restored profiles of a.gguf have a context above the model's trained 2,048 and run at 2,048", "Test profiles"}},
-	)
-	if !te.has("a.gguf") || te.has("b.gguf") {
-		t.Fatalf("after the UI's delete and restore: a.gguf in the folder %v (want true), b.gguf %v (want false)", te.has("a.gguf"), te.has("b.gguf"))
-	}
-	if ids := te.profileIDs(); len(ids) != 2 || ids[0] != "a1" || ids[1] != "a2" {
-		t.Fatalf("profiles after the UI's delete and restore: %v", ids)
-	}
-
-	// remove b.gguf for good from its panel: the dry run's sentence, the
-	// name typed, a comment; the file is erased from the trash folder and
-	// the list shows it under Removed for good
-	recs, err := te.cs.TrashList(context.Background())
-	if err != nil || len(recs) != 1 || recs[0].File != "b.gguf" {
-		t.Fatalf("the trash before the remove: %v %v", recs, err)
-	}
-	bid := recs[0].ID
-	// the remove answers slowly, as on the Linux gate (a race build and the
-	// fsync of the trash folder, modelfiles/remove_linux.go:82): the page
-	// must wait for the answer before it is judged (the harness waits for
-	// requests to a real server still in flight)
-	te.api.opts.trashStop = func(step string) bool {
-		if step == "remove:after-record" {
-			time.Sleep(400 * time.Millisecond)
-		}
-		return false
-	}
-	uiExec(t, map[string]any{"shell": "next", "app": true, "base": te.front.URL, "passWrites": []string{`^POST /api/models/trash/` + bid + `/remove`}, "cases": []any{
-		map[string]any{"name": "real: remove b.gguf for good", "route": "#/models/deleted?item=" + bid, "status": "fetch",
-			"click":        []any{"aside.side button[data-act=remove]", map[string]any{"type": "div.dlg input[data-confirm]", "value": "b.gguf"}, comment("free the disk"), "div.dlg button[data-go]"},
-			"fetchedQuery": []string{`^POST /api/models/trash/` + bid + `/remove\?dry_run=1 `, `^POST /api/models/trash/` + bid + `/remove \{"comment":"free the disk"\}$`},
-			"expect":       []string{"Removed b.gguf for good: under 1 MB freed", "Removed for good", "removed for good: free the disk", "under 1 MB"}, "absent": []string{"0.0 GB"}},
-	}})
-	if _, err := os.Lstat(filepath.Join(te.dir, ".trash", bid, "b.gguf")); !os.IsNotExist(err) {
-		t.Fatalf("b.gguf is still in its trash folder after the UI's remove: %v", err)
-	}
-	if recs, _ := te.cs.TrashList(context.Background()); len(recs) != 0 {
-		t.Fatalf("the trash after the remove: %v", recs)
-	}
-
-	// read-only: the server says models_writable false, and the dialog says
-	// so at once, sending nothing
-	te.ro = true
-	rev := te.svc.Revision()
-	run(map[string]any{"name": "real: the folder is read-only", "route": "#/models?model=a.gguf", "status": "fetch",
-		"click":      []any{"aside.side button[data-act=delete]"},
-		"page":       []string{"The models folder is read-only on this scheduler: deleting and restoring are not possible here. Nothing can be changed."},
-		"pageHas":    []string{"div.dlg[data-dlg=delete][data-state=read-only] [data-ro-flag]"},
-		"pageNone":   []string{"div.dlg input[data-confirm]", "div.dlg textarea"},
-		"notFetched": []string{"^POST "}, "notOnPage": []string{"Deleted a.gguf"}})
-	// the flag unknown (as on Windows): the dialog as before, and the
-	// server's read_only refusal is its own state
-	te.unknown = true
-	run(map[string]any{"name": "real: read-only, the flag unknown", "route": "#/models?model=a.gguf", "status": "fetch",
-		"click":   []any{"aside.side button[data-act=delete]", map[string]any{"type": "div.dlg input[data-confirm]", "value": shortOf(t, te, "a.gguf")}, comment("tidy"), "div.dlg button[data-go]"},
-		"page":    []string{"The models folder is read-only on this scheduler: nothing was changed", "the models folder is read-only here: nothing was changed (mkdir"},
-		"pageHas": []string{"div.dlg[data-dlg=delete][data-state=read-only]"}, "pageNone": []string{"[data-ro-flag]"}, "notOnPage": []string{"Deleted a.gguf"}})
-	if !te.has("a.gguf") || te.svc.Revision() != rev {
-		t.Fatal("a read-only delete from the UI changed something")
-	}
-}
-
-// shortOf is the catalog's short name of a file (what the delete dialog asks to type)
-func shortOf(t *testing.T, te *trashEnv, file string) string {
-	t.Helper()
-	if x := catalogKeys(t, te.env)[file]; x != nil {
-		if s, _ := x["short_name"].(string); s != "" {
-			return s
-		}
-	}
-	return file
 }
 
 // Sizes in the trash's sentences: GB from 0.1 GB, MB below, "under 1 MB"

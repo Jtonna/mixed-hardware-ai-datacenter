@@ -21,7 +21,7 @@ func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 		t.Fatal("the toy script changed")
 	}
 	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+script,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
 	stream := `{"model":"toy-chat","stream":true,"messages":[{"role":"user","content":"hi"}],"fake_stream_tokens":3}`
 	status, body := c.post("/v1/chat/completions", stream)
 	if status != 200 || !strings.Contains(body, "data: [DONE]") {
@@ -60,7 +60,7 @@ func defaultsCluster(t *testing.T) *scriptCluster {
 		t.Fatal("the toy script changed")
 	}
 	return startScriptCluster(t, "  toy-chat:\n    kind: script\n"+script,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
 }
 
 // engineBody sends body to /v1/chat/completions (as a benchmark's request

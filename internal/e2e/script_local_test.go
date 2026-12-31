@@ -177,10 +177,6 @@ func bigArgv(t *testing.T, c *splitCluster, flag string, n int) []string {
 	return nil
 }
 
-func TestScriptLocal_TwoServerShapedBesideLlama(t *testing.T) {
-	checkTwoServerShaped(t, localBesideBuiltin, "--rpc")
-}
-
 func TestScriptLocal_TwoServerShapedBesideACommand(t *testing.T) {
 	checkTwoServerShaped(t, localBesideCommand, "--big")
 }

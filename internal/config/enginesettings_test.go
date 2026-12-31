@@ -15,7 +15,7 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := Build(doc, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	c, err := Build(doc, Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	if err != nil || len(unknown) != 0 {
 		t.Fatalf("stored parse: unknown %v, %v", unknown, err)
 	}
-	c2, err := Build(stored.Clone(), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	c2, err := Build(stored.Clone(), Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil || !reflect.DeepEqual(c2.EngineSettings, want) {
 		t.Fatalf("after the round trip %#v, %v", c2.EngineSettings, err)
 	}
@@ -55,7 +55,7 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	}
 
 	imp, err := ParseYAMLImport([]byte("engine_settings:\n  llama:\n    cache_ram_mib: 2048\n    host_no_mmap: true\n    local_device: Vulkan0\n    fill_reserve: 0.25\n  images: {}\nprofiles: {}\n"),
-		Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestEngineSettingsValidation(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = Build(doc, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		_, err = Build(doc, Bootstrap{ModelsDir: "/m"}, Options{})
 		return err
 	}
 	if err := build(`{"engine_settings": {"my-engine.v2": {"anything_at_all": "x", "n2": -3, "f": 1e300}}}`); err != nil {
@@ -144,7 +144,7 @@ func TestEngineSettingsValidation(t *testing.T) {
 		}
 	}
 	// the YAML file is checked the same way
-	err := parseErr(baseHeader+"engine_settings:\n  llama:\n    k: [1]\n", nil)
+	err := parseErr(baseHeader + "engine_settings:\n  llama:\n    k: [1]\n")
 	if err == nil || !strings.Contains(err.Error(), "engine_settings: llama: k: must be") {
 		t.Fatalf("YAML list value: %v", err)
 	}

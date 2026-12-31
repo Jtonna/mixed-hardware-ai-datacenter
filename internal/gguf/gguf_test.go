@@ -77,9 +77,6 @@ func TestKeyValueLengthAndSliding(t *testing.T) {
 	if v, _ := m.NEmbdVGqa(0); v != 512 {
 		t.Fatalf("v=%d", v)
 	}
-	if n, err := m.KVElemsPerToken(); err != nil || n != 4*(1024+512) {
-		t.Fatalf("n=%d err=%v", n, err)
-	}
 }
 
 func TestSlidingWindowZeroIsFalse(t *testing.T) {
@@ -107,9 +104,6 @@ func TestPerLayerArrays(t *testing.T) {
 		if err != nil || k != w {
 			t.Fatalf("il=%d k=%d err=%v want %d", il, k, err, w)
 		}
-	}
-	if n, _ := m.KVElemsPerToken(); n != 2*(0+256+512) {
-		t.Fatalf("n=%d", n)
 	}
 	if _, err := m.NEmbdKGqa(3); err == nil {
 		t.Fatal("expected out of range error")
@@ -270,7 +264,6 @@ func FuzzRead(f *testing.F) {
 			m.NEmbdKGqa(il)
 			m.NEmbdVGqa(il)
 		}
-		m.KVElemsPerToken()
 	})
 }
 
@@ -313,8 +306,14 @@ func TestHybridKVOnlyOnAttentionLayers(t *testing.T) {
 		if m.FullAttentionInterval != c.interval {
 			t.Errorf("%s: interval %d, want %d", c.name, m.FullAttentionInterval, c.interval)
 		}
-		if n, err := m.KVElemsPerToken(); err != nil || n != c.layers*2*4*256 {
-			t.Errorf("%s: %d KV elements per token (err %v), want %d layers x 2048", c.name, n, err, c.layers)
+		n := 0
+		for il := range int(m.BlockCount) {
+			if m.HasKV(il) {
+				n++
+			}
+		}
+		if n != c.layers {
+			t.Errorf("%s: %d layers with a cache, want %d", c.name, n, c.layers)
 		}
 	}
 }

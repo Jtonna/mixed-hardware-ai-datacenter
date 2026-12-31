@@ -49,7 +49,7 @@ func TestBenchConfigValidation(t *testing.T) {
 		"unknown benchmark field":  "data_dir: /d\nbench:\n  benchmarks:\n    - {id: a, profile: tiny, colour: red, requests: [{prompt: x, max_tokens: 4}]}\n" + benchProfiles,
 	}
 	for name, y := range bad {
-		if _, err := ParseWithOptions([]byte(y), Options{FileExists: existsAll}); err == nil {
+		if _, err := ParseWithOptions([]byte(y), Options{}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -118,7 +118,7 @@ func TestCommentedBenchExampleParsesWhenUncommented(t *testing.T) {
 		plain = append(plain, strings.TrimPrefix(strings.TrimPrefix(l, "#"), " "))
 	}
 	spliced := "data_dir: /var/lib/llm-scheduler/data\n" + src[:i] + strings.Join(plain, "\n") + src[i+len(strings.Join(block, "\n")):]
-	c, err := ParseWithOptions([]byte(spliced), Options{FileExists: existsAll})
+	c, err := ParseWithOptions([]byte(spliced), Options{})
 	if err != nil {
 		t.Fatalf("the uncommented example does not validate: %v\n%s", err, strings.Join(plain, "\n"))
 	}
@@ -145,7 +145,7 @@ bench:
 		t.Fatalf("%+v", c.Bench.Suites)
 	}
 	y := "data_dir: /d\nbench:\n  suites:\n    - {id: s, status: blocked}\n" + benchProfiles
-	if _, err := ParseWithOptions([]byte(y), Options{FileExists: existsAll}); err == nil {
+	if _, err := ParseWithOptions([]byte(y), Options{}); err == nil {
 		t.Fatal("a blocked suite without a reason was accepted")
 	}
 }

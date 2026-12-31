@@ -69,8 +69,8 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 type options struct {
 	members []fakefleet.Member
 	// profiles is YAML, indented two spaces, placed under "profiles:". Its
-	// ${FAKELLAMA} is the path of the fake model server (a kind: command's
-	// program), and a line "# file: <name>" writes a model file that no
+	// ${FAKELLAMA} (in defaults too) is the path of the fake model server (a
+	// kind: command's program), and a line "# file: <name>" writes a model file that no
 	// profile names.
 	profiles string
 	env      map[string]string // extra environment for the scheduler (and so its children)
@@ -83,11 +83,6 @@ type options struct {
 	// layer 0 MiB) instead of junk bytes: a console host needs a readable
 	// input layer (scheduler/hostinput.go).
 	ggufModels bool
-	// fit writes a fakellama projection sidecar "<model>.fit" per model file
-	// name (say "context=16000"): its llama-fit-params figures for that model
-	// (testutil/fakellama/fitprint.go). needs_mib no longer sizes a llama
-	// profile; the projection does.
-	fit map[string]string
 	// keepConfig starts the scheduler on the configuration already in the
 	// data directory: no import-config (a scheduler of another version
 	// started on a file this one wrote).
@@ -133,11 +128,6 @@ func startCluster(t *testing.T, o options) *cluster {
 			t.Fatal(err)
 		}
 	}
-	for name, spec := range o.fit {
-		if err := os.WriteFile(filepath.Join(models, name+".fit"), []byte(spec), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	fl := fakefleet.New(t)
 	fl.SetMembers(o.members...)
 	fleetURL := fl.URL()
@@ -156,11 +146,7 @@ func startCluster(t *testing.T, o options) *cluster {
 	if !strings.Contains(defaults, "membership:") {
 		defaults = "  membership: fleet\n" + defaults
 	}
-	// Every llama placement is projected by llama-fit-params; fakellama
-	// stands in for it (its default lines hold the model file's size).
-	if !strings.Contains(defaults, "fit_params_bin:") {
-		defaults += "  fit_params_bin: \"" + slash(fake) + "\"\n"
-	}
+	defaults = strings.ReplaceAll(defaults, "${FAKELLAMA}", slash(fake))
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
 fleet: {url: "%s", local_node: host-1, stale_after: 60s}
 models_dir: "%s"
@@ -486,7 +472,5 @@ func (s *sseClient) next(timeout time.Duration) message {
 }
 
 type ps5Member = fakefleet.Member
-
-func ptr[T any](v T) *T { return &v }
 
 var httpClientNoKeepAlive = http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}

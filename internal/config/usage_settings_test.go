@@ -15,7 +15,7 @@ func TestUsageSettingsAreStoredOnlyWhenSet(t *testing.T) {
 		{"usage_request_days: 90\nusage_hourly_days: 396\n", false},
 		{"usage_request_days: 30\n", true},
 	} {
-		imp, err := ParseYAMLImport([]byte(c.yml), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		imp, err := ParseYAMLImport([]byte(c.yml), Bootstrap{ModelsDir: "/m"}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -25,14 +25,14 @@ func TestUsageSettingsAreStoredOnlyWhenSet(t *testing.T) {
 			t.Fatalf("%q: stored settings %v", c.yml, imp.Doc.Settings)
 		}
 	}
-	cfg, err := Build(NewDocument(), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	cfg, err := Build(NewDocument(), Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.UsageRequestDays != DefaultUsageRequestDays || cfg.UsageHourlyDays != DefaultUsageHourlyDays {
 		t.Fatalf("defaults %d %d", cfg.UsageRequestDays, cfg.UsageHourlyDays)
 	}
-	if _, err := Build(&Document{Settings: map[string]any{"usage_hourly_days": 0}}, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always}); err == nil {
+	if _, err := Build(&Document{Settings: map[string]any{"usage_hourly_days": 0}}, Bootstrap{ModelsDir: "/m"}, Options{}); err == nil {
 		t.Fatal("0 days accepted")
 	}
 }
@@ -48,14 +48,14 @@ func TestRequestsLiveTimingsIsOffAndStoredOnlyWhenSet(t *testing.T) {
 		{"requests_live_timings: false\n", false},
 		{"requests_live_timings: true\n", true},
 	} {
-		imp, err := ParseYAMLImport([]byte(c.yml), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		imp, err := ParseYAMLImport([]byte(c.yml), Bootstrap{ModelsDir: "/m"}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, got := imp.Doc.Settings["requests_live_timings"]; got != c.wantStore {
 			t.Fatalf("%q: stored settings %v", c.yml, imp.Doc.Settings)
 		}
-		cfg, err := Build(imp.Doc, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		cfg, err := Build(imp.Doc, Bootstrap{ModelsDir: "/m"}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}

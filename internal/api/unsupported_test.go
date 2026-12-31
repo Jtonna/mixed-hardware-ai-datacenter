@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"net/http"
 	"regexp"
 	"slices"
@@ -33,15 +35,32 @@ func removedEnv(t *testing.T) *env {
 	}
 	must("PUT", "/api/config/fleet", `{"url":"http://127.0.0.1:1","local_node":"host-1"}`, 200)
 	must("PUT", "/api/config/tiers", `[{"match":{"local":true},"priority":1,"headroom_mib":256}]`, 200)
-	must("POST", "/api/config/profiles", `{"id":"old-a","model":"a.gguf","ctx":4096,"needs_mib":1000,"aliases":["old-name"],"description":"an old one"}`, 201)
-	must("POST", "/api/config/profiles", `{"id":"old-b","kind":"llama","model":"b.gguf","ctx":4096,"needs_mib":1000}`, 201)
+	must("POST", "/api/config/profiles", cmdProfile("old-a", 1000), 201)
 	must("POST", "/api/config/profiles", `{"id":"s","kind":"script","script":"`+answerScript+`"}`, 201)
 	must("POST", "/api/config/profiles", `{"id":"c","kind":"command","cmd":"serve ${PORT}","needs_mib":100}`, 201)
 	must("POST", "/api/bench/benchmarks", `{"id":"on-old","name":"On old","profile":"old-a","requests":[{"prompt":"hi","max_tokens":4}]}`, 201)
 	must("POST", "/api/bench/benchmarks", `{"id":"recipe","name":"Recipe","inputs":{"ctx":4096,"model":"a.gguf"},"phases":[{"type":"load"},{"type":"unload"}]}`, 201)
-	was := config.BuiltinForTests(false)
-	t.Cleanup(func() { config.BuiltinForTests(was) })
-	must("PATCH", "/api/config/settings", `{"ttl":"20m"}`, 200) // any write: the configuration is built again
+	// the older version's profiles: written into the store as it left them,
+	// and taken into the running configuration as a stored revision
+	cs := e.api.opts.Audit.(*cfgstore.Store)
+	rev, err := cs.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, raw := range map[string]string{
+		"old-a": `{"model":"a.gguf","ctx":4096,"needs_mib":1000,"aliases":["old-name"],"description":"an old one"}`,
+		"old-b": `{"kind":"llama","model":"b.gguf","ctx":4096,"needs_mib":1000}`} {
+		p := &config.ProfileSpec{}
+		if err := json.Unmarshal([]byte(raw), p); err != nil {
+			t.Fatal(err)
+		}
+		rev.Doc.Profiles[id] = p
+	}
+	n, _, err := cs.Commit(context.Background(), cfgstore.Change{Doc: rev.Doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must("POST", fmt.Sprintf("/api/config/revisions/%d/rollback", n), "", 200)
 	if n := len(e.sched.Config().Unsupported); n != 2 {
 		t.Fatalf("%d unsupported profiles", n)
 	}

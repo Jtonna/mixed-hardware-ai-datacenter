@@ -42,8 +42,6 @@ func (te *trashEnv) inTrash(id, file string) bool { return te.has(filepath.Join(
 // trash, and is audited (section models, action remove) and in the history.
 func TestModelRemove_ForGood(t *testing.T) { checkModelRemove_ForGood(t, trashFiles) }
 
-func TestModelRemove_ForGood_ModelProfiles(t *testing.T) { checkModelRemove_ForGood(t, trashProfiles) }
-
 func checkModelRemove_ForGood(t *testing.T, start func(*testing.T) *trashEnv) {
 	te := start(t)
 	id := te.trashed("a.gguf")
@@ -130,8 +128,6 @@ func checkModelRemove_ForGood(t *testing.T, start func(*testing.T) *trashEnv) {
 // file of another size than the one deleted, a file that is a directory.
 func TestModelRemove_Refused(t *testing.T) { checkModelRemove_Refused(t, trashFiles) }
 
-func TestModelRemove_Refused_ModelProfiles(t *testing.T) { checkModelRemove_Refused(t, trashProfiles) }
-
 func checkModelRemove_Refused(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
 	te := start(t)
@@ -192,10 +188,6 @@ func checkModelRemove_Refused(t *testing.T, start func(*testing.T) *trashEnv) {
 // stays); the dry run says read_only.
 func TestModelRemove_ReadOnly(t *testing.T) { checkModelRemove_ReadOnly(t, trashFiles) }
 
-func TestModelRemove_ReadOnly_ModelProfiles(t *testing.T) {
-	checkModelRemove_ReadOnly(t, trashProfiles)
-}
-
 func checkModelRemove_ReadOnly(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
 	te := start(t)
@@ -223,10 +215,6 @@ func checkModelRemove_ReadOnly(t *testing.T, start func(*testing.T) *trashEnv) {
 // A kill at each step of a removal; the next start settles it from whether
 // the file is still there, and never erases a file itself.
 func TestModelRemove_KillAndRepair(t *testing.T) { checkModelRemove_KillAndRepair(t, trashFiles) }
-
-func TestModelRemove_KillAndRepair_ModelProfiles(t *testing.T) {
-	checkModelRemove_KillAndRepair(t, trashProfiles)
-}
 
 func checkModelRemove_KillAndRepair(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
@@ -433,8 +421,6 @@ func checkModelRemove_KillAndRepair(t *testing.T, start func(*testing.T) *trashE
 // folder, and that is logged once, not each pass.
 func TestTrashClearing(t *testing.T) { checkTrashClearing(t, trashFiles) }
 
-func TestTrashClearing_ModelProfiles(t *testing.T) { checkTrashClearing(t, trashProfiles) }
-
 func checkTrashClearing(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
 	te := start(t)
@@ -540,10 +526,6 @@ func TestTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t *testing.T) {
 	checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t, trashFiles)
 }
 
-func TestTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue_ModelProfiles(t *testing.T) {
-	checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t, trashProfiles)
-}
-
 func checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
 	te := start(t)
@@ -567,10 +549,6 @@ func checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t *testing.T, start f
 // purge_on false, and nothing is cleared, even when the date has passed.
 func TestTrashList_ClearingDateShownWhilePurgeOff(t *testing.T) {
 	checkTrashList_ClearingDateShownWhilePurgeOff(t, trashFiles)
-}
-
-func TestTrashList_ClearingDateShownWhilePurgeOff_ModelProfiles(t *testing.T) {
-	checkTrashList_ClearingDateShownWhilePurgeOff(t, trashProfiles)
 }
 
 func checkTrashList_ClearingDateShownWhilePurgeOff(t *testing.T, start func(*testing.T) *trashEnv) {
@@ -600,10 +578,6 @@ func checkTrashList_ClearingDateShownWhilePurgeOff(t *testing.T, start func(*tes
 // removal a kill cut after the unlink.
 func TestModelRemove_EveryPathMarksAudited(t *testing.T) {
 	checkModelRemove_EveryPathMarksAudited(t, trashFiles)
-}
-
-func TestModelRemove_EveryPathMarksAudited_ModelProfiles(t *testing.T) {
-	checkModelRemove_EveryPathMarksAudited(t, trashProfiles)
 }
 
 func checkModelRemove_EveryPathMarksAudited(t *testing.T, start func(*testing.T) *trashEnv) {
@@ -656,10 +630,6 @@ func checkModelRemove_EveryPathMarksAudited(t *testing.T, start func(*testing.T)
 // written are killed: the owner removal, and the start writing it.
 func TestModelRemove_KillBetweenAuditAndMark(t *testing.T) {
 	checkModelRemove_KillBetweenAuditAndMark(t, trashFiles)
-}
-
-func TestModelRemove_KillBetweenAuditAndMark_ModelProfiles(t *testing.T) {
-	checkModelRemove_KillBetweenAuditAndMark(t, trashProfiles)
 }
 
 func checkModelRemove_KillBetweenAuditAndMark(t *testing.T, start func(*testing.T) *trashEnv) {

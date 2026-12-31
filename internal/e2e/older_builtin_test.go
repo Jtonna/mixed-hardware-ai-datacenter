@@ -45,7 +45,8 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	o := options{topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n", profiles: `  kept:
+	// the older scheduler sizes these profiles with a tool of its engine
+	o := options{defaults: "  fit_params_bin: \"${FAKELLAMA}\"\n", topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n", profiles: `  kept:
     model: kept.gguf
     ctx: 2048
     parallel: 2

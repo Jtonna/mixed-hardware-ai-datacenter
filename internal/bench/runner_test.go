@@ -171,7 +171,7 @@ func TestRunMeasuresTheColdLoadAndExcludesWarmup(t *testing.T) {
 	}
 	// load numbers come from the scheduler: history by session id
 	if st.Load == nil || st.Load.LoadS != 66.1 || st.Load.Bytes != 6700000000 || st.Load.AvgMBs != 101.4 || st.Load.Source != "history" ||
-		st.Load.MemoryMiB != 7900 || len(st.Load.Nodes) != 1 || st.Load.Nodes[0].Node != "ps5-a" || *st.Load.Nodes[0].Bytes != 6700000000 {
+		len(st.Load.Nodes) != 1 || st.Load.Nodes[0].Node != "ps5-a" || *st.Load.Nodes[0].Bytes != 6700000000 {
 		t.Fatalf("load %+v", st.Load)
 	}
 	if st.LogFile != "/var/log/llm-children/gemma.log" {

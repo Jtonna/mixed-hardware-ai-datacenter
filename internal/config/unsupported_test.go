@@ -11,8 +11,6 @@ import (
 // built-in profiles.
 func released(t *testing.T) {
 	t.Helper()
-	was := BuiltinForTests(false)
-	t.Cleanup(func() { BuiltinForTests(was) })
 }
 
 const helloScript = "def plan(req, fleet):\n    return None\n"
@@ -36,7 +34,7 @@ func TestUnsupportedProfilesGoInTheirOwnTable(t *testing.T) {
 	doc.Profiles["old"] = &ProfileSpec{Model: "../gone.gguf", Ctx: &ctx, Aliases: []string{"old-name"}}
 	doc.Profiles["old-named"] = &ProfileSpec{Kind: "llama", Model: "gone.gguf"}
 	doc.Profiles["s"] = &ProfileSpec{Kind: "script", Script: helloScript, Aliases: []string{"s-name"}}
-	keep := Options{FileExists: func(string) bool { return false }, KeepUnsupported: KeepAllUnsupported}
+	keep := Options{KeepUnsupported: KeepAllUnsupported}
 
 	c, err := Build(doc, Bootstrap{}, keep)
 	if err != nil {

@@ -172,8 +172,7 @@ profiles:`+rolesProfiles), config.Options{})
 	l := &rolesLauncher{port: up.Listener.Addr().(*net.TCPAddr).Port, served: make(chan *fakeChild, 8)}
 	hist := openStore(t)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sched, err := scheduler.New(cfg, scheduler.Options{View: view, Prober: noProber{}, Launcher: &fakeLauncher{port: l.port}, Workers: l, WorkerProber: probe,
-		Needs: scheduler.NeedFunc(testNeed), History: hist, Logger: quiet, Scripts: scheduler.ScriptDeps{Engines: d}})
+	sched, err := scheduler.New(cfg, scheduler.Options{View: view, Launcher: &fakeLauncher{port: l.port}, Workers: l, WorkerProber: probe, History: hist, Logger: quiet, Scripts: scheduler.ScriptDeps{Engines: d}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +202,18 @@ func loadReady(t *testing.T, e *env, profile string) {
 		rs, _ := jsonOf(t, body(t, e.get("/running")))["running"].([]any)
 		return len(rs) == 1 && rs[0].(map[string]any)["model"] == profile && rs[0].(map[string]any)["state"] == "ready"
 	})
+}
+
+func statusNode(t *testing.T, e *env, id string) map[string]any {
+	t.Helper()
+	st := jsonOf(t, body(t, e.get("/api/status")))
+	for _, n := range st["view"].(map[string]any)["nodes"].([]any) {
+		if n := n.(map[string]any); n["id"] == id {
+			return n
+		}
+	}
+	t.Fatalf("node %s not in status", id)
+	return nil
 }
 
 func nodeHealth(t *testing.T, e *env, id string) map[string]any {

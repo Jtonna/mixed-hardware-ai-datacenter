@@ -10,28 +10,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
-// The output layer is every output* tensor; a model without output.weight
-// (tied embeddings) has a copy of token_embd.weight on the output device.
-func TestOutputBytes(t *testing.T) {
-	ts := []gguf.Tensor{
-		{Name: "token_embd.weight", Bytes: 1000},
-		{Name: "per_layer_token_embd.weight", Bytes: 9000},
-		{Name: "blk.0.attn_output.weight", Bytes: 64},
-		{Name: "output_norm.weight", Bytes: 8},
-		{Name: "output.weight", Bytes: 420},
-	}
-	if n := gguf.OutputBytes(ts); n != 428 {
-		t.Fatalf("output layer %d, want 428", n)
-	}
-	tied := slices.DeleteFunc(slices.Clone(ts), func(x gguf.Tensor) bool { return x.Name == "output.weight" })
-	if n := gguf.OutputBytes(tied); n != 1008 {
-		t.Fatalf("tied output layer %d, want 1008", n)
-	}
-	if n := gguf.OutputBytes(nil); n != 0 {
-		t.Fatalf("empty %d", n)
-	}
-}
-
 // The tensor list is read from the infos, sizes from the data offsets;
 // the input layer is what is neither in a block nor the output layer.
 func TestReadTensorsAndHostInput(t *testing.T) {
@@ -174,9 +152,8 @@ func TestShardPaths(t *testing.T) {
 	}
 }
 
-// The tensor dimensions are read; the vocabulary is output.weight's ne[1],
-// else token_embd.weight's (tied embeddings).
-func TestReadTensorsDimsAndOutputVocab(t *testing.T) {
+// The tensor dimensions are read.
+func TestReadTensorsDims(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "m.gguf")
 	spec := ggufgen.Spec{Tensors: []ggufgen.Tensor{
 		{Name: "token_embd.weight", Bytes: 1000, Dims: []uint64{64, 1000}},
@@ -190,19 +167,9 @@ func TestReadTensorsDimsAndOutputVocab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := gguf.OutputVocab(ts); v != 900 {
-		t.Fatalf("vocab %d", v)
-	}
 	for _, x := range ts {
 		if x.Name == "blk.0.attn_q.weight" && (len(x.Dims) != 1 || x.Dims[0] != 64 || x.Bytes < 64) {
 			t.Fatalf("%+v", x)
 		}
-	}
-	tied := slices.DeleteFunc(ts, func(x gguf.Tensor) bool { return x.Name == "output.weight" })
-	if v := gguf.OutputVocab(tied); v != 1000 {
-		t.Fatalf("tied vocab %d", v)
-	}
-	if v := gguf.OutputVocab([]gguf.Tensor{{Name: "output.weight", Bytes: 1}}); v != 0 {
-		t.Fatalf("no dims: %d", v)
 	}
 }

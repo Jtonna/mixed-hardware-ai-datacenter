@@ -9,9 +9,8 @@ import (
 )
 
 func TestExampleConfigParses(t *testing.T) {
-	defer BuiltinForTests(BuiltinForTests(false)) // as the shipped program reads it
 	c, err := LoadWithOptions(filepath.Join("..", "..", "configs", "example.yaml"),
-		Options{FileExists: existsAll})
+		Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +49,7 @@ func TestExampleConfigParses(t *testing.T) {
 // paths added: the two must stay in sync.
 func TestDeployConfigMatchesExample(t *testing.T) {
 	load := func(rel string) *Config {
-		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{FileExists: existsAll})
+		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{})
 		if err != nil {
 			t.Fatalf("%s: %v", rel, err)
 		}

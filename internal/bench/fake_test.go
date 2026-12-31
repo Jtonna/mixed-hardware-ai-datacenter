@@ -88,8 +88,7 @@ type fakeAPI struct {
 	// loading says whether an instance is starting, chats counts the chat
 	// requests sent so far.
 	mem      func(id string, loading bool, chats int) *int64
-	loadMode string       // instances' load_mode
-	reload   []NodeReload // the plan's reload_from_cache
+	loadMode string // instances' load_mode
 	// The file cache eviction (POST /api/cache/evict): planNodes are the
 	// nodes the plan names (default n1); evictNode scripts a node's answers
 	// in turn (the last one repeats; default: dropped to 0); evictLocal is
@@ -169,7 +168,7 @@ func (f *fakeAPI) Plan(ctx context.Context, model string) (*PlanInfo, error) {
 	if nodes == nil {
 		nodes = []string{"n1"}
 	}
-	return &PlanInfo{Action: "start", Nodes: append([]string(nil), nodes...), LoadMode: f.loadMode, Reload: append([]NodeReload(nil), f.reload...),
+	return &PlanInfo{Action: "start", Nodes: append([]string(nil), nodes...),
 		Raw: json.RawMessage(`{"model":"` + model + `","action":"start"}`)}, nil
 }
 
@@ -210,7 +209,7 @@ func (f *fakeAPI) beginLoad(model string, p *fakeProf) {
 			return
 		}
 		in.state = "ready"
-		f.recent = append([]RecentLoad{{SessionID: sid, Model: model, Outcome: "ready", FinishedAt: time.Now().UnixMilli(), LoadS: p.loadS, Workers: []string{"192.0.2.2:50052"}}}, f.recent...)
+		f.recent = append([]RecentLoad{{SessionID: sid, Model: model, Outcome: "ready", FinishedAt: time.Now().UnixMilli(), LoadS: p.loadS}}, f.recent...)
 		var nodes []NodeLoad
 		for _, nn := range p.nodes {
 			b, mem := int64(6700000000), 7900.0
@@ -343,25 +342,15 @@ func (f *fakeAPI) Status(ctx context.Context) (*StatusInfo, error) {
 	for name, in := range f.insts {
 		p := f.profs[name]
 		ii := InstanceInfo{Profile: name, State: in.state, InFlight: in.inflight + f.stuck[name], LogFile: "/var/log/llm-children/" + name + ".log",
-			Cmd: "/opt/llama/llama-server-rpc --model x --rpc 192.0.2.2:50052", DeviceTotalMiB: 7900, LoadMode: f.loadMode}
+			Cmd: "/opt/engine/serve --model x", LoadMode: f.loadMode}
 		if p != nil {
 			ii.ModelFile = p.modelFile
 			for k := range p.nodes {
-				ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: fmt.Sprintf("n%d", k+1), MemoryMiB: 7900})
+				ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: fmt.Sprintf("n%d", k+1)})
 			}
 		}
 		if in.state == "starting" {
-			prog := 0.5
-			if in.delay > 0 {
-				prog = float64(time.Since(in.started)) / float64(in.delay)
-			}
-			if prog > 0.99 {
-				prog = 0.99
-			}
-			tot := int64(1000)
-			sent := int64(prog * 1000)
-			ii.Load = &LoadInfo{SessionID: "ld-live", BytesSent: &sent, BytesTotal: &tot, Progress: &prog,
-				Raw: json.RawMessage(fmt.Sprintf(`{"session_id":"ld-live","progress":%.4f,"bytes_total":1000,"bytes_sent":%d,"workers":[{"addr":"192.0.2.2:50052","bytes_total":1000,"bytes_sent":%d,"state":"receiving"}]}`, prog, sent, sent))}
+			ii.Load = &LoadInfo{SessionID: "ld-live", Raw: json.RawMessage(`{"session_id":"ld-live"}`)}
 		}
 		st.Instances = append(st.Instances, ii)
 	}

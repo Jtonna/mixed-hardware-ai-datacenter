@@ -12,8 +12,6 @@ import (
 // "read-only" before an owner tries. Absent when it cannot be told.
 func TestModelsWritableFlag(t *testing.T) { checkModelsWritableFlag(t, trashFiles) }
 
-func TestModelsWritableFlag_ModelProfiles(t *testing.T) { checkModelsWritableFlag(t, trashProfiles) }
-
 func checkModelsWritableFlag(t *testing.T, start func(*testing.T) *trashEnv) {
 	te := start(t)
 	read := func() (disk, trash map[string]any) {
@@ -48,10 +46,6 @@ func checkModelsWritableFlag(t *testing.T, start func(*testing.T) *trashEnv) {
 // what it answers on this machine (on Windows: absent), and it writes nothing.
 func TestModelsWritableFlagOnThisMachine(t *testing.T) {
 	checkModelsWritableFlagOnThisMachine(t, trashFiles)
-}
-
-func TestModelsWritableFlagOnThisMachine_ModelProfiles(t *testing.T) {
-	checkModelsWritableFlagOnThisMachine(t, trashProfiles)
 }
 
 func checkModelsWritableFlagOnThisMachine(t *testing.T, start func(*testing.T) *trashEnv) {

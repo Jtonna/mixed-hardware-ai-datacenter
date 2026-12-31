@@ -47,7 +47,7 @@ func TestReserveSettingsValidation(t *testing.T) {
 	for _, b := range bad {
 		doc := NewDocument()
 		doc.Settings[b.key] = b.v
-		_, err := Build(doc, Bootstrap{}, Options{FileExists: existsAll})
+		_, err := Build(doc, Bootstrap{}, Options{})
 		if err == nil || !strings.Contains(err.Error(), b.key) || !strings.Contains(err.Error(), b.want) {
 			t.Errorf("%s = %v: err %v, want %q", b.key, b.v, err, b.want)
 		}
@@ -57,7 +57,7 @@ func TestReserveSettingsValidation(t *testing.T) {
 		"margin_measured_mib": 300.0, "margin_estimated_percent": 50.0, "margin_estimated_min_mib": 256.0, "free_average_window": "10s"} {
 		doc.Settings[k] = v
 	}
-	c, err := Build(doc, Bootstrap{}, Options{FileExists: existsAll})
+	c, err := Build(doc, Bootstrap{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestReserveSettingsValidation(t *testing.T) {
 	}
 	// The YAML import reads them too.
 	y := baseHeader + "defaults: {fill_reserve_kib_per_token: 8, margin_measured_mib: 300, free_average_window: 20s}\nprofiles: {}\n"
-	yc, err := ParseWithOptions([]byte(y), Options{FileExists: existsAll})
+	yc, err := ParseWithOptions([]byte(y), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

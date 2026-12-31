@@ -130,7 +130,7 @@ func newLiveEnv(t *testing.T, minGap time.Duration) *liveEnv {
 func newLiveEnvWith(t *testing.T, minGap time.Duration, more func(*Options)) *liveEnv {
 	t.Helper()
 	parse := func(y string) *config.Config {
-		cfg, err := config.ParseWithOptions([]byte(y), config.Options{FileExists: func(string) bool { return true }})
+		cfg, err := config.ParseWithOptions([]byte(y), config.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,11 +153,9 @@ func newLiveEnvWith(t *testing.T, minGap time.Duration, more func(*Options)) *li
 	clock := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 	e := &env{t: t, cfg: cfg, upstream: up, logs: &syncBuf{}, clock: clock, launcher: &fakeLauncher{port: port}}
 	so := scheduler.Options{
-		View: view, Prober: noProber{}, Launcher: e.launcher,
-		Needs:  scheduler.NeedFunc(testNeed),
+		View: view, Launcher: e.launcher,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	withTestProjector(&so, cfg) // every load is projected first
 	sched, err := scheduler.New(cfg, so)
 	if err != nil {
 		t.Fatal(err)

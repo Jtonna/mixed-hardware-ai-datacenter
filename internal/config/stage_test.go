@@ -47,7 +47,7 @@ func TestProfileStageValidation(t *testing.T) {
 		{l("p", "    aliases: [\"p@old\"]\n"), "@"},
 	}
 	for _, c := range cases {
-		err := parseErr(prof(c.yaml), nil)
+		err := parseErr(prof(c.yaml))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v, want an error naming %s", c.yaml, err, c.want)
 		}

@@ -206,13 +206,9 @@ func TestHarness(t *testing.T) {
 		t.Fatalf("frozen run not at the kimi load: %v", p)
 	}
 	d := cur["detail"].(map[string]any)
-	var load struct {
-		Progress float64
-		Workers  []struct{ State string }
-	}
 	raw, _ := json.Marshal(d["load"])
-	json.Unmarshal(raw, &load)
-	if load.Progress != 0.4 || len(load.Workers) != 3 || load.Workers[0].State != "done" || load.Workers[1].State != "receiving" || load.Workers[2].State != "waiting" {
+	var load map[string]any
+	if json.Unmarshal(raw, &load); load == nil || load["session_id"] == "" || load["elapsed_s"] == nil {
 		t.Fatalf("frozen load: %s", raw)
 	}
 	// MCP answers on the real root

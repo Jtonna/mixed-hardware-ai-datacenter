@@ -7,11 +7,9 @@ import (
 	"time"
 )
 
-func existsAll(string) bool { return true }
-
 func mustParse(t *testing.T, yaml string) *Config {
 	t.Helper()
-	c, err := ParseWithOptions([]byte(yaml), Options{FileExists: existsAll})
+	c, err := ParseWithOptions([]byte(yaml), Options{})
 	if err != nil {
 		t.Fatalf("ParseWithOptions: %v", err)
 	}
@@ -89,52 +87,6 @@ node_overrides:
 	}
 	if c.NodeOverrides["laptop"].RPC != "192.0.2.3:50052" {
 		t.Errorf("overrides: %+v", c.NodeOverrides)
-	}
-}
-
-func TestParseProfileFields(t *testing.T) {
-	c := mustParse(t, `
-profiles:
-  a:
-    model: a.gguf
-    ctx: 4096
-  "b:64k":
-    model: b.gguf
-    ctx: 65536
-    parallel: 2
-    kv_quant: q8_0
-    flash_attn: true
-    needs_mib: 7800
-    allow_tiers: [1, 2]
-    extra_args: ["--no-warmup"]
-    aliases: [old-b]
-    ttl: 0
-    stall_timeout: 0
-    load_timeout: 30m
-  cmdp:
-    kind: command
-    cmd: run --port ${PORT}
-    check_endpoint: /health
-    needs_mib: 100
-`)
-	a := c.Profiles["a"]
-	if a == nil || a.Name != "a" || a.Kind != "llama" || a.Parallel != 1 || a.KVQuant != "f16" || a.Ctx != 4096 {
-		t.Fatalf("a = %+v", a)
-	}
-	if a.TTL != nil || a.StallTimeout != nil || a.LoadTimeout != 0 {
-		t.Errorf("unset durations must stay unset: %+v", a)
-	}
-	b := c.Profiles["b:64k"]
-	if b.Parallel != 2 || b.KVQuant != "q8_0" || !b.FlashAttn || b.NeedsMiB != 7800 ||
-		len(b.AllowTiers) != 2 || b.ExtraArgs[0] != "--no-warmup" || b.Aliases[0] != "old-b" {
-		t.Errorf("b = %+v", b)
-	}
-	if b.TTL == nil || *b.TTL != 0 || b.StallTimeout == nil || *b.StallTimeout != 0 || b.LoadTimeout != 30*time.Minute {
-		t.Errorf("b durations = %+v", b)
-	}
-	p := c.Profiles["cmdp"]
-	if p.Kind != "command" || p.Cmd != "run --port ${PORT}" || p.CheckEndpoint != "/health" || p.NeedsMiB != 100 {
-		t.Errorf("cmdp = %+v", p)
 	}
 }
 

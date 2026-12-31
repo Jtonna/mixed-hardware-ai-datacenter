@@ -82,73 +82,8 @@ func msgs(m map[string]any) string { return engToJSON(m["messages"]) }
 
 func checkedPlan(m map[string]any) map[string]any { p, _ := m["plan"].(map[string]any); return p }
 
-func scriptErrOf(m map[string]any) map[string]any {
-	s, _ := checkedPlan(m)["script"].(map[string]any)
-	e, _ := s["error"].(map[string]any)
-	return e
-}
-
 func toySpec(src string, options map[string]any) map[string]any {
 	return map[string]any{"kind": "script", "stage": "test", "script": src, "options": options}
-}
-
-// The answers of a check: a plan, a script error with its place, what a
-// write would refuse.
-func TestCheckProfile_Answers(t *testing.T) {
-	se := newScriptDelEnv(t)
-	se.withTools()
-	se.file("w.gguf", "GGUF-weights")
-	opts := map[string]any{"weights": "w.gguf"}
-	good := toyScriptFor(`engine("toy")`)
-	before := se.stored()
-
-	m := se.check("new", toySpec(good, opts))
-	if p := checkedPlan(m); msgs(m) != "[]" || p["action"] != "start" || p["model"] != "new" || !strings.Contains(engToJSON(p["script"]), `"n1"`) || m["revision"] != float64(se.svc.Revision()) {
-		t.Fatalf("a good script: %v", m)
-	}
-	// the pin of the unsaved profile counts, not the active build
-	pinned := toySpec(good, opts)
-	pinned["engines"] = map[string]any{"toy": "b1"}
-	if m := se.check("new", pinned); !strings.Contains(engToJSON(checkedPlan(m)["script"]), `"b1"`) {
-		t.Fatalf("a pin: %v", m)
-	}
-	pinned["engines"] = map[string]any{"toy": "gone"}
-	if m := se.check("new", pinned); checkedPlan(m)["action"] != "reject" || !strings.Contains(engToJSON(scriptErrOf(m)), "gone") {
-		t.Fatalf("a missing build: %v", m)
-	}
-	// what the script itself refuses, with its line
-	if m := se.check("new", toySpec("def plan(req, fleet):\n    x = 1\n    fail(\"no room today\")\n", nil)); msgs(m) != "[]" ||
-		scriptErrOf(m)["message"] != "no room today" && !strings.Contains(engToJSON(scriptErrOf(m)), "no room today") || !strings.HasPrefix(fmt.Sprint(scriptErrOf(m)["pos"]), "profile.star:3:") {
-		t.Fatalf("fail(): %v", m)
-	}
-	// a text that does not parse is refused by a write, and has its place too
-	if m := se.check("new", toySpec("def plan(req, fleet):\n    return (\n", nil)); !strings.Contains(msgs(m), "script:") || scriptErrOf(m)["kind"] != "syntax" ||
-		!strings.HasPrefix(fmt.Sprint(scriptErrOf(m)["pos"]), "profile.star:") {
-		t.Fatalf("a syntax error: %v", m)
-	}
-	// refused fields: messages, no plan
-	bad := toySpec(good, opts)
-	bad["ctx"] = 4096
-	if m := se.check("new", bad); !strings.Contains(msgs(m), "ctx") || m["plan"] != nil {
-		t.Fatalf("a refused field: %v", m)
-	}
-	bad = toySpec(good, opts)
-	bad["nosuch"] = 1
-	if m := se.check("new", bad); !strings.Contains(msgs(m), "nosuch") || m["plan"] != nil {
-		t.Fatalf("an unknown field: %v", m)
-	}
-	// another kind: what a write would say, no plan
-	if m := se.check("new", map[string]any{"model": "w.gguf", "ctx": 2048, "needs_mib": 100}); msgs(m) != "[]" || m["plan"] != nil {
-		t.Fatalf("a built-in kind: %v", m)
-	}
-	for _, body := range []string{``, `[]`, `{"id":"x"}`, `{"profile":{"kind":"script"}}`, `{"id":"x","profile":[]}`, `{"id":"x","profile":{},"force":true}`} {
-		if st, m := se.cdo("POST", "/api/config/check-profile", body, nil); st != 400 {
-			t.Fatalf("body %q: %d %v", body, st, m)
-		}
-	}
-	if after := se.stored(); after != before {
-		t.Fatalf("the checks stored something:\nbefore %s\nafter  %s", before, after)
-	}
 }
 
 // A script that needs an engine's tool or helpers gets neither: the check

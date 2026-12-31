@@ -45,7 +45,7 @@ func TestScriptProfileRejects(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := parseErr(tc.yaml, nil)
+			err := parseErr(tc.yaml)
 			if err == nil || !strings.Contains(err.Error(), `profile "s"`) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error about profile s naming %q, got %v", tc.want, err)
 			}
@@ -75,7 +75,7 @@ func TestUnreadEngineFieldsPerKind(t *testing.T) {
 		{"command options", prof("  c:\n    kind: command\n    cmd: run --port {port}\n    options:\n      threads: 8\n"), "options: " + notYet},
 		{"command build", prof("  c:\n    kind: command\n    cmd: run --port {port}\n    build: b1\n"), "build: " + notYet},
 	} {
-		err := parseErr(tc.yaml, nil)
+		err := parseErr(tc.yaml)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err %v, want %q", tc.name, err, tc.want)
 		}

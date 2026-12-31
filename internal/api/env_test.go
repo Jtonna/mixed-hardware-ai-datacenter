@@ -15,7 +15,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
@@ -40,12 +39,6 @@ func (v *fakeView) FetchNode(context.Context, core.NodeID) (core.Node, error) {
 }
 
 var _ fleet.View = (*fakeView)(nil)
-
-type noProber struct{}
-
-func (noProber) Probe(context.Context, string) (instance.ProbeResult, error) {
-	return instance.ProbeResult{TotalMiB: 8000, FreeMiB: 8000}, nil
-}
 
 // fakeLauncher starts "children" that are just a port: the test's upstream.
 // Test-only hooks (models slice 3, delete with interrupt): while hold is
@@ -102,7 +95,6 @@ func (c *fakeChild) WaitHealthy(ctx context.Context) error {
 }
 func (c *fakeChild) Exited() <-chan instance.ExitStatus { return c.exited }
 func (c *fakeChild) Tail(int) []string                  { return nil }
-func (c *fakeChild) Load() engine.LoadStats             { return engine.LoadStats{} }
 func (c *fakeChild) Stop(instance.StopMode) {
 	if c.l != nil && !c.l.exits() {
 		return
@@ -146,27 +138,6 @@ const commandYAML = testHead + `
     stall_timeout: 150ms
 `
 
-// testYAML is the same three profiles with a model file and a context, which
-// the scheduler places itself: only for tests of what such a profile has
-// and a command has not (newModelEnv, the scoped loads, the standard set).
-// It goes with them.
-const testYAML = testHead + `
-  alpha:
-    model: a.gguf
-    ctx: 4096
-    needs_mib: 1000
-    aliases: [alpha-old]
-  "beta:64k":
-    model: b.gguf
-    ctx: 65536
-    needs_mib: 7000
-  gamma:
-    model: g.gguf
-    ctx: 4096
-    needs_mib: 500
-    stall_timeout: 150ms
-`
-
 // env is a real scheduler on fakes, with the API in front of it.
 type env struct {
 	t        *testing.T
@@ -196,16 +167,10 @@ func newEnv(t *testing.T, upstream http.Handler, mod ...func(*Options)) *env {
 	return newEnvOn(t, commandYAML, upstream, mod...)
 }
 
-// newModelEnv is newEnv on testYAML.
-func newModelEnv(t *testing.T, upstream http.Handler, mod ...func(*Options)) *env {
-	t.Helper()
-	return newEnvOn(t, testYAML, upstream, mod...)
-}
-
 // newEnvOn is newEnv on the configuration yaml.
 func newEnvOn(t *testing.T, yaml string, upstream http.Handler, mod ...func(*Options)) *env {
 	t.Helper()
-	cfg, err := config.ParseWithOptions([]byte(yaml), config.Options{FileExists: func(string) bool { return true }})
+	cfg, err := config.ParseWithOptions([]byte(yaml), config.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,11 +192,9 @@ func newEnvOn(t *testing.T, yaml string, upstream http.Handler, mod ...func(*Opt
 		m(&opts)
 	}
 	so := scheduler.Options{
-		View: &fakeView{ch: make(chan struct{}, 1)}, Prober: noProber{}, Launcher: e.launcher,
-		Needs:  scheduler.NeedFunc(testNeed),
+		View: &fakeView{ch: make(chan struct{}, 1)}, Launcher: e.launcher,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	withTestProjector(&so, cfg) // every load is projected first
 	if opts.History != nil {
 		so.History = opts.History
 	}

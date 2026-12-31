@@ -169,6 +169,22 @@ func TestCutAnswer_DeleteWithInterrupt(t *testing.T) {
 	}
 }
 
+// The same for a file that a script's plan names.
+func TestCutAnswer_DeleteWithInterruptOfAScript(t *testing.T) {
+	se := scriptOnW(t, "c")
+	defer close(se.hold)
+	se.load("c")
+	ch := sendCut(t, se.front.URL, `{"model":"c","messages":[{"role":"user","content":"HOLD"}]}`)
+	eventually(t, "c serves", func() bool { in := se.instance("c"); return in != nil && in.InFlight == 1 })
+	if st, m := se.del(interruptDelete); st != 200 {
+		t.Fatalf("delete: %d %v", st, m)
+	}
+	a := waitCut(t, ch)
+	if a.status != 503 || a.err["reason"] != "unloaded" || a.err["message"] != "unloaded: c was unloaded: its model file is being deleted" {
+		t.Fatalf("cut by a delete with interrupt: %d %s", a.status, a.body)
+	}
+}
+
 // A model server that drops the connection on its own (not unloaded) is
 // answered 502 "upstream request failed", as before.
 func TestCutAnswer_UpstreamDiesOnItsOwn(t *testing.T) {

@@ -58,7 +58,7 @@ func TestUIModelActions_StoredValueIgnored(t *testing.T) {
 	}
 	opts := cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }}}
 	first := cfgsvc.New(context.Background(), opts)
-	p, err := cfgsvc.ParseProfile([]byte(`{"model":"q.gguf","ctx":2048,"needs_mib":100}`))
+	p, err := cfgsvc.ParseProfile([]byte(cmdProfile("", 100)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,10 +9,9 @@ import (
 // model by its catalog key, take a comment, are audited in section models,
 // need the permission models (not observe), and the catalog says pinned.
 func TestModelPins_RoutesCatalogAuditAndPermission(t *testing.T) {
-	e, _, _ := cfgEnv(t)
-	ui := map[string]string{"X-Source": "ui", "X-Actor": "alex"}
-	e.cdo("POST", "/api/config/profiles", `{"id":"g1","model":"gemma-4-12b-it-Q4_K_M.gguf","ctx":2048,"needs_mib":100}`, nil)
 	const g1 = "gemma-4-12b-it-Q4_K_M.gguf"
+	e, _, _ := cfgEnvWith(t, withModelFiles(g1))
+	ui := map[string]string{"X-Source": "ui", "X-Actor": "alex"}
 	pinned := func(key string) (any, any) {
 		_, m := e.cdo("GET", "/api/models", "", nil)
 		for _, x := range m["models"].([]any) {

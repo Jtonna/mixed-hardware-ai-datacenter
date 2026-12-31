@@ -8,6 +8,7 @@
 //
 //   catalog.models   the entries in display order, or null before the first copy
 //   catalog.byKey    key -> entry;  catalog.byProfile  profile id -> entry
+//                    (a script profile of several files: its largest file's)
 //   catalog.error    the message of a failed REST read, '' otherwise
 //   onCatalog(fn)    fn() after every change; returns the unsubscribe function
 //   needCatalog()    makes sure a copy is on its way and keeps it current over
@@ -25,12 +26,17 @@ export const catalog = { models: null, byKey: {}, byProfile: {}, version: 0, dir
 const subs = new Set();
 export const onCatalog = fn => { subs.add(fn); return () => subs.delete(fn); };
 
+// isMain(m, cur): m rather than cur is the entry of a profile that is in both:
+// the largest file, by name on a tie (the server's rule, scriptnames.go
+// scriptFiles)
+const isMain = (m, cur) => !cur || ((m.size_bytes || 0) - (cur.size_bytes || 0) || (m.key < cur.key ? 1 : -1)) > 0;
+
 function index() {
   catalog.byKey = {};
   catalog.byProfile = {};
   for (const m of catalog.models || []) {
     catalog.byKey[m.key] = m;
-    for (const p of m.profiles || []) catalog.byProfile[p.id] = m;
+    for (const p of m.profiles || []) if (isMain(m, catalog.byProfile[p.id])) catalog.byProfile[p.id] = m;
   }
   catalog.at = Date.now();
   for (const fn of Array.from(subs)) { try { fn(); } catch (e) { console.error(e); } }

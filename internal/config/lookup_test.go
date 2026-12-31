@@ -26,21 +26,23 @@ tiers:
     priority: 9
 profiles:
   Gemma:
-    model: g.gguf
-    ctx: 1
+    kind: command
+    cmd: run ${PORT}
     needs_mib: 5
     aliases: [old-gemma]
   plain:
-    model: p.gguf
-    ctx: 1
+    kind: script
+    script: "def plan(req, fleet):\n    fail(\"none\")\n"
   zero:
-    model: z.gguf
-    ctx: 1
+    kind: command
+    cmd: run ${PORT}
+    needs_mib: 1
     ttl: 0
     stall_timeout: 0
   custom:
-    model: c.gguf
-    ctx: 1
+    kind: command
+    cmd: run ${PORT}
+    needs_mib: 1
     ttl: 7s
     stall_timeout: 8s
     load_timeout: 9s
@@ -130,7 +132,7 @@ func TestEffectiveDurations(t *testing.T) {
 		loadOK     bool
 	}{
 		{"plain", 100 * time.Second, 50 * time.Second, 0, false},
-		{"zero", 0, 0, 0, false},
+		{"zero", 0, 0, 777 * time.Second, true},
 		{"custom", 7 * time.Second, 8 * time.Second, 9 * time.Second, true},
 		{"cmd", 100 * time.Second, 50 * time.Second, 777 * time.Second, true},
 		{"cmd2", 100 * time.Second, 50 * time.Second, 3 * time.Second, true},
@@ -153,7 +155,14 @@ func TestEffectiveDurations(t *testing.T) {
 }
 
 func TestProfilesWithoutNeedsMiB(t *testing.T) {
-	c := mustParse(t, lookupCfg)
+	c := mustParse(t, `
+profiles:
+  Gemma: {model: g.gguf, ctx: 1, needs_mib: 5}
+  plain: {model: p.gguf, ctx: 1}
+  zero: {model: z.gguf, ctx: 1, ttl: 0}
+  custom: {model: c.gguf, ctx: 1, load_timeout: 9s}
+  cmd: {kind: command, cmd: "run ${PORT}", needs_mib: 1}
+`)
 	var names []string
 	for _, p := range c.ProfilesWithoutNeedsMiB() {
 		names = append(names, p.Name)

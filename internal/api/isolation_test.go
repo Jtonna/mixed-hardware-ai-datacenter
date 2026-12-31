@@ -63,7 +63,7 @@ func TestCatalogLoopPanicRebuildsAndPublishes(t *testing.T) {
 	w, v0 := modelsClient(t, e)
 	h, fired := supervise.PanicAtForTest(supervise.PointName("api.catalog.build", &e.api.catalog), 1)
 	defer supervise.SetHookForTest(h)()
-	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "beta", ModelFile: "b.gguf", Nodes: []string{"host-1"},
+	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "beta:64k", Nodes: []string{"host-1"},
 		Data: map[string]any{"outcome": "failed", "load_s": 3.0, "reason": "x"}})
 	var d struct {
 		Version, Base int64
@@ -75,7 +75,7 @@ func TestCatalogLoopPanicRebuildsAndPublishes(t *testing.T) {
 	if fired() != 1 {
 		t.Fatalf("the injected panic fired %d times", fired())
 	}
-	if d.Base != v0 || d.Version != v0+1 || len(d.Changed) != 1 || d.Changed[0]["key"] != "b.gguf" {
+	if d.Base != v0 || d.Version != v0+1 || len(d.Changed) != 1 || d.Changed[0]["key"] != "command:beta:64k" {
 		t.Fatalf("after the restart: %+v", d)
 	}
 	if s := taskStats("api.catalog"); s.Restarts != 1 || s.Failures != 1 || s.State != "running" {
@@ -95,7 +95,7 @@ func TestCatalogSubscriberPanicInvalidates(t *testing.T) {
 	h, fired := supervise.PanicAtForTest(supervise.PointName("api.catalog.event", &e.api.catalog), 1)
 	defer supervise.SetHookForTest(h)()
 	before := e.api.catalog.histQueries.Load()
-	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "beta", ModelFile: "b.gguf", Nodes: []string{"host-1"},
+	st.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TLoadFinished, Severity: "info", Profile: "beta:64k", Nodes: []string{"host-1"},
 		Data: map[string]any{"outcome": "failed", "load_s": 3.0, "reason": "x"}})
 	var d struct {
 		Version, Base int64
@@ -107,7 +107,7 @@ func TestCatalogSubscriberPanicInvalidates(t *testing.T) {
 	if fired() != 1 {
 		t.Fatalf("the injected panic fired %d times", fired())
 	}
-	if d.Version != v0+1 || len(d.Changed) != 1 || d.Changed[0]["key"] != "b.gguf" {
+	if d.Version != v0+1 || len(d.Changed) != 1 || d.Changed[0]["key"] != "command:beta:64k" {
 		t.Fatalf("after the invalidation: %+v", d)
 	}
 	if e.api.catalog.histQueries.Load() != before+1 {

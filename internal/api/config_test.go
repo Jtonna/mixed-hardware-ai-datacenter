@@ -69,7 +69,16 @@ func (e *env) cdo(method, path, body string, hdr map[string]string) (int, map[st
 
 func body2(t *testing.T, r *http.Response) string { return body(t, r) }
 
-const newProfile = `{"id":"p1","model":"p1.gguf","ctx":2048,"needs_mib":100}`
+var newProfile = cmdProfile("p1", 100)
+
+// noProfiles makes the first revision, which has no profile: the start's
+// profiles are gone from the scheduler and the catalog.
+func noProfiles(t *testing.T, e *env) {
+	t.Helper()
+	if st, m := e.cdo("PUT", "/api/config/tiers", `[{"match":{"local":true},"priority":1,"headroom_mib":100}]`, nil); st != 200 {
+		t.Fatalf("tiers: %d %v", st, m)
+	}
+}
 
 func TestConfigEmptyThenCreateProfileWithAuditSources(t *testing.T) {
 	e, _, _ := cfgEnv(t)
@@ -87,8 +96,8 @@ func TestConfigEmptyThenCreateProfileWithAuditSources(t *testing.T) {
 		t.Fatalf("%d %v", st, m)
 	}
 	// Source is decided by the server: a client cannot claim mcp or import.
-	e.cdo("PUT", "/api/config/profiles/p1", `{"model":"p1.gguf","ctx":4096,"needs_mib":100}`, map[string]string{"X-Source": "mcp", "X-Actor": "agent-7"})
-	e.cdo("PUT", "/api/config/profiles/p1", `{"model":"p1.gguf","ctx":8192,"needs_mib":100}`, map[string]string{"X-Source": "import"})
+	e.cdo("PUT", "/api/config/profiles/p1", cmdProfile("", 200), map[string]string{"X-Source": "mcp", "X-Actor": "agent-7"})
+	e.cdo("PUT", "/api/config/profiles/p1", cmdProfile("", 300), map[string]string{"X-Source": "import"})
 	st, m = e.cdo("GET", "/api/audit?target=p1&order=asc", "", nil)
 	es := m["entries"].([]any)
 	if st != 200 || m["total_matching"] != float64(3) || len(es) != 3 {
@@ -121,12 +130,12 @@ func TestConfigEmptyThenCreateProfileWithAuditSources(t *testing.T) {
 
 func TestConfigWriteErrorsDryRunAndIfMatch(t *testing.T) {
 	e, _, cs := cfgEnv(t)
-	st, m := e.cdo("POST", "/api/config/profiles", `{"id":"bad","model":"x.gguf","ctx":1,"kv_quant":"q8_0"}`, nil)
+	st, m := e.cdo("POST", "/api/config/profiles", `{"id":"bad","kind":"command","cmd":"engine","needs_mib":1}`, nil)
 	msgs := m["error"].(map[string]any)["messages"].([]any)
-	if st != 400 || len(msgs) == 0 || !strings.Contains(msgs[0].(string), "q8_0 requires flash_attn") {
+	if st != 400 || len(msgs) == 0 || !strings.Contains(msgs[0].(string), "cmd: must contain ${PORT}") {
 		t.Fatalf("%d %v", st, m)
 	}
-	if st, _ = e.cdo("POST", "/api/config/profiles", `{"id":"p","model":"x.gguf","ctx":1,"bogus":1}`, nil); st != 400 {
+	if st, _ = e.cdo("POST", "/api/config/profiles", cmdProfile("p", 1, `"bogus":1`), nil); st != 400 {
 		t.Fatalf("unknown field accepted: %d", st)
 	}
 	st, m = e.cdo("POST", "/api/config/profiles?dry_run=1", newProfile, nil)

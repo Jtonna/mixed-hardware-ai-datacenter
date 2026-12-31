@@ -140,8 +140,8 @@ func TestPhasedBenchmarksThroughTheRestApi(t *testing.T) {
 	if reqs, _ := step["requests"].([]any); len(reqs) != 0 {
 		t.Fatalf("a load-only benchmark sends no request: %v", reqs)
 	}
-	if step["model_file"] != "a.gguf" || detail["env"] == nil || detail["env"].(map[string]any)["scheduler_version"] != "t" {
-		t.Fatalf("%v %v", step["model_file"], detail["env"])
+	if detail["env"] == nil || detail["env"].(map[string]any)["scheduler_version"] != "t" {
+		t.Fatalf("%v", detail["env"])
 	}
 	// exports
 	st, md, _ := e.do("GET", "/api/bench/runs/"+id+"/export?format=md", "")
@@ -157,6 +157,29 @@ func TestPhasedBenchmarksThroughTheRestApi(t *testing.T) {
 	}
 	if st, _, _ := e.do("GET", "/api/bench/trends?benchmark=load-only&metric=unload_s", ""); st != 200 {
 		t.Fatal(st)
+	}
+}
+
+// A run records the model file of its profile: in the step and in the
+// aggregates by model and node count.
+func TestRunNamesTheModelFile(t *testing.T) {
+	e := benchOn(t, newModelEnv(t, chatOK))
+	e.do("POST", "/api/bench/benchmarks", apiBench)
+	e.do("POST", "/api/bench/suites", `{"id":"nightly","name":"Nightly","benchmarks":["alpha-cold"],"cooldown_s":0,"only_when_idle":false}`)
+	_, b, _ := e.do("POST", "/api/bench/suites/nightly/run", "")
+	id := jsonOf(t, b)["id"].(string)
+	var detail map[string]any
+	eventually(t, "run completed", func() bool {
+		_, b, _ := e.do("GET", "/api/bench/runs/"+id, "")
+		detail = jsonOf(t, b)
+		return detail["state"] == "completed"
+	})
+	if step := detail["steps"].([]any)[0].(map[string]any); step["model_file"] != "a.gguf" {
+		t.Fatalf("%v", step["model_file"])
+	}
+	m := getJSONBody(t, e, "/api/bench/aggregates")
+	if bn := m["by_model_nodes"].([]any); len(bn) != 1 || bn[0].(map[string]any)["model_file"] != "a.gguf" || bn[0].(map[string]any)["nodes"].(float64) < 0 {
+		t.Fatalf("%v", m["by_model_nodes"])
 	}
 }
 
@@ -189,9 +212,6 @@ func TestAggregatesEndpoint(t *testing.T) {
 	}
 	if su := m["suites"].([]any)[0].(map[string]any); su["suite_id"] != "nightly" || su["runs"].(float64) != 2 || su["states"].(map[string]any)["completed"].(float64) != 2 || su["last_run"] == nil {
 		t.Fatalf("%v", su)
-	}
-	if bn := m["by_model_nodes"].([]any); len(bn) != 1 || bn[0].(map[string]any)["model_file"] != "a.gguf" || bn[0].(map[string]any)["nodes"].(float64) < 0 {
-		t.Fatalf("%v", m["by_model_nodes"])
 	}
 	for q, want := range map[string]float64{"suite=none": 0, "benchmark=alpha-cold&limit_runs=1": 1, "profile=alpha": 2, "env=same": 2, "since=1h": 2, "until=2001-01-01T00:00:00Z": 0} {
 		st, b, _ := e.do("GET", "/api/bench/aggregates?"+q, "")

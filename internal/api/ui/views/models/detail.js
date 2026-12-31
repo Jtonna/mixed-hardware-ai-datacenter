@@ -25,7 +25,7 @@ import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
 import { instanceCard, sizeLine, stateBadge, fitOf, planCell } from './common.js';
-import { restorePoints, needKinds, isScript } from './kinds.js';
+import { restorePoints, needKinds, isScript, countedUnder } from './kinds.js';
 
 // ---- charts: how it runs, at a glance ----
 
@@ -178,7 +178,8 @@ function usageRows(events) {
 
 function usageCard(m, st, showAll, toggleAll) {
   const rows = usageRows(m.events);
-  const l = m.loads || {};
+  const l = m.loads || {}, other = countedUnder(m);
+  const never = other ? DASH : 'never', where = other ? 'counted under ' + other : null;
   const shown = showAll ? rows : rows.slice(0, 6);
   const loadedNow = new Set((m.instances || []).map(i => i.profile));
   return h('section.card', { key: 'usage' },
@@ -186,8 +187,8 @@ function usageCard(m, st, showAll, toggleAll) {
       : `${plural(l.count || 0, 'load')} and ${plural(l.refusals || 0, 'refusal')} in the kept history`)),
     h('div.stats',
       stat('Requests served', num(m.requests_served || 0), null, { title: 'By the instances that are loaded now and the ones the history has seen unload' }),
-      stat('Last used', m.state !== 'not_loaded' ? 'now' : ago(m.last_active, 'never')),
-      stat('Last loaded', ago(m.last_loaded, 'never')),
+      stat('Last used', m.state !== 'not_loaded' ? 'now' : ago(m.last_active, never), m.state === 'not_loaded' ? where : null),
+      stat('Last loaded', ago(m.last_loaded, never), where),
       stat('Loads', num(l.ready || 0), (l.failed || 0) + (l.cancelled || 0) ? `ok · ${num((l.failed || 0) + (l.cancelled || 0))} failed` : l.ready ? 'all ok' : null)),
     !m.events ? skeleton(3) : table({
       rows: shown, key: r => r.key, minWidth: 860,

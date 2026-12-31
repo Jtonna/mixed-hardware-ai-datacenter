@@ -254,6 +254,9 @@ class Element extends Node {
   getElementsByTagName(t) { return this.querySelectorAll(t); }
   matches(sel) { return compile(sel).some(ch => matchesChain(this, ch)); }
   closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }
+  // the attribute and the property are one, as in a browser
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(v) { this.toggleAttribute('disabled', !!v); }
   focus() { document.activeElement = this; }
   blur() { if (document.activeElement === this) document.activeElement = null; }
   select() {}
@@ -764,7 +767,8 @@ for (const c of spec.cases) {
     const f = document.body.querySelector(sel);
     if (!f || f.value !== want) errors.push(`${sel} holds ${f ? JSON.stringify(f.value) : 'nothing (no such field)'}, want ${JSON.stringify(want)}`);
   }
-  if (c.focused && !(document.activeElement && document.activeElement.matches && document.activeElement.matches(c.focused)))
+  // an element taken off the page has lost the focus, as in a browser
+  if (c.focused && !(document.activeElement && document.activeElement.isConnected && document.activeElement.matches && document.activeElement.matches(c.focused)))
     errors.push('the focus is on ' + (document.activeElement ? document.activeElement.nodeName + ' ' + JSON.stringify(document.activeElement.getAttribute ? document.activeElement.getAttribute('class') : '') : 'nothing') + ', want ' + c.focused);
   // page: texts that must be anywhere on the page, the shell, side panels and dialogs included
   const pageText = document.body.textContent;

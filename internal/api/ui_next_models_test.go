@@ -72,7 +72,7 @@ func TestUINextModels(t *testing.T) {
 		map[string]any{"name": "models: a never-used model", "route": "#/models?model=" + mdlNever, "status": st,
 			"page": []string{mdlNever, "4.3 GB", "never used", "1 profile", "5,200 MiB", "estimated"}, "notOnPage": []string{"Loaded now"}},
 		map[string]any{"name": "models: a file with no profiles", "route": "#/models?model=" + mdlNoProfs, "status": st,
-			"page": []string{mdlNoProfs, "No profiles", "No configuration uses this file yet", "Add profile"}, "pageNone": []string{"aside.side table"}},
+			"page": []string{mdlNoProfs, "No profiles", "Runs on: Not known yet · No configuration uses this file yet", "Add profile"}, "pageNone": []string{"aside.side table"}},
 		map[string]any{"name": "models: closing the panel", "route": "#/models?model=" + mdlNever, "status": st, "click": []string{"aside.side button.x"}, "hash": "#/models"},
 		// the page rule: an automatic profile says how many zones, a forced one names its own
 		map[string]any{"name": "models: an automatic profile's plan gives a count", "route": "#/models/" + mdlOlder, "status": st,

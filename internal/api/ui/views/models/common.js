@@ -92,9 +92,9 @@ function needFit(m, st) {
 export function runsOnCell(m, st) {
   const f = fitOf(m, st), no = cannotRun(m);
   if (f.on) return h('span', { title: f.title, 'data-on': '' }, f.on.join(', '));
-  if (f.kind === 'none' || f.kind === 'unknown' || f.kind === 'cmd' || f.kind === 'script') return h('span', { title: f.title }, f.text, no && f.kind !== 'none' ? h('span.sub', no) : null);
+  if (f.kind === 'none' || f.kind === 'unknown' || f.kind === 'cmd' || f.kind === 'script') return h('span', { title: f.title }, f.text, no && f.kind !== 'none' ? [' · ', h('span.sub', no)] : null);
   return h('span', { title: f.title }, h('span.nowrap', machines(st, f.nodes), f.estimate ? h('span.quiet', ' (estimate)') : null),
-    f.ranOn ? h('span.sub', `measured on ${f.ranOn}`) : no ? h('span.sub', no) : null);
+    f.ranOn ? [' · ', h('span.sub', `measured on ${f.ranOn}`)] : no ? [' · ', h('span.sub', no)] : null);
 }
 
 // runsLine(m, st) -> "Runs on 1 zone · 7.2 GB" for a header.

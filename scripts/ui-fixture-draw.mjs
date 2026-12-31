@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlaywright, measurePage, squeezeVerdict, overlapFindings } from './gate/pages-lib.mjs';
 
-const STATES = ['opened', 'checked', 'plan3', 'outdated', 'edited', 'error', 'library', 'tool', 'pin', 'options', 'conflict', 'review', 'leave',
+const STATES = ['opened', 'checked', 'plan3', 'outdated', 'edited', 'error', 'library', 'tool', 'pin', 'options', 'conflict', 'reapply', 'refused', 'review', 'leave',
   'skeleton', 'copy', 'testcopy', 'versions', 'review-all', 'audit', 'audit-all'];
 
 const here = dirname(fileURLToPath(import.meta.url));

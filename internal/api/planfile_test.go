@@ -78,8 +78,8 @@ func (se *scriptDelEnv) runLoadOnly(profile string) (string, map[string]any) {
 
 // A script profile's instance, history events, request rows and benchmark
 // steps carry the file its plan names, as a profile's model is written: the
-// script twins of TestStatusIsModelCentric, TestSchedulerEventsReachTheHistory
-// and TestBenchPhasesAPI. The largest of two; none for a plan without a file.
+// script twins of TestStatusNamesTheModelFile, TestSchedulerEventsNameTheModelFile
+// and TestRunNamesTheModelFile. The largest of two; none for a plan without a file.
 func TestScriptProfile_ModelFileFromItsPlan(t *testing.T) {
 	se := planFileEnv(t)
 	if err := os.Mkdir(filepath.Join(se.dir, "folder-a"), 0o755); err != nil {
@@ -146,7 +146,7 @@ func TestScriptProfile_ModelFileFromItsPlan(t *testing.T) {
 // A script profile's new runs are in the group of the file's runs made under
 // a built-in profile (by_model_nodes, results/models), and the runs the
 // Models page's panel asks for by file hold them: the script twins of
-// TestAggregatesEndpoint and TestBenchResultsByModelAndTaskCount. A stored
+// TestRunNamesTheModelFile's group and TestBenchResultsByModelAndTaskCount. A stored
 // step without a file stays so.
 func TestScriptProfile_BenchmarksGroupByItsFile(t *testing.T) {
 	se := planFileEnv(t)

@@ -469,7 +469,7 @@ func TestBenchLoadPhaseRefusedAfterAccept(t *testing.T) {
 	}
 }
 
-// The script twin of TestBenchPhasesEndToEnd's model file: a benchmark of a
+// The script twin of TestBenchStepNamesTheModelFile: a benchmark of a
 // kind: script profile records the file its plan names, as a built-in
 // profile's step records its model, so the two are one group.
 func TestBenchScriptProfileModelFile(t *testing.T) {

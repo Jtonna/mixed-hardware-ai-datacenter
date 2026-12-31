@@ -2,50 +2,16 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/profiles"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
-
-// The tests of the removed commands run with them turned on (removed.go);
-// those of what ships use shipped.
-func TestMain(m *testing.M) {
-	withBuiltins = true
-	config.BuiltinForTests(true)
-	os.Exit(m.Run())
-}
-
-// shipped turns the removed commands off for one test, as in the program.
-func shipped(t *testing.T) {
-	withBuiltins = false
-	t.Cleanup(func() { withBuiltins = true })
-}
-
-// Only this package's tests turn the removed commands on.
-func TestShippedToolHasTheOldCommandsOff(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.HasSuffix(f, "_test.go") && strings.Contains(string(b), "withBuiltins = true") {
-			t.Errorf("%s turns the old commands on", f)
-		}
-	}
-}
 
 // Every command that worked on built-in profiles refuses with one sentence
 // and calls nothing.
 func TestRemovedCommandsRefuse(t *testing.T) {
-	shipped(t)
 	f, url := fleet(t)
 	for _, args := range [][]string{
 		{"make", "--profiles", "alpha", "--build", "b1", "--apply"},
@@ -77,7 +43,6 @@ func newProfile(t *testing.T, url, name string, args ...string) (int, NewProfile
 }
 
 func TestProfileNewOneNode(t *testing.T) {
-	shipped(t)
 	f, url := fleet(t)
 	args := []string{"--host", "node-1", "--parallel", "2", "--kv-quant", "q8_0", "--flash-attn", "--arg=-t", "--arg=6", "--ram-mib", "512"}
 
@@ -108,7 +73,6 @@ func TestProfileNewOneNode(t *testing.T) {
 }
 
 func TestProfileNewGroup(t *testing.T) {
-	shipped(t)
 	f, url := fleet(t)
 	group := []string{"--group-platform", "linux-x86_64-vulkan", "--apply"}
 	code, _, errs := newProfile(t, url, "g1", append(group, "--host", "node-1", "--workers", "2", "--shares", "4,2,1", "--ram-mib", "900,0,0", "--shared-memory", "true")...)
@@ -134,7 +98,6 @@ func TestProfileNewGroup(t *testing.T) {
 }
 
 func TestProfileNewRefusals(t *testing.T) {
-	shipped(t)
 	one := []string{"--host", "node-1"}
 	group := func(more ...string) []string {
 		return append([]string{"--group-platform", "linux-x86_64-vulkan", "--host-from-group"}, more...)
@@ -198,11 +161,10 @@ func TestTemplateIsWhatProfileNewFills(t *testing.T) {
 
 // newlyMeasured is a script profile without an original, with its figures.
 func newlyMeasured(t *testing.T) (*fakeAPI, string) {
-	shipped(t)
 	f, url := fleet(t)
 	f.profiles["fresh"] = map[string]any{"kind": "script", "stage": "test", "script": madeScript(t, f), "engines": map[string]any{"llama": "b1"},
 		"options": map[string]any{"node": "node-1", "model": "example.gguf", "ctx": 8192, "device_mib": 5953, "figures_build": "b1", "figures_digests": figuresDigests(f.llama["b1"])}}
-	f.plans["fresh"], f.cmds["fresh"] = twinPlan("b1"), twinCmd
+	f.plans["fresh"], f.cmds["fresh"] = twinPlan("b1"), serverCmd
 	f.answers["fresh"] = func(int) string { return goodAnswer }
 	return f, url
 }
@@ -224,10 +186,10 @@ func TestModelTestRefusesBeforeTheLoad(t *testing.T) {
 		want string
 	}{
 		"no profile":  {"none", nil, "no profile none"},
-		"built-in":    {"alpha", nil, "alpha is kind llama"},
+		"built-in":    {"old", func(f *fakeAPI) { f.profiles["old"] = map[string]any{"model": "example.gguf"} }, "old is kind llama"},
 		"no pin":      {"fresh", func(f *fakeAPI) { delete(f.profiles["fresh"], "engines") }, "pins no llama build"},
 		"no figures":  {"fresh", func(f *fakeAPI) { delete(obj(f.profiles["fresh"]["options"]), "figures_build") }, "run twin figures fresh --apply"},
-		"old figures": {"fresh", func(f *fakeAPI) { obj(f.profiles["fresh"]["engines"])["llama"] = "b2" }, "(twin figures fresh --apply)"},
+		"old figures": {"fresh", func(f *fakeAPI) { obj(f.profiles["fresh"]["engines"])["llama"] = "b2" }, "run twin figures fresh --apply"},
 		"library":     {"fresh", func(f *fakeAPI) { f.libs["b1"] = "x = 1\n" }, "llama.star"},
 	} {
 		t.Run(name, func(t *testing.T) {

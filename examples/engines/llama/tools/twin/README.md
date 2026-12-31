@@ -162,6 +162,7 @@ that cannot be read, an unload that fails, or an interrupt (Ctrl-C).
   were free then.
 - **Speed and answers in depth.** `twin ask` sends one seeded request twice
   and prints the output's hash, token counts and speed.
+
 ## Node captures
 
 `capture-proc.sh` (in this folder) runs on a node while a profile is
@@ -243,11 +244,10 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
 - `measure_test.go` covers `figures` over the API's routes; the run itself is
   tested in `../../figures`.
 - `modeltest_test.go`, `cleanup_test.go` and `interrupt_unix_test.go`: every
-  way a test fails or ends after its load request; `platform_test.go` the
-  platform.
-- The tests of the removed commands' code (`twin_test.go`, `group_test.go`
-  and others) turn that code on for themselves (`removed.go`); it goes with
-  the code of the `kind: llama` profiles.
+  way a test fails or ends after its load request.
+- `twin_test.go` covers the routes, `capture`, `ask`, `load` and `unload`;
+  `figures_test.go` covers `plan --figures`.
+
 `nodecapture_test.go` covers the node captures:
 - It runs `capture-proc.sh` with sh and bash (with the system's awk),
   with busybox alone (a PATH holding only busybox's applets, so its sh,
@@ -267,7 +267,7 @@ sh capture-proc.sh -s - -l <node id> 4242 4243 < batch.salt     > n.json     # o
   checks each is an HMAC equal to Go's under the test salt, never in
   clear or as a plain sha256, and that the salt is not printed.
 - It also runs over a real child process.
-- It reads the files in and compares them, with these refusals: other
+- It reads the files in, with these refusals: other
   nodes than the instance's, a node's processes other than its roles, a
   host that is not the instance's, two hosts on one node, no label, a
   statement in place of a measurement.

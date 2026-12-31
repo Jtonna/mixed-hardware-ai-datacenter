@@ -1,7 +1,6 @@
 // Command twin makes, measures and tests kind: script profiles of the llama
-// engine (README.md). It talks only to the
-// scheduler API at --api, over the routes listed in its help, and changes
-// nothing without --apply.
+// engine (README.md). It talks only to the scheduler API at --api, over the
+// routes listed in its help, and changes nothing without --apply.
 package main
 
 import (
@@ -13,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,7 +22,7 @@ const (
 	exitOK         = 0
 	exitDiffers    = 1 // a difference, a refusal or an error
 	exitUsage      = 2
-	exitIncomplete = 3 // equal where compared, but a part could not be compared
+	exitIncomplete = 3 // ask: the output varies, so it cannot be compared
 )
 
 const usageHead = `twin: make, measure and test kind: script profiles of the llama engine.
@@ -83,7 +81,7 @@ reason: make, plan (without --figures), compare, record, swap, unswap.
 Common flags: --api URL (default http://127.0.0.1:3122); the API key is read
 from $POTLUCK_API_KEY or --key-file, never from a flag value.
 
-Exit codes: 0 equal or done, 1 differs or refused, 2 usage, 3 incomplete.
+Exit codes: 0 done, 1 differs or refused, 2 usage, 3 ask: not comparable.
 
 The only routes the tool calls (any other is refused in code):
 `
@@ -137,6 +135,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	if cmd == "profile" {
 		return runProfile(ctx, rest, stdout, stderr)
 	}
+	if removed(cmd, rest) {
+		return fail(stderr, cmd, removedErr(cmd))
+	}
 	fs := flag.NewFlagSet("twin "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cm common
@@ -146,54 +147,31 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		testP, rest = rest[0], rest[1:]
 	}
 	var (
-		profilesF, profileF, build, timeoutsF, nLayersF, hostRAMF, out, a, b, promptFile, file string
-		planF, compareF, askA, askB, peaksA, peaksB, recordF                                   string
-		seed, maxTokens                                                                        int64
-		need                                                                                   float64
-		load, figures, refresh                                                                 bool
-		marker, acceptStaticF, modelTestF                                                      string
-		proofs, nodeFiles                                                                      multi
-		wait                                                                                   time.Duration
+		profilesF, profileF, build, out, promptFile, file, marker string
+		seed, maxTokens                                           int64
+		load, figures                                             bool
+		nodeFiles                                                 multi
+		wait                                                      time.Duration
 	)
 	fs.StringVar(&profilesF, "profiles", "", "comma-separated profile names")
 	fs.StringVar(&profileF, "profile", "", "one profile name")
-	fs.StringVar(&build, "build", "", "the llama engine build the twins pin")
-	fs.StringVar(&timeoutsF, "ready-timeout", "", "P=seconds,...: the Go load timeout of a profile without load_timeout")
-	fs.StringVar(&hostRAMF, "host-ram", "", "P=MiB,...: the system RAM the host needs free, for a host with memory of its own whose figure no route gives whole (a draft)")
-	fs.StringVar(&nLayersF, "n-layer", "", "P=N,...: a split's model layer count (GGUF block_count), when the host's share is at most one half")
+	fs.StringVar(&build, "build", "", "figures: the llama build to measure on; plan --figures: the build about to become active")
 	fs.StringVar(&out, "out", "", "the capture file to write")
 	fs.Var(&nodeFiles, "from-node-file", "a capture-proc.sh document of one node (repeatable: one per node)")
-	fs.StringVar(&a, "a", "", "capture A")
-	fs.StringVar(&b, "b", "", "capture B")
 	fs.StringVar(&promptFile, "prompt-file", "", "the prompt: text, or a JSON array of chat messages")
 	fs.Int64Var(&seed, "seed", -1, "the request's seed")
 	fs.Int64Var(&maxTokens, "max-tokens", 0, "cap on the output length (0: not sent); not a sampling field")
 	fs.BoolVar(&load, "load", false, "load the profile for this command and unload it after (needs --apply)")
-	fs.BoolVar(&refresh, "refresh", false, "make: make existing twins' figures again on --build (swapped or not), changing only the figures, their build and the pin")
-	fs.BoolVar(&figures, "figures", false, "plan: check each twin's recorded figures build against the build it would launch (--build: the build about to become active)")
+	fs.BoolVar(&figures, "figures", false, "plan: check each profile's recorded figures build against the build it would launch")
 	fs.DurationVar(&wait, "wait", 20*time.Minute, "how long a load or unload may take")
-	fs.StringVar(&file, "file", "", "the record file (one JSON line per profile), or test's model test file (one line per test)")
-	fs.StringVar(&planF, "plan", "", "output of twin plan")
-	fs.StringVar(&compareF, "compare", "", "output of twin compare")
-	fs.StringVar(&askA, "ask-a", "", "output of twin ask for P")
-	fs.StringVar(&askB, "ask-b", "", "output of twin ask for P--script")
-	fs.StringVar(&peaksA, "peaks-a", "", "measured peaks of P (MiB), comma-separated")
-	fs.StringVar(&peaksB, "peaks-b", "", "measured peaks of P--script (MiB), comma-separated")
-	fs.Float64Var(&need, "need", 0, "the twin's stated need (device_mib)")
+	fs.StringVar(&file, "file", "", "test: the model test file (one JSON line per test)")
 	fs.StringVar(&marker, "marker", "", "load: the file to write the loaded instance to; unload: the file load wrote")
-	fs.Var(&proofs, "proof", "name=pass:<evidence> for env, programs or memory (repeatable)")
-	fs.StringVar(&recordF, "record", "", "the record file a swap reads")
-	fs.StringVar(&modelTestF, "model-test", "", "swap: the file twin test wrote, in place of --record; plan: the same file, for what a test's load taught its twin")
-	fs.StringVar(&acceptStaticF, "accept-static-needs", "", "P,...: the profiles whose twins may swap with static needs on a shared-memory node, each named (only with the release reviewer's agreement for that profile)")
 	if err := fs.Parse(rest); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "twin %s: unexpected argument %q\n", cmd, fs.Arg(0))
 		return exitUsage
-	}
-	if removedCommands[cmd] && !withBuiltins && !(cmd == "plan" && figures) {
-		return fail(stderr, cmd, removedErr(cmd))
 	}
 	c, err := cm.client()
 	if err != nil {
@@ -206,90 +184,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 	}
 
 	switch cmd {
-	case "make":
-		timeouts, err := parsePerProfile("--ready-timeout", timeoutsF, 1)
-		if err != nil {
-			return usageErr(stderr, cmd, err)
-		}
-		nLayers, err := parsePerProfile("--n-layer", nLayersF, 0)
-		if err != nil {
-			return usageErr(stderr, cmd, err)
-		}
-		hostRAMs, err := parsePerProfile("--host-ram", hostRAMF, 1)
-		if err != nil {
-			return usageErr(stderr, cmd, err)
-		}
-		res, err := Make(ctx, c, names, build, timeouts, nLayers, hostRAMs, refresh, cm.apply)
+	case "plan": // --figures
+		res, err := Figures(ctx, c, names, build)
 		if err != nil {
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, res)
-		n, refused := 0, 0
+		bad := 0
 		for _, p := range res.Profiles {
-			switch p.Action {
-			case "create", "refresh":
-				n++
-			case "refused":
-				refused++
-				fmt.Fprintf(stderr, "  %s refused: %s\n", p.Profile, p.Refused)
+			if !p.OK {
+				bad++
+				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Why)
 			}
 		}
-		switch {
-		case refused > 0:
-			fmt.Fprintf(stderr, "twin make: %d refused; nothing imported (revision %d)\n", refused, res.Revision)
-			return exitDiffers
-		case res.Applied:
-			fmt.Fprintf(stderr, "twin make: %d twin(s) imported, revision %d -> %d\n", n, res.Revision, res.NewRevision)
-		case n == 0:
-			fmt.Fprintf(stderr, "twin make: every twin exists already, unchanged (revision %d)\n", res.Revision)
-		default:
-			fmt.Fprintf(stderr, "twin make: %d twin(s) would be imported (dry run on revision %d; --apply to import)\n", n, res.Revision)
-		}
-		return exitOK
-	case "plan":
-		if figures {
-			res, err := Figures(ctx, c, names, build)
-			if err != nil {
-				return fail(stderr, cmd, err)
-			}
-			emit(stdout, res)
-			bad := 0
-			for _, p := range res.Profiles {
-				if !p.OK {
-					bad++
-					fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Why)
-				}
-			}
-			fmt.Fprintf(stderr, "twin plan --figures: %d twin(s), %d to make again\n", len(res.Profiles), bad)
-			if !res.OK {
-				return exitDiffers
-			}
-			return exitOK
-		}
-		if err := batchSize(names); err != nil {
-			return usageErr(stderr, cmd, err)
-		}
-		tests, err := earlierTests(modelTestF, false)
-		if err != nil {
-			return fail(stderr, cmd, err)
-		}
-		res, err := Plans(ctx, c, names, tests)
-		if err != nil {
-			return fail(stderr, cmd, err)
-		}
-		emit(stdout, res)
-		d := 0
-		for _, p := range res.Profiles {
-			d += len(p.Differences)
-			for _, x := range p.Notes {
-				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, x)
-			}
-			if p.NotCompared != "" {
-				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.NotCompared)
-			}
-		}
-		fmt.Fprintf(stderr, "twin plan: %d profile(s), %d difference(s)\n", len(res.Profiles), d)
-		if !res.Equal {
+		fmt.Fprintf(stderr, "twin plan --figures: %d profile(s), %d to measure again\n", len(res.Profiles), bad)
+		if !res.OK {
 			return exitDiffers
 		}
 		return exitOK
@@ -303,8 +212,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			if load {
 				return usageErr(stderr, cmd, errors.New("--from-node-file reads files made while the profile was loaded: --load does not go with it"))
 			}
-			// the bodies first, then the status: an edit in between makes
-			// the instance stale (refused) or the stamp old (record refuses)
+			// the body first, then the status: an edit in between makes the
+			// instance stale (refused)
 			var bodies *BodyStamp
 			if bodies, err = stampNow(ctx, c, profileF); err == nil {
 				capt, err = captureFromNodes(profileF, nodeFiles, now())
@@ -344,37 +253,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return fail(stderr, cmd, err)
 		}
 		emit(stdout, capt)
+		for _, x := range capt.CL.differences() {
+			fmt.Fprintf(stderr, "  %s\n", x)
+		}
 		ne := strings.Join(capt.NotExposed, "; ")
 		if ne == "" {
 			ne = "nothing"
 		}
 		fmt.Fprintf(stderr, "twin capture: %s (%d role(s), from the %s) written to %s; not exposed: %s\n", profileF, len(capt.Roles), capt.Source, out, ne)
 		return exitOK
-	case "compare":
-		ca, err := readCapture(a)
-		if err != nil {
-			return fail(stderr, cmd, err)
-		}
-		cb, err := readCapture(b)
-		if err != nil {
-			return fail(stderr, cmd, err)
-		}
-		res := compareCaptures(ca, cb)
-		if err := res.compareSides(a, b); err != nil {
-			return fail(stderr, cmd, err)
-		}
-		if err := clCompareNow(ctx, c, ca, cb, &res); err != nil {
-			return fail(stderr, cmd, err)
-		}
-		emit(stdout, res)
-		fmt.Fprintf(stderr, "twin compare: %s: argv %s, env %s, programs %s, %d difference(s), %d allowed\n", res.Result, res.Argv, res.Env, res.Programs, len(res.Differences), len(res.Allowed))
-		switch res.Result {
-		case "equal":
-			return exitOK
-		case "incomplete":
-			return exitIncomplete
-		}
-		return exitDiffers
 	case "ask":
 		if profileF == "" || promptFile == "" || seed < 0 {
 			return usageErr(stderr, cmd, errors.New("--profile, --seed and --prompt-file are required"))
@@ -408,39 +295,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 			return exitIncomplete
 		}
 		return exitOK
-	case "record":
-		if file == "" || profileF == "" {
-			return usageErr(stderr, cmd, errors.New("--file and --profile are required"))
-		}
-		in := RecordIn{Profile: profileF, PlanFile: planF, CompareFile: compareF, AskA: askA, AskB: askB, PromptFile: promptFile, NeedMiB: need,
-			OperatorEvidence: map[string]Proof{}}
-		if in.PeaksA, err = floats(peaksA); err == nil {
-			in.PeaksB, err = floats(peaksB)
-		}
-		if err != nil {
-			return usageErr(stderr, cmd, err)
-		}
-		for _, p := range proofs {
-			n, pr, err := parseProof(p)
-			if err != nil {
-				return usageErr(stderr, cmd, err)
-			}
-			in.OperatorEvidence[n] = pr
-		}
-		rec, err := MakeRecord(ctx, c, in, now())
-		if err != nil {
-			return fail(stderr, cmd, err)
-		}
-		if err := appendRecord(file, rec); err != nil {
-			return fail(stderr, cmd, err)
-		}
-		emit(stdout, rec)
-		var st []string
-		for _, n := range proofNames {
-			st = append(st, n+" "+rec.Proofs[n].Status)
-		}
-		fmt.Fprintf(stderr, "twin record: %s pass=%v (%s), appended to %s\n", profileF, rec.Pass, strings.Join(st, ", "), file)
-		return exitOK
 	case "test":
 		if testP == "" || file == "" || profileF != "" || profilesF != "" {
 			return usageErr(stderr, cmd, errors.New("want: twin test <profile> --file <model test file> --apply"))
@@ -453,11 +307,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		tctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		context.AfterFunc(tctx, stop)
-		earlier, err := earlierTests(file, true)
-		if err != nil {
+		if _, err := readModelTests(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fail(stderr, cmd, err)
 		}
-		mt, err := RunModelTest(tctx, c, ld, testP, now, earlier)
+		mt, err := RunModelTest(tctx, c, ld, testP, now)
 		if err != nil {
 			return fail(stderr, cmd, fmt.Errorf("%w (nothing recorded)", err))
 		}
@@ -466,7 +319,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		}
 		emit(stdout, mt)
 		if mt.Learned != nil {
-			fmt.Fprintf(stderr, "  note: %s; swap and plan accept exactly that with --model-test %s\n", mt.Learned, file)
+			fmt.Fprintf(stderr, "  note: %s\n", mt.Learned)
 		}
 		if !mt.Pass {
 			for _, w := range mt.Why {
@@ -556,59 +409,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, now func(
 		emit(stdout, map[string]any{"profile": m.Profile, "instance": m.Instance, "unloaded": true})
 		fmt.Fprintf(stderr, "twin unload: %s (%s) unloaded, marker removed\n", m.Profile, m.Instance)
 		return exitOK
-	case "swap", "unswap":
-		res, err := Swap(ctx, c, names, recordF, modelTestF, cmd == "unswap", cm.apply, splitList(acceptStaticF))
-		if err != nil {
-			return fail(stderr, cmd, err)
-		}
-		emit(stdout, res)
-		refused := 0
-		for _, p := range res.Profiles {
-			if modelTestF != "" && len(p.Notes) > 0 {
-				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Notes[0]) // the test it is taken on
-			}
-			for _, x := range p.Notes {
-				if strings.Contains(x, reservedMore) {
-					fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, x)
-				}
-			}
-			if p.Learned != "" {
-				fmt.Fprintf(stderr, "  %s: %s\n", p.Profile, p.Learned)
-			}
-			for _, w := range p.Warnings {
-				fmt.Fprintf(stderr, "  WARNING: %s\n", w)
-			}
-			if p.Action == "refused" {
-				refused++
-				fmt.Fprintf(stderr, "  %s refused: %s\n", p.Profile, p.Refused)
-			}
-		}
-		switch {
-		case refused > 0:
-			fmt.Fprintf(stderr, "twin %s: %d refused; nothing imported (revision %d)\n", cmd, refused, res.Revision)
-			return exitDiffers
-		case res.Applied:
-			fmt.Fprintf(stderr, "twin %s: %d profile(s), revision %d -> %d\n", cmd, len(res.Profiles), res.Revision, res.NewRevision)
-		default:
-			fmt.Fprintf(stderr, "twin %s: %d profile(s) would change (dry run on revision %d; --apply to import)\n", cmd, len(res.Profiles), res.Revision)
-		}
-		return exitOK
 	}
 	fmt.Fprintf(stderr, "twin: unknown command %q (twin help)\n", cmd)
 	return exitUsage
-}
-
-// earlierTests reads a model test file: none without a file, or, with
-// absentOK, when it is not there yet.
-func earlierTests(file string, absentOK bool) ([]ModelTest, error) {
-	if file == "" {
-		return nil, nil
-	}
-	ts, err := readModelTests(file)
-	if absentOK && errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	return ts, err
 }
 
 func emit(w io.Writer, v any) {
@@ -634,32 +437,6 @@ func splitList(s string) []string {
 		}
 	}
 	return out
-}
-
-// parsePerProfile reads P=N,... with every N at least least.
-func parsePerProfile(flag, s string, least int64) (map[string]int64, error) {
-	out := map[string]int64{}
-	for _, p := range splitList(s) {
-		n, v, ok := strings.Cut(p, "=")
-		x, err := strconv.ParseInt(v, 10, 64)
-		if !ok || n == "" || err != nil || x < least {
-			return nil, fmt.Errorf("%s %q: want P=<whole number of %d or more>", flag, p, least)
-		}
-		out[n] = x
-	}
-	return out, nil
-}
-
-func floats(s string) ([]float64, error) {
-	var out []float64
-	for _, p := range splitList(s) {
-		f, err := strconv.ParseFloat(p, 64)
-		if err != nil || f <= 0 {
-			return nil, fmt.Errorf("%q is not a positive number of MiB", p)
-		}
-		out = append(out, f)
-	}
-	return out, nil
 }
 
 // multi is a repeatable string flag.

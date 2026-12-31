@@ -247,26 +247,6 @@ func sevenKeys(t *testing.T, made string) string {
 	return out
 }
 
-// SameBut lets only the named keys' values differ.
-func TestSameBut(t *testing.T) {
-	a := "load(\"@llama//llama.star\", \"x\")\n\nCL = {\n    \"m\": 1,\n    \"n\": 2,\n}\n\ndef plan(req, fleet):\n    pass\n"
-	for _, c := range []struct {
-		b    string
-		but  []string
-		want bool
-	}{
-		{a, nil, true},
-		{strings.Replace(a, "\"n\": 2", "\"n\": 3", 1), []string{"n"}, true},
-		{strings.Replace(a, "\"n\": 2", "\"n\": 3", 1), []string{"m"}, false},
-		{strings.Replace(a, "    \"n\": 2,\n", "", 1), []string{"n"}, false},
-		{strings.Replace(a, "pass", "return", 1), []string{"n"}, false},
-	} {
-		if got := SameBut(a, c.b, c.but); got != c.want {
-			t.Errorf("%q but %v: %v", c.b, c.but, got)
-		}
-	}
-}
-
 func with(s map[string]any, k string, v any) map[string]any {
 	out := map[string]any{}
 	for a, b := range s {

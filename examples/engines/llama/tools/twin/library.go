@@ -13,11 +13,11 @@ import (
 )
 
 // The tool learns which cluster settings a twin's library code reads from
-// the llama.star it was built with (cltable). The twin runs the copy of the
-// build it pins. With another copy there, a setting only that one reads
-// would be missing from the twin's table with nothing to say so. So make,
-// plan (and swap's recheck), compare and record hold the two copies
-// together by sha256 and refuse when they differ (PR #91 review, M1).
+// the llama.star it was built with (cltable). The profile runs the copy of
+// the build it pins. With another copy there, a setting only that one reads
+// would be missing from the profile's table with nothing to say so. So
+// profile new, figures and test hold the two copies together by sha256 and
+// refuse when they differ, and a capture says that it could not check.
 
 // libraryFile is the library's name in an engine build (lib/llama.star in
 // the package).

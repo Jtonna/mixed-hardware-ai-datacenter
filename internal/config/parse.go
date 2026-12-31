@@ -150,6 +150,7 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 		Recovery:      raw.Recovery.value(),
 		Logs:          raw.Logs.value(),
 		Profiles:      map[string]*core.Profile{},
+		Unsupported:   map[string]*core.Profile{},
 	}
 	if raw.Bench.RetentionDays != nil {
 		c.Bench.RetentionDays = *raw.Bench.RetentionDays
@@ -166,14 +167,7 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 		c.NodeOverrides[k] = NodeOverride{RPC: v.RPC}
 	}
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(raw.EngineSettings)
-	rawProfiles := map[string]*ProfileSpec{}
-	for name, rp := range raw.Profiles {
-		if rp == nil {
-			rp = &ProfileSpec{}
-		}
-		rawProfiles[name] = rp
-		c.Profiles[name] = rp.toCore(name)
-	}
+	raws, refused := c.addProfiles(raw.Profiles, o)
 	exists := o.FileExists
 	if exists == nil {
 		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -183,10 +177,10 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	c.Bench.EnabledSetting = raw.Bench.Enabled == nil || *raw.Bench.Enabled
 	c.modelNote, c.keepArgs = o.ModelNote, o.KeepArgs
 	c.trainedCtx, c.keepCtx = o.TrainedCtx, o.KeepCtx
-	if err := c.validate(rawProfiles, c.modelCheck(o, exists)); err != nil {
+	if err := errors.Join(c.validate(raws, c.modelCheck(o, exists)), errors.Join(refused...)); err != nil {
 		return nil, nil, nil, err
 	}
-	return c, &raw, rawProfiles, nil
+	return c, &raw, raw.Profiles, nil
 }
 
 func trimAll(in []string) []string {

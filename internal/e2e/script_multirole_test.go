@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -71,8 +72,12 @@ type splitCluster struct {
 // at .3, ps5-c at .4) that run it.
 func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *splitCluster {
 	t.Helper()
-	return startSplitClusterOf(t, profiles, fit, []map[string]any{
-		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)})
+	return startSplitClusterOf(t, profiles, fit, splitNodes())
+}
+
+func splitNodes() []map[string]any {
+	return []map[string]any{
+		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)}
 }
 
 // startSplitClusterOf is startSplitCluster with the three nodes given.
@@ -82,7 +87,7 @@ func startSplitClusterOf(t *testing.T, profiles string, fit map[string]string, n
 }
 
 // startProgramCluster is startSplitClusterOf with the toy engine's program
-// given, and o's profiles, fit and topLevel.
+// given, and o's profiles, fit, topLevel, args and env.
 func startProgramCluster(t *testing.T, program []byte, o options, nodes []map[string]any) *splitCluster {
 	t.Helper()
 	src := t.TempDir()
@@ -101,11 +106,13 @@ func startProgramCluster(t *testing.T, program []byte, o options, nodes []map[st
 			"agent":        {"potluck-agent-linux-amd64": []byte("agent")},
 			scriptPlatform: {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
 		}})
+	env := map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
+		"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store}
+	maps.Copy(env, o.env)
 	c := startCluster(t, options{
 		defaults: "  membership: agents\n",
-		args:     []string{"--programs-dir", programs},
-		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
-			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store},
+		args:     append([]string{"--programs-dir", programs}, o.args...),
+		env:      env,
 		profiles: o.profiles,
 		fit:      o.fit,
 		topLevel: o.topLevel,
@@ -367,7 +374,7 @@ func checkSplitEviction(t *testing.T, big string, fit map[string]string) {
 // start fails on its (fake) agent as systemd-run does on a bare node,
 // quoting the whole env, which holds both workers' keys (role_key). The
 // agent masks only the launch's own key; the scheduler masks the rest
-// before it logs or answers.
+// before it answers, and its log leaves the quoted command line out.
 func TestScriptMultiRole_HelperKeysMaskedInAgentErrors(t *testing.T) {
 	src := strings.Replace(splitScript(3000, 3000), `"PEER_KEYS": role_key("w1") + "," + role_key("w2")}`,
 		`"PEER_KEYS": role_key("w1") + "," + role_key("w2"), "FAKE_START_FAILS": "1"}`, 1)
@@ -393,8 +400,10 @@ func TestScriptMultiRole_HelperKeysMaskedInAgentErrors(t *testing.T) {
 		}
 	}
 	check("the 502 answer", body)
-	c.waitFor("the failure in the scheduler log", 5*time.Second, func() bool { return strings.Contains(c.stderr.String(), "PEER_KEYS=") })
-	check("the scheduler log", c.stderr.String())
+	c.waitFor("the failure in the scheduler log", 5*time.Second, func() bool { return strings.Contains(c.stderr.String(), "load failed") })
+	if strings.Contains(c.stderr.String(), "PEER_KEYS=") {
+		t.Fatalf("the scheduler log quotes the command line:\n%s", c.stderr.String())
+	}
 	_, st := c.get("/api/status")
 	if strings.Contains(st, "PEER_KEYS=") {
 		check("/api/status", st)

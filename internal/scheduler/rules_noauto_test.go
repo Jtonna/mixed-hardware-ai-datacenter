@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,54 +12,48 @@ import (
 // and never evicts what runs on it; a profile that names it in force_nodes
 // still uses it. exclude_nodes wins over both.
 
-func TestNoAuto_AutoPlacementSkipsTheOnlyNodeWithRoom(t *testing.T) {
+func TestNoAuto_AutoPlacementNeverOnTheOnlyNodeWithRoom(t *testing.T) {
 	// Only a has room now (b is nearly full); a is no_auto, so the automatic
-	// request waits and never lands there. The wait reason names no_auto_nodes.
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 3000))
+	// request waits and never lands there.
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 3000))
 	h.cfg.NoAutoNodes = []string{"A"}
 	h.cfg.Defaults.QueueTimeout = 5 * time.Minute
-	h.llama("m", 8000)
+	h.placed("m", 8000)
 	h.step(evTick{})
-	if r := h.c.dryPlan("m"); r.Action != PlanQueue || !strings.Contains(r.Reason, "node a is in no_auto_nodes") {
+	if r := h.plan("m"); r.Action != PlanQueue {
 		t.Fatalf("plan = %+v", r)
 	}
 	w := h.request("m")
 	h.pending(w)
 	h.wantState("m", "absent")
 	h.advance(5 * time.Minute)
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
-	if !strings.Contains(e.Message, "no_auto_nodes") {
-		t.Fatalf("error = %+v", e)
-	}
+	h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
 	if ns := h.c.nodes["a"]; ns != nil && (ns.holder != "" || ns.claim != "") {
 		t.Fatalf("no_auto node held or claimed: %+v", ns)
 	}
-	if len(h.prober.calls) != 0 {
-		t.Fatalf("pre-flight ran: %v", h.prober.calls)
+	if len(h.generics) != 0 || len(h.wlaunches) != 0 {
+		t.Fatalf("launched: %v %v", h.generics, h.wlaunches)
 	}
 }
 
-func TestNoAuto_CapacityCheckIgnoresTheNode(t *testing.T) {
+func TestNoAuto_CapacityLeavesTheNodeOut(t *testing.T) {
 	// a+b together could hold 20000; without a they cannot, so the automatic
-	// request fails at once and the message names the no_auto node.
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	// request fails at once.
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
-	h.llama("m", 20000)
+	h.placed("m", 20000)
 	w := h.request("m")
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonDoesNotFit)
-	if e.CapacityMiB != 15000 || !strings.Contains(e.Message, "no_auto_nodes") {
-		t.Fatalf("error = %+v", e)
-	}
+	h.neverHeld(w, 20000, 15000)
 }
 
 func TestNoAuto_AutoPlacementPrefersAnotherNode(t *testing.T) {
 	// a is the tightest fit (the placer's pick) but no_auto: the model lands on b.
-	h := newHarness(t).nodes(ps5("a", 2, 8500), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(ps5("a", 2, 8500), ps5("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
-	h.llama("m", 6000)
+	h.placed("m", 6000)
 	h.ready("m")
 	h.wantNodes("m", "b")
-	if r := h.c.dryPlan("m"); r.Action == PlanReject {
+	if r := h.plan("m"); r.Action == PlanReject {
 		t.Fatalf("plan = %+v", r)
 	}
 }
@@ -68,9 +61,9 @@ func TestNoAuto_AutoPlacementPrefersAnotherNode(t *testing.T) {
 func TestNoAuto_ForcedProfileStarts(t *testing.T) {
 	a := ps5("02:00:00:00:00:01", 2, 15000)
 	a.Hostname = "laptop-1"
-	h := newHarness(t).nodes(a, ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(a, ps5("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"laptop-*"}
-	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = []string{"laptop-1"} })
+	h.placed("f", 8000, onNodes("laptop-1"))
 	h.ready("f")
 	h.wantNodes("f", "02:00:00:00:00:01")
 }
@@ -78,11 +71,11 @@ func TestNoAuto_ForcedProfileStarts(t *testing.T) {
 func TestNoAuto_NeverAVictimOfAutomaticEviction(t *testing.T) {
 	// f runs on the no_auto node a (forced). An automatic m that only a could
 	// hold does not evict f; it fails as not fitting the automatic nodes.
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
-	h.llama("f", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("one", 12000)
-	h.llama("two", 12000)
+	h.placed("f", 12000, onNodes("a"))
+	h.placed("one", 12000)
+	h.placed("two", 12000)
 	h.release(h.ready("f"))
 	h.wantNodes("f", "a")
 	h.release(h.ready("one"))
@@ -105,16 +98,16 @@ func TestNoAuto_NeverAVictimOfAutomaticEviction(t *testing.T) {
 }
 
 func TestNoAuto_ExcludeStillWins(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.cfg.ExcludeNodes = []string{"a"}
-	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
+	h.placed("f", 8000, onNodes("a"))
 	w := h.request("f")
 	h.failed(w, http.StatusServiceUnavailable, ReasonNodeExcluded)
 }
 
 func TestNoAuto_StatusShowsAutoFalse(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.step(evTick{})
 	if s := h.nodeStatus("a"); s.Auto {

@@ -501,8 +501,8 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		im := jmap(i)
 		id := jstr(im["profile"])
 		key, ok := profileModel[id]
-		if !ok && jstr(im["scope"]) != "" && jstr(im["model_file"]) == "" { // a run-scoped instance of a script profile
-			id = jstr(im["production"])
+		if prod := jstr(im["production"]); !ok && jstr(im["scope"]) != "" && (jstr(im["model_file"]) == "" || len(in.ScriptFiles[prod]) > 0) { // a run-scoped instance of a script profile
+			id = prod
 			key, ok = profileModel[id]
 		}
 		if !ok {

@@ -75,9 +75,9 @@ next/views/overview.js Overview, the home page (Main board): Tokens, Requests (t
 next/views/requests.js Requests (#/requests): the paged request list behind "All N" (Q3; no mockup yet)
 next/views/report.js   24-hour report behind "View 24-hour report" (no mockup yet)
 next/views/zones.js    Zones: one row per machine (zone); selection with Stop accepting models /
-                       Accept models again; the group and zone panels; Load a model on chosen zones,
+                       Accept models again; the group and zone panels; Load a model,
                        Unload (wait for the requests, or force), Force unload, through modelactions.js
-next/core/modelactions.js  the model actions: plan, load on chosen zones, drain, undrain, unload
+next/core/modelactions.js  the model actions: plan, load, drain, undrain, unload
 next/views/models.js   Models: loaded instances, every model file with size and disk total, the
                        model panel (?model=<key>); #/models/<key> is still views/models/detail.js
 next/views/models/trash.js  the models trash (v65): the list's "Deleted models" row, #/models/deleted
@@ -90,10 +90,14 @@ next/views/settings-bench.js Benchmarks extras: what the retention days would tr
                        /api/bench/removals/preview, once per value of the days, never for 0), the log of trimmed runs
                        (GET /api/bench/removals), and Not startable chosen by name (GET /api/bench/groups and
                        /benchmarks); this module writes nothing, the page's save flow does.
-next/views/placement.js Placement preview: the Ask panel (profile, any zone or only these zones) and the
+next/views/placement.js Placement preview: the Ask panel (the profile) and the
                        result card; POST /api/plan only (a dry run)
 next/views/profiles.js Profiles: one row per profile, generated ones hidden until asked for, the side
-                       panel; the editor (#/profiles/<id>, new, new?from=)
+                       panel; the editor (#/profiles/<id>, new, new?from=); a profile of a kind this
+                       version does not run (ui.js isKept) is read only, with Export and Delete
+next/views/profiles/script.js  the editor of a script profile on the same addresses (a new one: new?kind=script):
+                       the text box with line numbers, options, engine builds, Check, earlier versions;
+                       its pure parts (the skeleton, lines, option types) in next/core/scriptedit.js
 ```
 
 `GET /` on the scheduler redirects to `/ui/`.
@@ -133,8 +137,8 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
    withdrew the earlier "no load or unload control" rule (DECISIONS, 24 Nov
    05:29: "yes as the mockups show is fine. no setting to turn it off without
    a release"). The Zones pages load and unload models as the mockups draw
-   it: Load a model on chosen zones (the plan first, `POST /api/plan
-   {model, nodes}`, its verdict and memory line, then `POST /api/load` with
+   it: Load a model (the plan first, `POST /api/plan
+   {model}`, its verdict and memory line, then `POST /api/load` with
    the same body), Unload by waiting for the requests (`POST
    /api/models/drain/<model>`, taken back with `/api/models/undrain/<model>`)
    or at once, and Force unload. Each goes through `next/core/modelactions.js`
@@ -366,7 +370,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Loading state | `skeleton(lines)` | Pulsing lines; while the first REST answer is on its way. |
 | Form from a schema | `schemaForm({fields, values, onChange, showDefaults})` | `div.form-grid > div.field`. `fields` are schema objects `{key, type, enum, default, min, max, unit, description, restart_required, label}`; types `duration`, `int`, `float`, `bool`, `enum`, `string`, `text`, `list`, anything else as JSON. Dotted keys reach into objects. Returns `{el, values(), validate(), setErrors({key: msg}), changed()}`. Shows "Changed from default", "Edited" and "Needs restart" marks by itself. |
 | Form pieces | `toggle(checked, onChange, label)`, `tagInput(values, onChange, placeholder)` | `button.switch[role=switch]`; `div.tags`. Plain inputs: `input.input`, `select.select`, `textarea.textarea` inside `div.field > label + control + span.help + span.err`; a unit suffix: `div.unit > input.input + span`. Buttons of a form: `div.form-foot`. |
-| Diff | `diffView([{path, old, new}])` | `div.diff > div.diff-row > span.path + span.old + span.new`. The answer of a dry run, an audit entry, a revision. `null` old = "not set", `null` new = "removed". |
+| Diff | `diffView([{path, old, new}])` | `div.diff > div.diff-row > span.path + span.old + span.new`. The answer of a dry run, an audit entry, a revision. `null` old = "not set", `null` new = "removed". A text of several lines: `div.diff-row.lines`, its changed lines with three around them (`core/linediff.js`) and the two whole texts under "Show all". |
 | Dialog | `dialog({title, body, actions: [{label, kind, value, autofocus}], wide})` | Promise of the picked value; Escape or the backdrop gives `undefined`. Focus is trapped and returned. |
 | Confirm | `confirm({title, intro, hits: [{kind, text}], confirmLabel, cancelLabel, danger, extra})` | Promise of a boolean. `hits` are the consequences, one line each (`kind: 'x'` coral = it interrupts or destroys, `'a'` amber, `''` grey = for information). The confirm button names the action ("Run 8 benchmarks"), never "OK". `danger` makes it solid coral and puts the focus on Cancel. |
 | Prompt | `promptText({title, intro, label, value, placeholder})` | Promise of a string or `null`. |
@@ -429,6 +433,7 @@ For the Configure group. The exact shapes are in `internal/api/config.go`; the d
   `link_mb_s`, `settle`.
 - Section reads are wrapped: `GET /api/config/{profiles|tiers|settings|exclude-nodes|node-overrides|recovery|fleet}`
   -> `{revision, <section>: ...}`; `GET /api/config/profiles/{id}` -> `{revision, id, profile}`.
+- Check without saving: `POST /api/config/check-profile` (`{id, profile}`) -> `{id, revision, messages, plan}`.
 - Writes: `PATCH /api/config/settings` (only the keys to change), `POST /api/config/profiles`
   (`{id, profile}`), `PUT` and `DELETE /api/config/profiles/{id}`, `PUT /api/config/tiers`
   (`{tiers: [...]}`), `PUT /api/config/exclude-nodes`, `PUT /api/config/node-overrides`,
@@ -687,6 +692,10 @@ same at the moment of a load): look at every change with it too, because the
 scripted states are small and tidy and the real one is not. Scenario data for a screen group
 goes into its own file in `cmd/devcluster`. Name screenshots
 `<screen>-<scenario>-<desktop|phone>.png`; they are not kept in the repository.
+
+`node scripts/ui-fixture-draw.mjs --out <folder>` draws the states of the script
+editor and of the changed lines in Audit (`--list` names them) from that fixture
+with the page gate's browser, in a Linux container. It starts the fixture itself.
 
 A fixture without a scheduler: `node scripts/ui-fixture-server.mjs [--port 3122]
 [--state normal|empty|off|loading]` serves `/ui/` (the next overlay, as

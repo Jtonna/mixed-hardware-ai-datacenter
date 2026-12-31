@@ -11,7 +11,8 @@ import { h, morph, icon } from './dom.js';
 import { on } from './store.js';
 import { catalog } from './catalog.js';
 import { openPanel } from './panel.js';
-import { num, mib, gb, gbNum, parseGoDuration, clock, dur, DASH } from './format.js';
+import { num, mib, gb, gbNum, parseGoDuration, clock, dur, plural, DASH } from './format.js';
+import { lineDiff } from './linediff.js';
 
 // ---------- live rendering ----------
 
@@ -198,11 +199,30 @@ function show(v) {
   if (typeof v === 'object') return JSON.stringify(v, null, 1).replace(/\n\s*/g, ' ');
   return String(v);
 }
-// diffView([{path:'settings.queue_timeout', old:'600s', new:'900s'}])
+// linesOf(d) -> the lines of a change of a text of several lines
+// (core/linediff.js), else null. Kept by item: Audit draws an open entry again
+// with every refresh.
+const lines = new WeakMap();
+function linesOf(d) {
+  if (typeof d.old !== 'string' || typeof d.new !== 'string' || !(d.old + d.new).includes('\n')) return null;
+  if (!lines.has(d)) lines.set(d, lineDiff(d.old, d.new));
+  return lines.get(d);
+}
+const lineRow = r => (r.kind === 'gap' ? h('div.dl-gap', plural(r.count, 'unchanged line'))
+  : h('div', { class: 'dl-l' + (r.kind === '-' ? ' del' : r.kind === '+' ? ' add' : '') },
+    h('span.dl-n', String(r.line)), h('span.dl-m', r.kind === '-' ? '−' : r.kind), h('span.dl-t', r.text, r.note ? h('i', ` (${r.note})`) : null)));
+
+// diffView([{path:'settings.queue_timeout', old:'600s', new:'900s'}]): the old
+// and the new value side by side; for a text of several lines its changed
+// lines with a few around them, and the two whole texts under "Show all".
 export function diffView(diff) {
   if (!diff || !diff.length) return h('div.diff', h('div.diff-row', h('span.none', 'No changes.')));
   return h('div.diff', diff.map(d => {
-    const o = show(d.old), n = show(d.new);
+    const o = show(d.old), n = show(d.new), ls = linesOf(d);
+    if (ls) {
+      return h('div.diff-row.lines', h('span.path', d.path), h('div.dl', ls.map(lineRow)),
+        h('details.dl-all', h('summary', 'Show all: the whole old and new text'), h('div.dl-two', h('span.old', o), h('span.new', n))));
+    }
     return h('div.diff-row',
       h('span.path', d.path),
       o == null ? h('span.none', 'not set') : h('span.old', o),
@@ -1110,6 +1130,11 @@ export function dropButton(label, options, current, onPick, key) {
 // URLs, data-* keys and copy-id fields keep the id itself.
 
 export const TEST_PREFIX = 'TEST - ';
+
+// isKept(p): the profile's kind is not one this version runs (or it has none):
+// it is kept as stored, to be exported or deleted, and nothing can use it.
+const RUNS = ['script', 'command'];
+export const isKept = p => !!p && !RUNS.includes(p.kind);
 
 // profileStage(p) -> 'test' | 'production': the server's stage (GET
 // /api/profiles, /api/models), else the rule (generated or forced zones:

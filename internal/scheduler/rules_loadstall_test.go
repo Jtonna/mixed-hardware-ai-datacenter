@@ -70,7 +70,7 @@ func TestLoadStall_FailsAfterTheTimeoutWithoutNewBytes(t *testing.T) {
 		t.Fatalf("loadFinished event %+v", finished)
 	}
 	recs := h.logs.find("load stalled", "profile", "m", "bytes_sent", 549)
-	if len(recs) != 1 || recs[0].Level.String() != "ERROR" || !strings.Contains(recs[0].Attrs["workers"].(string), addrA+"=549") {
+	if len(recs) != 1 || recs[0].Level.String() != "ERROR" || !strings.Contains(recs[0].Attrs["workers"].(string), "a=549") {
 		t.Fatalf("log records %+v", recs)
 	}
 }

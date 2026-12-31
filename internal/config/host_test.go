@@ -24,7 +24,7 @@ func TestProfileHost(t *testing.T) {
 	for _, tt := range []struct{ name, yaml, want string }{
 		{"fleet membership", prof(llama+"    force_nodes: [node-a]\n    host: node\n") + "defaults: {membership: fleet}\n", "requires membership: agents"},
 		{"unknown", prof(llama+"    host: laptop\n") + agents, "unknown value"},
-		{"command", prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 100\n    host: node\n") + agents, "only valid with kind: llama"},
+		{"command", prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 100\n    host: node\n") + agents, "is not used by kind: command"},
 	} {
 		err := parseErr(tt.yaml, nil)
 		if err == nil || !strings.Contains(err.Error(), "host") || !strings.Contains(err.Error(), tt.want) {

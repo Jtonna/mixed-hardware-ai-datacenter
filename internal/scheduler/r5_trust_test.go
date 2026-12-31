@@ -34,7 +34,7 @@ def plan(req, fleet):
 // for A too. A's own load with the same log lowers A. The writer is the
 // row's reduced_by, which the scheduler sets.
 func TestR5_AnotherProfileCannotLowerMine(t *testing.T) {
-	withLlamaLib(t)
+	withEngineLib(t)
 	h, _ := scriptHarness(t)
 	h.nodes(ps5("a", 2, 15000))
 	sv := h.c.view.(*scriptView)
@@ -58,7 +58,7 @@ func TestR5_AnotherProfileCannotLowerMine(t *testing.T) {
 	load := func(name string, model float64) {
 		w := h.request(name)
 		f := h.lastGeneric().LogFilter
-		for _, s := range logLines([]string{"a"}, map[string]float64{"a": model}, func(string) string { return "Vulkan0" }) {
+		for _, s := range bufferLines([]string{"a"}, map[string]float64{"a": model}, func(string) string { return "Vulkan0" }) {
 			f.Feed(s)
 		}
 		h.healthy(name)
@@ -124,7 +124,7 @@ def plan(req, fleet):
 // stays (reduced_end_of), and A's next on_end merges from it. B is raised
 // by A's (it may raise).
 func TestR5_AnotherProfileCannotLowerMyCheckpoints(t *testing.T) {
-	withLlamaLib(t)
+	withEngineLib(t)
 	h, _ := scriptHarness(t)
 	h.nodes(ps5("a", 2, 15000))
 	sv := h.c.view.(*scriptView)
@@ -192,7 +192,7 @@ func TestR5_AnotherProfileCannotLowerMyCheckpoints(t *testing.T) {
 // gives way in reduced_end_of (at most 4 profiles); the row's floor keeps
 // A's largest and A still reserves 1000 + 4 x 50.
 func TestR5_FiveWritersCannotLowerMyCheckpoints(t *testing.T) {
-	withLlamaLib(t)
+	withEngineLib(t)
 	h, _ := scriptHarness(t)
 	h.nodes(ps5("a", 2, 15000))
 	sv := h.c.view.(*scriptView)

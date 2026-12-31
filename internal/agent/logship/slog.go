@@ -8,11 +8,14 @@ import (
 	"unicode"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 )
 
 // Handler is the agent's slog handler with the shipper added: every record
 // is printed by the inner handler, as before, and copied into the ring as a
-// line of source agent. Copying never waits (Shipper.Add) and never logs, so
+// line of source agent. The copy, message and values, goes through
+// logschema.HideDetail: no line can miss it on its way to the store, whoever
+// logs it. Copying never waits (Shipper.Add) and never logs, so
 // it cannot recurse. The record's own time (the node's wall clock) is not
 // used: the line gets Potluck's time through the anchor.
 type Handler struct {
@@ -44,7 +47,7 @@ func (h *Handler) Enabled(ctx context.Context, l slog.Level) bool { return h.inn
 func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	err := h.inner.Handle(ctx, r)
 	var b strings.Builder
-	b.WriteString(r.Message)
+	b.WriteString(logschema.HideDetail(r.Message))
 	b.WriteString(h.attrs)
 	r.Attrs(func(a slog.Attr) bool {
 		writeAttr(&b, h.prefix, a)
@@ -103,7 +106,7 @@ func writeAttr(b *strings.Builder, prefix string, a slog.Attr) {
 	b.WriteByte(' ')
 	b.WriteString(quoteIf(prefix + a.Key))
 	b.WriteByte('=')
-	b.WriteString(quoteIf(a.Value.String()))
+	b.WriteString(quoteIf(logschema.HideDetail(a.Value.String())))
 }
 
 func quoteIf(s string) string {

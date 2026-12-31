@@ -1,7 +1,6 @@
 // Package figures measures the memory figures of a llama script profile
 // (profiles/single.star, group-split.star, split.star) and writes them into
-// its options. It needs no kind: llama original and no plan of one: the
-// llama build's own tools measure, through probe() of a profile script
+// its options. The llama build's own tools measure, through probe() of a profile script
 // (profiles/figures.star).
 //
 // A run (Run) makes a short-lived profile P--figures, asks for one load of
@@ -364,7 +363,7 @@ func Run(ctx context.Context, api API, in In) (*Out, error) {
 	case strings.HasSuffix(in.Profile, Suffix):
 		return nil, fmt.Errorf("refused: %s is named as a figures run itself", in.Profile)
 	case str(p["kind"]) != "script":
-		return nil, fmt.Errorf("refused: %s is not kind script: twin make copies a kind: llama profile's figures from its plan", in.Profile)
+		return nil, fmt.Errorf("refused: %s is not kind script", in.Profile)
 	}
 	opts := obj(p["options"])
 	st, err := api.Status(ctx)

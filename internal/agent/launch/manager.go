@@ -25,6 +25,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/osx"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
@@ -324,7 +325,7 @@ func New(cfg Config, deps Deps) *Manager {
 	if deps.Probe == nil {
 		deps.Probe = ConnectClose
 	}
-	return &Manager{cfg: cfg, deps: deps, log: l}
+	return &Manager{cfg: cfg, deps: deps, log: slog.New(logschema.HideHandler(l.Handler()))}
 }
 
 func (m *Manager) stateDir() string { return filepath.Join(m.cfg.StateDir, "launch") }
@@ -788,7 +789,8 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	m.mu.Lock()
 	m.cur = run
 	if err != nil {
-		m.log.Error("launch start failed", "launch_id", rec.LaunchID, "err", err)
+		// the error can quote the command line (systemd-run does)
+		m.log.Error("launch start failed; the text is in the launch's state", "launch_id", rec.LaunchID)
 		m.finishLocked(run, runner.Exit{}, agentproto.ExitStartFailed, "could not start: "+err.Error())
 		st := m.stateLocked(run)
 		m.mu.Unlock()
@@ -797,7 +799,7 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	run.proc = proc
 	st := m.stateLocked(run)
 	m.mu.Unlock()
-	m.log.Info("launch started", "launch_id", rec.LaunchID, "role", rec.Role, "command", strings.Join(rec.Command, " "))
+	m.log.Info("launch started", "launch_id", rec.LaunchID, "role", rec.Role)
 	return st, nil
 }
 

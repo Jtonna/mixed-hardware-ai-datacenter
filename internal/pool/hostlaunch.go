@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
@@ -133,7 +134,7 @@ func (p *Pool) StartHost(ctx context.Context, spec scheduler.HostLaunchSpec) (in
 	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, spec.APIKey, h.stop, nil, load)
 	h.ch = ch
 	l.feed = ch.Feed // set before the supervisor runs; never changed
-	p.log.Info("host launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "addr", ch.Addr(), "workers", len(spec.Workers))
+	p.log.Info("host launch sent", "profile", spec.Profile, "node", l.node, "launch", l.id, "workers", len(spec.Workers))
 	h.supervise()
 	return ch, nil
 }
@@ -182,6 +183,16 @@ type hostRun struct {
 	p  *Pool
 	l  *launch
 	ch *instance.RemoteChild
+	// letGo: a stop was not confirmed. The lease is not renewed any more, so
+	// the agent ends the launch when it runs out.
+	letGo atomic.Bool
+}
+
+// renew renews the launch's lease unless the launch was let go.
+func (h *hostRun) renew(ctx context.Context) {
+	if !h.letGo.Load() {
+		h.p.renew(ctx, h.l)
+	}
 }
 
 // supervise renews the lease, reads the state and copies the log until the
@@ -205,7 +216,7 @@ func (h *hostRun) supervise() {
 	supervise.Go(ctx, supervise.Spec{Name: "pool.host_launch", Policy: supervise.Restart, Rebuild: func(any) { restarted = true },
 		Done: func() { cancel(); close(l.done) }}, func(ctx context.Context) {
 		if restarted {
-			p.renew(ctx, l)
+			h.renew(ctx)
 			p.poll(ctx, l)
 		}
 		lease := time.NewTicker(p.o.LeaseEvery)
@@ -225,7 +236,7 @@ func (h *hostRun) supervise() {
 			case <-h.ch.Done():
 				return // finished by the stop path (a lost node)
 			case <-lease.C:
-				p.renew(ctx, l)
+				h.renew(ctx)
 			case <-logs.C:
 				p.copyLog(ctx, l)
 			case <-l.changed:
@@ -311,11 +322,13 @@ func (h *hostRun) stop(mode instance.StopMode) {
 	force := mode == instance.StopKill
 	p.log.Info("stopping host launch", "launch", l.id, "node", l.node, "force", force)
 	if err := p.deleteLaunch(ctx, l.base+agentproto.PathLaunch, l.id, force); err != nil {
-		p.log.Warn("stopping host launch failed", "launch", l.id, "node", l.node, "err", err)
+		h.letGo.Store(true)
+		p.log.Warn("stopping host launch failed; its lease ends it on the node", "launch", l.id, "node", l.node, "err", err)
 	}
 	if force && !p.forceTail(ctx, l.base, l.id, string(l.node)) {
 		// Neither the forced stop nor the reset was confirmed: the
 		// supervisor keeps reading; the lease ends the launch on the node.
+		h.letGo.Store(true)
 		p.log.Warn("forced stop of the host launch not confirmed; its lease ends it on the node", "launch", l.id, "node", l.node)
 	}
 	l.wake() // the supervisor reads the state now

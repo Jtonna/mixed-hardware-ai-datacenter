@@ -19,6 +19,7 @@ var Routes = []Route{
 	{"GET", "/api/config/export", "config read: profiles and revision"},
 	{"GET", "/api/config/settings", "config read: the cluster settings"},
 	{"POST", "/api/config/import", "config import (one revision; If-Match; dry_run without --apply)"},
+	{"POST", "/api/config/profiles", "create one profile (profile new; If-Match; dry_run without --apply)"},
 	{"POST", "/api/plan", "plan check"},
 	{"GET", "/api/engines", "engine builds: the active one and each build's digests (the build a twin's figures are recorded on)"},
 	{"GET", "/api/engines/llama/{build}", "one llama build: the sha256 of its lib/llama.star, held against the tool's own copy"},

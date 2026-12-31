@@ -153,6 +153,7 @@ type scriptRun struct {
 	plan    *script.Plan
 	err     error
 	at      time.Time // when the result came
+	from    time.Time // when the last run began: the facts it saw
 	took    time.Duration
 	// place is the fleet.place facts and calls of the run that made plan
 	// (scriptRefit); pending is the running one's, written off the loop
@@ -772,7 +773,7 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		r = &scriptRun{}
 		e.script = r
 	}
-	r.gen, r.running = c.next(), true
+	r.gen, r.running, r.from = c.next(), true, c.now
 	r.pending = c.scriptPlaceInput(e.prof, e.clock, c.scriptNodes())
 	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes(),
 		measures: c.measureSnapshot(), place: r.pending})
@@ -885,7 +886,9 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		c.scriptTimeout(e, "the profile script is running")
 		return
 	}
-	defer func() { // judged against a result: no longer arrivals
+	turn := e.turnAt
+	e.turnAt = timeZero // olderScriptsFirst sets it again while e waits its turn
+	defer func() {      // judged against a result: no longer arrivals
 		for _, w := range e.waiters {
 			w.scriptJudged = true
 		}
@@ -922,6 +925,12 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		}
 	}
 	v := c.scriptVerdict(chk, e.clock)
+	if v.wait == "" && c.olderScriptsFirst(e, turn) { // script_queueorder.go
+		const why = "the script of an older request is asked first"
+		c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
+		c.scriptTimeout(e, why)
+		return
+	}
 	switch {
 	case v.start:
 		if why := c.scriptRefit(r, chk); why != "" {
@@ -1218,7 +1227,7 @@ func (c *schedCore) scriptRolesReady(in *inst, res WorkerResult) {
 		}
 	}
 	in.script.addrs = addrs
-	c.log.Info("script roles ready", "profile", in.prof.Name, "addrs", addrs)
+	c.log.Info("script roles ready", "profile", in.prof.Name, "roles", len(addrs))
 	c.startScriptServing(in)
 }
 
@@ -1534,6 +1543,13 @@ func (c *schedCore) scriptDryPlan(p *core.Profile, plan *script.Plan, runErr err
 		r.Action, r.Reason = PlanBackoff, fmt.Sprintf("profile %s is backed off after a failed load (until %s)", p.Name, b.until.Format(time.RFC3339))
 		return r
 	}
+	return c.scriptJudge(p, plan, runErr, took)
+}
+
+// scriptJudge is what the queue would do now with a script run's plan or
+// error, whatever is loaded or backed off under p's name.
+func (c *schedCore) scriptJudge(p *core.Profile, plan *script.Plan, runErr error, took time.Duration) PlanReport {
+	r := PlanReport{Profile: p.Name, Host: core.HostNode}
 	if runErr != nil {
 		r.Action, r.Reason = PlanReject, scriptErr(p, runErr).Message
 		if why, ok := scriptWaits(runErr); ok {
@@ -1722,9 +1738,13 @@ func scriptProgram(r script.Role) string {
 	return r.Image
 }
 
-// scriptPinErr refuses a load of a script profile on chosen nodes: its
-// script chooses them (it may read req.options for a node name).
-func scriptPinErr(p *core.Profile) *Error {
+// pinErr refuses a load of p on chosen nodes: a script chooses its own (it
+// may read req.options for a node name), a command runs on the scheduler's
+// machine.
+func pinErr(p *core.Profile) *Error {
+	if !isScript(p) {
+		return badScoped("profile %s is a %s profile: it runs on the scheduler's machine, so it cannot be loaded on chosen nodes", p.Name, p.Kind)
+	}
 	return &Error{Status: http.StatusBadRequest, Reason: ReasonScriptRefused,
 		Message: fmt.Sprintf("profile %s is a script profile: its script chooses the nodes, so it cannot be loaded on chosen ones", p.Name)}
 }

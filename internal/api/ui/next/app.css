@@ -459,7 +459,18 @@ code.cmd{font-family:var(--mono);font-size:12px;color:var(--text-2);overflow-wra
 .diff-row .new{color:var(--link);overflow-wrap:anywhere;white-space:pre-wrap}
 .diff-row .old::before{content:"− "}.diff-row .new::before{content:"+ "}
 .diff-row .none{color:var(--mut)}
-@media(max-width:700px){.diff-row{grid-template-columns:1fr}}
+/* a text of several lines: its changed lines (core/linediff.js) */
+.diff-row.lines{grid-template-columns:minmax(0,1fr)}
+.dl-l{display:grid;grid-template-columns:4ch 1ch minmax(0,1fr);gap:0 8px;line-height:18px}
+.dl-l.del{color:var(--coral-text)}
+.dl-l.add{color:var(--link)}
+.dl-n{text-align:right;color:var(--mut);user-select:none}
+.dl-m{user-select:none}
+.dl-t{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;min-height:18px}
+.dl-gap{margin:4px 0;padding:2px 0 2px calc(5ch + 16px);color:var(--mut);border-block:1px solid var(--line)}
+.dl-all summary{cursor:pointer;color:var(--mut)}
+.dl-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 14px;padding-top:8px}
+@media(max-width:700px){.diff-row,.dl-two{grid-template-columns:minmax(0,1fr)}}
 
 /* ---------- dialog, side panel and toast ---------- */
 .backdrop{position:fixed;inset:0;z-index:50;background:var(--overlay);display:flex;align-items:center;justify-content:center;padding:16px}
@@ -1198,10 +1209,6 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .plc-dot.k-fail,.plc-dot.k-aside{background:var(--failed)}
 .plc-none{padding:10px 12px;color:var(--mut);font-size:12.5px;font-weight:var(--w-body)}
 .plc-gentoggle{font-size:12.5px}
-.plc-note{font-size:12px;color:var(--mut);font-weight:var(--w-body)}
-.plc-zones{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:2px 8px;max-height:200px;overflow-y:auto}
-.plc-zone{display:flex;align-items:center;gap:4px 8px;min-height:30px;padding:2px 4px;border-radius:7px;flex-wrap:wrap}
-.plc-zone:hover{background:var(--hover)}
 .plc-result{min-width:0;display:flex;flex-direction:column}
 .plc-rhead{display:flex;align-items:flex-start;gap:12px;padding:14px var(--pad-panel) 12px;border-bottom:1px solid var(--line)}
 .plc-rtitle{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:2px 0 3px}
@@ -1273,6 +1280,54 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .prf-editor .prf-ebody{padding-bottom:40px}
 .prf-esec h3{font-size:var(--fs-label);font-weight:var(--w-head);letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-bottom:10px}
 .prf-efoot{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;padding:10px var(--pad-panel);border-top:1px solid var(--line);background:var(--surface);border-radius:0 0 12px 12px}
+/* the editor of a script profile (views/profiles/script.js) */
+.sed .prf-ebar{flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
+.sed .prf-ebar h2{flex:0 1 auto}
+.sed .prf-ebody>:empty{display:none}
+.sed-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;flex:1 1 auto;min-width:0}
+.sed-h{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;margin-bottom:8px}
+.sed-h h3{margin:0}
+.sed-box{display:flex;min-width:0;border:1px solid var(--ctl-border);border-radius:var(--r-btn);background:var(--surface);overflow:hidden}
+.sed-box:focus-within{outline:2px solid var(--accent);border-color:var(--accent)}
+.sed-gutter,.sed-text{font-family:var(--mono);font-size:var(--fs-value);font-weight:var(--w-num);line-height:18px;white-space:pre;tab-size:4}
+/* as high as the text box, whatever its own text needs (contain); script.js
+   moves the numbers with the text */
+.sed-gutter{flex:none;width:50px;contain:size;overflow:hidden;pointer-events:none;padding:10px 8px;text-align:right;color:var(--mut);background:var(--inset);border-right:1px solid var(--line);user-select:none}
+.sed-text{flex:1;min-width:0;height:490px;min-height:140px;padding:10px;border:0;outline:0;background:transparent;color:var(--text);resize:vertical;overflow:auto}
+.sed-run{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0}
+.sed-check{display:flex;flex-direction:column;gap:8px}
+.sed-check p{margin:0}
+.sed-res{display:flex;flex-direction:column;gap:8px;min-width:0}
+.sed-res.old{opacity:.65}
+.sed-msg{white-space:pre-wrap;overflow-wrap:anywhere}
+.sed-line{border:0;padding:0;background:none;font:inherit;font-weight:var(--w-label);color:inherit;text-decoration:underline;cursor:pointer}
+.sed-scroll{overflow-x:auto}
+.sed-roles{min-width:640px}
+.sed-roles td{vertical-align:top}
+.sed-roles .sub{display:block;font-size:12px;color:var(--mut)}
+.sed-opts{display:flex;flex-direction:column;gap:8px;max-width:760px}
+.sed-opt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 104px auto;gap:4px 8px;align-items:center}
+.sed-opt .err{grid-column:1/-1;font-size:12px;color:var(--coral-text)}
+.sed-opt .err:empty{display:none}
+.sed-pins{display:flex;flex-direction:column;gap:8px;max-width:760px}
+.sed-pin{display:grid;grid-template-columns:minmax(80px,140px) minmax(0,1fr);gap:4px 12px;align-items:center}
+.sed-pin label{font-weight:var(--w-num);overflow-wrap:anywhere}
+.sed-pin .err{grid-column:2;font-size:12px;color:var(--coral-text)}
+.sed-hist{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.sed-hist p{margin:0}
+.sed-ver{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:32px;border-top:1px solid var(--line)}
+.sed-why{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.sed-foot{flex-wrap:wrap}
+.sed-notes{flex:1 1 320px;min-width:0;font-size:12px;color:var(--text-2)}
+.sed-notes p{margin:0}
+.sed-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
+@media(max-width:640px){
+  .sed-opt{grid-template-columns:minmax(0,1fr) 104px}
+  .sed-opt>:nth-child(1){grid-column:1/-1}
+  .sed-pin{grid-template-columns:minmax(0,1fr)}
+  .sed-pin .err{grid-column:1}
+  .sed-text{height:360px}
+}
 /* Create new zone (core/zonecreate.js, board Zones-Create) */
 .zc{display:flex;flex-direction:column;gap:12px;min-width:0}
 .zc-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -1806,23 +1861,6 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 .bp-reports .bp-rsub:first-child{padding-top:2px}
 /* result views beside a report: the cell whose report is open (board Bench-Report #2) */
 .bp-res-t td.sel{outline:2px solid var(--accent,#0f6b4a);outline-offset:-3px;border-radius:6px}
-/* the standard profiles dialog (views/models/standard.js): narrow columns, each row's long sentences on a full-width line under it */
-/* the standard dialog: the name and the intro on top, the rows scroll, what
-   is written, the comment and the buttons pinned below (views/models/standard.js) */
-.dlg[data-dlg=standard]{overflow:hidden}
-.dlg .std-body{flex:1 1 auto;min-height:0}
-.std-body>*{flex:none}
-.std-body>.std-rows{flex:0 1 auto;min-height:120px;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
-.std-foot{display:flex;flex-direction:column;gap:10px}
-.std-foot p{margin:0}
-.std-rows thead th{position:sticky;top:0;z-index:1;background:var(--surface)}
-.std-tbl{width:100%}
-.std-tbl td{vertical-align:top}
-.std-tbl td .sub{display:block}
-.std-tbl td.std-id{white-space:nowrap}
-.std-tbl tr.has-notes td{padding-bottom:2px}
-.std-tbl tr.std-notes td{border-top:0;height:auto;padding-top:0;font-size:12px;color:var(--mut)}
-.std-tbl tr.std-notes td div+div{margin-top:2px}
 /* the Test profiles page (views/testprofiles.js): long generated names wrap anywhere, the real context and its note in one column */
 .tp-tbl td.tp-name div{overflow-wrap:anywhere}
 .tp-tbl th:nth-child(2){width:230px}
@@ -1836,10 +1874,6 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 @media(max-width:1440px){.tp-tbl th:nth-child(2){width:140px}.tp-tbl th:nth-child(3){width:100px}.tp-tbl th:nth-child(4){width:110px}.tp-tbl th:nth-child(5){width:100px}.tp-tbl th:nth-child(6){width:90px}.tp-tbl th:nth-child(7){width:84px}}
 .tp-tbl td.r .sub{display:block;white-space:normal}
 .tp-tbl td .sub{display:block}
-.std-tbl td.std-tick{width:28px;padding-right:0}
-.std-namef .row{flex-wrap:nowrap;gap:8px}
-.std-namef input.std-name{flex:1 1 auto;min-width:0;max-width:360px}
-.std-namef .banner{margin-top:6px}
 /* Run and Cancel from the Benchmarks pages (views/bench/run.js, board bench-run/run-cancel) */
 .runbar{height:6px;border-radius:3px;background:var(--hairline);overflow:hidden}
 .runbar>i{display:block;height:100%;background:var(--z-load)}

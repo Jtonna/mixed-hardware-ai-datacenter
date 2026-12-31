@@ -34,7 +34,11 @@ func (s *Server) handleCacheEvict(w http.ResponseWriter, r *http.Request) {
 	cfg := s.conf()
 	p, _, ok := cfg.Resolve(req.Model)
 	if !ok {
-		proxy.WriteError(w, http.StatusNotFound, "unknown model "+req.Model, "invalid_request_error", "model_not_found", nil)
+		msg := "unknown model " + req.Model
+		if _, stored := cfg.ResolveUnsupported(req.Model); stored {
+			msg += ": " + cfg.NotFoundText(req.Model)
+		}
+		proxy.WriteError(w, http.StatusNotFound, msg, "invalid_request_error", "model_not_found", nil)
 		return
 	}
 	if p.Model == "" {

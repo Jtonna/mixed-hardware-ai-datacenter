@@ -44,7 +44,8 @@ func readTrim(path string) string {
 // GPUInfo is one GPU with what the registration and device matching need.
 type GPUInfo struct {
 	agentproto.GPU
-	PCI string
+	PCI  string
+	Card string // its name under /sys/class/drm; "" for a GPU-PV one
 }
 
 // GPUs lists the GPUs under /sys/class/drm (card<N> entries only). With no
@@ -86,7 +87,7 @@ func (m Machine) GPUs() []GPUInfo {
 			continue
 		}
 		seen[pci] = true
-		g := GPUInfo{PCI: pci}
+		g := GPUInfo{PCI: pci, Card: name}
 		devID := readTrim(filepath.Join(dev, "device"))
 		switch vendorID {
 		case "0x1002":
@@ -177,8 +178,11 @@ func (m Machine) Backends(gpus []GPUInfo) []string {
 	return out
 }
 
+// vulkanICDDirs are the folders of the Vulkan driver manifests.
+var vulkanICDDirs = []string{"usr/share/vulkan/icd.d", "etc/vulkan/icd.d", "usr/local/share/vulkan/icd.d"}
+
 func (m Machine) hasVulkanICD() bool {
-	for _, d := range []string{"usr/share/vulkan/icd.d", "etc/vulkan/icd.d", "usr/local/share/vulkan/icd.d"} {
+	for _, d := range vulkanICDDirs {
 		if ents, err := os.ReadDir(m.p(d)); err == nil {
 			for _, e := range ents {
 				if strings.HasSuffix(e.Name(), ".json") {

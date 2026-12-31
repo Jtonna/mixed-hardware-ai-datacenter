@@ -29,6 +29,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/release"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/startups"
@@ -393,7 +394,9 @@ func New(o Options) (*Pool, error) {
 	if o.ExitReadWait <= 0 {
 		o.ExitReadWait = ExitReadWait
 	}
-	p := &Pool{o: o, log: o.Logger, agents: map[string]*agent{}, admin: map[string]cfgstore.NodeAdmin{},
+	// The printed log has no node addresses and no commands either; what is
+	// sent to the log store is filtered for every logger (agent/logship).
+	p := &Pool{o: o, log: slog.New(logschema.HideHandler(o.Logger.Handler())), agents: map[string]*agent{}, admin: map[string]cfgstore.NodeAdmin{},
 		notify: make(chan struct{}, 1), unplaced: map[core.NodeID]string{}, unplacedMsg: map[core.NodeID]string{},
 		launches: map[string]*launch{}, byIID: map[uint64][]*launch{}, stopped: map[uint64]bool{}}
 	if o.Store != nil {
@@ -458,7 +461,10 @@ func (p *Pool) register(req agentproto.RegisterRequest) (agentproto.RegisterAnsw
 	now := p.o.Clock()
 	refuse := func(reason, format string, args ...any) (agentproto.RegisterAnswer, *agent) {
 		msg := fmt.Sprintf(format, args...)
-		p.log.Warn("agent registration refused", "id", req.ID, "name", req.Name, "addr", req.Addr, "reason", reason, "message", msg)
+		// The one line of the pool printed with addresses: a refused machine is
+		// in no list, so the printed log is the only place that says where it
+		// is. The copy sent to the log store has none (agent/logship).
+		p.o.Logger.Warn("agent registration refused", "id", req.ID, "name", req.Name, "addr", req.Addr, "reason", reason, "message", msg)
 		return agentproto.RegisterAnswer{Accepted: false, Reason: reason, Message: msg}, nil
 	}
 	if req.ID == "" {
@@ -540,7 +546,7 @@ func (p *Pool) register(req agentproto.RegisterRequest) (agentproto.RegisterAnsw
 	if old != nil {
 		what = "registered again"
 	}
-	p.log.Info("agent "+what, "id", req.ID, "name", req.Name, "addr", req.Addr, "release", req.AgentRelease,
+	p.log.Info("agent "+what, "id", req.ID, "name", req.Name, "release", req.AgentRelease,
 		"install", req.Install, "platform", platform, "stop_launch", ans.StopLaunch)
 	if old == nil || old.lost || old.left {
 		p.recordLocked(history.TNodeMembership, history.Info, a,
@@ -829,8 +835,7 @@ func (p *Pool) callBackOnce(a *agent) bool {
 		lvl = slog.LevelInfo
 	}
 	a.reachWarned = false
-	p.log.Log(context.Background(), lvl, "agent reachable: the call-back check answered", "id", a.reg.ID, "name", a.reg.Name,
-		"addr", net.JoinHostPort(a.reg.Addr, strconv.Itoa(p.o.AgentPort)))
+	p.log.Log(context.Background(), lvl, "agent reachable: the call-back check answered", "id", a.reg.ID, "name", a.reg.Name)
 	p.rebuildLocked()
 	return true
 }
@@ -854,7 +859,7 @@ func (p *Pool) unreachableLocked(a *agent, err error) {
 		a.reachWarned = true
 		p.log.Warn("agent unreachable: Potluck cannot call the agent back; the node takes no new load until it can (checked again every "+
 			p.o.CallBackEvery.String()+"). The usual cause is a firewall on the node that drops inbound connections",
-			"id", a.reg.ID, "name", a.reg.Name, "addr", net.JoinHostPort(a.reg.Addr, strconv.Itoa(p.o.AgentPort)),
+			"id", a.reg.ID, "name", a.reg.Name,
 			"worker_port", p.o.WorkerPort, "err", err)
 	}
 	p.rebuildLocked()

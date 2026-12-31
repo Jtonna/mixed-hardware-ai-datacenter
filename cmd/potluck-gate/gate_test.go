@@ -17,6 +17,10 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
@@ -43,7 +47,7 @@ func TestNextOpTurnsCreateChangeDelete(t *testing.T) {
 	cur := ""
 	var methods []string
 	for i := 0; i < 4; i++ {
-		w := nextOp("g", "m.gguf", cur, true)
+		w := nextOp("g", cur, true)
 		if w.before != cur {
 			t.Fatalf("step %d: before %q, want %q", i, w.before, cur)
 		}
@@ -54,11 +58,11 @@ func TestNextOpTurnsCreateChangeDelete(t *testing.T) {
 		t.Fatal(got)
 	}
 	// without the change, a cycle is the old test's pair; a changed profile left by a kill is deleted
-	if w := nextOp("g", "m.gguf", nextOp("g", "m.gguf", "", false).after, false); w.method != "DELETE" {
+	if w := nextOp("g", nextOp("g", "", false).after, false); w.method != "DELETE" {
 		t.Fatal(w.method)
 	}
-	two := nextOp("g", "m.gguf", nextOp("g", "m.gguf", "", true).after, true).after
-	if w := nextOp("g", "m.gguf", two, false); w.method != "DELETE" {
+	two := nextOp("g", nextOp("g", "", true).after, true).after
+	if w := nextOp("g", two, false); w.method != "DELETE" {
 		t.Fatal(w.method)
 	}
 }
@@ -202,6 +206,31 @@ func TestListingsCountAProfileOnce(t *testing.T) {
 	}
 }
 
+// A stored profile the build does not run is in /api/profiles and the
+// configuration, not in the catalog: the listings agree. One the catalog
+// lost for another reason is still seen, whatever its plan says.
+func TestListingsKnowTheProfilesTheBuildDoesNotRun(t *testing.T) {
+	why, _ := json.Marshal(config.UnsupportedText("old", core.KindLlama))
+	answers := map[string]string{
+		"/api/config/profiles": `{"revision":1,"profiles":{"runs":{"kind":"script"},"old":{"model":"alpha.gguf"}}}`,
+		"/api/models":          `{"models":[{"key":"alpha.gguf","profiles":[{"id":"runs"}]}]}`,
+		"/api/needs":           `{"needs":[]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answers[r.URL.Path]) }))
+	defer srv.Close()
+	for _, c := range []struct {
+		reason string
+		notRun int
+		agree  bool
+	}{{string(why), 1, true}, {`"no zone has room"`, 0, false}, {`""`, 0, false}} {
+		answers["/api/profiles"] = `{"profiles":[{"id":"runs","kind":"script","plan":{"action":"start"}},{"id":"old","kind":"llama","plan":{"action":"reject","reason":` + c.reason + `}}]}`
+		n, err := newClient(srv.URL).listings(context.Background())
+		if err != nil || n["not_run_profiles"] != c.notRun || agree(n) != c.agree {
+			t.Errorf("%s: %v %v, agree %v", c.reason, n, err, agree(n))
+		}
+	}
+}
+
 // A build that forgets acknowledged writes at a restart fails with bad
 // writes; an ERROR line fails it too, unless the caller allows it.
 func TestCrashFailsALostWriteAndAnErrorLine(t *testing.T) {
@@ -287,36 +316,11 @@ func TestPlansComparesTwoBuildsAndTheWayBack(t *testing.T) {
 	}
 }
 
-// realData is a data folder of the real scheduler: two profiles (commands)
-// beside two generated model files, imported with import-config, and a
-// program release.
+// realData is a data folder of the real scheduler: a command profile, a
+// script profile with its engine, and a built-in profile an older version
+// stored (olderBuilt), which this one keeps and does not run; and a program
+// release.
 func realData(t *testing.T, sched string) (data, models, programs string) {
-	t.Helper()
-	return realDataOf(t, sched, `  alpha:
-    kind: command
-    cmd: "engine --port ${PORT}"
-    needs_mib: 3000
-  beta:
-    kind: command
-    cmd: "engine --port ${PORT} --other"
-    needs_mib: 5000
-`)
-}
-
-// realModelData is realData with the profiles on the two model files.
-func realModelData(t *testing.T, sched string) (data, models, programs string) {
-	t.Helper()
-	return realDataOf(t, sched, `  alpha:
-    model: alpha.gguf
-    ctx: 4096
-    needs_mib: 3000
-  beta:
-    model: beta.gguf
-    ctx: 8192
-`)
-}
-
-func realDataOf(t *testing.T, sched, profiles string) (data, models, programs string) {
 	t.Helper()
 	dir := t.TempDir()
 	models = filepath.Join(dir, "models")
@@ -341,10 +345,34 @@ defaults: {membership: agents, ttl: 0s, fit_params_bin: "`+fit+`"}
 tiers:
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 300, shared_memory: true}
 profiles:
-`+profiles), 0o644)
+  alpha:
+    kind: script
+    options: {model: alpha.gguf}
+    script: |
+      def plan(req, fleet):
+          r = role(fleet.node("node-a"), engine("toy"), program = "toy-server",
+                   args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
+                   needs = mem(device_mib = 3000))
+          return plan([r], api = "chat", ready_timeout_s = 30)
+  beta:
+    kind: command
+    cmd: beta-server --port ${PORT}
+    needs_mib: 500
+  old:
+    model: beta.gguf
+    ctx: 8192
+`), 0o644)
 	data = filepath.Join(dir, "data")
-	if out, err := exec.Command(sched, "import-config", "--data-dir", data, "--models-dir", models, cfg).CombinedOutput(); err != nil {
+	if out, err := exec.Command(olderBuilt(t), "import-config", "--data-dir", data, "--models-dir", models, cfg).CombinedOutput(); err != nil {
 		t.Fatalf("import-config: %v\n%s", err, out)
+	}
+	pkg := t.TempDir()
+	if err := enginepkg.Write(pkg, enginepkg.Spec{Engine: "toy", Build: "b1",
+		Platforms: map[string]map[string][]byte{"linux-amd64-vulkan": {"toy-server": []byte("T")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enginestore.Open(filepath.Join(data, "engines")).Import(pkg); err != nil {
+		t.Fatal(err)
 	}
 	return data, models, programs
 }
@@ -353,7 +381,7 @@ profiles:
 // acknowledged write and never a half one.
 func TestCrashOnTheRealScheduler(t *testing.T) {
 	sched, _ := built(t)
-	data, models, programs := realModelData(t, sched) // the tool's own writes are profiles on the data's model file
+	data, models, programs := realData(t, sched)
 	before := hashDir(t, data)
 	work := filepath.Join(t.TempDir(), "work")
 	o := crashOpts{data: data, models: models, programs: programs, work: work, cycles: 12, kills: 3, seed: 5, slots: 9, change: true, verify: "write",
@@ -366,7 +394,7 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Result != "PASS" || res.Kills != 3 || res.Writes < 3*12-3 || res.ListingCounts["profiles"] < 2 || res.Listings["list"] == 0 || res.Listings["models"] == 0 || len(res.Databases) == 0 || !dbsOK(res.Databases) {
+	if res.Result != "PASS" || res.Kills != 3 || res.Writes < 3*12-3 || res.ListingCounts["profiles"] != 3 || res.ListingCounts["not_run_profiles"] != 1 || res.ListingCounts["catalog_profiles"] != 2 || res.Listings["list"] == 0 || res.Listings["models"] == 0 || len(res.Databases) == 0 || !dbsOK(res.Databases) {
 		t.Fatalf("%s\n%+v\n%s", res.line(), res.Problems, res.Log.Samples)
 	}
 	if hashDir(t, data) != before {
@@ -375,29 +403,10 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 }
 
 // The real scheduler as OLD and NEW, with a fake fleet: the same build gives
-// the same plans, both ways, and the dump has them.
+// the same plans, both ways, and a script profile is planned on a fake node.
 func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
-	d := checkPlansOnTheRealScheduler(t, realData)
-	if d["alpha"]["plan.action"] == "" || d["beta"]["plan.action"] == "" {
-		t.Fatalf("no plans in the dump: %v", d)
-	}
-}
-
-// The same with profiles on model files, whose plans have a projection.
-func TestPlansOnTheRealScheduler_ModelFiles(t *testing.T) {
-	d := checkPlansOnTheRealScheduler(t, realModelData)
-	// no projection has run (a plan never runs one, and the test release has
-	// no host program): the dump names the projection's state and why
-	if d["alpha"]["plan.action"] == "" || d["alpha"]["plan.memory.projection.state"] == "" || d["alpha"]["plan.memory.projection.reason"] == "" {
-		t.Fatalf("alpha's dump has no projection state: %v", d["alpha"])
-	}
-}
-
-// checkPlansOnTheRealScheduler returns the first run's dump.
-func checkPlansOnTheRealScheduler(t *testing.T, dataOf func(*testing.T, string) (string, string, string)) dump {
-	t.Helper()
 	sched, agents := built(t)
-	data, models, programs := dataOf(t, sched)
+	data, models, programs := realData(t, sched)
 	nodes := filepath.Join(t.TempDir(), "nodes.json")
 	os.WriteFile(nodes, []byte(`{"nodes":[
 	 {"id":"02:00:00:00:00:01","name":"node-a","mem_total_mib":16000,"mem_available_mib":14000},
@@ -433,7 +442,34 @@ func checkPlansOnTheRealScheduler(t *testing.T, dataOf func(*testing.T, string) 
 	var d dump
 	b, _ := os.ReadFile(filepath.Join(work, "old-1.json"))
 	json.Unmarshal(b, &d)
-	return d
+	// the script profile's plan is on a fake node, so its nodes were ready;
+	// the stored profile this version does not run has a row that says so
+	if d["alpha"]["plan.action"] != `"start"` || d["alpha"]["plan.nodes[0]"] != `"node-a"` || d["beta"]["plan.action"] == "" {
+		t.Fatalf("alpha %v\nbeta %v", d["alpha"], d["beta"])
+	}
+	if d["old"]["plan.action"] != `"reject"` || !strings.Contains(d["old"]["plan.reason"], "It is kept as stored") {
+		t.Fatalf("old %v", d["old"])
+	}
+}
+
+// A build that runs the stored built-in profile against this one, which
+// does not: only that profile's plan differs, so old-new fails for it
+// alone, and going back changes nothing for either build.
+func TestPlansAgainstABuildThatRunsBuiltinProfiles(t *testing.T) {
+	sched, _ := built(t)
+	data, models, programs := realData(t, sched)
+	o := plansOpts{data: data, models: models, programs: programs, work: filepath.Join(t.TempDir(), "work"), settle: 30 * time.Second, ready: time.Minute,
+		allow: []*regexp.Regexp{regexp.MustCompile(`same-build rule`)}, ignore: regexp.MustCompile(`(^|\.)[a-z_]*(_at|_at_ms)$`), print: 20}
+	o.old, _ = parseSpec(olderBuilt(t))
+	o.new, _ = parseSpec(sched)
+	var out strings.Builder
+	rep, err := runPlans(context.Background(), o, &out)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if strings.Join(rep.OldNew.IDs, " ") != "old" || rep.WayBackOld.Profiles != 0 || rep.WayBackNew.Profiles != 0 || len(rep.Unsettled) != 0 {
+		t.Fatalf("%+v\n%s", rep, out.String())
+	}
 }
 
 // A database written by a running scheduler is copied whole: the rows still

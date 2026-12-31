@@ -17,6 +17,7 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    - every acknowledged write is stored whole, and a write cut by a kill is stored whole or not at all;
    - the configuration revision never goes back;
    - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles (one the catalog has under several files counts once);
+     a stored profile the build does not run is not in the catalog, and is counted apart (`not_run_profiles`);
    - the log has no panic and no `ERROR` line. `--allow-log` names an error the caller expects;
    - after the last stop, every database of the copy passes SQLite's integrity check.
 
@@ -32,6 +33,13 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    ```
 
    Each run dumps every profile's need and every field of its plan, including each node's memory row (`will_take_mib`, `basis`, `host_overhead_mib` and its source). It then runs OLD again on the data NEW touched, and NEW again: **the way back**. Both re-runs must match their first dumps. Each comparison prints the number of profiles whose plan differs and the rows (profile, field, old, new); `plans.json` has them all. Each run also gets one line: the build's version, the plan actions counted, the memory rows, that run's panic and `ERROR` lines, and, after its stop, the integrity check of each database with its need tables and migrations ledgers. The exit status is 0, unless `--fail-on` names what the caller expects: `old-new` (the builds plan alike), `way-back` (both re-runs equal) and `runs` (every run clean).
+
+   **For the release that stops running built-in profiles, do not use `--fail-on old-new`.** It fails whenever such a profile is stored: OLD plans it, NEW answers why it does not run it. Run with `--fail-on way-back,runs`, then list the differing rows of the profiles NEW does run. The list must be empty, or each row explained:
+
+   ```sh
+   jq -n --slurpfile p gate/plans/plans.json --slurpfile n gate/plans/new-1.json \
+       '[$p[0].old_new.rows[] | select(($n[0][.id]["plan.reason"] // "") | contains("It is kept as stored") | not)]'
+   ```
 
    The nodes file can mirror a running scheduler's fleet without its addresses: `potluck-fake-agents --from-status http://192.0.2.20:3122/api/nodes --print > gate/nodes.json`.
 
@@ -64,6 +72,8 @@ bin/potluck-gate tests --out gate/tests --stage "unit=-count=1 -timeout 40m -p 1
 
 Why `-timeout 40m -p 1`: see [CONTRIBUTING](../CONTRIBUTING.md#build-and-test).
 
+**The image and the skips.** Counted runs use the image of `scripts/gate/Dockerfile`, with `POTLUCK_GATE=1` and `-v`, and the record names every skipped test. The expected skips are: the three browser layout tests (`TestUILayoutNoOverlap`, `TestUIOverviewHeaderLayout`, `TestZonesColumnsLineUp`: no Chrome in the image); the tests that run only when asked for (`POTLUCK_MEASURE`, `POTLUCK_OLDER_SCHEDULER`, `POTLUCK_GOLDEN_PROFILES`, real package zips or a real engine folder, two tmpfs mounts, `-update-snapshots`, and `TestSenderHelper`, a helper process); and, as root, `TestReadOnlyRealFolder`, `TestRemoveTrashedRealReadOnly` and `TestProbe_RefusedWithoutSandboxOrSwitch`. The last three get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), where the tests that say "needs root" skip instead. Any other skip fails the count.
+
 A docs-only commit runs the tests that read docs files:
 
 ```sh
@@ -75,9 +85,9 @@ The twin tool's `capture-proc.sh` must run under sh, bash, busybox alone, mawk a
 
 **The older scheduler on the new usage.db.** No CI runs it, so a release runs it by hand: `scripts/usage-older-check.sh <ref>`, with `<ref>` the commit of the release this one replaces (not `origin/main` once the candidate is merged), or `OLDER_TREE=<dir>` for a checkout of it. It builds that scheduler and runs `TestOlderSchedulerServesOnNewUsageDB`: the older build starts on a usage.db this build wrote, lists its rows, serves a request and records it, and this build then reads both rows. It must print PASS; the gate record names the ref ([script profiles](script-profiles.md), "Older schedulers").
 
-**The older scheduler on the new scheduler.db.** The same, for the scheduler database: `scripts/scheduler-db-older-check.sh <ref>` (or `OLDER_TREE=<dir>`) runs `TestOlderSchedulerServesOnNewSchedulerDB`. This build serves script profiles that write measurements (a twin made from the llama package's `single.star` among them), so the file holds `script_measurements` with rows and the stored configuration holds those scripts; the older build starts on that file and configuration without an import, stays healthy, serves a plain script and the twin, and refuses a script that passes the new `plan()` keywords without testing for them with a clean 503; this build then reads its rows back. It must print PASS; the gate record names the ref.
+**The older scheduler on the new scheduler.db.** The same, for the scheduler database: `scripts/scheduler-db-older-check.sh [<ref>]` (or `OLDER_TREE=<dir>`; without a ref, the last commit whose scheduler runs built-in profiles, and a later one fails the second test) runs `TestOlderSchedulerServesOnNewSchedulerDB` and `TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept` (the older scheduler gets back, field by field, a built-in profile this build kept without running it, and loads it). This build serves script profiles that write measurements (a twin made from the llama package's `single.star` among them), so the file holds `script_measurements` with rows and the stored configuration holds those scripts; the older build starts on that file and configuration without an import, stays healthy, serves a plain script and the twin, and refuses a script that passes the new `plan()` keywords without testing for them with a clean 503; this build then reads its rows back. It must print PASS; the gate record names the ref.
 
-**A llama build change: no twin on figures of another build.** Required for every release that changes the llama programs or pins script twins to another llama package build, after the twins' figures are made again (`twin make --refresh`, [releases](releases.md) "llama build change"): `twin plan --figures` (the llama package's `tools/twin`) must exit 0. It reads only the API (the configuration export and `GET /api/engines`) and exits 1 naming each twin whose recorded figures build is not the build it would launch. No release script runs it: `switch.sh` moves the scheduler's own programs and never a twin's pin or an engine build, and twin pins change only through `twin make`, so the step is run by hand and its output kept with the gate record.
+**A llama build change: no profile on figures of another build.** Required for every release that pins script profiles to another llama package build, after their figures are measured on it (`twin figures <profile> --build <build> --apply`): `twin plan --figures` (the llama package's `tools/twin`) must exit 0. It reads only the API (the configuration export and `GET /api/engines`) and exits 1 naming each profile whose recorded figures build is not the build it would launch. No release script runs it: `switch.sh` moves the scheduler's own programs and never a profile's pin or an engine build, so the step is run by hand and its output kept with the gate record.
 
 **The older scheduler on an engine store after a last-build removal.** The gate runs it by hand for every scheduler release, like the one above: `scripts/engines-older-check.sh <ref>` (or `OLDER_TREE=<dir>`), with `<ref>` the tag or commit of the release this one replaces. The ref is required (no default: `origin/main` is the candidate itself once merged), and the gate record names it. It runs `TestOlderSchedulerServesOnAStoreAfterALastBuildRemoval`: this build removes an engine's last build, and the older build starts on that store, lists it, serves, and imports the removed engine again. It must print PASS ([engine packages](engine-packages.md#an-engines-last-build), "Going back").
 

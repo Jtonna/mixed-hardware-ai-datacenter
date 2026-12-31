@@ -39,6 +39,9 @@ func (c *schedCore) record(typ, sev, profile, summary string, nodes []string, se
 		SessionID: session, InstanceKey: c.instanceKeyOfSession(session), Summary: summary, Data: data}
 	if p := c.profile(profile); p != nil {
 		e.ModelFile = p.Model
+		if isScript(p) {
+			e.ModelFile = c.planFile(profile)
+		}
 	}
 	if e.Nodes == nil {
 		e.Nodes = []string{}
@@ -71,7 +74,11 @@ func (c *schedCore) recordInst(in *inst, typ, sev, summary string, data map[stri
 // launch or a pre-flight that failed). Events with neither a session nor
 // such a call stay keyless; a profile's current instance is never assumed.
 func (c *schedCore) keyLast(in *inst) {
-	c.hist[len(c.hist)-1].InstanceKey = in.key
+	e := &c.hist[len(c.hist)-1]
+	e.InstanceKey = in.key
+	if in.script != nil {
+		e.ModelFile = in.modelFile()
+	}
 }
 
 // nodeName is the hostname of a node, else its id.

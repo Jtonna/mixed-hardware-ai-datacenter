@@ -780,3 +780,30 @@ func TestWorkerStartTimeoutFailsTheLoad(t *testing.T) {
 	r.p.Stop(3, nil)
 	r.p.WaitStops(10 * time.Second)
 }
+
+// A refused machine is in no list, so the printed log keeps its address; the
+// other lines have none. NodeAt finds active nodes only.
+func TestRefusedRegistrationPrintsTheAddress(t *testing.T) {
+	r := newRig(t)
+	id := "02:00:00:00:00:a1"
+	if a := r.p.Register(regReq(id)); !a.Accepted {
+		t.Fatalf("%+v", a)
+	}
+	if strings.Contains(r.logs.String(), "192.0.2.") {
+		t.Fatalf("an accepted registration prints an address:\n%s", r.logs.String())
+	}
+	q := regReq(id)
+	q.Addr = "192.0.2.77"
+	if a := r.p.Register(q); a.Accepted || a.Reason != agentproto.ReasonDuplicateID {
+		t.Fatalf("%+v", a)
+	}
+	if l := r.logs.String(); !strings.Contains(l, "id="+id) || !strings.Contains(l, "addr=192.0.2.77 reason=duplicate_id") {
+		t.Fatalf("the refusal must say which machine:\n%s", l)
+	}
+	if got, ok := r.p.NodeAt("192.0.2.10"); !ok || got != id {
+		t.Fatalf("NodeAt = %q %v", got, ok)
+	}
+	if _, ok := r.p.NodeAt("192.0.2.77"); ok {
+		t.Fatal("NodeAt found the refused machine")
+	}
+}

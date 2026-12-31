@@ -5,6 +5,9 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 )
 
 // Masking a node's lines before they are stored.
@@ -26,6 +29,25 @@ const MaxMaskedLineBytes = 1 << 20
 // MaxMaskedBodyBytes caps a masked batch once decoded (a gzip body can
 // grow): beyond it the batch is too large.
 const MaxMaskedBodyBytes = 8 * MaxBodyBytes
+
+// hideAgentLines is mask (nil: none) followed by logschema.HideLine on each
+// line. Agents hide commands and addresses in their own log themselves; those
+// of earlier releases do not. Only their own log is filtered: a launch's
+// output and the machine's journal are passed on as they were written.
+func hideAgentLines(mask func(string) string) func(string) string {
+	return func(s string) string {
+		if mask != nil {
+			s = mask(s)
+		}
+		var b strings.Builder
+		for l := range strings.Lines(s) {
+			text := strings.TrimRight(l, "\r\n")
+			b.WriteString(logschema.HideLine(text))
+			b.WriteString(l[len(text):])
+		}
+		return b.String()
+	}
+}
 
 var errBadGzip = errors.New("logrelay: the gzip body could not be decoded")
 

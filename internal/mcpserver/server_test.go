@@ -344,6 +344,7 @@ var expected = map[string]struct {
 	"unload_model":          {`{"model":"gemma","force":true}`, "POST", "/api/unload", "", `{"force":true,"model":"gemma"}`, nil},
 	"update_settings":       {`{"settings":{"queue_timeout":"2m"},"comment":"why","dry_run":true,"if_revision":4}`, "PATCH", "/api/config/settings", "dry_run=1", `{"queue_timeout":"2m"}`, map[string]string{"X-Comment": "why", "If-Match": "4"}},
 	"create_profile":        {`{"profile":{"id":"p","model":"p.gguf"}}`, "POST", "/api/config/profiles", "", `{"id":"p","model":"p.gguf"}`, nil},
+	"check_profile":         {`{"id":"p","profile":{"kind":"script","script":"x"}}`, "POST", "/api/config/check-profile", "", `{"id":"p","profile":{"kind":"script","script":"x"}}`, nil},
 	"update_profile":        {`{"id":"p","profile":{"id":"p","ctx":4096}}`, "PUT", "/api/config/profiles/p", "", `{"ctx":4096,"id":"p"}`, nil},
 	"delete_profile":        {`{"id":"p","comment":"gone"}`, "DELETE", "/api/config/profiles/p", "", "", map[string]string{"X-Comment": "gone"}},
 	"set_tiers":             {`{"value":[{"priority":1}]}`, "PUT", "/api/config/tiers", "", `[{"priority":1}]`, nil},
@@ -600,4 +601,30 @@ func TestResources(t *testing.T) {
 		t.Error("unknown resource must error")
 	}
 	_ = url.Values{}
+}
+
+// The profile and load tools say what this version takes: a written kind,
+// script or command, and no zones named by a load or a plan.
+func TestProfileToolsNameTheKindsAndLoadsNameNoZones(t *testing.T) {
+	tools := map[string]*tool{}
+	for _, x := range allTools() {
+		tools[x.Name] = x
+	}
+	for name, want := range map[string]string{
+		"create_profile":    "Its kind must be written: script or command.",
+		"update_profile":    "Its kind must be script or command; a stored profile of another kind can only be read or deleted.",
+		"get_config_schema": "applies_to names the kind a field is for (script or command)",
+		"load_model":        "The profile decides where it goes and how it runs: parallel, kv_quant, flash_attn, host and thinking are refused.",
+		"plan_load":         "parallel, kv_quant, flash_attn, host and thinking are refused",
+	} {
+		if !strings.Contains(tools[name].Desc, want) {
+			t.Errorf("%s: %q lacks %q", name, tools[name].Desc, want)
+		}
+	}
+	for _, name := range []string{"load_model", "plan_load"} {
+		b, _ := json.Marshal(tools[name].Props["nodes"])
+		if !strings.Contains(string(b), "Not used any more and ignored") {
+			t.Errorf("%s nodes: %s", name, b)
+		}
+	}
 }

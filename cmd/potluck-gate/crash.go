@@ -19,6 +19,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 const crashUsage = `potluck-gate crash: the readiness and crash test of one build.
@@ -26,11 +29,10 @@ const crashUsage = `potluck-gate crash: the readiness and crash test of one buil
 It copies --data into a work folder and starts the scheduler on the copy.
 Then it runs cycles of configuration writes, --cycles of them or as many as
 --duration allows, while reader goroutines (--readers) read listings without
-a pause. A cycle takes one gate profile (potluck-gate-crash-0..N, --slots;
-on the model of the data's first profile or --model) from absent back to
-absent:
-  POST   create it (ctx 4096)
-  PUT    change it (ctx 2048)       (left out with --change=false)
+a pause. A cycle takes one gate profile (potluck-gate-crash-0..N, --slots; a
+command profile, which nothing starts) from absent back to absent:
+  POST   create it (needs_mib 1000)
+  PUT    change it (needs_mib 2000) (left out with --change=false)
   DELETE delete it
 With --verify write, every write is followed by a read of the stored
 profiles; with --verify cycle, one read ends the cycle. After every cycle
@@ -52,6 +54,8 @@ It asserts:
   - the listings agree: /api/profiles, /api/config/profiles and the
     profiles of the model catalog (/api/models) hold the same number
     (a profile in several entries of the catalog counts once)
+    (a stored profile the build does not run is in the first two only:
+    not_run_profiles counts those)
   - no panic line and no ERROR line in the scheduler's log (--allow-log
     exempts a line the caller expects, say a copy without a program release)
   - after the last stop, every database of the copy passes SQLite's
@@ -75,7 +79,7 @@ type crashOpts struct {
 	spec                         schedSpec
 	data, models, programs, work string
 	history                      string
-	out, model, listen           string
+	out, listen                  string
 	cycles, kills, slots         int
 	duration                     time.Duration
 	change                       bool
@@ -121,7 +125,6 @@ func crashMain(argv []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.history, "history", "", "the event history folder to copy (--history-dir), optional; never written")
 	fs.StringVar(&o.work, "work", "", "the work folder for the copy, the log and the result (default: a new temporary folder)")
 	fs.StringVar(&o.out, "out", "", "the JSON result (default: <work>/crash.json)")
-	fs.StringVar(&o.model, "model", "", "the model file of the gate profiles (default: the model of the data's first profile)")
 	fs.StringVar(&o.listen, "listen", "", "the scheduler's address (default: a free port on 127.0.0.1)")
 	fs.IntVar(&o.cycles, "cycles", 200, "cycles to run (unless --duration is given)")
 	fs.DurationVar(&o.duration, "duration", 0, "run cycles for this long instead of --cycles (the old test: 40s)")
@@ -285,18 +288,18 @@ type op struct {
 
 // nextOp is the write a gate profile is due: create; change (when change);
 // delete.
-func nextOp(id, model string, cur string, change bool) op {
-	spec := func(ctx int) map[string]any {
-		return map[string]any{"model": model, "ctx": ctx, "needs_mib": 1000, "description": "potluck-gate crash test"}
+func nextOp(id, cur string, change bool) op {
+	spec := func(needs int) map[string]any {
+		return map[string]any{"kind": "command", "cmd": "potluck-gate-never-started --port ${PORT}", "needs_mib": needs, "description": "potluck-gate crash test"}
 	}
 	switch {
 	case cur == "":
-		body := spec(4096)
+		body := spec(1000)
 		after := canonOf(body)
 		body["id"] = id
 		return op{id: id, method: http.MethodPost, path: "/api/config/profiles", body: body, before: cur, after: after}
-	case change && cur == canonOf(spec(4096)):
-		return op{id: id, method: http.MethodPut, path: "/api/config/profiles/" + url.PathEscape(id), body: spec(2048), before: cur, after: canonOf(spec(2048))}
+	case change && cur == canonOf(spec(1000)):
+		return op{id: id, method: http.MethodPut, path: "/api/config/profiles/" + url.PathEscape(id), body: spec(2000), before: cur, after: canonOf(spec(2000))}
 	default:
 		return op{id: id, method: http.MethodDelete, path: "/api/config/profiles/" + url.PathEscape(id), before: cur, after: ""}
 	}
@@ -344,7 +347,11 @@ func (c *client) stored(ctx context.Context) (map[string]string, int, error) {
 func (c *client) listings(ctx context.Context) (map[string]int, error) {
 	var prof struct {
 		Profiles []struct {
-			ID string `json:"id"`
+			ID   string    `json:"id"`
+			Kind core.Kind `json:"kind"`
+			Plan struct {
+				Reason string `json:"reason"`
+			} `json:"plan"`
 		} `json:"profiles"`
 	}
 	var cat struct {
@@ -379,12 +386,17 @@ func (c *client) listings(ctx context.Context) (map[string]int, error) {
 			ids[p.ID] = true
 		}
 	}
+	for _, p := range prof.Profiles {
+		if p.Plan.Reason != "" && p.Plan.Reason == config.UnsupportedText(p.ID, p.Kind) {
+			n["not_run_profiles"]++
+		}
+	}
 	n["catalog_profiles"] = len(ids)
 	return n, nil
 }
 
 func agree(n map[string]int) bool {
-	return n["profiles"] == n["config_profiles"] && n["profiles"] == n["catalog_profiles"]
+	return n["profiles"] == n["config_profiles"] && n["profiles"] == n["catalog_profiles"]+n["not_run_profiles"]
 }
 
 // crashRun is the state of one run of the test.
@@ -398,7 +410,6 @@ type crashRun struct {
 	logs     *logBuf
 	expected map[string]string
 	lastRev  int
-	model    string
 	// down is held for writing while the scheduler is killed and restarted;
 	// every reader read holds it for reading, so no read lands on a
 	// scheduler the test killed itself.
@@ -510,31 +521,11 @@ func (r *crashRun) start() error {
 	return nil
 }
 
-// setup reads the stored profiles and picks the gate profiles' model.
+// setup reads the stored profiles.
 func (r *crashRun) setup(ctx context.Context) error {
 	var err error
-	if r.expected, r.lastRev, err = r.c.stored(ctx); err != nil {
-		return err
-	}
-	r.model = r.o.model
-	if r.model != "" {
-		return nil
-	}
-	ids := make([]string, 0, len(r.expected))
-	for id := range r.expected {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		var p struct {
-			Model string `json:"model"`
-		}
-		if json.Unmarshal([]byte(r.expected[id]), &p) == nil && p.Model != "" {
-			r.model = p.Model
-			return nil
-		}
-	}
-	return errors.New("the data has no profile with a model file; give --model")
+	r.expected, r.lastRev, err = r.c.stored(ctx)
+	return err
 }
 
 // readers starts the concurrent readers; stop ends them.
@@ -632,7 +623,7 @@ func (r *crashRun) loop(ctx context.Context, t0 time.Time) error {
 			if step > 0 && cur == "" {
 				break
 			}
-			w := nextOp(id, r.model, cur, o.change)
+			w := nextOp(id, cur, o.change)
 			res.Writes++
 			if step == killStep {
 				if err := r.killDuring(ctx, cyc, w); err != nil {

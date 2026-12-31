@@ -34,7 +34,9 @@ var ErrUpdateNotRepeated = errors.New("this agent binary was tried before and is
 // One release and sha256 is tried once. The attempt is written to
 // AttemptPath before the restart, so the restarted agent (which is refused
 // again when the binary is stamped with another release than its name says)
-// does not download and exec the same binary every 60 s.
+// does not download and exec the same binary every 60 s. A binary that could
+// not be asked for its release (a timeout, a failed start) is not recorded:
+// it is tried again, ever less often (CheckBackoff).
 type SelfUpdater struct {
 	Base    string // http://<potluck>
 	HTTP    *http.Client
@@ -43,6 +45,9 @@ type SelfUpdater struct {
 	// Version asks a binary for its release ("<exe> version"). Nil skips the
 	// check.
 	Version func(ctx context.Context, exe string) (string, error)
+	// Failed holds back the next download after a failed Version. Nil: the
+	// next Update downloads again at once.
+	Failed *CheckBackoff
 	// Busy reports a launch that runs or stops; the binary is never replaced
 	// then (5.4: an agent waits for the launch to end).
 	Busy func() bool
@@ -70,6 +75,48 @@ type SelfUpdater struct {
 	// undo makes it ready again when the install does not happen (a launch
 	// came first, the rename or the restart failed). Nil: nothing.
 	BeforeInstall func(ctx context.Context) (undo func(why error))
+}
+
+// CheckBackoff remembers, in memory only, the build whose version check
+// failed last. It is not downloaded again for 1 minute, then 2, 4 and so on
+// up to 1 hour. Another build, or a check that worked, starts afresh. It has
+// no lock: the agent runs one update at a time.
+type CheckBackoff struct {
+	Now   func() time.Time // nil: time.Now
+	build string           // "<release> <sha256>"
+	wait  time.Duration
+	until time.Time
+}
+
+func (b *CheckBackoff) now() time.Time {
+	if b.Now != nil {
+		return b.Now()
+	}
+	return time.Now()
+}
+
+// left is how long build is still held back; 0: it may be tried.
+func (b *CheckBackoff) left(build string) time.Duration {
+	if b == nil || b.build != build {
+		return 0
+	}
+	return max(b.until.Sub(b.now()), 0)
+}
+
+// checked notes the result of build's version check.
+func (b *CheckBackoff) checked(build string, err error) {
+	if b == nil {
+		return
+	}
+	if err == nil {
+		b.build = ""
+		return
+	}
+	if b.build != build {
+		b.build, b.wait = build, 0
+	}
+	b.wait = min(max(2*b.wait, time.Minute), time.Hour)
+	b.until = b.now().Add(b.wait)
 }
 
 // errLaunchExists: the binary is ready, but a launch exists.
@@ -198,6 +245,9 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	if b, err := os.ReadFile(u.attemptPath()); err == nil && strings.TrimSpace(string(b)) == attempt {
 		return fmt.Errorf("%w: release %s, sha256 %s", ErrUpdateNotRepeated, info.Release, bin.SHA256)
 	}
+	if left := u.Failed.left(attempt); left > 0 {
+		return fmt.Errorf("the agent binary of release %s could not be asked for its release; not downloaded again for %s", info.Release, left.Round(time.Second))
+	}
 	timer.Reset(idle)
 	req, _ = http.NewRequestWithContext(ictx, http.MethodGet, u.Base+bin.Path, nil)
 	resp, err = u.HTTP.Do(req)
@@ -242,12 +292,19 @@ func (u SelfUpdater) update(ctx context.Context, required, wantSHA string, wait 
 	}
 	if u.Version != nil {
 		got, err := u.Version(ctx, part)
-		if err != nil || got != info.Release {
+		u.Failed.checked(attempt, err)
+		if err != nil {
+			// May say something about this moment on the node, not about the
+			// build: not recorded, so a later registration tries it again.
+			os.Remove(part)
+			return fmt.Errorf("the agent binary of release %s could not be asked for its release: %w; not installed", info.Release, err)
+		}
+		if got != info.Release {
 			os.Remove(part)
 			if rerr := record(); rerr != nil {
 				return rerr
 			}
-			return fmt.Errorf("the agent binary of release %s reports release %q (%v); not installed", info.Release, got, err)
+			return fmt.Errorf("the agent binary of release %s reports release %q; not installed", info.Release, got)
 		}
 	}
 	// Only the complete, checked file is ever renamed and started.

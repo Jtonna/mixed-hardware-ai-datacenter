@@ -1,0 +1,360 @@
+defaults | instance [] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+defaults | instance [] | pair | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+defaults | instance [] | triple | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+defaults | instance [] | four | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 42000 required 42000
+defaults | instance [] | evicts | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 48000 required 48000
+defaults | instance [] | capped | evict false: no_fit missing [] need 30000 of 0
+defaults | instance [] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+defaults | instance [] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+defaults | instance [] | consoles | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+defaults | instance [] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+defaults | instance [] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+defaults | instance [] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+defaults | instance [] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+defaults | instance [] | pair | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+defaults | instance [] | triple | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+defaults | instance [] | four | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 42000 required 42000
+defaults | instance [] | evicts | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 48000 required 48000
+defaults | instance [] | capped | evict true: no_fit missing [] need 30000 of 0
+defaults | instance [] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+defaults | instance [] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+defaults | instance [] | consoles | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+defaults | instance [] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+defaults | instance [] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+defaults | instance [] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+defaults | instance [b] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+defaults | instance [b] | pair | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+defaults | instance [b] | triple | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+defaults | instance [b] | four | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+defaults | instance [b] | evicts | evict false: no_fit missing [] need 48000 of 0
+defaults | instance [b] | capped | evict false: no_fit missing [] need 30000 of 0
+defaults | instance [b] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+defaults | instance [b] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+defaults | instance [b] | consoles | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+defaults | instance [b] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+defaults | instance [b] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+defaults | instance [b] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+defaults | instance [b] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+defaults | instance [b] | pair | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+defaults | instance [b] | triple | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+defaults | instance [b] | four | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+defaults | instance [b] | evicts | evict true: ok b:15000:15000,a:12580:12580,g:12600:12580,c:11000:11000 evicts [old] need 48000 required 48000
+defaults | instance [b] | capped | evict true: no_fit missing [] need 30000 of 0
+defaults | instance [b] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+defaults | instance [b] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+defaults | instance [b] | consoles | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+defaults | instance [b] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+defaults | instance [b] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+defaults | instance [b] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+defaults | instance [a b c g] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+defaults | instance [a b c g] | pair | evict false: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+defaults | instance [a b c g] | triple | evict false: no_fit missing [] need 30000 of 0
+defaults | instance [a b c g] | four | evict false: no_fit missing [] need 42000 of 0
+defaults | instance [a b c g] | evicts | evict false: no_fit missing [] need 48000 of 0
+defaults | instance [a b c g] | capped | evict false: no_fit missing [] need 30000 of 0
+defaults | instance [a b c g] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+defaults | instance [a b c g] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+defaults | instance [a b c g] | consoles | evict false: no_fit missing [] need 22000 of 0
+defaults | instance [a b c g] | forced | evict false: forced_unavailable missing [c a] need 9000 of 0
+defaults | instance [a b c g] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+defaults | instance [a b c g] | forced-missing | evict false: forced_unavailable missing [a nowhere] need 4000 of 0
+defaults | instance [a b c g] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+defaults | instance [a b c g] | pair | evict true: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+defaults | instance [a b c g] | triple | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 30000 required 30000
+defaults | instance [a b c g] | four | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000 evicts [old] need 42000 required 42000
+defaults | instance [a b c g] | evicts | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000,g:15000:15000 evicts [old] need 48000 required 48000
+defaults | instance [a b c g] | capped | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 30000 required 30000
+defaults | instance [a b c g] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+defaults | instance [a b c g] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+defaults | instance [a b c g] | consoles | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 22000 required 22000
+defaults | instance [a b c g] | forced | evict true: ok c:15000:0,a:15000:0,d:6800:0 evicts [old] need 9000 required 9000
+defaults | instance [a b c g] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+defaults | instance [a b c g] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+tolerance | instance [] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+tolerance | instance [] | pair | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+tolerance | instance [] | triple | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+tolerance | instance [] | four | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 42000 required 42000
+tolerance | instance [] | evicts | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 48000 required 48000
+tolerance | instance [] | capped | evict false: no_fit missing [] need 30000 of 0
+tolerance | instance [] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+tolerance | instance [] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+tolerance | instance [] | consoles | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+tolerance | instance [] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+tolerance | instance [] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+tolerance | instance [] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+tolerance | instance [] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+tolerance | instance [] | pair | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+tolerance | instance [] | triple | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+tolerance | instance [] | four | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 42000 required 42000
+tolerance | instance [] | evicts | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 48000 required 48000
+tolerance | instance [] | capped | evict true: no_fit missing [] need 30000 of 0
+tolerance | instance [] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+tolerance | instance [] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+tolerance | instance [] | consoles | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+tolerance | instance [] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+tolerance | instance [] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+tolerance | instance [] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+tolerance | instance [b] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+tolerance | instance [b] | pair | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+tolerance | instance [b] | triple | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+tolerance | instance [b] | four | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+tolerance | instance [b] | evicts | evict false: no_fit missing [] need 48000 of 0
+tolerance | instance [b] | capped | evict false: no_fit missing [] need 30000 of 0
+tolerance | instance [b] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+tolerance | instance [b] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+tolerance | instance [b] | consoles | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+tolerance | instance [b] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+tolerance | instance [b] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+tolerance | instance [b] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+tolerance | instance [b] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+tolerance | instance [b] | pair | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+tolerance | instance [b] | triple | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+tolerance | instance [b] | four | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+tolerance | instance [b] | evicts | evict true: ok b:15000:15000,a:12580:12580,g:12600:12580,c:11000:11000 evicts [old] need 48000 required 48000
+tolerance | instance [b] | capped | evict true: no_fit missing [] need 30000 of 0
+tolerance | instance [b] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+tolerance | instance [b] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+tolerance | instance [b] | consoles | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+tolerance | instance [b] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+tolerance | instance [b] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+tolerance | instance [b] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+tolerance | instance [a b c g] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+tolerance | instance [a b c g] | pair | evict false: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+tolerance | instance [a b c g] | triple | evict false: no_fit missing [] need 30000 of 0
+tolerance | instance [a b c g] | four | evict false: no_fit missing [] need 42000 of 0
+tolerance | instance [a b c g] | evicts | evict false: no_fit missing [] need 48000 of 0
+tolerance | instance [a b c g] | capped | evict false: no_fit missing [] need 30000 of 0
+tolerance | instance [a b c g] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+tolerance | instance [a b c g] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+tolerance | instance [a b c g] | consoles | evict false: no_fit missing [] need 22000 of 0
+tolerance | instance [a b c g] | forced | evict false: forced_unavailable missing [c a] need 9000 of 0
+tolerance | instance [a b c g] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+tolerance | instance [a b c g] | forced-missing | evict false: forced_unavailable missing [a nowhere] need 4000 of 0
+tolerance | instance [a b c g] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+tolerance | instance [a b c g] | pair | evict true: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+tolerance | instance [a b c g] | triple | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 30000 required 30000
+tolerance | instance [a b c g] | four | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000 evicts [old] need 42000 required 42000
+tolerance | instance [a b c g] | evicts | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000,g:15000:15000 evicts [old] need 48000 required 48000
+tolerance | instance [a b c g] | capped | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 30000 required 30000
+tolerance | instance [a b c g] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+tolerance | instance [a b c g] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+tolerance | instance [a b c g] | consoles | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 22000 required 22000
+tolerance | instance [a b c g] | forced | evict true: ok c:15000:0,a:15000:0,d:6800:0 evicts [old] need 9000 required 9000
+tolerance | instance [a b c g] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+tolerance | instance [a b c g] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+margins | instance [] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+margins | instance [] | pair | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+margins | instance [] | triple | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+margins | instance [] | four | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 42000 required 42000
+margins | instance [] | evicts | evict false: no_fit missing [] need 48000 of 0
+margins | instance [] | capped | evict false: exceeds_capacity missing [] need 30000 of 30000
+margins | instance [] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+margins | instance [] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+margins | instance [] | consoles | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+margins | instance [] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+margins | instance [] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+margins | instance [] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+margins | instance [] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+margins | instance [] | pair | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+margins | instance [] | triple | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+margins | instance [] | four | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580,c:11000:11000 evicts [] need 42000 required 42000
+margins | instance [] | evicts | evict true: no_fit missing [] need 48000 of 0
+margins | instance [] | capped | evict true: exceeds_capacity missing [] need 30000 of 30000
+margins | instance [] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+margins | instance [] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+margins | instance [] | consoles | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+margins | instance [] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+margins | instance [] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+margins | instance [] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+margins | instance [b] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+margins | instance [b] | pair | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+margins | instance [b] | triple | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+margins | instance [b] | four | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+margins | instance [b] | evicts | evict false: no_fit missing [] need 48000 of 0
+margins | instance [b] | capped | evict false: exceeds_capacity missing [] need 30000 of 30000
+margins | instance [b] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+margins | instance [b] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+margins | instance [b] | consoles | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+margins | instance [b] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+margins | instance [b] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+margins | instance [b] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+margins | instance [b] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+margins | instance [b] | pair | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+margins | instance [b] | triple | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+margins | instance [b] | four | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+margins | instance [b] | evicts | evict true: ok b:15000:15000,a:12580:12580,g:12600:12580,c:11000:11000 evicts [old] need 48000 required 48000
+margins | instance [b] | capped | evict true: exceeds_capacity missing [] need 30000 of 30000
+margins | instance [b] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+margins | instance [b] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+margins | instance [b] | consoles | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+margins | instance [b] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+margins | instance [b] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+margins | instance [b] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+margins | instance [a b c g] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+margins | instance [a b c g] | pair | evict false: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+margins | instance [a b c g] | triple | evict false: no_fit missing [] need 30000 of 0
+margins | instance [a b c g] | four | evict false: no_fit missing [] need 42000 of 0
+margins | instance [a b c g] | evicts | evict false: no_fit missing [] need 48000 of 0
+margins | instance [a b c g] | capped | evict false: exceeds_capacity missing [] need 30000 of 30000
+margins | instance [a b c g] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+margins | instance [a b c g] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+margins | instance [a b c g] | consoles | evict false: no_fit missing [] need 22000 of 0
+margins | instance [a b c g] | forced | evict false: forced_unavailable missing [c a] need 9000 of 0
+margins | instance [a b c g] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+margins | instance [a b c g] | forced-missing | evict false: forced_unavailable missing [a nowhere] need 4000 of 0
+margins | instance [a b c g] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+margins | instance [a b c g] | pair | evict true: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+margins | instance [a b c g] | triple | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000 evicts [old] need 30000 required 30000
+margins | instance [a b c g] | four | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000 evicts [old] need 42000 required 42000
+margins | instance [a b c g] | evicts | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000,g:15000:15000 evicts [old] need 48000 required 48000
+margins | instance [a b c g] | capped | evict true: exceeds_capacity missing [] need 30000 of 30000
+margins | instance [a b c g] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+margins | instance [a b c g] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+margins | instance [a b c g] | consoles | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 22000 required 22000
+margins | instance [a b c g] | forced | evict true: ok c:15000:0,a:15000:0,d:6800:0 evicts [old] need 9000 required 9000
+margins | instance [a b c g] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+margins | instance [a b c g] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+max-3-min-share | instance [] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+max-3-min-share | instance [] | pair | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+max-3-min-share | instance [] | triple | evict false: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+max-3-min-share | instance [] | four | evict false: no_fit missing [] need 42000 of 0
+max-3-min-share | instance [] | evicts | evict false: exceeds_capacity missing [] need 48000 of 45000
+max-3-min-share | instance [] | capped | evict false: no_fit missing [] need 30000 of 0
+max-3-min-share | instance [] | huge | evict false: exceeds_capacity missing [] need 200000 of 45000
+max-3-min-share | instance [] | gpus | evict false: exceeds_capacity missing [] need 9000 of 0
+max-3-min-share | instance [] | consoles | evict false: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+max-3-min-share | instance [] | forced | evict false: forced_unavailable missing [d] need 9000 of 0
+max-3-min-share | instance [] | forced-one | evict false: forced_unavailable missing [f] need 4000 of 0
+max-3-min-share | instance [] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+max-3-min-share | instance [] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+max-3-min-share | instance [] | pair | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 20000 required 20000
+max-3-min-share | instance [] | triple | evict true: ok a:12580:12580,b:12590:12580,g:12600:12580 evicts [] need 30000 required 30000
+max-3-min-share | instance [] | four | evict true: no_fit missing [] need 42000 of 0
+max-3-min-share | instance [] | evicts | evict true: exceeds_capacity missing [] need 48000 of 45000
+max-3-min-share | instance [] | capped | evict true: no_fit missing [] need 30000 of 0
+max-3-min-share | instance [] | huge | evict true: exceeds_capacity missing [] need 200000 of 45000
+max-3-min-share | instance [] | gpus | evict true: exceeds_capacity missing [] need 9000 of 0
+max-3-min-share | instance [] | consoles | evict true: ok a:12580:12580,b:12590:12580 evicts [] need 22000 required 22000
+max-3-min-share | instance [] | forced | evict true: forced_unavailable missing [d] need 9000 of 0
+max-3-min-share | instance [] | forced-one | evict true: forced_unavailable missing [f] need 4000 of 0
+max-3-min-share | instance [] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+max-3-min-share | instance [b] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+max-3-min-share | instance [b] | pair | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+max-3-min-share | instance [b] | triple | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+max-3-min-share | instance [b] | four | evict false: no_fit missing [] need 42000 of 0
+max-3-min-share | instance [b] | evicts | evict false: exceeds_capacity missing [] need 48000 of 45000
+max-3-min-share | instance [b] | capped | evict false: no_fit missing [] need 30000 of 0
+max-3-min-share | instance [b] | huge | evict false: exceeds_capacity missing [] need 200000 of 45000
+max-3-min-share | instance [b] | gpus | evict false: exceeds_capacity missing [] need 9000 of 0
+max-3-min-share | instance [b] | consoles | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+max-3-min-share | instance [b] | forced | evict false: forced_unavailable missing [d] need 9000 of 0
+max-3-min-share | instance [b] | forced-one | evict false: forced_unavailable missing [f] need 4000 of 0
+max-3-min-share | instance [b] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+max-3-min-share | instance [b] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+max-3-min-share | instance [b] | pair | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+max-3-min-share | instance [b] | triple | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+max-3-min-share | instance [b] | four | evict true: no_fit missing [] need 42000 of 0
+max-3-min-share | instance [b] | evicts | evict true: exceeds_capacity missing [] need 48000 of 45000
+max-3-min-share | instance [b] | capped | evict true: no_fit missing [] need 30000 of 0
+max-3-min-share | instance [b] | huge | evict true: exceeds_capacity missing [] need 200000 of 45000
+max-3-min-share | instance [b] | gpus | evict true: exceeds_capacity missing [] need 9000 of 0
+max-3-min-share | instance [b] | consoles | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+max-3-min-share | instance [b] | forced | evict true: forced_unavailable missing [d] need 9000 of 0
+max-3-min-share | instance [b] | forced-one | evict true: forced_unavailable missing [f] need 4000 of 0
+max-3-min-share | instance [b] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+max-3-min-share | instance [a b c g] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+max-3-min-share | instance [a b c g] | pair | evict false: no_fit missing [] need 20000 of 0
+max-3-min-share | instance [a b c g] | triple | evict false: no_fit missing [] need 30000 of 0
+max-3-min-share | instance [a b c g] | four | evict false: no_fit missing [] need 42000 of 0
+max-3-min-share | instance [a b c g] | evicts | evict false: exceeds_capacity missing [] need 48000 of 45000
+max-3-min-share | instance [a b c g] | capped | evict false: no_fit missing [] need 30000 of 0
+max-3-min-share | instance [a b c g] | huge | evict false: exceeds_capacity missing [] need 200000 of 45000
+max-3-min-share | instance [a b c g] | gpus | evict false: exceeds_capacity missing [] need 9000 of 0
+max-3-min-share | instance [a b c g] | consoles | evict false: no_fit missing [] need 22000 of 0
+max-3-min-share | instance [a b c g] | forced | evict false: forced_unavailable missing [c a d] need 9000 of 0
+max-3-min-share | instance [a b c g] | forced-one | evict false: forced_unavailable missing [f] need 4000 of 0
+max-3-min-share | instance [a b c g] | forced-missing | evict false: forced_unavailable missing [a nowhere] need 4000 of 0
+max-3-min-share | instance [a b c g] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+max-3-min-share | instance [a b c g] | pair | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 20000 required 20000
+max-3-min-share | instance [a b c g] | triple | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 30000 required 30000
+max-3-min-share | instance [a b c g] | four | evict true: ok a:15000:15000,b:15000:15000,c:15000:15000 evicts [old] need 42000 required 42000
+max-3-min-share | instance [a b c g] | evicts | evict true: exceeds_capacity missing [] need 48000 of 45000
+max-3-min-share | instance [a b c g] | capped | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 30000 required 30000
+max-3-min-share | instance [a b c g] | huge | evict true: exceeds_capacity missing [] need 200000 of 45000
+max-3-min-share | instance [a b c g] | gpus | evict true: exceeds_capacity missing [] need 9000 of 0
+max-3-min-share | instance [a b c g] | consoles | evict true: ok a:15000:15000,b:15000:15000 evicts [old] need 22000 required 22000
+max-3-min-share | instance [a b c g] | forced | evict true: forced_unavailable missing [d] need 9000 of 0
+max-3-min-share | instance [a b c g] | forced-one | evict true: forced_unavailable missing [f] need 4000 of 0
+max-3-min-share | instance [a b c g] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+no-auto-b | instance [] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+no-auto-b | instance [] | pair | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+no-auto-b | instance [] | triple | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+no-auto-b | instance [] | four | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+no-auto-b | instance [] | evicts | evict false: no_fit missing [] need 48000 of 0
+no-auto-b | instance [] | capped | evict false: no_fit missing [] need 30000 of 0
+no-auto-b | instance [] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+no-auto-b | instance [] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+no-auto-b | instance [] | consoles | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+no-auto-b | instance [] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+no-auto-b | instance [] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+no-auto-b | instance [] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+no-auto-b | instance [] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+no-auto-b | instance [] | pair | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+no-auto-b | instance [] | triple | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+no-auto-b | instance [] | four | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+no-auto-b | instance [] | evicts | evict true: no_fit missing [] need 48000 of 0
+no-auto-b | instance [] | capped | evict true: no_fit missing [] need 30000 of 0
+no-auto-b | instance [] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+no-auto-b | instance [] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+no-auto-b | instance [] | consoles | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+no-auto-b | instance [] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+no-auto-b | instance [] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+no-auto-b | instance [] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+no-auto-b | instance [b] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+no-auto-b | instance [b] | pair | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+no-auto-b | instance [b] | triple | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+no-auto-b | instance [b] | four | evict false: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+no-auto-b | instance [b] | evicts | evict false: no_fit missing [] need 48000 of 0
+no-auto-b | instance [b] | capped | evict false: no_fit missing [] need 30000 of 0
+no-auto-b | instance [b] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+no-auto-b | instance [b] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+no-auto-b | instance [b] | consoles | evict false: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+no-auto-b | instance [b] | forced | evict false: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+no-auto-b | instance [b] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+no-auto-b | instance [b] | forced-missing | evict false: forced_unavailable missing [nowhere] need 4000 of 0
+no-auto-b | instance [b] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+no-auto-b | instance [b] | pair | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 20000 required 20000
+no-auto-b | instance [b] | triple | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000 evicts [] need 30000 required 30000
+no-auto-b | instance [b] | four | evict true: ok a:12580:12580,g:12600:12580,c:11000:11000,e:8000:8000 evicts [] need 42000 required 42000
+no-auto-b | instance [b] | evicts | evict true: no_fit missing [] need 48000 of 0
+no-auto-b | instance [b] | capped | evict true: no_fit missing [] need 30000 of 0
+no-auto-b | instance [b] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+no-auto-b | instance [b] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+no-auto-b | instance [b] | consoles | evict true: ok a:12580:12580,g:12600:12580 evicts [] need 22000 required 22000
+no-auto-b | instance [b] | forced | evict true: ok c:11000:0,a:12580:0,d:6800:0 evicts [] need 9000 required 9000
+no-auto-b | instance [b] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+no-auto-b | instance [b] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0
+no-auto-b | instance [a b c g] | single | evict false: ok e:8000:0 evicts [] need 5000 required 5000
+no-auto-b | instance [a b c g] | pair | evict false: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+no-auto-b | instance [a b c g] | triple | evict false: no_fit missing [] need 30000 of 0
+no-auto-b | instance [a b c g] | four | evict false: no_fit missing [] need 42000 of 0
+no-auto-b | instance [a b c g] | evicts | evict false: no_fit missing [] need 48000 of 0
+no-auto-b | instance [a b c g] | capped | evict false: no_fit missing [] need 30000 of 0
+no-auto-b | instance [a b c g] | huge | evict false: exceeds_capacity missing [] need 200000 of 60000
+no-auto-b | instance [a b c g] | gpus | evict false: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+no-auto-b | instance [a b c g] | consoles | evict false: no_fit missing [] need 22000 of 0
+no-auto-b | instance [a b c g] | forced | evict false: forced_unavailable missing [c a] need 9000 of 0
+no-auto-b | instance [a b c g] | forced-one | evict false: ok f:6300:0 evicts [] need 4000 required 4000
+no-auto-b | instance [a b c g] | forced-missing | evict false: forced_unavailable missing [a nowhere] need 4000 of 0
+no-auto-b | instance [a b c g] | single | evict true: ok e:8000:0 evicts [] need 5000 required 5000
+no-auto-b | instance [a b c g] | pair | evict true: ok e:8000:8000,d:6800:6800,f:6300:6300 evicts [] need 20000 required 20000
+no-auto-b | instance [a b c g] | triple | evict true: no_fit missing [] need 30000 of 0
+no-auto-b | instance [a b c g] | four | evict true: no_fit missing [] need 42000 of 0
+no-auto-b | instance [a b c g] | evicts | evict true: no_fit missing [] need 48000 of 0
+no-auto-b | instance [a b c g] | capped | evict true: no_fit missing [] need 30000 of 0
+no-auto-b | instance [a b c g] | huge | evict true: exceeds_capacity missing [] need 200000 of 60000
+no-auto-b | instance [a b c g] | gpus | evict true: ok d:6800:6800,f:6300:6300 evicts [] need 9000 required 9000
+no-auto-b | instance [a b c g] | consoles | evict true: no_fit missing [] need 22000 of 0
+no-auto-b | instance [a b c g] | forced | evict true: ok c:15000:0,a:15000:0,d:6800:0 evicts [old] need 9000 required 9000
+no-auto-b | instance [a b c g] | forced-one | evict true: ok f:6300:0 evicts [] need 4000 required 4000
+no-auto-b | instance [a b c g] | forced-missing | evict true: forced_unavailable missing [nowhere] need 4000 of 0

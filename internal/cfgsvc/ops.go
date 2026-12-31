@@ -9,6 +9,8 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
 // ParseProfile decodes a profile body strictly (unknown fields are errors).
@@ -62,7 +64,7 @@ func (s *Service) SetStage(ctx context.Context, o WriteOpts, id, stage string) (
 	default:
 		return nil, &ValidationError{Messages: []string{fmt.Sprintf("stage must be %s or %s, got %q", config.StageProduction, config.StageTest, stage)}}
 	}
-	if p := s.Config().Profiles[id]; p != nil {
+	if p := s.Config().Profiles[id]; p != nil { // nil too for one this version does not run: the write refuses it
 		if st, _ := config.EffectiveStage(p); st == stage {
 			return &Result{Revision: s.Revision(), AuditEntryIDs: []int64{}, Diff: []audit.DiffItem{}, Warnings: []string{}, RestartRequired: []string{}}, nil
 		}
@@ -92,6 +94,31 @@ func (s *Service) UpdateProfile(ctx context.Context, o WriteOpts, id string, p *
 		d.Profiles[id] = p
 		return nil
 	}})
+}
+
+// CheckProfile validates p as a write of it under id (new or existing) would
+// be, and answers the profile as the scheduler would get it, with the
+// revision it was checked against. It stores nothing and applies nothing. The
+// profile is nil without an error for a stored one of a kind this version does
+// not run, sent as it is stored: a write keeps it, nothing can run it.
+func (s *Service) CheckProfile(ctx context.Context, id string, p *config.ProfileSpec) (*core.Profile, int64, error) {
+	s.mu.Lock()
+	defer supervise.Unlocked("cfgsvc", s.mu.Unlock)
+	if id == "" {
+		return nil, s.rev, &ValidationError{Messages: []string{"profile id must not be empty"}}
+	}
+	before, after := s.doc.Clone(), s.doc.Clone()
+	cp := *p
+	if err := keepMarks(id, before.Profiles[id], &cp); err != nil {
+		return nil, s.rev, err
+	}
+	after.Profiles[id] = &cp
+	after.Normalize()
+	cfg, err := config.Build(after, s.o.Boot, s.writeParse(ctx, before, nil))
+	if err != nil {
+		return nil, s.rev, validationFrom(err)
+	}
+	return cfg.Profiles[id], s.rev, nil
 }
 
 // DeleteProfile removes a profile. Benchmarks that still refer to it are

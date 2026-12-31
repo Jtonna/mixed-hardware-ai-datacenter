@@ -31,7 +31,7 @@ func (c *schedCore) arrive(w *waiter) {
 	}
 	p := c.profile(w.profile)
 	if p == nil {
-		c.fail(w, errUnknown(w.profile))
+		c.fail(w, errUnknown(c.cfg, w.profile))
 		return
 	}
 	if len(w.pin) > 0 { // pin.go: a load on chosen nodes
@@ -356,7 +356,7 @@ func (c *schedCore) admit(in *inst, w *waiter) {
 	in.served++
 	in.lastUsed = c.now
 	c.answer(w, answer{grant: &grant{ID: id, Addr: instance.AddrOf(in.child), APIKey: instance.APIKeyOf(in.child),
-		Profile: in.prof.Name, Alias: w.alias, Gone: in.gone, CutBy: in.cutReader(), Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: c.leaseNodesOf(in), Ctx: instCtx(in), Family: in.family(), Wire: in.wire()}})
+		Profile: in.prof.Name, Alias: w.alias, Gone: in.gone, CutBy: in.cutReader(), Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, ModelFile: in.modelFile(), Nodes: c.leaseNodesOf(in), Ctx: instCtx(in), Family: in.family(), Wire: in.wire()}})
 	c.emit(FeedAdmitted, in.prof.Name, func(e *FeedEvent) { e.RequestID = id })
 }
 

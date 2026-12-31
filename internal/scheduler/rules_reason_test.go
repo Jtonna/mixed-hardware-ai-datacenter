@@ -23,94 +23,51 @@ func (h *harness) waitReasonOf(profile string) string {
 	return ""
 }
 
-func TestReason_QuarantinedNodesThatWouldFit(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.cfg.Defaults.QueueTimeout = 5 * time.Minute
-	h.llama("m", 8000)
-	h.step(evTick{})
-	for i := 0; i < 8; i++ {
-		h.c.quarantine("a", errBoom) // 10 minutes
-	}
-	r := h.c.dryPlan("m")
-	if r.Action != PlanQueue || !strings.Contains(r.Reason, "quarantined until") || strings.Contains(r.Reason, "does not fit") {
-		t.Fatalf("plan = %+v", r)
-	}
-	w := h.request("m")
-	if got := h.waitReasonOf("m"); !strings.Contains(got, "quarantined until") {
-		t.Fatalf("status wait reason = %q", got)
-	}
-	h.advance(5 * time.Minute)
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonNodesQuarantined)
-	if !strings.Contains(e.Message, "quarantined until") {
-		t.Fatalf("message = %q", e.Message)
-	}
-}
-
-func TestReason_NodeWithoutAddress(t *testing.T) {
-	a := ps5("a", 2, 15000)
-	a.Addr = ""
-	// b has an address but too little free memory: the only room is on a.
-	h := newHarness(t).nodes(a, ps5("b", 4, 3000))
-	h.cfg.Defaults.QueueTimeout = 5 * time.Minute
-	h.llama("m", 8000)
-	h.step(evTick{})
-	r := h.c.dryPlan("m")
-	if r.Action != PlanQueue || !strings.Contains(r.Reason, "node a has no known address") {
-		t.Fatalf("plan = %+v", r)
-	}
-	w := h.request("m")
-	h.advance(5 * time.Minute)
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonNodeNoAddress)
-	if !strings.Contains(e.Message, "node a has no known address") {
-		t.Fatalf("message = %q", e.Message)
-	}
-}
-
-// One PS5 quarantined and the other without an address (the hardware test).
-func TestReason_MixedQuarantinedAndNoAddress(t *testing.T) {
-	b := ps5("b", 4, 15000)
-	b.Addr = ""
-	h := newHarness(t).nodes(ps5("a", 2, 15000), b, ps5("c", 6, 3000))
-	h.llama("m", 8000, func(p *core.Profile) { p.AllowTiers = []int{1} })
-	h.step(evTick{})
-	h.c.quarantine("a", errBoom)
-	r := h.c.dryPlan("m")
-	if r.Action != PlanQueue || !strings.Contains(r.Reason, "quarantined until") || !strings.Contains(r.Reason, "node b has no known address") {
-		t.Fatalf("plan = %+v", r)
-	}
-}
-
-// A forced profile whose node is absent still queues (it may come online);
-// only the reason text is specific.
-func TestReason_ForcedNodeNotInFleetStillQueues(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.cfg.Defaults.ForcedNodeGrace = time.Hour // keep the fail-fast out of this test
-	h.llama("f", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a", "ghost"} })
-	h.step(evTick{})
-	r := h.c.dryPlan("f")
-	if r.Action != PlanQueue || !strings.Contains(r.Reason, "forced node ghost is not in the fleet view") {
-		t.Fatalf("plan = %+v", r)
-	}
-	w := h.request("f")
-	h.pending(w)
-	if got := h.waitReasonOf("f"); !strings.Contains(got, "forced node ghost is not in the fleet view") {
-		t.Fatalf("status wait reason = %q", got)
-	}
-	h.advance(600 * time.Second)
-	e := h.failed(w, http.StatusServiceUnavailable, ReasonForcedUnavailable)
-	if !strings.Contains(e.Message, "forced node ghost is not in the fleet view") {
-		t.Fatalf("message = %q", e.Message)
+// A script names the node it needs; while that node takes no load for a
+// reason that passes, the plan, the status and the queue_timeout answer all
+// say which node and why.
+func TestReason_NamedNodeTakesNoLoadNow(t *testing.T) {
+	for why, set := range map[string]func(h *harness){
+		"quarantined after a failure": func(h *harness) {
+			for i := 0; i < 8; i++ {
+				h.c.quarantine("a", errBoom) // 10 minutes
+			}
+		},
+		"it has no address yet": func(h *harness) {
+			h.view.modify("a", func(n *core.Node) { n.Addr = "" })
+			h.viewChanged()
+		},
+	} {
+		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 3000))
+		h.cfg.Defaults.QueueTimeout = 5 * time.Minute
+		h.placed("m", 8000, onNodes("a"))
+		h.step(evTick{})
+		set(h)
+		want := "node a, which takes no new load now: " + why
+		r := h.plan("m")
+		if r.Action != PlanQueue || !strings.Contains(r.Reason, want) || strings.Contains(r.Reason, "does not fit") {
+			t.Fatalf("%s: plan = %+v", why, r)
+		}
+		w := h.request("m")
+		if got := h.waitReasonOf("m"); !strings.Contains(got, want) {
+			t.Fatalf("%s: status wait reason = %q", why, got)
+		}
+		h.advance(5 * time.Minute)
+		e := h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
+		if !strings.Contains(e.Message, want) {
+			t.Fatalf("%s: message = %q", why, e.Message)
+		}
 	}
 }
 
 // A plain shortage keeps the placer's typed reason.
 func TestReason_PlainNoFitKeepsPlacerReason(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("big", 12000)
-	h.llama("other", 12000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("big", 12000)
+	h.placed("other", 12000)
 	h.ready("big")
 	h.step(evTick{})
-	r := h.c.dryPlan("other")
+	r := h.plan("other")
 	if r.Action != PlanQueue || !strings.Contains(r.Reason, "does not fit") {
 		t.Fatalf("plan = %+v", r)
 	}

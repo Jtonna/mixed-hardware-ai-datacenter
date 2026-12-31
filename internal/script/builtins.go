@@ -52,7 +52,7 @@ type run struct {
 	nodes        []*nodeValue
 	fleet        starlark.Value
 	predeclared  starlark.StringDict
-	files        map[string]bool
+	files        map[string]int64 // the plan's files, with their size in bytes
 	loaded       map[string]*loadEntry
 	probes       map[string]starlark.Value
 	decode       starlark.Value
@@ -67,7 +67,7 @@ type run struct {
 }
 
 func newRun(ctx context.Context, h Host) *run {
-	r := &run{ctx: ctx, host: h, files: map[string]bool{}, loaded: map[string]*loadEntry{}, settingsRead: map[string]bool{},
+	r := &run{ctx: ctx, host: h, files: map[string]int64{}, loaded: map[string]*loadEntry{}, settingsRead: map[string]bool{},
 		probes: map[string]starlark.Value{}, decode: starlarkjson.Module.Members["decode"]}
 	for _, f := range h.Nodes() {
 		r.nodes = append(r.nodes, newNode(f, &r.linkRead))
@@ -469,7 +469,7 @@ func (r *run) catalogFile(rel string) (int64, error) {
 	if !ok {
 		return 0, invalidf("the catalog has no file %q", rel)
 	}
-	r.files[rel] = true
+	r.files[rel] = size
 	return size, nil
 }
 

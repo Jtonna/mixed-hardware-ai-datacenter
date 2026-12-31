@@ -25,39 +25,17 @@ func passesPerHold(t *testing.T, what string, n int) {
 // Worker launches the agent refuses reading_devices on every try are tried
 // at most once per hold period.
 func TestReadingDevicesWorkerRefusalDoesNotSpin(t *testing.T) {
-	h := agentsHarness(t)
+	h := agentsPair(t)
 	h.request("m")
 	start, answered := h.c.now, 0
 	for h.c.now.Before(start.Add(spinWindow)) {
 		if len(h.wlaunches) > answered {
 			answered = len(h.wlaunches)
-			h.launched(WorkerResult{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment"})
+			h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment"})
 		}
 		h.advance(time.Millisecond)
 	}
 	passesPerHold(t, "worker launches", len(h.wlaunches))
-}
-
-// Host launches the agent refuses reading_devices on every try are tried at
-// most once per hold period.
-func TestReadingDevicesHostRefusalDoesNotSpin(t *testing.T) {
-	h := hostHarness(t)
-	h.request("m")
-	start, answered, hosts := h.c.now, 0, 0
-	for h.c.now.Before(start.Add(spinWindow)) {
-		if len(h.wlaunches) > answered {
-			answered = len(h.wlaunches)
-			hosts++
-			h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
-				Text: "the agent of a refused the host launch: reading_devices: the agent is restarting for an update; try again in a moment"}
-			h.workersUp()
-			if h.hostFail != nil {
-				t.Fatal("the host was not started after its workers came up")
-			}
-		}
-		h.advance(time.Millisecond)
-	}
-	passesPerHold(t, "host launches", hosts)
 }
 
 // Generic launches (a script's serving role) the agent refuses

@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // The exclusion work and the just-released wait together: a node excluded
@@ -14,15 +12,15 @@ import (
 // never a node to wait for, nor room an eviction makes.
 func TestExclude_AJustReleasedExcludedNodeIsNeitherWaitedForNorEvictedFor(t *testing.T) {
 	for _, tight := range []bool{false, true} {
-		h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 		if tight {
 			h.cfg.Defaults.PlacementUsesReserved = true
 			h.cfg.Defaults.MarginMeasuredMiB = 300
 		}
-		h.llama("v", 8000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-		h.llama("u", 8000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-		h.llama("m", 8000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
-		h.llama("n", 12000)
+		h.placed("v", 8000, onNodes("b"))
+		h.placed("u", 8000, onNodes("a"))
+		h.placed("m", 8000, onNodes("b"))
+		h.placed("n", 12000)
 		for _, name := range []string{"v", "u"} {
 			w := h.request(name)
 			h.healthy(name)

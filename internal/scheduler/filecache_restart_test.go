@@ -8,12 +8,16 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
 
-// memLastFileStore is a NeedStore with last-file rows, in memory
-// (memProjStore is in projection_key_test.go).
+// memLastFileStore is a NeedStore with last-file rows, in memory.
 type memLastFileStore struct {
-	memProjStore
 	last map[string]needstore.LastFile
 }
+
+func (m *memLastFileStore) All() ([]needstore.Record, []needstore.Skipped, error) {
+	return nil, nil, nil
+}
+func (m *memLastFileStore) Put(needstore.Record) error { return nil }
+func (m *memLastFileStore) Delete(string) error        { return nil }
 
 func (m *memLastFileStore) AllLastFile() ([]needstore.LastFile, error) {
 	var out []needstore.LastFile
@@ -31,43 +35,59 @@ func (m *memLastFileStore) PutLastFile(r needstore.LastFile) error {
 	return nil
 }
 
-// fcrConsole is reloadConsole (rules_reloadcache_test.go) with an optional
-// store restored and node a's cache figure and boot id set.
-func fcrConsole(t *testing.T, st NeedStore, boot string) *harness {
-	h := reloadConsole(t, true, 2.7, 2.9)
+// fcrPair has two like nodes, a and b, with an optional store restored and
+// b's boot id set. Profiles m and other fit either; with no history they go
+// to a.
+func fcrPair(t *testing.T, st NeedStore, boot string) *harness {
+	t.Helper()
+	h := fleetHarness(t).nodes(ps5("a", 2, 13000), ps5("b", 4, 13000))
+	h.placed("m", 3000)
+	h.placed("other", 3000)
 	if st != nil {
 		h.c.restoreNeeds(st)
 	}
-	h.view.modify("a", func(n *core.Node) { n.CachedMiB, n.CachedKnown, n.BootID = 6959, true, boot })
+	h.view.modify("b", func(n *core.Node) { n.BootID = boot })
 	h.viewChanged()
 	return h
 }
 
-// fcrLoad loads profile on node a until ready, then unloads it (as
-// TestReloadPlanCacheLastFile does).
+// firstChoice is the node fleet.place gives profile now.
+func (h *harness) firstChoice(profile string) string {
+	h.t.Helper()
+	res := h.placeNow(profile)
+	if !res.OK || len(res.Nodes) != 1 {
+		h.t.Fatalf("fleet.place for %s: %+v", profile, res)
+	}
+	return res.Nodes[0].ID
+}
+
+// fcrLoad loads profile on node b until ready, then unloads it.
 func fcrLoad(h *harness, profile string) {
 	h.t.Helper()
-	w := h.request(profile)
-	h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-" + profile}})
-	h.healthy(profile)
-	h.release(h.granted(w))
+	p := *h.cfg.Profiles[profile]
+	named := p
+	named.Options = map[string]string{optNodes: "b", optNeed: p.Options[optNeed], optReady: p.Options[optReady]}
+	h.cfg.Profiles[profile] = &named
+	h.release(h.ready(profile))
+	h.wantNodes(profile, "b")
 	if err := h.c.unload(profile, false); err != nil {
 		h.t.Fatalf("unload %s: %v", profile, err)
 	}
 	h.step(evTick{})
 	h.wantState(profile, "absent")
 	h.advance(4 * time.Second)
+	h.cfg.Profiles[profile] = &p
 }
 
-func storedM(boot string) *memLastFileStore {
-	return &memLastFileStore{last: map[string]needstore.LastFile{"a": {Node: "a", File: "m.gguf", BootID: boot}}}
+func storedOnB(boot string) *memLastFileStore {
+	return &memLastFileStore{last: map[string]needstore.LastFile{"b": {Node: "b", File: "script profile m", BootID: boot}}}
 }
 
 // A load that becomes ready with a store attached queues one row for its
-// node with the file and the node's boot id.
+// node with the profile and the node's boot id.
 func TestFileCacheRestartReadyLoadQueuesRow(t *testing.T) {
 	st := &memLastFileStore{}
-	h := fcrConsole(t, st, "b1")
+	h := fcrPair(t, st, "b1")
 	fcrLoad(h, "m")
 	ops := h.c.takeNeedOps()
 	var got []needOp
@@ -80,62 +100,68 @@ func TestFileCacheRestartReadyLoadQueuesRow(t *testing.T) {
 		t.Fatalf("last-file ops %+v", got)
 	}
 	op := got[0]
-	if op.lastFile.Node != "a" || op.lastFile.File != "m.gguf" || op.lastFile.BootID != "b1" || op.lastFile.At.IsZero() ||
-		op.shapeDelete() || op.key() != "\x00lastfile\x00a" {
+	if op.lastFile.Node != "b" || op.lastFile.File != "script profile m" || op.lastFile.BootID != "b1" || op.lastFile.At.IsZero() ||
+		op.shapeDelete() || op.key() != "\x00lastfile\x00b" {
 		t.Fatalf("op %+v key %q", *op.lastFile, op.key())
 	}
 	applyNeedOps(st, ops, nil)
-	if st.last["a"].File != "m.gguf" {
+	if st.last["b"].File != "script profile m" {
 		t.Fatalf("stored %+v", st.last)
 	}
 }
 
-// Without a store nothing is queued and the plan still names the file.
+// Without a store nothing is queued and the scheduler still knows the load.
 func TestFileCacheRestartNoStoreNoRow(t *testing.T) {
-	h := fcrConsole(t, nil, "b1")
+	h := fcrPair(t, nil, "b1")
 	fcrLoad(h, "m")
 	for _, op := range h.c.takeNeedOps() {
 		if op.lastFile != nil {
 			t.Fatalf("queued without a store: %+v", *op.lastFile)
 		}
 	}
-	if r := h.c.dryPlan("m").ReloadFromCache[0]; r.CacheLastFile != "m.gguf" {
-		t.Fatalf("plan %+v", r)
+	if got := h.c.lastFileOn("b"); got != "script profile m" {
+		t.Fatalf("last load on b %q", got)
 	}
 }
 
-// After a restart on the same boot the stored file is used.
+// After a restart on the same boot the stored row is used: m prefers b.
 func TestFileCacheRestartSameBootRestored(t *testing.T) {
-	h := fcrConsole(t, storedM("b1"), "b1")
-	r := h.c.dryPlan("m").ReloadFromCache[0]
-	if r.CacheLastFile != "m.gguf" || r.CacheNote != CacheNoteSameFile || r.CacheOccupied {
-		t.Fatalf("plan %+v", r)
+	if n := fcrPair(t, nil, "b1").firstChoice("m"); n != "a" {
+		t.Fatalf("with no history m goes to %s, want a", n)
 	}
-	if !h.c.warmFor("a", h.cfg.Profiles["m"]) {
-		t.Fatal("not warm")
+	h := fcrPair(t, storedOnB("b1"), "b1")
+	if got := h.c.lastFileOn("b"); got != "script profile m" {
+		t.Fatalf("last load on b %q", got)
 	}
+	if n := h.firstChoice("m"); n != "b" {
+		t.Fatalf("m goes to %s, want the node that holds it", n)
+	}
+	if n := h.firstChoice("other"); n != "a" {
+		t.Fatalf("other goes to %s, want a", n)
+	}
+	h.request("m")
+	h.wantNodes("m", "b")
 }
 
-// The node rebooted (another boot id): the stored file is not used.
+// The node rebooted (another boot id): the stored row is not used.
 func TestFileCacheRestartOtherBootIgnored(t *testing.T) {
-	h := fcrConsole(t, storedM("b1"), "b2")
-	r := h.c.dryPlan("m").ReloadFromCache[0]
-	if r.CacheLastFile != "" || r.CacheNote != CacheNoteUnknown || !r.CacheOccupied {
-		t.Fatalf("plan %+v", r)
+	h := fcrPair(t, storedOnB("b1"), "b2")
+	if got := h.c.lastFileOn("b"); got != "" {
+		t.Fatalf("last load on b %q", got)
 	}
-	if h.c.warmFor("a", h.cfg.Profiles["m"]) {
-		t.Fatal("warm on another boot")
+	if n := h.firstChoice("m"); n != "a" {
+		t.Fatalf("m goes to %s: warm on another boot", n)
 	}
 }
 
 // An unknown boot id on either side: not used.
 func TestFileCacheRestartUnknownBootIgnored(t *testing.T) {
 	for _, stored := range []string{"b1", ""} {
-		h := fcrConsole(t, storedM(stored), "")
-		if r := h.c.dryPlan("m").ReloadFromCache[0]; r.CacheLastFile != "" {
-			t.Fatalf("stored boot %q: plan %+v", stored, r)
+		h := fcrPair(t, storedOnB(stored), "")
+		if got := h.c.lastFileOn("b"); got != "" {
+			t.Fatalf("stored boot %q: last load on b %q", stored, got)
 		}
-		if h.c.warmFor("a", h.cfg.Profiles["m"]) {
+		if n := h.firstChoice("m"); n != "a" {
 			t.Fatalf("stored boot %q: warm", stored)
 		}
 	}
@@ -143,14 +169,15 @@ func TestFileCacheRestartUnknownBootIgnored(t *testing.T) {
 
 // A load that becomes ready in the new run replaces the restored row.
 func TestFileCacheRestartLiveLoadWins(t *testing.T) {
-	h := fcrConsole(t, storedM("b1"), "b1")
-	h.llama("other", 3000)
+	h := fcrPair(t, storedOnB("b1"), "b1")
 	fcrLoad(h, "other")
-	r := h.c.dryPlan("m").ReloadFromCache[0]
-	if r.CacheLastFile != "other.gguf" || r.CacheNote != "last load on this node was other.gguf" {
-		t.Fatalf("plan %+v", r)
+	if got := h.c.lastFileOn("b"); got != "script profile other" {
+		t.Fatalf("last load on b %q", got)
 	}
-	if _, ok := h.c.restoredLast["a"]; ok {
+	if h.firstChoice("m") != "a" || h.firstChoice("other") != "b" {
+		t.Fatalf("m goes to %s and other to %s, want a and b", h.firstChoice("m"), h.firstChoice("other"))
+	}
+	if _, ok := h.c.restoredLast["b"]; ok {
 		t.Fatal("restored row kept")
 	}
 }
@@ -158,38 +185,46 @@ func TestFileCacheRestartLiveLoadWins(t *testing.T) {
 // Restored facts never change any profile's plan action, and a warm node
 // that is short of memory is still not chosen.
 func TestFileCacheRestartNeverChangesAction(t *testing.T) {
+	ids := []string{"a", "b", "c", "d", "e", "f"}
 	build := func(st NeedStore) *harness {
-		h := stableHarness(t, stableTol)
+		h := fleetHarness(t)
+		var ns []core.Node
+		for i, id := range ids {
+			n := ps5(id, 10+i, 13000)
+			n.BootID = "boot-" + id
+			ns = append(ns, n)
+		}
+		ns[1].FreeMiB = 4500 // short for small
+		h.nodes(ns...)
+		h.placed("small", 4000)
+		h.placed("mid", 16000)
+		h.placed("big", 30000)
+		h.placed("huge", 200000)
+		h.placed("named", 16000, onNodes("e", "c"))
 		if st != nil {
 			h.c.restoreNeeds(st)
 		}
-		fleet := stableFleet(nil, 0)
-		for i := range fleet {
-			fleet[i].BootID = "boot-" + string(fleet[i].ID)
-		}
-		fleet[1].FreeMiB = 4500 // short for small, as in TestStable_ShortWarmConsoleNotChosen
-		h.nodes(fleet...)
 		h.viewChanged()
 		return h
 	}
 	rows := map[string]needstore.LastFile{}
-	for _, n := range stableFleet(nil, 0) {
-		file := "mid.gguf"
-		if n.ID == "ps5-b" {
-			file = "small.gguf"
+	for _, id := range ids {
+		file := "script profile mid"
+		if id == "b" {
+			file = "script profile small"
 		}
-		rows[string(n.ID)] = needstore.LastFile{Node: string(n.ID), File: file, BootID: "boot-" + string(n.ID)}
+		rows[id] = needstore.LastFile{Node: id, File: file, BootID: "boot-" + id}
 	}
 	plain, restored := build(nil), build(&memLastFileStore{last: rows})
-	if !restored.c.warmFor("ps5-b", restored.cfg.Profiles["small"]) {
+	if restored.c.lastFileOn("b") != "script profile small" {
 		t.Fatal("the restored row is not used")
 	}
 	for name := range plain.cfg.Profiles {
-		if a, b := plain.c.dryPlan(name).Action, restored.c.dryPlan(name).Action; a != b {
+		if a, b := plain.plan(name).Action, restored.plan(name).Action; a != b {
 			t.Fatalf("%s: action %s without restored facts, %s with them", name, a, b)
 		}
 	}
-	if got := restored.c.dryPlan("small"); len(got.Placement) == 0 || got.Placement[0].ID == "ps5-b" {
-		t.Fatalf("short warm node chosen: %+v", got.Placement)
+	if n := restored.firstChoice("small"); n == "b" {
+		t.Fatal("the short warm node was chosen")
 	}
 }

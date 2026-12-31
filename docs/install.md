@@ -75,7 +75,7 @@ The host's `llama-server-rpc` must be built from the same commit as the release'
 
 ### 5. Write the first configuration
 
-Edit `/opt/potluck/seed-config.yaml`: at least `local_node` (a name for the host), `tiers` (how your machines are matched and ranked) and `profiles` (the models clients can ask for). Then check it and import it once:
+Edit `/opt/potluck/seed-config.yaml`: at least `local_node` (a name for the host), `tiers` (how your machines are matched and ranked) and `profiles` (programs Potluck starts itself; take the example out, or make it yours: models are added in step 8). Then check it and import it once:
 
 ```sh
 cd /opt/potluck
@@ -113,13 +113,15 @@ curl -s http://127.0.0.1:3122/api/nodes
 
 Its entry says `"state": "active"`. When it gets no load, `unplaced` says why ([runbook section D](runbook.md)).
 
-### 8. Load a model and send a request
+### 8. Add a model and send a request
+
+A model needs an engine package, which holds the programs that run it ([engine packages](engine-packages.md)), and a profile. The example package's tool makes the profile from a model file: [Add a model](../examples/engines/llama/README.md#add-a-model). With a profile `my-model`:
 
 ```sh
-curl -s -X POST http://127.0.0.1:3122/api/plan -d '{"model":"qwen3-4b"}'
-curl -s -X POST http://127.0.0.1:3122/api/load -d '{"model":"qwen3-4b"}'
+curl -s -X POST http://127.0.0.1:3122/api/plan -d '{"model":"my-model"}'
+curl -s -X POST http://127.0.0.1:3122/api/load -d '{"model":"my-model"}'
 curl -s http://127.0.0.1:3122/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3-4b","messages":[{"role":"user","content":"Say hello."}]}'
+  -d '{"model":"my-model","messages":[{"role":"user","content":"Say hello."}]}'
 ```
 
 `/api/plan` says what would happen and changes nothing. `/api/load` is optional: the first chat request loads the model too.

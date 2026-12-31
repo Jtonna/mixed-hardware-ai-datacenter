@@ -149,26 +149,26 @@ func (c *schedCore) preflightDone(iid uint64, results []probeOutcome) {
 			if errors.As(r.err, &pe) {
 				kind = pe.Kind.String()
 			}
-			c.log.Warn("pre-flight failed", "profile", in.prof.Name, "node", r.id, "addr", r.addr, "kind", kind, "duration", r.took, "err", r.err)
+			c.log.Warn("pre-flight failed", "profile", in.prof.Name, "node", r.id, "kind", kind, "duration", r.took, "err", r.err)
 			c.record(history.TPreflightFailed, history.Warn, in.prof.Name,
 				fmt.Sprintf("Pre-flight of %s failed for %s (%s): %v.", in.prof.Name, c.nodeName(r.id), kind, r.err),
 				[]string{c.nodeName(r.id)}, "", map[string]any{"kind": kind, "addr": r.addr, "duration_s": secs(r.took), "err": r.err.Error()})
 			c.keyLast(in)
 			if pe != nil && pe.Stderr != "" {
-				c.log.Debug("pre-flight raw output", "node", r.id, "addr", r.addr, "stderr", pe.Stderr)
+				c.log.Debug("pre-flight raw output", "node", r.id, "stderr", pe.Stderr)
 			}
 			if pe != nil && pe.Kind == instance.ProbeCanceled {
 				failed = true // not a verdict on the node
 				continue
 			}
 			if errors.As(r.err, &pe) && pe.Kind == instance.ProbeMultipleRPCLines {
-				c.log.Error("worker exposes more than one RPC device; pin one with -d on the worker", "node", r.id, "addr", r.addr)
+				c.log.Error("worker exposes more than one RPC device; pin one with -d on the worker", "node", r.id)
 			}
 			c.quarantine(r.id, setAsideErr(SetAsidePreflight, in.prof.Name, r.err))
 			failed = true
 			continue
 		}
-		c.log.Info("pre-flight ok", "profile", in.prof.Name, "node", r.id, "addr", r.addr,
+		c.log.Info("pre-flight ok", "profile", in.prof.Name, "node", r.id,
 			"free_mib", r.result.FreeMiB, "total_mib", r.result.TotalMiB, "duration", r.took)
 		ns.quarLevel = 0
 		ns.quarUntil = c.now // a successful pre-flight resets the quarantine
@@ -338,7 +338,7 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 	if lf, ok := ch.(instance.LogFiler); ok {
 		in.logFile = lf.LogFile()
 	}
-	attrs := []any{"profile", in.prof.Name, "pid", ch.PID(), "port", ch.Port(), "cmd", instance.RenderCommand(in.argv)}
+	attrs := []any{"profile", in.prof.Name, "pid", ch.PID(), "port", ch.Port()} // the command line is in GET /running
 	if in.logFile != "" {
 		attrs = append(attrs, "log_file", in.logFile)
 	}
@@ -375,6 +375,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
 		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
+		ns.quarLevel = 0                          // the next quarantine starts at the first level (with agents no pre-flight resets it)
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)

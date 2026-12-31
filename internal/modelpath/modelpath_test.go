@@ -78,3 +78,18 @@ func TestJoin(t *testing.T) {
 		}
 	}
 }
+
+// The larger file first, by name on a tie; never both ways.
+func TestMainFirst(t *testing.T) {
+	for _, c := range []struct {
+		a     string
+		aSize int64
+		b     string
+		bSize int64
+		want  bool
+	}{{"b", 2, "a", 1, true}, {"a", 1, "b", 2, false}, {"a", 1, "b", 1, true}, {"b", 1, "a", 1, false}, {"a", 1, "a", 1, false}} {
+		if got := MainFirst(c.a, c.aSize, c.b, c.bSize); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}

@@ -34,7 +34,7 @@ func instStale(h *harness, profile string) bool {
 }
 
 func TestConfigApply_LoadedInstanceKeepsDefinitionAndIsStale(t *testing.T) {
-	h := twoBig(t)
+	h := twoBig(t, func(p *core.Profile) { p.Ctx = 4096 })
 	h.ready("big")
 	if instStale(h, "big") {
 		t.Fatal("stale before any change")

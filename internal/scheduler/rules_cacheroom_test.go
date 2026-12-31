@@ -2,9 +2,6 @@ package scheduler
 
 import (
 	"testing"
-	"time"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
 // The second reload line (design, "Reload from cache"): the room the rule
@@ -49,41 +46,6 @@ func TestCacheRoomMeasuredCases(t *testing.T) {
 	}
 }
 
-// The plan carries the figures for a node that reports its cache, and none for
-// one that does not; the verdict is the same either way.
-func TestReloadPlanCacheOccupied(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		known    bool
-		cached   int
-		occupied bool
-	}{
-		{"occupied", true, 6959, true},
-		{"not occupied", true, 1184, false},
-		{"no cache figure", false, 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := reloadConsole(t, true, 2.7, 2.9)
-			h.view.modify("a", func(n *core.Node) { n.CachedMiB, n.CachedKnown = tc.cached, tc.known })
-			h.viewChanged()
-			r := h.c.dryPlan("m").ReloadFromCache[0]
-			if r.Verdict != ReloadFull || r.CacheOccupied != tc.occupied {
-				t.Fatalf("reload %+v", r)
-			}
-			if !tc.known {
-				if r.CachedNowMiB != nil || r.CacheRoomMiB != nil {
-					t.Fatalf("figures without a cache figure: %+v", r)
-				}
-				return
-			}
-			want := r.MemoryMiB - r.MarginMiB - r.ModelMiB - tc.cached
-			if r.CachedNowMiB == nil || *r.CachedNowMiB != tc.cached || r.CacheRoomMiB == nil || *r.CacheRoomMiB != want {
-				t.Fatalf("reload %+v", r)
-			}
-		})
-	}
-}
-
 // Whether a short room is flagged depends on the last model file that became
 // ready on the node: the profile's own file is not flagged (the cache most
 // likely holds it), another file is flagged and named, and an unknown one
@@ -122,40 +84,22 @@ func TestCacheFlagByLastFile(t *testing.T) {
 	}
 }
 
-// The scheduler keeps, per node, the model file of the last load that became
-// ready there; the plan uses it.
-func TestReloadPlanCacheLastFile(t *testing.T) {
-	h := reloadConsole(t, true, 2.7, 2.9)
-	h.llama("other", 3000)
-	h.view.modify("a", func(n *core.Node) { n.CachedMiB, n.CachedKnown = 6959, true })
-	h.viewChanged()
-	plan := func() NodeReload { h.t.Helper(); return h.c.dryPlan("m").ReloadFromCache[0] }
-	load := func(profile string) {
-		h.t.Helper()
-		w := h.request(profile)
-		h.launched(WorkerResult{LaunchIDs: map[core.NodeID]string{"a": "l-" + profile}})
-		h.healthy(profile)
-		h.release(h.granted(w))
-		if err := h.c.unload(profile, false); err != nil {
-			t.Fatal(err)
-		}
-		h.step(evTick{})
-		h.wantState(profile, "absent")
-		h.advance(4 * time.Second) // settle
+// The scheduler keeps, per node, what the last load that became ready there
+// was; a placement that prefers it uses it.
+func TestLastLoad_KeptPerNode(t *testing.T) {
+	h := fcrPair(t, nil, "b1")
+	if got := h.c.lastFileOn("b"); got != "" {
+		t.Fatalf("nothing loaded yet, but %q", got)
 	}
-
-	// Unknown: nothing loaded since the scheduler started.
-	if r := plan(); !r.CacheOccupied || r.CacheLastFile != "" || r.CacheNote != CacheNoteUnknown {
-		t.Fatalf("unknown: %+v", r)
+	fcrLoad(h, "other") // another model was the last ready load
+	if got := h.c.lastFileOn("b"); got != "script profile other" || h.firstChoice("m") != "a" {
+		t.Fatalf("last load on b %q, m goes to %s", got, h.firstChoice("m"))
 	}
-	// Another model was the last ready load: flagged, named.
-	load("other")
-	if r := plan(); !r.CacheOccupied || r.CacheLastFile != "other.gguf" || r.CacheNote != "last load on this node was other.gguf" {
-		t.Fatalf("other: %+v", r)
+	fcrLoad(h, "m") // this one was
+	if got := h.c.lastFileOn("b"); got != "script profile m" || h.firstChoice("m") != "b" {
+		t.Fatalf("last load on b %q, m goes to %s", got, h.firstChoice("m"))
 	}
-	// This model was: not flagged, the numbers stay.
-	load("m")
-	if r := plan(); r.CacheOccupied || r.CacheLastFile != "m.gguf" || r.CacheNote != CacheNoteSameFile || r.CacheRoomMiB == nil || *r.CacheRoomMiB >= r.FileMiB {
-		t.Fatalf("same: %+v", r)
+	if got := h.c.lastFileOn("a"); got != "" {
+		t.Fatalf("a: %q, want nothing", got)
 	}
 }

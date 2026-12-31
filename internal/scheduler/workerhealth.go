@@ -18,14 +18,20 @@ import (
 // done to it. Killing instances stays with node loss, load stall and the
 // load timeout.
 //
-// Every remote worker that backs an instance (loading or ready) is watched on
-// three channels: (A) upload progress, (B) the fleet heartbeat, (C) a plain
-// TCP connect to its rpc address. A and B are always on. C is OFF by default
-// (worker_probe_interval 0): an rpc-server accepts one client and does not
-// call accept() again until it leaves, so extra connections land in the kernel
-// listen backlog, "succeed" whatever the server's state, and fill the backlog
-// until every connect times out. C stays for workers that accept parallel
-// connections. The connect runs off the event loop (effWorkerProbe) and comes
+// Every remote worker that backs an instance (loading or ready) is watched: a
+// built-in load's workers and a script's roles that do not serve, whatever
+// program they run. The three channels are (A) upload progress (never known for
+// a script), (B) the node's heartbeat, (C) a plain TCP connect to the worker's
+// address. C is OFF by default (worker_probe_interval 0): a worker that serves
+// one client at a time does not call accept() again until that client leaves,
+// so extra connections land in the kernel listen backlog, "succeed" whatever
+// the worker's state, and fill the backlog until every connect times out. C is
+// for workers that accept parallel connections.
+//
+// With agents a node that stops reporting is lost at once, so there C alone
+// can find a worker that hangs, and it makes it suspect, not hung.
+//
+// The connect runs off the event loop (effWorkerProbe) and comes
 // back as evWorkerProbe, like every other slow job.
 
 // Worker health states.
@@ -108,6 +114,21 @@ type workerUse struct {
 	insts []*inst
 }
 
+// workerAddr is the address of in's worker on pn, "" when there is none to
+// watch. A script's placement carries no address: its workers are the roles
+// that do not serve, each at the address it reported when it was ready.
+func (in *inst) workerAddr(pn core.PlacedNode) string {
+	if in.script == nil {
+		return pn.Addr
+	}
+	for _, r := range in.script.plan.Roles {
+		if !r.Serves && core.NodeID(r.Node) == pn.ID {
+			return in.script.addrs[r.Name]
+		}
+	}
+	return ""
+}
+
 // probeOn says the connect probe channel is enabled (worker_probe_interval > 0).
 func (c *schedCore) probeOn() bool { return c.cfg.Defaults.WorkerProbeInterval > 0 }
 
@@ -123,12 +144,13 @@ func (c *schedCore) workersInUse() map[core.NodeID]*workerUse {
 			continue
 		}
 		for _, pn := range in.placement.Nodes {
-			if pn.Local || pn.Addr == "" {
+			addr := in.workerAddr(pn)
+			if pn.Local || addr == "" {
 				continue
 			}
 			u := out[pn.ID]
 			if u == nil {
-				u = &workerUse{addr: pn.Addr}
+				u = &workerUse{addr: addr}
 				out[pn.ID] = u
 			}
 			u.insts = append(u.insts, in)
@@ -156,8 +178,9 @@ func (c *schedCore) uploadState(in *inst, addr string) (string, bool) {
 }
 
 // probeBlocked says the connect probe must not run now: the worker is being
-// uploaded to (or might be: the upload is not measured), or an instance that
-// uses it has a request in flight and worker_probe_during_inference is off.
+// uploaded to (or might be: the upload is not measured, as a script's never
+// is), or an instance that uses it has a request in flight and
+// worker_probe_during_inference is off.
 // A worker serves one client at a time and it is not known whether an extra
 // connection disturbs a live session.
 func (c *schedCore) probeBlocked(u *workerUse) bool {
@@ -165,7 +188,7 @@ func (c *schedCore) probeBlocked(u *workerUse) bool {
 		return true
 	}
 	for _, in := range u.insts {
-		if in.state == stStarting && in.phase == phLoading && in.remoteBytes > 0 {
+		if in.state == stStarting && in.phase == phLoading && (in.remoteBytes > 0 || in.script != nil) {
 			if st, known := c.uploadState(in, u.addr); !known || st == WorkerReceiving {
 				return true
 			}
@@ -193,7 +216,7 @@ func (c *schedCore) workerProbed(id core.NodeID, gen uint64, err error) {
 	if h.streak >= probeFailuresSilent && h.probeAt.IsZero() {
 		h.probeAt = c.now
 	}
-	c.log.Debug("worker connect probe failed", "node", id, "addr", h.addr, "streak", h.streak, "err", err)
+	c.log.Debug("worker connect probe failed", "node", id, "streak", h.streak, "err", err)
 }
 
 // evalChannels sets the three channel states of h from what is known now.
@@ -360,7 +383,7 @@ func (c *schedCore) keepLostNodeHung(id core.NodeID, in *inst) {
 	addr := ""
 	for _, pn := range in.placement.Nodes {
 		if pn.ID == id {
-			addr = pn.Addr
+			addr = in.workerAddr(pn)
 		}
 	}
 	h := c.health[id]
@@ -403,18 +426,18 @@ func (c *schedCore) setHealth(id core.NodeID, h *workerHealth, u *workerUse, nex
 		// keepLostNodeHung: the node was lost (no report for the loss time;
 		// with agents, its launch's lease ran out). Said as such, not as a
 		// hung worker (CR-9 review).
-		c.log.Error("worker node lost; kept as hung until it is back", "node", id, "addr", h.addr, "silent", c.silentText(h), "instances", insts)
+		c.log.Error("worker node lost; kept as hung until it is back", "node", id, "silent", c.silentText(h), "instances", insts)
 		c.record(history.TWorkerHealth, history.Error, "",
 			fmt.Sprintf("Node %s was lost (%s); its worker is kept as hung and the node quarantined until it is back.", name, c.silentText(h)), []string{name}, "", data)
 		c.quarantine(id, errNodeLost)
 	case next == HealthHung:
-		c.log.Error("worker hung", "node", id, "addr", h.addr, "silent", c.silentText(h), "instances", insts)
+		c.log.Error("worker hung", "node", id, "silent", c.silentText(h), "instances", insts)
 		c.record(history.TWorkerHealth, history.Error, "",
 			fmt.Sprintf("Worker %s is hung (%s); its node is quarantined.", name, c.silentText(h)), []string{name}, "", data)
 		c.quarantine(id, errWorkerHung)
 	case prev == HealthHung:
 		hung := c.now.Sub(prevSince)
-		c.log.Info("worker recovered", "node", id, "addr", h.addr, "hung_for", hung.Round(time.Second))
+		c.log.Info("worker recovered", "node", id, "hung_for", hung.Round(time.Second))
 		data["hung_for_s"] = secs(hung)
 		c.record(history.TWorkerHealth, history.Info, "",
 			fmt.Sprintf("Worker %s recovered after being hung for %s.", name, hung.Round(time.Second)), []string{name}, "", data)
@@ -443,7 +466,7 @@ func (c *schedCore) dropHealth(id core.NodeID, h *workerHealth) {
 		return
 	}
 	if h.state == HealthHung {
-		c.log.Info("worker health no longer tracked", "node", id, "addr", h.addr,
+		c.log.Info("worker health no longer tracked", "node", id,
 			"was", h.state, "for", c.now.Sub(h.since).Round(time.Second), "reason", "no instance uses the worker")
 	}
 	c.emit(FeedWorkerHealth, "", func(e *FeedEvent) { e.Worker = &WorkerHealthEvent{Node: id, Addr: h.addr} })

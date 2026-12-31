@@ -88,26 +88,35 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		}
 	}
 
-	pnames := make([]string, 0, len(c.Profiles))
+	pnames := make([]string, 0, len(c.Profiles)+len(c.Unsupported))
 	for n := range c.Profiles {
+		pnames = append(pnames, n)
+	}
+	for n := range c.Unsupported {
 		pnames = append(pnames, n)
 	}
 	sort.Strings(pnames)
 	aliasOwner := map[string]string{}
 	for _, n := range pnames {
-		p := c.Profiles[n]
+		p, inert := c.Profiles[n], c.Unsupported[n]
+		if inert != nil {
+			p = inert // only its aliases are checked (unsupported.go)
+		}
 		pf := func(field, format string, a ...any) {
 			add("profile %q: %s: %s", n, field, fmt.Sprintf(format, a...))
 		}
 		for _, a := range p.Aliases {
 			switch {
-			case c.Profiles[a] != nil:
+			case c.Profiles[a] != nil || c.Unsupported[a] != nil:
 				pf("aliases", "%q is already a profile name", a)
 			case aliasOwner[a] != "":
 				pf("aliases", "%q is already used as an alias of profile %q", a, aliasOwner[a])
 			default:
 				aliasOwner[a] = n
 			}
+		}
+		if inert != nil {
+			continue
 		}
 		if p.TTL != nil && *p.TTL < 0 {
 			pf("ttl", "must not be negative")
@@ -140,7 +149,7 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		case core.KindScript:
 			validateScript(p, raw[n], pf) // script.go
 		default:
-			pf("kind", "unknown kind %q (want llama, command or script)", p.Kind)
+			pf("kind", "unknown kind %q (want script or command)", p.Kind)
 		}
 	}
 	return errors.Join(errs...)
@@ -329,7 +338,7 @@ func validateCommand(p *core.Profile, r *ProfileSpec, pf func(field, format stri
 	}
 	for _, f := range llamaOnly {
 		if f.set {
-			pf(f.field, "only valid with kind: llama")
+			pf(f.field, "is not used by kind: command")
 		}
 	}
 }

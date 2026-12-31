@@ -370,7 +370,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	httpc := &http.Client{Timeout: 5 * time.Second}
 	var a *agent.Agent
 	var upd agent.Updater = agent.SelfUpdater{Base: base, HTTP: &http.Client{Timeout: 10 * time.Minute}, Exe: exe, Restart: restartExec,
-		Version: agent.ExecVersion, AttemptPath: filepath.Join(opt.StateDir, "update-attempt"), Logger: log,
+		Version: agent.ExecVersion, Failed: &agent.CheckBackoff{}, AttemptPath: filepath.Join(opt.StateDir, "update-attempt"), Logger: log,
 		Busy:     func() bool { return a != nil && a.Launch.Busy() },
 		WhenIdle: func(f func()) bool { return a != nil && a.Launch.WhenIdle(f) },
 		BeforeInstall: func(ctx context.Context) func(error) {
@@ -403,7 +403,7 @@ func serve(opt agent.Options, stderr io.Writer) int {
 	}
 	a, err = agent.New(opt, agent.Deps{
 		Clock: clock, Runner: rn, Mem: osx.MemInfoFile{}, Sockets: osx.ProcNetSockets{}, Procs: osx.ProcFS{},
-		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine},
+		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine}, SystemDevices: machine.DeviceList,
 		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: &modelsrc.ExecProber{Exe: exe},
 		DiskFree: osx.StatfsFree, HostHealthy: hostHealthy, ReadChars: osx.ProcFS{}.ReadChars, Updater: upd, HTTP: httpc, Logger: log,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },

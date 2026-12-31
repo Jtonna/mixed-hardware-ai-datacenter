@@ -10,7 +10,7 @@ import (
 // the refresh moves the pin to the new build, the old one has no use
 // left from that twin (docs/releases.md, "llama build change", step 5).
 func TestR5_ATwinsPinnedBuildIsAUse(t *testing.T) {
-	withLlamaLib(t)
+	withEngineLib(t)
 	h, _ := scriptHarness(t)
 	h.nodes(ps5("a", 2, 15000))
 	p := h.scripted("alpha", checkpointScript("on_end = load_log_on_end"))

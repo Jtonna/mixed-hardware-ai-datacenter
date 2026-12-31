@@ -45,9 +45,10 @@ func TestMeasure_StalePlanDoesNotPlace(t *testing.T) {
 // key writes its peak). s keeps the claim and starts from the new plan.
 func TestMeasure_StalePlanDoesNotStartOnAClaim(t *testing.T) {
 	h, _ := measureHarnessView(t)
-	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes, p.TTL = []string{"a"}, ptrDur(0) })
+	h.placed("big", 12000, onNodes("a"), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.cfg.Defaults.MinHold = 0
-	h.release(h.llamaUp("big", "a"))
+	h.release(h.ready("big"))
+	h.generics = nil // from here on: s only
 	h.holdScripts = true
 	h.request("s")
 	h.step(h.runScript(h.heldScripts[0]))

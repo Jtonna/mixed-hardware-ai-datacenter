@@ -20,11 +20,10 @@ func TestSettleUse_TakenOnceAfterTheWindowWhenNotMoving(t *testing.T) {
 		plans map[string]PlanReport
 	}
 	run := func(t *testing.T, mode string) res {
-		h := newHarness(t).nodes(psNode("a", 2, 12400))
-		h.llama("m", 8000, func(p *core.Profile) { p.Ctx = 8192 })
-		h.llama("other", 3000)
+		h := fleetHarness(t).nodes(psNode("a", 2, 12400))
+		h.placed("m", 8000, func(p *core.Profile) { p.Ctx, p.Parallel = 8192, 1 })
+		h.placed("other", 3000)
 		h.request("m")
-		setLoad(h, "m", rpcDev(addrA, 7000, 700, 300))
 		h.healthy("m")
 		h.view.modify("a", func(n *core.Node) {
 			n.FreeMiB -= 8000
@@ -46,7 +45,7 @@ func TestSettleUse_TakenOnceAfterTheWindowWhenNotMoving(t *testing.T) {
 		h.viewChanged()
 		plans := map[string]PlanReport{}
 		for name := range h.cfg.Profiles {
-			plans[name] = h.c.dryPlan(name)
+			plans[name] = h.plan(name)
 		}
 		h.step(evUnload{profile: "m", force: true})
 		evs := unloadEvents(h)
@@ -59,7 +58,7 @@ func TestSettleUse_TakenOnceAfterTheWindowWhenNotMoving(t *testing.T) {
 	if ok.cp["settle_use_mib"] != 8000 || ok.cp["peak_mib"] != 8600 || ok.cp["no_settle"] != nil {
 		t.Fatalf("steady: %+v", ok.cp)
 	}
-	if ok.ev["profile_kind"] != "llama" || ok.ev["profile_ctx"] != 8192 || ok.ev["profile_parallel"] != 1 {
+	if ok.ev["profile_kind"] != "script" || ok.ev["profile_ctx"] != 8192 || ok.ev["profile_parallel"] != 1 {
 		t.Fatalf("event %+v", ok.ev)
 	}
 	for mode, why := range map[string]string{"moving": noSettleMoving, "ended": noSettleEnded} {

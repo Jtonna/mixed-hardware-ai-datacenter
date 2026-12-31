@@ -213,6 +213,14 @@ func (a *asyncProbes) get(key string) ([]byte, bool) {
 	return slices.Clone(out), ok
 }
 
+// peek is get that leaves the order in which kept answers go as it is.
+func (a *asyncProbes) peek(key string) ([]byte, bool) {
+	a.mu.Lock()
+	defer supervise.Unlocked("scheduler", a.mu.Unlock)
+	out, ok := a.done[key]
+	return slices.Clone(out), ok
+}
+
 func (a *asyncProbes) touch(key string) {
 	if i := slices.Index(a.order, key); i >= 0 {
 		a.order = slices.Delete(a.order, i, i+1)

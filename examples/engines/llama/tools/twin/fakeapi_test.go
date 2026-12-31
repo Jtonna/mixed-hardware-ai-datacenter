@@ -287,6 +287,22 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.revision++
 		f.imports++
 		reply(200, map[string]any{"revision": f.revision, "changed": changed, "dry_run": false, "diff": []any{}})
+	case "POST /api/config/profiles":
+		if f.bumpBeforeImport {
+			f.revision++
+		}
+		if m := r.Header.Get("If-Match"); m != strconv.FormatInt(f.revision, 10) {
+			reply(409, map[string]any{"error": map[string]any{"type": "stale_revision", "message": "stale", "current_revision": f.revision}})
+			return
+		}
+		id := str(in["id"])
+		delete(in, "id")
+		delete(in, "comment")
+		if r.URL.Query().Get("dry_run") != "1" {
+			f.profiles[id] = in
+			f.revision++
+		}
+		reply(201, map[string]any{"id": id, "revision": f.revision, "changed": true, "dry_run": r.URL.Query().Get("dry_run") == "1", "diff": []any{}})
 	case "POST /api/plan":
 		p, ok := f.plans[str(in["model"])]
 		if !ok {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
@@ -115,7 +117,7 @@ func run1(ctx context.Context, src string, req Request, h Host, lim Limits) (p P
 	if msg := checkReducer(&p, globals); msg != "" { // measure.go
 		return Plan{}, &Error{Kind: KindInvalid, Pos: entry.String(), Msg: msg}
 	}
-	p.Files = r.fileList()
+	p.Files, p.MainFile = r.fileList(), r.mainModel()
 	p.Pending = r.pending
 	for e := range r.settingsRead {
 		p.SettingsRead = append(p.SettingsRead, e)
@@ -353,4 +355,17 @@ func (r *run) fileList() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// mainModel is Plan.MainFile, from the sizes the run was given: it looks at
+// no file.
+func (r *run) mainModel() string {
+	main, size := "", int64(0)
+	for f, n := range r.files {
+		f = path.Clean(f)
+		if main == "" || modelpath.MainFirst(f, n, main, size) {
+			main, size = f, n
+		}
+	}
+	return main
 }

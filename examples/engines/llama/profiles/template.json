@@ -1,0 +1,31 @@
+{
+  "one_node": {
+    "kind": "script",
+    "stage": "test",
+    "description": "<what it is>",
+    "script": "<the text of single.star>",
+    "engines": {"llama": "<engine build>"},
+    "options": {
+      "model": "<file>.gguf",
+      "ctx": 32768,
+      "node": "<node name or id>"
+    }
+  },
+  "group": {
+    "kind": "script",
+    "stage": "test",
+    "description": "<what it is>",
+    "script": "<the text of group-split.star>",
+    "engines": {"llama": "<engine build>"},
+    "options": {
+      "model": "<file>.gguf",
+      "ctx": 32768,
+      "group_platform": "<platform of the workers' nodes>",
+      "host_from_group": true,
+      "workers": 1,
+      "weight_1": 1,
+      "weight_2": 1,
+      "n_layer": 0
+    }
+  }
+}

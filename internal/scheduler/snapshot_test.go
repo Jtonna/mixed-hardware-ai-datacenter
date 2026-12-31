@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 )
 
 func TestRunning_DrainingShownAsReady_CmdRendered(t *testing.T) {
@@ -20,35 +19,34 @@ func TestRunning_DrainingShownAsReady_CmdRendered(t *testing.T) {
 	if len(got) != 1 || got[0].Profile != "big" || got[0].State != RunningReady || !got[0].ReadySince.Equal(t0) {
 		t.Fatalf("running %+v", got)
 	}
-	if !strings.HasPrefix(got[0].Cmd, "llama-server-rpc --host 127.0.0.1 --port 5801 --model /models/big.gguf") ||
-		!strings.Contains(got[0].Cmd, "--rpc 192.0.2.2:50052 --device RPC0") || !strings.Contains(got[0].Cmd, "--ctx-size 4096") {
+	if got[0].Cmd != "serve --port '{port}'" {
 		t.Fatalf("cmd %q", got[0].Cmd)
 	}
 	_ = g
 }
 
 func TestRunning_StartingAndStopping(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("m", 8000)
-	h.llama("n", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("m", 8000)
+	h.placed("n", 8000)
 	h.autoExit = false
 	h.release(h.ready("m"))
 	h.step(evUnload{profile: "m"})
-	h.autoProbe = false
+	h.autoStart = false
 	h.request("n")
 	got := h.c.runningList()
 	if len(got) != 2 || got[0].State != RunningStopping || got[1].State != RunningStarting {
 		t.Fatalf("running %+v", got)
 	}
-	if !strings.Contains(got[1].Cmd, "--model /models/n.gguf") {
+	if !strings.HasPrefix(got[1].Cmd, "serve ") {
 		t.Fatalf("provisional cmd %q", got[1].Cmd)
 	}
 }
 
 func TestProfiles_EveryProfileWithState(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
-	h.llama("idle", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
+	h.placed("idle", 8000)
 	h.ready("m")
 	got := h.c.profileStates()
 	want := []ProfileState{{Name: "idle", State: RunningStopped}, {Name: "m", State: RunningReady, ReadySince: t0}}
@@ -59,14 +57,14 @@ func TestProfiles_EveryProfileWithState(t *testing.T) {
 
 func TestUpstream_ReadyOrDrainingOnly(t *testing.T) {
 	h := twoBig(t)
-	h.autoProbe = false
+	h.autoStart = false
 	h.request("big")
 	if _, ok := h.c.upstream("big"); ok {
 		t.Fatalf("upstream while starting")
 	}
-	h.completeProbes()
+	h.completeStarts()
 	h.healthy("big")
-	if a, ok := h.c.upstream("big"); !ok || a != "127.0.0.1:5801" {
+	if a, ok := h.c.upstream("big"); !ok || a != "192.0.2.2:50070" {
 		t.Fatalf("upstream %q %v", a, ok)
 	}
 	h.request("other")
@@ -77,45 +75,11 @@ func TestUpstream_ReadyOrDrainingOnly(t *testing.T) {
 	}
 }
 
-func TestStatus_LoadLogMatchedToNodesByEndpoint(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 9000), ps5("b", 4, 9000), hostNode(8000))
-	h.llama("m", 20000)
-	h.request("m")
-	ch := h.child("m")
-	ch.load = engine.LoadStats{Devices: []engine.DeviceMem{
-		{Name: "RPC0[192.0.2.4:50052]", ModelMiB: 4000, KVMiB: 500, ComputeMiB: 300},
-		{Name: "RPC0[192.0.2.2:50052]", ModelMiB: 3000, KVMiB: 400, ComputeMiB: 200},
-		{Name: "CUDA0", ModelMiB: 2000, KVMiB: 100, ComputeMiB: 100},
-		{Name: "CPU", Host: true, ModelMiB: 300},
-	}}
-	st := h.c.statusDoc()
-	if len(st.Instances) != 1 {
-		t.Fatalf("instances %+v", st.Instances)
-	}
-	in := st.Instances[0]
-	byID := map[core.NodeID]PlacedNodeStatus{}
-	for _, n := range in.Nodes {
-		byID[n.ID] = n
-	}
-	if m := byID["b"].Memory; len(m) != 1 || m[0].TotalMiB != 4800 {
-		t.Fatalf("b memory %+v", m)
-	}
-	if m := byID["a"].Memory; len(m) != 1 || m[0].TotalMiB != 3600 {
-		t.Fatalf("a memory %+v", m)
-	}
-	if m := byID["host-1"].Memory; len(m) != 1 || m[0].Name != "CUDA0" {
-		t.Fatalf("host-1 memory %+v", m)
-	}
-	if len(in.HostMemory) != 1 || in.DeviceTotalMiB != 4800+3600+2200 {
-		t.Fatalf("host %+v total %v", in.HostMemory, in.DeviceTotalMiB)
-	}
-}
-
 func TestStatus_QueueClaimsQuarantinesBackoffsView(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
-	h.llama("big", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("other", 12000, func(p *core.Profile) { p.ForceNodes = []string{"a"} })
-	h.llama("bad", 8000, func(p *core.Profile) { p.ForceNodes = []string{"b"} })
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h.placed("big", 12000, onNodes("a"))
+	h.placed("other", 12000, onNodes("a"))
+	h.placed("bad", 8000, onNodes("b"))
 	g := h.ready("big")
 	h.request("other")
 	h.advance(61 * time.Second)
@@ -144,21 +108,21 @@ func TestStatus_QueueClaimsQuarantinesBackoffsView(t *testing.T) {
 }
 
 func TestPlan_DryRunChangesNothing(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
-	h.llama("big", 12000)
-	h.llama("small", 7000)
-	h.llama("huge", 20000)
-	h.llama("never", 90000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h.placed("big", 12000)
+	h.placed("small", 7000)
+	h.placed("huge", 20000)
+	h.placed("never", 90000)
 	g := h.ready("big") // on a
 	before := h.c.statusDoc()
 
-	if r := h.c.dryPlan("big"); r.Action != PlanServe {
+	if r := h.plan("big"); r.Action != PlanServe {
 		t.Fatalf("big: %+v", r)
 	}
-	if r := h.c.dryPlan("small"); r.Action != PlanStart || len(r.Placement) != 1 || r.Placement[0].ID != "b" {
+	if r := h.plan("small"); r.Action != PlanStart || len(r.Placement) != 1 || r.Placement[0].ID != "b" {
 		t.Fatalf("small: %+v", r)
 	}
-	if r := h.c.dryPlan("huge"); r.Action != PlanQueue || r.Reason == "" {
+	if r := h.plan("huge"); r.Action != PlanQueue || r.Reason == "" {
 		t.Fatalf("huge (big busy, within hold): %+v", r)
 	}
 	if after := h.c.statusDoc(); !reflect.DeepEqual(before, after) {
@@ -167,10 +131,10 @@ func TestPlan_DryRunChangesNothing(t *testing.T) {
 	h.release(g)
 	h.advance(30 * time.Second)
 	before = h.c.statusDoc()
-	if r := h.c.dryPlan("huge"); r.Action != PlanEvict || len(r.Victims) != 1 || r.Victims[0].Profile != "big" || r.Victims[0].Busy {
+	if r := h.plan("huge"); r.Action != PlanEvict || len(r.Victims) != 1 || r.Victims[0].Profile != "big" || r.Victims[0].Busy {
 		t.Fatalf("huge (big idle): %+v", r)
 	}
-	if r := h.c.dryPlan("never"); r.Action != PlanReject || r.CapacityMiB != 15000+15000 {
+	if r := h.plan("never"); r.Action != PlanReject || !strings.Contains(r.Reason, "cluster capacity 30000 MiB") {
 		t.Fatalf("never: %+v", r)
 	}
 	after := h.c.statusDoc()
@@ -179,29 +143,24 @@ func TestPlan_DryRunChangesNothing(t *testing.T) {
 	}
 }
 
-// An instance still in pre-flight has no port yet: /running must not show a
-// fake "--port 0". A llama command is shown without the port flag (the hub
-// still finds --rpc and --ctx-size); a kind: command line is not shown.
-func TestRunning_PreflightCmdHasNoFakePort(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
-	h.llama("m", 8000)
-	h.command("whisper", 2000)
-	h.autoProbe, h.autoStart = false, false
+// An instance that has not started yet has no port: /running must not show a
+// fake "--port 0". A script's command keeps its placeholder; a command
+// profile's line is not shown.
+func TestRunning_NoFakePortBeforeTheStart(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h.placed("m", 8000)
+	h.command("x", 2000)
+	h.autoStart = false
 	h.request("m")
-	h.request("whisper")
+	h.request("x")
 	got := h.c.runningList()
 	if len(got) != 2 {
 		t.Fatalf("running %+v", got)
 	}
-	for _, r := range got {
-		if strings.Contains(r.Cmd, "--port") || strings.Contains(r.Cmd, " 0 ") {
-			t.Errorf("%s: cmd shows a fake port: %q", r.Profile, r.Cmd)
-		}
-	}
-	if m := got[0]; m.Profile != "m" || !strings.Contains(m.Cmd, "--rpc 192.0.2.2:50052") || !strings.Contains(m.Cmd, "--ctx-size 4096") {
-		t.Errorf("llama pre-flight cmd %q", m.Cmd)
+	if m := got[0]; m.Profile != "m" || m.Cmd != "serve --port '{port}'" {
+		t.Errorf("m's cmd before the start %q", m.Cmd)
 	}
 	if got[1].Cmd != "" {
-		t.Errorf("whisper pre-flight cmd %q, want empty", got[1].Cmd)
+		t.Errorf("x's cmd before the start %q, want empty", got[1].Cmd)
 	}
 }

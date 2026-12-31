@@ -6,18 +6,17 @@
 # The keys listen, models_dir, data_dir, history_dir and child_log_dir are NOT imported:
 # they are deployment paths set by flags or LLM_SCHEDULER_* variables (compose sets them).
 # Same content as configs/example.yaml (where every field is explained) apart
-# from this header, the three deployment paths below and the measuring template at the end
-# of the profiles. It describes an agents-mode deployment: the workers run potluck-agent and
+# from this header and the three deployment paths below. It describes an agents-mode deployment: the workers run potluck-agent and
 # register themselves; no other node source is needed. Before importing, change at least:
 #   local_node       the node name of the machine the scheduler runs on
 #   tiers            platforms and hostname globs that match your machines
-#   profiles         model files that exist in the models volume
+#   profiles         the programs Potluck starts itself; models are added after the start
 # Validate without writing:
 #   docker compose run --rm --no-deps potluck import-config --check /seed/seed-config.yaml
 
 listen: ":8080"                    # address the scheduler's HTTP API listens on (compose maps it to 3122)
 local_node: host-1                 # the node name of the machine the scheduler runs on (no_auto_nodes, exclude_nodes and force_nodes can name it)
-models_dir: /models                # directory that holds the model files (GGUF) named by the profiles
+models_dir: /models                # directory that holds the model files the profiles use
 child_log_dir: /var/log/llm-children   # full output of every child, one file per start (compose mounts POTLUCK_ROOT/child-logs here)
 # child_log_keep: 200              # most files kept in child_log_dir; the oldest are deleted
 history_dir: /var/lib/llm-scheduler/history   # safety and lifecycle event history, JSON Lines, for GET /api/history and the dashboard at /ui/ (compose mounts POTLUCK_ROOT/history here). Empty = off
@@ -110,41 +109,18 @@ tiers:                     # how nodes are ranked. First match wins; a node matc
 #   - host-1
 
 profiles:                  # what clients can ask for; the key is the model name in API requests
-  qwen3-4b:
-    model: Qwen3-4B-Q4_K_M.gguf   # model file name under models_dir
-    ctx: 16384             # context size per slot, in tokens
-    needs_mib: 3400        # measured memory need; leave it out to estimate from the model file
-    aliases: [qwen-small]  # other names that resolve to this profile
-
-  gemma-3-12b:             # a bare name is the default variant
-    model: gemma-3-12b-it-Q4_K_M.gguf
-    ctx: 8192
-    needs_mib: 7900
-
-  "gemma-3-12b:32k":       # a variant: same model, other settings, addressed as name:variant
-    model: gemma-3-12b-it-Q4_K_M.gguf
-    ctx: 32768
-    kv_quant: q8_0         # key-value cache precision: f16 (default), q8_0 or q4_0; q8_0 and q4_0 need flash_attn
-    flash_attn: true       # turn flash attention on
-    allow_tiers: [1, 2]    # tier priorities this profile may use; empty means all
-    # force_nodes: [node-1, node-2]         # node ids or hostnames, in device order, instead of automatic placement
-    # tensor_split: [50, 50]                # explicit split weights, one per forced node
-
-  # ---------------------------------------------------------------------------
-  # MEASURING TEMPLATE (commented out; runbook section G). To measure a profile's
-  # memory need, uncomment it, set force_nodes to nodes that are online and free,
-  # import or POST it, then
-  #   deploy/scripts/measure-needs.sh http://127.0.0.1:3122 gemma-measure
-  # Same model, ctx, kv_quant and flash_attn as the profile you are sizing.
-  # Remove it afterwards. (Not in configs/example.yaml.)
-  # gemma-measure:
-  #   model: gemma-3-12b-it-Q4_K_M.gguf
-  #   ctx: 32768                 # the variant being sized
-  #   kv_quant: q8_0
-  #   flash_attn: true
-  #   force_nodes: [node-1, laptop-1]      # device order = this order
-  #   tensor_split: [60, 40]
-
+  # A profile has a kind, which must be written:
+  #   script   a model placed on the nodes: its script decides which engine build runs where.
+  #            Do not write one here: start Potluck, install an engine package, and let the
+  #            package's own tool make the profile from a model file (for example
+  #            examples/engines/llama/README.md, "Add a model").
+  #   command  a program Potluck starts on its own machine, as below.
+  my-program:
+    kind: command
+    cmd: /opt/my-program/serve --port ${PORT}   # must contain ${PORT}; Potluck picks the port
+    check_endpoint: /health   # the program is ready when this path answers 200
+    needs_mib: 3400        # the memory it needs
+    aliases: [my-small]    # other names that resolve to this profile
 # Benchmarks (docs/benchmark-guide.md): test cases and groups of them ("suites") that the
 # scheduler runs through its own HTTP API, storing every result in data_dir/scheduler.db. Seeds below are
 # written to the database at every start with source "config"; items created through the REST API have
@@ -156,17 +132,17 @@ profiles:                  # what clients can ask for; the key is the model name
 #   max_run_minutes: 720       # a run that takes longer is stopped and marked failed
 #   retention_days: 0          # 0 (default) is off: nothing is removed; N trims finished runs older than N days (requests and transcripts go, measurements stay); pinned runs stay
 #   benchmarks:
-#     - id: qwen-cold          # a slug: letters, digits, . - _
-#       name: Qwen 4B cold start
-#       profile: qwen3-4b      # a profile of this file
+#     - id: program-cold          # a slug: letters, digits, . - _
+#       name: Cold start
+#       profile: my-program    # a profile of this file
 #       cold: true             # unload first so the load is measured (default true)
 #       warmup_requests: 1     # extra request after the load, recorded separately, left out of the statistics
 #       repeats: 3             # each request is measured this many times
 #       requests:
 #         - {name: short, prompt: "Say hello in five words.", max_tokens: 32}
 #         - {name: streamed, prompt: "Count from one to ten.", max_tokens: 64, stream: true}   # also measures time to first token
-#     - id: gemma-cold
-#       profile: gemma-3-12b
+#     - id: program-long
+#       profile: my-program
 #       repeats: 3
 #       requests:
 #         - name: summary
@@ -175,12 +151,10 @@ profiles:                  # what clients can ask for; the key is the model name
 #             - {role: user, content: "Explain what a load balancer does in two sentences."}
 #           max_tokens: 96
 #       expect: {outcome: ready, max_load_s: 120}
-#     - id: both-at-once       # a concurrent step: these two loads start at the same moment
-#       parallel: [qwen-cold, gemma-cold]
 #   suites:
 #     - id: smoke
 #       name: Smoke test
-#       benchmarks: [qwen-cold, gemma-cold, both-at-once]
+#       benchmarks: [program-cold, program-long]
 #       stop_on_failure: false
 #       cooldown_s: 10         # pause between benchmarks (default 5)
 #       only_when_idle: true   # wait while anything else uses the scheduler (default true)

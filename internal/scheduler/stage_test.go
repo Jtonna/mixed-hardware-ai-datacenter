@@ -1,11 +1,11 @@
 package scheduler
 
 import (
+	"maps"
 	"reflect"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // The flip list of slice B1: stage and display_name change no plan. Every
@@ -14,7 +14,7 @@ import (
 // run; a loaded instance whose marks change is not stale.
 func TestStage_FlipListMarksChangeNoPlan(t *testing.T) {
 	run := func(t *testing.T, marked bool) []map[string]PlanReport {
-		h := newHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000), laptop("l", 7000))
+		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000), laptop("l", 7000))
 		mark := func(stage, name string) func(*core.Profile) {
 			return func(p *core.Profile) {
 				if marked {
@@ -22,21 +22,21 @@ func TestStage_FlipListMarksChangeNoPlan(t *testing.T) {
 				}
 			}
 		}
-		h.llama("m", 8000, mark("production", "Model M"))
-		h.llama("big", 0, func(p *core.Profile) { p.Ctx = 32768 }, mark("test", "Big"))
-		h.needs["big"] = NeedInfo{Need: placer.Estimated(26000), FileBytes: 1 << 34, DeviceMiB: 300}
-		h.llama("onb", 6000, func(p *core.Profile) { p.ForceNodes = []string{"b"} }, mark("production", "On B"))
-		h.llama("bench-m-auto-4k", 7000, mark("test", ""))
-		h.llama("never", 90000)
+		h.placed("m", 8000, mark("production", "Model M"))
+		h.placed("big", 26000, func(p *core.Profile) { p.Ctx = 32768 }, mark("test", "Big"))
+		h.placed("onb", 6000, onNodes("b"), mark("production", "On B"))
+		h.placed("bench-m-auto-4k", 7000, mark("test", ""))
+		h.placed("never", 90000)
 		h.viewChanged()
 		plans := func() map[string]PlanReport {
 			out := map[string]PlanReport{}
 			for name, p := range h.c.cfg.Profiles {
-				out[name] = h.c.dryPlan(name)
+				out[name] = h.plan(name)
 				for _, n := range []string{"a", "b", "c", "l"} {
-					if h.c.pinConflict(p) == nil {
-						out[name+" on "+n] = h.c.dryPlanOf(name, pinCopy(p, []string{n}))
-					}
+					on := *p
+					on.Options = maps.Clone(p.Options)
+					onNodes(n)(&on)
+					out[name+" on "+n] = h.planOf(&on)
 				}
 			}
 			return out

@@ -219,7 +219,7 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 		t.Errorf("store arguments: %v", p.query)
 	}
 	l := allLines(s.store.posts())
-	if !strings.Contains(l[0], `"_msg":"llm-scheduler started listen=0.0.0.0:8080"`) || !strings.Contains(l[0], `"level":"info"`) || !strings.Contains(l[1], `"level":"warn"`) {
+	if !strings.Contains(l[0], `"_msg":"llm-scheduler started listen=[address]"`) || !strings.Contains(l[0], `"level":"info"`) || !strings.Contains(l[1], `"level":"warn"`) {
 		t.Errorf("lines: %q", l)
 	}
 	i := strings.Index(l[0], `"_time":"`)
@@ -230,7 +230,7 @@ func TestOwnLinesReachTheStore(t *testing.T) {
 	if err != nil || at.Before(before.Add(-time.Second)) || at.After(time.Now().Add(time.Second)) {
 		t.Errorf("_time %v (%v), want about %v", at, err, before)
 	}
-	if !strings.Contains(s.print.String(), "llm-scheduler started") {
+	if !strings.Contains(s.print.String(), "listen=0.0.0.0:8080") {
 		t.Errorf("the printed log lost the line: %q", s.print.String())
 	}
 }

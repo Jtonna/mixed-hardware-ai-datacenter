@@ -468,3 +468,27 @@ func TestBenchLoadPhaseRefusedAfterAccept(t *testing.T) {
 		t.Fatalf("markdown:\n%s", md)
 	}
 }
+
+// The script twin of TestBenchStepNamesTheModelFile: a benchmark of a
+// kind: script profile records the file its plan names, as a built-in
+// profile's step records its model, so the two are one group.
+func TestBenchScriptProfileModelFile(t *testing.T) {
+	src := strings.Replace(toyScript("ps5-a", "chat", 4000), "          e = engine", "          files.path(\"file-a.gguf\")\n          e = engine", 1)
+	c := startScriptCluster(t, "  m-builtin:\n    model: file-a.gguf\n    ctx: 2048\n    needs_mib: 100\n  m-a:\n    kind: script\n"+src,
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+	mustStatus(t, c.cluster, "POST", "/api/bench/benchmarks", `{"id":"load-only","profile":"m-a","phases":[{"type":"load"},{"type":"unload"}]}`, 201)
+	mustStatus(t, c.cluster, "POST", "/api/bench/suites", `{"id":"one","benchmarks":["load-only"],"cooldown_s":0}`, 201)
+	id := mustStatus(t, c.cluster, "POST", "/api/bench/suites/one/run", `{"comment":"e2e"}`, 202)["id"].(string)
+	var detail map[string]any
+	c.waitFor("the run to finish", 60*time.Second, func() bool {
+		detail = c.jsonGet("/api/bench/runs/" + id)
+		s, _ := detail["state"].(string)
+		return s == "completed" || s == "failed" || s == "cancelled" || s == "skipped"
+	})
+	if st := detail["steps"].([]any)[0].(map[string]any); detail["state"] != "completed" || st["model_file"] != "file-a.gguf" {
+		t.Fatalf("run %v, step %v", detail["state"], st)
+	}
+	if by := c.jsonGet("/api/bench/aggregates")["by_model"].([]any); len(by) != 1 || by[0].(map[string]any)["model_file"] != "file-a.gguf" {
+		t.Fatalf("by_model %v", by)
+	}
+}

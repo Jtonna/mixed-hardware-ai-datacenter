@@ -49,7 +49,49 @@ func (s *Server) statusView(ctx context.Context) (any, error) {
 // memory need (and where the figure comes from) and what a request for it
 // would do now (the dry-run plan). Read-only.
 func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"profiles": s.profileEntries(r.Context())})
+	cfg := s.conf()
+	out := append(s.profileEntriesOf(r.Context(), cfg), unsupportedEntries(cfg)...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i]["id"].(string) < out[j]["id"].(string) })
+	writeJSON(w, http.StatusOK, map[string]any{"profiles": out})
+}
+
+// unsupportedEntries lists the stored profiles this version does not run
+// (config.Unsupported): what they are, and a plan that says why nothing can
+// use them. The model catalog leaves them out.
+func unsupportedEntries(cfg *config.Config) []map[string]any {
+	out := make([]map[string]any, 0, len(cfg.Unsupported))
+	for n, p := range cfg.Unsupported {
+		e := storedEntry(cfg, n, p)
+		e["plan"] = map[string]any{"action": string(scheduler.PlanReject), "would_start": false, "nodes": []string{},
+			"reason": config.UnsupportedText(n, p.Kind), "instance": ""}
+		out = append(out, e)
+	}
+	return out
+}
+
+// storedEntry is what an entry of GET /api/profiles says of the profile as
+// it is written.
+func storedEntry(cfg *config.Config, n string, p *core.Profile) map[string]any {
+	e := map[string]any{"id": n, "kind": string(p.Kind), "model": p.Model, "ctx": p.Ctx, "parallel": p.Parallel,
+		"aliases": nonNil(p.Aliases), "force_nodes": nonNil(p.ForceNodes), "tensor_split": p.TensorSplit,
+		"generated": IsGeneratedProfile(n, p.Generated),
+		"ttl_s":     int64(cfg.EffectiveTTL(p) / time.Second)} // unload when idle; 0: never
+	if p.TensorSplit == nil {
+		e["tensor_split"] = []int{}
+	}
+	if p.NeedsMiB > 0 {
+		e["needs_mib_configured"] = p.NeedsMiB
+	}
+	if p.Description != "" {
+		e["description"] = p.Description
+	}
+	// The TEST / PRODUCTION marking, read only (config.EffectiveStage).
+	e["stage"], e["stage_set"] = config.EffectiveStage(p)
+	e["shown_name"] = config.ShownName(p)
+	if p.DisplayName != "" {
+		e["display_name"] = p.DisplayName
+	}
+	return e
 }
 
 // profileEntries builds the entries of GET /api/profiles (the model catalog
@@ -101,25 +143,7 @@ func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add
 		if errors.As(err, &se) && se.Reason == scheduler.ReasonUnknownModel {
 			continue // deleted since the snapshot
 		}
-		e := map[string]any{"id": n, "kind": string(p.Kind), "model": p.Model, "ctx": p.Ctx, "parallel": p.Parallel,
-			"aliases": nonNil(p.Aliases), "force_nodes": nonNil(p.ForceNodes), "tensor_split": p.TensorSplit,
-			"generated": IsGeneratedProfile(n, p.Generated),
-			"ttl_s":     int64(cfg.EffectiveTTL(p) / time.Second)} // unload when idle; 0: never
-		if p.TensorSplit == nil {
-			e["tensor_split"] = []int{}
-		}
-		if p.NeedsMiB > 0 {
-			e["needs_mib_configured"] = p.NeedsMiB
-		}
-		if p.Description != "" {
-			e["description"] = p.Description
-		}
-		// The TEST / PRODUCTION marking, read only (config.EffectiveStage).
-		e["stage"], e["stage_set"] = config.EffectiveStage(p)
-		e["shown_name"] = config.ShownName(p)
-		if p.DisplayName != "" {
-			e["display_name"] = p.DisplayName
-		}
+		e := storedEntry(cfg, n, p)
 		// It forces a node exclude_nodes names: kept, refused until lifted.
 		if b, ok := cfg.BlockedByExclusion(n); ok {
 			e["blocked_by_exclusion"] = b.Entry

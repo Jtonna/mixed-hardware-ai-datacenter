@@ -32,6 +32,17 @@ func (c *cachingHost) Probe(ctx context.Context, engine, build, tool string, arg
 	return out, nil
 }
 
+// StoredProber is a host that can answer a probe from what it kept, without
+// running anything (the host CacheProbes returns).
+type StoredProber interface {
+	StoredProbe(engine, build, tool string, args []string) ([]byte, bool)
+}
+
+// StoredProbe is the kept answer of a probe; false when there is none.
+func (c *cachingHost) StoredProbe(engine, build, tool string, args []string) ([]byte, bool) {
+	return c.get(probeKey(engine, build, tool, args))
+}
+
 func (c *cachingHost) get(key string) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

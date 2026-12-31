@@ -130,6 +130,7 @@ func newBase(b Bootstrap) *Config {
 		Logs:            DefaultLogs(),
 		NodeOverrides:   map[string]NodeOverride{},
 		Profiles:        map[string]*core.Profile{},
+		Unsupported:     map[string]*core.Profile{},
 	}
 }
 
@@ -179,21 +180,14 @@ func Build(doc *Document, b Bootstrap, o Options) (*Config, error) {
 	c.NoAutoNodes = trimAll(doc.NoAutoNodes)
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(doc.EngineSettings)
 	c.Recovery.Actions = trimAll(c.Recovery.Actions)
-	raws := map[string]*ProfileSpec{}
-	for name, rp := range doc.Profiles {
-		if rp == nil {
-			rp = &ProfileSpec{}
-		}
-		raws[name] = rp
-		c.Profiles[name] = rp.toCore(name)
-	}
+	raws, refused := c.addProfiles(doc.Profiles, o)
 	exists := o.FileExists
 	if exists == nil {
 		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
 	}
 	c.modelNote, c.keepArgs = o.ModelNote, o.KeepArgs
 	c.trainedCtx, c.keepCtx = o.TrainedCtx, o.KeepCtx
-	if err := c.validate(raws, c.modelCheck(o, exists)); err != nil {
+	if err := errors.Join(c.validate(raws, c.modelCheck(o, exists)), errors.Join(refused...)); err != nil {
 		return nil, err
 	}
 	c.Configured = true
@@ -217,6 +211,7 @@ type Import struct {
 func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	loose := o
 	loose.FileExists = func(string) bool { return true }
+	loose.KeepUnsupported = KeepAllUnsupported // Build below decides
 	c, raw, rawProfiles, err := parseYAML(data, loose)
 	if err != nil {
 		return nil, err

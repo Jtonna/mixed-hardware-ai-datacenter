@@ -59,4 +59,14 @@ func Join(dir, model string) (string, error) {
 	return strings.TrimRight(dir, `/\`) + "/" + model, nil
 }
 
+// MainFirst reports whether file a, of aSize bytes, comes before file b as the
+// main model file of a profile that uses several: the largest first, by name
+// on a tie. The Models page and a script plan's model_file both use it.
+func MainFirst(a string, aSize int64, b string, bSize int64) bool {
+	if aSize != bSize {
+		return aSize > bSize
+	}
+	return a < b
+}
+
 func isLetter(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }

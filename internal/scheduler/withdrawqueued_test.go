@@ -13,9 +13,9 @@ import (
 // benchmark loads (benchRun != "") and client requests (synthetic == false)
 // untouched, and returns ErrQueued when nothing to withdraw exists.
 func TestUnloadOrWithdraw_WithoutForce_WithdrawsQueuedLoads(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("busy", 8000)
+	h.placed("m", 8000)
 	h.ready("busy")
 
 	// A queued load and a client request for m.
@@ -47,9 +47,9 @@ func TestUnloadOrWithdraw_WithoutForce_WithdrawsQueuedLoads(t *testing.T) {
 // Without force on a model that is only queued, ErrQueued when nothing
 // matches the withdrawal set (only bench runs and client requests remain).
 func TestUnloadOrWithdraw_WithoutForce_ErrQueuedWhenNothingToWithdraw(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("busy", 8000)
+	h.placed("m", 8000)
 	h.ready("busy")
 
 	// A benchmark run's load and a client request for m.
@@ -77,9 +77,9 @@ func TestUnloadOrWithdraw_WithoutForce_ErrQueuedWhenNothingToWithdraw(t *testing
 // Without force: only the load of a benchmark run remains (benchRun != ""), so
 // ErrQueued because nothing matches the withdrawal set.
 func TestUnloadOrWithdraw_WithoutForce_BenchRunOnly(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("busy", 8000)
+	h.placed("m", 8000)
 	h.ready("busy")
 
 	bench := &waiter{profile: "m", synthetic: true, benchRun: "run-1"}
@@ -94,9 +94,9 @@ func TestUnloadOrWithdraw_WithoutForce_BenchRunOnly(t *testing.T) {
 // With force on a model that is only queued, every waiter (loads and requests)
 // is answered 503 unloaded and the entry is dropped.
 func TestUnloadOrWithdraw_WithForce_AnswersAllWaitersAndDropsEntry(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("busy", 8000)
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("busy", 8000)
+	h.placed("m", 8000)
 	h.ready("busy")
 
 	load := &waiter{profile: "m", synthetic: true}
@@ -128,8 +128,8 @@ func TestUnloadOrWithdraw_WithForce_AnswersAllWaitersAndDropsEntry(t *testing.T)
 // unloadOrWithdraw on a model that is not loaded and not queued returns
 // ErrNotLoaded.
 func TestUnloadOrWithdraw_NotLoadedNorQueued(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 
 	// Not loaded and not queued: ErrNotLoaded.
 	_, err := h.c.unloadOrWithdraw("m", false)
@@ -141,8 +141,8 @@ func TestUnloadOrWithdraw_NotLoadedNorQueued(t *testing.T) {
 // unloadOrWithdraw with force on a loaded idle model uses unloadFor which
 // stops the instance and returns nil (not ErrNotLoaded).
 func TestUnloadOrWithdraw_LoadedIdle_StopsInstance(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	g := h.ready("m")
 	h.release(g)
 	h.drain()
@@ -165,8 +165,8 @@ func TestUnloadOrWithdraw_LoadedIdle_StopsInstance(t *testing.T) {
 // unloadOrWithdraw with force on a loaded idle model (no force) returns
 // ErrBusy when there are in-flight requests, because unloadFor returns ErrBusy.
 func TestUnloadOrWithdraw_LoadedBusy(t *testing.T) {
-	h := newHarness(t).nodes(ps5("a", 2, 15000))
-	h.llama("m", 8000)
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
 	g := h.ready("m")
 
 	// Without force on a loaded model with in-flight requests returns ErrBusy.
@@ -181,7 +181,7 @@ func TestUnloadOrWithdraw_LoadedBusy(t *testing.T) {
 
 // runner-level UnloadOrWithdraw: the public API method.
 func TestRunner_UnloadOrWithdraw_WithForce(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("m", 8000), llamaP("s", 8000))
+	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000), placedP("s", 8000))
 
 	// Load m first; it will run and occupy the node.
 	if err := f.s.Load(ctxT(t), "m"); err != nil {
@@ -222,7 +222,7 @@ func TestRunner_UnloadOrWithdraw_UnknownModel(t *testing.T) {
 }
 
 func TestRunner_UnloadOrWithdraw_WhenAlreadyLoaded(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, llamaP("m", 8000))
+	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
 	if err := f.s.Load(ctxT(t), "m"); err != nil {
 		t.Fatal(err)
 	}

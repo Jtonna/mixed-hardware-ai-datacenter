@@ -16,6 +16,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
@@ -181,6 +182,7 @@ type UpstreamPlacement struct {
 	Instance    uint64
 	InstanceKey string
 	Session     string
+	ModelFile   string      // as InstanceStatus.ModelFile
 	Nodes       []LeaseNode // shared read-only: do not modify
 }
 
@@ -208,6 +210,8 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+	// for the printed log; what is shipped is filtered for every logger (agent/logship)
+	o.Logger = slog.New(logschema.HideHandler(o.Logger.Handler()))
 	if cfg.AgentsMode() && o.Workers == nil {
 		return nil, errors.New("scheduler: membership agents needs a WorkerLauncher")
 	}
@@ -335,7 +339,7 @@ func (s *Scheduler) step(ev event) {
 			if k := instance.APIKeyOf(in.child); k != "" {
 				keys[name] = k
 			}
-			place[name] = UpstreamPlacement{Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: s.core.leaseNodesOf(in)} // built once per instance
+			place[name] = UpstreamPlacement{Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, ModelFile: in.modelFile(), Nodes: s.core.leaseNodesOf(in)} // built once per instance
 		}
 	}
 	pids, fams := map[uint64]int{}, map[string]string{}
@@ -593,6 +597,7 @@ type Lease struct {
 	// InstanceKey is the instance's trace key (trace.go).
 	InstanceKey string
 	Session     string
+	ModelFile   string // as InstanceStatus.ModelFile
 	Nodes       []LeaseNode
 	// Ctx is the context per slot the instance runs with (the server's own
 	// figure once read, else the planned one): the request log's ctx.
@@ -638,7 +643,7 @@ func (s *Scheduler) Acquire(ctx context.Context, model string) (*Lease, error) {
 func (s *Scheduler) AcquireFor(ctx context.Context, model, benchRun string) (*Lease, error) {
 	p, alias, ok := s.resolve(model)
 	if !ok {
-		return nil, errUnknown(model)
+		return nil, s.unknown(model)
 	}
 	w := &waiter{profile: p.Name, alias: alias, reply: make(chan answer, 1), benchRun: benchRun, reqID: RequestIDFrom(ctx)}
 	if !s.post(ctx, evAcquire{w: w}) {
@@ -686,7 +691,7 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 		stall = 0 // script.go: an image answer is not streamed; the request timeout bounds it
 	}
 	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall, Family: g.Family,
-		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx,
+		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, ModelFile: g.ModelFile, Nodes: g.Nodes, Ctx: g.Ctx,
 		RequestDefaults: g.Wire.defaults, Usage: g.Wire.usage, s: s}, nil
 }
 
@@ -703,7 +708,7 @@ func (s *Scheduler) Load(ctx context.Context, model string) error {
 func (s *Scheduler) LoadFor(ctx context.Context, model, benchRun string) error {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
 	w := &waiter{profile: p.Name, synthetic: true, reply: make(chan answer, 1), benchRun: benchRun}
 	if !s.post(ctx, evAcquire{w: w}) {
@@ -730,10 +735,10 @@ func (s *Scheduler) LoadFor(ctx context.Context, model, benchRun string) error {
 func (s *Scheduler) LoadOn(ctx context.Context, model string, nodes []string) error {
 	p, _, ok := s.Config().Resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
-	if isScript(p) {
-		return scriptPinErr(p) // script.go
+	if p.Kind != core.KindLlama {
+		return pinErr(p) // script.go
 	}
 	w := &waiter{profile: p.Name, synthetic: true, reply: make(chan answer, 1), pin: append([]string{}, nodes...)}
 	if !s.post(ctx, evAcquire{w: w}) {
@@ -756,10 +761,10 @@ func (s *Scheduler) LoadOn(ctx context.Context, model string, nodes []string) er
 func (s *Scheduler) PlanOn(ctx context.Context, model string, nodes []string) (PlanReport, error) {
 	p, alias, ok := s.Config().Resolve(model)
 	if !ok {
-		return PlanReport{}, errUnknown(model)
+		return PlanReport{}, s.unknown(model)
 	}
-	if isScript(p) {
-		return PlanReport{Profile: p.Name, Alias: alias, Action: PlanReject, Reason: scriptPinErr(p).Message}, nil
+	if p.Kind != core.KindLlama {
+		return PlanReport{Profile: p.Name, Alias: alias, Action: PlanReject, Reason: pinErr(p).Message}, nil
 	}
 	r, err := askRead(s, ctx, "plan of "+p.Name+" on chosen nodes", func(c *schedCore) PlanReport {
 		if e := c.pinConflict(p); e != nil {
@@ -872,7 +877,7 @@ func (s *Scheduler) Unload(ctx context.Context, model string, force bool) error 
 func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why string) error {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
 	err, qerr := ask(s, ctx, func(c *schedCore) error { return c.unloadFor(p.Name, force, why) })
 	if qerr != nil {
@@ -886,7 +891,7 @@ func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why
 func (s *Scheduler) UnloadOrWithdraw(ctx context.Context, model string, force bool) (Withdrawal, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return Withdrawal{}, errUnknown(model)
+		return Withdrawal{}, s.unknown(model)
 	}
 	type res struct {
 		w   Withdrawal
@@ -911,7 +916,7 @@ func (s *Scheduler) CancelQueued(ctx context.Context, profiles []string) (int, e
 func (s *Scheduler) DropBenchLoads(ctx context.Context, model, run string) (int, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return 0, errUnknown(model)
+		return 0, s.unknown(model)
 	}
 	return ask(s, ctx, func(c *schedCore) int { return c.dropBenchLoads(p.Name, run) })
 }
@@ -922,7 +927,7 @@ func (s *Scheduler) DropBenchLoads(ctx context.Context, model, run string) (int,
 func (s *Scheduler) Drain(ctx context.Context, model string) (*float64, error) {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return nil, errUnknown(model)
+		return nil, s.unknown(model)
 	}
 	type res struct {
 		eta *float64
@@ -939,7 +944,7 @@ func (s *Scheduler) Drain(ctx context.Context, model string) (*float64, error) {
 func (s *Scheduler) Undrain(ctx context.Context, model string) error {
 	p, _, ok := s.resolve(model)
 	if !ok {
-		return errUnknown(model)
+		return s.unknown(model)
 	}
 	err, qerr := ask(s, ctx, func(c *schedCore) error { return c.undrain(p.Name) })
 	if qerr != nil {
@@ -967,7 +972,7 @@ func (s *Scheduler) DryPlans() int64 { return s.dryPlans.Load() }
 func (s *Scheduler) Plan(ctx context.Context, model string) (PlanReport, error) {
 	p, alias, ok := s.resolve(model)
 	if !ok {
-		return PlanReport{}, errUnknown(model)
+		return PlanReport{}, s.unknown(model)
 	}
 	s.dryPlans.Add(1)
 	if isScript(p) {
@@ -1002,7 +1007,7 @@ func (s *Scheduler) ForgetNeed(ctx context.Context, model string) (bool, error) 
 	}
 	had, err := a.had, a.err
 	if errors.Is(err, ErrNoProfile) {
-		return false, errUnknown(model)
+		return false, s.unknown(model)
 	}
 	return had, err
 }

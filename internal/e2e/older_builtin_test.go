@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +19,11 @@ import (
 //     placement fields.
 //  2. This build, as it ships (no test tags), starts on that database, does
 //     not run them, and writes two revisions of its own.
-//  3. The older scheduler starts again: each profile has every field it had,
-//     and loads.
+//  3. The older scheduler starts again: each profile has every field it had.
+//     A setting this build no longer has went with the first revision it
+//     wrote, so the older scheduler runs on its default for it: here the path
+//     of its sizing tool. Set again, as an operator who goes back has to, and
+//     after a restart, every profile loads.
 //
 // An older scheduler that no longer runs such profiles itself proves nothing:
 // the test fails and says which one to give.
@@ -94,6 +98,7 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if status, body := c.chat("kept", false); status != 200 {
 		t.Fatalf("the older scheduler did not serve kept: %d %s", status, body)
 	}
+	tool := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]
 	before := c.jsonGet("/api/config/export")["profiles"].(map[string]any)
 	stopCluster(t, c)
 
@@ -123,6 +128,14 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 			t.Fatalf("%s after this build: %v\nbefore: %v", id, profiles[id], before[id])
 		}
 	}
+	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; tool == nil || v == tool {
+		t.Fatalf("fit_params_bin was %v and is %v after this build's revision: this build should have dropped it", tool, v)
+	}
+	if status, body, _ := c.do("PATCH", "/api/config/settings", fmt.Sprintf(`{"fit_params_bin":%q}`, tool)); status != 200 {
+		t.Fatalf("the older scheduler does not take its own setting: %d %s", status, body)
+	}
+	stopCluster(t, c)
+	c = start(older, true)
 	for name, id := range map[string]string{"kept-too": "kept", "written": "written", "placed": "placed", "hosted": "hosted"} {
 		if status, body := c.chat(name, false); status != 200 {
 			t.Fatalf("the older scheduler does not load %s again: %d %s", id, status, body)

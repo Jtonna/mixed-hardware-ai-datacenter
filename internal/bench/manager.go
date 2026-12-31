@@ -181,7 +181,6 @@ type Manager struct {
 	stopping bool
 	subs     map[int]func(map[string]any)
 	subSeq   int
-	modelOf  func(profile string) string // the model file of a profile, from the config
 	sched    map[string]*schedState
 	schedSeq uint64 // counts the schedule states made; a check knows which are newer than its suite list
 	wake     chan struct{}

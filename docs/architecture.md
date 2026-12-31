@@ -84,6 +84,7 @@ flowchart TB
 | `internal/agentproto` | The wire types of the agent and stats contracts. |
 | `internal/agent/...` | The agent's parts: identity, hardware, programs, launches, the model source, stats, log shipping, start-up report. |
 | `internal/gguf` | Reads a model file's header: names, sizes, shards. |
+| `internal/estimate` | The margin arithmetic of the placer, and the restore point size the model facts tool reports. |
 | `internal/testutil`, `internal/e2e` | Fake programs, fake agents, end-to-end tests. |
 
 ### Inside the scheduler

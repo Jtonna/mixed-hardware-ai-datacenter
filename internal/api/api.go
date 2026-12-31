@@ -21,7 +21,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/diskstat"
@@ -152,7 +151,6 @@ type Options struct {
 	// modelsWritable replaces modelfiles.Writable (tests act out a read-only
 	// folder, or one where it cannot be told); it is then asked every time.
 	modelsWritable func(dir string) (writable, ok bool)
-	fileCache      filecache.Sys // tests replace the page cache calls of POST /api/cache/evict
 	// catalogSource, when set and answering true, is what the model catalog is
 	// joined from instead of this server's own status, profiles, events,
 	// aggregates and files (the dev harness shows a scripted or recorded cluster).

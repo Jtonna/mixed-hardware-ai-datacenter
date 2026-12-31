@@ -5,15 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
@@ -22,21 +19,17 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/wiremap"
 )
 
-// Options are the scheduler's collaborators. View, Prober and Launcher are
-// required.
+// Options are the scheduler's collaborators. View and Launcher are required.
 type Options struct {
-	Clock  Clock           // default RealClock
-	View   fleet.View      // the node view (fleet.Client)
-	Prober instance.Prober // pre-flight (instance.ExecProber)
+	Clock Clock      // default RealClock
+	View  fleet.View // the node view (fleet.Client)
 	// WorkerProber is the worker health connect probe; default TCPConnectProber.
 	WorkerProber WorkerProber
 	// RecoveryPoster sends recovery requests to the fleet manager; default
 	// HTTPRecoveryPoster. Used only when recovery.enabled.
 	RecoveryPoster RecoveryPoster
-	Launcher       instance.Launcher    // children (instance.ProcessLauncher)
-	Needs          NeedProvider         // default &ConfigNeeds{Cfg: cfg}
-	Build          *engine.BuildOptions // default instance.OptionsFromConfig(cfg)
-	Logger         *slog.Logger         // default slog.Default()
+	Launcher       instance.Launcher // children (instance.ProcessLauncher)
+	Logger         *slog.Logger      // default slog.Default()
 	// History receives the safety and lifecycle events (design 9.1); nil drops
 	// them. Record must never block.
 	History HistorySink
@@ -47,56 +40,22 @@ type Options struct {
 	// the load with its text (no verified release, or the host program is
 	// not the release's build, agent contract 5.1).
 	LoadGate func() error
-	// NeedStore keeps learned needs across restarts (needs.go); nil keeps
-	// them for the life of the process only. Release is stored with each
-	// measurement.
-	NeedStore NeedStore
+	// LastFiles keeps each node's last ready model file across restarts
+	// (lastfile.go); nil keeps them for the life of the process only.
+	LastFiles LastFileStore
 	// MeasureStore keeps script measurements across restarts (measure.go);
 	// nil keeps them for the life of the process only.
 	MeasureStore MeasureStore
-	Release      string
-	// LlamaBuild is the llama.cpp commit the loads run on (the host
-	// program's); stored with each measurement, and a restored measurement
-	// of another build is not trusted (needcount.go). "" when not known.
-	LlamaBuild string
-	// ReleaseBuild gives the llama build a program release's release.json
-	// names ("" when not known): the served release's is what the workers
-	// run, and a stored need without a build is stamped through its own
-	// release's (needcount.go). nil: none is known.
-	ReleaseBuild func(release string) string
-	// HostBuild reads the host program's llama build again. When the host
-	// build or the served release's build is not known at start, Run reads
-	// both again in the background (backoff from 5 s to 5 min) until they
-	// are, then decides trust (builds.go; fourth review, FS2). nil: the host
-	// build is only LlamaBuild.
-	HostBuild func(ctx context.Context) (string, error)
-	// ReadSlotCtx reads a ready llama server's context per slot (/props)
-	// after every load (realctx.go), in place of the reader of the
-	// profile's engine (engine.Engine SlotCtxReader); nil: the engine's.
-	// A profile whose engine has no reader is never read.
-	ReadSlotCtx func(ctx context.Context, addr, key string) (int, error)
 	// LocalMemory reads the scheduler machine's available memory in MiB
 	// (MemAvailable), sampled every localMemEvery by Run; a change of
 	// localMemStep MiB or more, or an error, is posted to the core
-	// (hostbudget.go). nil: never read, and the host memory of loads hosted
-	// on the scheduler's machine is not checked.
+	// (hostbudget.go). nil: never read, and no script role starts there.
 	LocalMemory func() (LocalMem, error)
-	// ProcMemory reads a host process's anonymous resident memory in MiB
-	// (RssAnon), for the models hosted on the scheduler's machine, read with
-	// LocalMemory. nil: their growth is not read, and each counts at its
-	// full maximum ("conservative").
+	// ProcMemory reads a process's anonymous resident memory in MiB
+	// (RssAnon), for the script roles on the scheduler's machine, read with
+	// LocalMemory. nil: it is not read, and each counts at its full ram_mib
+	// ("conservative").
 	ProcMemory func(pid int) (int, error)
-	// FitParamsBin, FitParamsBuild and FitParamsErr are the llama-fit-params
-	// program, its llama build and why it cannot be used ("" when it can),
-	// as the start check found them (pool.FitParamsTool). They matter only
-	// with defaults.node_memory_projection on (projection.go).
-	FitParamsBin, FitParamsBuild, FitParamsErr string
-	// Projector runs llama-fit-params for a projection pass (projpass.go);
-	// default ExecProjector.
-	Projector Projector
-	// ProbeDial checks that a probe's rpc address takes a connection from
-	// here before the tool runs (projpass.go); default a TCP connect.
-	ProbeDial func(ctx context.Context, addr string) error
 	// Scripts is what kind: script profiles run against (script.go,
 	// scripthost.go): the engine store, the model files, the tools platform
 	// and the script limits. The zero value has no engines.
@@ -148,7 +107,7 @@ type Scheduler struct {
 	subsMu sync.Mutex
 	subs   map[*subscriber]struct{}
 
-	needs *needWriter // nil without a NeedStore
+	needs *needWriter // nil without a store
 
 	// scriptHost is the shared part of every script run's host: engines,
 	// files and probes, the probe results cached (script.go).
@@ -168,8 +127,7 @@ type snapshot struct {
 	upstream map[string]string
 	upKeys   map[string]string // the key of an upstream that wants one (a host on a node)
 	upPlace  map[string]UpstreamPlacement
-	scoped   map[string]*core.Profile // scoped.go: the run-scoped profiles held now (never modified)
-	// hostPIDs: iid -> pid of the ready host processes on this machine
+	// hostPIDs: iid -> pid of the ready script roles on this machine
 	// (hostbudget.go startLocalMemory reads their memory)
 	hostPIDs map[uint64]int
 	// families: profile -> API family of its loaded script instance
@@ -188,8 +146,8 @@ type UpstreamPlacement struct {
 
 // New builds a scheduler for a validated config. Call Run to start it.
 func New(cfg *config.Config, o Options) (*Scheduler, error) {
-	if cfg == nil || o.View == nil || o.Prober == nil || o.Launcher == nil {
-		return nil, errors.New("scheduler: config, View, Prober and Launcher are required")
+	if cfg == nil || o.View == nil || o.Launcher == nil {
+		return nil, errors.New("scheduler: config, View and Launcher are required")
 	}
 	if o.Clock == nil {
 		o.Clock = RealClock{}
@@ -199,13 +157,6 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	}
 	if o.RecoveryPoster == nil {
 		o.RecoveryPoster = HTTPRecoveryPoster{}
-	}
-	if o.Needs == nil {
-		o.Needs = &ConfigNeeds{Cfg: cfg}
-	}
-	if o.Build == nil {
-		b := instance.OptionsFromConfig(cfg)
-		o.Build = &b
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -217,7 +168,7 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	}
 	s := &Scheduler{
 		opts:   o,
-		core:   newCore(cfg, o.Clock, o.View, o.Needs, *o.Build, o.Logger),
+		core:   newCore(cfg, o.Clock, o.View, o.Logger),
 		events: make(chan event, 256), tick: make(chan struct{}, 1),
 		loopDone: make(chan struct{}), runDone: make(chan struct{}),
 		healthCancel: map[uint64]context.CancelFunc{}, subs: map[*subscriber]struct{}{},
@@ -232,16 +183,11 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	s.core.local = o.Local
 	s.core.agents = cfg.AgentsMode()
 	s.core.loadGate = o.LoadGate
-	s.core.buildRelease = o.Release
-	s.core.proj.bin, s.core.proj.build, s.core.proj.toolErr = o.FitParamsBin, o.FitParamsBuild, o.FitParamsErr
-	s.core.llamaBuild, s.core.releaseBuild = o.LlamaBuild, o.ReleaseBuild
-	if o.NeedStore != nil || o.MeasureStore != nil {
+	if o.LastFiles != nil || o.MeasureStore != nil {
 		// Read before Run, so the first request is planned with them.
-		if o.NeedStore != nil {
-			s.core.restoreNeeds(o.NeedStore)
-		}
+		s.core.restoreLastFiles(o.LastFiles)
 		s.core.restoreMeasures(o.MeasureStore) // measure.go
-		s.needs = newNeedWriter(o.NeedStore, o.Logger)
+		s.needs = newNeedWriter(o.LastFiles, o.Logger)
 		s.needs.ms = o.MeasureStore
 		s.needs.queue(s.core.takeNeedOps())
 	}
@@ -263,7 +209,6 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		s.needs.start()
 		defer s.needs.close() // what is queued is written before Run returns
 	}
-	s.startBuildReads()  // builds.go
 	s.startLocalMemory() // hostbudget.go
 	var stopTimer func() bool
 	var timerAt time.Time
@@ -353,7 +298,7 @@ func (s *Scheduler) step(ev event) {
 			}
 		}
 	}
-	s.snap.Store(&snapshot{running: s.core.runningList(), recent: s.core.recentLoads(), profiles: s.core.profileStates(), upstream: up, upKeys: keys, upPlace: place, scoped: maps.Clone(s.core.scoped), hostPIDs: pids, families: fams})
+	s.snap.Store(&snapshot{running: s.core.runningList(), recent: s.core.recentLoads(), profiles: s.core.profileStates(), upstream: up, upKeys: keys, upPlace: place, hostPIDs: pids, families: fams})
 	for _, ef := range s.core.takeEffects() {
 		s.exec(ef)
 	}
@@ -367,7 +312,7 @@ func (s *Scheduler) step(ev event) {
 	if feed := s.core.takeFeed(); len(feed) > 0 {
 		s.publish(feed)
 	}
-	// Learned-need writes go to the writer's goroutine; the loop never waits
+	// Store writes go to the writer's goroutine; the loop never waits
 	// on the database.
 	if ops := s.core.takeNeedOps(); len(ops) > 0 && s.needs != nil {
 		s.needs.queue(ops)
@@ -417,30 +362,6 @@ func (s *Scheduler) exec(ef effect) {
 				delete(s.healthCancel, ef.iid)
 			}
 		}()
-	case effProbe:
-		failed := func(err error) []probeOutcome {
-			out := make([]probeOutcome, len(ef.targets))
-			for i, tg := range ef.targets {
-				out[i] = probeOutcome{id: tg.id, addr: tg.addr, err: err}
-			}
-			return out
-		}
-		s.goBg("scheduler.probe", func(ctx context.Context) {
-			out := make([]probeOutcome, len(ef.targets))
-			var wg sync.WaitGroup
-			fan := supervise.NewFanout("scheduler.probe") // one pre-flight's targets count once toward escalation
-			for i, tg := range ef.targets {
-				fan.Go(&wg, func() {
-					began := s.opts.Clock.Now()
-					r, err := s.opts.Prober.Probe(ctx, tg.addr)
-					out[i] = probeOutcome{id: tg.id, addr: tg.addr, result: r, err: err, took: s.opts.Clock.Now().Sub(began)}
-				}, func(any) { // a panic makes this target's result an error
-					out[i] = probeOutcome{id: tg.id, addr: tg.addr, err: errors.New("internal error in the probe")}
-				})
-			}
-			wg.Wait()
-			s.post(context.Background(), evPreflight{iid: ef.iid, results: out})
-		}, func(p any) { s.post(context.Background(), evPreflight{iid: ef.iid, results: failed(internalErr(p))}) })
 	case effStart:
 		st := &startState{}
 		s.goBg("scheduler.start", func(ctx context.Context) { s.startChild(ctx, ef, st) }, func(p any) {
@@ -452,13 +373,6 @@ func (s *Scheduler) exec(ef effect) {
 			}
 			s.post(context.Background(), evChildStarted{iid: ef.iid, err: internalErr(p)})
 		})
-	case effSample:
-		// Reading the kernel's socket table is off the event loop; the
-		// result comes back as an event.
-		s.goBg("scheduler.sample", func(context.Context) {
-			sc, err := ef.counter.SentBytes(ef.peers)
-			s.post(context.Background(), evLoadSample{iid: ef.iid, bytes: sc.Bytes, sockets: sc.Sockets, peers: sc.Peers, err: err})
-		}, func(p any) { s.post(context.Background(), evLoadSample{iid: ef.iid, err: internalErr(p)}) })
 	case effWorkerProbe:
 		// A plain connect with a timeout, off the event loop.
 		s.goBg("scheduler.worker_probe", func(ctx context.Context) {
@@ -501,8 +415,6 @@ func (s *Scheduler) startChild(ctx context.Context, ef effStart, st *startState)
 	switch {
 	case ef.generic != nil:
 		ch, err = s.startGeneric(ctx, *ef.generic) // script.go
-	case ef.host != nil:
-		ch, err = s.startHost(ctx, *ef.host) // hostnode.go
 	default:
 		ch, err = s.opts.Launcher.Start(ef.spec)
 	}
@@ -545,17 +457,6 @@ func (s *Scheduler) startChild(ctx context.Context, ef effStart, st *startState)
 		}()
 		cancel()
 		s.post(context.Background(), evHealthy{iid: ef.iid, err: err})
-		if err == nil && ef.slotCtx == nil {
-			return // the engine reads no context for this profile (a command profile with its own check_endpoint)
-		}
-		if err == nil {
-			read := ef.slotCtx
-			if s.opts.ReadSlotCtx != nil {
-				read = s.opts.ReadSlotCtx
-			}
-			n, perr := read(ctx, instance.AddrOf(ch), instance.APIKeyOf(ch))
-			s.post(context.Background(), evServedCtx{iid: ef.iid, ctx: n, err: perr})
-		}
 	}, func(p any) {
 		cancel()
 		s.post(context.Background(), evHealthy{iid: ef.iid, err: internalErr(p)})
@@ -568,7 +469,7 @@ func (s *Scheduler) startChild(ctx context.Context, ef effStart, st *startState)
 // response has ended (extra calls are ignored).
 type Lease struct {
 	ID   uint64 // request id, also used in the feed
-	Addr string // upstream address: 127.0.0.1:port, or a host node's address (phase 6)
+	Addr string // upstream address: 127.0.0.1:port, or the address of the serving role's node
 	// APIKey is sent as "Authorization: Bearer <key>" to Addr when set (a
 	// host on a node has a per-launch key).
 	APIKey string
@@ -599,9 +500,6 @@ type Lease struct {
 	Session     string
 	ModelFile   string // as InstanceStatus.ModelFile
 	Nodes       []LeaseNode
-	// Ctx is the context per slot the instance runs with (the server's own
-	// figure once read, else the planned one): the request log's ctx.
-	Ctx int
 	// RequestDefaults and Usage are a script instance's plan request_defaults
 	// and usage mapping (package wiremap): the keys the proxy inserts into
 	// a streamed request that lacks them, and where the answer keeps the
@@ -641,7 +539,7 @@ func (s *Scheduler) Acquire(ctx context.Context, model string) (*Lease, error) {
 // X-Bench-Run header). The id only tags the history records of the load the
 // request causes (data.bench_run); scheduling is unchanged.
 func (s *Scheduler) AcquireFor(ctx context.Context, model, benchRun string) (*Lease, error) {
-	p, alias, ok := s.resolve(model)
+	p, alias, ok := s.Config().Resolve(model)
 	if !ok {
 		return nil, s.unknown(model)
 	}
@@ -684,14 +582,14 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 	g := a.grant
 	cfg := s.Config()
 	stall := cfg.Defaults.StallTimeout // the profile was deleted since the grant
-	if p, _, ok := s.resolve(g.Profile); ok {
+	if p, _, ok := s.Config().Resolve(g.Profile); ok {
 		stall = cfg.EffectiveStallTimeout(p)
 	}
 	if g.Family == FamilyImages {
 		stall = 0 // script.go: an image answer is not streamed; the request timeout bounds it
 	}
 	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall, Family: g.Family,
-		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, ModelFile: g.ModelFile, Nodes: g.Nodes, Ctx: g.Ctx,
+		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, ModelFile: g.ModelFile, Nodes: g.Nodes,
 		RequestDefaults: g.Wire.defaults, Usage: g.Wire.usage, s: s}, nil
 }
 
@@ -706,7 +604,7 @@ func (s *Scheduler) Load(ctx context.Context, model string) error {
 // LoadFor is Load for a request that carries a bench run id (the X-Bench-Run
 // header): the id only tags the history records of the load (data.bench_run).
 func (s *Scheduler) LoadFor(ctx context.Context, model, benchRun string) error {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return s.unknown(model)
 	}
@@ -727,59 +625,6 @@ func (s *Scheduler) LoadFor(ctx context.Context, model, benchRun string) error {
 	default:
 	}
 	return nil
-}
-
-// LoadOn is POST /api/load with nodes: load model on those nodes only,
-// as force_nodes would, for this load (pin.go). The profile is unchanged.
-// A model already loaded or queued is refused (409).
-func (s *Scheduler) LoadOn(ctx context.Context, model string, nodes []string) error {
-	p, _, ok := s.Config().Resolve(model)
-	if !ok {
-		return s.unknown(model)
-	}
-	if p.Kind != core.KindLlama {
-		return pinErr(p) // script.go
-	}
-	w := &waiter{profile: p.Name, synthetic: true, reply: make(chan answer, 1), pin: append([]string{}, nodes...)}
-	if !s.post(ctx, evAcquire{w: w}) {
-		return errShutting()
-	}
-	if err := s.query(ctx, func(*schedCore) {}); err != nil {
-		return err
-	}
-	select {
-	case a := <-w.reply:
-		if a.err != nil {
-			return a.err
-		}
-	default:
-	}
-	return nil
-}
-
-// PlanOn is the plan of a load on chosen nodes (LoadOn); nothing changes.
-func (s *Scheduler) PlanOn(ctx context.Context, model string, nodes []string) (PlanReport, error) {
-	p, alias, ok := s.Config().Resolve(model)
-	if !ok {
-		return PlanReport{}, s.unknown(model)
-	}
-	if p.Kind != core.KindLlama {
-		return PlanReport{Profile: p.Name, Alias: alias, Action: PlanReject, Reason: pinErr(p).Message}, nil
-	}
-	r, err := askRead(s, ctx, "plan of "+p.Name+" on chosen nodes", func(c *schedCore) PlanReport {
-		if e := c.pinConflict(p); e != nil {
-			return PlanReport{Profile: p.Name, Action: PlanReject, Reason: e.Message}
-		}
-		if e := c.pinUnusable(p, nodes); e != nil {
-			return PlanReport{Profile: p.Name, Action: PlanReject, Reason: e.Message}
-		}
-		return c.dryPlanOf(p.Name, pinCopy(p, nodes))
-	})
-	if err != nil {
-		return PlanReport{}, err
-	}
-	r.Alias = alias
-	return r, nil
 }
 
 // ask runs fn on the core goroutine and returns its result. The result
@@ -875,7 +720,7 @@ func (s *Scheduler) Unload(ctx context.Context, model string, force bool) error 
 // answered 503 unloaded, "<profile> was unloaded: <why>" (without why,
 // "<profile> was unloaded").
 func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why string) error {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return s.unknown(model)
 	}
@@ -889,7 +734,7 @@ func (s *Scheduler) UnloadFor(ctx context.Context, model string, force bool, why
 // UnloadOrWithdraw is POST /api/unload; Unload, or the withdrawal of a
 // model that is only queued (unloadOrWithdraw).
 func (s *Scheduler) UnloadOrWithdraw(ctx context.Context, model string, force bool) (Withdrawal, error) {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return Withdrawal{}, s.unknown(model)
 	}
@@ -914,7 +759,7 @@ func (s *Scheduler) CancelQueued(ctx context.Context, profiles []string) (int, e
 // DropBenchLoads withdraws the loads benchmark run run sent for model that
 // still wait in the queue (dropBenchLoads); the number withdrawn.
 func (s *Scheduler) DropBenchLoads(ctx context.Context, model, run string) (int, error) {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return 0, s.unknown(model)
 	}
@@ -925,7 +770,7 @@ func (s *Scheduler) DropBenchLoads(ctx context.Context, model, run string) (int,
 // new and stops once its runs finish (drain.go); the answer is the ETA in
 // seconds (nil: idle and stopped now, or no run length known yet).
 func (s *Scheduler) Drain(ctx context.Context, model string) (*float64, error) {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return nil, s.unknown(model)
 	}
@@ -942,7 +787,7 @@ func (s *Scheduler) Drain(ctx context.Context, model string) (*float64, error) {
 
 // Undrain takes a drain back: the instance admits again.
 func (s *Scheduler) Undrain(ctx context.Context, model string) error {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return s.unknown(model)
 	}
@@ -970,7 +815,7 @@ func (s *Scheduler) Status(ctx context.Context) (Status, error) {
 func (s *Scheduler) DryPlans() int64 { return s.dryPlans.Load() }
 
 func (s *Scheduler) Plan(ctx context.Context, model string) (PlanReport, error) {
-	p, alias, ok := s.resolve(model)
+	p, alias, ok := s.Config().Resolve(model)
 	if !ok {
 		return PlanReport{}, s.unknown(model)
 	}
@@ -988,55 +833,10 @@ func (s *Scheduler) Plan(ctx context.Context, model string) (PlanReport, error) 
 	return r, nil
 }
 
-// ForgetNeed drops the learned memory need of model (a profile name or
-// alias), in memory and in the store, so fit decisions use the estimate or
-// needs_mib again (for when the hardware changed). It reports whether there
-// was one.
-func (s *Scheduler) ForgetNeed(ctx context.Context, model string) (bool, error) {
-	name := model
-	if p, _, ok := s.Config().Resolve(model); ok {
-		name = p.Name
-	}
-	type forgot struct {
-		had bool
-		err error
-	}
-	a, qerr := ask(s, ctx, func(c *schedCore) forgot { had, err := c.forgetNeed(name); return forgot{had, err} })
-	if qerr != nil {
-		return false, qerr
-	}
-	had, err := a.had, a.err
-	if errors.Is(err, ErrNoProfile) {
-		return false, s.unknown(model)
-	}
-	return had, err
-}
-
-// LearnedRows lists every learned memory need, by shape and device count
-// (GET /api/needs).
-func (s *Scheduler) LearnedRows(ctx context.Context) ([]LearnedRow, error) {
-	return askRead(s, ctx, "learned needs", func(c *schedCore) []LearnedRow { return c.learnedRows() })
-}
-
-// Needs is GET /api/needs: the stored measurements and the two llama builds
-// their trust depends on.
-func (s *Scheduler) Needs(ctx context.Context) (NeedsDoc, error) {
-	return askRead(s, ctx, "needs", func(c *schedCore) NeedsDoc {
-		return NeedsDoc{HostBuild: c.llamaBuild, Release: c.buildRelease, ServedBuild: c.servedBuild, Rows: c.learnedRows(),
-			Projection: c.needsProjection()}
-	})
-}
-
-// ForgetShape drops every learned memory need of a shape (a LearnedRow's
-// Shape), in memory and in the database; it reports whether there was one.
-func (s *Scheduler) ForgetShape(ctx context.Context, shape string) (bool, error) {
-	return ask(s, ctx, func(c *schedCore) bool { return c.forgetShape(shape) })
-}
-
 // Upstream is the address for /upstream/{model}: set only while the
 // profile's instance is ready or draining. It never waits.
 func (s *Scheduler) Upstream(model string) (string, bool) {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return "", false
 	}
@@ -1047,7 +847,7 @@ func (s *Scheduler) Upstream(model string) (string, bool) {
 // UpstreamPlacement is where Upstream(model)'s instance runs; false when
 // it is not ready. It never waits and takes no lease.
 func (s *Scheduler) UpstreamPlacement(model string) (UpstreamPlacement, bool) {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return UpstreamPlacement{}, false
 	}
@@ -1058,7 +858,7 @@ func (s *Scheduler) UpstreamPlacement(model string) (UpstreamPlacement, bool) {
 // UpstreamKey is the key requests to Upstream(model) must carry as
 // "Authorization: Bearer <key>"; "" when none (phase 6: a host on a node).
 func (s *Scheduler) UpstreamKey(model string) string {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok {
 		return ""
 	}

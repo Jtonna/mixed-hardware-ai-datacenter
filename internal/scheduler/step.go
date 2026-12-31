@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -23,11 +22,6 @@ type (
 	evCancel struct{ w *waiter }
 	// evRelease: an admitted request ended.
 	evRelease struct{ id uint64 }
-	// evPreflight: all probes of a starting instance finished (7.5).
-	evPreflight struct {
-		iid     uint64
-		results []probeOutcome
-	}
 	// evChildStarted: Launcher.Start returned.
 	evChildStarted struct {
 		iid   uint64
@@ -37,13 +31,6 @@ type (
 	// evHealthy: WaitHealthy returned.
 	evHealthy struct {
 		iid uint64
-		err error
-	}
-	// evServedCtx: the server's own context per slot, read from /props after
-	// the load (realctx.go).
-	evServedCtx struct {
-		iid uint64
-		ctx int
 		err error
 	}
 	// evExited: the child's Exited channel delivered.
@@ -61,15 +48,6 @@ type (
 		gen  uint64
 		node core.Node
 		err  error
-	}
-	// evLoadSample: a count of the bytes a loading child has sent to its
-	// workers finished (see effSample).
-	evLoadSample struct {
-		iid     uint64
-		bytes   int64
-		sockets int
-		peers   map[string]int64 // per worker, by address; nil when not counted per worker
-		err     error
 	}
 	// evWorkerProbe: a worker connect probe finished (see effWorkerProbe).
 	evWorkerProbe struct {
@@ -107,20 +85,15 @@ type (
 		read     string
 		panicked func(v any)
 	}
-	// evBuilds: both llama builds are known after a background read (FS2).
-	evBuilds struct{ host, served string }
 )
 
 func (evAcquire) isEvent()        {}
 func (evCancel) isEvent()         {}
 func (evRelease) isEvent()        {}
-func (evPreflight) isEvent()      {}
 func (evChildStarted) isEvent()   {}
 func (evHealthy) isEvent()        {}
-func (evServedCtx) isEvent()      {}
 func (evExited) isEvent()         {}
 func (evFetched) isEvent()        {}
-func (evLoadSample) isEvent()     {}
 func (evWorkerProbe) isEvent()    {}
 func (evRecoveryPosted) isEvent() {}
 func (evConfig) isEvent()         {}
@@ -130,56 +103,26 @@ func (evUnload) isEvent()         {}
 func (evUnloadIdle) isEvent()     {}
 func (evShutdown) isEvent()       {}
 func (evQuery) isEvent()          {}
-func (evBuilds) isEvent()         {}
-
-type probeOutcome struct {
-	id     core.NodeID
-	addr   string
-	result instance.ProbeResult
-	err    error
-	took   time.Duration // how long the probe ran
-}
 
 // ---- effects (slow work the runner performs and reports back) ----
 
 type effect interface{ isEffect() }
 
-type probeTarget struct {
-	id   core.NodeID
-	addr string
-}
-
 type (
-	// effProbe: pre-flight every target in parallel, then send one evPreflight.
-	effProbe struct {
-		iid     uint64
-		targets []probeTarget
-	}
 	// effStart: Launcher.Start; send evChildStarted. On success also watch
 	// Exited (evExited) and run WaitHealthy (evHealthy) until effCancelHealth.
 	effStart struct {
 		iid  uint64
 		spec instance.StartSpec
-		host *HostLaunchSpec // set: a host launch on a node (HostLauncher), not spec
 		// generic set: a script instance's generic launch (GenericLauncher,
 		// script.go), not spec
 		generic *GenericLaunchSpec
-		// slotCtx reads the ready child's context per slot (the engine's
-		// SlotCtxReader); nil: not read.
-		slotCtx func(ctx context.Context, addr, key string) (int, error)
 	}
 	effCancelHealth struct{ iid uint64 }
 	effStop         struct {
 		iid   uint64
 		child instance.Child
 		mode  instance.StopMode
-	}
-	// effSample: read how many bytes counter's child has sent to peers (off
-	// the event loop); send evLoadSample.
-	effSample struct {
-		iid     uint64
-		counter instance.ByteCounter
-		peers   []string
 	}
 	// effFetch: View.FetchNode; send evFetched.
 	effFetch struct {
@@ -212,11 +155,9 @@ type (
 	}
 )
 
-func (effProbe) isEffect()        {}
 func (effStart) isEffect()        {}
 func (effCancelHealth) isEffect() {}
 func (effStop) isEffect()         {}
-func (effSample) isEffect()       {}
 func (effFetch) isEffect()        {}
 func (effReply) isEffect()        {}
 func (effWorkerProbe) isEffect()  {}
@@ -245,20 +186,14 @@ func (c *schedCore) handle(ev event) {
 		c.cancel(e.w)
 	case evRelease:
 		c.release(e.id)
-	case evPreflight:
-		c.preflightDone(e.iid, e.results)
 	case evChildStarted:
 		c.childStarted(e.iid, e.child, e.err)
 	case evHealthy:
 		c.healthy(e.iid, e.err)
-	case evServedCtx:
-		c.servedCtx(e.iid, e.ctx, e.err)
 	case evExited:
 		c.exited(e.iid, e.status, e.workers)
 	case evFetched:
 		c.fetched(e.id, e.gen, e.node, e.err)
-	case evLoadSample:
-		c.loadSampled(e.iid, e.bytes, e.sockets, e.peers, e.err)
 	case evWorkerProbe:
 		c.workerProbed(e.id, e.gen, e.err)
 	case evRecoveryPosted:
@@ -286,8 +221,6 @@ func (c *schedCore) handle(ev event) {
 		}
 	case evLocalMem:
 		c.localMemRead(e)
-	case evBuilds:
-		c.buildsKnown(e.host, e.served)
 	case evScriptPlanned:
 		c.scriptPlanned(e) // script.go
 	case evScriptReduced:
@@ -299,16 +232,11 @@ func (c *schedCore) handle(ev event) {
 	}
 
 	c.timers()
-	c.trackPeaks()           // reserve.go
-	c.noteScriptPeaks()      // script.go
-	c.scriptServingReduce()  // measure.go
-	c.checkHostMemorySizes() // hostmem.go
-	c.measureResiduals()     // projresidual.go
+	c.trackPeaks()          // reserve.go
+	c.noteScriptPeaks()     // script.go
+	c.scriptServingReduce() // measure.go
 	c.pruneRecent()
 	c.runPasses()
-	c.prewarm()      // prewarm.go: after the queue, only when it is quiet
-	c.prunePins()    // pin.go
-	c.pruneScoped()  // scoped.go
 	c.watchFigures() // neverfits.go
 	c.shutdownProgress()
 	c.last = c.now
@@ -364,8 +292,7 @@ func (c *schedCore) failAll(ws []*waiter, err *Error) {
 // scheduler.read): a panic in it is logged at ERROR with the stack, recorded
 // as an internalFailure and counted, reported to the caller (a 500), and the
 // core loop goes on; it never escalates. Only queries that change no core
-// state are posted this way (runner.go askRead: the plan, the status, the
-// needs).
+// state are posted this way (runner.go askRead: the plan, the status).
 func (c *schedCore) readGuard(e evQuery) {
 	supervise.GuardRead("scheduler.read", func() { e.fn(c) }, func(v any) {
 		c.log.Warn("read-only query answered with an error; the scheduler goes on", "query", e.read, "panic", fmt.Sprint(v))

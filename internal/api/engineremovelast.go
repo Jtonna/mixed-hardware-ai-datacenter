@@ -7,7 +7,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
@@ -40,7 +39,6 @@ const (
 	usePin              = "pin"               // a profile's engines field pins this build
 	useSchedulerUnknown = "scheduler_unknown" // the scheduler did not answer
 	useNode             = "node"              // a node holds the build's engine set, or may
-	useRegisteredEngine = "registered_engine" // the engine is built in (engine.Lookup)
 	useProfilePin       = "profile_pin"       // a profile's engines field pins another build of the engine
 	useScriptMention    = "script_mention"    // a profile's script names the engine; or its options or script name the build, when others are listed (scriptnames.go)
 	useScriptIndirect   = "script_indirect"   // a profile's script calls engine() with a name that is not a literal, or uses the built-in as a value (E = engine)
@@ -65,11 +63,6 @@ func useMessages(us []engineUse) []string {
 // anything may still use the engine at all. It fails closed: a profile that
 // cannot be shown not to name the engine counts.
 //
-//   - an engine the registry knows (engine.Lookup, the check that decides
-//     which engines a non-script profile may name, config/validate.go): a
-//     profile can name it without a script, and the built-in kinds move
-//     onto its package; before this route allowed the active build to go,
-//     the active build rule kept it, and this rule keeps it the same;
 //   - any profile, of any kind and stage (test profiles too), whose engines
 //     field pins the engine to another build (a pin of this build is a use
 //     of the build, which the scheduler names);
@@ -94,10 +87,6 @@ func useMessages(us []engineUse) []string {
 // already a mention).
 func lastBuildUses(cfgProfiles map[string]*core.Profile, ref enginestore.Ref, pkgs []enginestore.Package) []engineUse {
 	var out []engineUse
-	if _, ok := engine.Lookup(ref.Engine); ok {
-		out = append(out, engineUse{Kind: useRegisteredEngine,
-			Message: fmt.Sprintf("engine %s is a registered engine (profiles may name it without a script): its last build is not removed through the API", ref.Engine)})
-	}
 	names := make([]string, 0, len(cfgProfiles))
 	for name := range cfgProfiles {
 		names = append(names, name)

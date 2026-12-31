@@ -55,7 +55,6 @@ func scAgents(now time.Time, t time.Duration) *statusBuilder {
 	c3.Unplaced, c3.Eligible, c3.Priority = scheduler.UnplacedNoTierMatch, false, 0
 	if !unloaded {
 		b.ready(agentsDemoProfile, []string{consoleA.Host}, instOpts{readyAgo: 38 * time.Minute, served: 212, lastTPS: 14.2, lastAgo: 3 * time.Minute})
-		b.learned(agentsDemoProfile, []string{consoleA.Host})
 	}
 	return b
 }

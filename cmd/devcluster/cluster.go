@@ -261,11 +261,7 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 			Summary: fmt.Sprintf("llm-scheduler %s started with %d profiles.", devVersion, len(cfg.Profiles))})
 	}
 
-	serverBin := cfg.Defaults.ServerBin
-	if o.bare {
-		serverBin = c.fake
-	}
-	so := scheduler.Options{View: c.fc, Prober: &instance.ExecProber{ServerBin: serverBin, Env: env}, Launcher: launcher, Logger: log}
+	so := scheduler.Options{View: c.fc, Launcher: launcher, Logger: log}
 	if c.hist.On() {
 		so.History = c.hist
 	}

@@ -2,7 +2,6 @@ package placer
 
 import (
 	"cmp"
-	"slices"
 	"sort"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -74,19 +73,6 @@ func classFigures(nodes []Candidate, equalMiB int) []int {
 	return out
 }
 
-// ClassFigures is classFigures for callers that order nodes the same way
-// outside a placement (the scheduler's hypothetical placement).
-func ClassFigures(nodes []Candidate, equalMiB int) []int {
-	if equalMiB <= 0 {
-		return nil
-	}
-	return classFigures(nodes, equalMiB)
-}
-
-// StableLess orders two nodes of the same class: warm first, then with a
-// host reading, then measured, then by name, then by ID.
-func StableLess(a, b Candidate) bool { return stableLess(a, b) }
-
 func stableLess(a, b Candidate) bool {
 	if a.Warm != b.Warm {
 		return a.Warm
@@ -133,21 +119,6 @@ func steadyFits(req Request, set []Candidate) bool {
 		ovh[i] = req.deviceMiB(c.ID, len(set))
 	}
 	return fitsWith(req, budgets, ovh) && sharesFit(req, set, ovh, true)
-}
-
-// SplitFits says whether nodes, split by weights (in order), each hold their
-// share on their budgets by the same rule the placer used to keep a steady
-// split. The pre-flight asks it with the exact figures before keeping a
-// placement's steady split.
-func SplitFits(req Request, nodes []Candidate, weights []int) bool {
-	if len(weights) != len(nodes) {
-		return false
-	}
-	set := slices.Clone(nodes)
-	for i := range set {
-		set[i].rep = weights[i]
-	}
-	return steadyFits(req, set)
 }
 
 // stablePlacement is toPlacement under the stable order: better tier first,

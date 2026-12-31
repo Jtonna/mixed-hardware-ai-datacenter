@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ func (c *schedCore) takeHistory() []history.Event {
 func (c *schedCore) record(typ, sev, profile, summary string, nodes []string, session string, data map[string]any) {
 	e := history.Event{Ts: c.now.UnixMilli(), Type: typ, Severity: sev, Profile: profile, Nodes: nodes,
 		SessionID: session, InstanceKey: c.instanceKeyOfSession(session), Summary: summary, Data: data}
-	if p := c.profile(profile); p != nil {
+	if p := c.cfg.Profiles[profile]; p != nil {
 		e.ModelFile = p.Model
 		if isScript(p) {
 			e.ModelFile = c.planFile(profile)
@@ -49,10 +48,7 @@ func (c *schedCore) record(typ, sev, profile, summary string, nodes []string, se
 	if e.Data == nil {
 		e.Data = map[string]any{}
 	}
-	if base, scope, ok := c.scopeOf(profile); ok { // scoped.go: the production id, and the scope
-		e.Profile = base
-		e.Data["scope"] = scope
-	}
+
 	c.hist = append(c.hist, e)
 }
 
@@ -109,110 +105,25 @@ func secs(d time.Duration) float64 { return round(d.Seconds(), 1) }
 // ---- loads ----
 
 func (c *schedCore) historyLoadStarted(in *inst) {
-	data := map[string]any{"workers": append([]string{}, in.peers...), "bytes_total": in.remoteBytes}
+	info := c.need(in.prof)
+	data := map[string]any{"need_mib": info.MiB, "need_basis": string(info.Source)}
 	causeData(in, data) // trace.go: the requests the load was started for
-	if info, err := c.needAt(in.prof, len(in.placement.Nodes)); err == nil {
-		data["need_mib"] = info.Need.MiB
-		data["need_basis"] = c.needBasis(info)
-	}
 	if len(in.tight) > 0 {
 		data["tight_fit"] = tightHistory(in.tight) // tight.go
 	}
-	if v := c.cacheVerdict(in); len(v) > 0 {
-		data["cache_verdict"] = v
-	}
-	if in.hostAuto != "" { // hostauto.go: the host chosen at load time and why
-		host := c.serverName()
-		if in.placement.Host != "" {
-			host = c.nodeName(in.placement.Host)
-		}
-		data["host_choice"] = map[string]any{"on_node": in.placement.Host != "", "host": host, "why": in.hostAuto}
-	}
+
 	c.recordInst(in, history.TLoadStarted, history.Info,
 		fmt.Sprintf("Loading %s onto %s.", in.prof.Name, joinNames(c.placementNames(in))), data)
 	c.sampleLoadMemory(in, "load_start")
 }
 
-// cacheVerdict is the plan's reload-from-cache verdict per node of a load as
-// it is sent (the same rule as reload_from_cache of POST /api/plan): id,
-// node, verdict, file_mib, and cached_pct (partial verdict) and
-// cache_room_mib (node reports a cache figure) when known.
-func (c *schedCore) cacheVerdict(in *inst) []map[string]any {
-	rs := c.reloadPlan(in.prof, in.placement, c.loadModeFor(in.prof, in.placement))
-	out := make([]map[string]any, 0, len(rs))
-	for _, r := range rs {
-		e := map[string]any{"id": string(r.ID), "node": c.nodeName(r.ID), "verdict": r.Verdict, "file_mib": r.FileMiB}
-		if r.CachedPct != nil {
-			e["cached_pct"] = *r.CachedPct
-		}
-		if r.CacheRoomMiB != nil {
-			e["cache_room_mib"] = *r.CacheRoomMiB
-		}
-		out = append(out, e)
-	}
-	return out
-}
-
-// loadFigures are the per-node bytes and measured memory of a load.
-func (c *schedCore) loadFigures(in *inst) []map[string]any {
-	idx := map[string]int{}
-	for i, pn := range in.placement.Nodes {
-		if pn.Local {
-			idx[c.build.LocalDevice] = i
-		} else {
-			idx[pn.Addr] = i
-		}
-	}
-	mem := make([]float64, len(in.placement.Nodes))
-	haveMem := make([]bool, len(mem))
-	if in.child != nil {
-		for _, d := range in.child.Load().Devices {
-			if d.Host {
-				continue
-			}
-			key := endpointOf(d.Name)
-			if key == "" {
-				key = d.Name
-			}
-			if i, ok := idx[key]; ok {
-				mem[i] += d.TotalMiB()
-				haveMem[i] = true
-			}
-		}
-	}
-	out := make([]map[string]any, 0, len(in.placement.Nodes))
-	for i, pn := range in.placement.Nodes {
-		f := map[string]any{"node": c.nodeName(pn.ID)}
-		if b, ok := in.peerSent[pn.Addr]; ok && !pn.Local {
-			f["bytes"] = b
-		}
-		if haveMem[i] {
-			f["memory_mib"] = math.Round(mem[i]*10) / 10
-		}
-		out = append(out, f)
-	}
-	return out
-}
-
 func (c *schedCore) historyLoadFinished(in *inst, o LoadOutcome) {
-	bytes, measured := in.sentBytes, in.sentBytes > 0
-	if !measured && o.Outcome == LoadReady {
-		bytes = in.remoteBytes
-	}
-	data := map[string]any{"outcome": o.Outcome, "reason": o.Reason, "load_s": o.LoadS, "bytes": bytes,
-		"bytes_measured": measured, "nodes_detail": c.loadFigures(in)}
-	if bytes > 0 && o.LoadS > 0 {
-		data["avg_mb_s"] = round(float64(bytes)/1e6/o.LoadS, 1)
-	}
+	data := map[string]any{"outcome": o.Outcome, "reason": o.Reason, "load_s": o.LoadS}
 	var sev, summary string
 	switch o.Outcome {
 	case LoadReady:
 		sev = history.Info
-		summary = fmt.Sprintf("%s finished loading in %.1f s", in.prof.Name, o.LoadS)
-		if v, ok := data["avg_mb_s"].(float64); ok {
-			summary += fmt.Sprintf(" (%.1f MB/s)", v)
-		}
-		summary += "."
+		summary = fmt.Sprintf("%s finished loading in %.1f s", in.prof.Name, o.LoadS) + "."
 	case LoadFailed:
 		sev = history.Error
 		summary = fmt.Sprintf("Loading %s failed after %.1f s: %s.", in.prof.Name, o.LoadS, trimDot(o.Reason))

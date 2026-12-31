@@ -89,50 +89,32 @@ func (c *schedCore) quarantineStatus(id core.NodeID, ns *nodeState) QuarantineSt
 		Reason: w.reason, Message: w.message, Profile: w.profile, Since: w.since}
 }
 
-// memberRoles fills the host, the parallel slots and each member's role and
-// share of a llama instance. The share is the member's tensor split weight
-// over the sum (instance.SplitFractions: the placement's split, else the
-// profile's, else the node budgets), which is exactly the fraction of the
-// model's layers llama-server puts on that device. The host is the node
-// that runs llama-server (host: node), or the scheduler's machine: then the
-// local member, when the placement uses its GPU, is the host, and every
-// remote member a helper.
-func (c *schedCore) memberRoles(in *inst, s *InstanceStatus) {
-	s.Parallel = max(in.prof.Parallel, 1)
-	if in.prof.Kind == core.KindCommand || len(s.Nodes) == 0 {
-		return
-	}
-	host := hostOf(in.prof, in.placement)
-	if host != "" {
-		s.Host, s.HostNode = HostOnNode, host
-	} else {
-		s.Host = HostServer
-	}
-	shares := splitFractionsOf(*in.prof, in.placement)
-	for i := range s.Nodes {
-		m := &s.Nodes[i]
-		m.Role = RoleHelper
-		if (host != "" && m.ID == host) || (host == "" && m.Local) {
-			m.Role = RoleHost
-		}
-		if i < len(shares) {
-			m.Share = shares[i]
-		}
-	}
-	// Host first. These are the placed machines only (availability and the
-	// reserve read them as "in use"): when the scheduler's machine hosts
-	// with no layers it is not one of them, and host: server says so. The
-	// request log's row (leaseNodesOf) lists it as the host.
-	slices.SortStableFunc(s.Nodes, func(a, b PlacedNodeStatus) int {
-		return boolOrder(b.Role == RoleHost) - boolOrder(a.Role == RoleHost)
-	})
-}
-
 func boolOrder(b bool) int {
 	if b {
 		return 1
 	}
 	return 0
+}
+
+// memberRoles fills where the serving process of a script instance runs and
+// each member's role; the serving role's node comes first. When it runs on
+// the scheduler's machine that machine is not a placed node: host: server
+// says so.
+func (c *schedCore) memberRoles(in *inst, s *InstanceStatus) {
+	s.Parallel = 1
+	if in.script == nil || len(s.Nodes) == 0 {
+		return
+	}
+	s.Host, s.HostNode = scriptHost(in)
+	for i := range s.Nodes {
+		s.Nodes[i].Role, s.Nodes[i].Share = RoleHelper, 1/float64(len(s.Nodes))
+		if s.Nodes[i].ID == in.placement.Host {
+			s.Nodes[i].Role = RoleHost
+		}
+	}
+	slices.SortStableFunc(s.Nodes, func(a, b PlacedNodeStatus) int {
+		return boolOrder(b.Role == RoleHost) - boolOrder(a.Role == RoleHost)
+	})
 }
 
 // zoneNodeFacts fills the set-aside reason and the expected free time of a

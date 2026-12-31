@@ -12,9 +12,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
@@ -88,7 +86,7 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	switch {
 	case ref != nil:
 		p.forget(l, true)
-		// Typed, as StartHost's: childStarted plans a reading_devices
+		// Typed: childStarted plans a reading_devices
 		// refusal again instead of failing the load.
 		return nil, &scheduler.LaunchRefused{Node: l.node, Reason: ref.Reason, Message: ref.Message,
 			Text: fmt.Sprintf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)}
@@ -115,9 +113,9 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	if port <= 0 {
 		return nil, p.abandonGeneric(h, fmt.Errorf("the agent of %s accepted the launch of %s/%s but named no port", l.name, g.Engine, g.Build))
 	}
-	var lines engine.LoadLog // the plan's log filter, when it has log_match
+	var lines func(string) // the plan's log filter, when it has log_match
 	if spec.LogFilter != nil {
-		lines = filterFeed{spec.LogFilter}
+		lines = spec.LogFilter.Feed
 	}
 	ch := instance.NewRemoteChild(net.JoinHostPort(addrIP, strconv.Itoa(port)), st.Command, g.APIKey, h.stop, nil, lines)
 	ch.HealthPath = g.HealthPath
@@ -129,13 +127,6 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 	h.supervise()
 	return ch, nil
 }
-
-// filterFeed feeds a launch's log lines to a script plan's log filter; it
-// reports no load figures (the pool knows no engine).
-type filterFeed struct{ f *measure.Filter }
-
-func (l filterFeed) Feed(line string)         { l.f.Feed(line) }
-func (filterFeed) Snapshot() engine.LoadStats { return engine.LoadStats{} }
 
 // abandonGeneric stops a launch the pool cannot use and returns err.
 func (p *Pool) abandonGeneric(h *hostRun, err error) error {

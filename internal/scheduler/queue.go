@@ -8,7 +8,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
@@ -72,8 +71,8 @@ func (c *schedCore) evalEntry(e *entry) {
 		c.evalScriptEntry(e) // script.go: its own placement from the script's plan
 		return
 	}
-	if why, bad := c.forcedExcluded(p); bad && c.insts[p.Name] == nil {
-		c.answerEntry(e, c.excludedForcedErr(p, why))
+	if why, _, bad := c.localExcluded(p); bad && c.insts[p.Name] == nil {
+		c.answerEntry(e, c.excludedErr(p, why))
 		return
 	}
 	if c.insts[p.Name] == nil && !e.claimed() && len(e.waiters) > 0 {
@@ -81,31 +80,6 @@ func (c *schedCore) evalEntry(e *entry) {
 			c.log.Warn("load gate closed; request refused", "profile", p.Name, "waiters", len(e.waiters), "reason", err.Message)
 			c.answerEntry(e, err)
 			return
-		}
-	}
-	if c.insts[p.Name] == nil {
-		if err := c.failFastForced(p, len(e.waiters)); err != nil {
-			c.answerEntry(e, err)
-			return
-		}
-		if !e.claimed() && len(e.waiters) > 0 {
-			if c.projectionWaits(e) { // projpass.go: a pass runs, or was just started
-				c.checkTimeout(e)
-				return
-			}
-			if why := c.projectionRefused(p); why != "" {
-				c.answerEntry(e, err503(ReasonNoProjection, why, queueRetryAfter))
-				return
-			}
-			if err := c.forcedNeverFits(p); err != nil {
-				c.refuseNeverFits(p, err, "queue")
-				c.answerEntry(e, err)
-				return
-			}
-			if err := c.projectedNeverFits(p); err != nil { // request.go
-				c.answerEntry(e, err)
-				return
-			}
 		}
 	}
 	if e.claimed() {
@@ -143,13 +117,6 @@ func (c *schedCore) evalEntry(e *entry) {
 		if c.place(e) {
 			return
 		}
-		// hostoff.go: if place() set heldHostWaits, skip plan() to avoid
-		// the eviction logic overwriting it with heldNoEvictable etc.
-		if e.held.rule == heldHostWaits {
-			c.noteOccupied(e) // occupied.go: observation only
-			c.checkTimeout(e)
-			return
-		}
 		c.noteOccupied(e) // occupied.go: observation only
 		if c.plan(e) {
 			return
@@ -160,47 +127,17 @@ func (c *schedCore) evalEntry(e *entry) {
 
 // place is step 1: the placer over the free nodes at live budgets.
 func (c *schedCore) place(e *entry) bool {
-	req, _, err := c.request(e.prof)
-	if err != nil {
-		c.needFailed(e, err)
-		return true
-	}
-	pl, gate, tried, err := c.gatedPlace(e.prof, req) // neverfits.go
+	pl, err := placer.Place(c.request(e.prof), c.freeCandidates(e.prof, false))
 	if err != nil {
 		return false
 	}
-	if gate != "" {
-		if ne := c.gateNeverFits(e.prof, tried); ne != nil {
+	if c.reserveGate(e.prof, pl, nil) != "" {
+		if ne := c.gateNeverFits(e.prof, pl); ne != nil {
 			c.log.Warn("request cannot fit even with nothing of ours in the way; refused", "profile", e.prof.Name,
-				"need_mib", ne.NeedMiB, "available_mib", ne.CapacityMiB, "nodes", placementIDs(pl), "tried", placementsText(tried), "reason", ne.Message)
+				"need_mib", ne.NeedMiB, "available_mib", ne.CapacityMiB, "nodes", placementIDs(pl), "reason", ne.Message)
 			c.answerEntry(e, ne)
 			return true
 		}
-		return false
-	}
-	if c.forcedFitWaits(e.prof, pl) { // neverfits.go
-		return false
-	}
-	// hostbudget.go: its conversation memory must fit the machine that
-	// hosts it; idle models hosted there are unloaded first (a claim on
-	// the placement's nodes, as step 2 makes), else it waits
-	hv, wait, refuse := c.hostCheck(e.prof, nil, e.clock)
-	if refuse != nil {
-		c.log.Warn("request can never fit the conversation memory of the machine that hosts it; refused", "profile", e.prof.Name, "reason", refuse.Message)
-		c.answerEntry(e, refuse)
-		return true
-	}
-	if wait {
-		return false
-	}
-	if len(hv) > 0 {
-		c.claimFor(e, pl.Nodes, hv, "conversation memory on "+c.serverName())
-		return true
-	}
-	// hostoff: no node can host (server off, no placed or free node fits);
-	// the request waits, it is not answered with an error.
-	if why := c.hostWaits(e.prof, pl); why != "" {
-		c.noteHeld(e, heldHostWaits, nil, "no node can host: "+why)
 		return false
 	}
 	c.deleteEntry(e)
@@ -210,40 +147,27 @@ func (c *schedCore) place(e *entry) bool {
 
 // plan is step 2: the placer over free nodes plus evictable instances.
 func (c *schedCore) plan(e *entry) bool {
-	req, _, err := c.request(e.prof)
-	if err != nil {
-		c.needFailed(e, err)
-		return true
-	}
-	ev := c.evictables(e.prof, e.clock)
+	ev := c.evictables(e.prof, e.clock, false)
 	if len(ev) == 0 {
 		text, names := c.noEvictableText(e.prof, e.clock)
 		c.noteHeld(e, heldNoEvictable, names, text)
 		return false
 	}
-	res, gate, err := c.evictPlan(e.prof, req, ev) // tight.go
-	if err != nil || gate != "" {
+	res, err := placer.Plan(c.request(e.prof), c.freeCandidates(e.prof, false), ev)
+	if err != nil {
 		var names []string
 		for _, e2 := range ev {
 			names = append(names, e2.Instance)
 		}
-		if err != nil {
-			c.noteHeld(e, heldNoPlan, names, heldPrefix+"it does not fit even with every evictable model unloaded ("+strings.Join(names, ", ")+"): "+err.Error())
-		} else if strings.Contains(gate, "no eviction for a tight fit") {
-			c.noteHeld(e, heldTightFit, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" was refused by the tight-fit rule: "+gate)
-		} else {
-			c.noteHeld(e, heldGate, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" was refused by the reservation gate: "+gate)
-		}
+		c.noteHeld(e, heldNoPlan, names, heldPrefix+"it does not fit even with every evictable model unloaded ("+strings.Join(names, ", ")+"): "+err.Error())
 		return false
 	}
-	// A forced profile whose node was just released waits: the refusal
-	// below must run on figures that do not lag, and nothing is evicted for
-	// a request it would then refuse (seventh review AB1). Only where such
-	// a refusal exists (eighth review): in fleet membership with the
-	// defaults nothing refuses a forced placement before its launch, and
-	// it evicts as in 0.1.6.
-	if len(e.prof.ForceNodes) > 0 && c.refusesBeforeEvict(e.prof) && c.anyJustReleased(res.Placement) {
-		c.noteHeld(e, heldJustReleased, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" "+forcedFitWaitText(res.Placement, c))
+	if gate := c.reserveGate(e.prof, res.Placement, res.Victims); gate != "" {
+		rule, by := heldGate, "the reservation gate"
+		if strings.Contains(gate, "no eviction for a tight fit") {
+			rule, by = heldTightFit, "the tight-fit rule"
+		}
+		c.noteHeld(e, rule, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" was refused by "+by+": "+gate)
 		return false
 	}
 	if c.evictWaits(e.prof, res.Placement, res.Victims, e.evictHeld) {
@@ -253,46 +177,7 @@ func (c *schedCore) plan(e *entry) bool {
 		c.noteHeld(e, heldAverageStale, res.Victims, heldPrefix+"evicting "+c.victimsWords(res.Victims)+" waits until the average free figure of its zones counts again after a release (at most free_average_window, "+c.cfg.Defaults.FreeAverageWindow.String()+")")
 		return false
 	}
-	// A forced profile that could not fit its nodes even with nothing loaded
-	// on them is refused now, before any victim is stopped (forcedfit.go).
-	if ferr := c.forcedRefusalBeforeEvict(e.prof, res.Placement); ferr != nil {
-		var nodes []string
-		for _, n := range res.Placement.Nodes {
-			nodes = append(nodes, string(n.ID))
-		}
-		c.log.Warn("forced profile cannot fit even with its nodes empty; refused before any eviction", "profile", e.prof.Name,
-			"need_mib", ferr.NeedMiB, "free_mib", ferr.CapacityMiB, "nodes", nodes,
-			"would_evict", slices.Clone(res.Victims), "reason", ferr.Message)
-		c.answerEntry(e, ferr)
-		return true
-	}
-	// hostbudget.go: with the device victims gone, its conversation memory
-	// must fit the machine that hosts it; idle models hosted there join
-	// the victims, else it waits
-	hv, wait, refuse := c.hostCheck(e.prof, res.Victims, e.clock)
-	if refuse != nil {
-		c.log.Warn("request can never fit the conversation memory of the machine that hosts it; refused", "profile", e.prof.Name, "reason", refuse.Message)
-		c.answerEntry(e, refuse)
-		return true
-	}
-	if wait {
-		text := heldPrefix + "evicting " + c.victimsWords(res.Victims) + " would not leave room for its conversation memory on the machine that hosts it"
-		if r, ok := c.serverHostRoom(e.prof, res.Victims); ok {
-			text += "; " + r.hostShortWords()
-		}
-		c.noteHeld(e, heldHostMemory, res.Victims, text)
-		return false
-	}
-	// hostoff: no node can host (server off, no placed or free node fits);
-	// the request waits, not answered with an error.
-	if why := c.hostWaits(e.prof, res.Placement); why != "" {
-		c.noteHeld(e, heldHostWaits, nil, "no node can host: "+why)
-		return false
-	}
 	c.claimFor(e, res.Placement.Nodes, res.Victims, "")
-	if len(hv) > 0 {
-		c.addVictims(e, hv, "conversation memory on "+c.serverName())
-	}
 	return true
 }
 
@@ -343,11 +228,12 @@ func (c *schedCore) addVictims(e *entry, victims []string, why string) {
 
 // evictables lists the instances evictable for an entry of profile p
 // whose clock reads clock (design 8.3), with their eligible nodes at plan
-// budgets.
-func (c *schedCore) evictables(p *core.Profile, clock time.Duration) []placer.Evictable {
+// budgets. named: the load names its nodes (a script), so those of
+// no_auto_nodes count too.
+func (c *schedCore) evictables(p *core.Profile, clock time.Duration, named bool) []placer.Evictable {
 	var out []placer.Evictable
 	for _, in := range c.sortedInsts() {
-		if !c.evictable(in, clock) || c.onNoAuto(p, in) {
+		if !c.evictable(in, clock) || (!named && c.onNoAuto(p, in)) {
 			continue
 		}
 		ev := placer.Evictable{Instance: in.prof.Name, Busy: in.inFlight > 0, LoadDuration: in.loadDuration}
@@ -361,7 +247,7 @@ func (c *schedCore) evictables(p *core.Profile, clock time.Duration) []placer.Ev
 			if !ok || !c.eligible(pn.ID) || c.noNewLoad(pn.ID) || (localOnly(p) && !n.Local) {
 				continue
 			}
-			ev.Nodes = append(ev.Nodes, c.candidate(p, pn.ID, n, c.planBudget(pn.ID, n), false))
+			ev.Nodes = append(ev.Nodes, c.candidate(pn.ID, n, c.planBudget(pn.ID, n), false))
 		}
 		if len(ev.Nodes) > 0 {
 			out = append(out, ev)
@@ -404,15 +290,11 @@ func (c *schedCore) evictable(in *inst, clock time.Duration) bool {
 // node held by a victim has almost no live budget until the victim exits,
 // so applying that rule here would drop every claim at once. Step 5 lists
 // "offline, quarantined, or the fleet view goes stale", and that is what
-// is checked (plus allow_tiers); a node without the room is found by step
+// is checked; a node without the room is found by step
 // 4's re-fit, which records the empty figure.
 func (c *schedCore) claimBroken(e *entry) bool {
 	for _, id := range e.claim {
-		n, ok := c.node(id)
-		if !ok || !c.eligible(id) || c.noNewLoad(id) {
-			return true
-		}
-		if len(e.prof.AllowTiers) > 0 && !slices.Contains(e.prof.AllowTiers, n.Priority) {
+		if _, ok := c.node(id); !ok || !c.eligible(id) || c.noNewLoad(id) {
 			return true
 		}
 	}
@@ -448,54 +330,25 @@ func claimNodes(ids []core.NodeID) []core.PlacedNode {
 // budgets. On failure the observed free figures become the nodes' empty
 // figures and the claim is dropped.
 func (c *schedCore) startOnClaim(e *entry) bool {
-	req, _, err := c.request(e.prof)
-	if err != nil {
-		c.needFailed(e, err)
-		return true
-	}
 	var cands []placer.Candidate
 	for _, id := range e.claim {
 		n, _ := c.node(id)
-		cands = append(cands, c.candidate(e.prof, id, n, c.liveBudget(id, n), true))
+		cands = append(cands, c.candidate(id, n, c.liveBudget(id, n), true))
 	}
-	pl, err := placer.Place(req, cands)
+	pl, err := placer.Place(c.request(e.prof), cands)
 	gate := ""
 	if err == nil {
 		gate = c.reserveGate(e.prof, pl, nil)
 	}
-	if c.passOf(e.prof.Name) != nil {
-		return true // the claimed nodes' projection runs; decided on its outcome
-	}
-	if err == nil && gate != "" && c.projectionPending(e.prof, pl) {
-		// the nodes were claimed (and their victims stopped) before any
-		// projection of this placement: project it there now, keeping the claim
-		if in, why := c.projectionWanted(e.prof, pl); why == "" {
-			c.startPass(e.prof, pl, in)
-			return true
-		}
-	}
+
 	// The victims' release makes the claimed nodes just released: their
 	// figures may still show the victims. Keep the claim and decide on the
 	// next figures; never refuse, drop the claim or learn an empty figure
 	// from a lagging one (seventh review AS1).
-	if c.anyJustReleased(core.Placement{Nodes: claimNodes(e.claim)}) && (err != nil || gate != "" || c.forcedFitWaits(e.prof, pl)) {
+	if c.anyJustReleased(core.Placement{Nodes: claimNodes(e.claim)}) && (err != nil || gate != "") {
 		return true
 	}
 	if err == nil && gate == "" {
-		if r, ok := c.serverHostRoom(e.prof, nil); ok && r.Known && !r.Fits {
-			// hostbudget.go: the machine that hosts it has less than when
-			// the claim was made; plan again (place may unload idle models)
-			c.log.Info("claim dropped: its conversation memory no longer fits the machine that hosts it", "profile", e.prof.Name, "detail", r.hostShortWords())
-			c.dropClaim(e)
-			return false
-		}
-		// hostoff: no node can host (server off, no placed or free node fits);
-		// the request waits, not answered with an error.
-		if why := c.hostWaits(e.prof, pl); why != "" {
-			c.dropClaim(e)
-			c.noteHeld(e, heldHostWaits, nil, "no node can host: "+why)
-			return false
-		}
 		c.dropClaim(e) // nodes it does not use are released
 		c.deleteEntry(e)
 		c.startInstance(e.prof, pl, e.waiters, e)
@@ -504,7 +357,7 @@ func (c *schedCore) startOnClaim(e *entry) bool {
 	for _, id := range e.claim {
 		n, _ := c.node(id)
 		ns := c.ns(id)
-		ns.emptyClaim, ns.hasClaim = c.freeMiB(id, n), true
+		ns.emptyClaim, ns.hasClaim = n.FreeMiB, true
 	}
 	c.log.Info("claimed nodes no longer fit; claim dropped", "profile", e.prof.Name, "nodes", e.claim)
 	c.dropClaim(e)
@@ -556,38 +409,4 @@ func (c *schedCore) answerEntry(e *entry, err *Error) {
 	c.failAll(ws, err)
 	c.dropClaim(e)
 	c.deleteEntry(e)
-}
-
-// pathRefusal is the answer for a llama profile whose model path the path
-// rule refuses (modelpath.Check), else nil: the 502 with the rule's text
-// that ConfigNeeds gives (deps.go). It is the profile's configuration, so
-// every request gets it and the profile is not backed off.
-func pathRefusal(p *core.Profile) *Error {
-	if p == nil || p.Kind != core.KindLlama {
-		return nil
-	}
-	err := modelpath.Check(p.Model)
-	if err == nil {
-		return nil
-	}
-	return err502(fmt.Sprintf("model file of profile %q: %v", p.Name, err), nil)
-}
-
-// needFailed: the profile's need could not be determined (unreadable model
-// file). That is a load failure for the profile: 502 and backoff. A model
-// path the path rule refuses gets pathRefusal, with no backoff.
-func (c *schedCore) needFailed(e *entry, err error) {
-	if pr := pathRefusal(e.prof); pr != nil {
-		c.log.Warn("load refused by the model path rule", "profile", e.prof.Name, "message", pr.Message)
-		c.occRefused(e, "refused: "+pr.Message) // occupied.go
-		c.answerEntry(e, pr)
-		return
-	}
-	c.occRefused(e, "refused: memory need unknown") // occupied.go
-	ws := e.waiters
-	e.waiters = nil
-	c.failAll(ws, err502(fmt.Sprintf("memory need of %s: %v", e.prof.Name, err), nil))
-	c.dropClaim(e)
-	c.deleteEntry(e)
-	c.startBackoff(e.prof.Name)
 }

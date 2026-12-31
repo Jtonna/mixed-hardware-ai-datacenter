@@ -501,10 +501,6 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		im := jmap(i)
 		id := jstr(im["profile"])
 		key, ok := profileModel[id]
-		if prod := jstr(im["production"]); !ok && jstr(im["scope"]) != "" && (jstr(im["model_file"]) == "" || len(in.ScriptFiles[prod]) > 0) { // a run-scoped instance of a script profile
-			id = prod
-			key, ok = profileModel[id]
-		}
 		if !ok {
 			if mf := jstr(im["model_file"]); mf != "" && accs[mf] != nil {
 				key = mf
@@ -521,21 +517,12 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			nodes = append(nodes, id)
 		}
 		state := jstr(im["state"])
-		e := map[string]any{"profile": im["profile"], "state": state, "nodes": nodes, "memory_mib": math.Round(jnum(im["device_total_mib"])),
+		e := map[string]any{"profile": im["profile"], "state": state, "nodes": nodes,
 			"in_flight": int(jnum(im["in_flight"])), "waiters": int(jnum(im["waiters"])), "requests_served": int(jnum(im["requests_served"])),
 			"last_used": im["last_used"], "stale_profile": jbool(im["stale_profile"])}
-		if sc := jstr(im["scope"]); sc != "" { // a run-scoped instance: its own, never its production profile's
-			e["scope"], e["production"] = sc, im["production"]
-		}
 		if state == "starting" {
 			e["since"] = im["created"]
 			e["phase"] = im["phase"]
-			if v, ok := im["load_progress"]; ok {
-				e["load_progress"] = v
-			}
-			if v, ok := im["load_eta_s"]; ok {
-				e["load_eta_s"] = v
-			}
 		} else {
 			e["since"] = im["ready_since"]
 			e["load_s"] = im["load_duration"]
@@ -567,12 +554,6 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		// the smallest context is the model's floor: keep the lowest figure per node count, the newest among equals
 		if cur, ok := measured[key][m.nodes]; !ok || m.mib < cur.mib || (m.mib == cur.mib && m.at > cur.at) {
 			measured[key][m.nodes] = m
-		}
-	}
-	for id, v := range jmap(in.Status["learned_needs"]) {
-		if key, ok := profileModel[id]; ok {
-			lm := jmap(v)
-			addMeasure(key, measure{nodes: len(jlist(lm["nodes"])), mib: jnum(lm["measured_mib"]), profile: id, source: "this run"})
 		}
 	}
 	refusal := map[string]map[string]any{}
@@ -922,7 +903,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			if pe["tensor_split"] == nil {
 				pe["tensor_split"] = []any{}
 			}
-			for _, k := range []string{"ttl_s", "host", "host_node", "host_overhead_mib", "host_overhead_source", "host_overhead_measured_at", "host_problem", "host_auto", "host_choice", "description", "stage", "stage_set", "display_name", "shown_name", "derived_from_ctx", "derived_slope_mib_per_1k_ctx", "derived_slope_from_ctx", "host_memory"} { // a profile hosted on a node; a derived need
+			for _, k := range []string{"ttl_s", "host", "host_node", "description", "stage", "stage_set", "display_name", "shown_name"} {
 				if v, ok := p[k]; ok {
 					pe[k] = v
 				}
@@ -946,11 +927,8 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			il = instList{}
 		}
 		e["instances"] = il
-		state := "not_loaded" // production's own: a run-scoped instance is listed, marked, but counts only for itself
+		state := "not_loaded"
 		for _, i := range il {
-			if i["scope"] != nil {
-				continue
-			}
 			if i["state"] == "starting" {
 				if state == "not_loaded" {
 					state = "loading"

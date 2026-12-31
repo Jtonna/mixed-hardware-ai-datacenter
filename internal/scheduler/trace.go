@@ -89,13 +89,7 @@ func (c *schedCore) historyPlacement(in *inst, budgets []int, need int, measured
 		ids[i] = string(n.ID)
 	}
 	data := map[string]any{"nodes": ids, "budgets_mib": budgets, "need_mib": need, "measured": measured}
-	if in.hostAuto != "" {
-		host := c.serverName()
-		if in.placement.Host != "" {
-			host = c.nodeName(in.placement.Host)
-		}
-		data["host_choice"] = map[string]any{"on_node": in.placement.Host != "", "host": host, "why": in.hostAuto}
-	}
+
 	if in.script != nil { // script.go: what the profile script planned
 		data["script_plan"] = planData(in.script.plan)
 	}

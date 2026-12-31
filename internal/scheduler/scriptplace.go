@@ -90,15 +90,13 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 	in := &placeInput{fresh: c.fresh, ids: map[string]core.NodeID{}, names: map[string]core.NodeID{}, lastFile: map[core.NodeID]string{},
 		equalMiB:       d.PlacementToleranceMiB,
 		marginMeasured: d.MarginMeasuredMiB, marginCounts: c.marginCounts()}
-	// An automatic and a forced copy of p: they differ only in what
-	// no_auto_nodes allows (autoOff, onNoAuto).
-	auto := &core.Profile{Name: p.Name, Kind: p.Kind, Model: p.Model}
-	forced := &core.Profile{Name: p.Name, Kind: p.Kind, Model: p.Model, ForceNodes: []string{"(fleet.place)"}}
+	// Every candidate is offered; those of no_auto_nodes are marked, for the
+	// script to name.
 	autoFree := map[core.NodeID]bool{}
-	for _, cd := range c.freeCandidates(auto) {
+	for _, cd := range c.freeCandidates(p, false) {
 		autoFree[cd.ID] = true
 	}
-	for _, cd := range c.freeCandidates(forced) {
+	for _, cd := range c.freeCandidates(p, true) {
 		if cd.Local || !seen[cd.ID] {
 			continue
 		}
@@ -106,10 +104,10 @@ func (c *schedCore) scriptPlaceInput(p *core.Profile, clock time.Duration, visib
 		in.free = append(in.free, placeCand{cd: cd, noAuto: !autoFree[cd.ID]})
 	}
 	autoEv := map[string]bool{}
-	for _, ev := range c.evictables(auto, clock) {
+	for _, ev := range c.evictables(p, clock, false) {
 		autoEv[ev.Instance] = true
 	}
-	for _, ev := range c.evictables(forced, clock) {
+	for _, ev := range c.evictables(p, clock, true) {
 		if slices.Contains(c.evictedFor(p.Name), ev.Instance) {
 			continue
 		}

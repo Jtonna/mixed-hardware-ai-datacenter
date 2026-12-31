@@ -45,14 +45,16 @@ func seedConfig(c *cluster, log *slog.Logger) error {
 
 	if p, err := s.do("GET", "/api/config/profiles/gemma-4-12b", asAlex, nil); err == nil {
 		prof, _ := p["profile"].(map[string]any)
-		prof["needs_mib"] = 8100
-		step("gemma needs_mib", put("/api/config/profiles/gemma-4-12b", asAlex.say("Measured 8.1 GB after the llama.cpp update"), map[string]any{"profile": prof}))
+		g, _ := profileByID("gemma-4-12b")
+		g.NeedsMiB = 8100
+		prof["script"] = scriptOf(g)
+		step("gemma needs", put("/api/config/profiles/gemma-4-12b", asAlex.say("Measured 8.1 GB after the engine update"), map[string]any{"profile": prof}))
 	} else {
 		step("get gemma", err)
 	}
 
 	_, err = s.do("POST", "/api/config/profiles", asCurl.say("32k context variant for long documents"),
-		map[string]any{"id": "qwen3.5-4b:32k", "model": fileQwen4, "ctx": 32768, "needs_mib": 4600, "kv_quant": "q8_0", "flash_attn": true})
+		map[string]any{"id": "qwen3.5-4b:32k", "kind": "script", "script": scriptOf(profileDef{Model: fileQwen4, Ctx: 32768, NeedsMiB: 4600})})
 	step("create qwen 32k", err)
 
 	if t, err := s.do("GET", "/api/config/tiers", asAlex, nil); err == nil {
@@ -65,7 +67,7 @@ func seedConfig(c *cluster, log *slog.Logger) error {
 		step("get tiers", err)
 	}
 
-	_, err = agent.call("create_profile", map[string]any{"profile": map[string]any{"id": "scratch-qwen-8k", "model": fileQwen4, "ctx": 8192, "needs_mib": 3300},
+	_, err = agent.call("create_profile", map[string]any{"profile": map[string]any{"id": "scratch-qwen-8k", "kind": "script", "script": scriptOf(profileDef{Model: fileQwen4, Ctx: 8192, NeedsMiB: 3300})},
 		"comment": "temporary profile for a context-length experiment", "actor": "ctx sweep"})
 	step("mcp create scratch", err)
 
@@ -76,8 +78,8 @@ func seedConfig(c *cluster, log *slog.Logger) error {
 		map[string]any{"queue_timeout": "900s", "drain_after": "45s"})
 	step("settings queue", err)
 
-	_, err = agent.call("update_settings", map[string]any{"settings": map[string]any{"load_stall_timeout": "240s"},
-		"comment": "the 72B load stalls for up to 200 s on a busy link before it continues"})
+	_, err = agent.call("update_settings", map[string]any{"settings": map[string]any{"shutdown_grace": "40s"},
+		"comment": "the 72B takes a while to stop"})
 	step("mcp settings", err)
 
 	_, err = agent.call("delete_profile", map[string]any{"id": "scratch-qwen-8k", "comment": "experiment finished", "actor": "ctx sweep"})
@@ -93,7 +95,7 @@ func seedConfig(c *cluster, log *slog.Logger) error {
 		map[string]any{"exclude_nodes": []string{"laptop-2"}}))
 
 	_, err = s.do("POST", "/api/config/profiles", asAlex.say("Devstral with a 16k context for longer diffs"),
-		map[string]any{"id": "devstral-24b:16k", "model": fileDevstral, "ctx": 16384, "needs_mib": 13300, "kv_quant": "q8_0", "flash_attn": true})
+		map[string]any{"id": "devstral-24b:16k", "kind": "script", "script": scriptOf(profileDef{Model: fileDevstral, Ctx: 16384, NeedsMiB: 13300})})
 	step("create devstral 16k", err)
 
 	_, err = s.do("DELETE", "/api/config/profiles/qwen3.5-4b:32k", asCurl.say("never used; the 4B is fine at 16k"), nil)

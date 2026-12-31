@@ -92,20 +92,6 @@ type Programs struct {
 	// HostErr why it could not be read or why it is not the release's build.
 	HostBuild string
 	HostErr   string
-	// FitParamsBin is the llama-fit-params program (fit_params_bin), checked
-	// at start like the host program: FitParamsBuild is its commit, and
-	// FitParamsErr why it cannot be read or is not the release's build (the
-	// scheduler's projection is then unavailable; nothing else changes).
-	FitParamsBin   string
-	FitParamsBuild string
-	FitParamsErr   string
-}
-
-// FitParamsTool is the llama-fit-params program checked at start: its path,
-// its build, and why it cannot be used ("" when it can).
-func (p *Pool) FitParamsTool() (bin, build, problem string) {
-	pr := p.o.Programs
-	return pr.FitParamsBin, pr.FitParamsBuild, pr.FitParamsErr
 }
 
 // Options configure a Pool.
@@ -118,9 +104,9 @@ type Options struct {
 	Clock          func() time.Time
 	Logger         *slog.Logger
 	HTTP           *http.Client
-	// AgentPort, WorkerPort and ProbePort default to the contract's 50060,
+	// AgentPort and WorkerPort default to the contract's 50060,
 	// 50052 and 50053; only tests change them.
-	AgentPort, WorkerPort, ProbePort int
+	AgentPort, WorkerPort int
 	// LogDir receives a copy of each worker launch's log; empty keeps none.
 	LogDir string
 	// RunProbe runs local_probe_cmd for the local node.
@@ -379,9 +365,6 @@ func New(o Options) (*Pool, error) {
 	if o.WorkerPort == 0 {
 		o.WorkerPort = agentproto.PortWorker
 	}
-	if o.ProbePort == 0 {
-		o.ProbePort = agentproto.PortProbe
-	}
 	if o.LeaseEvery <= 0 {
 		o.LeaseEvery = LeaseEvery
 	}
@@ -537,7 +520,7 @@ func (p *Pool) register(req agentproto.RegisterRequest) (agentproto.RegisterAnsw
 	}
 	for _, l := range p.launches {
 		// a probe is not in the registration (6.16): its own reads find it gone
-		if l.node == core.NodeID(req.ID) && !l.probe && (req.LaunchID == nil || *req.LaunchID != l.id) {
+		if l.node == core.NodeID(req.ID) && (req.LaunchID == nil || *req.LaunchID != l.id) {
 			l.gone(agentproto.InstanceReasonAgentRestarted, "the agent restarted and no longer runs this launch")
 		}
 	}

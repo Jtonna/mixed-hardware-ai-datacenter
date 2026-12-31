@@ -576,13 +576,13 @@ func reduceErrText(err error) string {
 
 // noteScriptKill records a memory kill (the agent's watchdog or the OOM
 // killer) of in's role on node: the kill and the role's stated need at the
-// time go into the role's row (raiseNeedOnKill calls it for a script
-// instance). Whether the next plan asks for more is the script's decision.
+// time go into the role's row. Any other exit records nothing. Whether the
+// next plan asks for more is the script's decision.
 // The node names the role: a plan runs at most one role per node
 // (script.go checkPlan), so a row's kills and peaks, kept per node,
 // are its role's (review S3).
 func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.ExitInfo) {
-	if in.script == nil {
+	if in.script == nil || ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) {
 		return
 	}
 	for _, r := range in.script.plan.Roles {

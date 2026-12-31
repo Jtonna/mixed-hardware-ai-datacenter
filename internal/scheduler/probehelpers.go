@@ -38,7 +38,7 @@ import (
 //	                          -> evHelperWanted (only from a request's run)
 //	core: helperAdmit         -> refused: effHelperHeld (pending with the reason)
 //	                          -> admitted: every helper node marked as the job's
-//	                             (a projection pass of its own, c.proj.passes:
+//	                             (a projection pass of its own, c.helpers.passes:
 //	                             not free, no load, claim or other pass there),
 //	                             effHelperRun
 //	job (off the loop)        -> the helpers' generic launches (no expect, no
@@ -161,7 +161,8 @@ type evAsyncProbed struct{}
 
 // helperState is what the core keeps about helper jobs.
 type helperState struct {
-	starts []helperStart // within helperStartsWindow
+	passes map[uint64]*projPass // the running jobs, by job (helperpass.go)
+	starts []helperStart        // within helperStartsWindow
 	// logged are the refusals in the log already, by key and reason: a
 	// waiting script asks again every few seconds. A key's go when its job
 	// starts.
@@ -630,15 +631,7 @@ func (c *schedCore) waitsFor(n core.Node, asker string) string {
 		if localOnly(p) || len(e.waiters) == 0 || c.insts[name] != nil || isScript(p) && (name == asker || !waitsWithoutNode(e)) {
 			continue
 		}
-		if len(p.ForceNodes) > 0 {
-			for _, f := range p.ForceNodes {
-				if id, err := c.view.Resolve(f); err == nil && id == n.ID {
-					return name
-				}
-			}
-			continue
-		}
-		if !c.autoOff(p, n) && (len(p.AllowTiers) == 0 || slices.Contains(p.AllowTiers, n.Priority)) {
+		if !c.autoOff(p, n) {
 			return name
 		}
 	}
@@ -653,10 +646,8 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 	if q := c.cfg.Defaults.QueueTimeout; q <= c.helperJobMax() {
 		return fmt.Sprintf("a probe's helpers may keep a node for %v, and queue_timeout is %v: a request that waits for the node could run out of it", c.helperJobMax(), q)
 	}
-	for _, ps := range c.proj.passes {
-		if ps.helper {
-			return "another probe's helpers run now (one at a time)"
-		}
+	if len(c.helpers.passes) > 0 {
+		return "another probe's helpers run now (one at a time)"
 	}
 	c.helpers.starts = slices.DeleteFunc(c.helpers.starts, func(s helperStart) bool { return c.now.Sub(s.at) >= helperStartsWindow })
 	if len(c.helpers.starts) >= helperStartsMax {
@@ -684,9 +675,6 @@ func (c *schedCore) helperAdmit(ev evHelperWanted) string {
 			return fmt.Sprintf("helper %s: node %s is not free (%s); a probe never evicts or waits beside a load", name, c.nodeName(id), c.notFreeWhy(id))
 		}
 		if ns := c.nodes[id]; ns != nil {
-			if ns.probing != 0 {
-				return fmt.Sprintf("helper %s: node %s runs a projection probe", name, c.nodeName(id))
-			}
 			if c.now.Before(ns.helperCool) {
 				return fmt.Sprintf("helper %s: node %s had a helper fail (%s); none goes there until %s", name, c.nodeName(id), ns.helperCoolWhy, ns.helperCool.UTC().Format(time.RFC3339))
 			}
@@ -750,11 +738,11 @@ func (c *schedCore) helperWanted(ev evHelperWanted) {
 	}
 	maps.DeleteFunc(c.helpers.logged, func(r helperRefusal, _ bool) bool { return r.key == ev.key })
 	job := c.next()
-	ps := &projPass{job: job, profile: ev.profile, nodes: slices.Clone(ev.nodes), started: c.now, helper: true}
-	if c.proj.passes == nil {
-		c.proj.passes = map[uint64]*projPass{}
+	ps := &projPass{job: job, profile: ev.profile, nodes: slices.Clone(ev.nodes), started: c.now}
+	if c.helpers.passes == nil {
+		c.helpers.passes = map[uint64]*projPass{}
 	}
-	c.proj.passes[job] = ps
+	c.helpers.passes[job] = ps
 	c.helpers.starts = append(c.helpers.starts, helperStart{at: c.now, scope: ev.scope, job: job})
 	spec := WorkerLaunchSpec{IID: job, Profile: ev.profile, Label: "probe helpers: " + ev.req.Engine + " " + ev.req.Tool}
 	var helpers []map[string]any
@@ -778,15 +766,14 @@ func (c *schedCore) helperWanted(ev evHelperWanted) {
 	c.effects = append(c.effects, effHelperRun{job: job, key: ev.key, scope: ev.scope, req: ev.req, spec: spec, profile: ev.profile})
 }
 
-// helperProbed takes a helper job's end: its nodes are released as after a
-// projection pass, a failed helper's node cools down, and the waiting script
+// helperProbed takes a helper job's end: its nodes are released, a failed helper's node cools down, and the waiting script
 // entries run again.
 func (c *schedCore) helperProbed(e evHelperProbed) {
-	ps := c.proj.passes[e.job]
-	if ps == nil || !ps.helper {
+	ps := c.helpers.passes[e.job]
+	if ps == nil {
 		return
 	}
-	delete(c.proj.passes, e.job)
+	delete(c.helpers.passes, e.job)
 	c.keys.retire(e.job, c.now)
 	for _, id := range ps.nodes {
 		ns := c.nodes[id]
@@ -1026,4 +1013,12 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	}
 	s.async.put(ef.key, out)
 	return ev
+}
+
+// shortBuild is a commit or key cut for a log line.
+func shortBuild(b string) string {
+	if len(b) > 8 {
+		return b[:8]
+	}
+	return b
 }

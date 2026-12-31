@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"regexp"
 	"slices"
 	"sort"
@@ -962,10 +961,7 @@ func (c *schedCore) notFreeWhy(id core.NodeID) string {
 	case ns.settle != setNone:
 		return ns.settle.String()
 	case ns.projecting != 0:
-		if ps := c.proj.passes[ns.projecting]; ps != nil && ps.helper {
-			return "a probe's helpers run there"
-		}
-		return "a projection pass runs there"
+		return "a probe's helpers run there"
 	}
 	return "it takes no new load now"
 }
@@ -1337,9 +1333,7 @@ func (c *schedCore) scriptNeedInfo(p *core.Profile) NeedInfo {
 	for _, r := range roles { // every role: the plan's whole need, device and system memory
 		base += r.Needs.DeviceMiB + r.Needs.RAMMiB
 	}
-	info := NeedInfo{Source: NeedScript, BaseMiB: int(base)}
-	info.Need.MiB, info.Need.Measured = info.BaseMiB, true
-	return info
+	return NeedInfo{MiB: int(base), Source: NeedScript}
 }
 
 // NeedScript is where a script profile's need comes from.
@@ -1689,7 +1683,7 @@ func (s *Scheduler) noteFamily(profile, family string) {
 // instance serves, else the one its script last planned; "" when not known
 // (never planned) or not a script profile.
 func (s *Scheduler) Family(model string) string {
-	p, _, ok := s.resolve(model)
+	p, _, ok := s.Config().Resolve(model)
 	if !ok || !isScript(p) {
 		return ""
 	}
@@ -1736,17 +1730,6 @@ func scriptProgram(r script.Role) string {
 		return r.Program
 	}
 	return r.Image
-}
-
-// pinErr refuses a load of p on chosen nodes: a script chooses its own (it
-// may read req.options for a node name), a command runs on the scheduler's
-// machine.
-func pinErr(p *core.Profile) *Error {
-	if !isScript(p) {
-		return badScoped("profile %s is a %s profile: it runs on the scheduler's machine, so it cannot be loaded on chosen nodes", p.Name, p.Kind)
-	}
-	return &Error{Status: http.StatusBadRequest, Reason: ReasonScriptRefused,
-		Message: fmt.Sprintf("profile %s is a script profile: its script chooses the nodes, so it cannot be loaded on chosen ones", p.Name)}
 }
 
 // runsOnNoAuto: in runs on a node of no_auto_nodes (onNoAuto for an

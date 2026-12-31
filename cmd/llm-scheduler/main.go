@@ -42,17 +42,14 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logrelay"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/release"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/usage"
@@ -71,7 +68,6 @@ var potluckRelease = agentproto.Release
 const (
 	envTestAgentPort  = "LLM_SCHEDULER_TEST_AGENT_PORT"
 	envTestWorkerPort = "LLM_SCHEDULER_TEST_WORKER_PORT"
-	envTestProbePort  = "LLM_SCHEDULER_TEST_PROBE_PORT"
 )
 
 const (
@@ -115,28 +111,6 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	return serve(bf.value(), logger)
-}
-
-// warnSlidingWindow is the design section 6 startup warning: a kind: llama
-// profile with no needs_mib whose model declares a sliding window gets an
-// estimate that is several times too high.
-func warnSlidingWindow(cfg *config.Config, log *slog.Logger) {
-	for _, p := range cfg.ProfilesWithoutNeedsMiB() {
-		path, err := modelpath.Join(cfg.ModelsDir, p.Model)
-		if err != nil {
-			log.Warn("profile's model path is refused; its load will be refused", "profile", p.Name, "err", err)
-			continue
-		}
-		meta, err := gguf.ReadMeta(path)
-		if err != nil {
-			log.Warn("cannot read GGUF metadata; the memory estimate will fail for this profile", "profile", p.Name, "model", path, "err", err)
-			continue
-		}
-		if meta.SlidingWindow {
-			log.Warn("profile has no needs_mib and its model uses sliding-window attention; the memory estimate is several times too high, so measure the model once and set needs_mib (design 7.2, runbook)",
-				"profile", p.Name, "model", path)
-		}
-	}
 }
 
 // checkFleet logs a clear error when the legacy fleet feed cannot be reached at
@@ -256,8 +230,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		curCfg atomic.Pointer[config.Config]
 		curPl  atomic.Pointer[pool.Pool]
 	)
-	var trained gguf.ContextCache // a write that sets ctx above a model's trained context is refused (config.Options.TrainedCtx)
-	so0 := cfgsvc.Options{Store: cs, Boot: boot, Logger: log, Parse: config.Options{TrainedCtx: trained.TrainedCtx},
+	so0 := cfgsvc.Options{Store: cs, Boot: boot, Logger: log,
 		ProfileRefs: func(id string) []string { return benchmarksUsing(dbStore, id) },
 		Apply: func(c *config.Config) {
 			curCfg.Store(c)
@@ -312,7 +285,6 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	if !cfg.Configured {
 		log.Warn("no configuration yet: no profiles are defined and no node matches a tier, so nothing can be loaded; import one with `llm-scheduler import-config` or the REST API (PUT /api/config/...)", "data_dir", boot.DataDir, "error", svc.LoadError())
 	}
-	warnSlidingWindow(cfg, log)
 	if len(cfg.ExcludeNodes) > 0 {
 		log.Info("exclude_nodes configured: these nodes are never used", "entries", strings.Join(cfg.ExcludeNodes, ", "))
 	}
@@ -404,35 +376,13 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 
 	so := scheduler.Options{
 		View:     view,
-		Prober:   &instance.ExecProber{ServerBin: cfg.Defaults.ServerBin},
 		Launcher: launcher,
 		Logger:   log,
-		Release:  potluckRelease,
 	}
-	// The llama build of the host program: stored with each learned need. A
-	// stored need is trusted only when its build is this one and the one the
-	// served release's release.json names (the workers'); otherwise, or when
-	// either is not known, it only raises the estimate.
-	if b, err := release.HostBuild(bg, cfg.Defaults.ServerBin); err == nil {
-		so.LlamaBuild = b
-	} else {
-		log.Warn("the llama build of the host program is not known; stored memory needs only raise the estimates", "err", err)
-	}
-	// The llama build a release shipped, from its release.json in the
-	// programs folder: the served release's is what the workers run, and a
-	// stored need measured before builds were recorded is kept trusted
-	// across a release bump that kept the build.
-	so.ReleaseBuild = func(rel string) string {
-		b, _ := release.LlamaBuildOf(cfg.ProgramsDir, rel)
-		return b
-	}
-	// When a build is not known yet, the scheduler reads both again in the
-	// background until they are (a slow share at boot).
-	so.HostBuild = func(ctx context.Context) (string, error) { return release.HostBuild(ctx, cfg.Defaults.ServerBin) }
-	// The available memory of this machine (MemAvailable), for the
-	// conversation memory of the models it hosts (count_host_memory).
-	// With it, the scheduler container's own cgroup memory limit and use:
-	// roles on this machine run inside that container (localMemContainer).
+	// The available memory of this machine (MemAvailable), for the script
+	// roles it runs. With it, the scheduler container's own cgroup memory
+	// limit and use: roles on this machine run inside that container
+	// (localMemContainer).
 	ctrRoot, ctrSelf := cgroupPaths()
 	so.LocalMemory = func() (scheduler.LocalMem, error) {
 		mi, err := osx.MemInfoFile{}.MemInfo()
@@ -440,20 +390,19 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		localMemContainer(&m, ctrRoot, ctrSelf)
 		return m, err
 	}
-	// what the host processes of the models it hosts have taken since they
-	// were ready (RssAnon): counted against their maximum
+	// what those roles' processes have taken since they were ready (RssAnon)
 	so.ProcMemory = osx.ProcFS{}.RssAnonMiB
 	if hist.On() {
 		so.History = hist
 	}
-	// Learned memory needs live in the scheduler database, beside the bench
-	// and configuration tables (design 7.2a); without it they last for this
-	// process only.
+	// Each node's last model file and the script measurements live in the
+	// scheduler database, beside the bench and configuration tables; without
+	// it they last for this process only.
 	if dbStore != nil {
 		if ns, err := needstore.Open(dbStore); err != nil {
-			log.Warn("learned memory needs are kept in memory only", "err", err)
+			log.Warn("the nodes' last model files are kept in memory only", "err", err)
 		} else {
-			so.NeedStore = ns
+			so.LastFiles = ns
 		}
 		// what script profiles' launches measured (measure_key rows)
 		if ms, err := measure.Open(dbStore); err != nil {
@@ -464,18 +413,8 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 	if pl != nil {
 		so.Workers, so.LoadGate = pl, pl.LoadGate
-		// llama-fit-params as the start check found it (node_memory_projection)
-		so.FitParamsBin, so.FitParamsBuild, so.FitParamsErr = pl.FitParamsTool()
 		if hist.On() {
 			pl.SetHistory(hist)
-		}
-	} else {
-		// fleet membership serves no program release: llama-fit-params must
-		// be the host program's build
-		so.FitParamsBin = cfg.Defaults.FitParamsBin
-		so.FitParamsBuild, so.FitParamsErr = fitParamsCheckHost(bg, cfg.Defaults.FitParamsBin, so.LlamaBuild)
-		if so.FitParamsErr != "" {
-			log.Warn("llama-fit-params is unavailable; llama loads are refused", "fit_params_bin", cfg.Defaults.FitParamsBin, "reason", so.FitParamsErr)
 		}
 	}
 	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed.

@@ -1,19 +1,15 @@
 package scheduler
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 const (
@@ -21,54 +17,17 @@ const (
 	stopKill     = instance.StopKill
 )
 
-// startInstance holds the placement's nodes and creates the instance in
-// starting (8.3 steps 1 and 4). Its first act is the pre-flight (7.5).
+// startInstance holds the placement's node and creates the instance of a
+// command profile in starting (8.3 steps 1 and 4), then launches its child.
+// A script profile starts in startScript (script.go).
 func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []*waiter, e *entry) {
 	if c.insts[p.Name] != nil {
 		panic(fmt.Sprintf("scheduler: second instance for %s", p.Name))
 	}
-	base := p
-	var autoWhy string
-	if c.autoHost(p) { // hostauto.go: the host is chosen among the placed nodes now
-		ch := c.chooseHost(p, pl, true)
-		if ch.refused != "" {
-			// Safety net: the hostWaits check in the queue should have
-			// caught this. Return the waiters to the queue so they can
-			// be retried when a node changes.
-			c.log.Info("startInstance chose a refused host; returning to queue", "profile", p.Name, "reason", ch.refused)
-			in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
-				created: c.now, waiters: waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
-				gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error])}
-			c.insts[p.Name] = in
-			ws := in.waiters
-			in.waiters = nil
-			c.removeInst(in, false)
-			c.requeue(in, ws)
-			return
-		}
-		// a placed node the fewest-stages rule left out (stages.go) is
-		// not held: its claim for p goes
-		for _, n := range pl.Nodes {
-			if !slices.ContainsFunc(ch.pl.Nodes, func(m core.PlacedNode) bool { return m.ID == n.ID }) {
-				if ns := c.ns(n.ID); ns.claim == p.Name {
-					ns.claim = ""
-					c.changed = true
-				}
-			}
-		}
-		p, pl, autoWhy = ch.prof, ch.pl, c.hostChoiceWhy(ch)
-	}
-	pl.Host = hostOf(p, pl) // hostnode.go: "" unless the profile has host: node
-	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phPreflight, placement: pl,
+	in := &inst{iid: c.next(), prof: p, state: stStarting, phase: phLaunching, placement: pl,
 		created: c.now, waiters: waiters, entryCreated: e.created, entrySeq: e.seq, entryClock: e.clock,
-		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error]), hostAuto: autoWhy}
+		gone: make(chan struct{}), cutBy: new(atomic.Pointer[Error])}
 	in.key = instanceKey(c.now, in.iid)
-	if p != base {
-		in.baseProf = base // the configured (or scoped) profile; in.prof is its hosted copy
-	}
-	if autoWhy != "" {
-		c.log.Info("host chosen", "profile", p.Name, "host", string(pl.Host), "why", autoWhy)
-	}
 	for _, w := range waiters {
 		if w.benchRun != "" {
 			in.benchRun = w.benchRun
@@ -84,8 +43,8 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 			panic(fmt.Sprintf("scheduler: node %s placed for %s but claimed by %s", n.ID, p.Name, ns.claim))
 		case ns.settle != setNone:
 			panic(fmt.Sprintf("scheduler: node %s placed for %s while %s", n.ID, p.Name, ns.settle))
-		case ns.projecting != 0: // projpass.go: a node of a running pass is not free
-			panic(fmt.Sprintf("scheduler: node %s placed for %s while projection pass %d runs there", n.ID, p.Name, ns.projecting))
+		case ns.projecting != 0: // helperpass.go: a node of a running helper job is not free
+			panic(fmt.Sprintf("scheduler: node %s placed for %s while helper job %d runs there", n.ID, p.Name, ns.projecting))
 		case c.quarantined(n.ID):
 			panic(fmt.Sprintf("scheduler: node %s placed for %s while quarantined", n.ID, p.Name))
 		}
@@ -95,7 +54,6 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 	}
 	c.insts[p.Name] = in
 	c.recordBaseFree(in) // reserve.go
-	c.initLoadProgress(in)
 	c.changed = true
 	c.emitState(in, RunningStarting)
 	c.logPlacement(in)
@@ -107,139 +65,17 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 			return
 		}
 	}
-	if msg := c.hostPlacementError(p, pl); msg != "" {
-		c.failLoad(in, msg, nil, false) // hostnode.go: never falls back to the scheduler's machine
-		return
-	}
-	var targets []probeTarget
-	for _, n := range pl.Nodes {
-		if !n.Local {
-			targets = append(targets, probeTarget{id: n.ID, addr: n.Addr})
-		}
-	}
-	if len(targets) == 0 {
-		if c.agents {
-			c.checkGated(in) // launch checks only in fleet membership (it also runs after the workers loaded)
-		}
-		c.launch(in) // the local node is not probed (7.5)
-		return
-	}
-	if c.agents {
-		if !c.agentForcedGate(in) { // forcedfit.go: a forced placement the agents would refuse
-			return
-		}
-		c.launchWorkers(in) // agents.go: the worker launches replace the pre-flight
-		return
-	}
-	c.effects = append(c.effects, effProbe{iid: in.iid, targets: targets})
-}
 
-// preflightDone applies design 7.5 to the probe results.
-func (c *schedCore) preflightDone(iid uint64, results []probeOutcome) {
-	in := c.instByIID(iid)
-	if in == nil || in.state != stStarting || in.phase != phPreflight {
-		return // stopped meanwhile; its nodes are already released
-	}
-	failed := false
-	for _, r := range results {
-		ns := c.ns(r.id)
-		if r.err != nil {
-			var pe *instance.ProbeError
-			kind := "unknown"
-			if errors.As(r.err, &pe) {
-				kind = pe.Kind.String()
-			}
-			c.log.Warn("pre-flight failed", "profile", in.prof.Name, "node", r.id, "kind", kind, "duration", r.took, "err", r.err)
-			c.record(history.TPreflightFailed, history.Warn, in.prof.Name,
-				fmt.Sprintf("Pre-flight of %s failed for %s (%s): %v.", in.prof.Name, c.nodeName(r.id), kind, r.err),
-				[]string{c.nodeName(r.id)}, "", map[string]any{"kind": kind, "addr": r.addr, "duration_s": secs(r.took), "err": r.err.Error()})
-			c.keyLast(in)
-			if pe != nil && pe.Stderr != "" {
-				c.log.Debug("pre-flight raw output", "node", r.id, "stderr", pe.Stderr)
-			}
-			if pe != nil && pe.Kind == instance.ProbeCanceled {
-				failed = true // not a verdict on the node
-				continue
-			}
-			if errors.As(r.err, &pe) && pe.Kind == instance.ProbeMultipleRPCLines {
-				c.log.Error("worker exposes more than one RPC device; pin one with -d on the worker", "node", r.id)
-			}
-			c.quarantine(r.id, setAsideErr(SetAsidePreflight, in.prof.Name, r.err))
-			failed = true
-			continue
-		}
-		c.log.Info("pre-flight ok", "profile", in.prof.Name, "node", r.id,
-			"free_mib", r.result.FreeMiB, "total_mib", r.result.TotalMiB, "duration", r.took)
-		ns.quarLevel = 0
-		ns.quarUntil = c.now // a successful pre-flight resets the quarantine
-		ns.ovFree, ns.ovUntil = r.result.FreeMiB, c.now.Add(overrideTTL)
-		ns.emptyPF, ns.hasPF = r.result.FreeMiB, true
-		ns.fetched = nil
-	}
-	if failed {
-		c.returnInst(in, "pre-flight failed", nil)
-		return
-	}
-	c.fitAndLaunch(in)
-}
-
-// fitAndLaunch is the end of the pre-flight (7.5): the forced fit check and
-// the fit at exact figures, then the child is started.
-func (c *schedCore) fitAndLaunch(in *inst) {
-	req, _, err := c.request(in.prof)
-	if err != nil {
-		c.failLoad(in, err.Error(), nil, false)
-		return
-	}
-	if ff := c.forcedFitCheck(in.prof, in.placement); ff != nil {
-		if ff.mode == config.ForcedFitReject {
-			// Up front, before anything is uploaded. Not a load failure: no
-			// backoff, no quarantine; the nodes are released unsettled.
-			c.log.Warn("forced profile does not fit; rejecting", "profile", in.prof.Name, "need_mib", ff.need,
-				"free_mib", ff.free, "nodes", ff.nodes, "measured", ff.measured)
-			ws := in.waiters
-			in.waiters = nil
-			c.failAll(ws, ff.err(in.prof.Name))
-			c.removeInst(in, false)
-			return
-		}
-		c.log.Warn("forced profile may not fit", "profile", in.prof.Name, "need_mib", ff.need,
-			"free_mib", ff.free, "nodes", ff.nodes, "measured", ff.measured)
-	}
-	pl := in.placement
-	pl.Nodes = slices.Clone(pl.Nodes)
-	c.fitting = in // reserve.go: its own reservation is not counted against it
-	defer func() { c.fitting = nil }()
-	budgets := make([]int, len(pl.Nodes))
-	cands := make([]placer.Candidate, len(pl.Nodes))
-	for i, pn := range pl.Nodes {
-		n, _ := c.node(pn.ID)
-		budgets[i] = c.liveBudget(pn.ID, n)
-		pl.Nodes[i].BudgetMiB = budgets[i]
-		cands[i] = placer.FromNode(n, budgets[i])
-	}
-	c.keepSteadySplit(req, &pl, cands) // stable.go
-	if !placer.FitsNodes(req, cands) {
-		c.returnInst(in, "exact pre-flight figures do not fit", budgets)
-		return
-	}
-	// The gate on the pre-flight's figures (review SB2): the placer alone
-	// holds each node to its budget share, not to the measured per-node
-	// figure, and passes any forced profile.
-	if g := c.reserveGate(in.prof, pl, nil); g != "" {
-		c.returnInst(in, g, budgets)
-		return
-	}
-	in.placement = pl
+	c.checkGated(in)
 	c.launch(in)
 }
 
 // returnInst is design 7.5's "returned": straight to absent, nodes released
 // without settling, waiters back into the profile's entry with its original
 // creation time and accumulated clock.
-func (c *schedCore) returnInst(in *inst, reason string, budgets []int) {
+func (c *schedCore) returnInst(in *inst, reason string) {
 	c.log.Info("instance returned", "profile", in.prof.Name, "reason", reason, "nodes", nodeIDStrings(in.nodeIDs()),
-		"budgets", budgets, "waiters", len(in.waiters))
+		"waiters", len(in.waiters))
 	ws := in.waiters
 	in.waiters = nil
 	c.removeInst(in, false)
@@ -254,54 +90,20 @@ func (c *schedCore) requeue(in *inst, ws []*waiter) {
 	}
 	e := c.entries[in.prof.Name]
 	if e == nil {
-		prof := in.prof
-		if in.baseProf != nil {
-			prof = in.baseProf // hostauto.go: the host is chosen again at the next start
-		}
-		e = &entry{prof: prof, seq: in.entrySeq, created: in.entryCreated, clock: in.entryClock}
+		e = &entry{prof: in.prof, seq: in.entrySeq, created: in.entryCreated, clock: in.entryClock}
 		c.entries[in.prof.Name] = e
 	}
 	e.waiters = append(e.waiters, ws...)
 	c.changed = true
 }
 
-// launch starts the child (after a successful or skipped pre-flight).
+// launch starts the child of a command profile.
 func (c *schedCore) launch(in *inst) {
-	if !c.agents {
-		c.checkGated(in)
-	}
 	p := *in.prof
-	pl := in.placement
-	info, err := c.need(in.prof)
-	if err != nil {
-		c.failLoad(in, err.Error(), nil, false)
-		return
-	}
-	eng := engine.For(p)
-	shares := instance.RemoteShares(engine.SplitFractions(eng, p, pl), pl, func(id core.NodeID) float64 {
-		n, _ := c.node(id)
-		return n.LinkMBs
-	})
-	c.initLoadProgress(in)
-	in.loadTimeout = instance.EffectiveLoadTimeout(p, c.cfg.Defaults.CommandLoadTimeout, info.FileBytes, shares)
-	opts := c.build
-	health := eng.HealthPath(p)
-	slotCtx := eng.SlotCtxReader(p)
-	in.phase = phLaunching
-	in.deviceOrder = c.deviceOrderOf(in.prof, pl) // deviceorder.go; hostSpec reads it
-	pl = c.withDeviceOrder(in.prof, pl)           // the argv agrees with it
-	if pl.Host != "" {
-		// hostnode.go: the host process runs on the node, as a host launch.
-		spec := c.hostSpec(in)
-		c.log.Info("starting host launch", "profile", p.Name, "node", pl.Host, "workers", len(spec.Workers))
-		c.effects = append(c.effects, effStart{iid: in.iid, host: &spec, slotCtx: slotCtx})
-		return
-	}
-	c.effects = append(c.effects, effStart{iid: in.iid, slotCtx: slotCtx, spec: instance.StartSpec{
-		Build:      func(port int) ([]string, error) { return eng.LaunchArgs(p, pl, port, opts) },
-		HealthPath: health,
-		NewLoadLog: eng.NewLoadLog,
-		Env:        append(eng.ChildEnv(p, pl), c.rpcFileLoadEnv(in)...),
+	in.loadTimeout, _ = c.cfg.EffectiveLoadTimeout(&p)
+	c.effects = append(c.effects, effStart{iid: in.iid, spec: instance.StartSpec{
+		Build:      func(port int) ([]string, error) { return instance.ExpandCommand(p.Cmd, port) },
+		HealthPath: p.CheckEndpoint, // "": /health
 		Profile:    p.Name,
 		InstanceID: in.iid,
 	}})
@@ -328,7 +130,7 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 			c.log.Info("host launch refused: the node's agent is reading its devices; planning again", "profile", in.prof.Name,
 				"node", node, "message", err.Error(), "hold", devicesReadHold)
 			c.ns(node).agentHold = c.now.Add(devicesReadHold)
-			c.returnInst(in, "host launch refused: the node is reading its devices", nil)
+			c.returnInst(in, "host launch refused: the node is reading its devices")
 			return
 		}
 		c.failLoad(in, "starting the child: "+err.Error(), nil, true)
@@ -351,8 +153,7 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 	}
 	in.phase = phLoading
 	in.loadDL = c.now.Add(in.loadTimeout)
-	in.lastGrowth = time.Time{}
-	in.loadStart, in.nextSample, in.nextLoadLog = c.now, c.now.Add(sampleEvery), c.now.Add(loadLogEvery)
+	in.nextLoadLog = c.now.Add(loadLogEvery)
 	c.changed = true
 }
 
@@ -369,19 +170,16 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	in.readyAt, in.lastUsed = c.now, c.now
 	in.loadDuration = c.now.Sub(in.created)
 	delete(c.backoffs, in.prof.Name) // reset when the profile next reaches ready
-	c.learnNeed(in)
-	c.selfCheck(in)          // selfcheck.go
+
 	c.scriptMeasureReady(in) // measure.go
 	for _, n := range in.placement.Nodes {
 		ns := c.ns(n.ID)
-		ns.hasPF, ns.hasClaim = false, false      // forgotten when a load on the node succeeds
-		ns.quarLevel = 0                          // the next quarantine starts at the first level (with agents no pre-flight resets it)
+		ns.hasClaim = false                       // forgotten when a load on the node succeeds
+		ns.quarLevel = 0                          // the next quarantine starts at the first level (nothing else resets it)
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)
-	load := in.child.Load()
-	c.log.Info("instance ready", "profile", in.prof.Name, "load_duration", in.loadDuration,
-		"memory_mib", load.TotalMiB(), "devices", load.DeviceCount(), "waiters", len(in.waiters))
+	c.log.Info("instance ready", "profile", in.prof.Name, "load_duration", in.loadDuration, "waiters", len(in.waiters))
 	ws := in.waiters
 	in.waiters = nil
 	for _, w := range ws {
@@ -395,7 +193,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 	c.changed = true
 }
 
-// stopInst moves an instance to stopping. Without a child (pre-flight) it
+// stopInst moves an instance to stopping. Without a child (its helpers start) it
 // goes straight to absent and its nodes are released without settling.
 // Waiters are the caller's business.
 func (c *schedCore) stopInst(in *inst, mode instance.StopMode) {
@@ -416,7 +214,7 @@ func (c *schedCore) stopInst(in *inst, mode instance.StopMode) {
 		}
 		return
 	}
-	if in.phase == phPreflight || in.phase == phWorkers {
+	if in.phase == phWorkers {
 		c.removeInst(in, false)
 		return
 	}
@@ -454,7 +252,9 @@ func (c *schedCore) removeInst(in *inst, settle bool) {
 			e.victims = slices.DeleteFunc(e.victims, func(v string) bool { return v == in.prof.Name })
 		}
 	}
-	c.endPeakCycle(in) // reserve.go
+	if in.script != nil {
+		c.endScriptCycle(in) // measure.go: the cycle's peaks go into the script's measurements
+	}
 	// workers launched or a child ran: something of ours may have held
 	// memory on the nodes even without a settling release (AS2)
 	mayHeld := in.workers || in.childRan
@@ -495,21 +295,11 @@ func (c *schedCore) releaseNode(id core.NodeID, holder string, settle bool) {
 	ns.holder = ""
 	ns.heldChanged = c.now
 	if !settle {
-		// DESIGN: 7.1 ends the pre-flight override "when an instance is
-		// next released from the node", but 7.5 says a returned instance
-		// releases its nodes and "the next pass sees ... the override, so
-		// it does not repeat the same placement". Read literally, the
-		// release by the returned instance would erase the override it
-		// just set (pre-flight measures a: 9000 free, fleet says 15000;
-		// fit fails; release clears the override; the next pass places on
-		// a by 15000 again, forever). Only a release after a child ran
-		// (the settling kind) ends the override.
 		return
 	}
 	n, _ := c.node(id)
 	ns.releasedAt = c.now
 	ns.settle, ns.settleAt = setWaiting, c.now.Add(n.Settle)
-	ns.ovUntil = timeZero // an instance released from the node ends the override
 	ns.failLog = false
 	ns.fetched = nil
 }
@@ -521,9 +311,8 @@ func (c *schedCore) exited(iid uint64, st instance.ExitStatus, workers []WorkerR
 	}
 	in.exit = st.String()
 	if h := in.placement.Host; h != "" && !st.Requested {
-		// A host on a node ended by its memory watchdog or the OOM killer
-		// raises the learned need, as a worker's does.
-		c.raiseNeedOnKill(in, h, hostExitInfo(st))
+		// a script role ended by its node's memory watchdog or the OOM killer
+		c.noteScriptKill(in, h, hostExitInfo(st))
 	}
 	// The host program ends within milliseconds when a worker goes away, so
 	// its exit is often seen before the worker's. When a worker launch ended
@@ -589,10 +378,7 @@ func (c *schedCore) failLoadMode(in *inst, msg string, tail []string, gone bool,
 
 // logPlacement logs the placement chosen for a new instance.
 func (c *schedCore) logPlacement(in *inst) {
-	need, measured := 0, false
-	if info, err := c.needAt(in.prof, len(in.placement.Nodes)); err == nil {
-		need, measured = info.Need.MiB, info.Need.Measured
-	}
+	need, measured := c.need(in.prof).MiB, true
 	budgets := make([]int, len(in.placement.Nodes))
 	for i, n := range in.placement.Nodes {
 		budgets[i] = n.BudgetMiB

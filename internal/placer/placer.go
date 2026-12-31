@@ -20,23 +20,13 @@ type Need struct {
 	MiB      int
 	Measured bool
 	// MarginPermille is the margin on an estimated need, in thousandths
-	// (defaults.estimate_margin; Estimated gives 50, the design's 5%). It is
+	// (defaults.estimate_margin). It is
 	// not used for a measured need.
 	MarginPermille int
 }
 
-// DefaultEstimateMarginPermille is the margin Estimated gives: 5%.
-const DefaultEstimateMarginPermille = 50
-
 // Measured returns a measured need (profile needs_mib).
 func Measured(mib int) Need { return Need{MiB: mib, Measured: true} }
-
-// Estimated returns an estimated need (estimate.NeedMiB).
-func Estimated(mib int) Need { return Need{MiB: mib, MarginPermille: DefaultEstimateMarginPermille} }
-
-// EstimatedMargin returns an estimated need with an explicit margin in
-// thousandths.
-func EstimatedMargin(mib, permille int) Need { return Need{MiB: mib, MarginPermille: max(permille, 0)} }
 
 // WithMargin is the need the fit rules ask for: MiB for a measured need, MiB
 // raised by the margin for an estimated one.

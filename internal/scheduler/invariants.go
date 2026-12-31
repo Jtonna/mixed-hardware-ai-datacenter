@@ -170,17 +170,17 @@ func (c *schedCore) checkInvariants() error {
 			bad("lease %d filed under %d", l.id, id)
 		}
 	}
-	// A node a projection pass runs on is neither held nor claimed, and its
-	// pass is running (projpass.go).
+	// A node a helper job runs on is neither held nor claimed, and its job
+	// is running (helperpass.go).
 	for id, ns := range c.nodes {
 		if ns.projecting == 0 {
 			continue
 		}
 		if ns.holder != "" || ns.claim != "" {
-			bad("node %s runs projection pass %d but is held by %q, claimed by %q", id, ns.projecting, ns.holder, ns.claim)
+			bad("node %s runs helper job %d but is held by %q, claimed by %q", id, ns.projecting, ns.holder, ns.claim)
 		}
-		if ps := c.proj.passes[ns.projecting]; ps == nil || !slices.Contains(ps.nodes, id) {
-			bad("node %s marked for projection pass %d, which is not running there", id, ns.projecting)
+		if ps := c.helpers.passes[ns.projecting]; ps == nil || !slices.Contains(ps.nodes, id) {
+			bad("node %s marked for helper job %d, which is not running there", id, ns.projecting)
 		}
 	}
 	return errors.Join(errs...)

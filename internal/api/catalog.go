@@ -361,7 +361,7 @@ func catalogSig(v any) string {
 			ic := make(map[string]any, len(im))
 			for k, val := range im {
 				switch k {
-				case "load", "load_progress", "load_eta_s", "load_elapsed_s":
+				case "load", "load_elapsed_s":
 				default:
 					ic[k] = val
 				}

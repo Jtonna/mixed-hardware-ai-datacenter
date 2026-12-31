@@ -12,7 +12,7 @@
 
 import { h } from './dom.js';
 import { badge, table } from './ui.js';
-import { mib, gb, ctx, DASH } from './format.js';
+import { mib, gb, DASH } from './format.js';
 
 // figuresLine(row) -> "available A − floor F − headroom H = placeable P;
 // after this load about L left" for a shared-memory row (the server's own
@@ -38,9 +38,7 @@ const basisText = b => BASIS[b] || b || DASH;
 export function reservedPart(nd) {
   if (!nd || !Array.isArray(nd.reserved)) return null;
   const lines = nd.reserved.map(res => h('div.memline', { key: 'res-' + res.profile },
-    h('span', { title: `weights ${mib(res.weights_mib)} + context ${mib(res.context_mib)} at ${res.ctx} tokens + fill reserve ${mib(res.fill_reserve_mib)} (${basisText(res.basis)}; ${res.state})` },
-      'Reserved for ', h('span.mono', res.profile), ': ', mib(res.weights_mib), ' weights + ', mib(res.context_mib), ' context at ', ctx(res.ctx),
-      ' tokens', res.fill_reserve_mib ? [' + ', mib(res.fill_reserve_mib), ' fill reserve'] : null),
+    h('span', { title: `${basisText(res.basis)}; ${res.state}` }, 'Reserved for ', h('span.mono', res.profile)),
     h('span.mono', mib(res.total_mib))));
   const measured = typeof nd.measured_used_mib === 'number';
   const drift = typeof nd.drift_mib === 'number' ? nd.drift_mib : null;
@@ -86,10 +84,8 @@ export function memoryTable(mem, name) {
       columns: [
         { label: 'Node', render: row => h('span', h('span.name.mono', row.node || name(row.id)), row.shared ? h('span.sub', 'shared memory') : null) },
         { label: 'Weights', cls: 'r', render: row => mib(row.weights_mib) },
-        { label: 'Context', cls: 'r', render: row => h('span', mib(row.context_mib),
-          row.host_memory_mib ? h('span.sub', { 'data-hostmem': '' }, 'incl. ' + mib(row.host_memory_mib) + ' conversation memory of the host') : null) },
-        { label: 'Fill reserve', cls: 'r', render: row => mib(row.fill_reserve_mib) },
-        { label: 'Will take', cls: 'r', title: 'weights + context + fill reserve, or the stored peak', render: row => h('span', mib(row.will_take_mib), h('span.sub', basisText(row.basis))) },
+        { label: 'Context', cls: 'r', render: row => mib(row.context_mib) },
+        { label: 'Will take', cls: 'r', render: row => h('span', mib(row.will_take_mib), h('span.sub', basisText(row.basis))) },
         { label: 'Free now', cls: 'r', render: row => h('span', mib(row.free_now_mib), row.free_avg_known ? h('span.sub', 'avg ' + mib(row.free_avg_mib)) : null) },
         { label: 'Reserved there', render: row => (row.reserved_by || []).length
           ? h('span', (row.reserved_by || []).map((by, i) => [i ? ', ' : '', h('span.mono', by.profile), ' ', mib(by.mib), by.state ? h('span.quiet', ' ' + by.state) : null]))

@@ -131,14 +131,6 @@ func (s *Server) testProfiles(ctx context.Context) map[string]any {
 		if p.DisplayName != "" {
 			row["display_name"] = p.DisplayName
 		}
-		if s.sched != nil {
-			if rep, err := s.sched.Plan(ctx, id); err == nil && rep.Ctx > 0 {
-				row["ctx_real"] = rep.Ctx // the trained context when the written one is above it
-				if rep.CtxNote != "" {
-					row["ctx_note"] = rep.CtxNote
-				}
-			}
-		}
 		if t := used[id]; t > 0 {
 			row["last_used"] = t
 		}

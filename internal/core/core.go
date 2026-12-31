@@ -194,9 +194,6 @@ type Profile struct {
 	// setting decides (default: the host's device last, so the output layer
 	// and the logits stay on the host).
 	HostDeviceFirst bool
-	// CtxAsked is the configured ctx when the scheduler planned the profile
-	// at the model's trained context instead (0: as configured).
-	CtxAsked int
 
 	Cmd           string // command: command line containing ${PORT}
 	CheckEndpoint string // command: readiness path

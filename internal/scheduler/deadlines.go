@@ -15,18 +15,6 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 	d := c.cfg.Defaults
 	waiting := len(c.entries) > 0
 
-	// A projected load whose runtime residuals are due to be read (projresidual.go).
-	for _, in := range c.insts {
-		if at := c.residualSettleAt(in); !at.IsZero() {
-			add(at)
-		}
-	}
-
-	// A pre-warm that waits for the node set to settle (prewarm.go).
-	if at := c.prewarmDeadline(); !at.IsZero() {
-		add(at)
-	}
-
 	// Queue clocks (they run only while no instance is starting).
 	if !c.anyStarting() {
 		for _, e := range c.entries {
@@ -84,27 +72,12 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 		}
 	}
 
-	// Forced nodes gone: the fail-fast of design 8.4 is due when the grace ends.
-	for _, e := range c.entries {
-		for _, name := range e.prof.ForceNodes {
-			if since, ok := c.forcedGone[name]; ok {
-				add(since.Add(d.ForcedNodeGrace))
-			}
-		}
-	}
-
 	for _, in := range c.insts {
 		switch in.state {
 		case stStarting:
 			if in.phase == phLoading {
 				add(in.loadDL)
 				add(in.nextLoadLog)
-				if limit := c.cfg.EffectiveLoadStallTimeout(in.prof); limit > 0 && in.measured && !in.lastGrowth.IsZero() {
-					add(in.lastGrowth.Add(limit))
-				}
-				if c.wantsSample(in) && !in.sampling {
-					add(in.nextSample)
-				}
 			}
 		case stReady:
 			if waiting {
@@ -127,9 +100,6 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 			add(ns.quarUntil) // the release is logged then
 		}
 		if waiting {
-			if !ns.ovUntil.IsZero() {
-				add(ns.ovUntil)
-			}
 			add(ns.quarUntil)
 			if !ns.agentHold.IsZero() {
 				add(ns.agentHold) // agents.go: the node may be used again

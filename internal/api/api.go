@@ -796,9 +796,6 @@ func (s *Server) handleRunning(w http.ResponseWriter, r *http.Request) {
 	out := make([]any, 0, len(list))
 	for _, ri := range list {
 		e := map[string]any{"model": ri.Profile, "state": string(ri.State), "name": ri.Profile, "cmd": ri.Cmd}
-		if ri.LoadProgress != nil {
-			e["load_progress"] = *ri.LoadProgress // an addition; the llama-swap fields above are unchanged
-		}
 		if ri.Load != nil {
 			e["load"] = jsonView(ri.Load) // the structured report (design 7.6a)
 		}

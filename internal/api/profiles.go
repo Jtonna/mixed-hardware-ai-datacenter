@@ -125,14 +125,12 @@ func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add
 	}
 	sort.Strings(names)
 	host := map[string]string{}
-	learned := map[string]scheduler.LearnedNeed{}
 	if st, err := s.sched.Status(ctx); err == nil {
 		for _, n := range st.View.Nodes {
 			if n.Hostname != "" {
 				host[string(n.ID)] = n.Hostname
 			}
 		}
-		learned = st.LearnedNeeds
 	}
 	out := make([]map[string]any, 0, len(names))
 	for _, n := range names {
@@ -156,9 +154,6 @@ func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add
 			if rep.NeedMiB > 0 {
 				setNeed(e, rep.NeedMiB, rep.NeedBasis, rep.Measured)
 			}
-			if l, ok := learned[n]; ok && l.PeakMiB > 0 {
-				e["peak_mib"], e["peak_basis"] = l.PeakMiB, l.PeakBasis // the memory reservation rule's stored peak
-			}
 			var nodes []string
 			for _, pn := range rep.Placement {
 				name := host[string(pn.ID)]
@@ -169,26 +164,8 @@ func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add
 			}
 			plan := map[string]any{"action": string(rep.Action), "would_start": rep.Action == scheduler.PlanStart || rep.Action == scheduler.PlanServe,
 				"nodes": nonNil(nodes), "reason": rep.Reason, "instance": rep.Instance}
-			if rep.Warning != "" {
-				plan["warning"] = rep.Warning
-			}
-			if rep.Ctx > 0 {
-				plan["ctx"] = rep.Ctx // the context the plan is for (the trained context when ctx is above it)
-			}
-			if rep.CtxNote != "" {
-				plan["ctx_note"] = rep.CtxNote
-			}
 			if rep.TightFit {
 				plan["tight_fit"] = true // the reason says where and by how much
-			}
-			if rep.MaxNodes > 0 { // the profile's node cap, host and workers counted (scheduler maxnodes.go)
-				plan["max_nodes"], plan["max_nodes_note"] = rep.MaxNodes, rep.MaxNodesNote
-			}
-			if rep.LoadMode != "" {
-				plan["load_mode"] = rep.LoadMode
-			}
-			if len(rep.ReloadFromCache) > 0 {
-				plan["reload_from_cache"] = reloadEntries(rep.ReloadFromCache, host)
 			}
 			if rep.Memory != nil {
 				plan["memory"] = jsonView(rep.Memory)
@@ -202,22 +179,13 @@ func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add
 	return out
 }
 
-// hostEntry adds where the profile's llama-server runs (phase 6): host
-// "server" or "node"; for a node, host_node (its name), host_overhead_mib
-// and, when it cannot host now, host_problem.
+// hostEntry adds where the profile serves from: host "server" or "node";
+// for a node, host_node (its name).
 func hostEntry(e map[string]any, rep scheduler.PlanReport, names map[string]string) {
 	if rep.Host == "" {
 		return
 	}
 	e["host"] = rep.Host
-	if rep.HostMemory != nil {
-		// the host process's own memory where it is hosted (scheduler
-		// hostmem.go): checkpoints and prompt cache, counted or only shown
-		e["host_memory"] = jsonView(*rep.HostMemory)
-	}
-	if rep.HostAuto { // the host is chosen at load time among the placed nodes
-		e["host_auto"], e["host_choice"] = true, rep.HostChoice
-	}
 	if rep.Host != core.HostNode {
 		return
 	}
@@ -225,44 +193,7 @@ func hostEntry(e map[string]any, rep scheduler.PlanReport, names map[string]stri
 	if name == "" {
 		name = string(rep.HostNode)
 	}
-	e["host_node"], e["host_overhead_mib"] = name, rep.HostOverheadMiB
-	if rep.HostOverheadSource != "" { // which figure: the projected Host line + host_extra_mib, or host_extra_mib alone
-		e["host_overhead_source"] = rep.HostOverheadSource
-	}
-	if rep.HostProblem != "" {
-		e["host_problem"] = rep.HostProblem
-	}
-}
-
-// reloadEntries is the reload rule of a plan's nodes with their host names
-// (design, "Reload from cache").
-func reloadEntries(rs []scheduler.NodeReload, host map[string]string) []map[string]any {
-	out := make([]map[string]any, 0, len(rs))
-	for _, r := range rs {
-		name := host[string(r.ID)]
-		if name == "" {
-			name = string(r.ID)
-		}
-		e := map[string]any{"id": string(r.ID), "node": name, "verdict": r.Verdict, "shared_memory": r.Shared,
-			"file_mib": r.FileMiB, "model_mib": r.ModelMiB, "memory_mib": r.MemoryMiB, "margin_mib": r.MarginMiB}
-		if r.CachedPct != nil {
-			e["cached_pct"] = *r.CachedPct
-		}
-		if r.CacheRoomMiB != nil {
-			e["cache_room_mib"], e["cache_occupied"] = *r.CacheRoomMiB, r.CacheOccupied
-			if r.CacheLastFile != "" {
-				e["cache_last_file"] = r.CacheLastFile
-			}
-			if r.CacheNote != "" {
-				e["cache_note"] = r.CacheNote
-			}
-		}
-		if r.CachedNowMiB != nil {
-			e["cached_now_mib"] = *r.CachedNowMiB
-		}
-		out = append(out, e)
-	}
-	return out
+	e["host_node"] = name
 }
 
 func nonNil(s []string) []string {

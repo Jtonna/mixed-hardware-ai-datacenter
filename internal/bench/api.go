@@ -79,11 +79,7 @@ type PlanInfo struct {
 	Action string
 	Reason string
 	Nodes  []string // the nodes the plan would use (ids)
-	// LoadMode and Reload are the plan's load_mode and reload_from_cache
-	// (node ids in Reload[].ID, no names); empty from an older scheduler.
-	LoadMode string
-	Reload   []NodeReload
-	Raw      json.RawMessage
+	Raw    json.RawMessage
 }
 
 // LoadAnswer is the answer of /api/load.
@@ -101,43 +97,29 @@ type UnloadInfo struct {
 
 // LoadInfo is the `load` object of a loading instance.
 type LoadInfo struct {
-	SessionID  string
-	ElapsedS   float64
-	BytesTotal *int64
-	BytesSent  *int64
-	Progress   *float64
-	EtaS       *float64
-	Raw        json.RawMessage
+	SessionID string
+	ElapsedS  float64
+	Raw       json.RawMessage
 }
 
-// InstanceNodeInfo is one placed node of an instance with its measured memory.
+// InstanceNodeInfo is one placed node of an instance.
 type InstanceNodeInfo struct {
-	ID        string
-	Local     bool
-	MemoryMiB float64
+	ID    string
+	Local bool
 }
 
 // InstanceInfo is one instance of /api/status.
 type InstanceInfo struct {
-	Profile        string
-	State          string
-	InFlight       int
-	Waiters        int
-	LogFile        string
-	Cmd            string
-	ModelFile      string
-	DeviceTotalMiB float64
-	Load           *LoadInfo
-	Nodes          []InstanceNodeInfo
-	LoadMode       string // file_read, pushed, local; empty from an older scheduler
-	// Ctx is the context per slot the instance was planned with, CtxServed
-	// the server's own figure (/props; nil until read or when it could not
-	// be) and CtxNote what the scheduler says about it ("runs at 2,048,
-	// profile says 8,192", "context not confirmed: ..."). All zero from an
-	// older scheduler.
-	Ctx       int
-	CtxServed *int
-	CtxNote   string
+	Profile   string
+	State     string
+	InFlight  int
+	Waiters   int
+	LogFile   string
+	Cmd       string
+	ModelFile string
+	Load      *LoadInfo
+	Nodes     []InstanceNodeInfo
+	LoadMode  string // file_read, pushed, local; empty from an older scheduler
 }
 
 // WorkerInfo is a node of the scheduler's view with what it reports about its rpc-server.
@@ -173,7 +155,6 @@ type RecentLoad struct {
 	Reason     string
 	FinishedAt int64
 	LoadS      float64
-	Workers    []string
 }
 
 // StatusInfo is what the runner reads of /api/status.
@@ -353,33 +334,11 @@ func (h *HTTPAPI) Plan(ctx context.Context, model string) (*PlanInfo, error) {
 		Placement []struct {
 			ID string `json:"id"`
 		} `json:"placement"`
-		LoadMode string `json:"load_mode"`
-		Reload   []struct {
-			ID        string   `json:"id"`
-			Verdict   string   `json:"verdict"`
-			Shared    bool     `json:"shared"`
-			FileMiB   int      `json:"file_mib"`
-			ModelMiB  int      `json:"model_mib"`
-			MemoryMiB int      `json:"memory_mib"`
-			MarginMiB int      `json:"margin_mib"`
-			CachedPct *float64 `json:"cached_pct"`
-			CachedNow *int     `json:"cached_now_mib"`
-			CacheRoom *int     `json:"cache_room_mib"`
-			Occupied  bool     `json:"cache_occupied"`
-			LastFile  string   `json:"cache_last_file"`
-			Note      string   `json:"cache_note"`
-		} `json:"reload_from_cache"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("/api/plan: %w", err)
 	}
-	info := &PlanInfo{Action: p.Action, Reason: p.Reason, Raw: raw, LoadMode: p.LoadMode}
-	for _, r := range p.Reload {
-		info.Reload = append(info.Reload, NodeReload{ID: r.ID, Node: r.ID, Verdict: r.Verdict, CachedPct: r.CachedPct, Shared: r.Shared,
-			FileMiB: r.FileMiB, ModelMiB: r.ModelMiB, MemoryMiB: r.MemoryMiB, MarginMiB: r.MarginMiB,
-			CachedNowMiB: r.CachedNow, CacheRoomMiB: r.CacheRoom, CacheOccupied: r.Occupied,
-			CacheLastFile: r.LastFile, CacheNote: r.Note})
-	}
+	info := &PlanInfo{Action: p.Action, Reason: p.Reason, Raw: raw}
 	for _, n := range p.Nodes {
 		switch v := n.(type) {
 		case string:
@@ -443,43 +402,31 @@ func (h *HTTPAPI) Unload(ctx context.Context, model string, force bool) (*Unload
 type statusWire struct {
 	Time      string `json:"time"`
 	Instances []struct {
-		Profile        string  `json:"profile"`
-		State          string  `json:"state"`
-		InFlight       int     `json:"in_flight"`
-		Waiters        int     `json:"waiters"`
-		LogFile        string  `json:"log_file"`
-		Cmd            string  `json:"cmd"`
-		ModelFile      string  `json:"model_file"`
-		DeviceTotalMiB float64 `json:"device_total_mib"`
-		LoadMode       string  `json:"load_mode"`
-		Ctx            int     `json:"ctx"`
-		CtxServed      *int    `json:"ctx_served"`
-		CtxNote        string  `json:"ctx_note"`
-		Load           *struct {
-			SessionID  string   `json:"session_id"`
-			ElapsedS   float64  `json:"elapsed_s"`
-			BytesTotal *int64   `json:"bytes_total"`
-			BytesSent  *int64   `json:"bytes_sent"`
-			Progress   *float64 `json:"progress"`
-			EtaS       *float64 `json:"eta_s"`
+		Profile   string `json:"profile"`
+		State     string `json:"state"`
+		InFlight  int    `json:"in_flight"`
+		Waiters   int    `json:"waiters"`
+		LogFile   string `json:"log_file"`
+		Cmd       string `json:"cmd"`
+		ModelFile string `json:"model_file"`
+		LoadMode  string `json:"load_mode"`
+		Load      *struct {
+			SessionID string  `json:"session_id"`
+			ElapsedS  float64 `json:"elapsed_s"`
 		} `json:"load"`
 		Nodes []struct {
-			ID     string `json:"id"`
-			Local  bool   `json:"local"`
-			Memory []struct {
-				TotalMiB float64 `json:"total_mib"`
-			} `json:"memory"`
+			ID    string `json:"id"`
+			Local bool   `json:"local"`
 		} `json:"nodes"`
 	} `json:"instances"`
 	Queue       []json.RawMessage `json:"queue"`
 	RecentLoads []struct {
-		SessionID  string   `json:"session_id"`
-		Model      string   `json:"model"`
-		Outcome    string   `json:"outcome"`
-		Reason     string   `json:"reason"`
-		FinishedAt int64    `json:"finished_at"`
-		LoadS      float64  `json:"load_s"`
-		Workers    []string `json:"workers"`
+		SessionID  string  `json:"session_id"`
+		Model      string  `json:"model"`
+		Outcome    string  `json:"outcome"`
+		Reason     string  `json:"reason"`
+		FinishedAt int64   `json:"finished_at"`
+		LoadS      float64 `json:"load_s"`
 	} `json:"recent_loads"`
 	View struct {
 		Nodes []struct {
@@ -555,26 +502,22 @@ func ParseStatus(raw []byte) (*StatusInfo, error) {
 		out.Time = t
 	}
 	for i, in := range w.Instances {
-		ii := InstanceInfo{Profile: in.Profile, State: in.State, InFlight: in.InFlight, Waiters: in.Waiters, LogFile: in.LogFile, DeviceTotalMiB: in.DeviceTotalMiB,
-			Cmd: in.Cmd, ModelFile: in.ModelFile, LoadMode: in.LoadMode, Ctx: in.Ctx, CtxServed: in.CtxServed, CtxNote: in.CtxNote}
+		ii := InstanceInfo{Profile: in.Profile, State: in.State, InFlight: in.InFlight, Waiters: in.Waiters, LogFile: in.LogFile,
+			Cmd: in.Cmd, ModelFile: in.ModelFile, LoadMode: in.LoadMode}
 		if in.Load != nil {
-			li := &LoadInfo{SessionID: in.Load.SessionID, ElapsedS: in.Load.ElapsedS, BytesTotal: in.Load.BytesTotal, BytesSent: in.Load.BytesSent, Progress: in.Load.Progress, EtaS: in.Load.EtaS}
+			li := &LoadInfo{SessionID: in.Load.SessionID, ElapsedS: in.Load.ElapsedS}
 			if i < len(envelope.Instances) {
 				li.Raw = envelope.Instances[i].Load
 			}
 			ii.Load = li
 		}
 		for _, n := range in.Nodes {
-			var mem float64
-			for _, m := range n.Memory {
-				mem += m.TotalMiB
-			}
-			ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: n.ID, Local: n.Local, MemoryMiB: mem})
+			ii.Nodes = append(ii.Nodes, InstanceNodeInfo{ID: n.ID, Local: n.Local})
 		}
 		out.Instances = append(out.Instances, ii)
 	}
 	for _, r := range w.RecentLoads {
-		out.RecentLoads = append(out.RecentLoads, RecentLoad{SessionID: r.SessionID, Model: r.Model, Outcome: r.Outcome, Reason: r.Reason, FinishedAt: r.FinishedAt, LoadS: r.LoadS, Workers: r.Workers})
+		out.RecentLoads = append(out.RecentLoads, RecentLoad{SessionID: r.SessionID, Model: r.Model, Outcome: r.Outcome, Reason: r.Reason, FinishedAt: r.FinishedAt, LoadS: r.LoadS})
 	}
 	for _, r := range w.LastRefusals {
 		rf := Refusal{Profile: r.Profile, Status: r.Status, Reason: r.Reason, Message: r.Message, BenchRun: r.BenchRun}
@@ -625,7 +568,8 @@ func (h *HTTPAPI) LoadHistory(ctx context.Context, sessionID string) (*HistoryLo
 	}
 	var d struct {
 		Events []struct {
-			Data struct {
+			Nodes []string `json:"nodes"`
+			Data  struct {
 				LoadS       float64 `json:"load_s"`
 				Bytes       float64 `json:"bytes"`
 				AvgMBs      float64 `json:"avg_mb_s"`
@@ -644,6 +588,15 @@ func (h *HTTPAPI) LoadHistory(ctx context.Context, sessionID string) (*HistoryLo
 		return nil, nil
 	}
 	e := d.Events[0].Data
+	if len(e.NodesDetail) == 0 {
+		// this version writes the nodes' names only (nodes_detail is in the
+		// events of older versions)
+		out := &HistoryLoad{LoadS: e.LoadS}
+		for _, n := range d.Events[0].Nodes {
+			out.Nodes = append(out.Nodes, NodeLoad{Node: n})
+		}
+		return out, nil
+	}
 	out := &HistoryLoad{LoadS: e.LoadS, Bytes: int64(e.Bytes), AvgMBs: e.AvgMBs}
 	for _, n := range e.NodesDetail {
 		nl := NodeLoad{Node: n.Node, MemoryMiB: n.MemoryMiB}

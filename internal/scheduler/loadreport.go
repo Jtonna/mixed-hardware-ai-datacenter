@@ -26,6 +26,7 @@ type LoadReport struct {
 	SessionID string
 	StartedAt int64 // unix ms; the child started
 	ElapsedS  float64
+	Workers   []string // always empty, as LoadOutcome's
 }
 
 // LoadOutcome is one finished load attempt (an entry of recent_loads).
@@ -117,5 +118,5 @@ func (c *schedCore) loadReport(in *inst) *LoadReport {
 	if in.state != stStarting || in.phase != phLoading || !in.loadActive() {
 		return nil
 	}
-	return &LoadReport{SessionID: in.sessionID, StartedAt: in.sessionAt.UnixMilli(), ElapsedS: round(c.now.Sub(in.sessionAt).Seconds(), 1)}
+	return &LoadReport{SessionID: in.sessionID, StartedAt: in.sessionAt.UnixMilli(), ElapsedS: round(c.now.Sub(in.sessionAt).Seconds(), 1), Workers: []string{}}
 }

@@ -129,7 +129,6 @@ func TestAnswer3_StoredBuiltinProfilesCannotBeUsed(t *testing.T) {
 			{"POST", "/v1/chat/completions", `{"model":"` + name + `","messages":[]}`},
 			{"POST", "/api/load", `{"model":"` + name + `"}`},
 			{"POST", "/api/plan", `{"model":"` + name + `"}`},
-			{"POST", "/api/projection", `{"model":"` + name + `"}`},
 			{"POST", "/api/unload", `{"model":"` + name + `"}`},
 			{"POST", "/api/cache/evict", `{"model":"` + name + `"}`},
 			{"GET", "/upstream/" + name + "/health", ""},
@@ -280,26 +279,7 @@ func TestAnswer4_BehaviourFieldsAreRefused(t *testing.T) {
 	}
 }
 
-// Changed answer 5, first half: the standard set has no rows and says why;
-// writing it is refused and writes nothing.
-func TestAnswer5_StandardSetIsGone(t *testing.T) {
-	e, svc, _ := ssEnv(t)
-	was := config.BuiltinForTests(false)
-	t.Cleanup(func() { config.BuiltinForTests(was) })
-	for _, q := range []string{"", "?short=mine"} {
-		st, m := e.cdo("GET", "/api/models/gemma-3-12b-Q4_K_M.gguf/standard-set"+q, "", nil)
-		if st != 200 || len(m["rows"].([]any)) != 0 || len(m["to_write"].([]any)) != 0 || m["short_problem"] != config.BuiltinRemoved {
-			t.Fatalf("GET %s: %d %v", q, st, m)
-		}
-	}
-	rev := svc.Revision()
-	st, m := e.cdo("POST", "/api/models/gemma-3-12b-Q4_K_M.gguf/standard-set", `{"comment":"x"}`, nil)
-	if st != 400 || !strings.Contains(fmt.Sprint(m), config.BuiltinRemoved) || svc.Revision() != rev {
-		t.Fatalf("POST: %d %v", st, m)
-	}
-}
-
-// Changed answer 5, second half: a benchmark of a stored built-in profile
+// Changed answer 5: a benchmark of a stored built-in profile
 // and a recipe, alone or in a group, are refused at the start.
 func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 	e := removedEnv(t)
@@ -308,8 +288,8 @@ func TestAnswer5_BenchmarksOfBuiltinProfilesDoNotStart(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		"/api/bench/benchmarks/on-old/run": "On old uses the " + removedText("old-a"),
-		"/api/bench/benchmarks/recipe/run": "is a recipe, which makes its own profile: " + config.BuiltinRemoved,
-		"/api/bench/groups/g/run":          "is a recipe, which makes its own profile: " + config.BuiltinRemoved,
+		"/api/bench/benchmarks/recipe/run": "is a recipe, which made its own profile from a model file",
+		"/api/bench/groups/g/run":          "is a recipe, which made its own profile from a model file",
 	} {
 		st, m := e.cdo("POST", path+"?dry_run=1", `{}`, nil)
 		if st != 200 || m["startable"] != false || refusalCodes(m)[0] != "profile_gone" || !strings.Contains(fmt.Sprint(m["refusals"]), want) {

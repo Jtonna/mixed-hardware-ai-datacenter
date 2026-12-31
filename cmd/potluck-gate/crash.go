@@ -62,8 +62,8 @@ It asserts:
     integrity check
 
 Output: one line and a JSON file (--out). The line gives the cycles, the
-writes, the kills, the readers' reads by kind (listings{list, models,
-needs}), the bad reads, the bad writes, the listing counts, the panic and
+writes, the kills, the readers' reads by kind (listings{list, models}),
+the bad reads, the bad writes, the listing counts, the panic and
 ERROR lines and the integrity. Exit 0 on PASS, 1 on FAIL, 2 when the test
 could not run.
 
@@ -93,9 +93,9 @@ type crashOpts struct {
 }
 
 // readerPaths: what each kind of reader reads.
-var readerPaths = map[string]string{"list": "/api/profiles", "models": "/v1/models", "needs": "/api/needs", "catalog": "/api/models", "config": "/api/config/profiles"}
+var readerPaths = map[string]string{"list": "/api/profiles", "models": "/v1/models", "catalog": "/api/models", "config": "/api/config/profiles"}
 
-// parseReaders reads "list=3,models=1,needs=1".
+// parseReaders reads "list=3,models=1".
 func parseReaders(s string) (map[string]int, error) {
 	out := map[string]int{}
 	if strings.TrimSpace(s) == "" || s == "none" {
@@ -105,7 +105,7 @@ func parseReaders(s string) (map[string]int, error) {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
 		n, err := strconv.Atoi(v)
 		if _, known := readerPaths[k]; !ok || !known || err != nil || n < 0 {
-			return nil, fmt.Errorf("%q: want kind=count, kinds list, models, needs, catalog, config", part)
+			return nil, fmt.Errorf("%q: want kind=count, kinds list, models, catalog, config", part)
 		}
 		out[k] = n
 	}
@@ -132,7 +132,7 @@ func crashMain(argv []string, stdout, stderr io.Writer) int {
 	fs.IntVar(&o.slots, "slots", 9, "gate profiles written in turn")
 	fs.BoolVar(&o.change, "change", true, "a cycle changes the profile between its create and its delete")
 	fs.StringVar(&o.verify, "verify", "write", "read the stored profiles after every write, or once per cycle (write, cycle)")
-	fs.StringVar(&readers, "readers", "list=3,models=1,needs=1", "concurrent readers by kind: list (/api/profiles), models (/v1/models), needs (/api/needs), catalog (/api/models), config (/api/config/profiles); none for no reader")
+	fs.StringVar(&readers, "readers", "list=3,models=1", "concurrent readers by kind: list (/api/profiles), models (/v1/models), catalog (/api/models), config (/api/config/profiles); none for no reader")
 	fs.Int64Var(&o.seed, "seed", 0, "seed of the kill cycles and moments (default: the time)")
 	fs.DurationVar(&o.window, "kill-window", 400*time.Millisecond, "the kill lands at a random moment this long after the write is sent")
 	fs.DurationVar(&o.ready, "ready", 3*time.Minute, "how long a start may take until /health answers")
@@ -343,7 +343,7 @@ func (c *client) stored(ctx context.Context) (map[string]string, int, error) {
 	return out, *doc.Revision, nil
 }
 
-// listings reads the three listings and the needs and counts them.
+// listings reads the three listings and counts them.
 func (c *client) listings(ctx context.Context) (map[string]int, error) {
 	var prof struct {
 		Profiles []struct {
@@ -364,13 +364,10 @@ func (c *client) listings(ctx context.Context) (map[string]int, error) {
 	var cfg struct {
 		Profiles map[string]json.RawMessage `json:"profiles"`
 	}
-	var needs struct {
-		Needs []json.RawMessage `json:"needs"`
-	}
 	for _, r := range []struct {
 		path string
 		out  any
-	}{{"/api/profiles", &prof}, {"/api/models", &cat}, {"/api/config/profiles", &cfg}, {"/api/needs", &needs}} {
+	}{{"/api/profiles", &prof}, {"/api/models", &cat}, {"/api/config/profiles", &cfg}} {
 		st, _, err := c.call(ctx, http.MethodGet, r.path, nil, r.out)
 		if err != nil {
 			return nil, err
@@ -379,7 +376,7 @@ func (c *client) listings(ctx context.Context) (map[string]int, error) {
 			return nil, fmt.Errorf("GET %s: HTTP %d", r.path, st)
 		}
 	}
-	n := map[string]int{"profiles": len(prof.Profiles), "config_profiles": len(cfg.Profiles), "models": len(cat.Models), "needs": len(needs.Needs)}
+	n := map[string]int{"profiles": len(prof.Profiles), "config_profiles": len(cfg.Profiles), "models": len(cat.Models)}
 	ids := map[string]bool{} // a script profile is in the entry of each file it uses
 	for _, m := range cat.Models {
 		for _, p := range m.Profiles {

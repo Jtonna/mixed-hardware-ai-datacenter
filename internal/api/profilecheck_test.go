@@ -180,9 +180,6 @@ func TestCheckProfile_NoToolNoHelperNothingStored(t *testing.T) {
 			if len(se.gl.specs) != starts || se.instance("figs") != nil {
 				t.Fatal("the check started something")
 			}
-			if st, needs := se.cdo("GET", "/api/needs", "", nil); st != 200 || strings.Contains(engToJSON(needs), "figs") {
-				t.Fatalf("needs: %d %v", st, needs)
-			}
 		})
 	}
 }

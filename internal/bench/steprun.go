@@ -3,9 +3,7 @@ package bench
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -163,29 +161,18 @@ func (x *suiteExec) runBenchmark(b *benchspec.Benchmark, idx int, group string, 
 		x.finish(br)
 	}()
 
-	// The use of a recipe: make its profile from the inputs first. A
-	// placement that cannot be met now is a refusal, a result of its own.
-	if b.Applied != nil {
-		if err := x.makeProfile(ctx, b); err != nil {
-			if errors.Is(err, ErrPlacement) {
-				st.Reason = strings.TrimPrefix(err.Error(), ErrPlacement.Error()+": ")
-				br.fail(OutcomeRefused, st.Reason)
-			} else {
-				br.fail(OutcomeError, err.Error())
-			}
-			return st
-		}
+	// A step this version cannot run, from a definition or a queued run of
+	// an older version, is refused before anything loads.
+	if why := CannotRun(b); why != "" {
+		st.Reason = why
+		br.fail(OutcomeRefused, why)
+		return st
 	}
 
 	// What the scheduler says it would do.
 	plan, err := m.o.API.Plan(ctx, b.Profile)
 	if err != nil {
 		br.fail(OutcomeError, "plan: "+err.Error())
-		return st
-	}
-	if why := sharedShapeRefusal(b, plan); why != "" {
-		st.Plan, st.Reason = plan.Raw, why
-		br.fail(OutcomeRefused, why)
 		return st
 	}
 	st.Plan = plan.Raw
@@ -256,8 +243,6 @@ func (br *benchRun) runPhase(i int, p *benchspec.Phase) {
 		br.phaseRequests(i, p, pr)
 	case benchspec.PhaseConversation:
 		br.phaseConversation(i, p, pr)
-	case benchspec.PhaseContextFill:
-		br.phaseContextFill(i, p, pr)
 	case benchspec.PhaseHold:
 		br.phaseHold(i, p, pr)
 	case benchspec.PhaseConcurrent:

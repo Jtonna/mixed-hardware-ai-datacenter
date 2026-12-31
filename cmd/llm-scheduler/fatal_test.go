@@ -66,7 +66,7 @@ func TestSchedulerLoopPanicTakesTheFatalPath(t *testing.T) {
 	defer supervise.SetHookForTest(h)()
 	began := time.Now()
 	go func() { // any request the loop answers runs a step
-		if resp, err := http.Get("http://" + addr + "/api/needs"); err == nil {
+		if resp, err := http.Get("http://" + addr + "/api/measurements"); err == nil {
 			resp.Body.Close()
 		}
 	}()

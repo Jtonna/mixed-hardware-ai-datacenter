@@ -171,10 +171,10 @@ func TestCrashPassesABuildThatKeepsItsWrites(t *testing.T) {
 	if res.ListingCounts["profiles"] != res.ListingCounts["config_profiles"] || res.ListingCounts["catalog_profiles"] != res.ListingCounts["profiles"] {
 		t.Fatalf("listing counts %v", res.ListingCounts)
 	}
-	if res.Writes < 3*15-4 || res.Listings["list"] == 0 || res.Listings["models"] == 0 || res.Listings["needs"] == 0 {
+	if res.Writes < 3*15-4 || res.Listings["list"] == 0 || res.Listings["models"] == 0 {
 		t.Fatalf("writes %d, readers' reads %v", res.Writes, res.Listings)
 	}
-	if !regexp.MustCompile(`crash: PASS cycles=15 writes=\d+ kills=4 listings\{list=\d+ models=\d+ needs=\d+\} bad_reads=0 bad_writes=0 counts\[.*config_profiles=\d+.*\] panics=0 errors=0 integrity=ok`).MatchString(out) {
+	if !regexp.MustCompile(`crash: PASS cycles=15 writes=\d+ kills=4 listings\{list=\d+ models=\d+\} bad_reads=0 bad_writes=0 counts\[.*config_profiles=\d+.*\] panics=0 errors=0 integrity=ok`).MatchString(out) {
 		t.Fatalf("line %q", out)
 	}
 }
@@ -185,7 +185,6 @@ func TestListingsCountAProfileOnce(t *testing.T) {
 	answers := map[string]string{
 		"/api/profiles":        `{"profiles":[{"id":"alpha"},{"id":"two-files"}]}`,
 		"/api/config/profiles": `{"revision":1,"profiles":{"alpha":{"model":"alpha.gguf"},"two-files":{"kind":"script"}}}`,
-		"/api/needs":           `{"needs":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answers[r.URL.Path]) }))
 	defer srv.Close()
@@ -214,7 +213,6 @@ func TestListingsKnowTheProfilesTheBuildDoesNotRun(t *testing.T) {
 	answers := map[string]string{
 		"/api/config/profiles": `{"revision":1,"profiles":{"runs":{"kind":"script"},"old":{"model":"alpha.gguf"}}}`,
 		"/api/models":          `{"models":[{"key":"alpha.gguf","profiles":[{"id":"runs"}]}]}`,
-		"/api/needs":           `{"needs":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answers[r.URL.Path]) }))
 	defer srv.Close()
@@ -385,7 +383,7 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 	before := hashDir(t, data)
 	work := filepath.Join(t.TempDir(), "work")
 	o := crashOpts{data: data, models: models, programs: programs, work: work, cycles: 12, kills: 3, seed: 5, slots: 9, change: true, verify: "write",
-		readers: map[string]int{"list": 3, "models": 1, "needs": 1},
+		readers: map[string]int{"list": 3, "models": 1},
 		window:  300 * time.Millisecond, ready: time.Minute,
 		// the test release has no host program: the same-build check refuses loads, which this test does not make
 		allow: []*regexp.Regexp{regexp.MustCompile(`same-build rule`)}}

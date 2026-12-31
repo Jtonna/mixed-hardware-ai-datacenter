@@ -83,32 +83,7 @@ type PlanInfo struct {
 	// (node ids in Reload[].ID, no names); empty from an older scheduler.
 	LoadMode string
 	Reload   []NodeReload
-	// Ctx and Parallel are the profile's context and slots (0: the plan does
-	// not say). SharedWith is shape_shared_with: the other profiles with the
-	// same shape (model, ctx, parallel and options), nil when the scheduler
-	// does not say (an older build), empty when none.
-	Ctx        int
-	Parallel   int
-	SharedWith *[]SharedProfile
-	// CtxNote is the plan's ctx_note: the plan is for the model's trained
-	// context, or the running server says another one ("" when none).
-	CtxNote string
-	// Generated is whether the profile itself was generated (made from a
-	// recipe's inputs or by a benchmark); nil when the plan does not say.
-	Generated *bool
-	// Growth is the plan's growth_history: the highest stored growth per token
-	// for the shape and how many readings count (nil: the scheduler does not
-	// say). ReserveKiB is its fill_reserve_kib_per_token (nil: not said).
-	Growth     *GrowthHistory
-	ReserveKiB *int
-	Raw        json.RawMessage
-}
-
-// SharedProfile is a profile of shape_shared_with; Generated is set for a
-// profile made from a recipe's inputs or by a benchmark.
-type SharedProfile struct {
-	ID        string `json:"id"`
-	Generated bool   `json:"generated"`
+	Raw      json.RawMessage
 }
 
 // LoadAnswer is the answer of /api/load.
@@ -373,20 +348,13 @@ func (h *HTTPAPI) Plan(ctx context.Context, model string) (*PlanInfo, error) {
 	}
 	var p struct {
 		Action    string `json:"action"`
-		CtxNote   string `json:"ctx_note"`
 		Reason    string `json:"reason"`
 		Nodes     []any  `json:"nodes"`
 		Placement []struct {
 			ID string `json:"id"`
 		} `json:"placement"`
-		Ctx        int              `json:"ctx"`
-		Parallel   int              `json:"parallel"`
-		SharedWith *[]SharedProfile `json:"shape_shared_with"`
-		Generated  *bool            `json:"generated"`
-		Growth     *GrowthHistory   `json:"growth_history"`
-		ReserveKiB *int             `json:"fill_reserve_kib_per_token"`
-		LoadMode   string           `json:"load_mode"`
-		Reload     []struct {
+		LoadMode string `json:"load_mode"`
+		Reload   []struct {
 			ID        string   `json:"id"`
 			Verdict   string   `json:"verdict"`
 			Shared    bool     `json:"shared"`
@@ -405,7 +373,7 @@ func (h *HTTPAPI) Plan(ctx context.Context, model string) (*PlanInfo, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("/api/plan: %w", err)
 	}
-	info := &PlanInfo{Action: p.Action, Reason: p.Reason, Raw: raw, CtxNote: p.CtxNote, LoadMode: p.LoadMode, Ctx: p.Ctx, Parallel: p.Parallel, SharedWith: p.SharedWith, Generated: p.Generated, Growth: p.Growth, ReserveKiB: p.ReserveKiB}
+	info := &PlanInfo{Action: p.Action, Reason: p.Reason, Raw: raw, LoadMode: p.LoadMode}
 	for _, r := range p.Reload {
 		info.Reload = append(info.Reload, NodeReload{ID: r.ID, Node: r.ID, Verdict: r.Verdict, CachedPct: r.CachedPct, Shared: r.Shared,
 			FileMiB: r.FileMiB, ModelMiB: r.ModelMiB, MemoryMiB: r.MemoryMiB, MarginMiB: r.MarginMiB,
@@ -860,12 +828,3 @@ func (h *HTTPAPI) Chat(ctx context.Context, runID string, req ChatRequest, onPro
 }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-
-// GrowthHistory is a plan's growth_history: the highest stored growth per
-// token (KiB) of the plan's shape, the readings that count and the capped
-// ones left out. Readings 0: the shape has no history.
-type GrowthHistory struct {
-	KiBPerToken   float64 `json:"kib_per_token"`
-	Readings      int     `json:"readings"`
-	CappedSkipped int     `json:"capped_skipped"`
-}

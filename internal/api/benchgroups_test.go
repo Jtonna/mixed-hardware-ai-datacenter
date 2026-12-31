@@ -36,8 +36,7 @@ func benchCfgEnv(t *testing.T) *env {
 }
 
 // Data model step 2 over REST: a recipe, groups inside groups with inputs
-// and a matrix, the expanded preview, the run that makes the profiles, a
-// direct run with inputs, and the history by inputs.
+// and a matrix and the expanded preview; every run of them is refused.
 func TestGroupsOfRecipesOverREST(t *testing.T) {
 	e := benchCfgEnv(t)
 	mustDo := func(method, path, body string, want int) map[string]any {
@@ -77,59 +76,27 @@ func TestGroupsOfRecipesOverREST(t *testing.T) {
 		t.Fatalf("entry 0: %v", e0)
 	}
 
-	run := mustDo("POST", "/api/bench/groups/outer/run", `{"note":"group"}`, 202)
-	id := run["id"].(string)
-	eventually(t, "group run completed", func() bool {
-		_, b, _ := e.do("GET", "/api/bench/runs/"+id, "")
-		return jsonOf(t, b)["state"] == "completed"
-	})
-	got := mustDo("GET", "/api/bench/runs/"+id, "", 200)
-	var profiles []string
-	for _, s := range got["steps"].([]any) {
-		st := s.(map[string]any)
-		if st["outcome"] != "ready" {
-			t.Fatalf("step: %v", st)
+	refused := func(path, body string) {
+		t.Helper()
+		if st, b, _ := e.do("POST", path, body); st != 409 && st != 422 || !strings.Contains(b, "is a recipe, which made its own profile") {
+			t.Fatalf("%s: %d %s", path, st, b)
 		}
-		profiles = append(profiles, st["profile"].(string))
 	}
-	if strings.Join(profiles, " ") != "bench-m1-auto-4k bench-m2-auto-4k bench-m3-auto-4k" {
-		t.Fatalf("profiles: %v", profiles)
-	}
-	p := mustDo("GET", "/api/config/profiles/bench-m2-auto-4k", "", 200)["profile"].(map[string]any)
-	if p["model"] != "m2.gguf" || p["ctx"] != 4096.0 || p["generated"] != true {
-		t.Fatalf("made profile: %v", p)
-	}
+	refused("/api/bench/groups/outer/run", `{"note":"group"}`)
 
-	// Run the recipe directly with inputs.
+	// The recipe directly: its inputs are checked, and it is refused.
 	if st, b, _ := e.do("POST", "/api/bench/benchmarks/lo-recipe/run", `{"only_when_idle":false}`); st != 422 || !strings.Contains(b, "needs the input model") {
 		t.Fatalf("no model: %d %s", st, b)
 	}
 	if st, b, _ := e.do("POST", "/api/bench/benchmarks/lo-recipe/run", `{"inputs":{"model":"m4.gguf","ctx":5}}`); st != 422 || !strings.Contains(b, "inputs.ctx") {
 		t.Fatalf("bad ctx: %d %s", st, b)
 	}
-	d := mustDo("POST", "/api/bench/benchmarks/lo-recipe/run", `{"only_when_idle":false,"inputs":{"model":"m4.gguf","ctx":8192}}`, 202)
-	eventually(t, "direct run completed", func() bool {
-		_, b, _ := e.do("GET", "/api/bench/runs/"+d["id"].(string), "")
-		return jsonOf(t, b)["state"] == "completed"
-	})
-
-	// History by recipe and by inputs.
-	if h := mustDo("GET", "/api/bench/measurements?benchmark=lo-recipe&metric=load_s", "", 200)["measurements"].([]any); len(h) != 4 {
-		t.Fatalf("history: %v", h)
-	}
-	h := mustDo("GET", "/api/bench/measurements?benchmark=lo-recipe&metric=load_s&ctx=8192&placement=auto", "", 200)["measurements"].([]any)
-	if len(h) != 1 || h[0].(map[string]any)["model"] != "m4.gguf" || h[0].(map[string]any)["run_kind"] != "benchmark" {
-		t.Fatalf("history by inputs: %v", h)
-	}
-	v := h[0].(map[string]any)["variant"].(string)
-	if h := mustDo("GET", "/api/bench/measurements?variant="+v, "", 200)["measurements"].([]any); len(h) == 0 {
-		t.Fatal("history by variant")
+	refused("/api/bench/benchmarks/lo-recipe/run", `{"only_when_idle":false,"inputs":{"model":"m4.gguf","ctx":8192}}`)
+	if n := e.runCount(); n != 0 {
+		t.Fatalf("%d runs", n)
 	}
 	if st, _, _ := e.do("GET", "/api/bench/measurements?ctx=x", ""); st != 400 {
 		t.Fatalf("bad ctx: %d", st)
-	}
-	if runs := mustDo("GET", "/api/bench/runs?benchmark=lo-recipe", "", 200)["runs"].([]any); len(runs) != 2 {
-		t.Fatalf("runs of the recipe: %v", runs)
 	}
 }
 

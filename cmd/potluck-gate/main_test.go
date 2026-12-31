@@ -115,7 +115,7 @@ func fakeBin(t *testing.T, name string) string {
 }
 
 // fakeScheduler is the fake: GET /health, the configuration of profiles
-// (GET, POST, PUT, DELETE), the three listings, the needs and /api/status.
+// (GET, POST, PUT, DELETE), the three listings and /api/status.
 func fakeScheduler(mode string, args []string) int {
 	fs := flag.NewFlagSet("fake", flag.ContinueOnError)
 	listen := fs.String("listen", "", "")
@@ -215,7 +215,6 @@ func fakeScheduler(mode string, args []string) int {
 	m.HandleFunc("GET /api/models", func(w http.ResponseWriter, r *http.Request) {
 		ans(w, map[string]any{"models": []any{map[string]any{"key": "alpha.gguf", "profiles": entries()}}})
 	})
-	m.HandleFunc("GET /api/needs", func(w http.ResponseWriter, r *http.Request) { ans(w, map[string]any{"needs": []any{}}) })
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		if os.Getenv("GATE_FAKE_BAD_MODELS") != "" {
 			http.Error(w, "broken", http.StatusInternalServerError)

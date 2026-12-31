@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/figures"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
@@ -91,14 +93,23 @@ func (fc *FiguresCheck) changedSettings(p, engine map[string]any) {
 		return
 	}
 	src := str(p["script"])
+	next := "run twin figures " + fc.Profile + " --apply"
+	if !figures.RecordsInputs(src) {
+		next = "its script is from before figures_for, and twin figures alone neither protects its loads nor ends this warning. " +
+			"First check that every value of its CL table is in engine_settings.llama (the committed script's table holds Potluck's defaults), " +
+			"replace the script with the committed one, then " + next
+	}
 	d, err := cltable.Changed(src, engine)
 	switch {
 	case err != nil:
 		fc.SettingsWhy = fmt.Sprintf("its settings could not be compared with engine_settings.llama: %v", err)
-	case len(d) > 0 && cltable.LaysEngineOver(src):
-		fc.Settings, fc.SettingsWhy = d, "it loads with the values of engine_settings.llama, and its figures do not say which values they were measured with: run twin figures "+fc.Profile+" --apply"
-	case len(d) > 0:
-		fc.Settings, fc.SettingsWhy = d, "its script does not read engine_settings.llama: it stays on the values of its own CL table"
+	case len(d) == 0:
+	case !cltable.LaysEngineOver(src):
+		fc.Settings, fc.SettingsWhy = d, "its script does not read engine_settings.llama: it stays on the values of its own CL table. For the new ones: "+next
+	case slices.ContainsFunc(d, func(x cltable.Diff) bool { return x.Why != cltable.OtherValue }):
+		fc.Settings, fc.SettingsWhy = d, "the library REFUSES every load of it: engine_settings.llama has a value of the wrong type. Correct it there"
+	default:
+		fc.Settings, fc.SettingsWhy = d, "it loads with the values of engine_settings.llama, and its figures do not say which values they were measured with: "+next
 	}
 }
 

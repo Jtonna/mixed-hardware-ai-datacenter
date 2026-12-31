@@ -320,6 +320,10 @@ type Diff struct {
 // table (the library's cluster_settings), so it runs on the values there.
 func LaysEngineOver(src string) bool { return strings.Contains(src, "cluster_settings(") }
 
+// OtherValue is the Why of a Changed value of the table's type; any other Why
+// says that the type is wrong, and cluster_settings refuses that load.
+const OtherValue = "not the value of the profile's CL table"
+
 // Changed are the values of engine_settings.llama (engine) that are not
 // those of src's own CL table, in the table's order.
 func Changed(src string, engine map[string]any) ([]Diff, error) {
@@ -336,7 +340,7 @@ func Changed(src string, engine map[string]any) ([]Diff, error) {
 		if v, err := settingValue(e.Key, e.Value, engine); err != nil {
 			out = append(out, Diff{e.Key, ev, e.Value, err.Error()})
 		} else if v != e.Value {
-			out = append(out, Diff{e.Key, v, e.Value, "not the value of the profile's CL table"})
+			out = append(out, Diff{e.Key, v, e.Value, OtherValue})
 		}
 	}
 	return out, nil

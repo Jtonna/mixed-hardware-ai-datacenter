@@ -89,8 +89,34 @@ code does not change. What to do:
 
 | The warning says | Do |
 |---|---|
-| it loads with the values of `engine_settings.llama` | `twin figures P --apply`, which also writes `figures_for`: from then on a load refuses when a setting in the figures changed |
-| its script does not read `engine_settings.llama` | put the wanted value in the script's `CL` table, or replace the script with the committed one; then `twin figures P --apply` |
+| it loads with the values of `engine_settings.llama` | `twin figures P --apply`. It also writes `figures_for`: from then on a load refuses when a setting in the figures changed |
+| its script is from before `figures_for` | replace the script first (below), then `twin figures P --apply`. Without the new script the run measures, but writes no `figures_for`: later loads stay unchecked and the warning stays |
+| its script does not read `engine_settings.llama` | replace the script (below), or put the wanted value in its `CL` table; then `twin figures P --apply` |
+| the library refuses every load | correct the value's type in `engine_settings.llama` |
+
+A key **taken out** of `engine_settings.llama` is not listed: the profile falls
+back to its own `CL` table, and the tool cannot know the old value. Run `twin
+figures P --apply` for the profiles that used it.
+
+**Replacing a profile's script with the committed one.** The committed `CL`
+table holds Potluck's defaults, so a tuned value that stands only in the old
+table is lost without a word. Compare the two first:
+
+```sh
+curl -s $H/api/config/export > cfg.json
+jq -r '.profiles["P"].script' cfg.json | sed -n '/^CL = {/,/^}/p'   # the old table
+jq '.engine_settings.llama' cfg.json                               # must have every key of it
+```
+
+1. For a key that is missing in the second, put the old value in
+   `engine_settings.llama` (it then counts for every profile that reads it) or
+   in the new script's `CL` table (for P alone).
+2. Where both have the key, the value of `engine_settings.llama` counts from
+   now on.
+3. Put the text of the committed script in the profile's `script`
+   (`single.star`, `split.star` or `group-split.star`, the one it has), and use
+   Check in the script editor before saving. The build P pins must carry the
+   library of the same version; `twin figures` refuses another.
 
 `margin_measured_mib` and `worker_model_dir` can be both a cluster setting and
 a key of `engine_settings.llama`. The scheduler uses its own copy. A profile

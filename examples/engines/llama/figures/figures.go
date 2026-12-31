@@ -306,6 +306,11 @@ func IsRun(name string, p map[string]any) bool {
 // as a file of the probe (probe_needs).
 var OwnMachineSettings = []string{"local_device", "models_dir"}
 
+// RecordsInputs: the profile script src knows the option figures_for, so a run
+// writes it and later loads are checked against it. A run never replaces the
+// script: one from before the option gets its figures without it.
+func RecordsInputs(src string) bool { return strings.Contains(src, `"figures_for"`) }
+
 // script is figures.star with the settings the profile p runs on: its own
 // CL table, with engine_settings.llama laid over it when its script does
 // that, and the settings in force for the keys it does not have. figures.star
@@ -337,7 +342,7 @@ func script(p map[string]any, c *Config) (string, error) {
 		for _, x := range d {
 			s = append(s, fmt.Sprintf("%s is %v there and %v in the table", x.Key, x.Settings, x.Twin))
 		}
-		return "", fmt.Errorf("the profile's script runs on its own CL table and does not read engine_settings.llama, and the two differ (%s), so a run would measure with values the profile does not load with: put the value you want in the profile's CL table too, or give the profile the script this tool carries", strings.Join(s, "; "))
+		return "", fmt.Errorf("the profile's script runs on its own CL table and does not read engine_settings.llama, and the two differ (%s), so a run would measure with values the profile does not load with: put the value you want in the profile's CL table too, or replace the script with the committed one, after checking that every value of the old CL table is in engine_settings.llama (the committed table holds Potluck's defaults)", strings.Join(s, "; "))
 	}
 	return out, nil
 }
@@ -429,7 +434,7 @@ func Run(ctx context.Context, api API, in In) (*Out, error) {
 	if err != nil {
 		return nil, r.finish(ctx, p, nil, nil, err)
 	}
-	record := strings.Contains(str(p["script"]), `"figures_for"`)
+	record := RecordsInputs(str(p["script"]))
 	now, err := res.Options(opts, in.Digests, record)
 	if err != nil {
 		return nil, r.finish(ctx, p, nil, nil, err)

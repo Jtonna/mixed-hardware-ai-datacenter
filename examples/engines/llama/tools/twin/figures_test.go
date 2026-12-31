@@ -63,6 +63,18 @@ func TestPlanFiguresListsChangedSettings(t *testing.T) {
 	check("changed", true, "1 profile(s) without figures_for", "alpha: it loads with the values of engine_settings.llama", "run twin figures alpha --apply",
 		"ctx_checkpoints: 32 in the profile's CL table, 7 in engine_settings.llama", "host_no_mmap: false in the profile's CL table, true in", "0 to measure again")
 	script := str(p["script"])
+	// a script from before figures_for: twin figures alone does not help
+	p["script"] = strings.ReplaceAll(script, `"figures_for"`, `"figures_of"`)
+	check("an old script", true, "alpha: it loads with", "its script is from before figures_for", "every value of its CL table is in engine_settings.llama",
+		"replace the script with the committed one, then run twin figures alpha --apply")
+	p["script"] = script
+	if _, _, errs := tool(t, "plan", "--figures", "--api", url); strings.Contains(errs, "replace the script") {
+		t.Errorf("a script that knows figures_for is to be replaced:\n%s", errs)
+	}
+	llama["ctx_checkpoints"] = "32"
+	check("a value of the wrong type", true, "alpha: the library REFUSES every load of it",
+		`ctx_checkpoints: 32 in the profile's CL table, "32" in engine_settings.llama (setting ctx_checkpoints is 32, not a whole number)`)
+	llama["ctx_checkpoints"] = 7
 	p["script"] = strings.Replace(script, "cl = cluster_settings(CL)", "cl = CL", 1)
 	check("a script that does not read them", true, "alpha: its script does not read engine_settings.llama", "ctx_checkpoints: 32 in")
 	p["script"] = "def plan(req, fleet):\n    fail(\"no\")\n"

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
 // Exit codes.
@@ -432,14 +434,20 @@ func settingsWarning(w io.Writer, res *FiguresOut) {
 		return
 	}
 	bar := strings.Repeat("!", 72)
-	fmt.Fprintf(w, "%s\nWARNING: engine_settings.llama is not what %d profile(s) without figures_for have in\ntheir CL table. No load refuses this. Check each one:\n", bar, n)
+	fmt.Fprintf(w, "%s\nWARNING: engine_settings.llama is not what %d profile(s) without figures_for have in\ntheir CL table. No load refuses this, unless it says so below. Check each one:\n", bar, n)
 	for _, p := range res.Profiles {
 		if p.SettingsWhy == "" {
 			continue
 		}
 		fmt.Fprintf(w, "  %s: %s\n", p.Profile, p.SettingsWhy)
 		for _, d := range p.Settings {
-			fmt.Fprintf(w, "    %s: %v in the profile's CL table, %v in engine_settings.llama\n", d.Key, d.Twin, d.Settings)
+			twin, _ := json.Marshal(d.Twin) // as JSON: 8 and "8" differ
+			now, _ := json.Marshal(d.Settings)
+			why := ""
+			if d.Why != cltable.OtherValue {
+				why = " (" + d.Why + ")"
+			}
+			fmt.Fprintf(w, "    %s: %s in the profile's CL table, %s in engine_settings.llama%s\n", d.Key, twin, now, why)
 		}
 	}
 	fmt.Fprintf(w, "%s\n", bar)

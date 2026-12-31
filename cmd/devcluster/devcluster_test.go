@@ -82,7 +82,6 @@ func TestScriptedNightly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.SetModelFile(modelFileOf)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.Start(ctx)

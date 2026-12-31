@@ -52,9 +52,16 @@ func UnsupportedText(id string, kind core.Kind) string {
 	return fmt.Sprintf("profile %q: kind: unknown kind %q; this version runs kind script and command.", id, kind)
 }
 
+// KeptProfile is a stored profile this version does not run: what lists show
+// of it. The profile itself stays in the document.
+type KeptProfile struct {
+	core.Profile
+	Model string // the model file it names (ProfileSpec.KeptModel)
+}
+
 // ResolveUnsupported finds a stored profile this version does not run by
 // name or alias.
-func (c *Config) ResolveUnsupported(name string) (*core.Profile, bool) {
+func (c *Config) ResolveUnsupported(name string) (*KeptProfile, bool) {
 	if p := c.Unsupported[name]; p != nil {
 		return p, true
 	}
@@ -96,8 +103,7 @@ func (c *Config) addProfiles(specs map[string]*ProfileSpec, o Options) (raws map
 			c.Profiles[name] = rp.toCore(name)
 			continue
 		}
-		p := rp.toCore(name)
-		c.Unsupported[name] = p
+		c.Unsupported[name] = &KeptProfile{Profile: *rp.toCore(name), Model: rp.KeptModel()}
 		if o.KeepUnsupported == nil || !o.KeepUnsupported(name, rp) {
 			refused = append(refused, fmt.Errorf("%s", UnsupportedText(name, core.Kind(rp.Kind))))
 		}

@@ -61,7 +61,8 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
 func unsupportedEntries(cfg *config.Config) []map[string]any {
 	out := make([]map[string]any, 0, len(cfg.Unsupported))
 	for n, p := range cfg.Unsupported {
-		e := storedEntry(cfg, n, p)
+		e := storedEntry(cfg, n, &p.Profile)
+		e["model"] = p.Model
 		e["plan"] = map[string]any{"action": string(scheduler.PlanReject), "would_start": false, "nodes": []string{},
 			"reason": config.UnsupportedText(n, p.Kind), "instance": ""}
 		out = append(out, e)
@@ -72,13 +73,10 @@ func unsupportedEntries(cfg *config.Config) []map[string]any {
 // storedEntry is what an entry of GET /api/profiles says of the profile as
 // it is written.
 func storedEntry(cfg *config.Config, n string, p *core.Profile) map[string]any {
-	e := map[string]any{"id": n, "kind": string(p.Kind), "model": p.Model, "ctx": p.Ctx, "parallel": p.Parallel,
-		"aliases": nonNil(p.Aliases), "force_nodes": nonNil(p.ForceNodes), "tensor_split": p.TensorSplit,
+	e := map[string]any{"id": n, "kind": string(p.Kind), "model": "",
+		"aliases":   nonNil(p.Aliases),
 		"generated": IsGeneratedProfile(n, p.Generated),
 		"ttl_s":     int64(cfg.EffectiveTTL(p) / time.Second)} // unload when idle; 0: never
-	if p.TensorSplit == nil {
-		e["tensor_split"] = []int{}
-	}
 	if p.NeedsMiB > 0 {
 		e["needs_mib_configured"] = p.NeedsMiB
 	}
@@ -142,11 +140,9 @@ func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add
 			continue // deleted since the snapshot
 		}
 		e := storedEntry(cfg, n, p)
-		// It forces a node exclude_nodes names: kept, refused until lifted.
-		if b, ok := cfg.BlockedByExclusion(n); ok {
-			e["blocked_by_exclusion"] = b.Entry
-		} else if err == nil && rep.ExcludedBy != "" {
-			e["blocked_by_exclusion"] = rep.ExcludedBy // matched at run time (a hostname glob against an id)
+		// It needs a node exclude_nodes names: kept, refused until lifted.
+		if err == nil && rep.ExcludedBy != "" {
+			e["blocked_by_exclusion"] = rep.ExcludedBy
 		}
 		if err != nil {
 			e["plan"] = map[string]any{"action": "unknown", "reason": err.Error()}

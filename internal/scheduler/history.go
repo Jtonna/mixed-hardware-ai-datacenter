@@ -36,11 +36,8 @@ func (c *schedCore) takeHistory() []history.Event {
 func (c *schedCore) record(typ, sev, profile, summary string, nodes []string, session string, data map[string]any) {
 	e := history.Event{Ts: c.now.UnixMilli(), Type: typ, Severity: sev, Profile: profile, Nodes: nodes,
 		SessionID: session, InstanceKey: c.instanceKeyOfSession(session), Summary: summary, Data: data}
-	if p := c.cfg.Profiles[profile]; p != nil {
-		e.ModelFile = p.Model
-		if isScript(p) {
-			e.ModelFile = c.planFile(profile)
-		}
+	if p := c.cfg.Profiles[profile]; isScript(p) {
+		e.ModelFile = c.planFile(profile)
 	}
 	if e.Nodes == nil {
 		e.Nodes = []string{}

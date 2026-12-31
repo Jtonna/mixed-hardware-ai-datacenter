@@ -54,7 +54,7 @@ func TestNoAutoNodesInTheDocument(t *testing.T) {
 	if !strings.Contains(string(b), `"no_auto_nodes":["laptop-*"]`) {
 		t.Fatalf("document JSON %s", b)
 	}
-	doc, err := ParseDocument(b)
+	doc, _, err := ParseDocument(b)
 	if err != nil {
 		t.Fatal(err)
 	}

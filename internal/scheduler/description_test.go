@@ -16,9 +16,9 @@ func TestDescriptionChangeIsNotStale(t *testing.T) {
 		t.Fatal("stale after a description change")
 	}
 	q := p
-	q.Ctx++
+	q.NeedsMiB++
 	h.cfg.Profiles["m"] = &q
 	if !h.c.staleProfile(in) {
-		t.Fatal("not stale after a context change")
+		t.Fatal("not stale after a change of its need")
 	}
 }

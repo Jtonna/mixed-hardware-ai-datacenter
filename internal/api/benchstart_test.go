@@ -253,7 +253,6 @@ func TestRunRefusedOnTheSchedulersMachine(t *testing.T) {
 func TestRunRefusedOnAnExcludedZone(t *testing.T) {
 	e, _ := startEnv(t)
 	e.setConf(func(c *config.Config) {
-		c.Profiles["gamma"].ForceNodes = []string{"host-1"}
 		c.ExcludeNodes = []string{"host-1"}
 	})
 	st, m := e.jdo("POST", "/api/bench/groups/g/run?dry_run=1", `{}`, nil)

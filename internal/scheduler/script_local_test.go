@@ -155,7 +155,6 @@ func TestLocalRole_TwoInstancesShareTheMachineBesideLlama(t *testing.T) {
 // its need.
 func TestLocalRole_NeverFitsTheMachine(t *testing.T) {
 	h := localHarness(t, 15400)
-	h.cfg.Defaults.CountHostMemory = true
 	h.scripted("big", serverShaped("a", 40000))
 	if r := h.scriptReport("big"); r.Action != PlanReject || !strings.Contains(r.Reason, "can never fit the scheduler's own machine") ||
 		!strings.Contains(r.Reason, "the role needs 40,000 MiB (ram_mib)") {

@@ -11,7 +11,7 @@ import (
 // whole number an int64, and survives the JSON round trip of a stored
 // revision, the tolerant parse of a stored document and a YAML import.
 func TestEngineSettingsRoundTrip(t *testing.T) {
-	doc, err := ParseDocument([]byte(`{"engine_settings": {"llama": {"cache_ram_mib": 2048, "host_no_mmap": true, "local_device": "Vulkan0", "fill_reserve": 0.25}, "images": {}}}`))
+	doc, _, err := ParseDocument([]byte(`{"engine_settings": {"llama": {"cache_ram_mib": 2048, "host_no_mmap": true, "local_device": "Vulkan0", "fill_reserve": 0.25}, "images": {}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	}
 
 	// a document stored before the section existed has none
-	old, err := ParseDocument([]byte(`{"settings": {}}`))
+	old, _, err := ParseDocument([]byte(`{"settings": {}}`))
 	if err != nil || old.EngineSettings == nil || len(old.EngineSettings) != 0 {
 		t.Fatalf("old document: %#v %v", old.EngineSettings, err)
 	}
@@ -86,7 +86,7 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 	if want := `{"settings":{},"tiers":[],"profiles":{},"exclude_nodes":[],"no_auto_nodes":[],"node_overrides":{},"recovery":{},"fleet":{}}`; string(empty) != want {
 		t.Fatalf("empty document\n got %s\nwant %s", empty, want)
 	}
-	doc, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "ps5-*"}, "priority": 1, "link_mb_s": 11}],
+	doc, _, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "ps5-*"}, "priority": 1, "link_mb_s": 11}],
 		"profiles": {"m": {"model": "m.gguf", "ctx": 4096}}, "exclude_nodes": ["x"], "fleet": {}, "engine_settings": {}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 // values. Any key is allowed (the core never interprets one).
 func TestEngineSettingsValidation(t *testing.T) {
 	build := func(js string) error {
-		doc, err := ParseDocument([]byte(js))
+		doc, _, err := ParseDocument([]byte(js))
 		if err != nil {
 			return err
 		}

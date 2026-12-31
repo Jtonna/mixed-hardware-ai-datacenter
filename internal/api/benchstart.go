@@ -92,8 +92,6 @@ type startMachine struct {
 type startLoad struct {
 	Profile     string         `json:"profile"`
 	ProfileName string         `json:"profile_name"`
-	Model       string         `json:"model,omitempty"`
-	ModelName   string         `json:"model_name,omitempty"`
 	Steps       int            `json:"steps"`
 	Machines    []startMachine `json:"machines"`
 	NeedMiB     int            `json:"need_mib,omitempty"`
@@ -436,10 +434,6 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 			continue
 		}
 		l := &startLoad{Profile: b.Profile, ProfileName: shownOr(prof, b.Profile), Steps: 1, Machines: []startMachine{}}
-		if prof != nil {
-			l.Model = prof.Model
-			l.ModelName = s.modelName(prof.Model)
-		}
 		var rep scheduler.PlanReport
 		var err error
 		if prof == nil {

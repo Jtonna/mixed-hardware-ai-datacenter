@@ -17,16 +17,16 @@ func TestEmptyDocumentBuildsDefaults(t *testing.T) {
 	}
 }
 
-// Every key of the old YAML must have a schema field, so nothing is lost.
+// Every key of the YAML must have a schema field, so nothing is lost.
 func TestSchemaCoversEveryYAMLKey(t *testing.T) {
 	have := map[string]bool{}
 	for _, f := range Schema() {
 		have[f.Scope+"."+f.Key] = true
 	}
 	for _, k := range []string{"ttl", "min_hold", "max_hold", "drain_after", "queue_timeout", "stall_timeout", "command_load_timeout",
-		"load_stall_timeout", "shutdown_grace", "max_pool", "device_overhead_mib", "min_share_mib", "cache_ram_mib", "server_bin",
-		"local_device", "forced_node_grace", "forced_fit_check", "worker_probe_interval", "worker_silence", "worker_probe_during_inference",
-		"split_skew_margin", "estimate_margin", "load_memory_floor_mib", "local_probe_cmd", "child_log_keep", "history_max_file_mib",
+		"shutdown_grace", "max_pool", "min_share_mib", "server_bin",
+		"forced_node_grace", "worker_probe_interval", "worker_silence", "worker_probe_during_inference",
+		"load_memory_floor_mib", "local_probe_cmd", "child_log_keep", "history_max_file_mib",
 		"history_keep_files", "history_memory_events", "ws_max_clients", "bench_enabled", "bench_regress_load_pct", "bench_regress_decode_pct",
 		"bench_max_run_minutes", "bench_retention_days", "local_node", "logs_enabled", "logs_retention_days", "logs_max_disk_gib", "logs_push_url", "logs_client_intake"} {
 		if !have["settings."+k] {
@@ -43,8 +43,7 @@ func TestSchemaCoversEveryYAMLKey(t *testing.T) {
 			t.Errorf("fleet key %s missing", k)
 		}
 	}
-	for _, k := range []string{"kind", "engine", "model", "ctx", "parallel", "kv_quant", "flash_attn", "needs_mib", "allow_tiers", "force_nodes", "tensor_split",
-		"extra_args", "cmd", "check_endpoint", "aliases", "generated", "ttl", "load_timeout", "stall_timeout", "load_stall_timeout"} {
+	for _, k := range []string{"kind", "engine", "needs_mib", "cmd", "check_endpoint", "aliases", "generated", "ttl", "load_timeout", "stall_timeout", "script", "options", "engines"} {
 		if !have["profile."+k] {
 			t.Errorf("profile key %s missing", k)
 		}
@@ -65,7 +64,7 @@ func TestYAMLImportRoundTripsThroughTheDocument(t *testing.T) {
 	yml := `
 listen: ":9999"
 fleet: {url: "http://f:8090", local_node: host-1, stale_after: 90s}
-defaults: {ttl: 600s, forced_fit_check: reject, worker_probe_interval: 10s}
+defaults: {ttl: 600s, worker_probe_interval: 10s}
 history_keep_files: 7
 ws_max_clients: 5
 tiers:
@@ -89,7 +88,7 @@ profiles:
 		t.Fatal("a default was written as an explicit setting")
 	}
 	b, _ := json.Marshal(imp.Doc)
-	doc, err := ParseDocument(b)
+	doc, _, err := ParseDocument(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +96,7 @@ profiles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Defaults.TTL != 600*time.Second || c.Defaults.ForcedFitCheck != "reject" || c.Fleet.StaleAfter != 90*time.Second ||
+	if c.Defaults.TTL != 600*time.Second || c.Fleet.StaleAfter != 90*time.Second ||
 		c.Recovery.Actions[1] != "reboot" || c.HistoryKeepFiles != 7 || len(c.Tiers) != 2 || c.NodeOverrides["a"].RPC == "" {
 		t.Fatalf("%+v", c)
 	}

@@ -855,30 +855,6 @@ func (m *Manager) finishUnstarted(r *Run, state, why string) {
 	m.record(history.TBenchRunFinished, history.Info, "", fmt.Sprintf("Benchmark run %s was %s before it started: %s.", r.ID, state, why), data)
 }
 
-// SetModelFile tells the manager how to name the model file of a profile before
-// its instance exists (the progress and the step show it from the start). The
-// API layer sets it from the configuration.
-func (m *Manager) SetModelFile(f func(profile string) string) {
-	func() {
-		m.mu.Lock()
-		defer supervise.Unlocked("bench", m.mu.Unlock)
-		m.modelOf = f
-	}()
-}
-
-func (m *Manager) modelFileOf(profile string) string {
-	var f func(profile string) string
-	func() {
-		m.mu.Lock()
-		defer supervise.Unlocked("bench", m.mu.Unlock)
-		f = m.modelOf
-	}()
-	if f == nil {
-		return ""
-	}
-	return f(profile)
-}
-
 // Aggregates is GET /api/bench/aggregates: the stored runs, aggregated.
 func (m *Manager) Aggregates(f AggFilter) (*AggregatesDoc, error) {
 	return m.o.Store.Aggregate(f, m.o.Thresholds, m.o.Now())

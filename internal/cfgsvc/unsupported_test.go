@@ -119,7 +119,7 @@ func TestUnsupportedProfilesAreKeptAsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := config.ParseDocument(b)
+	doc, _, err := config.ParseDocument(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestStoredTextOfAnUnsupportedProfileIsKeptByteForByte(t *testing.T) {
 	loose["profiles"].(map[string]any)["a"].(map[string]any)["ttl"] = "10m0s"
 	loose["exclude_nodes"] = []string{"n9"}
 	b, _ = json.MarshalIndent(loose, "", "  ")
-	back, err := config.ParseDocument(b)
+	back, _, err := config.ParseDocument(b)
 	if err != nil {
 		t.Fatal(err)
 	}

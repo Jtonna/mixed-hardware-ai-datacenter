@@ -581,7 +581,7 @@ func (s *Server) cfgImport(w http.ResponseWriter, r *http.Request) {
 		delete(obj, k)
 	}
 	b, _ := json.Marshal(obj)
-	doc, err := config.ParseDocument(b)
+	doc, notes, err := config.ParseDocument(b)
 	if err != nil {
 		apiErr(w, http.StatusBadRequest, "%v", err)
 		return
@@ -595,6 +595,7 @@ func (s *Server) cfgImport(w http.ResponseWriter, r *http.Request) {
 		s.cfgErr(w, err)
 		return
 	}
+	res.Warnings = append(res.Warnings, notes...)
 	s.respondWrite(w, http.StatusOK, res, nil)
 }
 

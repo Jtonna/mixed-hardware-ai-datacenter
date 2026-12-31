@@ -114,21 +114,22 @@ func catalogFixture() CatalogInput {
 	  {"id": "aa:03", "hostname": "ps5-c", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
 	  {"id": "aa:04", "hostname": "desk", "eligible": false, "excluded": true, "plan_budget_mib": 8000}]}
 	}`), &status)
-	prof := func(id, model string, ctx int, need float64, generated bool, force []string, start bool) map[string]any {
-		return map[string]any{"id": id, "kind": "llama", "model": model, "ctx": ctx, "parallel": 1, "aliases": []string{}, "force_nodes": force,
-			"tensor_split": []int{}, "generated": generated, "needs_mib": need, "needs_basis": "estimated", "needs_measured": false,
+	prof := func(id string, need float64, generated, start bool) map[string]any {
+		return map[string]any{"id": id, "kind": "script", "model": "", "aliases": []string{}, "generated": generated, "needs_mib": need, "needs_basis": "estimated", "needs_measured": false,
 			"plan": map[string]any{"action": "start", "would_start": start, "nodes": []string{}, "reason": ""}}
 	}
 	return CatalogInput{
 		HistoryOn: true, Status: status,
 		Profiles: []map[string]any{
-			prof("gemma:8k", "gemma.gguf", 8192, 8100, false, nil, true),
-			prof("bench-gemma-2-2048", "gemma.gguf", 2048, 8000, true, []string{"ps5-b", "ps5-c"}, false),
-			prof("big:8k", "big-72B-Q2_K.gguf", 8192, 28650, false, nil, false),
-			prof("huge:8k", "huge-200B-Q2_K.gguf", 8192, 90000, false, nil, false),
-			{"id": "whisper", "kind": "command", "model": "", "aliases": []string{}, "force_nodes": []string{}, "tensor_split": []int{}, "generated": false,
+			prof("gemma:8k", 8100, false, true),
+			prof("bench-gemma-2-2048", 8000, true, false),
+			prof("big:8k", 28650, false, false),
+			prof("huge:8k", 90000, false, false),
+			{"id": "whisper", "kind": "command", "model": "", "aliases": []string{}, "generated": false,
 				"plan": map[string]any{"action": "start", "would_start": true}},
 		},
+		ScriptFiles: map[string][]string{"gemma:8k": {"gemma.gguf"}, "bench-gemma-2-2048": {"gemma.gguf"},
+			"big:8k": {"big-72B-Q2_K.gguf"}, "huge:8k": {"huge-200B-Q2_K.gguf"}},
 		Files: []ModelFile{
 			{File: "gemma.gguf", Exists: true, SizeBytes: 7 << 30, Name: "Gemma 4 12B", Family: "gemma3", Parameters: "12B", Quant: "Q4_K_M", MetaSource: "gguf"},
 			{File: "unused-3b-Q4_K_M.gguf", Exists: true, SizeBytes: 2 << 30, Name: "unused-3b", MetaSource: "file_name"},
@@ -173,7 +174,7 @@ func TestModelCatalogGrouping(t *testing.T) {
 		t.Errorf("gemma: counts %v %v %v", g["profile_count"], g["generated_count"], g["startable_count"])
 	}
 	ps := g["profiles"].([]map[string]any)
-	if ps[0]["id"] != "bench-gemma-2-2048" || ps[0]["generated"] != true || ps[0]["placement"] != "forced" || len(ps[0]["force_nodes"].([]string)) != 2 ||
+	if ps[0]["id"] != "bench-gemma-2-2048" || ps[0]["generated"] != true || ps[0]["placement"] != "automatic" ||
 		ps[1]["id"] != "gemma:8k" || ps[1]["generated"] != false || ps[1]["placement"] != "automatic" {
 		t.Errorf("gemma: profiles %v", ps)
 	}

@@ -348,7 +348,6 @@ func seedBenchRuns(c *cluster, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	m.SetModelFile(modelFileOf)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.Start(ctx)

@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,7 +16,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/proxy"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
@@ -113,14 +110,6 @@ func (s *Server) benchGuard(h http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) benchRoutes(m *http.ServeMux) {
 	g := s.benchGuard
-	if s.benchOn() { // the progress shows a profile's model file before its instance exists
-		s.opts.Bench.SetModelFile(func(profile string) string {
-			if p, _, ok := s.cfg.Resolve(profile); ok {
-				return p.Model
-			}
-			return ""
-		})
-	}
 	m.HandleFunc("GET /api/bench/benchmarks", g(s.listBenchmarks))
 	m.HandleFunc("POST /api/bench/benchmarks", g(s.createBenchmark))
 	m.HandleFunc("GET /api/bench/benchmarks/{id}", g(s.getBenchmark))
@@ -551,14 +540,6 @@ func (s *Server) runSuite(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := bench.RunFilter{Suite: q.Get("suite"), State: q.Get("state"), Kind: q.Get("kind"), Benchmark: q.Get("benchmark"), Model: q.Get("model")}
-	if f.Model != "" { // a model file: its steps' file, or for older steps their profile among the file's profiles now
-		cfg := s.conf()
-		for _, id := range slices.Sorted(maps.Keys(cfg.Profiles)) {
-			if p := cfg.Profiles[id]; p.Kind != core.KindCommand && p.Model == f.Model {
-				f.ModelProfiles = append(f.ModelProfiles, id)
-			}
-		}
-	}
 	switch f.Kind {
 	case "", bench.RunKindSuite, bench.RunKindBenchmark:
 	default:

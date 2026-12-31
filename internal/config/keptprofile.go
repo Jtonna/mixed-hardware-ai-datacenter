@@ -76,47 +76,72 @@ func (r *ProfileSpec) UnknownFields() error {
 	return fmt.Errorf("json: unknown field %q", r.unknown[0])
 }
 
+// dropRetired forgets the retired fields the decoded profile had, and
+// returns them.
+func (r *ProfileSpec) dropRetired() (retired []string) {
+	if r == nil {
+		return nil
+	}
+	r.unknown = slices.DeleteFunc(r.unknown, func(k string) bool {
+		if !slices.Contains(retiredProfileFields, k) {
+			return false
+		}
+		retired = append(retired, k)
+		return true
+	})
+	return retired
+}
+
 // UnmarshalYAML is UnmarshalJSON for the import of a YAML file, which is
-// strict: a field a supported profile does not have is an error.
+// strict: a field a supported profile does not have is an error, unless it
+// is a retired one, which is noted and ignored.
 func (r *ProfileSpec) UnmarshalYAML(n *yaml.Node) error {
 	r.kept, r.unknown = nil, nil
-	err := n.Decode((*plainSpec)(r))
-	if !Supported(r.Kind) {
-		var v map[string]any
-		if err := n.Decode(&v); err != nil {
-			return err
-		}
-		b, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		return r.UnmarshalJSON(b)
-	}
-	te := &yaml.TypeError{}
-	if err != nil && !errors.As(err, &te) {
+	retired, err := strictYAML(n, (*plainSpec)(r), "config.ProfileSpec", func(k string) bool { return slices.Contains(retiredProfileFields, k) })
+	if Supported(r.Kind) {
+		r.retired = retired
 		return err
 	}
+	var v map[string]any
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return r.UnmarshalJSON(b)
+}
+
+// strictYAML decodes the mapping n into the struct into points at, and
+// refuses keys it has no field for, as yaml.Decoder.KnownFields does (which
+// does not reach into a type that decodes itself). The keys isRetired names
+// are returned instead.
+func strictYAML(n *yaml.Node, into any, name string, isRetired func(string) bool) (retired []string, err error) {
+	te := &yaml.TypeError{}
+	if err := n.Decode(into); err != nil && !errors.As(err, &te) {
+		return nil, err
+	}
+	known := map[string]bool{"<<": true}
+	t := reflect.TypeOf(into).Elem()
+	for i := range t.NumField() {
+		k, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ",")
+		known[k] = true
+	}
 	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
-		if k := n.Content[i]; k.Value != "<<" && !slices.Contains(specYAMLKeys, k.Value) {
-			te.Errors = append(te.Errors, fmt.Sprintf("line %d: field %s not found in type config.ProfileSpec", k.Line, k.Value))
+		switch k := n.Content[i]; {
+		case known[k.Value]:
+		case isRetired(k.Value):
+			retired = append(retired, k.Value)
+		default:
+			te.Errors = append(te.Errors, fmt.Sprintf("line %d: field %s not found in type %s", k.Line, k.Value, name))
 		}
 	}
 	if len(te.Errors) > 0 {
-		return te
+		return retired, te
 	}
-	return nil
+	return retired, nil
 }
-
-// specYAMLKeys are the keys of a profile in a YAML file.
-var specYAMLKeys = func() (out []string) {
-	t := reflect.TypeFor[ProfileSpec]()
-	for i := range t.NumField() {
-		if k, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ","); k != "" && k != "-" {
-			out = append(out, k)
-		}
-	}
-	return out
-}()
 
 // durationKeys are the fields of a stored profile that hold a duration: the
 // same one may be written in several ways (10m, 10m0s; 0, 0s).

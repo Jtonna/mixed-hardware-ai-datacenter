@@ -35,7 +35,7 @@ func (h *harness) setEngineSettings(e string, js string) {
 	}
 	doc.EngineSettings[e] = kv
 	b, _ := json.Marshal(doc)
-	parsed, err := config.ParseDocument(b)
+	parsed, _, err := config.ParseDocument(b)
 	if err != nil {
 		h.t.Fatalf("%v", err)
 	}

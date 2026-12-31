@@ -84,11 +84,6 @@ type Result struct {
 	Diff            []audit.DiffItem `json:"diff"`
 	Warnings        []string         `json:"warnings"`
 	RestartRequired []string         `json:"restart_required"`
-	// BlockedByExclusion lists the profiles that force a node exclude_nodes
-	// names (0.1.7): valid configuration, kept, refused at run time until
-	// the exclusion is lifted. Each is also one entry of Warnings. It
-	// describes the configuration after the write, whatever the write was.
-	BlockedByExclusion []config.ExclusionBlock `json:"blocked_by_exclusion"`
 	// LoadedOnExcludedNodes lists the instances that run now on a node the
 	// configuration after the write excludes (0.1.7 review): they were
 	// placed before the exclusion, are not drained, and keep running and
@@ -409,10 +404,6 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 		res.Diff = []audit.DiffItem{}
 	}
 	res.RestartRequired = restartKeys(res.Diff)
-	res.BlockedByExclusion = append([]config.ExclusionBlock{}, cfg.ExclusionBlocks()...)
-	for _, b := range res.BlockedByExclusion {
-		res.Warnings = append(res.Warnings, b.Warning())
-	}
 	res.LoadedOnExcludedNodes = []config.LoadedOnExcluded{}
 	if s.o.LoadedOnExcluded != nil {
 		res.LoadedOnExcludedNodes = append(res.LoadedOnExcludedNodes, s.o.LoadedOnExcluded(cfg)...)

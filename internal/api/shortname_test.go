@@ -18,7 +18,7 @@ func TestShortName_TheSuffixRuleIsTheCatalogsForModelsAndRows(t *testing.T) {
 	e, st := usageEnv(t, chatOK, nil)
 	it := "/models/Gemma-4-27B-it-Q4_K_M.gguf"
 	base := "/models/gemma-4-27b-Q8_0.gguf"
-	in := CatalogInput{Profiles: []map[string]any{{"id": "gemma", "model": it, "ctx": 32768.0}}}
+	in := CatalogInput{Files: []ModelFile{ModelFileFromName(it)}}
 	e.api.catalog.publish(newCatalogSnap(in, nil, "/models"))
 
 	// A row of the -it file, written while the catalog has no base model.
@@ -40,7 +40,7 @@ func TestShortName_TheSuffixRuleIsTheCatalogsForModelsAndRows(t *testing.T) {
 	}
 
 	// The base model arrives.
-	in.Profiles = append(in.Profiles, map[string]any{"id": "gemma-base", "model": base, "ctx": 8192.0})
+	in.Files = append(in.Files, ModelFileFromName(base))
 	e.api.catalog.publish(newCatalogSnap(in, nil, "/models"))
 	if got := shortNamesOf(BuildModelCatalog(in, "")); got[it] != "gemma-4-27b-it" || got[base] != "gemma-4-27b" || rowName() != "gemma-4-27b-it" {
 		t.Fatalf("with the base model: catalog %v, row %q", got, rowName())

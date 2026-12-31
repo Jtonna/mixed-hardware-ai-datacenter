@@ -60,7 +60,7 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 	} {
 		in := `{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"` + tc.field + `":` + tc.value + `}}}`
 		want := `profile "p": ` + tc.field + `: not supported yet (no engine reads it in this release)`
-		d, err := ParseDocument([]byte(in))
+		d, _, err := ParseDocument([]byte(in))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 			t.Errorf("stored %s %s: err %v, want %q", tc.field, tc.value, err, want)
 		}
 	}
-	pd, err := ParseDocument([]byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"engine":"generic"}}}`))
+	pd, _, err := ParseDocument([]byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"engine":"generic"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 func TestEngineInProfileSchema(t *testing.T) {
 	for _, f := range profileFields {
 		if f.Key == "engine" {
-			if f.Type != "enum" || !f.Nullable || strings.Join(f.Enum, ",") != "llama,generic" {
+			if f.Type != "enum" || !f.Nullable || strings.Join(f.Enum, ",") != "generic" {
 				t.Fatalf("%+v", f)
 			}
 			return

@@ -381,9 +381,7 @@ func benchmarksUsing(st *bench.Store, profile string) []string {
 func safetySummary(cfg *config.Config) map[string]any {
 	d := cfg.Defaults
 	return map[string]any{
-		"split_skew_margin": d.SplitSkewMargin, "estimate_margin": d.EstimateMargin,
-		"load_memory_floor_mib": d.LoadMemoryFloorMiB, "forced_fit_check": d.ForcedFitCheck,
-		"load_stall_timeout_s": d.LoadStallTimeout.Seconds(), "worker_silence_s": d.WorkerSilence.Seconds(),
+		"load_memory_floor_mib": d.LoadMemoryFloorMiB, "worker_silence_s": d.WorkerSilence.Seconds(),
 		"worker_probe_interval_s": d.WorkerProbeInterval.Seconds(),
 		"recovery_enabled":        cfg.Recovery.Enabled, "recovery_actions": cfg.Recovery.Actions,
 		"exclude_nodes": len(cfg.ExcludeNodes),
@@ -485,9 +483,6 @@ defaults:
   stall_timeout: 300s
   shutdown_grace: 10s
   server_bin: %q
-  load_stall_timeout: 180s
-  forced_fit_check: warn
-  estimate_margin: 0.1
 tiers:
   - {match: {hostname: "console-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: 3s}
   - {match: {hostname: "laptop-*"}, priority: 2, headroom_mib: 256, link_mb_s: 60, settle: 8s}

@@ -39,9 +39,8 @@ func TestModelTrash_LedgerAndWayBack(t *testing.T) {
 		t.Fatalf("cfg_migrations at %d, want %d (unchanged)", v, len(migrations))
 	}
 	ctx := context.Background()
-	ctxv := 4096
 	rec := &TrashRecord{ID: "0123456789ab", File: "a.gguf", SizeBytes: 42, DeletedAt: 1000, PurgeAt: 2000, State: TrashPending,
-		Profiles: map[string]*config.ProfileSpec{"alpha": {Model: "a.gguf", Ctx: &ctxv, Aliases: []string{"al"}}}, Actor: "alex", Comment: "old", UpdatedAt: 1000}
+		Profiles: map[string]*config.ProfileSpec{"alpha": storedSpec(t, `{"model":"a.gguf","ctx":4096,"aliases":["al"]}`)}, Actor: "alex", Comment: "old", UpdatedAt: 1000}
 	if err := s.TrashInsert(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +77,7 @@ func TestModelTrash_LedgerAndWayBack(t *testing.T) {
 	}
 	got, err := s2.TrashGet(ctx, rec.ID)
 	if err != nil || got.State != TrashTrashed || got.Revision != 7 || got.File != "a.gguf" || got.SizeBytes != 42 || got.PurgeAt != 2000 ||
-		*got.Profiles["alpha"].Ctx != 4096 || got.Profiles["alpha"].Aliases[0] != "al" || got.Actor != "alex" {
+		specText(t, got.Profiles["alpha"]) != `{"model":"a.gguf","ctx":4096,"aliases":["al"]}` || got.Actor != "alex" {
 		t.Fatalf("after the way back: %+v %v", got, err)
 	}
 	if v := countRows(t, s2, `SELECT COUNT(*) FROM model_migrations`); v != ModelVersion() {
@@ -86,7 +85,7 @@ func TestModelTrash_LedgerAndWayBack(t *testing.T) {
 	}
 
 	// restore bookkeeping, list, delete
-	if err := s2.TrashSetState(rec.ID, TrashRestoring, 0, map[string]*config.ProfileSpec{"alpha-restored": {Model: "a.gguf"}}, "", 1002); err != nil {
+	if err := s2.TrashSetState(rec.ID, TrashRestoring, 0, map[string]*config.ProfileSpec{"alpha-restored": storedSpec(t, `{"model":"a.gguf"}`)}, "", 1002); err != nil {
 		t.Fatal(err)
 	}
 	l, _ := s2.TrashList(ctx)

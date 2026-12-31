@@ -72,7 +72,7 @@ func (c *Config) validate(raw map[string]*ProfileSpec) error {
 	for _, n := range pnames {
 		p, inert := c.Profiles[n], c.Unsupported[n]
 		if inert != nil {
-			p = inert // only its aliases are checked (unsupported.go)
+			p = &inert.Profile // only its aliases are checked (unsupported.go)
 		}
 		pf := func(field, format string, a ...any) {
 			add("profile %q: %s: %s", n, field, fmt.Sprintf(format, a...))
@@ -96,9 +96,6 @@ func (c *Config) validate(raw map[string]*ProfileSpec) error {
 		if p.StallTimeout != nil && *p.StallTimeout < 0 {
 			pf("stall_timeout", "must not be negative")
 		}
-		if p.LoadStallTimeout != nil && *p.LoadStallTimeout < 0 {
-			pf("load_stall_timeout", "must not be negative")
-		}
 		if p.LoadTimeout < 0 {
 			pf("load_timeout", "must not be negative")
 		}
@@ -115,7 +112,7 @@ func (c *Config) validate(raw map[string]*ProfileSpec) error {
 		validateUnreadEngineFields(p.Kind, raw[n], pf)
 		switch p.Kind {
 		case core.KindCommand:
-			validateCommand(p, raw[n], pf)
+			validateCommand(p, pf)
 		case core.KindScript:
 			validateScript(p, raw[n], pf) // script.go
 		default:
@@ -167,7 +164,7 @@ func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, f
 // MaxDescription is the longest profile description, in characters.
 const MaxDescription = 500
 
-func validateCommand(p *core.Profile, r *ProfileSpec, pf func(field, format string, a ...any)) {
+func validateCommand(p *core.Profile, pf func(field, format string, a ...any)) {
 	if p.Cmd == "" {
 		pf("cmd", "is required for kind: command")
 	} else if !strings.Contains(p.Cmd, "${PORT}") {
@@ -175,21 +172,6 @@ func validateCommand(p *core.Profile, r *ProfileSpec, pf func(field, format stri
 	}
 	if p.NeedsMiB <= 0 {
 		pf("needs_mib", "is required for kind: command and must be positive")
-	}
-	llamaOnly := []struct {
-		field string
-		set   bool
-	}{
-		{"model", r.Model != ""}, {"ctx", r.Ctx != nil}, {"parallel", r.Parallel != nil},
-		{"kv_quant", r.KVQuant != ""}, {"flash_attn", r.FlashAttn != nil},
-		{"allow_tiers", r.AllowTiers != nil}, {"force_nodes", r.ForceNodes != nil},
-		{"tensor_split", r.TensorSplit != nil}, {"max_nodes", r.MaxNodes != nil}, {"extra_args", r.ExtraArgs != nil},
-		{"host", r.Host != ""},
-	}
-	for _, f := range llamaOnly {
-		if f.set {
-			pf(f.field, "is not used by kind: command")
-		}
 	}
 }
 
@@ -229,7 +211,7 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	for _, x := range []struct {
 		name string
 		v    time.Duration
-	}{{"ttl", d.TTL}, {"stall_timeout", d.StallTimeout}, {"images_request_timeout", d.ImagesRequestTimeout}, {"load_stall_timeout", d.LoadStallTimeout},
+	}{{"ttl", d.TTL}, {"stall_timeout", d.StallTimeout}, {"images_request_timeout", d.ImagesRequestTimeout},
 		{"worker_probe_interval", d.WorkerProbeInterval}, {"worker_silence", d.WorkerSilence}} {
 		if x.v < 0 {
 			add("defaults: %s: must not be negative", x.name)
@@ -253,14 +235,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	if d.MinHold > d.MaxHold {
 		add("defaults: max_hold: must be at least min_hold (%v), got %v", d.MinHold, d.MaxHold)
 	}
-	for _, x := range []struct {
-		name string
-		v    float64
-	}{{"split_skew_margin", d.SplitSkewMargin}, {"estimate_margin", d.EstimateMargin}} {
-		if !(x.v >= 0 && x.v <= 1) { // also rejects NaN
-			add("defaults: %s: must be between 0 and 1, got %v", x.name, x.v)
-		}
-	}
 	if d.MaxPool < 1 {
 		add("defaults: max_pool: must be at least 1, got %d", d.MaxPool)
 	}
@@ -278,54 +252,21 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	for _, x := range []struct {
 		name string
 		v    int
-	}{{"device_overhead_mib", d.DeviceOverheadMiB}, {"min_share_mib", d.MinShareMiB}, {"cache_ram_mib", d.CacheRAMMiB},
-		{"load_memory_floor_mib", d.LoadMemoryFloorMiB}, {"fill_reserve_kib_per_token", d.FillReserveKiBPerToken},
-		{"reserved_drift_warn_mib", d.ReservedDriftWarnMiB}, {"margin_measured_mib", d.MarginMeasuredMiB},
-		{"margin_estimated_min_mib", d.MarginEstimatedMinMiB}, {"placement_tolerance_mib", d.PlacementToleranceMiB},
-		{"node_host_cache_ram_mib", d.NodeHostCacheRAMMiB}, {"ctx_checkpoints", d.CtxCheckpoints},
-		{"checkpoint_near_min_step", d.CheckpointNearMinStep}, {"ctx_checkpoints_device", d.CtxCheckpointsDevice}} {
+	}{{"min_share_mib", d.MinShareMiB}, {"load_memory_floor_mib", d.LoadMemoryFloorMiB}, {"reserved_drift_warn_mib", d.ReservedDriftWarnMiB}, {"margin_measured_mib", d.MarginMeasuredMiB},
+		{"placement_tolerance_mib", d.PlacementToleranceMiB},
+	} {
 		if x.v < 0 {
 			add("defaults: %s: must not be negative", x.name)
 		}
 	}
-	if d.MarginEstimatedPercent < 0 || d.MarginEstimatedPercent > 50 {
-		add("defaults: margin_estimated_percent: must be between 0 and 50, got %d", d.MarginEstimatedPercent)
-	}
 	if d.FreeAverageWindow < 0 {
 		add("defaults: free_average_window: must not be negative, got %v", d.FreeAverageWindow)
-	}
-	// Upper bounds (review N5): the reserve arithmetic stays far from
-	// overflow, and the pool keeps a bounded number of samples per node.
-	if d.FillReserveKiBPerToken > 1024 {
-		add("defaults: fill_reserve_kib_per_token: must be at most 1024, got %d", d.FillReserveKiBPerToken)
-	}
-	if d.HostOverheadMiB < 0 || d.HostOverheadMiB > 16384 {
-		add("defaults: host_overhead_mib: must be between 0 and 16384, got %d", d.HostOverheadMiB)
-	}
-	if d.HostLazyResidentMiB < 0 || d.HostLazyResidentMiB > 16384 {
-		add("defaults: host_lazy_resident_mib: must be between 0 and 16384, got %d", d.HostLazyResidentMiB)
 	}
 	if d.FreeAverageWindow > 10*time.Minute {
 		add("defaults: free_average_window: must be at most 10m, got %v", d.FreeAverageWindow)
 	}
-	switch d.ForcedFitCheck {
-	case ForcedFitOff, ForcedFitWarn, ForcedFitReject:
-	default:
-		add("defaults: forced_fit_check: must be %s, %s or %s, got %q", ForcedFitOff, ForcedFitWarn, ForcedFitReject, d.ForcedFitCheck)
-	}
-	switch d.NodeMemoryProjection {
-	case ProjectionOff, ProjectionForced, ProjectionMultiNode:
-	default:
-		add("defaults: node_memory_projection: must be %s, %s or %s, got %q", ProjectionOff, ProjectionForced, ProjectionMultiNode, d.NodeMemoryProjection)
-	}
 	if d.ServerBin == "" {
 		add("defaults: server_bin: must not be empty")
-	}
-	if d.FitParamsBin == "" {
-		add("defaults: fit_params_bin: must not be empty")
-	}
-	if d.LocalDevice == "" {
-		add("defaults: local_device: must not be empty")
 	}
 	if c.ChildLogKeep < 1 {
 		add("child_log_keep: must be at least 1, got %d", c.ChildLogKeep)

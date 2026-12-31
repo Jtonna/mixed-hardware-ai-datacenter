@@ -71,7 +71,7 @@ type Config struct {
 	Profiles map[string]*core.Profile
 	// Unsupported are the stored profiles of a kind this version does not
 	// run (unsupported.go): listed, exported and deletable, never used.
-	Unsupported map[string]*core.Profile
+	Unsupported map[string]*KeptProfile
 	// EngineSettings are engine_settings: per engine, keys to scalars
 	// (string, bool, int64 or float64) that its profile scripts read with
 	// engine_settings(name). The core never interprets them
@@ -186,27 +186,13 @@ type Defaults struct {
 	QueueTimeout       time.Duration
 	StallTimeout       time.Duration
 	CommandLoadTimeout time.Duration
-	// LoadStallTimeout fails a load whose measured upload acknowledges no new
-	// bytes for this long; 0 disables the rule.
-	LoadStallTimeout  time.Duration
-	ShutdownGrace     time.Duration
-	MaxPool           int
-	DeviceOverheadMiB int
-	MinShareMiB       int
-	CacheRAMMiB       int
-	ServerBin         string
-	LocalDevice       string
-	// ForcedNodeGrace is how long a forced node may be absent or offline in a
-	// live fleet view before requests for the profile fail fast.
+	ShutdownGrace      time.Duration
+	MaxPool            int
+	MinShareMiB        int
+	ServerBin          string
+	// ForcedNodeGrace is how long a node a profile script names may be absent
+	// or offline in a live view before requests for the profile fail fast.
 	ForcedNodeGrace time.Duration
-	// ForcedFitCheck is what a profile with force_nodes does when its memory
-	// need exceeds the forced nodes' free memory at pre-flight: ForcedFitOff
-	// (no check, the default), ForcedFitWarn (log and start) or
-	// ForcedFitReject (fail the request). In agents membership the agents'
-	// own check (would_not_fit, and a node with no memory figure) refuses a
-	// forced placement whatever this says; that cannot be switched off
-	// (agent contract 11.2, item 1).
-	ForcedFitCheck string
 	// WorkerProbeInterval is how often a remote worker that backs an instance
 	// gets a plain TCP connect probe (design 8.4a). 0 (the default) means the
 	// probe never runs; the rest of worker health detection is always on. The
@@ -214,23 +200,14 @@ type Defaults struct {
 	// fill the listen backlog): enable it only for workers that accept
 	// parallel connections.
 	WorkerProbeInterval time.Duration
-	// WorkerSilence is how long a worker's upload progress or fleet heartbeat
-	// may stay quiet before that channel counts as silent.
+	// WorkerSilence is how long a worker's connect probe or heartbeat may stay
+	// quiet before that channel counts as silent.
 	WorkerSilence time.Duration
 	// WorkerProbeDuringInference lets the connect probe run while the instance
 	// has a request in flight. Off by default: a worker serves one client at a
 	// time, and an extra connection might disturb a live session.
 	WorkerProbeDuringInference bool
 
-	// SplitSkewMargin is the extra share a node of a split model may receive
-	// beyond its tensor-split fraction (llama.cpp does not land a split
-	// evenly: 11% over was measured). Every multi-node placement on
-	// shared-memory nodes is fitted per node with share = need x fraction x
-	// (1 + this). 0 to 1; default 0.15.
-	SplitSkewMargin float64
-	// EstimateMargin is added to every memory need that is an estimate (a
-	// profile without needs_mib): need x (1 + this). 0 to 1; default 0.05.
-	EstimateMargin float64
 	// LoadMemoryFloorMiB cancels a load when a shared-memory node's
 	// fleet-reported available memory falls below it during the load (a live
 	// fleet view only). 0 disables. Default 768.
@@ -242,7 +219,9 @@ type Defaults struct {
 	// Read at start.
 	Membership string
 	// WorkerModelDir is the worker launch's model_dir (agent contract 6.2):
-	// true lets a worker read model files itself. Off by default.
+	// true lets a worker read model files itself. Off by default. A script may
+	// hold a copy as an engine setting (engine_settings); this one is what the
+	// scheduler's own worker launches and load_mode use.
 	WorkerModelDir bool
 	// WatchdogFloorMiB is the agents' memory watchdog floor (agent contract
 	// 6.7); for a device that shares system memory the usable figure is
@@ -252,16 +231,6 @@ type Defaults struct {
 	// starting before the load fails with worker_start_timeout. Default 15 s.
 	WorkerStartTimeout time.Duration
 
-	// The memory reservation rule (docs/architecture.md, "Reserve"). Every
-	// default keeps the placement of the release before it.
-	//
-	// FillReserveKiBPerToken is the memory a node holding a share of a
-	// profile is expected to gain while the conversation fills the context:
-	// this x the profile's context (ctx x parallel) on every node of the
-	// placement, added to the need share. 0 (the default) turns the reserve
-	// off; 8 covers the growth measured on shared-memory nodes. While it is
-	// on, a stored peak replaces need share + reserve.
-	FillReserveKiBPerToken int
 	// PlacementUsesReserved places on min(latest free, average free) and
 	// counts what is placed or loading on a node at the larger of its reserved
 	// figure and what the node measures as used. Off by default: the measured
@@ -271,17 +240,12 @@ type Defaults struct {
 	// by more than this is flagged in the node view (never an error).
 	ReservedDriftWarnMiB int
 	// MarginMeasuredMiB is the per-node margin on a shared-memory node, on top
-	// of the watchdog floor, when every need on it is measured or a stored
-	// peak. 0 (unset) keeps the split skew margin.
+	// of the watchdog floor. 0 (unset) keeps none. A script may hold a copy as
+	// an engine setting (engine_settings); this one is what the scheduler uses.
 	MarginMeasuredMiB int
-	// MarginEstimatedPercent is the per-node margin on a shared-memory node,
-	// in percent of the node's share, when the need is an estimate, at least
-	// MarginEstimatedMinMiB. 0 (unset) keeps the split skew margin.
-	MarginEstimatedPercent int
-	MarginEstimatedMinMiB  int
 	// MarginRefuses turns the per-node margin back into a reason to refuse
-	// a placement. Off (the default), a placement that holds weights +
-	// context + fill reserve with the headroom kept but not the margin
+	// a placement. Off (the default), a placement that holds the need with
+	// the headroom kept but not the margin
 	// starts as a tight fit; the margin then only orders automatic
 	// placements (one that meets it everywhere is preferred).
 	MarginRefuses bool
@@ -289,34 +253,9 @@ type Defaults struct {
 	// (from its heartbeats). Default 30 s.
 	FreeAverageWindow time.Duration
 
-	// A console as host (phase 6, profile host: node).
-	//
-	// HostOverheadMiB is what the host process of a load hosted on a node
-	// takes there beyond llama.cpp's projection (its device buffers and, on
-	// a node whose GPU memory is its system memory, its Host line) and the
-	// node's device runtime: heap, threads, HTTP server, slots. Added to the
-	// host node's reservation and taken off its split weight. Always
-	// charged, never a reason to wait for a measurement. Default 1024.
-	HostOverheadMiB int
-	// HostOverheadSettingOnly plans every host on a node with
-	// HostOverheadMiB, ignoring the overhead measured per node and shape
-	// (the measurements are kept). Off by default: a measured figure is
-	// used once there is one.
-	HostOverheadSettingOnly bool
-	// HostNoMmap starts a host on a node with --no-mmap: its weights are
-	// anonymous memory (counted in MemAvailable, watched by the watchdog)
-	// instead of pages mapped from the share. Off by default until measured.
-	HostNoMmap bool
-	// DeviceOverheadSettingOnly plans every estimated need with
-	// DeviceOverheadMiB per device, ignoring the per-device overhead measured
-	// per shape, node and device count (the measurements are kept). Off by
-	// default: a measured figure is used once there is one.
-	DeviceOverheadSettingOnly bool
-
 	// PlacementToleranceMiB: nodes whose usable memory differs by less than
 	// this are equal for automatic placement. Equal nodes are taken warm
-	// first (the last load that became ready there used the profile's model
-	// file), then by name, and a model split over them splits by one steady
+	// first (the last load that became ready there was the same), then by name, and a model split over them splits by one steady
 	// figure, so an idle plan does not follow a few MiB of free-memory noise
 	// (idle readings move by 2 to 25 MiB between reads). The figure a node is
 	// ordered by moves only when its usable memory moves by more than twice
@@ -325,75 +264,6 @@ type Defaults struct {
 	// Default 128.
 	PlacementToleranceMiB int
 
-	// The host process's own memory (the model server's prompt cache and
-	// context checkpoints), passed explicitly on both launch paths
-	// (internal/instance command.go). CacheRAMMiB above is --cache-ram for a
-	// host on the scheduler's machine (default 2048); NodeHostCacheRAMMiB is
-	// --cache-ram for a host on a node (default 0: no prompt cache there).
-	// CtxCheckpoints is --ctx-checkpoints, per slot, on both (default 32, the
-	// server's own). CountHostMemory: the host-side need (checkpoints x the
-	// family's cell plus the prompt cache) is counted against the machine
-	// that hosts it for every profile; off (the default) only for a profile
-	// whose extra_args carry --ctx-checkpoints or --cache-ram (opt-in per
-	// profile, scheduler countsHost); for the others it is shown only.
-	NodeHostCacheRAMMiB int
-	CtxCheckpoints      int
-	CountHostMemory     bool
-
-	// NodeMemoryProjection asks llama.cpp's llama-fit-params for the memory
-	// each device of a multi-node placement takes (model, context and compute
-	// buffers), before the first load of a placement that has no per-node
-	// figures of its own, and plans that load with those figures in place of
-	// "need x split fraction" (docs/design/projected-node-memory.md).
-	// ProjectionOff (the default) changes nothing; ProjectionForced projects
-	// forced placements of two or more nodes; ProjectionMultiNode also
-	// automatic placements with a steady split. Only a host on the
-	// scheduler's machine in agents membership is projected.
-	NodeMemoryProjection string
-	// FitParamsBin is the llama-fit-params program; read once at start, when
-	// its build is checked against the served llama build.
-	FitParamsBin string
-	// AutoHost lets the scheduler host a load of a profile that does not say
-	// host on one of the nodes it placed the load on (an automatic
-	// placement, or a profile forced to two nodes or more: one of them): a
-	// node whose agent offers host_launch and that has room for the host
-	// overhead besides its share. When none can, the scheduler's machine
-	// hosts, as before. host: server opts a profile out; host: node opts one
-	// in whatever this says. Off by default.
-	AutoHost bool
-	// HostDeviceFirst names the host's own device first in a split load's
-	// --device list, as before release 0.1.13 (and rotates --tensor-split
-	// with it). Off (the default): the host's device is named last, after
-	// the RPC workers, so llama.cpp puts the output layer there and the
-	// logits of every token stay on the host instead of crossing the
-	// network from the last worker (upstream llama.cpp's own default order).
-	// A profile can ask for the old order alone (core.Profile.HostDeviceFirst).
-	// A host on a node gets the new order only from an agent that advertises
-	// host_device_last.
-	HostDeviceFirst bool
-	// HostLazyResidentMiB is what a host process is charged for an
-	// input-layer tensor that llama.cpp reads on demand from the mapped
-	// model file instead of loading it (per_layer_token_embd over 4 GiB,
-	// the fork's lazy read): the part of it that stays resident. Measured
-	// at 0.2 to 1.1 GB; default 1280. Only for a host with system RAM beside
-	// a discrete device: a host on a shared-memory node is charged the
-	// tensor in full until its peak there is measured. Not used with host_no_mmap or when
-	// the profile turns lazy reading or mapping off: then the tensor is
-	// charged in full.
-	HostLazyResidentMiB int
-
-	// Context checkpoint cost (llama build potluck-llama-v0.4.4 and later),
-	// passed on both launch paths for every profile. CheckpointNearMinStep
-	// is --checkpoint-near-min-step (default 2048): a request that appends
-	// fewer tokens than this to a cached prompt makes one checkpoint instead
-	// of three. CtxCheckpointsDevice is --ctx-checkpoints-device (default 2):
-	// the newest N checkpoints of a slot stay on the devices that hold the
-	// state instead of being copied to the host over the network; each
-	// device then holds N x its share of the family's cell, which the placer
-	// does not count yet. 0 leaves either flag off the command line. A
-	// profile's own flag in its extra_args is passed instead.
-	CheckpointNearMinStep int
-	CtxCheckpointsDevice  int
 	// ImagesRequestTimeout bounds one request to an images instance of a
 	// kind: script profile (its answer is not streamed, so no stall rule
 	// applies); 0 is DefaultImagesRequestTimeout (EffectiveImagesRequestTimeout).
@@ -433,20 +303,6 @@ func (c *Config) LocalNodeName() string {
 	}
 	return c.Fleet.LocalNode
 }
-
-// Values of defaults.node_memory_projection.
-const (
-	ProjectionOff       = "off"
-	ProjectionForced    = "forced"
-	ProjectionMultiNode = "multi_node"
-)
-
-// Values of defaults.forced_fit_check.
-const (
-	ForcedFitOff    = "off"
-	ForcedFitWarn   = "warn"
-	ForcedFitReject = "reject"
-)
 
 // Match is a tier's match clause. Empty fields are not checked.
 type Match struct {

@@ -101,7 +101,7 @@ func testPlanMemorySection(t *testing.T, e *env, keys, nodeKeys []string) {
 
 	sys := jsonOf(t, body(t, e.get("/api/system")))
 	r, ok := sys["reserve"].(map[string]any)
-	if !ok || r["fill_reserve_kib_per_token"] != 0.0 || r["placement_uses_reserved"] != false || r["reserved_drift_warn_mib"] != 500.0 ||
+	if !ok || r["placement_uses_reserved"] != false || r["reserved_drift_warn_mib"] != 500.0 ||
 		r["free_average_window_s"] != 30.0 {
 		t.Fatalf("system reserve %v", sys["reserve"])
 	}

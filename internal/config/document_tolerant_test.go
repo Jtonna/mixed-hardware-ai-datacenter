@@ -26,7 +26,7 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	  "fleet": {},
 	  "x_top_from_the_future": {"x": 1}
 	}`
-	if _, err := ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), "unknown field") {
+	if _, _, err := ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("a client document with unknown fields is accepted: %v", err)
 	}
 	d, unknown, err := ParseStoredDocument([]byte(doc))

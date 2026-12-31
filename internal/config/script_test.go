@@ -36,11 +36,8 @@ func TestScriptProfileRejects(t *testing.T) {
 		{"no script", prof("  s:\n    kind: script\n"), "script"},
 		{"syntax error", prof("  s:\n    kind: script\n    script: \"def plan(req, fleet)\\n  oops(\"\n"), "script"},
 		{"no plan function", prof("  s:\n    kind: script\n    script: \"x = 1\\n\"\n"), "plan"},
-		{"model", scriptProf("    model: m.gguf\n"), "model"},
-		{"ctx", scriptProf("    ctx: 4096\n"), "ctx"},
 		{"cmd", scriptProf("    cmd: run\n"), "cmd"},
 		{"engine", scriptProf("    engine: llama\n"), "engine"},
-		{"force_nodes", scriptProf("    force_nodes: [a]\n"), "force_nodes"},
 		{"bad option", scriptProf("    options:\n      x: [1, 2]\n"), "options"},
 	}
 	for _, tc := range tests {

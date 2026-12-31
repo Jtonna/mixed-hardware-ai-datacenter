@@ -17,7 +17,7 @@ func TestMembershipDefaultIsAgents(t *testing.T) {
 	}
 	doc := func(t *testing.T, j string) string {
 		t.Helper()
-		d, err := ParseDocument([]byte(j))
+		d, _, err := ParseDocument([]byte(j))
 		if err != nil {
 			t.Fatal(err)
 		}

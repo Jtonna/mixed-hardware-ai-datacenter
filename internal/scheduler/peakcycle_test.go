@@ -118,7 +118,7 @@ func TestPeakCycles_FlipListByEveryRow(t *testing.T) {
 	}
 	run := func(t *testing.T, record bool) snap {
 		h := fleetHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
-		h.placed("m", 8000, onNodes("a"), func(p *core.Profile) { p.Ctx = 65536 })
+		h.placed("m", 8000, onNodes("a"))
 		h.placed("other", 6000, onNodes("a", "b"), func(p *core.Profile) { p.TTL = ptrDur(0) })
 		h.placed("free", 5000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 		h.placed("onb", 3000, onNodes("b"))

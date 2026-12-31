@@ -433,15 +433,13 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 	// A script profile may use more files. It and its instances are listed
 	// under each; its history, need and benchmarks count for the first only.
 	profileAlso := map[string][]string{}
-	profileCtx := map[string]int{}
 	for _, p := range in.Profiles {
 		id := jstr(p["id"])
-		uses := []string{jstr(p["model"])}
+		var uses []string // the files its script names; none for a command profile
 		if jstr(p["kind"]) == string(core.KindScript) {
 			uses = in.ScriptFiles[id]
 		}
-		profileCtx[id] = int(jnum(p["ctx"]))
-		if jstr(p["kind"]) == "command" || len(uses) == 0 || uses[0] == "" {
+		if len(uses) == 0 || uses[0] == "" {
 			a := get(commandKey+id, "command")
 			a.file = ModelFile{Name: id, MetaSource: "profile", Brand: "command"}
 			a.profiles = append(a.profiles, p)
@@ -674,9 +672,6 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 				if mem > 0 {
 					row["memory_mib"] = math.Round(mem)
 				}
-				if c := profileCtx[e.Profile]; c > 0 {
-					row["ctx"] = c
-				}
 				if r := jstr(e.Data["bench_run"]); r != "" {
 					row["bench_run"] = r
 				}
@@ -885,11 +880,6 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		var need float64
 		needBasis, needMeasured := "", false
 		for _, p := range a.profiles {
-			force := jstrs(p["force_nodes"])
-			placement := "automatic"
-			if len(force) > 0 {
-				placement = "forced"
-			}
 			gen := jbool(p["generated"])
 			if gen {
 				generated++
@@ -898,11 +888,8 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			if jbool(plan["would_start"]) {
 				startable++
 			}
-			pe := map[string]any{"id": p["id"], "ctx": p["ctx"], "parallel": p["parallel"], "placement": placement, "force_nodes": force,
-				"tensor_split": jlist(p["tensor_split"]), "aliases": jstrs(p["aliases"]), "generated": gen, "plan": plan}
-			if pe["tensor_split"] == nil {
-				pe["tensor_split"] = []any{}
-			}
+			pe := map[string]any{"id": p["id"], "placement": "automatic",
+				"aliases": jstrs(p["aliases"]), "generated": gen, "plan": plan}
 			for _, k := range []string{"ttl_s", "host", "host_node", "description", "stage", "stage_set", "display_name", "shown_name"} {
 				if v, ok := p[k]; ok {
 					pe[k] = v
@@ -943,9 +930,6 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		ms := []map[string]any{}
 		for _, m := range measured[key] {
 			row := map[string]any{"nodes": m.nodes, "memory_mib": m.mib, "profile": m.profile, "source": m.source}
-			if c := profileCtx[m.profile]; c > 0 {
-				row["ctx"] = c
-			}
 			if m.at > 0 {
 				row["at"] = m.at
 			}
@@ -1113,16 +1097,10 @@ var catalogEventTypes = []string{history.TLoadStarted, history.TLoadFinished, hi
 	history.TLearnedNeed, history.TLoadStalled, history.TLoadLowMemory, history.TEviction, history.TChildExited, history.TProfileBackedOff,
 	history.TPreflightFailed, history.TNeedsMiBTooLow, history.TBenchStepFinished}
 
-// catalogFiles is every model file of the catalog of in: the files the
-// llama profiles name and the files in the models directory. The short
-// names are chosen among them (modelname.Namer).
+// catalogFiles is every model file of the catalog of in. The short names are
+// chosen among them (modelname.Namer).
 func catalogFiles(in CatalogInput) []string {
 	var out []string
-	for _, p := range in.Profiles {
-		if m := jstr(p["model"]); m != "" && jstr(p["kind"]) != "command" {
-			out = append(out, m)
-		}
-	}
 	for _, f := range in.Files {
 		out = append(out, f.File)
 	}

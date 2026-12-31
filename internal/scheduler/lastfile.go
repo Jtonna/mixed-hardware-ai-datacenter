@@ -59,13 +59,9 @@ func (c *schedCore) lastFileOn(id core.NodeID) string {
 	return r.File
 }
 
-// lastFileOf is what a ready load leaves as the node's last file: the model
-// file, or for a command profile (no model file) its name in plain words, so
-// it never matches a model file.
+// lastFileOf is what a ready load leaves as the node's last file: the
+// profile's name in plain words, so it never matches a model file.
 func lastFileOf(p *core.Profile) string {
-	if p.Model != "" {
-		return p.Model
-	}
 	if p.Kind == core.KindScript {
 		return "script profile " + p.Name
 	}

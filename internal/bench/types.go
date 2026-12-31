@@ -487,11 +487,8 @@ type RunFilter struct {
 	// direct runs of a benchmark and every run with a step of it.
 	Kind      string
 	Benchmark string
-	// Model: the runs with a step on that model file. A step recorded
-	// before steps carried their file matches by its profile, when
-	// ModelProfiles names it (the profiles of that file now).
-	Model         string
-	ModelProfiles []string
+	// Model: the runs with a step that recorded that model file.
+	Model string
 	// Offset skips that many rows; Result keeps the runs with that result
 	// (or has_failed, has_refused, clean): ListRunsPage only.
 	Offset int

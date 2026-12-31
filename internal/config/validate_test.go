@@ -30,12 +30,7 @@ func TestValidateRejects(t *testing.T) {
 		{"unknown profile field", prof(command("p") + "    ctxx: 1\n"), []string{"ctxx"}},
 		{"forced_node_grace zero", baseHeader + "defaults: {forced_node_grace: 0}\nprofiles: {}\n", []string{"forced_node_grace", "positive"}},
 		{"forced_node_grace negative", baseHeader + "defaults: {forced_node_grace: -5s}\nprofiles: {}\n", []string{"forced_node_grace", "positive"}},
-		{"split_skew_margin above 1", baseHeader + "defaults: {split_skew_margin: 1.5}\nprofiles: {}\n", []string{"split_skew_margin", "between 0 and 1"}},
-		{"split_skew_margin negative", baseHeader + "defaults: {split_skew_margin: -0.1}\nprofiles: {}\n", []string{"split_skew_margin", "between 0 and 1"}},
-		{"estimate_margin above 1", baseHeader + "defaults: {estimate_margin: 2}\nprofiles: {}\n", []string{"estimate_margin", "between 0 and 1"}},
-		{"estimate_margin negative", baseHeader + "defaults: {estimate_margin: -0.05}\nprofiles: {}\n", []string{"estimate_margin", "between 0 and 1"}},
 		{"load_memory_floor_mib negative", baseHeader + "defaults: {load_memory_floor_mib: -1}\nprofiles: {}\n", []string{"load_memory_floor_mib", "negative"}},
-		{"forced_fit_check unknown", baseHeader + "defaults: {forced_fit_check: maybe}\nprofiles: {}\n", []string{"forced_fit_check", "off", "warn", "reject"}},
 		{"child_log_keep zero", baseHeader + "child_log_keep: 0\nprofiles: {}\n", []string{"child_log_keep", "at least 1"}},
 		{"history_max_file_mib zero", baseHeader + "history_max_file_mib: 0\nprofiles: {}\n", []string{"history_max_file_mib", "at least 1"}},
 		{"history_keep_files zero", baseHeader + "history_keep_files: 0\nprofiles: {}\n", []string{"history_keep_files", "at least 1"}},
@@ -81,8 +76,6 @@ func TestValidateRejects(t *testing.T) {
 		{"command_load_timeout zero", baseHeader + "defaults: {command_load_timeout: 0s}\n", []string{"defaults", "command_load_timeout", "positive"}},
 		{"max_pool negative", baseHeader + "defaults: {max_pool: -1}\n", []string{"defaults", "max_pool"}},
 		{"min_share_mib negative", baseHeader + "defaults: {min_share_mib: -1}\n", []string{"defaults", "min_share_mib", "negative"}},
-		{"device_overhead_mib negative", baseHeader + "defaults: {device_overhead_mib: -1}\n", []string{"defaults", "device_overhead_mib", "negative"}},
-		{"cache_ram_mib negative", baseHeader + "defaults: {cache_ram_mib: -1}\n", []string{"defaults", "cache_ram_mib", "negative"}},
 		{"bare nonzero duration", baseHeader + "defaults: {ttl: 300}\n", []string{"line 6", "invalid duration"}},
 	})
 }
@@ -105,22 +98,6 @@ func checkRejects(t *testing.T, tests []rejectCase) {
 				if !strings.Contains(err.Error(), w) {
 					t.Errorf("error %q lacks %q", err.Error(), w)
 				}
-			}
-		})
-	}
-}
-
-func TestValidateCommandRejectsLlamaOnlyFields(t *testing.T) {
-	fields := map[string]string{
-		"model": "m.gguf", "ctx": "10", "parallel": "1", "kv_quant": "f16", "flash_attn": "false",
-		"allow_tiers": "[1]", "force_nodes": "[a]", "tensor_split": "[1]", "extra_args": "[-x]",
-	}
-	for f, v := range fields {
-		t.Run(f, func(t *testing.T) {
-			y := prof("  c:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 5\n    " + f + ": " + v + "\n")
-			err := parseErr(y)
-			if err == nil || !strings.Contains(err.Error(), `profile "c"`) || !strings.Contains(err.Error(), f) {
-				t.Fatalf("want error naming profile c and %q, got %v", f, err)
 			}
 		})
 	}
@@ -164,28 +141,6 @@ func TestValidateReportsAllErrors(t *testing.T) {
 func TestValidateAcceptsZeroTTLAndStallTimeout(t *testing.T) {
 	if err := parseErr(baseHeader + "defaults: {ttl: 0s, stall_timeout: 0s}\nprofiles: {}\n"); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestLoadStallTimeoutConfig(t *testing.T) {
-	c := mustParse(t, "defaults: {load_stall_timeout: 45s}\nprofiles:\n  a: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1, load_stall_timeout: 0}\n  b: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1, load_stall_timeout: 9s}\n  c: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1}\n")
-	if c.Defaults.LoadStallTimeout != 45*time.Second {
-		t.Fatalf("default = %v", c.Defaults.LoadStallTimeout)
-	}
-
-	if z := mustParse(t, "defaults: {load_stall_timeout: 0s}\nprofiles: {}\n"); z.Defaults.LoadStallTimeout != 0 {
-		t.Errorf("0 must disable, got %v", z.Defaults.LoadStallTimeout)
-	}
-	if got := mustParse(t, "profiles: {}\n").Defaults.LoadStallTimeout; got != 180*time.Second {
-		t.Errorf("built-in default = %v", got)
-	}
-	for _, y := range []string{
-		baseHeader + "defaults: {load_stall_timeout: -1s}\nprofiles: {}\n",
-		baseHeader + "profiles:\n  a: {kind: command, cmd: \"run ${PORT}\", needs_mib: 1, load_stall_timeout: -1s}\n",
-	} {
-		if err := parseErr(y); err == nil || !strings.Contains(err.Error(), "load_stall_timeout") {
-			t.Errorf("want a load_stall_timeout error, got %v", err)
-		}
 	}
 }
 

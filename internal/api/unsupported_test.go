@@ -133,7 +133,7 @@ func TestAnswer2_SchemaRequiresTheKind(t *testing.T) {
 	if fmt.Sprint(k["enum"]) != "[script command]" || k["required"] != true || k["default"] != nil {
 		t.Fatalf("kind: %v", k)
 	}
-	if seen["model"] == nil || seen["force_nodes"] == nil || seen["script"] == nil {
+	if seen["model"] != nil || seen["force_nodes"] != nil || seen["script"] == nil || seen["cmd"] == nil {
 		t.Fatalf("fields: %v", seen)
 	}
 }

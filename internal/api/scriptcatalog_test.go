@@ -198,7 +198,7 @@ func TestModelCatalogScriptProfile(t *testing.T) {
 	in.Now = time.UnixMilli(6000)
 	in.Profiles = append(in.Profiles, map[string]any{"id": "s", "kind": "script", "model": "", "needs_mib": 7000.0, "needs_basis": "measured", "plan": map[string]any{"would_start": true}},
 		map[string]any{"id": "alone", "kind": "script", "model": "", "plan": map[string]any{"would_start": true}})
-	in.ScriptFiles = map[string][]string{"s": {"gemma.gguf", "unused-3b-Q4_K_M.gguf"}}
+	in.ScriptFiles["s"] = []string{"gemma.gguf", "unused-3b-Q4_K_M.gguf"}
 	in.Status["instances"] = append(jlist(in.Status["instances"]),
 		map[string]any{"profile": "s", "state": "ready", "nodes": []any{map[string]any{"id": "aa:01"}}})
 	in.Events = append(in.Events, in.Events[4])

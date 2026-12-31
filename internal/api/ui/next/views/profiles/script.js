@@ -126,15 +126,21 @@ export function makeScriptEditor(o) {
           h('select.select', { 'aria-label': 'Type', onchange: e => {
             r.type = e.target.value;
             if (r.type === 'yesno') r.text = /^(true|yes|1)$/i.test(r.text.trim()) ? 'true' : 'false';
-            drawOptions(); edited();
+            drawOptions(); edited(); focusOption(i, 'select[aria-label=Type]');
           } }, [['text', 'text'], ['number', 'number'], ['yesno', 'yes/no']].map(([v, t]) => h('option', { value: v, selected: r.type === v }, t))),
-          button('Remove', () => { opts.splice(i, 1); drawOptions(); edited(); }, 'sm', { 'data-remove': '', 'aria-label': 'Remove option ' + r.name }), err);
+          button('Remove', () => { opts.splice(i, 1); drawOptions(); edited(); focusOption(Math.min(i, opts.length - 1), 'button[data-remove]'); }, 'sm', { 'data-remove': '', 'aria-label': 'Remove option ' + r.name }), err);
       })) : h('p.mut', 'No options. The script reads them as req.options["name"].'),
       h('div', button('Add an option', () => {
         opts.push({ name: '', type: 'text', text: '' }); drawOptions(); edited();
         const all = optBox.querySelectorAll('input[data-oname]'); if (all.length) all[all.length - 1].focus();
       }, 'sm', { 'data-add-option': '' })));
     showOptErrs();
+  }
+  // a redraw replaces the control in use: the keyboard goes on from the new one,
+  // or from "Add an option" when no option is left
+  function focusOption(i, control) {
+    const x = optBox.querySelector(i < 0 ? 'button[data-add-option]' : `div.sed-opt[data-i="${i}"] ${control}`);
+    if (x) x.focus();
   }
   function showOptErrs() { optionValues(opts).errors.forEach((e, i) => { if (optErrs[i]) optErrs[i].textContent = e; }); }
   const edited = () => { showOptErrs(); changed(); };
@@ -155,7 +161,7 @@ export function makeScriptEditor(o) {
         const words = b => [b.build, b.active || b.build === e.active ? 'active' : null, (b.tags || []).join(', ') || null].filter(Boolean).join(' · ');
         return h('div.sed-pin', { 'data-engine': name },
           h('label.mono', { for: 'pin-' + name }, name),
-          h('select.select', { id: 'pin-' + name, onchange: ev => { if (ev.target.value) pins[name] = ev.target.value; else delete pins[name]; drawPins(); changed(); } },
+          h('select.select', { id: 'pin-' + name, onchange: ev => { if (ev.target.value) pins[name] = ev.target.value; else delete pins[name]; drawPins(); changed(); const s = pinBox.querySelectorAll('select')[names.indexOf(name)]; if (s) s.focus(); } },
             h('option', { value: '', selected: !pin }, 'Not pinned: follows the active build' + (e && e.active ? ' (' + e.active + ')' : '')),
             pin && !builds.some(b => b.build === pin) ? h('option', { value: pin, selected: true }, pin + (missing ? ' · missing' : '')) : null,
             builds.map(b => h('option', { value: b.build, selected: pin === b.build }, words(b)))),

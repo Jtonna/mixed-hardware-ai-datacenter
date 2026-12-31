@@ -38,7 +38,7 @@ import { h } from '../../core/dom.js';
 import { href, navigate } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { liveView, empty, skeleton, searchField, sidePanel, filterSelect, dialog, profileLabel } from '../../core/ui.js';
-import { num, plural, dateTime, agoText, parseGoDuration, list, dur, DASH, now } from '../../core/format.js';
+import { num, plural, dateTime, agoText, parseGoDuration, list, dur, DASH, now, fileSize as sizeOf } from '../../core/format.js';
 import { onCatalog, needCatalog, refreshCatalog } from '../../core/catalog.js';
 import { isProduction, testText } from './kinds.js';
 
@@ -50,11 +50,6 @@ const icon = (d, extra) => h('svg', { class: 'ic', viewBox: '0 0 20 20', 'aria-h
 const clockIcon = () => icon(CLOCK, h('circle', { cx: 10, cy: 10, r: 7 }));
 const off = (tag, reason, attrs, ...kids) => h(tag, Object.assign({ type: 'button', 'aria-disabled': 'true', title: reason, 'data-off': '', onclick: e => { e.preventDefault(); e.stopPropagation(); } }, attrs), ...kids);
 
-// sizes in decimal GB, as the Models list and the boards
-const gbOf = v => (v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v >= 100e9 ? 0 : 1 });
-// sizeOf: a size with its unit: GB from 0.1 GB, MB below that, "under 1 MB"
-// for less ("0.0 GB" reads as nothing; the server's sentences say the same, trashremove.go sizeText)
-const sizeOf = v => (v >= 100e6 ? gbOf(v) + ' GB' : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('en-US') + ' MB' : 'under 1 MB');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayOf = ms => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
 // daysAgo(ms) -> "3 days ago" (the board's words), "5 h ago" under a day; the exact time on hover

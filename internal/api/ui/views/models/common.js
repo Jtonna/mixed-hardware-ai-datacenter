@@ -8,7 +8,7 @@
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { badge, nodeChips, stat, bar, memoryRow, progress, steps, banner, more } from '../../core/ui.js';
-import { num, gb, gbNum, mib, bytes, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
+import { num, gb, gbNum, mib, bytes, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
 import { reloadLine } from '../../core/stepfacts.js';
@@ -21,7 +21,7 @@ import { nodeName, nodeByAddr, instanceNodeNames, nodeMemory, instanceBadge, hea
 export function sizeLine(m) {
   if (scriptRow(m)) return 'A script profile';
   if (m.kind === 'command') return 'A program on this machine';
-  return [m.parameters, m.quant, m.size_bytes ? bytes(m.size_bytes) : null].filter(Boolean).join(' · ') || 'Size not known';
+  return [m.parameters, m.quant, m.size_bytes ? fileSize(m.size_bytes) : null].filter(Boolean).join(' · ') || 'Size not known';
 }
 
 // testRun(i) -> "Test run e2": the mark of a run-scoped instance (its
@@ -92,9 +92,9 @@ function needFit(m, st) {
 export function runsOnCell(m, st) {
   const f = fitOf(m, st), no = cannotRun(m);
   if (f.on) return h('span', { title: f.title, 'data-on': '' }, f.on.join(', '));
-  if (f.kind === 'none' || f.kind === 'unknown' || f.kind === 'cmd' || f.kind === 'script') return h('span', { title: f.title }, f.text, no && f.kind !== 'none' ? h('span.sub', no) : null);
+  if (f.kind === 'none' || f.kind === 'unknown' || f.kind === 'cmd' || f.kind === 'script') return h('span', { title: f.title }, f.text, no && f.kind !== 'none' ? [' · ', h('span.sub', no)] : null);
   return h('span', { title: f.title }, h('span.nowrap', machines(st, f.nodes), f.estimate ? h('span.quiet', ' (estimate)') : null),
-    f.ranOn ? h('span.sub', `measured on ${f.ranOn}`) : no ? h('span.sub', no) : null);
+    f.ranOn ? [' · ', h('span.sub', `measured on ${f.ranOn}`)] : no ? [' · ', h('span.sub', no)] : null);
 }
 
 // runsLine(m, st) -> "Runs on 1 zone · 7.2 GB" for a header.

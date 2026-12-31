@@ -111,7 +111,8 @@ func TestUINextLoadedScriptProfile(t *testing.T) {
 
 // A script profile of several files is in the entry of each. It is named after
 // the largest, wherever that one is in the list (after the first by name when
-// they are equally large), and its need counts for that file only.
+// they are equally large), and its need and its use count for that file only:
+// the others say where, never "Never".
 func TestUINextScriptProfileOfTwoFiles(t *testing.T) {
 	now := time.Now()
 	row := func(id int, profile string) map[string]any {
@@ -132,12 +133,24 @@ func TestUINextScriptProfileOfTwoFiles(t *testing.T) {
 		entry("a-big.gguf", "a-big", 9000000000, "first-big"), entry("b-small.gguf", "b-small", 1000000000, "first-big", "last-big"),
 		entry("c-big.gguf", "c-big", 9000000000, "last-big"), entry("e-same.gguf", "e-same", 2000000000, "same-size"), entry("d-same.gguf", "d-same", 2000000000, "same-size"),
 	}}
+	for _, m := range fetch["/api/models"].(map[string]any)["models"].([]any) {
+		fetch["/api/models/"+m.(map[string]any)["key"].(string)] = m
+	}
 	st := ovStatus(now)
 	needs := func(file string) string { return "div.mr[data-model=" + file + "] span.mdl-needs" }
+	used := func(file string) string { return "div.mr[data-model=" + file + "] span.mdl-used" }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "requests: a profile of two files is named after the largest", "route": "#/requests", "status": st, "width": 1536,
 			"expect": []string{"first-big · a-big", "last-big · c-big", "same-size · d-same"}, "absent": []string{"b-small", "e-same"}},
 		map[string]any{"name": "models: the need is the largest file's", "route": "#/models", "status": st, "width": 1536,
-			"text": map[string]any{needs("a-big.gguf"): "~5.0 GB", needs("b-small.gguf"): "–", needs("c-big.gguf"): "~5.0 GB", needs("d-same.gguf"): "~5.0 GB", needs("e-same.gguf"): "–"}},
+			"text": map[string]any{needs("a-big.gguf"): "~5.0 GB", needs("b-small.gguf"): "–", needs("c-big.gguf"): "~5.0 GB", needs("d-same.gguf"): "~5.0 GB", needs("e-same.gguf"): "–",
+				used("a-big.gguf"): "Never", used("b-small.gguf"): "–", used("e-same.gguf"): "–", used("d-same.gguf"): "Never"},
+			"titles": []string{"Its use is counted under a-big.gguf", "Its use is counted under d-same.gguf"}},
+		map[string]any{"name": "models: the panel of the second file", "route": "#/models?model=b-small.gguf", "status": st, "width": 1536,
+			"page": []string{"its use is counted under a-big.gguf"}, "notOnPage": []string{"never used"}},
+		map[string]any{"name": "models: the page of the second file", "route": "#/models/b-small.gguf", "status": st, "width": 1536,
+			"expect": []string{"counted under a-big.gguf"}, "absent": []string{"never"}},
+		map[string]any{"name": "models: the page of the main file", "route": "#/models/a-big.gguf", "status": st, "width": 1536,
+			"expect": []string{"never"}, "absent": []string{"counted under"}},
 	}})
 }

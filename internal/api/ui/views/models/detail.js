@@ -18,14 +18,14 @@ import { href } from '../../core/router.js';
 import { state, listen } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { liveView, badge, stat, table, empty, skeleton, backLink, more, legend, dialog, toast } from '../../core/ui.js';
-import { num, gb, gbNum, mib, bytes, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
+import { num, gb, gbNum, mib, fileSize, ctx, dur, ago, plural, agoText, dateTime, clock, DASH } from '../../core/format.js';
 import { staleBanner, machines, plainReason, plainBasis, zoneChips } from '../../core/status.js';
 import { catalog, onCatalog, needCatalog } from '../../core/catalog.js';
 import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
-import { instanceCard, sizeLine, stateBadge, fitOf, planCell } from './common.js';
-import { restorePoints, needKinds, isScript } from './kinds.js';
+import { instanceCard, sizeLine, stateBadge, fitOf, cannotRun, planCell } from './common.js';
+import { restorePoints, needKinds, isScript, countedUnder, needBasis } from './kinds.js';
 
 // ---- charts: how it runs, at a glance ----
 
@@ -128,14 +128,17 @@ function chartsCard(m, st) {
     const ok = loads.filter(l => l.outcome === 'ready' && l.load_s > 0);
     const failed = loads.some(l => l.outcome !== 'ready');
     const said = (list, f) => list.slice(-12).map(f).join(', ');
+    const other = countedUnder(m); // its loads are under that file, so "not loaded" would be untrue
     const altTime = ok.length ? `Load time of the last ${Math.min(12, ok.length)} of ${plural(ok.length, 'load')}, oldest first: ` + said(ok, l => `${dur(l.load_s)} on ${l.nodes}`) + '.' : 'No load is in the kept history.';
     const altRate = ok.length ? 'Upload speed, oldest first: ' + said(ok.filter(l => l.mb_s), l => `${num(l.mb_s)} MB/s on ${l.nodes}`) + '.' : 'No load is in the kept history.';
     body.push(
       viz('Load time', 'Every load in the kept history, in seconds',
-        pointChart({ series: time, unit: 's', label: altTime, empty: 'Not loaded yet', emptySub: 'A point appears here for every load.' }),
+        pointChart({ series: time, unit: 's', label: altTime, empty: other ? 'No load is listed here' : 'Not loaded yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : 'A point appears here for every load.' }),
         { key: 'v-time', alt: altTime, legend: time.length ? shapeLegend(time, failed ? [[colorSwatch('coral'), 'Failed or cancelled']] : null) : null }),
       viz('Upload speed', 'To the zones, in MB/s',
-        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: 'Not measured yet', emptySub: 'The speed is known once a load has uploaded the model to a zone.' }),
+        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: other ? 'No load is listed here' : 'Not measured yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : 'The speed is known once a load has uploaded the model to a zone.' }),
         { key: 'v-rate', alt: altRate, legend: rate.length ? shapeLegend(rate) : null }),
       compareViz(m, st),
       activityViz(m));
@@ -178,7 +181,8 @@ function usageRows(events) {
 
 function usageCard(m, st, showAll, toggleAll) {
   const rows = usageRows(m.events);
-  const l = m.loads || {};
+  const l = m.loads || {}, other = countedUnder(m);
+  const never = other ? DASH : 'never', where = other ? 'counted under ' + other : null;
   const shown = showAll ? rows : rows.slice(0, 6);
   const loadedNow = new Set((m.instances || []).map(i => i.profile));
   return h('section.card', { key: 'usage' },
@@ -186,8 +190,8 @@ function usageCard(m, st, showAll, toggleAll) {
       : `${plural(l.count || 0, 'load')} and ${plural(l.refusals || 0, 'refusal')} in the kept history`)),
     h('div.stats',
       stat('Requests served', num(m.requests_served || 0), null, { title: 'By the instances that are loaded now and the ones the history has seen unload' }),
-      stat('Last used', m.state !== 'not_loaded' ? 'now' : ago(m.last_active, 'never')),
-      stat('Last loaded', ago(m.last_loaded, 'never')),
+      stat('Last used', m.state !== 'not_loaded' ? 'now' : ago(m.last_active, never), m.state === 'not_loaded' ? where : null),
+      stat('Last loaded', ago(m.last_loaded, never), where),
       stat('Loads', num(l.ready || 0), (l.failed || 0) + (l.cancelled || 0) ? `ok · ${num((l.failed || 0) + (l.cancelled || 0))} failed` : l.ready ? 'all ok' : null)),
     !m.events ? skeleton(3) : table({
       rows: shown, key: r => r.key, minWidth: 860,
@@ -203,7 +207,9 @@ function usageCard(m, st, showAll, toggleAll) {
         { label: 'Then', render: r => h('span.quiet', { title: r.raw ? 'The scheduler says: ' + r.raw : null, style: 'font-size:13px' },
           r.note || (r.ended ? 'Unloaded: ' + r.ended + (r.bench ? ' (a benchmark run)' : '') : '')) },
       ],
-      empty: empty('It has not been loaded', m.history === false ? 'Loads are listed here when the event history is on.' : 'No load or refusal of this model is in the kept history.'),
+      empty: other ? empty('No load is listed here', 'Its use is counted under ' + other + '.')
+        : m.history === false ? empty('It has not been loaded', 'Loads are listed here when the event history is on.')
+          : empty('It has not been loaded', 'No load or refusal of this model is in the kept history.'),
     }),
     rows.length > 6 ? h('div.cs', more(showAll, toggleAll, `Show all ${num(rows.length)}`, 'Show the newest 6')) : null);
 }
@@ -233,7 +239,7 @@ function configCard(m, st, showGenerated, toggleGenerated) {
         { label: 'Context', cls: 'r', render: p => (isScript(p) && !p.ctx ? h('span.mut', DASH) : ctx(p.ctx)) },
         { label: 'Placement', render: p => (isScript(p) ? h('span.quiet', 'By its script') : p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
           : h('span.quiet', 'Automatic')) },
-        { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', /^estimated/.test(p.needs_basis || '') ? 'estimated' : /needs_mib/.test(p.needs_basis || '') ? 'set by hand' : 'measured')) : h('span.mut', DASH)) },
+        { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', needBasis(p))) : h('span.mut', DASH)) },
         rpCol ? { label: 'Restore points', cls: 'r', title: 'Restore points (context checkpoints) kept on the hosting machine; "own": set in the profile\'s extra arguments',
           render: p => { const r = rpOf(p); return r ? h('span', { 'data-restore-points': String(r.n), 'data-own': r.own ? '' : null, title: r.mib != null ? num(Math.round(r.mib)) + ' MB on the hosting machine' : null }, h('span.mono', num(r.n)), r.own ? h('span.mut', ' own') : null) : h('span.mut', DASH); } } : null,
         { label: 'Would it start now', render: p => planCell(p, st) },
@@ -376,9 +382,9 @@ export function mountDetail(el, key) {
         h('div.stats', { style: 'padding-top:16px' },
           stat('Needs', f.need ? gbNum(f.need) : DASH, f.need ? 'GB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),
           f.on ? stat('Runs on', f.on.join(', '), 'loaded now', { title: f.title }) : stat(f.kind === 'one' || f.kind === 'several' ? (f.estimate ? (f.ranOn ? 'Should fit on' : 'Should need') : 'Runs on') : 'Runs on',
-            f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : DASH,
-            f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : null, { title: f.title }),
-          cur.size_bytes ? stat('File size', bytes(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), bytes(cur.size_bytes).split(' ')[1]) : null,
+            f.nodes ? machines(st, f.nodes) : f.kind === 'cmd' ? 'This machine' : f.kind === 'none' ? 'Too big' : f.kind === 'unknown' || f.kind === 'script' ? h('span', { 'data-words': '' }, f.text) : DASH, // not known, or by its script: the Models panel's words
+            f.nodes ? (f.ranOn ? `estimate · measured on ${f.ranOn}` : f.sub) : f.kind === 'unknown' || f.kind === 'script' ? cannotRun(cur) || null : null, { title: f.title }),
+          cur.size_bytes ? stat('File size', fileSize(cur.size_bytes).replace(/ [A-Za-z]+$/, ''), fileSize(cur.size_bytes).split(' ').pop()) : null,
           cur.context_length ? stat('Trained context', ctx(cur.context_length), 'tokens') : null,
           stat('Configurations', num(cur.profile_count || 0), cur.generated_count ? `${num(hand)} by hand` : null),
           stat('Could start now', num(cur.startable_count || 0), `of ${num(cur.profile_count || 0)}`, { title: 'How many of its configurations a request could start right now' })),

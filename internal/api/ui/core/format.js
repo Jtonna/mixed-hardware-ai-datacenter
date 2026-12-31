@@ -27,9 +27,9 @@ export function num(v, digits = 0) {
   return (digits === 0 ? nf0 : digits === 1 ? nf1 : nf2).format(v);
 }
 // The unit rule (README, "Units"): anything read at a glance is GB with one
-// decimal, where 1 GB = 1,024 MiB = 2^30 bytes, for memory and file sizes
-// alike, so a model's file and its memory can be compared. MiB (mib()) is for
-// detail tables and tooltips only.
+// decimal, where 1 GB = 1,024 MiB = 2^30 bytes. MiB (mib()) is for detail
+// tables and tooltips only. The size of a model file is the exception:
+// fileSize(), decimal GB.
 export const mib = v => (v == null ? DASH : nf0.format(Math.round(v)) + ' MiB');
 // gb(mib) -> "7.2 GB"; gbNum(mib) -> "7.2" (for a figure with its unit set apart).
 // Under 1 GB gb() says MB, as the Models page does for a small size: 151 ->
@@ -45,6 +45,11 @@ export function bytes(v) {
   if (v >= 1024) return nf0.format(v / 1024) + ' kB';
   return nf0.format(v) + ' B';
 }
+// fileSize(n) -> a model file's size, the same in the Models list, its panel
+// and its page: decimal GB (1e9 bytes) from 0.1 GB, MB below that, "under
+// 1 MB" for less, as the server's sentences (trashremove.go sizeText).
+export const fileSize = v => (v >= 100e6 ? (v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v >= 100e9 ? 0 : 1 }) + ' GB'
+  : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('en-US') + ' MB' : 'under 1 MB');
 // shortId('9958d7dd...', 12) -> the first characters of a long identifier.
 export const shortId = (s, n = 12) => (s && String(s).length > n + 1 ? String(s).slice(0, n) + '…' : s || '');
 export const pct = (v, digits = 0) => (v == null ? DASH : num(v, digits) + '%');

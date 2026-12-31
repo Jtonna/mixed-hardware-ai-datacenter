@@ -192,6 +192,7 @@ func TestUINextScriptEditor(t *testing.T) {
 		c.(map[string]any)["status"] = "fetch"
 	}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "passWrites": []string{"^POST /api/config/check-profile", "^(PUT|POST) /api/config/profiles"}, "cases": cases})
+	editorFollowUps(t, get, base)
 	// the Models page's panel sends a script to this page
 	models := map[string]any{"version": 1, "models": []any{map[string]any{"key": "x.bin", "file": "x.bin", "kind": "llama", "exists": true, "size_bytes": 1, "name": "X", "state": "not_loaded",
 		"profiles": []any{map[string]any{"id": "big-chat", "stage": "production", "stage_set": true, "plan": map[string]any{"action": "start"}}}, "profile_count": 1,
@@ -199,4 +200,96 @@ func TestUINextScriptEditor(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "fetch": map[string]any{"/api/models": models}, "cases": []any{
 		map[string]any{"name": "the Models panel", "route": "#/models?model=x.bin", "status": "fetch", "width": 1536, "click": []any{"aside.side tr[data-profile=big-chat] button[data-act=edit]"},
 			"hash": "#/profiles/big-chat", "expect": []string{"Script profile", "Not checked yet"}}}})
+}
+
+// What the server refuses is shown where it belongs, a redraw leaves the
+// keyboard where it was, and "Re-apply" after a conflict asks before it
+// replaces a newer change of the same profile.
+func editorFollowUps(t *testing.T, get func(string, any), base string) {
+	const (
+		text    = "textarea[aria-label=Script]"
+		check   = "button[data-check]"
+		save    = "button[data-save]"
+		confirm = "div.dlg-foot button.pri"
+		tick    = "input[data-over]"
+	)
+	typed := func(sel, v string) map[string]any { return map[string]any{"type": sel, "value": v} }
+	why := typed("textarea[aria-label=Comment]", "why")
+	opt := func(i, control string) string { return "div.sed-opt[data-i=" + i + "] " + control }
+	refused := []any{`profile "image-maker": script: profile.star:2: this text cannot be read`, `profile "image-maker": ttl: must be at least 0`}
+	refusedSave := map[string]any{"/api/config/profiles/image-maker": map[string]any{"$status": 400, "$body": map[string]any{"error": map[string]any{
+		"message": "the configuration is invalid", "type": "invalid_config", "messages": refused}}}}
+	refusedCheck := map[string]any{"/api/config/check-profile": map[string]any{"id": "image-maker", "revision": 412, "messages": refused, "plan": nil}}
+	shown := []string{"The server does not accept this profile.", "this text cannot be read", "must be at least 0"}
+
+	// conflict: the configuration is at revision 413, where newer changed the
+	// profile, and the page read it at 412: a write with another If-Match
+	// than 413 meets the conflict, one with 413 answers diff
+	conflict := func(id string, newer func(map[string]any), diff ...any) map[string]any {
+		read := func() map[string]any {
+			var c map[string]any
+			get("/api/config", &c)
+			c["profiles"].(map[string]any)["speech"] = map[string]any{"kind": "command", "cmd": "server --port ${PORT}", "needs_mib": 9100}
+			return c
+		}
+		now := read()
+		now["revision"] = 413
+		newer(now["profiles"].(map[string]any)[id].(map[string]any))
+		return map[string]any{
+			"/api/config": map[string]any{"$after": "^PUT ", "$before": read(), "$then": now},
+			"/api/config/profiles/" + id: map[string]any{"$sent": "^If-Match: 413$",
+				"$else": map[string]any{"$status": 409, "$body": map[string]any{"error": map[string]any{"type": "stale_revision", "message": "newer", "current_revision": 413}}},
+				"$then": map[string]any{"revision": 413, "changed": true, "dry_run": true, "diff": diff, "warnings": []any{}, "restart_required": []any{}}}}
+	}
+	context := func(p map[string]any) { p["options"].(map[string]any)["context"] = 16384 }
+	larger := func(p map[string]any) { p["needs_mib"] = 12000 }
+	row := func(path string, old, now any) any { return map[string]any{"path": path, "old": old, "new": now} }
+	theirs := row("profiles.shared-edit.options.context", 16384, 8192)
+	mine := row("profiles.shared-edit.script", "a", "b")
+	need := row("profiles.speech.needs_mib", 12000, 9100)
+	const saved, savedForm = `^PUT /api/config/profiles/shared-edit \{`, `^PUT /api/config/profiles/speech \{`
+	reapply := []any{typed(text, "b"), save, confirm}
+	steps := func(more ...any) []any { return append(append([]any{}, reapply...), more...) }
+
+	cases := []any{
+		map[string]any{"name": "a new pin keeps the keyboard on it", "route": "#/profiles/image-maker", "click": []any{typed("div.sed-pin[data-engine=images] select", "2026.4")},
+			"focused": "select#pin-images", "expect": []string{"Unsaved edits"}},
+		map[string]any{"name": "a new option type keeps the keyboard on it", "route": "#/profiles/image-maker", "click": []any{typed(opt("1", "select[aria-label=Type]"), "number")},
+			"focused": opt("1", "select[aria-label=Type]"), "expect": []string{"Unsaved edits"}},
+		map[string]any{"name": "Remove goes on to the option after it", "route": "#/profiles/image-maker", "click": []any{opt("0", "button[data-remove]")},
+			"focused": opt("0", "button[data-remove]"), "count": map[string]int{"div.sed-opt": 2}},
+		map[string]any{"name": "Remove of the last one goes to the one before", "route": "#/profiles/image-maker", "click": []any{opt("2", "button[data-remove]")},
+			"focused": opt("1", "button[data-remove]")},
+		map[string]any{"name": "Remove of the only one goes to Add", "route": "#/profiles/shared-edit", "click": []any{opt("0", "button[data-remove]")},
+			"focused": "button[data-add-option]", "count": map[string]int{"div.sed-opt": 0}},
+
+		map[string]any{"name": "a refused save says why in the review", "route": "#/profiles/image-maker", "fetch": refusedSave, "click": []any{typed(text, "x = 1\ny = 2"), save},
+			"page": []string{"The server did not accept this.", "Nothing was saved.", "this text cannot be read"}},
+		map[string]any{"name": "a refused save is shown in the editor, the text kept", "route": "#/profiles/image-maker", "fetch": refusedSave,
+			"click": []any{typed(text, "x = 1\ny = 2"), save, confirm, "button[data-line]"}, "expect": append([]string{"Unsaved edits"}, shown...),
+			"focused": text, "selected": "y = 2", "values": map[string]any{text: "x = 1\ny = 2"}, "notFetched": []string{`^PUT /api/config/profiles/image-maker \{`}},
+		map[string]any{"name": "a check that returns messages", "route": "#/profiles/image-maker", "fetch": refusedCheck, "click": []any{typed(text, "x = 1\ny = 2"), check, "button[data-line]"},
+			"expect": shown, "absent": []string{"Would start now"}, "focused": text, "selected": "y = 2"},
+
+		map[string]any{"name": "Re-apply shows the newer value it would replace and waits", "route": "#/profiles/shared-edit", "fetch": conflict("shared-edit", context, theirs, mine),
+			"click": steps(why), "page": []string{"Someone else changed this after you read it.", "Replace their newer values with mine.", "on top of revision 413"},
+			"pageHas": []string{tick, confirm + "[disabled]"}, "pageCount": map[string]int{".diff": 2}, "notFetched": []string{saved}},
+		map[string]any{"name": "Re-apply saves once that is ticked", "route": "#/profiles/shared-edit", "fetch": conflict("shared-edit", context, theirs, mine),
+			"click": steps(why, tick, confirm), "fetchedQuery": []string{saved}, "sentHeader": []string{"^If-Match: 413$"}},
+		map[string]any{"name": "Re-apply does not ask about a change of another profile", "route": "#/profiles/shared-edit", "fetch": conflict("shared-edit", func(map[string]any) {}, mine),
+			"click": steps(why, confirm), "pageNone": []string{tick}, "fetchedQuery": []string{saved}},
+		map[string]any{"name": "a review closed after Re-apply leaves the next save at the revision read", "route": "#/profiles/shared-edit", "fetch": conflict("shared-edit", context, theirs, mine),
+			"click": steps("div.dlg-foot button", save), "page": []string{"Someone else changed the configuration first", "You started from revision 412; it is now revision 413."},
+			"pageNone": []string{tick}, "values": map[string]any{text: "b"}},
+		// the same in the form of a profile that is not a script
+		map[string]any{"name": "Re-apply asks in the ordinary form too", "route": "#/profiles/speech", "fetch": conflict("speech", larger, need),
+			"click": []any{save, confirm, why}, "page": []string{"Someone else changed this after you read it."},
+			"pageHas": []string{"section.prf-editor", tick, confirm + "[disabled]"}, "pageNone": []string{text}, "notFetched": []string{savedForm}},
+		map[string]any{"name": "Re-apply saves the ordinary form once that is ticked", "route": "#/profiles/speech", "fetch": conflict("speech", larger, need),
+			"click": []any{save, confirm, why, tick, confirm}, "fetchedQuery": []string{savedForm}, "sentHeader": []string{"^If-Match: 413$"}},
+	}
+	for _, c := range cases {
+		c.(map[string]any)["status"] = "fetch"
+	}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "cases": cases})
 }

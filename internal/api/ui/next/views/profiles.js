@@ -209,18 +209,37 @@ export function makeEditor(o) {
   return { el };
 }
 
-// saveProfile({pid, prof, exists, getRevision, reload, onInvalid}) -> the
+// saveProfile({pid, prof, exists, base, revision, onInvalid, summary}) -> the
 // review and the write of one profile (a dry run, the diff, a comment the
 // save waits for, If-Match; the audit entry is the server's; o.summary: a node
 // shown above the diff): POST for a new one,
-// PUT for an existing one. Resolves to reviewChanges' answer. Used by the
+// PUT for an existing one. base is the profile as it was read, at revision: a
+// save sends the whole profile, so after "Re-apply" on a newer revision the
+// review shows apart, and asks about, what it would replace of a newer change
+// of the same profile. Closed unsaved, the next save starts from revision
+// again. Resolves to reviewChanges' answer. Used by the
 // editor page here and by the Models side panel.
 export function saveProfile(o) {
   const { pid, prof, exists } = o;
   const op = exists ? { label: `Change profile ${pid}`, method: 'PUT', path: '/api/config/profiles/' + encodeURIComponent(pid), body: { profile: prof } }
     : { label: `Create profile ${pid}`, method: 'POST', path: '/api/config/profiles', body: { id: pid, profile: prof } };
   if (o.summary) op.summary = o.summary;
-  return reviewChanges({ title: exists ? 'Save profile ' + pid : 'Create profile ' + pid, getRevision: o.getRevision, buildOps: () => [op], reload: o.reload, onInvalid: o.onInvalid, requireComment: true });
+  let at = o.revision, newer = null; // the profile as "Re-apply" found it
+  if (exists) op.overwrites = r => (newer ? overwritten(o.base, newer, `profiles.${pid}.`, r.diff) : []);
+  return reviewChanges({ title: exists ? 'Save profile ' + pid : 'Create profile ' + pid, getRevision: () => at, buildOps: () => [op], onInvalid: o.onInvalid, requireComment: true,
+    reload: async () => { const cfg = await loadConfig(); at = cfg.revision; newer = (cfg.profiles || {})[pid] || null; } });
+}
+
+// overwritten(base, newer, prefix, diff) -> the rows of diff (from newer to
+// what is saved) at a field that differs between base and newer; options and
+// the other maps are compared entry by entry
+function overwritten(base, newer, prefix, diff) {
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const isMap = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const changed = (a, b, path) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !same(a[k], b[k]))
+    .flatMap(k => (!path && (isMap(a[k]) || isMap(b[k])) ? changed(a[k] || {}, b[k] || {}, k + '.') : [path + k]));
+  const theirs = changed(base || {}, newer, '').map(k => prefix + k);
+  return diff.filter(d => theirs.some(k => d.path === k || d.path.startsWith(k + '.') || d.path.startsWith(k + '[') || k.startsWith(d.path + '.')));
 }
 
 // ---------- promote and demote ----------
@@ -550,20 +569,18 @@ registerView({
           exists: v => !!profiles[v],
           onCopy: profile => { carried = { from: id, profile }; navigate('profiles', ['new'], { from: id }); },
           onSave: async (pid, prof, { revision, note, setMessages }) => {
-            // the revision the text was read at: only "Re-apply" in the review
-            // moves this save to a newer one; a review closed unsaved leaves it
-            let at = revision;
-            afterSave(await saveProfile({ pid, prof, exists: mode === 'edit', getRevision: () => at, reload: async () => { at = (await loadConfig()).revision; }, onInvalid: setMessages,
+            afterSave(await saveProfile({ pid, prof, exists: mode === 'edit', base: initial, revision, onInvalid: setMessages,
               summary: note ? h('p.warn-t', { 'data-unchecked': '' }, note) : null }), pid);
           },
         });
         return;
       }
+      const readAt = rev();
       editor = makeEditor({
         fields, mode, id, from, newId, initial, back: listHref({ profile: mode === 'edit' ? id : from }),
         exists: v => !!profiles[v],
         onScript: mode === 'new' ? () => navigate('profiles', ['new'], { kind: 'script' }) : null,
-        onSave: async (pid, prof, setMessages) => afterSave(await saveProfile({ pid, prof, exists: !!profiles[pid], getRevision: rev, reload: loadEditorData, onInvalid: setMessages }), pid),
+        onSave: async (pid, prof, setMessages) => afterSave(await saveProfile({ pid, prof, exists: !!profiles[pid], base: profiles[pid], revision: readAt, onInvalid: setMessages }), pid),
       });
     }
 

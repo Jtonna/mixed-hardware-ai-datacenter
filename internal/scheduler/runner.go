@@ -181,6 +181,7 @@ type UpstreamPlacement struct {
 	Instance    uint64
 	InstanceKey string
 	Session     string
+	ModelFile   string      // as InstanceStatus.ModelFile
 	Nodes       []LeaseNode // shared read-only: do not modify
 }
 
@@ -335,7 +336,7 @@ func (s *Scheduler) step(ev event) {
 			if k := instance.APIKeyOf(in.child); k != "" {
 				keys[name] = k
 			}
-			place[name] = UpstreamPlacement{Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, Nodes: s.core.leaseNodesOf(in)} // built once per instance
+			place[name] = UpstreamPlacement{Instance: in.iid, InstanceKey: in.key, Session: in.sessionID, ModelFile: in.modelFile(), Nodes: s.core.leaseNodesOf(in)} // built once per instance
 		}
 	}
 	pids, fams := map[uint64]int{}, map[string]string{}
@@ -593,6 +594,7 @@ type Lease struct {
 	// InstanceKey is the instance's trace key (trace.go).
 	InstanceKey string
 	Session     string
+	ModelFile   string // as InstanceStatus.ModelFile
 	Nodes       []LeaseNode
 	// Ctx is the context per slot the instance runs with (the server's own
 	// figure once read, else the planned one): the request log's ctx.
@@ -686,7 +688,7 @@ func (s *Scheduler) lease(a answer) (*Lease, error) {
 		stall = 0 // script.go: an image answer is not streamed; the request timeout bounds it
 	}
 	return &Lease{ID: g.ID, Addr: g.Addr, APIKey: g.APIKey, Gone: g.Gone, CutBy: g.CutBy, Profile: g.Profile, Alias: g.Alias, StallTimeout: stall, Family: g.Family,
-		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, Nodes: g.Nodes, Ctx: g.Ctx,
+		Instance: g.Instance, InstanceKey: g.InstanceKey, Session: g.Session, ModelFile: g.ModelFile, Nodes: g.Nodes, Ctx: g.Ctx,
 		RequestDefaults: g.Wire.defaults, Usage: g.Wire.usage, s: s}, nil
 }
 

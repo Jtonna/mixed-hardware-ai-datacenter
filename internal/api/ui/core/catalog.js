@@ -27,8 +27,8 @@ const subs = new Set();
 export const onCatalog = fn => { subs.add(fn); return () => subs.delete(fn); };
 
 // isMain(m, cur): m rather than cur is the entry of a profile that is in both:
-// the largest file, by name on a tie (the server's rule, scriptnames.go
-// scriptFiles)
+// the largest file, by name on a tie (the server's rule, modelpath
+// MainFirst)
 const isMain = (m, cur) => !cur || ((m.size_bytes || 0) - (cur.size_bytes || 0) || (m.key < cur.key ? 1 : -1)) > 0;
 
 function index() {

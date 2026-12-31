@@ -157,6 +157,9 @@ type Placement struct {
 	Session     string
 	HostNode    string
 	Nodes       []Node
+	// ModelFile is the instance's model file, for a row that has none yet (a
+	// script profile's file is known from its plan); "" keeps the row's.
+	ModelFile string
 	// Ctx is the context per slot the instance runs with (the model
 	// server's own figure once read); 0 keeps the row's ctx.
 	Ctx int
@@ -426,6 +429,9 @@ func (t *Tracker) start(p Placement, src LiveSource) bool {
 	t.row.SchedID, t.row.Instance, t.row.Session, t.row.HostNode = p.SchedID, p.Instance, p.Session, p.HostNode
 	t.row.InstanceKey = p.InstanceKey
 	t.row.Nodes = append([]Node(nil), p.Nodes...)
+	if t.row.ModelFile == "" {
+		t.row.ModelFile = p.ModelFile
+	}
 	if p.Ctx > 0 {
 		t.row.Ctx = p.Ctx
 	}
@@ -773,7 +779,7 @@ ON CONFLICT(id) DO UPDATE SET status=excluded.status, reason=excluded.reason, me
   tokens_in=excluded.tokens_in, tokens_reused=excluded.tokens_reused, tokens_out=excluded.tokens_out,
   prefill_tps=excluded.prefill_tps, decode_tps=excluded.decode_tps, prefill_ms=excluded.prefill_ms, decode_ms=excluded.decode_ms,
   sched_id=excluded.sched_id, instance_id=excluded.instance_id, session_id=excluded.session_id, host_node=excluded.host_node, nodes=excluded.nodes,
-  ctx=COALESCE(excluded.ctx, client_requests.ctx), rates_derived=excluded.rates_derived`
+  model_file=COALESCE(excluded.model_file, client_requests.model_file), ctx=COALESCE(excluded.ctx, client_requests.ctx), rates_derived=excluded.rates_derived`
 	if !final {
 		q += ` WHERE client_requests.status IN ('queued','running')`
 	}

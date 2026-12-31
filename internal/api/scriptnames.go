@@ -320,7 +320,7 @@ func (s *Server) scriptFiles(ctx context.Context, cfg *config.Config, files []Mo
 				l = append(l, u.file)
 			}
 		}
-		sort.SliceStable(l, func(i, j int) bool { return size[l[i]] > size[l[j]] })
+		sort.Slice(l, func(i, j int) bool { return modelpath.MainFirst(l[i], size[l[i]], l[j], size[l[j]]) })
 		if len(l) > 0 {
 			out[id] = l
 		}

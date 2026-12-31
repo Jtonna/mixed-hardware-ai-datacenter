@@ -53,7 +53,7 @@ The command fields (`cmd`, `check_endpoint`, `needs_mib`, `load_timeout`, `engin
 | Field | Holds |
 |---|---|
 | `revision` | The configuration it was checked against. |
-| `messages` | What a write would refuse; `[]` when it would be accepted. |
+| `messages` | What a write would refuse; `[]` when it would be accepted. A stored profile of a kind this version does not run, sent back unchanged, is not refused by a write; the message then says that it is kept as stored and cannot run. |
 | `plan` | For `kind: script`, the plan as `POST /api/plan` shows it, or the script's error in `plan.script.error` (`kind`, `message`, `pos` as `file:line:column`). `null` for another kind and for a refused field. |
 
 - **It saves and starts nothing.** No revision, audit or history entry, measurement or API family is written, no helper role and no engine tool is started, and no answer is kept that a later plan could read. Queued requests and loaded copies are not touched. The script runs with the limits of a saved one.

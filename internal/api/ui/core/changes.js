@@ -99,6 +99,9 @@ export function noticeBanner(notice, o) {
 //   {saved, partial, revision, restart_required, changed} or undefined when closed unsaved.
 // An op is {label, method, path, body, params, forceable, count (how many changes it holds), summary (a node shown above the diff)}. A forceable op (delete of
 // a profile) is sent with force=1 once the user ticked the box next to its warnings.
+// op.overwrites(answer) -> the rows of the dry run's diff that replace what
+// someone else changed since the user read it: shown apart, and saved only once
+// the user ticked the box under them.
 export function reviewChanges(o) {
   return dialog({ title: o.title || 'Review changes', wide: true, body: close => body(o, close) });
 }
@@ -107,7 +110,7 @@ function body(o, close) {
   const root = h('div.col', { style: 'gap:14px' });
   const comment = h('textarea.textarea', { rows: 2, maxlength: 400, placeholder: 'Why are you making this change? It is kept in the audit log.', 'aria-label': 'Comment' });
   let ops = o.buildOps();
-  const st = { phase: 'dry', res: [], messages: [], current: null, entries: null, error: '', force: false, done: [], result: null };
+  const st = { phase: 'dry', res: [], messages: [], current: null, entries: null, error: '', force: false, over: false, done: [], result: null };
 
   let saveBtn = null, saveOff = false;
   const noComment = () => !!o.requireComment && !comment.value.trim();
@@ -119,7 +122,7 @@ function body(o, close) {
     try {
       const res = [];
       for (const op of ops) res.push(await api.send(op.method, op.path, payload(op), { dryRun: true, ifMatch: o.getRevision(), params: op.params }));
-      st.res = res; st.phase = 'review'; st.force = false;
+      st.res = res; st.phase = 'review'; st.force = st.over = false;
       draw();
       comment.focus();
     } catch (e) { fail(e); }
@@ -183,9 +186,10 @@ function body(o, close) {
     dry();
   }
 
-  const diffBlock = (op, r) => h('div.col', { style: 'gap:6px' },
+  const overOf = (op, r) => (op.overwrites && r.changed ? op.overwrites(r) : []);
+  const diffBlock = (op, r, over) => h('div.col', { style: 'gap:6px' },
     h('div.row', { style: 'gap:8px' }, h('b', op.label), r.changed ? null : badge('No change', 'n')),
-    r.changed ? [op.summary || null, diffView(r.diff)] : h('span.mut', 'This change would not alter the configuration.'));
+    r.changed ? [op.summary || null, over.length < r.diff.length ? diffView(r.diff.filter(d => !over.includes(d))) : null] : h('span.mut', 'This change would not alter the configuration.'));
 
   function draw() {
     const kids = [];
@@ -197,7 +201,15 @@ function body(o, close) {
       const restart = [...new Set(st.res.flatMap(r => r.restart_required || []))];
       const needForce = ops.some((op, i) => op.forceable && (st.res[i].warnings || []).length);
       kids.push(h('p', changed ? (o.intro || `This writes a new configuration revision on top of revision ${rev}. Nothing has been saved yet.`) : 'None of these edits would change the configuration.'));
-      ops.forEach((op, i) => kids.push(diffBlock(op, st.res[i])));
+      const over = ops.map((op, i) => overOf(op, st.res[i])), overs = over.flat();
+      ops.forEach((op, i) => kids.push(diffBlock(op, st.res[i], over[i])));
+      if (overs.length) {
+        kids.push(banner('warn', h('span', h('b', 'Someone else changed this after you read it. '), 'Your save would replace their newer values, in red, with yours, in green:')), diffView(overs));
+        const box = h('input', { type: 'checkbox', 'data-over': '' });
+        box.addEventListener('change', () => { st.over = box.checked; draw(); const b = root.querySelector('input[data-over]'); if (b) b.focus(); });
+        if (st.over) box.checked = true;
+        kids.push(h('label.check', box, h('span', 'Replace their newer values with mine.')));
+      }
       if (warnings.length) kids.push(banner('warn', h('span', h('b', 'Check this first. '), warnings.map((w, i) => [i ? ' ' : '', w, w.endsWith('.') ? '' : '.']))));
       if (restart.length) kids.push(banner('info', h('span', h('b', 'Needs a restart. '), 'These keys take effect after the scheduler restarts: ', restart.map((k, i) => [i ? ', ' : '', h('span.mono', shortKey(k))]), '. They are saved now.')));
       if (needForce) {
@@ -207,7 +219,7 @@ function body(o, close) {
         kids.push(h('label.check', box, h('span', 'I understand. Delete it anyway.')));
       }
       kids.push(h('div.field', h('label', o.requireComment ? 'Comment (required)' : 'Comment'), comment));
-      saveOff = st.phase === 'saving' || !changed || (needForce && !st.force);
+      saveOff = st.phase === 'saving' || !changed || (needForce && !st.force) || (overs.length > 0 && !st.over);
       saveBtn = h('button', { class: 'btn lg pri', type: 'button', disabled: saveOff || noComment(), onclick: save },
         st.phase === 'saving' ? 'Saving…' : changed ? (o.saveLabel || `Save ${plural(changed, 'change')}`) : 'Nothing to save');
       kids.push(h('div.dlg-foot', button('Cancel', () => close(undefined), 'lg'), saveBtn));

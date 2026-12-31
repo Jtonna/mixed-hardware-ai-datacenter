@@ -75,6 +75,14 @@ export function prodNeeds(m) {
   return { lo, hi, basis: a === b ? a : 'mixed' };
 }
 
+// countedUnder(m) -> the file that a script profile's use is counted under
+// (its largest) when m is another of its files and has no use of its own, else ''
+export function countedUnder(m) {
+  if (m.last_active || m.last_loaded) return '';
+  const p = (m.profiles || []).find(x => !isMainOf(m, x));
+  return p ? catalog.byProfile[p.id].file || catalog.byProfile[p.id].name : '';
+}
+
 // zonesFor(mib, sums) -> the fewest zones of the empty cluster that hold
 // mib (fit.budgets_mib: what one, two, three ... zones give together); 0 when
 // the whole cluster is too small; null when the sums are not known

@@ -72,7 +72,8 @@
 //    (fetch answers: "POST /api/agents" before "/api/agents"; {"$status": 409, "$body": {...}} for an error;
 //     {"$match": [["regexp", answer], ...]}: the first regexp that matches the request line;
 //     {"$hang": true}: the request never answers, to draw a page while it waits;
-//     {"$after": "regexp", "$then": answer, "$before": answer}: $then once an earlier request line matched)
+//     {"$after": "regexp", "$then": answer, "$before": answer}: $then once an earlier request line matched;
+//     {"$sent": "regexp", "$then": answer, "$else": answer}: $then when a header line "Name: value" of the request matches)
 //     "METHOD /path?query body" picks the answer, none answers 404: one route, answers by query or body)
 //    "wsOpen": true,                               // the live channel's socket opens (with "app")
 //    "now": "2026-11-24T06:30:00Z",               // the clock starts there (Date.now, new Date())
@@ -254,6 +255,9 @@ class Element extends Node {
   getElementsByTagName(t) { return this.querySelectorAll(t); }
   matches(sel) { return compile(sel).some(ch => matchesChain(this, ch)); }
   closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }
+  // the attribute and the property are one, as in a browser
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(v) { this.toggleAttribute('disabled', !!v); }
   focus() { document.activeElement = this; }
   blur() { if (document.activeElement === this) document.activeElement = null; }
   select() {}
@@ -429,6 +433,8 @@ def('fetch', async (u, opts = {}) => {
     const hit = ans.$match.find(([re]) => new RegExp(re).test(line));
     ans = hit ? hit[1] : undefined;
   }
+  // {"$sent": "regexp", "$then": answer, "$else": answer}: $then when a header line of this request matches (If-Match, as a server compares it)
+  if (ans && typeof ans === 'object' && typeof ans.$sent === 'string') ans = Object.entries(opts.headers || {}).some(([k, v]) => new RegExp(ans.$sent).test(k + ': ' + v)) ? ans.$then : ans.$else;
   if (ans && typeof ans === 'object' && ans.$hang) return new Promise(() => {}); // still waiting when the case is read
   let status = ans !== undefined ? 200 : 404;
   if (ans && typeof ans === 'object' && ans.$status) { status = ans.$status; ans = ans.$body; }
@@ -764,7 +770,8 @@ for (const c of spec.cases) {
     const f = document.body.querySelector(sel);
     if (!f || f.value !== want) errors.push(`${sel} holds ${f ? JSON.stringify(f.value) : 'nothing (no such field)'}, want ${JSON.stringify(want)}`);
   }
-  if (c.focused && !(document.activeElement && document.activeElement.matches && document.activeElement.matches(c.focused)))
+  // an element taken off the page has lost the focus, as in a browser
+  if (c.focused && !(document.activeElement && document.activeElement.isConnected && document.activeElement.matches && document.activeElement.matches(c.focused)))
     errors.push('the focus is on ' + (document.activeElement ? document.activeElement.nodeName + ' ' + JSON.stringify(document.activeElement.getAttribute ? document.activeElement.getAttribute('class') : '') : 'nothing') + ', want ' + c.focused);
   // page: texts that must be anywhere on the page, the shell, side panels and dialogs included
   const pageText = document.body.textContent;

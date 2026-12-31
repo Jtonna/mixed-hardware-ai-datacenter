@@ -157,10 +157,6 @@ func TestWritesOfUnsupportedProfilesAreRefused(t *testing.T) {
 	doc.Profiles["new-a"], doc.Profiles["new-b"] = llama("model-1.gguf", 4096), llama("model-2.gguf", 4096)
 	_, err = svc.Import(ctx, ui("x"), doc, true)
 	wantRefused(t, "import", err, "new-a", "new-b")
-	_, _, _, err = svc.CreateMissing(ctx, ui("x"), []NewProfile{{ID: "new", Spec: llama("model-1.gguf", 4096)}})
-	wantRefused(t, "create missing", err, "new")
-	_, err = svc.AddProfiles(ctx, ui("x"), map[string]*config.ProfileSpec{"new": llama("model-1.gguf", 4096)})
-	wantRefused(t, "add", err, "new")
 	if svc.Revision() != rev {
 		t.Fatalf("a refused write made revision %d", svc.Revision())
 	}

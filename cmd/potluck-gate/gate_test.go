@@ -346,8 +346,7 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 }
 
 // The real scheduler as OLD and NEW, with a fake fleet: the same build gives
-// the same plans, both ways, and the memory rows of the fake nodes are in
-// the dump.
+// the same plans, both ways, and the dump has them.
 func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
 	d := checkPlansOnTheRealScheduler(t, realData)
 	if d["alpha"]["plan.action"] == "" || d["beta"]["plan.action"] == "" {

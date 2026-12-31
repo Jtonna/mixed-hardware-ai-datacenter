@@ -26,11 +26,11 @@ const benchProfiles = profilesBasic + `  too-big:
 // big: llama profiles are sized by llama.cpp's projection, not needs_mib.
 var benchFit = map[string]string{"too-big.gguf": "context=99000"}
 
-// modelServer is a script that runs the fake model server on ps5-a, a node
+// modelServer is a script that runs the fake model server on node-1, a node
 // of its own: benchmarks never load on the scheduler's machine.
 func modelServer(ctx, mib int) string {
 	return fmt.Sprintf(`def plan(req, fleet):
-    r = role(fleet.node("ps5-a"), engine("toy"), program = %q,
+    r = role(fleet.node("node-1"), engine("toy"), program = %q,
              args = ["--host", BIND, "--port", PORT, "--ctx-size", "%d"], env = {"API_KEY": KEY},
              needs = mem(device_mib = %d))
     return plan([r], api = "chat", ready_timeout_s = 30)
@@ -45,7 +45,7 @@ func modelServerJSON(ctx, mib int) string {
 }
 
 // benchCluster has a small model and one too big for its node, as scripts
-// on ps5-a, and a data and a history folder.
+// on node-1, and a data and a history folder.
 func benchCluster(t *testing.T) *cluster {
 	t.Helper()
 	program, err := os.ReadFile(harness.BuildFakeLlama(t))
@@ -54,7 +54,7 @@ func benchCluster(t *testing.T) *cluster {
 	}
 	profiles := `  "tiny:2k": {aliases: [tiny-old], ` + modelServerJSON(2048, 1000) + "}\n  too-big: {" + modelServerJSON(4096, 99000) + "}\n"
 	return startProgramCluster(t, program, options{profiles: profiles, topLevel: benchFolders(t)},
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}).cluster
+		[]map[string]any{node("02:00:00:00:00:01", "node-1", 14000)}).cluster
 }
 
 func benchFolders(t *testing.T) string {
@@ -374,7 +374,7 @@ func TestBenchStepNamesTheModelFile(t *testing.T) {
 	}
 }
 
-// A load-only benchmark of a command that can never fit: the step, its phase
+// A load-only benchmark of a script that can never fit: the step, its phase
 // and the export name the scheduler's refusal, and nothing was loaded.
 func TestBenchLoadPhaseRefused(t *testing.T) {
 	c := benchCluster(t)

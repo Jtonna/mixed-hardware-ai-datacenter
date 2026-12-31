@@ -72,7 +72,7 @@ const profilesCommand = `  "tiny:2k":
 func withCommands(t *testing.T, env map[string]string) *cluster {
 	t.Helper()
 	o := options{profiles: profilesCommand, env: env}
-	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
+	o.members = append(o.members, ps5(psA, "node-1", "192.0.2.2"))
 	return startCluster(t, o)
 }
 
@@ -643,11 +643,11 @@ func TestExcludedNodeAppearsMidRunAndReceivesNothing(t *testing.T) {
 // loads avoid it is the planner's).
 func TestExcludedNodeAppearsMidRunAndIsShown(t *testing.T) {
 	const late = "aa:bb:cc:00:00:03"
-	c := startCluster(t, options{members: []ps5Member{ps5(psA, "ps5-aaaa", "192.0.2.2")}, profiles: profilesCommand, exclude: `["PS5-TEST*"]`})
+	c := startCluster(t, options{members: []ps5Member{ps5(psA, "node-1", "192.0.2.2")}, profiles: profilesCommand, exclude: `["NODE-TEST*"]`})
 	if status, body := c.chat("tiny:2k", false); status != 200 {
 		t.Fatalf("first request: %d %s", status, body)
 	}
-	c.fleet.Upsert(ps5(late, "ps5-test1", "192.0.2.6"))
+	c.fleet.Upsert(ps5(late, "node-test1", "192.0.2.6"))
 	c.fleet.Push()
 	c.waitFor("excluded node in the status view", 10*time.Second, func() bool { return nodeStatus(c, late)["id"] == late })
 	if n := nodeStatus(c, late); n["excluded"] != true || n["eligible"] != false {

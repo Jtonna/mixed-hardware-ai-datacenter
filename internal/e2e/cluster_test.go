@@ -176,6 +176,7 @@ defaults:
   server_bin: "%s"
 %stiers:
   - {match: {hostname: "ps5-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
+  - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {local: true}, priority: 3, headroom_mib: 256, settle: 100ms}
 %s%sprofiles:
 %s

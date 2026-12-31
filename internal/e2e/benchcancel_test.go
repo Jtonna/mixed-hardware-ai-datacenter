@@ -352,8 +352,8 @@ func TestBenchCancelWhileAScriptLoads(t *testing.T) {
 }
 
 func TestBenchCancelWhileAScriptsLoadIsQueued(t *testing.T) {
-	c := startScriptCluster(t, "  wide:\n    kind: script\n"+toyScript("ps5-a", "chat", 9000)+"  split:\n    kind: script\n"+toyScript("ps5-a", "chat", 9000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+	c := startScriptCluster(t, "  wide:\n    kind: script\n"+toyScript("node-1", "chat", 9000)+"  split:\n    kind: script\n"+toyScript("node-1", "chat", 9000),
+		[]map[string]any{node("02:00:00:00:00:01", "node-1", 14000)}, nil)
 	startBenchPair(t, c.cluster, "wide", "split")
 	done := make(chan struct{})
 	go func() {

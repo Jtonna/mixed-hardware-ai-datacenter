@@ -32,9 +32,10 @@ type LoadReport struct {
 type LoadOutcome struct {
 	SessionID  string
 	Model      string
-	Outcome    string // ready, failed, cancelled
-	Reason     string // plain words; empty for ready
-	FinishedAt int64  // unix ms
+	Workers    []string // always empty for the kinds this version runs; /running keeps the field
+	Outcome    string   // ready, failed, cancelled
+	Reason     string   // plain words; empty for ready
+	FinishedAt int64    // unix ms
 	LoadS      float64
 }
 
@@ -72,7 +73,7 @@ func (c *schedCore) finishLoad(in *inst, outcome, reason string) {
 		return
 	}
 	in.sessionDone = true
-	o := LoadOutcome{SessionID: in.sessionID, Model: in.prof.Name,
+	o := LoadOutcome{SessionID: in.sessionID, Model: in.prof.Name, Workers: []string{},
 		Outcome: outcome, Reason: reason, FinishedAt: c.now.UnixMilli(), LoadS: round(c.now.Sub(in.sessionAt).Seconds(), 1)}
 	c.recent = append([]LoadOutcome{o}, c.recent...)
 	c.pruneRecent()

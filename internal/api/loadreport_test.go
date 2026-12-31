@@ -32,6 +32,9 @@ func TestRecentLoadsOnRunningAndStatus(t *testing.T) {
 			t.Errorf("%s = %v", k, o[k])
 		}
 	}
+	if w, ok := o["workers"].([]any); !ok || len(w) != 0 { // clients read it as a list
+		t.Errorf("workers = %v, want []", o["workers"])
+	}
 	// The running entry itself is unchanged.
 	r := run["running"].([]any)[0].(map[string]any)
 	if _, ok := r["load"]; ok {

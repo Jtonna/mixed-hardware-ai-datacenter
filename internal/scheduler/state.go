@@ -350,6 +350,7 @@ type entry struct {
 	held       heldReason      // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there
 	heldLogged map[string]bool // the heldReason keys already logged for this entry (evictheld.go)
 	script     *scriptRun      // script.go: the profile script's run for this entry (kind script)
+	turnAt     time.Time       // when a script entry could last begin to start or claim (script_queueorder.go); zero while it cannot
 }
 
 func (e *entry) claimed() bool { return e.claim != nil }

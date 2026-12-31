@@ -153,6 +153,7 @@ type scriptRun struct {
 	plan    *script.Plan
 	err     error
 	at      time.Time // when the result came
+	from    time.Time // when the last run began: the facts it saw
 	took    time.Duration
 	// place is the fleet.place facts and calls of the run that made plan
 	// (scriptRefit); pending is the running one's, written off the loop
@@ -757,7 +758,7 @@ func (c *schedCore) scriptPlan(e *entry) (*scriptRun, bool) {
 		r = &scriptRun{}
 		e.script = r
 	}
-	r.gen, r.running = c.next(), true
+	r.gen, r.running, r.from = c.next(), true, c.now
 	r.pending = c.scriptPlaceInput(e.prof, e.clock, c.scriptNodes())
 	c.effects = append(c.effects, effScriptRun{profile: e.prof.Name, gen: r.gen, src: e.prof.Script, req: scriptRequestOf(e.prof, c.cfg), nodes: c.scriptHostNodes(),
 		measures: c.measureSnapshot(), place: r.pending})
@@ -907,6 +908,14 @@ func (c *schedCore) evalScriptEntry(e *entry) {
 		}
 	}
 	v := c.scriptVerdict(chk, e.clock)
+	if v.wait != "" {
+		e.turnAt = timeZero
+	} else if c.olderScriptsFirst(e) { // script_queueorder.go
+		const why = "the script of an older request is asked first"
+		c.noteHeld(e, heldNoPlan, nil, heldPrefix+why)
+		c.scriptTimeout(e, why)
+		return
+	}
 	switch {
 	case v.start:
 		if why := c.scriptRefit(r, chk); why != "" {

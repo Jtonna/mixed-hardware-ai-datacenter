@@ -168,12 +168,18 @@ func (s *Store) Latest(ctx context.Context) (*Revision, error) {
 
 // ReadLatest is Latest of the scheduler database at path, which is opened
 // read-only and not migrated; nil when there is no file or it holds no
-// configuration.
+// configuration. It leaves no file beside the database: without a -wal file
+// nothing has it open (a scheduler keeps one while it runs), and it is read
+// as immutable, or SQLite would make a -wal and a -shm that stay.
 func ReadLatest(ctx context.Context, path string) (*Revision, error) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(5000)")
+	mode := "?mode=ro&_pragma=busy_timeout(5000)"
+	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		mode += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+mode)
 	if err != nil {
 		return nil, err
 	}

@@ -21,12 +21,19 @@ import (
 //  3. The older scheduler starts again: each profile has every field it had,
 //     and loads.
 //
-// An older scheduler that no longer runs such profiles itself has nothing
-// to go back to: the test is skipped.
+// An older scheduler that no longer runs such profiles itself proves nothing:
+// the test fails and says which one to give.
 func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	older := os.Getenv("POTLUCK_OLDER_SCHEDULER")
 	if older == "" {
 		t.Skip("POTLUCK_OLDER_SCHEDULER is not set: run scripts/scheduler-db-older-check.sh")
+	}
+	probe := filepath.Join(t.TempDir(), "probe.yaml")
+	if err := os.WriteFile(probe, []byte("profiles:\n  kept: {model: kept.gguf, ctx: 2048}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := exec.Command(older, "import-config", "--check", "--no-model-check", "--data-dir", t.TempDir(), probe).CombinedOutput(); strings.Contains(string(out), "were removed") {
+		t.Fatalf("the older scheduler does not run built-in profiles either, so this proves nothing: give a commit from before they were removed (scripts/scheduler-db-older-check.sh has one by default)\n%s", out)
 	}
 	shipped := filepath.Join(t.TempDir(), exe("llm-scheduler"))
 	build := exec.Command("go", "build", "-o", shipped, "./cmd/llm-scheduler")
@@ -83,9 +90,7 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	}
 
 	c := start(older, false)
-	if status, body := c.chat("kept", false); status == 404 && strings.Contains(body, "were removed") {
-		t.Skipf("the older scheduler does not run built-in profiles either: %s", body)
-	} else if status != 200 {
+	if status, body := c.chat("kept", false); status != 200 {
 		t.Fatalf("the older scheduler did not serve kept: %d %s", status, body)
 	}
 	before := c.jsonGet("/api/config/export")["profiles"].(map[string]any)

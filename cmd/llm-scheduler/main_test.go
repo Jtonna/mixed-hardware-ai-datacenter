@@ -113,14 +113,21 @@ func TestImportConfigCheckAgreesWithTheImport(t *testing.T) {
 		{"nothing stored", empty, kept + added, 1},
 	} {
 		file := writeConfig(t, models, c.profiles)
+		files := func() string {
+			var s []string
+			l, _ := os.ReadDir(c.data)
+			for _, f := range l {
+				s = append(s, f.Name())
+			}
+			return strings.Join(s, " ")
+		}
+		before := files()
 		check, out := run("--check", "--data-dir", c.data, file)
+		if after := files(); after != before {
+			t.Errorf("%s: the check left %q, there was %q", c.name, after, before)
+		}
 		if check != c.want || c.want == 1 && !strings.Contains(out, "It is kept as stored") {
 			t.Errorf("%s: check %d, want %d: %s", c.name, check, c.want, out)
-		}
-		if c.data == empty {
-			if l, _ := os.ReadDir(empty); len(l) != 0 {
-				t.Errorf("the check made %v", l)
-			}
 		}
 		if imported, out := run("--replace", "--data-dir", c.data, file); imported != check {
 			t.Errorf("%s: import %d, check %d: %s", c.name, imported, check, out)

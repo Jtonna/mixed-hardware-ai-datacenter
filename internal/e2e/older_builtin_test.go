@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,7 +19,8 @@ import (
 //     profiles: one with many fields, one with its kind written, and two with
 //     placement fields.
 //  2. This build, as it ships (no test tags), starts on that database, does
-//     not run them, and writes two revisions of its own.
+//     not run them, and writes revisions of its own, one of them a restore
+//     from the trash that finds the alias of a stored profile taken.
 //  3. The older scheduler starts again: each profile has every field it had.
 //     A setting this build no longer has went with the first revision it
 //     wrote, so the older scheduler runs on its default for it: here the path
@@ -85,6 +87,11 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
     max_nodes: 2
     host: server
     host_device_first: true
+  trashed:
+    model: trashed.gguf
+    ctx: 2048
+    needs_mib: 500
+    aliases: [trashed-too]
 `}
 	ids := []string{"kept", "written", "placed", "hosted"}
 	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
@@ -116,13 +123,28 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if status, body := c.post("/api/config/profiles", `{"id":"added","kind":"command","cmd":"/bin/true --port ${PORT}","needs_mib":100}`); status != 201 {
 		t.Fatalf("a new profile: %d %s", status, body)
 	}
+	// a restore from the trash while a script has the alias of the file's
+	// profile: the row it leaves must be one the older scheduler starts on too
+	status, body := c.post("/api/models/delete/trashed.gguf", `{"comment":"x"}`)
+	var item struct {
+		TrashID string `json:"trash_id"`
+	}
+	if err := json.Unmarshal([]byte(body), &item); status != 200 || err != nil {
+		t.Fatalf("delete trashed.gguf: %d %s", status, body)
+	}
+	if status, body := c.post("/api/config/profiles", scriptProfile("taker", "trashed-too")); status != 201 {
+		t.Fatalf("a script with the alias: %d %s", status, body)
+	}
+	if status, body := c.post("/api/models/trash/"+item.TrashID+"/restore", `{"comment":"x","rename_taken":true}`); status != 200 || !strings.Contains(body, `"id":"trashed"`) {
+		t.Fatalf("restore: %d %s", status, body)
+	}
 	revision := c.jsonGet("/api/config/export")["revision"]
 	stopCluster(t, c)
 
 	c = start(older, true)
 	now := c.jsonGet("/api/config/export")
 	profiles := now["profiles"].(map[string]any)
-	if now["revision"] != revision || profiles["added"] == nil {
+	if now["revision"] != revision || profiles["added"] == nil || profiles["taker"] == nil || profiles["trashed"] != nil {
 		t.Fatalf("the older scheduler runs revision %v, this build wrote %v", now["revision"], revision)
 	}
 	for _, id := range ids {
@@ -150,7 +172,7 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	}
 	stopCluster(t, c)
 	c = start(older, true)
-	for name, id := range map[string]string{"kept-too": "kept", "written": "written", "placed": "placed", "hosted": "hosted"} {
+	for name, id := range map[string]string{"kept-too": "kept", "written": "written", "placed": "placed", "hosted": "hosted", "trashed-too": "trashed"} {
 		if status, body := c.chat(name, false); status != 200 {
 			t.Fatalf("the older scheduler does not load %s again: %d %s", id, status, body)
 		}

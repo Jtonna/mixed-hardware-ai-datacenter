@@ -3,7 +3,9 @@
 # scheduler.db this build wrote measurements to
 # (TestOlderSchedulerServesOnNewSchedulerDB in internal/e2e), and loads the
 # built-in profiles this build kept there without running them
-# (TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept). It builds
+# (TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept), and starts on the
+# row every configuration write leaves
+# (TestEveryConfigurationWriteLeavesARowThatStarts). It builds
 # llm-scheduler from REF with git archive, then runs the tests against it.
 # REF is by default the last commit of main whose scheduler runs built-in
 # profiles: a later one has nothing to go back to, and the second test fails
@@ -27,4 +29,4 @@ fi
 (cd "$tree" && GOFLAGS=-buildvcs=false go build -o "$work/llm-scheduler-older" ./cmd/llm-scheduler)
 cd "$root"
 POTLUCK_OLDER_SCHEDULER="$work/llm-scheduler-older" GOFLAGS=-buildvcs=false \
-	go test -count=1 -timeout 10m -run '^(TestOlderSchedulerServesOnNewSchedulerDB|TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept)$' -v ./internal/e2e
+	go test -count=1 -timeout 10m -run '^(TestOlderSchedulerServesOnNewSchedulerDB|TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept|TestEveryConfigurationWriteLeavesARowThatStarts)$' -v ./internal/e2e

@@ -108,12 +108,12 @@ function activityViz(m) {
   const span = b => (useDays ? label(b) : `${clock(b.at, false)} to ${clock(b.at + 3600e3, false)}`);
   const rows = buckets.map(b => Object.assign({}, b, { ok: (b.loads || 0) - (b.failed || 0) }));
   const tot = k => buckets.reduce((s, b) => s + (b[k] || 0), 0);
-  const alt = `In the last ${useDays ? '7 days' : '24 hours'}: ${plural(tot('loads'), 'load')} (${num(tot('failed'))} failed), ${plural(tot('refusals'), 'refused request')}, ${plural(tot('requests'), 'request')} served.`;
+  const alt = m.history === false ? 'The event history is off.' : `In the last ${useDays ? '7 days' : '24 hours'}: ${plural(tot('loads'), 'load')} (${num(tot('failed'))} failed), ${plural(tot('refusals'), 'refused request')}, ${plural(tot('requests'), 'request')} served.`;
   return viz('Activity', useDays ? 'Per day, the last 7 days' : 'Per hour, the last 24 hours', h('div.viz-pair',
     h('div.viz-row', h('span.viz-rl', 'Loads and refused requests'), columns(rows, { series: [{ key: 'ok', color: 'mint' }, { key: 'failed', color: 'coral' }, { key: 'refusals', color: 'amber' }], label, height: 92, alt,
-      tip: b => tipText(span(b), [plural(b.loads || 0, 'load') + (b.failed ? `, ${num(b.failed)} failed` : ''), b.refusals ? plural(b.refusals, 'refused request') : null]), empty: 'No load in this time' })),
+      tip: b => tipText(span(b), [plural(b.loads || 0, 'load') + (b.failed ? `, ${num(b.failed)} failed` : ''), b.refusals ? plural(b.refusals, 'refused request') : null]), empty: m.history === false ? 'Not known' : 'No load in this time' })),
     h('div.viz-row', h('span.viz-rl', 'Requests served'), columns(rows, { series: [{ key: 'requests', color: 'mut' }], label, height: 92, alt: 'Requests served',
-      tip: b => tipText(span(b), [plural(b.requests || 0, 'request') + ' served', 'Counted when the model unloaded']), empty: 'No request counted in this time' }))),
+      tip: b => tipText(span(b), [plural(b.requests || 0, 'request') + ' served', 'Counted when the model unloaded']), empty: m.history === false ? 'Not known' : 'No request counted in this time' }))),
   { key: 'v-act', cls: 'wide', alt, legend: legendItems([[colorSwatch('mint'), 'Loaded'], [colorSwatch('coral'), 'Load failed'], [colorSwatch('amber'), 'Refused request'], [colorSwatch('mut'), 'Requests served, counted at unload']]) });
 }
 
@@ -136,9 +136,9 @@ function chartsCard(m, st) {
         pointChart({ series: time, unit: 's', label: altTime, empty: other ? 'No load is listed here' : m.history === false ? 'Not known' : 'Not loaded yet',
           emptySub: other ? 'Its use is counted under ' + other + '.' : m.history === false ? 'Loads are listed here when the event history is on.' : 'A point appears here for every load.' }),
         { key: 'v-time', alt: altTime, legend: time.length ? shapeLegend(time, failed ? [[colorSwatch('coral'), 'Failed or cancelled']] : null) : null }),
-      viz('Upload speed', 'To the zones, in MB/s',
-        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: other ? 'No load is listed here' : 'Not measured yet',
-          emptySub: other ? 'Its use is counted under ' + other + '.' : 'The speed is known once a load has uploaded the model to a zone.' }),
+      viz('Upload speed', m.history === false ? 'In MB/s; the event history is off' : 'To the zones, in MB/s',
+        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: other ? 'No load is listed here' : m.history === false ? 'Not known' : 'Not measured yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : m.history === false ? 'Loads are listed here when the event history is on.' : 'The speed is known once a load has uploaded the model to a zone.' }),
         { key: 'v-rate', alt: altRate, legend: rate.length ? shapeLegend(rate) : null }),
       compareViz(m, st),
       activityViz(m));
@@ -190,7 +190,7 @@ function usageCard(m, st, showAll, toggleAll) {
     h('div.ch', h('h2', 'Usage'), h('span.note', m.history === false ? 'The event history is off, so past use is not known'
       : `${plural(l.count || 0, 'load')} and ${plural(l.refusals || 0, 'refusal')} in the kept history`)),
     h('div.stats',
-      stat('Requests served', h('span', { 'data-past': '' }, off ? DASH : num(m.requests_served || 0)), null, { title: 'By the instances that are loaded now and the ones the history has seen unload' }),
+      stat('Requests served', h('span', { 'data-past': '' }, off && !loadedNow.size ? DASH : num(m.requests_served || 0)), null, { title: 'By the instances that are loaded now and the ones the history has seen unload' }),
       stat('Last used', m.state !== 'not_loaded' ? 'now' : ago(m.last_active, never), m.state === 'not_loaded' ? where : null),
       stat('Last loaded', ago(m.last_loaded, never), where),
       stat('Loads', h('span', { 'data-past': '' }, off ? DASH : num(l.ready || 0)), off ? null : (l.failed || 0) + (l.cancelled || 0) ? `ok · ${num((l.failed || 0) + (l.cancelled || 0))} failed` : l.ready ? 'all ok' : null)),
@@ -209,7 +209,7 @@ function usageCard(m, st, showAll, toggleAll) {
           r.note || (r.ended ? 'Unloaded: ' + r.ended + (r.bench ? ' (a benchmark run)' : '') : '')) },
       ],
       empty: other ? empty('No load is listed here', 'Its use is counted under ' + other + '.')
-        : m.history === false ? empty('It has not been loaded', 'Loads are listed here when the event history is on.')
+        : m.history === false ? empty('Not known', 'Loads are listed here when the event history is on.')
           : empty('It has not been loaded', 'No load or refusal of this model is in the kept history.'),
     }),
     rows.length > 6 ? h('div.cs', more(showAll, toggleAll, `Show all ${num(rows.length)}`, 'Show the newest 6')) : null);

@@ -1012,7 +1012,7 @@ a.fc{display:inline-flex;align-items:center;text-decoration:none}
 .fs2:disabled{cursor:not-allowed;color:#aab4ae;background:#fff;border-color:#dfe5e1}
 .zlist{flex:1;min-height:0;overflow:auto}
 .fr{display:grid;gap:14px;align-items:center;box-sizing:content-box;height:30px;padding:0 16px;border-top:1px solid #e9eeeb;white-space:nowrap;cursor:pointer;font-weight:var(--w-body)}
-.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 110px 64px 64px 405px}
+.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 128px 64px 64px 405px}
 .fr:hover{background:#f6f8f6}
 .fr.fhd{height:28px;cursor:default;background:transparent}
 .fr.sel{background:#e2f1e9;box-shadow:inset 3px 0 0 #0f6b4a}
@@ -1062,7 +1062,7 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .cm .lbl{padding:5px 10px 6px;font-size:11.5px;font-weight:var(--w-label);color:#55615b}
 .cm .mono{font-weight:var(--w-num);font-size:12.5px}
 .zsel .btn.ghost{color:#131a17}
-.fr.v2n{grid-template-columns:16px 210px minmax(0,1fr) 110px}
+.fr.v2n{grid-template-columns:16px 210px minmax(0,1fr) 128px}
 .fr.gh.gopen{cursor:pointer}
 .fr.gh.sel{background:#e2f1e9}
 .zfleet.narrow .zx{width:250px}
@@ -1071,8 +1071,8 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 @media(max-width:860px){.zpills{flex-wrap:wrap;height:auto;min-height:34px;row-gap:8px}.ztools{flex-wrap:wrap;height:auto;padding:8px 14px}.ztools .zx{flex:1 1 100%;width:auto}.ztools-r{flex-wrap:wrap;margin-left:0}.bulk{flex-wrap:wrap;height:auto;min-height:44px;padding:8px 12px 8px 16px}.key2{flex-wrap:wrap;gap:6px 18px}}
 /* the Zones list never scrolls sideways: the columns that fit, the 24-hour strip goes first, then Temp and Uptime (as beside an open panel) */
 .zfleet{container-type:inline-size}
-@container (max-width:1004px){.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 110px 64px 64px}.fr.v2>:nth-child(7){display:none}}
-@container (max-width:585px){.fr.v2,.fr.v2n{grid-template-columns:16px minmax(0,1fr) minmax(0,1fr) 110px}.fr.v2>:nth-child(n+5){display:none}.fr .gc{min-width:0;overflow:hidden}}
+@container (max-width:1004px){.fr.v2{grid-template-columns:16px 230px minmax(0,1fr) 128px 64px 64px}.fr.v2>:nth-child(7){display:none}}
+@container (max-width:585px){.fr.v2,.fr.v2n{grid-template-columns:16px minmax(0,1fr) minmax(0,1fr) 128px}.fr.v2>:nth-child(n+5){display:none}.fr .gc{min-width:0;overflow:hidden}}
 .fs2.open{border-color:#28322d}
 .gsw{display:flex;align-items:center;gap:10px;font-weight:var(--w-btn);white-space:nowrap}
 .gsw .switch{width:38px;height:22px;border-radius:11px}

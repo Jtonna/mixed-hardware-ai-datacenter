@@ -40,8 +40,14 @@ func TestUINextModelNeedUnitAndHistoryOff(t *testing.T) {
 	m["history"] = false
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		page("models: its page, history off", map[string]any{"text": map[string]any{"span[data-past]": "–"},
-			"expect": []string{"past use is not known", "Loads are listed here when the event history is on."},
-			"absent": []string{"in the kept history", "loads in the event history", "Not loaded yet", "never"}}),
+			"expect": []string{"past use is not known", "Not known", "Loads are listed here when the event history is on."},
+			"absent": []string{"in the kept history", "loads in the event history", "Not loaded yet", "Not measured yet", "It has not been loaded", "No load in this time", "never"}}),
+	}})
+	// a loaded model's requests are counted by the server without the history
+	m["state"], m["requests_served"] = "ready", 41
+	m["instances"] = []any{map[string]any{"profile": "a", "state": "ready", "nodes": []any{"node-a"}, "requests_served": 41}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		page("models: its page, loaded, history off", map[string]any{"expect": []string{"Requests served41"}}),
 	}})
 	css, err := os.ReadFile("ui/next/app.css")
 	if err != nil {
@@ -121,7 +127,7 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 	st := znStatus(fleet)
 	// any figure in GB or MB other than the file's size; the file's size in GiB,
 	// upload progress aside
-	wrong := []string{`(?<![0-9.,])(?!7\.6 ?GB)[0-9][0-9.,]* ?[GM]B\b(?!/s)`, `(?<![0-9.,])(?<!of )7\.[16] ?GiB(?! of | to upload)`}
+	wrong := []string{`(?<![0-9.,])(?!7\.6 ?GB)[0-9][0-9.,]* ?[GM]B(?!/s)`, `(?<![0-9.,])(?<!of )7\.[16] ?GiB(?! of | to upload)`}
 	view := func(name, route string, expect ...string) map[string]any {
 		return map[string]any{"name": name, "route": route, "status": st, "width": 1536, "expect": []string{}, "page": expect, "notOnPageRe": wrong}
 	}
@@ -129,6 +135,7 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 		view("units: the Models list", "#/models", "~6.8 GiB", "7.6 GB"),
 		view("units: the panel", "#/models?model=a.gguf", "needs ~6.8 GiB", "7.6 GB"),
 		view("units: the model's page", "#/models/a.gguf", "6.8 GiB", "13.0 GiB", "7.6 GB"),
-		view("units: the Zones page", "#/zones", "0.0 / 13.0 GiB"),
+		view("units: the Zones page", "#/zones", "0.0 / 13.0 GiB", "0 / 26 GiB"),
+		view("units: a group's panel", "#/zones/group/rack-a", "of 26 GiB"),
 		view("units: a zone's panel", "#/zones?zone="+znMac(1), "13.0 GiB")))
 }

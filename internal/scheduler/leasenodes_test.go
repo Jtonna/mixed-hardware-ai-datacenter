@@ -67,7 +67,8 @@ func TestLease_ScriptHostFirst(t *testing.T) {
 }
 
 // In the status a member's share follows the memory budget it was placed
-// with, so a small node does not read as an equal part.
+// with (0.50, 0.16 and 0.34 here), so a small node does not read as an equal
+// part.
 func TestStatus_SharesFollowTheBudgets(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
 	h.placed("m", 8000, onNodes("a", "b", "c"))

@@ -253,7 +253,8 @@ func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[str
 
 // reportedUse is the device memory in's own log names (MiB): only a command
 // profile's log is read, and buffers it put on other machines (named by their
-// address, "RPC0[...]") do not count. ok is false when it names none.
+// address, "RPC0[...]") do not count. ok is false when it names none. It is
+// for emptyFree only: no answer, event or log line shows it.
 func (c *schedCore) reportedUse(in *inst) (mib float64, ok bool) {
 	if in.prof.Kind != core.KindCommand || in.child == nil {
 		return 0, false
@@ -268,9 +269,10 @@ func (c *schedCore) reportedUse(in *inst) (mib float64, ok bool) {
 
 // emptyFree is node id's free figure plus what in, the instance holding it
 // with held MiB reserved, uses there: what its own log names, which other
-// programs cannot raise, else what the node gave up since it was created. The free figure the node would have
-// with nothing of ours loaded. An estimate; the checks made when an instance
-// is placed after the eviction stay.
+// programs cannot raise, else what the node gave up since it was created. It
+// is the free figure the node would have with nothing of ours loaded. An
+// estimate; the checks made when an instance is placed after the eviction
+// stay.
 func (c *schedCore) emptyFree(in *inst, id core.NodeID, n core.Node, held int) int {
 	if rep, known := c.reportedUse(in); known {
 		held = min(int(math.Ceil(rep-1e-6)), held)

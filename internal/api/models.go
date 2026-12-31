@@ -515,7 +515,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			nodes = append(nodes, id)
 		}
 		state := jstr(im["state"])
-		e := map[string]any{"profile": im["profile"], "state": state, "nodes": nodes, "memory_mib": math.Round(jnum(im["device_total_mib"])),
+		e := map[string]any{"profile": im["profile"], "state": state, "nodes": nodes,
 			"in_flight": int(jnum(im["in_flight"])), "waiters": int(jnum(im["waiters"])), "requests_served": int(jnum(im["requests_served"])),
 			"last_used": im["last_used"], "stale_profile": jbool(im["stale_profile"])}
 		if state == "starting" {

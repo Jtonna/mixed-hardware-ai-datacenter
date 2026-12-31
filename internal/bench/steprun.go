@@ -667,11 +667,7 @@ func (br *benchRun) captureLoad(startMS int64, start time.Time, obs *loadObs, re
 				if name == "" {
 					name = n.ID
 				}
-				nl := NodeLoad{Node: name}
-				if mem := n.MemoryMiB; mem > 0 {
-					nl.MemoryMiB = &mem
-				}
-				lr.Nodes = append(lr.Nodes, nl)
+				lr.Nodes = append(lr.Nodes, NodeLoad{Node: name})
 			}
 		}
 		if st.LogFile == "" {

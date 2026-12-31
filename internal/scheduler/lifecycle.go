@@ -180,10 +180,7 @@ func (c *schedCore) healthy(iid uint64, err error) {
 		c.noteLastFile(n.ID, lastFileOf(in.prof)) // its file is now likely in the node's cache (lastfile.go)
 	}
 	c.emitState(in, RunningReady)
-	st := InstanceStatus{Nodes: c.placedStatus(in.placement)}
-	c.reportedMemory(in, &st)
-	c.log.Info("instance ready", "profile", in.prof.Name, "load_duration", in.loadDuration,
-		"memory_mib", st.DeviceTotalMiB, "waiters", len(in.waiters))
+	c.log.Info("instance ready", "profile", in.prof.Name, "load_duration", in.loadDuration, "waiters", len(in.waiters))
 	ws := in.waiters
 	in.waiters = nil
 	for _, w := range ws {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -106,29 +105,8 @@ func (c *schedCore) instStatus(in *inst) InstanceStatus {
 		s.Addr = instance.AddrOf(in.child)
 	}
 	s.Nodes = c.placedStatus(in.placement)
-	c.reportedMemory(in, &s)
 	c.memberRoles(in, &s) // zonefacts.go
 	return s
-}
-
-// reportedMemory fills s with the buffers a command profile's own log names.
-func (c *schedCore) reportedMemory(in *inst, s *InstanceStatus) {
-	if in.prof.Kind != core.KindCommand || in.child == nil {
-		return
-	}
-	for _, d := range instance.ReportedMem(in.child) {
-		m := DeviceMemory{Name: d.Name, ModelMiB: d.ModelMiB, KVMiB: d.KVMiB, ComputeMiB: d.ComputeMiB, TotalMiB: d.TotalMiB()}
-		switch {
-		case d.Host:
-			s.HostMemory = append(s.HostMemory, m)
-			continue
-		case strings.Contains(d.Name, "[") || len(s.Nodes) == 0:
-			s.Unmatched = append(s.Unmatched, m)
-		default: // a command profile has one node
-			s.Nodes[0].Memory = append(s.Nodes[0].Memory, m)
-		}
-		s.DeviceTotalMiB += m.TotalMiB
-	}
 }
 
 func (c *schedCore) statusDoc() Status {

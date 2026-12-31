@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"slices"
 	"sort"
 	"sync"
@@ -198,11 +197,7 @@ func hostingOf(id string, st *scheduler.Status) []pool.HostedFacts {
 		if string(h) != id {
 			continue
 		}
-		mib := 0.0
-		for _, b := range in.HostMemory {
-			mib += b.TotalMiB
-		}
-		out = append(out, pool.HostedFacts{Profile: in.Profile, State: in.State, HostMemoryMiB: int(math.Round(mib))})
+		out = append(out, pool.HostedFacts{Profile: in.Profile, State: in.State})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Profile < out[j].Profile })
 	return out

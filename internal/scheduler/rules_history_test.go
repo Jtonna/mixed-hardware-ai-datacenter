@@ -99,7 +99,7 @@ func TestHistory_LoadStartedAndFinishedOfAScript(t *testing.T) {
 	if fin.SessionID != st.SessionID || fin.Severity != history.Info {
 		t.Fatalf("%+v", fin)
 	}
-	if fin.Data["load_s"].(float64) < 20 {
+	if fin.Data["load_s"].(float64) < 20 || fmt.Sprint(fin.Data["nodes_detail"]) != "[map[node:a] map[node:b]]" {
 		t.Fatalf("data %+v", fin.Data)
 	}
 	// Memory samples around the load: one per shared-memory node at the start and at the end.

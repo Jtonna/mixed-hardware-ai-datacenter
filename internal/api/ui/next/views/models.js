@@ -40,7 +40,7 @@ import { state } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
-import { num, gb, tps, dur, ago, plural, agoText, dateTime, fileSize, DASH } from '../core/format.js';
+import { num, tps, dur, ago, plural, agoText, dateTime, fileSize, DASH } from '../core/format.js';
 import { staleBanner, nodeName, drift, machines, shortReason, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
@@ -414,8 +414,7 @@ function loadedBlock(st, insts) {
         if (x.waiters > 0) facts.push(num(x.waiters) + ' waiting');
         const served = x.requests_served != null ? x.requests_served : i.requests_served;
         if (served != null) facts.push(num(served) + ' served');
-        const mem = x.device_total_mib || i.memory_mib; // a command profile whose own log names it
-        if (mem > 0) facts.push(h('span', { title: 'On the zones, from its own log' }, gb(mem)));
+        if (x.profile && !x.script) facts.push(h('span', { title: 'What the program of a command profile uses is not shown', 'data-memory': '' }, 'memory not known'));
         if (lr && lr.tokens_per_second > 0) facts.push(h('span', { title: 'The last finished request: ' + num(lr.output_tokens) + ' tokens out in ' + dur((lr.duration_ms || 0) / 1000) }, tps(lr.tokens_per_second) + ' tok/s'));
       }
       return h('div.mdl-inst', { key: 'i-' + i.profile, 'data-profile': i.profile, 'data-state': loading ? 'starting' : 'ready' },

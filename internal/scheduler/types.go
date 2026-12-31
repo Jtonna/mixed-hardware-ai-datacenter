@@ -216,13 +216,6 @@ type InstanceStatus struct {
 	// may not), local (no other node); empty for a command profile.
 	LoadMode string
 	Nodes    []PlacedNodeStatus
-	// HostMemory and Unmatched are the buffers its log names in system memory
-	// and on other machines; a node's own are in Nodes.
-	HostMemory []DeviceMemory
-	Unmatched  []DeviceMemory
-	// DeviceTotalMiB is the sum of the device buffers a command profile's
-	// own log names; 0 when it names none, and for a script profile.
-	DeviceTotalMiB float64
 
 	// LoadElapsedS is the seconds since the instance was created, only while it
 	// is starting (else nil and left out of the JSON).
@@ -244,22 +237,11 @@ type PlacedNodeStatus struct {
 	Addr      string
 	Local     bool
 	BudgetMiB int
-	Memory    []DeviceMemory
 	// Role is host (the member that serves) or helper; Share is the member's
 	// part of the instance by the budgets it was placed with: how a script
 	// divides the model over its nodes is not known here. Additive (zonefacts.go).
 	Role  string  `view:"omitempty"`
 	Share float64 `view:"omitempty"`
-}
-
-// DeviceMemory is one buffer name's sizes from a command profile's own log,
-// in MiB.
-type DeviceMemory struct {
-	Name       string
-	ModelMiB   float64
-	KVMiB      float64
-	ComputeMiB float64
-	TotalMiB   float64
 }
 
 // EntryStatus is one queue entry.

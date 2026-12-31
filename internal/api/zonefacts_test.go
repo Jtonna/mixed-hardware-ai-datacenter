@@ -252,7 +252,7 @@ func TestZoneFacts_HostingListsTheHostedModels(t *testing.T) {
 		}
 	}
 	b, _ := json.Marshal(e.api.zoneFactsOf("sched-host", st, false, ""))
-	if !strings.Contains(string(b), `"hosting":[{"profile":"qwen3.6-35b","state":"starting","host_memory_mib":0}`) {
+	if !strings.Contains(string(b), `"hosting":[{"profile":"qwen3.6-35b","state":"starting"}`) {
 		t.Fatalf("%s", b)
 	}
 }

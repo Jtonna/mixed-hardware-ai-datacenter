@@ -26,21 +26,24 @@ export function num(v, digits = 0) {
   if (v == null || Number.isNaN(v)) return DASH;
   return (digits === 0 ? nf0 : digits === 1 ? nf1 : nf2).format(v);
 }
-// The unit rule (README, "Units"): memory is GiB (2^30 bytes), from the MiB the
-// server gives, with gib()/gibNum(); a file is decimal GB (1e9 bytes), from
-// bytes, with fileSize()/bytes(). MiB (mib()) is for detail tables and tooltips.
+// The unit rule (README, "Units"): what is counted in 2^30 says so: memory is
+// GiB, from the MiB the server gives, with gib()/gibNum(), and amounts from
+// bytes() are GiB too. The size of a file is decimal GB (1e9 bytes), with
+// fileSize(). MiB (mib()) is for detail tables and tooltips.
 export const mib = v => (v == null ? DASH : nf0.format(Math.round(v)) + ' MiB');
 // gib(mib) -> "7.2 GiB"; gibNum(mib) -> "7.2" (for a figure with its unit set apart).
 // Under 1 GiB gib() says MiB, as the Models page does for a small size: 151 ->
 // "151 MiB", never "0.1 GiB" (the owner's walkthrough, build-92); 1,608 -> "1.6 GiB".
 export const gibNum = v => (v == null || Number.isNaN(v) ? DASH : nf1.format(v / 1024));
 export const gib = v => (v == null || Number.isNaN(v) ? DASH : Math.abs(v) < 1023.5 ? nf0.format(Math.round(v)) + ' MiB' : gibNum(v) + ' GiB');
-// bytes(n) -> "6.6 GB", "638 MB": an amount of file data (an upload, a folder), decimal.
+// bytes(n) -> "6.2 GiB", "608 MiB": an amount moved or held that is counted in
+// 2^30 (an upload, a folder, files freed), so labelled like memory. The size
+// of a model file is fileSize(), not this.
 export function bytes(v) {
   if (v == null) return DASH;
-  if (v >= 1e8) return nf1.format(v / 1e9) + ' GB';
-  if (v >= 1e6) return nf0.format(v / 1e6) + ' MB';
-  if (v >= 1e3) return nf0.format(v / 1e3) + ' kB';
+  if (v >= 2 ** 30 / 10) return nf1.format(v / 2 ** 30) + ' GiB';
+  if (v >= 2 ** 20) return nf0.format(v / 2 ** 20) + ' MiB';
+  if (v >= 1024) return nf0.format(v / 1024) + ' KiB';
   return nf0.format(v) + ' B';
 }
 // fileSize(n) -> a model file's size, the same in the Models list, its panel

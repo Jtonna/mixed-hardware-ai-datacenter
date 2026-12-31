@@ -93,3 +93,36 @@ func TestUINextRefusedListTakesFocus(t *testing.T) {
 			"click": []any{"button[data-save]"}, "focused": "section.prf-editor div.tags input"},
 	}})
 }
+
+// The unit labels: memory reads GiB and a file's size GB, on the Models list,
+// its panel, the model's page and the Zones page, for one set of zones. A
+// memory figure labelled GB, or the file size labelled GiB, fails.
+func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
+	var fleet []zn
+	for i, name := range []string{"node-a", "node-b"} {
+		fleet = append(fleet, zn{id: znMac(i + 1), name: name, group: "rack-a", state: "free", chip: "Oberon", usedGB: 0, totalGB: 13, temp: 55, addr: "192.0.2.11", uptime: 1})
+	}
+	// the file: 7.6e9 bytes, "7.6 GB" (in 2^30 it would be 7.1); the memory: 6.8 and 13.0
+	m := map[string]any{"key": "a.gguf", "kind": "llama", "exists": true, "file": "a.gguf", "name": "A", "short_name": "a", "size_bytes": 7600000000,
+		"state": "not_loaded", "profile_count": 1, "events": []any{}, "charts": map[string]any{"loads": []any{}},
+		"fit":      map[string]any{"need_mib": 7000, "basis": "configured", "min_nodes": 1, "budgets_mib": []any{13312, 26624}, "cluster_budget_mib": 26624},
+		"profiles": []any{map[string]any{"id": "a", "stage": "production", "shown_name": "a", "needs_mib": 7000, "needs_basis": "estimated", "parallel": 1}}}
+	fetch := ovFetch(znNow, ovRequests(znNow), true)
+	for k, v := range znFetch(fleet, true) {
+		fetch[k] = v
+	}
+	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{m}, "disk": map[string]any{"trash_count": 0, "models_writable": true}}
+	fetch["/api/models/a.gguf"] = m
+	st := znStatus(fleet)
+	// any figure in GB or MB other than the file's size, and the file's size in GiB
+	wrong := []string{`(?<![0-9.,])(?!7\.6 ?GB)[0-9][0-9.,]* ?[GM]B\b(?!/s)`, `(?<![0-9.,])7\.[16] ?GiB`}
+	view := func(name, route string, expect ...string) map[string]any {
+		return map[string]any{"name": name, "route": route, "status": st, "width": 1536, "expect": []string{}, "page": expect, "notOnPageRe": wrong}
+	}
+	uiExec(t, znSpec(fetch,
+		view("units: the Models list", "#/models", "~6.8 GiB", "7.6 GB"),
+		view("units: the panel", "#/models?model=a.gguf", "needs ~6.8 GiB", "7.6 GB"),
+		view("units: the model's page", "#/models/a.gguf", "6.8 GiB", "13.0 GiB", "7.6 GB"),
+		view("units: the Zones page", "#/zones", "0.0 / 13.0 GiB"),
+		view("units: a zone's panel", "#/zones?zone="+znMac(1), "13.0 GiB")))
+}

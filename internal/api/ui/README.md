@@ -188,8 +188,9 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
    they are counted ("24 generated") and folded behind a toggle.
 10. **Units.** Anything read at a glance has one decimal. **Memory** is GiB
    (2^30 bytes, 1,024 MiB): `gib(mib)`, `gibNum(mib)`, on every screen, for
-   needs, free and totals. **Files** are GB (10^9 bytes): `fileSize(n)` (a
-   model file) and `bytes(n)` (an upload, a folder). MiB (`mib()`) appears
+   needs, free and totals. **A file's size** is GB
+   (10^9 bytes): `fileSize(n)`, and the disk lines. Amounts from `bytes(n)` (an
+   upload's progress, a folder, files freed) are counted in 2^30 and say GiB. MiB (`mib()`) appears
    only in tooltips, in the configuration tables (where the setting itself is
    in MiB) and in the benchmark figure tables. Rates stay MB/s as the server
    measured them. A figure is never negative: when two sources disagree,
@@ -389,7 +390,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Shell slot | `setShellSlot(name, node or null)` (`core/shell.js`) | Shows a node in the pane above the connection card, or under the top bar at phone width. The benchmark run indicator uses `run`. Update the node in place; the shell never re-creates it. |
 
 Formatting (`core/format.js`): `num(v, digits)`, `mib(v)`, `gib(v)`,
-`gibNum(v)` (memory), `bytes(v)`, `fileSize(v)` (files, decimal GB), `pct(v)`, `tps(v)`, `ctx(v)` ("16k"), `dur(seconds)`
+`gibNum(v)` (memory), `bytes(v)` (amounts in 2^30: GiB), `fileSize(v)` (a file, decimal GB), `pct(v)`, `tps(v)`, `ctx(v)` ("16k"), `dur(seconds)`
 ("5 min 48 s"), `durShort(seconds)`, `ago(t)`, `until(t)`, `at(t)` (all three
 return a `<time>` with the absolute time as its title), `agoText(t)`,
 `clock(t)`, `dateTime(t)`, `dayLabel(t)`, `plural(n, 'request')`,

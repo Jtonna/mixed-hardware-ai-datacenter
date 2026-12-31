@@ -15,7 +15,7 @@
 import { poolText } from './words.js';
 
 const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-// Memory at a glance is GB with one decimal (GiB, 1,024 MiB); see README.
+// Memory at a glance is GiB (1,024 MiB) with one decimal; see README.
 const gib = mib => nf1.format(Number(mib) / 1024) + ' GiB';
 const cap = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const stop = s => (/[.!?]$/.test(s) ? s : s + '.');

@@ -75,7 +75,7 @@ export function legend(items) {
 export function memoryRow(name, mem, budget, extra) {
   const other = Math.max(0, (mem.total_mib || 0) - (mem.model_mib || 0) - (mem.kv_mib || 0) - (mem.compute_mib || 0));
   const label = `${gib(mem.total_mib)} for this model on ${name}` + (budget ? `, of ${gib(budget)} usable` : '');
-  // a part under 0.05 GB would read "0.0": it is given in MiB instead
+  // a part under 0.05 GiB would read "0.0": it is given in MiB instead
   const part = (v, what) => (v >= 51 ? `${gibNum(v)} GiB ${what}` : v > 0 ? `${num(v)} MiB ${what}` : null);
   const split = [part(mem.model_mib, 'model'), part(mem.kv_mib, 'KV cache'), part(mem.compute_mib, 'compute')].filter(Boolean);
   return h('div.nr', { key: 'mem-' + name },
@@ -140,7 +140,7 @@ export function progress(o) {
     o.foot ? h('div.prog-foot', h('span', o.foot[0]), h('span', o.foot[1])) : null);
 }
 
-// steps([{label:'Upload model', note:'4.1 of 7.3 GB', state:'now'}]) state: done | now | fail | ''.
+// steps([{label:'Upload model', note:'4.1 of 7.3 GiB', state:'now'}]) state: done | now | fail | ''.
 export function steps(items) {
   return h('div.steps', items.map(s => h('div', { class: 'step ' + (s.state || ''), 'aria-current': s.state === 'now' ? 'step' : null },
     h('b', s.label), h('span', s.note || ' '))));

@@ -4,11 +4,13 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next agent release
 
-- **A cancelled program check marks nothing** (fix/programs-ready-mark, PR #110; see #51): a new registration cancels the running program sync. One cancelled during its check of the shared libraries still ended as if it were current: it could mark the node ready with the older answer's list while the new sync was working, or put a "missing libraries" error on a node the new sync had already made ready, which stayed until the next registration. A sync cancelled just before it began could also set back a node the new sync had made ready. It now leaves all of this to the new sync. No wire change.
-- **A failed version check is not held against the build:** before an update the agent asks the new binary for its release. When that timed out or could not start, for example on a busy node, the build was recorded as tried and never fetched again until a reboot or another build. Now only a binary that reports a wrong release, or one that was installed, is recorded. A build whose check failed is fetched again after 1 minute, then 2, 4 and so on up to 1 hour. No wire change.
-- **The agent compares its own device list with the engine's:** after each device read the agent also lists its GPUs from the system itself, with no engine program, and logs one `device list shadow` line per device with both names, totals and free figures. The engine's list still decides everything. After the release, collect these lines from every node: `result=equal` on every kind of node is the condition for letting the agent's own list decide. No wire change, no new option.
+Nothing yet.
 
 ## Next scheduler release
+
+Nothing yet.
+
+## v119.30 scheduler (R1 batch, live since 2026-12-31)
 
 - **Built-in llama profiles were removed.** This version runs `kind: script` and `kind: command`. A stored profile of another kind, or without one, is kept and not run. **Before the roll-out:** move every such profile you still need to a script profile, and export the configuration. A later release drops them.
   - **Clients:** a create or an import must send `kind`. In `POST /api/load` and `/api/plan`, `nodes`, `scope` and `ctx` are retired and ignored when sent; `parallel`, `kv_quant`, `flash_attn`, `host` and `thinking` are refused. **Read `model` in the answer:** a load that still sends a `scope` starts the profile itself, not `<profile>@<scope>`, so an unload of the scoped name answers 404 and the profile stays loaded ([runbook](runbook.md#where-a-model-loads)). Requests for a stored built-in profile answer 404.
@@ -34,6 +36,16 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - **Worker health covers the helper processes of script profiles**, as it covers the workers of other loads. With the connect probe on (`worker_probe_interval`, off by default), a helper that stops answering on a node that still reports is shown as suspect.
 - **A launch is no longer kept alive after a stop call to its agent was lost:** its lease runs out and the agent ends it. Before, the process and its helpers could run on until a forced unload.
 - **Requests for script profiles that wait for a machine are served in the order they came** when a loaded model's hold ends. Before, a younger request could start first.
+
+## v119.29 scheduler (hotfix, live since 2026-12-31)
+
+- Script profiles: a request is no longer refused as "can never fit" because memory on a machine was in use for a moment after another model was unloaded for it. It waits and loads when the memory is free. While it waits, it unloads the same model at most once. When the wait ends in a 503, the message says which machine is short, which model holds it and how much memory is free. Scheduler only; agents are unchanged. (PR #125, see #116)
+
+## 0.1.13 agent (shipped with v119.30, 2026-12-31)
+
+- **A cancelled program check marks nothing** (fix/programs-ready-mark, PR #110; see #51): a new registration cancels the running program sync. One cancelled during its check of the shared libraries still ended as if it were current: it could mark the node ready with the older answer's list while the new sync was working, or put a "missing libraries" error on a node the new sync had already made ready, which stayed until the next registration. A sync cancelled just before it began could also set back a node the new sync had made ready. It now leaves all of this to the new sync. No wire change.
+- **A failed version check is not held against the build:** before an update the agent asks the new binary for its release. When that timed out or could not start, for example on a busy node, the build was recorded as tried and never fetched again until a reboot or another build. Now only a binary that reports a wrong release, or one that was installed, is recorded. A build whose check failed is fetched again after 1 minute, then 2, 4 and so on up to 1 hour. No wire change.
+- **The agent compares its own device list with the engine's:** after each device read the agent also lists its GPUs from the system itself, with no engine program, and logs one `device list shadow` line per device with both names, totals and free figures. The engine's list still decides everything. After the release, collect these lines from every node: `result=equal` on every kind of node is the condition for letting the agent's own list decide. No wire change, no new option.
 
 ## 0.1.13 agent (shipped with the scheduler up to v119.28)
 

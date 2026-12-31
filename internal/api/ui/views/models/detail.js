@@ -25,7 +25,7 @@ import { avatar } from '../../core/avatar.js';
 import { viz, pointChart, compareBars, fitBar, columns, shapeOf, shapeSwatch, colorSwatch, legendItems, tipText } from '../../core/charts.js';
 import { passDots } from '../../core/rate.js';
 import { instanceCard, sizeLine, stateBadge, fitOf, cannotRun, planCell } from './common.js';
-import { restorePoints, needKinds, isScript, countedUnder } from './kinds.js';
+import { restorePoints, needKinds, isScript, countedUnder, needBasis } from './kinds.js';
 
 // ---- charts: how it runs, at a glance ----
 
@@ -137,7 +137,8 @@ function chartsCard(m, st) {
           emptySub: other ? 'Its use is counted under ' + other + '.' : 'A point appears here for every load.' }),
         { key: 'v-time', alt: altTime, legend: time.length ? shapeLegend(time, failed ? [[colorSwatch('coral'), 'Failed or cancelled']] : null) : null }),
       viz('Upload speed', 'To the zones, in MB/s',
-        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: 'Not measured yet', emptySub: 'The speed is known once a load has uploaded the model to a zone.' }),
+        pointChart({ series: rate, unit: 'MB/s', label: altRate, empty: other ? 'No load is listed here' : 'Not measured yet',
+          emptySub: other ? 'Its use is counted under ' + other + '.' : 'The speed is known once a load has uploaded the model to a zone.' }),
         { key: 'v-rate', alt: altRate, legend: rate.length ? shapeLegend(rate) : null }),
       compareViz(m, st),
       activityViz(m));
@@ -206,8 +207,8 @@ function usageCard(m, st, showAll, toggleAll) {
         { label: 'Then', render: r => h('span.quiet', { title: r.raw ? 'The scheduler says: ' + r.raw : null, style: 'font-size:13px' },
           r.note || (r.ended ? 'Unloaded: ' + r.ended + (r.bench ? ' (a benchmark run)' : '') : '')) },
       ],
-      empty: m.history === false ? empty('It has not been loaded', 'Loads are listed here when the event history is on.')
-        : other ? empty('No load is listed here', 'Its use is counted under ' + other + '.')
+      empty: other ? empty('No load is listed here', 'Its use is counted under ' + other + '.')
+        : m.history === false ? empty('It has not been loaded', 'Loads are listed here when the event history is on.')
           : empty('It has not been loaded', 'No load or refusal of this model is in the kept history.'),
     }),
     rows.length > 6 ? h('div.cs', more(showAll, toggleAll, `Show all ${num(rows.length)}`, 'Show the newest 6')) : null);
@@ -238,7 +239,7 @@ function configCard(m, st, showGenerated, toggleGenerated) {
         { label: 'Context', cls: 'r', render: p => (isScript(p) && !p.ctx ? h('span.mut', DASH) : ctx(p.ctx)) },
         { label: 'Placement', render: p => (isScript(p) ? h('span.quiet', 'By its script') : p.placement === 'forced' ? h('span', zoneChips(st, p.force_nodes, p.plan), (p.tensor_split || []).length ? h('span.sub', 'split ' + p.tensor_split.join(' / ')) : null)
           : h('span.quiet', 'Automatic')) },
-        { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', /^estimated/.test(p.needs_basis || '') ? 'estimated' : /needs_mib/.test(p.needs_basis || '') ? 'set by hand' : 'measured')) : h('span.mut', DASH)) },
+        { label: 'Memory need', cls: 'r', render: p => (p.needs_mib ? h('span', { title: plainBasis(p.needs_basis) }, mib(p.needs_mib), h('span.sub', needBasis(p))) : h('span.mut', DASH)) },
         rpCol ? { label: 'Restore points', cls: 'r', title: 'Restore points (context checkpoints) kept on the hosting machine; "own": set in the profile\'s extra arguments',
           render: p => { const r = rpOf(p); return r ? h('span', { 'data-restore-points': String(r.n), 'data-own': r.own ? '' : null, title: r.mib != null ? num(Math.round(r.mib)) + ' MB on the hosting machine' : null }, h('span.mono', num(r.n)), r.own ? h('span.mut', ' own') : null) : h('span.mut', DASH); } } : null,
         { label: 'Would it start now', render: p => planCell(p, st) },

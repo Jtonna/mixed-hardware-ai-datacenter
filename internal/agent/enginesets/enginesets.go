@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -109,7 +110,7 @@ func (s Set) Program(rel string) (string, bool) {
 
 type held struct {
 	set   Set
-	files []agentproto.EngineFile // as verified, for Dedupe
+	files []agentproto.EngineFile // as verified, for Dedupe; while unchecked for the budget only
 	used  time.Time
 	inUse int
 	// platform is the one a program set was fetched for; "" when not known
@@ -385,7 +386,33 @@ func (s *Store) load(engine, build string) (*held, error) {
 			h.set, h.files, h.platform = set, files, plat
 		}
 	}
+	if h.platform == "" {
+		h.set.Dir = filepath.Join(dir, filesDir)
+		h.files = filesOnDisk(h.set.Dir)
+		for _, f := range h.files {
+			h.set.Bytes += f.Size
+		}
+	}
 	return h, nil
+}
+
+// filesOnDisk lists the files under dir with their sizes, for the budget: a
+// set of an unknown platform takes its room before it is checked.
+func filesOnDisk(dir string) (files []agentproto.EngineFile) {
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, p); err == nil {
+			files = append(files, agentproto.EngineFile{Path: filepath.ToSlash(rel), Size: fi.Size()})
+		}
+		return nil
+	})
+	return files
 }
 
 // verifyHeld re-hashes a held set's files for platform plat from its

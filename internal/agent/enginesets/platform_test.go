@@ -270,3 +270,25 @@ func TestStoredSetWithAChangedModeFetchedAgain(t *testing.T) {
 		t.Fatalf("%v %v", fi, err)
 	}
 }
+
+// A set with no stored platform takes its room in the budget before it is
+// checked too: a launch of another build evicts it when both do not fit.
+func TestOldFormatSetCountsInTheBudget(t *testing.T) {
+	for _, dedupe := range []bool{false, true} {
+		r := newRestarted(t)
+		os.Remove(r.platformFile())
+		r.st.add("eng", "b2", map[string]string{"srv": "another server"}, nil) // 14 bytes; b1 has 9
+		s := r.store(func(c *Config) { c.BudgetBytes, c.Dedupe = 20, dedupe })
+		r.prepare(s)
+		if got := s.Sets(); len(got) != 1 || got[0].Bytes != 9 {
+			t.Fatalf("%+v", got)
+		}
+		r.cur = plat
+		if _, err := s.Acquire(context.Background(), "eng", "b2", 0); err != nil {
+			t.Fatal(err)
+		}
+		if r.onDisk() {
+			t.Fatalf("dedupe %v: 23 bytes of sets in a budget of 20", dedupe)
+		}
+	}
+}

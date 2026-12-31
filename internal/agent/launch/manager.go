@@ -855,8 +855,7 @@ func BindFree(addr string, port int) error {
 // ConnectClose opens a TCP connection and closes it at once, sending no
 // bytes (contract 6.2, probing a worker).
 func ConnectClose(ctx context.Context, addr string) error {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", addr)
+	c, err := dialOther(ctx, net.Dialer{}, "tcp", addr)
 	if err != nil {
 		return err
 	}
@@ -1216,6 +1215,22 @@ func (m *Manager) Reset(ctx context.Context) agentproto.ResetAnswer {
 	return ans
 }
 
+// mayListen is false when the machine's socket table shows no listener on
+// the launch's port: the readiness check could only be refused, and is not
+// made. It must not be: the port is in the range the kernel takes source
+// ports from, so a connection to it can get that same port as its source and
+// connect to itself. The port is then in TIME_WAIT for a minute, and an
+// engine that listens only once its model is loaded cannot take it. A
+// container's port can be published with no listener on this machine, and a
+// table that cannot be read says nothing: the check is made then.
+func (m *Manager) mayListen(port int, container bool) bool {
+	if m.deps.Sockets == nil || container {
+		return true
+	}
+	l, err := m.deps.Sockets.Listening(port)
+	return l || err != nil
+}
+
 // Log reads the launch log from since (6.6).
 func (m *Manager) Log(since int64, limit int) (data []byte, next, dropped int64, ok bool) {
 	m.mu.Lock()
@@ -1317,6 +1332,7 @@ func (m *Manager) tick(ctx context.Context) {
 	started := r.scan.started
 	modelBytes := r.rec.ModelBytes
 	healthPath, keyPath := r.rec.HealthPath, r.rec.KeyPath
+	container := r.rec.Runner == RunnerContainer
 	m.mu.Unlock()
 
 	// A host's own read of the model file (6.3 load.bytes_loaded): the
@@ -1355,7 +1371,7 @@ func (m *Manager) tick(ctx context.Context) {
 		}
 	}
 	// Readiness (6.3).
-	if !gone && state == agentproto.StateStarting {
+	if !gone && state == agentproto.StateStarting && m.mayListen(port, container) {
 		ready := false
 		pctx, cancel := context.WithTimeout(ctx, time.Second)
 		if role == agentproto.RoleWorker {

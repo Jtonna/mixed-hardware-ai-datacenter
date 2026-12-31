@@ -76,6 +76,9 @@ func (s *Store) heldSources() map[string][]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, h := range s.sets {
+		if h.unchecked {
+			continue // not verified: no source
+		}
 		for _, f := range h.files {
 			sum := strings.ToLower(f.SHA256)
 			out[sum] = append(out[sum], filepath.Join(h.set.Dir, filepath.FromSlash(f.Path)))

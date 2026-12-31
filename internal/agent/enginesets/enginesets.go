@@ -27,12 +27,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,10 +110,26 @@ func (s Set) Program(rel string) (string, bool) {
 
 type held struct {
 	set   Set
-	files []agentproto.EngineFile // as verified, for Dedupe
+	files []agentproto.EngineFile // as verified, for Dedupe; while unchecked for the budget only
 	used  time.Time
 	inUse int
+	// platform is the one a program set was fetched for; "" when not known
+	// (a set stored before PlatformFile existed) and for a container set.
+	platform string
+	// unchecked: found on disk and not verified yet, because the node's
+	// platform is only known once it is registered (CheckPlatform).
+	unchecked bool
 }
+
+// stale says whether the set must be checked before a launch may use it on
+// a node of platform plat.
+func (h *held) stale(plat string) bool {
+	return h.unchecked || (plat != "" && h.platform != "" && h.platform != plat)
+}
+
+// PlatformFile, beside a program set's manifest, names the platform its
+// files were fetched for.
+const PlatformFile = "platform"
 
 // Store holds the node's engine sets.
 type Store struct {
@@ -157,8 +175,16 @@ func (s *Store) setDir(engine, build string) string {
 	return filepath.Join(s.cfg.Root, engine, build)
 }
 
-// Prepare deletes every *.part folder and checks every held set again; a
-// set that does not verify is deleted.
+func (s *Store) platform() string {
+	if s.cfg.Platform == nil {
+		return ""
+	}
+	return s.cfg.Platform()
+}
+
+// Prepare deletes every *.part folder and takes up the sets on disk. They
+// are checked again here when the node's platform is known; an agent that
+// starts does not know it, and CheckPlatform checks them after registration.
 func (s *Store) Prepare() error {
 	if err := os.MkdirAll(s.cfg.Root, 0o755); err != nil {
 		return err
@@ -181,17 +207,13 @@ func (s *Store) Prepare() error {
 				os.RemoveAll(bdir) // *.part and anything else
 				continue
 			}
-			set, files, err := s.verifyHeld(e.Name(), b.Name())
+			h, err := s.load(e.Name(), b.Name())
 			if err != nil {
 				s.log.Warn("engine set dropped at start", "engine", e.Name(), "build", b.Name(), "err", err)
 				os.RemoveAll(bdir)
 				continue
 			}
-			used := time.Time{}
-			if fi, err := os.Stat(filepath.Join(bdir, ManifestFile)); err == nil {
-				used = fi.ModTime()
-			}
-			found[key(set.Engine, set.Build)] = &held{set: set, files: files, used: used}
+			found[key(e.Name(), b.Name())] = h
 		}
 	}
 	s.mu.Lock()
@@ -215,24 +237,192 @@ func (s *Store) Prepare() error {
 	for _, set := range idle {
 		s.remove(set)
 	}
+	s.CheckPlatform()
 	return nil
 }
 
-// verifyHeld re-hashes a held set from its manifest copy.
-func (s *Store) verifyHeld(engine, build string) (Set, []agentproto.EngineFile, error) {
+// CheckPlatform checks the held sets that were not verified for the node's
+// platform yet, and deletes those that are for another platform or do not
+// verify. A set in use is never deleted. It does nothing while the platform
+// is not known. Call it once the node is registered; a launch that comes
+// first checks its own set (Acquire).
+func (s *Store) CheckPlatform() {
+	plat := s.platform()
+	if plat == "" {
+		return
+	}
+	s.mu.Lock()
+	var keys []string
+	for k, h := range s.sets {
+		if h.stale(plat) {
+			keys = append(keys, k)
+		}
+	}
+	s.mu.Unlock()
+	sort.Strings(keys)
+	for _, k := range keys {
+		s.checkIdle(k, plat)
+	}
+}
+
+// checkIdle is check for a set no launch is taking up right now.
+func (s *Store) checkIdle(k, plat string) {
+	fm := s.fetchLock(k)
+	if !fm.TryLock() {
+		return // a launch is taking this set up, and checks it itself
+	}
+	defer fm.Unlock()
+	s.check(k, plat)
+	// A launch that ended during the check could not evict its set.
+	s.mu.Lock()
+	h := s.sets[k]
+	if h == nil || !s.cfg.EvictIdle || h.inUse > 0 {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.sets, k)
+	s.mu.Unlock()
+	s.remove(h.set)
+}
+
+// check verifies set k for platform plat when it is stale. A set that fails
+// is deleted, or stays stale while a launch uses it. The caller holds the
+// set's fetch lock.
+func (s *Store) check(k, plat string) {
+	s.mu.Lock()
+	h := s.sets[k]
+	if h == nil || plat == "" || !h.stale(plat) {
+		s.mu.Unlock()
+		return
+	}
+	engine, build, was := h.set.Engine, h.set.Build, h.platform
+	s.mu.Unlock()
+	var set Set
+	var files []agentproto.EngineFile
+	var err error
+	if was != "" && was != plat {
+		err = fmt.Errorf("%w %q: it was fetched for %q", ErrNoPlatform, plat, was)
+	} else {
+		set, files, err = s.verifyHeld(engine, build, plat)
+	}
+	if err == nil && was == "" {
+		if werr := s.writePlatform(s.setDir(engine, build), plat); werr != nil {
+			s.log.Debug("engine set platform not stored", "engine", engine, "build", build, "err", werr)
+		}
+	}
+	s.mu.Lock()
+	if s.sets[k] != h { // evicted meanwhile
+		s.mu.Unlock()
+		return
+	}
+	if err == nil {
+		h.set, h.files, h.platform, h.unchecked = set, files, plat, false
+		s.mu.Unlock()
+		return
+	}
+	if h.inUse > 0 {
+		s.mu.Unlock()
+		s.log.Warn("engine set does not verify; kept while a launch uses it", "engine", engine, "build", build, "err", err)
+		return
+	}
+	delete(s.sets, k)
+	s.mu.Unlock()
+	s.log.Warn("engine set dropped", "engine", engine, "build", build, "err", err)
+	os.RemoveAll(s.setDir(engine, build))
+}
+
+func (s *Store) writePlatform(dir, plat string) error {
+	return os.WriteFile(filepath.Join(dir, PlatformFile), []byte(plat+"\n"), 0o644)
+}
+
+// fetchLock is the lock a fetch or a check of set k holds.
+func (s *Store) fetchLock(k string) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fm := s.fetching[k]
+	if fm == nil {
+		fm = &sync.Mutex{}
+		s.fetching[k] = fm
+	}
+	return fm
+}
+
+// readManifest reads a held set's manifest copy.
+func (s *Store) readManifest(engine, build string) (m agentproto.EngineManifest, err error) {
+	b, err := os.ReadFile(filepath.Join(s.setDir(engine, build), ManifestFile))
+	if err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, err
+	}
+	if m.Engine != engine || m.Build != build {
+		return m, fmt.Errorf("manifest names %s/%s", m.Engine, m.Build)
+	}
+	return m, nil
+}
+
+// load takes up a set found on disk. It hashes nothing: a program set is
+// unchecked until its files were verified for the node's platform.
+func (s *Store) load(engine, build string) (*held, error) {
+	m, err := s.readManifest(engine, build)
+	if err != nil {
+		return nil, err
+	}
 	dir := s.setDir(engine, build)
-	b, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	h := &held{}
+	if fi, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
+		h.used = fi.ModTime()
+	}
+	if m.Runtime != agentproto.RuntimeProgram {
+		h.set, h.files, err = s.planSet(m, "")
+		return h, err
+	}
+	h.unchecked = true
+	h.set = Set{Engine: engine, Build: build, Runtime: m.Runtime}
+	if b, err := os.ReadFile(filepath.Join(dir, PlatformFile)); err == nil {
+		plat := strings.TrimSpace(string(b))
+		if set, files, err := s.planSet(m, plat); err == nil {
+			h.set, h.files, h.platform = set, files, plat
+		}
+	}
+	if h.platform == "" {
+		h.set.Dir = filepath.Join(dir, filesDir)
+		h.files = filesOnDisk(h.set.Dir)
+		for _, f := range h.files {
+			h.set.Bytes += f.Size
+		}
+	}
+	return h, nil
+}
+
+// filesOnDisk lists the files under dir with their sizes, for the budget: a
+// set of an unknown platform takes its room before it is checked.
+func filesOnDisk(dir string) (files []agentproto.EngineFile) {
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, p); err == nil {
+			files = append(files, agentproto.EngineFile{Path: filepath.ToSlash(rel), Size: fi.Size()})
+		}
+		return nil
+	})
+	return files
+}
+
+// verifyHeld re-hashes a held set's files for platform plat from its
+// manifest copy.
+func (s *Store) verifyHeld(engine, build, plat string) (Set, []agentproto.EngineFile, error) {
+	m, err := s.readManifest(engine, build)
 	if err != nil {
 		return Set{}, nil, err
 	}
-	var m agentproto.EngineManifest
-	if err := json.Unmarshal(b, &m); err != nil {
-		return Set{}, nil, err
-	}
-	if m.Engine != engine || m.Build != build {
-		return Set{}, nil, fmt.Errorf("manifest names %s/%s", m.Engine, m.Build)
-	}
-	set, files, err := s.planSet(m)
+	set, files, err := s.planSet(m, plat)
 	if err != nil {
 		return Set{}, nil, err
 	}
@@ -245,23 +435,22 @@ func (s *Store) verifyHeld(engine, build string) (Set, []agentproto.EngineFile, 
 		if !strings.EqualFold(sum, f.SHA256) || (f.Size > 0 && n != f.Size) {
 			return Set{}, nil, fmt.Errorf("%s does not verify", f.Path)
 		}
+		if err := checkMode(p, f); err != nil {
+			return Set{}, nil, err
+		}
 	}
 	return set, files, nil
 }
 
-// planSet checks a manifest for this node and returns the set it makes
+// planSet checks a manifest for platform plat and returns the set it makes
 // and the files to hold.
-func (s *Store) planSet(m agentproto.EngineManifest) (Set, []agentproto.EngineFile, error) {
+func (s *Store) planSet(m agentproto.EngineManifest, plat string) (Set, []agentproto.EngineFile, error) {
 	if !agentproto.ValidEngineName(m.Engine) || !agentproto.ValidEngineName(m.Build) {
 		return Set{}, nil, fmt.Errorf("engine %q build %q: not valid names", m.Engine, m.Build)
 	}
 	set := Set{Engine: m.Engine, Build: m.Build, Runtime: m.Runtime}
 	switch m.Runtime {
 	case agentproto.RuntimeProgram:
-		plat := ""
-		if s.cfg.Platform != nil {
-			plat = s.cfg.Platform()
-		}
 		fs, ok := m.Platforms[plat]
 		if plat == "" || !ok || len(fs.Files) == 0 {
 			return Set{}, nil, fmt.Errorf("%w %q", ErrNoPlatform, plat)
@@ -326,17 +515,18 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 		return Set{}, fmt.Errorf("%w: engine %q build %q are not valid names", ErrNotHeld, engine, build)
 	}
 	k := key(engine, build)
-	s.mu.Lock()
-	fm := s.fetching[k]
-	if fm == nil {
-		fm = &sync.Mutex{}
-		s.fetching[k] = fm
-	}
-	s.mu.Unlock()
+	fm := s.fetchLock(k)
 	fm.Lock() // one fetch of a set at a time
 	defer fm.Unlock()
+	plat := s.platform()
+	s.check(k, plat)
 	s.mu.Lock()
-	if h := s.sets[k]; h != nil {
+	h := s.sets[k]
+	if h != nil && h.stale(plat) && h.inUse > 0 {
+		s.mu.Unlock()
+		return Set{}, s.notHeld("%s/%s does not verify for this node, and a launch still uses it", engine, build)
+	}
+	if h != nil && !h.stale(plat) {
 		h.inUse++
 		h.used = s.cfg.Now()
 		set := h.set
@@ -345,12 +535,16 @@ func (s *Store) Acquire(ctx context.Context, engine, build string, reserveMiB in
 		return set, nil
 	}
 	s.mu.Unlock()
-	set, files, err := s.fetch(ctx, engine, build, reserveMiB)
+	set, files, err := s.fetch(ctx, engine, build, plat, reserveMiB)
 	if err != nil {
 		return Set{}, err
 	}
+	h = &held{set: set, files: files, used: s.cfg.Now(), inUse: 1}
+	if set.Runtime == agentproto.RuntimeProgram {
+		h.platform = plat
+	}
 	s.mu.Lock()
-	s.sets[k] = &held{set: set, files: files, used: s.cfg.Now(), inUse: 1}
+	s.sets[k] = h
 	s.mu.Unlock()
 	return set, nil
 }
@@ -366,13 +560,14 @@ func (s *Store) Hold(engine, build string) bool {
 		return true
 	}
 	s.mu.Unlock()
-	// Re-adoption runs before Prepare has read the folder: a set on disk
-	// that verifies is held from here, so neither the budget nor idle
-	// eviction can take it from the launch.
+	// Re-adoption runs before Prepare has read the folder: a set on disk is
+	// held from here, so neither the budget, nor idle eviction, nor the check
+	// once the platform is known can take it from the launch. It is not
+	// hashed here: the launch's lease runs down until it is re-adopted.
 	if !agentproto.ValidEngineName(engine) || !agentproto.ValidEngineName(build) {
 		return false
 	}
-	set, files, err := s.verifyHeld(engine, build)
+	h, err := s.load(engine, build)
 	if err != nil {
 		return false
 	}
@@ -382,7 +577,8 @@ func (s *Store) Hold(engine, build string) bool {
 		h.inUse++
 		return true
 	}
-	s.sets[k] = &held{set: set, files: files, used: s.cfg.Now(), inUse: 1}
+	h.used, h.inUse = s.cfg.Now(), 1
+	s.sets[k] = h
 	return true
 }
 
@@ -428,7 +624,10 @@ func (s *Store) touch(set Set) {
 	os.Chtimes(filepath.Join(s.setDir(set.Engine, set.Build), ManifestFile), now, now)
 }
 
-// Sets lists the held sets for the heartbeat, sorted.
+// Sets lists the held sets for the heartbeat, sorted. A set not checked yet
+// is listed too: Potluck does not remove a build that a node holds, and one
+// removed and imported again under the same name would leave this node with
+// the old files.
 func (s *Store) Sets() []agentproto.EngineSet {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -474,7 +673,7 @@ func (s *Store) get(ctx context.Context, p string) (*http.Response, error) {
 	return resp, nil
 }
 
-func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int64) (Set, []agentproto.EngineFile, error) {
+func (s *Store) fetch(ctx context.Context, engine, build, plat string, reserveMiB int64) (Set, []agentproto.EngineFile, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.FetchTimeout)
 	defer cancel()
 	began := time.Now()
@@ -494,7 +693,7 @@ func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int6
 	if m.Engine != engine || m.Build != build {
 		return Set{}, nil, s.notHeld("the manifest names %s/%s, not %s/%s", m.Engine, m.Build, engine, build)
 	}
-	set, files, err := s.planSet(m)
+	set, files, err := s.planSet(m, plat)
 	if errors.Is(err, ErrNoPlatform) {
 		return Set{}, nil, fmt.Errorf("%w: %s/%s has %v", ErrNoPlatform, engine, build, err)
 	}
@@ -522,10 +721,6 @@ func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int6
 	if err := s.makeRoom(fetchBytes, linked, reserveMiB); err != nil {
 		return Set{}, nil, s.notHeld("%v", err)
 	}
-	plat := ""
-	if s.cfg.Platform != nil {
-		plat = s.cfg.Platform()
-	}
 	for _, f := range toFetch {
 		if err := s.fetchFile(ctx, engine, build, plat, part, f); err != nil {
 			return Set{}, nil, s.notHeld("%s: %v", f.Path, err)
@@ -533,6 +728,11 @@ func (s *Store) fetch(ctx context.Context, engine, build string, reserveMiB int6
 	}
 	if err := os.WriteFile(filepath.Join(part, ManifestFile), raw, 0o644); err != nil {
 		return Set{}, nil, s.notHeld("%v", err)
+	}
+	if set.Runtime == agentproto.RuntimeProgram {
+		if err := s.writePlatform(part, plat); err != nil {
+			return Set{}, nil, s.notHeld("%v", err)
+		}
 	}
 	os.RemoveAll(final)
 	if err := os.Rename(part, final); err != nil {
@@ -586,6 +786,26 @@ func (s *Store) fetchFile(ctx context.Context, engine, build, plat, part string,
 		return err
 	}
 	return os.Chmod(dst, mode)
+}
+
+// checkMode checks that p still has the mode fetchFile gave it: a program
+// that lost its execute bit cannot be started. Windows keeps no such mode.
+func checkMode(p string, f agentproto.EngineFile) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	want, err := fileMode(f)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() || fi.Mode().Perm() != want {
+		return fmt.Errorf("%s has mode %v, want %v", f.Path, fi.Mode(), want)
+	}
+	return nil
 }
 
 // fileMode is the mode a set file gets from its manifest entry.

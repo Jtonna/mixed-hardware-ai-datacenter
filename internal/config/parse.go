@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // DefaultDefaults returns the built-in policy defaults (design section 6).
@@ -168,16 +166,10 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	}
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(raw.EngineSettings)
 	raws, refused := c.addProfiles(raw.Profiles, o)
-	exists := o.FileExists
-	if exists == nil {
-		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
-	}
 	c.Bench.Enabled = c.DataDir != "" && (raw.Bench.Enabled == nil || *raw.Bench.Enabled)
 	c.benchEnabledSet = raw.Bench.Enabled
 	c.Bench.EnabledSetting = raw.Bench.Enabled == nil || *raw.Bench.Enabled
-	c.modelNote, c.keepArgs = o.ModelNote, o.KeepArgs
-	c.trainedCtx, c.keepCtx = o.TrainedCtx, o.KeepCtx
-	if err := errors.Join(c.validate(raws, c.modelCheck(o, exists)), errors.Join(refused...)); err != nil {
+	if err := errors.Join(c.validate(raws), errors.Join(refused...)); err != nil {
 		return nil, nil, nil, err
 	}
 	return c, &raw, raw.Profiles, nil
@@ -192,30 +184,6 @@ func trimAll(in []string) []string {
 		out[i] = strings.TrimSpace(s)
 	}
 	return out
-}
-
-// modelPath is where a profile's model file is expected.
-func (c *Config) modelPath(p *core.Profile) string { return filepath.Join(c.ModelsDir, p.Model) }
-
-// modelCheck reports whether a profile's model file may be accepted: its
-// path keeps the path rule (internal/modelpath) and the file exists, or
-// the profile keeps the file it pointed at before (o.KeepModels).
-func (c *Config) modelCheck(o Options, exists func(string) bool) func(*core.Profile) bool {
-	return func(p *core.Profile) bool {
-		if m, ok := o.KeepModels[p.Name]; ok && m == p.Model {
-			return true // kept, as a missing file is: also a path the rule refuses
-		}
-		if m, ok := o.KeepPaths[p.Name]; ok && m == p.Model {
-			if modelpath.Check(p.Model) != nil {
-				return true // kept as stored, its file never looked at: its load is refused at plan time
-			}
-			return exists(c.modelPath(p)) // stored elsewhere: the file must be there
-		}
-		if modelpath.Check(p.Model) != nil {
-			return false // the path rule (internal/modelpath), whether the file exists or not
-		}
-		return exists(c.modelPath(p))
-	}
 }
 
 type rawConfig struct {
@@ -375,15 +343,7 @@ func (r *ProfileSpec) toCore(name string) *core.Profile {
 	if r.FlashAttn != nil {
 		p.FlashAttn = *r.FlashAttn
 	}
-	if p.Kind == core.KindLlama {
-		p.Parallel = 1
-		if r.Parallel != nil {
-			p.Parallel = *r.Parallel
-		}
-		if p.KVQuant == "" {
-			p.KVQuant = "f16"
-		}
-	}
+
 	return p
 }
 

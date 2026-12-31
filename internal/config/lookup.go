@@ -3,12 +3,10 @@ package config
 import (
 	"path"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
 )
 
 // Resolve finds a profile by exact, case-sensitive name or alias. isAlias
@@ -104,58 +102,9 @@ func (c *Config) EffectiveStallTimeout(p *core.Profile) time.Duration {
 	return c.Defaults.StallTimeout
 }
 
-// Where an effective host-memory figure comes from (HostMemoryOf).
-const (
-	FromProfileArgs = "from this profile's extra arguments"
-	FromCluster     = "the cluster default"
-)
-
-// HostMemoryLimits is a profile's effective host-process memory: restore
-// points per slot and the prompt cache in MiB, each with where it comes
-// from (FromProfileArgs or FromCluster).
-type HostMemoryLimits struct {
-	CtxCheckpoints     int
-	CtxCheckpointsFrom string
-	CacheRAMMiB        int
-	CacheRAMFrom       string
-}
-
-// HostMemoryOf is p's effective restore points and prompt cache: its own
-// --ctx-checkpoints and --cache-ram (llamaflags), else the settings
-// ctx_checkpoints, and cache_ram_mib on the scheduler's machine or
-// node_host_cache_ram_mib for host: node. Both launch paths pass these.
-func (c *Config) HostMemoryOf(p *core.Profile) HostMemoryLimits {
-	l := HostMemoryLimits{CtxCheckpoints: c.Defaults.CtxCheckpoints, CtxCheckpointsFrom: FromCluster,
-		CacheRAMMiB: c.Defaults.CacheRAMMiB, CacheRAMFrom: FromCluster}
-	if p == nil {
-		return l
-	}
-	if p.Host == core.HostNode {
-		l.CacheRAMMiB = c.Defaults.NodeHostCacheRAMMiB
-	}
-	h, _ := llamaflags.Parse(p.ExtraArgs)
-	if h.HasCtxCheckpoints {
-		l.CtxCheckpoints, l.CtxCheckpointsFrom = h.CtxCheckpoints, FromProfileArgs
-	}
-	if h.HasCacheRAM {
-		l.CacheRAMMiB, l.CacheRAMFrom = h.CacheRAMMiB, FromProfileArgs
-	}
-	return l
-}
-
-// EffectiveLoadStallTimeout is how long a measured upload may acknowledge no
-// new bytes before the load fails: the profile's own, else the default; 0
-// means disabled.
-func (c *Config) EffectiveLoadStallTimeout(p *core.Profile) time.Duration {
-	if p.LoadStallTimeout != nil {
-		return *p.LoadStallTimeout
-	}
-	return c.Defaults.LoadStallTimeout
-}
-
 // EffectiveLoadTimeout returns the configured load timeout: the profile's
-// own, else command_load_timeout for kind: command. ok is false for a llama
-// profile without one; the caller then computes the design 7.6 formula.
+// own, else command_load_timeout for kind: command. ok is false for a script
+// profile: its plan says how long a role may take.
 func (c *Config) EffectiveLoadTimeout(p *core.Profile) (d time.Duration, ok bool) {
 	if p.LoadTimeout > 0 {
 		return p.LoadTimeout, true
@@ -164,22 +113,6 @@ func (c *Config) EffectiveLoadTimeout(p *core.Profile) (d time.Duration, ok bool
 		return c.Defaults.CommandLoadTimeout, true
 	}
 	return 0, false
-}
-
-// ProfilesWithoutNeedsMiB lists kind: llama profiles that rely on the
-// memory estimate, sorted by name. Profiles with force_nodes are left out:
-// a forced placement skips the fit check and never uses the estimate (7.3). It is the hook for the design-section-6
-// sliding-window warning: the caller reads each model's GGUF metadata and
-// warns when it declares a sliding window. Config cannot do that itself.
-func (c *Config) ProfilesWithoutNeedsMiB() []*core.Profile {
-	var out []*core.Profile
-	for _, p := range c.Profiles {
-		if p.Kind == core.KindLlama && p.NeedsMiB == 0 && len(p.ForceNodes) == 0 {
-			out = append(out, p)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
 }
 
 // Excluded reports whether the node is kept out of the pool by exclude_nodes.

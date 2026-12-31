@@ -2,9 +2,10 @@ package config
 
 import (
 	"fmt"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"sort"
 	"strconv"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"

@@ -114,7 +114,7 @@ func (s *Service) CheckProfile(ctx context.Context, id string, p *config.Profile
 	}
 	after.Profiles[id] = &cp
 	after.Normalize()
-	cfg, err := config.Build(after, s.o.Boot, s.writeParse(ctx, before, nil))
+	cfg, err := config.Build(after, s.o.Boot, s.writeParse(before, nil))
 	if err != nil {
 		return nil, s.rev, validationFrom(err)
 	}
@@ -301,12 +301,11 @@ func (s *Service) Rollback(ctx context.Context, o WriteOpts, n int64) (*Result, 
 		return nil, ErrNotFound
 	}
 	// a stored revision is restorable: its profiles are checked as stored
-	// ones (stored.go); a file it names must be there (a rollback to a
-	// revision from before a model delete is refused until it is restored)
+	// ones (stored.go)
 	return s.mutate(ctx, o, mutation{action: audit.ActionRollback, fn: func(d *config.Document) error {
 		*d = *r.Doc.Clone()
 		return nil
-	}, stored: r.Doc.Clone().Profiles, storedWhat: fmt.Sprintf("profiles of revision %d", n)})
+	}, stored: r.Doc.Clone().Profiles})
 }
 
 // Import replaces the configuration with doc. Without replace it is refused

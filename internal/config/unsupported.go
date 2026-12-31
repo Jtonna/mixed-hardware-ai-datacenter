@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"sync/atomic"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
@@ -17,26 +16,10 @@ import (
 // plans or projects it. A write may keep such a profile unchanged
 // (Options.KeepUnsupported) or delete it, never make or change one.
 
-// builtinOn is the switch the tests of the built-in engine's code use until
-// that code goes: with it a built-in profile is supported. Shipped code
-// never sets it (builtin_guard_test.go). The scheduler the end-to-end tests
-// build has it on by its build tag (builtin_e2e.go).
-var builtinOn atomic.Bool
-
-// BuiltinForTests turns the switch on or off for tests only, and returns
-// what it was.
-func BuiltinForTests(on bool) (was bool) { return builtinOn.Swap(on) }
-
 // Supported reports whether this version runs profiles of the kind as it is
 // written in a profile ("" when none is).
 func Supported(kind string) bool {
-	switch core.Kind(kind) {
-	case core.KindScript, core.KindCommand:
-		return true
-	case core.KindLlama, "":
-		return builtinOn.Load()
-	}
-	return false
+	return core.Kind(kind) == core.KindScript || core.Kind(kind) == core.KindCommand
 }
 
 // KeepAllUnsupported is an Options.KeepUnsupported for reading a stored

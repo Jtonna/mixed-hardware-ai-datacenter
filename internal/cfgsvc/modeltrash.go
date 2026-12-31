@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
@@ -68,23 +66,20 @@ func (s *Service) RemoveProfiles(ctx context.Context, o WriteOpts, ids []string)
 // AddProfiles adds the profiles in one revision; ErrExists when an id is
 // taken (the caller checks ids and aliases first and renames on request).
 func (s *Service) AddProfiles(ctx context.Context, o WriteOpts, ps map[string]*config.ProfileSpec) (*Result, error) {
-	return s.addProfiles(ctx, o, ps, "")
+	return s.addProfiles(ctx, o, ps, false)
 }
 
 // AddStoredProfiles adds back, in one revision, profiles exactly as they
 // were stored (a model restored from the trash, a delete undone): what was
 // valid as a stored profile when it was taken out is valid now (stored.go);
-// what a new write would refuse comes back as Result.Warnings, naming them
-// as what ("restored profiles"). Only the models trash calls it, with the
-// specs its record kept; no API writes through it.
-func (s *Service) AddStoredProfiles(ctx context.Context, o WriteOpts, ps map[string]*config.ProfileSpec, what string) (*Result, error) {
-	if what == "" {
-		what = "profiles put back"
-	}
-	return s.addProfiles(ctx, o, ps, what)
+// what a new write would refuse comes back as Result.Warnings. Only the
+// models trash calls it, with the specs its record kept; no API writes
+// through it.
+func (s *Service) AddStoredProfiles(ctx context.Context, o WriteOpts, ps map[string]*config.ProfileSpec) (*Result, error) {
+	return s.addProfiles(ctx, o, ps, true)
 }
 
-func (s *Service) addProfiles(ctx context.Context, o WriteOpts, ps map[string]*config.ProfileSpec, stored string) (*Result, error) {
+func (s *Service) addProfiles(ctx context.Context, o WriteOpts, ps map[string]*config.ProfileSpec, stored bool) (*Result, error) {
 	m := mutation{fn: func(d *config.Document) error {
 		for _, id := range sortedKeys(keysOf(ps)) {
 			if _, ok := d.Profiles[id]; ok {
@@ -95,8 +90,8 @@ func (s *Service) addProfiles(ctx context.Context, o WriteOpts, ps map[string]*c
 		}
 		return nil
 	}}
-	if stored != "" {
-		m.stored, m.storedWhat = ps, stored
+	if stored {
+		m.stored = ps
 	}
 	return s.mutate(ctx, o, m)
 }
@@ -113,34 +108,4 @@ func sortedKeys(ids []string) []string {
 	out := append([]string(nil), ids...)
 	sort.Strings(out)
 	return out
-}
-
-// trashNote names the model files in the trash for the refusal of a write
-// that needs one ("file ... not found under models_dir ...: it is in the
-// trash since ..."): a rollback to a revision from before a delete is
-// refused with the file named, until it is restored.
-func (s *Service) trashNote(ctx context.Context) func(string) string {
-	if s.o.Store == nil {
-		return nil
-	}
-	recs, err := s.o.Store.TrashList(ctx)
-	if err != nil || len(recs) == 0 {
-		return nil
-	}
-	by := map[string]*cfgstore.TrashRecord{}
-	for _, r := range recs {
-		if r.State == cfgstore.TrashTrashed || r.State == cfgstore.TrashPending || r.State == cfgstore.TrashInterrupted {
-			if o := by[r.File]; o == nil || r.DeletedAt > o.DeletedAt {
-				by[r.File] = r
-			}
-		}
-	}
-	return func(model string) string {
-		r := by[filepath.Clean(filepath.FromSlash(model))]
-		if r == nil {
-			return ""
-		}
-		return fmt.Sprintf("it is in the trash since %s (trash id %s); restore it first (POST /api/models/trash/%s/restore)",
-			time.UnixMilli(r.DeletedAt).UTC().Format("2 Jan 2006 15:04 UTC"), r.ID, r.ID)
-	}
 }

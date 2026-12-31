@@ -1,38 +1,11 @@
 package instance
 
 import (
+	"errors"
+	"fmt"
+	"strconv"
 	"strings"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 )
-
-// The engines' launch settings from a validated config, and the display
-// form of a command line. The command lines themselves are built by the
-// profile's engine (internal/engine).
-
-// OptionsFromConfig extracts engine.BuildOptions from a validated config.
-func OptionsFromConfig(c *config.Config) engine.BuildOptions {
-	return engine.BuildOptions{
-		ServerBin:   c.Defaults.ServerBin,
-		ModelsDir:   c.ModelsDir,
-		LocalDevice: c.Defaults.LocalDevice,
-		CacheRAMMiB: c.Defaults.CacheRAMMiB, CtxCheckpoints: c.Defaults.CtxCheckpoints,
-		Checkpoints:     CheckpointOptionsFromConfig(c),
-		HostDeviceFirst: c.Defaults.HostDeviceFirst,
-	}
-}
-
-// CheckpointOptionsFromConfig extracts engine.CheckpointOptions from a validated config.
-func CheckpointOptionsFromConfig(c *config.Config) engine.CheckpointOptions {
-	return engine.CheckpointOptions{NearMinStep: c.Defaults.CheckpointNearMinStep, Device: c.Defaults.CtxCheckpointsDevice}
-}
-
-// HostOptionsFromConfig extracts engine.HostOptions from a validated config.
-func HostOptionsFromConfig(c *config.Config) engine.HostOptions {
-	return engine.HostOptions{NoMmap: c.Defaults.HostNoMmap, CacheRAMMiB: c.Defaults.NodeHostCacheRAMMiB, CtxCheckpoints: c.Defaults.CtxCheckpoints,
-		Checkpoints: CheckpointOptionsFromConfig(c)}
-}
 
 // RenderCommand renders argv as the single string shown in /running. Words
 // are joined by single spaces; a word containing anything beyond
@@ -63,4 +36,70 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ExpandCommand replaces ${PORT} in cmd and splits it into argv using
+// shell-like rules, without invoking a shell: whitespace separates words;
+// single quotes are literal; inside double quotes a backslash escapes only
+// '"', '\' and '$'; outside quotes a backslash escapes the next character.
+// No other expansion ($VAR, globs, ~) is performed.
+func ExpandCommand(cmd string, port int) ([]string, error) {
+	cmd = strings.ReplaceAll(cmd, "${PORT}", strconv.Itoa(port))
+	var (
+		args    []string
+		cur     strings.Builder
+		inWord  bool
+		quote   byte // 0, '\'' or '"'
+		escaped bool
+	)
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch {
+		case escaped:
+			cur.WriteByte(c)
+			escaped = false
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				cur.WriteByte(c)
+			}
+		case quote == '"':
+			switch {
+			case c == '"':
+				quote = 0
+			case c == '\\' && i+1 < len(cmd) && strings.IndexByte("\"\\$", cmd[i+1]) >= 0:
+				i++
+				cur.WriteByte(cmd[i])
+			default:
+				cur.WriteByte(c)
+			}
+		case c == '\\':
+			escaped, inWord = true, true
+		case c == '\'' || c == '"':
+			quote, inWord = c, true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if inWord {
+				args = append(args, cur.String())
+				cur.Reset()
+				inWord = false
+			}
+		default:
+			cur.WriteByte(c)
+			inWord = true
+		}
+	}
+	if escaped {
+		return nil, errors.New("instance: command ends with a backslash")
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("instance: unterminated %c quote in command", quote)
+	}
+	if inWord {
+		args = append(args, cur.String())
+	}
+	if len(args) == 0 {
+		return nil, errors.New("instance: empty command")
+	}
+	return args, nil
 }

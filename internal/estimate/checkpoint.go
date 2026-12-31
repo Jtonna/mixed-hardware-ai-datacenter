@@ -77,14 +77,3 @@ func Checkpoint(m *gguf.Meta, kvQuant string, ctxPerSlot int) Ckpt {
 	}
 	return out
 }
-
-// CellMiB is one checkpoint in MiB.
-func (c Ckpt) CellMiB() float64 { return float64(c.CellBytes) / mib }
-
-// TotalMiB is n checkpoints, rounded up to a whole MiB.
-func (c Ckpt) TotalMiB(n int) int {
-	if n <= 0 || c.CellBytes <= 0 {
-		return 0
-	}
-	return int((int64(n)*c.CellBytes + mib - 1) / mib)
-}

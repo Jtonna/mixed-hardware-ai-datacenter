@@ -108,16 +108,6 @@ type Config struct {
 	// (models slice 4). Off (the default): nothing but "Remove for good"
 	// removes files from the trash.
 	ModelTrashPurge bool
-	// modelNote is Options.ModelNote while the configuration is checked.
-	modelNote func(string) string
-	// keepArgs is Options.KeepArgs while the configuration is checked;
-	// lateArgs what the check let through for it (HostMemoryArgProblems).
-	keepArgs map[string][]string
-	lateArgs []string
-	// trainedCtx and keepCtx are Options.TrainedCtx and KeepCtx while the
-	// configuration is checked.
-	trainedCtx func(string) (int, bool)
-	keepCtx    map[string]KeptCtx
 	// DefaultUserName is the default user: the name that signs what is done
 	// without an access key and without a name of the client's own (the web
 	// UI, curl, scripts) in the audit log and the request log. There is no
@@ -483,48 +473,12 @@ type NodeOverride struct {
 	RPC string
 }
 
-// Options tune parsing; the zero value uses the real filesystem.
+// Options tune parsing.
 type Options struct {
-	// FileExists reports whether a model file exists. Nil uses os.Stat.
-	FileExists func(path string) bool
-	// KeepModels maps a profile to the model file it pointed at before the
-	// write being checked. A profile that still points at that file is not
-	// refused when the file is missing: only a write that adds a profile or
-	// points one at a new file is (a load of the profile is refused at plan
-	// time instead).
-	KeepModels map[string]string
-	// KeepPaths maps a profile to the model path it had as stored somewhere
-	// other than the configuration being changed (a trash record, a revision
-	// rolled back to): a profile that keeps it is not refused by the path
-	// rule (internal/modelpath), as a stored profile is not, but its file
-	// must exist (unlike KeepModels).
-	KeepPaths map[string]string
-	// ModelNote, when set, adds a sentence to the refusal of a model file
-	// that is not there (models slice 3: "it is in the trash since ...").
-	ModelNote func(model string) string
-	// KeepArgs maps a profile to the extra_args it had before the write being
-	// checked (or as stored, for a load). A profile whose extra_args are
-	// unchanged is not refused for a flag the scheduler began to manage
-	// later (lateManaged): an older configuration stays loadable.
-	KeepArgs map[string][]string
-	// TrainedCtx reads the trained context of a model file (its GGUF
-	// <arch>.context_length); false when unknown. Nil: not checked. A llama
-	// profile whose ctx is above it is refused unless it says
-	// ctx_above_trained, or it keeps its stored model and ctx (KeepCtx).
-	TrainedCtx func(path string) (int, bool)
-	// KeepCtx maps a profile to its model and ctx before the write being
-	// checked: a stored profile that keeps both still loads.
-	KeepCtx map[string]KeptCtx
 	// KeepUnsupported reports whether the write being checked may keep the
 	// profile although this version does not run its kind: true for one that
 	// is stored just so. Nil: none may.
 	KeepUnsupported func(id string, p *ProfileSpec) bool
-}
-
-// KeptCtx is a stored profile's model and ctx (Options.KeepCtx).
-type KeptCtx struct {
-	Model string
-	Ctx   int
 }
 
 // Bench is the benchmark feature's settings (design 9.3).

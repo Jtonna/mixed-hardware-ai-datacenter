@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -181,13 +180,7 @@ func Build(doc *Document, b Bootstrap, o Options) (*Config, error) {
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(doc.EngineSettings)
 	c.Recovery.Actions = trimAll(c.Recovery.Actions)
 	raws, refused := c.addProfiles(doc.Profiles, o)
-	exists := o.FileExists
-	if exists == nil {
-		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
-	}
-	c.modelNote, c.keepArgs = o.ModelNote, o.KeepArgs
-	c.trainedCtx, c.keepCtx = o.TrainedCtx, o.KeepCtx
-	if err := errors.Join(c.validate(raws, c.modelCheck(o, exists)), errors.Join(refused...)); err != nil {
+	if err := errors.Join(c.validate(raws), errors.Join(refused...)); err != nil {
 		return nil, err
 	}
 	c.Configured = true
@@ -210,7 +203,6 @@ type Import struct {
 // value falls back to the file's. The result is validated with Build.
 func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	loose := o
-	loose.FileExists = func(string) bool { return true }
 	loose.KeepUnsupported = KeepAllUnsupported // Build below decides
 	c, raw, rawProfiles, err := parseYAML(data, loose)
 	if err != nil {

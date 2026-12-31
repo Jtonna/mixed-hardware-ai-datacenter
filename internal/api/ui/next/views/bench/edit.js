@@ -492,7 +492,7 @@ export function benchEditor(er) {
       h('div.body',
         h('div.ed-grid3',
           field('Kind', h('select', { class: 'select', 'data-opt': 'type', 'aria-label': 'Kind', onchange: e => { const t = e.currentTarget.value; list[i] = p.label ? { type: t, label: p.label } : { type: t }; draw(); } },
-            ((docs.schema && docs.schema.phase_types) || []).map(k => h('option', { value: k.type, selected: k.type === p.type }, k.title)))),
+            ((docs.schema && docs.schema.phase_types) || []).map(k => h('option', { value: k.type, selected: k.type === p.type }, k.title + (k.type === 'context_fill' ? ' (this version refuses to run it)' : ''))))),
           field('Label', h('input', { class: 'input', type: 'text', 'data-opt': 'label', 'aria-label': 'Label', value: p.label || '', placeholder: sc ? sc.title : '', oninput: e => { if (e.currentTarget.value) p.label = e.currentTarget.value; else delete p.label; draw(); } })),
           headNum ? optField(p, headNum, pref) : null),
         sc && sc.description ? h('p.note-s.ed-kind-note', sc.description) : null,

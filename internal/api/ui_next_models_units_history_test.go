@@ -97,6 +97,11 @@ func TestUINextRefusedListTakesFocus(t *testing.T) {
 // The unit labels: memory reads GiB and a file's size GB, on the Models list,
 // its panel, the model's page and the Zones page, for one set of zones. A
 // memory figure labelled GB, or the file size labelled GiB, fails.
+//
+// A file size is what a page says a model file's size is (fileSize(): the list,
+// the panel, the page's header and "File size") and the disk line. Upload
+// progress is not one: it counts bytes moved, in 2^30, and reads "x GiB of y
+// GiB" or "y GiB to upload" beside the file's GB.
 func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 	var fleet []zn
 	for i, name := range []string{"node-a", "node-b"} {
@@ -114,8 +119,9 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{m}, "disk": map[string]any{"trash_count": 0, "models_writable": true}}
 	fetch["/api/models/a.gguf"] = m
 	st := znStatus(fleet)
-	// any figure in GB or MB other than the file's size, and the file's size in GiB
-	wrong := []string{`(?<![0-9.,])(?!7\.6 ?GB)[0-9][0-9.,]* ?[GM]B\b(?!/s)`, `(?<![0-9.,])7\.[16] ?GiB`}
+	// any figure in GB or MB other than the file's size; the file's size in GiB,
+	// upload progress aside
+	wrong := []string{`(?<![0-9.,])(?!7\.6 ?GB)[0-9][0-9.,]* ?[GM]B\b(?!/s)`, `(?<![0-9.,])(?<!of )7\.[16] ?GiB(?! of | to upload)`}
 	view := func(name, route string, expect ...string) map[string]any {
 		return map[string]any{"name": name, "route": route, "status": st, "width": 1536, "expect": []string{}, "page": expect, "notOnPageRe": wrong}
 	}

@@ -724,6 +724,14 @@ func TestEventsStateChangesInflightPairAndActivity(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
+	// The stream sends the state as it is when it sends, so a load that is
+	// ready at once may show no "starting". This load is not ready before
+	// "starting" was seen.
+	loading := make(chan struct{})
+	var loadOnce sync.Once
+	finishLoad := func() { loadOnce.Do(func() { close(loading) }) }
+	t.Cleanup(finishLoad)
+	e.launcher.setHold(loading)
 	c := openEvents(t, e)
 	c.parsed(3 * time.Second) // modelStatus
 	c.parsed(3 * time.Second) // inflight snapshot
@@ -746,6 +754,7 @@ func TestEventsStateChangesInflightPairAndActivity(t *testing.T) {
 				m := m.(map[string]any)
 				if m["id"] == "alpha" && m["state"] == "starting" {
 					sawStarting = true
+					finishLoad()
 				}
 				if m["id"] == "alpha" && m["state"] == "ready" {
 					sawReady = true

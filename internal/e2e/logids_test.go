@@ -48,11 +48,11 @@ func TestLogsHoldNoClientIDsOrCommands(t *testing.T) {
 		t.Fatal("script not changed")
 	}
 	sink := newLogSink(t)
-	c := startSplitClusterWith(t, "  toy-split:\n    kind: script\n"+good+"  toy-bad:\n    kind: script\n"+bad, nil, splitNodes(),
-		func(o *options) {
-			o.env["LLM_SCHEDULER_LOGS_STORE_URL"] = sink.URL + "/logs"
-			o.args = append(o.args, "--history-dir", t.TempDir()) // without one there are no event records
-		})
+	c := startProgramCluster(t, buildToyEngine(t), options{
+		profiles: "  toy-split:\n    kind: script\n" + good + "  toy-bad:\n    kind: script\n" + bad,
+		env:      map[string]string{"LLM_SCHEDULER_LOGS_STORE_URL": sink.URL + "/logs"},
+		args:     []string{"--history-dir", t.TempDir()}, // without one there are no event records
+	}, splitNodes())
 
 	chat := func(model string) (int, string) {
 		return c.post("/v1/chat/completions", `{"model":"`+model+`","user":"`+user+`","messages":[{"role":"user","content":"hi"}]}`)

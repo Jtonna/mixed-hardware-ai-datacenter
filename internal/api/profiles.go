@@ -61,6 +61,22 @@ func (s *Server) profileEntries(ctx context.Context) []map[string]any {
 // profileEntriesOf lists the profiles of cfg. A profile the planner no
 // longer knows (deleted since cfg was taken) is left out.
 func (s *Server) profileEntriesOf(ctx context.Context, cfg *config.Config) []map[string]any {
+	return s.profileEntriesWith(ctx, cfg, func(map[string]any, scheduler.PlanReport) {})
+}
+
+// setNeed writes a profile's memory need into its entry.
+func setNeed(e map[string]any, mib int, basis string, measured bool) {
+	e["needs_mib"] = mib
+	e["needs_basis"] = basis
+	e["needs_measured"] = measured
+	// written by hand (needs_mib in the profile): shown as such, also
+	// when the plan rejects (the reviewer, 26 Nov)
+	e["needs_written"] = strings.HasPrefix(basis, string(scheduler.NeedConfigured))
+}
+
+// profileEntriesWith is profileEntriesOf; add completes the entry of each
+// profile that has a plan.
+func (s *Server) profileEntriesWith(ctx context.Context, cfg *config.Config, add func(e map[string]any, rep scheduler.PlanReport)) []map[string]any {
 	names := make([]string, 0, len(cfg.Profiles))
 	for n := range cfg.Profiles {
 		names = append(names, n)
@@ -114,12 +130,7 @@ func (s *Server) profileEntriesOf(ctx context.Context, cfg *config.Config) []map
 			e["plan"] = map[string]any{"action": "unknown", "reason": err.Error()}
 		} else {
 			if rep.NeedMiB > 0 {
-				e["needs_mib"] = rep.NeedMiB
-				e["needs_basis"] = rep.NeedBasis
-				e["needs_measured"] = rep.Measured
-				// written by hand (needs_mib in the profile): shown as such, also
-				// when the plan rejects (the reviewer, 26 Nov)
-				e["needs_written"] = strings.HasPrefix(rep.NeedBasis, string(scheduler.NeedConfigured))
+				setNeed(e, rep.NeedMiB, rep.NeedBasis, rep.Measured)
 			}
 			if l, ok := learned[n]; ok && l.PeakMiB > 0 {
 				e["peak_mib"], e["peak_basis"] = l.PeakMiB, l.PeakBasis // the memory reservation rule's stored peak
@@ -160,6 +171,7 @@ func (s *Server) profileEntriesOf(ctx context.Context, cfg *config.Config) []map
 			}
 			e["plan"] = plan
 			hostEntry(e, rep, host)
+			add(e, rep)
 		}
 		out = append(out, e)
 	}

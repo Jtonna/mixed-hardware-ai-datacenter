@@ -1,16 +1,11 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 )
 
 // tasksChat answers like llama-server: a streamed answer that names the
@@ -41,24 +36,7 @@ var tasksChat = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 // benchEnvChat is benchEnv with its own model backend.
 func benchEnvChat(t *testing.T, chatH http.HandlerFunc) *env {
 	t.Helper()
-	e := newEnv(t, chatH)
-	store, err := bench.OpenStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Close() })
-	m, err := bench.NewManager(bench.ManagerOptions{Store: store, API: &bench.HTTPAPI{Base: e.front.URL}, Version: "t",
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), IdlePoll: 5 * time.Millisecond, LoadPoll: 5 * time.Millisecond,
-		ProfileOK: e.api.profileOK})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	m.Start(ctx)
-	t.Cleanup(func() { cancel(); m.Stop(context.Background()) })
-	e.api.opts.Bench, e.api.opts.BenchStore = m, store
-	e.api.opts.benchLocalOK = true // the test fleet is the scheduler's own machine
-	return e
+	return benchOn(t, newEnv(t, chatH))
 }
 
 const apiTaskSet = `{"id":"coding","version":1,"title":"Coding","system":"You are an expert Python programmer.","max_tokens":256,

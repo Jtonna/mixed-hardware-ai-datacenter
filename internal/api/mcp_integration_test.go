@@ -85,7 +85,7 @@ func TestMCPReadAndControlToolsThroughTheRealAPI(t *testing.T) {
 		return len(ins) == 1 && ins[0].(map[string]any)["state"] == "ready"
 	})
 	ins := mcpJSON(t, h, "get_status", `{}`)["instances"].([]any)[0].(map[string]any)
-	if ins["profile"] != "alpha" || ins["model_file"] != "a.gguf" || ins["in_flight"] == nil {
+	if ins["profile"] != "alpha" || ins["in_flight"] == nil {
 		t.Fatalf("%v", ins)
 	}
 	if q := mcpJSON(t, h, "get_queue", `{}`); q["queue"] == nil {

@@ -132,7 +132,7 @@ func (j *joinedEnv) waitAudit(what, q string, n int) []map[string]any {
 	return got
 }
 
-const joinedProfile = `{"id":"mcp-alpha","model":"a.gguf","ctx":2048,"needs_mib":100}`
+var joinedProfile = cmdProfile("mcp-alpha", 100)
 
 // Every configuration and audit tool, run through the MCP server against the
 // real REST handlers and the real database.
@@ -161,7 +161,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("dry run was audited: %v", es)
 	}
 	// a rejected profile reaches the agent as a 400 with the messages
-	j.fails(sid, "create_profile", `{"profile":{"id":"bad","model":"x.gguf","ctx":1,"kv_quant":"q8_0"}}`, "q8_0 requires flash_attn")
+	j.fails(sid, "create_profile", `{"profile":{"id":"bad","kind":"command","cmd":"engine","needs_mib":1}}`, "cmd: must contain ${PORT}")
 
 	// create through MCP: visible in REST and audited with source mcp and the client name
 	res := j.ok(sid, "create_profile", `{"profile":`+joinedProfile+`,"comment":"first profile","actor":"builder-7"}`)
@@ -173,7 +173,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("GET /api/config/profiles: %v", m)
 	}
 	gp := j.ok(sid, "get_profile", `{"id":"mcp-alpha"}`)
-	if gp["id"] != "mcp-alpha" || gp["profile"].(map[string]any)["model"] != "a.gguf" || gp["revision"] != 1.0 {
+	if gp["id"] != "mcp-alpha" || gp["profile"].(map[string]any)["cmd"] != "engine --port ${PORT}" || gp["revision"] != 1.0 {
 		t.Fatalf("get_profile: %v", gp)
 	}
 	es := j.waitAudit("create audited", "source=mcp&section=profiles", 1)
@@ -183,8 +183,8 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 	eventually(t, "scheduler runs revision 1", func() bool { return j.sched.Config().Revision == 1 && j.sched.Config().Profiles["mcp-alpha"] != nil })
 
 	// If-Match: a stale revision conflicts, the current one applies
-	j.fails(sid, "update_profile", `{"id":"mcp-alpha","profile":{"model":"a.gguf","ctx":4096,"needs_mib":100},"if_revision":99}`, "stale_revision")
-	up := j.ok(sid, "update_profile", `{"id":"mcp-alpha","profile":{"model":"a.gguf","ctx":4096,"needs_mib":100},"if_revision":1}`)
+	j.fails(sid, "update_profile", `{"id":"mcp-alpha","profile":`+cmdProfile("", 200)+`,"if_revision":99}`, "stale_revision")
+	up := j.ok(sid, "update_profile", `{"id":"mcp-alpha","profile":`+cmdProfile("", 200)+`,"if_revision":1}`)
 	if up["revision"] != 2.0 {
 		t.Fatalf("%v", up)
 	}
@@ -227,7 +227,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("%v", revs)
 	}
 	r1 := j.ok(sid, "get_config_revision", `{"revision":1}`)
-	if r1["config"].(map[string]any)["profiles"].(map[string]any)["mcp-alpha"].(map[string]any)["ctx"] != 2048.0 {
+	if r1["config"].(map[string]any)["profiles"].(map[string]any)["mcp-alpha"].(map[string]any)["needs_mib"] != 100.0 {
 		t.Fatalf("%v", r1)
 	}
 	j.fails(sid, "rollback_config", `{"revision":1,"if_revision":3}`, "stale_revision")
@@ -236,7 +236,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("%v", rb)
 	}
 	back := j.ok(sid, "get_config", `{}`)
-	if len(back["tiers"].([]any)) != 0 || back["profiles"].(map[string]any)["mcp-alpha"].(map[string]any)["ctx"] != 2048.0 {
+	if len(back["tiers"].([]any)) != 0 || back["profiles"].(map[string]any)["mcp-alpha"].(map[string]any)["needs_mib"] != 100.0 {
 		t.Fatalf("rollback did not restore revision 1: %v", back)
 	}
 	if r := j.ok(sid, "delete_profile", `{"id":"mcp-alpha","dry_run":true}`); r["dry_run"] != true {

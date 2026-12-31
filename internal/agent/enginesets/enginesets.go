@@ -39,8 +39,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/progfile"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 )
 
 // ManifestFile is the copy of engine.json kept in each held set.

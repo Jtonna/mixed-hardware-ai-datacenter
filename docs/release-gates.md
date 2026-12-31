@@ -16,7 +16,7 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    - every read answers 200 and parses, the readers' too;
    - every acknowledged write is stored whole, and a write cut by a kill is stored whole or not at all;
    - the configuration revision never goes back;
-   - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles;
+   - `/api/profiles`, `/api/config/profiles` and the model catalog list the same number of profiles (one the catalog has under several files counts once);
    - the log has no panic and no `ERROR` line. `--allow-log` names an error the caller expects;
    - after the last stop, every database of the copy passes SQLite's integrity check.
 
@@ -58,9 +58,11 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
 The tests of the build come first, with `potluck-gate tests`. It runs `go test -json` in stages given by flags. It keeps every stage's whole output in `<out>/<stage>.log`, and it names each failing test (subtests too, with the log line where its output starts), each package that did not build, and each data race and panic with its test:
 
 ```sh
-bin/potluck-gate tests --out gate/tests --stage "unit=-count=1 ./..." \
-    --stage "race=-race -count=1 ./..." --env CGO_ENABLED=1
+bin/potluck-gate tests --out gate/tests --stage "unit=-count=1 -timeout 40m -p 1 ./..." \
+    --stage "race=-race -count=1 -timeout 40m -p 1 ./..." --env CGO_ENABLED=1
 ```
+
+Why `-timeout 40m -p 1`: see [CONTRIBUTING](../CONTRIBUTING.md#build-and-test).
 
 The twin tool's `capture-proc.sh` must run under sh, bash, busybox alone, mawk and gawk, and the golang image has none of busybox, mawk or gawk, so a plain `go test` skips those runs. A release that touches the twin tool also runs `deploy/scripts/release/twin-script-tests.sh <clean clone>`: it installs `busybox-static`, `mawk` and `gawk` in a golang container and runs the tool's tests with `POTLUCK_GATE=1`, under which a missing one fails the tests instead of skipping. Every test must pass, and the log line "capture-proc.sh runs 5 ways" must appear.
 

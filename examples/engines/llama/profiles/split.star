@@ -8,7 +8,7 @@
 # What it does NOT do: choose the host. A llama profile with an empty host
 # word has its host chosen at load time among its forced nodes (Go
 # hostauto.go chooseHostAs); that rule needs figures a script cannot see
-# yet, so the twin tool refuses such a profile rather than fixing one
+# yet, so no script twin was made of such a profile rather than fixing one
 # choice. This script runs exactly the order its options name.
 #
 # The options (all values are strings in req.options):
@@ -26,8 +26,8 @@
 #                    the tensor_split weight of each node, same order (whole
 #                    numbers, at least one above 0; only their ratio counts)
 #   device_mib_1 ... device_mib_N
-#                    each node's device need in MiB (required): copy the Go
-#                    plan's will_take_mib for that node
+#                    each node's device need in MiB (required), written by
+#                    twin figures
 #   ram_mib_1 ... ram_mib_N
 #                    host RAM per node in MiB, only where the Go plan counts
 #                    it (default 0)
@@ -39,9 +39,9 @@
 #   ready_timeout_s  how long the load may take (required): copy the Go load
 #                    timeout for this placement
 #   figures_build, figures_digests
-#                    the build the device needs were copied on, as in
-#                    single.star: a load of other programs is refused
-#                    ("make the twin again"), and so is a twin without them
+#                    the build the device needs were measured on, as in
+#                    single.star: a load of other programs is refused, and
+#                    so is a profile without them (run twin figures)
 #   figures_for      what the device needs were measured for besides the
 #                    build, the split included, as in single.star
 #

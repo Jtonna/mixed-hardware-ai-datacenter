@@ -41,7 +41,17 @@ tiers:
     headroom_mib: 300
     shared_memory: true
 profiles:
-  forced:
+`
+
+// testProfiles is a profile that no test here loads; plannedProfiles are
+// two whose plans place them on the fake agents.
+const testProfiles = `  m-a:
+    kind: command
+    cmd: "engine --port ${PORT}"
+    needs_mib: 100
+`
+
+const plannedProfiles = `  forced:
     model: forced.gguf
     ctx: 4096
     needs_mib: 4000
@@ -68,7 +78,13 @@ func (noLauncher) Start(instance.StartSpec) (instance.Child, error) {
 // (with a verified program release), the scheduler on it and the REST API.
 func startScheduler(t *testing.T, agentPort, workerPort int) string {
 	t.Helper()
-	cfg, err := config.ParseWithOptions([]byte(testConfig), config.Options{FileExists: func(string) bool { return true }})
+	return startSchedulerOn(t, testProfiles, agentPort, workerPort)
+}
+
+// startSchedulerOn is startScheduler with the profiles given.
+func startSchedulerOn(t *testing.T, profiles string, agentPort, workerPort int) string {
+	t.Helper()
+	cfg, err := config.ParseWithOptions([]byte(testConfig+profiles), config.Options{FileExists: func(string) bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +157,8 @@ func eventually(t *testing.T, what string, f func() bool) {
 }
 
 // The fake agents of nodes.sample.json register with a real scheduler; the
-// scheduler lists all six active and placeable, a profile forcing one of
-// them plans "start", and a launch is refused by default.
+// scheduler lists all six active and placeable, and a launch is refused by
+// default.
 func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
@@ -190,14 +206,6 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 			t.Fatalf("stats %v (note %v)", toJSON(s), a["stats_note"])
 		}
 	}
-	plan := postPlan(t, base, "forced")
-	if pl, _ := plan["placement"].([]any); plan["action"] != "start" || len(pl) != 1 || pl[0].(map[string]any)["id"] != "02:00:00:00:00:02" {
-		t.Fatalf("plan for the forced profile: %v", plan)
-	}
-	// 20000 MiB fits only across nodes: the automatic profile places on them too.
-	if plan := postPlan(t, base, "auto"); plan["action"] != "start" {
-		t.Fatalf("plan for the automatic profile: %v", plan)
-	}
 	// Nothing can load: a launch is refused, and says why.
 	resp, err := http.Post("http://"+net.JoinHostPort("127.0.0.3", strconv.Itoa(agentPort))+"/launch", "application/json",
 		strings.NewReader(`{"launch_id":"l1","role":"worker"}`))
@@ -223,6 +231,43 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 			len(got[1].Devices) != 1 || got[1].Devices[0].TotalMiB != 14336 || got[1].Addr != "" || got[1].WatchdogFloorMiB != 1000 {
 			t.Fatalf("%s: %+v", src, got)
 		}
+	}
+}
+
+// The planner places on the fake agents: a profile forcing one of them plans
+// "start" on it, and one that fits only across nodes on several.
+func TestFakeAgentsArePlannedOn(t *testing.T) {
+	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	base := startSchedulerOn(t, plannedProfiles, agentPort, workerPort)
+	nodes, err := readNodes("nodes.sample.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := assignAddrs(nodes, "127.0.0.2"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
+		Heartbeat: 100 * time.Millisecond}, nodes, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(f.Close)
+	eventually(t, "six active, placeable agents", func() bool {
+		n := 0
+		for _, x := range getMap(t, base+"/api/status")["agents"].([]any) {
+			if a := x.(map[string]any); a["state"] == "active" && a["placeable"] == true {
+				n++
+			}
+		}
+		return n == 6
+	})
+	plan := postPlan(t, base, "forced")
+	if pl, _ := plan["placement"].([]any); plan["action"] != "start" || len(pl) != 1 || pl[0].(map[string]any)["id"] != "02:00:00:00:00:02" {
+		t.Fatalf("plan for the forced profile: %v", plan)
+	}
+	// 20000 MiB fits only across nodes: the automatic profile places on them too.
+	if plan := postPlan(t, base, "auto"); plan["action"] != "start" {
+		t.Fatalf("plan for the automatic profile: %v", plan)
 	}
 }
 

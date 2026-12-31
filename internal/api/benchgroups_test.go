@@ -136,7 +136,10 @@ func TestGroupsOfRecipesOverREST(t *testing.T) {
 // Transcripts over REST: the list, the stored file and the readable chat.
 func TestTranscriptsOverREST(t *testing.T) {
 	e := benchCfgEnv(t)
-	if st, b, _ := e.do("POST", "/api/bench/benchmarks", `{"id":"ask","inputs":{"ctx":4096,"model":"m1.gguf"},"phases":[{"type":"load"},{"type":"requests","requests":[{"name":"hi","prompt":"Say hi.","max_tokens":8}]},{"type":"unload"}]}`); st != 201 {
+	if st, m := e.cdo("POST", "/api/config/profiles", newProfile, nil); st != 200 && st != 201 {
+		t.Fatalf("profile: %d %v", st, m)
+	}
+	if st, b, _ := e.do("POST", "/api/bench/benchmarks", `{"id":"ask","profile":"p1","phases":[{"type":"load"},{"type":"requests","requests":[{"name":"hi","prompt":"Say hi.","max_tokens":8}]},{"type":"unload"}]}`); st != 201 {
 		t.Fatalf("%d %s", st, b)
 	}
 	st, b, _ := e.do("POST", "/api/bench/benchmarks/ask/run", `{"only_when_idle":false}`)

@@ -30,16 +30,15 @@ func roleScript(w1Args, w1Kw string, readyS int) string {
 `, toyProgram(), w1Args, w1Kw, readyS)
 }
 
-// holderProfile is a llama profile that is never loaded: its model line
-// makes the cluster write w.gguf into the catalog.
-const holderProfile = "  holder:\n    model: w.gguf\n    ctx: 2048\n"
+// withFile makes the cluster write w.gguf into the models folder.
+const withFile = "  # file: w.gguf\n"
 
 // A worker node whose model source is push takes a role with files = []
 // and refuses one that gets the plan's files (the default).
 func TestScriptRoleFiles_PushNodeTakesARoleWithoutFiles(t *testing.T) {
 	push := node("02:00:00:00:00:02", "ps5-b", 14000)
 	push["model_source"] = "push"
-	c := startSplitClusterOf(t, holderProfile+
+	c := startSplitClusterOf(t, withFile+
 		"  no-files:\n    kind: script\n"+roleScript("", ", files = []", 30)+
 		"  default-files:\n    kind: script\n"+roleScript("", "", 30), nil,
 		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000), push, node("02:00:00:00:00:03", "ps5-c", 14000)})
@@ -67,7 +66,7 @@ func TestScriptRoleFiles_PushNodeTakesARoleWithoutFiles(t *testing.T) {
 // waited for; without its own timeout the same helper fails the load.
 func TestScriptRoleTimeout_SlowHelperWithItsOwnTimeout(t *testing.T) {
 	slow := `, "--start-delay", "3s"`
-	c := startSplitCluster(t, holderProfile+
+	c := startSplitCluster(t, withFile+
 		"  own-timeout:\n    kind: script\n"+roleScript(slow, ", ready_timeout_s = 30", 1)+
 		"  plan-timeout:\n    kind: script\n"+roleScript(slow, "", 1), nil)
 

@@ -40,9 +40,12 @@ func (te *trashEnv) inTrash(id, file string) bool { return te.has(filepath.Join(
 // undone; the removal erases only .trash/<id>/<file> (a new file of the
 // same name in the folder stays), keeps a tombstone listed apart from the
 // trash, and is audited (section models, action remove) and in the history.
-func TestModelRemove_ForGood(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
+func TestModelRemove_ForGood(t *testing.T) { checkModelRemove_ForGood(t, trashFiles) }
+
+func TestModelRemove_ForGood_ModelProfiles(t *testing.T) { checkModelRemove_ForGood(t, trashProfiles) }
+
+func checkModelRemove_ForGood(t *testing.T, start func(*testing.T) *trashEnv) {
+	te := start(t)
 	id := te.trashed("a.gguf")
 	te.file("a.gguf", "a new file of the same name")
 	rev := te.svc.Revision()
@@ -61,7 +64,7 @@ func TestModelRemove_ForGood(t *testing.T) {
 	}
 	// dry run: the figures, nothing changes
 	st, m := te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"x","dry_run":true}`, trashUI)
-	if st != 200 || m["dry_run"] != true || m["size_bytes"] != float64(6) || len(m["profiles"].([]any)) != 2 || m["cannot_undo"] != true ||
+	if st != 200 || m["dry_run"] != true || m["size_bytes"] != float64(6) || listLen(m["profiles"]) != te.n(2) || m["cannot_undo"] != true ||
 		m["days_early"] != float64(30) || m["read_only"] != false || !strings.Contains(m["message"].(string), "cannot be undone") {
 		t.Fatalf("dry run: %d %v", st, m)
 	}
@@ -70,7 +73,7 @@ func TestModelRemove_ForGood(t *testing.T) {
 	}
 	// remove
 	st, m = te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"free the space"}`, trashUI)
-	if st != 200 || m["freed_bytes"] != float64(6) || len(m["profiles_removed"].([]any)) != 2 || m["reason"] != "owner" {
+	if st != 200 || m["freed_bytes"] != float64(6) || listLen(m["profiles_removed"]) != te.n(2) || m["reason"] != "owner" {
 		t.Fatalf("remove: %d %v", st, m)
 	}
 	if te.inTrash(id, "a.gguf") || te.has(filepath.Join(".trash", id)) {
@@ -96,7 +99,7 @@ func TestModelRemove_ForGood(t *testing.T) {
 	}
 	tb := rm[0].(map[string]any)
 	if tb["id"] != id || tb["file"] != "a.gguf" || tb["state"] != "removed" || tb["reason"] != "owner" || tb["removed_by"] != "alex" || tb["comment"] != "free the space" ||
-		tb["deleted_by"] != "alex" || len(tb["profile_ids"].([]any)) != 2 || tb["removed_at"] == nil || tb["profiles"] != nil {
+		tb["deleted_by"] != "alex" || listLen(tb["profile_ids"]) != te.n(2) || tb["removed_at"] == nil || tb["profiles"] != nil {
 		t.Fatalf("tombstone: %v", tb)
 	}
 	if c := catalogKeys(t, te.env); c["__disk"]["trash_count"] != float64(0) || c["__disk"]["trash_bytes"] != float64(0) {
@@ -125,10 +128,13 @@ func TestModelRemove_ForGood(t *testing.T) {
 // What is not removed, with nothing changed: a record that needs a look
 // (its own answer), one under way, a file missing from its trash folder, a
 // file of another size than the one deleted, a file that is a directory.
-func TestModelRemove_Refused(t *testing.T) {
+func TestModelRemove_Refused(t *testing.T) { checkModelRemove_Refused(t, trashFiles) }
+
+func TestModelRemove_Refused_ModelProfiles(t *testing.T) { checkModelRemove_Refused(t, trashProfiles) }
+
+func checkModelRemove_Refused(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
-	te := newTrashEnv(t)
-	te.setup()
+	te := start(t)
 	te.file("c.gguf", "GGUF-c")
 	idA, idB, idC := te.trashed("a.gguf"), te.trashed("b.gguf"), te.trashed("c.gguf")
 	remove := func(id string) (int, map[string]any) {
@@ -184,10 +190,15 @@ func TestModelRemove_Refused(t *testing.T) {
 // A read-only models folder: the removal answers 409 read_only before
 // anything is written (no tombstone, the record stays trashed, the file
 // stays); the dry run says read_only.
-func TestModelRemove_ReadOnly(t *testing.T) {
+func TestModelRemove_ReadOnly(t *testing.T) { checkModelRemove_ReadOnly(t, trashFiles) }
+
+func TestModelRemove_ReadOnly_ModelProfiles(t *testing.T) {
+	checkModelRemove_ReadOnly(t, trashProfiles)
+}
+
+func checkModelRemove_ReadOnly(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
-	te := newTrashEnv(t)
-	te.setup()
+	te := start(t)
 	id := te.trashed("a.gguf")
 	te.ro = true
 	st, m := te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"x","dry_run":true}`, trashUI)
@@ -211,11 +222,16 @@ func TestModelRemove_ReadOnly(t *testing.T) {
 
 // A kill at each step of a removal; the next start settles it from whether
 // the file is still there, and never erases a file itself.
-func TestModelRemove_KillAndRepair(t *testing.T) {
+func TestModelRemove_KillAndRepair(t *testing.T) { checkModelRemove_KillAndRepair(t, trashFiles) }
+
+func TestModelRemove_KillAndRepair_ModelProfiles(t *testing.T) {
+	checkModelRemove_KillAndRepair(t, trashProfiles)
+}
+
+func checkModelRemove_KillAndRepair(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
 	t.Run("killed before the record is written", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		te.stop = "remove:before-record"
 		te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"x"}`, trashUI)
@@ -232,8 +248,7 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 		}
 	})
 	t.Run("killed after the record, before the unlink", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		te.stop = "remove:after-record"
 		te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"x"}`, trashUI)
@@ -260,8 +275,7 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 		}
 	})
 	t.Run("killed after the unlink, before the record is completed", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		te.stop = "remove:after-unlink"
 		te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"free it"}`, trashUI)
@@ -291,8 +305,7 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 		}
 	})
 	t.Run("killed after the record is completed", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		te.stop = "remove:after-finish"
 		te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"x"}`, trashUI)
@@ -333,8 +346,7 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 		}
 	})
 	t.Run("the clearing killed after the unlink", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		te.setting(`{"model_trash_purge":true}`)
 		te.advance(31 * 24 * time.Hour)
@@ -364,8 +376,7 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 	// start completes it (a tombstone with reason repair, the event, an audit
 	// entry signed potluck), once: it never stays removing.
 	t.Run("record removing, no tombstone, file gone (hand-made)", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		if err := te.cs.TrashSetState(id, cfgstore.TrashRemoving, 0, nil, "", 1); err != nil {
 			t.Fatal(err)
@@ -398,8 +409,7 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 		}
 	})
 	t.Run("killed after the record, the file now somewhere else", func(t *testing.T) {
-		te := newTrashEnv(t)
-		te.setup()
+		te := start(t)
 		id := te.trashed("a.gguf")
 		te.stop = "remove:after-record"
 		te.cdo("POST", "/api/models/trash/"+id+"/remove", `{"comment":"x"}`, trashUI)
@@ -421,10 +431,13 @@ func TestModelRemove_KillAndRepair(t *testing.T) {
 // sooner); at most trashClearPerPass a pass, the soonest first; each with a
 // history event and an audit entry signed potluck; nothing on a read-only
 // folder, and that is logged once, not each pass.
-func TestTrashClearing(t *testing.T) {
+func TestTrashClearing(t *testing.T) { checkTrashClearing(t, trashFiles) }
+
+func TestTrashClearing_ModelProfiles(t *testing.T) { checkTrashClearing(t, trashProfiles) }
+
+func checkTrashClearing(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
-	te := newTrashEnv(t)
-	te.setup()
+	te := start(t)
 	day := 24 * time.Hour
 	idA := te.trashed("a.gguf") // given t0+30
 	te.setting(`{"model_trash_days":7}`)
@@ -524,9 +537,16 @@ func TestTrashClearing(t *testing.T) {
 // the start's repair, then hourly. With nothing due there is nothing to
 // wait for and no line, purge on or not.
 func TestTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t *testing.T) {
+	checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t, trashFiles)
+}
+
+func TestTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue_ModelProfiles(t *testing.T) {
+	checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t, trashProfiles)
+}
+
+func checkTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
-	te := newTrashEnv(t)
-	te.setup()
+	te := start(t)
 	te.trashed("a.gguf")
 	te.setting(`{"model_trash_purge":true}`)
 	te.ro = true
@@ -546,9 +566,16 @@ func TestTrashClearing_ReadOnlyLineOnlyWhenSomethingIsDue(t *testing.T) {
 // delete and its deletion plus model_trash_days now), the list says
 // purge_on false, and nothing is cleared, even when the date has passed.
 func TestTrashList_ClearingDateShownWhilePurgeOff(t *testing.T) {
+	checkTrashList_ClearingDateShownWhilePurgeOff(t, trashFiles)
+}
+
+func TestTrashList_ClearingDateShownWhilePurgeOff_ModelProfiles(t *testing.T) {
+	checkTrashList_ClearingDateShownWhilePurgeOff(t, trashProfiles)
+}
+
+func checkTrashList_ClearingDateShownWhilePurgeOff(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
-	te := newTrashEnv(t)
-	te.setup()
+	te := start(t)
 	id := te.trashed("a.gguf")
 	rec, _ := te.cs.TrashGet(ctx, id)
 	want := rec.DeletedAt + 30*dayMS
@@ -572,9 +599,16 @@ func TestTrashList_ClearingDateShownWhilePurgeOff(t *testing.T) {
 // the owner's removal, the clearing, and the start's own completion of a
 // removal a kill cut after the unlink.
 func TestModelRemove_EveryPathMarksAudited(t *testing.T) {
+	checkModelRemove_EveryPathMarksAudited(t, trashFiles)
+}
+
+func TestModelRemove_EveryPathMarksAudited_ModelProfiles(t *testing.T) {
+	checkModelRemove_EveryPathMarksAudited(t, trashProfiles)
+}
+
+func checkModelRemove_EveryPathMarksAudited(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
-	te := newTrashEnv(t)
-	te.setup()
+	te := start(t)
 	a := te.trashed("a.gguf")
 	b := te.trashed("b.gguf")
 	te.file("c.gguf", "GGUF-c")
@@ -621,14 +655,21 @@ func TestModelRemove_EveryPathMarksAudited(t *testing.T) {
 // writes only what is missing, then sets the mark. Both places the entry is
 // written are killed: the owner removal, and the start writing it.
 func TestModelRemove_KillBetweenAuditAndMark(t *testing.T) {
+	checkModelRemove_KillBetweenAuditAndMark(t, trashFiles)
+}
+
+func TestModelRemove_KillBetweenAuditAndMark_ModelProfiles(t *testing.T) {
+	checkModelRemove_KillBetweenAuditAndMark(t, trashProfiles)
+}
+
+func checkModelRemove_KillBetweenAuditAndMark(t *testing.T, start func(*testing.T) *trashEnv) {
 	ctx := context.Background()
 	for _, tc := range []struct{ name, stop string }{
 		{"the owner removal", "remove:after-audit"},
 		{"the start writing it", "audit-at-start:after-audit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			te := newTrashEnv(t)
-			te.setup()
+			te := start(t)
 			id := te.trashed("a.gguf")
 			if tc.stop == "remove:after-audit" {
 				te.stop = tc.stop

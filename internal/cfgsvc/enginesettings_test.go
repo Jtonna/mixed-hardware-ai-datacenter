@@ -27,7 +27,7 @@ func withEngineSettings(t *testing.T, s *Service, es map[string]map[string]any) 
 func TestEngineSettingsImportRevisionsAndAudit(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	if _, err := e.svc.CreateProfile(ctx, ui("alex"), "a", llama("a.gguf", 1024)); err != nil { // revision 1
+	if _, err := e.svc.CreateProfile(ctx, ui("alex"), "a", cmdSpec(1024)); err != nil { // revision 1
 		t.Fatal(err)
 	}
 	res, err := e.svc.Import(ctx, ui("alex"), withEngineSettings(t, e.svc, map[string]map[string]any{"llama": {"cache_ram_mib": 2048.0, "host_no_mmap": true}}), true)

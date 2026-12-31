@@ -343,14 +343,23 @@ func TestScriptProfileNeverFitsItsNamedNode(t *testing.T) {
 // (fakellama) profile that do not fit one node together evict each other,
 // both ways.
 func TestScriptProfileEvictionWithLlama(t *testing.T) {
-	c := startScriptCluster(t, `  big:
+	checkScriptEviction(t, `  big:
     model: big.gguf
     ctx: 4096
     force_nodes: [ps5-a]
-  toy-chat:
+`, map[string]string{"big.gguf": "context=9000"})
+}
+
+// The same between two script instances.
+func TestScriptProfileEvictionOfAScript(t *testing.T) {
+	checkScriptEviction(t, "  big:\n    kind: script\n"+toyScript("ps5-a", "chat", 9000), nil)
+}
+
+func checkScriptEviction(t *testing.T, big string, fit map[string]string) {
+	c := startScriptCluster(t, big+`  toy-chat:
     kind: script
 `+toyScript("ps5-a", "chat", 9000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, map[string]string{"big.gguf": "context=9000"})
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, fit)
 	if status, body := c.chat("big", false); status != 200 {
 		t.Fatalf("big: %d %s", status, body)
 	}

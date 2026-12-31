@@ -104,7 +104,7 @@ tiers:
 profiles:
 `)
 	for i := 0; i < livePlanProfiles; i++ {
-		fmt.Fprintf(&b, "  p%02d:\n    model: m%02d.gguf\n    ctx: 4096\n    needs_mib: %d\n%s", i, i, 1000+100*i, extra)
+		fmt.Fprintf(&b, "  p%02d:\n    kind: command\n    cmd: engine --port ${PORT}\n    needs_mib: %d\n%s", i, 1000+100*i, extra)
 	}
 	return b.String()
 }
@@ -516,9 +516,10 @@ func TestPageOpenPlanReads(t *testing.T) {
 		models bool // the screen watches the catalog live
 		gets   []string
 	}
-	icons := []string{}
+	icons, files := []string{}, []string{}
 	for i := 0; i < 6; i++ {
-		icons = append(icons, fmt.Sprintf("/api/models/m%02d.gguf/icon", i))
+		files = append(files, fmt.Sprintf("m%02d.gguf", i))
+		icons = append(icons, "/api/models/"+files[i]+"/icon")
 	}
 	pages := []page{
 		{"overview", false, append([]string{"/api/health", "/api/status"}, icons...)},
@@ -528,7 +529,7 @@ func TestPageOpenPlanReads(t *testing.T) {
 	for _, standingLive := range []bool{false, true} {
 		for _, pg := range pages {
 			t.Run(fmt.Sprintf("%s, the other tab watching the catalog %v", pg.name, standingLive), func(t *testing.T) {
-				le := newLiveEnv(t, 50*time.Millisecond)
+				le := newLiveEnvWith(t, 50*time.Millisecond, withModelFiles(files...))
 				st, err := bench.OpenStore(t.TempDir())
 				if err != nil {
 					t.Fatal(err)

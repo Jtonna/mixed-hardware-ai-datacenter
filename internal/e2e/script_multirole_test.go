@@ -78,9 +78,16 @@ func startSplitCluster(t *testing.T, profiles string, fit map[string]string) *sp
 // startSplitClusterOf is startSplitCluster with the three nodes given.
 func startSplitClusterOf(t *testing.T, profiles string, fit map[string]string, nodes []map[string]any) *splitCluster {
 	t.Helper()
+	return startProgramCluster(t, buildToyEngine(t), options{profiles: profiles, fit: fit}, nodes)
+}
+
+// startProgramCluster is startSplitClusterOf with the toy engine's program
+// given, and o's profiles, fit and topLevel.
+func startProgramCluster(t *testing.T, program []byte, o options, nodes []map[string]any) *splitCluster {
+	t.Helper()
 	src := t.TempDir()
 	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b1",
-		Platforms: map[string]map[string][]byte{scriptPlatform: {toyProgram(): buildToyEngine(t)}}}); err != nil {
+		Platforms: map[string]map[string][]byte{scriptPlatform: {toyProgram(): program}}}); err != nil {
 		t.Fatal(err)
 	}
 	store := t.TempDir()
@@ -99,8 +106,9 @@ func startSplitClusterOf(t *testing.T, profiles string, fit map[string]string, n
 		args:     []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store},
-		profiles: profiles,
-		fit:      fit,
+		profiles: o.profiles,
+		fit:      o.fit,
+		topLevel: o.topLevel,
 	})
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
 	nf := filepath.Join(t.TempDir(), "nodes.json")
@@ -134,7 +142,7 @@ func startSplitClusterOf(t *testing.T, profiles string, fit map[string]string, n
 			t.Logf("potluck-fake-agents:\n%s", sc.agentsOut.String())
 		}
 	})
-	c.waitFor("the three fake agents in the pool", 20*time.Second, func() bool { return sc.activeAgents() >= 3 })
+	c.waitFor("the fake agents in the pool", 20*time.Second, func() bool { return sc.activeAgents() >= len(nodes) })
 	return sc
 }
 
@@ -311,13 +319,29 @@ func TestScriptMultiRole_OneRoleNeverFits(t *testing.T) {
 // (fakellama) profile on one of its worker nodes, and the llama profile
 // evicts the whole split instance back.
 func TestScriptMultiRole_EvictionWithLlama(t *testing.T) {
-	c := startSplitCluster(t, `  big:
+	checkSplitEviction(t, `  big:
     model: big.gguf
     ctx: 4096
     force_nodes: [ps5-b]
-  toy-split:
+`, map[string]string{"big.gguf": "context=9000"})
+}
+
+// The same with a one-role script on that worker node.
+func TestScriptMultiRole_EvictionOfAScript(t *testing.T) {
+	checkSplitEviction(t, fmt.Sprintf(`  big:
     kind: script
-`+splitScript(9000, 3000), map[string]string{"big.gguf": "context=9000"})
+    script: |
+      def plan(req, fleet):
+          r = role(fleet.node("ps5-b"), engine("toy"), program = %q, env = {"API_KEY": KEY},
+                   args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = 9000))
+          return plan([r], api = "chat", ready_timeout_s = 30)
+`, toyProgram()), nil)
+}
+
+func checkSplitEviction(t *testing.T, big string, fit map[string]string) {
+	c := startSplitCluster(t, big+`  toy-split:
+    kind: script
+`+splitScript(9000, 3000), fit)
 	if status, body := c.chat("big", false); status != 200 {
 		t.Fatalf("big: %d %s", status, body)
 	}

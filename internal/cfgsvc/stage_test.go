@@ -19,7 +19,7 @@ import (
 func TestProfileMarksAreWritable(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	p := llama("m.gguf", 4096)
+	p := cmdSpec(4096)
 	p.Stage, p.DisplayName = "test", "Mine"
 	if _, err := e.svc.CreateProfile(ctx, ui("x"), "p", p); err != nil {
 		t.Fatal(err)
@@ -28,14 +28,14 @@ func TestProfileMarksAreWritable(t *testing.T) {
 		t.Fatalf("created %+v", q)
 	}
 	// an edit without them keeps them
-	if _, err := e.svc.UpdateProfile(ctx, ui("x"), "p", llama("m.gguf", 8192)); err != nil {
+	if _, err := e.svc.UpdateProfile(ctx, ui("x"), "p", cmdSpec(8192)); err != nil {
 		t.Fatal(err)
 	}
-	if q := e.svc.Config().Profiles["p"]; q.Ctx != 8192 || q.Stage != "test" || q.DisplayName != "Mine" {
+	if q := e.svc.Config().Profiles["p"]; q.NeedsMiB != 8192 || q.Stage != "test" || q.DisplayName != "Mine" {
 		t.Fatalf("after an edit without marks %+v", q)
 	}
 	// an edit with them writes them
-	other := llama("m.gguf", 8192)
+	other := cmdSpec(8192)
 	other.Stage, other.DisplayName = "production", "Gemma fast"
 	if _, err := e.svc.UpdateProfile(ctx, ui("x"), "p", other); err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestProfileMarksAreWritable(t *testing.T) {
 		{"", strings.Repeat("n", 81), "at most 80"},
 		{"", "p", "is the id of profile"},
 	} {
-		bad := llama("m.gguf", 4096)
+		bad := cmdSpec(4096)
 		bad.Stage, bad.DisplayName = c.stage, c.name
 		_, err := e.svc.CreateProfile(ctx, ui("x"), "q", bad)
 		var ve *ValidationError
@@ -66,12 +66,12 @@ func TestProfileMarksAreWritable(t *testing.T) {
 func TestPromoteAndDemote(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	forced := llama("m.gguf", 4096)
-	forced.ForceNodes = []string{"ps5-1"} // test by rule
-	if _, err := e.svc.CreateProfile(ctx, ui("x"), "f", forced); err != nil {
+	generated, yes := cmdSpec(4096), true
+	generated.Generated = &yes // test by rule
+	if _, err := e.svc.CreateProfile(ctx, ui("x"), "f", generated); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CreateProfile(ctx, ui("x"), "plain", llama("m.gguf", 4096)); err != nil { // production by rule
+	if _, err := e.svc.CreateProfile(ctx, ui("x"), "plain", cmdSpec(4096)); err != nil { // production by rule
 		t.Fatal(err)
 	}
 	rev := e.svc.Revision()
@@ -80,7 +80,7 @@ func TestPromoteAndDemote(t *testing.T) {
 	if err != nil || !res.Changed || res.Revision != rev+1 || len(res.AuditEntryIDs) != 1 {
 		t.Fatalf("promote: %+v %v", res, err)
 	}
-	if q := e.svc.Config().Profiles["f"]; q.Stage != "production" || len(q.ForceNodes) != 1 {
+	if q := e.svc.Config().Profiles["f"]; q.Stage != "production" || q.Generated == nil || !*q.Generated {
 		t.Fatalf("promoted %+v", q)
 	}
 	es, _, err := e.cs.Query(ctx, cfgstore.Filter{Section: "profiles", Target: "f", Ascending: true})
@@ -127,7 +127,7 @@ var v83Fields = map[string]bool{"kind": true, "model": true, "ctx": true, "paral
 func TestWayBack_MarksAreFieldsV83Reads(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	named := llama("m.gguf", 4096)
+	named := cmdSpec(4096)
 	named.DisplayName = "Model M"
 	if _, err := e.svc.CreateProfile(ctx, ui("x"), "m", named); err != nil {
 		t.Fatal(err)
@@ -135,8 +135,7 @@ func TestWayBack_MarksAreFieldsV83Reads(t *testing.T) {
 	if _, err := e.svc.SetStage(ctx, ui("x"), "m", "test"); err != nil {
 		t.Fatal(err)
 	}
-	c := 32768
-	if _, _, _, err := e.svc.CreateMissing(ctx, ui("x"), []NewProfile{{ID: "m:32k", Spec: &config.ProfileSpec{Model: "m.gguf", Ctx: &c, Stage: "production", Description: "standard set"}}}); err != nil {
+	if _, _, _, err := e.svc.CreateMissing(ctx, ui("x"), []NewProfile{{ID: "m:32k", Spec: &config.ProfileSpec{Kind: "command", Cmd: "engine --port ${PORT}", NeedsMiB: 100, Stage: "production", Description: "standard set"}}}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := e.cs.Get(ctx, e.svc.Revision())

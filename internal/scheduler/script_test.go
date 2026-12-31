@@ -561,6 +561,15 @@ func TestScript_PlanNeedOnDiscreteAndShared(t *testing.T) {
 	if r := h.c.scriptDryPlan(h.cfg.Profiles["s"], mustPlan(t, h, "s"), nil, 0); r.NeedMiB != 1500 {
 		t.Fatalf("shared: need %d", r.NeedMiB)
 	}
+	// loaded, each keeps that figure beside the plan's answer
+	for name, want := range map[string]int{"g": 3000, "s": 1500} {
+		w := h.request(name)
+		h.healthy(name)
+		h.granted(w)
+		if r := h.c.scriptDryPlan(h.cfg.Profiles[name], nil, nil, 0); r.Action != PlanServe || r.LoadedNeedMiB != want || r.NeedMiB != 0 {
+			t.Fatalf("%s loaded: %s, need %d and %d", name, r.Action, r.LoadedNeedMiB, r.NeedMiB)
+		}
+	}
 }
 
 // A node whose system memory is used by something that is not ours: the

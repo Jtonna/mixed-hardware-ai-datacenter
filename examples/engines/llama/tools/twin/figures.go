@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -88,8 +89,9 @@ type FiguresCheck struct {
 }
 
 // changedSettings fills Settings for the profile body p. otherLibrary says why
-// the build fc.Launch does not have this tool's library ("": it has).
-func (fc *FiguresCheck) changedSettings(p, engine map[string]any, otherLibrary func(build string) string) {
+// the build fc.Launch does not have this tool's library ("": it has), or fails
+// when that could not be read.
+func (fc *FiguresCheck) changedSettings(p, engine map[string]any, otherLibrary func(build string) (string, error)) {
 	if kindOf(p) != "script" || str(obj(p["options"])["figures_for"]) != "" || len(engine) == 0 {
 		return
 	}
@@ -97,7 +99,11 @@ func (fc *FiguresCheck) changedSettings(p, engine map[string]any, otherLibrary f
 	d, err := cltable.Changed(src, engine)
 	next := ""
 	if len(d) > 0 {
-		next = fc.next(figures.RecordsInputs(src), otherLibrary(fc.Launch))
+		if other, err := otherLibrary(fc.Launch); err != nil {
+			next = fmt.Sprintf("could not check which library this build (%s) carries: run this again (%v)", fc.Launch, err)
+		} else {
+			next = fc.next(figures.RecordsInputs(src), launchBuild(p) != "", other)
+		}
 	}
 	switch {
 	case err != nil:
@@ -113,21 +119,27 @@ func (fc *FiguresCheck) changedSettings(p, engine map[string]any, otherLibrary f
 }
 
 // next is what to do so that the profile's figures record their inputs.
-// records: its script knows figures_for; other: why the build it loads does
-// not have this tool's library, which the committed scripts and twin figures
-// need ("": it has).
-func (fc *FiguresCheck) next(records bool, other string) string {
+// records: its script knows figures_for; pinned: it names its build, without
+// which twin figures needs --build and the committed scripts refuse; other: why
+// the build it loads does not have this tool's library, which both need ("":
+// it has).
+func (fc *FiguresCheck) next(records, pinned bool, other string) string {
 	run := "run twin figures " + fc.Profile
 	switch {
-	case records && other == "":
+	case records && other == "" && pinned:
 		return run + " --apply"
+	case records && other == "":
+		return run + " --build " + fc.Launch + " --apply (it pins no build; this writes the pin too)"
 	case records:
 		return run + " --build <a build with this tool's library> --apply (" + other + ")"
 	}
 	out := "its script is from before figures_for, and twin figures alone neither protects its loads nor ends this warning. " +
 		"First check that every value of its CL table is in engine_settings.llama (the committed script's table holds Potluck's defaults). "
-	if other == "" {
+	if other == "" && pinned {
 		return out + "Then replace the script with the committed one, then " + run + " --apply"
+	}
+	if other == "" {
+		other = "it pins no build, and the committed script refuses that (" + fc.Launch + ", which it loads now, has the library)"
 	}
 	return out + "Then, in ONE save, put in the committed script AND pin a build with this tool's library, then " + run + " --apply. " +
 		"The script alone is not enough, every load could fail: " + other
@@ -175,16 +187,20 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		}
 		sort.Strings(names)
 	}
-	asked := map[string]string{} // build -> otherLibrary's answer
-	otherLibrary := func(build string) string {
-		why, ok := asked[build]
-		if !ok {
-			if err := sameLibrary(ctx, c, build); err != nil {
-				why = fmt.Sprintf("the build it loads now, %s, is not known to have it: %v", build, err)
-			}
-			asked[build] = why
+	asked := map[string]error{} // build -> sameLibrary's answer
+	otherLibrary := func(build string) (string, error) {
+		if build == "" {
+			return "it pins no build and none is active", nil
 		}
-		return why
+		err, ok := asked[build]
+		if !ok {
+			err = sameLibrary(ctx, c, build)
+			asked[build] = err
+		}
+		if r := (refusal{}); errors.As(err, &r) {
+			return fmt.Sprintf("the build it loads now, %s, does not have it: %v", build, err), nil
+		}
+		return "", err
 	}
 	out := &FiguresOut{Profiles: []FiguresCheck{}, OK: true}
 	for _, n := range names {

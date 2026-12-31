@@ -119,6 +119,9 @@ jq '.engine_settings.llama' cfg.json                               # must have e
    `build` option. Use Check in the script editor before saving.
 4. `twin figures P --apply`.
 
+A profile that pins no build needs `twin figures P --build <build> --apply`,
+which writes the pin too.
+
 **Why the pin too.** The committed scripts load `figures_for` from the library
 of the build P pins, and an older library does not have it. With only the
 script replaced, every load of P fails, and `twin figures P --apply` refuses

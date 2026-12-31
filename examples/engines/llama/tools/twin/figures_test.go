@@ -75,10 +75,29 @@ func TestPlanFiguresListsChangedSettings(t *testing.T) {
 	// and the build it pins has an older library, without figures_for
 	f.libs["b1"] = strings.ReplaceAll(lib.Llama, "figures_for", "figures_of")
 	check("an old script on an older library", true, "in ONE save, put in the committed script AND pin a build with this tool's library, then run twin figures alpha --apply",
-		"the build it loads now, b1, is not known to have it: llama build b1 carries lib/llama.star sha256")
+		"the build it loads now, b1, does not have it: llama build b1 carries lib/llama.star sha256")
 	p["script"] = script
 	check("a script of now on an older library", true, "run twin figures alpha --build <a build with this tool's library> --apply (the build it loads now, b1,")
 	delete(f.libs, "b1")
+	// without a pin, twin figures needs --build
+	pin := p["engines"]
+	delete(p, "engines")
+	check("no pin", true, "run twin figures alpha --build b1 --apply")
+	p["script"] = strings.ReplaceAll(script, `"figures_for"`, `"figures_of"`)
+	check("no pin, an old script", true, "in ONE save, put in the committed script AND pin a build", "it pins no build, and the committed script refuses that")
+	p["engines"], p["script"] = pin, script
+	// the library could not be read: no advice about the pin
+	f.fault = func(call string) string {
+		if call == "GET /api/engines/llama/b1" {
+			return "500"
+		}
+		return ""
+	}
+	check("the build cannot be read", true, "could not check which library this build (b1) carries: run this again")
+	if _, _, errs := tool(t, "plan", "--figures", "--api", url); strings.Contains(errs, "--build") || strings.Contains(errs, "pin a build") {
+		t.Errorf("advice about the pin on a build that could not be read:\n%s", errs)
+	}
+	f.fault = nil
 	if _, _, errs := tool(t, "plan", "--figures", "--api", url); strings.Contains(errs, "replace the script") {
 		t.Errorf("a script that knows figures_for is to be replaced:\n%s", errs)
 	}

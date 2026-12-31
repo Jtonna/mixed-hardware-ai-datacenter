@@ -210,3 +210,79 @@ func TestStepReasonText(t *testing.T) {
 		t.Errorf("%q", w)
 	}
 }
+
+// A refusal that sends the load back when every client has left: nothing goes
+// back to the queue, so the load ends as failed.
+func TestSteps_ReturnWithNoRequestLeft(t *testing.T) {
+	h := agentsPair(t)
+	w := h.request("m")
+	h.step(evCancel{w: w})
+	h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonModelSourceUnreachable, Message: "share probe failed"})
+	h.wantSteps("m", StepQueued, StepPlanned, StepPlaced, StepFailed)
+	h.mustStep("m", StepFailed, "outcome", StepFail, "node_id", "b",
+		"reason", "a helper launch was refused: model_source_unreachable: share probe failed")
+	h.noInst("m")
+}
+
+// A command profile has no script and no launch on a node: no planned and no
+// launch step.
+func TestSteps_CommandProfile(t *testing.T) {
+	h := newHarness(t).nodes(hostNode(7000))
+	h.command("c", 3000)
+	h.release(h.ready("c"))
+	if err := h.c.unload("c", false); err != nil {
+		t.Fatal(err)
+	}
+	h.step(evTick{})
+	h.wantSteps("c", StepQueued, StepPlaced, StepServerStarted, StepReady, StepStopping, StepUnloaded)
+	h.mustHaveAttrs(h.mustStep("c", StepUnloaded, "outcome", StepOK, "why", "api"), "exit")
+
+	h.command("d", 3000)
+	h.settleAll()
+	h.request("d")
+	h.exit("d", 3)
+	h.wantSteps("d", StepQueued, StepPlaced, StepServerStarted, StepFailed, StepUnloaded)
+	h.mustStep("d", StepFailed, "phase", "loading", "exit_reason", "exit code 3")
+	h.mustStep("d", StepUnloaded, "exit", "exit code 3")
+}
+
+// An agent's messages can quote a path of its machine or of a launch's
+// argument, and the child log has one: no step holds them.
+func TestSteps_NoPaths(t *testing.T) {
+	const path = "/home/planted-user/x.bin"
+	h := agentsPair(t)
+	h.request("m")
+	h.launched(WorkerResult{Node: "b", Reason: agentproto.ReasonFileOutsideSources, Message: `model path "` + path + `" is absolute`})
+	h.mustStep("m", StepFailed, "reason", "worker launch on b: file_outside_sources")
+
+	h = agentsPair(t)
+	h.request("m")
+	h.launched(readyIDs())
+	h.step(evWorkerReport{r: WorkerReport{IID: h.inst("m").iid, Node: "b", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitFileLoadRequired, Message: "cannot read " + path}}})
+	h.step(evTick{})
+	h.mustStep("m", StepFailed, "exit_reason", agentproto.ExitFileLoadRequired, "reason", "worker on b exited: file_load_required")
+	noPath(t, h)
+
+	h, _ = scriptHarness(t)
+	h.scripted("s", scriptOn("a", "chat", 4000, 500, "on_demand"))
+	h.startFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonInvalidRequest, Message: "state dir: mkdir " + path, Text: "refused: " + path}
+	h.request("s")
+	h.mustStep("s", StepFailed, "reason", "the launch was refused: invalid_request")
+	h.scripted("s2", scriptOn("a", "chat", 4000, 500, "on_demand"))
+	h.request("s2")
+	in := h.inst("s2")
+	h.children[in.iid].logFile = path
+	h.exitChild(in.iid, instance.ExitStatus{Code: 1, Reason: "start_failed: exec " + path})
+	h.step(evTick{})
+	h.mustStep("s2", StepFailed, "exit_reason", "start_failed", "reason", "the server exited: exit code 1, start_failed")
+	noPath(t, h)
+}
+
+func noPath(t *testing.T, h *harness) {
+	t.Helper()
+	for _, r := range h.logs.find(LoadStepMsg) {
+		if s := fmt.Sprint(r.Attrs); strings.Contains(s, "planted") || strings.Contains(s, "/logs/") {
+			t.Errorf("a step holds a path: %s", s)
+		}
+	}
+}

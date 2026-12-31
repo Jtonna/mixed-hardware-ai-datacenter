@@ -130,7 +130,7 @@ func TestLog_LoadFailureBackoffStartAndEnd(t *testing.T) {
 	if lf.Level != slog.LevelError {
 		t.Errorf("level %v, want ERROR", lf.Level)
 	}
-	if !strings.Contains(lf.Attrs["exit_reason"].(string), "exit code 1") || !strings.Contains(lf.Attrs["reason"].(string), "child exited during load") {
+	if !strings.Contains(lf.Attrs["exit_reason"].(string), "exit code 1") || !strings.Contains(lf.Attrs["reason"].(string), "the server exited: exit code 1") {
 		t.Errorf("attrs %v", lf.Attrs)
 	}
 	for _, r := range h.logs.all() {

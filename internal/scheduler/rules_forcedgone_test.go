@@ -155,7 +155,7 @@ func TestChildLog_PathInStatusAndStartLog(t *testing.T) {
 	if got != want {
 		t.Fatalf("status log_file = %q, want %q", got, want)
 	}
-	if len(h.logs.find(LoadStepMsg, "step", StepServerStarted, "profile", "m-a:48k", "log_file", want)) == 0 {
-		t.Fatalf("the child started line does not carry log_file %q", want)
+	if len(h.logs.find(LoadStepMsg, "step", StepServerStarted, "profile", "m-a:48k", "log_file", want[len("/logs/"):])) == 0 {
+		t.Fatalf("the child started line does not carry the name of log_file %q", want)
 	}
 }

@@ -100,6 +100,11 @@ func TestLoadSteps(t *testing.T) {
 	chat("toy-a", 200)
 	served := []string{"queued", "planned", "placed", "launch", "launch", "helpers_ready", "launch", "server_started", "ready"}
 	keyA := check("toy-a", served...)
+	_, given := c.get("/upstream/toy-a/keys") // the serving role's own key and both helpers'
+	launchKeys := strings.Split(given, ",")
+	if len(launchKeys) != 3 || len(launchKeys[0]) < 16 || len(launchKeys[1]) < 16 || len(launchKeys[2]) < 16 {
+		t.Fatalf("launch keys %q", given)
+	}
 	launches := strings.Join(c.stepLines("toy-a", "launch"), "\n")
 	for _, w := range []string{"node_id=02:00:00:00:00:02 role=w1 engine=toy build=b1", "node_id=02:00:00:00:00:03 role=w2 ", "node_id=02:00:00:00:00:01 role=host "} {
 		if !strings.Contains(launches, w) {
@@ -135,11 +140,11 @@ func TestLoadSteps(t *testing.T) {
 		return strings.Contains(s, `"_msg":"load step step=ready instance_key=`+keyA) && strings.Contains(s, `"_msg":"load step step=failed `)
 	})
 	store := sink.got.String()
-	if want := "instance_key%3D" + keyA; !strings.Contains(store, want) {
-		t.Errorf("no batch has the field %s", want)
+	if want := `"instance_key":"` + keyA + `","profile":"toy-a"`; !strings.Contains(store, want) {
+		t.Errorf("no line has the fields %s", want)
 	}
 	text := c.stderr.String() + store
-	for _, no := range []string{prompt, arg, access, "PEER_KEYS", "API_KEY", "127.0.0.2:", "127.0.0.3:", "127.0.0.4:"} {
+	for _, no := range append([]string{prompt, arg, access, "PEER_KEYS", "API_KEY", "127.0.0.2:", "127.0.0.3:", "127.0.0.4:"}, launchKeys...) {
 		for _, line := range strings.Split(text, "\n") {
 			if strings.Contains(line, no) {
 				t.Errorf("a line holds %q: %s", no, line)
@@ -148,8 +153,8 @@ func TestLoadSteps(t *testing.T) {
 	}
 	for _, p := range []string{"toy-a", "toy-b", "toy-bad"} {
 		for _, l := range c.stepLines(p, "") {
-			for _, name := range []string{"ps5-a", "ps5-b", "ps5-c"} {
-				if strings.Contains(l, name) {
+			for _, n := range splitNodes() {
+				if strings.Contains(l, n["name"].(string)) {
 					t.Errorf("a step names a node by its name: %s", l)
 				}
 			}

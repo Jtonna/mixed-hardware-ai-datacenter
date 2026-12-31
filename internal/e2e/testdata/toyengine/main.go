@@ -34,6 +34,8 @@ func main() {
 	key := os.Getenv("API_KEY")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"status":"ok"}`)) })
+	// the keys this program was given, for tests that look for them in a log
+	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(key + "," + os.Getenv("PEER_KEYS"))) })
 	mux.HandleFunc("POST /exit", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("bye\n"))
 		go func() { time.Sleep(50 * time.Millisecond); os.Exit(3) }()

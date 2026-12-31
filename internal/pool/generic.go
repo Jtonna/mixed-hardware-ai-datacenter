@@ -97,7 +97,8 @@ func (p *Pool) StartGeneric(ctx context.Context, spec scheduler.GenericLaunchSpe
 		return nil, &scheduler.LaunchRefused{Node: l.node, Reason: ref.Reason, Message: ref.Message,
 			Text: fmt.Sprintf("the agent of %s refused the launch of %s/%s: %s: %s", l.name, g.Engine, g.Build, ref.Reason, ref.Message)}
 	case err != nil:
-		step(l.id, scheduler.StepFail, ReasonAgentUnreachable)
+		outcome, why := noAnswer(ctx)
+		step(l.id, outcome, why)
 		p.forget(l, false)
 		var ue *url.Error
 		if errors.As(err, &ue) && ctx.Err() == nil {

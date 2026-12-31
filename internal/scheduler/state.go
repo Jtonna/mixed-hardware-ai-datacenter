@@ -194,7 +194,8 @@ type inst struct {
 	sentAt    time.Time // when the serving launch was sent
 	stopAt    time.Time // when it began to stop
 	victimKey string    // the key of the entry it was last evicted for
-	exit      string    // how the child ended, for the log
+	exit      string    // how the child ended, for the event history
+	exitWord  string    // the same as its reason word (exitWord), for the log
 }
 
 func (in *inst) nodeIDs() []core.NodeID {

@@ -111,6 +111,15 @@ func (p *Pool) launchStep(profile, key string, ll launchLine, outcome string, to
 		append(fields, "node_id", string(ll.node), "role", ll.role, "engine", ll.engine, "build", ll.build)...)
 }
 
+// noAnswer is the launch step's outcome and reason for a launch no agent
+// answered: a call the scheduler's own end cut off says nothing of the node.
+func noAnswer(ctx context.Context) (outcome, reason string) {
+	if ctx.Err() != nil {
+		return scheduler.StepCancelled, string(scheduler.ReasonShuttingDown)
+	}
+	return scheduler.StepFail, ReasonAgentUnreachable
+}
+
 // workerLine is the launchLine of target w's launch id.
 func workerLine(id string, w scheduler.WorkerTarget) launchLine {
 	ll := launchLine{id: id, node: w.Node, role: w.Role}
@@ -318,7 +327,7 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 			case ref != nil:
 				outcome, reason = scheduler.StepRefused, ref.Reason
 			case err != nil:
-				outcome, reason = scheduler.StepFail, ReasonAgentUnreachable
+				outcome, reason = noAnswer(ctx)
 			}
 			p.launchStep(spec.Profile, spec.InstanceKey, workerLine(l.id, spec.Workers[i]), outcome, time.Since(at), reason)
 			if err == nil && ref == nil {

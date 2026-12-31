@@ -420,6 +420,9 @@ func (s *Scheduler) startChild(ctx context.Context, ef effStart, st *startState)
 			ls := LoadStep{Step: StepLaunch, Key: g.InstanceKey, Profile: g.Profile, Outcome: StepOK, Took: s.opts.Clock.Now().Sub(sent)}
 			if err != nil {
 				ls.Outcome, ls.Reason = StepFail, startError(err)
+				if ctx.Err() != nil {
+					ls.Outcome, ls.Reason = StepCancelled, string(ReasonShuttingDown)
+				}
 			}
 			LogLoadStep(s.opts.Logger, ls, "node_id", string(g.Node), "role", g.Role, "engine", g.Spec.Engine, "build", g.Spec.Build)
 		}

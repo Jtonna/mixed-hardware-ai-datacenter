@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
@@ -96,6 +97,9 @@ func cutText(s string, n int) string {
 // stepReason is s for a step line: in's launch keys masked (in may be nil),
 // and each node name replaced by the node's id.
 func (c *schedCore) stepReason(in *inst, s string) string {
+	if s == "" {
+		return ""
+	}
 	s = MaskKeys(s, launchKeys(in))
 	type named struct{ name, id string }
 	var ns []named
@@ -244,11 +248,14 @@ func (e *entry) endEntry(outcome, reason string, ws []*waiter) {
 
 // refuseEntry is endEntry for the answer err.
 func (c *schedCore) refuseEntry(e *entry, err *Error, ws []*waiter) {
-	outcome := StepRefused
+	outcome, reason := StepRefused, string(err.Reason)
 	if err.Reason == ReasonUnloaded || err.Reason == ReasonShuttingDown {
 		outcome = StepCancelled
 	}
-	e.endEntry(outcome, c.stepReason(nil, string(err.Reason)+": "+err.Message), ws)
+	if err.Reason != ReasonSameBuild { // the load gate's text can name a file
+		reason += ": " + err.Message
+	}
+	e.endEntry(outcome, c.stepReason(nil, reason), ws)
 }
 
 // servedEntry: the loaded instance in takes ws, e's last requests; no load is
@@ -292,6 +299,31 @@ func (f fault) fields() []any {
 	return out
 }
 
+// agentText is what a step says of an agent's refusal or exit: the reason
+// word, with the agent's message only where that is made of figures and
+// states. The other messages can quote an argument, a path or the program's
+// output.
+func agentText(reason, message string) string {
+	switch reason {
+	case agentproto.ReasonLowMemory, agentproto.ReasonWouldNotFit, agentproto.ReasonBusy, agentproto.ReasonPaused,
+		agentproto.ReasonReadingDevices, agentproto.ReasonModelSourceUnreachable,
+		agentproto.ExitWatchdog, agentproto.ExitOOMKill, agentproto.ExitLeaseExpired:
+		if message != "" {
+			return reason + ": " + message
+		}
+	}
+	return reason
+}
+
+// exitText is how a serving program ended, for a step.
+func exitText(st instance.ExitStatus) string {
+	if st.Reason != "" {
+		ei := hostExitInfo(st)
+		st.Reason = agentText(ei.Reason, ei.Message)
+	}
+	return st.String()
+}
+
 // exitWord is the reason word of a serving program's exit: the agent's, else
 // (a program of the scheduler's machine) its exit code or signal.
 func exitWord(st instance.ExitStatus) string {
@@ -315,7 +347,7 @@ func startError(err error) string {
 	var lr *LaunchRefused
 	switch {
 	case errors.As(err, &lr):
-		return "the launch was refused: " + lr.Reason + ": " + lr.Message
+		return "the launch was refused: " + agentText(lr.Reason, lr.Message)
 	case strings.HasPrefix(err.Error(), ReasonAgentUnreachable+":"):
 		return ReasonAgentUnreachable
 	}
@@ -388,6 +420,9 @@ func (c *schedCore) stepUnloaded(in *inst) {
 		took = c.now.Sub(in.stopAt)
 	}
 	fields := c.stopFields(in)
+	if in.exitWord != "" {
+		fields = append(fields, "exit", in.exitWord)
+	}
 	if outcome == StepFail {
 		fields = append(fields, in.fault.fields()...)
 	}

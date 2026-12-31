@@ -262,7 +262,7 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 	}
 	name := c.nodeName(res.Node)
 	in.fault.node = res.Node
-	refusal := "a helper launch was refused: " + res.Reason + ": " + res.Message
+	refusal := "a helper launch was refused: " + agentText(res.Reason, res.Message)
 	if res.Reason == agentproto.ReasonBusy && c.afterPass(res.Node) {
 		// helperpass.go: the agent still stops a helper job's launch
 		// there. Not the model's fault and not a failed load: the node takes
@@ -313,6 +313,7 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 			c.noteScriptKill(in, res.Node, res.Exit) // measure.go
 			in.fault.exit = res.Exit.Reason
 		}
+		in.fault.text = fmt.Sprintf("worker launch on %s: %s", name, agentText(res.Reason, res.Message))
 		c.failLoad(in, fmt.Sprintf("worker launch on %s: %s: %s", name, res.Reason, res.Message), nil, false)
 	}
 }
@@ -348,11 +349,12 @@ func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	if r.Role != "" {
 		what = "role " + r.Role // a script role (script.go)
 	}
-	msg := fmt.Sprintf("%s on %s exited: %s", what, name, r.Exit.Reason)
+	at := fmt.Sprintf("%s on %s exited: ", what, name)
+	msg := at + r.Exit.Reason
 	if r.Exit.Message != "" {
 		msg += " (" + r.Exit.Message + ")"
 	}
-	in.fault = fault{node: r.Node, exit: r.Exit.Reason, text: msg}
+	in.fault = fault{node: r.Node, exit: r.Exit.Reason, text: at + agentText(r.Exit.Reason, r.Exit.Message)}
 	c.record(history.TWorkerExited, history.Error, in.prof.Name,
 		fmt.Sprintf("The %s of %s on %s exited (%s) while the instance was %s.", what, in.prof.Name, name, r.Exit.Reason, in.state),
 		[]string{name}, in.sessionID, map[string]any{"exit": r.Exit, "state": in.state.String(), "in_flight": in.inFlight})

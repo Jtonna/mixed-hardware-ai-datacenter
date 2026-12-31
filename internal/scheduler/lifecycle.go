@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 
@@ -58,6 +59,7 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 
 	if c.agents && c.loadGate != nil {
 		if err := c.loadGate(); err != nil {
+			in.fault.text = string(ReasonSameBuild) // the gate's text can name a file
 			c.failLoad(in, err.Error(), nil, false)
 			return
 		}
@@ -70,10 +72,14 @@ func (c *schedCore) startInstance(p *core.Profile, pl core.Placement, waiters []
 // returnInst is design 7.5's "returned": straight to absent, nodes released
 // without settling, waiters back into the profile's entry with its original
 // creation time and accumulated clock. outcome and reason are the step's
-// (steps.go).
+// (steps.go); with no request left to go back, the load ends here as failed.
 func (c *schedCore) returnInst(in *inst, outcome, reason string) {
 	ws := in.waiters
-	c.stepFailed(in, StepReturned, outcome, reason, ws)
+	step := StepReturned
+	if len(ws) == 0 {
+		step, outcome = StepFailed, StepFail
+	}
+	c.stepFailed(in, step, outcome, reason, ws)
 	in.waiters = nil
 	c.removeInst(in, false)
 	c.requeue(in, ws)
@@ -146,7 +152,7 @@ func (c *schedCore) childStarted(iid uint64, ch instance.Child, err error) {
 		fields = append(fields, "launch_id", rc.LaunchID)
 	}
 	if in.logFile != "" {
-		fields = append(fields, "log_file", in.logFile)
+		fields = append(fields, "log_file", filepath.Base(in.logFile))
 	}
 	c.instStep(in, StepServerStarted, StepOK, c.now.Sub(in.sentAt), "", fields...)
 	c.beginLoad(in)
@@ -311,7 +317,7 @@ func (c *schedCore) exited(iid uint64, st instance.ExitStatus, workers []WorkerR
 	if in == nil || in.child == nil {
 		return
 	}
-	in.exit = st.String()
+	in.exit, in.exitWord = st.String(), exitWord(st)
 	if h := in.placement.Host; h != "" && !st.Requested {
 		// a script role ended by its node's memory watchdog or the OOM killer
 		c.noteScriptKill(in, h, hostExitInfo(st))
@@ -323,8 +329,8 @@ func (c *schedCore) exited(iid uint64, st instance.ExitStatus, workers []WorkerR
 		c.workerEndedInstance(in, *r, st)
 		return
 	}
-	if !st.Requested && in.state != stStopping {
-		in.fault = fault{node: servingNode(in), exit: exitWord(st), text: "the server exited: " + in.exit}
+	if in.state != stStopping {
+		in.fault = fault{node: servingNode(in), exit: in.exitWord, text: "the server exited: " + exitText(st)}
 	}
 	switch in.state {
 	case stStarting:
@@ -361,8 +367,8 @@ func (c *schedCore) failLoadMode(in *inst, msg string, tail []string, gone bool,
 		tail = tail[len(tail)-failureTailLines:]
 	}
 	why := msg
-	if !in.childRan && in.fault.text != "" {
-		why = in.fault.text // the error's own text can quote the command
+	if in.fault.text != "" {
+		why = in.fault.text // msg can quote the command or a path
 	}
 	c.stepFailed(in, StepFailed, StepFail, why, in.waiters)
 	if in.stopReason == "" {

@@ -268,3 +268,23 @@ func TestGenericLaunchRefusedCarriesTheReason(t *testing.T) {
 		t.Fatal(r.p.HeldLaunches())
 	}
 }
+
+// A launch call cut off by the scheduler's own end is cancelled, not a fault
+// of the node; one that no agent answers is.
+func TestLaunchStepOfACallCutOff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if o, r := noAnswer(ctx); o != scheduler.StepFail || r != ReasonAgentUnreachable {
+		t.Errorf("no answer: %s %s", o, r)
+	}
+	cancel()
+	r := newRig(t)
+	a := r.agent(1, func(a *fakeagent.Agent) { a.Capabilities = []string{agentproto.CapGenericLaunch} })
+	r.waitNode(a.ID)
+	if _, err := r.p.StartGeneric(ctx, scheduler.GenericLaunchSpec{IID: 32, Profile: "s", InstanceKey: "in-1-32", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
+		Spec: agentproto.GenericSpec{Engine: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram, Program: "serve", APIKey: testHostKey}}); err == nil {
+		t.Fatal("launched")
+	}
+	if want := "instance_key=in-1-32 profile=s outcome=cancelled "; !strings.Contains(r.logs.String(), want) || strings.Contains(r.logs.String(), "outcome=failed") {
+		t.Errorf("want %q:\n%s", want, r.logs.String())
+	}
+}

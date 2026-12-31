@@ -1234,8 +1234,8 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 
 /* ---------- Profiles (views/profiles.js; no mockup, phase 5: inferred) ----------
    One panel: a toolbar (search, "Show generated (N)", the count), one table
-   row per profile (name with its description under it, model, context,
-   zones, the plan's pill), the pager as the foot. The placements live in
+   row per profile (name with its description under it, model, the plan's
+   pill), the pager as the foot. The placements live in
    the docked side panel. The editor is its own page (.prf-editor). */
 .prf{display:flex;flex-direction:column;min-width:0;container-type:inline-size}
 .prf-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:10px var(--pad-panel);border-bottom:1px solid var(--line)}
@@ -1245,19 +1245,15 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .prf-tbl{width:100%;table-layout:fixed;min-width:640px}
 .prf-tbl th:nth-child(1){width:auto}
 .prf-tbl th:nth-child(2){width:22%}
-.prf-tbl th:nth-child(3){width:84px}
-.prf-tbl th:nth-child(4){width:120px}
-.prf-tbl th:nth-child(5){width:150px}
+.prf-tbl th:nth-child(3){width:150px}
 .prf-tbl td{vertical-align:middle}
 @container (max-width:720px){
   .prf-tbl{min-width:0}
   .prf-tbl th:nth-child(2),.prf-tbl td:nth-child(2){display:none}
-  .prf-tbl th:nth-child(3){width:64px}
-  .prf-tbl th:nth-child(4){width:108px}
-  .prf-tbl th:nth-child(5){width:146px}
+  .prf-tbl th:nth-child(3){width:146px}
 }
-/* a phone: Zones goes too (it is in the panel), so the profile's name keeps the room to be read */
-@container (max-width:460px){.prf-tbl th:nth-child(4),.prf-tbl td:nth-child(4){display:none}}
+/* a phone: the Test profiles page drops its fourth column too, so the name keeps the room to be read */
+@container (max-width:460px){.tp-tbl th:nth-child(4),.tp-tbl td:nth-child(4){display:none}}
 .prf-tbl tr.sel td{background:var(--accent-tint)}
 .prf-tbl tr.sel td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .prf-name{min-width:0}

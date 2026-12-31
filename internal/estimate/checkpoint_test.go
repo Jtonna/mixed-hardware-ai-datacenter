@@ -1,7 +1,6 @@
 package estimate
 
 import (
-	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -24,21 +23,15 @@ func meta(t *testing.T, s ggufgen.Spec) *gguf.Meta {
 
 func TestCheckpoint_PerFamily(t *testing.T) {
 	q := Checkpoint(meta(t, ggufgen.Qwen35_4B()), "f16", 8192)
-	if q.Family != gguf.FamilyRecurrent || q.Estimate || q.Unknown || q.CellBytes != 52690944 || fmt.Sprintf("%.2f", q.CellMiB()) != "50.25" {
+	if q.Family != gguf.FamilyRecurrent || q.Estimate || q.Unknown || q.CellBytes != 52690944 {
 		t.Fatalf("4B %+v", q)
 	}
-	if got := q.TotalMiB(32); got != 1608 { // 32 x 50.25
-		t.Fatalf("4B x 32 = %d", got)
-	}
-	if got := q.TotalMiB(0); got != 0 {
-		t.Fatalf("x 0 = %d", got)
-	}
 	big := Checkpoint(meta(t, ggufgen.Qwen38_27B()), "f16", 8192)
-	if fmt.Sprintf("%.2f", big.CellMiB()) != "149.62" || big.TotalMiB(32) != 4788 { // 32 x 149.625 = 4788
-		t.Fatalf("27B %.4f x 32 = %d", big.CellMiB(), big.TotalMiB(32))
+	if big.CellBytes != 156893184 { // 149.625 MiB
+		t.Fatalf("27B %+v", big)
 	}
 	plain := Checkpoint(meta(t, ggufgen.Spec{Blocks: 32, Embd: 4096, Heads: 32, HeadsKV: 8}), "f16", 8192)
-	if plain.Family != gguf.FamilyPlain || plain.CellBytes != 0 || plain.TotalMiB(32) != 0 {
+	if plain.Family != gguf.FamilyPlain || plain.CellBytes != 0 {
 		t.Fatalf("plain %+v", plain)
 	}
 }
@@ -55,22 +48,19 @@ func TestCheckpoint_PerFamily(t *testing.T) {
 func TestCheckpoint_Gemma4_12BIsTheProvenBound(t *testing.T) {
 	m := meta(t, ggufgen.Gemma4_12B())
 	c := Checkpoint(m, "f16", 8192)
-	if c.Family != gguf.FamilyWindowed || c.Unknown || !c.Estimate || c.CellBytes != 335544320 || fmt.Sprintf("%.2f", c.CellMiB()) != "320.00" {
-		t.Fatalf("f16 %+v (%.3f MiB)", c, c.CellMiB())
-	}
-	if c.TotalMiB(32) != 10240 {
-		t.Fatalf("32 x: %d", c.TotalMiB(32))
+	if c.Family != gguf.FamilyWindowed || c.Unknown || !c.Estimate || c.CellBytes != 335544320 {
+		t.Fatalf("f16 %+v", c)
 	}
 	q := Checkpoint(m, "q8_0", 8192)
-	if q.CellBytes != 178257920 || fmt.Sprintf("%.2f", q.CellMiB()) != "170.00" {
-		t.Fatalf("q8_0 %+v (%.3f MiB)", q, q.CellMiB())
+	if q.CellBytes != 178257920 {
+		t.Fatalf("q8_0 %+v", q)
 	}
 	if s := Checkpoint(m, "f16", 512); s.CellBytes != 335544320/2 {
 		t.Fatalf("ctx 512: %d", s.CellBytes)
 	}
 	// within 1% of the logged 320.013 MiB
-	if d := 100 * (320.013 - c.CellMiB()) / c.CellMiB(); d < 0 || d > 1 {
-		t.Fatalf("%.4f%% from the log", d)
+	if mib := float64(c.CellBytes) / (1 << 20); mib < 320.013*0.99 || mib > 320.013 {
+		t.Fatalf("%.3f MiB", mib)
 	}
 	// the same file without the pattern: no number
 	s := ggufgen.Gemma4_12B()
@@ -90,7 +80,7 @@ func TestCheckpoint_Gemma4_12BIsTheProvenBound(t *testing.T) {
 func TestCheckpoint_WindowedIsUnknown(t *testing.T) {
 	g3 := ggufgen.Spec{Arch: "gemma3", Blocks: 48, Embd: 3840, Heads: 16, HeadsKV: 8, KeyLength: 256, ValueLength: 256, SlidingWindow: 1024}
 	w := Checkpoint(meta(t, g3), "f16", 8192)
-	if w.Family != gguf.FamilyWindowed || !w.Unknown || w.CellBytes != 0 || w.TotalMiB(32) != 0 || w.BoundBytes != 1024*163840*2 {
+	if w.Family != gguf.FamilyWindowed || !w.Unknown || w.CellBytes != 0 || w.BoundBytes != 1024*163840*2 {
 		t.Fatalf("windowed %+v", w)
 	}
 	if short := Checkpoint(meta(t, g3), "f16", 512); short.BoundBytes != 512*163840*2 {
@@ -108,7 +98,7 @@ func TestCheckpoint_RecurrentWithoutAnExactRuleIsUnknown(t *testing.T) {
 	s := ggufgen.Qwen35_4B()
 	s.Arch, s.FullAttentionInterval = "madeuphybrid", 4
 	c := Checkpoint(meta(t, s), "f16", 8192)
-	if c.Family != gguf.FamilyRecurrent || !c.Unknown || c.CellBytes != 0 || c.TotalMiB(32) != 0 {
+	if c.Family != gguf.FamilyRecurrent || !c.Unknown || c.CellBytes != 0 {
 		t.Fatalf("%+v", c)
 	}
 }

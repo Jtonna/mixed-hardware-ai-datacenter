@@ -11,11 +11,11 @@ import (
 // whole number an int64, and survives the JSON round trip of a stored
 // revision, the tolerant parse of a stored document and a YAML import.
 func TestEngineSettingsRoundTrip(t *testing.T) {
-	doc, err := ParseDocument([]byte(`{"engine_settings": {"llama": {"cache_ram_mib": 2048, "host_no_mmap": true, "local_device": "Vulkan0", "fill_reserve": 0.25}, "images": {}}}`))
+	doc, _, err := ParseDocument([]byte(`{"engine_settings": {"llama": {"cache_ram_mib": 2048, "host_no_mmap": true, "local_device": "Vulkan0", "fill_reserve": 0.25}, "images": {}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := Build(doc, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	c, err := Build(doc, Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,19 +43,23 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 	if err != nil || len(unknown) != 0 {
 		t.Fatalf("stored parse: unknown %v, %v", unknown, err)
 	}
-	c2, err := Build(stored.Clone(), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	again, err := stored.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := Build(again, Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil || !reflect.DeepEqual(c2.EngineSettings, want) {
 		t.Fatalf("after the round trip %#v, %v", c2.EngineSettings, err)
 	}
 
 	// a document stored before the section existed has none
-	old, err := ParseDocument([]byte(`{"settings": {}}`))
+	old, _, err := ParseDocument([]byte(`{"settings": {}}`))
 	if err != nil || old.EngineSettings == nil || len(old.EngineSettings) != 0 {
 		t.Fatalf("old document: %#v %v", old.EngineSettings, err)
 	}
 
 	imp, err := ParseYAMLImport([]byte("engine_settings:\n  llama:\n    cache_ram_mib: 2048\n    host_no_mmap: true\n    local_device: Vulkan0\n    fill_reserve: 0.25\n  images: {}\nprofiles: {}\n"),
-		Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +90,16 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 	if want := `{"settings":{},"tiers":[],"profiles":{},"exclude_nodes":[],"no_auto_nodes":[],"node_overrides":{},"recovery":{},"fleet":{}}`; string(empty) != want {
 		t.Fatalf("empty document\n got %s\nwant %s", empty, want)
 	}
-	doc, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "ps5-*"}, "priority": 1, "link_mb_s": 11}],
+	doc, _, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "ps5-*"}, "priority": 1, "link_mb_s": 11}],
 		"profiles": {"m": {"model": "m.gguf", "ctx": 4096}}, "exclude_nodes": ["x"], "fleet": {}, "engine_settings": {}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []*Document{doc, doc.Clone()} {
+	again, err := doc.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*Document{doc, again} {
 		got, _ := json.Marshal(d)
 		old, _ := json.Marshal(preR3Document{d.Settings, d.Tiers, d.Profiles, d.ExcludeNodes, d.NoAutoNodes, d.NodeOverrides, d.Recovery, d.Fleet})
 		if string(got) != string(old) {
@@ -111,11 +119,11 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 // values. Any key is allowed (the core never interprets one).
 func TestEngineSettingsValidation(t *testing.T) {
 	build := func(js string) error {
-		doc, err := ParseDocument([]byte(js))
+		doc, _, err := ParseDocument([]byte(js))
 		if err != nil {
 			return err
 		}
-		_, err = Build(doc, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		_, err = Build(doc, Bootstrap{ModelsDir: "/m"}, Options{})
 		return err
 	}
 	if err := build(`{"engine_settings": {"my-engine.v2": {"anything_at_all": "x", "n2": -3, "f": 1e300}}}`); err != nil {
@@ -144,7 +152,7 @@ func TestEngineSettingsValidation(t *testing.T) {
 		}
 	}
 	// the YAML file is checked the same way
-	err := parseErr(baseHeader+"engine_settings:\n  llama:\n    k: [1]\n", nil)
+	err := parseErr(baseHeader + "engine_settings:\n  llama:\n    k: [1]\n")
 	if err == nil || !strings.Contains(err.Error(), "engine_settings: llama: k: must be") {
 		t.Fatalf("YAML list value: %v", err)
 	}

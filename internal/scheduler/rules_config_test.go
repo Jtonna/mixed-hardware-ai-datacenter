@@ -34,20 +34,20 @@ func instStale(h *harness, profile string) bool {
 }
 
 func TestConfigApply_LoadedInstanceKeepsDefinitionAndIsStale(t *testing.T) {
-	h := twoBig(t, func(p *core.Profile) { p.Ctx = 4096 })
+	h := twoBig(t, func(p *core.Profile) { p.LoadTimeout = 4 * time.Minute })
 	h.ready("big")
 	if instStale(h, "big") {
 		t.Fatal("stale before any change")
 	}
 	nc := cloneCfg(h.cfg)
-	nc.Profiles["big"].Ctx = 2048
+	nc.Profiles["big"].LoadTimeout = 2 * time.Minute
 	nc.Revision = 2
 	h.step(evConfig{cfg: nc})
 	if !instStale(h, "big") {
 		t.Fatal("changed profile: instance not flagged stale")
 	}
-	if got := h.inst("big").prof.Ctx; got != 4096 {
-		t.Fatalf("running instance changed its definition: ctx %d", got)
+	if got := h.inst("big").prof.LoadTimeout; got != 4*time.Minute {
+		t.Fatalf("running instance changed its definition: load timeout %v", got)
 	}
 	if h.c.statusDoc().ConfigRevision != 2 {
 		t.Fatal("status does not carry the revision")

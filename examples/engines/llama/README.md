@@ -54,8 +54,8 @@ By hand, for a shape the tool has no flags for:
    `split.star`, take `one_node` with that script and its own options
    (`node_1`, `weight_1` ...; the head of each script lists them).
 2. Put the script's text in `script`. Its `CL` table holds Potluck's
-   defaults; a cluster setting you changed goes into the configuration's
-   `engine_settings.llama` (for `split.star`, into its `CL` table).
+   defaults; a value you want to change goes into the configuration's
+   `engine_settings.llama`, which all three scripts read.
 3. Create it: `POST /api/config/profiles?dry_run=1` with `"id": "<name>"`
    added, then without `dry_run`.
 4. Leave the memory figures out (`device_mib` ...): `twin figures <name>
@@ -197,25 +197,22 @@ profiles:
   other shards are only looked at (`files.stat`): the plan's files stay
   the one named file, as the Go path sends one model path. Given, it wins.
 
-**Moving a live twin's settings.** A twin made before engine settings has
-its cluster settings edited into its copy of `CL` and a `ready_timeout_s`
-option copied from Go. Put each of the seven `CL` keys
-(`node_host_cache_ram_mib`, `ctx_checkpoints`, `checkpoint_near_min_step`,
-`ctx_checkpoints_device`, `host_no_mmap`, `worker_model_dir`,
-`host_device_first`; the values are those of the settings of the same
-names in `GET /api/config/settings`, with the same types) under
-`engine_settings.llama`: export the configuration, add the section, import
-it back with `If-Match` ([script-profiles.md](../../../docs/script-profiles.md#engine-settings)
-shows the commands). Then replace the profile's script with the
-committed `single.star`, whose `CL` is the defaults: the plan stays byte
-for byte the same (`single_settings_test.go` shows it for every profile and
-settings variant). The `ready_timeout_s` option becomes optional: drop it
-to get Go's formula from the node's link speed, or keep it to go on using
-the copied figure. Until the script is replaced, the old copy keeps its own
-`CL` and the section changes nothing for it; `single_golden_test.go` pins
-the plans of the committed script, as it was before engine settings, for
-the fixtures. A twin that is loaded keeps its old plan: unload and load it
-to start it with the new script and settings.
+**Moving an old profile's settings.** An older profile holds tuned values in
+its own copy of `CL`, and may have a `ready_timeout_s` option copied from Go.
+Put every key of that table in `engine_settings.llama`, with the same type:
+export the configuration, add the section, import it back with `If-Match`
+([script-profiles.md](../../../docs/script-profiles.md#engine-settings) shows
+the commands). Take the values from the profile's table, not from `GET
+/api/config/settings`, which lists fewer and fewer of them. Then, in ONE
+save, put in the committed script AND pin a build that has this version's
+library, and run `twin figures <profile> --apply`. With the script alone on a
+build with an older library every load fails. [The twin tool's
+README](tools/twin/README.md#a-new-engine-build) has the steps, how to see
+which library a build has, and the check that no value gets lost. With every value moved the plan stays the
+same (`single_settings_test.go`). `ready_timeout_s` becomes optional: drop it to
+get Go's formula from the node's link speed, or keep the copied figure. A
+loaded profile keeps its old plan: unload and load it to start it with the new
+script and settings.
 - **The pin decides the library and the programs.** For a twin that pins
   build B (`engines: {llama: B}`), `load("@llama//llama.star", ...)` reads
   B's library and `engine("llama")` returns B, whichever build is active.
@@ -267,18 +264,23 @@ to start it with the new script and settings.
 
   `figures_for()` in the library refuses a load when one of them changed,
   naming the way out ("run twin figures <profile> --apply"). `twin figures`
-  writes the option; without it nothing is checked. The hash does not look
+  writes the option when the profile's script knows it (it never replaces the
+  script); without it nothing is checked. The hash does not look
   into the model: for one without context checkpoints a change of
   `ctx_checkpoints_device` (or, in a split, of the counted host memory)
   refuses the load too, though the figures would be the same; a new `twin
   figures` run settles it.
 
-  A script sees a cluster setting in its own `CL` table and in
-  `engine_settings.llama`, not in the scheduler's `defaults`. A change there
-  alone does not refuse a load, and nothing finds it. Running `twin figures` again does not
-  help: it measures with the profile's own table, so with the old value. Put
-  the new value in `engine_settings.llama` too (for `split.star`, which does
-  not read that: in its `CL` table), then run `twin figures`.
+  A script sees a setting in its own `CL` table and in
+  `engine_settings.llama`, not in the scheduler's `defaults`: a change there
+  alone reaches no script. Change `engine_settings.llama`, then run `twin
+  figures`. **A profile without `figures_for` loads with the new value on its
+  old figures, and nothing refuses that**: `twin plan --figures` lists each
+  such profile and value ([what to do](tools/twin/README.md#a-new-engine-build)).
+  A profile made from a `split.star` that did not read
+  `engine_settings.llama` yet stays on its own `CL` table: `twin figures`
+  refuses it while the two differ.
+
 `single_test.go` shows that for every profile of the committed fixtures,
 under both settings variants, the launch the script renders on a one-node
 placement is the Go host launch: the same program, argv and environment
@@ -327,9 +329,9 @@ profiles:
    shares are fixed: they never follow the free memory of the day.
 3. **State each slot's need.** `device_mib_<n>` is everything the part takes
    on its node, with the room its context needs to grow; the scheduler
-   adds no margin of its own to a script's need. For a split that exists as
-   a `kind: llama` profile, copy each node's `will_take_mib` from
-   `POST /api/plan`. Add `ram_mib_<n>` (all slots or none) where the part
+   adds no margin of its own to a script's need. Leave these out and run
+   `twin figures <profile> --apply`: it measures them and writes them with
+   the fields of step 1. Add `ram_mib_<n>` (all slots or none) where the part
    takes host RAM besides.
 4. **To host in the group too,** give `host_from_group: true` instead of
    `host`. Slot 1 keeps its own share and need, and its node is one whose
@@ -368,8 +370,15 @@ are not seen while it is paused.
 
 ## Tests
 
+**What "Go" means here.** The library was ported from the scheduler's own Go
+code for `kind: llama` profiles, and the tests compared the two. What that
+code answered is saved in `testdata/go-answers`, made at commit b1f3d32a,
+the last one that had it. The tests hold the library to those files. They
+**cannot be made again**: do not edit or remove them. A wanted change of the
+library's behaviour needs a new test beside them.
+
 - `lib_diff_test.go`: every library function against its Go counterpart,
-  over the golden fixture, `testdata/profiles.json` and many placements.
+  over `testdata/cases.json` and many placements.
 - `timeout_diff_test.go`: `remote_shares` and `load_timeout_s` against
   `instance.RemoteShares` and `LoadTimeoutFor` on every golden placement,
   several link speeds and model sizes in bytes (whole MiB and not).
@@ -412,55 +421,6 @@ are not seen while it is paused.
   run a `kind: llama` profile and the same model as a script profile. Each
   node starts the same program with the same arguments and environment
   (worker addresses compared by node, since their ports differ; see below).
-- `snapshot_test.go`: placement. It replays the plan snapshots in
-  `testdata/snapshots` offline and checks two things. First, the Go
-  placement must reproduce every plan in them. Second, `fleet.place` in a
-  script profile must get the same nodes, budgets and victims as the Go
-  plan (with tight fits off, as in these snapshots; with them on the Go
-  path tries the margin first and fleet.place does not): 18 placements
-  (4 forced, 14 automatic), a count the test pins,
-  with a named list of skips (the profiles whose own instance runs). One
-  snapshot is of a busy fleet: its ready instances are loaded again on
-  their nodes, in the order they became ready, and used at their last use,
-  so plans meet the same instances, idle times and runs in flight (a
-  snapshot with a queued or not-ready profile is not replayed). The
-  snapshots are synthetic, so this is a self-consistency check, not a
-  reproduction of recorded live plans. It becomes one when a snapshot
-  recorded from a live fleet is added.
-
-To record a snapshot of a running scheduler:
-
-```
-go run ./examples/engines/llama/tools/plan-snapshot --api http://HOST:PORT \
-    --out snapshot.json --mapping /private/place/mapping.json
-```
-
-- The tool only reads: it calls GET /api/config/export, GET /api/status and
-  the plan check, and refuses any other call.
-- It writes the snapshot anonymized. It also writes a private mapping,
-  which shows what each generic name stands for. The tool refuses to put
-  the mapping inside a git checkout.
-- A node gets one generic name everywhere, inside profile, benchmark and
-  display names, aliases and messages too. The nodes are the status's,
-  removed agents included, and those only the configuration names
-  (`force_nodes` and the like). The words of a node's name are replaced as
-  well: with a node `tower-llm`, `s1-tower-alone` becomes `s1-node-c-alone`.
-  A word several nodes share becomes `name-N`.
-- Not replaced: common words (`desktop`, `gpu`, `server`; the list is in
-  `snapshot/names.go`), numbers, and words under 3 characters. A word of 3
-  or 4 characters is replaced only where it stands alone, not inside a
-  longer word.
-- `--check snapshot.json` lists anything in a snapshot that still looks
-  like an address, a MAC, a machine name, an e-mail address or a secret,
-  and any field that names nodes with something other than a generic name.
-  Give it `--mapping` too: only then can it find a machine word left in a
-  profile or benchmark name. The tool runs the same check, with the
-  mapping, before it writes, and writes nothing when it finds something.
-- `--redact WORD` (repeatable) replaces a word the tool cannot know, such
-  as a user name or a machine the scheduler no longer knows, wherever it
-  appears. The model root is written as `/models`.
-- Read a recording before you commit it. Script source, descriptions and
-  messages are free text, and no pattern knows every name.
 
   With `requests_live_timings` off, the twin's plain, streamed and
   benchmark requests reach llama-server in the same bytes as the
@@ -478,13 +438,6 @@ go run ./examples/engines/llama/tools/plan-snapshot --api http://HOST:PORT \
   - `single.star`'s plans are unchanged from before it used the two, apart
     from the two themselves.
 - `draft_test.go`: profiles with speculative decoding (below).
-
-Set `POTLUCK_GOLDEN_PROFILES` to an exported profile file to run the
-differential tests over your own profiles as well. Nothing from it is
-written anywhere. To see one case of the plan test in full, set
-`LLAMA_DIFF_SHOW=<placement>/<profile>/<variant>` (for example
-`4-host-node-rpc/plain/configured`) and run it with `-v`: it logs both
-paths' program, argv and environment per node.
 
 ## The proxy: `REQUEST_DEFAULTS` and `USAGE`
 
@@ -537,7 +490,7 @@ neither has the library:
 - `n_layer` (for `host_device_last`) is the model's
   `<arch>.block_count`, MTP blocks included, as the scheduler reads it.
 
-`testdata/profiles.json` has profiles of these shapes (`mtp-*`,
+`testdata/cases.json` has profiles of these shapes (`mtp-*`,
 `draft-model-*`). `draft_test.go` checks the rules above on both paths,
 and the differential tests compare them like every other profile.
 

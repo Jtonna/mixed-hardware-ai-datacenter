@@ -61,18 +61,6 @@ type ManagerOptions struct {
 	// the background (default 500 ms); a negative value turns the background
 	// sampling off (the step still samples at its load polls and phase ends).
 	MemSample time.Duration
-	// FillSettle is the scheduler's free_average_window, read when a
-	// context_fill phase starts: its hold after the load when the phase does
-	// not give settle_s (nil: 30 s, the scheduler's default).
-	// FillReportEvery is how often an agent reports its memory (the
-	// heartbeat; default 2 s): a mark waits up to three of these for a report
-	// certainly read after its turn's end.
-	// FillCtxWait is how long a context_fill phase waits, before its first
-	// turn, for the scheduler to read the server's own context (default
-	// 10 s: the read is one /props, at most 5 s, just after the load).
-	FillSettle      func() time.Duration
-	FillReportEvery time.Duration
-	FillCtxWait     time.Duration
 	// ColdRetry is how long a cold load keeps asking a node that is still
 	// stopping its launch or evicted a moment ago (default 20 s, negative:
 	// once); ColdSettle is the wait before the plan is read again after the
@@ -193,7 +181,6 @@ type Manager struct {
 	stopping bool
 	subs     map[int]func(map[string]any)
 	subSeq   int
-	modelOf  func(profile string) string // the model file of a profile, from the config
 	sched    map[string]*schedState
 	schedSeq uint64 // counts the schedule states made; a check knows which are newer than its suite list
 	wake     chan struct{}
@@ -233,15 +220,6 @@ func NewManager(o ManagerOptions) (*Manager, error) {
 	}
 	if o.MemSample == 0 {
 		o.MemSample = DefaultMemSample
-	}
-	if o.FillSettle == nil {
-		o.FillSettle = func() time.Duration { return DefaultFillSettle }
-	}
-	if o.FillReportEvery <= 0 {
-		o.FillReportEvery = DefaultFillReportEvery
-	}
-	if o.FillCtxWait <= 0 {
-		o.FillCtxWait = 10 * time.Second
 	}
 	if o.ColdRetry == 0 {
 		o.ColdRetry = DefaultColdRetry
@@ -874,30 +852,6 @@ func (m *Manager) finishUnstarted(r *Run, state, why string) {
 		data["cancelled_by"], data["cancel_comment"] = r.cancelBy, r.cancelWhy
 	}
 	m.record(history.TBenchRunFinished, history.Info, "", fmt.Sprintf("Benchmark run %s was %s before it started: %s.", r.ID, state, why), data)
-}
-
-// SetModelFile tells the manager how to name the model file of a profile before
-// its instance exists (the progress and the step show it from the start). The
-// API layer sets it from the configuration.
-func (m *Manager) SetModelFile(f func(profile string) string) {
-	func() {
-		m.mu.Lock()
-		defer supervise.Unlocked("bench", m.mu.Unlock)
-		m.modelOf = f
-	}()
-}
-
-func (m *Manager) modelFileOf(profile string) string {
-	var f func(profile string) string
-	func() {
-		m.mu.Lock()
-		defer supervise.Unlocked("bench", m.mu.Unlock)
-		f = m.modelOf
-	}()
-	if f == nil {
-		return ""
-	}
-	return f(profile)
 }
 
 // Aggregates is GET /api/bench/aggregates: the stored runs, aggregated.

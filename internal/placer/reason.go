@@ -44,12 +44,11 @@ type NoPlacement struct {
 	// Missing (ForcedUnavailable): force_nodes names not usable, in config order.
 	Missing []string
 	// NeedMiB is the need as given. RequiredMiB is what the fit rule asks
-	// the summed budgets to reach: NeedMiB for a measured need,
-	// ceil(NeedMiB × 1.05) for an estimated one.
+	// the summed budgets to reach (ExceedsCapacity: with the fill reserve
+	// and the margins).
 	NeedMiB, RequiredMiB int
 	// CapacityMiB (ExceedsCapacity) is the best max_pool nodes' summed
-	// budgets as the fit rule counts them: Σ budget (measured) or
-	// Σ max(budget − device_overhead, 0) (estimated).
+	// budgets.
 	CapacityMiB int
 	// Detail (InvalidInput) describes the broken precondition.
 	Detail string

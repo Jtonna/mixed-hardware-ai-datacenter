@@ -77,7 +77,7 @@ function onWords(l) {
 function loadRow(l) {
   const [cls, word] = FITS[l.fits] || FITS.unknown;
   return h('tr', { key: 'l-' + l.profile, 'data-load': l.profile, 'data-fits': l.fits || 'unknown' },
-    h('td', h('span.mono', plabel(l.profile, l.profile_name)), l.model_name || l.model ? h('span.sub', l.model_name || l.model) : null),
+    h('td', h('span.mono', plabel(l.profile, l.profile_name))),
     h('td', onWords(l)),
     h('td.r', takesWords(l)),
     h('td', h('span', { class: 'b ' + cls, title: l.reason || null }, word)));

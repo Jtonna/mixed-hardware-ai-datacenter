@@ -62,13 +62,6 @@ func benchFolders(t *testing.T) string {
 	return "data_dir: \"" + filepath.ToSlash(filepath.Join(dir, "data")) + "\"\nhistory_dir: \"" + filepath.ToSlash(filepath.Join(dir, "history")) + "\"\n"
 }
 
-func benchClusterOf(t *testing.T, profiles string, fit map[string]string) *cluster {
-	t.Helper()
-	o := options{profiles: profiles, topLevel: benchFolders(t), fit: fit}
-	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
-	return startCluster(t, o)
-}
-
 func mustStatus(t *testing.T, c *cluster, method, path, body string, want int) map[string]any {
 	t.Helper()
 	st, b, _ := c.do(method, path, body)
@@ -359,21 +352,6 @@ func TestBenchPhasesEndToEnd(t *testing.T) {
 	}
 }
 
-// A run's step names the model file of a profile that has one, and the
-// aggregates group by it.
-func TestBenchStepNamesTheModelFile(t *testing.T) {
-	c := benchClusterOf(t, benchProfiles, benchFit)
-	mustStatus(t, c, "POST", "/api/bench/benchmarks", `{"id":"load-only","name":"Load only","profile":"tiny:2k","phases":[{"type":"load"},{"type":"unload"}]}`, 201)
-	run := mustStatus(t, c, "POST", "/api/bench/benchmarks/load-only/run", `{"comment":"e2e"}`, 202)
-	r := runDoc(t, c, run["id"].(string))
-	if s := r["steps"].([]any)[0].(map[string]any); r["state"] != "completed" || s["model_file"] != "tiny.gguf" {
-		t.Fatalf("%v: model %v", r["state"], s["model_file"])
-	}
-	if ag := mustStatus(t, c, "GET", "/api/bench/aggregates", "", 200); len(ag["by_model"].([]any)) != 1 {
-		t.Fatalf("%v", ag)
-	}
-}
-
 // A load-only benchmark of a script that can never fit: the step, its phase
 // and the export name the scheduler's refusal, and nothing was loaded.
 func TestBenchLoadPhaseRefused(t *testing.T) {
@@ -410,72 +388,13 @@ func TestBenchLoadPhaseRefused(t *testing.T) {
 	}
 }
 
-// A load-only benchmark aimed at a profile that the scheduler accepts at
-// /api/load and then refuses before any child starts (a model forced onto a
-// node it does not fit, forced_fit_check: reject). The runner must report the
-// scheduler's refusal, not "the instance disappeared during the load".
-func TestBenchLoadPhaseRefusedAfterAccept(t *testing.T) {
-	dir := t.TempDir()
-	top := "data_dir: \"" + filepath.ToSlash(filepath.Join(dir, "data")) + "\"\nhistory_dir: \"" + filepath.ToSlash(filepath.Join(dir, "history")) + "\"\n"
-	o := options{profiles: benchProfiles + `  forced-big:
-    model: forced-big.gguf
-    ctx: 4096
-    needs_mib: 40000
-    force_nodes: [ps5-a]
-`, topLevel: top, defaults: "  forced_fit_check: reject\n",
-		fit: map[string]string{"too-big.gguf": "context=99000", "forced-big.gguf": "context=40000"}}
-	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
-	c := startCluster(t, o)
-
-	mustStatus(t, c, "POST", "/api/bench/benchmarks", `{"id":"forced-load","name":"Forced load","profile":"forced-big","timeout_s":30,
-	  "phases":[{"type":"load"}],"expect":{"outcome":"refused"}}`, 201)
-	mustStatus(t, c, "POST", "/api/bench/suites", `{"id":"refuse","name":"Refuse","benchmarks":["forced-load"],"cooldown_s":0}`, 201)
-	run := mustStatus(t, c, "POST", "/api/bench/suites/refuse/run", `{"comment":"e2e"}`, 202)
-	id := run["id"].(string)
-	var detail map[string]any
-	c.waitFor("the run to finish", 60*time.Second, func() bool {
-		_, b, _ := c.do("GET", "/api/bench/runs/"+id, "")
-		detail = nil
-		json.Unmarshal([]byte(b), &detail)
-		s, _ := detail["state"].(string)
-		return s == "completed" || s == "failed" || s == "cancelled" || s == "skipped"
-	})
-	if detail["state"] != "completed" {
-		t.Fatalf("run ended %v: %v", detail["state"], detail["error"])
-	}
-	st := detail["steps"].([]any)[0].(map[string]any)
-	reason, _ := st["reason"].(string)
-	if st["outcome"] != "refused" || st["http_status"].(float64) != 503 || !strings.Contains(reason, "forced nodes do not fit") || !strings.Contains(reason, "would take 40228 MiB") {
-		// the projected share: context 40000 + compute 100 + runtime 128 (device_overhead_mib)
-		t.Fatalf("step: %v", st)
-	}
-	if st["expect"].(map[string]any)["pass"] != true {
-		t.Fatalf("expectation: %v", st["expect"])
-	}
-	ph := st["phases"].([]any)[0].(map[string]any)
-	if ph["outcome"] != "refused" || !strings.Contains(ph["error"].(string), "forced nodes do not fit") {
-		t.Fatalf("phase: %v", ph)
-	}
-	// The scheduler's own records agree: a refusal, and no load ever started.
-	if h := c.jsonGet("/api/history?type=loadStarted&profile=forced-big"); len(h["events"].([]any)) != 0 {
-		t.Fatalf("a load started: %v", h)
-	}
-	if h := c.jsonGet("/api/history?type=requestRefused&profile=forced-big"); len(h["events"].([]any)) == 0 {
-		t.Fatalf("no requestRefused record: %v", h)
-	}
-	_, md, _ := c.do("GET", "/api/bench/runs/"+id+"/export?format=md", "")
-	if !strings.Contains(md, "| Forced load | forced-big |") || !strings.Contains(md, "refused, passed (forced nodes do not fit") || strings.Count(md, "forced nodes do not fit: profile forced-big") < 2 || strings.Contains(md, "failed, failed") {
-		t.Fatalf("markdown:\n%s", md)
-	}
-}
-
 // The script twin of TestBenchStepNamesTheModelFile: a benchmark of a
 // kind: script profile records the file its plan names, as a built-in
 // profile's step records its model, so the two are one group.
 func TestBenchScriptProfileModelFile(t *testing.T) {
 	src := strings.Replace(toyScript("ps5-a", "chat", 4000), "          e = engine", "          files.path(\"file-a.gguf\")\n          e = engine", 1)
-	c := startScriptCluster(t, "  m-builtin:\n    model: file-a.gguf\n    ctx: 2048\n    needs_mib: 100\n  m-a:\n    kind: script\n"+src,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+	c := startScriptCluster(t, "  # file: file-a.gguf\n  m-a:\n    kind: script\n"+src,
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
 	mustStatus(t, c.cluster, "POST", "/api/bench/benchmarks", `{"id":"load-only","profile":"m-a","phases":[{"type":"load"},{"type":"unload"}]}`, 201)
 	mustStatus(t, c.cluster, "POST", "/api/bench/suites", `{"id":"one","benchmarks":["load-only"],"cooldown_s":0}`, 201)
 	id := mustStatus(t, c.cluster, "POST", "/api/bench/suites/one/run", `{"comment":"e2e"}`, 202)["id"].(string)

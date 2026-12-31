@@ -8,8 +8,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 )
 
 type stopRec struct {
@@ -33,7 +31,8 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 }
 
 func TestRemoteChildAddressKeyAndLog(t *testing.T) {
-	c := NewRemoteChild("192.0.2.11:50061", []string{"llama-server", "--port", "50061"}, "k0123456789abcdef", func(StopMode) {}, nil, llama.NewLoadLog())
+	var lines []string
+	c := NewRemoteChild("192.0.2.11:50061", []string{"llama-server", "--port", "50061"}, "k0123456789abcdef", func(StopMode) {}, nil, func(line string) { lines = append(lines, line) })
 	if AddrOf(c) != "192.0.2.11:50061" || c.Port() != 50061 || c.PID() != 0 || APIKeyOf(c) != "k0123456789abcdef" {
 		t.Fatal(AddrOf(c), c.Port(), c.PID(), APIKeyOf(c))
 	}
@@ -41,9 +40,8 @@ func TestRemoteChildAddressKeyAndLog(t *testing.T) {
 	c.Feed([]byte("load_tensors:      Vulkan0 model buffer size =  2000.50 MiB\nload_tensors: RPC0[192.0.2.12:50052] model buf"))
 	c.Feed([]byte("fer size =  1000.00 MiB\nllama_context:  Vulkan_Host compute buffer size =  40.00 MiB\n"))
 	c.Feed([]byte("llama_kv_cache:    Vulkan0 KV buffer size =   512.00 MiB\n"))
-	ld := c.Load()
-	if ld.TotalMiB() != 3512.5 || ld.HostMiB() != 40 {
-		t.Fatalf("%+v", ld)
+	if len(lines) != 4 || !strings.HasSuffix(lines[1], "RPC0[192.0.2.12:50052] model buffer size =  1000.00 MiB") {
+		t.Fatalf("lines %q", lines)
 	}
 	if tail := c.Tail(2); len(tail) != 2 || !strings.Contains(tail[1], "KV buffer") {
 		t.Fatal(tail)

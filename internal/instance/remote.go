@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -62,8 +61,8 @@ type RemoteChild struct {
 	health func(ctx context.Context, url string) error
 
 	ring    *ring
-	load    engine.LoadLog
-	linesMu sync.Mutex // a LineWriter takes one writer at a time
+	feed    func(line string) // reads the output lines; may be nil
+	linesMu sync.Mutex        // a LineWriter takes one writer at a time
 	lines   *LineWriter
 
 	mu        sync.Mutex
@@ -85,29 +84,24 @@ type RemoteChild struct {
 	HealthPath string
 	// HealthWithKey makes the default check send the child's own key
 	// ("Authorization: Bearer <key>"): set for generic launches, whose
-	// engine may guard every path. Host launches (llama) send none, as
-	// before. Set before WaitHealthy.
+	// engine may guard every path. Set before WaitHealthy.
 	HealthWithKey bool
 }
 
 var _ Child = (*RemoteChild)(nil)
 
-// NewRemoteChild returns the child of a host launch that listens on addr
+// NewRemoteChild returns the child of a launch on a node that listens on addr
 // (host:port). stop is called (at most once per mode, never under a lock of
 // the child) when the scheduler stops it; the caller then reports the end
 // with Finish. health checks one URL; nil uses a plain GET with a 3 s limit.
-// load reads the host's log lines (the engine's NewLoadLog); nil reads
-// nothing.
-func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode), health func(ctx context.Context, url string) error, load engine.LoadLog) *RemoteChild {
-	if load == nil {
-		load = nopLoadLog{}
-	}
+// feed is given every output line; nil reads nothing.
+func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode), health func(ctx context.Context, url string) error, feed func(line string)) *RemoteChild {
 	port := 0
 	if i := lastColon(addr); i >= 0 {
 		port, _ = strconv.Atoi(addr[i+1:])
 	}
 	c := &RemoteChild{addr: addr, port: port, argv: append([]string(nil), argv...), key: key, stop: stop, health: health,
-		ring: newRing(RemoteTailLines), load: load,
+		ring: newRing(RemoteTailLines), feed: feed,
 		ready: make(chan struct{}), done: make(chan struct{}), exitCh: make(chan ExitStatus, 1)}
 	if health == nil {
 		c.health = func(ctx context.Context, url string) error {
@@ -120,7 +114,9 @@ func NewRemoteChild(addr string, argv []string, key string, stop func(StopMode),
 	}
 	c.lines = NewLineWriter(func(s string) {
 		c.ring.Add(s)
-		c.load.Feed(s)
+		if c.feed != nil {
+			c.feed(s)
+		}
 	})
 	return c
 }
@@ -177,9 +173,6 @@ func (c *RemoteChild) APIKey() string { return c.key }
 
 // Tail returns at most n of the newest output lines.
 func (c *RemoteChild) Tail(n int) []string { return c.ring.Last(n) }
-
-// Load returns the buffer sizes read from the output so far.
-func (c *RemoteChild) Load() engine.LoadStats { return c.load.Snapshot() }
 
 // Exited implements Child.
 func (c *RemoteChild) Exited() <-chan ExitStatus { return c.exitCh }

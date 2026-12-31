@@ -6,7 +6,7 @@ import (
 )
 
 // LastFileStore keeps each node's last ready model file across restarts
-// (needstore.Store). A NeedStore without it keeps them for the run only.
+// (needstore.Store).
 type LastFileStore interface {
 	AllLastFile() ([]needstore.LastFile, error)
 	PutLastFile(needstore.LastFile) error
@@ -15,13 +15,13 @@ type LastFileStore interface {
 // lastFileRows is each node's stored last ready model file, by node.
 type lastFileRows = map[core.NodeID]needstore.LastFile
 
-// restoreLastFiles reads the stored rows (restoreNeeds).
-func (c *schedCore) restoreLastFiles(st NeedStore) {
-	ls, ok := st.(LastFileStore)
-	if !ok {
+// restoreLastFiles reads the stored rows (New calls it before Run).
+func (c *schedCore) restoreLastFiles(st LastFileStore) {
+	if st == nil {
 		return
 	}
-	rows, err := ls.AllLastFile()
+	c.persist = true
+	rows, err := st.AllLastFile()
 	if err != nil {
 		c.log.Warn("stored last model files cannot be read; nodes show no last load until one becomes ready", "err", err)
 		return
@@ -57,4 +57,13 @@ func (c *schedCore) lastFileOn(id core.NodeID) string {
 		return ""
 	}
 	return r.File
+}
+
+// lastFileOf is what a ready load leaves as the node's last file: the
+// profile's name in plain words, so it never matches a model file.
+func lastFileOf(p *core.Profile) string {
+	if p.Kind == core.KindScript {
+		return "script profile " + p.Name
+	}
+	return "command profile " + p.Name
 }

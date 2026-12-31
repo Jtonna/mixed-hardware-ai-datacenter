@@ -23,7 +23,7 @@ func TestStage_FlipListMarksChangeNoPlan(t *testing.T) {
 			}
 		}
 		h.placed("m", 8000, mark("production", "Model M"))
-		h.placed("big", 26000, func(p *core.Profile) { p.Ctx = 32768 }, mark("test", "Big"))
+		h.placed("big", 26000, mark("test", "Big"))
 		h.placed("onb", 6000, onNodes("b"), mark("production", "On B"))
 		h.placed("bench-m-auto-4k", 7000, mark("test", ""))
 		h.placed("never", 90000)

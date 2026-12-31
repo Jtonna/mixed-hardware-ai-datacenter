@@ -101,7 +101,7 @@ func newScriptDelEnv(t *testing.T, mods ...func(*scheduler.Options, *Options)) *
 	te.bs, te.cs = st, cs
 	var sched *scheduler.Scheduler
 	var srv *Server
-	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Boot: config.Bootstrap{ModelsDir: te.dir}, Parse: config.Options{TrainedCtx: te.trainedCtx},
+	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Boot: config.Bootstrap{ModelsDir: te.dir},
 		Apply:    func(c *config.Config) { sched.ApplyConfig(c) },
 		OnChange: func(ev cfgsvc.ChangeEvent) { srv.PublishConfig(ev) }})
 	te.svc = svc
@@ -125,8 +125,8 @@ func newScriptDelEnv(t *testing.T, mods ...func(*scheduler.Options, *Options)) *
 	t.Cleanup(up.Close)
 	gl := &openingLauncher{port: up.Listener.Addr().(*net.TCPAddr).Port, dir: te.dir}
 	cfg := svc.Config()
-	so := scheduler.Options{View: &scriptNodeView{&fakeView{ch: make(chan struct{}, 1)}}, Prober: noProber{}, Launcher: &fakeLauncher{port: gl.port},
-		Workers: gl, Needs: scheduler.NeedFunc(testNeed), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	so := scheduler.Options{View: &scriptNodeView{&fakeView{ch: make(chan struct{}, 1)}}, Launcher: &fakeLauncher{port: gl.port},
+		Workers: gl, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Scripts: scheduler.ScriptDeps{Engines: d, FileSize: func(rel string) (int64, bool) { // as cmd/llm-scheduler scriptDeps
 			fi, err := os.Stat(filepath.Join(te.dir, filepath.FromSlash(rel)))
 			if err != nil || !fi.Mode().IsRegular() {
@@ -141,7 +141,6 @@ func newScriptDelEnv(t *testing.T, mods ...func(*scheduler.Options, *Options)) *
 	for _, m := range mods {
 		m(&so, &o)
 	}
-	withTestProjector(&so, cfg)
 	if sched, err = scheduler.New(cfg, so); err != nil {
 		t.Fatal(err)
 	}
@@ -268,10 +267,6 @@ const (
 // profile was never planned), with or without a kind: llama profile of the
 // same file, dry run or not, and not with interrupt either.
 func TestModelDelete_FileOnlyAScriptProfileNames(t *testing.T) { checkFileAScriptNames(t, false) }
-
-func TestModelDelete_FileOnlyAScriptProfileNames_BuiltinCopy(t *testing.T) {
-	checkFileAScriptNames(t, true)
-}
 
 func checkFileAScriptNames(t *testing.T, builtinCopy bool) {
 	for _, tc := range []struct {
@@ -489,10 +484,6 @@ func TestModelDelete_ScriptProfileWrittenMeanwhile(t *testing.T) {
 	checkWrittenMeanwhile(t, false, "in_use", `["late"]`)
 }
 
-func TestModelDelete_ScriptProfileWrittenMeanwhile_BuiltinCopy(t *testing.T) {
-	checkWrittenMeanwhile(t, true, "config_refused", `["late","m--llama"]`)
-}
-
 func checkWrittenMeanwhile(t *testing.T, builtinCopy bool, reason, left string) {
 	for _, tc := range []struct {
 		copy         bool
@@ -523,32 +514,6 @@ func checkWrittenMeanwhile(t *testing.T, builtinCopy bool, reason, left string) 
 				t.Fatalf("trash: %v", l)
 			}
 		})
-	}
-}
-
-// A file that kind: llama profiles alone name is deleted and takes them with
-// it, whatever script profiles of other files there are.
-func TestModelDelete_LlamaProfilesUnchanged(t *testing.T) {
-	se := newScriptDelEnv(t)
-	se.file("w.gguf", "GGUF-weights")
-	se.file("v.gguf", "GGUF-other")
-	se.profile("l1", map[string]any{"model": "w.gguf", "ctx": 2048, "needs_mib": 100})
-	se.profile("l2", map[string]any{"model": "v.gguf", "ctx": 2048, "needs_mib": 100})
-	se.profile("m", map[string]any{"kind": "script", "script": toyScriptFor(`engine("toy")`), "options": map[string]any{"weights": "v.gguf"}})
-	se.load("m")
-	st, m := se.del(dryDelete)
-	if st != 200 || engToJSON(m["profiles"]) != `["l1"]` || m["would_interrupt"] != nil {
-		t.Fatalf("dry run: %d %v", st, m)
-	}
-	st, m = se.del(plainDelete)
-	if st != 200 || engToJSON(m["profiles_removed"]) != `["l1"]` || se.has("w.gguf") || !se.has("v.gguf") {
-		t.Fatalf("delete: %d %v", st, m)
-	}
-	if st, m := se.cdo("POST", "/api/models/trash/"+m["trash_id"].(string)+"/restore", plainDelete, trashUI); st != 200 || !se.has("w.gguf") {
-		t.Fatalf("restore: %d %v", st, m)
-	}
-	if engToJSON(se.profileIDs()) != `["l1","l2","m"]` || se.instance("m") == nil {
-		t.Fatalf("profiles: %v", se.profileIDs())
 	}
 }
 

@@ -183,18 +183,3 @@ func TestScriptProfile_BenchmarksGroupByItsFile(t *testing.T) {
 		t.Errorf("the old step was rewritten: %v", step["model_file"])
 	}
 }
-
-// A run-scoped instance of a script profile of two files is still listed
-// under both when its status names the main one.
-func TestModelCatalogScopedScriptInstanceNamesItsFile(t *testing.T) {
-	in := catalogFixture()
-	in.Profiles = append(in.Profiles, map[string]any{"id": "s", "kind": "script", "model": "", "plan": map[string]any{"would_start": true}})
-	in.ScriptFiles = map[string][]string{"s": {"gemma.gguf", "unused-3b-Q4_K_M.gguf"}}
-	in.Status["instances"] = []any{map[string]any{"profile": "s@e2", "scope": "e2", "production": "s", "state": "ready", "model_file": "gemma.gguf",
-		"nodes": []any{map[string]any{"id": "aa:01"}}}}
-	for _, m := range BuildModelCatalog(in, "") {
-		if k := m["key"]; (k == "gemma.gguf" || k == "unused-3b-Q4_K_M.gguf") && len(jlist(m["instances"])) != 1 {
-			t.Errorf("%v: instances %v", k, m["instances"])
-		}
-	}
-}

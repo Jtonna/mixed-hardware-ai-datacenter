@@ -12,15 +12,9 @@ if [ $# -ge 2 ] && [ "$1" = "--load" ]; then LOAD_MODEL="$2"; fi
 CONFIG="${CONFIG:-/opt/llm-scheduler/seed-config.yaml}"
 PROFILES="${TMPDIR:-/tmp}/smoke-profiles.$$"
 
-# jq filter giving one TSV row per device (node, model MiB, KV MiB, compute MiB) for the
-# instance of profile $p. Device buffers sit in .instances[].nodes[].memory[]; host (CPU)
-# buffers are in .host_memory and are deliberately not read here.
-STATUS_DEVICE_TSV='.instances[]? | select(.profile == $p) | .nodes[]? | .id as $n | .memory[]? | [$n, .model_mib, .kv_mib, .compute_mib] | @tsv'
-
 FAILS=0
 pass() { printf 'PASS  %s\n' "$*"; }
 bad()  { printf 'FAIL  %s\n' "$*"; FAILS=$((FAILS + 1)); }
-have() { command -v "$1" >/dev/null 2>&1; }
 
 # Profile names from the config: 2-space-indented keys under 'profiles:'.
 profiles() {
@@ -76,14 +70,6 @@ if [ -n "$LOAD_MODEL" ]; then
   TPS="$(printf '%s' "$RESP" | grep -o '"predicted_per_second" *: *[0-9.]*' | head -1 | grep -o '[0-9.]*$' || true)"
   echo "wall time (includes any load): ${WALL}s; completion_tokens: ${OUT_TOK:-n/a}"
   echo "tokens/s (server timings.predicted_per_second): ${TPS:-n/a, not reported}"
-  echo "== per-device memory from /api/status (node, model, kv, compute in MiB)"
-  if have jq; then
-    curl -fsS --max-time 5 "$BASE/api/status" | jq -r --arg p "$LOAD_MODEL" "$STATUS_DEVICE_TSV" \
-      || echo "jq expression failed: check STATUS_DEVICE_TSV against /api/status"
-  else
-    echo "jq not found; raw /api/status:"
-    curl -fsS --max-time 5 "$BASE/api/status"; echo
-  fi
 fi
 
 if [ "$FAILS" -eq 0 ]; then echo "SMOKE PASSED"; else echo "SMOKE FAILED: $FAILS"; exit 1; fi

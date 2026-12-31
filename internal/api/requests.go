@@ -33,12 +33,7 @@ func (s *Server) trackRequest(r *http.Request, sent, kind, requested string, p *
 	b := usage.Begin{Kind: kind, Path: r.URL.Path, Requested: requested, BenchRun: benchRun, SourceAddr: callerOf(r),
 		Caller: s.defaultUser(), CallerKind: "default", Client: clientName(user, r.UserAgent())}
 	if p != nil {
-		b.Profile, b.ModelFile, b.Ctx = p.Name, p.Model, p.Ctx
-		// A run-scoped profile (scheduler/scoped.go) is logged under its
-		// production id; the requested name keeps the scope.
-		if base, _, ok := scheduler.SplitScoped(p.Name); ok && s.conf().Profiles[p.Name] == nil {
-			b.Profile = base
-		}
+		b.Profile = p.Name
 	}
 	if _, name, ok := audit.AgentFrom(r.Context()); ok {
 		b.Caller, b.CallerKind = name, "key"
@@ -48,7 +43,7 @@ func (s *Server) trackRequest(r *http.Request, sent, kind, requested string, p *
 
 // leasePlacement is where an admitted request runs.
 func leasePlacement(l *scheduler.Lease) usage.Placement {
-	pl := usage.Placement{SchedID: l.ID, Instance: l.Instance, InstanceKey: l.InstanceKey, Session: l.Session, ModelFile: l.ModelFile, Ctx: l.Ctx, Nodes: make([]usage.Node, len(l.Nodes))}
+	pl := usage.Placement{SchedID: l.ID, Instance: l.Instance, InstanceKey: l.InstanceKey, Session: l.Session, ModelFile: l.ModelFile, Nodes: make([]usage.Node, len(l.Nodes))}
 	for i, n := range l.Nodes {
 		pl.Nodes[i] = usage.Node{ID: n.ID, Name: n.Name, Role: n.Role, Share: n.Share}
 		if n.Role == scheduler.RoleHost {

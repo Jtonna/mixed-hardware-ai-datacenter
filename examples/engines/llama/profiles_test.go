@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -17,7 +16,7 @@ func TestExampleProfileSplit3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pl := core.Placement{Nodes: []core.PlacedNode{{ID: "n1", BudgetMiB: 12000}, {ID: "n2", BudgetMiB: 12000}, {ID: "n3", BudgetMiB: 6000}}}
+	pl := placement{Nodes: []placedNode{{ID: "n1", BudgetMiB: 12000}, {ID: "n2", BudgetMiB: 12000}, {ID: "n3", BudgetMiB: 6000}}}
 	_, facts := fleetOf(pl, true)
 	h := &scriptHost{nodes: facts, eng: llamaEngine(t)}
 	got, err := script.Run(context.Background(), string(src), script.Request{Profile: "split3", Model: "split3"}, h, script.Limits{})

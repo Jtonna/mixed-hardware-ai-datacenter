@@ -392,11 +392,11 @@ func (h *harness) setScenario(w http.ResponseWriter, r *http.Request) {
 func (h *harness) recordRefused(now time.Time) {
 	fin := now.Add(-50 * time.Second)
 	ps := []string{consoleA.Host, consoleB.Host, consoleC.Host}
-	reason := "load stalled: no new bytes acknowledged for 180 s (8.5 of 25.5 GB sent); the child was stopped"
+	reason := "the model server ended before it was ready (exit status 1)"
 	h.c.hist.Record(history.Event{Ts: fin.UnixMilli(), Type: history.TLoadFinished, Severity: history.Error, Profile: "kimi-dev-72b-iq2s",
 		ModelFile: modelFileOf("kimi-dev-72b-iq2s"), Nodes: ps, SessionID: sessionID(fin.Add(-71*time.Second), 12),
 		Summary: "Loading kimi-dev-72b-iq2s failed after 71.4 s: " + reason + ".",
-		Data:    map[string]any{"outcome": "failed", "reason": reason, "load_s": 71.4, "workers": addrsOf(ps)}})
+		Data:    map[string]any{"outcome": "failed", "reason": reason, "load_s": 71.4}})
 	h.c.hist.Record(history.Event{Ts: fin.Add(400 * time.Millisecond).UnixMilli(), Type: history.TRequestRefused, Severity: history.Warn,
 		Profile: "kimi-dev-72b-iq2s", Summary: "Request for kimi-dev-72b-iq2s refused before start (load failed): " + reason + ".",
 		Data: map[string]any{"reason": "load failed", "status": 503, "message": reason, "waiters": 1}})

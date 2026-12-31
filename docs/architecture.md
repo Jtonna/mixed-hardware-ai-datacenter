@@ -9,7 +9,7 @@ flowchart TB
   subgraph host["Potluck host"]
     direction TB
     sched["potluck container: llm-scheduler"]
-    child["llama-server, one per loaded model"]
+    child["Serving program, one per loaded model"]
     share["potluck-share container: NFS, read only"]
     logs["potluck-logs container: VictoriaLogs"]
     db[("scheduler.db")]
@@ -30,7 +30,7 @@ flowchart TB
 | Part | Where | Job |
 |---|---|---|
 | `llm-scheduler` | `potluck` container on the host | The API, the queue, placement, starting and stopping models, configuration, history, benchmarks, the web UI, the MCP server. One Go binary. |
-| `llama-server` | Child processes of the scheduler | One per loaded model. It holds the model's first part on the host GPU (when placed there) and drives the remote workers over llama.cpp RPC. It answers the client requests the scheduler forwards. |
+| Serving program | A launch on a node, or a child process of the scheduler | One per loaded model: what the profile's script or command says. It answers the client requests the scheduler forwards. |
 | `potluck-agent` | One per node | Registers the node, fetches programs, starts and stops the worker, enforces the lease and a memory watchdog, reports memory and stats, ships log lines. |
 | `rpc-server` | Started by the agent, one per load | The worker. It serves one client at a time. It reads its part of the model from the share, or receives it over the RPC connection. |
 | Share | `potluck-share` container | A read-only NFSv4 export of the model folder on port 2049, bound to the address the nodes use. A separate container, so a scheduler restart does not cut it. |
@@ -43,17 +43,17 @@ flowchart TB
 | 3122 | Scheduler (8080 inside the container) | Clients, the web UI, agents |
 | 2049 | Share | Nodes that read model files from the share |
 | 50060 | Agent API on each node | The scheduler |
-| 50052 | `rpc-server` during a load | The load's `llama-server`: the scheduler's, or a host node's |
+| 50052 | `rpc-server` during a load | The load's `llama-server`: the serving node's |
 | 50061 | `llama-server` of a host launch on a node (release 0.1.9), only while it runs | The scheduler only; every route but `/health` wants the launch's per-launch key |
 
 ### Words
 
-- **Profile**: a model a client can ask for: the model file, the context size and other settings. Clients use the profile name, for example `gemma-3-12b:32k`.
+- **Profile**: a model a client can ask for: a script that says which programs run where (`kind: script`), or a command (`kind: command`). Clients use the profile name, for example `gemma-3-12b:32k`.
 - **Node**: a machine in the pool. The host's own GPU is the **local node**.
 - **Tier**: a rule that matches nodes and gives them a priority, the memory to keep free (headroom), the link speed and a settle time.
-- **Instance**: one loaded profile: one `llama-server` and the nodes it holds. A node holds at most one instance, because a worker serves one client.
-- **Launch**: one run of `rpc-server` (a worker launch) or `llama-server` (a host launch, release 0.1.9) on one node, from the start request to its exit.
-- **Host**: the machine that runs a load's `llama-server`. The scheduler's own machine, unless the profile says `host: node` or the setting `auto_host` lets the scheduler pick one of the placed nodes.
+- **Instance**: one loaded profile: its programs and the nodes it holds. A node holds at most one instance.
+- **Launch**: one run of a program on one node, from the start request to its exit.
+- **Host**: the machine that runs a load's serving program: a node the script names, or the scheduler's own machine.
 - **Release**: one version string that names the scheduler, the agent and the program set together.
 
 ## 2. Package map
@@ -66,15 +66,12 @@ flowchart TB
 | `internal/api` | HTTP routes: the OpenAI paths, llama-swap compatible paths, admin paths, the web UI files (`internal/api/ui`). |
 | `internal/proxy` | Reads the model name from a request and streams the request to the instance. |
 | `internal/scheduler` | The state machine: instances, the queue, claims, eviction, timers, failure rules. |
-| `internal/placer` | Pure functions: place a model, plan an eviction, or say why neither works. |
-| `internal/estimate`, `internal/gguf` | Read the model file header and estimate the memory need. |
-| `internal/engine` | The engine seam: the `Engine` interface and its registry. A profile's engine (its `engine` field, else the one its kind implies) gives the scheduler the command line, environment, readiness path, context check and load-log reader; an engine that splits a model (`Splitter`) also gives the tensor split, device order, host launch args and memory projection. |
-| `internal/engine/llama`, `internal/engine/generic` | The built-in engines: llama.cpp, whose profiles (`kind: llama`) this version stores and no longer runs, and a fixed command (`kind: command`). `internal/engine/builtin` registers both. |
+| `internal/placer` | Pure functions behind `fleet.place` and the command profile: place a need, plan an eviction, or say why neither works. |
 | `internal/script`, `internal/enginestore` | Engine-agnostic profiles (`kind: script`, [script-profiles.md](script-profiles.md)): the profile script runtime, and the store of engine packages the scripts name. The scheduler runs a script off its loop (`scheduler/script.go`, `scripthost.go`), fit-checks the plan's serving role on its node, and starts it as a generic launch on the node's agent (`pool/generic.go`). |
-| `internal/instance` | Starts, health-checks and stops one child with the argv its engine built, follows its load with the engine's reader; `RemoteChild` stands for a host running on a node. |
+| `internal/instance` | Starts, health-checks and stops one child of the scheduler's machine; `RemoteChild` stands for a serving program on a node. |
 | `internal/pool` | Agent membership: the registry of agents, the node view the scheduler reads, worker launches and host launches. The machines of earlier runs are read back from the event history at start (`known.go`). |
 | `internal/release` | Loads and verifies the program release handed out to agents. |
-| `internal/needstore` | Keeps learned memory needs in the database across restarts. |
+| `internal/needstore` | The tables of the memory needs earlier versions learned. Nothing reads them for a placement; they stay for a way back. |
 | `internal/startups` | Turns the agents' start-up reports into start-up figures per node. |
 | `internal/config`, `internal/cfgstore`, `internal/cfgsvc`, `internal/audit` | The configuration document and its schema, revisions and the audit log in SQLite, and the one service every change goes through. |
 | `internal/history` | The event history: JSON Lines files on disk, the newest events in memory. |
@@ -86,7 +83,9 @@ flowchart TB
 | `internal/fleet` | Legacy fleet membership (section 9), and the local GPU probe. |
 | `internal/agentproto` | The wire types of the agent and stats contracts. |
 | `internal/agent/...` | The agent's parts: identity, hardware, programs, launches, the model source, stats, log shipping, start-up report. |
-| `internal/testutil`, `internal/e2e` | Fake `llama-server`, fake agents, end-to-end tests. |
+| `internal/gguf` | Reads a model file's header: names, sizes, shards. |
+| `internal/estimate` | The margin arithmetic of the placer, and the restore point size the model facts tool reports. |
+| `internal/testutil`, `internal/e2e` | Fake programs, fake agents, end-to-end tests. |
 
 ### Inside the scheduler
 
@@ -102,9 +101,9 @@ What the deployment keeps under `POTLUCK_ROOT` (default `/srv/potluck`):
 
 | Folder | Holds |
 |---|---|
-| `data/` | `scheduler.db`: configuration, revisions, audit log, benchmarks and runs, learned memory needs, node pause and removal. `usage.db`: the request log and its hourly and daily totals (section 3.1) |
+| `data/` | `scheduler.db`: configuration, revisions, audit log, benchmarks and runs, measurement records, node pause and removal. `usage.db`: the request log and its hourly and daily totals (section 3.1) |
 | `history/` | The event history, JSON Lines |
-| `child-logs/` | The full output of every `llama-server` and a copy of every worker launch log |
+| `child-logs/` | The full output of every child of the scheduler and a copy of every worker launch log |
 | `programs/` | The program releases handed out to agents |
 | `logs-store/` | The log store's data |
 
@@ -160,23 +159,19 @@ flowchart TD
   claim --> start
   evict -->|"no"| queue["Wait in the queue until queue_timeout"]
   queue --> place
-  start --> launch["Start a worker launch on each remote node"]
-  launch --> child["Start llama-server with the workers"]
+  start --> launch["Start the helper programs on their nodes"]
+  launch --> child["Start the serving program"]
   child --> ready["Health check passes: ready"]
   ready --> serve
 ```
 
-**Need.** A profile's memory need is its `needs_mib` when set, else an estimate from the model file (weights plus the KV cache of the layers that keep one, with a margin), plus, on every device of the placement, `device_overhead_mib` and a compute buffer that grows with the context (4 KiB per context token, measured). After a load with the same settings succeeds, the measured figure is learned: it replaces the estimate, and replaces `needs_mib` when it is larger. Models with sliding-window attention need a measured `needs_mib`: the estimate is several times too high for them.
+**Need.** A command profile's memory need is its `needs_mib`. A script states what each of its parts needs, from its options and the records of earlier loads ([script-profiles.md](script-profiles.md#measurements)). The scheduler estimates nothing: it knows no engine and no model format beyond a file's name and size.
 
-**Reserve.** Before a load, what each node will take is worked out assuming the context is filled completely: the need share (weights plus context) and a fill reserve of `fill_reserve_kib_per_token` x the context per node, or, when it is higher, the most a node gave up for the profile in its latest normal load-to-unload cycle (the stored peak: it raises the figure, never lowers it). With `placement_uses_reserved`, a node counts as having the smaller of its latest and its average free memory (`free_average_window`), less what is reserved there and not measured yet; the per-node margin is `margin_measured_mib` or `margin_estimated_percent` when set, else the split skew margin. With any reservation setting on, every placement is held to that calculation, and no budget is ever above the one the default rules give. `POST /api/plan` shows the whole calculation per node in its `memory` section, for a profile that is not loaded too; its `fits` is the decision. The defaults keep the placement described here.
+**Reserve.** Before a load, what each node will take is reserved there. With `placement_uses_reserved`, a node counts as having the smaller of its latest and its average free memory (`free_average_window`), less what is reserved there and not measured yet; `margin_measured_mib` keeps a margin on shared-memory nodes. No budget is ever above the one the default rules give. `POST /api/plan` shows the whole calculation per node in its `memory` section, for a profile that is not loaded too; its `fits` is the decision.
 
-**Queue and wait.** When a load cannot start because no host can be found (the scheduler's machine is switched off and no node can host), the request waits in the queue instead of being refused with an error (`heldHostWaits`, "no node can host"). The request stays queued until a node becomes available, the scheduler's machine is brought back online, the request times out (`queue_timeout`), or the profile is unloaded. A waiting request does not block other profiles.
+**Placement.** A script chooses the nodes itself, or asks `fleet.place`: tiers in priority order, one node if one fits, else the fewest nodes up to the limit it states. The scheduler checks each part against its node before the start. A command profile runs on the scheduler's machine. `exclude_nodes` keeps nodes out completely; `no_auto_nodes` keeps them for scripts that name them. A profile that needs an excluded node stays valid configuration and is refused at run time (reason `node excluded`, naming the `exclude_nodes` entry) until the exclusion is lifted.
 
-**Projection (opt-in, `node_memory_projection`).** For a split placement, a node's figure is the whole need x its split fraction until a load on the same node set and split has measured per-node figures. With the setting on, before the first load of such a placement and while all of its nodes are free, the scheduler starts worker launches there without `expect_mib`, runs `llama-fit-params --fit off --fit-print on` with the host's real arguments against them, and stops them. The per-device model, context and compute buffers it prints, plus the device runtime (`device_overhead_mib`, or the residual measured on that node for the llama build in use), become the node's share in the reservation rule, the forced fit checks and `expect_mib`. Measured figures rank above a projection, a projection above the fraction. Any doubt (no tool, another llama build, a failure, a timeout, output that does not parse or does not add up to the model file) keeps the fraction estimate, and the plan's `memory.projection` says why. The pass never unloads anything, and the load that follows uses launches of its own (`scheduler/projpass.go`, `projshares.go`, `projresidual.go`; `internal/fitparams`).
-
-**Placement.** Tiers are tried in priority order. The placer takes one node if one fits, else the fewest nodes up to `max_pool`. A profile with `force_nodes` uses exactly those nodes. On shared-memory nodes a split model must fit each node's share with a skew margin, because the split never lands evenly. `exclude_nodes` keeps nodes out completely; `no_auto_nodes` keeps them for forced profiles only. A profile that forces an excluded node stays valid configuration: a write that creates the combination returns it as a warning, and the profile is refused at run time (reason `node excluded`, naming the `exclude_nodes` entry) until the exclusion is lifted.
-
-**A node for command profiles only.** A node in `no_auto_nodes` that no llama profile forces takes command profiles only (for example speech-to-text), because a command profile runs on the local node and `no_auto_nodes` does not apply to it. That is how to configure a server that should only run such services: put it in `no_auto_nodes` and name it in no llama profile's `force_nodes`. There is no separate setting for it.
+**A node for command profiles only.** A command profile runs on the local node, and `no_auto_nodes` does not apply to it. So a server that should only run such services goes in `no_auto_nodes` and is named in no script. There is no separate setting for it.
 
 **Queue and eviction.** Each profile has at most one queue entry. When nothing fits, the scheduler plans an eviction: it claims nodes and stops idle models on them, or lets busy ones drain first. A model that just loaded is protected for about as long as it took to load (`min_hold` to `max_hold`). A running generation is never cut off by scheduling. An idle model unloads after `ttl`.
 
@@ -185,34 +180,29 @@ flowchart TD
 ```mermaid
 sequenceDiagram
   participant S as Scheduler
-  participant A as Agent on each worker node
-  participant W as rpc-server
-  participant L as llama-server
-  S->>A: POST /launch, role worker, lease 20 s, expect_mib
-  A->>A: checks memory, release, port, model source
+  participant A as Agent on each node
+  participant W as Helper programs
+  participant L as Serving program
+  S->>A: POST /launch, lease 20 s, expect_mib
+  A->>A: checks memory, engine build, port, model source
   A->>W: start
   A-->>S: 202 starting
   S->>A: GET /launch until ready
-  S->>L: start, pointed at every worker
-  L->>W: connect, load the model part
-  W->>W: read the model file from the share
+  S->>L: start, with the helpers' addresses
+  L->>W: connect, load
   S->>A: renew the lease every 5 s
   L-->>S: health ok, the instance is ready
 ```
 
-The agent refuses a launch that would not fit its memory (`would_not_fit`), so a bad estimate cannot freeze a machine. While the launch runs, the agent's watchdog kills it when available memory falls below its floor. A launch whose lease is not renewed for 20 s is stopped by the agent itself, so a node never keeps a worker for a scheduler that is gone.
+The agent refuses a launch that would not fit its memory (`would_not_fit`), so a wrong figure cannot freeze a machine. While the launch runs, the agent's watchdog kills it when available memory falls below its floor. A launch whose lease is not renewed for 20 s is stopped by the agent itself, so a node never keeps a program for a scheduler that is gone.
 
-**A zone as host (release 0.1.9).** A profile with `host: node` and `force_nodes` runs its `llama-server` on the first forced node instead of the scheduler's machine. **A host chosen at load time (0.1.12 scheduler image).** A profile without `force_nodes` that says `host: node`, or says nothing while `auto_host` is on, is placed as a server-hosted load (the placer and the reservation gate see the server shape). When the instance starts (`startInstance`, `hostauto.go`), the scheduler tries each placed node that advertises `host_launch`: the node moved to the front, `Placement.Host` set, and the memory rows of a copy of the profile with `host: node` (so the host overhead and the node-hosted need shape count). The node with the most `remains_mib` that also passes the reservation gate hosts; the instance runs that copy (`inst.prof`; the configured profile is `inst.baseProf`, used for staleness and a requeue), so from there on it is exactly a forced host on a node. With none, the scheduler tries extra online idle nodes outside the placement; if any can host it adds one as an RPC worker (a PC host, charged RAM = input layer + 4096 MiB, ranked by room), or falls back to the scheduler's machine. A placement that includes the scheduler's own machine is always server-hosted. The worker launches start first, on the other forced nodes; then the scheduler sends that node's agent a host launch (`role: host`, agent contract 6.15) with the workers' addresses, the split (host first), `expect_mib` (its device share plus `host_overhead_mib`), the file-load mode and a new random key. The agent starts `llama-server` on port 50061 with the key in a RAM file (`--api-key-file`). The scheduler checks `/health` from its own side, then forwards requests to the node with `Authorization: Bearer <key>`. The host is the instance's child as on the scheduler's machine (`instance.RemoteChild`, driven by the pool from the agent's reports), so the queue, eviction, leases, failures and history are the same. Only an agent that advertises `host_launch` is asked; the scheduler's own machine cannot be a device of a node host. Learned needs of such loads are kept under a shape of their own. `host_no_mmap` (default off) makes the host load without mmap, which also gives read progress.
+**A switched-off machine takes no load.** A node that is excluded (`exclude_nodes`) or paused gets nothing new. What runs on it keeps running.
 
-**A switched-off machine takes no load (release 0.1.12 scheduler image).** A node that is excluded (`exclude_nodes`) or paused is not a worker and is not counted as a candidate host. When the scheduler's own machine is excluded or paused (the "switched off" state), a `host: server` profile or a `host: node` profile whose placement uses the scheduler's machine does not fail: the request waits in the queue (`heldHostWaits`, "no node can host"), and is served when a node can host or the machine is brought back. A `host: server` load that waits for a host while its queue timeout fires is answered 503.
+**Failures.** A program that exits or a load timeout fails the load. Waiting clients get `502` with the reason, and the profile is backed off for a while. A node that sends no heartbeat is lost after 10 s (20 s while it runs a launch); its instance is ended and the other members are stopped. A program that ends for lack of memory is kept in the profile's measurement record (`kills`).
 
-**PC hosts (release 0.1.12 scheduler image).** When no placed node of a server-hosted placement can host (`autoHost`), and no extra online idle node among the placed can host, the scheduler looks at all online idle nodes outside the placement (`extraHosts`, `hostauto.go`). A node is excluded from extra-host consideration when it is not online, paused (as the pool lists it, also while an unpause has not reached its agent), in `no_auto_nodes`, excluded, agent-held, busy with another instance, or cannot host for memory/reason. `no_auto_nodes` means no layers placed automatically, and an added host holds layers; the scheduler's machine, which hosts with no layers, still hosts when it is in `no_auto_nodes`. If the profile has no forced `tensor_split`, the scheduler adds the best candidate as an RPC worker (a PC node) and runs the host launch on it. The PC host is charged system RAM for its input layer (`hostInputMiB`, read from the model's GGUF tensor list) plus 4096 MiB reserve (`hostReserveMiB`); discrete-GPU nodes use this RAM room as the primary sort key (GPU room is the tie-break). Shared-memory nodes are ranked by `remains_mib`. The scheduler's machine hosts only when no extra host fits and it is not switched off. If the server is switched off and no host fits anywhere, the request waits.
+**Script profiles.** How a script is run, what it can read and what it returns: [script-profiles.md](script-profiles.md).
 
-**Failures.** A worker that exits, a load timeout, or a load that stops making progress (`load_stall_timeout`) fails the load. Waiting clients get `502` with the reason, and the profile is backed off for a while. A node that sends no heartbeat is lost after 10 s (20 s while it runs a launch); its instance is ended and the other members are stopped. A worker that ends for lack of memory raises the profile's learned need.
-
-**Script profiles.** A `kind: script` profile is placed by its script's plan rather than by the placer, with the same node bookkeeping (hold, claim, eviction, queue, ttl) and a generic launch on the node's agent instead of worker and host launches: see [script-profiles.md](script-profiles.md).
-
-**Ready.** When `llama-server` answers its health check, the instance is ready and the waiting requests are forwarded. When the instance is gone, the scheduler stops the worker launches.
+**Ready.** When the serving program answers its health check, the instance is ready and the waiting requests are forwarded. When the instance is gone, the scheduler stops its launches.
 
 ## 6. How logs travel
 
@@ -282,7 +272,7 @@ An agent never updates while a launch runs.
 
 | What restarts | What happens |
 |---|---|
-| Scheduler (container restart or new image) | Every loaded model ends, a model hosted on a node too: its host launch is stopped like any other launch the new run does not hold. Each agent's next heartbeat gets `410`; it registers again with its launch, and the scheduler tells it to stop that launch. Configuration, pauses and learned memory needs come back from the database; the newest history events are reloaded. The queue, backoffs and quarantines start empty. Models load again on the next request. A benchmark run that was running is marked failed. |
+| Scheduler (container restart or new image) | Every loaded model ends, a model hosted on a node too: its host launch is stopped like any other launch the new run does not hold. Each agent's next heartbeat gets `410`; it registers again with its launch, and the scheduler tells it to stop that launch. Configuration, pauses and measurement records come back from the database; the newest history events are reloaded. The queue, backoffs and quarantines start empty. Models load again on the next request. A benchmark run that was running is marked failed. |
 | Share | Nodes' reads stand still for about 16 s (the NFS grace time is set to 10 s) and then resume. Their mounts are `hard`, so reads wait instead of failing. The scheduler and loaded models keep running. |
 | Log store | Nothing changes for scheduling. Senders get `503` and keep their lines in their rings until the store is back; the oldest lines go first when a ring is full. |
 | Agent, bare-metal install | The launch is its own systemd unit and keeps running. The restarted agent finds it again and continues its lease from a file. The node counts as silent, not lost, for up to 20 s. |

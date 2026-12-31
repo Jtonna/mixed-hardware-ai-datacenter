@@ -10,36 +10,31 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
-// profiles/single.star, the script twin of a kind: llama profile hosted on
-// one node, against the Go path: for every profile of the committed
-// fixtures (and the export, when set), under every settings variant, the
-// launch the script's options give equals the Go host launch on the same
-// one-node placement, through the real agent launch manager (program, argv
-// and environment; port, key file and program folder are the agent's own
-// on both paths).
+// profiles/single.star, a profile hosted on one node, against what
+// Potluck's own code launched for it (testdata/go-answers): for every case,
+// the launch the script's options give is the same on the same one-node
+// placement, through the real agent launch manager (program, argv and
+// environment; port, key file and program folder are the agent's own).
 
 const singlePath = "profiles/single.star"
 
 // singleNode is the one node of the twin's placement, a discrete GPU.
 const singleNode = "node-a"
 
-// singleScript is profiles/single.star with its CL table replaced by cfg's
+// singleScript is profiles/single.star with its CL table replaced by cl's
 // settings (nil: the script as committed).
-func singleScript(t *testing.T, cfg *config.Config) string {
+func singleScript(t *testing.T, cl *clSettings) string {
 	t.Helper()
 	b, err := os.ReadFile(singlePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(b)
-	if cfg == nil {
+	if cl == nil {
 		return src
 	}
 	i := strings.Index(src, "\nCL = {\n")
@@ -47,11 +42,11 @@ func singleScript(t *testing.T, cfg *config.Config) string {
 	if i < 0 || j < 0 {
 		t.Fatalf("%s: no CL = {...} table to replace", singlePath)
 	}
-	return src[:i+1] + "CL = " + literal(clDict(cfg)) + src[i+1+j+2:]
+	return src[:i+1] + "CL = " + literal(clDict(*cl)) + src[i+1+j+2:]
 }
 
 // singleOptions are the twin's options for p.
-func singleOptions(p core.Profile, deviceMiB int) map[string]string {
+func singleOptions(p profile, deviceMiB int) map[string]string {
 	o := map[string]string{"model": p.Model, "ctx": strconv.Itoa(p.Ctx), "flash_attn": strconv.FormatBool(p.FlashAttn),
 		"build": "b1", "node": singleNode, "device_mib": strconv.Itoa(deviceMiB), "ready_timeout_s": "435",
 		// made on llamaEngine's b1 (figures_test.go figuresOf)
@@ -68,13 +63,13 @@ func singleOptions(p core.Profile, deviceMiB int) map[string]string {
 	return o
 }
 
-// singleFleet is the twin's one-node placement as the Go path and the
+// singleFleet is the twin's one-node placement as the agents and the
 // script see it.
-func singleFleet() (core.Placement, []agentrender.Node, []script.NodeFacts, map[string]string) {
-	pl := core.Placement{Host: singleNode, Nodes: []core.PlacedNode{llamacases.Remote(singleNode, 11, 7518)}}
+func singleFleet() ([]agentrender.Node, []script.NodeFacts, map[string]string) {
+	pl := placement{Host: singleNode, Nodes: []placedNode{remoteNode(singleNode, 11, 7518)}}
 	an, facts := fleetOf(pl, false)
 	pl.Nodes[0].Addr = fmt.Sprintf("%s:%d", an[0].Bind, agentrender.Port)
-	return pl, an, facts, map[string]string{singleNode: pl.Nodes[0].Addr}
+	return an, facts, map[string]string{singleNode: pl.Nodes[0].Addr}
 }
 
 func runSingle(t *testing.T, src string, opts map[string]string, facts []script.NodeFacts) (script.Plan, error) {
@@ -93,7 +88,7 @@ func runSinglePinned(t *testing.T, src string, opts map[string]string, facts []s
 // agree; a build option that disagrees with the pin is refused.
 func TestSingleBuildFromThePin(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	pinned := map[string]string{"llama": "b1"}
 	for _, c := range []struct {
 		name   string
@@ -129,19 +124,19 @@ func TestSingleBuildFromThePin(t *testing.T) {
 }
 
 func TestSingleMatchesGo(t *testing.T) {
-	cases, skipped := profileCases(t)
+	cases := profileCases(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	gos := openGo(t, "single")
 	var d diffs
 	started := map[string]int{}
 	for _, c := range cases {
-		pl, an, facts, addrOf := singleFleet()
+		an, facts, addrOf := singleFleet()
 		where := c.String()
 		if err := root.ModelFile(an[0].ID, c.p.Model); err != nil {
 			t.Fatal(err)
 		}
-		hreq, _ := goHostRequests(c.p, pl, c.cfg, intp(0))
-		want, wantRef := root.Launch(an[0], hreq)
-		reqs, err := scriptRequests(singleScript(t, c.cfg), script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841)},
+		want, wantRef := startedOf(gos.saved(t, where))
+		reqs, err := scriptRequests(singleScript(t, &c.cl), script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841)},
 			&scriptHost{nodes: facts, eng: llamaEngine(t)}, addrOf)
 		if err != nil {
 			d.check(where, "script", "a plan", err.Error())
@@ -161,7 +156,7 @@ func TestSingleMatchesGo(t *testing.T) {
 			started[c.input+"/"+c.name]++
 		}
 	}
-	t.Logf("%d profile x variant cases, started alike %d profiles; skipped %v", len(cases), len(started), skipped)
+	t.Logf("%d profile x variant cases, started alike %d profiles", len(cases), len(started))
 	// the shapes this script exists for must have been compared and started
 	names := []string{"llama-fixture/twin-single-node", "llama-fixture/extra-managed-dup", "llama-fixture/extra-mixed"}
 	for name := range draftCases {
@@ -182,21 +177,19 @@ func TestSingleMatchesGo(t *testing.T) {
 // The committed CL table is Potluck's defaults: with the default settings
 // the unmodified script renders what Go renders.
 func TestSingleDefaultsAreConfigDefaults(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	gos := openGo(t, "single-defaults")
 	var d diffs
 	for _, c := range cases {
 		if c.input != "llama-fixture" || c.name != "twin-single-node" || c.variant != "configured" {
 			continue
 		}
-		cfg := *c.cfg
-		cfg.Defaults = config.DefaultDefaults()
-		pl, an, facts, addrOf := singleFleet()
+		an, facts, addrOf := singleFleet()
 		if err := root.ModelFile(an[0].ID, c.p.Model); err != nil {
 			t.Fatal(err)
 		}
-		hreq, _ := goHostRequests(c.p, pl, &cfg, intp(0))
-		want, _ := root.Launch(an[0], hreq)
+		want, _ := startedOf(gos.saved(t, c.String()))
 		reqs, err := scriptRequests(singleScript(t, nil), script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841)},
 			&scriptHost{nodes: facts, eng: llamaEngine(t)}, addrOf)
 		if err != nil {
@@ -209,17 +202,22 @@ func TestSingleDefaultsAreConfigDefaults(t *testing.T) {
 	d.report(t, 2)
 }
 
-// twinProfile is the fixture profile shaped like the first twin.
-func twinProfile(t *testing.T) core.Profile {
+// twinCase is the case shaped like the first twin, under the configured
+// settings.
+func twinCase(t *testing.T) profileCase {
 	t.Helper()
-	cases, _ := profileCases(t)
-	for _, c := range cases {
+	for _, c := range profileCases(t) {
 		if c.input == "llama-fixture" && c.name == "twin-single-node" {
-			return c.p
+			return c
 		}
 	}
-	t.Fatal("no twin-single-node profile in testdata/profiles.json")
-	return core.Profile{}
+	t.Fatalf("no twin-single-node profile in %s", casesPath)
+	return profileCase{}
+}
+
+func twinProfile(t *testing.T) profile {
+	t.Helper()
+	return twinCase(t).p
 }
 
 // The plan: extra_args last, byte for byte and in order, the managed
@@ -227,7 +225,7 @@ func twinProfile(t *testing.T) core.Profile {
 // need and timeout from the options; host RAM only when given.
 func TestSinglePlan(t *testing.T) {
 	p := twinProfile(t)
-	_, _, facts, _ := singleFleet()
+	_, facts, _ := singleFleet()
 	for _, ram := range []string{"", "10311"} {
 		opts := singleOptions(p, 6841)
 		if ram != "" {
@@ -288,7 +286,7 @@ func TestSingleRefuses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, facts, _ := singleFleet()
+			_, facts, _ := singleFleet()
 			opts := singleOptions(p, 6841)
 			if c.opts != nil {
 				c.opts(opts)

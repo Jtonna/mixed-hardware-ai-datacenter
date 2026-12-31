@@ -54,7 +54,7 @@ func loadCycle(h *harness, gave int, normal bool) {
 // spread a stored peak loses (a normal cycle replaces it).
 func TestPeakCycles_UnloadEventCarriesEveryScriptCyclePeak(t *testing.T) {
 	h := fleetHarness(t).nodes(psNode("a", 2, 12400))
-	p := h.placed("m", 8000, func(p *core.Profile) { p.Ctx = 65536 })
+	h.placed("m", 8000)
 	loadCycle(h, 9500, true)
 	loadCycle(h, 8900, false)
 	loadCycle(h, 8700, true)
@@ -67,7 +67,7 @@ func TestPeakCycles_UnloadEventCarriesEveryScriptCyclePeak(t *testing.T) {
 		normal bool
 	}{{9500, true}, {8900, false}, {8700, true}} {
 		e := evs[i]
-		if e.Data["shape"] != shapeOf(p) || e.Data["ended_normally"] != want.normal {
+		if e.Data["ended_normally"] != want.normal {
 			t.Fatalf("cycle %d: %+v", i, e.Data)
 		}
 		ps := cyclePeaksOf(t, e)
@@ -118,7 +118,7 @@ func TestPeakCycles_FlipListByEveryRow(t *testing.T) {
 	}
 	run := func(t *testing.T, record bool) snap {
 		h := fleetHarness(t).nodes(psNode("a", 2, 12400), psNode("b", 4, 12400))
-		h.placed("m", 8000, onNodes("a"), func(p *core.Profile) { p.Ctx = 65536 })
+		h.placed("m", 8000, onNodes("a"))
 		h.placed("other", 6000, onNodes("a", "b"), func(p *core.Profile) { p.TTL = ptrDur(0) })
 		h.placed("free", 5000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 		h.placed("onb", 3000, onNodes("b"))

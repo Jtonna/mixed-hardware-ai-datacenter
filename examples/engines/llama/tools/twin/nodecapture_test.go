@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -431,11 +432,6 @@ func TestCaptureProcHidesSecrets(t *testing.T) {
 	if got[5] != "/run/k.key" || got[8] != "192.0.2.51:50052" {
 		t.Errorf("API capture redacted too much: %q", got)
 	}
-	// captures under two salts cannot be compared: every hidden value
-	// would differ
-	if co := compareCaptures(&Capture{Source: "node", SaltID: "a1"}, &Capture{Source: "node", SaltID: "b2"}); co.Result != "differ" {
-		t.Errorf("two salts compared %s", co.Result)
-	}
 }
 
 // TestCaptureProcOnARealProcess runs the script on a real child process.
@@ -507,7 +503,7 @@ func nodeFiles(t *testing.T, folder string, envOf func(string) []string) (host, 
 	return filepath.Join(dir, "host.json"), filepath.Join(dir, "worker.json")
 }
 
-func TestNodeCaptureCompare(t *testing.T) {
+func TestNodeCapture(t *testing.T) {
 	f, url := fleet(t)
 	f.insts["alpha"] = map[string]any{"profile": "alpha", "state": "ready", "host_node": "node-1",
 		"nodes": []any{map[string]any{"id": "node-1"}, map[string]any{"id": "node-2"}},
@@ -523,8 +519,7 @@ func TestNodeCaptureCompare(t *testing.T) {
 		return code, c, errs
 	}
 
-	// A: the release programs; B: the engine build's folder. Equal but for
-	// the folder: compare passes argv, env and programs.
+	// the same programs in two folders
 	ah, aw := nodeFiles(t, "programs/0.1.13/linux-amd64-vulkan", hostEnv)
 	bh, bw := nodeFiles(t, "programs/engines/llama/b1/linux-amd64-vulkan", hostEnv)
 	code, ca, errs := ingest("a.cap", ah, aw)
@@ -542,44 +537,13 @@ func TestNodeCaptureCompare(t *testing.T) {
 	if code != 0 || !slices.ContainsFunc(cb.Notes, func(s string) bool { return strings.Contains(s, "not checked") }) {
 		t.Fatalf("exit %d: %s %v", code, errs, cb.Notes)
 	}
-	code, out, _ := tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "b.cap"))
-	res := decode[CompareOut](t, out)
-	if code != 0 || res.Result != "equal" || res.Env != "equal" || res.Programs != "equal" || len(res.Allowed) != 2 {
-		t.Fatalf("exit %d: %+v", code, res)
-	}
-
-	// another environment: differ, naming the variable
-	ch, cw := nodeFiles(t, "programs/engines/llama/b1/linux-amd64-vulkan", func(folder string) []string {
-		return append(hostEnv(folder), "GGML_VK_VISIBLE_DEVICES=1")
-	})
-	ingest("c.cap", ch, cw)
-	code, out, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "c.cap"))
-	res = decode[CompareOut](t, out)
-	if code != 1 || res.Env != "differ" || !slices.ContainsFunc(res.Differences, func(s string) bool { return strings.Contains(s, "GGML_VK_VISIBLE_DEVICES only in B") }) {
-		t.Fatalf("exit %d: %+v", code, res)
-	}
-
-	// another library: programs differ
-	c, _ := readCapture(filepath.Join(dir, "b.cap"))
-	c.Roles[1].Libs[0].SHA256 = sha("another build")
-	writeJSON(t, filepath.Join(dir, "d.cap"), c)
-	code, out, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "d.cap"))
-	if res = decode[CompareOut](t, out); code != 1 || res.Programs != "differ" {
-		t.Fatalf("exit %d: %+v", code, res)
-	}
-	// a library not read: programs not measured, the result incomplete
-	c, _ = readCapture(filepath.Join(dir, "b.cap"))
-	c.Roles[0].Libs[0].SHA256 = ""
-	writeJSON(t, filepath.Join(dir, "e.cap"), c)
-	code, out, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "e.cap"))
-	if res = decode[CompareOut](t, out); code != 3 || res.Programs != "not measured" {
-		t.Fatalf("exit %d: %+v", code, res)
-	}
-	// an API capture against a node capture: refused as a difference
-	api := &Capture{Format: captureFormat, Profile: "alpha", Source: "api", Roles: ca.Roles[:1]}
-	writeJSON(t, filepath.Join(dir, "api.cap"), api)
-	if code, _, _ = tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "api.cap"), "--b", filepath.Join(dir, "b.cap")); code != 1 {
-		t.Fatalf("exit %d", code)
+	// equal but for the folder and the ports: the program's folder is taken out
+	// of the arguments, the environment and the libraries' paths
+	for i, a := range ca.Roles {
+		b := cb.Roles[i]
+		if a.Folder == b.Folder || !slices.Equal(a.Argv, b.Argv) || !maps.Equal(a.Env, b.Env) || a.ExeSHA256 != b.ExeSHA256 || !slices.Equal(a.Libs, b.Libs) || !slices.Equal(a.Files, b.Files) {
+			t.Errorf("role %d differs:\n%+v\n%+v", i, a, b)
+		}
 	}
 }
 
@@ -626,44 +590,6 @@ func TestNodeCaptureRefusals(t *testing.T) {
 	}
 }
 
-// TestRecordFromNodeCaptures: with node captures env and programs are
-// the tool's proofs, and a statement cannot replace them.
-func TestRecordFromNodeCaptures(t *testing.T) {
-	f, url := fleet(t)
-	dir := t.TempDir()
-	if code, _, errs := tool(t, "make", "--api", url, "--profiles", "alpha", "--build", "b1", "--apply"); code != 0 {
-		t.Fatal(errs)
-	}
-	ah, aw := nodeFiles(t, "programs/0.1.13/linux-amd64-vulkan", hostEnv)
-	bh, bw := nodeFiles(t, "programs/engines/llama/b1/linux-amd64-vulkan", hostEnv)
-	// each read in while its profile is loaded, so both are checked
-	// against the instance
-	for _, x := range []struct{ profile, out, h, w, folder string }{
-		{"alpha", "a.cap", ah, aw, "/opt/rel"}, {"alpha--script", "b.cap", bh, bw, "/opt/b1"}} {
-		f.insts = map[string]map[string]any{x.profile: {"profile": x.profile, "state": "ready", "host_node": "node-1",
-			"nodes": []any{map[string]any{"id": "node-1"}, map[string]any{"id": "node-2"}},
-			"cmd":   renderCommand(append(hostArgv(x.folder)[:21], "--api-key", "{key}", hostArgv("")[23], hostArgv("")[24]))}}
-		if code, _, errs := tool(t, "capture", "--api", url, "--profile", x.profile, "--out", filepath.Join(dir, x.out), "--from-node-file", x.h, "--from-node-file", x.w); code != 0 {
-			t.Fatal(errs)
-		}
-	}
-	_, out, _ := tool(t, "compare", "--api", url, "--a", filepath.Join(dir, "a.cap"), "--b", filepath.Join(dir, "b.cap"))
-	cmp := filepath.Join(dir, "cmp.json")
-	if err := os.WriteFile(cmp, []byte(out), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rec := filepath.Join(dir, "r.jsonl")
-	code, out, errs := tool(t, "record", "--api", url, "--file", rec, "--profile", "alpha", "--compare", cmp)
-	r := decode[Record](t, out)
-	if code != 0 || r.Proofs["argv"].Status != "pass" || r.Proofs["env"].Status != "pass" || r.Proofs["programs"].Status != "pass" || r.Proofs["env"].Source != "tool" {
-		t.Fatalf("exit %d: %s\n%+v", code, errs, r.Proofs)
-	}
-	code, _, errs = tool(t, "record", "--api", url, "--file", rec, "--profile", "alpha", "--compare", cmp, "--proof", "env=pass:I looked")
-	if code != 1 || !strings.Contains(errs, "a statement cannot replace a measurement") {
-		t.Fatalf("exit %d: %s", code, errs)
-	}
-}
-
 func TestNormalizeValue(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"/p/rel", "{folder}"},
@@ -689,39 +615,29 @@ func TestNormalizeValue(t *testing.T) {
 	}
 }
 
-// TestDifferentModelFilesDiffer (review N1): two launches whose -m names
-// different files under their program folders, or the same path with
-// another size, compare "differ"; normalizing the folder never hides a
-// model file.
+// TestDifferentModelFilesDiffer (review N1): taking the program's folder out of
+// a command line never hides a model file: two files under two program folders
+// stay two paths, and a file is known by its size too.
 func TestDifferentModelFilesDiffer(t *testing.T) {
-	proc := func(folder, model string, size int64) NodeProc {
+	role := func(folder, model string, size int64) CaptureRole {
 		h := sha("llama-server program bytes")
-		return NodeProc{PID: 1, Exe: folder + "/llama-server", ExeSHA256: &h, Argv: []string{folder + "/llama-server", "-m", model, "--port", "1"},
-			Env: []string{"LD_LIBRARY_PATH=" + folder}, Libs: []NodeLib{}, Files: []NodeFile{{Path: model, Size: &size}}}
-	}
-	capture := func(p NodeProc) *Capture {
-		r, err := nodeRole("node-1", p)
+		r, err := nodeRole("node-1", NodeProc{PID: 1, Exe: folder + "/llama-server", ExeSHA256: &h, Argv: []string{folder + "/llama-server", "-m", model, "--port", "1"},
+			Env: []string{"LD_LIBRARY_PATH=" + folder}, Libs: []NodeLib{}, Files: []NodeFile{{Path: model, Size: &size}}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &Capture{Source: "node", Roles: []CaptureRole{r}}
+		return r
 	}
-	same := compareCaptures(capture(proc("/opt/a", "/models/m.gguf", 7)), capture(proc("/opt/b", "/models/m.gguf", 7)))
-	if same.Result != "equal" {
-		t.Fatalf("one model file in two program folders: %s %v", same.Result, same.Differences)
+	x, y := role("/opt/a", "/models/m.gguf", 7), role("/opt/b", "/models/m.gguf", 7)
+	if !slices.Equal(x.Argv, y.Argv) || !slices.Equal(x.Files, y.Files) || !maps.Equal(x.Env, y.Env) {
+		t.Fatalf("one model file in two program folders: %+v %+v", x, y)
 	}
-	for _, c := range []struct {
-		name string
-		a, b NodeProc
-	}{
-		{"two files under the program folders", proc("/opt/a", "/opt/a/m.gguf", 7), proc("/opt/b", "/opt/b/m.gguf", 7)},
-		{"one path, another size", proc("/opt/a", "/models/m.gguf", 7), proc("/opt/b", "/models/m.gguf", 8)},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if co := compareCaptures(capture(c.a), capture(c.b)); co.Result != "differ" || co.Argv != "differ" {
-				t.Fatalf("%s %s %v", co.Result, co.Argv, co.Differences)
-			}
-		})
+	x, y = role("/opt/a", "/opt/a/m.gguf", 7), role("/opt/b", "/opt/b/m.gguf", 7)
+	if slices.Equal(x.Argv, y.Argv) || slices.Equal(x.Files, y.Files) {
+		t.Errorf("two files under the program folders: %+v %+v", x, y)
+	}
+	if x, y = role("/opt/a", "/models/m.gguf", 7), role("/opt/b", "/models/m.gguf", 8); slices.Equal(x.Files, y.Files) {
+		t.Errorf("one path, another size: %+v %+v", x, y)
 	}
 }
 
@@ -764,8 +680,8 @@ func TestLoadAndUnload(t *testing.T) {
 	if code, _, errs := tool(t, "load", "--api", url, "--profile", "alpha", "--marker", mk, "--apply"); code != 0 || f.insts["alpha"] == nil {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	f.cmds["beta"] = goCmd
-	f.plans["beta"] = goPlan() // the same node: refused, nothing evicted
+	f.cmds["beta"] = serverCmd
+	f.plans["beta"] = twinPlan("b1") // the same node: refused, nothing evicted
 	if code, _, errs := tool(t, "load", "--api", url, "--profile", "beta", "--marker", filepath.Join(t.TempDir(), "b"), "--apply"); code != 1 || !strings.Contains(errs, "alpha is loaded on node-1") || f.insts["beta"] != nil {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
@@ -789,7 +705,7 @@ func TestUnloadOnlyItsOwnLoad(t *testing.T) {
 		return code, errs
 	}
 	// no marker: never "unload any profile by name"
-	f.insts["other"] = f.instance("other", goCmd)
+	f.insts["other"] = f.instance("other", serverCmd)
 	if code, errs := unload("--profile", "other"); code != 2 || f.insts["other"] == nil {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
@@ -809,7 +725,7 @@ func TestUnloadOnlyItsOwnLoad(t *testing.T) {
 	}{
 		{"another profile named", func() {}, []string{"--profile", "other"}, "marks a load of alpha, not other"},
 		{"loaded again by someone else", func() {
-			in := f.instance("alpha", goCmd)
+			in := f.instance("alpha", serverCmd)
 			in["created"] = "2026-12-28T09:30:00Z"
 			f.insts["alpha"] = in
 		}, nil, "not the tool's to unload"},
@@ -845,4 +761,15 @@ func TestUnloadOnlyItsOwnLoad(t *testing.T) {
 	if code != 1 || !strings.Contains(errs, "1 request(s) in flight") || !strings.Contains(errs, "left loaded") || f.insts["alpha"] == nil || slices.Contains(f.calls, "POST /api/unload") {
 		t.Fatalf("exit %d, calls %v: %s", code, f.calls, errs)
 	}
+}
+
+func readCapture(file string) (*Capture, error) {
+	var c Capture
+	if err := readJSON(file, &c); err != nil {
+		return nil, err
+	}
+	if c.Format != captureFormat {
+		return nil, fmt.Errorf("%s: format %q", file, c.Format)
+	}
+	return &c, nil
 }

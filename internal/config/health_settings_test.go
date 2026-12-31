@@ -14,7 +14,7 @@ func TestHealthSettingsDefaultsStorageAndBounds(t *testing.T) {
 		{"loop_step_warn_ms: 1000\nmodels_disk_budget_gb: 0\n", false, false},
 		{"loop_step_warn_ms: 250\nmodels_disk_budget_gb: 400\n", true, true},
 	} {
-		imp, err := ParseYAMLImport([]byte(c.yml), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+		imp, err := ParseYAMLImport([]byte(c.yml), Bootstrap{ModelsDir: "/m"}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -24,19 +24,19 @@ func TestHealthSettingsDefaultsStorageAndBounds(t *testing.T) {
 			t.Fatalf("%q: stored settings %v", c.yml, imp.Doc.Settings)
 		}
 	}
-	cfg, err := Build(NewDocument(), Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	cfg, err := Build(NewDocument(), Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.LoopStepWarnMs != DefaultLoopStepWarnMs || cfg.ModelsDiskBudgetGB != 0 {
 		t.Fatalf("defaults %d %d", cfg.LoopStepWarnMs, cfg.ModelsDiskBudgetGB)
 	}
-	cfg, err = Build(&Document{Settings: map[string]any{"loop_step_warn_ms": 250.0, "models_disk_budget_gb": 400.0}}, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always})
+	cfg, err = Build(&Document{Settings: map[string]any{"loop_step_warn_ms": 250.0, "models_disk_budget_gb": 400.0}}, Bootstrap{ModelsDir: "/m"}, Options{})
 	if err != nil || cfg.LoopStepWarnMs != 250 || cfg.ModelsDiskBudgetGB != 400 {
 		t.Fatalf("set: %v %+v", err, cfg)
 	}
 	for _, bad := range []map[string]any{{"loop_step_warn_ms": 5.0}, {"loop_step_warn_ms": float64(MaxLoopStepWarnMs + 1)}, {"models_disk_budget_gb": -1.0}} {
-		if _, err := Build(&Document{Settings: bad}, Bootstrap{ModelsDir: "/m"}, Options{FileExists: always}); err == nil {
+		if _, err := Build(&Document{Settings: bad}, Bootstrap{ModelsDir: "/m"}, Options{}); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
 	}

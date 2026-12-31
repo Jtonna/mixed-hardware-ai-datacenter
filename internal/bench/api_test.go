@@ -24,8 +24,8 @@ func fakeSchedulerServer(t *testing.T) (*httptest.Server, *[]string) {
 	})
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"time":"2026-11-18T10:00:00.000Z","instances":[{"profile":"m","state":"starting","in_flight":0,"waiters":1,"log_file":"/var/log/llm-children/x.log",
-		 "device_total_mib":7900.5,"nodes":[{"id":"aa:01","memory":[{"total_mib":7000},{"total_mib":900.5}]}],
-		 "load":{"session_id":"ld-1-1","elapsed_s":4.5,"bytes_total":1000,"bytes_sent":500,"progress":0.5,"eta_s":4,"workers":[]}}],
+		 "nodes":[{"id":"aa:01"}],
+		 "load":{"session_id":"ld-1-1","elapsed_s":4.5}}],
 		 "queue":[{"profile":"x"}],
 		 "recent_loads":[{"session_id":"ld-0-1","model":"m","outcome":"ready","reason":"","finished_at":1795055906526,"load_s":66.1,"workers":["192.0.2.2:50052"]}],
 		 "view":{"nodes":[{"id":"aa:01","hostname":"ps5-a"}]}}`)
@@ -80,8 +80,8 @@ func TestHTTPAPIAgainstTheSchedulerShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := st.Instance("m")
-	if in == nil || in.LogFile == "" || in.Load == nil || in.Load.SessionID != "ld-1-1" || *in.Load.BytesSent != 500 || in.DeviceTotalMiB != 7900.5 ||
-		in.Nodes[0].MemoryMiB != 7900.5 || st.QueueLen != 1 || st.Hostnames["aa:01"] != "ps5-a" || st.RecentLoads[0].LoadS != 66.1 || len(in.Load.Raw) == 0 {
+	if in == nil || in.LogFile == "" || in.Load == nil || in.Load.SessionID != "ld-1-1" ||
+		len(in.Nodes) != 1 || st.QueueLen != 1 || st.Hostnames["aa:01"] != "ps5-a" || st.RecentLoads[0].LoadS != 66.1 || len(in.Load.Raw) == 0 {
 		t.Fatalf("%+v", in)
 	}
 	h, err := api.LoadHistory(ctx, "ld-0-1")
@@ -139,9 +139,8 @@ func TestHead(t *testing.T) {
 }
 
 // The figures a step records come from the status (available memory per node,
-// the instance's load mode) and the plan (load mode, reload from cache). An
-// older scheduler sends none of them, and they stay empty.
-func TestParseStatusAndPlanStepFacts(t *testing.T) {
+// the instance's load mode). An older scheduler sends none of them, and they stay empty.
+func TestParseStatusStepFacts(t *testing.T) {
 	s, err := ParseStatus([]byte(`{"instances":[{"profile":"m","state":"starting","load_mode":"file_read","nodes":[{"id":"a"}]}],
 	  "view":{"nodes":[{"id":"h","hostname":"host-1","local":true,"free_mib":7000},
 	    {"id":"a","hostname":"ps5-a","free_mib":9000,"agent":{"mem_available_mib":11000}},
@@ -161,38 +160,6 @@ func TestParseStatusAndPlanStepFacts(t *testing.T) {
 	old, _ := ParseStatus([]byte(`{"instances":[{"profile":"m","state":"ready"}],"view":{"nodes":[{"id":"a"}]}}`))
 	if old.Instances[0].LoadMode != "" || old.Workers[0].AvailMiB != nil {
 		t.Fatalf("%+v", old)
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"model":"m","action":"start","placement":[{"id":"a"}],"load_mode":"file_read",
-		  "reload_from_cache":[{"id":"a","verdict":"partial","shared":true,"file_mib":6676,"model_mib":7153,"memory_mib":13351,"margin_mib":2000,"cached_pct":63}]}`))
-	}))
-	defer srv.Close()
-	p, err := (&HTTPAPI{Base: srv.URL}).Plan(t.Context(), "m")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.LoadMode != "file_read" || len(p.Reload) != 1 || p.Reload[0].ID != "a" || p.Reload[0].Verdict != "partial" || *p.Reload[0].CachedPct != 63 ||
-		!p.Reload[0].Shared || p.Reload[0].FileMiB != 6676 || p.Reload[0].MemoryMiB != 13351 {
-		t.Fatalf("%+v", p)
-	}
-}
-
-// The plan's cache figures and the reason for the flag are kept with the step.
-func TestPlanCacheFields(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"model":"m","action":"start","load_mode":"file_read","reload_from_cache":[{"id":"a","verdict":"full","file_mib":4512,
-		  "cached_now_mib":6959,"cache_room_mib":-124,"cache_occupied":true,"cache_last_file":"other.gguf","cache_note":"last load on this node was other.gguf"}]}`))
-	}))
-	defer srv.Close()
-	p, err := (&HTTPAPI{Base: srv.URL}).Plan(t.Context(), "m")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := p.Reload[0]
-	if r.CachedNowMiB == nil || *r.CachedNowMiB != 6959 || r.CacheRoomMiB == nil || *r.CacheRoomMiB != -124 || !r.CacheOccupied ||
-		r.CacheLastFile != "other.gguf" || r.CacheNote != "last load on this node was other.gguf" {
-		t.Fatalf("%+v", r)
 	}
 }
 

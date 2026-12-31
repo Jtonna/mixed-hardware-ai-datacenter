@@ -18,7 +18,11 @@ func ParseProfile(b []byte) (*config.ProfileSpec, error) {
 	var p config.ProfileSpec
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	err := dec.Decode(&p)
+	if err == nil {
+		err = p.UnknownFields()
+	}
+	if err != nil {
 		return nil, &ValidationError{Messages: []string{"profile: " + err.Error()}}
 	}
 	return &p, nil
@@ -74,6 +78,9 @@ func (s *Service) SetStage(ctx context.Context, o WriteOpts, id, stage string) (
 		if !ok {
 			return fmt.Errorf("profile %q: %w", id, ErrNotFound)
 		}
+		if p.Kept() {
+			return &ValidationError{Messages: []string{config.UnsupportedText(id, core.Kind(p.Kind))}}
+		}
 		cp := *p
 		cp.Stage = stage
 		d.Profiles[id] = &cp
@@ -107,14 +114,21 @@ func (s *Service) CheckProfile(ctx context.Context, id string, p *config.Profile
 	if id == "" {
 		return nil, s.rev, &ValidationError{Messages: []string{"profile id must not be empty"}}
 	}
-	before, after := s.doc.Clone(), s.doc.Clone()
+	before, err := s.doc.Clone()
+	if err != nil {
+		return nil, s.rev, err
+	}
+	after, err := s.doc.Clone()
+	if err != nil {
+		return nil, s.rev, err
+	}
 	cp := *p
 	if err := keepMarks(id, before.Profiles[id], &cp); err != nil {
 		return nil, s.rev, err
 	}
 	after.Profiles[id] = &cp
 	after.Normalize()
-	cfg, err := config.Build(after, s.o.Boot, s.writeParse(ctx, before, nil))
+	cfg, err := config.Build(after, s.o.Boot, s.writeParse(before, nil))
 	if err != nil {
 		return nil, s.rev, validationFrom(err)
 	}
@@ -301,61 +315,26 @@ func (s *Service) Rollback(ctx context.Context, o WriteOpts, n int64) (*Result, 
 		return nil, ErrNotFound
 	}
 	// a stored revision is restorable: its profiles are checked as stored
-	// ones (stored.go); a file it names must be there (a rollback to a
-	// revision from before a model delete is refused until it is restored)
+	// ones (stored.go)
+	doc, err := r.Doc.Clone()
+	if err != nil {
+		return nil, validationFrom(err)
+	}
 	return s.mutate(ctx, o, mutation{action: audit.ActionRollback, fn: func(d *config.Document) error {
-		*d = *r.Doc.Clone()
+		*d = *doc
 		return nil
-	}, stored: r.Doc.Clone().Profiles, storedWhat: fmt.Sprintf("profiles of revision %d", n)})
+	}, stored: r.Doc.Profiles})
 }
 
 // Import replaces the configuration with doc. Without replace it is refused
 // when the database already holds a configuration.
 func (s *Service) Import(ctx context.Context, o WriteOpts, doc *config.Document, replace bool) (*Result, error) {
 	return s.mutate(ctx, o, mutation{action: audit.ActionImport, requireEmpty: !replace, fn: func(d *config.Document) error {
-		*d = *doc.Clone()
+		c, err := doc.Clone()
+		if err != nil {
+			return validationFrom(err)
+		}
+		*d = *c
 		return nil
 	}})
-}
-
-// NewProfile is one profile CreateMissing writes when its id is free.
-type NewProfile struct {
-	ID   string
-	Spec *config.ProfileSpec
-}
-
-// CreateMissing writes, in ONE revision, each profile whose id is neither a
-// profile id nor an alias; the others are skipped and never edited (the
-// standard set, profiles plan section 6). written and skipped are the ids,
-// in the order given; nothing is committed when every id is taken.
-func (s *Service) CreateMissing(ctx context.Context, o WriteOpts, ps []NewProfile) (res *Result, written, skipped []string, err error) {
-	res, err = s.mutate(ctx, o, mutation{fn: func(d *config.Document) error {
-		written, skipped = nil, nil
-		taken := map[string]bool{}
-		for id, p := range d.Profiles {
-			taken[id] = true
-			if p != nil {
-				for _, a := range p.Aliases {
-					taken[a] = true
-				}
-			}
-		}
-		for _, np := range ps {
-			if np.ID == "" || np.Spec == nil {
-				return &ValidationError{Messages: []string{"profile id must not be empty"}}
-			}
-			if taken[np.ID] {
-				skipped = append(skipped, np.ID)
-				continue
-			}
-			taken[np.ID] = true
-			d.Profiles[np.ID] = np.Spec
-			written = append(written, np.ID)
-		}
-		return nil
-	}})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return res, written, skipped, nil
 }

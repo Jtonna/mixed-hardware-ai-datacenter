@@ -127,7 +127,7 @@ const catalogMinGap = 2 * time.Second
 //   - a fact a plan is decided on changed (planKey): a node joined, left,
 //     went offline, was excluded, quarantined, claimed, settling or set
 //     aside; an instance started, became ready, drains or stopped; a
-//     learned need, a backoff or a quarantine came or went;
+//     backoff or a quarantine came or went;
 //   - a node's budget for a new load moved by catalogFreeStep or more since
 //     the plans were computed (a load or an unload elsewhere, not the noise
 //     of the heartbeats);
@@ -361,7 +361,7 @@ func catalogSig(v any) string {
 			ic := make(map[string]any, len(im))
 			for k, val := range im {
 				switch k {
-				case "load", "load_progress", "load_eta_s", "load_elapsed_s":
+				case "load", "load_elapsed_s":
 				default:
 					ic[k] = val
 				}
@@ -534,17 +534,11 @@ func (s *Server) catalogBuild(ctx context.Context, st any, fresh bool) (*catalog
 	if s.opts.modelFiles != nil {
 		in.Files = s.opts.modelFiles()
 	} else {
-		var named []string
-		for _, p := range in.Profiles {
-			if jstr(p["kind"]) != "command" {
-				named = append(named, jstr(p["model"]))
-			}
-		}
 		// and the files only a script names (one in a sub-folder); one that
 		// is not there gets no row
 		scripts := s.scriptNamed(s.conf(), planned)
-		for _, f := range s.files.list(s.conf().ModelsDir, append(scripts, named...)) {
-			if f.Exists || !slices.Contains(scripts, f.File) || slices.Contains(named, f.File) {
+		for _, f := range s.files.list(s.conf().ModelsDir, scripts) {
+			if f.Exists || !slices.Contains(scripts, f.File) {
 				in.Files = append(in.Files, f)
 			}
 		}
@@ -697,10 +691,6 @@ func (s *Server) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 		s.handleIconGet(w, r, k)
 		return
 	}
-	if f, ok := standardPath(key); ok { // standardset.go
-		s.handleStandardSetGet(w, r, f)
-		return
-	}
 	snap, err := s.catalogGet(r.Context())
 	if err != nil {
 		s.writeErr(w, err)
@@ -718,18 +708,10 @@ func (s *Server) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 
 // modelName is a model file's short name with the catalog as it is now (the
 // request rows: usage.Recorder.SetNamer). Before the first catalog is built
-// it chooses among the configured profiles' files.
+// it is shortened on its own.
 func (s *Server) modelName(file string) string {
 	if snap, _ := s.catalog.current(); snap != nil && snap.namer != nil {
 		return snap.namer.Name(file)
 	}
-	var files []string
-	if c := s.conf(); c != nil {
-		for _, p := range c.Profiles {
-			if p != nil && p.Model != "" {
-				files = append(files, p.Model)
-			}
-		}
-	}
-	return modelname.NewNamer(files).Name(file)
+	return modelname.NewNamer(nil).Name(file)
 }

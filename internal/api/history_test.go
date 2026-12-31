@@ -217,19 +217,6 @@ func TestSchedulerEventsReachTheHistory(t *testing.T) {
 	}
 }
 
-// An event of a profile with a model file names the file.
-func TestSchedulerEventsNameTheModelFile(t *testing.T) {
-	st := openStore(t)
-	e := newModelEnv(t, chatOK, func(o *Options) { o.History = st })
-	if resp := e.post("/v1/chat/completions", chat("alpha")); resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	eventually(t, "loadFinished with its model file in the history", func() bool {
-		evs := getJSONBody(t, e, "/api/history?type=loadFinished")["events"].([]any)
-		return len(evs) == 1 && evs[0].(map[string]any)["model_file"] == "a.gguf"
-	})
-}
-
 // ---- the page ----
 
 func TestUIPage(t *testing.T) {

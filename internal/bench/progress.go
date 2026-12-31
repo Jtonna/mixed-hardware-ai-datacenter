@@ -259,7 +259,6 @@ func itemWeights(items []*itemPlan) (w []float64, anyKnown bool) {
 func (x *suiteExec) startTrack(b *benchspec.Benchmark, item int) *benchTrack {
 	hist := x.m.o.Store.MedianPhaseSeconds(b.ID)
 	t := newTrack(b, item, hist)
-	t.modelFile = x.m.modelFileOf(b.Profile)
 	func() {
 		x.a.mu.Lock()
 		defer supervise.Unlocked("bench", x.a.mu.Unlock)

@@ -121,7 +121,7 @@ func requestRow(t *testing.T, c *scriptCluster, profile, path string) map[string
 
 func TestImagesEditTimeoutWhileUploadingIs504(t *testing.T) {
 	c := startScriptClusterWith(t, "  images_request_timeout: 1s\n", "  toy-img:\n    kind: script\n"+toyScript("ps5-a", "images", 3000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
 	if status, body := c.post("/v1/images/generations", `{"model":"toy-img","prompt":"warm"}`); status != 200 {
 		t.Fatalf("load: %d %s", status, body)
 	}
@@ -144,7 +144,7 @@ func TestImagesEditTimeoutWhileUploadingIs504(t *testing.T) {
 // forwarded), and the connection closes.
 func TestImagesEditQueueTimeoutWhileUploadingIs503(t *testing.T) {
 	c := startScriptCluster(t, "  toy-img:\n    kind: script\n"+toyScript("ps5-a", "images", 3000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}, nil)
+		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
 	if status, body := c.post("/v1/images/generations", `{"model":"toy-img","prompt":"warm"}`); status != 200 {
 		t.Fatalf("load: %d %s", status, body)
 	}

@@ -10,23 +10,12 @@ func buildOne(t *testing.T, spec *ProfileSpec) (*Config, error) {
 	t.Helper()
 	d := NewDocument()
 	d.Profiles["p"] = spec
-	return Build(d, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }})
+	return Build(d, Bootstrap{ModelsDir: "/models"}, Options{})
 }
 
-// engine is optional; when written it must name a registered engine, the
-// one the profile's kind runs with. kind keeps working without it.
+// engine is optional; when written it must name the engine the profile's
+// kind runs with. kind keeps working without it.
 func TestProfileEngineField(t *testing.T) {
-	ctx := 4096
-	llama := func(e string) *ProfileSpec { return &ProfileSpec{Model: "m.gguf", Ctx: &ctx, Engine: e} }
-	checkEngineField(t, []engineFieldCase{
-		{"llama, none", llama(""), ""},
-		{"llama, llama", llama("llama"), ""},
-		{"unknown", llama("vllm"), `engine: unknown engine "vllm" (want generic or llama)`},
-		{"llama kind, generic engine", llama("generic"), `engine: "generic" does not run kind: llama profiles (kind llama runs with engine llama)`},
-	})
-}
-
-func TestProfileEngineField_Command(t *testing.T) {
 	command := func(e string) *ProfileSpec {
 		return &ProfileSpec{Kind: "command", Cmd: "srv --port ${PORT}", NeedsMiB: 100, Engine: e}
 	}
@@ -34,7 +23,7 @@ func TestProfileEngineField_Command(t *testing.T) {
 		{"command, none", command(""), ""},
 		{"command, generic", command("generic"), ""},
 		{"unknown on command", command("vllm"), `engine: unknown engine "vllm"`},
-		{"command kind, llama engine", command("llama"), `engine: "llama" does not run kind: command profiles`},
+		{"command kind, llama engine", command("llama"), `engine: unknown engine "llama"`},
 	})
 }
 
@@ -71,26 +60,26 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 	} {
 		in := `{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"` + tc.field + `":` + tc.value + `}}}`
 		want := `profile "p": ` + tc.field + `: not supported yet (no engine reads it in this release)`
-		d, err := ParseDocument([]byte(in))
+		d, _, err := ParseDocument([]byte(in))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Build(d, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }}); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := Build(d, Bootstrap{ModelsDir: "/models"}, Options{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s %s: err %v, want %q", tc.field, tc.value, err, want)
 		}
 		sd, _, err := ParseStoredDocument([]byte(in))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Build(sd, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }}); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := Build(sd, Bootstrap{ModelsDir: "/models"}, Options{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("stored %s %s: err %v, want %q", tc.field, tc.value, err, want)
 		}
 	}
-	pd, err := ParseDocument([]byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"engine":"generic"}}}`))
+	pd, _, err := ParseDocument([]byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"engine":"generic"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(pd, Bootstrap{ModelsDir: "/models"}, Options{FileExists: func(string) bool { return true }}); err != nil {
+	if _, err := Build(pd, Bootstrap{ModelsDir: "/models"}, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	pd.Profiles["p"].Engine = ""
@@ -105,7 +94,7 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 func TestEngineInProfileSchema(t *testing.T) {
 	for _, f := range profileFields {
 		if f.Key == "engine" {
-			if f.Type != "enum" || !f.Nullable || strings.Join(f.Enum, ",") != "llama,generic" {
+			if f.Type != "enum" || !f.Nullable || strings.Join(f.Enum, ",") != "generic" {
 				t.Fatalf("%+v", f)
 			}
 			return

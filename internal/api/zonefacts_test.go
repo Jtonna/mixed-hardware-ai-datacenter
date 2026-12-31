@@ -223,48 +223,36 @@ func TestZoneFacts_MemberSetAsideAndFreeAtFromTheStatus(t *testing.T) {
 	}
 }
 
-// A zone that hosts (llama-server runs there) says so: hosting lists each
-// loaded or loading model it hosts with the host-side memory its load log
-// showed (CPU buffers), and hosting_note the checkpoints and prompt cache
-// term over them (server_host_memory on the scheduler's machine,
-// node_host_memory on a console). The scheduler's machine hosts every
-// host: server instance, a console the host: node ones naming it. Its
+// A zone that serves a model for other nodes says so: hosting lists each
+// loaded or loading model it serves. The scheduler's machine has every
+// host: server instance, another node the host: node ones naming it. Its
 // worker part, if any, is still member.
-func TestZoneFacts_HostingListsTheHostedModelsAndTheirHostMemory(t *testing.T) {
+func TestZoneFacts_HostingListsTheHostedModels(t *testing.T) {
 	e := newEnv(t, chatOK)
 	st := &scheduler.Status{
 		Instances: []scheduler.InstanceStatus{
-			{Profile: "qwen4-35b", State: "ready", Host: scheduler.HostServer, Nodes: []scheduler.PlacedNodeStatus{{ID: "p1", Role: scheduler.RoleHelper, Share: 1}},
-				HostMemory: []scheduler.DeviceMemory{{Name: "CPU_Mapped", TotalMiB: 11259.38}, {Name: "CPU", TotalMiB: 180.01}}},
+			{Profile: "qwen4-35b", State: "ready", Host: scheduler.HostServer, Nodes: []scheduler.PlacedNodeStatus{{ID: "p1", Role: scheduler.RoleHelper, Share: 1}}},
 			{Profile: "qwen3.6-35b", State: "starting", Host: scheduler.HostServer, Nodes: []scheduler.PlacedNodeStatus{{ID: "p2", Role: scheduler.RoleHelper, Share: 1}}},
 			{Profile: "gemma-27b", State: "ready", Host: scheduler.HostOnNode, HostNode: "p3",
-				Nodes:      []scheduler.PlacedNodeStatus{{ID: "p3", Role: scheduler.RoleHost, Share: .4}, {ID: "p4", Role: scheduler.RoleHelper, Share: .6}},
-				HostMemory: []scheduler.DeviceMemory{{Name: "CPU", TotalMiB: 512}}},
+				Nodes: []scheduler.PlacedNodeStatus{{ID: "p3", Role: scheduler.RoleHost, Share: .4}, {ID: "p4", Role: scheduler.RoleHelper, Share: .6}}},
 		},
-		ServerHostMemory: scheduler.ServerHostMemory{Instances: []string{"qwen3.6-35b", "qwen4-35b"}, Note: "up to 8127 MiB"},
-		NodeHostMemory:   []scheduler.NodeHostMemory{{Node: "p3", Name: "p3", Instances: []string{"gemma-27b"}, Note: "up to 300 MiB"}},
-		View:             scheduler.ViewStatus{Nodes: []scheduler.NodeStatus{{ID: "sched-host", Hostname: "sched-host", Local: true, Online: true, Excluded: true}}},
+		View: scheduler.ViewStatus{Nodes: []scheduler.NodeStatus{{ID: "sched-host", Hostname: "sched-host", Local: true, Online: true, Excluded: true}}},
 	}
 	z := e.api.zoneFactsOf("sched-host", st, false, "sched-host")
-	if len(z.Hosting) != 2 || z.Hosting[0].Profile != "qwen3.6-35b" || z.Hosting[0].State != "starting" || z.Hosting[0].HostMemoryMiB != 0 ||
-		z.Hosting[1].Profile != "qwen4-35b" || z.Hosting[1].HostMemoryMiB != 11439 || z.HostingNote != "up to 8127 MiB" || z.Member != nil {
-		t.Fatalf("sched-host: %+v %q member %+v", z.Hosting, z.HostingNote, z.Member)
+	if len(z.Hosting) != 2 || z.Hosting[0].Profile != "qwen3.6-35b" || z.Hosting[0].State != "starting" || z.Hosting[1].Profile != "qwen4-35b" || z.Member != nil {
+		t.Fatalf("sched-host: %+v member %+v", z.Hosting, z.Member)
 	}
 	z = e.api.zoneFactsOf("p3", st, false, "")
-	if len(z.Hosting) != 1 || z.Hosting[0].Profile != "gemma-27b" || z.Hosting[0].HostMemoryMiB != 512 || z.HostingNote != "up to 300 MiB" ||
-		z.Member == nil || z.Member.Role != "host" || z.Member.Share != .4 {
-		t.Fatalf("p3: %+v %q member %+v", z.Hosting, z.HostingNote, z.Member)
+	if len(z.Hosting) != 1 || z.Hosting[0].Profile != "gemma-27b" || z.Member == nil || z.Member.Role != "host" || z.Member.Share != .4 {
+		t.Fatalf("p3: %+v member %+v", z.Hosting, z.Member)
 	}
 	for _, id := range []string{"p1", "p4"} {
-		if z := e.api.zoneFactsOf(id, st, false, ""); z.Hosting != nil || z.HostingNote != "" {
+		if z := e.api.zoneFactsOf(id, st, false, ""); z.Hosting != nil {
 			t.Fatalf("%s hosts nothing: %+v", id, z)
 		}
 	}
 	b, _ := json.Marshal(e.api.zoneFactsOf("sched-host", st, false, ""))
-	if !strings.Contains(string(b), `"hosting":[{"profile":"qwen3.6-35b","state":"starting","host_memory_mib":0}`) || !strings.Contains(string(b), `"hosting_note":"up to 8127 MiB"`) {
-		t.Fatalf("%s", b)
-	}
-	if b, _ := json.Marshal(e.api.zoneFactsOf("p1", st, false, "")); strings.Contains(string(b), "hosting") {
+	if !strings.Contains(string(b), `"hosting":[{"profile":"qwen3.6-35b","state":"starting"}`) {
 		t.Fatalf("%s", b)
 	}
 }

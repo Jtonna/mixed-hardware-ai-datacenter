@@ -87,17 +87,14 @@ func TestLoadReport_NoReportBeforeTheChildRuns(t *testing.T) {
 	}
 }
 
-func TestLoadReport_LocalOnlyLoadHasNoUploadFields(t *testing.T) {
+func TestLoadReport_OfACommandProfile(t *testing.T) {
 	h := fleetHarness(t).nodes(hostNode(7000))
 	h.command("m", 4000)
 	h.request("m")
 	h.advance(12 * time.Second)
 	r := h.report("m")
-	if r == nil || r.SessionID == "" || r.BytesTotal != nil || r.BytesSent != nil || r.Progress != nil || r.EtaS != nil || r.Source != nil || len(r.Workers) != 0 {
+	if r == nil || r.SessionID == "" {
 		t.Fatalf("report %+v", r)
-	}
-	if r.Workers == nil {
-		t.Fatal("workers is nil: it must be an empty list")
 	}
 	near(t, "elapsed_s", &r.ElapsedS, 12, 0.5)
 }
@@ -106,7 +103,7 @@ func TestLoadReport_StatusCarriesTheSameReport(t *testing.T) {
 	h := twoNodes(t)
 	h.advance(5 * time.Second)
 	st := h.loadStatus("m")
-	if st.Load == nil || st.Load.SessionID != h.report("m").SessionID || len(st.Load.Workers) != 0 {
+	if st.Load == nil || st.Load.SessionID != h.report("m").SessionID {
 		t.Fatalf("status load %+v", st.Load)
 	}
 	h.healthy("m")
@@ -130,7 +127,7 @@ func TestRecentLoads_ReadyAttempt(t *testing.T) {
 	}
 	o := got[0]
 	if o.SessionID != id || o.Model != "m" || o.Outcome != "ready" || o.Reason != "" ||
-		len(o.Workers) != 0 || o.FinishedAt != h.clk.Now().UnixMilli() {
+		o.FinishedAt != h.clk.Now().UnixMilli() {
 		t.Fatalf("outcome %+v", o)
 	}
 	near(t, "load_s", &o.LoadS, 215, 0.5)
@@ -229,8 +226,7 @@ func TestLoadFeed_StartedAndFinishedEvents(t *testing.T) {
 			started = ev.LoadStarted
 		}
 	}
-	if started == nil || started.SessionID != id || started.Model != "m" || started.StartedAt == 0 ||
-		len(started.Workers) != 0 {
+	if started == nil || started.SessionID != id || started.Model != "m" || started.StartedAt == 0 {
 		t.Fatalf("started event %+v", started)
 	}
 	h.healthy("m")

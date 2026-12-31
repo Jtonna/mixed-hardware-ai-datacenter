@@ -27,7 +27,7 @@ import { h, morph } from '../../core/dom.js';
 import { href, navigate, setLeaveGuard } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { dialog, toast, diffView, skeleton, empty, profileLabel, isKept } from '../../core/ui.js';
-import { num, plural, ctx as ctxWord } from '../../core/format.js';
+import { num, plural } from '../../core/format.js';
 import { bench, loadLists, groupById, benchmarkById, groupTitle, benchTitle, entryOf, matrixWords, phasesOf, notYet, WHY } from './common.js';
 import { kindIcon } from './list.js';
 import { andList, nodeName } from './run.js';
@@ -492,7 +492,7 @@ export function benchEditor(er) {
       h('div.body',
         h('div.ed-grid3',
           field('Kind', h('select', { class: 'select', 'data-opt': 'type', 'aria-label': 'Kind', onchange: e => { const t = e.currentTarget.value; list[i] = p.label ? { type: t, label: p.label } : { type: t }; draw(); } },
-            ((docs.schema && docs.schema.phase_types) || []).map(k => h('option', { value: k.type, selected: k.type === p.type }, k.title)))),
+            ((docs.schema && docs.schema.phase_types) || []).map(k => h('option', { value: k.type, selected: k.type === p.type }, k.title + (k.type === 'context_fill' ? ' (this version refuses to run it)' : ''))))),
           field('Label', h('input', { class: 'input', type: 'text', 'data-opt': 'label', 'aria-label': 'Label', value: p.label || '', placeholder: sc ? sc.title : '', oninput: e => { if (e.currentTarget.value) p.label = e.currentTarget.value; else delete p.label; draw(); } })),
           headNum ? optField(p, headNum, pref) : null),
         sc && sc.description ? h('p.note-s.ed-kind-note', sc.description) : null,
@@ -544,7 +544,7 @@ export function benchEditor(er) {
     const recipe = !!st.b.inputs;
     const profiles = docs.profiles || [];
     const pOpt = p => h('option', { value: p.id, selected: p.id === st.b.profile },
-      [profileLabel(p), p.model_name, p.ctx ? ctxWord(p.ctx) : '', (p.force_nodes || []).length ? `forced on ${plural(p.force_nodes.length, 'zone')}` : ''].filter(Boolean).join(' · '));
+      profileLabel(p));
     sh.guard();
     morph(el, [
       st.note ? h('div.banner.warn.ed-note', { role: 'status', key: 'note' }, st.note) : null,

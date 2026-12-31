@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -34,7 +35,12 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 	for k := range RetiredSettings {
 		delete(d.Settings, k) // a retired key is dropped quietly: it is not unknown
 	}
-	unknownIn(json.RawMessage(b), reflect.TypeOf(Document{}), "", add)
+	unknownIn(json.RawMessage(b), reflect.TypeOf(Document{}), "", func(p string) {
+		if f, ok := strings.CutPrefix(p, "profiles.*."); ok && slices.Contains(retiredProfileFields, f) {
+			return
+		}
+		add(p)
+	})
 	for _, sc := range []struct {
 		scope string
 		m     map[string]any
@@ -44,6 +50,11 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 				add(sc.scope + "." + k)
 				delete(sc.m, k)
 			}
+		}
+	}
+	for _, p := range d.Profiles {
+		if p != nil {
+			p.unknown = nil // named above, and dropped
 		}
 	}
 	sort.Strings(unknown)
@@ -57,8 +68,41 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 // revision is stored without it. What a client sends stays strict: a PATCH
 // with a retired key is refused as any key the schema does not know.
 var RetiredSettings = map[string]string{
-	"ui_model_actions": "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
+	"ui_model_actions":             "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
+	"device_overhead_mib":          builtinOnly,
+	"cache_ram_mib":                builtinOnly,
+	"local_device":                 builtinOnly,
+	"forced_fit_check":             builtinOnly,
+	"load_stall_timeout":           builtinOnly,
+	"split_skew_margin":            builtinOnly,
+	"estimate_margin":              builtinOnly,
+	"fill_reserve_kib_per_token":   builtinOnly,
+	"margin_estimated_percent":     builtinOnly,
+	"margin_estimated_min_mib":     builtinOnly,
+	"host_overhead_mib":            builtinOnly,
+	"host_overhead_setting_only":   builtinOnly,
+	"host_no_mmap":                 builtinOnly,
+	"device_overhead_setting_only": builtinOnly,
+	"node_host_cache_ram_mib":      builtinOnly,
+	"ctx_checkpoints":              builtinOnly,
+	"count_host_memory":            builtinOnly,
+	"node_memory_projection":       builtinOnly,
+	"fit_params_bin":               builtinOnly,
+	"auto_host":                    builtinOnly,
+	"host_device_first":            builtinOnly,
+	"host_lazy_resident_mib":       builtinOnly,
+	"checkpoint_near_min_step":     builtinOnly,
+	"ctx_checkpoints_device":       builtinOnly,
 }
+
+// builtinOnly is why the settings of the built-in profiles are retired.
+const builtinOnly = "only profiles run by the scheduler's built-in engine used it; those were removed"
+
+// retiredProfileFields are the fields only a built-in profile used, and
+// those a command profile could have without effect. One in a stored
+// document is dropped as a retired setting is; what a client sends stays
+// strict.
+var retiredProfileFields = []string{"model", "ctx", "parallel", "kv_quant", "flash_attn", "allow_tiers", "force_nodes", "tensor_split", "extra_args", "max_nodes", "ctx_above_trained", "load_stall_timeout", "host", "host_device_first"}
 
 var (
 	jsonUnmarshaler = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
@@ -74,7 +118,13 @@ func unknownIn(raw json.RawMessage, t reflect.Type, path string, add func(string
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if reflect.PointerTo(t).Implements(jsonUnmarshaler) || reflect.PointerTo(t).Implements(textUnmarshaler) {
+	if t == reflect.TypeFor[ProfileSpec]() {
+		var k struct{ Kind string }
+		_ = json.Unmarshal(raw, &k)
+		if !Supported(k.Kind) {
+			return // kept whole: no field of it is dropped (keptprofile.go)
+		}
+	} else if reflect.PointerTo(t).Implements(jsonUnmarshaler) || reflect.PointerTo(t).Implements(textUnmarshaler) {
 		return
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {

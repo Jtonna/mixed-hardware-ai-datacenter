@@ -60,9 +60,6 @@ func (c *schedCore) planFigures(e *PlanMemoryNode, id core.NodeID, n core.Node, 
 	if devFree < usable {
 		why = append(why, fmt.Sprintf("the device reports %d MiB free, less than the reading less the floor (%d)", devFree, usable))
 	}
-	if pf, ok := c.preflightFree(id); ok && pf < devFree {
-		why = append(why, fmt.Sprintf("a pre-flight reading of %d MiB free", pf))
-	}
 	if u := c.unmeasuredReserve(id); u > 0 && c.cfg.Defaults.PlacementUsesReserved {
 		why = append(why, fmt.Sprintf("%d MiB reserved for a load not measured yet", u))
 	}

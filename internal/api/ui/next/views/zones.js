@@ -91,7 +91,7 @@ export function zoneOf(st, n) {
   const sep = h('span.mut', ' · ');
   const nowMs = Date.now();
   const out = o => Object.assign({ title: null, rest: null }, o, { pill: PILL_OF[zs] || o.pill });
-  // a zone that hosts (llama-server runs there) is Hosting, whatever keeps
+  // a zone that hosts (a model's server runs there) is Hosting, whatever keeps
   // it from being a worker: switched off only when it neither works nor
   // hosts. Down (offline, not answering, set aside) still comes first.
   const ho = hostingOf(st, n);
@@ -100,7 +100,7 @@ export function zoneOf(st, n) {
     const w = hostingWords(ho, modelName);
     const why = n.excluded || a.excluded ? 'not a worker (exclude_nodes)' : a.paused ? 'not accepting models' : '';
     return out({ pill: ho.loading ? 'load' : 'use', square: ho.loading ? 'load' : 'use4', label: 'Hosting', rank: ho.loading ? 2 : 3, hosting: ho, title: w.title,
-      rest: [sep, h('span.mono', w.models), [w.memory, w.work, why].filter(Boolean).map(t => h('span.mut', ' · ' + t))] });
+      rest: [sep, h('span.mono', w.models), [w.work, why].filter(Boolean).map(t => h('span.mut', ' · ' + t))] });
   }
   if (n.excluded || a.excluded) {
     return out({ pill: 'off', square: 'off', label: 'Switched off' + byWhom(a.excluded_actor), rank: 6,
@@ -120,8 +120,7 @@ export function zoneOf(st, n) {
       rest: [sep, h('span.mut', (ASIDE[reason] || 'after a failed check') + (until ? ', back at ' + clock(until, false) : ''))] });
   }
   if (inst && inst.state === 'starting') {
-    const frac = inst.load && inst.load.progress != null ? inst.load.progress : inst.load_progress;
-    return out({ pill: 'load', square: 'load', label: frac != null ? `${num(frac * 100)}% loaded` : 'Loading', rank: 2, rest: [sep, h('span.mono', { title: inst.profile }, modelName(inst.profile))] });
+    return out({ pill: 'load', square: 'load', label: 'Loading', rank: 2, rest: [sep, h('span.mono', { title: inst.profile }, modelName(inst.profile))] });
   }
   if (inst || n.holder) {
     const prof = (inst && inst.profile) || n.holder;
@@ -961,7 +960,7 @@ registerView({
         const runs = inst.in_flight || 0;
         const since_ = tms(inst.ready_since);
         const parts = [];
-        if (inst.state === 'starting') { const f = inst.load && inst.load.progress != null ? inst.load.progress : inst.load_progress; parts.push(f != null ? `${num(f * 100)}% loaded` : 'Loading'); }
+        if (inst.state === 'starting') parts.push('Loading');
         else if (role) parts.push(role);
         if (m && m.role === 'host' && others.length) parts.push([others.length === 1 ? 'helper ' : 'helpers ', others.map((x, i) => [i ? ', ' : '', h('span.mono', { style: 'font-size:12px' }, nameOfId(x.id))])]);
         else if (hostM && hostM.id !== id) parts.push(['host ', h('span.mono', { style: 'font-size:12px' }, nameOfId(hostM.id))]);
@@ -980,15 +979,13 @@ registerView({
         const z = zoneOf(st, n);
         loaded = h('div.zl', { key: 'loaded' }, h('span.mut', 'Nothing is loaded.', z.pill === 'free' && z.label !== 'Free' ? [' ', z.label, z.rest] : null));
       }
-      // the models it hosts (llama-server runs here), each with the host
-      // memory its load log showed; the scheduler's own machine hosts with
-      // no share of the model, so this is all it holds
+      // the models it hosts (their server runs here); the scheduler's own
+      // machine hosts with no share of the model, so this is all it holds
       const ho = hostingOf(st, n);
       const shown = ho ? ho.models.filter(x => !inst || x.profile !== inst.profile || !m || m.role !== 'host') : [];
-      const hosted = shown.map((x, i) => h('div.zl', { key: 'host-' + x.profile, 'data-hosting': x.profile },
+      const hosted = shown.map(x => h('div.zl', { key: 'host-' + x.profile, 'data-hosting': x.profile },
         h('div', { style: 'flex:1;min-width:0' }, h('div.mono', { style: 'font-size:14px', title: x.profile }, modelName(x.profile)),
-          h('div.mut', ['Hosting', x.state === 'starting' ? 'loading' : null, x.mib > 0 ? gib(x.mib) + ' of host memory' : null, ho.note && i === shown.length - 1 ? 'checkpoints and prompt cache ' + ho.note : null]
-            .filter(Boolean).join(' · ')))));
+          h('div.mut', 'Hosting' + (x.state === 'starting' ? ' · loading' : '')))));
       const w = week && week.id === id ? week : null;
       return [
         h('div.gp-acts', { key: 'ssh' },

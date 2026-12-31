@@ -46,7 +46,7 @@ func TestLoadOnlyUsesApiLoadAndSendsNoChat(t *testing.T) {
 		t.Fatalf("%s", phaseTypesOf(st))
 	}
 	l := st.Phases[0].Load
-	if l == nil || l.LoadS != 66.1 || l.Bytes != 6700000000 || l.AvgMBs != 101.4 || len(l.Nodes) != 2 || *l.Nodes[1].Bytes != 6700000000 || l.MemoryMiB != 7900 {
+	if l == nil || l.LoadS != 66.1 || l.Bytes != 6700000000 || l.AvgMBs != 101.4 || len(l.Nodes) != 2 || *l.Nodes[1].Bytes != 6700000000 {
 		t.Fatalf("load phase %+v", l)
 	}
 	if st.Load == nil || st.Load.LoadS != 66.1 || st.ModelFile != "gemma.gguf" || st.NodeCount != 2 || len(st.Plan) == 0 {
@@ -59,7 +59,7 @@ func TestLoadOnlyUsesApiLoadAndSendsNoChat(t *testing.T) {
 	if api.has("gemma") {
 		t.Fatal("left loaded")
 	}
-	if r.Env == nil || r.Env.SchedulerVersion != "test" || r.Env.LlamaBinary != "llama-server-rpc" || len(r.Env.Workers) != 3 || r.Env.Workers[0].RPCServerVersion != "b4567" {
+	if r.Env == nil || r.Env.SchedulerVersion != "test" || r.Env.LlamaBinary != "serve" || len(r.Env.Workers) != 3 || r.Env.Workers[0].RPCServerVersion != "b4567" {
 		t.Fatalf("environment %+v", r.Env)
 	}
 	for _, w := range r.Env.Workers {

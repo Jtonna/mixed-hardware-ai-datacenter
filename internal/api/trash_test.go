@@ -2,13 +2,11 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -36,17 +34,8 @@ type trashEnv struct {
 	outer     string                 // a folder outside the models folder (must stay untouched)
 	hook      func(step string) bool // set before newTrashEnvWith returns: runs at every step
 	hist      *history.Store
-	renameErr error    // when set, every rename fails with it
-	filesOnly bool     // no profile names the files (setupFiles)
-	trained   sync.Map // model file base name -> its trained context (int); unknown when absent
-}
-
-func (te *trashEnv) trainedCtx(p string) (int, bool) {
-	v, ok := te.trained.Load(filepath.Base(p))
-	if !ok {
-		return 0, false
-	}
-	return v.(int), true
+	renameErr error // when set, every rename fails with it
+	filesOnly bool  // no profile names the files (setupFiles)
 }
 
 func newTrashEnv(t *testing.T) *trashEnv { t.Helper(); return newTrashEnvWith(t, nil) }
@@ -76,7 +65,7 @@ func newTrashEnvUp(t *testing.T, hook func(te *trashEnv, step string) bool, upst
 	}
 	te.cs = cs
 	var e *env
-	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Boot: config.Bootstrap{ModelsDir: te.dir}, Parse: config.Options{TrainedCtx: te.trainedCtx},
+	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Boot: config.Bootstrap{ModelsDir: te.dir},
 		Apply:    func(c *config.Config) { e.sched.ApplyConfig(c) },
 		OnChange: func(ev cfgsvc.ChangeEvent) { e.api.PublishConfig(ev) }})
 	te.svc = svc
@@ -168,13 +157,6 @@ func trashFiles(t *testing.T) *trashEnv {
 	return te
 }
 
-func trashProfiles(t *testing.T) *trashEnv {
-	t.Helper()
-	te := newTrashEnv(t)
-	te.setup()
-	return te
-}
-
 // n is a number of profiles and ids a list of them, as setup made them: none
 // after setupFiles.
 func (te *trashEnv) n(profiles int) int {
@@ -193,21 +175,6 @@ func (te *trashEnv) ids(profiles string) string {
 
 func listLen(v any) int { l, _ := v.([]any); return len(l) }
 
-func (te *trashEnv) setup() {
-	te.t.Helper()
-	te.file("a.gguf", "GGUF-a")
-	te.file("b.gguf", "GGUF-b")
-	for _, p := range []string{
-		`{"id":"a1","model":"a.gguf","ctx":2048,"needs_mib":100,"aliases":["ay"]}`,
-		`{"id":"a2","model":"a.gguf","ctx":8192,"needs_mib":200}`,
-		`{"id":"b1","model":"b.gguf","ctx":2048,"needs_mib":100}`,
-	} {
-		if st, m := te.cdo("POST", "/api/config/profiles", p, nil); st != 201 && st != 200 {
-			te.t.Fatalf("profile %s: %d %v", p, st, m)
-		}
-	}
-}
-
 func catalogKeys(t *testing.T, e *env) map[string]map[string]any {
 	t.Helper()
 	_, m := e.cdo("GET", "/api/models", "", nil)
@@ -217,139 +184,6 @@ func catalogKeys(t *testing.T, e *env) map[string]map[string]any {
 	}
 	out["__disk"] = m["disk"].(map[string]any)
 	return out
-}
-
-// Delete moves the file into .trash/<id>/ and takes its profiles out in one
-// revision; the catalog no longer lists it, the trash list does; restore
-// renames it back and adds the profiles in one revision; both are audited
-// in section models with the comment and actor.
-func TestModelTrash_DeleteRestoreRoundTrip(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
-	if c := catalogKeys(t, te.env); c["a.gguf"] == nil {
-		t.Fatalf("a.gguf not in the catalog: %v", c)
-	}
-	rev0 := te.svc.Revision()
-
-	// refused: no comment, not a .gguf, a path, a command key, an unknown file
-	if st, m := te.cdo("POST", "/api/models/delete/a.gguf", ``, trashUI); st != 400 {
-		t.Fatalf("no comment: %d %v", st, m)
-	}
-	for _, bad := range []string{"..%2Fx.gguf", "%2Fetc%2Fx.gguf", ".trash", "a.txt", "sub/a.gguf"} {
-		if st, m := te.cdo("POST", "/api/models/delete/"+bad, `{"comment":"x"}`, trashUI); st != 400 && st != 404 {
-			t.Errorf("%s: %d %v", bad, st, m)
-		}
-	}
-	if st, m := te.cdo("POST", "/api/models/delete/command:x", `{"comment":"x"}`, trashUI); st != 400 || errOf(m)["reason"] != "not_a_file" {
-		t.Fatalf("command key: %d %v", st, m)
-	}
-	if st, m := te.cdo("POST", "/api/models/delete/nope.gguf", `{"comment":"x"}`, trashUI); st != 404 {
-		t.Fatalf("unknown: %d %v", st, m)
-	}
-	// dry run: the figures, nothing changes
-	st, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"x","dry_run":true}`, trashUI)
-	if st != 200 || m["dry_run"] != true || m["size_bytes"] != float64(6) || len(m["profiles"].([]any)) != 2 || m["trash_days"] != float64(30) {
-		t.Fatalf("dry run: %d %v", st, m)
-	}
-	if !te.has("a.gguf") || te.svc.Revision() != rev0 {
-		t.Fatal("the dry run changed something")
-	}
-
-	st, m = te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"not used any more"}`, trashUI)
-	if st != 200 || m["file"] != "a.gguf" || len(m["profiles_removed"].([]any)) != 2 || m["revision"] != float64(rev0+1) {
-		t.Fatalf("delete: %d %v", st, m)
-	}
-	id := m["trash_id"].(string)
-	if te.has("a.gguf") || !te.has(filepath.Join(".trash", id, "a.gguf")) {
-		t.Fatal("the file is not where it should be")
-	}
-	if b, _ := os.ReadFile(filepath.Join(te.dir, ".trash", id, "a.gguf")); string(b) != "GGUF-a" {
-		t.Fatalf("trash bytes %q", b)
-	}
-	if ids := te.profileIDs(); strings.Join(ids, ",") != "b1" {
-		t.Fatalf("profiles after delete: %v", ids)
-	}
-	c := catalogKeys(t, te.env)
-	if c["a.gguf"] != nil {
-		t.Fatalf("a deleted file is in the catalog: %v", c["a.gguf"])
-	}
-	for k := range c {
-		if strings.Contains(k, ".trash") {
-			t.Fatalf("the trash folder shows in the catalog: %s", k)
-		}
-	}
-	if d := c["__disk"]; d["trash_bytes"] != float64(6) || d["trash_count"] != float64(1) || d["next_purge_at"] == nil || d["trash_purge_on"] != false {
-		t.Fatalf("disk block: %v", d)
-	}
-	// deleting it again names the trash
-	if st, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"x"}`, trashUI); st != 409 || errOf(m)["reason"] != "in_trash" ||
-		!strings.Contains(errOf(m)["message"].(string), "in the trash since") {
-		t.Fatalf("delete again: %d %v", st, m)
-	}
-	// the trash list (observe)
-	st, m = te.cdo("GET", "/api/models/trash", "", nil)
-	items := m["items"].([]any)
-	if st != 200 || len(items) != 1 || m["total_bytes"] != float64(6) || m["purge_on"] != false {
-		t.Fatalf("trash list: %d %v", st, m)
-	}
-	it := items[0].(map[string]any)
-	if it["id"] != id || it["state"] != "trashed" || it["profile_count"] != float64(2) || it["actor"] != "alex" || it["comment"] != "not used any more" || it["in_trash_folder"] != true {
-		t.Fatalf("trash item: %v", it)
-	}
-
-	// a write that adds a profile on the trashed file is refused with the trash named
-	st, m = te.cdo("POST", "/api/config/profiles", `{"id":"a3","model":"a.gguf","ctx":2048,"needs_mib":100}`, nil)
-	if st < 400 || !strings.Contains(strings.ToLower(jsonText(m)), "in the trash since") {
-		t.Fatalf("profile on a trashed file: %d %v", st, m)
-	}
-	// so is a rollback to the revision from before the delete
-	st, m = te.cdo("POST", "/api/config/revisions/"+itoa(rev0)+"/rollback", `{"comment":"back"}`, nil)
-	if st < 400 || !strings.Contains(jsonText(m), "in the trash since") || !strings.Contains(jsonText(m), id) {
-		t.Fatalf("rollback to before the delete: %d %v", st, m)
-	}
-
-	// restore: refused while a file of that name is back; then fine
-	te.file("a.gguf", "other")
-	if st, m := te.cdo("POST", "/api/models/trash/"+id+"/restore", `{"comment":"x"}`, trashUI); st != 409 || errOf(m)["reason"] != "file_exists" {
-		t.Fatalf("restore over a file: %d %v", st, m)
-	}
-	os.Rename(filepath.Join(te.dir, "a.gguf"), filepath.Join(te.outer, "a.gguf"))
-	if st, m := te.cdo("POST", "/api/models/trash/"+id+"/restore", ``, trashUI); st != 400 {
-		t.Fatalf("restore without comment: %d %v", st, m)
-	}
-	if st, _ := te.cdo("POST", "/api/models/trash/0123456789ab/restore", `{"comment":"x"}`, trashUI); st != 404 {
-		t.Fatalf("unknown id: %d", st)
-	}
-	if st, _ := te.cdo("POST", "/api/models/trash/..%2F..%2Fx/restore", `{"comment":"x"}`, trashUI); st != 404 {
-		t.Fatalf("bad id: %d", st)
-	}
-	st, m = te.cdo("POST", "/api/models/trash/"+id+"/restore", `{"comment":"needed again"}`, trashUI)
-	if st != 200 || len(m["profiles_restored"].([]any)) != 2 {
-		t.Fatalf("restore: %d %v", st, m)
-	}
-	if b, _ := os.ReadFile(filepath.Join(te.dir, "a.gguf")); string(b) != "GGUF-a" {
-		t.Fatalf("restored bytes %q", b)
-	}
-	if te.has(filepath.Join(".trash", id)) {
-		t.Fatal("the empty trash folder stayed")
-	}
-	if ids := te.profileIDs(); strings.Join(ids, ",") != "a1,a2,b1" {
-		t.Fatalf("profiles after restore: %v", ids)
-	}
-	if p := te.svc.Document().Profiles["a1"]; p.Aliases[0] != "ay" || *p.Ctx != 2048 {
-		t.Fatalf("a1 came back as %+v", p)
-	}
-	if c := catalogKeys(t, te.env); c["a.gguf"] == nil || c["__disk"]["trash_count"] != float64(0) {
-		t.Fatalf("catalog after restore: %v", c["__disk"])
-	}
-	es := auditOf(t, te.env, "section=models")
-	if len(es) != 2 || es[1]["action"] != "delete" || es[1]["target"] != "model:a.gguf" || es[1]["comment"] != "not used any more" || es[1]["actor"] != "alex" ||
-		es[0]["action"] != "create" || es[0]["comment"] != "needed again" {
-		t.Fatalf("audit: %v", es)
-	}
-	if ents, _ := os.ReadDir(te.outer); len(ents) != 1 {
-		t.Fatalf("outside the models folder: %v", ents)
-	}
 }
 
 // The round trip of a file that no profile names: into .trash/<id>/ and back,
@@ -452,69 +286,10 @@ func TestModelTrash_FileRoundTrip(t *testing.T) {
 	}
 }
 
-// Restore when a profile id or alias is taken now: refused with the list;
-// with rename_taken the ids get -restored and taken aliases are left off.
-func TestModelTrash_RestoreTakenNames(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
-	_, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"x"}`, trashUI)
-	id := m["trash_id"].(string)
-	te.file("c.gguf", "c")
-	te.cdo("POST", "/api/config/profiles", `{"id":"a1","model":"c.gguf","ctx":2048,"needs_mib":100,"aliases":["ay"]}`, nil)
-	st, m := te.cdo("POST", "/api/models/trash/"+id+"/restore", `{"comment":"x"}`, trashUI)
-	if st != 409 || errOf(m)["reason"] != "profiles_taken" || len(errOf(m)["taken"].([]any)) != 2 {
-		t.Fatalf("taken: %d %v", st, m)
-	}
-	if !te.has(filepath.Join(".trash", id, "a.gguf")) {
-		t.Fatal("a refused restore moved the file")
-	}
-	st, m = te.cdo("POST", "/api/models/trash/"+id+"/restore", `{"comment":"x","rename_taken":true}`, trashUI)
-	if st != 200 || m["renamed"].(map[string]any)["a1"] != "a1-restored" || m["aliases_dropped"].([]any)[0] != "ay" {
-		t.Fatalf("rename_taken: %d %v", st, m)
-	}
-	if ids := strings.Join(te.profileIDs(), ","); ids != "a1,a1-restored,a2,b1" {
-		t.Fatalf("profiles: %s", ids)
-	}
-}
-
-// A delete is refused while the file is loaded; nothing moves.
-func TestModelTrash_RefusedWhileLoadedOrInARun(t *testing.T) {
-	te := newTrashEnv(t)
-	te.setup()
-	resp := te.post("/v1/chat/completions", `{"model":"a1","messages":[{"role":"user","content":"hi"}]}`)
-	body(t, resp)
-	eventually(t, "a1 loaded", func() bool {
-		st, _ := te.sched.Status(context.Background())
-		return len(st.Instances) > 0
-	})
-	st, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"x"}`, trashUI)
-	if st != 409 || errOf(m)["reason"] != "in_use" || errOf(m)["instances"] == nil || !strings.Contains(errOf(m)["message"].(string), "a1 is") {
-		t.Fatalf("loaded: %d %v", st, m)
-	}
-	if !te.has("a.gguf") || len(te.profileIDs()) != 3 {
-		t.Fatal("a refused delete changed something")
-	}
-	// a benchmark run that names b1 blocks b.gguf
-	if _, err := te.bs.DB().Exec(`INSERT INTO runs (id, suite_id, suite_name, state, queued_at, started_at, finished_at, version, suite) VALUES ('r1','s','S','queued',1,0,0,'v','{"steps":[{"profile":"b1"}]}')`); err != nil {
-		t.Fatal(err)
-	}
-	st, m = te.cdo("POST", "/api/models/delete/b.gguf", `{"comment":"x"}`, trashUI)
-	if st != 409 || errOf(m)["reason"] != "in_use" || errOf(m)["runs"].([]any)[0] != "r1" {
-		t.Fatalf("in a run: %d %v", st, m)
-	}
-	if !te.has("b.gguf") {
-		t.Fatal("moved")
-	}
-}
-
 // A read-only models folder (as on live today): a clear refusal, nothing
 // changed (file, profiles, trash records, configuration revision); a
 // restore on a folder that turned read-only is refused the same way.
 func TestModelTrash_ReadOnlyFolder(t *testing.T) { checkModelTrash_ReadOnlyFolder(t, trashFiles) }
-
-func TestModelTrash_ReadOnlyFolder_ModelProfiles(t *testing.T) {
-	checkModelTrash_ReadOnlyFolder(t, trashProfiles)
-}
 
 func checkModelTrash_ReadOnlyFolder(t *testing.T, start func(*testing.T) *trashEnv) {
 	te := start(t)
@@ -566,10 +341,6 @@ func checkModelTrash_ReadOnlyFolder(t *testing.T, start func(*testing.T) *trashE
 // next start repairs it from where the file is.
 func TestModelTrash_KillAndRepairAtStart(t *testing.T) {
 	checkModelTrash_KillAndRepairAtStart(t, trashFiles)
-}
-
-func TestModelTrash_KillAndRepairAtStart_ModelProfiles(t *testing.T) {
-	checkModelTrash_KillAndRepairAtStart(t, trashProfiles)
 }
 
 func checkModelTrash_KillAndRepairAtStart(t *testing.T, start func(*testing.T) *trashEnv) {
@@ -670,11 +441,6 @@ func checkModelTrash_KillAndRepairAtStart(t *testing.T, start func(*testing.T) *
 	})
 }
 
-func jsonText(m map[string]any) string {
-	b, _ := json.Marshal(m)
-	return string(b)
-}
-
 // Ruling 2 (step A ships with the folder read-only): a start on a
 // read-only folder with no trash records writes nothing at WARN or ERROR
 // for the trash and makes no directory; the trash list is empty; the
@@ -682,10 +448,6 @@ func jsonText(m map[string]any) string {
 // with read_only or not_found and change nothing.
 func TestModelTrash_ReadOnlyStartIsQuiet(t *testing.T) {
 	checkModelTrash_ReadOnlyStartIsQuiet(t, trashFiles)
-}
-
-func TestModelTrash_ReadOnlyStartIsQuiet_ModelProfiles(t *testing.T) {
-	checkModelTrash_ReadOnlyStartIsQuiet(t, trashProfiles)
 }
 
 func checkModelTrash_ReadOnlyStartIsQuiet(t *testing.T, start func(*testing.T) *trashEnv) {

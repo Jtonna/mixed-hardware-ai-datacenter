@@ -19,7 +19,7 @@ func TestRunEnvironmentIsStoredBeforeTheRunFinishes(t *testing.T) {
 	tm.suite(`{"id":"s","benchmarks":["b"],"only_when_idle":false}`)
 	id := tm.run("s").ID
 	r := tm.finished(id)
-	if r.State != RunCompleted || r.Env == nil || r.Env.LlamaBinary != "llama-server-rpc" || len(r.Env.Workers) != 3 {
+	if r.State != RunCompleted || r.Env == nil || r.Env.LlamaBinary != "serve" || len(r.Env.Workers) != 3 {
 		t.Fatalf("%s %+v", r.State, r.Env)
 	}
 }

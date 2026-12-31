@@ -28,7 +28,7 @@ func importConfig(args []string, stdout, stderr io.Writer) int {
 	bf := bindBootstrapDefaults(fs, false)
 	replace := fs.Bool("replace", false, "replace a configuration the database already has (a new revision; the old one stays in the history)")
 	check := fs.Bool("check", false, "only validate the file (with the stored configuration, read only) and print what would be imported")
-	noModels := fs.Bool("no-model-check", false, "do not require the model files to exist")
+	fs.Bool("no-model-check", false, "accepted and without effect: no profile names a model file the import checks")
 	actor := fs.String("actor", "", "name recorded in the audit log (default: the OS user)")
 	force := fs.Bool("force", false, "write even when the stored configuration has fields this version does not know (a newer version wrote them; they are dropped)")
 	comment := fs.String("comment", "import of the YAML configuration file", "comment recorded in the audit log")
@@ -56,9 +56,6 @@ func importConfig(args []string, stdout, stderr io.Writer) int {
 		boot.DataDir = defaultDataDir
 	}
 	opts := config.Options{}
-	if *noModels {
-		opts.FileExists = func(string) bool { return true }
-	}
 	parse := opts
 	parse.KeepUnsupported = config.KeepAllUnsupported // the import below knows what is stored and decides
 	if *check {

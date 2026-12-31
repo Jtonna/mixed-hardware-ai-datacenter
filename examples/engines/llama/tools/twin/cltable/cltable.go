@@ -1,10 +1,12 @@
 // Package cltable writes and checks the CL table of a llama profile script
-// (single.star, split.star): the cluster settings the script reads, which
-// the twin tool copies from GET /api/config/settings at make time.
+// (single.star, group-split.star, split.star): the settings the script reads.
+// The twin tool fills it when it makes a profile, from engine_settings.llama
+// and, for a key that is not there, from GET /api/config/settings (InForce).
+// A key in neither keeps the script's own value, Potluck's default.
 //
 // No list of keys is kept here. The keys a table holds are the table's own
 // (the script file's CL = {...}), and the keys a table must hold are the
-// cluster settings (keys of GET /api/config/settings) read off that table
+// settings (InForce) read off that table
 // by the script and by the library code it reaches: the library's
 // top-level statements, the functions the script loads, and the library
 // functions those name, to the end (scriptKeys, scan.go). A key added to
@@ -14,13 +16,14 @@
 //
 // The package is not under an internal/ folder of the tool because the
 // scheduler's made-twin differential (internal/scheduler,
-// r5_made_twin_test.go) makes its twins with ForTwin, the function twin make
-// calls; no program but the twin tool links it.
+// r5_made_twin_test.go) makes its twins with ForTwin; no program but the
+// twin tool links it.
 package cltable
 
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strings"
@@ -90,32 +93,6 @@ func Parse(src string) ([]Entry, error) {
 	return out, nil
 }
 
-// WithoutTable is src with its CL table emptied, to compare a script but for
-// the settings written into it; false when it has no table as write writes it.
-func WithoutTable(src string) (string, bool) {
-	head, rest, ok := strings.Cut(src, "\nCL = {\n")
-	_, tail, end := strings.Cut(rest, "\n}\n")
-	return head + "\nCL = {}\n" + tail, ok && end
-}
-
-// SameBut: the scripts a and b are the same but for the values their CL
-// tables give the keys in but.
-func SameBut(a, b string, but []string) bool {
-	x, okA := WithoutTable(a)
-	y, okB := WithoutTable(b)
-	s, errA := Parse(a)
-	t, errB := Parse(b)
-	if !okA || !okB || errA != nil || errB != nil || x != y || len(s) != len(t) {
-		return false
-	}
-	for i := range s {
-		if s[i].Key != t[i].Key || s[i].Value != t[i].Value && !slices.Contains(but, s[i].Key) {
-			return false
-		}
-	}
-	return true
-}
-
 func stringLit(e syntax.Expr) (string, bool) {
 	l, ok := e.(*syntax.Literal)
 	if !ok || l.Token != syntax.STRING {
@@ -155,17 +132,17 @@ func value(e syntax.Expr) (any, bool) {
 	return nil, false
 }
 
-// computedKeys are the keys read off the CL table that are not cluster
-// settings, because the code that makes the table computes them. A read of
-// any other key the settings do not list is refused. None today: every key
-// single.star and split.star reach is a setting. (The library's part for a
+// computedKeys are the keys read off the CL table that are not settings,
+// because the code that makes the table computes them. A read of any other key
+// that neither the table nor the settings have is refused. None today: every
+// key single.star and split.star reach is a setting. (The library's part for a
 // llama-server on the scheduler's machine also reads server_bin, models_dir
 // and local_device, which no profile script reaches.)
 var computedKeys = map[string]bool{}
 
 // expected sorts the keys src and the library code it reaches read off the
-// CL table (use): those its table must hold, which are cluster settings,
-// and those that are neither a cluster setting nor a computed key.
+// CL table (use): those its table must hold, which are settings, and those
+// that are neither a setting nor a computed key.
 func expected(use scriptUse, settings map[string]any) (hold, unknown []string) {
 	for _, k := range use.keys {
 		if _, ok := settings[k]; ok {
@@ -177,8 +154,8 @@ func expected(use scriptUse, settings map[string]any) (hold, unknown []string) {
 	return hold, unknown
 }
 
-// check refuses a table that holds a key nothing reads or the settings do
-// not have, or lacks a cluster setting that is read.
+// check refuses a table that holds a key nothing reads, or lacks one that is
+// read.
 func check(src string, table []Entry, lib string, settings map[string]any, unused ...string) error {
 	use, err := scriptKeys(src, lib)
 	if err != nil {
@@ -195,18 +172,16 @@ func check(src string, table []Entry, lib string, settings map[string]any, unuse
 		if !read[e.Key] {
 			return fmt.Errorf("the profile script's CL has %s, which neither the script nor the llama library code it reaches reads: the twin tool does not know it", e.Key)
 		}
-		if _, ok := settings[e.Key]; !ok {
-			return fmt.Errorf("setting %s is not in GET /api/config/settings", e.Key)
-		}
 	}
 	hold, unknown := expected(use, settings)
 	for _, k := range hold {
 		if !has[k] {
-			return fmt.Errorf("the profile script, or the llama library code it reaches, reads the cluster setting %s, and the script's CL table has no %s: a twin would run without it", k, k)
+			return fmt.Errorf("the profile script, or the llama library code it reaches, reads the setting %s, and the script's CL table has no %s: a profile would run without it", k, k)
 		}
 	}
+	unknown = slices.DeleteFunc(unknown, func(k string) bool { return has[k] })
 	if len(unknown) > 0 {
-		return fmt.Errorf("the profile script, or the llama library code it reaches, reads %s off the CL table, which GET /api/config/settings does not list and the twin tool does not know as a computed key: a twin would run on the library's default for it (a scheduler of another version than this tool?)", strings.Join(unknown, ", "))
+		return fmt.Errorf("the profile script, or the llama library code it reaches, reads %s off the CL table, which neither the table nor engine_settings.llama nor GET /api/config/settings has, and which the twin tool does not know as a computed key: a profile would run on the library's default for it (a library of another version than the script?)", strings.Join(unknown, ", "))
 	}
 	return nil
 }
@@ -253,7 +228,8 @@ func wholeNumber(v any) (int64, bool) {
 }
 
 // write is src with its CL table set to the settings: every key of the
-// table, in its order, with the setting's value. It refuses as check does,
+// table, in its order, with the setting's value, or its own where the
+// settings do not have the key. It refuses as check does,
 // and a setting of another type than the table's default.
 func write(src, lib string, settings map[string]any, unused ...string) (string, error) {
 	table, err := Parse(src)
@@ -273,11 +249,15 @@ func write(src, lib string, settings map[string]any, unused ...string) (string, 
 	}
 	var b strings.Builder
 	b.WriteString("CL = {\n")
+	want := map[string]any{}
 	for _, e := range table {
-		v, err := settingValue(e.Key, e.Value, settings)
-		if err != nil {
-			return "", err
+		v := e.Value
+		if _, ok := settings[e.Key]; ok {
+			if v, err = settingValue(e.Key, e.Value, settings); err != nil {
+				return "", err
+			}
 		}
+		want[e.Key] = v
 		switch x := v.(type) {
 		case bool:
 			if x {
@@ -297,59 +277,87 @@ func write(src, lib string, settings map[string]any, unused ...string) (string, 
 		return "", fmt.Errorf("the CL table written does not read back (%v)", err)
 	}
 	for _, e := range back {
-		if v, _ := settingValue(e.Key, e.Value, settings); v != e.Value {
+		if v := want[e.Key]; v != e.Value {
 			return "", fmt.Errorf("the CL table written reads back %s = %v, not the setting %v", e.Key, e.Value, v)
 		}
 	}
 	return out, nil
 }
 
-// ForTwin is the script a twin is made with: src with its CL table set to
-// the settings (write), refused when the table it would run on, with
-// engine_settings.llama (engine) laid over it, is not the settings
-// (Drift). make writes every twin's table with it.
+// InForce are the settings a llama profile is made with and checked
+// against: engine_settings.llama (engine), and for a key that is not there
+// the cluster setting of the same name (settings, GET /api/config/settings).
+// margin_measured_mib and worker_model_dir can be in both places: the
+// scheduler goes on using its own copy, a profile script the engine's.
+func InForce(settings, engine map[string]any) map[string]any {
+	out := map[string]any{}
+	maps.Copy(out, settings)
+	maps.Copy(out, engine)
+	return out
+}
+
+// ForTwin is the script a profile is made with: src with its CL table set to
+// the settings in force (InForce, write). A script that reads
+// engine_settings.llama then runs on the same values, one that does not on
+// its table.
 //
 // unused names settings that the library code src reaches reads only for a
-// placement src never makes, so its table need not hold them. No twin has
-// any; a figures run leaves out what is read for the scheduler's own machine.
+// placement src never makes, so its table need not hold them. A figures run
+// leaves out what is read for the scheduler's own machine.
 func ForTwin(src, lib string, settings, engine map[string]any, unused ...string) (string, error) {
-	out, err := write(src, lib, settings, unused...)
+	return write(src, lib, InForce(settings, engine), unused...)
+}
+
+// Diff is one key of a profile's CL table that is not the settings now.
+type Diff struct {
+	Key      string `json:"key"`
+	Settings any    `json:"settings"` // nil: not a setting
+	Twin     any    `json:"twin"`     // the profile's; nil: not in its table
+	Why      string `json:"why"`
+}
+
+// LaysEngineOver: the script src lays engine_settings.llama over its CL
+// table (the library's cluster_settings), so it runs on the values there.
+func LaysEngineOver(src string) bool { return strings.Contains(src, "cluster_settings(") }
+
+// OtherValue is the Why of a Changed value of the table's type; any other Why
+// says that the type is wrong, and cluster_settings refuses that load.
+const OtherValue = "not the value of the profile's CL table"
+
+// Changed are the values of engine_settings.llama (engine) that are not
+// those of src's own CL table, in the table's order.
+func Changed(src string, engine map[string]any) ([]Diff, error) {
+	table, err := Parse(src)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	d, err := Drift(out, lib, settings, engine, unused...)
-	if err != nil {
-		return "", err
-	}
-	if len(d) > 0 {
-		var s []string
-		for _, x := range d {
-			s = append(s, fmt.Sprintf("%s: %s (setting %v, the twin would run on %v)", x.Key, x.Why, x.Settings, x.Twin))
+	var out []Diff
+	for _, e := range table {
+		ev, ok := engine[e.Key]
+		if !ok {
+			continue
 		}
-		return "", fmt.Errorf("the twin would not run on the settings: %s; make engine_settings.llama agree with the settings, or take the key out of it", strings.Join(s, "; "))
+		if v, err := settingValue(e.Key, e.Value, engine); err != nil {
+			out = append(out, Diff{e.Key, ev, e.Value, err.Error()})
+		} else if v != e.Value {
+			out = append(out, Diff{e.Key, v, e.Value, OtherValue})
+		}
 	}
 	return out, nil
 }
 
-// Diff is one key of a twin's CL table that is not the settings now.
-type Diff struct {
-	Key      string `json:"key"`
-	Settings any    `json:"settings"` // nil: not a setting
-	Twin     any    `json:"twin"`     // nil: not in the table
-	Why      string `json:"why"`
-}
-
-// Drift is how the table a made twin runs on differs from the settings
-// now: a value that changed since make, a key the settings no longer have,
-// a value engine_settings.llama (engine) lays over the table that is not
-// the setting or not of the table's type, or a cluster setting the script
-// or the library code it reaches reads that the table lacks. The table a
-// twin runs on is, for a script that calls the library's
-// cluster_settings(CL) (single.star), its CL table with engine laid over it
-// key by key; for one that passes CL on (split.star), its CL table alone,
-// whatever engine says. Nothing: what the twin runs on is the settings.
-// unused is as in ForTwin.
+// Drift is how the settings a made profile runs on differ from those in
+// force now (InForce): a value of its CL table that changed since it was
+// written, a value of engine_settings.llama (engine) that is not of the
+// table's type, or a setting the script or the library code it reaches
+// reads that the table lacks. A script that calls the library's
+// cluster_settings(CL) runs on its CL table with engine laid over it key by
+// key; one that passes CL on (a copy of split.star from before it read
+// engine_settings.llama) runs on its CL table alone, whatever engine says. A
+// key in neither place is the table's alone and never drifts. unused is as
+// in ForTwin.
 func Drift(src, lib string, settings, engine map[string]any, unused ...string) ([]Diff, error) {
+	settings = InForce(settings, engine)
 	table, err := Parse(src)
 	if err != nil {
 		return nil, err
@@ -359,45 +367,36 @@ func Drift(src, lib string, settings, engine map[string]any, unused ...string) (
 		return nil, err
 	}
 	use.keys = lessKeys(use.keys, unused)
-	if !use.engine {
-		engine = nil
-	}
 	out := []Diff{}
 	has := map[string]bool{}
 	for _, e := range table {
 		has[e.Key] = true
-		twin, why := e.Value, "changed since make"
-		if ev, ok := engine[e.Key]; ok {
-			v, err := settingValue(e.Key, e.Value, engine)
-			if err != nil {
-				out = append(out, Diff{e.Key, settings[e.Key], ev, fmt.Sprintf("engine_settings.llama sets it to %v, not of the type of the table's %v: the library refuses the load", ev, e.Value)})
-				continue
-			}
-			twin, why = v, fmt.Sprintf("engine_settings.llama sets it over the twin's table (%v)", e.Value)
-		}
 		sv, ok := settings[e.Key]
 		if !ok {
-			out = append(out, Diff{e.Key, nil, twin, "not in the settings"})
 			continue
 		}
 		v, err := settingValue(e.Key, e.Value, settings)
-		if err != nil {
-			out = append(out, Diff{e.Key, sv, twin, err.Error()})
-			continue
-		}
-		if v != twin {
-			out = append(out, Diff{e.Key, v, twin, why})
+		_, laid := engine[e.Key]
+		laid = laid && use.engine
+		switch {
+		case err != nil && laid:
+			out = append(out, Diff{e.Key, sv, sv, fmt.Sprintf("engine_settings.llama sets it to %v, not of the type of the table's %v: the library refuses the load", sv, e.Value)})
+		case err != nil:
+			out = append(out, Diff{e.Key, sv, e.Value, err.Error()})
+		case laid: // it runs on the value in force
+		case v != e.Value:
+			out = append(out, Diff{e.Key, v, e.Value, "changed since the table was written"})
 		}
 	}
 	hold, unknown := expected(use, settings)
 	for _, k := range unknown {
 		if !has[k] {
-			out = append(out, Diff{k, nil, nil, "read by the script or the library code it reaches, not in the settings and not in the twin's CL table"})
+			out = append(out, Diff{k, nil, nil, "read by the script or the library code it reaches, not in the settings and not in the profile's CL table"})
 		}
 	}
 	for _, k := range hold {
 		if !has[k] {
-			out = append(out, Diff{k, settings[k], nil, "read by the script or the library code it reaches, and not in the twin's CL table"})
+			out = append(out, Diff{k, settings[k], nil, "read by the script or the library code it reaches, and not in the profile's CL table"})
 		}
 	}
 	return out, nil

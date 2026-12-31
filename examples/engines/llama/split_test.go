@@ -9,11 +9,8 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // profiles/split.star, the script twin of a kind: llama profile with
@@ -51,15 +48,15 @@ var splitShapes = []splitShape{
 	{"5-mixed", []int{3, 2, 2, 2, 1}, true, true},
 }
 
-// splitScript is split.star with its CL table replaced by cfg's settings.
-func splitScript(t *testing.T, cfg *config.Config) string {
+// splitScript is split.star with its CL table replaced by cl's settings.
+func splitScript(t *testing.T, cl *clSettings) string {
 	t.Helper()
 	b, err := os.ReadFile(splitPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(b)
-	if cfg == nil {
+	if cl == nil {
 		return src
 	}
 	i := strings.Index(src, "\nCL = {\n")
@@ -67,22 +64,22 @@ func splitScript(t *testing.T, cfg *config.Config) string {
 	if i < 0 || j < 0 {
 		t.Fatalf("%s: no CL = {...} table to replace", splitPath)
 	}
-	return src[:i+1] + "CL = " + literal(clDict(cfg)) + src[i+1+j+2:]
+	return src[:i+1] + "CL = " + literal(clDict(*cl)) + src[i+1+j+2:]
 }
 
-// splitFleet is shape s as Go's placement (host first, Host set, the
+// splitFleet is shape s as a placement (host first, Host set, the
 // weights as the forced split) and as agents and script facts. lastCap:
 // the host's agent advertises host_device_last.
-func splitFleet(s splitShape, lastCap bool) (core.Placement, []agentrender.Node, []script.NodeFacts, map[string]string) {
-	pl := core.Placement{TensorSplit: slices.Clone(s.weights)}
+func splitFleet(s splitShape, lastCap bool) ([]agentrender.Node, []script.NodeFacts, map[string]string) {
+	pl := placement{TensorSplit: slices.Clone(s.weights)}
 	for i := range s.weights {
-		pl.Nodes = append(pl.Nodes, llamacases.Remote(fmt.Sprintf("node-%c", 'a'+i), 11+i, 12000))
+		pl.Nodes = append(pl.Nodes, remoteNode(fmt.Sprintf("node-%c", 'a'+i), 11+i, 12000))
 	}
 	pl.Host = pl.Nodes[0].ID
 	an, facts := fleetOf(pl, s.sharedHost)
 	if !s.mixed {
 		for i := 1; i < len(an); i++ { // every node the host's kind
-			one := core.Placement{Nodes: []core.PlacedNode{pl.Nodes[i]}}
+			one := placement{Nodes: []placedNode{pl.Nodes[i]}}
 			a, f := fleetOf(one, s.sharedHost)
 			a[0].Bind = an[i].Bind
 			an[i], facts[i] = a[0], f[0]
@@ -91,17 +88,17 @@ func splitFleet(s splitShape, lastCap bool) (core.Placement, []agentrender.Node,
 	addrOf := map[string]string{}
 	for i := range pl.Nodes {
 		pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
-		addrOf[string(pl.Nodes[i].ID)] = pl.Nodes[i].Addr
+		addrOf[pl.Nodes[i].ID] = pl.Nodes[i].Addr
 		facts[i].Capabilities = append(facts[i].Capabilities, agentproto.CapHostLaunch)
 	}
 	if lastCap {
 		facts[0].Capabilities = append(facts[0].Capabilities, agentproto.CapHostDeviceLast)
 	}
-	return pl, an, facts, addrOf
+	return an, facts, addrOf
 }
 
 // splitOptions are the twin's options for p on shape s.
-func splitOptions(p core.Profile, s splitShape, nLayer int) map[string]string {
+func splitOptions(p profile, s splitShape, nLayer int) map[string]string {
 	o := singleOptions(p, 0)
 	delete(o, "node")
 	delete(o, "device_mib")
@@ -114,18 +111,11 @@ func splitOptions(p core.Profile, s splitShape, nLayer int) map[string]string {
 	return o
 }
 
-// goSplitRequests is the Go launch of p on pl, the scheduler's own code
-// (goHostRequestsOn): the host's device named last only through an agent
-// that can (deviceorder.go outputHostOf).
-func goSplitRequests(p core.Profile, pl core.Placement, cfg *config.Config, nLayer int, lastCap bool) (agentproto.LaunchRequest, []agentproto.LaunchRequest) {
-	p.TensorSplit = slices.Clone(pl.TensorSplit)
-	return goHostRequestsOn(p, pl, cfg, &nLayer, lastCap)
-}
-
 func TestSplitMatchesGo(t *testing.T) {
-	cases, skipped := profileCases(t)
+	cases := profileCases(t)
 	eng := llamaEngine(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	gos := openGo(t, "split")
 	var d diffs
 	started, order := 0, map[bool]int{} // launches started alike; host launches by device order (last or not)
 	notExpressed := 0
@@ -137,15 +127,14 @@ func TestSplitMatchesGo(t *testing.T) {
 		for _, s := range splitShapes {
 			for _, lastCap := range []bool{true, false} {
 				for _, nLayer := range []int{40, 0} {
-					pl, an, facts, addrOf := splitFleet(s, lastCap)
+					an, facts, addrOf := splitFleet(s, lastCap)
 					where := fmt.Sprintf("%s | %s | host_device_last %v | n_layer %d", c, s.name, lastCap, nLayer)
 					for _, a := range an {
 						if err := root.ModelFile(a.ID, c.p.Model); err != nil {
 							t.Fatal(err)
 						}
 					}
-					hreq, wreqs := goSplitRequests(c.p, pl, c.cfg, nLayer, lastCap)
-					reqs, err := scriptRequests(splitScript(t, c.cfg), script.Request{Profile: "twin", Model: "twin", Options: splitOptions(c.p, s, nLayer)},
+					reqs, err := scriptRequests(splitScript(t, &c.cl), script.Request{Profile: "twin", Model: "twin", Options: splitOptions(c.p, s, nLayer)},
 						&scriptHost{nodes: facts, eng: eng}, addrOf)
 					if err != nil {
 						d.check(where, "script", "a plan", err.Error())
@@ -156,11 +145,8 @@ func TestSplitMatchesGo(t *testing.T) {
 						continue
 					}
 					for i, a := range an {
-						req := hreq
-						if i > 0 {
-							req = wreqs[i-1]
-						}
-						want, wantRef := root.Launch(a, req)
+						said := gos.saved(t, where+" | "+a.ID)
+						want, wantRef := startedOf(said)
 						got, ref := root.Launch(a, reqs[a.ID])
 						d.check(where+" | "+a.ID, "refusal", wantRef, ref)
 						d.check(where+" | "+a.ID, "program", want.Program, got.Program)
@@ -169,7 +155,7 @@ func TestSplitMatchesGo(t *testing.T) {
 						if ref == "" && wantRef == "" && len(got.Args) > 0 && slices.Equal(want.Args, got.Args) {
 							started++
 							if i == 0 {
-								order[hreq.Host.HostDeviceLast]++
+								order[said[4].(bool)]++
 							}
 						}
 					}
@@ -177,8 +163,8 @@ func TestSplitMatchesGo(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d profile x variant cases on %d shapes; launches started alike %d; host launches with the host's device last %d, first %d; %d profiles with their own host_device_first not compared; skipped %v",
-		len(cases), len(splitShapes), started, order[true], order[false], notExpressed, skipped)
+	t.Logf("%d profile x variant cases on %d shapes; launches started alike %d; host launches with the host's device last %d, first %d; %d profiles with their own host_device_first not compared",
+		len(cases), len(splitShapes), started, order[true], order[false], notExpressed)
 	// both device orders must have been compared, many times
 	if order[true] < 800 || order[false] < 3000 {
 		t.Fatalf("host launches by device order %v: both orders must be compared", order)
@@ -190,7 +176,7 @@ func TestSplitMatchesGo(t *testing.T) {
 	d.report(t, 51000)
 }
 
-func splitProfile(t *testing.T) (core.Profile, splitShape) {
+func splitProfile(t *testing.T) (profile, splitShape) {
 	t.Helper()
 	return twinProfile(t), splitShapes[1]
 }
@@ -199,7 +185,7 @@ func splitProfile(t *testing.T) (core.Profile, splitShape) {
 // the others in order, each node's need from its options, one timeout.
 func TestSplitPlan(t *testing.T) {
 	p, s := splitProfile(t)
-	_, _, facts, _ := splitFleet(s, true)
+	_, facts, _ := splitFleet(s, true)
 	opts := splitOptions(p, s, 40)
 	opts["ram_mib_1"], opts["ram_mib_2"], opts["ram_mib_3"] = "100", "0", "0"
 	pl, err := script.Run(t.Context(), splitScript(t, nil), script.Request{Profile: "twin", Model: "twin", Options: opts},
@@ -218,6 +204,33 @@ func TestSplitPlan(t *testing.T) {
 	host := pl.Roles[0].Args
 	if i := slices.Index(host, "--tensor-split"); i < 0 || host[i+1] != "0.33,0.34,0.33" {
 		t.Errorf("host argv %q: want the weights 33,33,34 with the host's device last (RPC0,RPC1,own)", host)
+	}
+}
+
+// The committed split.star takes engine_settings.llama over its table: the same
+// plan as with the values written into the table, and another one than without
+// them. A value of another type is refused.
+func TestSplitReadsEngineSettings(t *testing.T) {
+	p, s := splitProfile(t)
+	_, facts, _ := splitFleet(s, true)
+	run := func(src string, engine map[string]any) (string, error) {
+		pl, err := script.Run(t.Context(), src, script.Request{Profile: "twin", Model: "twin", Options: splitOptions(p, s, 40),
+			EngineSettings: map[string]map[string]any{"llama": engine}}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+		return fmt.Sprintf("%+v", pl.Roles), err
+	}
+	src := splitScript(t, nil)
+	edited := strings.Replace(strings.Replace(src, `"ctx_checkpoints": 32`, `"ctx_checkpoints": 7`, 1), `"host_no_mmap": False`, `"host_no_mmap": True`, 1)
+	plain, err0 := run(src, nil)
+	table, err1 := run(edited, nil)
+	engine, err2 := run(src, map[string]any{"ctx_checkpoints": int64(7), "host_no_mmap": true})
+	if err0 != nil || err1 != nil || err2 != nil {
+		t.Fatal(err0, err1, err2)
+	}
+	if engine != table || engine == plain {
+		t.Errorf("engine settings: %s\nin the table:    %s\nwithout:         %s", engine, table, plain)
+	}
+	if _, err := run(src, map[string]any{"ctx_checkpoints": "7"}); err == nil || !strings.Contains(err.Error(), "engine_settings llama ctx_checkpoints: want a int") {
+		t.Errorf("a value of another type: %v", err)
 	}
 }
 
@@ -252,7 +265,7 @@ func TestSplitRefuses(t *testing.T) {
 		{"another platform", nil, func(f []script.NodeFacts) { f[1].Platform = "linux-arm64-vulkan" }, "has no programs in llama build b1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, facts, _ := splitFleet(s, true)
+			_, facts, _ := splitFleet(s, true)
 			opts := splitOptions(p, s, 40)
 			if c.opts != nil {
 				c.opts(opts)

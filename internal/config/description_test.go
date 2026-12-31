@@ -21,7 +21,7 @@ func TestProfileDescription(t *testing.T) {
 		t.Fatal(c.Profiles["s"])
 	}
 	for _, bad := range []string{strings.Repeat("x", 501), `two\nlines`} {
-		err := parseErr(prof(command+"    description: \""+bad+"\"\n"), nil)
+		err := parseErr(prof(command + "    description: \"" + bad + "\"\n"))
 		if err == nil || !strings.Contains(err.Error(), "description") {
 			t.Errorf("%.20q: %v", bad, err)
 		}

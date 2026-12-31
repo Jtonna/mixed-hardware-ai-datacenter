@@ -92,8 +92,6 @@ type startMachine struct {
 type startLoad struct {
 	Profile     string         `json:"profile"`
 	ProfileName string         `json:"profile_name"`
-	Model       string         `json:"model,omitempty"`
-	ModelName   string         `json:"model_name,omitempty"`
 	Steps       int            `json:"steps"`
 	Machines    []startMachine `json:"machines"`
 	NeedMiB     int            `json:"need_mib,omitempty"`
@@ -413,11 +411,10 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 		}
 	}
 
-	// a recipe loads a built-in profile it makes for itself
+	// what this version cannot run: a recipe, a context_fill phase
 	for _, b := range g.Leaves {
-		if b.Applied != nil && !config.Supported(string(core.KindLlama)) {
-			p.Refusals = append(p.Refusals, &bench.StartRefusal{Code: "profile_gone", Entry: b.Title(),
-				Msg: fmt.Sprintf("%s is a recipe, which makes its own profile: %s", b.Title(), config.BuiltinRemoved)})
+		if why := bench.CannotRun(b); why != "" {
+			p.Refusals = append(p.Refusals, &bench.StartRefusal{Code: "profile_gone", Entry: b.Title(), Msg: why})
 		}
 	}
 
@@ -429,7 +426,7 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 	byProfile := map[string]*loadAt{}
 	var order []string
 	for _, b := range g.Leaves {
-		prof, cand := s.leafProfile(cfg, b)
+		prof, _, _ := cfg.Resolve(b.Profile)
 		p.Steps = append(p.Steps, startStep{BenchmarkID: b.ID, Name: b.Title(), Profile: b.Profile, ProfileName: shownOr(prof, b.Profile)})
 		if la := byProfile[b.Profile]; la != nil {
 			la.l.Steps++
@@ -437,30 +434,11 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 			continue
 		}
 		l := &startLoad{Profile: b.Profile, ProfileName: shownOr(prof, b.Profile), Steps: 1, Machines: []startMachine{}}
-		if prof != nil {
-			l.Model = prof.Model
-			l.ModelName = s.modelName(prof.Model)
-		}
-		// a model file in deleted models (a recipe's input, or a profile
-		// whose file was deleted under it)
-		if l.Model != "" && s.store != nil {
-			if rec := s.trashedRecordOf(ctx, l.Model); rec != nil {
-				p.Refusals = append(p.Refusals, &bench.StartRefusal{Code: "model_deleted", Entry: b.Title(),
-					Msg: fmt.Sprintf("%s loads the model file %s, which was deleted on %s by %s; it is in deleted models and can be restored there", b.Title(), l.Model, msText(rec.DeletedAt), orStr(rec.Actor, "someone"))})
-			}
-		}
 		var rep scheduler.PlanReport
 		var err error
-		switch {
-		case prof == nil:
+		if prof == nil {
 			err = fmt.Errorf("the profile %s does not exist", b.Profile)
-		case cand:
-			var cps []scheduler.CandidatePlan
-			cps, err = s.sched.PlanCandidates(ctx, []*core.Profile{prof})
-			if err == nil && len(cps) == 1 {
-				rep = cps[0].Report
-			}
-		default:
+		} else {
 			rep, err = s.sched.Plan(ctx, b.Profile)
 		}
 		if err != nil {
@@ -647,27 +625,6 @@ func shownOr(p *core.Profile, id string) string {
 		return id
 	}
 	return config.ShownName(p)
-}
-
-// leafProfile is the profile an entry loads: the configured one, or for the
-// use of a recipe whose profile is not made yet, the profile its inputs
-// would make (cand).
-func (s *Server) leafProfile(cfg *config.Config, b *benchspec.Benchmark) (p *core.Profile, cand bool) {
-	if pp, _, ok := cfg.Resolve(b.Profile); ok {
-		return pp, false
-	}
-	if b.Applied == nil {
-		return nil, false
-	}
-	in := b.Applied
-	p = &core.Profile{Name: b.Profile, Kind: core.KindLlama, Model: in.Model, Ctx: in.Ctx, Parallel: 1, KVQuant: orStr(in.KVQuant, "f16"), Stage: config.StageTest}
-	if in.FlashAttn != nil {
-		p.FlashAttn = *in.FlashAttn
-	}
-	if in.Thinking != nil && !*in.Thinking {
-		p.ExtraArgs = []string{"--reasoning-budget", "0"}
-	}
-	return p, true
 }
 
 // groupsWithin are the groups a group holds, at any depth.

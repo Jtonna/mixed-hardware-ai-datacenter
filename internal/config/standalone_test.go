@@ -68,7 +68,7 @@ func TestAgentsDocumentWithoutFleetSection(t *testing.T) {
 	doc.Fleet, doc.Recovery = nil, nil
 	doc.Settings["membership"] = MembershipAgents
 	doc.Settings["local_node"] = "host-1"
-	c, err := Build(doc, Bootstrap{}, Options{FileExists: always})
+	c, err := Build(doc, Bootstrap{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ local_node: host-1
 defaults: {membership: agents}
 logs: {retention_days: 30, max_disk_gib: 50, client_intake: false}
 profiles: {}
-`), Bootstrap{}, Options{FileExists: always})
+`), Bootstrap{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

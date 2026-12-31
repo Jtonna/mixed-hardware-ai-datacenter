@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,7 +16,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
 func writeConfig(t *testing.T, models, profiles string) string {
@@ -64,23 +65,6 @@ func TestImportConfigCheckAndRefuse(t *testing.T) {
 	}
 }
 
-// The check names a model file that is not in the models folder.
-func TestImportConfigCheckNamesAMissingModelFile(t *testing.T) {
-	models := t.TempDir()
-	os.WriteFile(filepath.Join(models, "a.gguf"), []byte("x"), 0o644)
-	var out, errb bytes.Buffer
-	if code := realMain([]string{"import-config", "--check", writeConfig(t, models, "  a:\n    model: a.gguf\n    ctx: 1024\n    needs_mib: 100\n")}, &out, &errb); code != 0 {
-		t.Fatalf("good config: exit %d: %s", code, errb.String())
-	}
-	bad := writeConfig(t, models, "  a:\n    model: missing.gguf\n    ctx: 1024\n    needs_mib: 100\n")
-	if code := realMain([]string{"import-config", "--check", bad}, &out, &errb); code != 1 {
-		t.Fatalf("bad config: exit %d, want 1", code)
-	}
-	if !strings.Contains(errb.String(), "missing.gguf") {
-		t.Fatalf("errors not printed: %q", errb.String())
-	}
-}
-
 func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
 	models := t.TempDir()
 	file := writeConfig(t, models, commandA(100))
@@ -106,6 +90,23 @@ func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
 	}
 }
 
+// storeOlder puts a profile an older version stored into the newest revision
+// of the database in data, as raw JSON: this version writes none.
+func storeOlder(t *testing.T, data, id, raw string) {
+	t.Helper()
+	st, err := bench.OpenStore(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE config_revisions SET doc = json_set(doc, '$.profiles.' || ?, json(?)) WHERE revision = (SELECT MAX(revision) FROM config_revisions)`, id, raw)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // import-config --check answers as the import would, also for a file that
 // carries a stored profile this version does not run; it writes nothing.
 func TestImportConfigCheckAgreesWithTheImport(t *testing.T) {
@@ -119,11 +120,10 @@ func TestImportConfigCheckAgreesWithTheImport(t *testing.T) {
 		return code, out.String() + errb.String()
 	}
 	data, empty := t.TempDir(), t.TempDir()
-	if code, out := run("--data-dir", data, writeConfig(t, models, kept)); code != 0 {
-		t.Fatalf("the older version's import: %d %s", code, out)
+	if code, out := run("--data-dir", data, writeConfig(t, models, "")); code != 0 {
+		t.Fatalf("import: %d %s", code, out)
 	}
-	was := config.BuiltinForTests(false)
-	t.Cleanup(func() { config.BuiltinForTests(was) })
+	storeOlder(t, data, "a", `{"model":"a.gguf","ctx":1024,"needs_mib":100,"aliases":["b"]}`)
 	for _, c := range []struct {
 		name, data, profiles string
 		want                 int
@@ -163,52 +163,6 @@ func TestUnknownFlagIsUsageError(t *testing.T) {
 	}
 }
 
-func TestSlidingWindowWarning(t *testing.T) {
-	models := t.TempDir()
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	must(ggufgen.Write(filepath.Join(models, "gemma.gguf"), ggufgen.Spec{Arch: "gemma3", SlidingWindow: 1024}))
-	must(ggufgen.Write(filepath.Join(models, "plain.gguf"), ggufgen.Spec{}))
-	must(ggufgen.Write(filepath.Join(models, "gemma-measured.gguf"), ggufgen.Spec{Arch: "gemma3", SlidingWindow: 1024}))
-	must(ggufgen.Write(filepath.Join(models, "gemma-forced.gguf"), ggufgen.Spec{Arch: "gemma3", SlidingWindow: 1024}))
-	path := writeConfig(t, models, `  gemma:
-    model: gemma.gguf
-    ctx: 8192
-  gemma-forced:
-    model: gemma-forced.gguf
-    ctx: 8192
-    force_nodes: [ps5-a, host-1]
-  plain:
-    model: plain.gguf
-    ctx: 8192
-  gemma-measured:
-    model: gemma-measured.gguf
-    ctx: 8192
-    needs_mib: 7800
-`)
-	cfg, err := config.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	warnSlidingWindow(cfg, slog.New(slog.NewTextHandler(&buf, nil)))
-	out := buf.String()
-	if !strings.Contains(out, "profile=gemma ") || !strings.Contains(out, "needs_mib") || !strings.Contains(out, "level=WARN") {
-		t.Fatalf("expected a warning for gemma:\n%s", out)
-	}
-	if strings.Contains(out, "profile=plain") || strings.Contains(out, "gemma-measured") {
-		t.Fatalf("unexpected warning:\n%s", out)
-	}
-	// Forced profiles skip the fit check and never use the estimate (7.3).
-	if strings.Contains(out, "gemma-forced") {
-		t.Fatalf("warned for a force_nodes profile:\n%s", out)
-	}
-}
-
 // A shutdown that overran its grace (children were killed) is not a clean
 // stop: exit non-zero and say why.
 func TestExitCodeAfterShutdown(t *testing.T) {
@@ -242,7 +196,7 @@ func TestHistoryStartedAndStoppingEvents(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	safety := e.Data["safety"].(map[string]any)
-	if safety["load_memory_floor_mib"] != 768 || safety["split_skew_margin"] != 0.15 || safety["recovery_enabled"] != false {
+	if safety["load_memory_floor_mib"] != 768 || safety["recovery_enabled"] != false {
 		t.Fatalf("safety %+v", safety)
 	}
 	if _, err := json.Marshal(e); err != nil {

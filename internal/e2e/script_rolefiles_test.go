@@ -40,7 +40,7 @@ func TestScriptRoleFiles_PushNodeTakesARoleWithoutFiles(t *testing.T) {
 	push["model_source"] = "push"
 	c := startSplitClusterOf(t, withFile+
 		"  no-files:\n    kind: script\n"+roleScript("", ", files = []", 30)+
-		"  default-files:\n    kind: script\n"+roleScript("", "", 30), nil,
+		"  default-files:\n    kind: script\n"+roleScript("", "", 30),
 		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000), push, node("02:00:00:00:00:03", "ps5-c", 14000)})
 
 	status, body := c.post("/api/plan", `{"model":"no-files"}`)
@@ -68,7 +68,7 @@ func TestScriptRoleTimeout_SlowHelperWithItsOwnTimeout(t *testing.T) {
 	slow := `, "--start-delay", "3s"`
 	c := startSplitCluster(t, withFile+
 		"  own-timeout:\n    kind: script\n"+roleScript(slow, ", ready_timeout_s = 30", 1)+
-		"  plan-timeout:\n    kind: script\n"+roleScript(slow, "", 1), nil)
+		"  plan-timeout:\n    kind: script\n"+roleScript(slow, "", 1))
 
 	status, body := c.chat("own-timeout", false)
 	if status != 200 || !strings.Contains(chatContent(t, body), "=ok") {

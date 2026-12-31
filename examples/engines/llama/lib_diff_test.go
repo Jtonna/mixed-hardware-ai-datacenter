@@ -6,12 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	_ "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/builtin"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // diffs collects the differences of one test.
@@ -80,6 +74,12 @@ func norm(v any) any {
 			out[i] = norm(e)
 		}
 		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = norm(e)
+		}
+		return out
 	case int:
 		return int64(x)
 	}
@@ -98,63 +98,51 @@ func show(v any) string {
 func tuple(v any) []any { return v.([]any) }
 
 // TestLibraryMatchesGo compares every library function with the Go code it
-// ports, on every profile, variant and placement: exactly the calls the
-// engine golden records (enginegolden/adapter_test.go), through the same
-// engine seam the scheduler uses.
+// ports, on every profile, variant and placement.
 func TestLibraryMatchesGo(t *testing.T) {
 	g, th := loadLib(t)
-	cases, skipped := profileCases(t)
-	t.Logf("%d profile x variant cases; skipped %v", len(cases), skipped)
+	gos := openGo(t, "library")
+	cases := profileCases(t)
 	var d diffs
 	draft := map[string]int{} // comparisons per draft profile (draft_test.go)
 	for _, c := range cases {
 		before := d.n
-		p, cfg := c.p, c.cfg
-		e := engine.For(p)
-		o := instance.OptionsFromConfig(cfg)
-		ho := instance.HostOptionsFromConfig(cfg)
-		prof, cl := profDict(p), clDict(cfg)
+		prof, cl := profDict(c.p), clDict(c.cl)
 		where := c.String()
 
-		d.check(where, "host_launch_args", engine.HostLaunchArgs(e, p, ho), call(t, g, th, "host_launch_args", prof, cl))
-		d.check(where, "want_host_device_last", engine.WantHostDeviceLast(e, p, cfg.Defaults.HostDeviceFirst),
-			call(t, g, th, "want_host_device_last", prof, cfg.Defaults.HostDeviceFirst))
+		a := gos.saved(t, where)
+		d.check(where, "host_launch_args", a[0], call(t, g, th, "host_launch_args", prof, cl))
+		d.check(where, "want_host_device_last", a[1], call(t, g, th, "want_host_device_last", prof, c.cl.HostDeviceFirst))
 
 		for _, pc := range placements() {
 			pl := pc.Placement
 			w := where + " | " + pc.Name
 			pd := plDict(pl)
+			a := gos.saved(t, w)
 
-			argv, err := e.LaunchArgs(p, pl, 41000, o)
 			r := tuple(call(t, g, th, "build_args", prof, pd, 41000, cl))
-			d.check(w, "build_args", argv, r[0])
-			d.check(w, "build_args error", llamacases.ErrText(err), r[1])
+			d.check(w, "build_args", a[0], r[0])
+			d.check(w, "build_args error", a[1], r[1])
 
-			d.check(w, "child_env", e.ChildEnv(p, pl), call(t, g, th, "child_env", pd))
-			d.check(w, "local_device_last", engine.LocalDeviceLast(e, p, pl, o), call(t, g, th, "local_device_last", prof, pd, cl))
-			d.check(w, "device_order", engine.DeviceOrder(e, p, pl, o), call(t, g, th, "device_order", prof, pd, cl))
-			d.check(w, "split_fractions", engine.SplitFractions(e, p, pl), call(t, g, th, "split_fractions", prof, pd))
+			d.check(w, "child_env", a[2], call(t, g, th, "child_env", pd))
+			d.check(w, "local_device_last", a[3], call(t, g, th, "local_device_last", prof, pd, cl))
+			d.check(w, "device_order", a[4], call(t, g, th, "device_order", prof, pd, cl))
+			d.check(w, "split_fractions", a[5], call(t, g, th, "split_fractions", prof, pd))
 
-			bin := cfg.Defaults.FitParamsBin
-			pa, pdv, err := engine.ProjectArgs(e, p, pl, o, bin)
+			bin := c.cl.FitParamsBin
 			r = tuple(call(t, g, th, "project_args", prof, pd, cl, bin))
-			d.check(w, "project_args", pa, r[0])
-			d.check(w, "project_args devices", pdv, r[1])
-			d.check(w, "project_args error", llamacases.ErrText(err), r[2])
+			d.check(w, "project_args", a[6], r[0])
+			d.check(w, "project_args devices", a[7], r[1])
+			d.check(w, "project_args error", a[8], r[2])
 
-			last := len(pl.Nodes) - 1
-			for _, h := range []struct {
-				name     string
-				host     int
-				hostLast bool
-			}{{"host0-first", 0, false}, {"host0-last", 0, true}, {"hostN-last", last, true}, {"host-out-of-range", len(pl.Nodes), false}} {
-				a, dv, ord, err := engine.ProjectArgsHosted(e, p, pl, h.host, h.hostLast, cfg.Defaults.HostNoMmap, o, bin)
-				r := tuple(call(t, g, th, "project_args_hosted", prof, pd, h.host, h.hostLast, cfg.Defaults.HostNoMmap, cl, bin))
+			for i, h := range projectHosts(pl) {
+				a := a[9+4*i:]
+				r := tuple(call(t, g, th, "project_args_hosted", prof, pd, h.host, h.hostLast, c.cl.HostNoMmap, cl, bin))
 				hw := w + " | " + h.name
-				d.check(hw, "project_args_hosted", a, r[0])
-				d.check(hw, "project_args_hosted devices", dv, r[1])
-				d.check(hw, "project_args_hosted order", ord, r[2])
-				d.check(hw, "project_args_hosted error", llamacases.ErrText(err), r[3])
+				d.check(hw, "project_args_hosted", a[0], r[0])
+				d.check(hw, "project_args_hosted devices", a[1], r[1])
+				d.check(hw, "project_args_hosted order", a[2], r[2])
+				d.check(hw, "project_args_hosted error", a[3], r[3])
 			}
 		}
 		if isDraft(c) {
@@ -162,13 +150,26 @@ func TestLibraryMatchesGo(t *testing.T) {
 		}
 	}
 	requireDraftCompared(t, draft, 1354)
-	d.report(t, 78532) // what the committed fixtures give
+	d.report(t, 78532) // what the committed cases give
+}
+
+// projectHost is one host position of a hosted projection.
+type projectHost struct {
+	name     string
+	host     int
+	hostLast bool
+}
+
+func projectHosts(pl placement) []projectHost {
+	return []projectHost{{"host0-first", 0, false}, {"host0-last", 0, true}, {"hostN-last", len(pl.Nodes) - 1, true},
+		{"host-out-of-range", len(pl.Nodes), false}}
 }
 
 // TestQuantizeSplitMatchesGo runs QuantizeSplit and the library's
 // quantize_split on many weight lists.
 func TestQuantizeSplitMatchesGo(t *testing.T) {
 	g, th := loadLib(t)
+	gos := openGo(t, "quantize-split")
 	var d diffs
 	seed := uint32(7)
 	next := func(n int) int { seed = seed*1664525 + 1013904223; return int(seed>>8) % n }
@@ -185,8 +186,8 @@ func TestQuantizeSplitMatchesGo(t *testing.T) {
 				w[j] = next(20000)
 			}
 		}
-		want := llama.QuantizeSplit(append([]int(nil), w...))
-		d.check(fmt.Sprint(w), "quantize_split", want, call(t, g, th, "quantize_split", w))
+		a := gos.saved(t, fmt.Sprint(w))
+		d.check(fmt.Sprint(w), "quantize_split", a[0], call(t, g, th, "quantize_split", w))
 	}
 	d.report(t, 3000)
 }

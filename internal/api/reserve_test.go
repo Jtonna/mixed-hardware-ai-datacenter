@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"slices"
 	"sort"
 	"testing"
 
@@ -12,16 +11,16 @@ import (
 // planMemoryKeys and planMemoryNodeKeys are the memory section of a plan
 // exactly as the server writes it (the UI reads only these; ui_reserve_test).
 var (
-	planMemoryKeys     = []string{"decides", "fits", "hypothetical", "nodes", "note", "placement_uses_reserved", "projection", "short_node", "shortfall_mib", "tight_fit"}
-	planMemoryNodeKeys = []string{"available_mib", "basis", "context_mib", "fill_reserve_mib", "free_avg_known", "free_avg_mib", "free_now_mib",
-		"headroom_mib", "host_overhead_mib", "id", "margin_mib", "margin_rule", "node", "remains_mib", "reserved_by", "shared", "total_mib", "weights_mib", "will_take_mib",
+	planMemoryKeys     = []string{"decides", "fits", "hypothetical", "nodes", "note", "placement_uses_reserved", "short_node", "shortfall_mib", "tight_fit"}
+	planMemoryNodeKeys = []string{"available_mib", "basis", "context_mib", "free_avg_known", "free_avg_mib", "free_now_mib",
+		"headroom_mib", "id", "margin_mib", "margin_rule", "node", "remains_mib", "reserved_by", "shared", "total_mib", "weights_mib", "will_take_mib",
 		"spare_mib", "tight", "margin_short_mib", "placeable_mib"}
 	// planMemoryNodeOptionalKeys are written on a shared-memory node only
 	// (the console's reading, the floor, any adjustment, the predicted lowest).
 	planMemoryNodeOptionalKeys = []string{"mem_available_mib", "mem_available_avg_mib", "mem_available_reading", "watchdog_floor_mib",
 		"placeable_adjust_mib", "placeable_adjust_why", "predicted_lowest_available_mib"}
 	nodeReserveKeys     = []string{"reserved", "reserved_mib", "measured_used_mib", "drift_mib", "drift_warning", "free_for_new_load_mib"}
-	nodeReservationKeys = []string{"basis", "context_mib", "ctx", "fill_reserve_mib", "profile", "state", "total_mib", "weights_mib"}
+	nodeReservationKeys = []string{"basis", "context_mib", "profile", "state", "total_mib", "weights_mib"}
 )
 
 func keysOf(m map[string]any) []string {
@@ -63,17 +62,7 @@ func projectAlpha(t *testing.T, e *env) {
 // each plan; GET /api/system shows the settings.
 func TestPlanMemorySection(t *testing.T) {
 	e := newEnv(t, chatOK)
-	keys := slices.DeleteFunc(slices.Clone(planMemoryKeys), func(k string) bool { return k == "projection" })
-	testPlanMemorySection(t, e, keys, planMemoryNodeKeys)
-}
-
-// The same with a projection: the section names it, and a projected row its
-// projected parts (no context or compute buffer from the test projector, so
-// those are left out).
-func TestPlanMemorySection_Projected(t *testing.T) {
-	e := newModelEnv(t, chatOK)
-	projectAlpha(t, e)
-	testPlanMemorySection(t, e, planMemoryKeys, append(slices.Clone(planMemoryNodeKeys), "projected_model_mib", "runtime_mib", "runtime_source"))
+	testPlanMemorySection(t, e, planMemoryKeys, planMemoryNodeKeys)
 }
 
 func testPlanMemorySection(t *testing.T, e *env, keys, nodeKeys []string) {
@@ -90,7 +79,7 @@ func testPlanMemorySection(t *testing.T, e *env, keys, nodeKeys []string) {
 	}
 	n := nodes[0].(map[string]any)
 	sameKeys(t, "memory node", n, nodeKeys)
-	if n["weights_mib"].(float64)+n["context_mib"].(float64)+n["fill_reserve_mib"].(float64) != n["will_take_mib"].(float64) ||
+	if n["weights_mib"].(float64)+n["context_mib"].(float64) != n["will_take_mib"].(float64) ||
 		n["available_mib"].(float64)-n["will_take_mib"].(float64)-n["margin_mib"].(float64) != n["remains_mib"].(float64) {
 		t.Fatalf("node does not add up: %v", n)
 	}
@@ -112,7 +101,7 @@ func testPlanMemorySection(t *testing.T, e *env, keys, nodeKeys []string) {
 
 	sys := jsonOf(t, body(t, e.get("/api/system")))
 	r, ok := sys["reserve"].(map[string]any)
-	if !ok || r["fill_reserve_kib_per_token"] != 0.0 || r["placement_uses_reserved"] != false || r["reserved_drift_warn_mib"] != 500.0 ||
+	if !ok || r["placement_uses_reserved"] != false || r["reserved_drift_warn_mib"] != 500.0 ||
 		r["free_average_window_s"] != 30.0 {
 		t.Fatalf("system reserve %v", sys["reserve"])
 	}
@@ -137,7 +126,7 @@ func TestNodeFeedReservation(t *testing.T) {
 
 	used, drift := 9000, 1000
 	st := &scheduler.Status{View: scheduler.ViewStatus{Nodes: []scheduler.NodeStatus{{ID: "02:00:00:00:00:01",
-		Reserved:    []scheduler.NodeReservation{{Profile: "m", State: "ready", Basis: "measured", Ctx: 65536, WeightsMiB: 6000, ContextMiB: 2000, TotalMiB: 8000}},
+		Reserved:    []scheduler.NodeReservation{{Profile: "m", State: "ready", Basis: "measured", WeightsMiB: 6000, ContextMiB: 2000, TotalMiB: 8000}},
 		ReservedMiB: 8000, MeasuredUsedMiB: &used, DriftMiB: &drift, DriftWarning: "the node gave up more", FreeForNewLoadMiB: 3000}}}}
 	facts := p.Facts()
 	reservationFacts(facts, st)

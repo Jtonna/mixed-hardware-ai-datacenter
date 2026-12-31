@@ -7,13 +7,12 @@
 
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
-import { badge, nodeChips, stat, bar, memoryRow, progress, steps, banner, more } from '../../core/ui.js';
-import { num, gib, gibNum, mib, bytes, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
+import { badge, nodeChips, stat, steps, banner, more } from '../../core/ui.js';
+import { num, gib, mib, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
-import { reloadLine } from '../../core/stepfacts.js';
 import { scriptRow, isScript, needBasis } from './kinds.js';
-import { nodeName, nodeByAddr, instanceNodeNames, nodeMemory, instanceBadge, healthBadge, machineBadge, findNode, drift, machines, shortReason, plainReason } from '../../core/status.js';
+import { nodeName, instanceNodeNames, instanceBadge, healthBadge, machineBadge, findNode, drift, machines, shortReason, plainReason } from '../../core/status.js';
 
 // ---- phrases about a catalog model ----
 
@@ -24,15 +23,9 @@ export function sizeLine(m) {
   return [m.parameters, m.quant, m.size_bytes ? fileSize(m.size_bytes) : null].filter(Boolean).join(' · ') || 'Size not known';
 }
 
-// testRun(i) -> "Test run e2": the mark of a run-scoped instance (its
-// scope; the catalog and the status give it), else null. Such an instance
-// counts only for itself: never in its production profile's state.
-export const testRun = i => (i && i.scope ? h('span.mdl-test', { 'data-scope': i.scope, title: 'A run-scoped load of ' + (i.production || 'its production profile') + ', under its own name' }, 'Test run ' + i.scope) : null);
-
-// stateBadge(m) -> the one badge of a model row: production's own state
-// (m.state leaves run-scoped instances out; so do the zones counted here).
+// stateBadge(m) -> the one badge of a model row.
 export function stateBadge(m, st) {
-  const insts = (m.instances || []).filter(i => !i.scope);
+  const insts = m.instances || [];
   if (m.state === 'ready') {
     const nodes = new Set(insts.filter(i => i.state !== 'starting').flatMap(i => i.nodes || []));
     return badge(nodes.size ? `Ready on ${machines(st, nodes.size)}` : 'Ready', 'ready');
@@ -51,9 +44,8 @@ export function fitOf(m, st) {
   const where = 'on ' + on.join(', ');
   return Object.assign({}, f, { on, title: f.sub === 'measured' && f.title ? f.title : f.need ? `${mib(f.need)} ${f.sub}; loaded now ${where}` : 'Loaded now ' + where });
 }
-// scriptOn(m) -> the machines m's loaded script profiles run on (production's
-// own instances: a run-scoped one counts only for itself)
-const scriptOn = m => [...new Set((m.instances || []).filter(i => !i.scope && i.state !== 'starting' && isScript({ id: i.profile })).flatMap(i => i.nodes || []))];
+// scriptOn(m) -> the machines m's loaded script profiles run on
+const scriptOn = m => [...new Set((m.instances || []).filter(i => i.state !== 'starting' && isScript({ id: i.profile })).flatMap(i => i.nodes || []))];
 
 function needFit(m, st) {
   const f = m.fit;
@@ -120,13 +112,13 @@ export function cannotRun(m) {
 const staleMark = inst => (inst.stale_profile
   ? badge('Older definition', 'settle', 'Its configuration was changed or deleted after it loaded. It keeps running as it was; the new definition is used at its next load.') : null);
 
-function head(st, inst, model, extra) {
+function head(st, inst, model) {
   const names = instanceNodeNames(st, inst);
   const key = model ? model.key : inst.model_file;
   return h('div.ch',
     avatar(model || { name: inst.model_file || inst.profile }, 28),
     h('h2.name', key ? h('a', { href: href('models', [key]), style: 'color:inherit' }, model ? model.name : inst.model_file) : inst.profile),
-    instanceBadge(inst), testRun(inst), extra, staleMark(inst),
+    instanceBadge(inst), staleMark(inst),
     h('span.mut', 'on ', nodeChips(names),
       inst.waiters > 0 && inst.state === 'starting' ? ` · ${plural(inst.waiters, 'request')} waiting for it` : null),
     h('span.cfg.right', { title: 'The configuration (profile) it was loaded with' }, inst.profile),
@@ -155,7 +147,6 @@ function technical(inst, open, toggle) {
 
 function readyCard(st, inst, model, open, toggle) {
   const lr = inst.last_request;
-  const host = (inst.host_memory || []).reduce((s, d) => s + (d.total_mib || 0), 0);
   const serving = inst.in_flight > 0;
   return h('section.card', { key: 'inst-' + inst.profile, 'aria-label': inst.profile },
     head(st, inst, model),
@@ -169,73 +160,33 @@ function readyCard(st, inst, model, open, toggle) {
       stat('Last used', serving ? 'now' : ago(inst.last_used, 'not yet')),
       stat('Load took', dur(inst.load_duration)),
       stat('Served', num(inst.requests_served || 0), inst.requests_served === 1 ? 'request' : 'requests'),
-      stat('Memory', gibNum(inst.device_total_mib || 0), 'GiB', { title: mib(inst.device_total_mib || 0) + ' on the zones, from the load log' }),
-      host > 0 ? stat('Host RAM', gibNum(host), 'GiB', { title: mib(host) + ' on the machine that runs the scheduler' }) : null),
+      inst.script ? null : stat('Memory', DASH, null, { title: 'Not known: what the program of a command profile uses is not shown' })),
     (inst.nodes || []).map(n => {
-      const name = nodeName(st, n.id), mem = nodeMemory(n);
-      const hb = healthBadge(findNode(st, n.id)) || machineBadge(st, findNode(st, n.id));
-      if (!mem.total_mib) {
-        return h('div.nr', { key: 'mem-' + name }, h('span.mono', name, hb ? [' ', hb] : null), bar([], 1, 'No memory report'),
-          h('span.mono.fig.mut', n.budget_mib ? `– / ${gib(n.budget_mib)} usable` : DASH), h('span.mut.split', 'No memory was reported for this zone'));
-      }
-      return memoryRow(name, mem, n.budget_mib, hb);
+      const name = nodeName(st, n.id), node = findNode(st, n.id);
+      const hb = healthBadge(node) || machineBadge(st, node);
+      return h('div.row', { key: 'on-' + name, style: 'gap:8px;padding:8px 20px' }, h('span.mono', name), hb, n.budget_mib ? h('span.mono.mut', { title: mib(n.budget_mib) + ' usable when it was placed; what is used there is not known' }, `– / ${gib(n.budget_mib)} usable`) : null);
     }),
     technical(inst, open, toggle));
 }
 
-const WORKER = { waiting: ['Waiting', 'n'], receiving: ['Receiving', 'load'], done: ['Done', 'use'] };
-
 function loadingCard(st, inst, model, open, toggle) {
   const load = inst.load || {};
-  const d = drift();
-  const elapsed = (load.elapsed_s != null ? load.elapsed_s : inst.load_elapsed_s || 0) + d;
-  const frac = load.progress != null ? load.progress : inst.load_progress;
-  const eta = load.eta_s != null ? Math.max(0, load.eta_s - d) : null;
-  const stalled = load.stalled_s != null ? load.stalled_s + d : null;
-  const total = load.bytes_total, sent = load.bytes_sent;
-  const workers = load.workers || [];
-  const measured = load.source === 'measured';
+  const elapsed = (load.elapsed_s != null ? load.elapsed_s : inst.load_elapsed_s || 0) + drift();
   const startedAt = load.started_at || toMs(inst.created);
   const deadline = toMs(inst.load_deadline);
-  const rate = eta > 0 && total != null && sent != null ? (total - sent) / eta / 1e6 : null;
   const phase = inst.phase || 'loading';
-  const order = ['preflight', 'launching', 'loading'];
-  const at_ = p => (order.indexOf(phase) > order.indexOf(p) ? 'done' : phase === p ? 'now' : '');
-  const uploadNote = total == null ? (phase === 'loading' ? 'Loading on this machine' : 'No upload needed')
-    : sent != null ? `${bytes(sent)} of ${bytes(total)}` + (rate ? ` · ${num(rate, 0)} MB/s` : '') : `${bytes(total)} to upload`;
+  const up = phase === 'loading'; // its server runs
   const stepItems = [
-    { label: 'Pre-load check', state: at_('preflight'), note: phase === 'preflight' ? 'Checking free memory on the zones' : 'Passed' },
-    { label: 'Start the server', state: at_('launching'), note: phase === 'launching' ? 'Starting' : phase === 'loading' ? 'Running' : '' },
-    { label: workers.length ? 'Upload to the zones' : 'Load into memory', state: phase === 'loading' ? (stalled != null ? 'fail' : 'now') : '', note: phase === 'loading' ? uploadNote : '' },
-    { label: 'Ready', state: '', note: eta != null && stalled == null ? ['Expected ≈ ', clock(now() + eta * 1000, false)] : 'Not known yet' },
+    { label: 'Start the server', state: up ? 'done' : 'now', note: up ? 'Running' : 'Starting' },
+    { label: 'Load into memory', state: up ? 'now' : '', note: '' },
+    { label: 'Ready', state: '', note: 'Not known yet' },
   ];
-  const left = stalled != null ? h('span.err-t', `Stalled: nothing new for ${dur(Math.round(stalled))}`)
-    : eta != null ? h('span.mut', `About ${dur(eta < 90 ? Math.round(eta) : Math.round(eta / 60) * 60)} left`)
-      : h('span.mut', 'Time left not known yet');
-  return h('section', { class: 'card ' + (stalled != null ? 'flag-err' : ''), key: 'inst-' + inst.profile, 'aria-label': inst.profile },
-    head(st, inst, model, stalled != null ? badge('Stalled', 'fail') : null),
+  return h('section.card', { key: 'inst-' + inst.profile, 'aria-label': inst.profile },
+    head(st, inst, model),
     steps(stepItems),
-    h('div.cb', progress({
-      fraction: frac || 0, cls: stalled != null ? 'x' : 'a',
-      label: frac != null ? `${Math.round(frac * 100)} percent loaded` : 'Load in progress',
-      left: h('span', frac != null ? h('span.pct', Math.round(frac * 100) + '%') : null, h('span.mut', frac != null ? ' · ' : '', `${dur(Math.round(elapsed))} elapsed`)),
-      mid: left,
-      right: deadline ? h('span', 'Gives up ', until(deadline)) : null,
-      foot: [startedAt ? 'Started ' + clock(startedAt) : '', frac != null ? (measured ? 'Measured from the zones' : 'Estimated from the link speed') : ''],
-    })),
-    workers.map(w => {
-      const node = nodeByAddr(st, w.addr);
-      const name = node ? node.hostname || node.id : w.addr;
-      const [label, kind] = WORKER[w.state] || [w.state, 'n'];
-      const hb = healthBadge(node) || machineBadge(st, node);
-      return h('div.nr', { key: 'w-' + w.addr },
-        h('span.mono', name),
-        bar([{ cls: w.state === 'done' ? 'm' : 'a', value: w.bytes_sent || 0 }], w.bytes_total, `${name}: ${label}`),
-        h('span.mono.fig', w.bytes_sent != null ? `${bytes(Math.min(w.bytes_sent, w.bytes_total || w.bytes_sent))} / ${bytes(w.bytes_total)}` : bytes(w.bytes_total)),
-        h('span.row', { style: 'gap:6px' }, badge(label, kind), hb));
-    }),
-    (inst.nodes || []).filter(n => n.local).map(n => h('div.nr', { key: 'local-' + n.id },
-      h('span.mono', nodeName(st, n.id)), h('span.mut.split', 'This machine reads the model from its own disk; nothing is uploaded'), h('span'), h('span'))),
+    // no bar: how far a load is, is not known
+    h('div.cb.mut', { 'data-elapsed': '' }, ['Loading for ' + dur(Math.round(elapsed)), startedAt ? 'started ' + clock(startedAt) : null, deadline ? ['gives up ', until(deadline)] : null]
+      .filter(Boolean).flatMap((v, k) => [k ? ' · ' : null, v])),
     technical(inst, open, toggle));
 }
 
@@ -249,21 +200,17 @@ export function instanceCard(st, inst, model, open, toggle) {
 export function planCell(p, st) {
   const plan = p.plan || {};
   const raw = plan.reason ? 'The scheduler says: ' + plan.reason : null;
-  // Names only where they are given (the page rule): a forced profile's own
-  // nodes. An automatic profile's plan picks among equal nodes and can pick
-  // others a moment later, so it says how many: "would load on 2 zones".
+  // Names only where they are given (the page rule): a plan picks among
+  // equal nodes and can pick others a moment later, so it says how many: "would load on 2 zones".
   // A loaded instance names its nodes (instance cards); a chosen zone, in
   // the Placement preview with its live memory rows.
-  const forced = (p.force_nodes || []).length > 0 || p.placement === 'forced';
   const count = plan.nodes ? plan.nodes.length : 0;
-  const nodes = !count ? null : forced ? nodeChips(plan.nodes) : h('span', { 'data-would': count }, 'would load on ' + machines(st, count));
-  // Whether a reload of the model can come from the nodes' file cache.
-  const reload = reloadLine(plan.reload_from_cache, r => r.node || nodeName(st, r.id));
+  const nodes = !count ? null : h('span', { 'data-would': count }, 'would load on ' + machines(st, count));
   switch (plan.action) {
-    case 'start': return h('span', h('span.ok-t', { style: 'font-weight:var(--w-strong)' }, 'Yes'), nodes ? [h('span.mut', forced ? ' · on ' : ' · '), nodes] : null, plan.tight_fit ? [' ', badge('Tight fit', 'n', plan.reason)] : null, plan.warning ? h('span.sub.warn-t', plan.warning) : null, reload);
-    case 'serve': return h('span', h('span.ok-t', { style: 'font-weight:var(--w-strong)' }, 'Loaded now'), reload);
+    case 'start': return h('span', h('span.ok-t', { style: 'font-weight:var(--w-strong)' }, 'Yes'), nodes ? [h('span.mut', ' · '), nodes] : null, plan.tight_fit ? [' ', badge('Tight fit', 'n', plan.reason)] : null);
+    case 'serve': return h('span', h('span.ok-t', { style: 'font-weight:var(--w-strong)' }, 'Loaded now'));
     case 'wait': return h('span.warn-t', { style: 'font-weight:var(--w-strong)' }, 'Loading now');
-    case 'evict': return h('span', h('span', { style: 'font-weight:var(--w-strong)' }, 'Yes, after making room'), nodes ? [h('span.mut', forced ? ' · on ' : ' · '), nodes] : null, plan.tight_fit ? [' ', badge('Tight fit', 'n', plan.reason)] : null, reload);
+    case 'evict': return h('span', h('span', { style: 'font-weight:var(--w-strong)' }, 'Yes, after making room'), nodes ? [h('span.mut', ' · '), nodes] : null, plan.tight_fit ? [' ', badge('Tight fit', 'n', plan.reason)] : null);
     case 'queue': return h('span', { title: raw }, h('span', { style: 'font-weight:var(--w-strong)' }, 'Would wait'), h('span.sub', plainReason(plan.reason)));
     case 'backoff': return h('span', { title: raw }, h('span.err-t', { style: 'font-weight:var(--w-strong)' }, 'Held back'), h('span.sub', 'Its last load failed'));
     case 'reject': return h('span', { title: raw }, h('span', { style: 'font-weight:var(--w-strong)' }, 'No'), h('span.sub', plainReason(plan.reason)));

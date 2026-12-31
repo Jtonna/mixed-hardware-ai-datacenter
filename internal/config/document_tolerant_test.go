@@ -26,7 +26,7 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	  "fleet": {},
 	  "x_top_from_the_future": {"x": 1}
 	}`
-	if _, err := ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), "unknown field") {
+	if _, _, err := ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("a client document with unknown fields is accepted: %v", err)
 	}
 	d, unknown, err := ParseStoredDocument([]byte(doc))
@@ -47,7 +47,7 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 		t.Fatalf("tiers or overrides lost: %+v %+v", d.Tiers, d.NodeOverrides)
 	}
 	// what is kept builds: the unknown setting no longer fails validation
-	if _, err := Build(d, Bootstrap{}, Options{FileExists: func(string) bool { return true }}); err != nil {
+	if _, err := Build(d, Bootstrap{}, Options{}); err != nil {
 		t.Fatalf("the kept document does not build: %v", err)
 	}
 	// a document with no unknown field reports none, and round-trips

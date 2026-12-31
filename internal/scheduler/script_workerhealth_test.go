@@ -154,3 +154,192 @@ func TestScriptWorkerHealth_SilentNodeOfALoadingHelper(t *testing.T) {
 	}
 	h.wantState("m-a", "starting")
 }
+
+// With worker_probe_during_inference on, a request in flight does not stop
+// the probe.
+func TestScriptWorkerHealth_ProbeRunsWithARequestInFlightWhenSwitchedOn(t *testing.T) {
+	h, w := scriptPairLoading(t)
+	h.cfg.Defaults.WorkerProbeDuringInference = true
+	h.healthy("m-a")
+	g := h.granted(w) // not released: a request is in flight
+	n := h.wprober.callsTo(helperAddr)
+	h.advance(35 * time.Second)
+	if got := h.wprober.callsTo(helperAddr); got-n < 3 {
+		t.Fatalf("probed %d times in 35 s with the switch on, want every 10 s", got-n)
+	}
+	h.release(g)
+}
+
+func TestScriptWorkerHealth_ProbeResumesWhenTheRequestEnds(t *testing.T) {
+	h, w := scriptPairLoading(t)
+	h.healthy("m-a")
+	g := h.granted(w)
+	h.advance(60 * time.Second)
+	if ch := h.wantHealth("d", HealthOK).Channels.Probe; ch != ChanUnknown {
+		t.Fatalf("probe channel %s, want unknown while a request runs", ch)
+	}
+	h.release(g)
+	h.advance(time.Second)
+	if h.wprober.callsTo(helperAddr) == 0 {
+		t.Fatal("no probe after the request ended")
+	}
+	h.wantHealth("d", HealthOK)
+}
+
+func TestScriptWorkerHealth_TwoFailedProbesAreNotSilent(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.wprober.setDown(helperAddr, true)
+	h.advance(15 * time.Second) // at most two failures
+	if got := h.nodeHealth("d"); got.Channels.Probe == ChanSilent {
+		t.Fatalf("probe silent after fewer than 3 failures: %+v", got)
+	}
+	h.wprober.setDown(helperAddr, false)
+	h.advance(60 * time.Second)
+	h.wantHealth("d", HealthOK)
+}
+
+// The node stops reporting and the helper's port stops answering, the model
+// loaded and idle: hung as soon as the second channel is silent.
+func TestScriptWorkerHealth_HeartbeatAndProbeSilentIsHung(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.c.agents = false // with agents a silent node is lost at once
+	h.wprober.setDown(helperAddr, true)
+	h.advance(10 * time.Second)
+	h.view.modify("d", func(n *core.Node) { n.Online = false }) // heartbeat silent 30 s later
+	h.viewChanged()
+	h.cfg.Defaults.WorkerSilence = 28 * time.Second // below node loss (30 s)
+	h.advance(27 * time.Second)
+	h.wantHealth("d", HealthSuspect)
+	if h.logs.find("worker hung") != nil {
+		t.Fatal("hung before the second channel was silent")
+	}
+	h.advance(2 * time.Second)
+	recs := h.logs.find("worker hung")
+	if len(recs) != 1 || recs[0].Level.String() != "ERROR" {
+		t.Fatalf("worker hung records: %+v", recs)
+	}
+	r := recs[0].Attrs
+	if r["node"] != core.NodeID("d") || r["addr"] != nil || r["instances"] != "m-a" ||
+		!strings.Contains(r["silent"].(string), "heartbeat=") || !strings.Contains(r["silent"].(string), "probe=") {
+		t.Fatalf("attrs %v", r)
+	}
+	if !h.c.quarantined("d") || h.c.quarantined("a") || len(h.logs.find("node quarantined", "node", "d")) != 1 {
+		t.Fatal("the helper's node must be quarantined once, the serving node not")
+	}
+	h.advance(5 * time.Minute)
+	if n := len(h.logs.find("worker hung")); n != 1 {
+		t.Fatalf("worker hung logged %d times", n)
+	}
+}
+
+func TestScriptWorkerHealth_StaleViewDoesNotMakeTheHeartbeatSilent(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.view.stale()
+	h.advance(61 * time.Second) // the view is stale now
+	h.view.modify("d", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(5 * time.Minute)
+	got := h.wantHealth("d", HealthOK)
+	if _, silent := got.SilentForS["heartbeat"]; silent || got.Channels.Heartbeat != ChanUnknown {
+		t.Fatalf("d = %+v, want heartbeat unknown", got)
+	}
+}
+
+func TestScriptWorkerHealth_RecoveryNeedsEveryKnownChannelHealthy(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.view.stale()
+	h.wprober.setDown(helperAddr, true)
+	h.advance(130 * time.Second)
+	h.wantHealth("d", HealthHung)
+
+	h.view.fresh() // the heartbeat is known and ok again, the probe is still silent
+	h.advance(time.Second)
+	h.wantHealth("d", HealthHung)
+	if len(h.logs.find("worker recovered")) != 0 {
+		t.Fatal("recovered while the probe is silent")
+	}
+	h.wprober.setDown(helperAddr, false)
+	h.advance(10 * time.Second)
+	got := h.wantHealth("d", HealthOK)
+	if got.Channels.Probe != ChanOK || got.Channels.Heartbeat != ChanOK || len(got.SilentForS) != 0 {
+		t.Fatalf("after recovery %+v", got)
+	}
+	recs := h.logs.find("worker recovered", "node", "d")
+	if len(recs) != 1 || recs[0].Level.String() != "INFO" || recs[0].Attrs["hung_for"] == nil {
+		t.Fatalf("recovered records %+v", recs)
+	}
+}
+
+// The default: the connect probe never runs and its channel is unknown, while
+// the heartbeat still counts.
+func TestScriptWorkerHealth_ProbeOffOtherChannelsStayOn(t *testing.T) {
+	h, w := scriptPairLoading(t)
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.healthy("m-a")
+	h.release(h.granted(w))
+	h.wprober.setDown(helperAddr, true)
+	h.advance(10 * time.Minute)
+	if n := h.wprober.callsTo(helperAddr); n != 0 {
+		t.Fatalf("probed %d times with the probe off", n)
+	}
+	got := h.wantHealth("d", HealthOK)
+	if got.Channels.Probe != ChanUnknown || got.Channels.Heartbeat != ChanOK {
+		t.Fatalf("channels %+v, want probe unknown and heartbeat ok", got.Channels)
+	}
+}
+
+// With the probe off, an idle loaded model whose helper's node stops
+// reporting: suspect from the heartbeat alone, hung after 3 x worker_silence.
+func TestScriptWorkerHealth_HeartbeatAloneIsSuspectThenHungWithProbeOff(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.c.agents = false
+	h.cfg.Defaults.WorkerProbeInterval = 0
+	h.cfg.Defaults.WorkerSilence = 5 * time.Second
+	h.view.modify("d", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(4 * time.Second)
+	h.wantHealth("d", HealthOK)
+	h.advance(2 * time.Second)
+	if got := h.wantHealth("d", HealthSuspect); got.Channels.Heartbeat != ChanSilent || got.Channels.Probe != ChanUnknown {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+	h.advance(12 * time.Second) // below 3 x 5 s of silence
+	h.wantHealth("d", HealthSuspect)
+	if h.logs.find("worker hung") != nil || h.c.quarantined("d") {
+		t.Fatal("hung before 3 x worker_silence")
+	}
+	h.advance(3 * time.Second)
+	h.wantHealth("d", HealthHung)
+	if len(h.logs.find("worker hung")) != 1 || !h.c.quarantined("d") || h.c.quarantined("a") {
+		t.Fatal("not logged once and quarantined (the helper's node only)")
+	}
+}
+
+// The heartbeat-alone rule needs no channel known ok: while the probe answers,
+// a silent heartbeat stays suspect.
+func TestScriptWorkerHealth_HeartbeatAloneStaysSuspectWhileTheProbeIsOk(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.c.agents = false
+	h.cfg.Defaults.WorkerSilence = 5 * time.Second
+	h.view.modify("d", func(n *core.Node) { n.Online = false })
+	h.viewChanged()
+	h.advance(25 * time.Second) // above 3 x 5 s, before node loss
+	if got := h.wantHealth("d", HealthSuspect); got.Channels.Probe != ChanOK {
+		t.Fatalf("channels %+v", got.Channels)
+	}
+}
+
+// The core never connects itself: it emits an effect and takes the result as
+// an event. With the probes held, nothing is decided.
+func TestScriptWorkerHealth_ProbeResultIsAnEventNotAnInlineCall(t *testing.T) {
+	h := scriptPairIdle(t)
+	h.advance(time.Second)
+	h.wprobes = nil
+	h.holdWorkerProbes = true
+	h.wprober.setDown(helperAddr, true)
+	h.advance(60 * time.Second)
+	if n := len(h.wprobes); n != 1 {
+		t.Fatalf("%d probes emitted while the first is pending, want 1", n)
+	}
+	h.wantHealth("d", HealthOK)
+}

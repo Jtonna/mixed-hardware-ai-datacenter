@@ -34,7 +34,7 @@ func cfgEnvWith(t *testing.T, mod ...func(*Options)) (*env, *cfgsvc.Service, *cf
 		t.Fatal(err)
 	}
 	var e *env
-	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }},
+	svc := cfgsvc.New(context.Background(), cfgsvc.Options{Store: cs, Parse: config.Options{},
 		Apply:    func(c *config.Config) { e.sched.ApplyConfig(c) },
 		OnChange: func(ev cfgsvc.ChangeEvent) { e.api.PublishConfig(ev) },
 		LoadedOnExcluded: func(c *config.Config) []config.LoadedOnExcluded {

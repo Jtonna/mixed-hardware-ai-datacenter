@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 )
 
 // Tensor is one tensor of a GGUF file: its name and the bytes its data
@@ -118,23 +117,6 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 	return out, nil
 }
 
-// HostInputBytes is what the tensors of the model's input layer take: the
-// tensors that are not in a block (blk.N.*) and are not the output layer
-// (output*). llama.cpp keeps the input layer (token embeddings, per-layer
-// token tables) in the host process's memory, never on a GPU or RPC device,
-// so on a machine whose GPU memory is its system memory (a console) the
-// host process holds them besides its device share.
-func HostInputBytes(ts []Tensor) int64 {
-	var n int64
-	for _, t := range ts {
-		if strings.HasPrefix(t.Name, "blk.") || strings.HasPrefix(t.Name, "output") {
-			continue
-		}
-		n += t.Bytes
-	}
-	return n
-}
-
 // LazyReadMinBytes is the size above which the llama fork reads a tensor
 // that a model marks for it on demand from the mapped file instead of
 // loading it (llama-model-loader.cpp lazy_read::add, --lazy-mode auto).
@@ -153,51 +135,6 @@ func LazyInputBytes(ts []Tensor) int64 {
 		}
 	}
 	return n
-}
-
-// OutputBytes is the size of a model's output layer as llama.cpp places it
-// on the output device (the last device of --device): every tensor whose
-// name starts with "output" (output.weight, output_norm.weight, ...). A
-// model without output.weight ties its output to the token embeddings, and
-// llama.cpp then loads a copy of token_embd.weight there, so that size is
-// counted instead.
-func OutputBytes(ts []Tensor) int64 {
-	var n, embd int64
-	tied := true
-	for _, t := range ts {
-		switch {
-		case t.Name == "output.weight":
-			tied = false
-			n += t.Bytes
-		case strings.HasPrefix(t.Name, "output"):
-			n += t.Bytes
-		case t.Name == "token_embd.weight":
-			embd = t.Bytes
-		}
-	}
-	if tied {
-		n += embd
-	}
-	return n
-}
-
-// OutputVocab is the vocabulary size the output layer produces logits for:
-// the second dimension (ne[1]) of output.weight, else of token_embd.weight
-// (tied embeddings); 0 when neither lists one.
-func OutputVocab(ts []Tensor) int64 {
-	var embd int64
-	for _, t := range ts {
-		if len(t.Dims) < 2 {
-			continue
-		}
-		switch t.Name {
-		case "output.weight":
-			return int64(t.Dims[1])
-		case "token_embd.weight":
-			embd = int64(t.Dims[1])
-		}
-	}
-	return embd
 }
 
 var shardName = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})\.gguf$`)

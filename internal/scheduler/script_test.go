@@ -82,8 +82,8 @@ func (h *harness) runGenericStart(ef effStart) event {
 			return evChildStarted{iid: ef.iid, err: err}
 		}
 	}
-	if err := h.hostFail; err != nil {
-		h.hostFail = nil
+	if err := h.startFail; err != nil {
+		h.startFail = nil
 		return evChildStarted{iid: ef.iid, err: err}
 	}
 	addr := ""
@@ -481,13 +481,6 @@ func TestScript_PlanReportRunsTheScript(t *testing.T) {
 	}
 }
 
-func TestScript_LoadOnRefused(t *testing.T) {
-	p := &core.Profile{Name: "s", Kind: core.KindScript}
-	if e := pinErr(p); e.Status != http.StatusBadRequest || !strings.Contains(e.Message, "script chooses the nodes") {
-		t.Fatal(e)
-	}
-}
-
 // A container role's shm_mib reaches the generic launch; the key goes by env.
 func TestScript_ContainerShmMiB(t *testing.T) {
 	h, sv := scriptHarness(t)
@@ -653,7 +646,7 @@ def plan(req, fleet):
 func TestScript_ReadingDevicesRefusalPlansAgain(t *testing.T) {
 	h, _ := scriptHarness(t)
 	h.scripted("s", scriptOn("a", "chat", 4000, 500, "on_demand"))
-	h.hostFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
+	h.startFail = &LaunchRefused{Node: "a", Reason: agentproto.ReasonReadingDevices, Message: "the agent is restarting for an update; try again in a moment",
 		Text: "the agent of a refused the launch of fake/b1: reading_devices: the agent is restarting for an update; try again in a moment"}
 	w := h.request("s")
 	h.pending(w)

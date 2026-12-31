@@ -152,23 +152,6 @@ func TestCutAnswer_ForcedUnloadRoute(t *testing.T) {
 	}
 }
 
-// A delete with interrupt says the model file is being deleted.
-func TestCutAnswer_DeleteWithInterrupt(t *testing.T) {
-	u := &cutUpstream{started: make(chan struct{}, 4)}
-	te := newTrashEnvUp(t, nil, u)
-	te.setup()
-	body(t, te.post("/v1/chat/completions", `{"model":"a1","messages":[{"role":"user","content":"hi"}]}`))
-	ch := sendCut(t, te.front.URL, `{"model":"a1","messages":[{"role":"user","content":"hold"}]}`)
-	waitStarted(t, u)
-	if st, m := te.cdo("POST", "/api/models/delete/a.gguf", `{"comment":"owner said so","interrupt":true}`, trashUI); st != 200 {
-		t.Fatalf("delete: %d %v", st, m)
-	}
-	a := waitCut(t, ch)
-	if a.status != 503 || a.err["reason"] != "unloaded" || a.err["message"] != "unloaded: a1 was unloaded: its model file is being deleted" {
-		t.Fatalf("cut by a delete with interrupt: %d %s", a.status, a.body)
-	}
-}
-
 // The same for a file that a script's plan names.
 func TestCutAnswer_DeleteWithInterruptOfAScript(t *testing.T) {
 	se := scriptOnW(t, "c")

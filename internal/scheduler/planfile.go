@@ -6,13 +6,13 @@ package scheduler
 // looks at a file or reads the script. Without a plan, or with a plan that
 // names no file, it is "".
 
-// modelFile is the model file the instance runs: its script's plan's, else
-// its profile's. "" for a command profile.
+// modelFile is the model file the instance runs: its script's plan's. ""
+// for a command profile.
 func (in *inst) modelFile() string {
 	if in.script != nil {
 		return in.script.plan.MainFile
 	}
-	return in.prof.Model
+	return ""
 }
 
 // planFile is the model file of the script profile named name now: its

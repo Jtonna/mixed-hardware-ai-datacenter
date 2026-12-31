@@ -32,9 +32,7 @@ func stoppingEvent(signal string, at time.Time) history.Event {
 func safetySummary(cfg *config.Config) map[string]any {
 	d := cfg.Defaults
 	return map[string]any{
-		"split_skew_margin": d.SplitSkewMargin, "estimate_margin": d.EstimateMargin,
-		"load_memory_floor_mib": d.LoadMemoryFloorMiB, "forced_fit_check": d.ForcedFitCheck,
-		"load_stall_timeout_s": d.LoadStallTimeout.Seconds(), "worker_silence_s": d.WorkerSilence.Seconds(),
+		"load_memory_floor_mib": d.LoadMemoryFloorMiB, "worker_silence_s": d.WorkerSilence.Seconds(),
 		"worker_probe_interval_s": d.WorkerProbeInterval.Seconds(),
 		"recovery_enabled":        cfg.Recovery.Enabled, "recovery_actions": cfg.Recovery.Actions,
 		"exclude_nodes": len(cfg.ExcludeNodes),

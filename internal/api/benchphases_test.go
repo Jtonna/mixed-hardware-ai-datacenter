@@ -160,29 +160,6 @@ func TestPhasedBenchmarksThroughTheRestApi(t *testing.T) {
 	}
 }
 
-// A run records the model file of its profile: in the step and in the
-// aggregates by model and node count.
-func TestRunNamesTheModelFile(t *testing.T) {
-	e := benchOn(t, newModelEnv(t, chatOK))
-	e.do("POST", "/api/bench/benchmarks", apiBench)
-	e.do("POST", "/api/bench/suites", `{"id":"nightly","name":"Nightly","benchmarks":["alpha-cold"],"cooldown_s":0,"only_when_idle":false}`)
-	_, b, _ := e.do("POST", "/api/bench/suites/nightly/run", "")
-	id := jsonOf(t, b)["id"].(string)
-	var detail map[string]any
-	eventually(t, "run completed", func() bool {
-		_, b, _ := e.do("GET", "/api/bench/runs/"+id, "")
-		detail = jsonOf(t, b)
-		return detail["state"] == "completed"
-	})
-	if step := detail["steps"].([]any)[0].(map[string]any); step["model_file"] != "a.gguf" {
-		t.Fatalf("%v", step["model_file"])
-	}
-	m := getJSONBody(t, e, "/api/bench/aggregates")
-	if bn := m["by_model_nodes"].([]any); len(bn) != 1 || bn[0].(map[string]any)["model_file"] != "a.gguf" || bn[0].(map[string]any)["nodes"].(float64) < 0 {
-		t.Fatalf("%v", m["by_model_nodes"])
-	}
-}
-
 func TestAggregatesEndpoint(t *testing.T) {
 	e := benchEnv(t)
 	e.do("POST", "/api/bench/benchmarks", apiBench)

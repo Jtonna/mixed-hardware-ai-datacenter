@@ -30,84 +30,29 @@ func nodeLabel(id core.NodeID, n core.Node) string {
 // queue_timeout 503. The Reason is the 503's reason; the text is for people
 // and carries the placer's typed reason through, or a more specific cause
 // the placer cannot see because the scheduler filtered the node out first:
-// quarantined nodes, a node without a known address, a forced node that is
-// not in the fleet view.
+// quarantined nodes, a node without a known address.
 func (c *schedCore) waitWhy(p *core.Profile) (Reason, string) {
 	if e := c.gateRefusal(p); e != nil && c.insts[p.Name] == nil { // loadgate.go: no new load can start; an instance still there gives its own reason
 		return e.Reason, e.Message
 	}
-	req, _, err := c.request(p)
-	if err != nil {
-		return ReasonClusterBusy, "memory need unknown: " + err.Error()
-	}
-	_, perr := placer.Place(req, c.freeCandidates(p))
+	req := c.request(p)
+	_, perr := placer.Place(req, c.freeCandidates(p, false))
 	if perr == nil {
-		if r, ok := c.serverHostRoom(p, nil); ok && r.Known && !r.Fits && !r.Never { // hostbudget.go
-			return ReasonClusterBusy, c.waitWords(p, r)
-		}
 		return ReasonClusterBusy, "a placement is available; the next queue pass starts it"
 	}
 	reason, text := ReasonClusterBusy, perr.Error()
 	var np *placer.NoPlacement
-	if errors.As(perr, &np) {
-		switch np.Reason {
-		case placer.ForcedUnavailable:
-			reason, text = c.forcedWhy(p, np)
-		case placer.NoFit:
-			if t, ok := c.unpausingWhy(p, req); ok {
-				reason, text = ReasonClusterBusy, t
-			} else if r, t, ok := c.filteredWhy(p, req); ok {
-				reason, text = r, t
-				if np.MaxNodes > 0 { // maxnodes.go: the cap stays named
-					text += fmt.Sprintf("; at most %d nodes (the profile's max_nodes, the host and every worker counted)", np.MaxNodes)
-				}
-			}
+	if errors.As(perr, &np) && np.Reason == placer.NoFit {
+		if t, ok := c.unpausingWhy(p, req); ok {
+			reason, text = ReasonClusterBusy, t
+		} else if r, t, ok := c.filteredWhy(p, req); ok {
+			reason, text = r, t
 		}
 	}
 	if !c.fresh && !localOnly(p) {
 		return ReasonFleetStale, string(ReasonFleetStale) + "; " + text
 	}
 	return reason, text
-}
-
-// forcedWhy explains the missing force_nodes of a ForcedUnavailable.
-func (c *schedCore) forcedWhy(p *core.Profile, np *placer.NoPlacement) (Reason, string) {
-	var parts []string
-	reason := ReasonForcedUnavailable
-	var other, busy []string
-	for _, name := range np.Missing {
-		id, err := c.view.Resolve(name)
-		n, ok := c.node(id)
-		switch {
-		case err != nil || !ok:
-			parts = append(parts, c.say(fmt.Sprintf("forced node %s is not in the fleet view", name)))
-		case c.excluded(n):
-			parts = append(parts, fmt.Sprintf("forced node %s: node %s is excluded by config", name, nodeLabel(id, n)))
-			reason = ReasonNodeExcluded
-		case !n.Local && n.Addr == "":
-			parts = append(parts, fmt.Sprintf("node %s has no known address", name))
-		case c.quarantined(id):
-			parts = append(parts, fmt.Sprintf("forced node %s is quarantined until %s", name, c.nodes[id].quarUntil.Format("15:04:05")))
-		case c.pausedNode(n):
-			parts = append(parts, fmt.Sprintf("forced node %s is paused", name))
-		case n.Paused && n.UnpausePending:
-			parts = append(parts, fmt.Sprintf("forced node %s: %s", name, unpausePendingText))
-		case c.eligible(id):
-			busy = append(busy, name) // held, claimed or settling: a wait, not an absence
-		default:
-			other = append(other, name) // offline or otherwise ineligible
-		}
-	}
-	if len(parts) == 0 && len(other) == 0 {
-		reason = ReasonClusterBusy
-	}
-	if len(busy) > 0 {
-		parts = append(parts, "forced nodes in use: "+strings.Join(busy, ", "))
-	}
-	if len(other) > 0 {
-		parts = append(parts, "forced nodes unavailable: "+strings.Join(other, ", "))
-	}
-	return reason, strings.Join(parts, "; ")
 }
 
 // unpausePendingText is said of a node unpaused whose agent has not been
@@ -120,7 +65,7 @@ const unpausePendingText = "unpause pending: it was unpaused and its agent is to
 // names them and says the load starts within about 2 s. Only such nodes are
 // added; every other reason a node takes no load still counts.
 func (c *schedCore) unpausingWhy(p *core.Profile, req placer.Request) (string, bool) {
-	cands := c.freeCandidates(p)
+	cands := c.freeCandidates(p, false)
 	var names []string
 	for _, id := range c.sortedNodeIDs() {
 		n, ok := c.node(id)
@@ -161,7 +106,7 @@ func (c *schedCore) filteredWhy(p *core.Profile, req placer.Request) (Reason, st
 		if ns := c.nodes[id]; ns != nil && (ns.holder != "" || ns.claim != "" || ns.settle != setNone) {
 			continue
 		}
-		cands = append(cands, c.candidate(p, id, n, c.liveBudget(id, n), true))
+		cands = append(cands, c.candidate(id, n, c.liveBudget(id, n), true))
 	}
 	if _, err := placer.Place(req, cands); err != nil {
 		return "", "", false
@@ -196,11 +141,8 @@ func (c *schedCore) filteredWhy(p *core.Profile, req placer.Request) (Reason, st
 			reason = ReasonNodeNoAddress
 		}
 	}
-	// An excluded node is named, but it does not set the reason: this profile
-	// does not force it (forcedWhy covers that), so it is an ordinary lack of
-	// room in the remaining pool, refused as such (0.1.7 review, ES3). The
-	// reason "node excluded" is kept for a profile that forces an excluded
-	// node, which can run nowhere else.
+	// An excluded node is named, but it does not set the reason: it is an
+	// ordinary lack of room in the remaining pool, refused as such.
 	slices.Sort(excluded)
 	if len(excluded) > 0 {
 		word := "nodes"
@@ -211,7 +153,7 @@ func (c *schedCore) filteredWhy(p *core.Profile, req placer.Request) (Reason, st
 	}
 	slices.Sort(noAuto)
 	for _, name := range noAuto {
-		parts = append(parts, fmt.Sprintf("node %s is in no_auto_nodes: only a profile that forces it uses it", name))
+		parts = append(parts, fmt.Sprintf("node %s is in no_auto_nodes: only a load that names it uses it", name))
 	}
 	if len(parts) == 0 {
 		return "", "", false

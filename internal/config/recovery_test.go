@@ -64,13 +64,13 @@ func TestRecoveryConfigRejects(t *testing.T) {
 		"recovery: {enabled: true, actions: [nonsense]}":                    "unknown action",
 		"recovery: {unknown_key: 1}":                                        "unknown_key",
 	} {
-		err := parseErr(baseHeader+y+"\nprofiles: {}\n", nil)
+		err := parseErr(baseHeader + y + "\nprofiles: {}\n")
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("%q: want an error containing %q, got %v", y, key, err)
 		}
 	}
 	// The boundary values are accepted.
-	if err := parseErr(baseHeader+"recovery: {min_interval: 60s, request_ttl: 60s}\nprofiles: {}\n", nil); err != nil {
+	if err := parseErr(baseHeader + "recovery: {min_interval: 60s, request_ttl: 60s}\nprofiles: {}\n"); err != nil {
 		t.Errorf("boundary values rejected: %v", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestExampleConfigsLeaveRecoveryAndFleetOut(t *testing.T) {
 				t.Errorf("%s: %q belongs to the fleet console", rel, line)
 			}
 		}
-		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{FileExists: existsAll})
+		c, err := LoadWithOptions(filepath.Join("..", "..", rel), Options{})
 		if err != nil {
 			t.Fatal(err)
 		}

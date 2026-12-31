@@ -140,8 +140,7 @@ func pastEvents(now time.Time) []history.Event {
 
 	g.add(at(0), history.TSchedulerStarted, history.Info, "", nil, "", "llm-scheduler 0.1.0 started with 12 profiles.",
 		map[string]any{"version": "0.1.0", "profiles": 12, "listen": ":8080",
-			"safety": map[string]any{"split_skew_margin": 0.15, "estimate_margin": 0.05, "load_memory_floor_mib": 768, "forced_fit_check": "off",
-				"load_stall_timeout_s": 180, "worker_silence_s": 30, "worker_probe_interval_s": 0, "recovery_enabled": false,
+			"safety": map[string]any{"load_memory_floor_mib": 768, "worker_silence_s": 30, "worker_probe_interval_s": 0, "recovery_enabled": false,
 				"recovery_actions": []string{"restart_rpc_server"}, "exclude_nodes": 1},
 			"history": map[string]any{"max_file_mib": 16, "keep_files": 20, "memory_events": 5000}})
 

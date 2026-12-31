@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
+	"math"
 	"sort"
 	"strconv"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
@@ -48,6 +50,9 @@ func scriptOptions(v any) (map[string]string, error) {
 		case int64:
 			out[k] = strconv.FormatInt(x, 10)
 		case float64:
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return nil, fmt.Errorf("%q: must be a finite number", k)
+			}
 			out[k] = strconv.FormatFloat(x, 'f', -1, 64)
 		case uint64:
 			out[k] = strconv.FormatUint(x, 10)
@@ -81,13 +86,8 @@ func validateScript(p *core.Profile, r *ProfileSpec, pf func(field, format strin
 		field string
 		set   bool
 	}{
-		{"model", r.Model != ""}, {"ctx", r.Ctx != nil}, {"parallel", r.Parallel != nil},
-		{"kv_quant", r.KVQuant != ""}, {"flash_attn", r.FlashAttn != nil},
-		{"allow_tiers", r.AllowTiers != nil}, {"force_nodes", r.ForceNodes != nil},
-		{"tensor_split", r.TensorSplit != nil}, {"max_nodes", r.MaxNodes != nil}, {"extra_args", r.ExtraArgs != nil},
-		{"host", r.Host != ""}, {"host_device_first", r.HostDeviceFirst != nil}, {"ctx_above_trained", r.CtxAboveTrained != nil},
 		{"cmd", r.Cmd != ""}, {"check_endpoint", r.CheckEndpoint != ""},
-		{"needs_mib", r.NeedsMiB != 0}, {"load_timeout", r.LoadTimeout != 0}, {"load_stall_timeout", r.LoadStallTimeout != nil},
+		{"needs_mib", r.NeedsMiB != 0}, {"load_timeout", r.LoadTimeout != 0},
 	}
 	for _, f := range notHere {
 		if f.set {

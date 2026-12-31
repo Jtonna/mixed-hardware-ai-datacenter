@@ -82,7 +82,6 @@ func TestScriptedNightly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.SetModelFile(modelFileOf)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.Start(ctx)
@@ -206,13 +205,9 @@ func TestHarness(t *testing.T) {
 		t.Fatalf("frozen run not at the kimi load: %v", p)
 	}
 	d := cur["detail"].(map[string]any)
-	var load struct {
-		Progress float64
-		Workers  []struct{ State string }
-	}
 	raw, _ := json.Marshal(d["load"])
-	json.Unmarshal(raw, &load)
-	if load.Progress != 0.4 || len(load.Workers) != 3 || load.Workers[0].State != "done" || load.Workers[1].State != "receiving" || load.Workers[2].State != "waiting" {
+	var load map[string]any
+	if json.Unmarshal(raw, &load); load == nil || load["session_id"] == "" || load["elapsed_s"] == nil {
 		t.Fatalf("frozen load: %s", raw)
 	}
 	// MCP answers on the real root
@@ -260,12 +255,10 @@ func TestRealRecordingReplays(t *testing.T) {
 		t.Errorf("the newest recorded event is %v ms old after the shift", age)
 	}
 	status, _ := rp.status("status.json")
-	in := api.CatalogInput{Status: status, Profiles: ps, HistoryOn: true}
 	b, _ := json.Marshal(hv)
 	var doc struct{ Events []history.Event }
 	json.Unmarshal(b, &doc)
-	in.Events, in.Files = doc.Events, rp.modelFiles(doc.Events)
-	models := api.BuildModelCatalog(in, "")
+	models := api.BuildModelCatalog(rp.catalogInput(status, doc.Events), "")
 	if len(models) < 5 || len(models) > 40 {
 		t.Fatalf("%d models from %d profiles", len(models), len(ps))
 	}

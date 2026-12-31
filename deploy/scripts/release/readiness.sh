@@ -74,10 +74,9 @@ IP=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}
 echo "-- /api/system"; curl -s "http://$IP:8080/api/system" | jq -c "{version, programs}"
 echo "-- /api/nodes"; curl -s "http://$IP:8080/api/nodes" | jq -r '.nodes[] | "\(.name) \(.state) \(.release) \(.programs_ready) \(.programs_error // "")"'
 echo "-- profiles: $(curl -s "http://$IP:8080/api/profiles" | jq '.profiles|length')"
-echo "-- setting host_device_first: $(curl -s "http://$IP:8080/api/config/settings" | jq -c '.settings.host_device_first')"
 [ -n "${COPY_SETTINGS:-}" ] && { echo "-- copy settings $COPY_SETTINGS"; curl -s -X PATCH "http://$IP:8080/api/config/settings" -d "$COPY_SETTINGS" | jq -c '{revision, changes}'; }
 for m in ${PLAN_MODELS:-}; do
-  echo "-- plan $m"; curl -s -X POST "http://$IP:8080/api/plan" -d "{\"model\":\"$m\"}" | jq -c '{action, host, host_node, need_basis, need_mib, host_overhead_mib, host_overhead_source, host_choice: (.host_choice // "" | .[0:900]), placement: [.placement[]? | {id, budget_mib}]}'
+  echo "-- plan $m"; curl -s -X POST "http://$IP:8080/api/plan" -d "{\"model\":\"$m\"}" | jq -c '{action, host, host_node, need_basis, need_mib, reason, placement: [.placement[]? | {id, budget_mib}]}'
 done
 echo "-- /ui/ $(curl -s -o /dev/null -w '%{http_code}' "http://$IP:8080/ui/")"
 echo "-- served UI"; NODE_DOCKER_NET=$NET UI_EXEC=$SRC/scripts/ui-exec.mjs "$HERE/ui-served.sh" "http://$IP:8080" 2>&1 | tail -15

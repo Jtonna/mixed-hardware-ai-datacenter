@@ -237,7 +237,7 @@ func TestHelpers_AdmittedOnFreeNodesNothingLoaded(t *testing.T) {
 		t.Fatalf("second job: %q", why)
 	}
 	h.step(evHelperProbed{job: ef.job})
-	if h.c.nodes["a"].projecting != 0 || len(h.c.proj.passes) != 0 {
+	if h.c.nodes["a"].projecting != 0 || len(h.c.helpers.passes) != 0 {
 		t.Fatal("the job's nodes were not released")
 	}
 	if !h.c.passReleased("a") {

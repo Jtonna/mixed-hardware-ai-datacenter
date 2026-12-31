@@ -65,3 +65,26 @@ func TestLease_ScriptHostFirst(t *testing.T) {
 		h.release(g)
 	}
 }
+
+// In the status a member's share follows the memory budget it was placed
+// with (0.50, 0.16 and 0.34 here), so a small node does not read as an equal
+// part.
+func TestStatus_SharesFollowTheBudgets(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h.placed("m", 8000, onNodes("a", "b", "c"))
+	h.release(h.ready("m"))
+	in := h.inst("m")
+	for i, mib := range []int{44000, 14000, 29000} {
+		in.placement.Nodes[i].BudgetMiB = mib
+	}
+	st := h.c.instStatus(in).Nodes
+	for i, want := range []float64{44. / 87, 14. / 87, 29. / 87} {
+		if d := st[i].Share - want; d > 1e-9 || d < -1e-9 {
+			t.Errorf("node %d: share %v, want %v", i, st[i].Share, want)
+		}
+	}
+	in.placement.Nodes[0].BudgetMiB, in.placement.Nodes[1].BudgetMiB, in.placement.Nodes[2].BudgetMiB = 0, 0, 0
+	if s := h.c.instStatus(in).Nodes[0].Share; s != 1./3 {
+		t.Errorf("without budgets: %v", s)
+	}
+}

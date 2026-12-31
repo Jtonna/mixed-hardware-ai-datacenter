@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/figures"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/tools/twin/cltable"
 )
 
-// A twin's copied figures (device_mib, buffers_mib, device_mib_N) hold for
-// the programs of the llama build they were copied on. make records that
-// build and the digest of its programs per platform in the twin's options,
-// with the pin; single.star and split.star refuse a load of other programs
-// (llama.star check_figures). twin plan --figures is the same comparison
-// before a build is pinned or made active, for a release script.
+// A profile's memory figures (device_mib, buffers_mib, device_mib_N) hold for
+// the programs of the llama build they were measured on. twin figures records
+// that build and the digest of its programs per platform in the options, with
+// the pin; the scripts refuse a load of other programs (llama.star
+// check_figures). twin plan --figures is the same comparison before a build is
+// pinned or made active, for a release script.
 
 // Engines is GET /api/engines for one engine: its active build and each
 // build's digest per platform (enginestore.PlatformDigest).
@@ -65,17 +70,79 @@ func figuresDigests(platforms map[string]string) string {
 	return strings.Join(parts, ",")
 }
 
-// FiguresCheck is one twin's recorded build against the build it would
+// FiguresCheck is one profile's recorded build against the build it would
 // launch.
 type FiguresCheck struct {
 	Profile string `json:"profile"`
-	// Made is the build the figures were copied on (figures_build), Launch
-	// the build a load would run: the pin, else --build, else the active
-	// build.
+	// Made is the build the figures are of (figures_build), Launch the build a
+	// load would run: the pin, else --build, else the active build.
 	Made   string `json:"made"`
 	Launch string `json:"launch"`
 	OK     bool   `json:"ok"`
 	Why    string `json:"why,omitempty"`
+	// Settings are the values of engine_settings.llama that are not those of
+	// the profile's own CL table, SettingsWhy what that means for it. Only for
+	// a profile without figures_for: the library checks one that has it at
+	// every load. They never make OK false.
+	Settings    []cltable.Diff `json:"changed_settings,omitempty"`
+	SettingsWhy string         `json:"changed_settings_why,omitempty"`
+}
+
+// changedSettings fills Settings for the profile body p. otherLibrary says why
+// the build fc.Launch does not have this tool's library ("": it has), or fails
+// when that could not be read.
+func (fc *FiguresCheck) changedSettings(p, engine map[string]any, otherLibrary func(build string) (string, error)) {
+	if kindOf(p) != "script" || str(obj(p["options"])["figures_for"]) != "" || len(engine) == 0 {
+		return
+	}
+	src := str(p["script"])
+	d, err := cltable.Changed(src, engine)
+	next := ""
+	if len(d) > 0 {
+		if other, err := otherLibrary(fc.Launch); err != nil {
+			next = fmt.Sprintf("could not check which library this build (%s) carries: run this again (%v)", fc.Launch, err)
+		} else {
+			next = fc.next(figures.RecordsInputs(src), launchBuild(p) != "", other)
+		}
+	}
+	switch {
+	case err != nil:
+		fc.SettingsWhy = fmt.Sprintf("its settings could not be compared with engine_settings.llama: %v", err)
+	case len(d) == 0:
+	case !cltable.LaysEngineOver(src):
+		fc.Settings, fc.SettingsWhy = d, "its script does not read engine_settings.llama: it stays on the values of its own CL table. For the new ones: "+next
+	case slices.ContainsFunc(d, func(x cltable.Diff) bool { return x.Why != cltable.OtherValue }):
+		fc.Settings, fc.SettingsWhy = d, "the library REFUSES every load of it: engine_settings.llama has a value of the wrong type. Correct it there"
+	default:
+		fc.Settings, fc.SettingsWhy = d, "it loads with the values of engine_settings.llama, and its figures do not say which values they were measured with: "+next
+	}
+}
+
+// next is what to do so that the profile's figures record their inputs.
+// records: its script knows figures_for; pinned: it names its build, without
+// which twin figures needs --build and the committed scripts refuse; other: why
+// the build it loads does not have this tool's library, which both need ("":
+// it has).
+func (fc *FiguresCheck) next(records, pinned bool, other string) string {
+	run := "run twin figures " + fc.Profile
+	switch {
+	case records && other == "" && pinned:
+		return run + " --apply"
+	case records && other == "":
+		return run + " --build " + fc.Launch + " --apply (it pins no build; this writes the pin too)"
+	case records:
+		return run + " --build <a build with this tool's library> --apply (" + other + ")"
+	}
+	out := "its script is from before figures_for, and twin figures alone neither protects its loads nor ends this warning. " +
+		"First check that every value of its CL table is in engine_settings.llama (the committed script's table holds Potluck's defaults). "
+	if other == "" && pinned {
+		return out + "Then replace the script with the committed one, then " + run + " --apply"
+	}
+	if other == "" {
+		other = "it pins no build, and the committed script refuses that (" + fc.Launch + ", which it loads now, has the library)"
+	}
+	return out + "Then, in ONE save, put in the committed script AND pin a build with this tool's library, then " + run + " --apply. " +
+		"The script alone is not enough, every load could fail: " + other
 }
 
 // FiguresOut is twin plan --figures.
@@ -84,9 +151,9 @@ type FiguresOut struct {
 	OK       bool           `json:"ok"`
 }
 
-// isTwin: a kind: script profile this tool made (its description says so,
-// or it records figures).
-func isTwin(p map[string]any) bool {
+// hasFigures: a kind: script profile that records figures, or that this tool
+// made (its description says so).
+func hasFigures(p map[string]any) bool {
 	if kindOf(p) != "script" {
 		return false
 	}
@@ -94,13 +161,17 @@ func isTwin(p map[string]any) bool {
 	return rec || strings.Contains(str(p["description"]), "Made by the twin tool.")
 }
 
-// Figures checks every twin (or the profiles named) the way check_figures
-// does at load: the digests recorded for each platform must be the launch
-// build's. A twin with nothing recorded fails. next is the build that is
-// about to become active ("" for the active one now): an unpinned twin is
-// checked against it.
+// Figures checks every profile with figures (or the profiles named) the way
+// check_figures does at load: the digests recorded for each platform must be
+// the launch build's. One with nothing recorded fails. next is the build that
+// is about to become active ("" for the active one now): an unpinned profile
+// is checked against it.
 func Figures(ctx context.Context, c *Client, names []string, next string) (*FiguresOut, error) {
 	ex, err := c.Export(ctx)
+	if err != nil {
+		return nil, err
+	}
+	engine, err := ex.engineSettings("llama")
 	if err != nil {
 		return nil, err
 	}
@@ -110,12 +181,26 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 	}
 	if len(names) == 0 {
 		for n, p := range ex.Profiles {
-			_, swapped := ex.Profiles[n+LlamaSuffix]
-			if isTwin(p) || (swapped && kindOf(p) == "script") { // a swapped twin keeps its original's description
+			if hasFigures(p) {
 				names = append(names, n)
 			}
 		}
 		sort.Strings(names)
+	}
+	asked := map[string]error{} // build -> sameLibrary's answer
+	otherLibrary := func(build string) (string, error) {
+		if build == "" {
+			return "it pins no build and none is active", nil
+		}
+		err, ok := asked[build]
+		if !ok {
+			err = sameLibrary(ctx, c, build)
+			asked[build] = err
+		}
+		if r := (refusal{}); errors.As(err, &r) {
+			return fmt.Sprintf("the build it loads now, %s, does not have it: %v", build, err), nil
+		}
+		return "", err
 	}
 	out := &FiguresOut{Profiles: []FiguresCheck{}, OK: true}
 	for _, n := range names {
@@ -135,17 +220,16 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 		recorded := str(opts["figures_digests"])
 		want, known := eng.Builds[fc.Launch]
 		switch {
-		case kindOf(p) == "llama" && ex.Profiles[n+TwinSuffix] != nil:
-			fc.Why = fmt.Sprintf("%s is not swapped yet, so it is no twin: ask for %s%s", n, n, TwinSuffix)
-		case kindOf(p) == "llama":
-			fc.Why = fmt.Sprintf("%s is kind: llama and has no twin", n)
+		case kindOf(p) != "script":
+			fc.Why = fmt.Sprintf("kind %s, not script: it has no figures", kindOf(p))
 		case fc.Made == "" || recorded == "":
-			fc.Why = "no build recorded (a twin made by an older twin tool): make the twin again"
+			fc.Why = "no figures recorded with their build: measure them"
 		case !known:
 			fc.Why = fmt.Sprintf("build %s is not in the engine store", fc.Launch)
 		default:
 			fc.OK, fc.Why = figuresHold(recorded, want, fc.Made, fc.Launch)
 		}
+		fc.changedSettings(p, engine, otherLibrary)
 		out.OK = out.OK && fc.OK
 		out.Profiles = append(out.Profiles, fc)
 	}
@@ -155,7 +239,7 @@ func Figures(ctx context.Context, c *Client, names []string, next string) (*Figu
 // figuresHold compares the recorded digests with the launch build's, platform
 // by platform, as check_figures does for a node's platform. Every recorded
 // platform must match; a platform the launch build adds is not a node the
-// figures were copied for.
+// figures were measured for.
 func figuresHold(recorded string, launch map[string]string, made, build string) (bool, string) {
 	for _, part := range strings.Split(recorded, ",") {
 		plat, d, _ := strings.Cut(strings.TrimSpace(part), "=")
@@ -163,67 +247,8 @@ func figuresHold(recorded string, launch map[string]string, made, build string) 
 			continue
 		}
 		if got := launch[plat]; d != "files:"+got || got == "" {
-			return false, fmt.Sprintf("the figures were made for build %s (%s on %s), a load would use build %s (files:%s): make the twin again", made, d, plat, build, got)
+			return false, fmt.Sprintf("the figures were made for build %s (%s on %s), a load would use build %s (files:%s)", made, d, plat, build, got)
 		}
 	}
 	return true, ""
-}
-
-// projectedOn refuses figures copied from a Go plan that did not project
-// with build's llama. Go projects with the scheduler's own llama programs
-// (the plan check's memory.projection.llama_build, a llama commit), not
-// with the engine package build a twin pins, so after a new package is
-// imported and before the scheduler's programs move to its llama, the
-// plan's figures are still the old llama's: recording them as build's
-// would let check_figures pass with figures too small. The plan names no
-// digest of the programs it projected with, so the comparison is by name:
-// the llama commit a package build is named after (builds.llama, with a
-// library release's "-lib<commit>" suffix cut off, as the package script
-// names them and checks every program against), against the projection's
-// commit: equal, or one a prefix of the other of at least 7 characters (a
-// short commit).
-func projectedOn(profile string, plan map[string]any, build string) error {
-	pr := obj(obj(plan["memory"])["projection"])
-	got := strings.ToLower(strings.TrimSpace(str(pr["llama_build"])))
-	want := strings.ToLower(llamaCommitOf(build))
-	if got == "" {
-		why := str(pr["reason"])
-		if why == "" {
-			why = "no projection in the plan"
-		}
-		return refuse("the Go plan names no llama build it projected with (%s): figures for build %s cannot be bound to a build: run POST /api/projection for %s (body {\"model\": %q}; it loads nothing), then this again", why, build, profile, profile)
-	}
-	if !sameLlama(got, want) {
-		return refuse("the scheduler projects with llama build %s; figures for build %s (llama %s) cannot be made yet: move the scheduler's llama programs to it first (compared by name: the plan names no digest of the programs it projected with)",
-			got, build, want)
-	}
-	return nil
-}
-
-// llamaCommitOf is the llama commit a llama package build is named after:
-// the name, less a library release's trailing "-lib<commit>" suffix (hex
-// digits only after the last "-lib"; a "-lib" elsewhere is part of the name).
-func llamaCommitOf(build string) string {
-	b := strings.TrimSpace(build)
-	i := strings.LastIndex(b, "-lib")
-	if i <= 0 {
-		return b
-	}
-	tail := b[i+len("-lib"):]
-	if tail == "" || strings.Trim(tail, "0123456789abcdef") != "" {
-		return b
-	}
-	return b[:i]
-}
-
-// sameLlama: two llama commits are the same: equal, or the shorter (at
-// least 7 characters) a prefix of the longer.
-func sameLlama(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	if len(a) > len(b) {
-		a, b = b, a
-	}
-	return a == b || (len(a) >= 7 && strings.HasPrefix(b, a))
 }

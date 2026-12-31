@@ -24,10 +24,7 @@ const (
 	heldNoPlan       = "no_plan"
 	heldTightFit     = "tight_fit"
 	heldGate         = "reservation_gate"
-	heldJustReleased = "just_released"
 	heldAverageStale = "average_stale"
-	heldHostMemory   = "host_memory"
-	heldHostWaits    = "host_waits"
 )
 
 // whyNotEvictable returns, for profile p, a human-readable sentence explaining

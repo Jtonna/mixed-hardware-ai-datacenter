@@ -244,3 +244,10 @@ func TestScriptEmptySize_ADrainingVictimIsNotCounted(t *testing.T) {
 	h.healthy("m-b")
 	h.release(h.granted(w))
 }
+
+// memAvailable posts a reading of the scheduler machine's memory (32000 MiB
+// in all).
+func (h *harness) memAvailable(mib int) {
+	h.t.Helper()
+	h.step(evLocalMem{mem: LocalMem{AvailableMiB: mib, TotalMiB: 32000}, at: h.clk.Now()})
+}

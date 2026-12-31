@@ -173,9 +173,6 @@ func TestMeasure_KillRecordedAndReadBack(t *testing.T) {
 	if len(r.Kills) != 1 || r.Kills[0].Reason != agentproto.ExitOOMKill || r.Kills[0].Need.DeviceMiB != 4000 {
 		t.Fatalf("kills %+v", r.Kills)
 	}
-	if len(h.c.learned) != 0 {
-		t.Fatalf("a learned need was made for a script: %+v", h.c.learned)
-	}
 	h.advance(time.Hour) // past the backoff
 	h.request("s")
 	if n := h.lastGeneric().Spec.ExpectMiB; n != 4400 {

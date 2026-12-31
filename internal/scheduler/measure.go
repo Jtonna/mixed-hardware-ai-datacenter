@@ -3,7 +3,6 @@ package scheduler
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -557,13 +556,6 @@ func (c *schedCore) scriptServingReduced(ev evScriptReduced) {
 	}
 }
 
-func orEmptyJSON(b json.RawMessage) json.RawMessage {
-	if len(b) == 0 {
-		return json.RawMessage("{}")
-	}
-	return b
-}
-
 // reduceErrText is a reducer failure as stored: the script's position and
 // message.
 func reduceErrText(err error) string {
@@ -576,13 +568,13 @@ func reduceErrText(err error) string {
 
 // noteScriptKill records a memory kill (the agent's watchdog or the OOM
 // killer) of in's role on node: the kill and the role's stated need at the
-// time go into the role's row (raiseNeedOnKill calls it for a script
-// instance). Whether the next plan asks for more is the script's decision.
+// time go into the role's row. Any other exit records nothing. Whether the
+// next plan asks for more is the script's decision.
 // The node names the role: a plan runs at most one role per node
 // (script.go checkPlan), so a row's kills and peaks, kept per node,
 // are its role's (review S3).
 func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.ExitInfo) {
-	if in.script == nil {
+	if in.script == nil || ex == nil || (ex.Reason != agentproto.ExitWatchdog && ex.Reason != agentproto.ExitOOMKill) {
 		return
 	}
 	for _, r := range in.script.plan.Roles {
@@ -605,9 +597,7 @@ func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.Ex
 }
 
 // killClearsCyclePeaks: a memory kill of in clears the cycle peak of
-// every role's row, and the cycle it ends adds none, as a kill drops a
-// llama profile's learned peaks (agents.go raiseNeedOnKill replaces the
-// learned need).
+// every role's row, and the cycle it ends adds none.
 func (c *schedCore) killClearsCyclePeaks(in *inst) {
 	in.script.killed = true
 	for _, r := range in.script.plan.Roles {

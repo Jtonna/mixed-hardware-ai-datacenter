@@ -6,9 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -16,37 +14,11 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	_ "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/builtin" // the built-in engines, for validateEngine
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/llamaflags"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
-
-// managedFlags are the llama-server flags the scheduler sets itself
-// (design section 6); extra_args may not contain any spelling of them.
-var managedFlags = map[string]bool{
-	"--rpc": true, "--device": true, "-dev": true, "--tensor-split": true, "-ts": true,
-	"--split-mode": true, "-sm": true, "--host": true, "--port": true, "--model": true, "-m": true,
-	"--ctx-size": true, "-c": true, "--n-gpu-layers": true, "--gpu-layers": true, "-ngl": true,
-	"--parallel": true, "-np": true, "--cache-type-k": true, "-ctk": true, "--cache-type-v": true,
-	"-ctv": true, "--fit": true, "-fit": true,
-	"--flash-attn": true, "-fa": true, "--main-gpu": true, "-mg": true,
-	// Log verbosity is always set by the scheduler (-lv 4, design 7.4); -v and
-	// --log-disable would change what the load-log reader sees.
-	"-lv": true, "--verbosity": true, "--log-verbosity": true,
-	"-v": true, "--verbose": true, "--log-verbose": true, "--log-disable": true,
-}
-
-// HostMemoryArgProblems lists, one sentence each, the stored profiles whose
-// extra_args carry --ctx-checkpoints or --cache-ram in a form the check now
-// refuses (llamaflags.Parse) but which were kept as stored
-// (Options.KeepArgs): they load, and the launch passes the cluster value
-// for that flag.
-func (c *Config) HostMemoryArgProblems() []string { return c.lateArgs }
 
 // validate checks every startup rule and returns all violations joined, in
 // a deterministic order.
-func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profile) bool) error {
+func (c *Config) validate(raw map[string]*ProfileSpec) error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
@@ -100,7 +72,7 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 	for _, n := range pnames {
 		p, inert := c.Profiles[n], c.Unsupported[n]
 		if inert != nil {
-			p = inert // only its aliases are checked (unsupported.go)
+			p = &inert.Profile // only its aliases are checked (unsupported.go)
 		}
 		pf := func(field, format string, a ...any) {
 			add("profile %q: %s: %s", n, field, fmt.Sprintf(format, a...))
@@ -124,9 +96,6 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		if p.StallTimeout != nil && *p.StallTimeout < 0 {
 			pf("stall_timeout", "must not be negative")
 		}
-		if p.LoadStallTimeout != nil && *p.LoadStallTimeout < 0 {
-			pf("load_stall_timeout", "must not be negative")
-		}
 		if p.LoadTimeout < 0 {
 			pf("load_timeout", "must not be negative")
 		}
@@ -142,10 +111,8 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 		validateEngine(p, pf)
 		validateUnreadEngineFields(p.Kind, raw[n], pf)
 		switch p.Kind {
-		case core.KindLlama:
-			c.validateLlama(p, raw[n], pf, modelOK)
 		case core.KindCommand:
-			validateCommand(p, raw[n], pf)
+			validateCommand(p, pf)
 		case core.KindScript:
 			validateScript(p, raw[n], pf) // script.go
 		default:
@@ -155,22 +122,17 @@ func (c *Config) validate(raw map[string]*ProfileSpec, modelOK func(*core.Profil
 	return errors.Join(errs...)
 }
 
-// validateEngine checks the profile's engine field: a registered engine
-// (internal/engine), and the one its kind runs with (in this release each
-// kind has exactly one engine).
+// commandEngine is the one value the engine field of a kind: command profile
+// may have.
+const commandEngine = "generic"
+
+// validateEngine checks the profile's engine field.
 func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
 	if p.Engine == "" || p.Kind == core.KindScript {
 		return // a script profile's engine field is refused by validateScript
 	}
-	if _, ok := engine.Lookup(p.Engine); !ok {
-		pf("engine", "unknown engine %q (want %s)", p.Engine, strings.Join(engine.Names(), " or "))
-		return
-	}
-	if p.Kind != core.KindLlama && p.Kind != core.KindCommand {
-		return // the kind is refused on its own
-	}
-	if want := engine.DefaultFor(p.Kind); p.Engine != want {
-		pf("engine", "%q does not run kind: %s profiles (kind %s runs with engine %s)", p.Engine, p.Kind, p.Kind, want)
+	if p.Engine != commandEngine {
+		pf("engine", "unknown engine %q (want %s)", p.Engine, commandEngine)
 	}
 }
 
@@ -202,122 +164,7 @@ func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, f
 // MaxDescription is the longest profile description, in characters.
 const MaxDescription = 500
 
-func (c *Config) validateLlama(p *core.Profile, r *ProfileSpec, pf func(field, format string, a ...any), modelOK func(*core.Profile) bool) {
-	if r.Cmd != "" {
-		pf("cmd", "only valid with kind: command")
-	}
-	if r.CheckEndpoint != "" {
-		pf("check_endpoint", "only valid with kind: command")
-	}
-	if p.Model == "" {
-		pf("model", "is required")
-	} else if err := modelpath.Check(p.Model); err != nil && !modelOK(p) {
-		pf("model", "%v", err) // the path rule; a stored profile that keeps its path passes (modelCheck)
-	} else if !modelOK(p) {
-		note := ""
-		if c.modelNote != nil {
-			if n := c.modelNote(p.Model); n != "" {
-				note = ": " + n
-			}
-		}
-		pf("model", "file %q not found under models_dir %q%s", p.Model, c.ModelsDir, note)
-	}
-	switch {
-	case r.Ctx == nil:
-		pf("ctx", "is required and must be positive")
-	case *r.Ctx <= 0:
-		pf("ctx", "must be positive, got %d", *r.Ctx)
-	case !p.CtxAboveTrained && c.trainedCtx != nil && modelOK(p) && modelpath.Check(p.Model) == nil: // a path the rule refuses is never read
-		if k, ok := c.keepCtx[p.Name]; ok && k.Model == p.Model && k.Ctx == p.Ctx {
-			break // a stored profile that keeps its model and ctx still loads
-		}
-		if tr, ok := c.trainedCtx(c.modelPath(p)); ok && tr > 0 && p.Ctx > tr {
-			pf("ctx", "ctx %s is above this model's trained context of %s (%s): the model server would run it at %s. Use ctx %s or less, or set ctx_above_trained: true to run it above (the server is then told the model's context is %s)",
-				group(p.Ctx), group(tr), p.Model, group(tr), group(tr), group(p.Ctx))
-		}
-	}
-	if p.Parallel <= 0 {
-		pf("parallel", "must be positive, got %d", p.Parallel)
-	}
-	switch p.KVQuant {
-	case "f16":
-	case "q8_0", "q4_0":
-		if !p.FlashAttn {
-			pf("kv_quant", "%s requires flash_attn: true", p.KVQuant)
-		}
-	default:
-		pf("kv_quant", "unknown value %q (want f16, q8_0 or q4_0)", p.KVQuant)
-	}
-	for _, t := range p.AllowTiers {
-		if t < 1 {
-			pf("allow_tiers", "tier priority %d is below 1", t)
-		}
-	}
-	if len(p.ForceNodes) > 0 && len(p.AllowTiers) > 0 {
-		pf("force_nodes", "cannot be combined with allow_tiers")
-	}
-	if len(p.TensorSplit) > 0 {
-		if len(p.ForceNodes) == 0 {
-			pf("tensor_split", "requires force_nodes")
-		} else if len(p.TensorSplit) != len(p.ForceNodes) {
-			pf("tensor_split", "length %d differs from force_nodes length %d", len(p.TensorSplit), len(p.ForceNodes))
-		}
-		for _, v := range p.TensorSplit {
-			if v <= 0 {
-				pf("tensor_split", "values must be positive, got %d", v)
-			}
-		}
-	}
-	if r.MaxNodes != nil {
-		switch {
-		case *r.MaxNodes < 1:
-			pf("max_nodes", "must be at least 1, got %d", *r.MaxNodes)
-		case len(p.ForceNodes) > *r.MaxNodes:
-			pf("max_nodes", "%d is below the %d nodes force_nodes lists (every node of a load counts, the host too)", *r.MaxNodes, len(p.ForceNodes))
-		}
-	}
-	switch r.Host {
-	case "", core.HostServer:
-	case core.HostNode:
-		// With force_nodes the first forced node hosts. Without, the
-		// scheduler picks the host among the nodes it placed the load on,
-		// and hosts on the scheduler's machine when none can.
-		if !c.AgentsMode() {
-			pf("host", "node requires membership: agents")
-		}
-	default:
-		pf("host", "unknown value %q (want server or node)", r.Host)
-	}
-	// DESIGN: excluding wins over forcing, at run time. A profile that forces
-	// an excluded node is valid configuration (0.1.7): it is kept, refused at
-	// run time, and named by ExclusionBlocks (a warning, not an error).
-	for i, a := range p.ExtraArgs {
-		name := a
-		if strings.HasPrefix(a, "-") {
-			name, _, _ = strings.Cut(a, "=")
-		}
-		if managedFlags[name] {
-			pf("extra_args", "entry %d %q is a managed flag (%s); the scheduler sets it from the profile", i, a, name)
-		}
-	}
-	// --ctx-checkpoints and --cache-ram (every spelling) are the profile's
-	// own host-process memory: Potluck reads them (llamaflags) and passes
-	// them in place of the cluster value. A stored profile whose form is no
-	// longer accepted, unchanged, stays loadable (the cluster value is used).
-	if _, problems := llamaflags.Parse(p.ExtraArgs); len(problems) > 0 {
-		if kept, had := c.keepArgs[p.Name]; had && slices.Equal(kept, p.ExtraArgs) {
-			for _, m := range problems {
-				c.lateArgs = append(c.lateArgs, fmt.Sprintf("profile %q: extra_args %s; the launch uses the cluster value for it", p.Name, m))
-			}
-		} else {
-			for _, m := range problems {
-				pf("extra_args", "%s", m)
-			}
-		}
-	}
-}
-
-func validateCommand(p *core.Profile, r *ProfileSpec, pf func(field, format string, a ...any)) {
+func validateCommand(p *core.Profile, pf func(field, format string, a ...any)) {
 	if p.Cmd == "" {
 		pf("cmd", "is required for kind: command")
 	} else if !strings.Contains(p.Cmd, "${PORT}") {
@@ -325,21 +172,6 @@ func validateCommand(p *core.Profile, r *ProfileSpec, pf func(field, format stri
 	}
 	if p.NeedsMiB <= 0 {
 		pf("needs_mib", "is required for kind: command and must be positive")
-	}
-	llamaOnly := []struct {
-		field string
-		set   bool
-	}{
-		{"model", r.Model != ""}, {"ctx", r.Ctx != nil}, {"parallel", r.Parallel != nil},
-		{"kv_quant", r.KVQuant != ""}, {"flash_attn", r.FlashAttn != nil},
-		{"allow_tiers", r.AllowTiers != nil}, {"force_nodes", r.ForceNodes != nil},
-		{"tensor_split", r.TensorSplit != nil}, {"max_nodes", r.MaxNodes != nil}, {"extra_args", r.ExtraArgs != nil},
-		{"host", r.Host != ""},
-	}
-	for _, f := range llamaOnly {
-		if f.set {
-			pf(f.field, "is not used by kind: command")
-		}
 	}
 }
 
@@ -379,7 +211,7 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	for _, x := range []struct {
 		name string
 		v    time.Duration
-	}{{"ttl", d.TTL}, {"stall_timeout", d.StallTimeout}, {"images_request_timeout", d.ImagesRequestTimeout}, {"load_stall_timeout", d.LoadStallTimeout},
+	}{{"ttl", d.TTL}, {"stall_timeout", d.StallTimeout}, {"images_request_timeout", d.ImagesRequestTimeout},
 		{"worker_probe_interval", d.WorkerProbeInterval}, {"worker_silence", d.WorkerSilence}} {
 		if x.v < 0 {
 			add("defaults: %s: must not be negative", x.name)
@@ -403,14 +235,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	if d.MinHold > d.MaxHold {
 		add("defaults: max_hold: must be at least min_hold (%v), got %v", d.MinHold, d.MaxHold)
 	}
-	for _, x := range []struct {
-		name string
-		v    float64
-	}{{"split_skew_margin", d.SplitSkewMargin}, {"estimate_margin", d.EstimateMargin}} {
-		if !(x.v >= 0 && x.v <= 1) { // also rejects NaN
-			add("defaults: %s: must be between 0 and 1, got %v", x.name, x.v)
-		}
-	}
 	if d.MaxPool < 1 {
 		add("defaults: max_pool: must be at least 1, got %d", d.MaxPool)
 	}
@@ -428,54 +252,21 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	for _, x := range []struct {
 		name string
 		v    int
-	}{{"device_overhead_mib", d.DeviceOverheadMiB}, {"min_share_mib", d.MinShareMiB}, {"cache_ram_mib", d.CacheRAMMiB},
-		{"load_memory_floor_mib", d.LoadMemoryFloorMiB}, {"fill_reserve_kib_per_token", d.FillReserveKiBPerToken},
-		{"reserved_drift_warn_mib", d.ReservedDriftWarnMiB}, {"margin_measured_mib", d.MarginMeasuredMiB},
-		{"margin_estimated_min_mib", d.MarginEstimatedMinMiB}, {"placement_tolerance_mib", d.PlacementToleranceMiB},
-		{"node_host_cache_ram_mib", d.NodeHostCacheRAMMiB}, {"ctx_checkpoints", d.CtxCheckpoints},
-		{"checkpoint_near_min_step", d.CheckpointNearMinStep}, {"ctx_checkpoints_device", d.CtxCheckpointsDevice}} {
+	}{{"min_share_mib", d.MinShareMiB}, {"load_memory_floor_mib", d.LoadMemoryFloorMiB}, {"reserved_drift_warn_mib", d.ReservedDriftWarnMiB}, {"margin_measured_mib", d.MarginMeasuredMiB},
+		{"placement_tolerance_mib", d.PlacementToleranceMiB},
+	} {
 		if x.v < 0 {
 			add("defaults: %s: must not be negative", x.name)
 		}
 	}
-	if d.MarginEstimatedPercent < 0 || d.MarginEstimatedPercent > 50 {
-		add("defaults: margin_estimated_percent: must be between 0 and 50, got %d", d.MarginEstimatedPercent)
-	}
 	if d.FreeAverageWindow < 0 {
 		add("defaults: free_average_window: must not be negative, got %v", d.FreeAverageWindow)
-	}
-	// Upper bounds (review N5): the reserve arithmetic stays far from
-	// overflow, and the pool keeps a bounded number of samples per node.
-	if d.FillReserveKiBPerToken > 1024 {
-		add("defaults: fill_reserve_kib_per_token: must be at most 1024, got %d", d.FillReserveKiBPerToken)
-	}
-	if d.HostOverheadMiB < 0 || d.HostOverheadMiB > 16384 {
-		add("defaults: host_overhead_mib: must be between 0 and 16384, got %d", d.HostOverheadMiB)
-	}
-	if d.HostLazyResidentMiB < 0 || d.HostLazyResidentMiB > 16384 {
-		add("defaults: host_lazy_resident_mib: must be between 0 and 16384, got %d", d.HostLazyResidentMiB)
 	}
 	if d.FreeAverageWindow > 10*time.Minute {
 		add("defaults: free_average_window: must be at most 10m, got %v", d.FreeAverageWindow)
 	}
-	switch d.ForcedFitCheck {
-	case ForcedFitOff, ForcedFitWarn, ForcedFitReject:
-	default:
-		add("defaults: forced_fit_check: must be %s, %s or %s, got %q", ForcedFitOff, ForcedFitWarn, ForcedFitReject, d.ForcedFitCheck)
-	}
-	switch d.NodeMemoryProjection {
-	case ProjectionOff, ProjectionForced, ProjectionMultiNode:
-	default:
-		add("defaults: node_memory_projection: must be %s, %s or %s, got %q", ProjectionOff, ProjectionForced, ProjectionMultiNode, d.NodeMemoryProjection)
-	}
 	if d.ServerBin == "" {
 		add("defaults: server_bin: must not be empty")
-	}
-	if d.FitParamsBin == "" {
-		add("defaults: fit_params_bin: must not be empty")
-	}
-	if d.LocalDevice == "" {
-		add("defaults: local_device: must not be empty")
 	}
 	if c.ChildLogKeep < 1 {
 		add("child_log_keep: must be at least 1, got %d", c.ChildLogKeep)
@@ -657,22 +448,4 @@ func (c *Config) validateLogs(add func(string, ...any)) {
 			add("logs_push_url must be empty or an http:// or https:// address without a user or a fragment, got %q", l.PushURL)
 		}
 	}
-}
-
-// group writes n with thousands separators (8192 -> "8,192").
-func group(n int) string {
-	s := strconv.Itoa(n)
-	neg := strings.HasPrefix(s, "-")
-	s = strings.TrimPrefix(s, "-")
-	var b strings.Builder
-	for i, c := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(c)
-	}
-	if neg {
-		return "-" + b.String()
-	}
-	return b.String()
 }

@@ -114,9 +114,7 @@ type Row struct {
 	LastPeakMiB int       `json:"last_peak_mib,omitempty"`
 	PeakAt      time.Time `json:"peak_at,omitzero"`
 
-	// CyclePeakMiB is the peak by the rule the scheduler keeps its own
-	// profiles' peaks by (kind llama, reserve.go endPeakCycle), so that a
-	// script can follow it: a cycle that ends normally (an unload, a ttl,
+	// CyclePeakMiB is the peak of the last normal cycle: a cycle that ends normally (an unload, a ttl,
 	// an eviction, a shutdown) sets it to that cycle's peak, one that ends
 	// otherwise only raises it, and a memory kill of the instance clears
 	// it on every node of the instance (the cycle the kill ends adds

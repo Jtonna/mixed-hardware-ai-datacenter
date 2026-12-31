@@ -3,15 +3,10 @@ package llama_test
 import (
 	"fmt"
 	"testing"
-	"time"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // linkSets are the link speeds (MB/s) given to a placement's nodes, by
-// position, cycling: unknown speeds, console-like and fast links, a mix.
+// position, cycling: unknown speeds, slow and fast links, a mix.
 var linkSets = [][]float64{{0}, {11}, {11, 117.5, 0, 1250, 0.5, 40}}
 
 // fileSizes are the model sizes in bytes the timeout is compared on:
@@ -20,46 +15,41 @@ var linkSets = [][]float64{{0}, {11}, {11, 117.5, 0, 1250, 0.5, 40}}
 var fileSizes = []int64{0, 1, 4096 << 20, 4096<<20 + 1, 19000 << 20, 61234<<20 + 12345, 3*(4000<<20) + 7, 7*(9999<<20) + 6*511}
 
 // TestLoadTimeoutMatchesGo compares remote_shares and load_timeout_s with
-// instance.RemoteShares and LoadTimeoutFor (the Go path's load timeout,
-// lifecycle.go) on every profile and golden placement: the shares are the
-// same, and load_timeout_s is Go's timeout rounded up to a whole second.
+// the Go path's load timeout on every profile and golden placement: the
+// shares are the same, and load_timeout_s is Go's timeout rounded up to a
+// whole second.
 func TestLoadTimeoutMatchesGo(t *testing.T) {
 	g, th := loadLib(t)
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
+	gos := openGo(t, "load-timeout")
 	var d diffs
 	seen := map[string]bool{}
 	nonBase := 0
 	for _, c := range cases {
 		p := c.p
-		e := engine.For(p)
 		prof := profDict(p)
 		for _, pc := range placements() {
 			pl := pc.Placement
-			key := fmt.Sprint(p.TensorSplit, p.Kind, "|", pc.Name)
+			key := fmt.Sprint(p.TensorSplit, "|", pc.Name)
 			if seen[key] { // the settings variants do not change the split
 				continue
 			}
 			seen[key] = true
 			for li, links := range linkSets {
-				linkOf := map[core.NodeID]float64{}
+				linkOf := map[string]float64{}
 				lk := kv{}
 				for i, n := range pl.Nodes {
 					linkOf[n.ID] = links[i%len(links)]
-					lk = lk.with(string(n.ID), links[i%len(links)])
+					lk = lk.with(n.ID, links[i%len(links)])
 				}
 				w := fmt.Sprintf("%s | %s | links %d", c.input+"/"+c.name, pc.Name, li)
-				shares := instance.RemoteShares(engine.SplitFractions(e, p, pl), pl, func(id core.NodeID) float64 { return linkOf[id] })
+				a := gos.saved(t, w)
 				r := tuple(call(t, g, th, "remote_shares", prof, plDict(pl), lk))
-				wantFr, wantLk := []any{}, []any{}
-				for _, s := range shares {
-					wantFr, wantLk = append(wantFr, s.Fraction), append(wantLk, s.LinkMBs)
-				}
-				d.check(w, "remote_shares fractions", wantFr, r[0])
-				d.check(w, "remote_shares links", wantLk, r[1])
-				for _, size := range fileSizes {
-					dur := instance.LoadTimeoutFor(size, shares)
-					want := int64((dur + time.Second - 1) / time.Second)
-					if dur > instance.BaseLoadTimeout {
+				d.check(w, "remote_shares fractions", a[0], r[0])
+				d.check(w, "remote_shares links", a[1], r[1])
+				for i, size := range fileSizes {
+					want := a[2+i].(int64)
+					if want > 120 {
 						nonBase++
 					}
 					d.check(fmt.Sprintf("%s | %d bytes", w, size), "load_timeout_s", want, call(t, g, th, "load_timeout_s", size, r[0], r[1]))

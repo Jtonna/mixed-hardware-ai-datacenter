@@ -25,15 +25,12 @@ const (
 	ReasonNodesQuarantined  Reason = "nodes quarantined"        // 503, queue_timeout: the nodes that would fit are quarantined
 	ReasonNodeNoAddress     Reason = "node has no address"      // 503, queue_timeout: a node that would fit has no known rpc address
 	ReasonDoesNotFit        Reason = "does not fit"             // 503, need exceeds cluster capacity (7.2)
-	ReasonForcedDoesNotFit  Reason = "forced nodes do not fit"  // 503, forced_fit_check: reject and the need exceeds the forced nodes' free memory
 	ReasonNodeExcluded      Reason = "node excluded"            // 503, exclude_nodes keeps out the nodes this needs (permanent for a forced profile)
 	ReasonUnloaded          Reason = "unloaded"                 // 503, a loading instance was force-unloaded
-	ReasonPinConflict       Reason = "already loaded or queued" // 409, a load on chosen nodes while the model is loaded or queued (pin.go)
-	ReasonPinUnusable       Reason = "chosen zone unusable"     // 409, a chosen node is lost, offline, excluded, paused, set aside or outside the pool (pin.go)
 	ReasonClientGone        Reason = "client gone"              // 499, the caller's context ended
 	ReasonInternal          Reason = "internal error"           // 500, a read-only query panicked (recovered, counted in /api/system)
-	ReasonNoProjection      Reason = "no memory projection"     // 503, llama.cpp's projection of the placement failed or the tool is missing (projpass.go)
-	ReasonSameBuild         Reason = "same-build rule"          // 503, loads are refused by the load gate until a restart: no served release, or the host program is another llama build (loadgate.go)
+	ReasonBadScopedLoad     Reason = "invalid scoped load"      // 400, a load or plan names a setting the profile decides
+	ReasonSameBuild         Reason = "same-build rule"          // 503, loads are refused by the load gate until a restart: no served release, or the host program is another build (loadgate.go)
 )
 
 // Error is the error type of every failed Acquire or Load. Status is the
@@ -105,9 +102,6 @@ type RunningInstance struct {
 	State      RunningState
 	Cmd        string    // the command line as one string
 	ReadySince time.Time // zero until ready
-	// LoadProgress is 0 to 1 while a remote load is under way (never 1: the
-	// instance is ready when it is done), else nil. See InstanceStatus.
-	LoadProgress *float64
 	// Load is the structured load report while the child loads (loadreport.go).
 	Load *LoadReport
 	// Script is what a kind: script instance runs: engine, build, runtime,
@@ -178,19 +172,9 @@ type Status struct {
 	// RecentLoads: load attempts finished within RecentLoadRetention, newest first.
 	RecentLoads []LoadOutcome
 	View        ViewStatus
-	// LearnedNeeds: per profile, the memory the last successful loads of this
-	// run measured and the need fit decisions use now (memfit.go). Empty until
-	// a profile has loaded.
-	LearnedNeeds map[string]LearnedNeed
 	// ConfigRevision is the configuration revision in force; Configured is false while the built-in defaults run (nothing imported yet).
 	ConfigRevision int64
 	Configured     bool
-	// ServerHostMemory sums, over the instances loaded on the scheduler's
-	// machine ONLY, the host-memory term nothing places there (hostmem.go):
-	// context checkpoints and prompt cache. NodeHostMemory is the same term
-	// per console that hosts a loaded model (empty when none does).
-	ServerHostMemory ServerHostMemory
-	NodeHostMemory   []NodeHostMemory
 }
 
 // InstanceStatus describes one instance.
@@ -198,17 +182,10 @@ type InstanceStatus struct {
 	Profile string
 	// Script is what a kind: script instance runs (script.go); nil for
 	// other kinds.
-	Script *ScriptView `view:"omitempty"`
-	// Ctx is the context per slot the instance was planned and launched with
-	// (llama); CtxServed the server's own figure (/props), nil until read or
-	// when it could not be; CtxNote the trained-context cap, "runs at 2,048,
-	// profile says 8,192", or "context not confirmed: ..." (realctx.go).
-	Ctx            int `view:"omitempty"`
-	CtxServed      *int
-	CtxNote        string `view:"omitempty"`
-	State          string // starting, ready, draining, stopping
+	Script         *ScriptView `view:"omitempty"`
+	State          string      // starting, ready, draining, stopping
 	RunningState   RunningState
-	Phase          string // starting only: preflight, launching, loading
+	Phase          string // starting only: workers, launching, loading
 	Addr           string // 127.0.0.1:port, or the host node's address, once the child runs
 	Cmd            string
 	LogFile        string // file holding the child's full output; empty when not kept
@@ -234,73 +211,37 @@ type InstanceStatus struct {
 	// runs in flight: what a drain would wait (the zone action's dry run).
 	// Internal: never in the status document (view:"-").
 	RunsEtaS *float64 `view:"-"`
-	// PinnedNodes: loaded on these nodes by a one-off load on chosen nodes
-	// (pin.go), not by its profile's force_nodes; absent otherwise.
-	PinnedNodes []string `view:"omitempty"`
-	// Production and Scope: a run-scoped instance's production profile and
-	// scope (scoped.go), so a page counts it for itself and not as its
-	// production profile; absent on any other instance.
-	Production string `view:"omitempty"`
-	Scope      string `view:"omitempty"`
-	// LoadMode is how the instance's nodes get the weights: file_read (the
-	// workers read the model file), pushed (the host sends them), local (no
-	// remote worker); empty for a command profile or when not known.
+	// LoadMode is how the nodes of a script instance get the weights:
+	// file_read (worker_model_dir: the nodes read the model file), pushed (they
+	// may not), local (no other node); empty for a command profile.
 	LoadMode string
 	Nodes    []PlacedNodeStatus
-	// HostMemory lists host-side buffers from the load log (CPU, *_Host);
-	// they are not part of the per-device sums.
-	HostMemory []DeviceMemory
-	// Unmatched lists device buffers whose name matched no placed node.
-	Unmatched []DeviceMemory
-	// DeviceTotalMiB is the sum of every device buffer from the load log:
-	// the figure to write into needs_mib (design 7.2).
-	DeviceTotalMiB float64
 
-	// Load progress, set only while the instance is starting; nil fields are
-	// left out of the JSON. A load with no remote worker has no upload, so it
-	// has only LoadElapsedS. The fields are plain numbers in seconds and bytes.
-	LoadElapsedS       *float64 // since the instance was created
-	LoadBytesTotal     *int64   // what must be uploaded to the remote workers
-	LoadBytesSent      *int64   // bytes the workers have acknowledged; only when measured
-	LoadProgress       *float64 // 0 to 0.99 (1 only by becoming ready)
-	LoadEtaS           *float64 // seconds left at the current rate
-	LoadProgressSource *string  // "measured" or "estimated"
-	// Load is the structured version of the above plus per-worker progress;
-	// set while the child loads.
+	// LoadElapsedS is the seconds since the instance was created, only while it
+	// is starting (else nil and left out of the JSON).
+	LoadElapsedS *float64
+	// Load is the load attempt; set while the child loads.
 	Load *LoadReport
-	// Host is where llama-server runs: "server" (the scheduler's machine)
-	// or "node" (HostNode, phase 6); empty for a command profile. Parallel
-	// is the profile's parallel slots (at least 1): busy = InFlight/Parallel.
-	// Additive (zonefacts.go).
+	// Host is where a script instance's serving process runs: "server" (the
+	// scheduler's machine) or "node" (HostNode); empty for a command profile.
+	// Parallel is 1: how many requests run at once is the script's business.
 	// None is said while zero (view:"omitempty").
 	Host     string      `view:"omitempty"`
 	HostNode core.NodeID `view:"omitempty"`
 	Parallel int         `view:"omitempty"`
 }
 
-// PlacedNodeStatus is one node of an instance's placement with the memory
-// the load log reported for it (matched by endpoint, design 7.2).
+// PlacedNodeStatus is one node of an instance's placement.
 type PlacedNodeStatus struct {
 	ID        core.NodeID
 	Addr      string
 	Local     bool
 	BudgetMiB int
-	Memory    []DeviceMemory
-	// Role is host (the member that runs llama-server) or helper (an RPC
-	// worker); Share is its fraction of the model (0 to 1): its tensor split
-	// weight over the sum, exactly the split the launch was given. Shares
-	// of an instance's members add up to 1. Additive (zonefacts.go).
+	// Role is host (the member that serves) or helper; Share is the member's
+	// part of the instance by the budgets it was placed with: how a script
+	// divides the model over its nodes is not known here. Additive (zonefacts.go).
 	Role  string  `view:"omitempty"`
 	Share float64 `view:"omitempty"`
-}
-
-// DeviceMemory is one buffer name's sizes from the load log, in MiB.
-type DeviceMemory struct {
-	Name       string
-	ModelMiB   float64
-	KVMiB      float64
-	ComputeMiB float64
-	TotalMiB   float64
 }
 
 // EntryStatus is one queue entry.
@@ -372,7 +313,7 @@ type NodeStatus struct {
 	// (core.Node.TierIndex); not shown in the status (the Tiers page reads
 	// GET /api/config/tiers tier_zones).
 	TierIndex int  `view:"-"`
-	Eligible  bool // ignoring the profile-specific rules (allow_tiers, min_share)
+	Eligible  bool // ignoring the profile-specific rules (min_share)
 	Excluded  bool // kept out of the pool by exclude_nodes; never eligible
 	// ExcludedBy is the exclude_nodes entry that matches the node ("" when
 	// not excluded).
@@ -388,15 +329,13 @@ type NodeStatus struct {
 	Unplaced        string
 	UnplacedMessage string
 	TotalMiB        int
-	FreeMiB         int // figure used for the live budget (fleet, fetch, or pre-flight override)
+	FreeMiB         int // figure used for the live budget (the view, or a fetch)
 	LiveBudgetMiB   int
 	EmptyMiB        int
 	PlanBudgetMiB   int
-	OverrideFreeMiB int       // pre-flight override, when OverrideUntil is set
-	OverrideUntil   time.Time // zero when no override
-	Holder          string    // profile of the instance holding it
-	ClaimedBy       string    // profile of the entry claiming it
-	Settling        string    // "", "settling", "fetching", "fetch-failed"
+	Holder          string // profile of the instance holding it
+	ClaimedBy       string // profile of the entry claiming it
+	Settling        string // "", "settling", "fetching", "fetch-failed"
 	SettleUntil     time.Time
 	Quarantined     time.Time // zero unless quarantined
 	MissingSince    time.Time // node-loss counter start (design 8.4), zero if not counting
@@ -516,12 +455,7 @@ const (
 
 // PlanReport is the answer to POST /api/plan. Nothing is changed by it.
 type PlanReport struct {
-	Profile string
-	// Ctx is the context per slot the plan is for (llama), and CtxNote says
-	// when that is not the configured ctx: "ctx 8,192 is above this model's
-	// trained context of 2,048; the server runs it at 2,048" (realctx.go).
-	Ctx       int
-	CtxNote   string `view:"omitempty"`
+	Profile   string
 	Alias     bool
 	Action    PlanAction
 	Instance  string // state of the profile's instance, if any
@@ -532,74 +466,35 @@ type PlanReport struct {
 	// forces a node the entry names (or is a command profile and the local
 	// node is excluded). Empty otherwise.
 	ExcludedBy string
-	NeedMiB    int // the profile's need before the estimate margin
+	// NeedMiB is the profile's need: a command's needs_mib, or the sum of a
+	// script's plan. FitNeedMiB is the need the fit rules use (the same),
+	// NeedBasis where it comes from. Measured is true: a stated need is taken
+	// as it is.
+	NeedMiB    int
 	Measured   bool
-	// FitNeedMiB is the need the fit rules use (NeedMiB with the estimate
-	// margin when it is an estimate), and NeedBasis says where it comes from:
-	// "measured, needs_mib", "estimated, +5% margin; the estimate is N MiB" or
-	// "measured this run".
 	FitNeedMiB int
 	NeedBasis  string
 	// LoadedNeedMiB is, while a script profile has an instance, the need of
 	// the plan it runs by (what NeedMiB was before the load). It is for the
 	// model catalog and no part of the POST /api/plan answer.
 	LoadedNeedMiB int `view:"-" json:"-"`
-	// Warning is set when defaults.forced_fit_check is warn and the forced
-	// nodes' free memory is below the need: the load would start anyway.
-	Warning string
 	// RequiredMiB and CapacityMiB are set for a reject on capacity.
 	RequiredMiB, CapacityMiB int
-	// MaxNodes is the profile's max_nodes (0: none), and MaxNodesNote says
-	// what it allows: every node of the placement counts, the host and
-	// every worker (maxnodes.go). A plan refused or waiting for the cap
-	// says so in Reason or HostChoice.
-	MaxNodes     int    `view:"omitempty"`
-	MaxNodesNote string `view:"omitempty"`
-	// LoadMode is how the placement's nodes would get the weights
-	// (file_read, pushed, local; empty when not known), and ReloadFromCache
-	// the reload rule for each placed node. Both are set only with a
-	// placement.
-	LoadMode        string
-	ReloadFromCache []NodeReload
-	// Memory is the pre-calculation of the memory reservation rule: per
-	// node, what the profile will take assuming its context is filled
-	// completely, what the node has free, what is reserved there and what
-	// remains; and whether it fits. Nil when the need is unknown.
+	// Memory is the pre-calculation of the memory reservation rule for a
+	// command profile: what it will take, what the node has free, what is
+	// reserved there and what remains; and whether it fits. Nil when there is
+	// nothing to say.
 	Memory *PlanMemory
 	// TightFit: the plan starts (or evicts for) a tight fit: on at least
 	// one node the load fits only without its margin (Memory says where;
 	// Reason says "tight fit: N MiB spare on <node>, margin M MiB not met").
 	TightFit bool
-	// Host is where the profile's llama-server runs: core.HostServer (the
-	// scheduler's machine) or core.HostNode (phase 6). HostNode is the node
-	// that hosts (the first forced node), HostOverheadMiB what hosting adds
-	// to its reservation (host_overhead_mib), HostProblem why it cannot host
-	// now (for example host_not_capable); all empty or 0 for the server.
-	Host            string
-	HostNode        core.NodeID
-	HostOverheadMiB int
-	// HostOverheadSource says which figure HostOverheadMiB is:
-	// HostFromProjection (the projected Host line on a shared-memory host,
-	// plus host_overhead_mib) or HostExtraFromSetting (host_overhead_mib alone).
-	// Empty for the server.
-	HostOverheadSource string `view:"omitempty"`
-	HostProblem        string
-	// HostAuto: the host is chosen at load time among the placed nodes
-	// (hostauto.go: host: node without force_nodes, or auto_host). Host
-	// and HostNode are then the choice for this plan's placement, and
-	// HostChoice says it in words (which node and why, or why the
-	// scheduler's machine hosts).
-	HostAuto   bool   `view:"omitempty"`
-	HostChoice string `view:"omitempty"`
-	// HostMemory is the host process's own memory where it is hosted
-	// (hostmem.go): in the host node's reservation when Counted, never
-	// placed on the scheduler's machine, where HostMemoryNote says so.
-	// Nil for a command profile or an unreadable header.
-	HostMemory     *HostMemory `view:"omitempty"`
-	HostMemoryNote string      `view:"omitempty"`
-	// HostRoom is the scheduler machine's budget for a profile hosted
-	// there (hostbudget.go), when count_host_memory is on and the plan
-	// would start or evict.
+	// Host is where the serving process runs: core.HostServer (the
+	// scheduler's machine) or core.HostNode; HostNode is that node.
+	Host     string
+	HostNode core.NodeID
+	// HostRoom is the scheduler machine's budget for a script's serving role
+	// planned there (hostbudget.go).
 	HostRoom *HostRoom `view:"omitempty"`
 	// Script is the plan of a kind: script profile (script.go): what its
 	// script planned (engine, build, runtime, node, needs per role) or its
@@ -617,48 +512,16 @@ type PlanMemory struct {
 	// how much, when it does not fit.
 	ShortNode    string
 	ShortfallMiB int
-	// Hypothetical: there is no placement; the nodes are the ones it would
-	// be spread over (the forced nodes, or the best max_pool nodes).
+	// Hypothetical: there is no placement; the node is the one it would run on.
 	Hypothetical bool
 	// PlacementUsesReserved is the setting the available figures follow.
 	PlacementUsesReserved bool
 	// TightFit: it fits, and on at least one node only without the margin
 	// (tight.go): the load starts with less than the margin spare there.
 	TightFit bool
-	// Decides: the decision holds every placement to Fits (any reservation
-	// setting is on). With the defaults Fits is shown only; the old rules
-	// decide.
+	// Decides: the decision holds every placement to Fits (always so).
 	Decides bool
 	Note    string
-	// Projection says whether the rows are projected by llama-fit-params
-	// and, when not, why (projection.go); nil with
-	// defaults.node_memory_projection off.
-	Projection *PlanProjection
-}
-
-// PlanProjection is the node memory projection of a plan.
-type PlanProjection struct {
-	// State: used, none, not_run, running, failed or untrusted.
-	State string
-	// Reason says why a projection is not used ("" when it is).
-	Reason string `view:"omitempty"`
-	// MeasuredAt, LlamaBuild and ToolMS describe the run used, or the
-	// failed one.
-	MeasuredAt time.Time `view:"omitempty"`
-	LlamaBuild string    `view:"omitempty"`
-	ToolMS     int64     `view:"omitempty"`
-	// HostModelMiB is what llama.cpp projects for the model in the host
-	// process's own memory; HostLazyMiB the part of it llama.cpp reports as
-	// read on demand from the mapped file (the tool's JSON form only; the
-	// host is then charged min(it, host_lazy_resident_mib) for it without
-	// reading the model's tensor list).
-	HostModelMiB int `view:"omitempty"`
-	HostLazyMiB  int `view:"omitempty"`
-	// SelfCheck is "failed" when a load's log disagreed with the
-	// projection (selfcheck.go): the rows are then the logged figures, and
-	// Reason says which load and where. "" otherwise.
-	SelfCheck   string    `view:"omitempty"`
-	SelfCheckAt time.Time `view:"omitempty"`
 }
 
 // PlanMemoryNode is one node of PlanMemory. AvailableMiB is the figure the
@@ -667,55 +530,23 @@ type PlanProjection struct {
 // yet, less headroom; else free now less headroom. RemainsMiB = AvailableMiB
 // - WillTakeMiB - MarginMiB.
 type PlanMemoryNode struct {
-	ID             core.NodeID
-	Node           string
-	Shared         bool
-	TotalMiB       int
-	WeightsMiB     int
-	ContextMiB     int
-	FillReserveMiB int
-	WillTakeMiB    int
-	Basis          string // measured, peak or estimated
-	FreeNowMiB     int
-	FreeAvgMiB     int
-	FreeAvgKnown   bool
-	ReservedBy     []PlanReservedBy
-	HeadroomMiB    int
-	AvailableMiB   int
-	MarginMiB      int
-	MarginRule     string
-	RemainsMiB     int
-	// HostOverheadMiB is what the host process takes on the node that hosts
-	// the load beside its device buffers: its projected Host line on a
-	// shared-memory node, plus host_overhead_mib (in ContextMiB and WillTakeMiB
-	// already); 0 on any other node.
-	HostOverheadMiB int
-	// HostMemoryMiB is the host process's checkpoints and prompt cache on
-	// the host node when count_host_memory counts them (hostmem.go; in
-	// ContextMiB and WillTakeMiB already); 0 otherwise.
-	HostMemoryMiB int `view:"omitempty"`
-	// HostOverheadSource says, on the host row, what HostOverheadMiB is
-	// (HostFromProjection or HostExtraFromSetting); empty elsewhere.
-	HostOverheadSource string `view:"omitempty"`
-	// ProjectedHostMiB is, on the host row of a shared-memory host, the Host
-	// line llama.cpp projects (the lazily read tensors charged
-	// host_lazy_resident_mib; its output buffer in it when the projection
-	// reports one), part of HostOverheadMiB.
-	ProjectedHostMiB int `view:"omitempty"`
-	// On a row of basis projected: the model, context, compute and output
-	// buffers llama.cpp projects on the node and the device runtime added
-	// (the node's measured residual or device_overhead_mib, RuntimeSource);
-	// absent on any other row (projshares.go). ProjectedOutputMiB and
-	// ProjectedSelfMiB come from the tool's JSON form only: self is what is
-	// charged for the device (the four buffers as llama.cpp sums them, each
-	// rounded up on its own); without it, model + context + compute.
-	ProjectedModelMiB   int    `view:"omitempty"`
-	ProjectedContextMiB int    `view:"omitempty"`
-	ProjectedComputeMiB int    `view:"omitempty"`
-	ProjectedOutputMiB  int    `view:"omitempty"`
-	ProjectedSelfMiB    int    `view:"omitempty"`
-	RuntimeMiB          int    `view:"omitempty"`
-	RuntimeSource       string `view:"omitempty"`
+	ID           core.NodeID
+	Node         string
+	Shared       bool
+	TotalMiB     int
+	WeightsMiB   int
+	ContextMiB   int
+	WillTakeMiB  int
+	Basis        string // measured: a stated need
+	FreeNowMiB   int
+	FreeAvgMiB   int
+	FreeAvgKnown bool
+	ReservedBy   []PlanReservedBy
+	HeadroomMiB  int
+	AvailableMiB int
+	MarginMiB    int
+	MarginRule   string
+	RemainsMiB   int
 	// SpareMiB is AvailableMiB - WillTakeMiB: what the node keeps beyond
 	// the load before the margin. Tight: the node holds the load without
 	// its margin only (0 <= spare < margin; tight.go), short of the margin
@@ -762,14 +593,12 @@ type PlanReservedBy struct {
 
 // NodeReservation is one entry of a node's reserved list.
 type NodeReservation struct {
-	Profile        string
-	State          string
-	Basis          string
-	Ctx            int
-	WeightsMiB     int
-	ContextMiB     int
-	FillReserveMiB int
-	TotalMiB       int
+	Profile    string
+	State      string
+	Basis      string
+	WeightsMiB int
+	ContextMiB int
+	TotalMiB   int
 }
 
 // PlanVictim is an instance a plan would stop or drain.

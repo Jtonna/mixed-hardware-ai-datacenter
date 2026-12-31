@@ -12,19 +12,18 @@ import (
 
 func figuresFleet(t *testing.T) (*fakeAPI, string) {
 	f, url := fleet(t)
-	f.profiles["alpha--script"] = map[string]any{"kind": "script", "script": madeScript(t, f), "engines": map[string]any{"llama": "b1"},
-		"options": map[string]any{"node": "node-1", "model": "example.gguf", "ctx": "65536", "device_mib": "5953", "figures_build": "b1"}}
-	f.plans["alpha--script--figures"] = map[string]any{"action": "reject", "script": map[string]any{"error": map[string]any{"kind": "fail",
+	obj(f.profiles["alpha"]["options"])["device_mib"] = "5953"
+	f.plans["alpha--figures"] = map[string]any{"action": "reject", "script": map[string]any{"error": map[string]any{"kind": "fail",
 		"message": `figures: {"schema":"potluck-figures/1","build":"b2","figures_for":"00112233aabbccdd","host_process_mib":900,` +
 			`"checkpoint":{"family":"","cell_bytes":0,"unknown":true},"parts":[{"total_mib":6000,"model_mib":5000,"context_mib":600,"compute_mib":200,"self_mib":5800}]}`}}}
-	f.cmds["alpha--script--figures"] = ""
+	f.cmds["alpha--figures"] = ""
 	f.loadAs = "queued"
 	return f, url
 }
 
 func TestFiguresCommand(t *testing.T) {
 	f, url := figuresFleet(t)
-	code, out, errs := tool(t, "figures", "alpha--script", "--build", "b2", "--apply", "--api", url)
+	code, out, errs := tool(t, "figures", "alpha", "--build", "b2", "--apply", "--api", url)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
@@ -35,12 +34,12 @@ func TestFiguresCommand(t *testing.T) {
 	if !strings.Contains(errs, "device_mib") || !strings.Contains(errs, "5953 -> 6000") {
 		t.Errorf("old and new are not told: %s", errs)
 	}
-	p := f.profiles["alpha--script"]
+	p := f.profiles["alpha"]
 	o := obj(p["options"])
 	if str(obj(p["engines"])["llama"]) != "b2" || str(o["figures_build"]) != "b2" || str(o["figures_digests"]) != figuresDigests(f.llama["b2"]) || str(o["figures_for"]) != "00112233aabbccdd" {
 		t.Errorf("the profile: %v %v", p["engines"], o)
 	}
-	if f.profiles["alpha--script--figures"] != nil || len(f.queue) != 0 || f.imports != 2 {
+	if f.profiles["alpha--figures"] != nil || len(f.queue) != 0 || f.imports != 2 {
 		t.Errorf("left: queue %v, %d imports", f.queue, f.imports)
 	}
 }
@@ -52,11 +51,11 @@ func TestFiguresCommandRefusals(t *testing.T) {
 		want string
 	}{
 		"no profile":      {nil, []string{"none"}, "no profile none"},
-		"kind llama":      {nil, []string{"alpha", "--build", "b1"}, "not kind script"},
-		"no pin":          {func(f *fakeAPI) { delete(f.profiles["alpha--script"], "engines") }, []string{"alpha--script"}, "give --build"},
-		"build not there": {nil, []string{"alpha--script", "--build", "b7"}, "b7 is not in the engine store"},
-		"another library": {func(f *fakeAPI) { f.libs["b2"] = "x = 1\n" }, []string{"alpha--script", "--build", "b2"}, "llama.star"},
-		"conflict":        {func(f *fakeAPI) { f.bumpBeforeImport = true }, []string{"alpha--script", "--build", "b2"}, "changed"},
+		"kind llama":      {func(f *fakeAPI) { f.profiles["old"] = map[string]any{"model": "example.gguf"} }, []string{"old", "--build", "b1"}, "not kind script"},
+		"no pin":          {func(f *fakeAPI) { delete(f.profiles["alpha"], "engines") }, []string{"alpha"}, "give --build"},
+		"build not there": {nil, []string{"alpha", "--build", "b7"}, "b7 is not in the engine store"},
+		"another library": {func(f *fakeAPI) { f.libs["b2"] = "x = 1\n" }, []string{"alpha", "--build", "b2"}, "llama.star"},
+		"conflict":        {func(f *fakeAPI) { f.bumpBeforeImport = true }, []string{"alpha", "--build", "b2"}, "changed"},
 	} {
 		f, url := figuresFleet(t)
 		if c.set != nil {

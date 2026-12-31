@@ -13,11 +13,11 @@ import (
 // folder) must not reach the argv.
 func TestServerArgsNeedNoModelsDir(t *testing.T) {
 	g, th := loadLib(t)
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	c := cases[0]
 	pl := placements()[0].Placement
-	for _, dir := range []string{"", "/somewhere/else", c.cfg.ModelsDir} {
-		cl := clDict(c.cfg).with("models_dir", dir)
+	for _, dir := range []string{"", "/somewhere/else", c.cl.ModelsDir} {
+		cl := clDict(c.cl).with("models_dir", dir)
 		v, err := starlark.Call(th, g["server_args"], starlark.Tuple{toStar(profDict(c.p)), toStar(plDict(pl)), toStar(cl)}, nil)
 		if err != nil {
 			t.Fatal(err)

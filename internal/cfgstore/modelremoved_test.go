@@ -3,6 +3,7 @@ package cfgstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -16,9 +17,8 @@ const af916f4ModelMigrations = 2
 
 func trashedRec(t *testing.T, s *Store, id, file string) {
 	t.Helper()
-	ctxv := 4096
 	rec := &TrashRecord{ID: id, File: file, SizeBytes: 42, DeletedAt: 1000, PurgeAt: 2000, State: TrashTrashed,
-		Profiles: map[string]*config.ProfileSpec{"beta": {Model: file}, "alpha": {Model: file, Ctx: &ctxv}}, Revision: 7, Actor: "alex", Comment: "old", UpdatedAt: 1000}
+		Profiles: map[string]*config.ProfileSpec{"beta": storedSpec(t, `{"model":"`+file+`"}`), "alpha": storedSpec(t, `{"model":"`+file+`","ctx":4096}`)}, Revision: 7, Actor: "alex", Comment: "old", UpdatedAt: 1000}
 	if err := s.TrashInsert(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -277,4 +277,23 @@ func TestRemoved_AuditedMark(t *testing.T) {
 	if g, _ := s.RemovedGet(ctx, "0123456789ab"); !g.Audited {
 		t.Fatalf("mark not read back: %+v", g)
 	}
+}
+
+// storedSpec is a profile as a stored document has it.
+func storedSpec(t *testing.T, text string) *config.ProfileSpec {
+	t.Helper()
+	p := &config.ProfileSpec{}
+	if err := json.Unmarshal([]byte(text), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func specText(t *testing.T, p *config.ProfileSpec) string {
+	t.Helper()
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

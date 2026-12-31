@@ -33,7 +33,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, cs: cs, refs: map[string][]string{}}
-	e.svc = New(context.Background(), Options{Store: cs, Parse: config.Options{FileExists: func(string) bool { return true }},
+	e.svc = New(context.Background(), Options{Store: cs, Parse: config.Options{},
 		Apply:       func(c *config.Config) { e.applied = append(e.applied, c) },
 		OnChange:    func(ev ChangeEvent) { e.events = append(e.events, ev) },
 		ProfileRefs: func(id string) []string { return e.refs[id] }})
@@ -230,7 +230,7 @@ func TestStartsFromTheStoredRevision(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.svc.CreateProfile(ctx, ui("a"), "a", cmdSpec(1024))
-	again := New(ctx, Options{Store: e.cs, Parse: config.Options{FileExists: func(string) bool { return true }}})
+	again := New(ctx, Options{Store: e.cs, Parse: config.Options{}})
 	if again.Revision() != 1 || again.Config().Profiles["a"] == nil || !again.Config().Configured || again.Config().Revision != 1 {
 		t.Fatalf("%d %+v", again.Revision(), again.Config())
 	}

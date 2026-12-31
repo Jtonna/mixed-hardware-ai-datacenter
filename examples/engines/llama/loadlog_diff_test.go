@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/measure"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
@@ -20,15 +18,14 @@ import (
 )
 
 // The library's load-log reducer (load_log_reduce, Part 3 of llama.star)
-// against llama.LoadLog: for every prefix of every log, the lines the
+// against the Go reader of the same log: for every prefix of every log, the lines the
 // scheduler's filter keeps with the library's LOG_MATCH, reduced by the
-// library, must give exactly what LoadLog's Snapshot gives after the whole
+// library, must give exactly what the Go reader gave after the whole
 // prefix (every line, unfiltered). The logs are the engine's recorded
 // fixtures, the reserve-round cases of its tests, and seeded generated
-// logs that mix every line form LoadLog reads with near misses.
+// logs that mix every line form it reads with near misses.
 
-// mtpRounds is the desktop MTP load of internal/engine/llama's
-// loadlog_test.go, with documentation addresses.
+// mtpRounds is a desktop MTP load, with documentation addresses.
 var mtpRounds = []string{
 	"2.03.650.100 I llama_context: constructing llama_context",
 	"2.03.650.101 I sched_reserve: reserving ...",
@@ -63,8 +60,7 @@ var mtpRounds = []string{
 	"2.03.650.130 I sched_reserve: reserve took 177.09 ms, sched copies = 4",
 }
 
-// roundCases are the other reserve-round and host-memory cases of the
-// engine's tests (loadlog_test.go, ckptlog_test.go).
+// roundCases are the other reserve-round and host-memory cases.
 var roundCases = map[string][]string{
 	"one context re-reserved twice": {
 		"llama_context: constructing llama_context",
@@ -126,10 +122,10 @@ var roundCases = map[string][]string{
 	},
 }
 
-// fixtureLogs are the engine's recorded load logs.
+// fixtureLogs are recorded load logs.
 func fixtureLogs(t *testing.T) map[string][]string {
 	t.Helper()
-	dir := filepath.Join("..", "..", "..", "internal", "engine", "llama", "testdata")
+	dir := filepath.Join("testdata", "loadlogs")
 	paths, err := filepath.Glob(filepath.Join(dir, "*.log"))
 	if err != nil || len(paths) < 4 {
 		t.Fatalf("fixture logs in %s: %v (%d)", dir, err, len(paths))
@@ -145,7 +141,7 @@ func fixtureLogs(t *testing.T) map[string][]string {
 	return out
 }
 
-// generatedLog is a seeded log of every line form LoadLog reads, near
+// generatedLog is a seeded log of every line form it reads, near
 // misses (no space before the kind, a bad number, "output buffer", tabs,
 // "size=" without spaces, two figures on one line) and noise.
 func generatedLog(r *rand.Rand, n int) []string {
@@ -214,26 +210,6 @@ func generatedLog(r *rand.Rand, n int) []string {
 	return out
 }
 
-// goSnapshot is LoadLog's Snapshot after lines, as the library's dict.
-func goSnapshot(lines []string) map[string]any {
-	l := llama.NewLoadLog()
-	for _, s := range lines {
-		l.Feed(s)
-	}
-	s := l.Snapshot()
-	return statsDict(s)
-}
-
-func statsDict(s engine.LoadStats) map[string]any {
-	devs := []any{}
-	for _, d := range s.Devices {
-		devs = append(devs, map[string]any{"name": d.Name, "host": d.Host, "model_mib": d.ModelMiB, "kv_mib": d.KVMiB, "compute_mib": d.ComputeMiB})
-	}
-	h := s.HostMem
-	return map[string]any{"devices": devs, "host_mem": map[string]any{"recurrent_mib": h.RecurrentMiB, "checkpoint_mib": h.CheckpointMiB,
-		"checkpoints_created": int64(h.CheckpointsCreated), "checkpoints_held": int64(h.CheckpointsHeld), "largest_checkpoint_mib": h.LargestCheckpointMiB}}
-}
-
 // libFilter is the scheduler's log filter with the library's LOG_MATCH.
 func libFilter(t *testing.T, g starlark.StringDict) []*regexp.Regexp {
 	t.Helper()
@@ -274,17 +250,19 @@ func TestLoadLogReduceMatchesGo(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	gos := openGo(t, "load-log")
 	var d diffs
 	prefixes := 0
 	for _, name := range names {
 		lines := logs[name]
 		for k := 0; k <= len(lines); k++ {
 			prefixes++
-			want := goSnapshot(lines[:k])
 			kept := filtered(pats, lines[:k])
 			got := callGo(t, g, th, "load_log_reduce", kept).(map[string]any)
 			where := fmt.Sprintf("%s[:%d]", name, k)
-			wd, gd := want["devices"].([]any), got["devices"].([]any)
+			// the devices, then the host memory
+			want := gos.saved(t, where)
+			wd, gd := want[:len(want)-1], got["devices"].([]any)
 			d.check(where, "device count", len(wd), len(gd))
 			for i := 0; i < min(len(wd), len(gd)); i++ {
 				w, g := wd[i].(map[string]any), gd[i].(map[string]any)
@@ -292,7 +270,7 @@ func TestLoadLogReduceMatchesGo(t *testing.T) {
 					d.check(fmt.Sprintf("%s device %d", where, i), f, w[f], g[f])
 				}
 			}
-			wh, gh := want["host_mem"].(map[string]any), got["host_mem"].(map[string]any)
+			wh, gh := want[len(want)-1].(map[string]any), got["host_mem"].(map[string]any)
 			for _, f := range []string{"recurrent_mib", "checkpoint_mib", "checkpoints_created", "checkpoints_held", "largest_checkpoint_mib"} {
 				d.check(where+" host_mem", f, wh[f], gh[f])
 			}

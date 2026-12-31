@@ -23,15 +23,6 @@ func TestWording_NamedNodeAbsent(t *testing.T) {
 	}
 }
 
-func TestWording_SharedBudgetSourceIsTheAgent(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
-	h.step(evTick{})
-	n, _ := h.c.node("a")
-	if _, how := h.c.sharedBudget("a", n); how != "shared memory, headroom kept, from agent figures" {
-		t.Errorf("%q", how)
-	}
-}
-
 func TestWording_ExcludedNodeInPoolLog(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
 	h.cfg.ExcludeNodes = []string{"a"}

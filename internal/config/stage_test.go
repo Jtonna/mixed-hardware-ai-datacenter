@@ -47,7 +47,7 @@ func TestProfileStageValidation(t *testing.T) {
 		{l("p", "    aliases: [\"p@old\"]\n"), "@"},
 	}
 	for _, c := range cases {
-		err := parseErr(prof(c.yaml), nil)
+		err := parseErr(prof(c.yaml))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v, want an error naming %s", c.yaml, err, c.want)
 		}
@@ -57,7 +57,7 @@ func TestProfileStageValidation(t *testing.T) {
 }
 
 // EffectiveStage: an explicit stage decides; absent, the rule (generated,
-// by the field or else the id, then force_nodes) decides.
+// by the field or else the id) decides.
 func TestEffectiveStage_Rule(t *testing.T) {
 	yes, no := true, false
 	cases := []struct {
@@ -71,9 +71,8 @@ func TestEffectiveStage_Rule(t *testing.T) {
 		{core.Profile{Name: "m-x"}, StageTest, false},
 		{core.Profile{Name: "bench-x", Generated: &no}, StageProduction, false},
 		{core.Profile{Name: "plain", Generated: &yes}, StageTest, false},
-		{core.Profile{Name: "plain", ForceNodes: []string{"a"}}, StageTest, false},
 		{core.Profile{Name: "plain", Stage: StageTest}, StageTest, true},
-		{core.Profile{Name: "bench-x", Generated: &yes, ForceNodes: []string{"a"}, Stage: StageProduction}, StageProduction, true},
+		{core.Profile{Name: "bench-x", Generated: &yes, Stage: StageProduction}, StageProduction, true},
 	}
 	for _, c := range cases {
 		got, set := EffectiveStage(&c.p)
@@ -106,10 +105,9 @@ func TestEffectiveStage_StandardSetIsNeverTest(t *testing.T) {
 	if strings.HasPrefix(ShownName(p), "TEST") {
 		t.Fatal(ShownName(p))
 	}
-	// even if a tool later marks it generated, forces it, or names it like a sweep
+	// even if a tool later marks it generated or names it like a sweep
 	for _, mod := range []func(*core.Profile){
 		func(q *core.Profile) { q.Generated = &yes },
-		func(q *core.Profile) { q.ForceNodes = []string{"a", "b"} },
 		func(q *core.Profile) { q.Name = "bench-gemma-auto-32k" },
 	} {
 		q := *p

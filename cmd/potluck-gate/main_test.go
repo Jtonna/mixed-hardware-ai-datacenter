@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"io"
 	"io/fs"
 	"net/http"
@@ -75,21 +77,21 @@ func built(t *testing.T) (sched, agents string) {
 	return filepath.Join(buildDir, "llm-scheduler"+exe), filepath.Join(buildDir, "potluck-fake-agents"+exe)
 }
 
-// olderBuilt is an llm-scheduler that still stores built-in profiles, as an
-// older version did: this tree's, with the end-to-end tests' build tag. The
-// tests import with it; every scheduler under test is built's.
-func olderBuilt(t *testing.T) string {
+// storeOlder puts a profile an older version stored into the newest revision
+// of the database in data, as raw JSON: this version writes none.
+func storeOlder(t *testing.T, data, id, raw string) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "llm-scheduler-older")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
+	st, err := bench.OpenStore(data)
+	if err != nil {
+		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "build", "-tags", "potluck_e2e", "-o", bin, "./cmd/llm-scheduler")
-	cmd.Dir = filepath.Join("..", "..")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building the older scheduler: %v\n%s", err, out)
+	defer st.Close()
+	if err := st.Write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE config_revisions SET doc = json_set(doc, '$.profiles.' || ?, json(?)) WHERE revision = (SELECT MAX(revision) FROM config_revisions)`, id, raw)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
-	return bin
 }
 
 // fakeBin is a copy of this test binary named name (old, new, ...), to run
@@ -115,7 +117,7 @@ func fakeBin(t *testing.T, name string) string {
 }
 
 // fakeScheduler is the fake: GET /health, the configuration of profiles
-// (GET, POST, PUT, DELETE), the three listings, the needs and /api/status.
+// (GET, POST, PUT, DELETE), the three listings and /api/status.
 func fakeScheduler(mode string, args []string) int {
 	fs := flag.NewFlagSet("fake", flag.ContinueOnError)
 	listen := fs.String("listen", "", "")
@@ -215,7 +217,6 @@ func fakeScheduler(mode string, args []string) int {
 	m.HandleFunc("GET /api/models", func(w http.ResponseWriter, r *http.Request) {
 		ans(w, map[string]any{"models": []any{map[string]any{"key": "alpha.gguf", "profiles": entries()}}})
 	})
-	m.HandleFunc("GET /api/needs", func(w http.ResponseWriter, r *http.Request) { ans(w, map[string]any{"needs": []any{}}) })
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		if os.Getenv("GATE_FAKE_BAD_MODELS") != "" {
 			http.Error(w, "broken", http.StatusInternalServerError)

@@ -135,7 +135,7 @@ func TestWayBack_MarksAreFieldsV83Reads(t *testing.T) {
 	if _, err := e.svc.SetStage(ctx, ui("x"), "m", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := e.svc.CreateMissing(ctx, ui("x"), []NewProfile{{ID: "m:32k", Spec: &config.ProfileSpec{Kind: "command", Cmd: "engine --port ${PORT}", NeedsMiB: 100, Stage: "production", Description: "standard set"}}}); err != nil {
+	if _, err := e.svc.CreateProfile(ctx, ui("x"), "m:32k", &config.ProfileSpec{Kind: "command", Cmd: "engine --port ${PORT}", NeedsMiB: 100, Stage: "production", Description: "standard set"}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := e.cs.Get(ctx, e.svc.Revision())

@@ -2,16 +2,13 @@ package scheduler
 
 import (
 	"log/slog"
-	"os"
 	"slices"
 	"sort"
 	"sync/atomic"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
@@ -21,7 +18,6 @@ import (
 
 // Fixed policy values from the design that are not configurable.
 const (
-	overrideTTL      = 10 * time.Minute // pre-flight override lifetime (7.1)
 	quarantineBase   = 30 * time.Second // 8.4
 	quarantineMax    = 10 * time.Minute
 	backoffBase      = 60 * time.Second // 8.4
@@ -73,19 +69,16 @@ func (s instState) running() RunningState {
 type phase int
 
 const (
-	phPreflight phase = iota + 1 // probes running; no child
-	phLaunching                  // Launcher.Start called; result pending
+	phLaunching phase = iota + 1 // Launcher.Start called; result pending
 	phLoading                    // child running, waiting for health
 	phRunning                    // child healthy (ready or later)
 	// phWorkers (agents membership): the worker launches are being started on
-	// the agents; no child yet. It takes the place of the pre-flight.
+	// the agents; no child yet.
 	phWorkers
 )
 
 func (p phase) String() string {
 	switch p {
-	case phPreflight:
-		return "preflight"
 	case phLaunching:
 		return "launching"
 	case phLoading:
@@ -100,33 +93,18 @@ func (p phase) String() string {
 
 // inst is one instance (design 8.1). At most one per profile.
 type inst struct {
-	// The context per slot its server runs with (/props, read once after the
-	// load: realctx.go servedCtx); 0 until read or when it could not be read
-	// (ctxErr then says why).
-	servedCtx int
-	ctxErr    string
 	// tight are the nodes of a tight fit (tight.go): the load fits them
 	// without its margin only. Empty for any other load.
 	tight []PlanMemoryNode
 	iid   uint64
 	// key is the instance key (trace.go): unique across restarts, set at
 	// creation, carried by its launches, events and requests.
-	key  string
-	prof *core.Profile
-	// baseProf is the profile the load was asked for when prof is its copy
-	// hosted on a node (hostauto.go); nil otherwise. hostAuto is the host
-	// choice in words (which node hosts and why, or why the scheduler's
-	// machine does); "" when the profile's host is not chosen at load time.
-	baseProf  *core.Profile
-	hostAuto  string
+	key       string
+	prof      *core.Profile
 	state     instState
 	phase     phase
 	placement core.Placement
 	created   time.Time
-	// deviceOrder is the device order the load was started with
-	// (deviceorder.go): DeviceOrderHostLast or "".
-	deviceOrder string
-
 	// The queue entry this instance was started for, kept so a returned
 	// instance (7.5) restores its place and accumulated clock.
 	entryCreated time.Time
@@ -152,37 +130,16 @@ type inst struct {
 	// it admits nothing meanwhile, as a draining victim.
 	drain bool
 
-	// Load progress (loadprogress.go).
-	loadStart   time.Time // the child started; the upload begins about now
-	remoteBytes int64     // bytes the remote workers must receive; 0 for a local-only load
-	peers       []string  // the workers' rpc addresses
-	linkMBs     float64   // slowest remote tier link, MB/s; 0 when unknown
-	sentBytes   int64     // largest acknowledged count seen
-	measured    bool      // the last count read was good
-	lastGrowth  time.Time // first measured reading, then each time the acknowledged total rose
-	samples     []byteSample
-	nextSample  time.Time
-	sampling    bool // a count is being read
-	noSample    bool // this platform or child cannot count
 	nextLoadLog time.Time
 
 	// The load attempt (loadreport.go): from child start to ready, failure or cancel.
 	sessionID   string
 	sessionAt   time.Time
 	sessionDone bool
-	workerEst   []int64              // per worker (in peers order): share of the file by the tensor split
-	peerSent    map[string]int64     // per worker: largest acknowledged count seen
-	peerKnown   bool                 // the last count carried per-worker figures
-	peerGrowth  map[string]time.Time // per worker: when its count was first seen or last rose
-
 	// Agent worker launches (agents.go); zero in fleet membership.
-	workers    bool                                // worker launches were requested; they are stopped when the instance goes
-	forceNodes []core.NodeID                       // nodes whose launch is stopped with force (force unload)
-	launchIDs  map[core.NodeID]string              // the launch on each worker node
-	agentLoad  map[string]*agentproto.LoadProgress // per worker rpc address: the agent's own load figures
-	// hostTarget is the host launch's memory figures (placement.Host set):
-	// expect_mib and min_mem_available_mib, as for a worker (hostnode.go).
-	hostTarget WorkerTarget
+	workers    bool                   // worker launches were requested; they are stopped when the instance goes
+	forceNodes []core.NodeID          // nodes whose launch is stopped with force (force unload)
+	launchIDs  map[core.NodeID]string // the launch on each worker node
 	// leaseNodes are the placement's machines with their roles, built at the
 	// first admission and shared read-only by every lease (leaseNodesOf).
 	leaseNodes []LeaseNode
@@ -199,9 +156,6 @@ type inst struct {
 	// baseFree is each node's free figure when the instance was created
 	// (reserve.go): what the node gives up for it is measured against it.
 	baseFree map[core.NodeID]int
-	// baseAvail is each shared-memory node's MemAvailable when the
-	// instance was created (projresidual.go), when the agent reports it.
-	baseAvail map[core.NodeID]int
 	// baseUnsettled: the nodes an instance that ran left within one
 	// free_average_window before this one was created; their base may still
 	// show it, so no overhead reading is taken there (unsettledBase).
@@ -221,33 +175,10 @@ type inst struct {
 	// not known. Reported in the instanceUnloaded event beside the cycle's
 	// peaks (peakcycle.go); never read for a decision.
 	planned []reservedShare
-	// hostMeasured: the host overhead of this cycle was read (or found out
-	// of range); hostHigh is the most the host took on its node in the
-	// cycle (hostoverhead.go).
-	hostMeasured bool
-	hostHigh     int
-	// anonBase is the host process's anonymous memory at its first reading
-	// after ready, anonNow the latest (anonAt), for a model hosted on the
-	// scheduler's machine: what it took since counts against its maximum
-	// (hostbudget.go takenOf).
-	anonBase, anonNow int
-	anonBaseSet       bool
-	anonAt            time.Time
-	// ckptChecked: bit 1 the recurrent state, bit 2 the first checkpoint,
-	// compared with the formula (hostmem.go checkHostMemorySizes).
-	ckptChecked int
-	// devMeasured: the per-device overheads of this cycle were read
-	// (deviceoverhead.go).
-	devMeasured bool
-	// proj is the projected per-node figures the load was planned with
-	// (projresidual.go); nil when it was not. Such a load gives a runtime
-	// residual reading, not a per-device overhead reading.
-	proj []projShare
-	// projRow is the projection proj comes from and projOrder its line
-	// order on the placement (projInput.order): the self-check compares
-	// the load log with them once the load is ready (selfcheck.go).
-	projRow   *projRow
-	projOrder []int
+	// anonNow is the anonymous memory of its role's process on the
+	// scheduler's machine at the latest reading, anonAt (hostbudget.go).
+	anonNow int
+	anonAt  time.Time
 
 	// script is what a kind: script instance runs (script.go); nil for any
 	// other kind.
@@ -286,10 +217,8 @@ type waiter struct {
 	arrived   time.Time
 	reply     chan answer // nil for synthetic waiters
 	answered  bool
-	benchRun  string        // X-Bench-Run id of the benchmark run that sent it; only tags history records
-	pin       []string      // pin.go: load on these nodes only, for this load
-	scoped    *core.Profile // scoped.go: a scoped load; made current under its name on arrival
-	reqID     int64         // trace.go: the request log's id of the request; 0 for none
+	benchRun  string // X-Bench-Run id of the benchmark run that sent it; only tags history records
+	reqID     int64  // trace.go: the request log's id of the request; 0 for none
 	// scriptJudged: a script profile's queue pass has judged this waiter
 	// against a script result once; it is no longer an arrival
 	// (refusePausedArrivals).
@@ -312,9 +241,6 @@ type grant struct {
 	Session     string
 	ModelFile   string // inst.modelFile
 	Nodes       []LeaseNode
-	// Ctx is the context per slot the instance runs with: its server's own
-	// figure once read (/props), else the planned one (realctx.go).
-	Ctx int
 	// Family is the API family of a script instance (script.go); "" for
 	// other kinds.
 	Family string
@@ -391,9 +317,6 @@ type nodeState struct {
 	fetchHad bool       // whether the view had the node then
 	failLog  bool       // the fetch failure of this outage is already logged
 
-	ovFree  int
-	ovUntil time.Time // pre-flight override; zero when none
-
 	// heldChanged is when what is placed on the node last changed (placed or
 	// released): the average free figure is not used for a window after it
 	// (reserve.go, avgStale).
@@ -408,8 +331,8 @@ type nodeState struct {
 	// end (neverfits.go, justReleased).
 	expectStop bool
 
-	emptyPF, emptyClaim int
-	hasPF, hasClaim     bool
+	emptyClaim int // free when a claim last failed
+	hasClaim   bool
 
 	quarUntil time.Time
 	quarLevel int
@@ -424,27 +347,14 @@ type nodeState struct {
 	// then (agents.go, lifecycle.go, projpass.go).
 	agentHold time.Time
 
-	// projecting is the job of the projection pass that runs on the node
-	// (projpass.go); 0 when none. Such a node is not free.
+	// projecting is the helper job that runs on the node (helperpass.go); 0 when none. Such a node is not free.
 	projecting uint64
-	// probing is the job of the projection pass whose probe (agent
-	// contract 6.16) runs on the node, 0 when none; probeHold: a probe that
-	// was not confirmed ended may still run until then. Neither makes the
-	// node busy: a probe runs beside its load (projpass.go).
-	probing   uint64
-	probeHold time.Time
-	// probeCool: a probe on the node failed (refused, its port not
-	// reachable from here, or it ended before the tool ran); no probe is
-	// sent there until then, and a pass waits for a free node of its kind
-	// as without probes. probeCoolWhy says why.
-	probeCool    time.Time
-	probeCoolWhy string
 	// helperCool: a probe's helper failed on the node; no helper goes there
 	// until then (probehelpers.go). helperCoolWhy says why.
 	helperCool    time.Time
 	helperCoolWhy string
-	// passEnded is when the last projection pass on the node ended
-	// (projpass.go): a busy refusal soon after is its launch still stopping.
+	// passEnded is when the last helper job on the node ended
+	// (helperpass.go): a busy refusal soon after is its launch still stopping.
 	passEnded time.Time
 
 	// lastFile is the model file of the last load that became ready on the
@@ -474,21 +384,10 @@ type schedCore struct {
 	avgAlways bool
 	// wantFig: the nodes last given to a FigureWatch view (neverfits.go).
 	wantFig map[core.NodeID]time.Time
-	// stageWait: when fewerStages first found a hosted layout waiting for
-	// its projection, by projection key (stages.go: the wait is bounded)
-	stageWait map[string]time.Time
-	// localSysMiB is this machine's system memory (0 when unknown) and
-	// envFileLoad the LLAMA_RPC_FILE_LOAD the host child inherits; both are
-	// read once, for the reload-from-cache figure and the load mode.
-	localSysMiB int
-	envFileLoad string
-
-	cfg   *config.Config
-	clock Clock
-	view  fleet.View
-	needs NeedProvider
-	build engine.BuildOptions
-	log   *slog.Logger
+	cfg     *config.Config
+	clock   Clock
+	view    fleet.View
+	log     *slog.Logger
 	// agents: membership is agents (a WorkerLauncher is set): worker launches
 	// replace the pre-flight, node loss acts at once, recovery requests are off.
 	agents   bool
@@ -503,51 +402,31 @@ type schedCore struct {
 	backoffs     map[string]*backoff
 	waiters      map[uint64]*waiter
 	leases       map[uint64]*lease
-	runAvg       map[string]time.Duration        // drain.go: average run length per profile
-	pins         map[*core.Profile][]string      // pin.go: one-off copies of a profile and their nodes
-	scoped       map[string]*core.Profile        // scoped.go: run-scoped profiles by scoped name
-	needs_       map[string]NeedInfo             // provider results, before the estimate margin and learned figures
-	learned      map[string]map[int]*learnedNeed // by shape and device count (needcount.go)
-	needOps      []needOp                        // learned-need store writes, taken by the runner after each step (needs.go)
-	persist      bool                            // a need store is attached: learned needs are queued for it
-	restoredLast lastFileRows                    // each node's last ready model file as stored before this start (lastfile.go)
-	buildRelease string                          // this build's release, stored with each measurement
-	steps        uint64                          // events handled (checkGated)
-	llamaBuild   string                          // the llama.cpp commit loads run on; "" when not known (needcount.go)
-	releaseBuild func(string) string             // the llama build a release's release.json names; "" when not known (nil: none)
-	servedBuild  string                          // the llama build the served release names, read at restore ("" : not known; nothing restored is trusted)
-	gated        gateMark                        // the latest gate call (checkGated)
-	warnedLow    map[string]bool                 // profiles whose too-low needs_mib was already warned about
-
-	localMem localMemReading // the scheduler machine's MemAvailable (hostbudget.go)
+	runAvg       map[string]time.Duration // drain.go: average run length per profile
+	needOps      []needOp                 // store writes, taken by the runner after each step (needs.go)
+	persist      bool                     // a need store is attached: learned needs are queued for it
+	restoredLast lastFileRows             // each node's last ready model file as stored before this start (lastfile.go)
+	steps        uint64                   // events handled (checkGated)
+	gated        gateMark                 // the latest gate call (checkGated)
+	localMem     localMemReading          // the scheduler machine's MemAvailable (hostbudget.go)
 
 	raw           map[core.NodeID]core.Node // view this step
-	kinds         map[core.NodeID]string    // the last device kind each node's view reported (projection.go kindOf)
+	kinds         map[core.NodeID]string    // the last device kind each node's view reported
 	fresh         bool
 	age           time.Duration
 	seenReconnect time.Time
-	excludedSeen  map[core.NodeID]bool // excluded nodes already logged
-	steady        map[core.NodeID]int  // stable.go: each node's live budget held still
-	// inputErrs: model paths whose input-layer read failed once already
-	// (hostinput.go: the error is logged once per path).
-	inputErrs map[string]bool
-	// outputErrs: the same for the output layer (deviceorder.go).
-	outputErrs map[string]bool
-	// noPreferStored drops, among equal consoles, the preference for those
-	// with stored figures of the shape (stable.go); only tests set it, to
-	// compare with the order before.
-	noPreferStored bool
-	unplaced       map[core.NodeID]string        // why a listed node takes no new load (NodeGate), read with the view
-	unplacedMsg    map[core.NodeID]string        // the message of that reason (NodeGateDetail), when it has one
-	forcedGone     map[string]time.Time          // force_nodes name -> when it was first seen absent or offline in a live view
-	scriptGone     map[core.NodeID]time.Time     // remote node or known machine -> when it was first seen absent or offline in a live view (scriptnotnow.go)
-	absent         []KnownAbsentNode             // KnownAbsentView, read with the view this step, before its nodes
-	scriptLeft     map[core.NodeID]leftNode      // remote nodes that left the view (removed, left) and when (scriptnotnow.go)
-	prevRemote     map[core.NodeID]string        // the remote nodes and known machines of the last live view, by name (trackScriptLeft)
-	health         map[core.NodeID]*workerHealth // worker health (workerhealth.go)
-	probeGen       uint64
-	recov          map[core.NodeID]*recoveryNode // recovery requests (recovery.go)
-	nonceFn        func() string                 // nonce source; nil: crypto/rand (tests set it)
+	excludedSeen  map[core.NodeID]bool          // excluded nodes already logged
+	steady        map[core.NodeID]int           // stable.go: each node's live budget held still
+	unplaced      map[core.NodeID]string        // why a listed node takes no new load (NodeGate), read with the view
+	unplacedMsg   map[core.NodeID]string        // the message of that reason (NodeGateDetail), when it has one
+	scriptGone    map[core.NodeID]time.Time     // remote node or known machine -> when it was first seen absent or offline in a live view (scriptnotnow.go)
+	absent        []KnownAbsentNode             // KnownAbsentView, read with the view this step, before its nodes
+	scriptLeft    map[core.NodeID]leftNode      // remote nodes that left the view (removed, left) and when (scriptnotnow.go)
+	prevRemote    map[core.NodeID]string        // the remote nodes and known machines of the last live view, by name (trackScriptLeft)
+	health        map[core.NodeID]*workerHealth // worker health (workerhealth.go)
+	probeGen      uint64
+	recov         map[core.NodeID]*recoveryNode // recovery requests (recovery.go)
+	nonceFn       func() string                 // nonce source; nil: crypto/rand (tests set it)
 
 	shutdown   bool
 	shutdownDL time.Time
@@ -563,15 +442,10 @@ type schedCore struct {
 	feedSeq uint64
 
 	// History (history.go).
-	hist    []history.Event
-	memNext map[core.NodeID]time.Time // next periodic nodeMemory sample per node that backs an instance
-	// ckptSeen is, per model file version and context per slot, the
-	// largest context checkpoint the server logged this run, for a model
-	// without an exact checkpoint rule (hostmem.go); memory only, gone at a
-	// restart.
-	ckptSeen    map[ckptKey]ckptLogged
-	lastRefusal map[string]RefusalStatus // newest recorded refusal per profile (status only; not deduplicated)
-	refused     map[string]*refusal      // last recorded refusal per profile and reason
+	hist        []history.Event
+	memNext     map[core.NodeID]time.Time // next periodic nodeMemory sample per node that backs an instance
+	lastRefusal map[string]RefusalStatus  // newest recorded refusal per profile (status only; not deduplicated)
+	refused     map[string]*refusal       // last recorded refusal per profile and reason
 	viewSeen    bool
 	viewFresh   bool
 	viewConn    bool
@@ -583,17 +457,9 @@ type schedCore struct {
 	// figures (fitAndLaunch); its reservation does not count against it.
 	fitting *inst
 
-	// preferMargin: the per-node margin counts as part of what a placement
-	// must hold, for the try that prefers placements meeting it (tight.go).
-	preferMargin bool
-
-	// proj is the node memory projections (projection.go).
-	proj projState
 	// helpers is what the core keeps about probes with helpers
 	// (probehelpers.go).
 	helpers helperState
-	// pre is the projection pre-warm queue (prewarm.go).
-	pre prewarmState
 	// scriptPeaks is the most a script instance's node gave up for it after
 	// ready, by profile, node kind and build (script.go); this run only.
 	scriptPeaks map[string]int
@@ -613,26 +479,18 @@ type schedCore struct {
 	local *LocalLaunch
 }
 
-func newCore(cfg *config.Config, clock Clock, view fleet.View, needs NeedProvider, build engine.BuildOptions, log *slog.Logger) *schedCore {
+func newCore(cfg *config.Config, clock Clock, view fleet.View, log *slog.Logger) *schedCore {
 	if log == nil {
 		log = slog.Default()
 	}
-	if tr, ok := needs.(trainedCtxReader); ok {
-		cfg = realCtx(cfg, tr) // realctx.go: planned at the trained context
-	}
 	c := &schedCore{
-		cfg: cfg, clock: clock, view: view, needs: needs, build: build, log: log,
+		cfg: cfg, clock: clock, view: view, log: log,
 		insts: map[string]*inst{}, entries: map[string]*entry{}, nodes: map[core.NodeID]*nodeState{},
-		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{}, pins: map[*core.Profile][]string{}, scoped: map[string]*core.Profile{},
-		needs_: map[string]NeedInfo{}, learned: map[string]map[int]*learnedNeed{}, warnedLow: map[string]bool{}, raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
-		forcedGone: map[string]time.Time{}, scriptGone: map[core.NodeID]time.Time{}, health: map[core.NodeID]*workerHealth{},
+		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{},
+		raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
+		scriptGone: map[core.NodeID]time.Time{}, health: map[core.NodeID]*workerHealth{},
 		recov: map[core.NodeID]*recoveryNode{}, scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
-		localSysMiB: localSystemMiB(), envFileLoad: os.Getenv(EnvRPCFileLoad), keys: newKeySet(),
-	}
-	if testProjectionOracle != nil {
-		c.proj.oracle = func(p *core.Profile, pl core.Placement, in projInput) *projRow {
-			return testProjectionOracle(c, p, pl, in)
-		}
+		keys: newKeySet(),
 	}
 	return c
 }
@@ -723,40 +581,26 @@ func (c *schedCore) node(id core.NodeID) (core.Node, bool) {
 	return n, ok
 }
 
-// freeMiB is the free figure used for the live budget: the pre-flight
-// override while it lasts, else the effective view figure.
-func (c *schedCore) freeMiB(id core.NodeID, n core.Node) int {
-	if ns := c.nodes[id]; ns != nil && !ns.ovUntil.IsZero() && c.now.Before(ns.ovUntil) {
-		return ns.ovFree
-	}
-	return n.FreeMiB
-}
-
-// liveBudget is the memory the scheduler may use on a free node. On a
-// shared-memory node it is the smaller of the fleet-based and the pre-flight
-// figure (sharedBudget), because the worker's Vulkan device reports about
-// 2.5 GB more free than the machine can give.
+// liveBudget is the memory the scheduler may use on a free node, the
+// headroom kept. With placement_uses_reserved it is the reserved figure
+// (reserve.go): the lower of the latest and the average free figure, less
+// what is reserved there but not measured yet.
 func (c *schedCore) liveBudget(id core.NodeID, n core.Node) int {
-	old := c.freeMiB(id, n) - n.HeadroomMiB
-	if n.SharedMemory {
-		old, _ = c.sharedBudget(id, n)
+	free := n.FreeMiB
+	if c.cfg.Defaults.PlacementUsesReserved {
+		if n.FreeAvgKnown && !c.avgStale(id) {
+			free = min(free, n.FreeAvgMiB)
+		}
+		free -= c.unmeasuredReserve(id)
 	}
-	if !c.cfg.Defaults.PlacementUsesReserved {
-		return old
-	}
-	// reserve.go: the reserved figure (the lower of latest and average, less
-	// what is reserved there but not measured yet), never above the old one.
-	return min(old, c.reservedBudget(id, n))
+	return free - n.HeadroomMiB
 }
 
 // emptyMiB is the best known figure for the node with nothing of ours on
-// it: min(total, last pre-flight free, free when a claim last failed).
+// it: min(total, free when a claim last failed).
 func (c *schedCore) emptyMiB(id core.NodeID, n core.Node) int {
 	e := n.TotalMiB
 	if ns := c.nodes[id]; ns != nil {
-		if ns.hasPF && ns.emptyPF < e {
-			e = ns.emptyPF
-		}
 		if ns.hasClaim && ns.emptyClaim < e {
 			e = ns.emptyClaim
 		}
@@ -770,19 +614,19 @@ func (c *schedCore) planBudget(id core.NodeID, n core.Node) int {
 
 // excluded: exclude_nodes keeps the node out of the pool (design 6). An
 // excluded node is not reachable, so it is never eligible, never counted in
-// capacity checks or plans, and never pre-flighted.
+// capacity checks or plans.
 func (c *schedCore) excluded(n core.Node) bool { return c.cfg.Excluded(n.ID, n.Hostname) }
 
 // noAuto: no_auto_nodes keeps automatic placement off the node (CR-9 review).
-// It stays eligible; only a profile that names it in force_nodes uses it.
+// It stays eligible; only a script that names it uses it.
 func (c *schedCore) noAuto(n core.Node) bool { return c.cfg.NoAuto(n.ID, n.Hostname) }
 
-// autoOff: profile p is placed automatically (no force_nodes) and n is in
-// no_auto_nodes, so p may neither be placed on n nor evict what runs there.
+// autoOff: profile p is placed automatically and n is in no_auto_nodes, so
+// p may neither be placed on n nor evict what runs there.
 // A command profile is never automatic: it runs on the local node alone by
 // definition, so no_auto_nodes does not apply to it (exclude_nodes does).
 func (c *schedCore) autoOff(p *core.Profile, n core.Node) bool {
-	return len(p.ForceNodes) == 0 && !localOnly(p) && c.noAuto(n)
+	return !localOnly(p) && c.noAuto(n)
 }
 
 // reachable: the local node, or online in a fresh view with an address.
@@ -837,68 +681,48 @@ func (c *schedCore) noNewLoad(id core.NodeID) bool {
 // localOnly restricts kind: command profiles to the local node.
 func localOnly(p *core.Profile) bool { return p.Kind == core.KindCommand }
 
-// freeCandidates are the free nodes at live budgets, for Place.
-func (c *schedCore) freeCandidates(p *core.Profile) []placer.Candidate {
+// candidate is node id as the placer sees it at budget. steady: the budget
+// is a live one, ordered by the figure held still (stable.go).
+func (c *schedCore) candidate(id core.NodeID, n core.Node, budget int, steady bool) placer.Candidate {
+	cd := placer.FromNode(n, budget)
+	cd.Name = n.Hostname
+	if steady {
+		cd.SteadyMiB = c.steadyOf(id, budget)
+	}
+	return cd
+}
+
+// freeCandidates are the free nodes at live budgets, for Place. named: as
+// for evictables.
+func (c *schedCore) freeCandidates(p *core.Profile, named bool) []placer.Candidate {
 	var out []placer.Candidate
 	for _, id := range c.sortedNodeIDs() {
 		n, ok := c.node(id)
-		if !ok || !c.isFree(id) || (localOnly(p) && !n.Local) || c.autoOff(p, n) {
+		if !ok || !c.isFree(id) || (localOnly(p) && !n.Local) || (!named && c.autoOff(p, n)) {
 			continue
 		}
-		out = append(out, c.candidate(p, id, n, c.liveBudget(id, n), true))
+		out = append(out, c.candidate(id, n, c.liveBudget(id, n), true))
 	}
 	return out
 }
 
-// request builds the placer request for a profile. The need comes from
-// the provider (cached on success); an error is a load failure.
-func (c *schedCore) request(p *core.Profile) (placer.Request, NeedInfo, error) {
-	info, err := c.need(p)
-	if err != nil {
-		return placer.Request{}, NeedInfo{}, err
-	}
+// request is the placer request of a command profile: one node (its local
+// one) that holds needs_mib, and the margin when it counts.
+func (c *schedCore) request(p *core.Profile) placer.Request {
 	d := c.cfg.Defaults
-	req := placer.Request{
-		Need: info.Need, AllowTiers: p.AllowTiers, TensorSplit: p.TensorSplit,
-		MaxPool: max(d.MaxPool, 1), MinShareMiB: d.MinShareMiB, DeviceOverheadMiB: d.DeviceOverheadMiB,
-		EqualMiB: d.PlacementToleranceMiB, MaxNodes: p.MaxNodes, // maxnodes.go
+	req := placer.Request{NeedMiB: p.NeedsMiB, MaxPool: 1, MinShareMiB: d.MinShareMiB, EqualMiB: d.PlacementToleranceMiB}
+	if c.marginCounts() {
+		req.MarginMiB = d.MarginMeasuredMiB
 	}
-	// The placer sizes the placement on the need (the projected total, or
-	// the model file before a projection); each node's fit is then decided
-	// on the placement's own projection (reserve.go reserveGate).
-	c.applyReserve(&req, p, info) // reserve.go
-	if localOnly(p) {
-		req.MaxPool = 1
-		req.AllowTiers = nil
-	}
-	for _, name := range p.ForceNodes {
-		id, err := c.view.Resolve(name)
-		if err != nil {
-			id = "" // unresolved or ambiguous: the node is unavailable
-		}
-		req.Force = append(req.Force, placer.ForcedNode{Name: name, ID: id})
-	}
-	return req, info, nil
+	return req
 }
 
-// need is the profile's memory need as every fit decision sees it: the
-// provider's figure (cached), with the estimate margin on an estimate, and the
-// measurement learned this run or restored at start where there is one
-// (effectiveNeed).
-func (c *schedCore) need(p *core.Profile) (NeedInfo, error) {
+// need is the profile's memory need: a command's needs_mib, a script's plan.
+func (c *schedCore) need(p *core.Profile) NeedInfo {
 	if isScript(p) {
-		return c.scriptNeedInfo(p), nil // script.go: the plan's figure, never a model file
+		return c.scriptNeedInfo(p)
 	}
-	base, ok := c.needs_[p.Name]
-	if !ok {
-		var err error
-		if base, err = c.needs.Need(p); err != nil {
-			return NeedInfo{}, err
-		}
-		c.checkModelBytes(p, base)
-		c.needs_[p.Name] = base // after the check: a panic in it leaves nothing half done (readGuard)
-	}
-	return c.effectiveNeed(p, base), nil
+	return NeedInfo{MiB: p.NeedsMiB, Source: NeedConfigured}
 }
 
 func (c *schedCore) backoffActive(p string) (*backoff, bool) {

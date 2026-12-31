@@ -6,7 +6,7 @@ import "time"
 // Audit). They only script the status; the configuration, the audit log and the
 // benchmark references come from the config mock and can be changed over REST
 // (a conflict is made by a second client writing between a page's load and
-// save; a long extra_args list by a PUT of a profile).
+// save; a long options list by a PUT of a profile).
 
 func init() {
 	registerScenario(scenario{Name: "cfg-nodes", Description: "Configure screens: console-2 excluded, console-3 offline, the host machine matches no tier, one PS5 eligible.", Status: scCfgNodes})

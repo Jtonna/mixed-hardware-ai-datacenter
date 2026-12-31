@@ -32,8 +32,7 @@ func newStatus(now time.Time) *statusBuilder {
 	b := &statusBuilder{now: now, nodes: map[string]*scheduler.NodeStatus{}, used: map[string]int{}, last: map[string]map[string]any{}, port: 5801}
 	b.st = scheduler.Status{Time: now, Instances: []scheduler.InstanceStatus{}, Queue: []scheduler.EntryStatus{},
 		Quarantines: []scheduler.QuarantineStatus{}, Backoffs: []scheduler.BackoffStatus{}, RecentLoads: []scheduler.LoadOutcome{},
-		LearnedNeeds: map[string]scheduler.LearnedNeed{},
-		View:         scheduler.ViewStatus{Age: 2100 * time.Millisecond, Connected: true}}
+		View: scheduler.ViewStatus{Age: 2100 * time.Millisecond, Connected: true}}
 	for _, n := range allNodes {
 		ns := &scheduler.NodeStatus{ID: core.NodeID(n.ID), Hostname: n.Host, Local: n.Local, Online: true, Addr: n.Addr(),
 			Priority: n.Priority, Eligible: true, TotalMiB: n.TotalMiB, EmptyMiB: n.TotalMiB, PlanBudgetMiB: n.Budget()}
@@ -87,40 +86,16 @@ func fractions(p profileDef, n int) []float64 {
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
 
 func (b *statusBuilder) cmdLine(p profileDef, hosts []string, port int) string {
-	var rpc, dev []string
-	local := false
-	for i, h := range hosts {
-		n, _ := nodeByHost(h)
-		if n.Local {
-			local = true
-			continue
+	var peers []string
+	for _, h := range hosts {
+		if n, _ := nodeByHost(h); !n.Local {
+			peers = append(peers, n.Addr())
 		}
-		rpc = append(rpc, n.Addr())
-		dev = append(dev, fmt.Sprintf("RPC%d", i))
-	}
-	if local {
-		dev = append(dev, "CUDA0")
 	}
 	par := max(p.Parallel, 1)
-	s := fmt.Sprintf("llama-server-rpc --host 127.0.0.1 --port %d --model /models/%s --n-gpu-layers 999 --fit off --ctx-size %d --parallel %d --jinja --cache-ram 2048 -lv 4",
-		port, p.Model, p.Ctx*par, par)
-	if p.KVQuant != "" {
-		s += " --cache-type-k " + p.KVQuant + " --cache-type-v " + p.KVQuant
-	}
-	if p.FlashAttn {
-		s += " --flash-attn on"
-	}
-	if len(rpc) > 0 {
-		s += " --rpc " + strings.Join(rpc, ",")
-	}
-	s += " --device " + strings.Join(dev, ",")
-	if len(hosts) > 1 {
-		fr := fractions(p, len(hosts))
-		parts := make([]string, len(fr))
-		for i, f := range fr {
-			parts[i] = fmt.Sprint(int(math.Round(f * 100)))
-		}
-		s += " --tensor-split " + strings.Join(parts, ",")
+	s := fmt.Sprintf("server --port %d --model /models/%s --ctx-size %d", port, p.Model, p.Ctx*par)
+	if len(peers) > 0 {
+		s += " --peers " + strings.Join(peers, ",")
 	}
 	return s
 }
@@ -137,31 +112,20 @@ type instOpts struct {
 }
 
 // place records an instance's memory on its nodes and returns the placed nodes.
-func (b *statusBuilder) place(p profileDef, hosts []string, withMemory, kvAndCompute bool) ([]scheduler.PlacedNodeStatus, float64) {
+func (b *statusBuilder) place(p profileDef, hosts []string) []scheduler.PlacedNodeStatus {
 	fr := fractions(p, len(hosts))
 	total := measuredTotal(p.ID, len(hosts))
 	var out []scheduler.PlacedNodeStatus
-	var sum float64
 	for i, h := range hosts {
 		n, _ := nodeByHost(h)
 		share := total * fr[i]
 		ns := b.nodes[h]
 		ns.Holder = p.ID
 		b.used[h] += int(math.Round(share))
-		pn := scheduler.PlacedNodeStatus{ID: core.NodeID(n.ID), Addr: n.Addr(), Local: n.Local, BudgetMiB: ns.PlanBudgetMiB, Memory: []scheduler.DeviceMemory{}}
-		if withMemory {
-			model := round1(share * 0.86)
-			kv, comp := 0.0, 0.0
-			if kvAndCompute {
-				kv = round1(share * 0.09)
-				comp = round1(share - model - kv)
-			}
-			pn.Memory = append(pn.Memory, scheduler.DeviceMemory{Name: n.RPCName(), ModelMiB: model, KVMiB: kv, ComputeMiB: comp, TotalMiB: round1(model + kv + comp)})
-			sum += model + kv + comp
-		}
+		pn := scheduler.PlacedNodeStatus{ID: core.NodeID(n.ID), Addr: n.Addr(), Local: n.Local, BudgetMiB: ns.PlanBudgetMiB}
 		out = append(out, pn)
 	}
-	return out, round1(sum)
+	return out
 }
 
 func (b *statusBuilder) health(host, state string, since time.Time, upload, heartbeat string, silent map[string]float64) {
@@ -175,7 +139,7 @@ func (b *statusBuilder) health(host, state string, since time.Time, upload, hear
 // ready adds a ready (or draining) instance.
 func (b *statusBuilder) ready(profile string, hosts []string, o instOpts) {
 	p, _ := profileByID(profile)
-	placed, devTotal := b.place(p, hosts, true, true)
+	placed := b.place(p, hosts)
 	port := b.port
 	b.port++
 	readySince := b.now.Add(-o.readyAgo)
@@ -196,8 +160,7 @@ func (b *statusBuilder) ready(profile string, hosts []string, o instOpts) {
 		Cmd: b.cmdLine(p, hosts, port), LogFile: fmt.Sprintf("/var/log/llm-children/%s-%s-%d.log", created.UTC().Format("20060102T150405Z"), p.ID, port-5790),
 		Created: created, ReadySince: readySince, LastUsed: lastUsed, ModelFile: p.Model, RequestsServed: o.served,
 		LoadDuration: time.Duration(loadS * float64(time.Second)), InFlight: o.inFlight, Waiters: o.waiters, VictimOf: o.victimOf,
-		Nodes: placed, HostMemory: []scheduler.DeviceMemory{{Name: "CPU_Mapped", ModelMiB: 360, TotalMiB: 360}}, Unmatched: []scheduler.DeviceMemory{},
-		DeviceTotalMiB: devTotal}
+		Nodes: placed}
 	b.st.Instances = append(b.st.Instances, in)
 	for _, h := range hosts {
 		if n, _ := nodeByHost(h); !n.Local {
@@ -214,83 +177,32 @@ func (b *statusBuilder) ready(profile string, hosts []string, o instOpts) {
 
 type loadOpts struct {
 	startedAgo time.Duration
-	progress   float64 // 0..1 of all bytes
-	stalledS   float64 // >0: stalled, no eta
 	waiters    int
-	rateMBs    float64 // for the eta
-	source     string  // measured (default) or estimated
 }
 
-func i64(v int64) *int64                  { return &v }
 func f64(v float64) *float64              { return &v }
-func strp(v string) *string               { return &v }
 func sessionID(t time.Time, n int) string { return fmt.Sprintf("ld-%d-%d", t.UnixMilli(), n) }
 
-// loading adds a starting instance in phase loading with a measured load report.
+// loading adds a starting instance in phase loading with its load report.
 func (b *statusBuilder) loading(profile string, hosts []string, o loadOpts) {
 	p, _ := profileByID(profile)
-	placed, devTotal := b.place(p, hosts, true, false)
+	placed := b.place(p, hosts)
 	port := b.port
 	b.port++
 	created := b.now.Add(-o.startedAgo)
 	total := modelBytes[p.Model]
-	fr := fractions(p, len(hosts))
-	sent := int64(float64(total) * o.progress)
-	var workers []scheduler.LoadWorker
-	remaining := sent
-	for i, h := range hosts {
-		n, _ := nodeByHost(h)
-		if n.Local {
-			continue
-		}
-		wt := int64(float64(total) * fr[i])
-		ws := min(remaining, wt)
-		remaining -= ws
-		state := scheduler.WorkerReceiving
-		switch {
-		case ws >= wt:
-			state = scheduler.WorkerDone
-		case ws <= 0:
-			state = scheduler.WorkerWaiting
-		}
-		workers = append(workers, scheduler.LoadWorker{Addr: n.Addr(), BytesTotal: wt, BytesSent: i64(ws), State: state})
-	}
-	src := o.source
-	if src == "" {
-		src = "measured"
-	}
 	elapsed := round1(o.startedAgo.Seconds())
-	prog := math.Round(o.progress*1000) / 1000
-	lr := &scheduler.LoadReport{SessionID: sessionID(created, 7), StartedAt: created.Add(40 * time.Millisecond).UnixMilli(), ElapsedS: elapsed,
-		BytesTotal: i64(total), BytesSent: i64(sent), Progress: f64(prog), Source: strp(src), Workers: workers}
-	var eta *float64
-	if o.stalledS > 0 {
-		lr.StalledS = f64(round1(o.stalledS))
-	} else {
-		rate := o.rateMBs
-		if rate <= 0 {
-			rate = 80
-		}
-		eta = f64(math.Round(float64(total-sent) / (rate * 1e6)))
-		lr.EtaS = eta
-	}
+	lr := &scheduler.LoadReport{SessionID: sessionID(created, 7), StartedAt: created.Add(40 * time.Millisecond).UnixMilli(), ElapsedS: elapsed}
 	linkS := float64(total) / (100e6 * float64(len(hosts)))
 	in := scheduler.InstanceStatus{Profile: p.ID, State: "starting", RunningState: scheduler.RunningStarting, Phase: "loading",
 		Addr: fmt.Sprintf("127.0.0.1:%d", port), Cmd: b.cmdLine(p, hosts, port),
 		LogFile: fmt.Sprintf("/var/log/llm-children/%s-%s-%d.log", created.UTC().Format("20060102T150405Z"), p.ID, port-5790),
 		Created: created, ModelFile: p.Model, LoadDeadline: created.Add(time.Duration((linkS*2 + 300) * float64(time.Second))).Truncate(time.Second),
-		Waiters: o.waiters, Nodes: placed, HostMemory: []scheduler.DeviceMemory{{Name: "CPU_Mapped", ModelMiB: 360, TotalMiB: 360}},
-		Unmatched: []scheduler.DeviceMemory{}, DeviceTotalMiB: devTotal,
-		LoadElapsedS: f64(elapsed), LoadBytesTotal: i64(total), LoadBytesSent: i64(sent), LoadProgress: f64(prog), LoadEtaS: eta,
-		LoadProgressSource: strp(src), Load: lr}
+		Waiters: o.waiters, Nodes: placed, LoadElapsedS: f64(elapsed), Load: lr}
 	b.st.Instances = append(b.st.Instances, in)
-	for i, h := range hosts {
+	for _, h := range hosts {
 		if n, _ := nodeByHost(h); !n.Local {
-			upload := "ok"
-			if i < len(workers) && workers[i].State == scheduler.WorkerWaiting {
-				upload = "unknown"
-			}
-			b.health(h, "ok", created, upload, "ok", nil)
+			b.health(h, "ok", created, "unknown", "ok", nil)
 		}
 	}
 }
@@ -319,19 +231,6 @@ func (b *statusBuilder) queue(e scheduler.EntryStatus) {
 		}
 	}
 	b.st.Queue = append(b.st.Queue, e)
-}
-
-func (b *statusBuilder) learned(profile string, hosts []string) {
-	p, _ := profileByID(profile)
-	total := measuredTotal(profile, len(hosts))
-	fr := fractions(p, len(hosts))
-	var nn []scheduler.LearnedNodeNeed
-	for i, h := range hosts {
-		n, _ := nodeByHost(h)
-		nn = append(nn, scheduler.LearnedNodeNeed{Node: core.NodeID(n.ID), Fraction: math.Round(fr[i]*1000) / 1000, MiB: int(math.Round(total * fr[i]))})
-	}
-	b.st.LearnedNeeds[profile] = scheduler.LearnedNeed{MeasuredMiB: int(math.Round(total)), NeedMiB: p.NeedsMiB, Source: "measured, needs_mib",
-		ConfiguredMiB: p.NeedsMiB, Nodes: nn}
 }
 
 // finish computes the node memory figures and returns the JSON document,

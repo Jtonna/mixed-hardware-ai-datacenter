@@ -20,9 +20,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/release"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
@@ -43,30 +41,12 @@ tiers:
 profiles:
 `
 
-// testProfiles is a profile that no test here loads; plannedProfiles are
-// two whose plans place them on the fake agents.
+// testProfiles is a profile that no test here loads.
 const testProfiles = `  m-a:
     kind: command
     cmd: "engine --port ${PORT}"
     needs_mib: 100
 `
-
-const plannedProfiles = `  forced:
-    model: forced.gguf
-    ctx: 4096
-    needs_mib: 4000
-    force_nodes: [ps5-b]
-  auto:
-    model: auto.gguf
-    ctx: 4096
-    needs_mib: 20000
-`
-
-type noProber struct{}
-
-func (noProber) Probe(context.Context, string) (instance.ProbeResult, error) {
-	return instance.ProbeResult{}, errors.New("no probe in this test")
-}
 
 type noLauncher struct{}
 
@@ -78,13 +58,7 @@ func (noLauncher) Start(instance.StartSpec) (instance.Child, error) {
 // (with a verified program release), the scheduler on it and the REST API.
 func startScheduler(t *testing.T, agentPort, workerPort int) string {
 	t.Helper()
-	return startSchedulerOn(t, testProfiles, agentPort, workerPort)
-}
-
-// startSchedulerOn is startScheduler with the profiles given.
-func startSchedulerOn(t *testing.T, profiles string, agentPort, workerPort int) string {
-	t.Helper()
-	cfg, err := config.ParseWithOptions([]byte(testConfig+profiles), config.Options{FileExists: func(string) bool { return true }})
+	cfg, err := config.ParseWithOptions([]byte(testConfig+testProfiles), config.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,13 +82,8 @@ func startSchedulerOn(t *testing.T, profiles string, agentPort, workerPort int) 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go pl.Run(ctx)
-	sched, err := scheduler.New(cfg, scheduler.Options{View: pl, Workers: pl, LoadGate: pl.LoadGate, Prober: noProber{}, Launcher: noLauncher{},
-		Needs: scheduler.NeedFunc(func(p *core.Profile) (scheduler.NeedInfo, error) {
-			return scheduler.NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 20}, nil
-		}), Logger: log, Release: agentproto.Release,
-		// the host program's build and llama-fit-params as the start check
-		// would find them: plans never run it
-		LlamaBuild: "a01665d30", FitParamsBin: "llama-fit-params", FitParamsBuild: "a01665d30"})
+	sched, err := scheduler.New(cfg, scheduler.Options{View: pl, Workers: pl, LoadGate: pl.LoadGate, Launcher: noLauncher{},
+		Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,43 +200,6 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 			len(got[1].Devices) != 1 || got[1].Devices[0].TotalMiB != 14336 || got[1].Addr != "" || got[1].WatchdogFloorMiB != 1000 {
 			t.Fatalf("%s: %+v", src, got)
 		}
-	}
-}
-
-// The planner places on the fake agents: a profile forcing one of them plans
-// "start" on it, and one that fits only across nodes on several.
-func TestFakeAgentsArePlannedOn(t *testing.T) {
-	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
-	base := startSchedulerOn(t, plannedProfiles, agentPort, workerPort)
-	nodes, err := readNodes("nodes.sample.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := assignAddrs(nodes, "127.0.0.2"); err != nil {
-		t.Fatal(err)
-	}
-	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
-		Heartbeat: 100 * time.Millisecond}, nodes, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(f.Close)
-	eventually(t, "six active, placeable agents", func() bool {
-		n := 0
-		for _, x := range getMap(t, base+"/api/status")["agents"].([]any) {
-			if a := x.(map[string]any); a["state"] == "active" && a["placeable"] == true {
-				n++
-			}
-		}
-		return n == 6
-	})
-	plan := postPlan(t, base, "forced")
-	if pl, _ := plan["placement"].([]any); plan["action"] != "start" || len(pl) != 1 || pl[0].(map[string]any)["id"] != "02:00:00:00:00:02" {
-		t.Fatalf("plan for the forced profile: %v", plan)
-	}
-	// 20000 MiB fits only across nodes: the automatic profile places on them too.
-	if plan := postPlan(t, base, "auto"); plan["action"] != "start" {
-		t.Fatalf("plan for the automatic profile: %v", plan)
 	}
 }
 
@@ -412,18 +344,6 @@ func TestPrintMirrorsWithoutAddresses(t *testing.T) {
 	if code := run([]string{"--print"}, &out, &errb); code != 2 {
 		t.Fatalf("no node source: %d", code)
 	}
-}
-
-func postPlan(t *testing.T, base, model string) map[string]any {
-	t.Helper()
-	resp, err := http.Post(base+"/api/plan", "application/json", strings.NewReader(`{"model":"`+model+`"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var m map[string]any
-	json.NewDecoder(resp.Body).Decode(&m)
-	return m
 }
 
 func toJSON(v any) string { b, _ := json.Marshal(v); return string(b) }

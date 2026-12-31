@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 )
 
@@ -296,34 +293,10 @@ func TestChildEnvironmentIsScrubbed(t *testing.T) {
 	}
 }
 
-func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
-
-func TestLoadStatsFromChildOutput(t *testing.T) {
-	t.Setenv("FAKELLAMA_LOAD_LOG", "auto")
-	l := newLauncher(t)
-	spec := fakeSpec(t, "-lv", "4", "--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1,CUDA0")
-	spec.NewLoadLog = func() engine.LoadLog { return llama.NewLoadLog() } // the engine's reader (lifecycle.go)
-	c := start(t, l, spec)
-	waitHealthy(t, c)
-	// output is read asynchronously; the lines precede listening, but poll anyway
-	deadline := time.Now().Add(waitFor)
-	for len(c.Load().Devices) < 4 && time.Now().After(deadline) == false {
-		time.Sleep(10 * time.Millisecond)
-	}
-	s := c.Load()
-	if !near(s.TotalMiB(), 3*1300) {
-		t.Fatalf("TotalMiB = %v; %+v", s.TotalMiB(), s.Devices)
-	}
-	if !near(s.HostMiB(), 360) {
-		t.Fatalf("HostMiB = %v", s.HostMiB())
-	}
-	var names []string
-	for _, d := range s.Devices {
-		names = append(names, d.Name)
-	}
-	if !strings.Contains(strings.Join(names, ","), "RPC0[192.0.2.3:50052]") {
-		t.Fatalf("names = %v", names)
-	}
+func TestMain(m *testing.M) {
+	code := m.Run()
+	harness.Cleanup()
+	os.Exit(code)
 }
 
 func TestTailIsBounded(t *testing.T) {

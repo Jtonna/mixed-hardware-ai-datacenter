@@ -45,10 +45,10 @@ func instOf(t *testing.T, st Status, profile string) InstanceStatus {
 
 func TestZone_ServingNodeIsTheHostAndTheRestHelp(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
-	h.placed("m", 8000, onNodes("b", "a", "c"), splitAs(40, 35, 25), func(p *core.Profile) { p.TTL, p.Parallel = ptrDur(0), 4 })
+	h.placed("m", 8000, onNodes("b", "a", "c"), splitAs(40, 35, 25), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	in := instOf(t, h.c.statusDoc(), "m")
-	if in.Host != HostOnNode || in.HostNode != "b" || in.Parallel != 4 || len(in.Nodes) != 3 {
+	if in.Host != HostOnNode || in.HostNode != "b" || in.Parallel != 1 || len(in.Nodes) != 3 {
 		t.Fatalf("host %q %q parallel %d nodes %+v", in.Host, in.HostNode, in.Parallel, in.Nodes)
 	}
 	for _, m := range in.Nodes {

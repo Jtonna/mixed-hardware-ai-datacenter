@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -58,6 +60,7 @@ func TestUILayoutNoOverlap(t *testing.T) {
 	_, base2 := fixtureStart(t)
 	panel := "#/profiles?profile=glm-4.5-air"
 	cases = append(cases,
+		map[string]any{"base": base2, "name": "profiles-fit", "route": "#/profiles?show=all", "widths": []int{1536, 1280, 390}, "js": layoutJSProfiles},
 		map[string]any{"base": base2, "name": "profile-panel-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSPanel},
 		map[string]any{"base": base2, "name": "compare-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSCompare},
 		map[string]any{"base": base2, "name": "test-profiles-button-faces", "route": "#/test-profiles", "widths": []int{1536}, "js": layoutJSFaces},
@@ -95,6 +98,44 @@ const rects = el => { const out = []; const w = document.createTreeWalker(el, No
 const clipped = el => { const cs = getComputedStyle(el); return cs.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1; };
 const faces = root => root.querySelectorAll('button, .btn').forEach(b => { const r = b.getBoundingClientRect(); if (r.width && !/Manrope/.test(getComputedStyle(b).fontFamily)) errs.push('a button not in the sans face: ' + (b.textContent.trim() || b.getAttribute('aria-label')).slice(0, 30)); });
 `
+
+// the profile list: the table fits its card, and every pill of the last column
+// is whole (31 Dec: columns that were gone still had widths, and the pill ran
+// past the card at 1280)
+const layoutJSProfiles = layoutJSHead + `
+await until('.prf-tbl tbody tr td:last-child .b');
+const box = document.querySelector('.prf-scroll');
+if (box.scrollWidth > box.clientWidth) errs.push('the table is ' + box.scrollWidth + ' px wide in ' + box.clientWidth);
+const right = box.getBoundingClientRect().right;
+const pills = document.querySelectorAll('.prf-tbl tbody tr td:last-child .b');
+if (pills.length < 10) errs.push('only ' + pills.length + ' pills');
+pills.forEach(p => { if (p.getBoundingClientRect().right > right || clipped(p)) errs.push('a pill is cut: ' + p.textContent.trim()); });
+if (errs.length) throw new Error(errs.join(' | '));
+`
+
+// The part of it that needs no browser: app.css gives a width to every column
+// the profile list draws and to no other.
+func TestProfileListColumnsCSS(t *testing.T) {
+	src := uiText(t, uiNextDir+"views/profiles.js")
+	_, head, ok := strings.Cut(src, "h('table.tbl.prf-tbl',")
+	head, _, ok2 := strings.Cut(head, "h('tbody'")
+	if !ok || !ok2 {
+		t.Fatal("views/profiles.js: the profile list's table is not found")
+	}
+	cols := strings.Count(head, "h('th'")
+	sized := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\.prf-tbl t[hd]:nth-child\((\d+)\)`).FindAllStringSubmatch(uiText(t, uiNextDir+"app.css"), -1) {
+		sized[m[1]] = true
+	}
+	if cols == 0 || len(sized) != cols {
+		t.Errorf("the profile list has %d columns, app.css sizes %d: %v", cols, len(sized), sized)
+	}
+	for i := 1; i <= cols; i++ {
+		if !sized[strconv.Itoa(i)] {
+			t.Errorf("app.css has no width for column %d of the profile list", i)
+		}
+	}
+}
 
 // the profile panel: no fact cut, every fact's text inside the panel, every
 // button of the foot inside the window

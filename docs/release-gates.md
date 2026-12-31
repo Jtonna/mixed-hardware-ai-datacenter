@@ -4,7 +4,7 @@ A candidate build replaces the live scheduler only after its tests and three pro
 
 The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A build is a binary, or `image:NAME` for an image run with `docker run --network host`. Each program copies `--data` (and `--history`, the event history folder, when given) into its own work folder and never writes the source.
 
-1. **Readiness and crash test.** It loops configuration writes on one build while reader goroutines read the listings without a pause (`--readers`, by default three on `/api/profiles`, one on `/v1/models` and one on `/api/needs`). A cycle takes one gate profile from absent back to absent: create, change, delete. It kills the build at random moments within a write and starts it again.
+1. **Readiness and crash test.** It loops configuration writes on one build while reader goroutines read the listings without a pause (`--readers`, by default three on `/api/profiles` and one on `/v1/models`). A cycle takes one gate profile from absent back to absent: create, change, delete. It kills the build at random moments within a write and starts it again.
 
    ```sh
    go build -o bin/potluck-gate ./cmd/potluck-gate
@@ -21,7 +21,7 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
    - the log has no panic and no `ERROR` line. `--allow-log` names an error the caller expects;
    - after the last stop, every database of the copy passes SQLite's integrity check.
 
-   Output: one line with the cycles, the writes, the kills, the readers' reads by kind (`listings{list models needs}`), the bad reads, the bad writes and the listing counts, plus the JSON file. Exit 0 PASS, 1 FAIL.
+   Output: one line with the cycles, the writes, the kills, the readers' reads by kind (`listings{list models}`), the bad reads, the bad writes and the listing counts, plus the JSON file. Exit 0 PASS, 1 FAIL.
 
    An earlier readiness test ran 40 seconds of create-and-delete pairs beside the same readers, with no kill and no read-back. `--duration 40s --change=false --kills 0 --verify cycle` runs the same cycles, so its figures compare with that test's.
 
@@ -32,7 +32,7 @@ The first two programs are subcommands of `potluck-gate` (`cmd/potluck-gate`). A
        --models /srv/models --programs /srv/programs --nodes gate/nodes.json --fake-agents bin/potluck-fake-agents --out gate/plans
    ```
 
-   Each run dumps every profile's need and every field of its plan, including each node's memory row (`will_take_mib`, `basis`, `host_overhead_mib` and its source). It then runs OLD again on the data NEW touched, and NEW again: **the way back**. Both re-runs must match their first dumps. Each comparison prints the number of profiles whose plan differs and the rows (profile, field, old, new); `plans.json` has them all. Each run also gets one line: the build's version, the plan actions counted, the memory rows, that run's panic and `ERROR` lines, and, after its stop, the integrity check of each database with its need tables and migrations ledgers. The exit status is 0, unless `--fail-on` names what the caller expects: `old-new` (the builds plan alike), `way-back` (both re-runs equal) and `runs` (every run clean).
+   Each run dumps every profile's need and every field of its plan, including each node's memory row (`will_take_mib`, `basis`, `margin_mib`, ...). It then runs OLD again on the data NEW touched, and NEW again: **the way back**. Both re-runs must match their first dumps. Each comparison prints the number of profiles whose plan differs and the rows (profile, field, old, new); `plans.json` has them all. Each run also gets one line: the build's version, the plan actions counted, the memory rows, that run's panic and `ERROR` lines, and, after its stop, the integrity check of each database with its need tables and migrations ledgers. The exit status is 0, unless `--fail-on` names what the caller expects: `old-new` (the builds plan alike), `way-back` (both re-runs equal) and `runs` (every run clean).
 
    **For the release that stops running built-in profiles, do not use `--fail-on old-new`.** It fails whenever such a profile is stored: OLD plans it, NEW answers why it does not run it. Run with `--fail-on way-back,runs`, then list the differing rows of the profiles NEW does run. The list must be empty, or each row explained:
 
@@ -72,7 +72,15 @@ bin/potluck-gate tests --out gate/tests --stage "unit=-count=1 -timeout 40m -p 1
 
 Why `-timeout 40m -p 1`: see [CONTRIBUTING](../CONTRIBUTING.md#build-and-test).
 
-**The image and the skips.** Counted runs use the image of `scripts/gate/Dockerfile`, with `POTLUCK_GATE=1` and `-v`, and the record names every skipped test. The expected skips are: the three browser layout tests (`TestUILayoutNoOverlap`, `TestUIOverviewHeaderLayout`, `TestZonesColumnsLineUp`: no Chrome in the image); the tests that run only when asked for (`POTLUCK_MEASURE`, `POTLUCK_OLDER_SCHEDULER` (among them `TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept`, which needs an older build and passes in the older-scheduler check below), `POTLUCK_GOLDEN_PROFILES`, real package zips or a real engine folder, two tmpfs mounts, `-update-snapshots`, and `TestSenderHelper`, a helper process); and, as root, `TestReadOnlyRealFolder`, `TestRemoveTrashedRealReadOnly` and `TestProbe_RefusedWithoutSandboxOrSwitch`. The last three get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), where the tests that say "needs root" skip instead. Any other skip fails the count.
+**The image and the skips.** Counted runs use the image of `scripts/gate/Dockerfile`, with `POTLUCK_GATE=1` and `-v`, and the record names every skipped test. As root there are 15 expected skips:
+
+- No Chrome in the image (3): `TestUILayoutNoOverlap`, `TestUIOverviewHeaderLayout`, `TestZonesColumnsLineUp`.
+- Only when asked for, `POTLUCK_MEASURE` (2): `TestCostAttribution`, `TestPageOpenCostAcrossARestart`.
+- Only with an older scheduler, `POTLUCK_OLDER_SCHEDULER` (4), run by the older-scheduler checks below and by `scripts/engines-older-check.sh`: `TestOlderSchedulerServesOnNewUsageDB`, `TestOlderSchedulerServesOnNewSchedulerDB`, `TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept`, `TestOlderSchedulerServesOnAStoreAfterALastBuildRemoval`.
+- Only with something the image does not have (3): `TestEngineImportRealPackages` (real package zips), `TestLocalLaunch_RealLlamaServerRunAs` (a real engine folder and model), `TestDedupeOnTmpfs` (two tmpfs mounts).
+- Not as root (3): `TestReadOnlyRealFolder`, `TestRemoveTrashedRealReadOnly`, `TestProbe_RefusedWithoutSandboxOrSwitch`.
+
+The last three get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), and must pass there. In that pass `TestLocalLaunch_RealLlamaServerRunAs` and the tests that say "needs root" skip instead. Any other skip fails the count.
 
 A docs-only commit runs the tests that read docs files:
 

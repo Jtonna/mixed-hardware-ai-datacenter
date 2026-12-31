@@ -25,7 +25,9 @@
 #     <scheduler platform>/llama-server.
 # Every program is checked against its SHA256SUMS entry before the copy, after
 # the copy and in the written engine.json. llama-server and rpc-server of
-# every platform, and the two optional files, must carry the build's commit.
+# every platform, and the two optional files, must carry the build's commit:
+# its first 9 characters. llama-fit-params may carry only 7 (see
+# --fit-params-sha256).
 #
 # One run packs every platform release.json names (or the --platform ones),
 # the scheduler-machine platform (--scheduler-server) and the tools
@@ -51,6 +53,12 @@
 #                              (default: builds.llama)
 #   --platform NAME            package only this platform (repeat; default: all)
 #   --fit-params FILE          the scheduler image's llama-fit-params
+#   --fit-params-sha256 HEX    its sha256 (64 lower-case hex digits), taken from
+#                              the image that is known to hold this build. Always
+#                              compared when given. Required when the file carries
+#                              only the first 7 characters of builds.llama: git
+#                              shortens a commit to 7 in a shallow checkout, and 7
+#                              alone cannot tell this build from every other one.
 #   --gguf-facts FILE          potluck-gguf-facts built for the tools platform
 #                              (go build ./cmd/potluck-gguf-facts at this commit)
 #   --tools-platform NAME      the scheduler machine's tools platform
@@ -71,6 +79,7 @@ usage: llama-engine-package.sh [options] <release folder> <archive>
   --build NAME               build name <builds.llama>-lib<7-40 hex> (default: builds.llama)
   --platform NAME            package only this platform (repeat; default: all)
   --fit-params FILE          the scheduler image's llama-fit-params
+  --fit-params-sha256 HEX    its sha256; required when it carries only 7 characters of the commit
   --gguf-facts FILE          potluck-gguf-facts for the tools platform (tools/<platform>/gguf-facts)
   --tools-platform NAME      the scheduler machine's tools platform (default linux-x86_64)
   --scheduler-server FILE    the scheduler image's llama-server (server_bin)
@@ -82,12 +91,13 @@ EOF
 }
 die() { echo "$*: stop" >&2; exit 1; }
 
-PLATFORMS=(); FIT=; FACTS=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=; SCHED_LIBS=()
+PLATFORMS=(); FIT=; FIT_SHA=; FACTS=; TOOLS_PLATFORM=linux-x86_64; SCHED_SERVER=; SCHED_PLATFORM=; LLMS=llm-scheduler; NAME=; SCHED_LIBS=()
 while [ $# -gt 0 ]; do
   case $1 in
     --build) NAME=${2:?--build needs a name}; shift 2 ;;
     --platform) PLATFORMS+=("${2:?--platform needs a name}"); shift 2 ;;
     --fit-params) FIT=${2:?--fit-params needs a file}; shift 2 ;;
+    --fit-params-sha256) FIT_SHA=${2:?--fit-params-sha256 needs a digest}; shift 2 ;;
     --gguf-facts) FACTS=${2:?--gguf-facts needs a file}; shift 2 ;;
     --tools-platform) TOOLS_PLATFORM=${2:?--tools-platform needs a name}; shift 2 ;;
     --scheduler-server) SCHED_SERVER=${2:?--scheduler-server needs a file}; shift 2 ;;
@@ -167,7 +177,27 @@ if [ ${#SCHED_LIBS[@]} -gt 0 ]; then
 fi
 valid_name "$TOOLS_PLATFORM" || die "--tools-platform $TOOLS_PLATFORM is not a valid platform name"
 
+if [ -n "$FIT_SHA" ]; then
+  [ -n "$FIT" ] || die "--fit-params-sha256 needs --fit-params"
+  [[ $FIT_SHA =~ ^[0-9a-f]{64}$ ]] || die "--fit-params-sha256 $FIT_SHA is not 64 lower-case hex digits"
+fi
+
 carries_build() { grep -a -q -F -- "$COMMIT" "$1" || die "$1 does not carry llama build $COMMIT"; }
+# carries_short FILE: the first 7 characters of the commit as a whole id, with
+# no hex digit on either side (so not the start or a part of another id).
+carries_short() { LC_ALL=C grep -a -q -E -- "(^|[^0-9A-Fa-f])${BUILD:0:7}([^0-9A-Fa-f]|\$)" "$1"; }
+# check_fit SUM: --fit-params is of this build. The digest, when given, must be
+# SUM; 7 characters of the commit are enough only together with it.
+check_fit() {
+  if [ -n "$FIT_SHA" ] && [ "$1" != "$FIT_SHA" ]; then
+    die "$FIT has sha256 $1, not the --fit-params-sha256 $FIT_SHA"
+  fi
+  if ! grep -a -q -F -- "$COMMIT" "$FIT" && carries_short "$FIT"; then
+    [ -n "$FIT_SHA" ] || die "$FIT carries only ${BUILD:0:7} of llama build $COMMIT, which does not prove the build: give its --fit-params-sha256"
+    return 0
+  fi
+  carries_build "$FIT"
+}
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/llama-engine-package.XXXXXX")
 if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then die "no work folder"; fi
@@ -214,11 +244,13 @@ if [ -n "$SCHED_SERVER" ]; then
   done
 fi
 if [ -n "$FIT" ]; then
-  carries_build "$FIT"
+  [ -f "$FIT" ] || die "--fit-params $FIT is not a file"
+  sum=$(sha_of "$FIT")
+  check_fit "$sum"
   mkdir -p -- "$PKG/tools/$TOOLS_PLATFORM"
   cp -- "$FIT" "$PKG/tools/$TOOLS_PLATFORM/llama-fit-params"
-  EXPECTED[tools/$TOOLS_PLATFORM/llama-fit-params]=$(sha_of "$FIT")
-  echo "== tools/$TOOLS_PLATFORM: llama-fit-params from $FIT"
+  EXPECTED[tools/$TOOLS_PLATFORM/llama-fit-params]=$sum
+  echo "== tools/$TOOLS_PLATFORM: llama-fit-params from $FIT ($sum)"
 fi
 if [ -n "$FACTS" ]; then
   [ -f "$FACTS" ] || die "--gguf-facts $FACTS is not a file"

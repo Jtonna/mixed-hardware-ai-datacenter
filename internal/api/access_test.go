@@ -184,7 +184,7 @@ func TestAccessKeys_LegacyKeyKeepsFullAccess(t *testing.T) {
 			t.Errorf("legacy key on %v: %d %v", r, st, m)
 		}
 	}
-	if code, out := mcpCall(mcp, "create_profile", `{"profile":{"id":"l1","model":"l1.gguf","ctx":2048,"needs_mib":100}}`, bearer(legacy)); code != 200 || strings.Contains(out, `"isError":true`) {
+	if code, out := mcpCall(mcp, "create_profile", `{"profile":`+cmdProfile("l1", 100)+`}`, bearer(legacy)); code != 200 || strings.Contains(out, `"isError":true`) {
 		t.Fatalf("legacy key over MCP: %d %s", code, out)
 	}
 	// a rename leaves it legacy; setting a permission makes it a ptl_-style key with access
@@ -311,7 +311,7 @@ func TestAccessKeys_EnforcementOnRestAndMCP(t *testing.T) {
 func TestAccessKeys_AuditNamesTheKeyOrTheDefaultUser(t *testing.T) {
 	e, _, _ := accessEnv(t)
 	key, ag := newKey(t, e, `{"name":"tuner","permissions":{"settings":"allow"}}`)
-	prof := func(n string) string { return `{"id":"` + n + `","model":"` + n + `.gguf","ctx":2048,"needs_mib":100}` }
+	prof := func(n string) string { return cmdProfile(n, 100) }
 	if st, m := e.cdo("POST", "/api/config/profiles", prof("k1"), bearer(key)); st != 201 {
 		t.Fatalf("%d %v", st, m)
 	}
@@ -470,7 +470,7 @@ func TestAccessKeys_ForeignBearerTokensAreIgnored(t *testing.T) {
 	}
 
 	// a keyless change with a foreign token is the default user's
-	if st, m := e.cdo("POST", "/api/config/profiles", `{"id":"f1","model":"f1.gguf","ctx":2048,"needs_mib":100}`, map[string]string{"Authorization": "Bearer sk-local"}); st != 201 {
+	if st, m := e.cdo("POST", "/api/config/profiles", cmdProfile("f1", 100), map[string]string{"Authorization": "Bearer sk-local"}); st != 201 {
 		t.Fatalf("change with a foreign token: %d %v", st, m)
 	}
 	if es := auditOf(t, e, "target=f1"); len(es) != 1 || es[0]["actor"] != audit.DefaultActor || strings.Contains(string(rawJSON(es[0])), "sk-local") {
@@ -543,7 +543,7 @@ func TestDefaultUserName_Setting(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	e, _, _ := cfgEnvWith(t, func(o *Options) { o.keyExpiryEvery, o.Requests = -1, usage.NewRecorder(st) })
 	plain := map[string]string{"Content-Type": "application/json"}
-	prof := func(n string) string { return `{"id":"` + n + `","model":"` + n + `.gguf","ctx":2048,"needs_mib":100}` }
+	prof := func(n string) string { return cmdProfile(n, 100) }
 	actorOf := func(target string) any {
 		es := auditOf(t, e, "target="+target)
 		if len(es) != 1 {

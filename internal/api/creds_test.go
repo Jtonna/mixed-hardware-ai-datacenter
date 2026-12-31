@@ -131,7 +131,7 @@ func TestClientCredentials_ReachNoModelServerAndNoSink(t *testing.T) {
 	mcp := mcpserver.New(c.api, mcpserver.Options{Version: "test", Identify: c.api.IdentifyAgent,
 		Bridge: func(ctx context.Context, actor string) context.Context { return audit.WithSource(ctx, "mcp", actor) }})
 	for _, r := range [][3]string{
-		{"POST", "/api/config/profiles", `{"id":"c1","model":"c1.gguf","ctx":2048,"needs_mib":100}`},
+		{"POST", "/api/config/profiles", cmdProfile("c1", 100)},
 		{"PATCH", "/api/config/settings", `{"queue_timeout":"901s"}`},
 		{"PUT", "/api/config/tiers", `"not a list"`},
 		{"POST", "/api/agents", `{"name":"made-with-client-credentials"}`},
@@ -139,7 +139,7 @@ func TestClientCredentials_ReachNoModelServerAndNoSink(t *testing.T) {
 		_, b, _ := c.hdo(r[0], r[1], []byte(r[2]), hdr(nil))
 		bodies.Write(b)
 	}
-	for _, call := range [][2]string{{"get_status", `{}`}, {"create_profile", `{"profile":{"id":"c2","model":"c2.gguf","ctx":2048,"needs_mib":100}}`},
+	for _, call := range [][2]string{{"get_status", `{}`}, {"create_profile", `{"profile":` + cmdProfile("c2", 100) + `}`},
 		{"create_profile", `{"profile":{"id":""}}`}, {"no_such_tool", `{}`}} {
 		_, out := mcpCall(mcp, call[0], call[1], creds)
 		bodies.WriteString(out)

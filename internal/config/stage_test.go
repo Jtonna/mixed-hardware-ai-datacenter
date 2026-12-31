@@ -10,12 +10,12 @@ import (
 // stage and display_name are read from a document: optional, for people
 // and lists only.
 func TestProfileStageAndDisplayNameAreRead(t *testing.T) {
-	llama := "  p:\n    model: m.gguf\n    ctx: 4096\n"
-	c := mustParse(t, prof(llama+"    stage: test\n    display_name: Gemma 27B fast\n"))
+	command := "  p:\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 100\n"
+	c := mustParse(t, prof(command+"    stage: test\n    display_name: Gemma 27B fast\n"))
 	if p := c.Profiles["p"]; p.Stage != StageTest || p.DisplayName != "Gemma 27B fast" {
 		t.Fatalf("%q %q", p.Stage, p.DisplayName)
 	}
-	if p := mustParse(t, prof(llama)).Profiles["p"]; p.Stage != "" || p.DisplayName != "" {
+	if p := mustParse(t, prof(command)).Profiles["p"]; p.Stage != "" || p.DisplayName != "" {
 		t.Fatalf("absent: %q %q", p.Stage, p.DisplayName)
 	}
 	keys := map[string]bool{}
@@ -31,7 +31,9 @@ func TestProfileStageAndDisplayNameAreRead(t *testing.T) {
 // starts "TEST - ", that is an id or alias, or that another profile has;
 // "@" in an id or an alias (reserved for run-scoped names).
 func TestProfileStageValidation(t *testing.T) {
-	l := func(id, extra string) string { return "  " + id + ":\n    model: m.gguf\n    ctx: 4096\n" + extra }
+	l := func(id, extra string) string {
+		return "  " + id + ":\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 100\n" + extra
+	}
 	cases := []struct{ yaml, want string }{
 		{l("p", "    stage: staging\n"), "stage"},
 		{l("p", "    display_name: \""+strings.Repeat("x", 81)+"\"\n"), "display_name"},
@@ -96,7 +98,7 @@ func TestEffectiveStage_Rule(t *testing.T) {
 // production.
 func TestEffectiveStage_StandardSetIsNeverTest(t *testing.T) {
 	yes := true
-	c := mustParse(t, prof("  \"gemma-4-27b:32k\":\n    model: g.gguf\n    ctx: 32768\n    stage: production\n    description: standard set\n"))
+	c := mustParse(t, prof("  \"gemma-4-27b:32k\":\n    kind: command\n    cmd: run ${PORT}\n    needs_mib: 100\n    stage: production\n    description: standard set\n"))
 	p := c.Profiles["gemma-4-27b:32k"]
 	if s, set := EffectiveStage(p); s != StageProduction || !set {
 		t.Fatalf("standard set profile is %s (set %v)", s, set)

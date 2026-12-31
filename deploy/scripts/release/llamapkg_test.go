@@ -331,6 +331,101 @@ func TestLlamaEnginePackageGGUFFacts(t *testing.T) {
 	}
 }
 
+// fitTool is a llama-fit-params whose commit string is id, stored as a
+// compiler stores it (a zero byte on both sides).
+func fitTool(id string) string { return "\x7fELF fake fit tool\x00" + id + "\x00rest of the file\n" }
+
+// TestLlamaEnginePackageFitCommit: llama-fit-params is taken with the first 9
+// characters of builds.llama, or with exactly the first 7 as a whole id and
+// its sha256 given. Nothing else passes, with or without a digest.
+func TestLlamaEnginePackageFitCommit(t *testing.T) {
+	short := llamaBuild[:7]
+	const noDigest, right, wrong = "", "right", "wrong"
+	cases := []struct {
+		name, id, digest string
+		says             string // "": packed
+	}{
+		{"9 characters", llamaBuild[:9], noDigest, ""},
+		{"9 characters, right digest", llamaBuild[:9], right, ""},
+		{"9 characters, wrong digest", llamaBuild[:9], wrong, "not the --fit-params-sha256"},
+		{"the whole commit", llamaBuild, noDigest, ""},
+		{"7 characters, right digest", short, right, ""},
+		{"7 characters, no digest", short, noDigest, "give its --fit-params-sha256"},
+		{"7 characters, wrong digest", short, wrong, "not the --fit-params-sha256"},
+		{"another commit, no digest", "0123456", noDigest, "does not carry llama build"},
+		{"another commit, its digest", "0123456", right, "does not carry llama build"},
+		{"7 characters at the start of another id", short + "99", right, "does not carry llama build"},
+		{"7 characters at the end of another id", "99" + short, right, "does not carry llama build"},
+		{"7 characters inside another id", "9" + short + "9", right, "does not carry llama build"},
+		{"7 characters before an upper-case digit", short + "F0", right, "does not carry llama build"},
+		{"8 characters", llamaBuild[:8], right, "does not carry llama build"},
+		{"6 characters", llamaBuild[:6], right, "does not carry llama build"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPkgEnv(t)
+			body := fitTool(c.id)
+			write(t, e.fit, body, 0o755)
+			args := []string{"--platform", "linux-amd64-cuda", "--fit-params", e.fit}
+			switch c.digest {
+			case right:
+				args = append(args, "--fit-params-sha256", sha([]byte(body)))
+			case wrong:
+				args = append(args, "--fit-params-sha256", sha([]byte("another file")))
+			}
+			e.run(args...)
+			e.noWorkLeft()
+			if c.says != "" {
+				if e.code == 0 || !strings.Contains(e.stdout, c.says) {
+					t.Errorf("exit %d, want a refusal saying %q:\n%s", e.code, c.says, e.stdout)
+				}
+				if _, err := os.Stat(e.out); err == nil {
+					t.Error("an archive was left")
+				}
+				return
+			}
+			if e.code != 0 {
+				t.Fatalf("exit %d\n%s", e.code, e.stdout)
+			}
+			if got := readArchive(t, e.out)["tools/linux-x86_64/llama-fit-params"]; string(got) != body {
+				t.Errorf("the packed tool is not the file given (%d bytes)", len(got))
+			}
+		})
+	}
+}
+
+// TestLlamaEnginePackageShortCommitOnlyForFit: the other programs still need
+// 9 characters, also when a digest of llama-fit-params is given.
+func TestLlamaEnginePackageShortCommitOnlyForFit(t *testing.T) {
+	short := fitTool(llamaBuild[:7])
+	for _, prog := range []string{"llama-server", "rpc-server"} {
+		t.Run(prog, func(t *testing.T) {
+			e := newPkgEnv(t)
+			write(t, e.fit, short, 0o755)
+			dir := filepath.Join(e.rel, "linux-amd64-cuda")
+			write(t, filepath.Join(dir, prog), short, 0o755)
+			sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, "SHA256SUMS"), strings.ReplaceAll(string(sums), e.sums["linux-amd64-cuda"][prog], sha([]byte(short))), 0o644)
+			e.run("--fit-params", e.fit, "--fit-params-sha256", sha([]byte(short)))
+			if e.code == 0 || !strings.Contains(e.stdout, "linux-amd64-cuda/"+prog+" does not carry llama build") {
+				t.Errorf("exit %d, want %s refused:\n%s", e.code, prog, e.stdout)
+			}
+		})
+	}
+	t.Run("the scheduler's llama-server", func(t *testing.T) {
+		e := newPkgEnv(t)
+		write(t, e.fit, short, 0o755)
+		write(t, e.sched, short, 0o755)
+		e.run("--fit-params", e.fit, "--fit-params-sha256", sha([]byte(short)), "--scheduler-server", e.sched, "--scheduler-platform", "scheduler-image")
+		if e.code == 0 || !strings.Contains(e.stdout, "llama-server-rpc does not carry llama build") {
+			t.Errorf("exit %d, want it refused:\n%s", e.code, e.stdout)
+		}
+	})
+}
+
 // TestLlamaEnginePackageRefuses: a tampered program and inputs that would
 // give a wrong package stop the script, and no archive is left.
 func TestLlamaEnginePackageRefuses(t *testing.T) {
@@ -379,6 +474,15 @@ func TestLlamaEnginePackageRefuses(t *testing.T) {
 		{"tool of another build", func(e *pkgEnv) {
 			os.WriteFile(e.fit, []byte("#!/bin/sh\necho commit 000000000\n"), 0o755)
 		}, func(e *pkgEnv) []string { return []string{"--fit-params", e.fit} }, "does not carry llama build"},
+		{"digest without the tool", nil, func(e *pkgEnv) []string {
+			return []string{"--fit-params-sha256", strings.Repeat("a", 64)}
+		}, "--fit-params-sha256 needs --fit-params"},
+		{"digest that is no sha256", nil, func(e *pkgEnv) []string {
+			return []string{"--fit-params", e.fit, "--fit-params-sha256", strings.Repeat("a", 63)}
+		}, "is not 64 lower-case hex digits"},
+		{"tool that is not a file", nil, func(e *pkgEnv) []string {
+			return []string{"--fit-params", e.fit + ".none"}
+		}, "is not a file"},
 		// --build: only <builds.llama>-lib<7-40 lower-case hex>, within the
 		// store's name rule, so a package never claims programs it lacks.
 		{"build name of another llama build", nil, func(e *pkgEnv) []string {

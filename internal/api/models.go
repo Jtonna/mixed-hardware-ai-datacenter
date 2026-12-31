@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelname"
@@ -329,6 +330,10 @@ type CatalogInput struct {
 	Now   time.Time
 	// Pins is catalog key -> pinned_at (unix ms) of the pinned models.
 	Pins map[string]int64
+	// ScriptFiles is, for a kind: script profile, the files of Files it uses
+	// (Server.scriptFiles: the rule of the model file delete), its main one
+	// first. A profile that is not in it has an entry of its own.
+	ScriptFiles map[string][]string
 	// RunModels are the (run, model file, profile) of completed benchmark
 	// runs' steps: bench.reports counts a model's completed runs from them.
 	RunModels []bench.RunStepModel
@@ -394,7 +399,8 @@ func medianOf(v []float64) float64 {
 	return round1((s[len(s)/2-1] + s[len(s)/2]) / 2)
 }
 
-// commandKey is the catalog key of a profile of kind command (it has no model file).
+// commandKey is the catalog key of a profile no model file is known for: of
+// kind command, or a kind: script profile that names none.
 const commandKey = "command:"
 
 type modelAcc struct {
@@ -402,11 +408,10 @@ type modelAcc struct {
 	file     ModelFile
 	kind     string
 	profiles []map[string]any
-	ids      map[string]bool
 }
 
 // BuildModelCatalog joins the input into one entry per model file (and one
-// per command profile), sorted by name. detailKey, when not empty, selects
+// per profile without one), sorted by name. detailKey, when not empty, selects
 // one entry and adds its recent events and its benchmarks; the result then
 // has at most one element.
 func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
@@ -419,31 +424,40 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 	get := func(key, kind string) *modelAcc {
 		a := accs[key]
 		if a == nil {
-			a = &modelAcc{key: key, kind: kind, ids: map[string]bool{}}
+			a = &modelAcc{key: key, kind: kind}
 			accs[key] = a
 		}
 		return a
 	}
 	profileModel := map[string]string{} // profile id -> catalog key
+	// A script profile may use more files. It and its instances are listed
+	// under each; its history, need and benchmarks count for the first only.
+	profileAlso := map[string][]string{}
 	profileCtx := map[string]int{}
 	for _, p := range in.Profiles {
-		id, model := jstr(p["id"]), jstr(p["model"])
-		var a *modelAcc
-		if jstr(p["kind"]) == "command" || model == "" {
-			a = get(commandKey+id, "command")
+		id := jstr(p["id"])
+		uses := []string{jstr(p["model"])}
+		if jstr(p["kind"]) == string(core.KindScript) {
+			uses = in.ScriptFiles[id]
+		}
+		profileCtx[id] = int(jnum(p["ctx"]))
+		if jstr(p["kind"]) == "command" || len(uses) == 0 || uses[0] == "" {
+			a := get(commandKey+id, "command")
 			a.file = ModelFile{Name: id, MetaSource: "profile", Brand: "command"}
-		} else {
-			a = get(model, "llama")
+			a.profiles = append(a.profiles, p)
+			profileModel[id] = a.key
+			continue
+		}
+		for _, model := range uses {
+			a := get(model, "llama")
 			if f, ok := files[model]; ok {
 				a.file = f
 			} else {
 				a.file = ModelFileFromName(model)
 			}
+			a.profiles = append(a.profiles, p)
 		}
-		a.profiles = append(a.profiles, p)
-		a.ids[id] = true
-		profileModel[id] = a.key
-		profileCtx[id] = int(jnum(p["ctx"]))
+		profileModel[id], profileAlso[id] = uses[0], uses[1:]
 	}
 	for _, f := range in.Files { // files no profile uses yet
 		if accs[f.File] == nil {
@@ -485,7 +499,12 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 	insts := map[string]instList{}
 	for _, i := range jlist(in.Status["instances"]) {
 		im := jmap(i)
-		key, ok := profileModel[jstr(im["profile"])]
+		id := jstr(im["profile"])
+		key, ok := profileModel[id]
+		if !ok && jstr(im["scope"]) != "" && jstr(im["model_file"]) == "" { // a run-scoped instance of a script profile
+			id = jstr(im["production"])
+			key, ok = profileModel[id]
+		}
 		if !ok {
 			if mf := jstr(im["model_file"]); mf != "" && accs[mf] != nil {
 				key = mf
@@ -525,6 +544,9 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			e["last_request_tps"] = lr["tokens_per_second"]
 		}
 		insts[key] = append(insts[key], e)
+		for _, also := range profileAlso[id] {
+			insts[also] = append(insts[also], e)
+		}
 	}
 
 	type measure struct {
@@ -909,7 +931,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 				pe["needs_mib"], pe["needs_basis"], pe["needs_measured"] = p["needs_mib"], p["needs_basis"], jbool(p["needs_measured"])
 				pe["needs_written"] = jbool(p["needs_written"])
 				// the model's own need is that of its lightest configuration
-				if need == 0 || n < need {
+				if profileModel[jstr(p["id"])] == key && (need == 0 || n < need) {
 					need, needBasis, needMeasured = n, jstr(p["needs_basis"]), jbool(p["needs_measured"])
 				}
 			}

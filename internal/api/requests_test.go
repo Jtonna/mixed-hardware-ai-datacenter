@@ -57,6 +57,12 @@ func (g *diskGate) pass() {
 // usageEnv is an env with a request log in a temporary usage.db.
 func usageEnv(t *testing.T, upstream http.Handler, gate *diskGate) (*env, *usage.Store) {
 	t.Helper()
+	return usageEnvOn(t, commandYAML, upstream, gate)
+}
+
+// usageEnvOn is usageEnv on the configuration yaml.
+func usageEnvOn(t *testing.T, yaml string, upstream http.Handler, gate *diskGate) (*env, *usage.Store) {
+	t.Helper()
 	o := usage.Options{Dir: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if gate != nil {
 		o.BeforeBatch = gate.pass
@@ -68,7 +74,7 @@ func usageEnv(t *testing.T, upstream http.Handler, gate *diskGate) (*env, *usage
 		}
 		st.Close()
 	})
-	e := newEnv(t, upstream, func(o *Options) { o.Requests = usage.NewRecorder(st) })
+	e := newEnvOn(t, yaml, upstream, func(o *Options) { o.Requests = usage.NewRecorder(st) })
 	return e, st
 }
 

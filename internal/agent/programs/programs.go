@@ -6,7 +6,7 @@
 //     is resumed) and the files held are re-hashed;
 //   - fetching happens only while the node is idle;
 //   - free space is checked first;
-//   - a download goes to <name>.part, is checked against the sha256 from the
+//   - a download goes to a file of its own, <name>.<unique>.part, is checked against the sha256 from the
 //     registration, renamed into place and made executable;
 //   - a failed check is retried three times, then reported; every failed
 //     attempt is reported at once (programs_error says it is retried);
@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 )
 
 // Config configures a Manager.
@@ -83,6 +84,15 @@ type Manager struct {
 	attempt           int
 	total, waitingFor int64
 	got               atomic.Int64
+
+	// parts numbers the part files of this process: every attempt has its
+	// own, so a cancelled Sync that is still ending never touches the file
+	// of the one that replaced it.
+	parts atomic.Int64
+	// install is held from the last look at a Sync's context to the rename.
+	// A Sync passes it first, so an earlier one, cancelled by then, has
+	// either renamed already or will not.
+	install sync.Mutex
 }
 
 const (
@@ -256,9 +266,16 @@ func (m *Manager) Build(name string) string {
 	return m.verified[name].Build
 }
 
-func (m *Manager) setError(format string, a ...any) error {
+// setError ends a Sync that failed. Like the ready mark it looks at the
+// Sync's context under mu: the Sync that replaced a cancelled one takes mu
+// when it begins, so a cancelled one marks nothing after that.
+func (m *Manager) setError(ctx context.Context, format string, a ...any) error {
 	msg := fmt.Sprintf(format, a...)
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	m.errMsg, m.ready = msg, false
 	m.mu.Unlock()
 	m.log.Error("programs", "error", msg)
@@ -275,15 +292,21 @@ func validName(n string) bool {
 // programs_error says why.
 func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, waitIdle func(context.Context) bool) error {
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil { // as in setError: the next Sync may be done already
+		m.mu.Unlock()
+		return err
+	}
 	m.ready = false
 	m.mu.Unlock()
 	defer m.setPhase("")
+	m.install.Lock()
+	m.install.Unlock()
 	began := time.Now()
 	var need []agentproto.ProgramEntry
 	verified := map[string]agentproto.ProgramEntry{}
 	for _, e := range entries {
 		if !validName(e.Name) {
-			return m.setError("program name %q is not a plain file name", e.Name)
+			return m.setError(ctx, "program name %q is not a plain file name", e.Name)
 		}
 		m.mu.Lock()
 		have := m.held[e.Name]
@@ -310,10 +333,10 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 		if m.cfg.DiskFree != nil {
 			free, err := m.cfg.DiskFree(m.Dir())
 			if err != nil {
-				return m.setError("cannot read free space of %s: %v", m.Dir(), err)
+				return m.setError(ctx, "cannot read free space of %s: %v", m.Dir(), err)
 			}
 			if free < total {
-				return m.setError("not enough free space in %s: need %d MiB, have %d MiB", m.Dir(), mibUp(int64(total)), free>>20)
+				return m.setError(ctx, "not enough free space in %s: need %d MiB, have %d MiB", m.Dir(), mibUp(int64(total)), free>>20)
 			}
 		}
 		for i, e := range need {
@@ -328,13 +351,17 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 					m.log.Debug("program download cancelled", "name", e.Name, "err", err)
 					return ctx.Err()
 				}
-				return m.setError("%s: %v", e.Name, err)
+				return m.setError(ctx, "%s: %v", e.Name, err)
 			}
 			verified[e.Name] = e
 		}
 	}
 	// Files the answer does not name are not used.
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil { // as in setError
+		m.mu.Unlock()
+		return err
+	}
 	m.verified = verified
 	m.mu.Unlock()
 	if m.cfg.MissingLibs != nil {
@@ -355,10 +382,14 @@ func (m *Manager) Sync(ctx context.Context, entries []agentproto.ProgramEntry, w
 			}
 		}
 		if len(problems) > 0 {
-			return m.setError("missing libraries: %s", strings.Join(problems, "; "))
+			return m.setError(ctx, "missing libraries: %s", strings.Join(problems, "; "))
 		}
 	}
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil { // as in setError
+		m.mu.Unlock()
+		return err
+	}
 	m.ready, m.errMsg = true, ""
 	m.mu.Unlock()
 	var fetched int64
@@ -392,7 +423,7 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 			// A retry that worked takes its own attempt message back: the
 			// next file and the library check must not show it.
 			m.mu.Lock()
-			if strings.HasPrefix(m.errMsg, e.Name+": attempt ") {
+			if ctx.Err() == nil && strings.HasPrefix(m.errMsg, e.Name+": attempt ") { // as in setError
 				m.errMsg = ""
 			}
 			m.mu.Unlock()
@@ -406,7 +437,9 @@ func (m *Manager) fetch(ctx context.Context, e agentproto.ProgramEntry) error {
 			// Reported at once, not only after the last attempt: a node
 			// whose downloads keep failing says so within one attempt.
 			m.mu.Lock()
-			m.errMsg = fmt.Sprintf("%s: attempt %d of %d failed: %v; trying again", e.Name, attempt, m.cfg.Retries, last)
+			if ctx.Err() == nil { // as in setError
+				m.errMsg = fmt.Sprintf("%s: attempt %d of %d failed: %v; trying again", e.Name, attempt, m.cfg.Retries, last)
+			}
 			m.mu.Unlock()
 		}
 	}
@@ -450,17 +483,16 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 		}
 	}
 	final := filepath.Join(m.Dir(), e.Name)
-	part := final + ".part"
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	part := fmt.Sprintf("%s.%d-%d.part", final, os.Getpid(), m.parts.Add(1))
+	// progfile: the file is started later, so no forked child may inherit it
+	// open for writing.
+	f, err := progfile.Create(part, os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h, progress{m: m, timer: timer, idle: idle}), resp.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = f.Finish(err); err != nil {
 		os.Remove(part)
 		return stallErr(err)
 	}
@@ -474,6 +506,12 @@ func (m *Manager) fetchOnce(ctx context.Context, e agentproto.ProgramEntry) erro
 		return fmt.Errorf("sha256 mismatch: got %s, want %s", sum, e.SHA256)
 	}
 	if err := os.Chmod(part, 0o755); err != nil {
+		os.Remove(part)
+		return err
+	}
+	m.install.Lock()
+	defer m.install.Unlock()
+	if err := ctx.Err(); err != nil { // replaced meanwhile: good bytes, but maybe of an older answer
 		os.Remove(part)
 		return err
 	}

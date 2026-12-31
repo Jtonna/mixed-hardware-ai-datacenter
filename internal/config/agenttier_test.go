@@ -19,8 +19,9 @@ tiers:
     priority: 5
 profiles:
   p:
-    model: p.gguf
-    ctx: 1
+    kind: command
+    cmd: run ${PORT}
+    needs_mib: 1
 `
 
 func TestMatchTierNode(t *testing.T) {

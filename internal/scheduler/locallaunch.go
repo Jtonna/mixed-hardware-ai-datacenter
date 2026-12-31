@@ -25,9 +25,9 @@ import (
 // Script roles on the scheduler's own machine (R4, docs/script-profiles.md
 // "Roles on the scheduler's machine").
 //
-// The serving role of a script plan may run on the scheduler's machine, as
-// a kind llama load's llama-server does with host: server. It runs here, in
-// the scheduler's process tree, exactly as such a child does:
+// The serving role of a script plan may run on the scheduler's machine. It
+// runs here, in the scheduler's process tree, as a command profile's child
+// does:
 //
 //   - the same instance.ProcessLauncher (Options.Launcher): ports from the
 //     same allocator and range, the same process group, graceful stop and
@@ -118,7 +118,7 @@ type LocalLaunch struct {
 	// (for example a key folder that could not be made).
 	Off string
 	// RunAs, when set, is the user and group the roles run as (not the
-	// scheduler's own; kind llama children are not affected): their key
+	// scheduler's own; command children are not affected): their key
 	// files are given to it, KeyDir is only traversable (0711).
 	RunAs *instance.Credential
 	// rootAsRoot lets a root scheduler without RunAs start roles as root,

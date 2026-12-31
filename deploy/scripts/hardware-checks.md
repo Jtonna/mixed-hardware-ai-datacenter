@@ -89,14 +89,11 @@ the worker's `-c` tensor cache. Compare the cold time with the load timeout
 the scheduler computed (design 7.6: it must be comfortably above it).
 Whether the cache really shortens repeat loads is an open point: record it.
 
-## 7. Measured `needs_mib` and estimate versus observed
+## 7. Stated need versus observed
 
-Gemma profiles and FLUX: see runbook section G. For the profiles with no
-`needs_mib` (Devstral, Qwen, TinyLlama): load each, run
-`scripts/measure-needs.sh`, and compare the SUM with what `POST /api/plan`
-reports as the need (the field name is not fixed by the design: read the
-plan output). Expect the estimate to be higher than observed (it is
-deliberately cautious, design 7.2). Record both numbers.
+See runbook section G. Load each profile, read what its programs take on each
+node, and compare it with what `POST /api/plan` reports as the need. Expect the
+stated need to be higher than observed. Record both numbers.
 
 ## 8. Worker power-off during a generation
 

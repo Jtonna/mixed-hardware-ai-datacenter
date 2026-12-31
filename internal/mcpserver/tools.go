@@ -387,7 +387,7 @@ func allTools() []*tool {
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/tiers", BodyArg: "value"},
 		{Name: "set_exclude_nodes", Desc: "Replace the list of nodes kept out of the pool." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/exclude-nodes", BodyArg: "value"},
-		{Name: "set_no_auto_nodes", Desc: "Replace the list of nodes that automatic placement never picks. A profile that names such a node in force_nodes can still use it; exclude_nodes still wins." + cfgNote,
+		{Name: "set_no_auto_nodes", Desc: "Replace the list of nodes that automatic placement never picks. A script profile whose script names such a node can still use it; exclude_nodes still wins." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/no-auto-nodes", BodyArg: "value"},
 		{Name: "set_node_overrides", Desc: "Replace the per-node overrides (address, port and similar for nodes the fleet reports incompletely)." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/node-overrides", BodyArg: "value"},

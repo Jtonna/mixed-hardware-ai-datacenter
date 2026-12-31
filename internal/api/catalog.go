@@ -127,7 +127,7 @@ const catalogMinGap = 2 * time.Second
 //   - a fact a plan is decided on changed (planKey): a node joined, left,
 //     went offline, was excluded, quarantined, claimed, settling or set
 //     aside; an instance started, became ready, drains or stopped; a
-//     learned need, a backoff or a quarantine came or went;
+//     backoff or a quarantine came or went;
 //   - a node's budget for a new load moved by catalogFreeStep or more since
 //     the plans were computed (a load or an unload elsewhere, not the noise
 //     of the heartbeats);

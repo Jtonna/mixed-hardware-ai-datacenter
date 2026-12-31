@@ -605,9 +605,7 @@ func (c *schedCore) noteScriptKill(in *inst, node core.NodeID, ex *agentproto.Ex
 }
 
 // killClearsCyclePeaks: a memory kill of in clears the cycle peak of
-// every role's row, and the cycle it ends adds none, as a kill drops a
-// llama profile's learned peaks (agents.go raiseNeedOnKill replaces the
-// learned need).
+// every role's row, and the cycle it ends adds none.
 func (c *schedCore) killClearsCyclePeaks(in *inst) {
 	in.script.killed = true
 	for _, r := range in.script.plan.Roles {

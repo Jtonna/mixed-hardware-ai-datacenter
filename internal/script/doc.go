@@ -31,7 +31,7 @@
 //
 //	fleet.nodes(can_run=None, tier=None, platform=None, fits=None, evict=True)
 //	    The usable nodes, in the placer's preference order, filtered. A node
-//	    in no_auto_nodes is never listed: like a profile's force_nodes, a
+//	    in no_auto_nodes is never listed: a
 //	    script uses one only by naming it (fleet.node(name), or its name or
 //	    id as a role's node). The scheduler's own machine is never listed
 //	    either (fleet.local()):

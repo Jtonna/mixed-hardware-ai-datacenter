@@ -711,7 +711,7 @@ func (c *schedCore) scriptNodeVerdict(chk scriptCheck, clock time.Duration) scri
 			// instance that also runs on a no_auto node (as for any
 			// automatic profile, queue.go evictables). A role on a no_auto
 			// node was named by the script (fleet.nodes never lists one),
-			// so it may evict there, as a force_nodes profile may.
+			// so it may evict there.
 			if in := c.insts[ns.holder]; in != nil && !c.noAuto(rc.node) && c.runsOnNoAuto(in) {
 				return scriptVerdict{wait: fmt.Sprintf("node %s is held by %s, which also runs on a no_auto node; only a profile or script that names that node may evict it", c.nodeName(id), ns.holder), held: []string{ns.holder}}
 			}
@@ -1494,8 +1494,8 @@ func (c *schedCore) instScriptView(in *inst) *ScriptView {
 
 // scriptHost is where the serving role of in runs, as a plan report says
 // it: on a node (core.HostNode and that node), or on the scheduler's own
-// machine (core.HostServer and no node), as a kind llama host: server plan
-// and the instance's own status (memberRoles) say it. The scheduler's
+// machine (core.HostServer and no node), as the instance's own status
+// (memberRoles) says it. The scheduler's
 // machine is not a registered node, so it is never a HostNode or a
 // placement entry; the script view (Roles) still shows the role there.
 func scriptHost(in *inst) (string, core.NodeID) {

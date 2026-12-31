@@ -344,7 +344,7 @@ func (c *schedCore) workerReported(r WorkerReport) {
 }
 
 // noteWorkerExit logs and records a worker launch that ended by itself
-// (workerExited), applies the memory-kill rule to the learned need and
+// (workerExited), notes a memory kill and
 // returns the failure text.
 func (c *schedCore) noteWorkerExit(in *inst, r WorkerReport) string {
 	name := c.nodeName(r.Node)

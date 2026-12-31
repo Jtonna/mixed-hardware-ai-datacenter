@@ -160,7 +160,7 @@ type NodeFacts struct {
 	// fills them).
 	// NoAuto: the node is in no_auto_nodes. fleet.nodes() never lists it;
 	// a script reaches it only by naming it (fleet.node(name) or the name
-	// or id as a role's node), as a profile names one in force_nodes.
+	// or id as a role's node).
 	NoAuto bool
 	// Local: the scheduler's own machine. fleet.nodes() never lists it; a
 	// script reaches it with fleet.local() or by naming it. Only roles

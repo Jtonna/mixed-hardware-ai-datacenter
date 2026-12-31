@@ -255,12 +255,10 @@ func TestRealRecordingReplays(t *testing.T) {
 		t.Errorf("the newest recorded event is %v ms old after the shift", age)
 	}
 	status, _ := rp.status("status.json")
-	in := api.CatalogInput{Status: status, Profiles: ps, HistoryOn: true}
 	b, _ := json.Marshal(hv)
 	var doc struct{ Events []history.Event }
 	json.Unmarshal(b, &doc)
-	in.Events, in.Files = doc.Events, rp.modelFiles(doc.Events)
-	models := api.BuildModelCatalog(in, "")
+	models := api.BuildModelCatalog(rp.catalogInput(status, doc.Events), "")
 	if len(models) < 5 || len(models) > 40 {
 		t.Fatalf("%d models from %d profiles", len(models), len(ps))
 	}

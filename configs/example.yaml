@@ -17,9 +17,9 @@
 # in its tier.
 
 listen: ":8080"                    # address the scheduler's HTTP API listens on (compose maps it to 3122)
-local_node: host-1                 # the node name of the machine the scheduler runs on (no_auto_nodes, exclude_nodes and force_nodes can name it)
+local_node: host-1                 # the node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it)
 models_dir: /models                # directory that holds the model files the profiles use
-# child_log_dir: /var/log/llm-children   # optional: keep each child llama-server's full output, one file per start
+# child_log_dir: /var/log/llm-children   # optional: keep each child's full output, one file per start
 # child_log_keep: 200              # most files kept in child_log_dir; the oldest are deleted
 # history_dir: /var/lib/llm-scheduler/history   # optional: keep the scheduler's safety and lifecycle events (loads, stalls, hung workers, quarantines, ...) as JSON Lines, for GET /api/history and the dashboard at /ui/. Empty = off
 # history_max_file_mib: 16         # a history file is rotated at this size
@@ -27,7 +27,7 @@ models_dir: /models                # directory that holds the model files the pr
 # history_memory_events: 5000      # newest events held in memory for queries (reloaded from the files at start)
 # usage_request_days: 90           # the request log (usage.db beside scheduler.db in data_dir) keeps each request this many days
 # usage_hourly_days: 396           # and its hourly totals this many days (13 months); daily totals are kept for ever
-# requests_live_timings: false    # ask llama-server for timings on every streamed event, so running requests show tokens in and the prefill rate live
+# requests_live_timings: false    # ask a command profile's server for timings on every streamed event, so running requests show tokens in and the prefill rate live
 # loop_step_warn_ms: 1000        # a core-loop step longer than this is a loopSlowStep event and turns the Scheduler health row amber
 # models_disk_budget_gb: 0        # what the models folder may hold; 0 judges the disks' real free space only
 # data_dir: /var/lib/llm-scheduler/data   # optional: the scheduler database (scheduler.db, SQLite) that holds benchmarks, suites and every run's results. Put it on a volume. Empty = the benchmark feature is off (its endpoints answer 503); everything else works
@@ -54,25 +54,14 @@ defaults:
   queue_timeout: 600s      # longest a request may wait in the queue without being given a model
   stall_timeout: 300s      # longest gap between streamed chunks once a response has begun; 0 = no check
   command_load_timeout: 900s   # load timeout for kind: command profiles
-  # load_stall_timeout: 180s  # fail a load whose measured upload gets no new acknowledged bytes for this long (a hung child); 0 = off; per-profile override of the same name
   shutdown_grace: 300s     # how long a clean shutdown waits for in-flight requests before killing children
-  max_pool: 4              # most nodes a single model may be split across
-  device_overhead_mib: 128 # device runtime of a projected share until the node (or one of its device kind) measures its own
-  min_share_mib: 1024      # least memory a node must be able to hold to take part in a split
-  cache_ram_mib: 2048      # per-instance prompt cache limit on the host
-  server_bin: llama-server-rpc   # the llama.cpp server binary started for each model
-  local_device: CUDA0      # the llama.cpp device name of the local GPU
-  # forced_node_grace: 30s  # a force_nodes node absent from or offline in the pool this long fails the request now (not after queue_timeout)
-  # forced_fit_check: off   # off | warn | reject. A force_nodes profile skips the placer's fit check; with warn or reject its need is compared with the forced nodes' usable memory at pre-flight: warn logs and starts anyway, reject answers 503 "forced nodes do not fit". Agent machines are always checked
-  # Memory safety on shared-memory nodes (GPU memory is system RAM; a load that exhausts it can make the whole machine unreachable). The scheduler plans so a load fits and watches while it runs:
-  # split_skew_margin: 0.15      # 0 to 1. A split model does not land evenly: every multi-node placement that includes a shared-memory node must fit that node's expected share, need x split fraction x (1 + this), into its usable memory
-  # estimate_margin: 0.05        # 0 to 1. Added to every need that is an estimate (a profile without needs_mib): need x (1 + this). A successful load teaches the scheduler the measured size for the rest of the run
-  # node_memory_projection: off   # off | forced | multi_node. Before the first load of a split model with no per-node figures yet, ask llama.cpp (fit_params_bin) what each node's device takes and plan with that instead of need x split fraction; nodes must be free; measured figures still come first; a missing or failing tool keeps the estimate
-  # fit_params_bin: llama-fit-params   # the llama.cpp program used by node_memory_projection (same llama build as server_bin; read at start)
+  min_share_mib: 1024      # least memory a node must be able to hold to take part in a placement of the scheduler itself; a profile script states its own
+  server_bin: llama-server-rpc   # the host program whose build is compared with the release at start
+  # forced_node_grace: 30s  # a node a profile script names, absent from or offline in the pool this long, fails the request now (not after queue_timeout)
+  # Memory safety on shared-memory nodes (GPU memory is system RAM; a load that exhausts it can make the whole machine unreachable):
   # load_memory_floor_mib: 768   # 0 = off. While a load runs on shared-memory nodes, a node whose available memory falls below this is cancelled at once (the child is killed, waiting requests get 502)
-  # Worker health is always on for every remote worker that backs an instance: upload progress and the node's heartbeat are watched, a worker with both silent is hung and its node is quarantined. Only the TCP connect probe is optional.
-  # worker_silence: 30s         # a worker's upload progress or heartbeat counts as silent after this long without news
-  # worker_probe_interval: 0    # DEFAULT 0 = the TCP connect probe never runs. Leave it off for rpc-server workers: an rpc-server accepts one client at a time, so repeated connect probes fill its listen backlog. Set e.g. 10s only for workers that accept parallel connections
+  # worker_silence: 30s         # a worker's connect probe or heartbeat counts as silent after this long without news; its node is then set aside
+  # worker_probe_interval: 0    # DEFAULT 0 = the TCP connect probe never runs. Leave it off for workers that serve one connection at a time: repeated probes fill their listen backlog. Set e.g. 10s only for workers that accept parallel connections
   # worker_probe_during_inference: false  # only with the probe on: also probe while the instance has a request in flight
 
 tiers:                     # how nodes are ranked. First match wins; a node matching no tier is never used
@@ -91,22 +80,22 @@ tiers:                     # how nodes are ranked. First match wins; a node matc
     settle: 8s
   - match: { local: true } # true matches only the host the scheduler runs on (local_node)
     priority: 3
-    headroom_mib: 450      # what the driver reports minus what llama.cpp can really use
+    headroom_mib: 450      # what the driver reports minus what a program can really use
     settle: 2s
 
 # Optional: nodes that are never used. Each entry is a node id (a MAC such as
 # 02:00:00:00:00:01) or a hostname glob; matching ignores case. An excluded node
 # gets no model, is not counted in capacity checks and is never pre-flighted, but
-# it still shows in /api/status (excluded: true). Excluding wins over force_nodes.
+# it still shows in /api/status (excluded: true). Excluding wins over a script that names the node.
 # Excluding the local node (host-1) means the host machine's GPU is never used.
 # exclude_nodes:
 #   - node-test*
 
-# Optional: nodes for forced profiles only. Same entries and matching as
+# Optional: nodes only for profiles that name them. Same entries and matching as
 # exclude_nodes. Automatic placement never picks such a node and never evicts
-# what runs on it; a profile that names it in force_nodes still uses it.
+# what runs on it; a script profile whose script names it still uses it.
 # /api/status shows auto: false for it. exclude_nodes wins. Here: the host's
-# own GPU only serves profiles that name host-1.
+# own GPU serves only profiles whose script names host-1.
 # no_auto_nodes:
 #   - host-1
 

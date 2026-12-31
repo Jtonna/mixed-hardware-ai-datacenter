@@ -39,7 +39,9 @@ A benchmark with `parallel: [id, id]` starts the listed benchmarks at the same m
 
 ### Context fill
 
-A `context_fill` phase measures how much memory the context takes per token, instead of guessing it. It needs a loaded model and a scheduler whose plan answer gives `ctx` (this release on).
+A `context_fill` phase measures how much memory the context takes per token, instead of guessing it. It needs a loaded model and a scheduler whose plan answer gives `ctx`.
+
+**This version refuses the phase before anything loads.** Its plan does not say a profile's context: only built-in model profiles had one, and those were removed. Stored results of past runs stay readable. What follows describes them.
 
 - **The filler.** Plain sentences from a fixed word list, drawn by a generator seeded with `seed` (default 1): the same seed gives the same text on every build. `recall` facts (default 8, "Record 03: the harbour code is 4821.") are planted at even distances. The transcript keeps each turn's filler as its seed, paragraphs, size and sha256, not the text.
 - **The marks.** `marks_pct` (default 25, 50, 75 below `fill_pct`, then `fill_pct`). Each mark is one turn, counted with the model's own tokenizer (`POST /upstream/<profile>/tokenize`); a turn never goes past the context less `max_tokens` (default 128, the last turn's answer) less 32. Earlier turns ask for "OK" in at most 8 tokens; the last asks for the codes, and an exact code counts.
@@ -207,7 +209,7 @@ MCP: `run_benchmark` with `id`, optional `baseline`, `note`, `only_when_idle` (d
 - **Run limit.** A run that takes longer than `bench_max_run_minutes` (YAML `bench: {max_run_minutes: ...}`, default 720, 12 hours; a Full pass takes 6 to 7) is stopped and marked failed. The setting is read when each run starts; a stored value is kept.
 - **Scheduler restart.** A run that was running is marked `failed (interrupted)` at the next start; a queued one is `cancelled`.
 
-The runner tags its requests with `X-Bench-Run: <run id>`. A script profile's `request_defaults` apply to those requests as to any client's; the `requests_live_timings` rewrite of a `kind: llama` profile does not ([script profiles](script-profiles.md#request-defaults-and-usage)). Its loads and unloads appear in the audit log with source `system` and actor `bench run <run id>`, and in the history with `data.bench_run`, so they are not confused with a person's.
+The runner tags its requests with `X-Bench-Run: <run id>`. A script profile's `request_defaults` apply to those requests as to any client's; the `requests_live_timings` rewrite of a command profile does not ([script profiles](script-profiles.md#request-defaults-and-usage)). Its loads and unloads appear in the audit log with source `system` and actor `bench run <run id>`, and in the history with `data.bench_run`, so they are not confused with a person's.
 
 ## 5. Read the results
 

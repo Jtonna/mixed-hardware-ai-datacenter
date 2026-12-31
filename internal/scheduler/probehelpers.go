@@ -54,8 +54,8 @@ import (
 //     paused, not held, claimed, settling or in another pass), not local, whose
 //     agent takes generic launches, not in a helper cooldown, and that no
 //     other waiting request may use: no other script entry's current plan
-//     names it, and no built-in entry forces it or may be placed there. A busy node is never used: a
-//     probe never evicts or disturbs a load;
+//     names it, and no other script waits in fleet.wait. A busy node is
+//     never used: a probe never evicts or disturbs a load;
 //   - a plan (POST /api/plan, any read) never starts helpers: it answers from
 //     the cache, or pending;
 //   - one helper job at a time; at most helperStartsMax starts per
@@ -619,11 +619,8 @@ func waitsWithoutNode(e *entry) bool {
 }
 
 // waitsFor is a waiting request's profile that may use node n though no plan
-// names it ("" when none): one of a built-in kind that forces it, or, with no
-// forced nodes, any whose tiers and the no_auto rule allow it. Its nodes are
-// decided at each pass, so unlike a script's plan no list of them is kept. A
-// script that waits in fleet.wait counts as such a profile without
-// forced nodes; asker, whose probe it is, does not keep itself off.
+// names it ("" when none): one whose script waits in fleet.wait, for any node
+// the no_auto rule allows. asker, whose probe it is, does not keep itself off.
 func (c *schedCore) waitsFor(n core.Node, asker string) string {
 	for _, name := range slices.Sorted(maps.Keys(c.entries)) {
 		e := c.entries[name]

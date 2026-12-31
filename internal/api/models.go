@@ -492,7 +492,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		return 0
 	}
 
-	// ---- status: instances, learned needs, refusals ----
+	// ---- status: instances, refusals ----
 	type instList = []map[string]any
 	insts := map[string]instList{}
 	for _, i := range jlist(in.Status["instances"]) {

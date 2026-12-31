@@ -309,7 +309,7 @@ function baseStatus(now) {
     ],
     queue: [{ profile: SMALL, waiters: 1, age: 348, claimed: true, claim: [mac(3)] }, { profile: QWEN, waiters: 1, age: 37, claimed: true, claim: [mac(4)] }],
     quarantines: [{ node: mac(6), until: iso(t + 6 * 60000), level: 1, reason: 'preflight_failed', message: 'The pre-load check failed: the model did not fit the free memory.', since: iso(t - 600000) }],
-    backoffs: [], last_refusals: [], recent_loads: [], learned_needs: {},
+    backoffs: [], last_refusals: [], recent_loads: [],
     view: { age: 1, connected: true, stale: false, nodes },
     agents,
   };

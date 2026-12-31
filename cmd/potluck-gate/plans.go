@@ -35,9 +35,8 @@ waits until every fake agent is active and has sent a heartbeat, and
 reads GET /api/profiles until two reads in a row agree (--settle). A dump is,
 per profile: the profile's need (needs_mib, needs_basis, needs_measured) and
 every field of its plan, flattened: plan.action, plan.need_mib,
-plan.memory.nodes[<node>].will_take_mib, .basis, .host_overhead_mib,
-.host_overhead_source and every other field of each memory row. Fields whose
-name matches --ignore are left out (default: timestamps).
+plan.memory.nodes[<node>].will_take_mib, .basis and every other field of
+each memory row. Fields whose name matches --ignore are left out (default: timestamps).
 
 It compares old-1 with new-1 (what the new build changes), old-1 with old-2
 and new-1 with new-2 (the way back: both must be equal). For each comparison

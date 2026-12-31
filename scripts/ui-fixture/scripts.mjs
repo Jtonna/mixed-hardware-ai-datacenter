@@ -64,7 +64,7 @@ const SPECS = {
 export const isScriptProfile = id => Object.hasOwn(SPECS, id);
 export const scriptSpecs = () => Object.fromEntries(Object.entries(SPECS).map(([id, s]) => [id, Object.assign({ kind: 'script' }, s)]));
 
-export const scriptEntries = () => Object.entries(SPECS).map(([id, s]) => ({ id, kind: 'script', model: '', ctx: 0, parallel: 1, aliases: s.aliases || [], force_nodes: [], tensor_split: [], generated: false,
+export const scriptEntries = () => Object.entries(SPECS).map(([id, s]) => ({ id, kind: 'script', model: '', aliases: s.aliases || [], generated: false,
   needs_mib: 0, needs_basis: '', needs_measured: false, description: s.description, stage: s.stage, stage_set: true, host: 'node',
   plan: { action: id === 'image-maker' ? 'serve' : 'start', nodes: [], would_start: true } }));
 

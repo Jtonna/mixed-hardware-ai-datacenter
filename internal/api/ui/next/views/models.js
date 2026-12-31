@@ -38,18 +38,18 @@ import { h } from '../core/dom.js';
 import { registerView, href, navigate } from '../core/router.js';
 import { state } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, legend, memoryRow, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
+import { liveView, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
-import { num, gb, tps, dur, ago, plural, agoText, dateTime, bytes, DASH } from '../core/format.js';
-import { staleBanner, nodeName, nodeMemory, machines, shortReason, plainReason } from '../core/status.js';
+import { num, tps, dur, ago, plural, agoText, dateTime, DASH } from '../core/format.js';
+import { staleBanner, nodeName, machines, shortReason, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
 import { catalog, onCatalog, needCatalog, refreshCatalog } from '../core/catalog.js';
 import { logsLink, profileQuery, padded } from '../core/logs.js';
 import { tipText } from '../core/charts.js';
-import { stateBadge, fitOf, cannotRun, runsOnCell, testRun } from './models/common.js';
+import { stateBadge, fitOf, cannotRun, runsOnCell } from './models/common.js';
 import { mountDetail } from './models/detail.js';
-import { splitProfiles, prodText, testText, prodNeeds, profName, needBasis, zonesFor, restorePoints, needKinds, isScript, scriptRow } from './models/kinds.js';
+import { splitProfiles, prodText, testText, prodNeeds, needBasis, zonesFor, needKinds, isScript, scriptRow } from './models/kinds.js';
 import { trashFooter, hasTrash, deleteModel, deletedText, mountTrash } from './models/trash.js';
 
 // the reasons of what is drawn but not built yet (p7-models-backend-STATUS.md)
@@ -136,11 +136,8 @@ const zoneLinks = list => list.flatMap((z, i) => [i ? ', ' : null, h('a.mdl-zone
   onclick: e => e.stopPropagation(), onkeydown: e => e.stopPropagation() }, z)]);
 
 function inUse(m) {
-  const all = m.instances || [];
-  if (!all.length) return null;
-  // run-scoped instances are said apart, each as "test run e2 on node-01": never in production's zones
-  const tests = all.filter(i => i.scope).map(i => ['test run ' + i.scope + ((i.nodes || []).length ? ' on ' : ''), ...zoneLinks(i.nodes || [])]);
-  const insts = all.filter(i => !i.scope);
+  const insts = m.instances || [];
+  if (!insts.length) return null;
   const ready = [...new Set(insts.filter(i => i.state !== 'starting').flatMap(i => i.nodes || []))];
   const loading = [...new Set(insts.filter(i => i.state === 'starting').flatMap(i => i.nodes || []))].filter(z => !ready.includes(z));
   const zones = zoneLinks;
@@ -149,7 +146,6 @@ function inUse(m) {
   else if (insts.some(i => i.state !== 'starting')) parts.push('in use');
   if (loading.length) parts.push(['loading on ', ...zones(loading)]);
   else if (!ready.length && insts.some(i => i.state === 'starting')) parts.push('loading');
-  parts.push(...tests);
   return h('span.mdl-inuse', { 'data-inuse': '' }, parts.flatMap((x, i) => [i ? ' · ' : null, x]));
 }
 
@@ -202,11 +198,9 @@ function diskLine(models, disk) {
   return h('span', { class: 'lbl mdl-disk' + (full ? ' full' : ''), title, 'data-disk': '' }, parts.join(' · '), full ? ' · nearly full' : null);
 }
 
-// hostLine(p) -> "hosted on <node> · +1.5 GB for the host" for a profile whose llama-server runs on a node
+// hostLine(p) -> "hosted on <node>" for a profile whose server runs on a node
 const hostLine = p => (p.host === 'node'
-  ? h('span.sub', { title: 'llama-server runs on this zone, started by its agent' }, 'hosted on ' + (p.host_node || 'its first forced zone'),
-    p.host_overhead_mib ? ` · +${gb(p.host_overhead_mib)} for the host` : null, p.host_problem ? h('span.err-t', ' · ' + p.host_problem) : null)
-  : null);
+  ? h('span.sub', { title: "The model's server runs on this zone, started by its agent" }, 'hosted on ' + (p.host_node || 'a zone')) : null);
 
 // needText(mib) -> "~18.5 GB": a tilde, as a need is approximate, and one
 // decimal (the owner's note 7, 25 Nov)
@@ -215,7 +209,7 @@ export const needText = mib => '~' + (mib / 1024).toLocaleString('en-US', { mini
 const needRange = r => (needText(r.lo.needs_mib) === needText(r.hi.needs_mib) ? needText(r.lo.needs_mib)
   : needText(r.lo.needs_mib).replace(/ GB$/, '') + ' to ' + needText(r.hi.needs_mib).slice(1));
 // needEnd(p) -> "qwen3.5-4b at 16k ~3.3 GB (measured)"
-const needEnd = p => `${profName(p)} ${needText(p.needs_mib)} (${needBasis(p)})`;
+const needEnd = p => `${p.id} ${needText(p.needs_mib)} (${needBasis(p)})`;
 // needEnds(r) -> the profile at each end, or the one profile
 const needEnds = r => (r.lo === r.hi ? needEnd(r.lo) : needEnd(r.lo) + ' … ' + needEnd(r.hi));
 // noProd(m) -> true for a model file whose configurations are all tests
@@ -295,35 +289,6 @@ function needsLine(m, st, f) {
     f.need ? [h('span.mut', ' · needs '), h('span', { title: f.title }, needText(f.need)), tail ? h('span.mut', ' (' + tail + ')') : null] : null);
 }
 
-// convMemory(m) -> the panel's "Conversation memory" line, ONE short line
-// that never lists profiles (the owner's walkthrough, build-92 W1): for a
-// recurrent or windowed family, the size of one restore point (context
-// checkpoint) the model keeps on the hosting machine, the cluster's default
-// number with its size, how many profiles set their own (their figure is the
-// Configurations table's "Restore points" column and their own panel), and
-// whether what it needs counts them (GET /api/profiles host_memory;
-// scheduler hostmem.go). Nothing for a plain family.
-function convMemory(m) {
-  const all = (m.profiles || []).filter(p => restorePoints(p));
-  const prod = splitProfiles(all).prod;
-  const withHM = prod.length ? prod : all;
-  const hm = (withHM.find(p => p.host_memory.checkpoints > 0) || all.find(p => p.host_memory.checkpoints > 0) || {}).host_memory;
-  if (!hm) return null;
-  const head = h('span.mut', 'Conversation memory: ');
-  // a window model whose size the header does not tell: no number until a load's log gives it
-  if (hm.size_unknown) return h('div', { 'data-convmem': 'unknown' }, head, 'restore points on the hosting machine; their size is not known yet: read at the first load.');
-  const mb = num(Math.round(hm.cell_mib));
-  const parts = [hm.from_log ? `${mb} MB per restore point on the hosting machine, as logged at a load at ctx ${num(hm.logged_ctx)}`
-    : `${hm.estimate ? 'at most' : 'about'} ${mb} MB per restore point on the hosting machine`];
-  const own = withHM.filter(p => restorePoints(p).own);
-  const base = (withHM.find(p => !restorePoints(p).own) || {}).host_memory;
-  if (base) parts.push(`${/default/.test(base.checkpoints_from || '') ? 'default' : 'up to'} ${num(base.checkpoints)} (${num(Math.round(base.checkpoints_mib || 0))} MB)`);
-  if (own.length) parts.push(base ? `${plural(own.length, 'profile')} ${own.length === 1 ? 'sets its' : 'set their'} own` : 'each profile sets its own');
-  parts.push(hm.counted ? 'counted in what it needs' : 'not yet counted in what it needs');
-  return h('div', { 'data-convmem': hm.from_log ? 'logged' : '', title: hm.from_log ? `Read from the model server's log at a load of ${hm.logged_file} (file of ${num(hm.logged_file_bytes)} bytes); kept until a restart` : null },
-    head, parts.join(' · ') + '.');
-}
-
 // the side panel of one model
 function modelPanel(st, m, ps) {
   const f = fitOf(m, st);
@@ -333,15 +298,11 @@ function modelPanel(st, m, ps) {
   const all = m.profiles || [];
   // the production profiles are the model's profiles; the rest is one collapsed line (views/models/kinds.js)
   const split = splitProfiles(all), tests = split.test;
-  // production profiles by context (then by id)
-  const hand = split.prod.slice().sort((a, b) => (a.ctx || 0) - (b.ctx || 0) || String(a.id).localeCompare(String(b.id)));
-  const ctxs = [...new Set(hand.map(p => p.ctx).filter(Boolean))].sort((x, y) => x - y);
+  const hand = split.prod.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
   const q = ps.q.trim().toLowerCase();
   // "Unload when idle" from ttl_s (v60; 0 = never); no column when the server has no ttl_s
   const ttlCol = hand.some(p => typeof p.ttl_s === 'number');
-  // "Restore points" for a model that keeps them (a recurrent or windowed family)
-  const rpCol = hand.some(p => restorePoints(p));
-  const rows = hand.filter(p => (!q || p.id.toLowerCase().includes(q) || profileLabel(p).toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q)) && (!ps.ctx || String(p.ctx) === ps.ctx));
+  const rows = hand.filter(p => !q || p.id.toLowerCase().includes(q) || profileLabel(p).toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q));
   if (ps.view === 'bench') return benchView(m, ps);
   if (ps.view === 'edit') return editView(m, ps);
   return [
@@ -363,7 +324,6 @@ function modelPanel(st, m, ps) {
       h('div.row', { style: 'gap:10px;flex-wrap:wrap' }, h('b', m.short_name || m.name), m.publisher ? h('span.mut', m.publisher) : null,
         stateBadge(m, st), m.kind === 'llama' && !m.exists ? badge('File missing', 'fail') : null),
       needsLine(m, st, f),
-      convMemory(m),
       // the six facts in a quiet two-column grid: muted labels, values at the body weight (build-92 W1)
       factGrid([
         m.family ? ['Family', h('span', m.family)] : null,
@@ -377,43 +337,30 @@ function modelPanel(st, m, ps) {
       h('div.dh', h('h3', 'Configurations ', h('span.mut', prodText(hand.length))),
         h('div.mdl-cfg-tools',
           hand.length > 1 ? searchField(ps.q, v => { ps.q = v; ps.redraw(); }, 'Search profiles', 'mdl-psearch') : null,
-          ctxs.length > 1 ? filterSelect('Context', [{ id: '', label: 'any' }].concat(ctxs.map(c => ({ id: String(c), label: num(c) }))), ps.ctx, v => { ps.ctx = v; ps.redraw(); }) : null,
           // "Make standard profiles" is on the model's page now (build-92 W1)
           h('a.btn.sm', { href: href('profiles', ['new']), title: 'Open the profile editor' }, 'Add profile'))),
       // the table grows with the panel: ONE scroll container, the panel body (build-92 W1)
       hand.length ? (rows.length ? h('div.mdl-ptwrap', h('table.tbl.mdl-ptbl',
-        h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th.r', { scope: 'col' }, 'Context'),
-          h('th.r', { scope: 'col', title: 'What a load of this profile needs: measured, or estimated from the file' }, 'Memory needed'),
+        h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'),
+          h('th.r', { scope: 'col', title: 'What a load of this profile needs: set by hand, or measured' }, 'Memory needed'),
           ttlCol ? h('th.r', { scope: 'col', title: 'How long the model stays loaded with no request (the ttl of the profile, else the default)' }, 'Unload when idle') : null,
-          rpCol ? h('th.r', { scope: 'col', title: 'Restore points (context checkpoints) kept on the hosting machine; "own": set in the profile\'s extra arguments' }, 'Restore points') : null,
           h('th', { scope: 'col' }, h('span.sr', 'Edit')))),
         h('tbody', rows.map(profileRow))))
         : h('p.mut.mdl-pad', 'No profile matches.'))
         : h('p.mut.mdl-pad', all.length ? 'No production profile: only test profiles.' : 'No configuration uses this file yet. Add a profile to load it.'),
       // the test profiles: one collapsed line to the Test profiles page, never counted as profiles
       tests.length ? h('p.mdl-tests.mdl-pad', { key: 'tests', 'data-tests': String(tests.length) },
-        h('a', { href: href('test-profiles', [], { model: m.file || m.key }), title: 'On the Test profiles page, out of the way' }, (hand.length ? 'and ' : '') + testText(tests.length))) : null),
+        h('a', { href: href('test-profiles'), title: 'On the Test profiles page, out of the way' }, (hand.length ? 'and ' : '') + testText(tests.length))) : null),
   ];
   // one profile's row (production table and the test list)
   function profileRow(p) {
     return h('tr', { key: p.id, 'data-profile': p.id },
           h('td', h('span', { 'data-shown': '' }, profileLabel(p)), profileLabel(p) !== p.id ? h('span.sub.mono', { title: 'The id clients send' }, p.id) : null, loadedProfiles.has(p.id) ? h('span.mdl-pill', { title: 'Loaded now' }, 'Now') : null, isScript(p) ? h('span.sub', { 'data-kind': 'script', title: 'Its script says what runs, where, and with which files' }, 'Script profile') : null, p.description ? h('span.sub', p.description) : null,
-            p.parallel > 1 ? h('span.sub', `${num(p.parallel)} requests in parallel`) : null, hostLine(p)),
-          h('td.r.mono', p.ctx ? num(p.ctx) : DASH),
+            hostLine(p)),
           h('td.r', p.needs_mib ? [h('span.mono', num(p.needs_mib) + ' MiB'), h('span.sub', { title: p.needs_basis || null, 'data-basis': needBasis(p) }, needBasis(p))] : h('span.mut', DASH)),
           ttlCol ? (typeof p.ttl_s === 'number' ? h('td.r.mono', { 'data-ttl': String(p.ttl_s) }, p.ttl_s > 0 ? dur(p.ttl_s) : 'Never') : h('td.r.mut', DASH)) : null,
-          rpCol ? rpCell(p) : null,
           h('td.r', h('button.go', { type: 'button', 'data-act': 'edit', 'aria-label': 'Edit ' + p.id, title: 'Edit it here', onclick: () => ps.edit(p.id) }, h('span.tx', 'Edit'), icon('M8 5l5 5-5 5'))));
   }
-}
-
-// rpCell(p) -> the "Restore points" cell: the number, "own" beside it when
-// the profile sets it in its extra arguments; a dash for a profile without
-export function rpCell(p) {
-  const r = restorePoints(p);
-  if (!r) return h('td.r.mut', DASH);
-  return h('td.r', { 'data-restore-points': String(r.n), 'data-own': r.own ? '' : null, title: r.mib != null ? num(Math.round(r.mib)) + ' MB on the hosting machine' : null },
-    h('span.mono', num(r.n)), r.own ? h('span.mut', ' own') : null);
 }
 
 // backBar(m, ps) -> the way back to the panel's main view
@@ -439,18 +386,16 @@ function planWords(r) {
 // loadedBlock(st, insts) -> the panel's "Loaded now" block: per instance of
 // the model its profile, state and zones (links), then what the instance
 // card above the list used to show (the reviewer, 25 Nov): requests in
-// flight and waiting, served, the last request's speed, its memory, and the
-// memory per zone from the load log; while it loads, how far and how long.
+// flight and waiting, served and the last request's speed; while it loads,
+// who waits for it.
 // The catalog names the zones; the live status (matched by profile) has the
 // figures. Nothing when the model is not loaded.
 function loadedBlock(st, insts) {
   if (!insts.length) return null;
   const live = p => (st.instances || []).find(x => x.profile === p) || null;
-  const anyMem = insts.some(i => { const x = live(i.profile); return x && (x.nodes || []).some(n => nodeMemory(n).total_mib > 0); });
   const allLoading = insts.every(i => i.state === 'starting');
   return h('section.zpart', { key: 'loaded', 'data-loaded': '' },
-    h('div.mdl-loaded-h', h('h3', allLoading ? 'Loading now' : 'Loaded now'),
-      anyMem ? h('div.mdl-key', legend([['m', 'Model'], ['k', 'KV cache'], ['c', 'Compute']])) : null),
+    h('div.mdl-loaded-h', h('h3', allLoading ? 'Loading now' : 'Loaded now')),
     insts.map(i => {
       const x = live(i.profile) || {};
       const loading = i.state === 'starting' || x.state === 'starting';
@@ -458,11 +403,6 @@ function loadedBlock(st, insts) {
       const lr = x.last_request;
       const facts = [];
       if (loading) {
-        const load = x.load || {};
-        const frac = load.progress != null ? load.progress : x.load_progress;
-        const eta = load.eta_s;
-        if (frac != null) facts.push(Math.round(frac * 100) + '% loaded');
-        if (eta != null) facts.push('about ' + dur(eta < 90 ? Math.round(eta) : Math.round(eta / 60) * 60) + ' left');
         if (x.waiters > 0) facts.push(plural(x.waiters, 'request') + ' waiting for it');
       } else {
         const inFlight = x.in_flight != null ? x.in_flight : i.in_flight || 0;
@@ -471,14 +411,11 @@ function loadedBlock(st, insts) {
         const served = x.requests_served != null ? x.requests_served : i.requests_served;
         if (served != null) facts.push(num(served) + ' served');
         if (lr && lr.tokens_per_second > 0) facts.push(h('span', { title: 'The last finished request: ' + num(lr.output_tokens) + ' tokens out in ' + dur((lr.duration_ms || 0) / 1000) }, tps(lr.tokens_per_second) + ' tok/s'));
-        const memMib = x.device_total_mib || i.memory_mib;
-        if (memMib) facts.push(h('span', { title: 'On the zones, from the load log' }, gb(memMib)));
       }
       return h('div.mdl-inst', { key: 'i-' + i.profile, 'data-profile': i.profile, 'data-state': loading ? 'starting' : 'ready' },
-        h('div.mdl-inst-h', h('span.mono', i.profile), loading ? badge('Loading', 'load') : badge('Ready', 'ready'), testRun(i),
+        h('div.mdl-inst-h', h('span.mono', i.profile), loading ? badge('Loading', 'load') : badge('Ready', 'ready'),
           names.length ? h('span.mut', 'on ', zoneLinks(names)) : null),
-        facts.length ? h('div.mut.mdl-inst-f', facts.flatMap((v, k) => [k ? ' · ' : null, v])) : null,
-        loading ? null : (x.nodes || []).filter(n => nodeMemory(n).total_mib > 0).map(n => memoryRow(nodeName(st, n.id), nodeMemory(n), n.budget_mib)));
+        facts.length ? h('div.mut.mdl-inst-f', facts.flatMap((v, k) => [k ? ' · ' : null, v])) : null);
     }));
 }
 

@@ -109,7 +109,7 @@ export function explain(raw) {
     const mins = Math.round(m[1] / 60), inner = explain(m[2]);
     return { short: inner.short || 'Waited too long', text: lead + `Waited ${mins >= 1 ? mins + ' min' : m[1] + ' s'} without finding room. ` + inner.text };
   }
-  s = s.replace(/^placer:\s*/i, '').replace(/\s*\(defaults\.forced_fit_check is reject\)\.?$/i, '');
+  s = s.replace(/^placer:\s*/i, '');
   const ff = forcedFit(s);
   if (ff) return { short: ff.short, text: lead + ff.text };
   const whole = clause(s);

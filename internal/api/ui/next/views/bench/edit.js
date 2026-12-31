@@ -27,7 +27,7 @@ import { h, morph } from '../../core/dom.js';
 import { href, navigate, setLeaveGuard } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { dialog, toast, diffView, skeleton, empty, profileLabel, isKept } from '../../core/ui.js';
-import { num, plural, ctx as ctxWord } from '../../core/format.js';
+import { num, plural } from '../../core/format.js';
 import { bench, loadLists, groupById, benchmarkById, groupTitle, benchTitle, entryOf, matrixWords, phasesOf, notYet, WHY } from './common.js';
 import { kindIcon } from './list.js';
 import { andList, nodeName } from './run.js';
@@ -544,7 +544,7 @@ export function benchEditor(er) {
     const recipe = !!st.b.inputs;
     const profiles = docs.profiles || [];
     const pOpt = p => h('option', { value: p.id, selected: p.id === st.b.profile },
-      [profileLabel(p), p.model_name, p.ctx ? ctxWord(p.ctx) : '', (p.force_nodes || []).length ? `forced on ${plural(p.force_nodes.length, 'zone')}` : ''].filter(Boolean).join(' · '));
+      profileLabel(p));
     sh.guard();
     morph(el, [
       st.note ? h('div.banner.warn.ed-note', { role: 'status', key: 'note' }, st.note) : null,

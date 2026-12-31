@@ -36,7 +36,7 @@ func ovStatus(now time.Time) map[string]any {
 		"instances": []any{
 			map[string]any{"profile": "alpha", "state": "ready", "in_flight": 1, "parallel": 2,
 				"nodes": []any{map[string]any{"id": ovA, "role": "host", "share": 0.6}, map[string]any{"id": ovB, "role": "helper", "share": 0.4}}},
-			map[string]any{"profile": "beta", "state": "starting", "load_progress": 0.3, "nodes": []any{map[string]any{"id": ovC, "role": "host", "share": 1.0}}},
+			map[string]any{"profile": "beta", "state": "starting", "nodes": []any{map[string]any{"id": ovC, "role": "host", "share": 1.0}}},
 		},
 		"queue":       []any{map[string]any{"profile": "beta", "waiters": 1, "claim": []any{ovC}}},
 		"quarantines": []any{map[string]any{"node": ovE, "until": iso(5 * time.Minute), "reason": "preflight_failed", "message": "the pre-load check failed"}},
@@ -122,7 +122,7 @@ func TestUINextOverview(t *testing.T) {
 		map[string]any{"name": "overview: zones in the design's words", "route": "#/overview", "status": st,
 			"expect": []string{"ALL ZONES", "3 in use", "1 free", "1 down", "1 off", "Sort: needs attention first", "Chip: any", "Memory: any", "Temperature: any",
 				"Status", "Zone", "Doing", "Memory", "Temp", "24 h ago", "Availability, hour by hour", "now",
-				"In use", "Host 60%", "Helper 40%", "Loading", "30% loaded", "Free in 1", "Next: ", "gamma", "Set aside", "Load failed, back at",
+				"In use", "Host 60%", "Helper 40%", "Loading", "Free in 1", "Next: ", "gamma", "Set aside", "Load failed, back at",
 				"Off", "Switched off by you", " | Chip X", " | Device Y", "6.0 / 8.0 GB", "58 °C", "Colour key", "Showing 6 of 6"},
 			// the pinned running request outlines node-a and node-b as one box; the rest are dimmed
 			"has": []string{".zsc.dim", "div.zr.hi.g-top[data-zone='" + ovA + "']", "div.zr.hi.g-bot[data-zone='" + ovB + "']", ".avail i.use3", ".avail i.load", ".avail i.down", ".avail i.off"}},

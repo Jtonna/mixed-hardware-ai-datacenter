@@ -153,7 +153,7 @@ const LONG = [
 const OWN = [{ id: 'gemma-4-27b:32k', file: 'gemma-4-27b-it-Q4_K_M.gguf', short: 'gemma-4-27b', ctx: 32768 }, { id: 'gemma-4-12b:64k', file: 'gemma-4-12b-it-Q4_K_M.gguf', short: 'gemma-4-12b', ctx: 65536 },
   { id: 'qwen3-14b', file: 'Qwen3-14B-Q4_K_M.gguf', short: 'qwen3-14b', ctx: 16384 }].map(o => Object.assign({ stage: 'production' }, o));
 const longCatalog = () => LONG.concat(OWN).map(l => ({ key: l.file, kind: 'llama', file: l.file, exists: true, size_bytes: 2 ** 30, name: l.short, short_name: l.short, state: 'not_loaded', icon: null,
-  profiles: [{ id: l.id, ctx: l.ctx, stage: l.stage, shown_name: (l.stage === 'test' ? 'TEST - ' : '') + l.id }], profile_count: 1, generated_count: 0, startable_count: 1,
+  profiles: [{ id: l.id, stage: l.stage, shown_name: (l.stage === 'test' ? 'TEST - ' : '') + l.id }], profile_count: 1, generated_count: 0, startable_count: 1,
   instances: [], measured: [], loads: { count: 0, recent: [] } }));
 // the scheduler's own machine hosting, one console holding the whole model (live's most common row)
 const WIDE_HOST = helper => [{ id: 'local', name: 'scheduler-host', role: 'host' }, { id: '02:00:00:00:00:0b', name: helper, role: 'helper', share: 1 }];
@@ -304,7 +304,7 @@ function baseStatus(now) {
     instances: [
       { profile: BIG, state: 'ready', in_flight: 2, waiters: 0, parallel: 4, host: 'node', host_node: mac(1), requests_served: 190,
         nodes: [{ id: mac(1), role: 'host', share: 0.4 }, { id: mac(2), role: 'helper', share: 0.35 }, { id: mac(5), role: 'helper', share: 0.25 }] },
-      { profile: SMALL, state: 'starting', in_flight: 0, waiters: 1, load_progress: 0.56, load: { progress: 0.56 }, parallel: 1, host: 'node', host_node: mac(3),
+      { profile: SMALL, state: 'starting', in_flight: 0, waiters: 1, load: { started_at: iso(t - 60000), elapsed_s: 60 }, parallel: 1, host: 'node', host_node: mac(3),
         nodes: [{ id: mac(3), role: 'host', share: 1 }] },
     ],
     queue: [{ profile: SMALL, waiters: 1, age: 348, claimed: true, claim: [mac(3)] }, { profile: QWEN, waiters: 1, age: 37, claimed: true, claim: [mac(4)] }],
@@ -563,15 +563,15 @@ const server = http.createServer((req, res) => {
     stored_config: storedConfig(CONFIG),
     storage: { database: { dir: '/data', on: true, bytes: 37600000 }, history: { dir: '/data/history', on: true, bytes: 3000000, files: 4 }, usage: { size_bytes: 9400000 }, child_logs: { dir: '/data/logs', bytes: 23700000, files: 12 } } });
   if (p === '/api/agents') return json(res, 200, { agents: ['ops-bot', 'coding agent', 'report writer'].map((name, i) => ({ id: 'agent-' + i, name, key_prefix: 'ptk_' + i, created_at: now - (i + 2) * 24 * H, request_count: 10 * i })) });
-  // GET /api/config/profiles/{id}: one profile's stored spec (the profile panel's
-  // extra arguments, "Compare with…"); glm-4.5-air carries a long argument list
-  // here only, for the narrow-width layout checks (TestUILayoutNoOverlap)
+  // GET /api/config/profiles/{id}: one profile's stored spec ("Compare with…");
+  // glm-4.5-air carries a long option here only, for the narrow-width layout
+  // checks (TestUILayoutNoOverlap)
   if (req.method === 'GET' && /^\/api\/config\/profiles\/[^/]+$/.test(p)) {
     const id = decodeURIComponent(p.slice('/api/config/profiles/'.length));
     const sp = (SCRIPTS && scriptSpecs()[id]) || profileSpecs()[id];
     if (!sp) return json(res, 404, { error: { message: `no profile ${id}`, type: 'not_found' } });
     const long = ['--ctx-checkpoints', '3', '--cache-ram', '0', '--jinja', '--chat-template-kwargs', '{"enable_thinking":false}', '--override-tensor', 'blk\\.(1[0-9]|2[0-9])\\.ffn_.*_exps\\.=CPU'];
-    return json(res, 200, { revision: cfgDoc().revision, id, profile: Object.assign({}, sp, id === 'glm-4.5-air' ? { extra_args: long } : {}) });
+    return json(res, 200, { revision: cfgDoc().revision, id, profile: Object.assign({}, sp, id === 'glm-4.5-air' ? { options: Object.assign({}, sp.options, { args: long.join(' ') }) } : {}) });
   }
   if (p === '/api/config/schema') return json(res, 200, cfgSchema);
   if (p === '/api/config/settings') { const d = cfgDoc(); return json(res, 200, { revision: d.revision, settings: PENDING ? Object.assign({}, d.settings, { default_model_source: PZ_SOURCE }) : d.settings, settings_set: d.settings_set }); }
@@ -616,11 +616,11 @@ const server = http.createServer((req, res) => {
 // ---------- the model actions (fixed answers, nothing changes) ----------
 
 const PROFILES = [
-  { id: BIG, model: 'gemma-4-27b', ctx: 32768, needs_mib: 18900, generated: false },
-  { id: SMALL, model: 'gemma-4-12b', ctx: 65536, needs_mib: 9800, generated: false },
-  { id: QWEN, model: 'qwen3-14b', ctx: 16384, needs_mib: 11200, generated: false },
-  { id: 'qwen3-4b', model: 'qwen3-4b', ctx: 8192, needs_mib: 3900, generated: false },
-  { id: 'bench-qwen4b-auto-2048', model: 'qwen3-4b', ctx: 2048, needs_mib: 3300, generated: true },
+  { id: BIG, model: 'gemma-4-27b', needs_mib: 18900, generated: false },
+  { id: SMALL, model: 'gemma-4-12b', needs_mib: 9800, generated: false },
+  { id: QWEN, model: 'qwen3-14b', needs_mib: 11200, generated: false },
+  { id: 'qwen3-4b', model: 'qwen3-4b', needs_mib: 3900, generated: false },
+  { id: 'bench-qwen4b-auto-2048', model: 'qwen3-4b', needs_mib: 3300, generated: true },
 ];
 const MODEL_ROUTE = /^\/api\/(plan|load|unload|models\/(drain|undrain)\/.+)$/;
 const apiError = (res, code, reason, message) => json(res, code, { error: { code, message, reason, type: 'invalid_request_error', param: null } });
@@ -637,7 +637,7 @@ async function modelAction(req, res, p) {
   if (p === '/api/plan') {
     const prof = PROFILES.find(x => x.id === model) || { needs_mib: 9800 };
     const placement = nodes.map(n => ({ id: n, addr: '', budget_mib: 13100, local: false }));
-    const base = { model, action: 'start', placement, need_mib: prof.needs_mib, fit_need_mib: Math.round(prof.needs_mib * 1.05), measured: false, reason: '', warning: '', tight_fit: false };
+    const base = { model, action: 'start', placement, need_mib: prof.needs_mib, fit_need_mib: Math.round(prof.needs_mib * 1.05), measured: false, reason: '', tight_fit: false };
     if (LOAD === 'reject') return json(res, 200, Object.assign(base, { action: 'reject', placement: [], reason: unusable }));
     if (LOAD === 'evict') return json(res, 200, Object.assign(base, { action: 'evict', victims: [{ profile: QWEN, busy: false }] }));
     return json(res, 200, base);

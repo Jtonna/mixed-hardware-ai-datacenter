@@ -158,7 +158,7 @@ function fleetStatus(base, now) {
     const host = s.members.find(m => m.role === 'host') || s.members[0];
     const o = { profile: s.profile, state: s.state, in_flight: s.in_flight, waiters: 0, parallel: s.parallel, host: 'node', host_node: fmac(host.z.i), requests_served: 40,
       nodes: s.members.map(m => Object.assign({ id: fmac(m.z.i), role: m.role }, m.share != null && s.members.length > 1 ? { share: m.share } : {})) };
-    if (s.state === 'starting') Object.assign(o, { load_progress: s.progress, load: { progress: s.progress } });
+    if (s.state === 'starting') o.load = { started_at: iso(t - 60000), elapsed_s: 60 };
     return o;
   });
   const st = Object.assign({}, base, { instances, queue: [], quarantines, view: Object.assign({}, base.view, { nodes }), agents });

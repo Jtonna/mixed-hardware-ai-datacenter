@@ -50,7 +50,7 @@ export const GROUPS = [
   ['safety', 'Safety', 'Checks that keep the scheduler from starting a model that will not fit. Loosening them trades safety for room.'],
   ['agents', 'Agents', 'Where the zones come from, and how the machines that run potluck-agent are used.'],
   ['workers', 'Workers', 'How quickly a silent or hung worker is noticed.'],
-  ['runtime', 'Runtime', 'The llama.cpp binary, the local GPU and the name of the machine the scheduler runs on.'],
+  ['runtime', 'Runtime', 'The host program and the name of the machine the scheduler runs on.'],
   ['api', 'API', 'The web socket, the API and the page itself.'],
   ['health', 'Health', 'When the scheduler counts its own core loop as slow, and the disk budget of the models folder.'],
   ['retention', 'Retention', 'How much history and how many log files are kept.'],
@@ -69,9 +69,6 @@ const UNUSED_WITH_AGENTS = {
 
 // What loosening a safety setting risks, one plain line each (shown with the full help).
 const RISK = {
-  forced_fit_check: 'Set to off or warn, a profile with forced zones can start even though its model does not fit, and the machine can run out of memory. Machines that join through agents are always checked.',
-  split_skew_margin: 'A larger margin lets one zone of a split model take more than its share, which can push that zone over its memory.',
-  estimate_margin: 'A smaller margin trusts the memory estimate more. If the estimate is low, a load can run a zone out of memory.',
   load_memory_floor_mib: 'Set lower, or to 0, a load that is eating a shared-memory machine is no longer stopped in time, and the machine can crash.',
 };
 

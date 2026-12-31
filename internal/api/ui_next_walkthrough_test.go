@@ -109,33 +109,6 @@ func TestUINextBenchWalkthroughRefusedField(t *testing.T) {
 	}})
 }
 
-// s5: a memory figure under 1 GB is in MB (as the Models page writes a
-// small size), 1 GB and over in GB with one decimal; the Placement
-// preview's conversation-memory sentences use that one rule (core/format.js gb).
-func TestUINextPlacementMemoryUnits(t *testing.T) {
-	e := newEnv(t, chatOK)
-	var status map[string]any
-	json.Unmarshal([]byte(body(t, e.get("/api/status"))), &status)
-	plan := func(ck, pc float64) map[string]any {
-		var p map[string]any
-		if err := json.Unmarshal([]byte(body(t, e.post("/api/plan", `{"model":"alpha"}`))), &p); err != nil {
-			t.Fatal(err)
-		}
-		p["host"] = "server"
-		p["host_memory"] = map[string]any{"family": "windowed", "cell_mib": 50, "checkpoints": 3, "checkpoints_mib": ck, "prompt_cache_mib": pc,
-			"counted": true, "machine": "host-1", "checkpoints_from": "the cluster default", "prompt_cache_from": "the cluster default", "estimate": true}
-		return p
-	}
-	small, big := plan(151, 0), plan(1608, 0)
-	cases := []any{
-		map[string]any{"name": "s5: 151 MiB is 151 MB", "route": "#/placement/alpha", "status": status, "fetch": map[string]any{"/api/plan": small},
-			"expect": []string{"Conversation memory of the host process: up to 151 MB (restore points 151 MB, prompt cache 0 MB)"}, "absent": []string{"0.1 GB", "0.0 GB"}},
-		map[string]any{"name": "s5: 1,608 MiB is 1.6 GB", "route": "#/placement/alpha", "status": status, "fetch": map[string]any{"/api/plan": big},
-			"expect": []string{"up to 1.6 GB (restore points 1.6 GB"}},
-	}
-	uiExec(t, map[string]any{"modules": []string{"views/placement.js"}, "fetch": map[string]any{}, "cases": cases})
-}
-
 // W3.1: on the Benchmarks Overview the "Recent runs" card stands above
 // "Latest result for each model" (the owner's walkthrough, build-92).
 func TestUINextBenchWalkthroughOverviewOrder(t *testing.T) {
@@ -272,50 +245,16 @@ func TestUINextWeightTokens(t *testing.T) {
 
 // W1: the model's side panel, toned down (the owner's walkthrough, build-92;
 // board walkthrough-fixes frame 1). One scroll container (the panel body);
-// "Open the model's page" first; the conversation memory in one line that
-// names no profile; no line of profiles under "Runs on"; the six facts in
-// the quiet grid; the per-profile restore points in a column of the panel's
-// and the page's Configurations tables (a profile with its own
-// --ctx-checkpoints: its number, "own" beside it); "Make standard profiles"
-// on the model's page, not in the panel.
+// "Open the model's page" first; no line of profiles under "Runs on"; the six
+// facts in the quiet grid.
 func TestUINextModelPanelToneDown(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--models", "five"}, "/api/models", "/api/status")
 	st := fetch["/api/status"]
-	cluster := map[string]any{"family": "recurrent", "cell_mib": 50.25, "checkpoints": 32, "checkpoints_mib": 1608, "prompt_cache_mib": 0, "on_node": false, "counted": true,
-		"per_slot": 32, "checkpoints_from": "the cluster default", "prompt_cache_from": "the cluster default"}
-	own := map[string]any{"family": "recurrent", "cell_mib": 50.25, "checkpoints": 3, "checkpoints_mib": 151, "prompt_cache_mib": 0, "on_node": false, "counted": true,
-		"per_slot": 3, "checkpoints_from": "from this profile's extra arguments", "prompt_cache_from": "from this profile's extra arguments"}
-	mixed := withHostMemory(t, fetch["/api/models"], mdlLoaded, cluster).(map[string]any)
-	var first string
-	var ids []string
-	for _, m := range jlist(mixed["models"]) {
-		if mm := jmap(m); jstr(mm["key"]) == mdlLoaded {
-			ps := jlist(mm["profiles"])
-			jmap(ps[0])["host_memory"] = own
-			first = jstr(jmap(ps[0])["id"])
-			for _, p := range ps {
-				ids = append(ids, jstr(jmap(p)["id"]))
-			}
-		}
-	}
-	f := map[string]any{}
-	for k, v := range fetch {
-		f[k] = v
-	}
-	f["/api/models"] = mixed
-	// the conversation line and the needs line name no profile
-	var noIDs []string
-	for _, id := range ids {
-		noIDs = append(noIDs, `Conversation memory:[^\n.]*`+regexp.QuoteMeta(id))
-	}
 	panel := "#/models?model=" + mdlLoaded
-	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "W1: one scroll container, the panel body", "route": panel, "status": st,
 			"pageHas":  []string{"aside.side .side-body table.mdl-ptbl", "aside.side .mdl-ptwrap table.mdl-ptbl"},
 			"pageNone": []string{"aside.side .side-body .scroll", "aside.side .mdl-pscroll"}},
-		map[string]any{"name": "W1: the conversation line is one line and names no profile", "route": panel, "status": st,
-			"page":        []string{"Conversation memory: about 50 MB per restore point on the hosting machine · default 32 (1,608 MB) · 1 profile sets its own · counted in what it needs."},
-			"notOnPageRe": noIDs, "pageCount": map[string]any{"aside.side [data-convmem]": 1}},
 		map[string]any{"name": "W1: no line of profiles under Runs on", "route": panel, "status": st,
 			"pageHas": []string{"aside.side [data-needs]"}, "pageNone": []string{"aside.side .mdl-need-ends"}},
 		map[string]any{"name": "W1: the facts in the quiet grid", "route": panel, "status": st,
@@ -324,10 +263,6 @@ func TestUINextModelPanelToneDown(t *testing.T) {
 			"pageHas":  []string{"aside.side .mdl-acts a.btn[data-act=page][href='#/models/" + mdlLoaded + "']"},
 			"pageSeq":  map[string]any{"aside.side .mdl-acts [data-act]": []string{"Open the model's page", "Benchmarks", "Pinned", "Delete model"}},
 			"pageNone": []string{"aside.side [data-act=standard]"}, "notOnPage": []string{"Open the model page"}},
-		map[string]any{"name": "W1: the panel's Restore points column", "route": panel, "status": st,
-			"pageHas": []string{"aside.side th.r[title^=Restore]", "aside.side tr[data-profile='" + first + "'] td[data-restore-points='3'][data-own]"}},
-		map[string]any{"name": "W1: the page's Restore points column", "route": "#/models/" + mdlLoaded, "status": st,
-			"has": []string{"[data-restore-points='3'][data-own]"}, "none": []string{"[data-act=standard]"}},
 	}})
 }
 
@@ -347,10 +282,10 @@ func TestUINextTestProfilePanel(t *testing.T) {
 			jmap(x)["ttl_s"] = 600
 		}
 	}
-	fetch["/api/config/profiles/"+tp] = map[string]any{"revision": 412, "id": tp, "profile": map[string]any{"kind": "llama", "model": "qwen3-14b-Q5_K_M.gguf", "ctx": 131072,
-		"stage": "test", "extra_args": []string{"--ctx-checkpoints", "3", "--jinja", "--temp=0.7"}}}
-	fetch["/api/config/profiles/"+prod] = map[string]any{"revision": 412, "id": prod, "profile": map[string]any{"kind": "llama", "model": "gemma-4-27b-it-Q4_K_M.gguf", "ctx": 131072,
-		"display_name": "Gemma chat", "extra_args": []string{"--ctx-checkpoints=8", "--jinja", "--mlock"}}}
+	fetch["/api/config/profiles/"+tp] = map[string]any{"revision": 412, "id": tp, "profile": map[string]any{"kind": "script", "script": "one", "ttl": "10m",
+		"stage": "test", "zz_kept": 3}}
+	fetch["/api/config/profiles/"+prod] = map[string]any{"revision": 412, "id": prod, "profile": map[string]any{"kind": "script", "script": "two", "ttl": "10m",
+		"display_name": "Gemma chat"}}
 	fetch["POST /api/plan"] = map[string]any{"$match": []any{
 		[]any{`"model":"` + tp + `"`, map[string]any{"action": "start", "need_mib": 9216, "need_basis": "estimated from the file size"}},
 		[]any{`"model":"` + prod + `"`, map[string]any{"action": "serve", "need_mib": 18432, "need_basis": "measured at a load"}}}}
@@ -377,9 +312,9 @@ func TestUINextTestProfilePanel(t *testing.T) {
 			"click": []any{"tr[data-profile=" + tp + "] button[data-act=promote]"}, "pageNone": []string{"aside.side"}},
 		map[string]any{"name": "W2: a row click opens the profile's side panel", "route": page, "status": st,
 			"click": []any{"tr[data-profile=" + tp + "]"}, "hash": open,
-			"pageHas": []string{"aside.side [data-shown]", "aside.side [data-stage=test]", "aside.side [data-extra-args]", "aside.side [data-ttl]",
+			"pageHas": []string{"aside.side [data-shown]", "aside.side [data-stage=test]", "aside.side [data-ttl]",
 				"aside.side a[data-act=edit]", "aside.side a[data-act=copy]", "aside.side button[data-act=promote]", "aside.side button[data-act=compare]", "aside.side button[data-act=delete]"},
-			"page":      []string{"Test profile", "Model file", "Context", "Extra arguments", "--ctx-checkpoints 3 --jinja --temp=0.7", "Unload when idle", "Stage", "Placement", "Where it would go now"},
+			"page":      []string{"Test profile", "Model file", "Unload when idle", "Stage", "Placement", "Where it would go now"},
 			"pageCount": map[string]any{"aside.side .btn.pri": 1}, "notFetched": writes},
 		map[string]any{"name": "W2: the panel's Promote asks twice too", "route": open, "status": st,
 			"click":   []any{"aside.side button[data-act=promote]", map[string]any{"type": "textarea[aria-label=Comment]", "value": "ok"}, "div.dlg-foot button.pri"},
@@ -387,16 +322,16 @@ func TestUINextTestProfilePanel(t *testing.T) {
 		map[string]any{"name": "W2: Compare with: any profile, the differences only", "route": open, "status": st,
 			"click": compare,
 			"pageHas": []string{"table.cmp-tbl[data-compare=" + prod + "] tr[data-need]",
-				"table.cmp-tbl tr[data-key=model][data-diff=diff]", "table.cmp-tbl tr[data-key=stage][data-only=a]", "table.cmp-tbl tr[data-key=display_name][data-only=b]",
-				"table.cmp-tbl tr[data-flag=--ctx-checkpoints][data-diff=diff]", "table.cmp-tbl tr[data-flag=--temp][data-only=a]", "table.cmp-tbl tr[data-flag=--mlock][data-only=b]"},
-			"pageNone": []string{"table.cmp-tbl tr[data-key=kind]", "table.cmp-tbl tr[data-key=ctx]", "table.cmp-tbl tr[data-flag=--jinja]", "table.cmp-tbl tr[data-diff=same]"},
-			"page":     []string{"Setting", "What it needs (the plan now)", "Show all settings", "6 settings differ"},
+				"table.cmp-tbl tr[data-key=script][data-diff=diff]", "table.cmp-tbl tr[data-key=stage][data-only=a]", "table.cmp-tbl tr[data-key=display_name][data-only=b]",
+				"table.cmp-tbl tr[data-key=zz_kept][data-only=a]"},
+			"pageNone": []string{"table.cmp-tbl tr[data-key=kind]", "table.cmp-tbl tr[data-key=ttl]", "table.cmp-tbl tr[data-diff=same]"},
+			"page":     []string{"Setting", "What it needs (the plan now)", "Show all settings", "4 settings differ"},
 			"fetchedQuery": []string{`^GET /api/config/profiles/` + tp + `$`, `^GET /api/config/profiles/` + prod + `$`,
 				`^POST /api/plan \{"model":"` + tp + `"\}$`, `^POST /api/plan \{"model":"` + prod + `"\}$`},
 			"notFetched": writes},
 		map[string]any{"name": "W2: Show all settings shows the same ones too", "route": open, "status": st,
 			"click":      append(append([]any{}, compare...), "div.dlg button.switch"),
-			"pageHas":    []string{"table.cmp-tbl tr[data-key=kind][data-diff=same]", "table.cmp-tbl tr[data-key=ctx][data-diff=same]", "table.cmp-tbl tr[data-flag=--jinja][data-diff=same]"},
+			"pageHas":    []string{"table.cmp-tbl tr[data-key=kind][data-diff=same]", "table.cmp-tbl tr[data-key=ttl][data-diff=same]"},
 			"notFetched": writes},
 		map[string]any{"name": "W2: Compare picks a test profile too", "route": "#/profiles?profile=" + prod, "status": st,
 			"click":   []any{"aside.side button[data-act=compare]", map[string]any{"type": "input[data-cmp-search]", "value": tp}},
@@ -408,8 +343,7 @@ func TestUINextTestProfilePanel(t *testing.T) {
 }
 
 // W2: the one pure function behind "Compare with…" (core/profilediff.js):
-// a same value, a different value, a flag on one side only, a flag with a
-// different value ("--x=8" against "--x 3"), a setting absent on one side.
+// a same value, a different value, a list, a setting absent on one side.
 func TestUINextProfileDiff(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -417,10 +351,10 @@ func TestUINextProfileDiff(t *testing.T) {
 	}
 	_, here, _, _ := runtime.Caller(0)
 	mod := "file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(filepath.Dir(here), "ui", "next", "core", "profilediff.js")), "/")
-	script := `import { profileDiff, splitFlags } from '` + mod + `';
-const a = {model: 'm.gguf', ctx: 8192, parallel: 2, extra_args: ['--ctx-checkpoints', '3', '--jinja', '--temp=0.7', '--n-cpu-moe', '4', '--bias', '-1']};
-const b = {ctx: 16384, model: 'm.gguf', aliases: ['x'], extra_args: ['--ctx-checkpoints=8', '--jinja', '--mlock', '--n-cpu-moe', '4']};
-console.log(JSON.stringify({rows: profileDiff(a, b, ['model', 'ctx']), none: profileDiff({}, {}), flags: splitFlags(a.extra_args)}));`
+	script := `import { profileDiff } from '` + mod + `';
+const a = {kind: 'command', needs_mib: 8192, ttl: '5m', cmd: ['serve', '--x']};
+const b = {needs_mib: 16384, kind: 'command', aliases: ['x'], cmd: ['serve', '--x']};
+console.log(JSON.stringify({rows: profileDiff(a, b, ['kind', 'needs_mib']), none: profileDiff({}, {})}));`
 	out, err := exec.Command(node, "--input-type=module", "-e", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
@@ -433,9 +367,8 @@ console.log(JSON.stringify({rows: profileDiff(a, b, ['model', 'ctx']), none: pro
 		Only string `json:"only"`
 	}
 	var got struct {
-		Rows  []row   `json:"rows"`
-		None  []row   `json:"none"`
-		Flags [][]any `json:"flags"`
+		Rows []row `json:"rows"`
+		None []row `json:"none"`
 	}
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -452,16 +385,11 @@ console.log(JSON.stringify({rows: profileDiff(a, b, ['model', 'ctx']), none: pro
 		same bool
 		only string
 	}{
-		{"model", "m.gguf", "m.gguf", true, ""},               // the same value
-		{"ctx", 8192.0, 16384.0, false, ""},                   // a different value
-		{"parallel", 2.0, nil, false, "a"},                    // a setting absent on one side
-		{"aliases", nil, []any{"x"}, false, "b"},              // and on the other
-		{"extra_args --ctx-checkpoints", "3", "8", false, ""}, // a flag with a different value, either spelling
-		{"extra_args --jinja", true, true, true, ""},          // a flag on both sides
-		{"extra_args --temp", "0.7", nil, false, "a"},         // a flag on one side only
-		{"extra_args --n-cpu-moe", "4", "4", true, ""},        // a flag with the same value
-		{"extra_args --bias", "-1", nil, false, "a"},          // a negative number is a value, not a flag
-		{"extra_args --mlock", nil, true, false, "b"},         // a flag on the other side only
+		{"kind", "command", "command", true, ""},                        // the same value
+		{"needs_mib", 8192.0, 16384.0, false, ""},                       // a different value
+		{"ttl", "5m", nil, false, "a"},                                  // a setting absent on one side
+		{"aliases", nil, []any{"x"}, false, "b"},                        // and on the other
+		{"cmd", []any{"serve", "--x"}, []any{"serve", "--x"}, true, ""}, // the same list
 	}
 	for _, w := range want {
 		r, ok := by[w.key]
@@ -480,16 +408,10 @@ console.log(JSON.stringify({rows: profileDiff(a, b, ['model', 'ctx']), none: pro
 	if len(got.Rows) != len(want) {
 		t.Errorf("rows %v, want %d", keys, len(want))
 	}
-	if _, ok := by["extra_args"]; ok {
-		t.Error("extra_args is compared as one row, not flag by flag")
-	}
-	if len(keys) < 2 || keys[0] != "model" || keys[1] != "ctx" {
+	if len(keys) < 2 || keys[0] != "kind" || keys[1] != "needs_mib" {
 		t.Errorf("the given order first: %v", keys)
 	}
 	if len(got.None) != 0 {
 		t.Errorf("two empty profiles: %v", got.None)
-	}
-	if len(got.Flags) != 5 {
-		t.Errorf("splitFlags: %v", got.Flags)
 	}
 }

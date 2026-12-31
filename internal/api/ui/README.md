@@ -108,7 +108,7 @@ messages delivered after the draw), `page` and `notOnPage` (texts anywhere on th
 dialogs included), `links` (`{text, path}`).
 
 Words of the new shell: a zone is one node; Off = excluded, "Not accepting"
-= paused, Set aside = quarantined, Hosting = llama-server of a loaded or
+= paused, Set aside = quarantined, Hosting = the server of a loaded or
 loading model runs there (the scheduler's own machine for `host: server`, a
 zone for `host: node`; `hostingOf` in `next/core/ui.js`, the `hosting`
 zone fact on the server). A zone that hosts reads Hosting with the models,
@@ -425,10 +425,9 @@ For the Configure group. The exact shapes are in `internal/api/config.go`; the d
   `tier`. Sections of the settings scope: `timing`, `capacity`, `runtime`,
   `safety`, `workers`, `retention`, `api`, `bench`. Render forms from this with
   `schemaForm`; do not hard-code a field list.
-  Profile fields: `kind`, `model`, `ctx`, `parallel`, `kv_quant`, `flash_attn`,
-  `needs_mib`, `allow_tiers`, `force_nodes`, `tensor_split`, `extra_args`,
+  Profile fields: `kind`, `engine`, `script`, `options`, `engines`, `needs_mib`,
   `cmd`, `check_endpoint`, `aliases`, `ttl`, `load_timeout`, `stall_timeout`,
-  `load_stall_timeout`. Tier fields: `match.hostname`, `match.role`,
+  `generated`, `stage`, `description`, `display_name`. Tier fields: `match.hostname`, `match.role`,
   `match.source`, `match.local`, `priority`, `headroom_mib`, `shared_memory`,
   `link_mb_s`, `settle`.
 - Section reads are wrapped: `GET /api/config/{profiles|tiers|settings|exclude-nodes|node-overrides|recovery|fleet}`
@@ -471,10 +470,10 @@ model file (`internal/api/models.go`). An entry: `key`
 (the file name, or `command:<profile id>`), `kind`, `file`, `exists`,
 `size_bytes`, `name`, `publisher`, `family`, `parameters`, `quant`,
 `context_length`, `meta_source`, `state` (`ready`, `loading`, `not_loaded`),
-`profiles[]` (`id, ctx, parallel, placement, force_nodes, tensor_split,
+`profiles[]` (`id, placement,
 needs_mib, needs_basis, needs_measured, aliases, generated, plan`),
 `profile_count`, `generated_count`, `startable_count`, `instances[]`,
-`measured[]` (`nodes, memory_mib, profile, ctx, at, source`), `fit`
+`measured[]` (`nodes, memory_mib, profile, at, source`), `fit`
 (`need_mib, basis, min_nodes, ran_on_nodes, node_budget_mib,
 cluster_budget_mib`), `loads` (`count, ready, failed, cancelled, unloads,
 refusals, last, by_nodes[]`), `last_loaded`, `last_active`,

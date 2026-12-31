@@ -4,20 +4,18 @@
 // automatically"). Under Profiles in the gear menu.
 //
 // One row per test profile: its shown name (core/ui.js profileLabel: "TEST -
-// " + display name or id) with the id under it, the model, the context it
-// REALLY runs at (a profile written above the model's trained context runs at
-// the trained context: the 16k bench-tinyllama profiles run at 2k, and say
-// so), why it is test (marked, generated, forced zones), who refers to it
-// (benchmarks and benchmark groups), its last use in the history kept, and
-// Promote (a plain button; it asks twice). Filters by model and by reason,
-// a search, a pager (299 rows). A row opens the profile's side panel, the
-// same one Settings > Profiles opens (views/profiles.js openProfilePanel:
-// its config, Promote, Edit, Duplicate, Compare with…, Delete; build-92 W2).
+// " + display name or id) with the id under it, why it is test (marked,
+// generated), who refers to it (benchmarks and benchmark groups), its last
+// use in the history kept, and Promote (a plain button; it asks twice). A
+// filter by reason, a search, a pager. A row opens the profile's side panel,
+// the same one Settings > Profiles opens (views/profiles.js
+// openProfilePanel: its config, Promote, Edit, Duplicate, Compare with…,
+// Delete; build-92 W2).
 //
-// Reads: GET /api/profiles/test; the catalog (model names); GET /api/profiles
+// Reads: GET /api/profiles/test; GET /api/profiles
 // when a panel opens (the panel's rows). Writes: POST
 // /api/config/profiles/<id>/promote (views/profiles.js changeStage).
-// Route: #/test-profiles?model=<file>&reason=<why>&q=&page=&profile=<id>
+// Route: #/test-profiles?reason=<why>&q=&page=&profile=<id>
 
 import { h } from '../core/dom.js';
 import { registerView, href, navigate } from '../core/router.js';
@@ -27,18 +25,14 @@ import { openPanelNow } from '../core/panel.js';
 import { pager } from '../core/pager.js';
 import { num, plural, ago } from '../core/format.js';
 import { watchConfig, noticeBanner } from '../core/changes.js';
-import { catalog, onCatalog, needCatalog } from '../core/catalog.js';
 import { changeStage, openProfilePanel } from './profiles.js';
 
 const PER = 25;
-const REASONS = { marked: 'Marked test', generated: 'Generated', 'forced zones': 'Forced zones' };
+const REASONS = { marked: 'Marked test', generated: 'Generated' };
 const REASON_HELP = {
   marked: 'Its stage is written as test',
   generated: 'Made by a tool: its generated flag, else an id that starts bench-, b- or m-',
-  'forced zones': 'Pinned to chosen zones (force_nodes)',
 };
-const ctxText = c => (!c ? '–' : c % 1024 === 0 ? c / 1024 + 'k' : num(c));
-const modelName = (file, row) => { const m = file && catalog.byKey[file]; return (m && (m.short_name || m.name)) || (row && row.model_name) || file || '–'; };
 
 registerView({
   id: 'test-profiles', title: 'Test profiles',
@@ -47,7 +41,7 @@ registerView({
     let full = null, fullReading = false, panel = null, panelId = '';
     const qv = k => route.query[k] || '';
     const page = () => Math.max(1, Number(route.query.page) || 1);
-    const go = query => navigate('test-profiles', [], Object.assign({ model: qv('model') || null, reason: qv('reason') || null, q: qv('q') || null, page: null }, query), true);
+    const go = query => navigate('test-profiles', [], Object.assign({ reason: qv('reason') || null, q: qv('q') || null, page: null }, query), true);
 
     async function load() {
       try { data = await api.get('/api/profiles/test'); error = ''; } catch (e) { error = e.message; }
@@ -62,7 +56,7 @@ registerView({
       if (alive) syncPanel();
     }
     const reloadAll = () => { load(); loadFull(); };
-    const openRow = id => navigate('test-profiles', [], { model: qv('model') || null, reason: qv('reason') || null, q: qv('q') || null, page: page() > 1 ? String(page()) : null, profile: id }, true);
+    const openRow = id => navigate('test-profiles', [], { reason: qv('reason') || null, q: qv('q') || null, page: page() > 1 ? String(page()) : null, profile: id }, true);
     function syncPanel() {
       const id = qv('profile');
       if (!id) { if (panel) { const p = panel; panel = null; panelId = ''; p.close(); } return; }
@@ -74,8 +68,6 @@ registerView({
         onClose: () => { if (panelId === id) { panel = null; panelId = ''; if (qv('profile') === id) openRow(null); } } });
     }
     const watch = watchConfig({ revision: () => 0, pending: () => false, refresh: load, redraw: () => view.refresh() });
-    const offCatalog = onCatalog(() => view.refresh());
-    needCatalog();
 
     function refsCell(r) {
       const b = (r.refs && r.refs.benchmarks) || [], g = (r.refs && r.refs.groups) || [];
@@ -85,40 +77,28 @@ registerView({
         b.length && g.length ? ', ' : null,
         g.length ? h('span', { title: g.join(', ') }, plural(g.length, 'group')) : null);
     }
-    function ctxCell(r) {
-      const real = r.ctx_real || r.ctx;
-      return h('td.r', { 'data-ctx-real': String(real) },
-        h('span.mono', ctxText(real)),
-        real !== r.ctx ? h('span.sub', { title: r.ctx_note || '' }, 'written ' + ctxText(r.ctx) + ', runs at ' + ctxText(real)) : null);
-    }
-
     function listPanel() {
       const all = data.profiles || [];
       const s = qv('q').trim().toLowerCase();
-      const rows = all.filter(r => (!qv('model') || r.model === qv('model')) && (!qv('reason') || r.reason === qv('reason'))
-        && (!s || r.id.toLowerCase().includes(s) || profileLabel(r).toLowerCase().includes(s) || String(r.model || '').toLowerCase().includes(s)));
+      const rows = all.filter(r => (!qv('reason') || r.reason === qv('reason'))
+        && (!s || r.id.toLowerCase().includes(s) || profileLabel(r).toLowerCase().includes(s)));
       const pages = Math.max(1, Math.ceil(rows.length / PER));
       const pg = Math.min(page(), pages);
       const shown = rows.slice((pg - 1) * PER, pg * PER);
-      const models = Object.keys(data.models || {}).sort((a, b) => modelName(a).localeCompare(modelName(b)));
       return h('section.panel.prf', { key: 'list' },
         h('div.prf-bar',
-          searchField(qv('q'), v => go({ q: v || null }), 'Search name, id or model', 'tp-search', { size: 'lg' }),
-          filterSelect('Model', [{ id: '', label: 'any' }].concat(models.map(m => ({ id: m, label: modelName(m) + ' (' + num(data.models[m]) + ')' }))), qv('model'), v => go({ model: v || null })),
+          searchField(qv('q'), v => go({ q: v || null }), 'Search name or id', 'tp-search', { size: 'lg' }),
           filterSelect('Why', [{ id: '', label: 'any' }].concat(Object.keys(REASONS).filter(k => (data.reasons || {})[k]).map(k => ({ id: k, label: REASONS[k] + ' (' + num(data.reasons[k]) + ')' }))), qv('reason'), v => go({ reason: v || null })),
           h('span.prf-count.mut', plural(rows.length, 'test profile'))),
         !rows.length ? empty(all.length ? 'No test profile matches' : 'No test profiles', all.length ? 'Change the filters or the search.' : 'Every profile is a production profile.')
           : h('div.prf-scroll', h('table.tbl.prf-tbl.tp-tbl',
-            h('thead', h('tr', h('th', { scope: 'col' }, 'Test profile'), h('th', { scope: 'col' }, 'Model'),
-              h('th.r', { scope: 'col', title: 'The context it really runs at: the trained context when the written one is above it' }, 'Context'),
+            h('thead', h('tr', h('th', { scope: 'col' }, 'Test profile'),
               h('th', { scope: 'col' }, 'Why test'), h('th', { scope: 'col', title: 'Benchmarks and benchmark groups that name it' }, 'Referred to by'),
               h('th', { scope: 'col', title: 'Its last load, unload or benchmark step in the history kept' }, 'Last used'), h('th', { scope: 'col' }, h('span.sr', 'Promote')))),
             h('tbody', shown.map(r => h('tr', { key: 'tp-' + r.id, 'data-profile': r.id, 'data-reason': r.reason, class: 'click' + (qv('profile') === r.id ? ' sel' : ''), tabindex: '0',
               'aria-selected': qv('profile') === r.id ? 'true' : null, onclick: () => openRow(r.id),
               onkeydown: ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openRow(r.id); } } },
               h('td.prf-name.tp-name', h('div', { 'data-shown': '', title: 'The id clients send: ' + r.id }, profileLabel(r)), r.display_name ? h('div.mono.mut.sub', { title: 'The id clients send' }, r.id) : null),
-              h('td.prf-model', h('span', { title: r.model }, modelName(r.model, r))),
-              ctxCell(r),
               h('td', badge(REASONS[r.reason] || r.reason, 'n', REASON_HELP[r.reason]), (r.reasons || []).length > 1 ? h('span.sub', 'also ' + r.reasons.slice(1).join(', ')) : null),
               h('td', refsCell(r)),
               h('td', r.last_used ? ago(r.last_used) : h('span.mut', { title: data.history ? 'No load in the history kept' : 'The history is off' }, 'not in the history')),
@@ -139,7 +119,7 @@ registerView({
     syncPanel();
     return {
       update(r) { route = r; syncPanel(); view.refresh(); },
-      unmount() { alive = false; watch.off(); offCatalog(); if (panel) { const p = panel; panel = null; p.close(); } view.unmount(); },
+      unmount() { alive = false; watch.off(); if (panel) { const p = panel; panel = null; p.close(); } view.unmount(); },
     };
   },
 });

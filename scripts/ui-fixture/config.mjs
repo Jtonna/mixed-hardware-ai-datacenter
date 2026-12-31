@@ -26,9 +26,9 @@ const defaults = scope => Object.fromEntries(schema.fields.filter(f => f.scope =
 
 // the values set on purpose in the "normal" state
 const SET = {
-  ttl: '10m0s', max_hold: '30m0s', queue_timeout: '30m0s', max_pool: 6, cache_ram_mib: 4096,
-  forced_fit_check: 'warn', estimate_margin: 0.08, placement_uses_reserved: true, margin_measured_mib: 256,
-  membership: 'agents', host_overhead_mib: 1536, worker_silence: '45s',
+  ttl: '10m0s', max_hold: '30m0s', queue_timeout: '30m0s', max_pool: 6, margin_refuses: true,
+  placement_uses_reserved: true, margin_measured_mib: 256,
+  membership: 'agents', worker_silence: '45s',
   logs_push_url: 'http://192.0.2.10:9400/push', bench_retention_days: 183,
 };
 const RECOVERY = { enabled: true, actions: ['restart_rpc_server', 'restart_docker'] };

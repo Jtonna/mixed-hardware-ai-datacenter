@@ -3,7 +3,7 @@ package api
 import "testing"
 
 // The editor's Engine select (a nullable enum): an empty first option,
-// "Default for this kind (llama/generic)", is chosen while the profile names
+// "Default (generic)", is chosen while the profile names
 // no engine (the select never shows one for a profile that has none); a
 // profile with engine: generic shows generic. An untouched select sends no engine key; the
 // empty option picked on a profile with an engine sends none either (the
@@ -22,11 +22,11 @@ func TestUINextProfileEngineSelect(t *testing.T) {
 	profs["img-explicit"] = explicit
 
 	const sel = "section.prf-esec[data-sec=identity] select[id^=f-engine-]"
-	const dflt = "Default for this kind (llama/generic)"
+	const dflt = "Default (generic)"
 	cases := []any{
 		map[string]any{"name": "engine: command profile without engine", "route": "#/profiles/img-cmd", "status": st,
 			"expect": []string{"Engine", dflt}, "has": []string{sel + ` option[value=""][selected]`, sel + " option[value=generic]"},
-			"none": []string{sel + " option[value=llama][selected]", sel + " option[value=generic][selected]"}},
+			"none": []string{sel + " option[value=llama]", sel + " option[value=generic][selected]"}},
 		map[string]any{"name": "engine: profile with an engine", "route": "#/profiles/img-explicit", "status": st,
 			"has": []string{sel + " option[value=generic][selected]"}, "none": []string{sel + ` option[value=""][selected]`}},
 	}

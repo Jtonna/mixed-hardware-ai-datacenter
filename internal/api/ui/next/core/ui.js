@@ -11,7 +11,7 @@ import { h, morph, icon } from './dom.js';
 import { on } from './store.js';
 import { catalog } from './catalog.js';
 import { openPanel } from './panel.js';
-import { num, mib, gb, gbNum, parseGoDuration, clock, dur, plural, DASH } from './format.js';
+import { num, mib, parseGoDuration, clock, dur, plural, DASH } from './format.js';
 import { lineDiff } from './linediff.js';
 
 // ---------- live rendering ----------
@@ -68,22 +68,6 @@ export function bar(segments, total, label, size) {
 
 export function legend(items) {
   return h('div.legend', items.map(([cls, text]) => h('span', h('span', { class: 'sw ' + cls }), text)));
-}
-
-// memoryRow: one node's memory as name | segmented bar | used / usable | split.
-// mem = {model_mib, kv_mib, compute_mib, total_mib}; budget = usable MiB.
-export function memoryRow(name, mem, budget, extra) {
-  const other = Math.max(0, (mem.total_mib || 0) - (mem.model_mib || 0) - (mem.kv_mib || 0) - (mem.compute_mib || 0));
-  const label = `${gb(mem.total_mib)} for this model on ${name}` + (budget ? `, of ${gb(budget)} usable` : '');
-  // a part under 0.05 GB would read "0.0": it is given in MiB instead
-  const part = (v, what) => (v >= 51 ? `${gbNum(v)} GB ${what}` : v > 0 ? `${num(v)} MiB ${what}` : null);
-  const split = [part(mem.model_mib, 'model'), part(mem.kv_mib, 'KV cache'), part(mem.compute_mib, 'compute')].filter(Boolean);
-  return h('div.nr', { key: 'mem-' + name },
-    h('span.mono', name, extra ? [' ', extra] : null),
-    bar([{ cls: 'm', value: mem.model_mib, title: 'Model ' + mib(mem.model_mib) }, { cls: 'k', value: mem.kv_mib, title: 'KV cache ' + mib(mem.kv_mib) },
-      { cls: 'c', value: mem.compute_mib, title: 'Compute ' + mib(mem.compute_mib) }, { cls: 'o', value: other, title: 'Other ' + mib(other) }], budget, label),
-    h('span.mono.fig', { title: budget ? `${mib(mem.total_mib)} of ${mib(budget)} usable` : mib(mem.total_mib) }, budget ? `${gbNum(mem.total_mib)} / ${gb(budget)}` : gb(mem.total_mib)),
-    h('span.mut.split', { title: `${mib(mem.model_mib)} model, ${mib(mem.kv_mib)} KV cache, ${mib(mem.compute_mib)} compute` }, split.join(' · ')));
 }
 
 // copyButton(text, what) -> a small "Copy" button that puts text on the clipboard.
@@ -847,17 +831,16 @@ export function runModelTitle(r) {
 
 // runModel(r) -> the design's model name of a run, "gemma-4-27b:32k": the
 // short name of its model file (the catalog entry of its profile, else the
-// row's model_file) and its profile's ctx in k (8192 -> 8k). The server's
-// short_name (on the row, else on the catalog entry) and the row's ctx win
-// when present; a run whose file is not known keeps its profile id.
+// row's model_file) and the row's ctx in k (8192 -> 8k), when it has one. The
+// server's short_name (on the row, else on the catalog entry) wins when
+// present; a run whose file is not known keeps its profile id.
 export function runModel(r) {
   const entry = r && r.profile ? catalog.byProfile[r.profile] : null;
   const file = (entry && entry.file) || (r && r.model_file) || '';
   const sent = (r && typeof r.short_name === 'string' && r.short_name) || (entry && typeof entry.short_name === 'string' && entry.short_name) || '';
   const short = sent || fileShort(file);
   if (!short) return (r && (r.profile || r.requested)) || '';
-  const prof = entry && (entry.profiles || []).find(p => p.id === r.profile);
-  const c = r && r.ctx > 0 ? r.ctx : prof && prof.ctx > 0 ? prof.ctx : 0;
+  const c = r && r.ctx > 0 ? r.ctx : 0;
   const ctx = c ? Math.round(c / 1024) + 'k' : '';
   return ctx ? short + ':' + ctx : short;
 }
@@ -944,47 +927,38 @@ export function runMachines(nodes) {
 }
 
 // hostingOf(st, n) -> what zone n hosts now, or null: the loaded or loading
-// models whose llama-server runs there (host: server on the scheduler's own
+// models whose server runs there (host: server on the scheduler's own
 // machine, the view node with local; host: node on the zone host_node
-// names), by profile, each with the host-side memory its load log showed
-// (host_memory, MiB; 0 until it shows them), their sum, whether every one is
-// still loading, the checkpoints and prompt cache note of that machine
-// (server_host_memory or node_host_memory: "up to N MiB"), and its worker
+// names), by profile, whether every one is still loading, and its worker
 // part: each instance it holds a share of. A zone that hosts is not
 // switched off, even when exclude_nodes or a pause keeps it from being a
 // worker (the owner, 5 Dec).
 export function hostingOf(st, n) {
   if (!st || !n) return null;
   const here = i => (i.host === 'node' ? i.host_node === n.id : i.host === 'server' && n.local === true);
-  const mibOf = i => (i.host_memory || []).reduce((s, b) => s + (typeof b.total_mib === 'number' ? b.total_mib : 0), 0);
-  const progOf = i => (i.load && i.load.progress != null ? i.load.progress : i.load_progress != null ? i.load_progress : null);
-  const models = (st.instances || []).filter(here).map(i => ({ profile: i.profile, state: i.state, mib: mibOf(i), progress: i.state === 'starting' ? progOf(i) : null }))
+  const models = (st.instances || []).filter(here).map(i => ({ profile: i.profile, state: i.state }))
     .sort((a, b) => (a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0));
   if (!models.length) return null;
-  const term = n.local === true ? st.server_host_memory : (st.node_host_memory || []).find(x => x.node === n.id);
   const works = [];
   for (const i of st.instances || []) {
     const m = (i.nodes || []).find(x => x.id === n.id);
     if (m && typeof m.share === 'number' && m.share > 0) works.push({ profile: i.profile, share: m.share });
   }
-  return { models, mib: models.reduce((s, m) => s + m.mib, 0), loading: models.every(m => m.state === 'starting'), note: (term && term.note) || '', works };
+  return { models, loading: models.every(m => m.state === 'starting'), works };
 }
 
-// hostingWords(ho, name) -> {models, memory, work, title}: a hosting zone in
-// words: "qwen4-35b, gemma (56% loaded)", "12.1 GB in RAM" ('' while no
-// load log shows it), "also a worker: 40%" (its share of the model it hosts;
-// "40% of gemma" of another; '' when it holds no share),
-// and the hover: each model's host memory and the checkpoints note. name(p)
-// is the page's model name of a profile.
+// hostingWords(ho, name) -> {models, work, title}: a hosting zone in words:
+// "qwen4-35b, gemma (loading)", "also a worker: 40%" (its share of the model
+// it hosts; "40% of gemma" of another; '' when it holds no share), and the
+// hover. name(p) is the page's model name of a profile.
 export function hostingWords(ho, name = p => p) {
-  const models = ho.models.map(m => name(m.profile) + (m.state !== 'starting' ? '' : m.progress != null ? ` (${num(m.progress * 100)}% loaded)` : ' (loading)')).join(', ');
-  const memory = ho.mib > 0 ? gb(ho.mib) + ' in RAM' : '';
+  const models = ho.models.map(m => name(m.profile) + (m.state !== 'starting' ? '' : ' (loading)')).join(', ');
   // its share of the one model it hosts reads "40%"; of any other, "40% of name"
   const one = ho.models.length === 1 ? ho.models[0].profile : null;
   const work = ho.works.length ? 'also a worker: ' + ho.works.map(w => `${Math.round(w.share * 100)}%` + (w.profile === one ? '' : ' of ' + name(w.profile))).join(', ') : '';
-  const title = 'Hosts ' + ho.models.map(m => m.profile + (m.mib > 0 ? ` (${gb(m.mib)} of host memory, from its load log)` : m.state === 'starting' ? ' (loading)' : '')).join(', ') +
-    ': llama-server runs on this machine' + (ho.note ? `. Context checkpoints and prompt cache may add ${ho.note}` : '') + '.';
-  return { models, memory, work, title };
+  const title = 'Hosts ' + ho.models.map(m => m.profile + (m.state === 'starting' ? ' (loading)' : '')).join(', ') +
+    ': its server runs on this machine.';
+  return { models, work, title };
 }
 
 // runWhy(row) -> the tooltip of a row's status: what happened, in words.
@@ -1137,12 +1111,11 @@ const RUNS = ['script', 'command'];
 export const isKept = p => !!p && !RUNS.includes(p.kind);
 
 // profileStage(p) -> 'test' | 'production': the server's stage (GET
-// /api/profiles, /api/models), else the rule (generated or forced zones:
-// test).
+// /api/profiles, /api/models), else the rule (generated: test).
 export function profileStage(p) {
   if (!p) return 'production';
   if (p.stage === 'test' || p.stage === 'production') return p.stage;
-  return p.generated || (p.force_nodes || []).length ? 'test' : 'production';
+  return p.generated ? 'test' : 'production';
 }
 
 // profileLabel(p) -> the name people see: the server's shown_name, else the

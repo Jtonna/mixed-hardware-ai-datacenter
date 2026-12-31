@@ -20,14 +20,14 @@ import (
 // once here; they are then cleared and the rest must equal the golden,
 // which was written before either key existed and is unchanged.
 func TestSingleGoldenPlans(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	checked := 0
 	var r5 r5Fields // r5fields_test.go
 	_, _, facts, _ := singleFleet()
 	out := map[string]any{}
 	for _, c := range cases {
 		for _, committed := range []bool{true, false} {
-			src := singleScript(t, c.cfg)
+			src := singleScript(t, &c.cl)
 			key := c.String()
 			if committed {
 				src, key = singleScript(t, nil), c.input+" | "+c.name+" | committed CL"

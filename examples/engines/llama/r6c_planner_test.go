@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
@@ -18,15 +16,14 @@ const leastPlanner = 1166
 
 // plannerCL is the settings literal of a case: clDict and the settings the
 // planner reads besides (the Go path's defaults section).
-func plannerCL(cfg *config.Config) kv {
-	d := cfg.Defaults
-	return clDict(cfg).with("device_overhead_mib", d.DeviceOverheadMiB).with("host_overhead_mib", d.HostOverheadMiB).
+func plannerCL(d clSettings) kv {
+	return clDict(d).with("device_overhead_mib", d.DeviceOverheadMiB).with("host_overhead_mib", d.HostOverheadMiB).
 		with("margin_measured_mib", d.MarginMeasuredMiB)
 }
 
 // projectedScript is hostedScript with each node's need measured first by
 // probe_needs: llama-fit-params against helpers.
-func projectedScript(p core.Profile, cfg *config.Config, pl core.Placement, nLayer *int) string {
+func projectedScript(p profile, cl clSettings, pl placement, nLayer *int) string {
 	nl := "None"
 	if nLayer != nil {
 		nl = fmt.Sprint(*nLayer)
@@ -44,7 +41,7 @@ def plan(req, fleet):
         fail("measuring")
     needs = {n["id"]: mem(device_mib = r[0][i]["total_mib"]) for i, n in enumerate(PL["nodes"])}
     return plan(hosted_roles(e, fleet, PROF, CL, PL, files.path(PROF["model"]), n_layer = %s, needs = needs), api = "chat")
-`, literal(profDict(p)), literal(plannerCL(cfg)), literal(plDict(pl)), nl, nl)
+`, literal(profDict(p)), literal(plannerCL(cl)), literal(plDict(pl)), nl, nl)
 }
 
 // fitAnswerFor is a JSON answer of the fit tool for devices: model buffers
@@ -75,7 +72,7 @@ func fitAnswerFor(devices []string, totalMiB int) string {
 // is pending; with the answer each node's figure is its total from projected_needs (checked against the plan's memory rows in
 // TestR6cPlannerNeedsEqualPlanMemoryRows).
 func TestProbeNeedsOverTheHostedCases(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	eng := llamaEngine(t)
 	lib, err := llamalib.Load()
 	if err != nil {
@@ -96,7 +93,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 			if nLayer != nil {
 				nl = *nLayer
 			}
-			prof, cl, pd := kvM(profDict(c.p)), kvM(plannerCL(c.cfg)), kvM(plDict(pl))
+			prof, cl, pd := kvM(profDict(c.p)), kvM(plannerCL(c.cl)), kvM(plDict(pl))
 			last, err := lib.Call("host_device_last", prof, cl, pd, nl)
 			if err != nil {
 				t.Fatal(err)
@@ -112,7 +109,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 			ri := r.([]any)
 			h := &fitHost{scriptHost: scriptHost{nodes: facts, eng: eng}}
 			req := script.Request{Profile: "p", Model: "p"}
-			src := projectedScript(c.p, c.cfg, pl, nLayer)
+			src := projectedScript(c.p, c.cl, pl, nLayer)
 			p, err := script.Run(ctx, src, req, h, script.Limits{})
 			if e, _ := ri[1].(string); e != "" {
 				// refused before any probe: the reason is the script's error
@@ -141,7 +138,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 				continue
 			}
 			for i, hr := range pr.Helpers {
-				if hr.Node != string(pl.Nodes[i].ID) || hr.Name != fmt.Sprintf("p%d", i+1) || hr.Program != "rpc-server" ||
+				if hr.Node != pl.Nodes[i].ID || hr.Name != fmt.Sprintf("p%d", i+1) || hr.Program != "rpc-server" ||
 					!reflect.DeepEqual(hr.Args, []string{"--host", "{bind}", "--port", "{port}"}) || hr.Files != nil || hr.Serves {
 					bad = append(bad, fmt.Sprintf("%s: helper %d: %+v", where, i, hr))
 				}
@@ -165,7 +162,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 				bad = append(bad, fmt.Sprintf("%s: answered run: %+v %v", where, p, err))
 				continue
 			}
-			want, err := script.Run(ctx, hostedScript(c.p, c.cfg, pl, nLayer), req, &scriptHost{nodes: facts, eng: eng}, script.Limits{})
+			want, err := script.Run(ctx, hostedScript(c.p, c.cl, pl, nLayer), req, &scriptHost{nodes: facts, eng: eng}, script.Limits{})
 			if err != nil {
 				bad = append(bad, fmt.Sprintf("%s: hosted_roles refused (%v) where the planner planned", where, err))
 				continue
@@ -182,18 +179,18 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 			runtime := make([]any, len(pl.Nodes))
 			shared := make([]any, len(pl.Nodes))
 			for i := range pl.Nodes {
-				runtime[i] = llamalib.M{"runtime_mib": max(c.cfg.Defaults.DeviceOverheadMiB, 0), "runtime_src": "setting", "logged": nil}
+				runtime[i] = llamalib.M{"runtime_mib": max(c.cl.DeviceOverheadMiB, 0), "runtime_src": "setting", "logged": nil}
 				shared[i] = facts[i].SharedMemory
 			}
 			extra := 0
 			if facts[0].SharedMemory {
-				extra = max(c.cfg.Defaults.HostOverheadMiB, 0)
+				extra = max(c.cl.HostOverheadMiB, 0)
 			}
 			fill := 0
-			if k := c.cfg.Defaults.FillReserveKiBPerToken; k > 0 {
+			if k := c.cl.FillReserveKiBPerToken; k > 0 {
 				fill = (k*max(c.p.Ctx, 0)*max(c.p.Parallel, 1) + 1023) / 1024
 			}
-			nr, err := lib.Call("_projected_needs", proj[0], inp, runtime, shared, 0.0, 4096, fill, extra, nil, c.cfg.Defaults.MarginMeasuredMiB)
+			nr, err := lib.Call("_projected_needs", proj[0], inp, runtime, shared, 0.0, 4096, fill, extra, nil, c.cl.MarginMeasuredMiB)
 			if err != nil {
 				t.Fatalf("%s: projected_needs: %v", where, err)
 			}
@@ -218,7 +215,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 			if len(pl.Nodes) == 1 {
 				one++
 			}
-			if c.cfg.Defaults.WorkerModelDir {
+			if c.cl.WorkerModelDir {
 				modelDir++
 			}
 		}
@@ -267,9 +264,9 @@ func anyOf(s []string) []any {
 	return out
 }
 
-func indexOfNode(pl core.Placement, id string) int {
+func indexOfNode(pl placement, id string) int {
 	for i, n := range pl.Nodes {
-		if string(n.ID) == id {
+		if n.ID == id {
 			return i
 		}
 	}

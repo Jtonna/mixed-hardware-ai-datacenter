@@ -1,24 +1,21 @@
 package llama_test
 
 import (
-	"encoding/json"
 	"math"
 	"math/rand"
 	"strconv"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"go.starlark.net/starlark"
 )
 
 // TestCheckpointRoundingMatchesGo: the library's host_memory_term rounds n
 // checkpoints up to whole MiB as the scheduler does, for every input:
 //
-//   - a known size: Go counts integer bytes (estimate.Ckpt.TotalMiB, n x
-//     CellBytes rounded up to a MiB, internal/estimate/checkpoint.go); the
-//     twin is given cell_mib as the plan check shows it (CellMiB(), JSON);
-//   - a size read from the log: Go rounds the float, ceil(n x seen - 1e-9)
-//     (hostMemoryOf, internal/scheduler/hostmem.go).
+//   - a known size: Go counts integer bytes (n x the
+//     size, rounded up to a MiB); the
+//     twin is given cell_mib as the plan check shows it (JSON);
+//   - a size read from the log: Go rounds the float, ceil(n x seen - 1e-9).
 //
 // The cases take exact multiples of a MiB, one byte below and above, and
 // random sizes from one byte to 2^40 bytes, with n up to 65536
@@ -44,16 +41,17 @@ func TestCheckpointRoundingMatchesGo(t *testing.T) {
 	}
 	ns := []int{1, 2, 3, 8, 32, 64, 1000, 1024, 4096, 65536}
 
+	gos := openGo(t, "checkpoint-rounding")
 	n, differ := 0, 0
 	for _, cb := range cells {
-		ck := estimate.Ckpt{CellBytes: cb}
-		shown, _ := json.Marshal(ck.CellMiB()) // as the plan check shows it
-		cell, err := strconv.ParseFloat(string(shown), 64)
+		a := gos.says(t, strconv.FormatInt(cb, 10), liveCheckpoints(cb, ns)...)
+		shown := a[0].(string) // as the plan check shows it
+		cell, err := strconv.ParseFloat(shown, 64)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range ns {
-			want := ck.TotalMiB(k)
+		for i, k := range ns {
+			want := toInt(a[1+i])
 			ckD := kv{}.with("family", "plain").with("cell_mib", cell).with("unknown", false)
 			got := ckptMiB(t, g, th, prof, cl(k), ckD, kv{})
 			n++

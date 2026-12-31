@@ -13,11 +13,8 @@ import (
 	"go.starlark.net/starlarkstruct"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
 // profiles/group-split.star: a pinned host and any free nodes of a
@@ -28,14 +25,14 @@ const groupPath = "profiles/group-split.star"
 
 const vulkan, cuda = "linux-x86_64-vulkan", "linux-x86_64-cuda"
 
-func groupScript(t *testing.T, cfg *config.Config) string {
+func groupScript(t *testing.T, cl *clSettings) string {
 	t.Helper()
 	b, err := os.ReadFile(groupPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(b)
-	if cfg == nil {
+	if cl == nil {
 		return src
 	}
 	i := strings.Index(src, "\nCL = {\n")
@@ -43,18 +40,18 @@ func groupScript(t *testing.T, cfg *config.Config) string {
 	if i < 0 || j < 0 {
 		t.Fatalf("%s: no CL = {...} table to replace", groupPath)
 	}
-	return src[:i+1] + "CL = " + literal(clDict(cfg)) + src[i+1+j+2:]
+	return src[:i+1] + "CL = " + literal(clDict(*cl)) + src[i+1+j+2:]
 }
 
 // groupFleet is a host ("host-pc", a discrete GPU or, with sharedHost, a
 // shared-memory node) and n shared-memory nodes zone-1 ... zone-n of 12000
 // MiB, as agents and as script facts.
 func groupFleet(n int, sharedHost bool) ([]agentrender.Node, []script.NodeFacts) {
-	an, facts := fleetOf(core.Placement{Nodes: []core.PlacedNode{llamacases.Remote("host-pc", 11, 7500)}}, sharedHost)
+	an, facts := fleetOf(placement{Nodes: []placedNode{remoteNode("host-pc", 11, 7500)}}, sharedHost)
 	facts[0].Capabilities = append(facts[0].Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	facts[0].FreeDeviceMiBIfEvicted, facts[0].FreeRAMMiBIfEvicted = 7500, 30000
 	for i := range n {
-		a, f := fleetOf(core.Placement{Nodes: []core.PlacedNode{llamacases.Remote(fmt.Sprintf("zone-%d", i+1), 21+i, 12000)}}, true)
+		a, f := fleetOf(placement{Nodes: []placedNode{remoteNode(fmt.Sprintf("zone-%d", i+1), 21+i, 12000)}}, true)
 		a[0].Bind = fmt.Sprintf("198.51.100.%d", 21+i)
 		f[0].FreeDeviceMiBIfEvicted, f[0].FreeRAMMiBIfEvicted = 12000, 12000
 		an, facts = append(an, a[0]), append(facts, f[0])
@@ -63,7 +60,7 @@ func groupFleet(n int, sharedHost bool) ([]agentrender.Node, []script.NodeFacts)
 }
 
 // groupOptions are the options of p with a slot per weight.
-func groupOptions(p core.Profile, weights []int) map[string]string {
+func groupOptions(p profile, weights []int) map[string]string {
 	o := singleOptions(p, 0)
 	for _, k := range []string{"node", "device_mib", "build"} {
 		delete(o, k)
@@ -348,16 +345,17 @@ func TestGroupSplitFollowsPeaks(t *testing.T) {
 // program, argv (--rpc order, --device, --tensor-split) and environment of
 // the host and every worker, through the real agent launch manager.
 func TestGroupSplitMatchesGo(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	eng := llamaEngine(t)
+	gos := openGo(t, "group-split")
 	var d diffs
 	launches := 0
 	for _, c := range cases {
 		if c.p.HostDeviceFirst {
 			continue // no option for the profile's own host_device_first
 		}
-		src := groupScript(t, c.cfg)
+		src := groupScript(t, &c.cl)
 		for _, weights := range [][]int{evenSplit, {50, 50}, {1, 30, 30}, {25, 25, 25, 25}} {
 			for _, sharedHost := range []bool{false, true} {
 				for _, lastCap := range []bool{true, false} {
@@ -385,19 +383,15 @@ func TestGroupSplitMatchesGo(t *testing.T) {
 						t.Fatalf("%s: %v", where, err)
 					}
 					// Go's launch on the nodes the script picked
-					pl := core.Placement{Host: "host-pc", TensorSplit: slices.Clone(weights)}
+					pl := placement{Host: "host-pc", TensorSplit: slices.Clone(weights)}
 					for _, id := range planNodes(plan) {
-						n := llamacases.Remote(id, 0, 12000)
+						n := remoteNode(id, 0, 12000)
 						n.Addr = addrOf[id]
 						pl.Nodes = append(pl.Nodes, n)
 					}
-					hreq, wreqs := goSplitRequests(c.p, pl, c.cfg, 40, lastCap)
-					for i, id := range planNodes(plan) {
-						goReq := hreq
-						if i > 0 {
-							goReq = wreqs[i-1]
-						}
-						want, wantRef := root.Launch(nodeOf[id], goReq)
+					live := liveSplit(liveOf(t, c), pl, 40, lastCap, root, an)
+					for _, id := range planNodes(plan) {
+						want, wantRef := startedOf(gos.says(t, where+" | "+id, live[id]...))
 						got, ref := root.Launch(nodeOf[id], reqs[id])
 						d.check(where+" | "+id, "refusal", wantRef, ref)
 						d.check(where+" | "+id, "program", want.Program, got.Program)
@@ -422,7 +416,7 @@ func TestGroupSplitMatchesGo(t *testing.T) {
 func TestGroupSplitHostLine(t *testing.T) {
 	_, facts := groupFleet(4, false)
 	facts[1].HeldBy = "other"
-	p := core.Profile{Model: "example-9b.gguf", Ctx: 8192, KVQuant: "q8_0", FlashAttn: true, ExtraArgs: []string{"--temp", "0.6"}}
+	p := profile{Model: "example-9b.gguf", Ctx: 8192, KVQuant: "q8_0", FlashAttn: true, ExtraArgs: []string{"--temp", "0.6"}}
 	opts := groupOptions(p, evenSplit)
 	run := func() script.Plan {
 		t.Helper()

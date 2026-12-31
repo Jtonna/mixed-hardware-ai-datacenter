@@ -6,23 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
 )
 
 // Speculative decoding (a draft model, or the model's own multi-token
-// prediction head, "MTP") has no profile field: a kind: llama profile turns
+// prediction head, "MTP") has no setting of its own: a profile turns
 // it on only through extra_args (--spec-type, --spec-draft-n-max, -ctkd,
-// -ctvd, -md, ...). The Go path has no draft-specific launch logic, so the
-// proof that the library renders these profiles like Go is that their
-// extra_args reach every command line byte for byte and in order, and that
-// no flag the launch manages collides with them. The differential tests
-// (lib_diff_test.go, plan_diff_test.go, single_test.go) compare the
-// library with Go on these profiles like on every other; the tests here
-// check the rule itself on both paths, against tails written out by hand.
+// -ctvd, -md, ...). The library has no draft-specific launch logic: their
+// extra_args must reach every command line byte for byte and in order, and
+// no flag the launch manages may collide with them. The comparisons with
+// the Go answers (lib_diff_test.go, plan_diff_test.go, single_test.go) hold
+// these profiles like every other; the tests here check the rule itself,
+// against tails written out by hand.
 
 // draftCase is one fixture profile with draft settings.
 type draftCase struct {
@@ -45,7 +41,7 @@ var mtpArgs = []string{"--chat-template-kwargs", `{"enable_thinking":false}`, "-
 // mtpProjected is mtpArgs as the projection gets them.
 var mtpProjected = mtpArgs[2:]
 
-// draftCases are testdata/profiles.json's draft profiles.
+// draftCases are testdata/cases.json's draft profiles.
 var draftCases = map[string]draftCase{
 	"mtp-auto":           {tail: mtpArgs, projected: mtpProjected},
 	"mtp-single-node":    {tail: mtpArgs, projected: mtpProjected},
@@ -87,7 +83,7 @@ func isDraft(c profileCase) bool {
 // profile and variant present.
 func draftProfileCases(t *testing.T) []profileCase {
 	t.Helper()
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	var out []profileCase
 	seen := map[string]int{}
 	for _, c := range cases {
@@ -155,56 +151,50 @@ func count(s []string, v string) int {
 }
 
 // The engine's part of a host launch on a node, and the command line on
-// the scheduler's own machine, on the Go path and the library's.
+// the scheduler's own machine.
 func TestDraftArgsPassThroughLaunchArgs(t *testing.T) {
 	g, th := loadLib(t)
 	n := 0
 	for _, c := range draftProfileCases(t) {
 		want := draftCases[c.name].tail
-		e := engine.For(c.p)
-		prof, cl := profDict(c.p), clDict(c.cfg)
-		host := engine.HostLaunchArgs(e, c.p, instance.HostOptionsFromConfig(c.cfg))
+		prof, cl := profDict(c.p), clDict(c.cl)
 		lib := toStrings(t, call(t, g, th, "host_launch_args", prof, cl))
 		hostManaged := []string{"--n-gpu-layers", "--fit", "--jinja", "--cache-ram", "--ctx-checkpoints", "-lv"}
-		checkLine(t, c.String()+" | go host_launch_args", c, host, want, hostManaged)
-		checkLine(t, c.String()+" | library host_launch_args", c, lib, want, hostManaged)
-		n += 2
+		checkLine(t, c.String()+" | host_launch_args", c, lib, want, hostManaged)
+		n++
 		for _, pc := range placements() {
 			if pc.Name != "1-local" && pc.Name != "4-local-3rpc" && pc.Name != "2-local-remote" {
 				continue
 			}
-			argv, err := e.LaunchArgs(c.p, pc.Placement, 41000, instance.OptionsFromConfig(c.cfg))
 			r := tuple(call(t, g, th, "build_args", prof, plDict(pc.Placement), 41000, cl))
-			if err != nil || r[1] != "" {
+			if r[1] != "" {
 				if c.name == "draft-model-split-3" { // tensor_split [2, 1, 1] needs three nodes
 					continue
 				}
-				t.Fatalf("%s | %s: go %v, library %v", c, pc.Name, err, r[1])
+				t.Fatalf("%s | %s: %v", c, pc.Name, r[1])
 			}
 			schedManaged := []string{"--model", "--ctx-size", "--parallel", "--device", "--n-gpu-layers", "--fit", "--jinja", "--cache-ram", "--ctx-checkpoints", "-lv"}
-			checkLine(t, c.String()+" | "+pc.Name+" | go build_args", c, argv, want, schedManaged)
-			checkLine(t, c.String()+" | "+pc.Name+" | library build_args", c, toStrings(t, r[0]), want, schedManaged)
-			n += 2
+			checkLine(t, c.String()+" | "+pc.Name+" | build_args", c, toStrings(t, r[0]), want, schedManaged)
+			n++
 		}
 	}
-	// two lines per case, two more per scheduler placement (one of three
+	// a line per case, one more per scheduler placement (one of three
 	// for the profile whose tensor_split needs three nodes)
-	if least := (8*(len(draftCases)-1) + 4) * len(variants); n < least {
+	if least := (4*(len(draftCases)-1) + 2) * len(variants); n < least {
 		t.Fatalf("%d command lines checked, want at least %d", n, least)
 	}
 }
 
 // The memory projection: an MTP profile is projected with its draft
 // settings (only the server-only flags removed), a profile with a separate
-// draft model is refused on both paths with the same message.
+// draft model is refused.
 func TestDraftProjection(t *testing.T) {
 	g, th := loadLib(t)
 	n := 0
 	for _, c := range draftProfileCases(t) {
 		dc := draftCases[c.name]
-		e := engine.For(c.p)
-		prof, cl := profDict(c.p), clDict(c.cfg)
-		bin := c.cfg.Defaults.FitParamsBin
+		prof, cl := profDict(c.p), clDict(c.cl)
+		bin := c.cl.FitParamsBin
 		for _, pc := range placements() {
 			if pc.Name != "1-remote" && pc.Name != "3-remote-explicit" && pc.Name != "4-host-node-rpc" {
 				continue
@@ -213,22 +203,20 @@ func TestDraftProjection(t *testing.T) {
 				continue // its tensor_split needs three nodes (or one)
 			}
 			where := fmt.Sprintf("%s | %s", c, pc.Name)
-			argv, _, _, err := engine.ProjectArgsHosted(e, c.p, pc.Placement, 0, false, false, instance.OptionsFromConfig(c.cfg), bin)
 			r := tuple(call(t, g, th, "project_args_hosted", prof, plDict(pc.Placement), 0, false, false, cl, bin))
 			n++
 			if dc.projected == nil {
 				msg := fmt.Sprintf("instance: extra_args load a second model file (%s); the projection covers the model file alone", dc.refusedBy)
-				if err == nil || err.Error() != msg || r[3] != msg {
-					t.Errorf("%s: go %v, library %q, want both refused with %q", where, err, r[3], msg)
+				if r[3] != msg {
+					t.Errorf("%s: %q, want it refused with %q", where, r[3], msg)
 				}
 				continue
 			}
-			if err != nil || r[3] != "" {
-				t.Fatalf("%s: go %v, library %v", where, err, r[3])
+			if r[3] != "" {
+				t.Fatalf("%s: %v", where, r[3])
 			}
 			want := append(append([]string{}, dc.projected...), "--fit-print", "json")
-			checkLine(t, where+" | go projection", c, argv, want, []string{"--model", "--ctx-size", "--fit"})
-			checkLine(t, where+" | library projection", c, toStrings(t, r[0]), want, []string{"--model", "--ctx-size", "--fit"})
+			checkLine(t, where+" | projection", c, toStrings(t, r[0]), want, []string{"--model", "--ctx-size", "--fit"})
 		}
 	}
 	if least := (3*len(draftCases) - 1) * len(variants); n < least {
@@ -237,7 +225,7 @@ func TestDraftProjection(t *testing.T) {
 }
 
 // What each node would start, through the real agent launch manager: the
-// host's argv ends with the extra_args on both paths, on one node, split
+// host's argv ends with the extra_args, on one node, split
 // over three nodes and hosted beside three workers; the workers get none
 // of them.
 func TestDraftArgsPassThroughAgentLaunch(t *testing.T) {
@@ -255,48 +243,39 @@ func TestDraftArgsPassThroughAgentLaunch(t *testing.T) {
 				continue // its tensor_split needs three nodes
 			}
 			an, facts := fleetOf(pl, false)
-			pl.Nodes = append([]core.PlacedNode(nil), pl.Nodes...)
+			pl.Nodes = append([]placedNode(nil), pl.Nodes...)
 			addrOf := map[string]string{}
 			for i, nd := range pl.Nodes {
 				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
-				addrOf[string(nd.ID)] = pl.Nodes[i].Addr
+				addrOf[nd.ID] = pl.Nodes[i].Addr
 				if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
 					t.Fatal(err)
 				}
 			}
 			where := fmt.Sprintf("%s | %s", c, pc.Name)
-			hreq, wreqs := goHostRequests(c.p, pl, c.cfg, intp(40))
-			reqs, err := scriptRequests(hostedScript(c.p, c.cfg, pl, intp(40)), script.Request{Profile: "p", Model: "p"}, &scriptHost{nodes: facts, eng: eng}, addrOf)
+			reqs, err := scriptRequests(hostedScript(c.p, c.cl, pl, intp(40)), script.Request{Profile: "p", Model: "p"}, &scriptHost{nodes: facts, eng: eng}, addrOf)
 			if err != nil {
 				t.Fatalf("%s: script: %v", where, err)
 			}
 			for i, a := range an {
-				goReq := hreq
-				if i > 0 {
-					goReq = wreqs[i-1]
-				}
-				gst, gref := root.Launch(a, goReq)
-				sst, sref := root.Launch(a, reqs[a.ID])
-				if gref != "" || sref != "" {
-					t.Fatalf("%s on %s: refused: go %q, script %q", where, a.ID, gref, sref)
+				st, ref := root.Launch(a, reqs[a.ID])
+				if ref != "" {
+					t.Fatalf("%s on %s: refused: %q", where, a.ID, ref)
 				}
 				if i == 0 {
-					checkLine(t, where+" | go host", c, gst.Args, want, managedOnce)
-					checkLine(t, where+" | script host", c, sst.Args, want, managedOnce)
-					n += 2
+					checkLine(t, where+" | host", c, st.Args, want, managedOnce)
+					n++
 					continue
 				}
-				for _, line := range [][]string{gst.Args, sst.Args} {
-					for _, a := range want {
-						if strings.HasPrefix(a, "-") && slices.Contains(line, a) {
-							t.Errorf("%s: worker %s got %s: %q", where, an[i].ID, a, line)
-						}
+				for _, w := range want {
+					if strings.HasPrefix(w, "-") && slices.Contains(st.Args, w) {
+						t.Errorf("%s: worker %s got %s: %q", where, a.ID, w, st.Args)
 					}
 				}
 			}
 		}
 	}
-	if least := 2 * (3*(len(draftCases)-1) + 1) * len(variants); n < least {
+	if least := (3*(len(draftCases)-1) + 1) * len(variants); n < least {
 		t.Fatalf("%d host launches checked, want at least %d", n, least)
 	}
 }

@@ -2,33 +2,26 @@ package llama_test
 
 import (
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
 	"go.starlark.net/starlark"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
-// TestServerRoleRendersLikeTheGoChild is the render-level differential of
-// R4: for every profile, variant and placement, the llama-server the Go
-// path starts on the scheduler's machine (engine/llama LaunchArgs and
-// ChildEnv, a host: server load) against the same llama-server as a
-// script role there: the library's server_args, rendered by the
-// scheduler's local launcher (placeholders expanded, the program a
-// verified file of the engine store). Same argv after the program, same
-// env, same errors. The program is the store's file instead of
-// server_bin; its base name is compared.
+// TestServerRoleRendersLikeTheGoChild: for every profile, variant and
+// placement, the llama-server the Go path started on the scheduler's machine
+// against the same llama-server as a script role there: the library's
+// server_args, rendered by the scheduler's local launcher (placeholders
+// expanded, the program a verified file of the engine store). Same argv
+// after the program, same env, same errors.
 func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 	g, th := loadLib(t)
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	src := filepath.Join(t.TempDir(), "pkg")
 	const plat = "scheduler-test"
 	if err := enginepkg.Write(src, enginepkg.Spec{Engine: "llama", Build: "r4", Platforms: map[string]map[string][]byte{
@@ -45,29 +38,27 @@ func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 		_, ll.Allowed[ref], _ = strings.Cut(e, "@")
 	}
 	fn := g["server_args"]
+	gos := openGo(t, "server-role")
 	var d diffs
 	rendered := 0
 	for _, c := range cases {
-		p, cfg := c.p, c.cfg
-		e := engine.For(p)
-		o := instance.OptionsFromConfig(cfg)
-		prof, cl := profDict(p), clDict(cfg)
+		prof, cl := profDict(c.p), clDict(c.cl)
 		// the scheduler's models folder is the launcher's, never the script's
 		// (server_args passes MODELS): the Go path's models_dir here
-		ll.ModelsDir = cfg.ModelsDir
-		ll.FilePath = func(rel string) (string, bool) { return filepath.Join(cfg.ModelsDir, rel), true }
+		ll.ModelsDir = c.cl.ModelsDir
+		ll.FilePath = func(rel string) (string, bool) { return filepath.Join(c.cl.ModelsDir, rel), true }
 		for _, pc := range placements() {
 			pl := pc.Placement
 			w := c.String() + " | " + pc.Name
-			argv, goErr := e.LaunchArgs(p, pl, 41000, o)
+			a := gos.says(t, w, liveServer(liveOf(t, c), pl)...)
 			v, err := starlark.Call(th, fn, starlark.Tuple{toStar(prof), toStar(plDict(pl)), toStar(cl)}, nil)
 			if err != nil {
 				t.Fatalf("%s: server_args: %v", w, err)
 			}
 			r := v.(starlark.Tuple)
 			libErr := string(r[2].(starlark.String))
-			d.check(w, "error", llamacases.ErrText(goErr), libErr)
-			if goErr != nil || libErr != "" {
+			d.check(w, "error", a[0], libErr)
+			if a[0] != "" || libErr != "" {
 				continue
 			}
 			spec := agentproto.GenericSpec{Engine: "llama", Build: "r4", Runtime: agentproto.RuntimeProgram, Program: "llama-server",
@@ -83,11 +74,9 @@ func TestServerRoleRendersLikeTheGoChild(t *testing.T) {
 				t.Fatalf("%s: render: %v", w, err)
 			}
 			rendered++
-			d.check(w, "argv after the program", argv[1:], out.Argv[1:])
+			d.check(w, "argv after the program", a[1], out.Argv[1:])
 			d.check(w, "program", "llama-server", filepath.Base(out.Argv[0]))
-			want := append([]string(nil), e.ChildEnv(p, pl)...)
-			sort.Strings(want)
-			d.check(w, "env", want, out.Env)
+			d.check(w, "env", a[2], out.Env)
 		}
 	}
 	t.Logf("%d placements rendered", rendered)

@@ -8,14 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -69,11 +63,6 @@ type shardCase struct {
 	files map[string]int64
 }
 
-// Out of the comparison, because the catalog cannot show them: a folder
-// named like a shard (Go's os.Stat adds the folder's own size, 4 KiB on
-// ext4) and a shard that is a link out of the models folder (Go follows
-// it). The catalog refuses both (cmd/llm-scheduler modelFile), so
-// model_bytes counts neither. TestShardedKnownDifferences pins the first.
 var shardCases = []shardCase{
 	{"one file, whole MiB", "m.gguf", map[string]int64{"m.gguf": 4096 << 20}},
 	{"one file, a byte over a MiB", "m.gguf", map[string]int64{"m.gguf": 4096<<20 + 1}},
@@ -121,19 +110,7 @@ func (c shardCase) write(t *testing.T) string {
 	return dir
 }
 
-// goFileBytes is the Go path's model size for the load timeout
-// (ConfigNeeds, FileBytes) of a llama profile naming model in dir.
-func goFileBytes(t *testing.T, dir, model string) int64 {
-	t.Helper()
-	cn := &scheduler.ConfigNeeds{Cfg: &config.Config{ModelsDir: dir}}
-	info, err := cn.Need(&core.Profile{Name: "p", Kind: core.KindLlama, Model: model})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.FileBytes
-}
-
-// model_bytes over a real models folder is FileBytes, and single.star's
+// model_bytes over a real models folder is the size Go counted, and single.star's
 // timeout without ready_timeout_s is Go's for that size on every link,
 // with only the named file in the plan's files (the other shards are
 // stat'ed, not named).
@@ -146,10 +123,11 @@ load("@llama//llama.star", "model_bytes")
 def plan(req, fleet):
     fail("model_bytes=%d" % model_bytes(files.path(req.options["model"])))
 `
+	gos := openGo(t, "shards")
 	var d diffs
 	for _, c := range shardCases {
 		dir := c.write(t)
-		want := goFileBytes(t, dir, c.model)
+		want := gos.says(t, c.name, liveFileBytes(t, dir, c.model))[0].(int64)
 		h := &dirHost{scriptHost: scriptHost{eng: llamaEngine(t)}, dir: dir}
 		_, err := script.Run(context.Background(), probe, script.Request{Profile: "p", Model: "p", Options: map[string]string{"model": c.model}}, h, script.Limits{})
 		got := int64(-1)
@@ -170,32 +148,11 @@ def plan(req, fleet):
 			if err != nil {
 				t.Fatalf("%s, link %v: %v", c.name, link, err)
 			}
-			shares := instance.RemoteShares(engine.SplitFractions(engine.For(p), p, pl), pl, func(core.NodeID) float64 { return link })
-			dur := instance.LoadTimeoutFor(want, shares)
 			w := c.name + " | link " + strconv.FormatFloat(link, 'f', -1, 64)
-			d.check(w, "ready_timeout_s", int((dur+time.Second-1)/time.Second), plan.ReadyTimeoutS)
+			a := gos.says(t, w, liveTimeouts(liveOf(t, twinCase(t)), pl, map[string]float64{singleNode: link}, want)...)
+			d.check(w, "ready_timeout_s", a[2], plan.ReadyTimeoutS)
 			d.check(w, "files", []string{c.model}, slices.Clone(plan.Files))
 		}
 	}
 	d.report(t, len(shardCases)*(1+4*2))
-}
-
-// A folder where a shard should be: Go counts its stat size, the library
-// (through the catalog, which has no folders) does not. Kept visible here
-// rather than in the differential (see shardCases).
-func TestShardedKnownDifferences(t *testing.T) {
-	c := shardCase{"a folder where a shard should be", "m-00001-of-00002.gguf", map[string]int64{"m-00001-of-00002.gguf": 3000<<20 + 9,
-		"m-00002-of-00002.gguf/": 0}}
-	dir := c.write(t)
-	st, err := os.Stat(filepath.Join(dir, "m-00002-of-00002.gguf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := goFileBytes(t, dir, c.model), int64(3000<<20+9)+st.Size(); got != want {
-		t.Fatalf("Go counts %d, want the file plus the folder's %d bytes (%d): the Go rule changed, move the case into shardCases", got, st.Size(), want)
-	}
-	h := &dirHost{scriptHost: scriptHost{eng: llamaEngine(t)}, dir: dir}
-	if _, ok := h.FileSize("m-00002-of-00002.gguf"); ok {
-		t.Fatal("the catalog shows a folder")
-	}
 }

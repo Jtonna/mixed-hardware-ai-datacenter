@@ -9,72 +9,30 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamacases"
 )
 
-// The plan-level differential: a kind: llama profile hosted on a node
-// (host: node, or chosen by auto_host) against a kind: script profile that
-// calls the library's hosted_roles with the same profile, settings and
-// placement. Both are turned into launch requests the way the scheduler
-// does and run through the real agent launch manager of each node; the
-// program, argv and environment each node would start must be identical.
+// The plan-level comparison: what Potluck's own code launched for a
+// profile hosted on a node (testdata/go-answers) against a kind: script
+// profile that calls the library's hosted_roles with the same profile,
+// settings and placement. Its launch requests are made the way the
+// scheduler makes them and run through the real agent launch manager of
+// each node; the program, argv and environment each node would start must
+// be identical.
 
-// envShow, set to <placement>/<profile>/<variant> (for example
-// 4-host-node-rpc/plain/configured), logs both paths' launches of that case.
-const envShow = "LLAMA_DIFF_SHOW"
-
-// apiKey is every launch's key (the scheduler makes a new one per launch;
-// both paths only ever write it to a key file).
+// apiKey is every launch's key (it only ever goes to a key file).
 const apiKey = "diffkeydiffkeydiffkey0123"
 
-// goHostRequests is what the scheduler sends for a load of p on pl with
-// its host on pl.Nodes[0] (pl.Host), through an agent that advertises
-// host_device_last: goHostRequestsOn with the capability.
-func goHostRequests(p core.Profile, pl core.Placement, cfg *config.Config, nLayer *int) (host agentproto.LaunchRequest, workers []agentproto.LaunchRequest) {
-	return goHostRequestsOn(p, pl, cfg, nLayer, true)
+// startedOf is a node's saved launch: what it started, or its refusal.
+func startedOf(a []any) (agentrender.Started, string) {
+	return agentrender.Started{Program: a[0].(string), Args: stringsOf(a[1]), Env: stringsOf(a[2])}, a[3].(string)
 }
 
-// goHostRequestsOn is the scheduler's own code for that load, no copy of
-// it: scheduler.HostSpecFor (the device order of deviceorder.go and
-// hostnode.go hostSpec) sent as pool.HostLaunchRequest, and each worker as
-// pool.WorkerLaunchRequest. lastCap: the host's agent advertises
-// host_device_last. nLayer is the model's layer count as the scheduler's
-// sizer reads it: nil when the model cannot be read, 0 for a core without
-// a sizer.
-func goHostRequestsOn(p core.Profile, pl core.Placement, cfg *config.Config, nLayer *int, lastCap bool) (host agentproto.LaunchRequest, workers []agentproto.LaunchRequest) {
-	if pl.Host == "" {
-		pl.Host = pl.Nodes[0].ID
-	}
-	f := scheduler.HostSpecFacts{CanHostDeviceLast: func(core.NodeID) bool { return lastCap }}
-	switch {
-	case nLayer == nil:
-		f.OutputLayer = func(*core.Profile) (scheduler.OutputLayer, error) {
-			return scheduler.OutputLayer{}, errors.New("the model cannot be read")
-		}
-	case *nLayer > 0:
-		f.OutputLayer = func(*core.Profile) (scheduler.OutputLayer, error) { return scheduler.OutputLayer{Layers: *nLayer}, nil }
-	}
-	spec := scheduler.HostSpecFor(cfg, p, pl, f)
-	spec.APIKey = apiKey
-	host = pool.HostLaunchRequest("ln-diff", "", spec)
-	for range pl.Nodes[1:] {
-		workers = append(workers, pool.WorkerLaunchRequest("ln-diff", "", spec.Label, scheduler.WorkerTarget{}, cfg.Defaults.WorkerModelDir))
-	}
-	return host, workers
-}
-
-// goFiles is the model files the Go path makes a node's launch need: the
-// host's model (HostSpec.Model, pool hostnode), a worker's only when it
-// gets the model dir (pool workers.go WorkerSpec.ModelDir =
-// worker_model_dir; agent/launch/manager.go needShare).
-func goFiles(p core.Profile, host bool, cfg *config.Config) []string {
-	if host || cfg.Defaults.WorkerModelDir {
+// goFiles is the model files the Go path made a node's launch need: the
+// host's model, a worker's only with worker_model_dir.
+func goFiles(p profile, host bool, cl clSettings) []string {
+	if host || cl.WorkerModelDir {
 		return []string{p.Model}
 	}
 	return []string{}
@@ -123,13 +81,13 @@ func llamaEngine(t *testing.T) script.Engine {
 // fleetOf is pl's nodes as agents (alternating shared-memory Vulkan and
 // discrete CUDA nodes, starting with the kind sharedFirst says) and as the
 // script sees them.
-func fleetOf(pl core.Placement, sharedFirst bool) ([]agentrender.Node, []script.NodeFacts) {
+func fleetOf(pl placement, sharedFirst bool) ([]agentrender.Node, []script.NodeFacts) {
 	var an []agentrender.Node
 	var facts []script.NodeFacts
 	for i, n := range pl.Nodes {
 		shared := (i%2 == 0) == sharedFirst
-		a := agentrender.Node{ID: string(n.ID), Bind: fmt.Sprintf("198.51.100.%d", 10+i)}
-		f := script.NodeFacts{ID: string(n.ID), Name: string(n.ID), FreeDeviceMiB: int64(n.BudgetMiB), FreeRAMMiB: 30000,
+		a := agentrender.Node{ID: n.ID, Bind: fmt.Sprintf("198.51.100.%d", 10+i)}
+		f := script.NodeFacts{ID: n.ID, Name: n.ID, FreeDeviceMiB: int64(n.BudgetMiB), FreeRAMMiB: 30000,
 			Capabilities: []string{agentproto.CapGenericLaunch}}
 		if shared {
 			a.Device = agentproto.Device{Name: "Vulkan0", Backend: agentproto.BackendVulkan, TotalMiB: 16000, FreeMiB: 14000, SharesSystemMemory: true}
@@ -148,7 +106,7 @@ func fleetOf(pl core.Placement, sharedFirst bool) ([]agentrender.Node, []script.
 
 // hostedScript is the profile script of one case: the profile, settings and
 // placement as literals, and hosted_roles.
-func hostedScript(p core.Profile, cfg *config.Config, pl core.Placement, nLayer *int) string {
+func hostedScript(p profile, cl clSettings, pl placement, nLayer *int) string {
 	nl := "None"
 	if nLayer != nil {
 		nl = fmt.Sprint(*nLayer)
@@ -163,7 +121,7 @@ def plan(req, fleet):
     e = engine("llama")
     model = files.path(PROF["model"])
     return plan(hosted_roles(e, fleet, PROF, CL, PL, model, n_layer = %s), api = "chat")
-`, literal(profDict(p)), literal(clDict(cfg)), literal(plDict(pl)), nl)
+`, literal(profDict(p)), literal(clDict(cl)), literal(plDict(pl)), nl)
 }
 
 // scriptRequests runs the script for req and turns its plan into launch requests
@@ -208,8 +166,8 @@ func scriptRequests(src string, req script.Request, h *scriptHost, addrOf map[st
 
 // hostedPlacements are the placements a host on a node can have: no local
 // node, the host first.
-func hostedPlacements() []llamacases.Placement {
-	var out []llamacases.Placement
+func hostedPlacements() []namedPlacement {
+	var out []namedPlacement
 	for _, pc := range placements() {
 		if len(pc.Placement.Nodes) == 0 {
 			continue
@@ -231,8 +189,9 @@ func intp(n int) *int { return &n }
 
 // TestHostedPlanMatchesGo is the plan-level differential.
 func TestHostedPlanMatchesGo(t *testing.T) {
-	cases, skipped := profileCases(t)
+	cases := profileCases(t)
 	eng := llamaEngine(t)
+	gos := openGo(t, "hosted-plan")
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	var d diffs
 	filesCompared := 0
@@ -250,31 +209,26 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			where := fmt.Sprintf("%s | %s | n_layer %v", c, pc.Name, deref(nLayer))
 			// every node's worker address is the one its agent reports: its
 			// address and the launch's port (the same on both paths here)
-			pl.Nodes = append([]core.PlacedNode(nil), pl.Nodes...)
+			pl.Nodes = append([]placedNode(nil), pl.Nodes...)
 			addrOf := map[string]string{}
 			for i, n := range pl.Nodes {
 				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
-				addrOf[string(n.ID)] = pl.Nodes[i].Addr
+				addrOf[n.ID] = pl.Nodes[i].Addr
 				if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
 					t.Fatal(err)
 				}
 			}
 
 			// the Go path
-			hreq, wreqs := goHostRequests(c.p, pl, c.cfg, nLayer)
+			live := liveLaunches(liveOf(t, c), pl, nLayer, true, root, an)
 			want := map[string]agentrender.Started{}
 			wantRef := map[string]string{}
-			for i, a := range an {
-				req := hreq
-				if i > 0 {
-					req = wreqs[i-1]
-				}
-				st, ref := root.Launch(a, req)
-				want[a.ID], wantRef[a.ID] = st, ref
+			for _, a := range an {
+				want[a.ID], wantRef[a.ID] = startedOf(gos.says(t, where+" | "+a.ID, live[a.ID]...))
 			}
 
 			// the script path
-			reqs, err := scriptRequests(hostedScript(c.p, c.cfg, pl, nLayer), script.Request{Profile: "p", Model: "p"}, &scriptHost{nodes: facts, eng: eng}, addrOf)
+			reqs, err := scriptRequests(hostedScript(c.p, c.cl, pl, nLayer), script.Request{Profile: "p", Model: "p"}, &scriptHost{nodes: facts, eng: eng}, addrOf)
 			if err != nil {
 				// the script refused the load: the Go path must have been
 				// refused by an agent with the same message
@@ -308,9 +262,6 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 						draft[c.name]++
 					}
 				}
-				if os.Getenv(envShow) == pc.Name+"/"+c.name+"/"+c.variant {
-					t.Logf("%s on %s:\n go     %s %q %q %s\n script %s %q %q %s", pc.Name, a.ID, want[a.ID].Program, want[a.ID].Args, want[a.ID].Env, wantRef[a.ID], st.Program, st.Args, st.Env, ref)
-				}
 				d.check(where+" | "+a.ID, "refusal", wantRef[a.ID], ref)
 				d.check(where+" | "+a.ID, "program", want[a.ID].Program, st.Program)
 				d.check(where+" | "+a.ID, "argv", want[a.ID].Args, st.Args)
@@ -319,12 +270,12 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				// model (HostSpec.Model), a Go worker the model source only
 				// with worker_model_dir (WorkerSpec.ModelDir); a script
 				// launch names the files it needs (GenericSpec.Files)
-				d.check(where+" | "+a.ID, "files", goFiles(c.p, a.ID == string(pl.Host), c.cfg), req.Generic.Files)
+				d.check(where+" | "+a.ID, "files", goFiles(c.p, a.ID == pl.Host, c.cl), req.Generic.Files)
 				filesCompared++
 				switch {
-				case a.ID == string(pl.Host):
+				case a.ID == pl.Host:
 					filesKinds["host"]++
-				case c.cfg.Defaults.WorkerModelDir:
+				case c.cl.WorkerModelDir:
 					filesKinds["worker, model dir"]++
 				default:
 					filesKinds["worker, no model dir"]++
@@ -335,8 +286,8 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d profile x variant cases, launch outcomes alike %v, plans refused alike %v, launches whose files were compared %d %v; skipped %v",
-		len(cases), outcomes, refusedBoth, filesCompared, filesKinds, skipped)
+	t.Logf("%d profile x variant cases, launch outcomes alike %v, plans refused alike %v, launches whose files were compared %d %v",
+		len(cases), outcomes, refusedBoth, filesCompared, filesKinds)
 	for _, k := range []string{"host", "worker, model dir", "worker, no model dir"} {
 		if filesKinds[k] == 0 {
 			t.Fatalf("no launch of a %s had its files compared", k)

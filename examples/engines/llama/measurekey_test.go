@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -46,7 +45,7 @@ var twinCL = map[string]any{"ctx_checkpoints_device": int64(2), "host_no_mmap": 
 
 func TestTwinMeasureKey(t *testing.T) {
 	g, th := loadLib(t)
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	_, _, facts, _ := singleFleet()
 	src := singleScript(t, nil)
 	keys := map[string]string{} // key -> measure_key_text
@@ -262,7 +261,7 @@ func TestTwinHostMemory(t *testing.T) {
 	if counted == singleScript(t, nil) {
 		t.Fatal("no count_host_memory in CL")
 	}
-	p := core.Profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
+	p := profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
 	row := `{"peak_mib": 0, "reduced": {}, "kills": [], "reduced_end": {"v": 1, "host_mem": {"largest_checkpoint_mib": 40.5}}}`
 	for _, c := range []struct {
 		name, src string

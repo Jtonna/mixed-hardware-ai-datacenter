@@ -5,22 +5,17 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
 )
 
-// llamaSettings is cfg's cluster settings as engine_settings.llama holds
-// them after the migration (every key of the library's cl; the script
+// llamaSettings is cl as engine_settings.llama holds
+// them (every key of the library's cl; the script
 // takes the ones in its CL).
-func llamaSettings(cfg *config.Config) map[string]map[string]any {
+func llamaSettings(cl clSettings) map[string]map[string]any {
 	m := map[string]any{}
-	for _, e := range clDict(cfg) {
+	for _, e := range clDict(cl) {
 		switch v := e.v.(type) {
 		case int:
 			m[e.k] = int64(v)
@@ -36,8 +31,9 @@ func llamaSettings(cfg *config.Config) map[string]map[string]any {
 // every profile and settings variant: the migrated twin plans as the twin
 // whose CL was edited.
 func TestSingleReadsEngineSettings(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	gos := openGo(t, "single-engine-settings")
 	var d diffs
 	started := map[string]int{}
 	src := singleScript(t, nil)
@@ -47,9 +43,8 @@ func TestSingleReadsEngineSettings(t *testing.T) {
 		if err := root.ModelFile(an[0].ID, c.p.Model); err != nil {
 			t.Fatal(err)
 		}
-		hreq, _ := goHostRequests(c.p, pl, c.cfg, intp(0))
-		want, wantRef := root.Launch(an[0], hreq)
-		req := script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841), EngineSettings: llamaSettings(c.cfg)}
+		want, wantRef := startedOf(gos.says(t, where, liveLaunches(liveOf(t, c), pl, intp(0), true, root, an)[singleNode]...))
+		req := script.Request{Profile: "twin", Model: "twin", Options: singleOptions(c.p, 6841), EngineSettings: llamaSettings(c.cl)}
 		reqs, err := scriptRequests(src, req, &scriptHost{nodes: facts, eng: llamaEngine(t)}, addrOf)
 		if err != nil {
 			d.check(where, "script", "a plan", err.Error())
@@ -78,6 +73,7 @@ func TestSingleReadsEngineSettings(t *testing.T) {
 // gives 95564 s for the 4096 MiB file) is the same value on both sides.
 func TestSingleTimeoutFromLink(t *testing.T) {
 	p := twinProfile(t)
+	gos := openGo(t, "single-timeout")
 	var d diffs
 	for _, link := range []float64{0, 0.09, 0.5, 11, 117.5, 1250} {
 		pl, _, facts, _ := singleFleet()
@@ -88,10 +84,10 @@ func TestSingleTimeoutFromLink(t *testing.T) {
 		if err != nil {
 			t.Fatalf("link %v: %v", link, err)
 		}
-		shares := instance.RemoteShares(engine.SplitFractions(engine.For(p), p, pl), pl, func(core.NodeID) float64 { return link })
-		dur := instance.LoadTimeoutFor(4096<<20, shares) // scriptHost: every file is 4096 MiB
-		want := int((dur + time.Second - 1) / time.Second)
-		d.check("link "+strconv.FormatFloat(link, 'f', -1, 64), "ready_timeout_s", want, got.ReadyTimeoutS)
+		where := "link " + strconv.FormatFloat(link, 'f', -1, 64)
+		// scriptHost: every file is 4096 MiB
+		a := gos.says(t, where, liveTimeouts(liveOf(t, twinCase(t)), pl, map[string]float64{singleNode: link}, 4096<<20)...)
+		d.check(where, "ready_timeout_s", a[2], got.ReadyTimeoutS)
 		opts["ready_timeout_s"] = "435"
 		if got, _ := runSingle(t, singleScript(t, nil), opts, facts); got.ReadyTimeoutS != 435 {
 			t.Errorf("link %v: the option gave %d, want 435", link, got.ReadyTimeoutS)
@@ -128,16 +124,16 @@ func TestSingleEngineSettingsTypes(t *testing.T) {
 }
 
 // Key by key, the library refuses a value of engine_settings.llama exactly
-// when the Go settings refuse the same value under defaults: (config
-// validateDefaults). Every key of single.star's CL is tried with values on
+// when the Go settings refused the same value under defaults:. Every key of single.star's CL is tried with values on
 // both sides of each rule (pre-review finding 2: the sign check was lost).
 func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 	p := twinProfile(t)
 	_, _, facts, _ := singleFleet()
 	src := singleScript(t, nil)
 	ints := []int64{-1 << 31, -5, -1, 0, 1, 2, 32, 2048, 1 << 20}
+	gos := openGo(t, "settings-refused")
 	keys, n, refused := 0, 0, 0
-	for _, e := range clDict(&config.Config{Defaults: config.DefaultDefaults()}).with("device_overhead_mib", 128).with("host_overhead_mib", 1024) {
+	for _, e := range clDict(clSettings{}).with("device_overhead_mib", 128).with("host_overhead_mib", 1024) {
 		if !strings.Contains(src, "\n    \""+e.k+"\": ") {
 			continue // clDict has keys single.star's CL does not take
 		}
@@ -154,11 +150,7 @@ func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 			t.Fatalf("%s: a %T in CL; add its values here", e.k, e.v)
 		}
 		for _, v := range values {
-			_, goErr := config.Parse([]byte("defaults:\n  " + e.k + ": " + fmtValue(v) + "\n"))
-			goRefused := goErr != nil && strings.Contains(goErr.Error(), "defaults: "+e.k+":")
-			if goErr != nil && !goRefused {
-				t.Fatalf("%s = %v: the Go settings fail for another reason: %v", e.k, v, goErr)
-			}
+			goRefused := gos.says(t, e.k+" = "+fmtValue(v), liveRefuses(t, e.k, fmtValue(v)))[0].(bool)
 			_, err := script.Run(t.Context(), src, script.Request{Profile: "twin", Model: "twin", Options: singleOptions(p, 6841),
 				EngineSettings: map[string]map[string]any{"llama": {e.k: v}}}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
 			libRefused := err != nil && strings.Contains(err.Error(), "engine_settings llama "+e.k+":")
@@ -166,7 +158,7 @@ func TestSingleEngineSettingsRefuseAsGo(t *testing.T) {
 				t.Fatalf("%s = %v: the script fails for another reason: %v", e.k, v, err)
 			}
 			if goRefused != libRefused {
-				t.Errorf("%s = %v: Go refuses %v (%v), the library refuses %v (%v)", e.k, v, goRefused, goErr, libRefused, err)
+				t.Errorf("%s = %v: Go refuses %v, the library refuses %v (%v)", e.k, v, goRefused, libRefused, err)
 			}
 			n++
 			if goRefused {

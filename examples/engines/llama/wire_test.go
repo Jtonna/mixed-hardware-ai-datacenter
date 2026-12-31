@@ -76,13 +76,17 @@ func TestLibraryUsageMatchesTheBuiltInReader(t *testing.T) {
 	// never sends this shape (its usage always has prompt_tokens), so no
 	// figure on live differs; only tokens_in is apart, checked below.
 	knownApart := map[string]bool{"json usage without prompt tokens, timings with cache": true}
+	gos := openGo(t, "usage")
 	same, apart := 0, 0
 	for _, tail := range tailreplay.Corpus() {
 		req := `{"model":"m","messages":[]}`
 		if tail.SSE() {
 			req = `{"model":"m","stream":true,"messages":[]}`
 		}
-		builtIn := tailreplay.Replay(t, tail, req, proxy.Options{})
+		var builtIn tailreplay.Record
+		if err := json.Unmarshal([]byte(gos.says(t, tail.Name, liveUsage(t, tail, req))[0].(string)), &builtIn); err != nil {
+			t.Fatal(err)
+		}
 		mapped := tailreplay.Replay(t, tail, req, proxy.Options{Usage: pl.Usage})
 		switch {
 		case reflect.DeepEqual(builtIn, mapped):
@@ -124,25 +128,12 @@ func TestLibraryLiveTimingsMatchTheBuiltInRewrite(t *testing.T) {
 		`{"model":"m","stream":true,"stream":false}`,
 		`{"model":"m","stream":true}  x`,
 	}
+	gos := openGo(t, "live-timings")
 	same := 0
 	for _, b := range bodies {
-		read := func(rewrite func(*proxy.Extracted) bool) (string, bool) {
-			r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(b))
-			r.Header.Set("Content-Type", "application/json")
-			ex, err := proxy.Extract(r, proxy.Limits{})
-			if err != nil {
-				return "refused: " + err.Error(), false
-			}
-			ok := rewrite(ex)
-			var out bytes.Buffer
-			out.ReadFrom(ex.Body)
-			if ok && ex.BufferedBytes() != int64(out.Len()) {
-				t.Fatalf("%q: %d bytes buffered, %d in the body", b, ex.BufferedBytes(), out.Len())
-			}
-			return out.String(), ok
-		}
-		want, wantOK := read(func(e *proxy.Extracted) bool { return e.AddTimingsPerToken() })
-		got, gotOK := read(func(e *proxy.Extracted) bool { return e.ApplyDefaults(pl.RequestDefaults) })
+		a := gos.says(t, b, liveTimings(t, b)...)
+		want, wantOK := a[0].(string), a[1].(bool)
+		got, gotOK := rewritten(t, b, func(e *proxy.Extracted) bool { return e.ApplyDefaults(pl.RequestDefaults) })
 		if got != want || gotOK != wantOK {
 			t.Errorf("%q: library %q %v, built-in %q %v", b, got, gotOK, want, wantOK)
 			continue
@@ -154,12 +145,31 @@ func TestLibraryLiveTimingsMatchTheBuiltInRewrite(t *testing.T) {
 	}
 }
 
-// single.star's plans for every profile of the committed fixtures, under
+// rewritten is body b as a request's body after rewrite, and whether it
+// was changed.
+func rewritten(t *testing.T, b string, rewrite func(*proxy.Extracted) bool) (string, bool) {
+	t.Helper()
+	r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(b))
+	r.Header.Set("Content-Type", "application/json")
+	ex, err := proxy.Extract(r, proxy.Limits{})
+	if err != nil {
+		return "refused: " + err.Error(), false
+	}
+	ok := rewrite(ex)
+	var out bytes.Buffer
+	out.ReadFrom(ex.Body)
+	if ok && ex.BufferedBytes() != int64(out.Len()) {
+		t.Fatalf("%q: %d bytes buffered, %d in the body", b, ex.BufferedBytes(), out.Len())
+	}
+	return out.String(), ok
+}
+
+// single.star's plans for every profile of the committed cases, under
 // every settings variant, against the golden written before it used the
 // library's request_defaults and usage: everything else identical, and
 // those two are the library's.
 func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
-	cases, _ := profileCases(t)
+	cases := profileCases(t)
 	_, _, facts, _ := singleFleet()
 	type rec struct {
 		Case string         `json:"case"`
@@ -170,10 +180,7 @@ func TestSinglePlansUnchangedButForTheProxy(t *testing.T) {
 	var wantDefaults, wantUsage []byte
 	var r5 r5Fields
 	for _, c := range cases {
-		if c.input == "export" {
-			continue // the golden holds the committed fixtures only
-		}
-		pl, err := runSingle(t, singleScript(t, c.cfg), singleOptions(c.p, 6841), facts)
+		pl, err := runSingle(t, singleScript(t, &c.cl), singleOptions(c.p, 6841), facts)
 		if err != nil {
 			got = append(got, rec{Case: c.String(), Err: err.Error()})
 			continue

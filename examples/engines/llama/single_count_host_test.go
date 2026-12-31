@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
 )
 
@@ -19,7 +18,7 @@ import (
 // counted").
 func TestTwinReadsCountHostMemoryWhenItPlans(t *testing.T) {
 	_, _, facts, _ := singleFleet()
-	p := core.Profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
+	p := profile{Model: "w.gguf", Ctx: 8192, Parallel: 2}
 	opts := singleOptions(p, 2000)
 	opts["ckpt_family"], opts["ckpt_cell_mib"], opts["ckpt_unknown"] = "recurrent", "50.25", "false"
 	src := singleScript(t, nil)

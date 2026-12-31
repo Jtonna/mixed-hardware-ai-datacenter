@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine/llama"
 	"go.starlark.net/starlark"
 )
 
@@ -16,12 +15,13 @@ import (
 // after a sequence of events is compared with Go end to end in
 // internal/scheduler r5_policy_diff_test.go.
 
-// logged_by_node against Go's per-node sums (memfit.go loadPartsByNode)
-// and rounding (selfcheck.go ceilMiB) over every fixture log: on one node
+// logged_by_node against per-node sums of the Go reader's figures, rounded
+// up, over every fixture log: on one node
 // every device is the host node's; split over two, the RPC devices are
 // the worker's by their endpoint.
 func TestLoggedByNodeMatchesGo(t *testing.T) {
 	g, th := loadLib(t)
+	gos := openGo(t, "logged-by-node")
 	var d diffs
 	logs := fixtureLogs(t)
 	logs["mtp rounds"] = mtpRounds
@@ -38,30 +38,28 @@ func TestLoggedByNodeMatchesGo(t *testing.T) {
 		for k := 0; k <= len(all); k++ {
 			lines := all[:k]
 			name := fmt.Sprintf("%s[:%d]", logName, k)
-			l := llama.NewLoadLog()
-			for _, s := range lines {
-				l.Feed(s)
-			}
-			snap := l.Snapshot()
+			snap := gos.says(t, name, liveSnapshot(lines)...) // the devices, then the host memory
 			red := callStar(t, g, th, "load_log_reduce", filtered(pats, lines))
 			// one node, the host: every device without an endpoint is its own
 			// (a worker's, named by its endpoint, is no node of this placement)
 			var m, k, c float64
 			named := false
 			hostParts := map[string][3]float64{}
-			for _, dv := range snap.Devices {
-				if dv.Host {
+			for _, dv := range snap[:len(snap)-1] {
+				dv := dv.(map[string]any)
+				if dv["host"].(bool) {
 					continue
 				}
+				dev, model, kvs, comp := dv["name"].(string), dv["model_mib"].(float64), dv["kv_mib"].(float64), dv["compute_mib"].(float64)
 				key := "n1"
-				if i := strings.IndexByte(dv.Name, '['); i >= 0 && strings.HasSuffix(dv.Name, "]") {
-					key = dv.Name[i+1 : len(dv.Name)-1]
+				if i := strings.IndexByte(dev, '['); i >= 0 && strings.HasSuffix(dev, "]") {
+					key = dev[i+1 : len(dev)-1]
 				} else {
 					named = true
-					m, k, c = m+dv.ModelMiB, k+dv.KVMiB, c+dv.ComputeMiB
+					m, k, c = m+model, k+kvs, c+comp
 				}
 				p := hostParts[key]
-				hostParts[key] = [3]float64{p[0] + dv.ModelMiB, p[1] + dv.KVMiB, p[2] + dv.ComputeMiB}
+				hostParts[key] = [3]float64{p[0] + model, p[1] + kvs, p[2] + comp}
 			}
 			one := []any{map[string]any{"node": "n1", "endpoint": ""}}
 			got := callGo(t, g, th, "logged_by_node", red, one, "n1").([]any)

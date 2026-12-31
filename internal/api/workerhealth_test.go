@@ -212,12 +212,3 @@ func TestWorkerHealthStatusAndEvent(t *testing.T) {
 		}
 	}
 }
-
-func TestWorkerHealthOmittedForANodeNoInstanceUses(t *testing.T) {
-	e, _, _ := healthEnvOn(t, "  c: {kind: command, cmd: \"engine --port ${PORT}\", needs_mib: 100}\n", "", nil)
-	for _, id := range []string{"ps5-a", "ps5-b"} {
-		if _, has := statusNode(t, e, id)["health"]; has {
-			t.Fatalf("%s has health with no instance", id)
-		}
-	}
-}

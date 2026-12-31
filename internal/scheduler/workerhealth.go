@@ -108,6 +108,21 @@ type workerUse struct {
 	insts []*inst
 }
 
+// workerAddr is the address of in's worker on pn, "" when there is none to
+// watch. A script's placement carries no address: its workers are the roles
+// that do not serve, each at the address it reported when it was ready.
+func (in *inst) workerAddr(pn core.PlacedNode) string {
+	if in.script == nil {
+		return pn.Addr
+	}
+	for _, r := range in.script.plan.Roles {
+		if !r.Serves && core.NodeID(r.Node) == pn.ID {
+			return in.script.addrs[r.Name]
+		}
+	}
+	return ""
+}
+
 // probeOn says the connect probe channel is enabled (worker_probe_interval > 0).
 func (c *schedCore) probeOn() bool { return c.cfg.Defaults.WorkerProbeInterval > 0 }
 
@@ -123,12 +138,13 @@ func (c *schedCore) workersInUse() map[core.NodeID]*workerUse {
 			continue
 		}
 		for _, pn := range in.placement.Nodes {
-			if pn.Local || pn.Addr == "" {
+			addr := in.workerAddr(pn)
+			if pn.Local || addr == "" {
 				continue
 			}
 			u := out[pn.ID]
 			if u == nil {
-				u = &workerUse{addr: pn.Addr}
+				u = &workerUse{addr: addr}
 				out[pn.ID] = u
 			}
 			u.insts = append(u.insts, in)
@@ -156,8 +172,9 @@ func (c *schedCore) uploadState(in *inst, addr string) (string, bool) {
 }
 
 // probeBlocked says the connect probe must not run now: the worker is being
-// uploaded to (or might be: the upload is not measured), or an instance that
-// uses it has a request in flight and worker_probe_during_inference is off.
+// uploaded to (or might be: the upload is not measured, as a script's never
+// is), or an instance that uses it has a request in flight and
+// worker_probe_during_inference is off.
 // A worker serves one client at a time and it is not known whether an extra
 // connection disturbs a live session.
 func (c *schedCore) probeBlocked(u *workerUse) bool {
@@ -165,7 +182,7 @@ func (c *schedCore) probeBlocked(u *workerUse) bool {
 		return true
 	}
 	for _, in := range u.insts {
-		if in.state == stStarting && in.phase == phLoading && in.remoteBytes > 0 {
+		if in.state == stStarting && in.phase == phLoading && (in.remoteBytes > 0 || in.script != nil) {
 			if st, known := c.uploadState(in, u.addr); !known || st == WorkerReceiving {
 				return true
 			}
@@ -360,7 +377,7 @@ func (c *schedCore) keepLostNodeHung(id core.NodeID, in *inst) {
 	addr := ""
 	for _, pn := range in.placement.Nodes {
 		if pn.ID == id {
-			addr = pn.Addr
+			addr = in.workerAddr(pn)
 		}
 	}
 	h := c.health[id]

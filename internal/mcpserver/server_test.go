@@ -612,7 +612,7 @@ func TestProfileToolsNameTheKindsAndLoadsNameNoZones(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"create_profile":    "Its kind must be written: script or command.",
-		"update_profile":    "Its kind must be script or command; a stored profile of another kind can only be read or deleted.",
+		"update_profile":    "Its kind must be script or command; a stored profile of another kind does not run and can only be read, sent back unchanged or deleted.",
 		"get_config_schema": "applies_to names the kind a field is for (script or command)",
 		"load_model":        "The profile decides where it goes and how it runs: parallel, kv_quant, flash_attn, host and thinking are refused.",
 		"plan_load":         "parallel, kv_quant, flash_attn, host and thinking are refused",

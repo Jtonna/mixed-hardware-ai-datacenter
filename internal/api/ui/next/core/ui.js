@@ -11,7 +11,7 @@ import { h, morph, icon } from './dom.js';
 import { on } from './store.js';
 import { catalog } from './catalog.js';
 import { openPanel } from './panel.js';
-import { num, mib, gb, gbNum, parseGoDuration, clock, dur, plural, DASH } from './format.js';
+import { num, mib, gib, gibNum, parseGoDuration, clock, dur, plural, DASH } from './format.js';
 import { lineDiff } from './linediff.js';
 
 // ---------- live rendering ----------
@@ -74,15 +74,15 @@ export function legend(items) {
 // mem = {model_mib, kv_mib, compute_mib, total_mib}; budget = usable MiB.
 export function memoryRow(name, mem, budget, extra) {
   const other = Math.max(0, (mem.total_mib || 0) - (mem.model_mib || 0) - (mem.kv_mib || 0) - (mem.compute_mib || 0));
-  const label = `${gb(mem.total_mib)} for this model on ${name}` + (budget ? `, of ${gb(budget)} usable` : '');
-  // a part under 0.05 GB would read "0.0": it is given in MiB instead
-  const part = (v, what) => (v >= 51 ? `${gbNum(v)} GB ${what}` : v > 0 ? `${num(v)} MiB ${what}` : null);
+  const label = `${gib(mem.total_mib)} for this model on ${name}` + (budget ? `, of ${gib(budget)} usable` : '');
+  // a part under 0.05 GiB would read "0.0": it is given in MiB instead
+  const part = (v, what) => (v >= 51 ? `${gibNum(v)} GiB ${what}` : v > 0 ? `${num(v)} MiB ${what}` : null);
   const split = [part(mem.model_mib, 'model'), part(mem.kv_mib, 'KV cache'), part(mem.compute_mib, 'compute')].filter(Boolean);
   return h('div.nr', { key: 'mem-' + name },
     h('span.mono', name, extra ? [' ', extra] : null),
     bar([{ cls: 'm', value: mem.model_mib, title: 'Model ' + mib(mem.model_mib) }, { cls: 'k', value: mem.kv_mib, title: 'KV cache ' + mib(mem.kv_mib) },
       { cls: 'c', value: mem.compute_mib, title: 'Compute ' + mib(mem.compute_mib) }, { cls: 'o', value: other, title: 'Other ' + mib(other) }], budget, label),
-    h('span.mono.fig', { title: budget ? `${mib(mem.total_mib)} of ${mib(budget)} usable` : mib(mem.total_mib) }, budget ? `${gbNum(mem.total_mib)} / ${gb(budget)}` : gb(mem.total_mib)),
+    h('span.mono.fig', { title: budget ? `${mib(mem.total_mib)} of ${mib(budget)} usable` : mib(mem.total_mib) }, budget ? `${gibNum(mem.total_mib)} / ${gib(budget)} usable` : gib(mem.total_mib)),
     h('span.mut.split', { title: `${mib(mem.model_mib)} model, ${mib(mem.kv_mib)} KV cache, ${mib(mem.compute_mib)} compute` }, split.join(' · ')));
 }
 
@@ -140,7 +140,7 @@ export function progress(o) {
     o.foot ? h('div.prog-foot', h('span', o.foot[0]), h('span', o.foot[1])) : null);
 }
 
-// steps([{label:'Upload model', note:'4.1 of 7.3 GB', state:'now'}]) state: done | now | fail | ''.
+// steps([{label:'Upload model', note:'4.1 of 7.3 GiB', state:'now'}]) state: done | now | fail | ''.
 export function steps(items) {
   return h('div.steps', items.map(s => h('div', { class: 'step ' + (s.state || ''), 'aria-current': s.state === 'now' ? 'step' : null },
     h('b', s.label), h('span', s.note || ' '))));
@@ -387,6 +387,7 @@ export function tagInput(values, onChange, placeholder) {
     box.replaceChildren(...vals.map((v, i) => h('span.node', v, h('button', { type: 'button', 'aria-label': 'Remove ' + v, onclick: () => { vals.splice(i, 1); draw(); onChange(vals.slice()); } }, '×'))), input);
   }
   draw();
+  box.focus = () => input.focus(); // a form focuses its first invalid field: the box passes it on
   return box;
 }
 
@@ -979,11 +980,11 @@ export function hostingOf(st, n) {
 // is the page's model name of a profile.
 export function hostingWords(ho, name = p => p) {
   const models = ho.models.map(m => name(m.profile) + (m.state !== 'starting' ? '' : m.progress != null ? ` (${num(m.progress * 100)}% loaded)` : ' (loading)')).join(', ');
-  const memory = ho.mib > 0 ? gb(ho.mib) + ' in RAM' : '';
+  const memory = ho.mib > 0 ? gib(ho.mib) + ' in RAM' : '';
   // its share of the one model it hosts reads "40%"; of any other, "40% of name"
   const one = ho.models.length === 1 ? ho.models[0].profile : null;
   const work = ho.works.length ? 'also a worker: ' + ho.works.map(w => `${Math.round(w.share * 100)}%` + (w.profile === one ? '' : ' of ' + name(w.profile))).join(', ') : '';
-  const title = 'Hosts ' + ho.models.map(m => m.profile + (m.mib > 0 ? ` (${gb(m.mib)} of host memory, from its load log)` : m.state === 'starting' ? ' (loading)' : '')).join(', ') +
+  const title = 'Hosts ' + ho.models.map(m => m.profile + (m.mib > 0 ? ` (${gib(m.mib)} of host memory, from its load log)` : m.state === 'starting' ? ' (loading)' : '')).join(', ') +
     ': llama-server runs on this machine' + (ho.note ? `. Context checkpoints and prompt cache may add ${ho.note}` : '') + '.';
   return { models, memory, work, title };
 }

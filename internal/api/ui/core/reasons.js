@@ -15,8 +15,8 @@
 import { poolText } from './words.js';
 
 const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-// Memory at a glance is GB with one decimal (1 GB = 1,024 MiB); see README.
-const gb = mib => nf1.format(Number(mib) / 1024) + ' GB';
+// Memory at a glance is GiB (1,024 MiB) with one decimal; see README.
+const gib = mib => nf1.format(Number(mib) / 1024) + ' GiB';
 const cap = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const stop = s => (/[.!?]$/.test(s) ? s : s + '.');
 const names = l => (l.length <= 1 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);
@@ -37,14 +37,14 @@ function forcedFit(s) {
   if (total) {
     const free = Number(total[1]);
     const where = nodes.length === 1 ? nodes[0].name : `its ${nodes.length || ''} nodes together`.replace('  ', ' ');
-    return { short: `Needs ${gb(need)}, has ${gb(free)}`,
-      text: `Needs about ${gb(need)}; ${where} can give ${gb(free)}.` };
+    return { short: `Needs ${gib(need)}, has ${gib(free)}`,
+      text: `Needs about ${gib(need)}; ${where} can give ${gib(free)}.` };
   }
   if (shares.length) {
     const worst = shares.reduce((a, b) => (b.share - b.usable > a.share - a.usable ? b : a));
     const who = shares.length === 1 ? shares[0].name : names(shares.map(x => x.name));
     return { short: `Its share does not fit on ${shares.length === 1 ? shares[0].name : shares.length + ' nodes'}`,
-      text: `Needs about ${gb(need)} split over its nodes. The share for ${who} would be ${gb(worst.share)} with the safety margin, and ${shares.length === 1 ? 'it has' : 'the tightest has'} ${gb(worst.usable)} free.` };
+      text: `Needs about ${gib(need)} split over its nodes. The share for ${who} would be ${gib(worst.share)} with the safety margin, and ${shares.length === 1 ? 'it has' : 'the tightest has'} ${gib(worst.usable)} free.` };
   }
   return null;
 }
@@ -58,12 +58,12 @@ function clause(s) {
       return { short: 'No node can run it',
         text: 'No node can run it' + (ex.length ? `: ${names(ex)} ${isAre(ex)} excluded from use.` : '.') };
     }
-    const withMargin = m[2] !== m[1] ? ` (${gb(m[2])} with the safety margins)` : '';
+    const withMargin = m[2] !== m[1] ? ` (${gib(m[2])} with the safety margins)` : '';
     return { short: 'Too big for the cluster',
-      text: `Needs ${gb(m[1])}${withMargin}; the whole cluster holds ${gb(m[3])}.` + (ex.length ? ` Not counted, because excluded: ${names(ex)}.` : '') };
+      text: `Needs ${gib(m[1])}${withMargin}; the whole cluster holds ${gib(m[3])}.` + (ex.length ? ` Not counted, because excluded: ${names(ex)}.` : '') };
   }
   if ((m = s.match(/^need (\d+) MiB \(requires (\d+) MiB\) does not fit the available nodes$/i))) {
-    return { short: 'No free node is big enough', text: `Needs ${gb(m[1])}${m[2] !== m[1] ? ` (${gb(m[2])} with the safety margins)` : ''}; the nodes that are free right now do not have that much.` };
+    return { short: 'No free node is big enough', text: `Needs ${gib(m[1])}${m[2] !== m[1] ? ` (${gib(m[2])} with the safety margins)` : ''}; the nodes that are free right now do not have that much.` };
   }
   if ((m = s.match(/^forced nodes? in use: (.+)$/i))) {
     const l = splitNames(m[1]);
@@ -94,7 +94,7 @@ function clause(s) {
     return { short: 'The load stalled', text: `The load stalled: nothing arrived for ${m[1]} s${m[2] ? ` (${m[2]})` : ''}, so it was stopped.` };
   }
   if ((m = s.match(/^load cancelled: (\S+) ran low on memory during the load \(available (\d+) MiB, floor (\d+) MiB\)$/i))) {
-    return { short: `${m[1]} ran low on memory`, text: `The load was stopped because ${m[1]} had only ${gb(m[2])} left (the floor is ${gb(m[3])}).` };
+    return { short: `${m[1]} ran low on memory`, text: `The load was stopped because ${m[1]} had only ${gib(m[2])} left (the floor is ${gib(m[3])}).` };
   }
   return null;
 }
@@ -136,10 +136,10 @@ export const shortReason = raw => explain(raw).short;
 export function plainBasis(raw) {
   const s = String(raw || '').trim();
   let m;
-  if ((m = s.match(/^estimated, \+(\d+(?:\.\d+)?)% margin; the estimate is (\d+) MiB$/i))) return `Estimated from the model file (${gb(m[2])}), plus a ${m[1]}% margin`;
+  if ((m = s.match(/^estimated, \+(\d+(?:\.\d+)?)% margin; the estimate is (\d+) MiB$/i))) return `Estimated from the model file (${gib(m[2])}), plus a ${m[1]}% margin`;
   if (/^estimated/i.test(s)) return 'Estimated from the model file';
   if (/^measured, needs_mib$/i.test(s)) return 'Set by hand in the profile';
-  if ((m = s.match(/^measured this run; (\d+) MiB before$/i))) return `Measured on its last load (it was ${gb(m[1])} before)`;
+  if ((m = s.match(/^measured this run; (\d+) MiB before$/i))) return `Measured on its last load (it was ${gib(m[1])} before)`;
   if (/^measured this run/i.test(s)) return 'Measured on its last load';
   if ((m = s.match(/^measured on (\d{4}-\d{2}-\d{2}), restored at start/i))) return `Measured on ${m[1]}, kept across a restart`;
   return s ? cap(s) : '';

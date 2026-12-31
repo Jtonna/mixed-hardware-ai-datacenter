@@ -7,7 +7,7 @@ import (
 // znHostingStatus is the Zones test fleet with the scheduler's own machine
 // (sched-host: local, excluded, so not a worker) hosting two models whose
 // workers are consoles, as live did on 5 Dec: qwen4-35b ready with its
-// 11.2 GB input table in host memory, qwen3.6-35b ready with 0.9 GB; and
+// 11.2 GiB input table in host memory, qwen3.6-35b ready with 0.9 GiB; and
 // alpha hosted on its console node-a (host: node), which also holds 60% of
 // it. Hosting is not switched off (the owner, 5 Dec).
 func znHostingStatus() map[string]any {
@@ -45,18 +45,18 @@ func TestUINextZonesHosting(t *testing.T) {
 	uiExec(t, znSpec(f,
 		map[string]any{"name": "zones: the scheduler's machine hosts, a console hosts and works", "route": "#/zones", "status": st, "width": 1536,
 			"text": map[string]any{
-				"[data-zone='sched-host'] span.stx":       "Hosting · qwen3.6-35b, qwen4-35b · 12.1 GB in RAM · not a worker (exclude_nodes)",
+				"[data-zone='sched-host'] span.stx":       "Hosting · qwen3.6-35b, qwen4-35b · 12.1 GiB in RAM · not a worker (exclude_nodes)",
 				"[data-zone='" + znMac(1) + "'] span.stx": "Hosting · alpha · also a worker: 60%",
 			},
 			"expect": []string{"node-h", "Switched off"},
-			"titles": []string{"Hosts qwen3.6-35b (939 MB of host memory, from its load log), qwen4-35b (11.2 GB of host memory, from its load log): llama-server runs on this machine. Context checkpoints and prompt cache may add up to 8127 MiB."}},
+			"titles": []string{"Hosts qwen3.6-35b (939 MiB of host memory, from its load log), qwen4-35b (11.2 GiB of host memory, from its load log): llama-server runs on this machine. Context checkpoints and prompt cache may add up to 8127 MiB."}},
 		map[string]any{"name": "zones: the hosting machine's panel", "route": "#/zones?zone=sched-host", "status": st, "width": 1536,
-			"page":      []string{"Hosting", "qwen4-35b", "Hosting · 939 MB of host memory", "Hosting · 11.2 GB of host memory · checkpoints and prompt cache up to 8127 MiB"},
+			"page":      []string{"Hosting", "qwen4-35b", "Hosting · 939 MiB of host memory", "Hosting · 11.2 GiB of host memory · checkpoints and prompt cache up to 8127 MiB"},
 			"notOnPage": []string{"Nothing is loaded."},
 			"pageHas":   []string{"aside.side [data-hosting='qwen4-35b']", "aside.side [data-hosting='qwen3.6-35b']"}},
 		map[string]any{"name": "overview: the hosting machine", "route": "#/overview", "status": st, "width": 1536,
 			"text": map[string]any{
-				"div.zr[data-zone='sched-host'] [data-hosting]": "qwen3.6-35b, qwen4-35b · 12.1 GB in RAM · not a worker (exclude_nodes)",
+				"div.zr[data-zone='sched-host'] [data-hosting]": "qwen3.6-35b, qwen4-35b · 12.1 GiB in RAM · not a worker (exclude_nodes)",
 			},
 			"expect": []string{"Hosting"}},
 	))

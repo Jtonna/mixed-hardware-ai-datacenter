@@ -8,7 +8,7 @@
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
 import { badge, nodeChips, stat, bar, memoryRow, progress, steps, banner, more } from '../../core/ui.js';
-import { num, gb, gbNum, mib, bytes, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
+import { num, gib, gibNum, mib, bytes, fileSize, tps, dur, ago, until, plural, clock, toMs, now, DASH } from '../../core/format.js';
 import { avatar } from '../../core/avatar.js';
 import { logsLink, profileQuery, padded } from '../../core/logs.js';
 import { reloadLine } from '../../core/stepfacts.js';
@@ -97,10 +97,10 @@ export function runsOnCell(m, st) {
     f.ranOn ? [' · ', h('span.sub', `measured on ${f.ranOn}`)] : no ? [' · ', h('span.sub', no)] : null);
 }
 
-// runsLine(m, st) -> "Runs on 1 zone · 7.2 GB" for a header.
+// runsLine(m, st) -> "Runs on 1 zone · 7.2 GiB" for a header.
 export function runsLine(m, st) {
   const f = fitOf(m, st);
-  return f.need ? `${f.text} · ${gb(f.need)}` : f.text;
+  return f.need ? `${f.text} · ${gib(f.need)}` : f.text;
 }
 
 // cannotRun(m) -> a short plain sentence when no configuration of the model
@@ -169,14 +169,14 @@ function readyCard(st, inst, model, open, toggle) {
       stat('Last used', serving ? 'now' : ago(inst.last_used, 'not yet')),
       stat('Load took', dur(inst.load_duration)),
       stat('Served', num(inst.requests_served || 0), inst.requests_served === 1 ? 'request' : 'requests'),
-      stat('Memory', gbNum(inst.device_total_mib || 0), 'GB', { title: mib(inst.device_total_mib || 0) + ' on the zones, from the load log' }),
-      host > 0 ? stat('Host RAM', gbNum(host), 'GB', { title: mib(host) + ' on the machine that runs the scheduler' }) : null),
+      stat('Memory', gibNum(inst.device_total_mib || 0), 'GiB', { title: mib(inst.device_total_mib || 0) + ' on the zones, from the load log' }),
+      host > 0 ? stat('Host RAM', gibNum(host), 'GiB', { title: mib(host) + ' on the machine that runs the scheduler' }) : null),
     (inst.nodes || []).map(n => {
       const name = nodeName(st, n.id), mem = nodeMemory(n);
       const hb = healthBadge(findNode(st, n.id)) || machineBadge(st, findNode(st, n.id));
       if (!mem.total_mib) {
         return h('div.nr', { key: 'mem-' + name }, h('span.mono', name, hb ? [' ', hb] : null), bar([], 1, 'No memory report'),
-          h('span.mono.fig.mut', n.budget_mib ? `– / ${gb(n.budget_mib)}` : DASH), h('span.mut.split', 'No memory was reported for this zone'));
+          h('span.mono.fig.mut', n.budget_mib ? `– / ${gib(n.budget_mib)} usable` : DASH), h('span.mut.split', 'No memory was reported for this zone'));
       }
       return memoryRow(name, mem, n.budget_mib, hb);
     }),

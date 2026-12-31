@@ -39,7 +39,7 @@ import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, hostingOf, hostingWords, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { pager } from '../core/pager.js';
-import { num, gb, gbNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
+import { num, gib, gibNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';
 import { agentsMode, agentOf, notPlaceable, sendNodeAction } from '../core/nodeactions.js';
 import { onStartups } from '../core/startup.js';
@@ -157,7 +157,7 @@ function memOf(n) {
   const free = Math.min(Math.max(0, n.free_mib || 0), total);
   return { used: total - free, total, free };
 }
-const memText = m => (m ? `${gbNum(m.used)} / ${gb(m.total)}` : DASH);
+const memText = m => (m ? `${gibNum(m.used)} / ${gib(m.total)}` : DASH);
 const tempOf = a => (a && a.stats && typeof a.stats.headline_temp_c === 'number' ? a.stats.headline_temp_c : null);
 const pctText = u => (u == null ? DASH : (Math.round(u * 1000) / 10).toFixed(u >= 0.9995 ? 0 : 1) + '%');
 // goneFor(ms) -> "54 min", "2 h 5 min", "3 d 4 h" (as drawn: "gone for 54 min")
@@ -250,11 +250,11 @@ function planView(plan, err, nameOf) {
   const usable = place.reduce((s, n) => s + (n.budget_mib || 0), 0);
   const victims = (plan.victims || []).map(v => v.profile).filter(Boolean);
   const mem = [];
-  if (need) mem.push(h('span', { title: num(need) + ' MiB' }, 'Needs ', h('b', gb(need))));
+  if (need) mem.push(h('span', { title: num(need) + ' MiB' }, 'Needs ', h('b', gib(need))));
   if (place.length) {
-    mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the zones it picks ', h('b', gb(usable))));
+    mem.push(h('span', { title: place.map(n => `${n.id}: ${num(n.budget_mib || 0)} MiB usable`).join('; ') }, 'usable on the zones it picks ', h('b', gib(usable))));
   }
-  if (plan.required_mib) mem.push(h('span', { title: num(plan.required_mib) + ' MiB' }, 'it would need ', h('b', gb(plan.required_mib)), ' with the margins'));
+  if (plan.required_mib) mem.push(h('span', { title: num(plan.required_mib) + ' MiB' }, 'it would need ', h('b', gib(plan.required_mib)), ' with the margins'));
   const reason = plan.reason ? String(plan.reason) : '';
   return h('div.col', { style: 'gap:8px', 'data-verdict': plan.action || '' },
     h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, badge(label, kind),
@@ -826,7 +826,7 @@ registerView({
           button('Add zones', () => addAsk(name), '', { 'data-gp': 'add' }),
           button([icon('M16 10a6 6 0 1 1-2-4.5M16 4v4h-4', 15), 'Reboot all'], null, 'red', { 'data-gp': 'reboot', disabled: true, title: REBOOT_WHY, style: 'margin-left:auto' })),
         h('div.f2', { key: 'facts' },
-          fact('Memory', h('b', num(used), h('span.mut.of', ` of ${num(total)} GB`)), h('div.mb', { role: 'img', 'aria-label': `${pct}% of memory in use` }, h('span', { style: `width:${pct}%` }))),
+          fact('Memory', h('b', num(used), h('span.mut.of', ` of ${num(total)} GiB total`)), h('div.mb', { role: 'img', 'aria-label': `${pct}% of memory in use` }, h('span', { style: `width:${pct}%` }))),
           fact('Temperature, average', h('b', typeof t.avg_c === 'number' ? `${num(Math.round(t.avg_c))} °C` : DASH)),
           fact('Hottest', h('b', typeof t.hottest_c === 'number' && t.hottest_c ? `${num(Math.round(t.hottest_c))} °C` : DASH), t.hottest_name ? h('span.mono.mut', { style: 'font-size:12px' }, t.hottest_name) : null),
           fact('In use', h('b', num((doc.counts && doc.counts.in_use) || 0), h('span.mut.of', ` of ${plural(count, 'zone')}`))),
@@ -864,7 +864,7 @@ registerView({
         const members = cur.all.filter(x => x.group === name);
         const each = (d.memory && d.memory.each_total_mib) || (members.length && members.every(x => x.n.total_mib === members[0].n.total_mib) ? members[0].n.total_mib : 0);
         const count = d.count != null ? d.count : members.length;
-        return [plural(count, 'zone'), groupChip(d, members) || null, each ? `${gb(each)} each` : null].filter(Boolean).join(' · ');
+        return [plural(count, 'zone'), groupChip(d, members) || null, each ? `${gib(each)} each` : null].filter(Boolean).join(' · ');
       };
       const controls = () => {
         const d = doc();
@@ -987,7 +987,7 @@ registerView({
       const shown = ho ? ho.models.filter(x => !inst || x.profile !== inst.profile || !m || m.role !== 'host') : [];
       const hosted = shown.map((x, i) => h('div.zl', { key: 'host-' + x.profile, 'data-hosting': x.profile },
         h('div', { style: 'flex:1;min-width:0' }, h('div.mono', { style: 'font-size:14px', title: x.profile }, modelName(x.profile)),
-          h('div.mut', ['Hosting', x.state === 'starting' ? 'loading' : null, x.mib > 0 ? gb(x.mib) + ' of host memory' : null, ho.note && i === shown.length - 1 ? 'checkpoints and prompt cache ' + ho.note : null]
+          h('div.mut', ['Hosting', x.state === 'starting' ? 'loading' : null, x.mib > 0 ? gib(x.mib) + ' of host memory' : null, ho.note && i === shown.length - 1 ? 'checkpoints and prompt cache ' + ho.note : null]
             .filter(Boolean).join(' · ')))));
       const w = week && week.id === id ? week : null;
       return [
@@ -997,7 +997,7 @@ registerView({
           button([icon('M3 5h14v10H3zM6 9l2 1.5L6 12M10 12h4', 15), 'Open terminal'], null, '', { 'data-zp': 'terminal', disabled: true, title: SSH_WHY }),
           button([icon('M16 10a6 6 0 1 1-2-4.5M16 4v4h-4', 15), 'Reboot'], null, 'red', { 'data-zp': 'reboot', disabled: true, title: REBOOT_WHY })),
         h('div.f2', { key: 'facts' },
-          fact('Memory', mem ? h('b', gbNum(mem.used), h('span.mut.of', ` of ${gb(mem.total)}`)) : h('b.mut', DASH),
+          fact('Memory', mem ? h('b', gibNum(mem.used), h('span.mut.of', ` of ${gib(mem.total)} total`)) : h('b.mut', DASH),
             mem ? h('div.mb', { role: 'img', 'aria-label': `${Math.round(mem.used / mem.total * 100)}% of memory in use` }, h('span', { style: `width:${Math.round(mem.used / mem.total * 100)}%` })) : null),
           fact('Temperature', h('b', temp == null ? DASH : `${num(temp)} °C`)),
           fact('Ping', h('b.mut', { title: 'Ping is not measured yet: the agent does not time its heartbeat to Potluck (it needs the agent track).' }, 'not measured')),
@@ -1179,7 +1179,7 @@ registerView({
           // member reports that one; otherwise the count, "mixed" and the names on hover
           h('span.mut.gmeta', { title: chipsHere.length > 1 ? 'mixed: ' + chipsHere.join(', ') : null }, num(count) + (gchip ? ' · ' + gchip : count === 1 ? ' zone' : ' zones'))),
           h('span.gc', gcs),
-          h('span.r', h('span.mono', memD && memD.total_mib ? `${num(Math.round(memD.used_mib / 1024))} / ${num(Math.round(memD.total_mib / 1024))} GB` : DASH)),
+          h('span.r', h('span.mono', memD && memD.total_mib ? `${num(Math.round(memD.used_mib / 1024))} / ${num(Math.round(memD.total_mib / 1024))} GiB` : DASH)),
           narrow ? null : [
             h('span.r.mono', { title: 'Average across the group' }, tempD == null ? DASH : `${num(tempD)} °C`),
             h('span.r.mono', { title: up7 == null ? 'Not known yet' : 'Over the time of all its zones' + (since ? ' since ' + since : ', last 7 days') }, pctText(up7)),
@@ -1221,7 +1221,7 @@ registerView({
 
       const head = h('div', { class: grid + ' fhd', key: 'head', role: 'row' },
         h('input', { class: 'cb', type: 'checkbox', checked: allTicked, 'aria-label': 'Select all', 'data-sel': 'all', disabled: !shownZones.length, onclick: () => tickMany(shownZones, !allTicked) }),
-        h('span.lbl', 'Zone'), h('span.lbl', 'Model status'), h('span.lbl.r', 'Memory'),
+        h('span.lbl', 'Zone'), h('span.lbl', 'Model status'), h('span.lbl.r', 'Used / total'),
         narrow ? null : [h('span.lbl.r', 'Temp'),
           h('span.lbl.r', { title: upTitle }, since ? h('span.uph', 'Uptime', h('small', 'since ' + since)) : 'Uptime'),
           h('span.lbl.strip-h', h('span', '24 h ago'), h('span', 'Availability, hour by hour'), h('span', { style: 'color:var(--ink)' }, 'now'))]);

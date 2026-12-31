@@ -121,9 +121,9 @@ func TestUINextOverview(t *testing.T) {
 			"has": []string{"tr.fail", "tr.canc", "[data-run-start]", "span[title^='Failed:']", "span[title^='Refused:']", "span[title^='Cancelled']", "button.zb.on[data-zones='15']"}},
 		map[string]any{"name": "overview: zones in the design's words", "route": "#/overview", "status": st,
 			"expect": []string{"ALL ZONES", "3 in use", "1 free", "1 down", "1 off", "Sort: needs attention first", "Chip: any", "Memory: any", "Temperature: any",
-				"Status", "Zone", "Doing", "Memory", "Temp", "24 h ago", "Availability, hour by hour", "now",
+				"Status", "Zone", "Doing", "Used / total", "Temp", "24 h ago", "Availability, hour by hour", "now",
 				"In use", "Host 60%", "Helper 40%", "Loading", "30% loaded", "Free in 1", "Next: ", "gamma", "Set aside", "Load failed, back at",
-				"Off", "Switched off by you", " | Chip X", " | Device Y", "6.0 / 8.0 GB", "58 °C", "Colour key", "Showing 6 of 6"},
+				"Off", "Switched off by you", " | Chip X", " | Device Y", "6.0 / 8.0 GiB", "58 °C", "Colour key", "Showing 6 of 6"},
 			// the pinned running request outlines node-a and node-b as one box; the rest are dimmed
 			"has": []string{".zsc.dim", "div.zr.hi.g-top[data-zone='" + ovA + "']", "div.zr.hi.g-bot[data-zone='" + ovB + "']", ".avail i.use3", ".avail i.load", ".avail i.down", ".avail i.off"}},
 		// clicking the pinned toggle drops the pin; another one pins its own zones

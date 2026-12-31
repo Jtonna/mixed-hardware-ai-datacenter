@@ -40,7 +40,7 @@ import { state } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, legend, memoryRow, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
-import { num, gb, tps, dur, ago, plural, agoText, dateTime, bytes, fileSize, DASH } from '../core/format.js';
+import { num, gib, tps, dur, ago, plural, agoText, dateTime, bytes, fileSize, DASH } from '../core/format.js';
 import { staleBanner, nodeName, nodeMemory, machines, shortReason, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
@@ -207,15 +207,15 @@ function diskLine(models, disk) {
 // hostLine(p) -> "hosted on <node> · +1.5 GB for the host" for a profile whose llama-server runs on a node
 const hostLine = p => (p.host === 'node'
   ? h('span.sub', { title: 'llama-server runs on this zone, started by its agent' }, 'hosted on ' + (p.host_node || 'its first forced zone'),
-    p.host_overhead_mib ? ` · +${gb(p.host_overhead_mib)} for the host` : null, p.host_problem ? h('span.err-t', ' · ' + p.host_problem) : null)
+    p.host_overhead_mib ? ` · +${gib(p.host_overhead_mib)} for the host` : null, p.host_problem ? h('span.err-t', ' · ' + p.host_problem) : null)
   : null);
 
 // needText(mib) -> "~18.5 GB": a tilde, as a need is approximate, and one
 // decimal (the owner's note 7, 25 Nov)
-export const needText = mib => '~' + (mib / 1024).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
+export const needText = mib => '~' + (mib / 1024).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GiB';
 // needRange(r) -> "~3.3 to 5.1 GB", or one figure when the ends read the same
 const needRange = r => (needText(r.lo.needs_mib) === needText(r.hi.needs_mib) ? needText(r.lo.needs_mib)
-  : needText(r.lo.needs_mib).replace(/ GB$/, '') + ' to ' + needText(r.hi.needs_mib).slice(1));
+  : needText(r.lo.needs_mib).replace(/ GiB$/, '') + ' to ' + needText(r.hi.needs_mib).slice(1));
 // needEnd(p) -> "qwen3.5-4b at 16k ~3.3 GB (measured)"
 const needEnd = p => `${profName(p)} ${needText(p.needs_mib)} (${needBasis(p)})`;
 // needEnds(r) -> the profile at each end, or the one profile
@@ -315,11 +315,11 @@ function convMemory(m) {
   // a window model whose size the header does not tell: no number until a load's log gives it
   if (hm.size_unknown) return h('div', { 'data-convmem': 'unknown' }, head, 'restore points on the hosting machine; their size is not known yet: read at the first load.');
   const mb = num(Math.round(hm.cell_mib));
-  const parts = [hm.from_log ? `${mb} MB per restore point on the hosting machine, as logged at a load at ctx ${num(hm.logged_ctx)}`
-    : `${hm.estimate ? 'at most' : 'about'} ${mb} MB per restore point on the hosting machine`];
+  const parts = [hm.from_log ? `${mb} MiB per restore point on the hosting machine, as logged at a load at ctx ${num(hm.logged_ctx)}`
+    : `${hm.estimate ? 'at most' : 'about'} ${mb} MiB per restore point on the hosting machine`];
   const own = withHM.filter(p => restorePoints(p).own);
   const base = (withHM.find(p => !restorePoints(p).own) || {}).host_memory;
-  if (base) parts.push(`${/default/.test(base.checkpoints_from || '') ? 'default' : 'up to'} ${num(base.checkpoints)} (${num(Math.round(base.checkpoints_mib || 0))} MB)`);
+  if (base) parts.push(`${/default/.test(base.checkpoints_from || '') ? 'default' : 'up to'} ${num(base.checkpoints)} (${num(Math.round(base.checkpoints_mib || 0))} MiB)`);
   if (own.length) parts.push(base ? `${plural(own.length, 'profile')} ${own.length === 1 ? 'sets its' : 'set their'} own` : 'each profile sets its own');
   parts.push(hm.counted ? 'counted in what it needs' : 'not yet counted in what it needs');
   return h('div', { 'data-convmem': hm.from_log ? 'logged' : '', title: hm.from_log ? `Read from the model server's log at a load of ${hm.logged_file} (file of ${num(hm.logged_file_bytes)} bytes); kept until a restart` : null },
@@ -414,7 +414,7 @@ function modelPanel(st, m, ps) {
 export function rpCell(p) {
   const r = restorePoints(p);
   if (!r) return h('td.r.mut', DASH);
-  return h('td.r', { 'data-restore-points': String(r.n), 'data-own': r.own ? '' : null, title: r.mib != null ? num(Math.round(r.mib)) + ' MB on the hosting machine' : null },
+  return h('td.r', { 'data-restore-points': String(r.n), 'data-own': r.own ? '' : null, title: r.mib != null ? num(Math.round(r.mib)) + ' MiB on the hosting machine' : null },
     h('span.mono', num(r.n)), r.own ? h('span.mut', ' own') : null);
 }
 
@@ -474,7 +474,7 @@ function loadedBlock(st, insts) {
         if (served != null) facts.push(num(served) + ' served');
         if (lr && lr.tokens_per_second > 0) facts.push(h('span', { title: 'The last finished request: ' + num(lr.output_tokens) + ' tokens out in ' + dur((lr.duration_ms || 0) / 1000) }, tps(lr.tokens_per_second) + ' tok/s'));
         const memMib = x.device_total_mib || i.memory_mib;
-        if (memMib) facts.push(h('span', { title: 'On the zones, from the load log' }, gb(memMib)));
+        if (memMib) facts.push(h('span', { title: 'On the zones, from the load log' }, gib(memMib)));
       }
       return h('div.mdl-inst', { key: 'i-' + i.profile, 'data-profile': i.profile, 'data-state': loading ? 'starting' : 'ready' },
         h('div.mdl-inst-h', h('span.mono', i.profile), loading ? badge('Loading', 'load') : badge('Ready', 'ready'), testRun(i),

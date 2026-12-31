@@ -8,16 +8,10 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
 )
 
-// memLastFileStore is a NeedStore with last-file rows, in memory.
+// memLastFileStore is a LastFileStore in memory.
 type memLastFileStore struct {
 	last map[string]needstore.LastFile
 }
-
-func (m *memLastFileStore) All() ([]needstore.Record, []needstore.Skipped, error) {
-	return nil, nil, nil
-}
-func (m *memLastFileStore) Put(needstore.Record) error { return nil }
-func (m *memLastFileStore) Delete(string) error        { return nil }
 
 func (m *memLastFileStore) AllLastFile() ([]needstore.LastFile, error) {
 	var out []needstore.LastFile
@@ -38,13 +32,13 @@ func (m *memLastFileStore) PutLastFile(r needstore.LastFile) error {
 // fcrPair has two like nodes, a and b, with an optional store restored and
 // b's boot id set. Profiles m and other fit either; with no history they go
 // to a.
-func fcrPair(t *testing.T, st NeedStore, boot string) *harness {
+func fcrPair(t *testing.T, st LastFileStore, boot string) *harness {
 	t.Helper()
 	h := fleetHarness(t).nodes(ps5("a", 2, 13000), ps5("b", 4, 13000))
 	h.placed("m", 3000)
 	h.placed("other", 3000)
 	if st != nil {
-		h.c.restoreNeeds(st)
+		h.c.restoreLastFiles(st)
 	}
 	h.view.modify("b", func(n *core.Node) { n.BootID = boot })
 	h.viewChanged()
@@ -101,10 +95,10 @@ func TestFileCacheRestartReadyLoadQueuesRow(t *testing.T) {
 	}
 	op := got[0]
 	if op.lastFile.Node != "b" || op.lastFile.File != "script profile m" || op.lastFile.BootID != "b1" || op.lastFile.At.IsZero() ||
-		op.shapeDelete() || op.key() != "\x00lastfile\x00b" {
+		op.key() != "\x00lastfile\x00b" {
 		t.Fatalf("op %+v key %q", *op.lastFile, op.key())
 	}
-	applyNeedOps(st, ops, nil)
+	applyLastFileOps(st, ops, h.c.log)
 	if st.last["b"].File != "script profile m" {
 		t.Fatalf("stored %+v", st.last)
 	}
@@ -186,7 +180,7 @@ func TestFileCacheRestartLiveLoadWins(t *testing.T) {
 // that is short of memory is still not chosen.
 func TestFileCacheRestartNeverChangesAction(t *testing.T) {
 	ids := []string{"a", "b", "c", "d", "e", "f"}
-	build := func(st NeedStore) *harness {
+	build := func(st LastFileStore) *harness {
 		h := fleetHarness(t)
 		var ns []core.Node
 		for i, id := range ids {
@@ -202,7 +196,7 @@ func TestFileCacheRestartNeverChangesAction(t *testing.T) {
 		h.placed("huge", 200000)
 		h.placed("named", 16000, onNodes("e", "c"))
 		if st != nil {
-			h.c.restoreNeeds(st)
+			h.c.restoreLastFiles(st)
 		}
 		h.viewChanged()
 		return h

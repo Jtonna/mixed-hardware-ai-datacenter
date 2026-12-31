@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/engine"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
@@ -308,54 +306,6 @@ func (v *fakeView) reconnect() {
 	v.wake()
 }
 
-// ---- fake prober ----
-
-type fakeProber struct {
-	mu    sync.Mutex
-	view  *fakeView
-	free  map[string]int   // addr → free MiB to report (else the view's figure)
-	fail  map[string]error // addr → failure
-	calls []string
-	block chan struct{} // runner tests: Probe waits on this when set
-}
-
-func newFakeProber(v *fakeView) *fakeProber {
-	return &fakeProber{view: v, free: map[string]int{}, fail: map[string]error{}}
-}
-
-func (p *fakeProber) Probe(ctx context.Context, addr string) (instance.ProbeResult, error) {
-	p.mu.Lock()
-	p.calls = append(p.calls, addr)
-	block := p.block
-	p.mu.Unlock()
-	if block != nil {
-		select {
-		case <-block:
-		case <-ctx.Done():
-			return instance.ProbeResult{}, &instance.ProbeError{Kind: instance.ProbeCanceled, Addr: addr, Err: ctx.Err()}
-		}
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if err := p.fail[addr]; err != nil {
-		return instance.ProbeResult{}, err
-	}
-	for _, n := range p.view.Nodes() {
-		if n.Addr == addr {
-			free := n.FreeMiB
-			if f, ok := p.free[addr]; ok {
-				free = f
-			}
-			return instance.ProbeResult{TotalMiB: n.TotalMiB, FreeMiB: free}, nil
-		}
-	}
-	return instance.ProbeResult{}, &instance.ProbeError{Kind: instance.ProbeExit, Addr: addr, ExitCode: -1, Detail: "closed port"}
-}
-
-func probeFail(addr string) error {
-	return &instance.ProbeError{Kind: instance.ProbeTimeout, Addr: addr, Detail: "busy worker"}
-}
-
 // ---- fake worker connect prober ----
 
 // fakeWorkerProber answers the worker health probe: it connects unless the
@@ -403,9 +353,8 @@ type fakeLauncher struct {
 	nextPort    int
 	failNext    error
 	children    []*fakeChild
-	autoHealthy bool  // runner tests: children are healthy at once
-	autoExit    bool  // runner tests: Stop makes the child exit
-	sent        int64 // runner tests: children count this many bytes sent (0: they cannot count)
+	autoHealthy bool // runner tests: children are healthy at once
+	autoExit    bool // runner tests: Stop makes the child exit
 }
 
 func newFakeLauncher() *fakeLauncher { return &fakeLauncher{nextPort: 5800} }
@@ -427,9 +376,6 @@ func (l *fakeLauncher) Start(spec instance.StartSpec) (instance.Child, error) {
 		exitCh:  make(chan instance.ExitStatus, 1), healthyCh: make(chan struct{}), gone: make(chan struct{}),
 		tail: []string{"loading model", "error: out of memory"}}
 	ch.autoExit = l.autoExit
-	if l.sent > 0 {
-		ch.counting, ch.sent, ch.socks = true, l.sent, 1
-	}
 	if l.autoHealthy {
 		ch.becomeHealthy()
 	}
@@ -456,55 +402,9 @@ type fakeChild struct {
 	healthy   bool
 	gone      chan struct{}
 	tail      []string
-	load      engine.LoadStats
 	autoExit  bool // runner tests: Stop makes the child exit
 	logFile   string
-
-	// Upload counting (instance.ByteCounter): off unless counting is set,
-	// when SentBytes answers sent/socks/sentErr and counts its calls.
-	counting  bool
-	sent      int64
-	socks     int
-	sentErr   error
-	sentPeers map[string]int64
-	sentCall  int
 }
-
-func (c *fakeChild) SentBytes(peers []string) (instance.SentCount, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.sentCall++
-	if !c.counting {
-		return instance.SentCount{}, instance.ErrSentBytesUnsupported
-	}
-	var per map[string]int64
-	if c.sentPeers != nil {
-		per = map[string]int64{}
-		for k, v := range c.sentPeers {
-			per[k] = v
-		}
-	}
-	return instance.SentCount{Bytes: c.sent, Sockets: c.socks, Peers: per}, c.sentErr
-}
-
-// setSentPeers is setSent with per-worker figures (the sum is their total).
-func (c *fakeChild) setSentPeers(per map[string]int64) {
-	var sum int64
-	for _, v := range per {
-		sum += v
-	}
-	c.mu.Lock()
-	c.counting, c.sent, c.socks, c.sentErr, c.sentPeers = true, sum, len(per), nil, per
-	c.mu.Unlock()
-}
-
-func (c *fakeChild) setSent(bytes int64, socks int, err error) {
-	c.mu.Lock()
-	c.counting, c.sent, c.socks, c.sentErr = true, bytes, socks, err
-	c.mu.Unlock()
-}
-
-func (c *fakeChild) sentCalls() int { c.mu.Lock(); defer c.mu.Unlock(); return c.sentCall }
 
 func (c *fakeChild) LogFile() string { return c.logFile }
 
@@ -519,7 +419,6 @@ func (c *fakeChild) Tail(n int) []string {
 	}
 	return append([]string(nil), c.tail...)
 }
-func (c *fakeChild) Load() engine.LoadStats             { c.mu.Lock(); defer c.mu.Unlock(); return c.load }
 func (c *fakeChild) Exited() <-chan instance.ExitStatus { return c.exitCh }
 
 func (c *fakeChild) WaitHealthy(ctx context.Context) error {
@@ -639,16 +538,6 @@ type recPost struct {
 	URL     string
 	Body    []byte
 	Timeout time.Duration
-}
-
-// record decodes the body.
-func (p recPost) record(t fatalT) recoveryRecord {
-	t.Helper()
-	var r recoveryRecord
-	if err := json.Unmarshal(p.Body, &r); err != nil {
-		t.Fatalf("recovery body %s: %v", p.Body, err)
-	}
-	return r
 }
 
 // fakeRecoveryPoster records every POST and answers from a script (one entry

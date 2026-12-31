@@ -68,17 +68,6 @@ func TestHelpers_ToolFailureIsKept(t *testing.T) {
 	}
 }
 
-// mutation 5 (helperAdmit, ns.probing): a projection probe can still run on
-// a node whose load ended while it ran; no helper goes there meanwhile.
-func TestHelpers_NeverWhereAProjectionProbeRuns(t *testing.T) {
-	h, _ := scriptHarness(t)
-	h.c.ns("a").probing = 99
-	h.step(helperWantedOn("k", "s1", "a"))
-	if why := h.lastHeld(); !strings.Contains(why, "runs a projection probe") {
-		t.Fatalf("%q", why)
-	}
-}
-
 // The helper memory rule (llama-r6b-design.md): a helper on a shared-memory
 // node whose free figures leave nothing above its watchdog floor is
 // refused; the job does not start there to be refused by the agent.

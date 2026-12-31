@@ -3,7 +3,6 @@ package scheduler
 import (
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -15,8 +14,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/needstore"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
@@ -41,25 +38,20 @@ type harness struct {
 	holdReduces bool
 	heldReduces []effScriptReduce
 
-	window   map[string]int // deriveHarness: a model's sliding window (derive_test.go)
 	t        fatalT
 	clk      *fakeClock
 	view     *fakeView
-	prober   *fakeProber
 	wprober  *fakeWorkerProber
 	rposter  *fakeRecoveryPoster
 	launcher *fakeLauncher
 	cfg      *config.Config
-	needs    map[string]NeedInfo
-	needErr  map[string]error
 	c        *schedCore
 	logs     *capLog
 
-	autoProbe, autoStart, autoExit, autoFetch, autoSample bool
-	holdWorkerProbes                                      bool // worker connect probes wait in wprobes
-	wprobes                                               []effWorkerProbe
+	autoStart, autoExit, autoFetch bool
+	holdWorkerProbes               bool // worker connect probes wait in wprobes
+	wprobes                        []effWorkerProbe
 
-	probes   []effProbe
 	starts   []effStart
 	fetches  []effFetch
 	children map[uint64]*fakeChild // iid → child not yet reported exited
@@ -74,7 +66,6 @@ type harness struct {
 	wstops    []effStopWorkers
 	wforce    []core.NodeID
 	wloaded   []uint64 // effWorkersLoaded
-	projects  []effProject
 	// autoRoles: a load's launches are ready at once, and an ended one is
 	// seen ended with fresh figures (fleetHarness, harness_place_test.go).
 	autoRoles bool
@@ -83,13 +74,10 @@ type harness struct {
 	helperHeld []effHelperHeld
 	helperRuns []effHelperRun
 
-	// Host launches on a node (hostnode_test.go).
-	hosts    []HostLaunchSpec
-	hostFail error // the next host start fails with it
-
 	// Generic launches of script profiles (script_test.go).
 	generics      []GenericLaunchSpec
 	genericRefuse func() error // asked at every generic start; an error refuses it
+	startFail     error        // the next generic start fails with it
 }
 
 func ptrDur(d time.Duration) *time.Duration { return &d }
@@ -102,10 +90,6 @@ func testConfig() *config.Config {
 	// The harness feeds nodes through a fake view, the legacy fleet way
 	// (membership fleet; the built-in default is agents since build-92).
 	d.Membership = config.MembershipFleet
-	// The harness's projection (needOracle) is the profile's needs_mib split
-	// by the placement's fractions, the whole of what a node takes: no
-	// device runtime beside it. Tests of the runtime set it.
-	d.DeviceOverheadMiB = 0
 	return &config.Config{
 		Fleet:     config.Fleet{LocalNode: "host-1", StaleAfter: 60 * time.Second},
 		ModelsDir: "/models",
@@ -118,21 +102,12 @@ func newHarness(t fatalT) *harness {
 	clk := newFakeClock()
 	view := newFakeView(clk)
 	h := &harness{
-		t: t, clk: clk, view: view, prober: newFakeProber(view), wprober: newFakeWorkerProber(), rposter: &fakeRecoveryPoster{clk: clk}, launcher: newFakeLauncher(),
-		cfg: testConfig(), needs: map[string]NeedInfo{}, needErr: map[string]error{},
-		autoProbe: true, autoStart: true, autoExit: true, autoFetch: true, autoSample: true,
+		t: t, clk: clk, view: view, wprober: newFakeWorkerProber(), rposter: &fakeRecoveryPoster{clk: clk}, launcher: newFakeLauncher(),
+		cfg:       testConfig(),
+		autoStart: true, autoExit: true, autoFetch: true,
 		children: map[uint64]*fakeChild{}, logs: &capLog{},
 	}
-	needs := NeedFunc(func(p *core.Profile) (NeedInfo, error) {
-		if err := h.needErr[p.Name]; err != nil {
-			return NeedInfo{}, err
-		}
-		if n, ok := h.needs[p.Name]; ok {
-			return n, nil
-		}
-		return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
-	})
-	h.c = newCore(h.cfg, clk, view, needs, instance.OptionsFromConfig(h.cfg), slog.New(h.logs))
+	h.c = newCore(h.cfg, clk, view, slog.New(h.logs))
 	return h
 }
 
@@ -156,15 +131,6 @@ func hostNode(free int) core.Node {
 func (h *harness) nodes(ns ...core.Node) *harness {
 	h.view.set(ns...)
 	return h
-}
-
-func (h *harness) llama(name string, needs int, mod ...func(*core.Profile)) *core.Profile {
-	p := &core.Profile{Name: name, Kind: core.KindLlama, Model: name + ".gguf", Ctx: 4096, Parallel: 1, NeedsMiB: needs}
-	for _, m := range mod {
-		m(p)
-	}
-	h.cfg.Profiles[name] = p
-	return p
 }
 
 func (h *harness) command(name string, needs int) *core.Profile {
@@ -203,8 +169,6 @@ func describe(e event) string {
 		return "cancel " + e.w.profile
 	case evRelease:
 		return fmt.Sprintf("release %d", e.id)
-	case evPreflight:
-		return fmt.Sprintf("preflight iid=%d %d results", e.iid, len(e.results))
 	case evChildStarted:
 		return fmt.Sprintf("child-started iid=%d err=%v", e.iid, e.err)
 	case evHealthy:
@@ -213,8 +177,6 @@ func describe(e event) string {
 		return fmt.Sprintf("exited iid=%d", e.iid)
 	case evFetched:
 		return fmt.Sprintf("fetched %s err=%v", e.id, e.err)
-	case evLoadSample:
-		return fmt.Sprintf("load-sample iid=%d bytes=%d sockets=%d err=%v", e.iid, e.bytes, e.sockets, e.err)
 	}
 	return fmt.Sprintf("%T", e)
 }
@@ -228,12 +190,6 @@ func (h *harness) drain() {
 			case ef.w.reply <- ef.a:
 			default:
 				h.t.Fatalf("waiter %d answered more than once", ef.w.id)
-			}
-		case effProbe:
-			if h.autoProbe {
-				h.queue = append(h.queue, h.runProbe(ef))
-			} else {
-				h.probes = append(h.probes, ef)
 			}
 		case effStart:
 			if h.autoStart {
@@ -264,11 +220,6 @@ func (h *harness) drain() {
 			h.queue = append(h.queue, evRecoveryPosted{id: ef.id, epoch: ef.epoch, action: ef.action, nonce: ef.nonce,
 				status: r.Status, tail: r.BodyTail, err: err})
 		case effCancelHealth:
-		case effSample:
-			if h.autoSample {
-				sc, err := ef.counter.SentBytes(ef.peers)
-				h.queue = append(h.queue, evLoadSample{iid: ef.iid, bytes: sc.Bytes, sockets: sc.Sockets, peers: sc.Peers, err: err})
-			}
 		case effLaunchWorkers:
 			h.wlaunches = append(h.wlaunches, ef)
 			if h.autoRoles {
@@ -283,8 +234,6 @@ func (h *harness) drain() {
 			h.wforce = append(h.wforce, ef.node)
 		case effWorkersLoaded:
 			h.wloaded = append(h.wloaded, ef.iid)
-		case effProject:
-			h.projects = append(h.projects, ef)
 		case effHelperHeld:
 			h.helperHeld = append(h.helperHeld, ef)
 		case effHelperRun:
@@ -310,21 +259,9 @@ func (h *harness) drain() {
 	h.histLog = append(h.histLog, h.c.takeHistory()...)
 }
 
-func (h *harness) runProbe(ef effProbe) event {
-	var rs []probeOutcome
-	for _, tg := range ef.targets {
-		r, err := h.prober.Probe(nil, tg.addr)
-		rs = append(rs, probeOutcome{id: tg.id, addr: tg.addr, result: r, err: err})
-	}
-	return evPreflight{iid: ef.iid, results: rs}
-}
-
 func (h *harness) runStart(ef effStart) event {
 	if ef.generic != nil {
 		return h.runGenericStart(ef) // script_test.go
-	}
-	if ef.host != nil {
-		return h.runHostStart(ef)
 	}
 	ch, err := h.launcher.Start(ef.spec)
 	if err != nil {
@@ -347,16 +284,6 @@ func (h *harness) exitChild(iid uint64, st instance.ExitStatus) {
 	delete(h.children, iid)
 	got := <-ch.exitCh
 	h.queue = append(h.queue, evExited{iid: iid, status: got})
-}
-
-// completeProbes finishes held pre-flights (autoProbe off), in order.
-func (h *harness) completeProbes() {
-	h.t.Helper()
-	ps := h.probes
-	h.probes = nil
-	for _, p := range ps {
-		h.step(h.runProbe(p))
-	}
 }
 
 func (h *harness) completeStarts() {
@@ -573,36 +500,7 @@ var _ = http.StatusOK
 
 var _ fatalT = testing.TB(nil)
 
-// TestMain gives every core of the package's tests the needs oracle.
+// TestMain saves the llama library's recorded answers after the tests.
 func TestMain(m *testing.M) {
-	testProjectionOracle = needOracle
-	code := m.Run()
-	if code == 0 {
-		code = libraryMatches()
-	}
-	os.Exit(llamalib.SaveAnswers("scheduler", code))
-}
-
-// needOracle is the tests' projection: the need (needs_mib, or the need
-// provider's figure) split by the placement's fractions as model buffers,
-// no context or compute, no Host line. Tests of projection passes clear
-// it (h.c.proj.oracle = nil).
-func needOracle(c *schedCore, p *core.Profile, pl core.Placement, in projInput) *projRow {
-	info, err := c.need(p)
-	if err != nil || info.BaseMiB <= 0 {
-		return nil
-	}
-	need := info.BaseMiB
-	fr := splitFractionsOf(*p, pl)
-	doc := needstore.ProjectionDoc{Schema: needstore.ProjectionSchema, Profile: p.Name, LlamaBuild: c.llamaBuild, ModelBytes: in.bytes,
-		MeasuredAt: c.now}
-	for i, j := range in.order {
-		f := 1.0
-		if j < len(fr) {
-			f = fr[j]
-		}
-		doc.Devices = append(doc.Devices, needstore.ProjectionDevice{Name: in.devices[i], Kind: in.kinds[i],
-			ProjectionFigures: needstore.ProjectionFigures{ModelMiB: int(math.Ceil(float64(need)*f - 1e-6))}})
-	}
-	return &projRow{Projection: needstore.Projection{Key: in.key, Shape: in.shape, Doc: doc}}
+	os.Exit(llamalib.SaveAnswers("scheduler", m.Run()))
 }

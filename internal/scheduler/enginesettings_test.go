@@ -39,7 +39,7 @@ func (h *harness) setEngineSettings(e string, js string) {
 	if err != nil {
 		h.t.Fatalf("%v", err)
 	}
-	built, err := config.Build(parsed, config.Bootstrap{ModelsDir: "/m"}, config.Options{FileExists: func(string) bool { return true }})
+	built, err := config.Build(parsed, config.Bootstrap{ModelsDir: "/m"}, config.Options{})
 	if err != nil {
 		h.t.Fatalf("%v", err)
 	}

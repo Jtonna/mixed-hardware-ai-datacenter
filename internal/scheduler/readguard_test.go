@@ -4,11 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
-	"sync/atomic"
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/supervise"
 )
 
@@ -19,17 +17,7 @@ import (
 func TestReadQueryPanicIsRecovered(t *testing.T) {
 	supervise.ResetForTest()
 	defer supervise.ResetForTest()
-	f := startScheduler(t, []core.Node{hostNode(7000)}, commandP("m", 3000), commandP("boom", 2000))
-	var boom atomic.Bool
-	panicky := NeedFunc(func(p *core.Profile) (NeedInfo, error) {
-		if boom.Load() && p.Name == "boom" {
-			panic("integer divide by zero (test)")
-		}
-		return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
-	})
-	if err := f.s.query(ctxT(t), func(c *schedCore) { c.needs = panicky }); err != nil { // on the core goroutine
-		t.Fatal(err)
-	}
+	f := startScheduler(t, []core.Node{hostNode(7000)}, commandP("m", 3000))
 	if err := f.s.Load(ctxT(t), "m"); err != nil {
 		t.Fatal(err)
 	}
@@ -42,12 +30,10 @@ func TestReadQueryPanicIsRecovered(t *testing.T) {
 		t.Fatalf("read panics %d before any", n)
 	}
 
-	boom.Store(true)
-	_, err = f.s.Plan(ctxT(t), "boom")
-	boom.Store(false)
+	_, err = askRead(f.s, ctxT(t), "plan of m", func(*schedCore) PlanReport { panic("integer divide by zero (test)") })
 	var se *Error
 	if !errors.As(err, &se) || se.Status != http.StatusInternalServerError || se.Reason != ReasonInternal {
-		t.Fatalf("plan of a panicking profile: %v", err)
+		t.Fatalf("a plan that panics: %v", err)
 	}
 	if n := f.s.ReadPanics(); n != 1 {
 		t.Fatalf("read panics %d, want 1", n)
@@ -72,8 +58,7 @@ func TestReadQueryPanicIsRecovered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(before.Instances, after.Instances) || before.ConfigRevision != after.ConfigRevision ||
-		!reflect.DeepEqual(before.LearnedNeeds, after.LearnedNeeds) {
+	if !reflect.DeepEqual(before.Instances, after.Instances) || before.ConfigRevision != after.ConfigRevision {
 		t.Fatalf("state changed:\n%+v\n%+v", before.Instances, after.Instances)
 	}
 	if _, ok := f.s.Upstream("m"); !ok {

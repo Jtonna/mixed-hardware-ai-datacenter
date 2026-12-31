@@ -55,18 +55,16 @@ func notNowWaits(t *testing.T, h *harness, w *waiter, state string) {
 	}
 }
 
-// The live finding: node d is in a projection pass when the request
+// The live finding: node d runs a helper job when the request
 // comes, the pass ends (d settles: its figures are read again after the
 // pass's launch ended), and the plan's re-run names d while it settles.
 // The request waits (it was refused "no node" before), and once d's
 // figures come the plan runs and the load starts.
-func TestScriptNotNow_ProjectionPassThenSettling(t *testing.T) {
+func TestScriptNotNow_HelperJobThenSettling(t *testing.T) {
 	h, _ := scriptHarness(t)
 	h.scripted("s", pinnedScript)
-	if h.c.proj.passes == nil {
-		h.c.proj.passes = map[uint64]*projPass{}
-	}
-	h.c.proj.passes[7] = &projPass{job: 7, profile: "other", nodes: []core.NodeID{"d"}, started: h.clk.Now()}
+	h.c.helpers.passes = map[uint64]*projPass{}
+	h.c.helpers.passes[7] = &projPass{job: 7, profile: "other", nodes: []core.NodeID{"d"}, started: h.clk.Now()}
 	h.c.ns("d").projecting = 7
 	w := h.request("s")
 	h.pending(w)
@@ -76,7 +74,7 @@ func TestScriptNotNow_ProjectionPassThenSettling(t *testing.T) {
 	// the pass ends: released by the pass, its launch's stop not seen yet
 	ns := h.c.ns("d")
 	ns.projecting = 0
-	delete(h.c.proj.passes, 7)
+	delete(h.c.helpers.passes, 7)
 	ns.passEnded, ns.releasedAt, ns.expectStop, ns.heldChanged = h.clk.Now(), h.clk.Now(), true, h.clk.Now()
 	h.viewChanged()
 	if !h.c.passSettling("d") {

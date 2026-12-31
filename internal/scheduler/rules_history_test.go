@@ -123,6 +123,20 @@ func TestHistory_LoadStartedAndFinishedOfAScript(t *testing.T) {
 	}
 }
 
+func TestHistory_FailedLoadAndBackoff(t *testing.T) {
+	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h.placed("m", 8000)
+	h.request("m")
+	h.exit("m", 1)
+	fin := h.show(h.one(history.TLoadFinished, "outcome", "failed"))
+	if fin.Severity == history.Info || fin.Profile != "m" || fin.Data["reason"] == "" {
+		t.Fatalf("%+v", fin)
+	}
+	if bo := h.show(h.one(history.TProfileBackedOff)); bo.Severity != history.Warn || bo.Profile != "m" {
+		t.Fatalf("%+v", bo)
+	}
+}
+
 func TestHistory_PeriodicNodeMemorySamplesEveryMinuteWhileInUse(t *testing.T) {
 	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a"), splitAs(1), func(p *core.Profile) { p.TTL = ptrDur(0) })

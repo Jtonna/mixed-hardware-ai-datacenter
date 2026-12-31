@@ -239,7 +239,7 @@ func TestConcurrent_InFlightLoadReservesItsNodes(t *testing.T) {
 	if h.c.isFree("a") {
 		t.Fatal("a node held by a loading instance counts as free")
 	}
-	for _, c := range h.c.freeCandidates(h.cfg.Profiles["second"]) {
+	for _, c := range h.c.freeCandidates(h.cfg.Profiles["second"], false) {
 		t.Fatalf("candidate %v offered while the node is reserved", c)
 	}
 }

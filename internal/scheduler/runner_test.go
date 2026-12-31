@@ -17,7 +17,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
 )
@@ -29,7 +28,6 @@ type runFixture struct {
 	t        *testing.T
 	clk      *fakeClock
 	view     *fakeView
-	prober   *fakeProber
 	launcher *fakeLauncher
 	cfg      *config.Config
 	s        *Scheduler
@@ -51,13 +49,9 @@ func startScheduler(t *testing.T, nodes []core.Node, profiles ...*core.Profile) 
 	for _, p := range profiles {
 		cfg.Profiles[p.Name] = p
 	}
-	f := &runFixture{t: t, clk: clk, view: view, prober: newFakeProber(view),
-		launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true}, cfg: cfg, runErr: make(chan error, 1)}
+	f := &runFixture{t: t, clk: clk, view: view, launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true}, cfg: cfg, runErr: make(chan error, 1)}
 	s, err := New(cfg, Options{
-		Clock: clk, View: fleetView{view}, Workers: fakeWorkers{f.launcher}, Scripts: ScriptDeps{Engines: fakeStore(t)}, Prober: f.prober, Launcher: f.launcher, WorkerProber: newFakeWorkerProber(),
-		Needs: NeedFunc(func(p *core.Profile) (NeedInfo, error) {
-			return NeedInfo{Need: placer.Measured(p.NeedsMiB), FileBytes: 1 << 30}, nil
-		}),
+		Clock: clk, View: fleetView{view}, Workers: fakeWorkers{f.launcher}, Scripts: ScriptDeps{Engines: fakeStore(t)}, Launcher: f.launcher, WorkerProber: newFakeWorkerProber(),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

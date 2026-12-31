@@ -1596,6 +1596,11 @@ func (a *Agent) afterLaunchExit() {
 // Heartbeat builds the heartbeat body (4.3).
 func (a *Agent) Heartbeat() agentproto.Heartbeat {
 	now := a.deps.Clock.Now()
+	// Before the device list is copied: the node becomes ready after its
+	// first device read, so a read that ends while this heartbeat is built
+	// gives "not ready" with or without the devices, never "ready" without
+	// the devices it just read.
+	ready := a.ProgramsReady()
 	a.mu.Lock()
 	a.seq++
 	// The agent's clock counts from kernel boot (CLOCK_BOOTTIME), so it is
@@ -1614,7 +1619,7 @@ func (a *Agent) Heartbeat() agentproto.Heartbeat {
 	if ls := a.Launch.State(); ls.State == agentproto.StateStopping {
 		hb.StopReason, hb.StopMessage = ls.StopReason, ls.StopMessage
 	}
-	hb.ProgramsReady, hb.ProgramsError = a.ProgramsReady(), a.programsError()
+	hb.ProgramsReady, hb.ProgramsError = ready, a.programsError()
 	hb.ProgramsStatus = a.programsStatus()
 	st := a.Stats.Snapshot()
 	hb.ModelSource, hb.Devices = a.Source.State(), liveDevices(devs, st) // livedev.go

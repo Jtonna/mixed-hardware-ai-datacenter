@@ -53,12 +53,11 @@
 # node is unknown or named twice, cannot run the build, holds another of
 # Potluck's instances, has no room for its need now, or (the host) does not
 # take host launches; and when the options do not describe a split.
-load("@llama//llama.star", "atoi", "check_figures", "figures_for", "hosted_roles", "model_bytes")
+load("@llama//llama.star", "atoi", "check_figures", "cluster_settings", "figures_for", "hosted_roles", "model_bytes")
 
-# The cluster settings the llama path reads for a host on a node, as
-# literals (a script cannot read the scheduler's settings until engine
-# settings, step R3, land). The twin tool fills them from GET
-# /api/config/settings; the values below are Potluck's defaults.
+# The settings of a host on a node, at Potluck's defaults. A key takes its
+# value from the configuration's engine_settings.llama when it is there
+# (cluster_settings).
 CL = {
     "node_host_cache_ram_mib": 0,
     "ctx_checkpoints": 32,
@@ -135,6 +134,7 @@ def check_options(opts):
 def plan(req, fleet):
     opts = req.options
     check_options(opts)
+    cl = cluster_settings(CL)
     prof = {
         "model": _str(opts, "model"),
         "ctx": _int(opts, "ctx"),
@@ -200,8 +200,8 @@ def plan(req, fleet):
     # (deviceorder.go:89); without it the old order, the host's device first
     if HOST_DEVICE_LAST not in host.capabilities:
         prof["host_device_first"] = True
-    figures_for(opts, prof, CL, model_bytes(model), platforms, [host.shared_memory], weights, n_layer)
+    figures_for(opts, prof, cl, model_bytes(model), platforms, [host.shared_memory], weights, n_layer)
 
     pl = {"nodes": nodes, "tensor_split": weights, "host": ids[0]}
-    roles = hosted_roles(e, fleet, prof, CL, pl, model, n_layer = n_layer, needs = needs)
+    roles = hosted_roles(e, fleet, prof, cl, pl, model, n_layer = n_layer, needs = needs)
     return plan(roles, api = "chat", ready_timeout_s = timeout)

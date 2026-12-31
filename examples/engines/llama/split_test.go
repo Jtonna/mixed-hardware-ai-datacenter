@@ -207,6 +207,33 @@ func TestSplitPlan(t *testing.T) {
 	}
 }
 
+// The committed split.star takes engine_settings.llama over its table: the same
+// plan as with the values written into the table, and another one than without
+// them. A value of another type is refused.
+func TestSplitReadsEngineSettings(t *testing.T) {
+	p, s := splitProfile(t)
+	_, facts, _ := splitFleet(s, true)
+	run := func(src string, engine map[string]any) (string, error) {
+		pl, err := script.Run(t.Context(), src, script.Request{Profile: "twin", Model: "twin", Options: splitOptions(p, s, 40),
+			EngineSettings: map[string]map[string]any{"llama": engine}}, &scriptHost{nodes: facts, eng: llamaEngine(t)}, script.Limits{})
+		return fmt.Sprintf("%+v", pl.Roles), err
+	}
+	src := splitScript(t, nil)
+	edited := strings.Replace(strings.Replace(src, `"ctx_checkpoints": 32`, `"ctx_checkpoints": 7`, 1), `"host_no_mmap": False`, `"host_no_mmap": True`, 1)
+	plain, err0 := run(src, nil)
+	table, err1 := run(edited, nil)
+	engine, err2 := run(src, map[string]any{"ctx_checkpoints": int64(7), "host_no_mmap": true})
+	if err0 != nil || err1 != nil || err2 != nil {
+		t.Fatal(err0, err1, err2)
+	}
+	if engine != table || engine == plain {
+		t.Errorf("engine settings: %s\nin the table:    %s\nwithout:         %s", engine, table, plain)
+	}
+	if _, err := run(src, map[string]any{"ctx_checkpoints": "7"}); err == nil || !strings.Contains(err.Error(), "engine_settings llama ctx_checkpoints: want a int") {
+		t.Errorf("a value of another type: %v", err)
+	}
+}
+
 // The refusals: the script never evicts, never guesses, and needs a split.
 func TestSplitRefuses(t *testing.T) {
 	p, s := splitProfile(t)

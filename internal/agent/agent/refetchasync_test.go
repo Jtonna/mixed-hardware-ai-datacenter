@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,9 +282,18 @@ func TestPrepareRestartMarksNotReadyAndRefusesLaunches(t *testing.T) {
 	if e.pl.nBeats() <= beats {
 		t.Fatal("no heartbeat was sent before PrepareRestart returned")
 	}
-	hb := e.pl.lastBeat()
-	if hb.ProgramsReady || hb.ProgramsStatus != "restarting for an update" || hb.ProgramsError != nil {
-		t.Fatalf("heartbeat %+v %q %v", hb.ProgramsReady, hb.ProgramsStatus, hb.ProgramsError)
+	// A "ready" beat built just before the flag was set may arrive after the
+	// "not ready" one, so look at every beat since, not only the last.
+	e.pl.mu.Lock()
+	since := slices.Clone(e.pl.beats[beats:])
+	e.pl.mu.Unlock()
+	if !slices.ContainsFunc(since, func(hb agentproto.Heartbeat) bool {
+		return !hb.ProgramsReady && hb.ProgramsStatus == "restarting for an update" && hb.ProgramsError == nil
+	}) {
+		for _, hb := range since {
+			t.Logf("heartbeat %v %q %v", hb.ProgramsReady, hb.ProgramsStatus, hb.ProgramsError)
+		}
+		t.Fatal("no not-ready heartbeat was sent")
 	}
 	w := e.do("POST", "/launch", workerReq("ln-r"), fromPotluck)
 	var ref agentproto.LaunchRefusal

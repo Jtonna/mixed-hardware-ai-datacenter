@@ -2,8 +2,8 @@
 // `--list-devices` output (agent contract 4.3, D15). The agent does not
 // compute device memory; it reports what llama prints.
 //
-// Format, as printed by the real 0.1.0 llama-server builds (Vulkan on a
-// console, CUDA on an Nvidia machine):
+// Format, as printed by the real 0.1.0 builds of the packaged program that
+// lists devices (Vulkan, and CUDA on an Nvidia machine):
 //
 //	Available devices:
 //	  Vulkan0: AMD Custom Zen 2 (Oberon) (RADV GFX1013) (14947 MiB, 14900 MiB free)
@@ -18,7 +18,7 @@
 // the list is "  (none)": that is ErrNoDevices, not a parse error.
 // rpc-server has no --list-devices (it prints its help): always run
 // llama-server. Everything that depends on the format is in headerLine,
-// noneLine, deviceLineRE and backendOf, to make a change easy.
+// "(none)", deviceLineRE and backendOf, to make a change easy.
 package devices
 
 import (
@@ -36,7 +36,6 @@ import (
 
 const (
 	headerLine = "Available devices:" // starts the device list
-	noneLine   = "(none)"             // the whole list when no device is usable
 )
 
 // ErrNoDevices: llama-server printed an empty device list ("(none)" or no
@@ -205,7 +204,7 @@ func Read(ctx context.Context, run Runner, llamaPath string, env []string, gpus 
 		return nil, errors.New("--list-devices printed no \"" + headerLine + "\" line: " + firstLine(string(out)))
 	}
 	if len(devs) == 0 {
-		// noneLine, or only RPC/CPU devices: nothing this node can offer.
+		// "(none)", or only RPC/CPU devices: nothing this node can offer.
 		return nil, ErrNoDevices
 	}
 	return heartbeatDevices(devs, gpus), nil

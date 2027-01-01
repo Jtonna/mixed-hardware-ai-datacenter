@@ -863,6 +863,26 @@ func TestTrace_RelayStampsInstanceKey(t *testing.T) {
 	}
 }
 
+// An agent's line about a launch comes as a line of the launch: it gets the
+// launch's profile and instance key at once, without the quiet time a journal
+// line waits for, and keeps the unit that tells it from the launch's output.
+func TestAgentLineAboutALaunchIsStampedAtOnce(t *testing.T) {
+	g := newRig(t, func(o *Options) {
+		o.LaunchKey = func(lid, node string) string { return "in-1-7" }
+	})
+	line := `{"_msg":"launch started launch_id=ln-1-7-12","unit":"` + agentproto.AgentUnitName + `"}` + "\n"
+	if a := g.push(node1, "s1", "source=launch&launch_id=ln-1-7-12", line); a.status != http.StatusNoContent {
+		t.Fatalf("%d %s", a.status, a.body)
+	}
+	s := g.stored()[0]
+	if s.extra["source"] != "launch" || s.extra["launch_id"] != "ln-1-7-12" || s.extra["profile"] != "gemma-4-12b" || s.extra["instance_key"] != "in-1-7" {
+		t.Fatalf("fields %v", s.extra)
+	}
+	if string(s.body) != line || strings.Contains(strings.Join(s.ignore, ","), "unit") {
+		t.Fatalf("the unit is lost: %s, ignored %v", s.body, s.ignore)
+	}
+}
+
 func TestRecordURL(t *testing.T) {
 	g := newRig(t)
 	u := g.relay.RecordURL()

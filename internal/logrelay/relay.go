@@ -425,7 +425,7 @@ func (r *Relay) ServeNode(w http.ResponseWriter, req *http.Request, id string) {
 		}
 	case agentproto.LogSourceLaunch:
 		lid := q.Get("launch_id")
-		if !validLaunchID(lid) {
+		if !agentproto.ValidLogLaunchID(lid) {
 			r.refuseNode(w, req, id, http.StatusBadRequest, ReasonBadRequest, "source=launch needs a launch_id of 1 to 128 letters, digits, dots, dashes, underscores or colons", 0)
 			return
 		}
@@ -461,20 +461,6 @@ func (r *Relay) ServeClient(w http.ResponseWriter, req *http.Request) {
 		addr = req.RemoteAddr
 	}
 	r.pass(w, req, addr, true, []Field{{FieldSource, agentproto.LogSourceClient}, {FieldClientAddr, addr}, {FieldActor, req.Header.Get("X-Actor")}}, nil)
-}
-
-func validLaunchID(v string) bool {
-	if v == "" || len(v) > 128 {
-		return false
-	}
-	for _, c := range v {
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-', c == '_', c == ':':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // refuseNode counts a refusal for a node and answers it.

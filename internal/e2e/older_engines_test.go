@@ -47,9 +47,7 @@ func TestOlderSchedulerServesOnAStoreAfterALastBuildRemoval(t *testing.T) {
 		saved := schedBin
 		schedBin = bin
 		defer func() { schedBin = saved }()
-		o := options{profiles: profilesCommand, env: map[string]string{"LLM_SCHEDULER_ENGINES_DIR": store}}
-		o.members = append(o.members, smallNode(psA, "pod-a", "192.0.2.2"))
-		return startCluster(t, o)
+		return startCluster(t, options{profiles: profilesCommand, env: map[string]string{"LLM_SCHEDULER_ENGINES_DIR": store}})
 	}
 	stop := func(c *cluster) {
 		if err := interrupt(c.cmd); err != nil {

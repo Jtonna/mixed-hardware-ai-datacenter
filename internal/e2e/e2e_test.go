@@ -6,15 +6,15 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakeagent"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
-)
-
-const (
-	psA = "aa:bb:cc:00:00:01"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/progtree"
 )
 
 // profilesCommand is four commands on the scheduler's own machine: a small
@@ -39,13 +39,11 @@ const profilesCommand = `  "tiny:2k":
     needs_mib: 1000
 `
 
-// withCommands is a cluster on profilesCommand, with one worker node beside
-// the scheduler's machine.
+// withCommands is a cluster on profilesCommand: the scheduler's own machine
+// and no other node.
 func withCommands(t *testing.T, env map[string]string) *cluster {
 	t.Helper()
-	o := options{profiles: profilesCommand, env: env}
-	o.members = append(o.members, smallNode(psA, "node-1", "192.0.2.2"))
-	return startCluster(t, o)
+	return startCluster(t, options{profiles: profilesCommand, env: env})
 }
 
 // commandJSON is a kind: command profile as the API takes it, without its
@@ -384,9 +382,9 @@ func waitGone(t *testing.T, u string) {
 }
 
 // 11. With the fleet feed unreachable, a clear error is logged and the
-// local node still serves.
+// local node still serves. Goes with R1 (membership fleet).
 func TestFleetUnreachableStillServesLocalNode(t *testing.T) {
-	c := startCluster(t, options{profiles: profilesCommand, fleetURL: "http://127.0.0.1:1"})
+	c := startCluster(t, options{profiles: profilesCommand, oldFeed: "http://127.0.0.1:1"})
 	c.waitFor("the fleet error in the log", 10*time.Second, func() bool {
 		return strings.Contains(c.stderr.String(), "cannot reach the fleet feed")
 	})
@@ -398,13 +396,30 @@ func TestFleetUnreachableStillServesLocalNode(t *testing.T) {
 // The status and the log of an excluded node that appears mid-run (which
 // loads avoid it is the planner's).
 func TestExcludedNodeAppearsMidRunAndIsShown(t *testing.T) {
-	const late = "aa:bb:cc:00:00:03"
-	c := startCluster(t, options{members: []smallMember{smallNode(psA, "node-1", "192.0.2.2")}, profiles: profilesCommand, exclude: `["NODE-TEST*"]`})
+	const late = "02:00:00:00:00:03"
+	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
+	programs := progtree.Write(t, t.TempDir(), progtree.Tree{Release: agentproto.Release,
+		Llama: "a01665d30de2885879a64eae999067ef3ef5fd4b",
+		Folders: map[string]map[string][]byte{
+			"agent":              {"potluck-agent-linux-amd64": []byte("agent")},
+			"linux-amd64-vulkan": {"llama-server": []byte("llama-server"), "rpc-server": []byte("rpc-server")},
+		}})
+	c := startCluster(t, options{profiles: profilesCommand, exclude: `["NODE-TEST*"]`,
+		args: []string{"--programs-dir", programs},
+		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
+			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort)},
+	})
 	if status, body := c.chat("tiny:2k", false); status != 200 {
 		t.Fatalf("first request: %d %s", status, body)
 	}
-	c.fleet.Upsert(smallNode(late, "node-test1", "192.0.2.6"))
-	c.fleet.Push()
+	a := &fakeagent.Agent{ID: late, Name: "node-test1", Addr: "127.0.0.2",
+		AgentPort: agentPort, WorkerPort: workerPort, Potluck: c.url, MemAvail: 14000,
+		GPUs:    []agentproto.GPU{{Vendor: "amd", Integrated: true}},
+		Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
 	c.waitFor("excluded node in the status view", 10*time.Second, func() bool { return nodeStatus(c, late)["id"] == late })
 	if n := nodeStatus(c, late); n["excluded"] != true || n["eligible"] != false {
 		t.Fatalf("excluded node status = %v, want excluded true and eligible false", n)
@@ -413,7 +428,7 @@ func TestExcludedNodeAppearsMidRunAndIsShown(t *testing.T) {
 		t.Fatalf("big-a: %d %s", status, body)
 	}
 	logs := c.stderr.String()
-	if n := strings.Count(logs, "excluded node in fleet view"); n != 1 {
+	if n := strings.Count(logs, "excluded node in pool"); n != 1 {
 		t.Fatalf("first-seen log lines = %d, want 1\n%s", n, logs)
 	}
 	if !strings.Contains(logs, "exclude_nodes configured") {

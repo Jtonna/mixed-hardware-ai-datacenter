@@ -17,6 +17,7 @@ import (
 // cleanup). Both membership modes.
 func TestShutdownClosesTheStoreLast(t *testing.T) {
 	for _, yaml := range []string{
+		// fleet membership (goes with R1)
 		"listen: \"127.0.0.1:0\"\nprofiles: {}\n",
 		"listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n",
 	} {

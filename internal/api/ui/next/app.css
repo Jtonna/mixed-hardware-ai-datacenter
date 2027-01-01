@@ -1877,12 +1877,6 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 .ed-card-tpl{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px;border:1px solid var(--line-panel);border-radius:10px;background:var(--surface);min-width:0;height:100%}
 .ed-card-tpl.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .ed-card-tpl:focus-visible{outline:2px solid var(--accent)}
-.ed-card-tpl.off{cursor:not-allowed}
-/* greyed but for the reason, which has to be read: the card's other texts are
-   dimmed, not the wrapper (an opacity there would dim the reason too) */
-.ed-tpl>.bp-notyet{opacity:1;filter:none}
-.ed-card-tpl.off>:not(.ed-off-why){opacity:.45}
-.ed-off-why{color:var(--text)}
 .ed-fit{font-size:12px}
 .linkbtn{all:unset;cursor:pointer;color:var(--link);font-weight:var(--w-btn)}
 .linkbtn:hover{text-decoration:underline}

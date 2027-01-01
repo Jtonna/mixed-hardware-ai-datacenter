@@ -22,8 +22,8 @@ import (
 const (
 	// Release is the release of every rendered launch (set by Launch).
 	Release = "0.0.0-render"
-	// Port is every launch's port: the host port, the worker port and the
-	// one-port engine range, so every path names the same port.
+	// Port is every launch's port: the one-port engine range, so every
+	// path names the same port.
 	Port = 50150
 )
 
@@ -78,11 +78,6 @@ func (fakeGate) ProgramsReady() bool        { return true }
 func (fakeGate) ModelSourceReachable() bool { return true }
 func (fakeGate) WaitDevicesRead() string    { return "" }
 
-type fakePrograms struct{ dir string }
-
-func (p fakePrograms) Path(name string) (string, bool) { return filepath.Join(p.dir, name), true }
-func (fakePrograms) Build(string) string               { return "b" }
-
 // fakeSets holds every engine set, each with the programs the Root names.
 type fakeSets struct {
 	dir   string
@@ -104,8 +99,7 @@ func (fakeMem) MemInfo() (osx.MemInfo, error) {
 
 type fakeSockets struct{}
 
-func (fakeSockets) Listening(int) (bool, error)   { return false, nil }
-func (fakeSockets) Established(int) (bool, error) { return false, nil }
+func (fakeSockets) Listening(int) (bool, error) { return false, nil }
 
 type fakeProcs struct{}
 
@@ -136,8 +130,8 @@ func (r *Root) nodeDir(id string) string {
 	return filepath.Join(r.dir, strings.ReplaceAll(id, ":", "_"))
 }
 
-// ModelFile makes the model file rel on node id (a host launch and a
-// {file:} placeholder both need it readable).
+// ModelFile makes the model file rel on node id (a {file:} placeholder
+// needs it readable).
 func (r *Root) ModelFile(id, rel string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -163,7 +157,7 @@ func (r *Root) Launch(n Node, req agentproto.LaunchRequest) (Started, string) {
 	run := &captureRunner{}
 	cfg := launch.Config{StateDir: filepath.Join(dir, "run"), LogDir: filepath.Join(dir, "logs"),
 		ProgramRoot: filepath.Join(dir, "programs"), BindAddr: n.Bind, ModelDir: filepath.Join(dir, "models"),
-		CUDA: n.CUDA, LibraryPath: n.LibraryPath, WorkerPort: Port, HostPort: Port,
+		CUDA: n.CUDA, LibraryPath: n.LibraryPath,
 		EnginePortMin: Port, EnginePortMax: Port}
 	files := map[string]bool{}
 	for _, p := range r.programs {
@@ -174,9 +168,8 @@ func (r *Root) Launch(n Node, req agentproto.LaunchRequest) (Started, string) {
 		Procs: fakeProcs{}, KLog: fakeKLog{},
 		PortFree:    func(string, int) error { return nil },
 		Probe:       func(context.Context, string) error { return nil },
-		HostHealthy: func(context.Context, string) bool { return false },
 		Device:      func() (agentproto.Device, bool) { return dev, dev.Name != "" },
-		Gate:        fakeGate{}, Programs: fakePrograms{dir: filepath.Join(dir, "programs", "release")},
+		Gate:        fakeGate{},
 		Engines:     fakeSets{dir: filepath.Join(dir, "engines"), files: files},
 		HTTPHealthy: func(context.Context, string, string) bool { return false }})
 	req.Release = Release

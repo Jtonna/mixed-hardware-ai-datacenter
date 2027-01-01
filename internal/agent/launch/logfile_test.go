@@ -55,13 +55,13 @@ func TestLogFileMissing(t *testing.T) {
 func TestLogScan(t *testing.T) {
 	var s logScan
 	var partial []byte
-	s.feed(&partial, []byte("Starting RPC server v3.0.0\n[file_load] progress bytes=5 to"))
-	if !s.started || s.haveBytes {
-		t.Fatal("partial line must wait")
+	s.feed(&partial, []byte("one\ntwo: bytes=5 to"))
+	if len(s.tail) != 1 || s.tail[0] != "one" {
+		t.Fatalf("a partial line must wait: %q", s.tail)
 	}
-	s.feed(&partial, []byte("tal=10\n"))
-	if !s.haveBytes || s.bytesLoaded != 5 || s.bytesTotal != 10 {
-		t.Fatalf("%+v", s)
+	s.feed(&partial, []byte("tal=10\r\n"))
+	if len(s.tail) != 2 || s.tail[1] != "two: bytes=5 total=10" {
+		t.Fatalf("%q", s.tail)
 	}
 	for i := 0; i < 50; i++ {
 		s.feed(&partial, []byte("x\n"))
@@ -69,8 +69,9 @@ func TestLogScan(t *testing.T) {
 	if len(s.tail) != 40 {
 		t.Fatal(len(s.tail))
 	}
-	s.feed(&partial, []byte("rpc_file_load_timeout: endpoint=1.2.3.4:50052 command=GET_TENSOR timeout_s=30\n"))
-	if !s.timeoutTok {
-		t.Fatal("timeout token")
+	s.feed(&partial, []byte("no line end"))
+	s.flush(&partial)
+	if s.tail[39] != "no line end" || len(partial) != 0 {
+		t.Fatalf("the last line: %q", s.tail[39])
 	}
 }

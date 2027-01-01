@@ -17,44 +17,29 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
-func TestWorkerLifecycleAndCommand(t *testing.T) {
+func TestLaunchLifecycleAndCommand(t *testing.T) {
 	e := newEnv(t, true)
 	e.run()
 	st := e.startReady("ln-1")
-	if st.Port != 50052 || st.Build != "a01665d30" || st.Command[0] != "rpc-server" {
+	if st.Port != launchPort || st.Build != "b1" || st.Command[0] != "bin/server" || st.Role != agentproto.RoleEngine {
 		t.Fatalf("%+v", st)
 	}
 	sp := e.runner.lastSpec()
 	if sp.Unit != "potluck-launch-ln-1" {
 		t.Fatal(sp.Unit)
 	}
-	want := []string{"--host", "192.0.2.101", "--port", "50052", "--model-dir", e.cfg.ModelDir}
+	want := []string{"--host", "192.0.2.101", "--port", "50100"}
 	if strings.Join(sp.Args, " ") != strings.Join(want, " ") {
 		t.Fatalf("args %v", sp.Args)
 	}
-	if st.Load != nil {
-		t.Fatal("worker load is null until a progress line")
+	if st.Load != nil || st.ClientConnected != nil {
+		t.Fatalf("load %v, client_connected %v", st.Load, st.ClientConnected)
 	}
-	if *st.ClientConnected {
-		t.Fatal("no client yet")
-	}
-	// A client connects and the worker reads from the share.
-	e.sockets.set(50052, true, true)
-	e.appendLog("ln-1", "[file_load] progress bytes=100 total=400\n")
-	agenttest.Eventually(t, 5*time.Second, "progress", func() bool {
-		s := e.m.State()
-		return s.Load != nil && *s.Load.BytesLoaded == 100 && *s.ClientConnected && s.Load.State == agentproto.LoadReceiving
-	})
-	e.appendLog("ln-1", "[file_load] progress bytes=400 total=400\n")
-	agenttest.Eventually(t, 5*time.Second, "done", func() bool {
-		s := e.m.State()
-		return s.Load != nil && s.Load.State == agentproto.LoadDone
-	})
-	if e.m.Role() != agentproto.RoleWorker || e.m.CurrentID() == nil || *e.m.Model() != "Devstral.gguf" {
+	if e.m.Role() != agentproto.RoleEngine || e.m.CurrentID() == nil || *e.m.Model() != "m1" {
 		t.Fatal("role/current/model")
 	}
 	// Busy.
-	_, ref := e.m.Start(context.Background(), workerReq("ln-2"))
+	_, ref := e.m.Start(context.Background(), launchReq("ln-2"))
 	if ref == nil || ref.Status != 409 || ref.Body.Reason != agentproto.ReasonBusy || ref.Body.LaunchID != "ln-1" {
 		t.Fatalf("busy: %+v", ref)
 	}
@@ -75,10 +60,7 @@ func TestWorkerLifecycleAndCommand(t *testing.T) {
 	if st.Exit.Reason != agentproto.ExitStopped || st.LeaseExpiresInS != nil || *st.Exit.Code != 0 {
 		t.Fatalf("exit %+v", st.Exit)
 	}
-	if st.Load == nil || st.Load.State != agentproto.LoadDone {
-		t.Fatal("load keeps its final values")
-	}
-	if len(st.Exit.LogTail) == 0 || st.Exit.LogTail[0] != "Starting RPC server v3.0.0" {
+	if len(st.Exit.LogTail) == 0 || st.Exit.LogTail[0] != "server: starting" {
 		t.Fatalf("tail %v", st.Exit.LogTail)
 	}
 	<-e.exits
@@ -91,7 +73,7 @@ func TestWorkerLifecycleAndCommand(t *testing.T) {
 		t.Fatal("exited launch does not count")
 	}
 	// The next launch starts and the previous log is gone.
-	if _, ref := e.m.Start(context.Background(), workerReq("ln-2")); ref != nil {
+	if _, ref := e.m.Start(context.Background(), launchReq("ln-2")); ref != nil {
 		t.Fatal(ref)
 	}
 	if _, err := os.Stat(filepath.Join(e.cfg.LogDir, "ln-1.log")); !os.IsNotExist(err) {
@@ -140,7 +122,7 @@ func TestStopThatHangs(t *testing.T) {
 	if s := e.m.State(); s.State != agentproto.StateStopping || !e.m.Busy() {
 		t.Fatalf("hanging stop must stay stopping and busy: %s", s.State)
 	}
-	if _, ref := e.m.Start(context.Background(), workerReq("ln-2")); ref == nil || ref.Body.Reason != agentproto.ReasonBusy {
+	if _, ref := e.m.Start(context.Background(), launchReq("ln-2")); ref == nil || ref.Body.Reason != agentproto.ReasonBusy {
 		t.Fatal("stopping is busy")
 	}
 	e.clock.Advance(10 * time.Second) // the 10 s wait
@@ -362,7 +344,7 @@ func TestStartFailedAndCrashed(t *testing.T) {
 	e := newEnv(t, true)
 	e.run()
 	// Exits before ready and before any load: start_failed.
-	e.m.Start(context.Background(), workerReq("ln-1"))
+	e.m.Start(context.Background(), launchReq("ln-1"))
 	e.appendLog("ln-1", "error: invalid argument --bogus\n")
 	e.runner.proc("potluck-launch-ln-1").finish(runner.Exit{Known: true, Code: 1})
 	st := e.waitState(agentproto.StateExited)
@@ -387,40 +369,33 @@ func TestStartFailedAndCrashed(t *testing.T) {
 	}
 	// Runner refuses to start: start_failed at once.
 	e.runner.startErr = errors.New("systemd-run failed")
-	st, ref := e.m.Start(context.Background(), workerReq("ln-4"))
+	st, ref := e.m.Start(context.Background(), launchReq("ln-4"))
 	if ref != nil || st.State != agentproto.StateExited || st.Exit.Reason != agentproto.ExitStartFailed {
 		t.Fatalf("%+v %v", st, ref)
 	}
 }
 
 func TestDecideExitOrder(t *testing.T) {
-	tok := func(timeout, required bool) *logScan {
-		return &logScan{timeoutTok: timeout, requiredTok: required, requiredWhy: "no_capability"}
-	}
 	cases := []struct {
-		name, role, cause string
-		scan              *logScan
-		ready, began      bool
-		sig               string
-		runnerOOM, klog   bool
-		want, wantMsg     string
+		name, cause     string
+		ready           bool
+		sig             string
+		runnerOOM, klog bool
+		want            string
 	}{
-		{"agent cause beats tokens", agentproto.RoleHost, agentproto.ExitWatchdog, tok(true, true), true, true, "KILL", true, true, agentproto.ExitWatchdog, ""},
-		{"timeout token", agentproto.RoleHost, "", tok(true, true), false, false, "SEGV", false, true, agentproto.ExitFileLoadTimeout, ""},
-		{"required token", agentproto.RoleHost, "", tok(false, true), false, false, "", false, true, agentproto.ExitFileLoadRequired, "no_capability"},
-		{"tokens are host only", agentproto.RoleWorker, "", tok(true, true), false, false, "", false, true, agentproto.ExitStartFailed, ""},
-		{"oom before ready beats start_failed", agentproto.RoleEngine, "", tok(false, false), false, false, "KILL", false, true, agentproto.ExitOOMKill, ""},
-		{"runner's oom before ready", agentproto.RoleEngine, "", tok(false, false), false, false, "KILL", true, false, agentproto.ExitOOMKill, ""},
-		{"runner's oom of a child before ready", agentproto.RoleEngine, "", tok(false, false), false, false, "", true, false, agentproto.ExitOOMKill, ""},
-		{"runner's oom of a child, ready since", agentproto.RoleEngine, "", tok(false, false), true, false, "", true, false, agentproto.ExitCrashed, ""},
-		{"a kill nobody explains, before ready", agentproto.RoleEngine, "", tok(false, false), false, false, "KILL", false, false, agentproto.ExitStartFailed, ""},
-		{"oom", agentproto.RoleWorker, "", tok(false, false), true, false, "KILL", false, true, agentproto.ExitOOMKill, ""},
-		{"the kernel log's oom needs a signal", agentproto.RoleWorker, "", tok(false, false), true, false, "", false, true, agentproto.ExitCrashed, ""},
-		{"load began counts as started", agentproto.RoleWorker, "", tok(false, false), false, true, "", false, true, agentproto.ExitCrashed, ""},
+		{"agent cause beats oom", agentproto.ExitWatchdog, true, "KILL", true, true, agentproto.ExitWatchdog},
+		{"oom before ready beats start_failed", "", false, "KILL", false, true, agentproto.ExitOOMKill},
+		{"runner's oom before ready", "", false, "KILL", true, false, agentproto.ExitOOMKill},
+		{"runner's oom of a child before ready", "", false, "", true, false, agentproto.ExitOOMKill},
+		{"runner's oom of a child, ready since", "", true, "", true, false, agentproto.ExitCrashed},
+		{"a kill nobody explains, before ready", "", false, "KILL", false, false, agentproto.ExitStartFailed},
+		{"an end of its own before ready", "", false, "", false, false, agentproto.ExitStartFailed},
+		{"oom", "", true, "KILL", false, true, agentproto.ExitOOMKill},
+		{"the kernel log's oom needs a signal", "", true, "", false, true, agentproto.ExitCrashed},
 	}
 	for _, c := range cases {
-		got, msg := decideExit(c.role, c.cause, "", c.scan, c.ready, c.began, runner.Exit{Known: true, Signal: c.sig, OOM: c.runnerOOM}, func() bool { return c.klog })
-		if got != c.want || msg != c.wantMsg {
+		got, msg := decideExit(c.cause, "", c.ready, runner.Exit{Known: true, Signal: c.sig, OOM: c.runnerOOM}, func() bool { return c.klog })
+		if got != c.want || msg != "" {
 			t.Errorf("%s: got %s %q", c.name, got, msg)
 		}
 	}
@@ -428,10 +403,11 @@ func TestDecideExitOrder(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	ctx := context.Background()
-	host := func(id string) agentproto.LaunchRequest {
-		return agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleHost, Release: "0.1.0", LeaseTTLS: 20,
-			MinMemAvailableMiB: 100, Host: &agentproto.HostSpec{Model: "m.gguf", Ctx: 8192, Parallel: 2,
-				Workers: []string{"192.0.2.122:50052", "192.0.2.123:50052"}, TensorSplit: []float64{40, 30, 30}}}
+	// modelReq names a model file: it needs the model source.
+	modelReq := func(id, file string) agentproto.LaunchRequest {
+		r := launchReq(id)
+		r.Generic.Files = []string{file}
+		return r
 	}
 	check := func(t *testing.T, ref *Refusal, status int, reason string) {
 		t.Helper()
@@ -442,63 +418,63 @@ func TestRefusals(t *testing.T) {
 			t.Fatalf("got %d %s (%s), want %d %s", ref.Status, ref.Body.Reason, ref.Body.Message, status, reason)
 		}
 	}
+	t.Run("an older role", func(t *testing.T) {
+		e := newEnv(t, true)
+		for _, role := range []string{"worker", "host"} {
+			r := launchReq("a")
+			r.Role = role
+			_, ref := e.m.Start(ctx, r)
+			check(t, ref, 400, agentproto.ReasonInvalidRequest)
+			if want := "role must be engine: this agent no longer starts worker or host launches"; ref.Body.Message != want {
+				t.Fatalf("%s: %q", role, ref.Body.Message)
+			}
+		}
+		if u, _ := e.runner.List(ctx, ""); len(u) != 0 {
+			t.Fatalf("processes started: %v", u)
+		}
+	})
 	t.Run("paused (the pause race)", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.gate.paused = true
-		_, ref := e.m.Start(ctx, workerReq("a"))
+		_, ref := e.m.Start(ctx, launchReq("a"))
 		check(t, ref, 409, agentproto.ReasonPaused)
 	})
 	t.Run("release", func(t *testing.T) {
 		e := newEnv(t, true)
-		r := workerReq("a")
+		r := launchReq("a")
 		r.Release = "0.2.0"
 		_, ref := e.m.Start(ctx, r)
 		check(t, ref, 409, agentproto.ReasonReleaseMismatch)
 		e.gate.ready = false
-		_, ref = e.m.Start(ctx, workerReq("a"))
+		_, ref = e.m.Start(ctx, launchReq("a"))
 		check(t, ref, 409, agentproto.ReasonReleaseMismatch)
 	})
 	t.Run("model source", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.gate.reachable = false
-		_, ref := e.m.Start(ctx, workerReq("a"))
+		_, ref := e.m.Start(ctx, modelReq("a", "m.gguf"))
 		check(t, ref, 503, agentproto.ReasonModelSourceUnreachable)
-		_, ref = e.m.Start(ctx, host("b"))
-		check(t, ref, 503, agentproto.ReasonModelSourceUnreachable)
-		// A worker without model_dir does not need the share.
-		r := workerReq("c")
-		r.Worker.ModelDir = false
-		if _, ref := e.m.Start(ctx, r); ref != nil {
+		// A launch that names no model does not need the share.
+		if _, ref := e.m.Start(ctx, launchReq("c")); ref != nil {
 			t.Fatal(ref)
 		}
 	})
 	t.Run("model not found", func(t *testing.T) {
 		e := newEnv(t, true)
-		_, ref := e.m.Start(ctx, host("a"))
+		_, ref := e.m.Start(ctx, modelReq("a", "m.gguf"))
 		check(t, ref, 404, agentproto.ReasonModelNotFound)
 	})
 	t.Run("low memory", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.mem.set(8999)
-		_, ref := e.m.Start(ctx, workerReq("a"))
+		_, ref := e.m.Start(ctx, launchReq("a"))
 		check(t, ref, 507, agentproto.ReasonLowMemory)
-	})
-	t.Run("worker unreachable", func(t *testing.T) {
-		e := newEnv(t, true)
-		e.device = &agentproto.Device{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14000, FreeMiB: 13000, SharesSystemMemory: true}
-		os.WriteFile(filepath.Join(e.cfg.ModelDir, "m.gguf"), []byte("GGUF"), 0o644)
-		e.setProbe("192.0.2.122:50052", true)
-		_, ref := e.m.Start(ctx, host("a"))
-		check(t, ref, 502, agentproto.ReasonWorkerUnreachable)
-		if len(ref.Body.FailedWorkers) != 1 || ref.Body.FailedWorkers[0] != "192.0.2.123:50052" {
-			t.Fatal(ref.Body.FailedWorkers)
-		}
 	})
 	t.Run("port in use, retried", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.portErr = errors.New("address in use")
 		start := time.Now()
-		_, ref := e.m.Start(ctx, workerReq("a"))
+		_, ref := e.m.Start(ctx, launchReq("a"))
 		check(t, ref, 409, agentproto.ReasonPortInUse)
 		if time.Since(start) < e.cfg.PortRetry {
 			t.Fatal("bind failure not retried for the retry window")
@@ -507,92 +483,36 @@ func TestRefusals(t *testing.T) {
 		e.cfg.PortRetry = 5 * time.Second
 		e.m = e.newManager()
 		go func() { time.Sleep(30 * time.Millisecond); e.mu.Lock(); e.portErr = nil; e.mu.Unlock() }()
-		if _, ref := e.m.Start(ctx, workerReq("b")); ref != nil {
+		if _, ref := e.m.Start(ctx, launchReq("b")); ref != nil {
 			t.Fatal(ref)
 		}
 	})
 	t.Run("invalid", func(t *testing.T) {
 		e := newEnv(t, true)
-		bad := []agentproto.LaunchRequest{
-			{LaunchID: "../x", Role: agentproto.RoleWorker, Worker: &agentproto.WorkerSpec{}},
-			{LaunchID: "a", Role: "chef"},
-			{LaunchID: "a", Role: agentproto.RoleWorker},
-			{LaunchID: "a", Role: agentproto.RoleWorker, Worker: &agentproto.WorkerSpec{ExtraArgs: []string{"--port=1"}}},
+		noSpec := launchReq("a")
+		noSpec.Generic = nil
+		for i, r := range []agentproto.LaunchRequest{launchReq("../x"), {LaunchID: "a", Role: "chef", Release: "0.1.0"}, noSpec} {
+			_, ref := e.m.Start(ctx, r)
+			if ref == nil || ref.Status != 400 || ref.Body.Reason != agentproto.ReasonInvalidRequest {
+				t.Errorf("case %d: %+v", i, ref)
+			}
 		}
 		// the shared path rule (internal/modelpath): a dot-folder of the
 		// model folder is refused even when the file is there
 		os.MkdirAll(filepath.Join(e.cfg.ModelDir, ".trash", "0123"), 0o755)
 		os.WriteFile(filepath.Join(e.cfg.ModelDir, ".trash", "0123", "m.gguf"), []byte("GGUF"), 0o644)
 		for _, m := range []string{"../../etc/passwd", ".trash/0123/m.gguf", ".potluck-uploads/m.gguf", "sub/../m.gguf", "/m.gguf", `sub\m.gguf`} {
-			h := host("a")
-			h.Host.Model = m
-			bad = append(bad, h)
-		}
-		h2 := host("a")
-		h2.Host.TensorSplit = []float64{50, 50}
-		bad = append(bad, h2)
-		h3 := host("a")
-		h3.Host.ExtraArgs = []string{"--rpc", "x"}
-		bad = append(bad, h3)
-		for i, r := range bad {
-			r.Release = "0.1.0"
-			_, ref := e.m.Start(ctx, r)
-			if ref == nil || ref.Status != 400 || ref.Body.Reason != agentproto.ReasonInvalidRequest {
-				t.Errorf("case %d: %+v", i, ref)
+			_, ref := e.m.Start(ctx, modelReq("a", m))
+			if ref == nil || ref.Status != 400 || ref.Body.Reason != agentproto.ReasonFileOutsideSources {
+				t.Errorf("%q: %+v", m, ref)
 			}
 		}
+		// a push node takes no launch that names a model
 		e.cfg.PushOnly = true
 		e.m = e.newManager()
-		_, ref := e.m.Start(ctx, workerReq("a"))
-		check(t, ref, 400, agentproto.ReasonInvalidRequest)
+		_, ref := e.m.Start(ctx, modelReq("a", "m.gguf"))
+		check(t, ref, 400, agentproto.ReasonFileOutsideSources)
 	})
-}
-
-func TestHostLaunch(t *testing.T) {
-	e := newEnv(t, true)
-	e.cfg.CUDA = true
-	e.device = &agentproto.Device{Name: "CUDA0", Backend: "cuda", TotalMiB: 8000, FreeMiB: 7000}
-	e.m = e.newManager()
-	e.run()
-	os.WriteFile(filepath.Join(e.cfg.ModelDir, "m.gguf"), []byte("GGUF"), 0o644)
-	e.setProbe("192.0.2.122:50052", true)
-	req := agentproto.LaunchRequest{LaunchID: "h1", Role: agentproto.RoleHost, Release: "0.1.0", LeaseTTLS: 20,
-		Host: &agentproto.HostSpec{Model: "m.gguf", Ctx: 8192, Parallel: 2, Workers: []string{"192.0.2.122:50052"},
-			TensorSplit: []float64{50, 50}, StrictFileLoad: true, ExtraArgs: []string{"--flash-attn"}}}
-	st, ref := e.m.Start(context.Background(), req)
-	if ref != nil {
-		t.Fatal(ref)
-	}
-	if st.Port != 50061 || st.Load == nil || st.Load.State != agentproto.LoadWaiting || st.ClientConnected != nil {
-		t.Fatalf("%+v", st)
-	}
-	sp := e.runner.lastSpec()
-	got := strings.Join(sp.Args, " ")
-	want := "--host 192.0.2.101 --port 50061 -m " + filepath.Join(e.cfg.ModelDir, "m.gguf") + " -c 16384 --parallel 2 --rpc 192.0.2.122:50052 --device CUDA0,RPC0 --tensor-split 50,50 --flash-attn"
-	if got != want {
-		t.Fatalf("args\n got %s\nwant %s", got, want)
-	}
-	// strict_file_load is the fork's LLAMA_RPC_FILE_LOAD in the host's environment.
-	if strings.Join(sp.Env, " ") != "CUDA_DEVICE_ORDER=PCI_BUS_ID LLAMA_RPC_FILE_LOAD=required" {
-		t.Fatal(sp.Env)
-	}
-	e.appendLog("h1", "load_progress: fraction=0.25\n")
-	agenttest.Eventually(t, 5*time.Second, "fraction", func() bool {
-		s := e.m.State()
-		return s.Load.Fraction != nil && *s.Load.Fraction == 0.25 && s.Load.State == agentproto.LoadReceiving
-	})
-	e.mu.Lock()
-	e.healthy = true
-	e.mu.Unlock()
-	e.readyOn(50061)
-	// A strict-mode refusal token wins over the exit status.
-	e.appendLog("h1", "rpc_file_load_required: endpoint=192.0.2.122:50052 reason=identity_mismatch\n")
-	e.settle(5)
-	e.runner.proc("potluck-launch-h1").finish(runner.Exit{Known: true, Code: 1})
-	st = e.waitState(agentproto.StateExited)
-	if st.Exit.Reason != agentproto.ExitFileLoadRequired || st.Exit.Message != "identity_mismatch" {
-		t.Fatalf("%+v", st.Exit)
-	}
 }
 
 func TestNoneState(t *testing.T) {
@@ -600,39 +520,6 @@ func TestNoneState(t *testing.T) {
 	b, _ := json.Marshal(e.m.State())
 	if string(b) != `{"state":"none"}` {
 		t.Fatal(string(b))
-	}
-}
-
-func TestHostFileLoadEnv(t *testing.T) {
-	e := newEnv(t, true)
-	e.run()
-	os.WriteFile(filepath.Join(e.cfg.ModelDir, "m.gguf"), []byte("GGUF"), 0o644)
-	req := agentproto.LaunchRequest{LaunchID: "h2", Role: agentproto.RoleHost, Release: "0.1.0", LeaseTTLS: 20,
-		Host: &agentproto.HostSpec{Model: "m.gguf", Ctx: 4096, Parallel: 1, StrictFileLoad: false}}
-	if _, ref := e.m.Start(context.Background(), req); ref != nil {
-		t.Fatal(ref)
-	}
-	sp := e.runner.lastSpec()
-	if strings.Join(sp.Env, " ") != "LLAMA_RPC_FILE_LOAD=1" {
-		t.Fatal(sp.Env)
-	}
-	for _, a := range sp.Args {
-		if strings.Contains(a, "strict") {
-			t.Fatal("no strict flag exists:", sp.Args)
-		}
-	}
-}
-
-func TestWorkerHasNoFileLoadEnv(t *testing.T) {
-	e := newEnv(t, false)
-	e.run()
-	if _, ref := e.m.Start(context.Background(), workerReq("w9")); ref != nil {
-		t.Fatal(ref)
-	}
-	for _, v := range e.runner.lastSpec().Env {
-		if strings.HasPrefix(v, "LLAMA_RPC_FILE_LOAD=") {
-			t.Fatal(v)
-		}
 	}
 }
 
@@ -816,7 +703,7 @@ func TestStartSurvivesCancelledRequest(t *testing.T) {
 	e.run()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	st, ref := e.m.Start(ctx, workerReq("ln-1"))
+	st, ref := e.m.Start(ctx, launchReq("ln-1"))
 	if ref != nil || st.State != agentproto.StateStarting {
 		t.Fatalf("%v %+v", ref, st)
 	}
@@ -831,7 +718,7 @@ func TestStartFailureStopsUnit(t *testing.T) {
 	e := newEnv(t, true)
 	e.run()
 	e.runner.startErr = errors.New("systemd-run: timed out")
-	st, ref := e.m.Start(context.Background(), workerReq("ln-1"))
+	st, ref := e.m.Start(context.Background(), launchReq("ln-1"))
 	if ref != nil || st.State != agentproto.StateExited || st.Exit.Reason != agentproto.ExitStartFailed {
 		t.Fatalf("%v %+v", ref, st)
 	}
@@ -1002,27 +889,5 @@ func TestNoFurtherKillAttemptOnceTheUnitIsGone(t *testing.T) {
 	e.m.mu.Unlock()
 	if s := e.runner.stops(); len(s) != 0 || len(p.signals()) != 1 || tries != 1 {
 		t.Fatalf("attempts on a unit that is gone: stops %v signals %v tries %d", s, p.signals(), tries)
-	}
-}
-
-// I. The last progress of a load is not lost when the launch ends: a closing
-// [file_load] line counts whatever its word, also when it is the last line
-// of the log and has no line end.
-func TestLastProgressLineIsKeptAtExit(t *testing.T) {
-	e := newEnv(t, true)
-	e.run()
-	e.startReady("ln-1")
-	e.sockets.set(50052, true, true)
-	e.appendLog("ln-1", "[file_load] progress bytes=2858035200 total=2873882624\n")
-	agenttest.Eventually(t, 5*time.Second, "progress", func() bool {
-		s := e.m.State()
-		return s.Load != nil && *s.Load.BytesLoaded == 2858035200 && s.Load.State == agentproto.LoadReceiving
-	})
-	e.appendLog("ln-1", "[file_load] done bytes=2873882624 total=2873882624") // no line end
-	e.m.Stop("ln-1", true)
-	e.portClosed()
-	st := e.waitState(agentproto.StateExited)
-	if st.Load == nil || *st.Load.BytesLoaded != 2873882624 || st.Load.State != agentproto.LoadDone {
-		t.Fatalf("load at exit: %+v", st.Load)
 	}
 }

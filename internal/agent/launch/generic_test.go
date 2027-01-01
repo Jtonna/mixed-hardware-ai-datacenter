@@ -83,7 +83,6 @@ func (f *fakeSets) uses(k string) int { f.mu.Lock(); defer f.mu.Unlock(); return
 // log buffer.
 type generic struct {
 	*env
-	sets *fakeSets
 	ctr  *fakeRunner
 	logs *syncBuffer
 	// hostPath is Deps.HostPath of the managers newManager makes.
@@ -106,8 +105,7 @@ func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 
 func newGeneric(t *testing.T, survives bool) *generic {
 	e := newEnv(t, survives)
-	g := &generic{env: e, sets: newFakeSets(filepath.Join(e.cfg.ProgramRoot, "engines", "eng", "b1", "files")),
-		ctr: newFakeRunner(true), logs: &syncBuffer{}}
+	g := &generic{env: e, ctr: newFakeRunner(true), logs: &syncBuffer{}}
 	e.cfg.EnginePortMin, e.cfg.EnginePortMax = 50100, 50109
 	g.m = g.newManager(g.ctr)
 	return g
@@ -141,7 +139,7 @@ func (g *generic) newManager(ctr runner.Runner) *Manager {
 			}
 			return *e.device, true
 		},
-		Gate: e.gate, Programs: fakePrograms{dir: e.cfg.ProgramRoot},
+		Gate:    e.gate,
 		OnExit:  func(st agentproto.LaunchState) { e.exits <- st },
 		OnError: func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
 		Logger:  slog.New(slog.NewTextHandler(g.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -417,6 +415,51 @@ func TestGenericStartFailureRedactsKey(t *testing.T) {
 	if g.sets.uses("eng/b1") != 0 {
 		t.Fatal("set held after a failed start")
 	}
+	if _, err := os.Stat(filepath.Join(g.m.stateDir(), "ln-f1.key")); !os.IsNotExist(err) {
+		t.Fatalf("key file left after a failed start: %v", err)
+	}
+}
+
+// An api_key that is not 16 to 256 plain characters is refused, and is not
+// echoed.
+func TestGenericBadAPIKey(t *testing.T) {
+	for _, k := range []string{"short", "has space in it 0123", strings.Repeat("a", 257), "quote\"0123456789abcdef"} {
+		g := newGeneric(t, true)
+		g.writeModel("m.gguf")
+		r := engineReq("ln-k1")
+		r.Generic.APIKey = k
+		_, ref := g.m.Start(context.Background(), r)
+		if ref == nil || ref.Body.Reason != agentproto.ReasonInvalidRequest || strings.Contains(ref.Body.Message, k) {
+			t.Errorf("%q: %+v", k, ref)
+		}
+	}
+}
+
+// A CUDA node's launch orders the cards by their bus address.
+func TestGenericCUDADeviceOrder(t *testing.T) {
+	e := newEnv(t, true)
+	e.cfg.CUDA = true
+	e.m = e.newManager()
+	if _, ref := e.m.Start(context.Background(), launchReq("ln-cu")); ref != nil {
+		t.Fatal(ref)
+	}
+	if env := e.runner.lastSpec().Env; strings.Join(env, " ") != "CUDA_DEVICE_ORDER=PCI_BUS_ID" {
+		t.Fatal(env)
+	}
+}
+
+// A last line with no line end is still part of the exit's log tail.
+func TestLastLineWithoutALineEndIsKeptAtExit(t *testing.T) {
+	e := newEnv(t, true)
+	e.run()
+	e.startReady("ln-1")
+	e.appendLog("ln-1", "last words")
+	e.m.Stop("ln-1", true)
+	e.portClosed()
+	st := e.waitState(agentproto.StateExited)
+	if tail := st.Exit.LogTail; len(tail) == 0 || tail[len(tail)-1] != "last words" {
+		t.Fatalf("tail %q", tail)
+	}
 }
 
 func TestGenericContainerLaunch(t *testing.T) {
@@ -558,84 +601,6 @@ func TestGenericEndsBeforeReady(t *testing.T) {
 	}
 }
 
-// The worker and host launches build exactly the command lines they built
-// before generic launches existed, with or without the generic deps.
-func TestWorkerAndHostCommandsUnchanged(t *testing.T) {
-	plain := newEnv(t, true)
-	g := newGeneric(t, true)
-	for _, e := range []*env{plain, g.env} {
-		os.WriteFile(filepath.Join(e.cfg.ModelDir, "m.gguf"), []byte("x"), 0o644)
-		e.device = &agentproto.Device{Name: "Vulkan0", Backend: agentproto.BackendVulkan, FreeMiB: 9000, TotalMiB: 16000}
-		e.setProbe("192.0.2.50:50052", true)
-	}
-	if g.m.deps.Engines == nil || g.m.deps.Container == nil {
-		t.Fatal("the generic env has the generic deps")
-	}
-	host := agentproto.LaunchRequest{LaunchID: "ln-h", Role: agentproto.RoleHost, Release: "0.1.0", LeaseTTLS: 20,
-		Host: &agentproto.HostSpec{Model: "m.gguf", Ctx: 4096, Parallel: 2, Workers: []string{"192.0.2.50:50052"},
-			TensorSplit: []float64{1, 1}, APIKey: "abcdefghijklmnop1234", ExpectMiB: 1000, ExtraArgs: []string{"-fa", "on"}}}
-	var specs [2][]runner.Spec
-	for i, m := range []*Manager{plain.m, g.m} {
-		w := workerReq("ln-w")
-		w.Worker.ExtraArgs = []string{"--threads", "4"}
-		w.Worker.ExpectMiB = 500
-		if _, ref := m.Start(context.Background(), w); ref != nil {
-			t.Fatal(ref)
-		}
-		m.Stop("ln-w", true)
-		agenttest.Eventually(t, 5*time.Second, "worker gone", func() bool {
-			r := []*fakeRunner{plain.runner, g.runner}[i]
-			return !r.proc("potluck-launch-ln-w").alive()
-		})
-	}
-	specs[0] = append(specs[0], plain.runner.lastSpec())
-	specs[1] = append(specs[1], g.runner.lastSpec())
-	for _, e := range []*env{plain, g.env} {
-		e.run()
-	}
-	for _, e := range []*env{plain, g.env} {
-		e.waitState(agentproto.StateExited)
-	}
-	for i, m := range []*Manager{plain.m, g.m} {
-		if _, ref := m.Start(context.Background(), host); ref != nil {
-			t.Fatal(i, ref)
-		}
-	}
-	specs[0] = append(specs[0], plain.runner.lastSpec())
-	specs[1] = append(specs[1], g.runner.lastSpec())
-	for i := range specs[0] {
-		a, b := specs[0][i], specs[1][i]
-		// The two managers differ by their test folder only.
-		norm := func(x string) string {
-			for _, e := range []*env{plain, g.env} {
-				q, _ := json.Marshal(filepath.Dir(e.cfg.StateDir))
-				x = strings.ReplaceAll(x, strings.Trim(string(q), `"`), "<root>")
-			}
-			return x
-		}
-		ja, _ := json.Marshal(a)
-		jb, _ := json.Marshal(b)
-		if norm(string(ja)) != norm(string(jb)) {
-			t.Fatalf("spec %d differs:\n%s\n%s", i, norm(string(ja)), norm(string(jb)))
-		}
-		if a.Image != "" || a.MemoryLimitBytes != 0 || len(a.Ports) != 0 {
-			t.Fatalf("container fields on a llama launch: %+v", a)
-		}
-	}
-	want := "--host 192.0.2.101 --port 50052 --model-dir <models> --threads 4"
-	if got := strings.ReplaceAll(strings.Join(specs[0][0].Args, " "), plain.cfg.ModelDir, "<models>"); got != want {
-		t.Fatalf("worker args %q", got)
-	}
-	wantHost := "--host 192.0.2.101 --port 50061 -m <models>/m.gguf -c 8192 --parallel 2 --rpc 192.0.2.50:50052 --device Vulkan0,RPC0 --tensor-split 1,1 --api-key-file <state>/launch/ln-h.key -fa on"
-	got := strings.Join(specs[0][1].Args, " ")
-	got = strings.ReplaceAll(got, strings.TrimRight(plain.cfg.ModelDir, `/\`), "<models>")
-	got = strings.ReplaceAll(got, filepath.Join(plain.cfg.StateDir, "launch"), "<state>/launch")
-	got = strings.ReplaceAll(got, `\`, "/")
-	if got != wantHost {
-		t.Fatalf("host args\n got %q\nwant %q", got, wantHost)
-	}
-}
-
 // buildServer builds a tiny HTTP server program: it serves /health on the
 // address of its --listen flag, reports how many bytes its --key-file has
 // (never the key) and exits 0 on SIGTERM.
@@ -702,7 +667,7 @@ func TestGenericLifecycleOnChildRunner(t *testing.T) {
 		sockets = osx.ProcNetSockets{}
 	}
 	m := New(e.cfg, Deps{Clock: e.clock, Runner: runner.NewChild(), Mem: e.mem, Sockets: sockets, Procs: e.procs, KLog: e.klog,
-		Gate: e.gate, Programs: fakePrograms{dir: e.cfg.ProgramRoot}, Engines: sets,
+		Gate: e.gate, Engines: sets,
 		Logger: slog.New(slog.NewTextHandler(logs, nil)),
 		OnExit: func(st agentproto.LaunchState) { e.exits <- st }})
 	e.m = m

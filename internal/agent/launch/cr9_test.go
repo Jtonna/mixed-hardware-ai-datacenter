@@ -11,14 +11,14 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
-// CR-9: a worker launch whose expect_mib does not fit is refused before
+// CR-9: a launch whose expect_mib does not fit is refused before
 // anything is started.
 func TestWouldNotFit(t *testing.T) {
 	ctx := context.Background()
 	req := func(id string, expect int64) agentproto.LaunchRequest {
-		r := workerReq(id)
+		r := launchReq(id)
 		r.MinMemAvailableMiB = 0
-		r.Worker.ExpectMiB = expect
+		r.Generic.ExpectMiB = expect
 		return r
 	}
 	withDevice := func(d agentproto.Device) *env {
@@ -76,9 +76,9 @@ func TestWouldNotFit(t *testing.T) {
 func TestWouldNotFitWithoutADevice(t *testing.T) {
 	ctx := context.Background()
 	req := func(id string, expect int64) agentproto.LaunchRequest {
-		r := workerReq(id)
+		r := launchReq(id)
 		r.MinMemAvailableMiB = 0
-		r.Worker.ExpectMiB = expect
+		r.Generic.ExpectMiB = expect
 		return r
 	}
 	t.Run("no device known: the MemAvailable test applies", func(t *testing.T) {
@@ -127,9 +127,9 @@ func TestWouldNotFitWithoutADevice(t *testing.T) {
 func TestWouldNotFitTakesTheStricterTest(t *testing.T) {
 	ctx := context.Background()
 	req := func(id string, expect int64) agentproto.LaunchRequest {
-		r := workerReq(id)
+		r := launchReq(id)
 		r.MinMemAvailableMiB = 0
-		r.Worker.ExpectMiB = expect
+		r.Generic.ExpectMiB = expect
 		return r
 	}
 	start := func(t *testing.T, mode string, d agentproto.Device, avail, expect int64) *Refusal {

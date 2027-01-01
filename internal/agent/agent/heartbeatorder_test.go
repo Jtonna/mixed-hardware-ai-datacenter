@@ -39,7 +39,7 @@ func TestHeartbeatNeverReadyWithoutItsDevices(t *testing.T) {
 	e.a = a
 	e.start()
 	e.waitReady()
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatalf("launch: %d %s", w.Code, w.Body)
 	}
 	e.stop() // the launch has ended but keeps its state; only this test builds heartbeats now

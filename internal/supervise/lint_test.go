@@ -44,14 +44,14 @@ var allowlist = map[string]string{
 }
 
 // scanRoots are the trees the scheduler binary is built from (relative to
-// the module root). internal/agent is the node agent, except the two
-// packages the scheduler runs for itself.
+// the module root). internal/agent is the node agent, except the package
+// the scheduler runs for itself.
 var scanRoots = []string{"cmd/llm-scheduler", "internal"}
 
 func skipDir(rel string) bool {
 	rel = filepath.ToSlash(rel)
 	switch rel {
-	case "internal/agent", "internal/agent/logship", "internal/agent/filecache":
+	case "internal/agent", "internal/agent/logship":
 		return false // files directly in internal/agent are skipped by skipFile
 	case "internal/testutil", "internal/e2e", "internal/supervise":
 		return true

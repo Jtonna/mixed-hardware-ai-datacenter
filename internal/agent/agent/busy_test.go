@@ -35,7 +35,7 @@ func localStatus(t *testing.T, e *tenv) agentproto.Status {
 	return st
 }
 
-// The busy file exists while a worker launch exists, with the count, and
+// The busy file exists while a launch exists, with the count, and
 // GET /status says the same; it goes when the launch is stopped.
 func TestBusyFileFollowsTheLaunch(t *testing.T) {
 	p := busyPath(t)
@@ -49,7 +49,7 @@ func TestBusyFileFollowsTheLaunch(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	before := time.Now().Unix()
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	agenttest.Eventually(t, 5*time.Second, "busy file", func() bool { return exists(p) })
@@ -59,7 +59,7 @@ func TestBusyFileFollowsTheLaunch(t *testing.T) {
 		n != 1 || since < before || updated < since || pid != int64(os.Getpid()) || !strings.HasSuffix(string(b), "\n") {
 		t.Fatalf("%q %v", b, err)
 	}
-	if st := localStatus(t, e); !st.Busy || st.Launches != 1 || st.BusySince == nil || *st.BusySince != since {
+	if st := localStatus(t, e); !st.Busy || st.Launches != 1 || st.Role != agentproto.RoleEngine || st.BusySince == nil || *st.BusySince != since {
 		t.Fatalf("%+v", st)
 	}
 	if w := e.do("DELETE", "/launch/ln-1", nil, fromPotluck); w.Code >= 300 {
@@ -97,7 +97,7 @@ func TestBusyFileUnwritableDoesNotBreakALaunch(t *testing.T) {
 	e := newTenvWith(t, func(o *Options, d *Deps) { o.BusyFile = p })
 	e.start()
 	e.waitReady()
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	var st agentproto.LaunchState
@@ -107,21 +107,6 @@ func TestBusyFileUnwritableDoesNotBreakALaunch(t *testing.T) {
 	})
 	if s := localStatus(t, e); !s.Busy || s.Launches != 1 {
 		t.Fatalf("%+v", s)
-	}
-}
-
-// A file cache eviction is not a launch: it makes no busy file.
-func TestCacheEvictionIsNotBusy(t *testing.T) {
-	p := busyPath(t)
-	e := newTenvWith(t, func(o *Options, d *Deps) { o.BusyFile, d.FileCache = p, &cacheSys{} })
-	e.start()
-	e.waitReady()
-	if w := e.do("POST", agentproto.PathCacheEvict, agentproto.CacheEvictRequest{File: "m.gguf"}, fromPotluck); w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	time.Sleep(3 * busyEvery)
-	if exists(p) || localStatus(t, e).Busy {
-		t.Fatal("an eviction made the node busy")
 	}
 }
 
@@ -150,7 +135,7 @@ func TestBusyFileBeforeTheUnitStartsAndAfterAFailedStart(t *testing.T) {
 	e.start()
 	e.waitReady()
 	answered := make(chan int, 1)
-	go func() { answered <- e.do("POST", "/launch", workerReq("ln-1"), fromPotluck).Code }()
+	go func() { answered <- e.do("POST", "/launch", launchReq("ln-1"), fromPotluck).Code }()
 	select {
 	case <-fr.entered:
 	case <-time.After(10 * time.Second):
@@ -179,7 +164,7 @@ func TestBusyFileStaysUntilTheProcessHasExited(t *testing.T) {
 	e := newTenvWith(t, func(o *Options, d *Deps) { d.Runner, o.BusyFile = sr, p })
 	e.start()
 	e.waitReady()
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	agenttest.Eventually(t, 5*time.Second, "busy file", func() bool { return exists(p) })
@@ -212,34 +197,6 @@ func TestBusyFileBackRightAfterAdoption(t *testing.T) {
 	})
 	if d := time.Since(adopted); d > 2*busyEvery+100*time.Millisecond {
 		t.Fatalf("the file came %v after the adoption", d)
-	}
-}
-
-// A host launch (phase 6) makes the node busy exactly as a worker launch
-// does: the busy file and GET /status follow it, role host, until it has
-// stopped.
-func TestBusyFileFollowsAHostLaunch(t *testing.T) {
-	p := busyPath(t)
-	sr := newSurvRunner()
-	e := newTenvWith(t, func(o *Options, d *Deps) { d.Runner, o.BusyFile = sr, p })
-	e.start()
-	e.waitReady()
-	req := agentproto.LaunchRequest{LaunchID: "ln-h1", Role: agentproto.RoleHost, Release: "0.1.0", LeaseTTLS: 20,
-		MinMemAvailableMiB: 1000, Host: &agentproto.HostSpec{Model: "m.gguf", Ctx: 4096, Parallel: 1,
-			RPCFileLoad: agentproto.RPCFileLoadRequired, APIKey: "k0123456789abcdef", ExtraArgs: []string{}}}
-	if w := e.do("POST", "/launch", req, fromPotluck); w.Code != 202 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	agenttest.Eventually(t, 5*time.Second, "busy file", func() bool { return exists(p) })
-	if st := localStatus(t, e); !st.Busy || st.Launches != 1 || st.Role != agentproto.RoleHost {
-		t.Fatalf("%+v", st)
-	}
-	if w := e.do("DELETE", "/launch/ln-h1?force=1", nil, fromPotluck); w.Code >= 300 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	agenttest.Eventually(t, 15*time.Second, "busy file removed", func() bool { return !exists(p) })
-	if st := localStatus(t, e); st.Busy {
-		t.Fatalf("%+v", st)
 	}
 }
 

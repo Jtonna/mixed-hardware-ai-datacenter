@@ -29,7 +29,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/devices"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/enginesets"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/exporters"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/identity"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
@@ -188,15 +187,9 @@ type Deps struct {
 	// with no engine program. The agent only compares that list with the one
 	// DevicesRun gives and logs the result (shadow.go). nil: no comparison.
 	SystemDevices func(backend string, stats []agentproto.GPUStat) []hw.SystemDevice
-	HostHealthy   func(ctx context.Context, addr string) bool
-	// ReadChars is a process's read count (launch.Deps.ReadChars); nil: none.
-	ReadChars func(pid int) (int64, error)
-	Updater   Updater
-	HTTP      *http.Client
-	Logger    *slog.Logger
-	// FileCache does the page cache calls of POST /cache/evict (6.13); nil:
-	// the agent does not serve it and does not advertise file_cache_evict.
-	FileCache filecache.Sys
+	Updater       Updater
+	HTTP          *http.Client
+	Logger        *slog.Logger
 	// RAMBacked reports whether a folder is on tmpfs or ramfs (nil:
 	// osx.RAMBacked).
 	RAMBacked func(path string) (bool, error)
@@ -243,12 +236,6 @@ type Deps struct {
 	ProgramsRetryIn time.Duration // pause between download attempts; default 2s
 	// ExporterPorts checked at start; default 50070, 50071.
 	ExporterPorts []int
-	// WorkerPort and HostPort override 50052 and 50061 (tests only).
-	WorkerPort, HostPort int
-	// ProbePort overrides 50053, ProbeMaxLife agentproto.ProbeMaxLife (tests
-	// only).
-	ProbePort    int
-	ProbeMaxLife time.Duration
 }
 
 // Agent is one running agent.
@@ -269,10 +256,7 @@ type Agent struct {
 	potluckIP net.IP
 	base      string
 
-	Launch *launch.Manager
-	// Probe runs the node's probes (6.16): worker launches on the probe
-	// port, taken while Launch runs one.
-	Probe    *launch.Manager
+	Launch   *launch.Manager
 	Programs *programs.Manager
 	Source   *modelsrc.Source
 	Stats    *stats.Collector
@@ -282,9 +266,6 @@ type Agent struct {
 	// Start is this process's start-up report: its marks on the machine's
 	// own time axis, sent to Potluck until acknowledged.
 	Start *startup.Recorder
-	// Cache drops model files from the page cache (POST /cache/evict, 6.13);
-	// nil on a system without the calls or a node without model files (push).
-	Cache *filecache.Evictor
 	// Busy is the node's busy state and file (6.14). busyMu orders every
 	// update; busyPending counts launch requests accepted and not yet
 	// answered, so the file exists before the launch's unit is started.
@@ -428,7 +409,7 @@ func New(opt Options, deps Deps) (*Agent, error) {
 	progRoot := filepath.Join(opt.DataDir, "programs")
 	a.Programs = programs.New(programs.Config{Root: progRoot, Release: opt.Release, BaseURL: a.base,
 		DiskFree: deps.DiskFree, MissingLibs: deps.Hardware.MissingLibs, RetryWait: deps.ProgramsRetryIn,
-		LibChecked: []string{agentproto.ProgramLlamaServer, agentproto.ProgramRPCServer}, Logger: deps.Logger})
+		LibChecked: []string{agentproto.ProgramLlamaServer}, Logger: deps.Logger})
 
 	a.Source = modelsrc.New(modelsrc.Config{Spec: opt.ModelSource, Dir: opt.ModelsDir,
 		Mount:  opt.ModelSource.Kind == modelsrc.KindShare && opt.Install == agentproto.InstallBare,
@@ -496,35 +477,14 @@ func New(opt Options, deps Deps) (*Agent, error) {
 		StateDir: opt.StateDir, LogDir: filepath.Join(opt.DataDir, "launch"), ProgramRoot: progRoot,
 		ModelDir: opt.ModelsDir, PushOnly: opt.ModelSource.Kind == modelsrc.KindPush, LibraryPath: opt.LDLibraryPath,
 		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
-		WorkerPort: deps.WorkerPort, HostPort: deps.HostPort,
 		EnginePortMin: opt.EnginePortMin, EnginePortMax: opt.EnginePortMax, ContainerMemMarginMiB: opt.ContainerMemMarginMiB, ContainerPublishIP: opt.ContainerPublishIP,
 	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
-		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, HostHealthy: deps.HostHealthy, ReadChars: deps.ReadChars,
-		Gate: a, Device: a.workerDevice, Programs: a.Programs, Logger: deps.Logger, OnError: a.setError,
+		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree,
+		Gate: a, Device: a.workerDevice, Logger: deps.Logger, OnError: a.setError,
 		OnExit:  func(agentproto.LaunchState) { a.afterLaunchExit() },
 		Engines: a.Engines, Container: ctr, ContainerUsable: a.containerOK.Load, HTTPHealthy: deps.HTTPHealthy, HostPath: hostPath})
-	probePort, probeLife := deps.ProbePort, deps.ProbeMaxLife
-	if probePort == 0 {
-		probePort = agentproto.PortProbe
-	}
-	if probeLife == 0 {
-		probeLife = agentproto.ProbeMaxLife * time.Second
-	}
-	// A probe is not the node's launch: no busy file, no last_error, not in
-	// the heartbeat (6.16). The watchdog floor is its only memory check.
-	a.Probe = launch.New(launch.Config{
-		StateDir: filepath.Join(opt.StateDir, "probe"), LogDir: filepath.Join(opt.DataDir, "probe"), ProgramRoot: progRoot,
-		ModelDir: opt.ModelsDir, PushOnly: opt.ModelSource.Kind == modelsrc.KindPush, LibraryPath: opt.LDLibraryPath,
-		WatchdogFloorMiB: opt.WatchdogFloorMiB, SharedMemory: opt.SharedMemory, Tick: deps.LaunchTick,
-		WorkerPort: probePort, ProbeOnly: true, MaxLife: probeLife,
-	}, launch.Deps{Clock: deps.Clock, Runner: deps.Runner, Mem: deps.Mem, Sockets: deps.Sockets,
-		Procs: deps.Procs, KLog: deps.KLog, PortFree: deps.PortFree, Gate: a, Programs: a.Programs, Logger: deps.Logger.With("launch_kind", "probe")})
-
 	if ship != nil {
 		a.launchTail = &logship.LaunchTail{Ship: ship, Current: a.Launch.CurrentLog, Every: deps.LaunchLogEvery}
-	}
-	if sys := deps.FileCache; sys != nil && opt.ModelSource.Kind != modelsrc.KindPush {
-		a.Cache = &filecache.Evictor{Root: opt.ModelsDir, Sys: sys, Now: func() time.Time { return time.Unix(0, 0).Add(deps.Clock.Now()) }, Logger: deps.Logger, Busy: a.launchBusy}
 	}
 	a.Busy = &busyfile.File{Path: opt.BusyFile, Logger: deps.Logger}
 	a.Export = &exporters.Supervisor{Runner: deps.Runner, Path: a.Programs.Path, Logger: deps.Logger}
@@ -552,15 +512,6 @@ func (a *Agent) setError(msg string) {
 // --- launch.Gate ---
 
 // Paused implements launch.Gate.
-// launchBusy says whether a launch is starting, running or stopping, for the
-// file cache eviction, which leaves a node with a launch alone.
-func (a *Agent) launchBusy() (bool, string) {
-	if id := a.Launch.CurrentID(); id != nil {
-		return true, "launch " + *id + " exists on this node"
-	}
-	return false, ""
-}
-
 func (a *Agent) Paused() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.paused }
 
 // Release implements launch.Gate.
@@ -594,7 +545,7 @@ func (a *Agent) WaitDevicesRead() string {
 			return "the agent is restarting for an update; try again in a moment"
 		}
 		if risky {
-			return "reading the devices again after an abandoned read (llama-server --list-devices); try again in a moment"
+			return "reading the devices again after an abandoned read (the device list program); try again in a moment"
 		}
 		if a.devRead.TryLock() {
 			a.devRead.Unlock()
@@ -604,7 +555,7 @@ func (a *Agent) WaitDevicesRead() string {
 	}
 }
 
-// workerDevice is the device a worker of this node serves, as Potluck picks
+// workerDevice is the device a launch of this node uses, as Potluck picks
 // it from the heartbeat (contract 11: one device per node): the first device
 // of the platform's backend, else the first one. It is the launch manager's
 // device for the would_not_fit check (CR-9).
@@ -696,14 +647,9 @@ func (a *Agent) ResolveIdentity() error {
 		a.log.Info("node id from a virtual interface: it is only stable when the container's MAC address is fixed (compose mac_address)",
 			"id", id.ID, "iface", id.Iface)
 	}
-	// Both managers start programs with --host <node address>: the probe's
-	// rpc-server too, or it starts with an empty --host and exits (6.16).
 	a.Launch.SetBindAddr(id.Addr)
 	if a.Container != nil {
 		a.Container.SetNode(id.ID) // LabelNode: this node's containers only
-	}
-	if a.Probe != nil {
-		a.Probe.SetBindAddr(id.Addr)
 	}
 	return nil
 }
@@ -731,11 +677,6 @@ func (a *Agent) RecoverLaunch(ctx context.Context) error {
 	defer cancel()
 	if err := a.Launch.Recover(c); err != nil {
 		return err
-	}
-	if err := a.Probe.Recover(c); err != nil {
-		// a probe is short-lived and its lease ends it: not a reason to
-		// keep the API closed
-		a.log.Warn("probe not re-adopted", "err", err)
 	}
 	a.recoverOnce.Do(func() {
 		// last_error of an abnormal exit is kept across an agent restart: it
@@ -884,8 +825,6 @@ func (a *Agent) Run(ctx context.Context) error {
 	go func() { defer wg.Done(); a.recoverLoop(ctx) }()
 	wg.Add(1)
 	go func() { defer wg.Done(); a.Launch.Run(ctx) }()
-	wg.Add(1)
-	go func() { defer wg.Done(); a.Probe.Run(ctx) }()
 	wg.Add(1)
 	go func() { defer wg.Done(); a.Stats.Run(ctx) }()
 	wg.Add(1)
@@ -1044,15 +983,11 @@ func (a *Agent) RegisterRequest() agentproto.RegisterRequest {
 		Addr: a.advertised(id.Addr), Backends: a.deps.Hardware.Backends(gpus), RAMOnly: a.opt.RAMOnly,
 		ModelSource: a.opt.ModelSource.Wire(), Programs: a.Programs.Held(), LaunchID: a.Launch.CurrentID(),
 		ForeignProcesses: a.foreignProcesses(), WatchdogFloorMiB: a.Launch.WatchdogFloorMiB(), Startup: a.Start.Report()}
-	if a.Cache != nil {
-		req.Capabilities = append(req.Capabilities, agentproto.CapFileCacheEvict)
-	}
-	// A host reads its model from the node's own model folder (share or
-	// dir); a push node has none and cannot host (6.2).
+	// Advertised where the node has a model folder of its own (share or
+	// dir); a push node has none (6.2).
 	if a.opt.ModelSource.Kind != modelsrc.KindPush {
 		req.Capabilities = append(req.Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	}
-	req.Capabilities = append(req.Capabilities, agentproto.CapProbe) // 6.16
 	req.Capabilities = append(req.Capabilities, agentproto.CapGenericLaunch)
 	if a.checkContainer() {
 		req.Capabilities = append(req.Capabilities, agentproto.CapContainerLaunch)
@@ -1394,12 +1329,12 @@ func (a *Agent) cuda() bool {
 	return strings.HasSuffix(a.platform, "-"+agentproto.BackendCUDA)
 }
 
-// readDevices reads the device list with llama-server (rpc-server has no
-// --list-devices, also on a worker node); a POST /launch waits meanwhile.
+// readDevices reads the device list with the device list program; a POST
+// /launch waits meanwhile.
 func (a *Agent) readDevices(ctx context.Context) error {
 	path, ok := a.Programs.Path(agentproto.ProgramLlamaServer)
 	if !ok {
-		err := errors.New("devices: llama-server is not verified, so the devices cannot be read")
+		err := errors.New("devices: the device list program is not verified, so the devices cannot be read")
 		a.mu.Lock()
 		a.devErr = err.Error()
 		a.mu.Unlock()
@@ -1461,7 +1396,7 @@ func (a *Agent) readDevices(ctx context.Context) error {
 		a.mu.Lock()
 		a.devs, a.devsAt, a.devErr, a.devStuck = devs, a.deps.Clock.Now(), "", true
 		a.mu.Unlock()
-		a.log.Warn("devices read, but llama-server --list-devices did not exit after it was killed", "count", len(devs), "why", err)
+		a.log.Warn("devices read, but the device list program did not exit after it was killed", "count", len(devs), "why", err)
 		return nil
 	}
 	if err != nil {
@@ -1502,10 +1437,10 @@ func (a *Agent) programsStatus() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.devReading {
-		return "reading the devices with llama-server --list-devices"
+		return "reading the devices with the device list program"
 	}
 	if a.devStuck {
-		return "device read abandoned: llama-server --list-devices did not exit after it was killed; no new device read starts until it does"
+		return "device read abandoned: the device list program did not exit after it was killed; no new device read starts until it does"
 	}
 	return ""
 }
@@ -1529,7 +1464,7 @@ func (a *Agent) programsError() *string {
 // devices again until a launch exits, which may be never on a node with no
 // device figure. So each heartbeat tick looks: once the stuck process has
 // exited, the devices are read again in the background (one at a time).
-// Never while a launch exists: a second llama-server --list-devices would
+// Never while a launch exists: a second device list program would
 // run beside a loading or running model, and afterLaunchExit reads the
 // devices anyway. The read itself runs under launch.Manager.WhenIdle, so a
 // launch cannot slip in between the check and the read.
@@ -1556,7 +1491,7 @@ func (a *Agent) rereadIfReaped() {
 			if !still { // a read after a launch's exit came first
 				return
 			}
-			a.log.Info("the abandoned device read's llama-server has exited: reading the devices again")
+			a.log.Info("the abandoned device read's program has exited: reading the devices again")
 			a.readDevices(context.Background())
 			a.mu.Lock()
 			a.devRereads++
@@ -1899,7 +1834,7 @@ func (a *Agent) Status() agentproto.Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	st := agentproto.Status{Registered: a.registered, Potluck: a.opt.Potluck, Release: a.opt.Release,
-		Paused: a.paused, Role: agentproto.RoleIdle, State: ls.State, Load: ls.Load, Busy: n > 0, Launches: n,
+		Paused: a.paused, Role: agentproto.RoleIdle, State: ls.State, Busy: n > 0, Launches: n,
 		AdvertiseAddr: a.opt.AdvertiseAddr}
 	if n > 0 {
 		s := since.Unix()
@@ -1911,8 +1846,7 @@ func (a *Agent) Status() agentproto.Status {
 	case agentproto.StateExited:
 		// The node runs no model: the exited launch's model is named as the
 		// last launch's, not as the current one.
-		ll := agentproto.LastLaunch{ID: ls.LaunchID, Model: model, Load: ls.Load}
-		st.Load = nil
+		ll := agentproto.LastLaunch{ID: ls.LaunchID, Model: model}
 		if ls.Exit != nil {
 			ll.Reason, ll.EndedAgeS = ls.Exit.Reason, ls.Exit.AgeS
 		}

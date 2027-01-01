@@ -26,7 +26,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/logschema"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
 
 // Gate is what the rest of the agent tells the launch manager for its checks.
@@ -42,13 +41,6 @@ type Gate interface {
 	// except a read after an abandoned one, which may hang as well: then it
 	// returns at once with why, and the launch is refused reading_devices.
 	WaitDevicesRead() string
-}
-
-// Programs gives the verified programs of the current release.
-type Programs interface {
-	// Path returns the path of a verified program.
-	Path(name string) (string, bool)
-	Build(name string) string
 }
 
 // Config holds paths and tunables. Zero durations get the contract values.
@@ -69,18 +61,6 @@ type Config struct {
 	// SharedMemoryTrue or SharedMemoryFalse (TestsSystemMemory).
 	SharedMemory string
 
-	WorkerPort int // default 50052
-	HostPort   int // default 50061
-
-	// ProbeOnly makes this the manager of the node's probes (6.16): worker
-	// launches only, without model_dir, on WorkerPort (the probe port). The
-	// agent runs it beside the launch manager, so a probe is taken while a
-	// launch runs; it runs one probe at a time, as this runs one launch.
-	ProbeOnly bool
-	// MaxLife, when set, stops a launch this long after its start even when
-	// its lease is renewed (a probe's hard limit, agentproto.ProbeMaxLife).
-	MaxLife time.Duration
-
 	Tick          time.Duration // loop period; default 100ms (watchdog needs >= 4 Hz)
 	StopWait      time.Duration // TERM to KILL; default 10s
 	KillRetry     time.Duration // next kill attempt after one that was delivered; default 1s
@@ -92,12 +72,11 @@ type Config struct {
 	ModelOpenLimit time.Duration
 	// StartBudget is how long POST /launch may take before its answer:
 	// default 28 s, the 30 s Potluck waits less 2 s for the spawn and the
-	// answer. The model file check ends early enough to leave the worker
-	// probes and the port retry their full time inside it.
-	StartBudget        time.Duration
-	WorkerProbeTimeout time.Duration // default 5s
-	PortCloseWait      time.Duration // after exit, wait at most this for the port to close; default 10s
-	LogCap             int64
+	// answer. The model file check ends early enough to leave the port retry
+	// its full time inside it.
+	StartBudget   time.Duration
+	PortCloseWait time.Duration // after exit, wait at most this for the port to close; default 10s
+	LogCap        int64
 
 	// Generic launches (generic.go, 6.17). EnginePortMin..EnginePortMax is
 	// the range a launch with port 0 is given a port from (default
@@ -123,17 +102,11 @@ type Deps struct {
 	PortFree func(addr string, port int) error
 	// Probe is a TCP connect closed at once with no bytes sent (6.2).
 	Probe func(ctx context.Context, addr string) error
-	// HostHealthy asks llama-server's /health.
-	HostHealthy func(ctx context.Context, addr string) bool
-	// ReadChars is the bytes a process has read with read() so far (Linux:
-	// rchar of /proc/<pid>/io). Nil reports no read progress for a host.
-	ReadChars func(pid int) (int64, error)
-	Gate      Gate
-	// Device is the device a worker of this node serves, as the heartbeat
+	Gate  Gate
+	// Device is the device a launch of this node uses, as the heartbeat
 	// reports it; false when none is known. Nil makes no would_not_fit check.
-	Device   func() (agentproto.Device, bool)
-	Programs Programs
-	Logger   *slog.Logger
+	Device func() (agentproto.Device, bool)
+	Logger *slog.Logger
 	// OnExit is called (in its own goroutine) after a launch reached exited.
 	OnExit func(st agentproto.LaunchState)
 	// OnError records the agent's last_error (6.9).
@@ -159,33 +132,29 @@ type Deps struct {
 
 // record is the persisted part of a launch (StateDir/launch/<id>.json).
 type record struct {
-	LaunchID    string                   `json:"launch_id"`
-	Role        string                   `json:"role"`
-	Label       string                   `json:"label"`
-	Release     string                   `json:"release"`
-	Model       string                   `json:"model,omitempty"`
-	Port        int                      `json:"port"`
-	Command     []string                 `json:"command"`
-	Build       string                   `json:"build"`
-	Unit        string                   `json:"unit"`
-	LogPath     string                   `json:"log_path"`
-	ExitPath    string                   `json:"exit_path"`
-	LeasePath   string                   `json:"lease_path"`
-	StartedAt   int64                    `json:"started_at_boottime_ns"`
-	LeaseTTL    int64                    `json:"lease_ttl_ns"`
-	ReadyAt     int64                    `json:"ready_at_boottime_ns,omitempty"`
-	Cause       string                   `json:"cause,omitempty"`
-	CauseMsg    string                   `json:"cause_message,omitempty"`
-	StopReqAt   int64                    `json:"stop_requested_at_boottime_ns,omitempty"`
-	Force       bool                     `json:"force,omitempty"`
-	Dropped     int64                    `json:"log_dropped,omitempty"`
-	MemLowWater int64                    `json:"mem_low_water_mib,omitempty"`
-	Exit        *agentproto.ExitInfo     `json:"exit,omitempty"`
-	ExitedAt    int64                    `json:"exited_at_boottime_ns,omitempty"`
-	LoadFinal   *agentproto.LoadProgress `json:"load,omitempty"`
-	// ModelBytes is a host's model file size (the cap of its read progress).
-	ModelBytes int64 `json:"model_bytes,omitempty"`
-	// KeyPath is a host's api key file (never the key); removed at exit.
+	LaunchID    string               `json:"launch_id"`
+	Role        string               `json:"role"`
+	Label       string               `json:"label"`
+	Release     string               `json:"release"`
+	Port        int                  `json:"port"`
+	Command     []string             `json:"command"`
+	Build       string               `json:"build"`
+	Unit        string               `json:"unit"`
+	LogPath     string               `json:"log_path"`
+	ExitPath    string               `json:"exit_path"`
+	LeasePath   string               `json:"lease_path"`
+	StartedAt   int64                `json:"started_at_boottime_ns"`
+	LeaseTTL    int64                `json:"lease_ttl_ns"`
+	ReadyAt     int64                `json:"ready_at_boottime_ns,omitempty"`
+	Cause       string               `json:"cause,omitempty"`
+	CauseMsg    string               `json:"cause_message,omitempty"`
+	StopReqAt   int64                `json:"stop_requested_at_boottime_ns,omitempty"`
+	Force       bool                 `json:"force,omitempty"`
+	Dropped     int64                `json:"log_dropped,omitempty"`
+	MemLowWater int64                `json:"mem_low_water_mib,omitempty"`
+	Exit        *agentproto.ExitInfo `json:"exit,omitempty"`
+	ExitedAt    int64                `json:"exited_at_boottime_ns,omitempty"`
+	// KeyPath is a launch's api key file (never the key); removed at exit.
 	KeyPath string `json:"key_path,omitempty"`
 	// Generic launches (generic.go): the runner that runs it ("" the
 	// manager's own; "container"), the engine set it runs from and its
@@ -196,7 +165,7 @@ type record struct {
 	HealthPath  string `json:"health_path,omitempty"`
 }
 
-// writeKey writes a host launch's api key to path, readable by root only.
+// writeKey writes a launch's api key to path, readable by root only.
 // The folder is the launch state folder: RAM (/run), never a drive.
 func writeKey(path, key string) error {
 	tmp := path + ".tmp"
@@ -239,15 +208,11 @@ type launchRun struct {
 	killNext   time.Duration // earliest time of the next attempt
 	killTries  int
 	everReady  bool
-	clientNow  bool
-	clientSeen bool
 	memAvail   int64
 	lowWater   int64
 	goneAt     time.Duration // when the process was seen gone (0: not yet)
-	readBytes  int64         // host: bytes of the model file read so far (capped)
 	exitAt     time.Duration
 	exit       *agentproto.ExitInfo
-	load       *agentproto.LoadProgress
 	holdsSet   bool // a generic launch's engine set is marked in use
 }
 
@@ -270,12 +235,6 @@ type Manager struct {
 
 // New returns a Manager.
 func New(cfg Config, deps Deps) *Manager {
-	if cfg.WorkerPort == 0 {
-		cfg.WorkerPort = agentproto.PortWorker
-	}
-	if cfg.HostPort == 0 {
-		cfg.HostPort = agentproto.PortHost
-	}
 	if cfg.Tick == 0 {
 		cfg.Tick = 100 * time.Millisecond
 	}
@@ -299,9 +258,6 @@ func New(cfg Config, deps Deps) *Manager {
 	}
 	if cfg.PortRetry == 0 {
 		cfg.PortRetry = 3 * time.Second
-	}
-	if cfg.WorkerProbeTimeout == 0 {
-		cfg.WorkerProbeTimeout = 5 * time.Second
 	}
 	if cfg.PortCloseWait == 0 {
 		cfg.PortCloseWait = 10 * time.Second
@@ -344,44 +300,12 @@ func refuse(reason, format string, a ...any) *Refusal {
 
 var launchIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// Flags the agent sets itself; extra_args may not contain them (6.2).
-var (
-	workerOwnFlags = []string{"--host", "-H", "--port", "-p", "--model-dir"}
-	hostOwnFlags   = []string{"--host", "--port", "-m", "--model", "-c", "--ctx-size", "-np", "--parallel",
-		"--rpc", "-ts", "--tensor-split", "-dev", "--device", "--api-key", "--api-key-file"}
-)
-
-// apiKeyRE is what a host launch's api_key may be (6.2).
+// apiKeyRE is what a launch's api_key may be (6.2).
 var apiKeyRE = regexp.MustCompile(`^[A-Za-z0-9._-]{16,256}$`)
 
-// EnvRPCFileLoad is read by the fork's llama-server (host process only):
-// "0" never asks workers to read files (weights are pushed), "1" uses a
-// worker's files where it offers them and falls back per worker, "required"
-// fails the load unless every worker reads from its files. A host launch
-// sets its rpc_file_load ("required" or "0") when the request has one (from
-// release 0.1.9); otherwise "required" when strict_file_load is true, else
-// "1". There is no llama-server flag for it.
-const (
-	// LaunchOOMScoreAdjust makes the kernel's OOM killer pick the launch
-	// before the agent or sshd.
-	LaunchOOMScoreAdjust = 900
-
-	EnvRPCFileLoad          = "LLAMA_RPC_FILE_LOAD"
-	RPCFileLoadRequired     = "required"
-	RPCFileLoadWhereOffered = "1"
-)
-
-func hasOwnFlag(args, own []string) string {
-	for _, a := range args {
-		name, _, _ := strings.Cut(a, "=")
-		for _, o := range own {
-			if name == o {
-				return o
-			}
-		}
-	}
-	return ""
-}
+// LaunchOOMScoreAdjust makes the kernel's OOM killer pick the launch before
+// the agent or sshd.
+const LaunchOOMScoreAdjust = 900
 
 func busyState(s string) bool {
 	return s == agentproto.StateStarting || s == agentproto.StateReady || s == agentproto.StateStopping
@@ -415,8 +339,7 @@ func (m *Manager) Role() string {
 	return m.cur.rec.Role
 }
 
-// Model returns the host's model or the worker's label of the current or
-// last launch, for GET /status.
+// Model returns the label of the current or last launch, for GET /status.
 func (m *Manager) Model() *string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -424,9 +347,6 @@ func (m *Manager) Model() *string {
 		return nil
 	}
 	s := m.cur.rec.Label
-	if m.cur.rec.Role == agentproto.RoleHost {
-		s = m.cur.rec.Model
-	}
 	return &s
 }
 
@@ -450,7 +370,7 @@ const (
 	SharedMemoryFalse = "false"
 )
 
-// TestsSystemMemory reports whether a worker launch on device d is held to
+// TestsSystemMemory reports whether a launch on device d is held to
 // the MemAvailable test (MemAvailable - expect_mib >= watchdog floor) as well
 // as to the device's own free figure (agent contract 11.2, item 1).
 //
@@ -513,316 +433,10 @@ func (m *Manager) Start(ctx context.Context, req agentproto.LaunchRequest) (agen
 	if !launchIDRE.MatchString(req.LaunchID) {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "launch_id %q is not a valid id", req.LaunchID)
 	}
-	if m.cfg.ProbeOnly && (req.Role != agentproto.RoleWorker || (req.Worker != nil && req.Worker.ModelDir)) {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "a probe is a worker launch without model_dir")
+	if req.Role != agentproto.RoleEngine {
+		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role must be engine: this agent no longer starts worker or host launches")
 	}
-	switch req.Role {
-	case agentproto.RoleWorker:
-		if req.Worker == nil {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role worker needs a worker object")
-		}
-		if f := hasOwnFlag(req.Worker.ExtraArgs, workerOwnFlags); f != "" {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "extra_args may not set %s; the agent sets it", f)
-		}
-		if req.Worker.ModelDir && m.cfg.PushOnly {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "model_dir is refused on a node whose model source is push")
-		}
-	case agentproto.RoleHost:
-		h := req.Host
-		if h == nil {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role host needs a host object")
-		}
-		if m.cfg.PushOnly {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "a push node cannot be a host")
-		}
-		if err := modelpath.Check(h.Model); err != nil { // the shared rule for a model path
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "%v", err)
-		}
-		if f := hasOwnFlag(h.ExtraArgs, hostOwnFlags); f != "" {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "extra_args may not set %s; the agent sets it", f)
-		}
-		if len(h.Workers) > 0 && len(h.TensorSplit) != len(h.Workers)+1 {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "tensor_split needs %d entries (host first), got %d", len(h.Workers)+1, len(h.TensorSplit))
-		}
-		if h.Ctx <= 0 || h.Parallel <= 0 {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "ctx and parallel must be positive")
-		}
-		switch h.RPCFileLoad {
-		case "", agentproto.RPCFileLoadRequired, agentproto.RPCFileLoadOff:
-		default:
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "rpc_file_load must be %q or %q", agentproto.RPCFileLoadRequired, agentproto.RPCFileLoadOff)
-		}
-		if h.APIKey != "" && !apiKeyRE.MatchString(h.APIKey) {
-			// The key itself is never put in a message.
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "api_key must be 16 to 256 letters, digits, '.', '_' or '-'")
-		}
-		if h.ExpectMiB < 0 {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "expect_mib must not be negative")
-		}
-	case agentproto.RoleEngine:
-		return m.startGeneric(ctx, req, entered) // generic.go
-	default:
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "role must be worker or host")
-	}
-
-	// 1. busy
-	m.mu.Lock()
-	if m.cur != nil && busyState(m.cur.state) {
-		id, st := m.cur.rec.LaunchID, m.cur.state
-		m.mu.Unlock()
-		r := refuse(agentproto.ReasonBusy, "launch %s is %s", id, st)
-		r.Body.LaunchID = id
-		return agentproto.LaunchState{}, r
-	}
-	m.mu.Unlock()
-	g := m.deps.Gate
-	// 2. paused
-	if g.Paused() {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonPaused, "the node is paused")
-	}
-	// 3. release
-	if req.Release != g.Release() || !g.ProgramsReady() {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonReleaseMismatch, "request release %q, agent release %q, programs ready %v", req.Release, g.Release(), g.ProgramsReady())
-	}
-	// 4. model source
-	needShare := req.Role == agentproto.RoleHost || (req.Worker != nil && req.Worker.ModelDir)
-	if needShare && !g.ModelSourceReachable() {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonModelSourceUnreachable, "the last share probe failed")
-	}
-	// 5. model file (host)
-	modelPath := ""
-	if req.Role == agentproto.RoleHost {
-		modelPath, _ = modelpath.Join(m.cfg.ModelDir, req.Host.Model) // checked above
-		if r := m.checkModelFiles(ctx, entered, []string{req.Host.Model}, []string{modelPath}); r != nil {
-			return agentproto.LaunchState{}, r
-		}
-	}
-	// 6. memory. With expect_mib (CR-9) the device and the test are decided
-	// first: a launch with expect_mib is never started without a memory test.
-	var expect int64
-	if req.Role == agentproto.RoleWorker {
-		expect = req.Worker.ExpectMiB
-	} else {
-		expect = req.Host.ExpectMiB // the device share, the host process and its context
-	}
-	var dev agentproto.Device
-	haveDev := false
-	if m.deps.Device != nil && (expect > 0 || req.Role == agentproto.RoleHost) {
-		dev, haveDev = m.deps.Device()
-	}
-	// A host with workers names its own device first (6.2): tensor_split is
-	// host first, and llama.cpp would otherwise order the RPC devices before
-	// the local one.
-	if req.Role == agentproto.RoleHost && len(req.Host.Workers) > 0 && (!haveDev || dev.Name == "") {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "no device of this node is known, so the host cannot name its own device first")
-	}
-	// No device figure, or a device not known to have memory of its own:
-	// MemAvailable is tested too.
-	memTest := expect > 0 && (!haveDev || TestsSystemMemory(m.cfg.SharedMemory, dev))
-	avail, err := m.memAvailable()
-	if err != nil {
-		if memTest {
-			return agentproto.LaunchState{}, refuse(agentproto.ReasonWouldNotFit,
-				"no memory figure could be read for the expected %d MiB: no usable device figure, and MemAvailable: %v", expect, err)
-		}
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonLowMemory, "cannot read MemAvailable: %v", err)
-	}
-	if avail < req.MinMemAvailableMiB {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonLowMemory, "MemAvailable %d MiB is below the required %d MiB", avail, req.MinMemAvailableMiB)
-	}
-	// 6b. expected memory (CR-9). A worker takes the model's whole device
-	// memory within a second, faster than the watchdog can act, so a launch
-	// that would not fit is not started at all. Both tests that apply are
-	// made and the stricter one decides: the same figure the scheduler places
-	// on, min(device free, MemAvailable - floor) for a shared device.
-	if memTest && avail-expect < m.cfg.WatchdogFloorMiB {
-		what := "MemAvailable"
-		if !haveDev {
-			what = "no device figure is known; MemAvailable"
-		}
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonWouldNotFit,
-			"%s %d MiB minus the expected %d MiB leaves less than the watchdog floor of %d MiB",
-			what, avail, expect, m.cfg.WatchdogFloorMiB)
-	}
-	if expect > 0 && haveDev && dev.FreeMiB-expect < 0 {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonWouldNotFit,
-			"device %s has %d MiB free, less than the expected %d MiB", dev.Name, dev.FreeMiB, expect)
-	}
-	// 7. workers (host)
-	if req.Role == agentproto.RoleHost && len(req.Host.Workers) > 0 {
-		if failed := m.probeWorkers(ctx, req.Host.Workers); len(failed) > 0 {
-			r := refuse(agentproto.ReasonWorkerUnreachable, "%d of %d workers did not accept a connection", len(failed), len(req.Host.Workers))
-			r.Body.FailedWorkers = failed
-			return agentproto.LaunchState{}, r
-		}
-	}
-	// 8. port
-	port := m.cfg.WorkerPort
-	if req.Role == agentproto.RoleHost {
-		port = m.cfg.HostPort
-	}
-	if err := m.waitPortFree(ctx, port); err != nil {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonPortInUse, "port %d: %v", port, err)
-	}
-
-	// Build the command.
-	prog := agentproto.ProgramRPCServer
-	if req.Role == agentproto.RoleHost {
-		prog = agentproto.ProgramLlamaServer
-	}
-	path, ok := m.deps.Programs.Path(prog)
-	if !ok {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonReleaseMismatch, "%s is not verified", prog)
-	}
-	args := []string{"--host", m.bindAddr(), "--port", strconv.Itoa(port)}
-	if req.Role == agentproto.RoleWorker {
-		if req.Worker.ModelDir {
-			args = append(args, "--model-dir", m.cfg.ModelDir)
-		}
-		args = append(args, req.Worker.ExtraArgs...)
-	} else {
-		h := req.Host
-		args = append(args, "-m", modelPath, "-c", strconv.Itoa(h.Ctx*h.Parallel), "--parallel", strconv.Itoa(h.Parallel))
-		if len(h.Workers) > 0 {
-			split := make([]string, len(h.TensorSplit))
-			for i, v := range h.TensorSplit {
-				split[i] = strconv.FormatFloat(v, 'f', -1, 64)
-			}
-			devs, ts, err := hostDevices(dev.Name, len(h.Workers), split, h.HostDeviceLast)
-			if err != nil {
-				return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "%v", err)
-			}
-			args = append(args, "--rpc", strings.Join(h.Workers, ","), "--device", strings.Join(devs, ","),
-				"--tensor-split", strings.Join(ts, ","))
-		}
-		if h.APIKey != "" {
-			// The key goes in a file in the launch state folder (RAM), never on
-			// the command line, which is reported and logged.
-			args = append(args, "--api-key-file", filepath.Join(m.stateDir(), req.LaunchID+".key"))
-		}
-		args = append(args, h.ExtraArgs...)
-	}
-	var env []string
-	if m.cuda() {
-		env = append(env, "CUDA_DEVICE_ORDER=PCI_BUS_ID")
-	}
-	if m.cfg.LibraryPath != "" {
-		env = append(env, "LD_LIBRARY_PATH="+m.cfg.LibraryPath)
-	}
-	if req.Host != nil {
-		mode := RPCFileLoadWhereOffered
-		switch {
-		case req.Host.RPCFileLoad != "":
-			mode = req.Host.RPCFileLoad
-		case req.Host.StrictFileLoad:
-			mode = RPCFileLoadRequired
-		}
-		env = append(env, EnvRPCFileLoad+"="+mode)
-	}
-
-	// Replace the previous launch: its log and state files go (the log is
-	// kept for the last launch only).
-	m.mu.Lock()
-	if prev := m.cur; prev != nil {
-		os.Remove(prev.rec.LogPath)
-		m.removeFiles(prev.rec)
-	}
-	m.cur = nil
-	m.mu.Unlock()
-	if err := os.MkdirAll(m.stateDir(), 0o755); err != nil {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "state dir: %v", err)
-	}
-	if err := os.MkdirAll(m.cfg.LogDir, 0o755); err != nil {
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "log dir: %v", err)
-	}
-	now := m.deps.Clock.Now()
-	rec := record{
-		LaunchID: req.LaunchID, Role: req.Role, Label: req.Label, Release: req.Release,
-		Port: port, Command: append([]string{prog}, args...), Build: m.deps.Programs.Build(prog),
-		Unit:      agentproto.LaunchUnitPrefix + req.LaunchID,
-		LogPath:   filepath.Join(m.cfg.LogDir, req.LaunchID+".log"),
-		ExitPath:  filepath.Join(m.stateDir(), req.LaunchID+".exit"),
-		LeasePath: filepath.Join(m.stateDir(), req.LaunchID+".lease"),
-		StartedAt: int64(now),
-		LeaseTTL:  int64(time.Duration(req.LeaseTTLS * float64(time.Second))),
-	}
-	if req.Role == agentproto.RoleHost {
-		rec.Model = req.Host.Model
-		if fi, err := os.Stat(modelPath); err == nil {
-			rec.ModelBytes = fi.Size()
-		}
-		if req.Host.APIKey != "" {
-			rec.KeyPath = filepath.Join(m.stateDir(), req.LaunchID+".key")
-			if err := writeKey(rec.KeyPath, req.Host.APIKey); err != nil {
-				return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "key file: %v", err)
-			}
-		}
-	}
-	os.Remove(rec.LogPath)
-	os.Remove(rec.ExitPath)
-	run := &launchRun{rec: rec, state: agentproto.StateStarting, stateSince: now,
-		deadline: now + time.Duration(rec.LeaseTTL), memAvail: avail, lowWater: avail,
-		log: &LogFile{Path: rec.LogPath, Cap: m.cfg.LogCap}}
-	if req.Role == agentproto.RoleHost {
-		run.load = &agentproto.LoadProgress{State: agentproto.LoadWaiting}
-	}
-	if err := writeLease(rec.LeasePath, run.deadline); err != nil {
-		removeKey(rec)
-		return agentproto.LaunchState{}, refuse(agentproto.ReasonInvalidRequest, "lease file: %v", err)
-	}
-	m.persist(run)
-
-	// The start does not end with the HTTP request: a request cancelled while
-	// systemd-run runs would leave a unit with no record, lease or watchdog.
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.cfg.StartTimeout)
-	proc, err := m.deps.Runner.Start(sctx, runner.Spec{Unit: rec.Unit, Path: path, Args: args, Env: env,
-		LogPath: rec.LogPath, ExitPath: rec.ExitPath, OOMScoreAdjust: LaunchOOMScoreAdjust})
-	cancel()
-	if err != nil {
-		// The unit may have started all the same; it must not keep the port.
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.cfg.StartTimeout)
-		if serr := m.deps.Runner.Stop(stopCtx, rec.Unit); serr != nil {
-			m.log.Warn("stop after a failed start", "launch_id", rec.LaunchID, "err", serr)
-		}
-		cancel()
-	}
-	m.mu.Lock()
-	m.cur = run
-	if err != nil {
-		// the error can quote the command line (systemd-run does)
-		m.log.Error("launch start failed; the text is in the launch's state", "launch_id", rec.LaunchID)
-		m.finishLocked(run, runner.Exit{}, agentproto.ExitStartFailed, "could not start: "+err.Error())
-		st := m.stateLocked(run)
-		m.mu.Unlock()
-		return st, nil
-	}
-	run.proc = proc
-	st := m.stateLocked(run)
-	m.mu.Unlock()
-	m.log.Info("launch started", "launch_id", rec.LaunchID, "role", rec.Role)
-	return st, nil
-}
-
-func (m *Manager) probeWorkers(ctx context.Context, workers []string) []string {
-	var mu sync.Mutex
-	var failed []string
-	var wg sync.WaitGroup
-	for _, w := range workers {
-		wg.Add(1)
-		go func(w string) {
-			defer wg.Done()
-			c, cancel := context.WithTimeout(ctx, m.cfg.WorkerProbeTimeout)
-			defer cancel()
-			if err := m.deps.Probe(c, w); err != nil {
-				mu.Lock()
-				failed = append(failed, w)
-				mu.Unlock()
-			}
-		}(w)
-	}
-	wg.Wait()
-	sort.Strings(failed)
-	return failed
+	return m.startGeneric(ctx, req, entered) // generic.go
 }
 
 func (m *Manager) waitPortFree(ctx context.Context, port int) error {
@@ -853,7 +467,7 @@ func BindFree(addr string, port int) error {
 }
 
 // ConnectClose opens a TCP connection and closes it at once, sending no
-// bytes (contract 6.2, probing a worker).
+// bytes (contract 6.2).
 func ConnectClose(ctx context.Context, addr string) error {
 	c, err := dialOther(ctx, net.Dialer{}, "tcp", addr)
 	if err != nil {
@@ -886,14 +500,6 @@ func (m *Manager) stateLocked(r *launchRun) agentproto.LaunchState {
 		end = r.exitAt
 	}
 	st.UptimeS = secs(end - time.Duration(r.rec.StartedAt))
-	if r.rec.Role == agentproto.RoleWorker {
-		c := r.clientNow && r.state != agentproto.StateExited
-		st.ClientConnected = &c
-	}
-	if r.load != nil {
-		l := *r.load
-		st.Load = &l
-	}
 	if r.state == agentproto.StateStopping {
 		st.StopReason, st.StopMessage = r.rec.Cause, r.rec.CauseMsg // CR-9: the cause before the exit
 	}
@@ -1305,7 +911,7 @@ func (m *Manager) tick(ctx context.Context) {
 		m.mu.Unlock()
 	}
 
-	// Log: progress, tokens, tail, cap.
+	// Log: tail, cap.
 	m.scanLog(r)
 
 	m.mu.Lock()
@@ -1313,11 +919,6 @@ func (m *Manager) tick(ctx context.Context) {
 	if (r.state == agentproto.StateStarting || r.state == agentproto.StateReady) && now >= r.deadline {
 		m.log.Warn("lease expired", "launch_id", r.rec.LaunchID)
 		m.stopLocked(r, agentproto.ExitLeaseExpired, "", false)
-	}
-	// A probe's hard limit: it ends even when its lease is renewed.
-	if m.cfg.MaxLife > 0 && (r.state == agentproto.StateStarting || r.state == agentproto.StateReady) && now-time.Duration(r.rec.StartedAt) >= m.cfg.MaxLife {
-		m.log.Warn("launch reached its hard limit", "launch_id", r.rec.LaunchID, "max_life", m.cfg.MaxLife)
-		m.stopLocked(r, agentproto.ExitLeaseExpired, fmt.Sprintf("the launch ran for its hard limit of %v", m.cfg.MaxLife), false)
 	}
 	// TERM, wait, KILL.
 	if r.state == agentproto.StateStopping && !r.kill && r.rec.StopReqAt != 0 && now-time.Duration(r.rec.StopReqAt) >= m.cfg.StopWait {
@@ -1328,24 +929,10 @@ func (m *Manager) tick(ctx context.Context) {
 	if r.kill && now >= r.killNext && !procGone(r.proc) {
 		m.killLocked(r, now)
 	}
-	state, role, port, proc := r.state, r.rec.Role, r.rec.Port, r.proc
-	started := r.scan.started
-	modelBytes := r.rec.ModelBytes
+	state, port, proc := r.state, r.rec.Port, r.proc
 	healthPath, keyPath := r.rec.HealthPath, r.rec.KeyPath
 	container := r.rec.Runner == RunnerContainer
 	m.mu.Unlock()
-
-	// A host's own read of the model file (6.3 load.bytes_loaded): the
-	// process's read count, capped at the file size. Only read() calls are
-	// counted, so a host that maps the file (mmap) shows none.
-	if role == agentproto.RoleHost && state == agentproto.StateStarting && proc != nil && modelBytes > 0 && m.deps.ReadChars != nil && !procGone(proc) {
-		if n, err := m.deps.ReadChars(proc.PID()); err == nil && n > 0 {
-			m.mu.Lock()
-			r.readBytes = min(max(n, r.readBytes), modelBytes)
-			m.applyProgressLocked(r)
-			m.mu.Unlock()
-		}
-	}
 
 	// Process gone?
 	gone := false
@@ -1360,36 +947,16 @@ func (m *Manager) tick(ctx context.Context) {
 	}
 
 	addr := net.JoinHostPort(m.bindAddr(), strconv.Itoa(port))
-	if !gone && role == agentproto.RoleWorker && m.deps.Sockets != nil {
-		if c, err := m.deps.Sockets.Established(port); err == nil {
-			m.mu.Lock()
-			r.clientNow = c
-			if c {
-				r.clientSeen = true
-			}
-			m.mu.Unlock()
-		}
-	}
 	// Readiness (6.3).
 	if !gone && state == agentproto.StateStarting && m.mayListen(port, container) {
-		ready := false
 		pctx, cancel := context.WithTimeout(ctx, time.Second)
-		if role == agentproto.RoleWorker {
-			ready = started && m.deps.Probe(pctx, addr) == nil
-		} else if role == agentproto.RoleEngine {
-			ready = m.engineReady(pctx, addr, healthPath, keyPath)
-		} else if m.deps.HostHealthy != nil {
-			ready = m.deps.HostHealthy(pctx, addr)
-		}
+		ready := m.engineReady(pctx, addr, healthPath, keyPath)
 		cancel()
 		if ready {
 			m.mu.Lock()
 			if r.state == agentproto.StateStarting {
 				r.state, r.stateSince, r.everReady = agentproto.StateReady, m.deps.Clock.Now(), true
 				r.rec.ReadyAt = int64(r.stateSince)
-				if r.load != nil && role == agentproto.RoleHost {
-					r.load.State = agentproto.LoadDone
-				}
 				m.persist(r)
 				m.log.Info("launch ready", "launch_id", r.rec.LaunchID)
 			}
@@ -1421,7 +988,6 @@ func (m *Manager) tick(ctx context.Context) {
 	m.scanLog(r) // last lines
 	m.mu.Lock()
 	r.scan.flush(&r.partial) // and a last line without a line end
-	m.applyProgressLocked(r)
 	m.mu.Unlock()
 	var exit runner.Exit
 	if proc != nil {
@@ -1432,7 +998,7 @@ func (m *Manager) tick(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	reason, msg := decideExit(r.rec.Role, r.rec.Cause, r.rec.CauseMsg, &r.scan, r.everReady, r.scan.began() || r.clientSeen, exit, func() bool {
+	reason, msg := decideExit(r.rec.Cause, r.rec.CauseMsg, r.everReady, exit, func() bool {
 		return proc != nil && m.deps.KLog != nil && m.deps.KLog.OOMKilled(proc.PID())
 	})
 	m.finishLocked(r, exit, reason, msg)
@@ -1451,7 +1017,6 @@ func (m *Manager) scanLog(r *launchRun) {
 		m.mu.Lock()
 		r.scan.feed(&r.partial, data)
 		r.scanOff = next
-		m.applyProgressLocked(r)
 		m.mu.Unlock()
 	}
 	if dropped, err := r.log.Enforce(); err == nil && dropped {
@@ -1459,45 +1024,6 @@ func (m *Manager) scanLog(r *launchRun) {
 		r.rec.Dropped = r.log.Dropped()
 		m.persist(r)
 		m.mu.Unlock()
-	}
-}
-
-func (m *Manager) applyProgressLocked(r *launchRun) {
-	s := &r.scan
-	switch r.rec.Role {
-	case agentproto.RoleWorker:
-		if s.haveBytes {
-			b, t := s.bytesLoaded, s.bytesTotal
-			st := agentproto.LoadReceiving
-			if t > 0 && b >= t {
-				st = agentproto.LoadDone
-			}
-			r.load = &agentproto.LoadProgress{BytesLoaded: &b, BytesTotal: &t, State: st}
-		}
-	case agentproto.RoleHost:
-		if r.readBytes > 0 {
-			if r.load == nil {
-				r.load = &agentproto.LoadProgress{}
-			}
-			b, t := r.readBytes, r.rec.ModelBytes
-			r.load.BytesLoaded, r.load.BytesTotal = &b, &t
-			if r.load.State == agentproto.LoadWaiting || r.load.State == "" {
-				r.load.State = agentproto.LoadReceiving
-			}
-		}
-		if s.haveFrac {
-			f := s.fraction
-			if r.load == nil {
-				r.load = &agentproto.LoadProgress{}
-			}
-			r.load.Fraction = &f
-			if r.load.State != agentproto.LoadDone {
-				r.load.State = agentproto.LoadReceiving
-				if f >= 1 {
-					r.load.State = agentproto.LoadDone
-				}
-			}
-		}
 	}
 }
 
@@ -1515,7 +1041,6 @@ func (m *Manager) finishLocked(r *launchRun, exit runner.Exit, reason, msg strin
 	r.exit, r.exitAt = ei, now
 	r.state, r.stateSince = agentproto.StateExited, now
 	r.rec.Exit, r.rec.ExitedAt = ei, int64(now)
-	r.rec.LoadFinal = r.load
 	os.Remove(r.rec.LeasePath)
 	removeKey(r.rec) // the launch has gone: its key is of no use to anyone
 	m.releaseSetLocked(r)
@@ -1618,16 +1143,12 @@ func (m *Manager) Recover(ctx context.Context) error {
 		// Already exited before the restart: keep it readable.
 		run.state, run.exit, run.exitAt = agentproto.StateExited, rec.Exit, time.Duration(rec.ExitedAt)
 		run.stateSince = run.exitAt
-		run.load = rec.LoadFinal
 		m.mu.Lock()
 		m.cur = run
 		m.mu.Unlock()
 		return nil
 	}
-	if rec.Role == agentproto.RoleHost {
-		run.load = &agentproto.LoadProgress{State: agentproto.LoadWaiting}
-	}
-	// Rebuild progress, tokens and tail from what the log still holds.
+	// Rebuild the tail from what the log still holds.
 	m.scanLog(run)
 	if run.lowWater == 0 {
 		if a, err := m.memAvailable(); err == nil {
@@ -1690,26 +1211,3 @@ func (m *Manager) SetCUDA(on bool) { m.mu.Lock(); m.cfg.CUDA = on; m.mu.Unlock()
 
 func (m *Manager) bindAddr() string { m.mu.Lock(); defer m.mu.Unlock(); return m.cfg.BindAddr }
 func (m *Manager) cuda() bool       { m.mu.Lock(); defer m.mu.Unlock(); return m.cfg.CUDA }
-
-// hostDevices is a host launch's --device list and --tensor-split values:
-// the agent's own device (own) and the workers RPC0..RPC<workers-1>, with
-// split given own device first (HostSpec.TensorSplit). With last the own
-// device and its weight go after the workers (HostSpec.HostDeviceLast), so
-// llama.cpp puts the output layer on the host; the RPC names keep the
-// --rpc order either way. A split whose length is not workers+1 is an
-// error in either order: llama-server would fill the missing weights with
-// 0 and say nothing, putting layers on the wrong devices.
-func hostDevices(own string, workers int, split []string, last bool) (devs, ts []string, err error) {
-	if len(split) != workers+1 {
-		return nil, nil, fmt.Errorf("tensor_split needs %d entries (host first), got %d", workers+1, len(split))
-	}
-	rpc := make([]string, 0, workers)
-	for i := range workers {
-		rpc = append(rpc, "RPC"+strconv.Itoa(i))
-	}
-	if !last {
-		return append([]string{own}, rpc...), split, nil
-	}
-	ts = append(append([]string{}, split[1:]...), split[0])
-	return append(rpc, own), ts, nil
-}

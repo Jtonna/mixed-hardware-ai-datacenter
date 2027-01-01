@@ -44,7 +44,7 @@ func restartOn(t *testing.T, e *tenv, sr *survRunner, mod func(*Options, *Deps))
 	return newTenvWith(t, func(o *Options, d *Deps) {
 		o.StateDir, o.DataDir, o.ModelsDir = e.opt.StateDir, e.opt.DataDir, e.opt.ModelsDir
 		d.Clock, d.Runner = e.clock, sr
-		d.ExporterPorts, d.WorkerPort, d.HostPort = e.deps.ExporterPorts, e.deps.WorkerPort, e.deps.HostPort
+		d.ExporterPorts = e.deps.ExporterPorts
 		if mod != nil {
 			mod(o, d)
 		}
@@ -88,7 +88,7 @@ func runningLaunch(t *testing.T, sr *survRunner) (*tenv, string) {
 	e.start()
 	e.waitReady()
 	api := e.httpAPI()
-	if code, body := httpDo(t, "POST", api+"/launch", workerReq("ln-1")); code != 202 {
+	if code, body := httpDo(t, "POST", api+"/launch", launchReq("ln-1")); code != 202 {
 		t.Fatalf("POST /launch: %d %s", code, body)
 	}
 	return e, api
@@ -277,7 +277,7 @@ func TestE2ECancelledLaunchRequest(t *testing.T) {
 	sent := make(chan struct{})
 	go func() {
 		defer close(sent)
-		b, _ := json.Marshal(workerReq("ln-1"))
+		b, _ := json.Marshal(launchReq("ln-1"))
 		req, _ := http.NewRequestWithContext(ctx, "POST", api+"/launch", bytes.NewReader(b))
 		if resp, err := http.DefaultClient.Do(req); err == nil {
 			resp.Body.Close()

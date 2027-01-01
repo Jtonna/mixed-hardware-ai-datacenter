@@ -56,14 +56,14 @@ func TestOldOpenIsNotJoined(t *testing.T) {
 		return os.Open(p)
 	}
 	defer close(first)
-	e := hostEnv(t)
+	e := modelEnv(t)
 	e.openModel = open
 	e.cfg.ModelOpenLimit = 200 * time.Millisecond
 	e.m = e.newManager()
-	_, ref := e.m.Start(context.Background(), hostReq("h1"))
+	_, ref := e.m.Start(context.Background(), modelReq("h1"))
 	checkRef(t, ref, 503, "model_file_slow")
 	t0 := time.Now()
-	if _, ref := e.m.Start(context.Background(), hostReq("h2")); ref != nil {
+	if _, ref := e.m.Start(context.Background(), modelReq("h2")); ref != nil {
 		t.Fatalf("the second launch got the old open's state: %+v", ref)
 	}
 	if d := time.Since(t0); d > 150*time.Millisecond {
@@ -111,7 +111,7 @@ func TestStuckOldOpensDoNotRefuseOnceTheShareAnswers(t *testing.T) {
 	var mu sync.Mutex
 	n := 0
 	hangs := map[int]bool{1: true, 2: true, maxAbandonedOpens + 3: true}
-	e := hostEnv(t)
+	e := modelEnv(t)
 	e.openModel = func(p string) (io.ReadCloser, error) {
 		mu.Lock()
 		n++

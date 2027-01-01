@@ -160,7 +160,7 @@ func TestReapDuringALaunchReadsOnceAfterIt(t *testing.T) {
 	agenttest.Eventually(t, 20*time.Second, "the abandoned read is reported", func() bool {
 		return strings.Contains(e.pl.lastBeat().ProgramsStatus, "device read abandoned")
 	})
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	var st agentproto.LaunchState
@@ -221,7 +221,7 @@ func TestLaunchDuringAReReadIsRefusedAtOnce(t *testing.T) {
 	stuck.Store(false) // reaped: the next tick reads again, and that read hangs
 	agenttest.Eventually(t, 20*time.Second, "the re-read runs", func() bool { return reads.Load() == 2 })
 	start := time.Now()
-	w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck)
+	w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck)
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("the launch waited %s behind the re-read", d)
 	}

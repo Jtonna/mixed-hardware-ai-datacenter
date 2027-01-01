@@ -45,9 +45,28 @@ func (s *slowOpens) open(path string) (io.ReadCloser, error) {
 
 func (s *slowOpens) count(base string) int { s.mu.Lock(); defer s.mu.Unlock(); return s.opens[base] }
 
+// modelEnv is a manager with a model file, m.gguf, and a known device that
+// shares system memory.
+func modelEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t, true)
+	e.device = &agentproto.Device{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14000, FreeMiB: 12000, SharesSystemMemory: true}
+	e.m = e.newManager()
+	os.WriteFile(filepath.Join(e.cfg.ModelDir, "m.gguf"), make([]byte, 4096), 0o644)
+	return e
+}
+
+// modelReq is an ordinary launch that names m.gguf.
+func modelReq(id string) agentproto.LaunchRequest {
+	r := launchReq(id)
+	r.MinMemAvailableMiB = 1000
+	r.Generic.Files = []string{"m.gguf"}
+	return r
+}
+
 func slowEnv(t *testing.T, s *slowOpens, files ...string) *env {
 	t.Helper()
-	e := hostEnv(t)
+	e := modelEnv(t)
 	for _, f := range files {
 		os.WriteFile(filepath.Join(e.cfg.ModelDir, f), make([]byte, 16), 0o644)
 	}
@@ -74,7 +93,7 @@ func TestModelFileThatOpensLateIsAccepted(t *testing.T) {
 	e.cfg.ModelOpenLimit = 600 * time.Millisecond
 	e.m = e.newManager()
 	t0 := time.Now()
-	_, ref := e.m.Start(context.Background(), hostReq("h1"))
+	_, ref := e.m.Start(context.Background(), modelReq("h1"))
 	if ref != nil {
 		t.Fatalf("refused after %v: %+v", time.Since(t0).Round(time.Millisecond), ref)
 	}
@@ -100,7 +119,7 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 	before := runtime.NumGoroutine()
 	for i := range 5 {
 		t0 := time.Now()
-		_, ref := e.m.Start(context.Background(), hostReq(fmt.Sprintf("h%d", i)))
+		_, ref := e.m.Start(context.Background(), modelReq(fmt.Sprintf("h%d", i)))
 		d := time.Since(t0)
 		checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
 		if !strings.HasPrefix(ref.Body.Message, "m.gguf: model file slow to open (") {
@@ -137,7 +156,7 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 	if open != 0 || old != 0 {
 		t.Fatalf("still counted after they answered: %d in flight, %d old", open, old)
 	}
-	if _, ref := e.m.Start(context.Background(), hostReq("h9")); ref != nil {
+	if _, ref := e.m.Start(context.Background(), modelReq("h9")); ref != nil {
 		t.Fatalf("after the share answered: %+v", ref)
 	}
 }
@@ -147,8 +166,8 @@ func TestModelFileThatNeverOpensIsSlowNotMissing(t *testing.T) {
 func TestMissingModelFileIsNotFoundAtOnce(t *testing.T) {
 	s := newSlowOpens()
 	e := slowEnv(t, s)
-	r := hostReq("h1")
-	r.Host.Model = "absent.gguf"
+	r := modelReq("h1")
+	r.Generic.Files = []string{"absent.gguf"}
 	t0 := time.Now()
 	_, ref := e.m.Start(context.Background(), r)
 	checkRef(t, ref, 404, agentproto.ReasonModelNotFound)
@@ -248,22 +267,22 @@ func TestModelCheckLimitDefaults(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
 		waited, want time.Duration
-	}{{0, 20 * time.Second}, {8 * time.Second, 12 * time.Second}, {19500 * time.Millisecond, 500 * time.Millisecond}, {40 * time.Second, -20 * time.Second}} {
+	}{{0, 20 * time.Second}, {8 * time.Second, 17 * time.Second}, {19500 * time.Millisecond, 5500 * time.Millisecond}, {40 * time.Second, -15 * time.Second}} {
 		if got := m.modelCheckLimit(now.Add(-c.waited), now); got != c.want {
 			t.Fatalf("after %v waited: %v, want %v", c.waited, got, c.want)
 		}
 	}
 	// the worst case after the check still answers inside Potluck's 30 s
-	if worst := 20*time.Second + m.cfg.WorkerProbeTimeout + m.cfg.PortRetry; worst > m.cfg.StartBudget || m.cfg.StartBudget+2*time.Second > 30*time.Second {
+	if worst := 20*time.Second + m.cfg.PortRetry; worst > m.cfg.StartBudget || m.cfg.StartBudget+2*time.Second > 30*time.Second {
 		t.Fatalf("worst case %v, budget %v", worst, m.cfg.StartBudget)
 	}
 }
 
 // The worst case end to end, on a scaled budget (1.2 s for the 28 s): a
-// device read Start waits for, the model check, slow worker probes and a
-// port that frees late. The answer comes inside the budget whether the
-// file answers in time (accepted) or not (model_file_slow); the device
-// wait shortens the check, the probes and port retry keep their time.
+// device read Start waits for, the model check and a port that frees late.
+// The answer comes inside the budget whether the file answers in time
+// (accepted) or not (model_file_slow); the device wait shortens the check,
+// the port retry keeps its time.
 func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -275,14 +294,12 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 			s.delay["m.gguf"] = c.delay
 			e := slowEnv(t, s)
 			e.cfg.StartBudget, e.cfg.ModelOpenLimit = 1200*time.Millisecond, 10*time.Second
-			e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 200*time.Millisecond, 200*time.Millisecond
-			e.gate.devWait = 300 * time.Millisecond // the check gets 1.2 - 0.2 - 0.2 - 0.3 = 0.5 s
-			e.probeDelay = 150 * time.Millisecond
-			e.setProbe("192.0.2.50:50052", true)
+			e.cfg.PortRetry = 400 * time.Millisecond
+			e.gate.devWait = 300 * time.Millisecond // the check gets 1.2 - 0.4 - 0.3 = 0.5 s
 			e.m = e.newManager()
 			e.portBusy = 1 // busy when the port wait starts, free at its next look
 			t0 := time.Now()
-			_, ref := e.m.Start(context.Background(), hostReq("h1", "192.0.2.50:50052"))
+			_, ref := e.m.Start(context.Background(), modelReq("h1"))
 			d := time.Since(t0)
 			if d > 1200*time.Millisecond {
 				t.Fatalf("answered after %v, past the budget", d)
@@ -309,11 +326,11 @@ func TestWorstCaseLaunchAnswersInsideTheBudget(t *testing.T) {
 // text, never model_file_slow (a permission error is not a slow share).
 func TestModelFileOtherErrorsStayNotFound(t *testing.T) {
 	for _, err := range []error{os.ErrPermission, errors.New("read m.gguf: input/output error"), errors.New("read m.gguf: is a directory")} {
-		e := hostEnv(t)
+		e := modelEnv(t)
 		e.openModel = func(string) (io.ReadCloser, error) { return nil, err }
 		e.m = e.newManager()
 		t0 := time.Now()
-		_, ref := e.m.Start(context.Background(), hostReq("h1"))
+		_, ref := e.m.Start(context.Background(), modelReq("h1"))
 		checkRef(t, ref, 404, agentproto.ReasonModelNotFound)
 		if time.Since(t0) > time.Second || !strings.Contains(ref.Body.Message, err.Error()) {
 			t.Fatalf("%v: %+v", err, ref)
@@ -331,7 +348,7 @@ func TestQueuedLaunchStillAnswersInsideTheBudget(t *testing.T) {
 	defer close(s.release)
 	e := slowEnv(t, s)
 	e.cfg.StartBudget, e.cfg.ModelOpenLimit = 900*time.Millisecond, 10*time.Second
-	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 150*time.Millisecond, 150*time.Millisecond
+	e.cfg.PortRetry = 300 * time.Millisecond
 	e.m = e.newManager()
 	type answer struct {
 		ref *Refusal
@@ -340,12 +357,12 @@ func TestQueuedLaunchStillAnswersInsideTheBudget(t *testing.T) {
 	first := make(chan answer, 1)
 	go func() {
 		t0 := time.Now()
-		_, ref := e.m.Start(context.Background(), hostReq("h1"))
+		_, ref := e.m.Start(context.Background(), modelReq("h1"))
 		first <- answer{ref, time.Since(t0)}
 	}()
 	time.Sleep(200 * time.Millisecond) // the second arrives while the first holds the lock
 	t0 := time.Now()
-	_, ref := e.m.Start(context.Background(), hostReq("h2"))
+	_, ref := e.m.Start(context.Background(), modelReq("h2"))
 	d := time.Since(t0)
 	a := <-first
 	for i, x := range []answer{a, {ref, d}} {
@@ -365,11 +382,11 @@ func TestLaunchWithNoBudgetLeftIsRefusedAtOnce(t *testing.T) {
 	s := newSlowOpens()
 	e := slowEnv(t, s)
 	e.cfg.StartBudget = 900 * time.Millisecond
-	e.cfg.WorkerProbeTimeout, e.cfg.PortRetry = 150*time.Millisecond, 150*time.Millisecond
+	e.cfg.PortRetry = 300 * time.Millisecond
 	e.gate.devWait = 650 * time.Millisecond // past the check's 0.6 s
 	e.m = e.newManager()
 	t0 := time.Now()
-	_, ref := e.m.Start(context.Background(), hostReq("h1"))
+	_, ref := e.m.Start(context.Background(), modelReq("h1"))
 	checkRef(t, ref, 503, agentproto.ReasonModelFileSlow)
 	if d := time.Since(t0); d > 850*time.Millisecond || !strings.Contains(ref.Body.Message, "model file not checked") {
 		t.Fatalf("after %v: %q", d, ref.Body.Message)
@@ -389,7 +406,7 @@ func TestModelCheckEndsWithTheRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	t0 := time.Now()
-	_, ref := e.m.Start(ctx, hostReq("h1"))
+	_, ref := e.m.Start(ctx, modelReq("h1"))
 	if d := time.Since(t0); d > time.Second {
 		t.Fatalf("answered after %v: the cancel did not end the check", d)
 	}

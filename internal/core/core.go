@@ -25,26 +25,20 @@ type Node struct {
 	// UnpausePending: Paused only because the operator's unpause has not
 	// reached the node's agent yet (it takes load again within a heartbeat).
 	UnpausePending bool
-	Addr           string // rpc ip:port; empty for the local node
+	Addr           string // the address of the node's role; empty for the local node
 	// TierIndex is the 1-based position of the tier the node was matched to
 	// (core.Tier.Index); 0 when it matches none.
 	TierIndex int
 
 	TotalMiB int // total device memory
-	// DeviceKind is what a projection of llama.cpp's memory is keyed by
-	// instead of the node: the device's backend and its total memory
-	// rounded down to 64 MiB ("vulkan-14912"). Nodes of one kind take the
-	// same model, context and compute buffers for the same arguments and
-	// split. Empty when the node reports no device.
+	// DeviceKind is what measured peaks are keyed by instead of the node: the
+	// device's backend and its total memory rounded down to 64 MiB
+	// ("vulkan-14912"). Nodes of one kind take the same model, context and
+	// compute buffers for the same arguments and split. Empty when the node reports no device.
 	DeviceKind string
 	// SystemMiB is the machine's system memory (RAM) when known, 0 otherwise:
-	// where the file cache lives. Used only for the reload-from-cache figure.
+	// where the file cache lives.
 	SystemMiB int
-	// CachedMiB is what the machine's file cache holds now (the agent's
-	// stats cached_bytes), valid when CachedKnown. Used only for the
-	// reload-from-cache line ("the file cache ... holds other files now").
-	CachedMiB   int
-	CachedKnown bool
 	// BootID is the machine's kernel boot id as its agent last reported it
 	// (heartbeat boot_id); "" when unknown. Used only to tell whether a file
 	// cache fact kept across a scheduler restart can still hold.
@@ -215,9 +209,9 @@ const (
 // PlacedNode is one node chosen for an instance.
 type PlacedNode struct {
 	ID        NodeID
-	Addr      string // rpc ip:port; empty for the local node
+	Addr      string // the address of the node's role; empty for the local node
 	Local     bool
-	BudgetMiB int // budget used for the tensor split
+	BudgetMiB int // budget used for the split
 	// SplitMiB, when above 0 on every node of an automatic placement of
 	// two or more nodes, is the node's tensor split weight in place of
 	// BudgetMiB: the steady figure of the node's class (placer EqualMiB), so

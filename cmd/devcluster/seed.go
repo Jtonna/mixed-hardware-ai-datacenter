@@ -2,7 +2,7 @@ package main
 
 // The startup seed, all through the real server:
 //
-//   - seedConfig: about fifteen configuration writes after the import, through
+//   - seedConfig: about a dozen configuration writes after the import, through
 //     the REST handlers (as the UI with X-Source: ui and X-Actor: alex, as curl
 //     with X-Actor: curl) and through MCP, so the revisions and the audit log
 //     hold every source (import, ui, rest, mcp);
@@ -84,12 +84,6 @@ func seedConfig(c *cluster, log *slog.Logger) error {
 
 	_, err = agent.call("delete_profile", map[string]any{"id": "scratch-qwen-8k", "comment": "experiment finished", "actor": "ctx sweep"})
 	step("mcp delete scratch", err)
-
-	_, err = s.do("PATCH", "/api/config/recovery", asCurl.say("fewer restarts: one recovery request per node every 15 minutes"), map[string]any{"min_interval": "900s"})
-	step("recovery", err)
-
-	step("node overrides", put("/api/config/node-overrides", asAlex.say("pin the Nvidia laptop's rpc port while it is on the bench"),
-		map[string]any{"node_overrides": map[string]any{"laptop-2": map[string]any{"rpc": "192.0.2.3:50053"}}}))
 
 	step("exclude back", put("/api/config/exclude-nodes", asCurl.say("test console returned"),
 		map[string]any{"exclude_nodes": []string{"laptop-2"}}))

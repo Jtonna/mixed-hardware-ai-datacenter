@@ -12,12 +12,12 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
 )
 
-// The agents scenario: the status of a scheduler whose machines join through
-// agents (defaults.membership: agents), for the Nodes screen. DEV-ONLY: the
-// harness's real scheduler runs in fleet membership, so the agent facts of
-// the status (membership, agents[], view.nodes[].agent and .unplaced) and the
-// three operator actions (pause, unpause, force unload) are scripted here.
-// The actions change the scripted status only; they write no audit entry.
+// The agents scenario: a status with the agent facts in chosen states, for the
+// Nodes screen. DEV-ONLY: what the real pool knows of the harness's fake agents
+// does not reach a scripted status, so the agent facts of this one (membership,
+// agents[], view.nodes[].agent and .unplaced) and the three operator actions
+// (pause, unpause, force unload) are scripted here. The actions change the
+// scripted status only; they write no audit entry.
 //
 // The machines: console-1 holds a model, console-2 is paused, console-3
 // matches no tier, laptop-2 is free and placeable, host-1 is the machine the

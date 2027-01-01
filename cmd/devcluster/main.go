@@ -3,7 +3,8 @@
 // service on a real database (seeded through the real import path, then
 // through real REST and MCP writes), the audit log, the scheduler, the
 // history, the benchmark store and manager, the API and MCP at /mcp. Only the
-// fleet (fakefleet, in process) and the llama processes (fakellama) are fakes.
+// nodes' agents (fakeagent, in process) and the llama processes (fakellama)
+// are fakes.
 // A front in front of it
 //
 //   - answers /api/status, /api/profiles, /api/plan and
@@ -146,6 +147,17 @@ func main() {
 			h.c.root.ServeHTTP(w, r)
 		}
 	})
+	// DEV-ONLY: a scripted status is not what the real pool knows, so a
+	// scripted scenario has no node feed: its pages count from the status.
+	for _, p := range []string{"/api/nodes", "/api/startups"} {
+		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) {
+			if sc, _ := h.st.get(); sc.Status != nil {
+				writeErr(w, 503, "devcluster: the scripted scenarios have no node feed (scenario live has)", "not available")
+				return
+			}
+			h.c.root.ServeHTTP(w, r)
+		})
+	}
 	// DEV-ONLY: the operator actions on a machine in the scripted agents scenario.
 	for _, a := range []string{"pause", "unpause", "force-unload"} {
 		mux.HandleFunc("POST /api/nodes/{id}/"+a, func(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +205,7 @@ func main() {
 	for _, s := range scenarios {
 		fmt.Printf("  %-20s %s\n", s.Name, s.Description)
 	}
-	fmt.Printf("\nGET %s/dev/ready answers 200 once the fake fleet is live and the seed is written. Ctrl+C stops.\n", url)
+	fmt.Printf("\nGET %s/dev/ready answers 200 once the fake nodes have joined and the seed is written. Ctrl+C stops.\n", url)
 	go h.announceReady()
 
 	sig := make(chan os.Signal, 1)
@@ -278,7 +290,7 @@ func (h *harness) announceReady() {
 		ok := h.c.ready(ctx) && h.isSeeded()
 		cancel()
 		if ok {
-			fmt.Println("devcluster: fleet live and seed written, /dev/ready is 200.")
+			fmt.Println("devcluster: nodes joined and seed written, /dev/ready is 200.")
 			return
 		}
 		time.Sleep(500 * time.Millisecond)

@@ -180,7 +180,7 @@ func TestUINextWeightTokens(t *testing.T) {
 	// element, or one of these titles and tile figures
 	headOK := map[string]bool{".bign": true, ".menu-head b": true, ".stat>b": true, ".prog-top .pct": true, ".empty b": true, ".side-title": true,
 		".viz figcaption b": true, ".viz figcaption .fig": true, ".hp-title": true, ".fact b": true, ".plc-fig b": true, ".bp-sec": true, ".bp-h": true,
-		".bp-kpi b,.bp-head b": true, ".ed-h": true, ".ed-sec>h3": true, ".setp-title b": true, ".snip-h": true, ".cmp-h b": true}
+		".bp-kpi b,.bp-head b": true, ".ed-h": true, ".ed-sec>h3": true, ".setp-title b": true, ".cmp-h b": true}
 	titleOK := map[string]bool{".page-head h1": true, ".mhead h1": true}
 	headingEl := regexp.MustCompile(`(^|[\s>+~,])h[1-4]([^\w-]|$)`)
 	for _, r := range rules {

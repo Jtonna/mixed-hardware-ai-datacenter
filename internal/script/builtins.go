@@ -745,7 +745,7 @@ func (r *run) role(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 // 292 years). The Go path's load timeout (instance.LoadTimeoutFor) has no
 // bound of its own, so a script that ports it (the llama library's
 // load_timeout_s) must be able to return any value it gives; a bound of a
-// day refused a slow link's plan that kind llama would wait for.
+// day refused a slow link's plan that a load would wait for.
 const maxReadyTimeoutS = math.MaxInt64 / int64(time.Second)
 
 // roleFiles is role(files=...): None keeps the plan's files (nil); a list

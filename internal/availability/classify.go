@@ -39,7 +39,7 @@ type Sample struct {
 	Node  string
 	Name  string
 	State State
-	// Busy is requests in flight over the instance's parallel slots (0 to
+	// Busy is requests in flight over the requests it may run at once (0 to
 	// 1), in use only.
 	Busy float64
 	// Reachable: the machine answers (agents: membership state active;
@@ -64,7 +64,7 @@ type Sample struct {
 //	          busy = in flight / parallel (0 while stopping)
 //	free      anything else
 //
-// A machine hosts a model when that instance's llama-server runs there: the
+// A machine hosts a model when that instance's serving program runs there: the
 // scheduler's own machine (the local view node) for host: server, the
 // console HostNode names for host: node. A host is loading or in use as a
 // worker is, by the instance it hosts when it holds no part of another;
@@ -170,7 +170,7 @@ func Classify(st *scheduler.Status, facts []pool.NodeFacts) []Sample {
 	return out
 }
 
-// HostOf is the machine an instance's llama-server runs on: HostNode for
+// HostOf is the machine an instance's serving program runs on: HostNode for
 // host: node, the scheduler's own machine (the local view node) for host:
 // server; "" for a command profile, or host: server with no local node in
 // the view.

@@ -14,7 +14,7 @@ import (
 )
 
 // A child whose host program runs on another machine (phase 6, a console as
-// host): llama-server started by that node's agent as a host launch. The
+// host): the serving program, started by that node's agent. The
 // scheduler sees it as any other Child; the pool drives it from the agent's
 // reports (RemoteChild.Feed, SetReady, Finish) and does what it asks for
 // (the stop function).

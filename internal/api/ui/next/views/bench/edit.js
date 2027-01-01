@@ -271,7 +271,7 @@ export function startPage(r) {
     morph(el, [
       h('div.ed-sec', h('h2.ed-h', 'New benchmark ', h('span', 'Pick what it starts as. Everything can be changed on the next page.')),
         h('div.ed-tpl', { role: 'radiogroup', 'aria-label': 'Start from' }, cards.map(c => c.off
-          ? notYet(h('span', { class: 'ed-card-tpl off', 'data-tpl': c.id }, h('b', c.title), h('span.note-s', c.note)), c.off)
+          ? notYet(h('span', { class: 'ed-card-tpl off', 'data-tpl': c.id }, h('b', c.title), h('span.note-s', c.note), h('span.note-s.why', { 'data-why': '' }, 'Not available: ' + c.off + '.')), c.off)
           : h('button', { type: 'button', role: 'radio', key: 't-' + c.id, class: 'ed-card-tpl' + (chosen === c.id ? ' on' : ''), 'aria-checked': chosen === c.id ? 'true' : 'false', 'data-tpl': c.id,
             onclick: () => { chosen = c.id; draw(); } }, h('b', c.title), h('span.note-s', c.note)))),
         chosen === 'copy' ? field('Copy of', h('select', { class: 'select', 'aria-label': 'Copy of', 'data-from': '', onchange: e => { from = e.currentTarget.value; draw(); } },

@@ -2,6 +2,8 @@ package api
 
 import (
 	"testing"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
 // fixtureAnswers starts the fixture server (scripts/ui-fixture-server.mjs)
@@ -53,7 +55,9 @@ func TestUINextSettings(t *testing.T) {
 		// settings that name a program: their value, no control, and where it comes from
 		map[string]any{"name": "settings: start configuration only", "route": "#/settings/runtime",
 			"text": map[string]any{row("local_probe_cmd") + " .setp-ctl span.mut": "Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD",
-				row("server_bin") + " .setp-ctl span.mut": "Can only be set in the start configuration. This version has no option for it: the built-in value is used"},
+				row("server_bin") + " .setp-ctl span.mut": "Can only be set in the start configuration. This version has no option for it: the built-in value is used.",
+				// break opportunities add no character to a command
+				row("local_probe_cmd") + " [data-ro]": config.DefaultLocalProbeCmd, row("local_probe_cmd") + " .setp-def .mono": config.DefaultLocalProbeCmd},
 			"has":  []string{row("local_probe_cmd") + ".ro [data-ro]", row("server_bin") + ".ro [data-ro]", row("local_node") + " input"},
 			"none": []string{row("local_probe_cmd") + " input", row("server_bin") + " input", row("local_probe_cmd") + " button[data-reset]", row("server_bin") + " button[data-reset]"}},
 		// a long help unfolds, with the risk of loosening it

@@ -70,9 +70,16 @@ const UNUSED_WITH_AGENTS = {
 // Settings nothing in this version reads: shown, not edited (the stored value and the API stay as they are).
 const UNREAD = new Set(['max_pool']);
 // Settings that name a program: shown, not edited. The server refuses another value.
-const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD', server_bin: 'Can only be set in the start configuration. This version has no option for it: the built-in value is used' };
+const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD', server_bin: 'Can only be set in the start configuration. This version has no option for it: the built-in value is used.' };
 // readOnlyText(f) -> why a setting is shown and not edited; '' when it can be edited.
 const readOnlyText = f => (f.scope !== 'settings' ? '' : UNREAD.has(f.key) ? 'Not used by this version' : START_ONLY[f.key] || '');
+
+// breakable(text) -> the text for a narrow column: a long name or command may
+// break after "_", ",", "." or "=", and a flag ("--name") stays in one piece.
+// <wbr> adds no character, so a copied command is unchanged.
+const breakable = text => String(text).split(/(--[\w-]+=?)/).flatMap((part, i) => (i % 2
+  ? [h('span.setp-flag', part), h('wbr')]
+  : part.replace(/([_,.=])(?=[a-z])/gi, '$1\n').split('\n').flatMap((s, j) => (j ? [h('wbr'), s] : [s]))));
 
 // What loosening a safety setting risks, one plain line each (shown with the full help).
 const RISK = {
@@ -281,9 +288,9 @@ registerView({
             h('b', label(f)),
             edited ? badge('Unsaved', 'q') : null),
           h('span.mono.setp-key', f.scope === 'settings' ? f.key : f.scope + '.' + f.key)),
-        h('div.setp-ctl', ro ? [h('span.mono', { 'data-ro': '' }, valueText(f, shown(f))), h('span.mut', ro)] : control(f)),
+        h('div.setp-ctl', ro ? [h('span.mono', { 'data-ro': '' }, breakable(valueText(f, shown(f)))), h('span.mut', breakable(ro))] : control(f)),
         h('div.setp-def',
-          h('span.mut', 'Default ', h('span.mono', valueText(f, f.default))),
+          h('span.mut', 'Default ', h('span.mono', breakable(valueText(f, f.default)))),
           f.restart_required ? badge('Needs restart', 'settle', 'Saved now; takes effect the next time the scheduler starts') : null,
           differs ? button('Reset to default', () => reset(f), 'sm ghost', { 'aria-label': 'Reset ' + f.key + ' to its default', 'data-reset': f.key })
             : edited ? button('Undo', () => { pending.delete(id); errors.delete(id); drafts.delete(id); view.refresh(); }, 'sm ghost', { 'aria-label': 'Undo the change of ' + f.key }) : null),

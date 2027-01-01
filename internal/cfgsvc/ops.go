@@ -255,6 +255,13 @@ func (s *Service) patchScope(ctx context.Context, o WriteOpts, scope string, pat
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
+			if config.StartOnly(scope, k) {
+				// the value in force may be written; it is not stored
+				if err := config.CheckStartOnly(s.o.Boot, k, patch[k]); err != nil {
+					msgs = append(msgs, err.Error())
+				}
+				continue
+			}
 			if patch[k] == nil {
 				if err := config.RetiredSettingError(scope, k); err != nil {
 					msgs = append(msgs, err.Error())

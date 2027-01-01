@@ -371,7 +371,7 @@ func allTools() []*tool {
 		{Name: "unload_model", Desc: "Stop a loaded model. Without force it only stops an instance with no requests in flight. force=true cuts off running generations: use it only when the owner asked.",
 			Props: P{"model": s("Profile id or alias."), "force": b("Stop even if requests are in flight (they are cut off). Default false.")}, Required: []string{"model"}, Destructive: true, Idempotent: true,
 			Method: "POST", Path: "/api/unload", Body: []string{"model", "force"}},
-		{Name: "update_settings", Desc: "Change global settings (timeouts, defaults, limits) by merging the given fields; fields you leave out keep their value." + cfgNote,
+		{Name: "update_settings", Desc: "Change global settings (timeouts, defaults, limits) by merging the given fields; fields you leave out keep their value. local_probe_cmd names a program: it can only be set in the start configuration of the scheduler (LLM_SCHEDULER_LOCAL_PROBE_CMD)." + cfgNote,
 			Props: P{"settings": obj("Only the settings to change, as in get_config under settings.")}, Required: []string{"settings"}, Idempotent: true, Method: "PATCH", Path: "/api/config/settings", BodyArg: "settings"},
 		{Name: "create_profile", Desc: "Add a profile (a model configuration). Its kind must be written: script or command. Check get_config_schema for the fields; check_profile checks it without saving. Give a new script profile stage test." + cfgNote,
 			Props: P{"profile": obj("The profile, including its id.")}, Required: []string{"profile"}, Method: "POST", Path: "/api/config/profiles", BodyArg: "profile"},

@@ -463,8 +463,8 @@ Exit reasons, in the order the agent decides them. An earlier line wins over a l
 | 1 | `stopped`, `forced`, `lease_expired`, `watchdog`, `reset` | The agent sent the signal itself, for that cause. |
 | 2 | `file_load_timeout` | The log holds `rpc_file_load_timeout: endpoint=… command=… timeout_s=N` anywhere in a line: the fork reports it through `GGML_ABORT`, which puts a `<file>:<line>: ` prefix before the token and ends the process with SIGABRT (exit 134). The exit code and signal do not matter: the token decides. Host log only. |
 | 3 | `file_load_required` | The log holds `rpc_file_load_required: endpoint=… reason=no_capability\|refused\|identity_mismatch` (exit 1). Host log only. The `reason=` word is passed on in `message`. |
-| 4 | `start_failed` | The process exited before it was ready and before any load began, for example an invalid argument. |
-| 5 | `oom_kill` | Killed by a signal the agent did not send, and the kernel log names the process. |
+| 4 | `oom_kill` | Killed for memory, before or after it was ready: ended by a signal the agent did not send, and the kernel log names the process or the container runtime says so. Before ready the container runtime's word is enough without a signal: the kernel can kill a child of the program, which then exits with a code of its own. The program's output does not matter. |
+| 5 | `start_failed` | The process exited before it was ready and before any load began, for example an invalid argument. |
 | 6 | `crashed` | Anything else. |
 
 The two token strings are final. In phase 4 the host is Potluck's own child, so Potluck matches the same two tokens in its child's log; a worker-side agent never sees them.

@@ -169,6 +169,11 @@ func New(ctx context.Context, o Options) *Service {
 		s.log.Warn("the stored configuration has settings that are not used any more; they are ignored, and the next configuration write leaves them out",
 			"revision", r.Revision, "settings", strings.Join(r.Retired, ", "))
 	}
+	// They come from the start configuration (config.StartOnly); the next
+	// write stores the document without them.
+	for _, n := range config.TakeStartOnly(s.doc, o.Boot) {
+		s.log.Warn("stored configuration: "+n, "revision", r.Revision)
+	}
 	if len(r.Unknown) > 0 {
 		s.unknown = append([]string(nil), r.Unknown...)
 		for _, f := range r.Unknown {
@@ -394,6 +399,9 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 		return nil, nil, err
 	}
 	after.Normalize()
+	// An import or a rollback can bring back a start-only setting: it is left
+	// out, and the answer says so when it held another value.
+	warnings := config.TakeStartOnly(after, s.o.Boot)
 	after.KeepStoredText(before)
 	// Checked and compared below as it will be read back: a kept profile is
 	// written as its text, whatever m.fn did to its typed fields.
@@ -401,13 +409,12 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 	if err != nil {
 		return nil, nil, validationFrom(err)
 	}
-	var warnings []string
 	if m.refuse != nil {
 		w, err := m.refuse(before, after, o.Force)
 		if err != nil {
 			return nil, nil, err
 		}
-		warnings = w
+		warnings = append(warnings, w...)
 	}
 	parse := s.writeParse(before, m.stored)
 	cfg, err := config.Build(after, s.o.Boot, parse)

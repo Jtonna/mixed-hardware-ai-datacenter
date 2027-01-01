@@ -182,6 +182,8 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 	c.url = "http://" + c.ln.Addr().String()
 
 	boot := config.Bootstrap{Listen: c.ln.Addr().String(), ModelsDir: models, DataDir: c.data, ChildLogDir: filepath.Join(tmp, "child-logs")}
+	probe := filepath.ToSlash(c.fake) + " --nvidia-smi 8151 0"
+	boot.LocalProbeCmd = &probe
 	if !o.bare {
 		boot.HistoryDir = filepath.Join(tmp, "history")
 	}
@@ -195,7 +197,7 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 	}
 	// The seed configuration through the real import path (llm-scheduler import-config).
 	if !o.bare {
-		if err := importConfig(c, boot, clusterYAML(c.fleet.URL(), c.fake)); err != nil {
+		if err := importConfig(c, boot, clusterYAML(c.fleet.URL())); err != nil {
 			return nil, err
 		}
 	}
@@ -469,10 +471,8 @@ func (c *cluster) close() {
 // clusterYAML is the YAML file the harness imports, in the format
 // llm-scheduler import-config reads: settings, tiers, node overrides,
 // exclude_nodes, recovery, fleet, bench settings and the profiles.
-func clusterYAML(fleetURL, fake string) string {
-	slash := filepath.ToSlash
+func clusterYAML(fleetURL string) string {
 	return fmt.Sprintf(`fleet: {url: %q, local_node: host-1, stale_after: 60s}
-local_probe_cmd: "%s --nvidia-smi 8151 0"
 defaults:
   membership: fleet # the nodes come from the harness's fake fleet; the built-in default is agents (build-92)
   ttl: 300s
@@ -499,5 +499,5 @@ bench:
   regress_decode_pct: 7
   max_run_minutes: 120
 profiles:
-%s`, fleetURL, slash(fake), profilesYAML())
+%s`, fleetURL, profilesYAML())
 }

@@ -397,25 +397,29 @@ func TestDecideExitOrder(t *testing.T) {
 	tok := func(timeout, required bool) *logScan {
 		return &logScan{timeoutTok: timeout, requiredTok: required, requiredWhy: "no_capability"}
 	}
-	yes := func() bool { return true }
 	cases := []struct {
 		name, role, cause string
 		scan              *logScan
 		ready, began      bool
 		sig               string
+		runnerOOM, klog   bool
 		want, wantMsg     string
 	}{
-		{"agent cause beats tokens", agentproto.RoleHost, agentproto.ExitWatchdog, tok(true, true), true, true, "KILL", agentproto.ExitWatchdog, ""},
-		{"timeout token", agentproto.RoleHost, "", tok(true, true), false, false, "SEGV", agentproto.ExitFileLoadTimeout, ""},
-		{"required token", agentproto.RoleHost, "", tok(false, true), false, false, "", agentproto.ExitFileLoadRequired, "no_capability"},
-		{"tokens are host only", agentproto.RoleWorker, "", tok(true, true), false, false, "", agentproto.ExitStartFailed, ""},
-		{"start_failed beats oom", agentproto.RoleWorker, "", tok(false, false), false, false, "KILL", agentproto.ExitStartFailed, ""},
-		{"oom", agentproto.RoleWorker, "", tok(false, false), true, false, "KILL", agentproto.ExitOOMKill, ""},
-		{"oom needs a signal", agentproto.RoleWorker, "", tok(false, false), true, false, "", agentproto.ExitCrashed, ""},
-		{"load began counts as started", agentproto.RoleWorker, "", tok(false, false), false, true, "", agentproto.ExitCrashed, ""},
+		{"agent cause beats tokens", agentproto.RoleHost, agentproto.ExitWatchdog, tok(true, true), true, true, "KILL", true, true, agentproto.ExitWatchdog, ""},
+		{"timeout token", agentproto.RoleHost, "", tok(true, true), false, false, "SEGV", false, true, agentproto.ExitFileLoadTimeout, ""},
+		{"required token", agentproto.RoleHost, "", tok(false, true), false, false, "", false, true, agentproto.ExitFileLoadRequired, "no_capability"},
+		{"tokens are host only", agentproto.RoleWorker, "", tok(true, true), false, false, "", false, true, agentproto.ExitStartFailed, ""},
+		{"oom before ready beats start_failed", agentproto.RoleEngine, "", tok(false, false), false, false, "KILL", false, true, agentproto.ExitOOMKill, ""},
+		{"runner's oom before ready", agentproto.RoleEngine, "", tok(false, false), false, false, "KILL", true, false, agentproto.ExitOOMKill, ""},
+		{"runner's oom of a child before ready", agentproto.RoleEngine, "", tok(false, false), false, false, "", true, false, agentproto.ExitOOMKill, ""},
+		{"runner's oom of a child, ready since", agentproto.RoleEngine, "", tok(false, false), true, false, "", true, false, agentproto.ExitCrashed, ""},
+		{"a kill nobody explains, before ready", agentproto.RoleEngine, "", tok(false, false), false, false, "KILL", false, false, agentproto.ExitStartFailed, ""},
+		{"oom", agentproto.RoleWorker, "", tok(false, false), true, false, "KILL", false, true, agentproto.ExitOOMKill, ""},
+		{"the kernel log's oom needs a signal", agentproto.RoleWorker, "", tok(false, false), true, false, "", false, true, agentproto.ExitCrashed, ""},
+		{"load began counts as started", agentproto.RoleWorker, "", tok(false, false), false, true, "", false, true, agentproto.ExitCrashed, ""},
 	}
 	for _, c := range cases {
-		got, msg := decideExit(c.role, c.cause, "", c.scan, c.ready, c.began, c.sig, yes)
+		got, msg := decideExit(c.role, c.cause, "", c.scan, c.ready, c.began, runner.Exit{Known: true, Signal: c.sig, OOM: c.runnerOOM}, func() bool { return c.klog })
 		if got != c.want || msg != c.wantMsg {
 			t.Errorf("%s: got %s %q", c.name, got, msg)
 		}

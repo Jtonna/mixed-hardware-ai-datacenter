@@ -1432,8 +1432,8 @@ func (m *Manager) tick(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	reason, msg := decideExit(r.rec.Role, r.rec.Cause, r.rec.CauseMsg, &r.scan, r.everReady, r.scan.began() || r.clientSeen, exit.Signal, func() bool {
-		return exit.OOM || (proc != nil && m.deps.KLog != nil && m.deps.KLog.OOMKilled(proc.PID()))
+	reason, msg := decideExit(r.rec.Role, r.rec.Cause, r.rec.CauseMsg, &r.scan, r.everReady, r.scan.began() || r.clientSeen, exit, func() bool {
+		return proc != nil && m.deps.KLog != nil && m.deps.KLog.OOMKilled(proc.PID())
 	})
 	m.finishLocked(r, exit, reason, msg)
 	m.mu.Unlock()

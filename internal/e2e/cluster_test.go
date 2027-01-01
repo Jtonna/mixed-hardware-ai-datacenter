@@ -149,7 +149,6 @@ func startCluster(t *testing.T, o options) *cluster {
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
 fleet: {url: "%s", local_node: host-1, stale_after: 60s}
 models_dir: "%s"
-local_probe_cmd: "%s --nvidia-smi 8151 0"
 defaults:
   ttl: 0s
   min_hold: 1ms
@@ -164,7 +163,7 @@ defaults:
   - {match: {local: true}, priority: 3, headroom_mib: 256, settle: 100ms}
 %s%sprofiles:
 %s
-`, port, fleetURL, slash(models), slash(fake), defaults, excludeLine, o.topLevel, o.profiles)
+`, port, fleetURL, slash(models), defaults, excludeLine, o.topLevel, o.profiles)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
@@ -202,7 +201,7 @@ defaults:
 			c.cmd.Env = append(c.cmd.Env, kv)
 		}
 	}
-	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog)
+	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog, "LLM_SCHEDULER_LOCAL_PROBE_CMD="+slash(fake)+" --nvidia-smi 8151 0")
 	for k, v := range o.env {
 		c.cmd.Env = append(c.cmd.Env, k+"="+v)
 	}

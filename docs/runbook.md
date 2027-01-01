@@ -56,6 +56,18 @@ cp deploy/docker-compose.yml deploy/seed-config.yaml deploy/share-nfs.conf /opt/
 
 Create `/opt/potluck/.env` with `POTLUCK_SHARE_BIND` (the host's address on the pool network) and `POTLUCK_SHARE_NET` (that network). Add `POTLUCK_ROOT=/path` to keep the data elsewhere, and `POTLUCK_MEM_LIMIT` (default `8g`) to change the scheduler container's memory limit: raise it when the scheduler machine hosts model layers in RAM. The compose file runs the scheduler with `security_opt: [no-new-privileges:true]`; roles on the scheduler's machine are configured by `LLM_SCHEDULER_LOCAL_ENGINES`, `LLM_SCHEDULER_LOCAL_UID`/`_GID` and `LLM_SCHEDULER_LOCAL_PLATFORM`, all optional and off by default ([script profiles](script-profiles.md#roles-on-the-schedulers-machine)). Set the model folder in the `models` volume of the compose file. Then check the file: `cd /opt/potluck && docker compose config -q` prints nothing when it is valid.
 
+### Settings of the start configuration
+
+Settings that name a program can only be set in the start configuration of the scheduler, not over the API, the web page, MCP or an import. They need a restart.
+
+| Setting | Flag and variable | Unset | Set but empty |
+|---|---|---|---|
+| `local_probe_cmd`: reports the GPU memory of the scheduler's machine; split on spaces, no shell | `--local-probe-cmd`, `LLM_SCHEDULER_LOCAL_PROBE_CMD` | the built-in `nvidia-smi` query | **the probe is off** |
+
+**Empty differs from the other variables.** For the other variables that stand for a flag (`LLM_SCHEDULER_LISTEN`, the directories), empty is the same as unset. Here it turns the probe off. So do not write `LLM_SCHEDULER_LOCAL_PROBE_CMD: ${SOMETHING}` in the compose file when `SOMETHING` may be unset.
+
+With the probe off, the scheduler's own machine is left out of the nodes, the same as when the command fails, so nothing is placed on its GPU.
+
 ### First install and import
 
 The configuration lives in the database. The seed file is read once, by `import-config`.

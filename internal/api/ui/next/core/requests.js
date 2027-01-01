@@ -90,14 +90,6 @@ listen('hello', () => { push.have = false; });
 const topicOffered = () => !!(state.hello && Array.isArray(state.hello.topics) && state.hello.topics.includes('requests'));
 // pushReady() -> true while the topic serves (live channel, topic offered, snapshot in).
 export const pushReady = () => push.have && state.conn === 'live' && topicOffered();
-// failedSince(ms) -> how many requests failed or were refused since ms, by
-// the topic's copy (null while it does not serve). The health popup's Runs row.
-export function failedSince(ms) {
-  if (!pushReady()) return null;
-  let n = 0;
-  for (const r of push.rows.values()) if ((r.status === 'failed' || r.status === 'refused') && (r.ended_at || r.queued_at || 0) >= ms) n++;
-  return n;
-}
 // the first page with no filter: the topic's copy alone answers it
 const whole = p => !p.before && !p.to && !p.status && !p.profile && !p.client;
 
@@ -114,40 +106,36 @@ function matches(p, r) {
   return true;
 }
 
-// ---------- the live prompt figures setting ----------
+// ---------- the settings this page reads ----------
 
-// liveTimings() -> true, false, or null (not known): the setting
-// requests_live_timings (GET /api/config/settings; absent means off). With
-// it on, running rows carry their prompt figures from the first token on.
 // Read once, and again when the configuration changes (its revision).
-let timings = null, timingsRev = -1, timingsReading = false;
-const timingsWatchers = new Set();
-function readTimings() {
-  if (timingsReading) return;
-  timingsReading = true;
+let settingsRead = false, settingsRev = -1, settingsReading = false;
+const settingsWatchers = new Set();
+function readSettings() {
+  if (settingsReading) return;
+  settingsReading = true;
   api.get('/api/config/settings').then(c => {
     const s = (c && c.settings) || c || {};
-    timings = s.requests_live_timings === true;
+    settingsRead = true;
     userName = typeof s.default_user_name === 'string' && s.default_user_name.trim() ? s.default_user_name.trim() : DEFAULT_USER;
-  }, () => { /* not readable: stays unknown */ }).finally(() => {
-    timingsReading = false;
-    for (const fn of Array.from(timingsWatchers)) fn();
+  }, () => { /* not readable: read again by the next watcher */ }).finally(() => {
+    settingsReading = false;
+    for (const fn of Array.from(settingsWatchers)) fn();
   });
 }
-// onLiveTimings(fn) -> unsubscribe: fn() when the setting is known or changes.
-export function onLiveTimings(fn) {
-  timingsWatchers.add(fn);
-  if (timingsRev !== state.configRevision || timings == null) { timingsRev = state.configRevision; readTimings(); }
-  return () => timingsWatchers.delete(fn);
+// onSettings(fn) -> unsubscribe: fn() when the settings are read.
+export function onSettings(fn) {
+  settingsWatchers.add(fn);
+  if (settingsRev !== state.configRevision || !settingsRead) { settingsRev = state.configRevision; readSettings(); }
+  return () => settingsWatchers.delete(fn);
 }
-export const liveTimings = () => timings;
 // defaultUser() -> the default user's name (setting default_user_name, read
-// with the setting above; "anonymous" when unset): there is no login, the
+// above; "anonymous" when unset): there is no login, the
 // default user stands for anyone using the site and signs keyless changes.
 export const DEFAULT_USER = 'anonymous';
 let userName = DEFAULT_USER;
 export const defaultUser = () => userName;
-on(['configRevision'], () => { if (timingsWatchers.size && timingsRev !== state.configRevision) { timingsRev = state.configRevision; readTimings(); } });
+on(['configRevision'], () => { if (settingsWatchers.size && settingsRev !== state.configRevision) { settingsRev = state.configRevision; readSettings(); } });
 
 // ---------- the feed ----------
 

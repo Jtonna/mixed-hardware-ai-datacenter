@@ -209,7 +209,7 @@ MCP: `run_benchmark` with `id`, optional `baseline`, `note`, `only_when_idle` (d
 - **Run limit.** A run that takes longer than `bench_max_run_minutes` (YAML `bench: {max_run_minutes: ...}`, default 720, 12 hours; a Full pass takes 6 to 7) is stopped and marked failed. The setting is read when each run starts; a stored value is kept.
 - **Scheduler restart.** A run that was running is marked `failed (interrupted)` at the next start; a queued one is `cancelled`.
 
-The runner tags its requests with `X-Bench-Run: <run id>`. A script profile's `request_defaults` apply to those requests as to any client's; the `requests_live_timings` rewrite of a command profile does not ([script profiles](script-profiles.md#request-defaults-and-usage)). Its loads and unloads appear in the audit log with source `system` and actor `bench run <run id>`, and in the history with `data.bench_run`, so they are not confused with a person's.
+The runner tags its requests with `X-Bench-Run: <run id>`. A script profile's `request_defaults` apply to those requests as to any client's ([script profiles](script-profiles.md#request-defaults-and-usage)). Its loads and unloads appear in the audit log with source `system` and actor `bench run <run id>`, and in the history with `data.bench_run`, so they are not confused with a person's.
 
 ## 5. Read the results
 

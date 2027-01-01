@@ -33,13 +33,7 @@ type Config struct {
 	// are kept for ever.
 	UsageRequestDays int
 	UsageHourlyDays  int
-	// RequestsLiveTimings adds "timings_per_token": true to streamed /v1
-	// chat and completion requests that do not set it (benchmark requests
-	// excepted), so a running request shows its prompt figures live. For a
-	// script profile it inserts its plan's request_defaults instead (the
-	// same requests; package wiremap).
-	RequestsLiveTimings bool
-	LocalProbeCmd       string
+	LocalProbeCmd    string
 	// LocalNode is the name of the scheduler's own machine as a node (the
 	// local_node setting). See LocalNodeName for when it is used.
 	LocalNode string
@@ -195,9 +189,9 @@ type Defaults struct {
 	// WorkerProbeInterval is how often a remote worker that backs an instance
 	// gets a plain TCP connect probe (design 8.4a). 0 (the default) means the
 	// probe never runs; the rest of worker health detection is always on. The
-	// probe is harmful for rpc-server workers (one client, extra connections
-	// fill the listen backlog): enable it only for workers that accept
-	// parallel connections.
+	// probe is harmful for a server that takes one client at a time (extra
+	// connections fill the listen backlog): enable it only for workers that
+	// accept parallel connections.
 	WorkerProbeInterval time.Duration
 	// WorkerSilence is how long a worker's connect probe or heartbeat may stay
 	// quiet before that channel counts as silent.

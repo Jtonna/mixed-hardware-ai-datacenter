@@ -107,3 +107,23 @@ func TestServerBinIsRetired(t *testing.T) {
 		t.Fatalf("file: %+v %v", imp, err)
 	}
 }
+
+// requests_live_timings is retired the same way.
+func TestRequestsLiveTimingsIsRetired(t *testing.T) {
+	doc := []byte(`{"settings":{"queue_timeout":"90s","requests_live_timings":true},"profiles":{}}`)
+	d, unknown, err := ParseStoredDocument(doc)
+	if err != nil || len(unknown) != 0 || len(d.Settings) != 1 {
+		t.Fatalf("stored: %v %v %v", d, unknown, err)
+	}
+	if got := RetiredSettingsIn(doc); len(got) != 1 || got[0] != "requests_live_timings" {
+		t.Fatalf("retired %v", got)
+	}
+	d, notes, err := ParseDocument(doc)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "requests_live_timings") || len(d.Settings) != 1 {
+		t.Fatalf("export: %v %q %v", d, notes, err)
+	}
+	imp, err := ParseYAMLImport([]byte("defaults: {queue_timeout: 90s}\nrequests_live_timings: true\nprofiles: {}\n"), Bootstrap{}, Options{})
+	if err != nil || len(imp.Notes) != 1 || !strings.Contains(imp.Notes[0], "requests_live_timings") {
+		t.Fatalf("file: %+v %v", imp, err)
+	}
+}

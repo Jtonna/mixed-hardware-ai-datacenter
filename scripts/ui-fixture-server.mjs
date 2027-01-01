@@ -7,7 +7,7 @@
 // artboard can be compared like for like. Node only, no dependencies.
 //
 // usage: node scripts/ui-fixture-server.mjs [--port 3122] [--ui internal/api/ui] [--host 0.0.0.0]
-//                                           [--state normal|empty|off|loading] [--sequence] [--live-timings] [--wide-zones]
+//                                           [--state normal|empty|off|loading] [--sequence] [--wide-zones]
 //                                           [--health two|good|unknown] [--release 0.1.5]
 //                                           [--zones none|groups|live|one-group|fleet] [--uptime-partial]
 //                                           [--load start|reject|evict|loaded|unknown] [--drain eta|noeta] [--pinned]
@@ -55,11 +55,6 @@
 // The fixture's machines name their first device after its chip ("Oberon",
 // "RTX 3070 Ti"); the Zone column shows that name until agents report a
 // chip field.
-//
-// --live-timings: the setting requests_live_timings on, so running rows carry
-// their prompt figures (tokens in, reused, in tok/s) as the mockup draws them.
-// Without it, as on a scheduler with the setting off (its default), those
-// three are null until the run ends and the table shows a dash.
 //
 // --health: what GET /api/health and the health topic answer (the Health
 // board's states): two (the default: Zones a problem, Requests needing
@@ -140,7 +135,6 @@ const PORT = Number(opt('--port', '3122'));
 const HOST = opt('--host', '0.0.0.0');
 const STATE = opt('--state', 'normal');
 const SEQUENCE = argv.includes('--sequence');
-const LIVE_TIMINGS = argv.includes('--live-timings');
 const WIDE_ZONES = argv.includes('--wide-zones');
 const LONG_NAMES = argv.includes('--long-names');
 // live's longest Model cells (generic otherwise): profile id, stage, model file, short name
@@ -248,7 +242,7 @@ if (BENCH_STATE && !BENCH_STATES.includes(BENCH_STATE)) { console.error('--bench
 // --tiers live|catchall: the Tiers and zones page (tiers.mjs)
 const TIERS = opt('--tiers', '');
 const TIER_LISTS = tierLists(TIERS);
-const cfgDoc = () => { const d = configDoc(CONFIG); d.settings.requests_live_timings = LIVE_TIMINGS; return d; };
+const cfgDoc = () => configDoc(CONFIG);
 
 // ---------- the fixture (the Overview mockup's sample data) ----------
 
@@ -325,8 +319,8 @@ function requestRows(now) {
   const onSched = (...ns) => [SCHED].concat(nodes(...ns).map(n => Object.assign(n, { role: 'helper' })));
   const row = (id, o) => Object.assign({ id, kind: 'v1', stream: true, nodes: [], caller: 'anonymous', caller_kind: 'default',
     tokens_in: null, tokens_reused: null, tokens_out: null, prefill_tps: null, decode_tps: null, wait_ms: 0, duration_ms: 0 }, o,
-    // a running row's prompt figures come when it ends unless requests_live_timings is on
-    o.status === 'running' && !LIVE_TIMINGS ? { tokens_in: null, tokens_reused: null, prefill_tps: null } : {});
+    // a running row's prompt figures come when it ends
+    o.status === 'running' ? { tokens_in: null, tokens_reused: null, prefill_tps: null } : {});
   return [
     row(203, { status: 'queued', queued_at: now - 344000, profile: SMALL, live: true, wait_ms: 344000 }),
     row(202, { status: 'queued', queued_at: now - 37000, profile: QWEN, live: true, wait_ms: 37000 }),

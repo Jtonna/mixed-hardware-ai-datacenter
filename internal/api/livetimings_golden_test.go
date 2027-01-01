@@ -17,9 +17,9 @@ var updateLiveTimingsGolden = flag.Bool("update-live-timings-golden", false, "re
 const liveTimingsGolden = "testdata/live_timings_golden.json"
 
 // The body a kind: llama profile's model server receives, for every
-// combination of the requests_live_timings setting, a benchmark header,
-// the route and the shape of the body, against the golden written before
-// request defaults existed: the built-in rewrite must stay byte for byte.
+// combination of a benchmark header, the route and the shape of the body,
+// against the golden written before request defaults existed: a command
+// profile's request arrives byte for byte.
 func TestLiveTimingsGoldenKindLlama(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []string
@@ -36,7 +36,6 @@ func TestLiveTimingsGoldenKindLlama(t *testing.T) {
 	})
 	e := newEnv(t, up)
 	type row struct {
-		Setting  bool   `json:"requests_live_timings"`
 		Bench    bool   `json:"bench"`
 		Path     string `json:"path"`
 		Sent     string `json:"sent"`
@@ -54,33 +53,30 @@ func TestLiveTimingsGoldenKindLlama(t *testing.T) {
 		`{"model":"alpha","messages":[{"stream":true}]}`,
 	}
 	var got []row
-	for _, setting := range []bool{false, true} {
-		e.cfg.RequestsLiveTimings = setting
-		for _, bench := range []bool{false, true} {
-			for _, path := range []string{"/v1/chat/completions", "/v1/completions", "/v1/embeddings"} {
-				for _, sent := range sentBodies {
-					req, _ := http.NewRequest("POST", e.front.URL+path, strings.NewReader(sent))
-					req.Header.Set("Content-Type", "application/json")
-					if bench {
-						req.Header.Set("X-Bench-Run", "run-1")
-					}
-					resp, err := http.DefaultClient.Do(req)
-					if err != nil {
-						t.Fatal(err)
-					}
-					io.Copy(io.Discard, resp.Body)
-					resp.Body.Close()
-					if resp.StatusCode != 200 {
-						t.Fatalf("%s %s: %d", path, sent, resp.StatusCode)
-					}
-					mu.Lock()
-					last, n := bodies[len(bodies)-1], lengths[len(lengths)-1]
-					mu.Unlock()
-					if n != int64(len(last)) {
-						t.Fatalf("Content-Length %d for %d bytes", n, len(last))
-					}
-					got = append(got, row{Setting: setting, Bench: bench, Path: path, Sent: sent, Received: last})
+	for _, bench := range []bool{false, true} {
+		for _, path := range []string{"/v1/chat/completions", "/v1/completions", "/v1/embeddings"} {
+			for _, sent := range sentBodies {
+				req, _ := http.NewRequest("POST", e.front.URL+path, strings.NewReader(sent))
+				req.Header.Set("Content-Type", "application/json")
+				if bench {
+					req.Header.Set("X-Bench-Run", "run-1")
 				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != 200 {
+					t.Fatalf("%s %s: %d", path, sent, resp.StatusCode)
+				}
+				mu.Lock()
+				last, n := bodies[len(bodies)-1], lengths[len(lengths)-1]
+				mu.Unlock()
+				if n != int64(len(last)) {
+					t.Fatalf("Content-Length %d for %d bytes", n, len(last))
+				}
+				got = append(got, row{Bench: bench, Path: path, Sent: sent, Received: last})
 			}
 		}
 	}

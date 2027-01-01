@@ -107,6 +107,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Zones, a machine that was listed before a restart and has not registered since | counted in "ALL 9 ZONES" with no row and no word | still counted, with a line under the counts: "1 of the 9 has no row below: <name>, not seen since the scheduler started." |
   | Delete a script profile, and any change shown with a text of several lines inside | one escaped JSON text | "key: value" lines, the script as it reads |
 
+- **A benchmark phase's `duration_s` is the time that passed.** Until now it was the difference of `started_at` and `finished_at`, so it was wrong by as much as the machine's clock was set during the phase (a few ms seen). Results stored before the update keep their figure. The two times stay as they were and can differ from `duration_s` by that much. Step and run durations are still the difference of their two times.
+
 ## v119.31 scheduler (UI batch, live since 2026-12-31)
 
 Scheduler only; the agent stays 0.1.13. No API change, and no new field, route or setting. (PR #130, with #127 and #129)

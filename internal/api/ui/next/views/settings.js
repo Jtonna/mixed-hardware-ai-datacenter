@@ -69,6 +69,10 @@ const UNUSED_WITH_AGENTS = {
 
 // Settings nothing in this version reads: shown, not edited (the stored value and the API stay as they are).
 const UNREAD = new Set(['max_pool']);
+// Settings that name a program: shown, not edited. The server refuses another value.
+const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration of the scheduler', server_bin: 'Cannot be changed: the scheduler uses its built-in value' };
+// readOnlyText(f) -> why a setting is shown and not edited; '' when it can be edited.
+const readOnlyText = f => (f.scope !== 'settings' ? '' : UNREAD.has(f.key) ? 'Not used by this version' : START_ONLY[f.key] || '');
 
 // What loosening a safety setting risks, one plain line each (shown with the full help).
 const RISK = {
@@ -263,21 +267,21 @@ registerView({
 
     function row(f) {
       const id = pid(f);
-      const unread = f.scope === 'settings' && UNREAD.has(f.key);
+      const ro = readOnlyText(f);
       const help = f.description || '';
       const risk = RISK[f.key] && f.section === 'safety' ? 'If you loosen it: ' + RISK[f.key] : '';
       const long = help.length > HELP_FOLD || !!risk;
       const unfolded = open.has(id);
-      const differs = !unread && offDefault(f);
+      const differs = !ro && offDefault(f);
       const edited = pending.has(id);
-      return h('div', { class: 'setp-row' + (WIDE.has(f.key) ? ' wide' : '') + (edited ? ' edited' : '') + (errors.has(id) ? ' bad' : '') + (unread ? ' ro' : ''), key: 'r-' + id, 'data-key': f.key, 'data-scope': f.scope },
+      return h('div', { class: 'setp-row' + (WIDE.has(f.key) ? ' wide' : '') + (edited ? ' edited' : '') + (errors.has(id) ? ' bad' : '') + (ro ? ' ro' : ''), key: 'r-' + id, 'data-key': f.key, 'data-scope': f.scope },
         h('div.setp-name',
           h('div.setp-title',
             differs ? h('span.changed', { title: 'Differs from the default (' + valueText(f, f.default) + ')', 'aria-label': 'Differs from the default' }) : null,
             h('b', label(f)),
             edited ? badge('Unsaved', 'q') : null),
           h('span.mono.setp-key', f.scope === 'settings' ? f.key : f.scope + '.' + f.key)),
-        h('div.setp-ctl', unread ? [h('span.mono', { 'data-ro': '' }, valueText(f, shown(f))), h('span.mut', 'Not used by this version')] : control(f)),
+        h('div.setp-ctl', ro ? [h('span.mono', { 'data-ro': '' }, valueText(f, shown(f))), h('span.mut', ro)] : control(f)),
         h('div.setp-def',
           h('span.mut', 'Default ', h('span.mono', valueText(f, f.default))),
           f.restart_required ? badge('Needs restart', 'settle', 'Saved now; takes effect the next time the scheduler starts') : null,
@@ -409,7 +413,7 @@ registerView({
     function publish(groups, hits) {
       const list = groups.map(g => {
         const n = g.unknown ? g.unknown.length : g.fields.length;
-        const changed = g.fields.filter(f => !(f.scope === 'settings' && UNREAD.has(f.key)) && !sameValue(f, savedValue(f), f.default)).length;
+        const changed = g.fields.filter(f => !readOnlyText(f) && !sameValue(f, savedValue(f), f.default)).length;
         const pending_ = g.fields.filter(f => pending.has(pid(f))).length;
         const count = search ? (hits.get(g.id) || 0) : n;
         return {

@@ -24,6 +24,8 @@ type Bootstrap struct {
 	HistoryDir  string
 	ChildLogDir string
 	ProgramsDir string
+	// LocalProbeCmd is local_probe_cmd (startonly.go); nil: the built-in one.
+	LocalProbeCmd *string
 }
 
 // Document is the stored configuration (one per revision). Settings holds
@@ -145,11 +147,11 @@ func newBase(b Bootstrap) *Config {
 	if models == "" {
 		models = "/models"
 	}
-	return &Config{
+	c := &Config{
 		Listen: listen, ModelsDir: models, DataDir: b.DataDir, HistoryDir: b.HistoryDir, ChildLogDir: b.ChildLogDir, ProgramsDir: b.ProgramsDir,
 		Fleet:        Fleet{StaleAfter: 60 * time.Second},
 		ChildLogKeep: DefaultChildLogKeep, HistoryMaxFileMiB: DefaultHistoryMaxFileMiB, HistoryKeepFiles: DefaultHistoryKeepFiles,
-		HistoryMemoryEvents: DefaultHistoryMemoryEvents, UsageRequestDays: DefaultUsageRequestDays, UsageHourlyDays: DefaultUsageHourlyDays, LocalProbeCmd: DefaultLocalProbeCmd, WSMaxClients: DefaultWSMaxClients, LoopStepWarnMs: DefaultLoopStepWarnMs, ModelTrashDays: DefaultModelTrashDays,
+		HistoryMemoryEvents: DefaultHistoryMemoryEvents, UsageRequestDays: DefaultUsageRequestDays, UsageHourlyDays: DefaultUsageHourlyDays, LocalProbeCmd: b.localProbeCmd(), WSMaxClients: DefaultWSMaxClients, LoopStepWarnMs: DefaultLoopStepWarnMs, ModelTrashDays: DefaultModelTrashDays,
 		DefaultUserName: DefaultDefaultUserName,
 		Bench:           Bench{EnabledSetting: true, RegressLoadPct: DefaultRegressLoadPct, RegressDecodePct: DefaultRegressDecodePct, MaxRunMinutes: DefaultMaxRunMinutes, RetentionDays: DefaultBenchRetentionDays},
 		Defaults:        DefaultDefaults(),
@@ -159,6 +161,8 @@ func newBase(b Bootstrap) *Config {
 		Profiles:        map[string]*core.Profile{},
 		Unsupported:     map[string]*KeptProfile{},
 	}
+	c.Defaults.ServerBin = b.serverBin()
+	return c
 }
 
 // Build turns a document into a validated Config. Validation is the same as
@@ -176,6 +180,9 @@ func Build(doc *Document, b Bootstrap, o Options) (*Config, error) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
+			if StartOnly(scope, k) {
+				continue // newBase has it from b; a document's value has no effect
+			}
 			v, err := CoerceSetting(scope, k, vals[k])
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %v", scope, err))
@@ -266,6 +273,13 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	doc := NewDocument()
 	base := newBase(b)
 	for _, f := range settingFields {
+		if s := startOnlyByKey(f.Scope, f.Key); s != nil {
+			// not in the document; named when the file sets another value
+			if v := SettingValue(c, f.Scope, f.Key); v != f.Default && CheckStartOnly(b, f.Key, v) != nil {
+				imp.Notes = append(imp.Notes, s.note())
+			}
+			continue
+		}
 		cur, def := SettingValue(c, f.Scope, f.Key), SettingValue(base, f.Scope, f.Key)
 		if reflect.DeepEqual(cur, def) {
 			continue

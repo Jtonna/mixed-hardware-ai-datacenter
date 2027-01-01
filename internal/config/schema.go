@@ -80,8 +80,8 @@ func buildSettingFields() []Field {
 		i("max_pool", "capacity", "Most nodes one placement of the scheduler itself may be spread across. No profile this version runs uses it: a command profile has one node, a script states its own limit.", "nodes", func(c *Config) *int { return &c.Defaults.MaxPool }, num(1), nil),
 		i("placement_tolerance_mib", "capacity", "Nodes whose usable memory differs by less than this are equal for automatic placement: taken warm first (the last load there was the same), then by name, and split evenly, so an idle plan does not follow a few MiB of free-memory noise. Fit is still checked on the exact figures. 0: the smallest budget that fits, split by exact budget.", "MiB", func(c *Config) *int { return &c.Defaults.PlacementToleranceMiB }, num(0), nil),
 		i("min_share_mib", "capacity", "Least memory a node must be able to hold to take part in a placement of the scheduler itself; a profile script states its own.", "MiB", func(c *Config) *int { return &c.Defaults.MinShareMiB }, num(0), nil),
-		s("server_bin", "runtime", "The host program whose build is compared with the release at start (the same-build rule).", func(c *Config) *string { return &c.Defaults.ServerBin }),
-		s("local_probe_cmd", "runtime", "Command that reports the local GPU's total and used memory.", func(c *Config) *string { return &c.LocalProbeCmd }),
+		s("server_bin", "runtime", "The host program whose build is compared with the release at start (the same-build rule). Read-only: the scheduler uses its built-in value.", func(c *Config) *string { return &c.Defaults.ServerBin }),
+		s("local_probe_cmd", "runtime", "Command that reports the local GPU's total and used memory. Read-only here: it can only be set in the start configuration of the scheduler.", func(c *Config) *string { return &c.LocalProbeCmd }),
 		s("local_node", "runtime", "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it). Used with membership agents; while it is empty, fleet.local_node is used instead. With membership fleet, fleet.local_node is used.", func(c *Config) *string { return &c.LocalNode }),
 		i("load_memory_floor_mib", "safety", "Cancel a load when a shared-memory node's available memory falls below this; 0 turns the watch off.", "MiB", func(c *Config) *int { return &c.Defaults.LoadMemoryFloorMiB }, num(0), nil),
 		b("placement_uses_reserved", "safety", "Place on the smaller of the latest and the average free memory, and count what is placed or loading on a node at the larger of its reserved figure and what the node measures as used. Off places on the measured free figure.", func(c *Config) *bool { return &c.Defaults.PlacementUsesReserved }),
@@ -137,7 +137,7 @@ func buildSettingFields() []Field {
 		{Key: "stale_after", Scope: F, Section: "fleet", Type: "duration", Unit: "seconds", Min: num(1), Description: "Age of the fleet view beyond which remote nodes are not used." + notWithAgents, ptr: func(c *Config) any { return &c.Fleet.StaleAfter }},
 	}
 	// Restart-required: read once at startup by long-lived components.
-	restart := map[string]string{"server_bin": S, "child_log_keep": S, "history_max_file_mib": S, "history_keep_files": S,
+	restart := map[string]string{"server_bin": S, "local_probe_cmd": S, "child_log_keep": S, "history_max_file_mib": S, "history_keep_files": S,
 		"history_memory_events": S, "usage_request_days": S, "usage_hourly_days": S, "ws_max_clients": S, "bench_enabled": S, "bench_regress_load_pct": S, "bench_regress_decode_pct": S,
 		"url": F, "local_node": F, "membership": S}
 	base := newBase(Bootstrap{})

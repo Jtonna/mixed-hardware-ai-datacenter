@@ -3,8 +3,7 @@
 # Keep this file in sync with the copy embedded in potluck-agent-setup
 # (the local-build fallback of the --docker path).
 #
-# - Programs (llama-server, rpc-server, node_exporter, nvidia_gpu_exporter)
-#   are NOT baked in. Potluck hands them out at registration; the agent
+# - Engine programs are NOT baked in. Potluck hands them out; the agent
 #   downloads and verifies them into this container.
 # - Run it with --init (reaping init, own PID namespace) and host networking
 #   (--network host). Never use --pid=host.

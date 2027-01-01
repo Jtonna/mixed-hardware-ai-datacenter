@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakefleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 )
@@ -67,14 +66,13 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 
 // options describe one cluster under test.
 type options struct {
-	members []fakefleet.Member
 	// profiles is YAML, indented two spaces, placed under "profiles:". Its
 	// ${FAKELLAMA} (in defaults too) is the path of the fake model server (a
 	// kind: command's program), and a line "# file: <name>" writes a model file that no
 	// profile names.
 	profiles string
 	env      map[string]string // extra environment for the scheduler (and so its children)
-	fleetURL string            // override the fake fleet's URL (e.g. an unreachable one)
+	oldFeed  string            // goes with R1: membership fleet, reading this feed URL
 	exclude  string            // YAML list for exclude_nodes, e.g. `["pod-test*"]`; empty for none
 	defaults string            // extra lines under "defaults:", each indented two spaces and ending in a newline
 	topLevel string            // extra top-level YAML (say a recovery: block), ending in a newline
@@ -82,6 +80,9 @@ type options struct {
 	// ggufModels writes each model as a small valid GGUF (ggufgen, no tensors)
 	// instead of junk bytes.
 	ggufModels bool
+	// fleetName gives the scheduler's node name in fleet.local_node alone, as a
+	// configuration written before the local_node setting does.
+	fleetName bool
 	// keepConfig starts the scheduler on the configuration already in the
 	// data directory: no import-config (a scheduler of another version
 	// started on a file this one wrote).
@@ -91,7 +92,6 @@ type options struct {
 // cluster is a running llm-scheduler with its fakes.
 type cluster struct {
 	t        *testing.T
-	fleet    *fakefleet.Fleet
 	url      string
 	cmd      *exec.Cmd
 	stderr   *syncBuf
@@ -127,27 +127,26 @@ func startCluster(t *testing.T, o options) *cluster {
 			t.Fatal(err)
 		}
 	}
-	fl := fakefleet.New(t)
-	fl.SetMembers(o.members...)
-	fleetURL := fl.URL()
-	if o.fleetURL != "" {
-		fleetURL = o.fleetURL
-	}
 	port := harness.FreePort(t)
 	slash := filepath.ToSlash
 	excludeLine := ""
 	if o.exclude != "" {
 		excludeLine = "exclude_nodes: " + o.exclude + "\n"
 	}
-	// The cluster is written for the legacy fleet path unless a test says
-	// membership agents (the built-in default is agents since build-92).
+	membership, nodeName := "agents", "local_node: host-1"
+	if o.fleetName {
+		nodeName = "fleet: {local_node: host-1}"
+	}
+	if o.oldFeed != "" {
+		membership, nodeName = "fleet", fmt.Sprintf(`fleet: {url: "%s", local_node: host-1, stale_after: 60s}`, o.oldFeed)
+	}
 	defaults := o.defaults
 	if !strings.Contains(defaults, "membership:") {
-		defaults = "  membership: fleet\n" + defaults
+		defaults = "  membership: " + membership + "\n" + defaults
 	}
 	defaults = strings.ReplaceAll(defaults, "${FAKELLAMA}", slash(fake))
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
-fleet: {url: "%s", local_node: host-1, stale_after: 60s}
+%s
 models_dir: "%s"
 defaults:
   ttl: 0s
@@ -163,7 +162,7 @@ defaults:
   - {match: {local: true}, priority: 3, headroom_mib: 256, settle: 100ms}
 %s%sprofiles:
 %s
-`, port, fleetURL, slash(models), defaults, excludeLine, o.topLevel, o.profiles)
+`, port, nodeName, slash(models), defaults, excludeLine, o.topLevel, o.profiles)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
@@ -188,7 +187,7 @@ defaults:
 		}
 	}
 
-	c := &cluster{t: t, fleet: fl, url: fmt.Sprintf("http://127.0.0.1:%d", port), stderr: &syncBuf{},
+	c := &cluster{t: t, url: fmt.Sprintf("http://127.0.0.1:%d", port), stderr: &syncBuf{},
 		startLog: filepath.Join(dir, "starts.jsonl"), done: make(chan struct{}), client: &http.Client{Timeout: 60 * time.Second}}
 	args := []string{"--listen", fmt.Sprintf("127.0.0.1:%d", port), "--data-dir", dataDir, "--models-dir", models}
 	if historyDir != "" {
@@ -385,10 +384,6 @@ func (c *cluster) childPorts() []string {
 	return ports
 }
 
-func smallNode(id, host, ip string) fakefleet.Member {
-	return fakefleet.SmallNode(id, host, ip, 15, 0, 16, 0)
-}
-
 // ---- SSE client that parses exactly as llama.ts does ----
 
 type sseClient struct {
@@ -467,7 +462,5 @@ func (s *sseClient) next(timeout time.Duration) message {
 		}
 	}
 }
-
-type smallMember = fakefleet.Member
 
 var httpClientNoKeepAlive = http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}

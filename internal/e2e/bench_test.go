@@ -187,9 +187,7 @@ collect:
 
 // With the bench_enabled setting off the feature is off and the rest works.
 func TestBenchOffWhenSettingOff(t *testing.T) {
-	o := options{profiles: profilesCommand, topLevel: "bench:\n  enabled: false\n"}
-	o.members = append(o.members, smallNode(psA, "pod-a", "192.0.2.2"))
-	c := startCluster(t, o)
+	c := startCluster(t, options{profiles: profilesCommand, topLevel: "bench:\n  enabled: false\n"})
 	st, b, _ := c.do("GET", "/api/bench/suites", "")
 	if st != 503 {
 		t.Fatalf("%d %s", st, b)

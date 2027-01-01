@@ -148,13 +148,19 @@ func TestConversationWithoutCacheReusesNothing(t *testing.T) {
 
 func TestHoldKeepsTheModelIdleThenSendsOneRequest(t *testing.T) {
 	api := newFake().prof("gemma", fakeProf{})
-	tm := newTestMgr(t, api)
+	// The phase's duration comes from two stamps of the manager's clock. The
+	// machine may set its clock back by a few ms during the hold, so this
+	// clock counts on from the start of the test and is never set back.
 	started := time.Now()
+	tm := newTestMgr(t, api, func(o *ManagerOptions) {
+		o.Now = func() time.Time { return started.Add(time.Since(started)) }
+	})
+	began := time.Now()
 	r := tm.runOne(`{"id":"b","profile":"gemma","phases":[{"type":"load"},{"type":"hold","seconds":1,"request":{"name":"after-idle","prompt":"hi","max_tokens":4}},{"type":"unload"}]}`)
 	if r.State != RunCompleted {
 		t.Fatalf("%s %s", r.State, r.Error)
 	}
-	if time.Since(started) < time.Second {
+	if time.Since(began) < time.Second {
 		t.Fatal("the hold did not wait")
 	}
 	st := r.Steps[0]

@@ -15,38 +15,11 @@ import (
 
 const (
 	psA = "aa:bb:cc:00:00:01"
-	psB = "aa:bb:cc:00:00:02"
 )
 
-// profilesBasic: a small model that fits a small node (with an old alias and a
-// colon in its name, as the hub sees it), two models that each need most of
-// a small node, and one pinned to the local GPU.
-const profilesBasic = `  "tiny:2k":
-    model: tiny.gguf
-    ctx: 2048
-    needs_mib: 1000
-    allow_tiers: [1]
-    aliases: [tiny-old]
-  big-a:
-    model: big-a.gguf
-    ctx: 4096
-    needs_mib: 12000
-    allow_tiers: [1]
-  big-b:
-    model: big-b.gguf
-    ctx: 4096
-    needs_mib: 12000
-    allow_tiers: [1]
-  local-only:
-    model: local.gguf
-    ctx: 4096
-    needs_mib: 1000
-    allow_tiers: [3]
-`
-
-// profilesCommand is the same four as commands on the scheduler's own
-// machine: a small one (with an old alias and a colon in its name), two that
-// do not fit it together, and one more small one.
+// profilesCommand is four commands on the scheduler's own machine: a small
+// one (with an old alias and a colon in its name), two that do not fit it
+// together, and one more small one.
 const profilesCommand = `  "tiny:2k":
     kind: command
     cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 2048"

@@ -50,6 +50,12 @@ func TestUINextSettings(t *testing.T) {
 			"has":     []string{row("max_pool") + ".ro [data-ro]", row("min_share_mib") + " input"},
 			"pageHas": []string{".menu a.ni.sub[data-group=timing] span.changed"}, "pageNone": []string{".menu a.ni.sub[data-group=capacity] span.changed"},
 			"none": []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
+		// settings that name a program: their value, no control, and where it comes from
+		map[string]any{"name": "settings: start configuration only", "route": "#/settings/runtime",
+			"text": map[string]any{row("local_probe_cmd") + " .setp-ctl span.mut": "Can only be set in the start configuration of the scheduler",
+				row("server_bin") + " .setp-ctl span.mut": "Cannot be changed: the scheduler uses its built-in value"},
+			"has":  []string{row("local_probe_cmd") + ".ro [data-ro]", row("server_bin") + ".ro [data-ro]", row("local_node") + " input"},
+			"none": []string{row("local_probe_cmd") + " input", row("server_bin") + " input", row("local_probe_cmd") + " button[data-reset]", row("server_bin") + " button[data-reset]"}},
 		// a long help unfolds, with the risk of loosening it
 		map[string]any{"name": "settings: a long help", "route": "#/settings/safety", "click": []string{row("load_memory_floor_mib") + " button.setp-more"},
 			"expect": []string{"Less", "If you loosen it: "}},

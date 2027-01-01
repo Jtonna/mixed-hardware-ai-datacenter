@@ -90,6 +90,29 @@ func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
 	}
 }
 
+// The file's value of a setting that only the start configuration sets is
+// named and left out; the rest of the file is imported.
+func TestImportConfigLeavesStartOnlySettingsOut(t *testing.T) {
+	models, data := t.TempDir(), t.TempDir()
+	file := writeConfig(t, models, commandA(100)+"local_probe_cmd: other-probe\n")
+	var out, errb bytes.Buffer
+	if code := realMain([]string{"import-config", "--data-dir", data, "--models-dir", models, file}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if strings.Count(out.String(), "value of local_probe_cmd is not used") != 1 || strings.Contains(out.String(), "server_bin") || !strings.Contains(out.String(), "revision 1") {
+		t.Errorf("stdout %q", out.String())
+	}
+	st, err := bench.OpenStore(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var doc string
+	if err := st.DB().QueryRow(`SELECT doc FROM config_revisions`).Scan(&doc); err != nil || strings.Contains(doc, "other-probe") {
+		t.Errorf("stored: %s %v", doc, err)
+	}
+}
+
 // storeOlder puts a profile an older version stored into the newest revision
 // of the database in data, as raw JSON: this version writes none.
 func storeOlder(t *testing.T, data, id, raw string) {

@@ -515,6 +515,49 @@ func TestGenericOOMFromRunner(t *testing.T) {
 	}
 }
 
+// A launch that ends before it is ready, with nothing in its output that the
+// agent knows: a kill for memory is named as one, whoever made it, and a
+// program that exits with an error is start_failed.
+func TestGenericEndsBeforeReady(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		exit runner.Exit
+		klog bool // the kernel log names the process
+		low  bool // free memory falls below the watchdog's floor
+		want string
+	}{
+		{name: "the kernel log names the process", exit: runner.Exit{Known: true, Code: 137, Signal: "KILL"}, klog: true, want: agentproto.ExitOOMKill},
+		{name: "the runner knows", exit: runner.Exit{Known: true, Code: 137, Signal: "KILL", OOM: true}, want: agentproto.ExitOOMKill},
+		{name: "a child was killed, the program exits", exit: runner.Exit{Known: true, Code: 1, OOM: true}, want: agentproto.ExitOOMKill},
+		{name: "the watchdog's kill", low: true, want: agentproto.ExitWatchdog},
+		{name: "a failed start", exit: runner.Exit{Known: true, Code: 1}, want: agentproto.ExitStartFailed},
+		{name: "killed, not for memory", exit: runner.Exit{Known: true, Code: 137, Signal: "KILL"}, want: agentproto.ExitStartFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newGeneric(t, true)
+			g.writeModel("m.gguf")
+			g.run()
+			if _, ref := g.m.Start(context.Background(), engineReq("ln-b1")); ref != nil {
+				t.Fatal(ref)
+			}
+			g.appendLog("ln-b1", "reading weights\n")
+			p := g.runner.proc("potluck-launch-ln-b1")
+			if c.low {
+				g.mem.set(999) // the floor is 1000; the watchdog's SIGKILL ends the process
+			} else {
+				if c.klog {
+					g.klog.oom[p.pid] = true
+				}
+				p.finish(c.exit)
+			}
+			st := g.waitState(agentproto.StateExited)
+			if st.Exit.Reason != c.want {
+				t.Fatalf("got %s %q, want %s", st.Exit.Reason, st.Exit.Message, c.want)
+			}
+		})
+	}
+}
+
 // The worker and host launches build exactly the command lines they built
 // before generic launches existed, with or without the generic deps.
 func TestWorkerAndHostCommandsUnchanged(t *testing.T) {

@@ -3,6 +3,7 @@ package launch
 import (
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
@@ -20,10 +21,10 @@ func TestFileLoadTimeoutAbortLine(t *testing.T) {
 			var partial []byte
 			s.feed(&partial, []byte("load_tensors: loading\n"+line+"\n"))
 			never := func() bool { t.Fatal("oom asked although a token decides"); return false }
-			if got, _ := decideExit(agentproto.RoleHost, "", "", s, false, true, sig, never); got != agentproto.ExitFileLoadTimeout {
+			if got, _ := decideExit(agentproto.RoleHost, "", "", s, false, true, runner.Exit{Known: true, Signal: sig}, never); got != agentproto.ExitFileLoadTimeout {
 				t.Errorf("%s, %q: %s", sig, line, got)
 			}
-			if got, _ := decideExit(agentproto.RoleWorker, "", "", s, false, true, sig, func() bool { return false }); got == agentproto.ExitFileLoadTimeout {
+			if got, _ := decideExit(agentproto.RoleWorker, "", "", s, false, true, runner.Exit{Known: true, Signal: sig}, func() bool { return false }); got == agentproto.ExitFileLoadTimeout {
 				t.Errorf("a worker took the host token: %q", line)
 			}
 		}

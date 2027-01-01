@@ -159,6 +159,32 @@ func TestMeasure_ReducerFailureKeepsTheLastResult(t *testing.T) {
 	h.release(g)
 }
 
+// A load whose program ends before it is ready fails the same way whatever
+// the agent's reason: one 502, the wait before the next try, no retry. Only
+// a memory kill is kept in the role's record.
+func TestMeasure_KillBeforeReady(t *testing.T) {
+	for reason, kills := range map[string]int{agentproto.ExitOOMKill: 1, agentproto.ExitStartFailed: 0} {
+		h := measureHarness(t)
+		w := h.request("s")
+		h.exitChild(h.inst("s").iid, instance.ExitStatus{Code: 137, Signal: "KILL", Reason: reason})
+		h.step(evViewChanged{})
+		h.noInst("s")
+		if e := h.failed(w, 502, ReasonLoadFailed); !strings.Contains(e.Error(), reason) {
+			t.Errorf("%s: %v", reason, e)
+		}
+		if b, on := h.c.backoffActive("s"); !on || !b.until.Equal(h.c.now.Add(backoffBase)) {
+			t.Errorf("%s: backoff %+v", reason, b)
+		}
+		n := 0
+		for _, e := range h.c.meas.rows {
+			n += len(e.row.Kills)
+		}
+		if n != kills {
+			t.Errorf("%s: %d kills recorded, want %d", reason, n, kills)
+		}
+	}
+}
+
 // A memory kill of the role is recorded with the need at the time; the
 // next plan asks for a tenth more (the script's policy, not the core's).
 func TestMeasure_KillRecordedAndReadBack(t *testing.T) {

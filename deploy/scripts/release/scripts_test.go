@@ -183,6 +183,8 @@ func tree(t *testing.T, root string) string {
 	return strings.Join(lines, "\n")
 }
 
+func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
 func write(t *testing.T, p, body string, mode os.FileMode) {
 	t.Helper()
 	os.MkdirAll(filepath.Dir(p), 0o755)
@@ -409,7 +411,7 @@ func TestScriptsParse(t *testing.T) {
 	if b == "" {
 		t.Skip("no bash")
 	}
-	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh", "readiness.sh", "ui-served.sh", "llama-engine-package.sh", "scheduler-platform-check.sh", "twin-script-tests.sh"} {
+	for _, s := range []string{"switch.sh", "docker-agent-update.sh", "build.sh", "readiness.sh", "ui-served.sh", "scheduler-platform-check.sh", "twin-script-tests.sh"} {
 		abs, _ := filepath.Abs(s)
 		if out, err := exec.Command(b, "-n", shPath(abs)).CombinedOutput(); err != nil {
 			t.Errorf("bash -n %s: %v %s", s, err, out)

@@ -5,7 +5,8 @@
 #
 # BASE_IMAGE is required (no default): an image that already contains
 # llama-server and llama-server-rpc with their CUDA libraries, for example
-# the one deploy/rpc-build.Dockerfile builds. Nothing is reinstalled here:
+# the one examples/engines/llama/build/rpc-build.Dockerfile builds. Nothing is
+# reinstalled here:
 # stage 1 builds the static Go binary, the final stage adds it to the base
 # and replaces the entrypoint.
 
@@ -38,7 +39,7 @@ USER root
 COPY --from=build /out/llm-scheduler /usr/local/bin/llm-scheduler
 
 # The HEALTHCHECK below needs curl or wget. The base is Debian/Ubuntu based
-# (the rpc-build step installs packages with apt), but whether either tool is
+# (the base image recipe installs packages with apt), but whether either tool is
 # present depends on the base. Fail the build here, with a
 # clear message, rather than ship a container that is always "unhealthy".
 RUN command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 \

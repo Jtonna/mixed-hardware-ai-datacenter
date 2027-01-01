@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// The response shapes of the pinned llama-server (deploy/rpc-build.Dockerfile,
+// The response shapes of the pinned llama-server (examples/engines/llama/build/rpc-build.Dockerfile,
 // LLAMA_COMMIT a01665d30de2), as its source builds them. They are not live
 // captures: the objects are server_task_result_cmpl_final::to_json_oaicompat_chat
 // and ..._chat_stream, usage_json_oaicompat, server_slot_stats::to_json and

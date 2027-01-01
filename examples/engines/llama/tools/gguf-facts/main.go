@@ -6,10 +6,9 @@
 //
 //	gguf-facts --model {file:<rel>} [--kv-quant q8_0] [--ctx-per-slot 8192]
 //
-// The figures come from the same code the Go path uses (gguf
-// DequantCellBytes and LazyInputMiB, checkpointOf; the scheduler's
-// ConfigNeeds only keeps them per file version), so a script that charges
-// with them charges what the Go path would. It runs in the probe sandbox:
+// The figures are this tool's own (DequantCellBytes and LazyInputMiB,
+// checkpointOf) over the readers of internal/gguf, and are what the Go path
+// charged, so a script that charges with them charges the same. It runs in the probe sandbox:
 // header reads take a few MiB.
 //
 // Its input is bounded before the figures are read: maxHeaderBytes over the
@@ -156,7 +155,7 @@ func read(abs, kvQuant string, ctxPerSlot int, budget int64) (Facts, error) {
 	if err != nil {
 		return Facts{}, err
 	}
-	if f.DequantCellBytes, err = gguf.DequantCellBytes(m); err != nil {
+	if f.DequantCellBytes, err = DequantCellBytes(m); err != nil {
 		return Facts{}, err
 	}
 	if kvQuant == "" {
@@ -164,7 +163,7 @@ func read(abs, kvQuant string, ctxPerSlot int, budget int64) (Facts, error) {
 	}
 	ck := checkpointOf(m, kvQuant, ctxPerSlot)
 	f.Checkpoint = Checkpoint{Family: string(ck.Family), CellBytes: ck.CellBytes, Estimate: ck.Estimate, Unknown: ck.Unknown}
-	if f.LazyInputMiB, err = gguf.LazyInputMiB(path); err != nil {
+	if f.LazyInputMiB, err = LazyInputMiB(path); err != nil {
 		return Facts{}, err
 	}
 	return f, nil

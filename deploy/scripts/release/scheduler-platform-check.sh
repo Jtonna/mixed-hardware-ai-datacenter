@@ -62,7 +62,7 @@
 #   --platform KEY      the scheduler's platform key (default scheduler-linux-x86_64,
 #                       LLM_SCHEDULER_LOCAL_PLATFORM's default)
 #   --server-bin PATH   the server binary inside the image (default /usr/local/bin/llama-server-rpc,
-#                       where deploy/rpc-build.Dockerfile installs it)
+#                       where examples/engines/llama/build/rpc-build.Dockerfile installs it)
 set -uo pipefail
 
 PLATFORM=scheduler-linux-x86_64; SERVER_BIN=/usr/local/bin/llama-server-rpc

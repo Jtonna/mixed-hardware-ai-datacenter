@@ -117,26 +117,6 @@ func readTensors(r io.Reader, size int64) ([]Tensor, error) {
 	return out, nil
 }
 
-// LazyReadMinBytes is the size above which the llama fork reads a tensor
-// that a model marks for it on demand from the mapped file instead of
-// loading it (llama-model-loader.cpp lazy_read::add, --lazy-mode auto).
-const LazyReadMinBytes = 4 << 30
-
-// LazyInputBytes is the part of the input layer the llama fork reads on
-// demand (its default --lazy-mode auto, with the file mapped): the
-// per-layer token table (per_layer_token_embd.weight, the one tensor the
-// fork's models mark for it) when it is over LazyReadMinBytes. Such a tensor
-// is mapped, not held; only the rows read stay resident.
-func LazyInputBytes(ts []Tensor) int64 {
-	var n int64
-	for _, t := range ts {
-		if t.Name == "per_layer_token_embd.weight" && t.Bytes > LazyReadMinBytes {
-			n += t.Bytes
-		}
-	}
-	return n
-}
-
 var shardName = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})\.gguf$`)
 
 // ShardPaths is every file of the model at path: path itself, or, for a

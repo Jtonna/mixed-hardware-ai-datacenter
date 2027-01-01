@@ -89,12 +89,6 @@ export function runsOnCell(m, st) {
     f.ranOn ? [' · ', h('span.sub', `measured on ${f.ranOn}`)] : no ? [' · ', h('span.sub', no)] : null);
 }
 
-// runsLine(m, st) -> "Runs on 1 zone · 7.2 GiB" for a header.
-export function runsLine(m, st) {
-  const f = fitOf(m, st);
-  return f.need ? `${f.text} · ${gib(f.need)}` : f.text;
-}
-
 // cannotRun(m) -> a short plain sentence when no configuration of the model
 // could start now and the reason is not just "busy", else ''.
 export function cannotRun(m) {

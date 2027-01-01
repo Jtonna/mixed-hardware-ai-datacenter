@@ -30,7 +30,7 @@ import { href, onRoute, parse, navigate } from './router.js';
 import { healthPopup, heart, heartLabel, readHealth } from './health.js';
 import { dur, durShort, plural, num } from './format.js';
 import { LOGS_PAGE, logsOn, logsURL } from './logs.js';
-import { agentsMode, agentOf } from './nodeactions.js';
+import { agentsMode } from './nodeactions.js';
 import { onPanelHold, panelHoldsMenu } from './panel.js';
 
 const I = {
@@ -164,39 +164,6 @@ export function connection() {
   if (view.stale) return { title: 'The fleet feed is stale' + (age != null ? ` (${dur(Math.round(age))} old).` : '.'), note: 'Remote zones are not used for new loads until it recovers; models that are already loaded keep serving.' };
   if (!view.connected) return { title: 'The fleet feed is disconnected.', note: 'The zone figures may be old. The scheduler keeps trying to reconnect.' };
   return null;
-}
-
-// fleetFacts() -> {dot, title, note} of the fleet status card, in the one
-// sentence of the zone counts (as the health popup and the Zones page's
-// ALL pill say it): "221 of 232 reachable", then "11 down · 10 off". A
-// zone's state is the server's zone_state (GET /api/nodes `counts` reads
-// the same); without it (a fleet feed) the same reading made here: lost or
-// set aside is down, excluded is off, and off zones are reachable. While
-// the connection is not live it says so instead.
-export function fleetFacts() {
-  const st = state.status;
-  const nodes = (st && st.view && st.view.nodes) || null;
-  if (state.conn !== 'live' || !nodes) {
-    const c = connectionFacts();
-    return { dot: c.dot, title: c.title, note: c.note };
-  }
-  const stateOf = n => {
-    const a = agentOf(st, n);
-    if (a && a.zone_state) return a.zone_state;
-    if (n.excluded || (a && a.excluded)) return 'off';
-    if (!n.online) return 'lost';
-    if ((st.quarantines || []).some(q => q.node === n.id)) return 'set_aside';
-    return 'up';
-  };
-  const states = nodes.map(stateOf).filter(s => s !== 'removed');
-  const down = states.filter(s => s === 'lost' || s === 'set_aside').length;
-  const off = states.filter(s => s === 'off').length;
-  const updated = state.statusAt ? 'Updated ' + durShort(Math.max(0, (Date.now() - state.statusAt) / 1000)) + ' ago' : 'Waiting for the first status';
-  return {
-    dot: down ? 'warn' : '',
-    title: states.length ? `${num(states.length - down)} of ${num(states.length)} reachable` : 'No zones yet',
-    note: (down ? `${num(down)} down · ` : '') + (off ? `${num(off)} off · ` : '') + updated,
-  };
 }
 
 const slots = {};

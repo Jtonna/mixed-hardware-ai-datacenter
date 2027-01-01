@@ -127,7 +127,7 @@
    "section": "runtime",
    "type": "string",
    "default": "llama-server-rpc",
-   "description": "The host program whose build is compared with the release at start (the same-build rule). Read-only: the scheduler uses its built-in value.",
+   "description": "The host program whose build is compared with the release at start (the same-build rule). Read-only: it can only be set in the start configuration of the scheduler, and this version has no option for it: the built-in value is used.",
    "restart_required": true
   },
   {
@@ -136,7 +136,7 @@
    "section": "runtime",
    "type": "string",
    "default": "nvidia-smi --query-gpu=memory.total,memory.used --format=csv,noheader,nounits",
-   "description": "Command that reports the local GPU's total and used memory. Read-only here: it can only be set in the start configuration of the scheduler.",
+   "description": "Command that reports the local GPU's total and used memory. Read-only: it can only be set in the start configuration of the scheduler (LLM_SCHEDULER_LOCAL_PROBE_CMD or --local-probe-cmd).",
    "restart_required": true
   },
   {

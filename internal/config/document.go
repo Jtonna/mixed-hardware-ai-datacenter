@@ -24,7 +24,7 @@ type Bootstrap struct {
 	HistoryDir  string
 	ChildLogDir string
 	ProgramsDir string
-	// LocalProbeCmd is local_probe_cmd (startonly.go); nil: the built-in one.
+	// LocalProbeCmd is local_probe_cmd (startonly.go); nil: the built-in one; empty: no probe.
 	LocalProbeCmd *string
 }
 

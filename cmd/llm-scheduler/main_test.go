@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"log/slog"
@@ -87,6 +88,43 @@ func TestImportConfigWritesRevisionOneAndRefusesSecond(t *testing.T) {
 	file2 := writeConfig(t, models, commandA(200))
 	if code := realMain([]string{"import-config", "--replace", "--data-dir", data, "--models-dir", models, file2}, &out, &errb); code != 0 || !strings.Contains(out.String(), "revision 2") {
 		t.Fatalf("replace: exit %d %q %q", code, out.String(), errb.String())
+	}
+}
+
+// The start configuration of local_probe_cmd: unset is the built-in command,
+// set but empty is no probe (unlike the other variables), a flag wins.
+func TestLocalProbeCmdOfTheStartConfiguration(t *testing.T) {
+	read := func(args ...string) string {
+		t.Helper()
+		fs := flag.NewFlagSet("x", flag.ContinueOnError)
+		bf := bindBootstrap(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.Build(config.NewDocument(), bf.value(), config.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.LocalProbeCmd
+	}
+	t.Setenv(envLocalProbeCmd, "") // restored after the test
+	os.Unsetenv(envLocalProbeCmd)
+	if got := read(); got != config.DefaultLocalProbeCmd {
+		t.Errorf("unset: %q", got)
+	}
+	if got := read("--local-probe-cmd", "a b"); got != "a b" {
+		t.Errorf("the flag: %q", got)
+	}
+	t.Setenv(envLocalProbeCmd, "")
+	if got := read(); got != "" {
+		t.Errorf("set but empty: %q", got)
+	}
+	t.Setenv(envLocalProbeCmd, " c d ")
+	if got := read(); got != "c d" {
+		t.Errorf("set: %q", got)
+	}
+	if got := read("--local-probe-cmd="); got != "" {
+		t.Errorf("an empty flag over the variable: %q", got)
 	}
 }
 

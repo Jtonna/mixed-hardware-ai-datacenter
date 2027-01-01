@@ -21,8 +21,8 @@ type startOnlySetting struct {
 }
 
 var startOnly = []startOnlySetting{
-	{"local_probe_cmd", Bootstrap.localProbeCmd, "can only be set in the start configuration of the scheduler"},
-	{"server_bin", Bootstrap.serverBin, "cannot be changed: the scheduler uses its built-in value"},
+	{"local_probe_cmd", Bootstrap.localProbeCmd, "can only be set in the start configuration of the scheduler (LLM_SCHEDULER_LOCAL_PROBE_CMD or --local-probe-cmd)"},
+	{"server_bin", Bootstrap.serverBin, "can only be set in the start configuration of the scheduler, and this version has no option for it: the built-in value is used"},
 }
 
 // localProbeCmd is the start configuration's probe command; the built-in one

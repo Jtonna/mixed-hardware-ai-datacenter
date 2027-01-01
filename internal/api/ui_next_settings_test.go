@@ -52,8 +52,8 @@ func TestUINextSettings(t *testing.T) {
 			"none": []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
 		// settings that name a program: their value, no control, and where it comes from
 		map[string]any{"name": "settings: start configuration only", "route": "#/settings/runtime",
-			"text": map[string]any{row("local_probe_cmd") + " .setp-ctl span.mut": "Can only be set in the start configuration of the scheduler",
-				row("server_bin") + " .setp-ctl span.mut": "Cannot be changed: the scheduler uses its built-in value"},
+			"text": map[string]any{row("local_probe_cmd") + " .setp-ctl span.mut": "Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD",
+				row("server_bin") + " .setp-ctl span.mut": "Can only be set in the start configuration. This version has no option for it: the built-in value is used"},
 			"has":  []string{row("local_probe_cmd") + ".ro [data-ro]", row("server_bin") + ".ro [data-ro]", row("local_node") + " input"},
 			"none": []string{row("local_probe_cmd") + " input", row("server_bin") + " input", row("local_probe_cmd") + " button[data-reset]", row("server_bin") + " button[data-reset]"}},
 		// a long help unfolds, with the risk of loosening it

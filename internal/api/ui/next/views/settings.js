@@ -70,7 +70,7 @@ const UNUSED_WITH_AGENTS = {
 // Settings nothing in this version reads: shown, not edited (the stored value and the API stay as they are).
 const UNREAD = new Set(['max_pool']);
 // Settings that name a program: shown, not edited. The server refuses another value.
-const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration of the scheduler', server_bin: 'Cannot be changed: the scheduler uses its built-in value' };
+const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD', server_bin: 'Can only be set in the start configuration. This version has no option for it: the built-in value is used' };
 // readOnlyText(f) -> why a setting is shown and not edited; '' when it can be edited.
 const readOnlyText = f => (f.scope !== 'settings' ? '' : UNREAD.has(f.key) ? 'Not used by this version' : START_ONLY[f.key] || '');
 

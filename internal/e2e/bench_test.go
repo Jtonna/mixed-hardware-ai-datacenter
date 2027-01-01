@@ -15,17 +15,6 @@ import (
 	"github.com/coder/websocket"
 )
 
-const benchProfiles = profilesBasic + `  too-big:
-    model: too-big.gguf
-    ctx: 4096
-    needs_mib: 99000
-    allow_tiers: [1]
-`
-
-// benchFit is the projection (fakellama's sidecar) that makes too-big too
-// big: llama profiles are sized by llama.cpp's projection, not needs_mib.
-var benchFit = map[string]string{"too-big.gguf": "context=99000"}
-
 // modelServer is a script that runs the fake model server on node-1, a node
 // of its own: benchmarks never load on the scheduler's machine.
 func modelServer(ctx, mib int) string {

@@ -62,6 +62,15 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 	return d, unknown, nil
 }
 
+// RetiredSettingError is the refusal of a client's write of a retired
+// setting; nil for any other key.
+func RetiredSettingError(scope, key string) error {
+	if why := RetiredSettings[key]; why != "" && scope == ScopeSettings {
+		return fmt.Errorf("the setting %q is retired: %s", key, why)
+	}
+	return nil
+}
+
 // RetiredSettingsIn names the retired settings a stored document still has,
 // sorted: the scheduler says once at start that they are ignored.
 func RetiredSettingsIn(b []byte) []string {
@@ -85,7 +94,8 @@ func RetiredSettingsIn(b []byte) []string {
 // A stored document that has one still opens: the key is dropped without
 // counting as an unknown field (so writes need no force), and the next
 // revision is stored without it. What a client sends stays strict: a PATCH
-// with a retired key is refused as any key the schema does not know.
+// with a retired key is refused, and told that it is retired
+// (RetiredSettingError).
 var RetiredSettings = map[string]string{
 	"ui_model_actions":             "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
 	"server_bin":                   "it named a program whose build was compared with the served release at start; the check is gone",

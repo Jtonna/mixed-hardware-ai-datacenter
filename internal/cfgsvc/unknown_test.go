@@ -169,3 +169,19 @@ func TestForcedNoChangeWriteDropsUnknownFields(t *testing.T) {
 		t.Fatalf("second forced no-change write: %+v %v", res, err)
 	}
 }
+
+// A write of a retired setting is refused, a reset of it too, and the text
+// says that it is retired; any other unknown key keeps its own text.
+func TestWritingARetiredSettingSaysItIsRetired(t *testing.T) {
+	s := newEnv(t).svc
+	for _, v := range []any{"x", nil} {
+		_, err := s.PatchSettings(context.Background(), WriteOpts{}, map[string]any{"server_bin": v})
+		if err == nil || !strings.Contains(err.Error(), `the setting "server_bin" is retired: it named a program`) {
+			t.Errorf("%v: %v", v, err)
+		}
+		_, err = s.PatchSettings(context.Background(), WriteOpts{}, map[string]any{"no_such_key": v})
+		if err == nil || !strings.Contains(err.Error(), "unknown settings") {
+			t.Errorf("unknown key, %v: %v", v, err)
+		}
+	}
+}

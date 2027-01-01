@@ -14,8 +14,8 @@ import (
 
 // ui_model_actions existed in v47 and v48 (default true) and is removed:
 // the page's Load, Unload and Force unload are part of the page. It is not
-// in the schema or the settings; a PATCH that sends it is answered as any
-// key the schema does not know.
+// in the schema or the settings; a PATCH that sends it is refused as any
+// key the schema does not know, with a text that says it is retired.
 func TestUIModelActions_Removed(t *testing.T) {
 	e, _, _ := cfgEnvWith(t, func(o *Options) { o.keyExpiryEvery = -1 })
 	plain := map[string]string{"Content-Type": "application/json"}
@@ -34,7 +34,7 @@ func TestUIModelActions_Removed(t *testing.T) {
 	erU, _ := mU["error"].(map[string]any)
 	erX, _ := mX["error"].(map[string]any)
 	if stU != stX || stU < 400 || erU["type"] != erX["type"] ||
-		strings.ReplaceAll(toS(erU["message"]), "ui_model_actions", "K") != strings.ReplaceAll(toS(erX["message"]), "no_such_setting_here", "K") {
+		!strings.Contains(toS(erU["message"]), `"ui_model_actions" is retired`) || strings.Contains(toS(erX["message"]), "retired") {
 		t.Fatalf("PATCH with it: %d %v; with an unknown key: %d %v", stU, mU, stX, mX)
 	}
 	t.Logf("PATCH {\"ui_model_actions\":false} -> %d %v", stU, mU)

@@ -256,7 +256,9 @@ func (s *Service) patchScope(ctx context.Context, o WriteOpts, scope string, pat
 		sort.Strings(keys)
 		for _, k := range keys {
 			if patch[k] == nil {
-				if _, ok := config.SettingFieldByKey(scope, k); !ok {
+				if err := config.RetiredSettingError(scope, k); err != nil {
+					msgs = append(msgs, err.Error())
+				} else if _, ok := config.SettingFieldByKey(scope, k); !ok {
 					msgs = append(msgs, fmt.Sprintf("unknown %s key %q", scope, k))
 				}
 				delete(m, k)

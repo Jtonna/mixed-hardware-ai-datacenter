@@ -215,6 +215,9 @@ func SettingValue(c *Config, scope, key string) any {
 func CoerceSetting(scope, key string, v any) (any, error) {
 	f, ok := findField(scope, key)
 	if !ok {
+		if err := RetiredSettingError(scope, key); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("unknown %s setting %q", scope, key)
 	}
 	switch f.Type {

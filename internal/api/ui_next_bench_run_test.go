@@ -94,7 +94,7 @@ func TestUINextBenchRunAndCancel(t *testing.T) {
 				"div.bp-row[data-bench=cold-load] .bp-notyet[data-notyet=recipe]", "a.bp-row[data-group=s1-ref] [data-not-startable]"},
 			"none":   []string{"a.bp-row[data-group=s1-ref] button[data-act=run]", "[data-notyet=run]"},
 			"expect": []string{"Not startable here: listed in bench_not_startable (Settings)", "2 more queued"},
-			"titles": []string{"Not available yet: a recipe asks for its inputs"}},
+			"titles": []string{"Not available yet: it is a recipe, and this version refuses to run recipes"}},
 		// state 1: a single benchmark, the fleet idle
 		map[string]any{"name": "run: a benchmark's dialog (state 1)", "route": "#/benchmarks/all", "status": st,
 			"click":        runOf("div.bp-row[data-bench=qwen4b-1con] button[data-act=run]"),

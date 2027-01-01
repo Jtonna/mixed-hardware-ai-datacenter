@@ -86,7 +86,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Profiles, heading | "55 production · 65 test" (stored profiles of a kind this version does not run counted as test) | "55 production · 8 test · 57 stored, not run" |
   | Profiles, button | "Show test profiles too 65" | "Show test and stored profiles too 8 test · 57 stored"; as before when no profile is only stored |
   | Menu, Profiles | "Models, context size and memory need" | "How each model is started, and whether it would start now" |
-  | New benchmark, "Context fill" | greyed, the reason on hover only | "Not available: it is a recipe, and this version refuses to run recipes." on the card |
+  | New benchmark, "Context fill" | greyed, the reason on hover only | "Not available: it is a recipe, and this version refuses to run recipes." on the card; the same reason on hover of a recipe's greyed Run and Run again |
   | Settings, "Max pool" | a number to edit | its value, "Not used by this version"; the stored setting and the API are as before |
   | Reasons and "worked out" lines, memory below 1 GiB | "0.1 GiB" | "151 MiB", as on the other pages |
   | Model page, the chart's description | "1 zone give 13.8 GiB" | "1 zone gives 13.8 GiB" |

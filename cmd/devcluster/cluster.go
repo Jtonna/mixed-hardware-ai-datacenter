@@ -17,18 +17,18 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/docs"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/api"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/audit"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgstore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/mcpserver"
+	agentpool "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/pool"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/scheduler"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakefleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
@@ -36,19 +36,20 @@ import (
 // cmd/llm-scheduler's serve does: the configuration service on the database
 // (seeded through the real import path), the audit log, the scheduler, the
 // history store, the benchmark store and manager, the API and MCP at /mcp. Only
-// the fleet (fakefleet, in process) and the llama processes (fakellama) are fakes.
+// the nodes' agents (fakeagent, in process) and the llama processes (fakellama)
+// are fakes.
 type cluster struct {
 	log   *slog.Logger
 	tmp   string
 	fake  string // fakellama binary
 	tb    *tbShim
-	fleet *fakefleet.Fleet
+	nodes *fakeNodes
 	data  string // data dir (scheduler.db)
 
 	db       *bench.Store // the database: benchmarks, runs, configuration, audit
 	cs       *cfgstore.Store
 	svc      *cfgsvc.Service
-	fc       *fleet.Client
+	pool     *agentpool.Pool
 	hist     *history.Store
 	sched    *scheduler.Scheduler
 	benchMgr *bench.Manager
@@ -62,7 +63,7 @@ type cluster struct {
 	bgCtx     context.Context
 	bgCancel  context.CancelFunc
 	schedDone chan struct{}
-	fleetDone chan struct{}
+	poolDone  chan struct{}
 }
 
 const devVersion = "0.1.0-devcluster"
@@ -107,16 +108,6 @@ func buildFakeLlama(root, dir string) (string, error) {
 	return out, nil
 }
 
-func fleetMembers() []fakefleet.Member {
-	var ms []fakefleet.Member
-	for _, n := range []nodeDef{consoleA, consoleB, consoleC} {
-		// 16 GB of RAM with 2.6 used: 13.4 GiB available, the shared-memory free figure.
-		ms = append(ms, fakefleet.SmallNode(n.ID, n.Host, n.IP, 13.4, 0, 16, 2.6))
-	}
-	ms = append(ms, fakefleet.Relay(laptop.ID, laptop.Host, laptop.IP, 8, 0.4))
-	return ms
-}
-
 // clusterOpts says how to start the real server.
 type clusterOpts struct {
 	// bare starts on an empty database (nothing imported: configured false)
@@ -143,7 +134,7 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 		return nil, err
 	}
 	os.WriteFile(filepath.Join(tmp, "devcluster.pid"), []byte(fmt.Sprint(os.Getpid())), 0o644)
-	c := &cluster{log: log, tmp: tmp, tb: &tbShim{log: log}, data: filepath.Join(tmp, "data")}
+	c := &cluster{log: log, tmp: tmp, tb: &tbShim{}, data: filepath.Join(tmp, "data")}
 	ok := false
 	defer func() {
 		if !ok {
@@ -169,9 +160,6 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 		}
 	}
 
-	c.fleet = fakefleet.New(c.tb)
-	c.fleet.SetMembers(fleetMembers()...)
-
 	c.ln, err = net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -194,7 +182,7 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 	}
 	// The seed configuration through the real import path (llm-scheduler import-config).
 	if !o.bare {
-		if err := importConfig(c, boot, clusterYAML(c.fleet.URL())); err != nil {
+		if err := importConfig(c, boot, clusterYAML()); err != nil {
 			return nil, err
 		}
 	}
@@ -204,7 +192,7 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 		ProfileRefs: func(id string) []string { return benchmarksUsing(c.db, id) },
 		Apply: func(cf *config.Config) {
 			if started.Load() {
-				c.fc.SetConfig(cf)
+				c.pool.Refresh()
 				c.sched.ApplyConfig(cf)
 			}
 		},
@@ -225,20 +213,21 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 
 	bg, cancel := context.WithCancel(context.Background())
 	c.bgCtx, c.bgCancel = bg, cancel
-	fcfg := cfg
-	if o.bare { // the built-in defaults name no fleet; the fake one stands in so the nodes show
-		cp := *cfg
-		cp.Fleet.URL, cp.Fleet.LocalNode = c.fleet.URL(), hostNode.Host
-		// the built-in default membership is agents (build-92); this harness's
-		// nodes come from its fake fleet, so it starts in the legacy fleet
-		// membership (read at start only)
-		cp.Defaults.Membership = config.MembershipFleet
-		fcfg = &cp
+	rel, err := fakeRelease(c.tb, tmp)
+	if err != nil {
+		return nil, fmt.Errorf("the program release: %w", err)
 	}
-	c.fc = fleet.New(fcfg, fleet.Options{Logger: log})
-	c.fleetDone = make(chan struct{})
-	go func() { c.fc.Run(bg); close(c.fleetDone) }()
-	go c.pushLoop(bg)
+	if c.nodes, err = newFakeNodes(cfg.Defaults.WatchdogFloorMiB); err != nil {
+		return nil, err
+	}
+	// The pool gets no history: the fake nodes joining are not among the
+	// events the pages show, which are the seeded ones.
+	if c.pool, err = agentpool.New(agentpool.Options{Config: c.svc.Config, Programs: agentpool.Programs{Release: rel}, PotluckRelease: agentproto.Release,
+		Store: c.cs, Logger: log, Dial: c.nodes.dial}); err != nil {
+		return nil, err
+	}
+	c.poolDone = make(chan struct{})
+	go func() { c.pool.Run(bg); close(c.poolDone) }()
 
 	ports, err := instance.NewPortAllocator(6800, 6999)
 	if err != nil {
@@ -258,15 +247,22 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 			"history": map[string]any{"max_file_mib": cfg.HistoryMaxFileMiB, "keep_files": cfg.HistoryKeepFiles, "memory_events": cfg.HistoryMemoryEvents}},
 		Summary: fmt.Sprintf("llm-scheduler %s started with %d profiles.", devVersion, len(cfg.Profiles))})
 
-	so := scheduler.Options{View: c.fc, Launcher: launcher, Logger: log}
+	so := scheduler.Options{View: c.pool, Workers: c.pool, Launcher: launcher, Logger: log}
 	if c.hist.On() {
 		so.History = c.hist
 	}
-	if c.sched, err = scheduler.New(fcfg, so); err != nil {
+	scfg := cfg
+	if o.bare { // the built-in defaults name no local node; the pages show this one
+		cp := *cfg
+		cp.LocalNode = hostNode.Host
+		scfg = &cp
+	}
+	if c.sched, err = scheduler.New(scfg, so); err != nil {
 		return nil, err
 	}
 	c.schedDone = make(chan struct{})
 	go func() { c.sched.Run(bg); close(c.schedDone) }()
+	c.pool.SetForceUnload(c.sched.ForceUnloadNode)
 
 	// The benchmark manager, as openBench builds it; the runner talks to this
 	// real server's own address.
@@ -282,7 +278,7 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 	}
 
 	ao := api.Options{Logger: log, History: c.hist, Version: devVersion, WSMaxClients: cfg.WSMaxClients, Bench: c.benchMgr, BenchStore: c.db,
-		Config: c.svc, Audit: c.cs,
+		Config: c.svc, Audit: c.cs, Pool: c.pool,
 		System: api.SystemInfo{Listen: cfg.Listen, Safety: safetySummary(cfg), HistoryDir: cfg.HistoryDir, DataDir: cfg.DataDir,
 			ChildLogDir: cfg.ChildLogDir, ModelsDir: cfg.ModelsDir,
 			Bench: map[string]any{"enabled": true, "regress_load_pct": cfg.Bench.RegressLoadPct, "regress_decode_pct": cfg.Bench.RegressDecodePct,
@@ -311,6 +307,11 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 	})
 	c.srv = &http.Server{Handler: c.root, ReadHeaderTimeout: 10 * time.Second}
 	go c.srv.Serve(c.ln)
+	if !o.bare { // a first start has no nodes yet
+		if err := c.nodes.start(c.root); err != nil {
+			return nil, err
+		}
+	}
 	ok = true
 	return c, nil
 }
@@ -385,23 +386,8 @@ func safetySummary(cfg *config.Config) map[string]any {
 	}
 }
 
-// pushLoop keeps the fake fleet's stream alive: the fake never pushes on its
-// own, and a quiet stream would make the view stale after stale_after.
-func (c *cluster) pushLoop(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			c.fleet.Push()
-			c.fleet.Ping()
-		}
-	}
-}
-
-// ready reports whether the real server answers and the fleet view is live.
+// ready reports whether the real server answers and every fake node has
+// joined and may be placed on. A bare start has no nodes, so it never does.
 func (c *cluster) ready(ctx context.Context) bool {
 	if c == nil || c.sched == nil {
 		return false
@@ -410,7 +396,13 @@ func (c *cluster) ready(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	return st.View.Connected && !st.View.Stale && len(st.View.Nodes) >= 4
+	joined := 0
+	for _, n := range st.View.Nodes {
+		if !n.Local && n.Online && n.Unplaced == "" {
+			joined++
+		}
+	}
+	return st.View.Connected && !st.View.Stale && joined == len(agentHosts)
 }
 
 // close stops the real server and its children and removes the temp dir.
@@ -436,14 +428,17 @@ func (c *cluster) close() {
 	} else if c.ln != nil {
 		c.ln.Close()
 	}
+	if c.nodes != nil {
+		c.nodes.close()
+	}
 	if c.bgCancel != nil {
 		c.bgCancel()
 	}
 	if c.schedDone != nil {
 		<-c.schedDone
 	}
-	if c.fleetDone != nil {
-		<-c.fleetDone
+	if c.poolDone != nil {
+		<-c.poolDone
 	}
 	if c.hist != nil {
 		c.hist.Close()
@@ -451,7 +446,6 @@ func (c *cluster) close() {
 	if c.db != nil {
 		c.db.Close()
 	}
-	c.tb.runCleanups()
 	if c.tmp != "" {
 		// Windows may hold a just-exited child's binary a moment longer.
 		for i := 0; i < 10; i++ {
@@ -464,12 +458,12 @@ func (c *cluster) close() {
 }
 
 // clusterYAML is the YAML file the harness imports, in the format
-// llm-scheduler import-config reads: settings, tiers, node overrides,
-// exclude_nodes, recovery, fleet, bench settings and the profiles.
-func clusterYAML(fleetURL string) string {
-	return fmt.Sprintf(`fleet: {url: %q, local_node: host-1, stale_after: 60s}
+// llm-scheduler import-config reads: settings, tiers, exclude_nodes, bench
+// settings and the profiles.
+func clusterYAML() string {
+	return fmt.Sprintf(`local_node: host-1
 defaults:
-  membership: fleet # the nodes come from the harness's fake fleet; the built-in default is agents (build-92)
+  membership: agents # the nodes come from the harness's fake agents
   ttl: 300s
   min_hold: 30s
   max_hold: 900s
@@ -481,18 +475,11 @@ tiers:
   - {match: {hostname: "console-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: 3s}
   - {match: {hostname: "laptop-*"}, priority: 2, headroom_mib: 256, link_mb_s: 60, settle: 8s}
   - {match: {local: true}, priority: 3, headroom_mib: 450, settle: 2s}
-node_overrides:
-  laptop-2: {rpc: "192.0.2.3:50052"}
 exclude_nodes: ["laptop-2"]
-recovery:
-  enabled: true
-  actions: [restart_rpc_server, restart_docker]
-  min_interval: 600s
-  step_wait: 90s
 bench:
   regress_load_pct: 15
   regress_decode_pct: 7
   max_run_minutes: 120
 profiles:
-%s`, fleetURL, profilesYAML())
+%s`, profilesYAML())
 }

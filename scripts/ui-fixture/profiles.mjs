@@ -21,10 +21,10 @@
 const mac = n => '02:00:00:00:00:' + String(n).padStart(2, '0');
 // the fixture server's machines (ui-fixture-server.mjs MACHINES): usable and free MiB now
 export const ZONES = [
-  { n: 1, name: 'ps5-01', budget: 2900, free: 3100 }, { n: 2, name: 'ps5-02', budget: 3200, free: 3400 },
-  { n: 3, name: 'ps5-03', budget: 9300, free: 9500 }, { n: 4, name: 'ps5-04', budget: 9700, free: 9900 },
-  { n: 5, name: 'laptop-01', budget: 1100, free: 1300 }, { n: 6, name: 'ps5-05', budget: 13300, free: 13500 },
-  { n: 7, name: 'ps5-06', budget: 0, free: 0 }, { n: 8, name: 'laptop-02', budget: 6900, free: 7000 },
+  { n: 1, name: 'pod-01', budget: 2900, free: 3100 }, { n: 2, name: 'pod-02', budget: 3200, free: 3400 },
+  { n: 3, name: 'pod-03', budget: 9300, free: 9500 }, { n: 4, name: 'pod-04', budget: 9700, free: 9900 },
+  { n: 5, name: 'laptop-01', budget: 1100, free: 1300 }, { n: 6, name: 'pod-05', budget: 13300, free: 13500 },
+  { n: 7, name: 'pod-06', budget: 0, free: 0 }, { n: 8, name: 'laptop-02', budget: 6900, free: 7000 },
 ].map(z => Object.assign(z, { id: mac(z.n) }));
 const zone = name => ZONES.find(z => z.name === name);
 
@@ -44,17 +44,17 @@ const HAND = [
   ['gemma-4-27b', 'gemma-4-27b', 32768, [], 17900, 'serve', { description: 'The default chat model: two consoles, host on the first.', aliases: ['chat'], display_name: 'Gemma chat' }],
   ['gemma-4-27b-long', 'gemma-4-27b', 131072, [], 25400, 'evict', { description: 'Long documents. Takes three consoles; unloads the small models first.' }],
   ['gemma-4-12b', 'gemma-4-12b', 65536, [], 9100, 'wait', {}],
-  ['gemma-4-12b-fast', 'gemma-4-12b', 8192, ['ps5-05'], 13120, 'tight', { description: 'One console, short context, for quick answers.', stage: 'production' }],
+  ['gemma-4-12b-fast', 'gemma-4-12b', 8192, ['pod-05'], 13120, 'tight', { description: 'One console, short context, for quick answers.', stage: 'production' }],
   ['qwen3-14b', 'qwen3-14b', 40960, [], 9800, 'start', { aliases: ['coder'] }],
   ['qwen3-14b-laptop', 'qwen3-14b', 16384, ['laptop-02'], 6400, 'start', { stage: 'test', description: 'Pinned to the named-only laptop: it is the only profile that may use it.' }],
   ['qwen3-32b', 'qwen3-32b', 32768, [], 20500, 'queue', {}],
-  ['qwen3-32b-split', 'qwen3-32b', 32768, ['ps5-03', 'ps5-04', 'ps5-05'], 21000, 'start', { stage: 'production', description: 'A hand-made split over three consoles, measured at 9.8 tok/s; the even split ran out of memory on the first console, so the third takes the largest share and hosts nothing.' }],
+  ['qwen3-32b-split', 'qwen3-32b', 32768, ['pod-03', 'pod-04', 'pod-05'], 21000, 'start', { stage: 'production', description: 'A hand-made split over three consoles, measured at 9.8 tok/s; the even split ran out of memory on the first console, so the third takes the largest share and hosts nothing.' }],
   ['llama-3.3-70b', 'llama-3.3-70b', 16384, [], 36800, 'reject', {}],
   ['glm-4.5-air', 'glm-4.5-air', 32768, [], 46100, 'reject', { description: 'Too big for this fleet today; kept for when the second rack joins.' }],
   ['qwen3-14b-128k', 'qwen3-14b', 131072, [], 14800, 'backoff', { stage: 'test', display_name: 'Qwen 128k trial' }],
   ['gemma-4-12b-vision', 'gemma-4-12b', 32768, [], 8600, 'start', {}],
 ];
-const RACK = ['ps5-03', 'ps5-04', 'ps5-05'];
+const RACK = ['pod-03', 'pod-04', 'pod-05'];
 
 // marks(e, x) -> the server's marking fields (config.EffectiveStage, ShownName)
 function marks(e, x) {
@@ -70,13 +70,13 @@ function marks(e, x) {
 function planOf(action, need, force) {
   const base = { action, would_start: ['start', 'serve', 'tight'].includes(action), nodes: [], reason: '', instance: '' };
   switch (action) {
-    case 'serve': return Object.assign(base, { nodes: ['ps5-03', 'ps5-04'], instance: 'ready' });
-    case 'wait': return Object.assign(base, { nodes: ['ps5-06'], instance: 'starting' });
-    case 'start': return Object.assign(base, { nodes: force.length ? force : ['ps5-05'] });
-    case 'tight': return Object.assign(base, { action: 'start', nodes: force, tight_fit: true, reason: 'tight fit: 180 MiB spare on ps5-05, margin 512 MiB not met' });
+    case 'serve': return Object.assign(base, { nodes: ['pod-03', 'pod-04'], instance: 'ready' });
+    case 'wait': return Object.assign(base, { nodes: ['pod-06'], instance: 'starting' });
+    case 'start': return Object.assign(base, { nodes: force.length ? force : ['pod-05'] });
+    case 'tight': return Object.assign(base, { action: 'start', nodes: force, tight_fit: true, reason: 'tight fit: 180 MiB spare on pod-05, margin 512 MiB not met' });
     case 'evict': return Object.assign(base, { nodes: RACK });
     case 'queue': return Object.assign(base, { reason: `no placement now: needs ${need} MiB; the largest free pool of 3 zones has 18300 MiB` });
-    case 'backoff': return Object.assign(base, { reason: 'backoff: the last load failed 2 min ago (out of memory on ps5-04); retry in 3 min' });
+    case 'backoff': return Object.assign(base, { reason: 'backoff: the last load failed 2 min ago (out of memory on pod-04); retry in 3 min' });
     case 'reject': return Object.assign(base, { reason: `does not fit: needs ${Math.round(need * 1.05)} MiB with margins; the cluster can hold 31200 MiB` });
   }
   return base;
@@ -170,7 +170,7 @@ export function planAnswer(body) {
     const nodes = placed.map((z, i) => {
       const take = Math.round(fit * share);
       const remains = z.budget - take;
-      return { id: z.id, node: z.name, shared: z.name.startsWith('ps5'), total_mib: z.name.startsWith('ps5') ? 13824 : 8192, weights_mib: Math.round(take * 0.8), context_mib: take - Math.round(take * 0.8),
+      return { id: z.id, node: z.name, shared: z.name.startsWith('pod'), total_mib: z.name.startsWith('pod') ? 13824 : 8192, weights_mib: Math.round(take * 0.8), context_mib: take - Math.round(take * 0.8),
         will_take_mib: take, basis: e.needs_measured ? 'measured' : 'estimated', free_now_mib: z.free, free_avg_mib: z.free - 40, free_avg_known: true, reserved_by: [],
         headroom_mib: 200, available_mib: z.budget, margin_mib: 512, margin_rule: 'margin_measured_mib', remains_mib: remains,
         spare_mib: remains, tight: remains >= 0 && remains < 512, margin_short_mib: remains >= 0 && remains < 512 ? 512 - remains : 0, placeable_mib: z.budget };

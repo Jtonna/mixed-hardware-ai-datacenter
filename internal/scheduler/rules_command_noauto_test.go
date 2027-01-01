@@ -12,7 +12,7 @@ import (
 // reason naming exclude_nodes. The dry-run plan says the same as the request.
 
 func TestCommandProfile_LocalNodeInNoAutoNodesStillRunsIt(t *testing.T) {
-	h := fleetHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(hostNode(7000), smallNode("a", 2, 15000))
 	h.cfg.NoAutoNodes = []string{"host-1"}
 	h.command("whisper", 1000)
 	h.step(evTick{})
@@ -42,7 +42,7 @@ func TestCommandProfile_LocalNodeInNoAutoNodesMayBeEvictedFor(t *testing.T) {
 }
 
 func TestCommandProfile_ExcludedLocalNodeRejectsIt(t *testing.T) {
-	h := fleetHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(hostNode(7000), smallNode("a", 2, 15000))
 	h.cfg.ExcludeNodes = []string{"host-1"}
 	h.cfg.NoAutoNodes = []string{"host-1"}
 	h.command("whisper", 1000)

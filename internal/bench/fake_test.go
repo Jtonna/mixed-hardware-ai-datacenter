@@ -136,7 +136,7 @@ func (f *fakeAPI) prof(name string, p fakeProf) *fakeAPI {
 		p.loadS = 66.1
 	}
 	if p.nodes == nil {
-		p.nodes = []string{"ps5-a"}
+		p.nodes = []string{"pod-a"}
 	}
 	if p.modelFile == "" {
 		p.modelFile = name + ".gguf"
@@ -336,9 +336,9 @@ func (f *fakeAPI) Unload(ctx context.Context, model string, force bool) (*Unload
 func (f *fakeAPI) Status(ctx context.Context) (*StatusInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	st := &StatusInfo{Hostnames: map[string]string{"n1": "ps5-a", "n2": "ps5-b", "n3": "ps5-c"}, RecentLoads: append([]RecentLoad(nil), f.recent...), LastRefusals: append([]Refusal(nil), f.lastRef...), ConfigRevision: f.revision}
-	st.Workers = []WorkerInfo{{ID: "n0", Hostname: "host-1", Local: true}, {ID: "n1", Hostname: "ps5-a", RPCServerVersion: f.version},
-		{ID: "n2", Hostname: "ps5-b", RPCServerVersion: f.version}, {ID: "n3", Hostname: "ps5-c", RPCServerVersion: f.version}}
+	st := &StatusInfo{Hostnames: map[string]string{"n1": "pod-a", "n2": "pod-b", "n3": "pod-c"}, RecentLoads: append([]RecentLoad(nil), f.recent...), LastRefusals: append([]Refusal(nil), f.lastRef...), ConfigRevision: f.revision}
+	st.Workers = []WorkerInfo{{ID: "n0", Hostname: "host-1", Local: true}, {ID: "n1", Hostname: "pod-a", RPCServerVersion: f.version},
+		{ID: "n2", Hostname: "pod-b", RPCServerVersion: f.version}, {ID: "n3", Hostname: "pod-c", RPCServerVersion: f.version}}
 	for name, in := range f.insts {
 		p := f.profs[name]
 		ii := InstanceInfo{Profile: name, State: in.state, InFlight: in.inflight + f.stuck[name], LogFile: "/var/log/llm-children/" + name + ".log",

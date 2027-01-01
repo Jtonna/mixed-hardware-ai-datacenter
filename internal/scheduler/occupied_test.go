@@ -18,7 +18,7 @@ import (
 // profile "m" that only that node can take.
 func occupiedHarness(t *testing.T) (*harness, *grant) {
 	t.Helper()
-	h := fleetHarness(t).nodes(hostNode(7000), ps5("b", 4, 3000))
+	h := fleetHarness(t).nodes(hostNode(7000), smallNode("b", 4, 3000))
 	h.command("small", 2000)
 	h.command("m", 6000)
 	h.viewChanged()

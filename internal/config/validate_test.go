@@ -152,7 +152,7 @@ func TestValidateExcludeNodes(t *testing.T) {
 	}{
 		{"empty entry", baseHeader + "exclude_nodes: [\"\"]\n", []string{"exclude_nodes", "empty"}},
 		{"blank entry", baseHeader + "exclude_nodes: [\"  \"]\n", []string{"exclude_nodes", "empty"}},
-		{"bad glob", baseHeader + "exclude_nodes: [\"ps5-[\"]\n", []string{"exclude_nodes", "invalid glob", "ps5-["}},
+		{"bad glob", baseHeader + "exclude_nodes: [\"pod-[\"]\n", []string{"exclude_nodes", "invalid glob", "pod-["}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -35,7 +35,7 @@ func TestNoNodeLeft_EveryScriptAndCommandIsPlannedWithoutAPanic(t *testing.T) {
 	views := map[string]func() []core.Node{
 		"only the local node": func() []core.Node { return []core.Node{hostNode(6000)} },
 		"local and others": func() []core.Node {
-			return []core.Node{hostNode(6000), ps5("a", 2, 15000), ps5("b", 4, 15000)}
+			return []core.Node{hostNode(6000), smallNode("a", 2, 15000), smallNode("b", 4, 15000)}
 		},
 	}
 	for name, view := range views {
@@ -98,9 +98,9 @@ func TestNoNodeLeft_TheExcludedMachineCases(t *testing.T) {
 	small := laptop(id, 7000)
 	small.Hostname = "node-s"
 	nodes := func() []core.Node {
-		b := ps5("b", 4, 15000)
+		b := smallNode("b", 4, 15000)
 		b.Paused = true
-		return []core.Node{hostNode(6000), small, ps5("a", 2, 15000), b, ps5("c", 6, 15000)}
+		return []core.Node{hostNode(6000), small, smallNode("a", 2, 15000), b, smallNode("c", 6, 15000)}
 	}
 	named := map[string][]string{
 		"small-by-name": {"node-s"}, "small-by-id": {id}, "small-and-one": {"node-s", "a"}, "one-and-small": {"a", "node-s"},

@@ -348,7 +348,7 @@ var expected = map[string]struct {
 	"update_profile":        {`{"id":"p","profile":{"id":"p","ctx":4096}}`, "PUT", "/api/config/profiles/p", "", `{"ctx":4096,"id":"p"}`, nil},
 	"delete_profile":        {`{"id":"p","comment":"gone"}`, "DELETE", "/api/config/profiles/p", "", "", map[string]string{"X-Comment": "gone"}},
 	"set_tiers":             {`{"value":[{"priority":1}]}`, "PUT", "/api/config/tiers", "", `[{"priority":1}]`, nil},
-	"set_exclude_nodes":     {`{"value":["ps5-1"]}`, "PUT", "/api/config/exclude-nodes", "", `["ps5-1"]`, nil},
+	"set_exclude_nodes":     {`{"value":["pod-1"]}`, "PUT", "/api/config/exclude-nodes", "", `["pod-1"]`, nil},
 	"set_no_auto_nodes":     {`{"value":["laptop-1"]}`, "PUT", "/api/config/no-auto-nodes", "", `["laptop-1"]`, nil},
 	"set_node_overrides":    {`{"value":{"x":{"ip":"1.2.3.4"}}}`, "PUT", "/api/config/node-overrides", "", `{"x":{"ip":"1.2.3.4"}}`, nil},
 	"set_recovery_settings": {`{"value":{"enabled":true}}`, "PUT", "/api/config/recovery", "", `{"enabled":true}`, nil},
@@ -561,7 +561,7 @@ func TestStatusSummary(t *testing.T) {
 	 "nodes":[{"id":"aa","addr":"x","budget_mib":9000}]}],
 	 "queue":[{"profile":"big","age":3,"waiters":2,"claimed":false,"wait_reason":"does not fit","created":"c"}],
 	 "quarantines":[],"backoffs":[],"recent_loads":[1,2,3,4,5,6,7],
-	 "view":{"age":1.5,"connected":true,"stale":false,"nodes":[{"id":"aa","hostname":"ps5-1","online":true,"unplaced":"agent_unreachable","unplaced_message":"cannot reach 192.0.2.2:50060","total_mib":12000,"free_mib":11000,"addr":"192.0.2.2","priority":1}]}}`
+	 "view":{"age":1.5,"connected":true,"stale":false,"nodes":[{"id":"aa","hostname":"pod-1","online":true,"unplaced":"agent_unreachable","unplaced_message":"cannot reach 192.0.2.2:50060","total_mib":12000,"free_mib":11000,"addr":"192.0.2.2","priority":1}]}}`
 	h := newTest(&fakeInner{body: full})
 	out := callTool(t, h, nil, "get_status", `{}`)
 	var st map[string]any
@@ -570,13 +570,13 @@ func TestStatusSummary(t *testing.T) {
 	}
 	in := st["instances"].([]any)[0].(map[string]any)
 	n0 := in["nodes"].([]any)[0].(map[string]any)
-	if in["profile"] != "gemma" || in["cmd"] != nil || n0["hostname"] != "ps5-1" || n0["budget_mib"] != 9000.0 {
+	if in["profile"] != "gemma" || in["cmd"] != nil || n0["hostname"] != "pod-1" || n0["budget_mib"] != 9000.0 {
 		t.Errorf("instance: %v", in)
 	}
 	if len(st["recent_loads"].([]any)) != 5 || len(st["queue"].([]any)) != 1 {
 		t.Errorf("summary: %v", st)
 	}
-	if nd := st["nodes"].([]any)[0].(map[string]any); nd["addr"] != nil || nd["hostname"] != "ps5-1" ||
+	if nd := st["nodes"].([]any)[0].(map[string]any); nd["addr"] != nil || nd["hostname"] != "pod-1" ||
 		nd["unplaced"] != "agent_unreachable" || nd["unplaced_message"] != "cannot reach 192.0.2.2:50060" {
 		t.Errorf("node: %v", nd)
 	}

@@ -62,7 +62,7 @@ func (h *harness) wantSteps(profile string, want ...string) {
 }
 
 func TestLog_StartupSequenceOfAScript(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	w := &waiter{profile: "m", alias: true, reply: make(chan answer, 2)}
 	h.step(evAcquire{w: w})
@@ -78,7 +78,7 @@ func TestLog_StartupSequenceOfAScript(t *testing.T) {
 }
 
 func TestLog_EvictionClaimStopAndStopped(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m1", 12000)
 	h.placed("m2", 12000)
 	g := h.ready("m1")
@@ -122,7 +122,7 @@ func TestLog_VictimDraining(t *testing.T) {
 }
 
 func TestLog_LoadFailureBackoffStartAndEnd(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	h.exit("m", 1)
@@ -171,7 +171,7 @@ func TestLog_AgentUnreachableQuarantineReleaseAndReturn(t *testing.T) {
 }
 
 func TestLog_QueueTimeoutWarns(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.cfg.Defaults.ForcedNodeGrace = time.Hour // keep the fail-fast out of this test
 	h.placed("f", 8000, onNodes("ghost"))
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
@@ -186,7 +186,7 @@ func TestLog_QueueTimeoutWarns(t *testing.T) {
 }
 
 func TestLog_NodeLossIsError(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.autoExit = false
 	h.ready("m")
@@ -201,7 +201,7 @@ func TestLog_NodeLossIsError(t *testing.T) {
 }
 
 func TestLog_StopReasonsTTLAdminAndShutdown(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("t", 8000)
 	h.placed("u", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("t"))
@@ -226,7 +226,7 @@ func TestLog_StopReasonsTTLAdminAndShutdown(t *testing.T) {
 // The hot path stays quiet: admitting and finishing requests on a ready
 // instance logs nothing at INFO or above.
 func TestLog_NoInfoPerRequestOnHotPath(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.release(h.ready("m"))
 	n := len(h.logs.all())

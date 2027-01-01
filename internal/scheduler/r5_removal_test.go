@@ -12,7 +12,7 @@ import (
 func TestR5_ATwinsPinnedBuildIsAUse(t *testing.T) {
 	withEngineLib(t)
 	h, _ := scriptHarness(t)
-	h.nodes(ps5("a", 2, 15000))
+	h.nodes(smallNode("a", 2, 15000))
 	p := h.scripted("alpha", checkpointScript("on_end = load_log_on_end"))
 	p.Engines = map[string]string{"llama": "b1"}
 	p.Options = map[string]string{"figures_build": "b1", "figures_digests": "linux-x86_64=files:d1"}

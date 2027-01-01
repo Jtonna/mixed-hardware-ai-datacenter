@@ -21,7 +21,7 @@ func TestUINextProfiles(t *testing.T) {
 			"absent": []string{"bench-gemma-4-12b-c16k-n1", "1–16 of"}},
 		// no placement lists in the table: a plan's zones are only counted, in the panel
 		map[string]any{"name": "profiles: no placements in the table", "route": "#/profiles?q=qwen3-32b-split", "status": st,
-			"expect": []string{"qwen3-32b-split"}, "absent": []string{"ps5-01", "ps5-02", "ps5-03"}},
+			"expect": []string{"qwen3-32b-split"}, "absent": []string{"pod-01", "pod-02", "pod-03"}},
 		map[string]any{"name": "profiles: test profiles shown, with a pager", "route": "#/profiles?show=all", "status": st,
 			"expect": []string{"bench-gemma-4-12b-c16k-n1", "Hide test profiles", "312 profiles", "1–16 of 312"}, "has": []string{"button[data-gen][aria-pressed=true]"}},
 		map[string]any{"name": "profiles: page 2 from the address", "route": "#/profiles?show=all&page=2", "status": st, "expect": []string{"17–32 of 312"}},

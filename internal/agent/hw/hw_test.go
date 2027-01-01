@@ -17,7 +17,7 @@ func write(t *testing.T, root, rel, content string) {
 
 func TestGPUsAndBackends(t *testing.T) {
 	root := t.TempDir()
-	// PS5-like AMD integrated GPU.
+	// an AMD integrated GPU.
 	write(t, root, "sys/class/drm/card0/device/vendor", "0x1002\n")
 	write(t, root, "sys/class/drm/card0/device/device", "0x13fe\n")
 	write(t, root, "sys/class/drm/card0/device/pci_address", "0000:20:00.0")

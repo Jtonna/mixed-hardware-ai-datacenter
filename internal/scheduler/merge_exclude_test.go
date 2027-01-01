@@ -12,7 +12,7 @@ import (
 // never a node to wait for, nor room an eviction makes.
 func TestExclude_AJustReleasedExcludedNodeIsNeitherWaitedForNorEvictedFor(t *testing.T) {
 	for _, tight := range []bool{false, true} {
-		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+		h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 		if tight {
 			h.cfg.Defaults.PlacementUsesReserved = true
 			h.cfg.Defaults.MarginMeasuredMiB = 300

@@ -90,7 +90,7 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 	if want := `{"settings":{},"tiers":[],"profiles":{},"exclude_nodes":[],"no_auto_nodes":[],"node_overrides":{},"recovery":{},"fleet":{}}`; string(empty) != want {
 		t.Fatalf("empty document\n got %s\nwant %s", empty, want)
 	}
-	doc, _, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "ps5-*"}, "priority": 1, "link_mb_s": 11}],
+	doc, _, err := ParseDocument([]byte(`{"settings": {"max_pool": 3}, "tiers": [{"match": {"hostname": "pod-*"}, "priority": 1, "link_mb_s": 11}],
 		"profiles": {"m": {"model": "m.gguf", "ctx": 4096}}, "exclude_nodes": ["x"], "fleet": {}, "engine_settings": {}}`))
 	if err != nil {
 		t.Fatal(err)

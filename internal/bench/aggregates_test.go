@@ -45,7 +45,7 @@ func addRun(t *testing.T, s *Store, id, suiteID string, at int64, env *Environme
 		}
 		if fs.lowMiB > 0 {
 			low := fs.lowMiB
-			st.MemLow = []NodeMemLow{{ID: "n1", Node: "ps5-a", StepMiB: &low, Samples: 10}}
+			st.MemLow = []NodeMemLow{{ID: "n1", Node: "pod-a", StepMiB: &low, Samples: 10}}
 		}
 		if fs.decode > 0 || fs.prefill > 0 || fs.ttft > 0 {
 			st.Stats = &Stats{Requests: 3}

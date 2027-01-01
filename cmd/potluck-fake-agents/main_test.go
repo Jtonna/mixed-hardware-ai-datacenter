@@ -34,7 +34,7 @@ fleet: {local_node: sched-host}
 models_dir: /models
 defaults: {membership: agents, ttl: 0s}
 tiers:
-  - match: {hostname: "ps5-*"}
+  - match: {hostname: "pod-*"}
     priority: 1
     headroom_mib: 300
     shared_memory: true
@@ -196,7 +196,7 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got) != 6 || got[1].ID != "02:00:00:00:00:02" || got[1].Name != "ps5-b" || got[1].MemAvailableMiB != 14200 ||
+		if len(got) != 6 || got[1].ID != "02:00:00:00:00:02" || got[1].Name != "pod-b" || got[1].MemAvailableMiB != 14200 ||
 			len(got[1].Devices) != 1 || got[1].Devices[0].TotalMiB != 14336 || got[1].Addr != "" || got[1].WatchdogFloorMiB != 1000 {
 			t.Fatalf("%s: %+v", src, got)
 		}
@@ -207,7 +207,7 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 func TestAcceptLaunches(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a"}}
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a"}}
 	fillDefaults(&nodes[0])
 	assignAddrs(nodes, "127.0.0.2")
 	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
@@ -250,7 +250,7 @@ func TestAcceptLaunches(t *testing.T) {
 func TestAcceptLaunchesTakesAProbe(t *testing.T) {
 	agentPort, workerPort, probePort := freeLoopbackPort(t), freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a", Capabilities: &[]string{agentproto.CapProbe}}}
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a", Capabilities: &[]string{agentproto.CapProbe}}}
 	fillDefaults(&nodes[0])
 	assignAddrs(nodes, "127.0.0.2")
 	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
@@ -298,9 +298,9 @@ func TestAcceptLaunchesTakesAProbe(t *testing.T) {
 func TestFromStatusMirrorsHeadlineTemp(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "nodes.json")
 	os.WriteFile(file, []byte(`{"nodes":[
-	  {"id":"02:00:00:00:00:01","name":"ps5-a","state":"active","stats":{"stats_version":1,"headline_temp_c":61.5}},
-	  {"id":"02:00:00:00:00:02","name":"ps5-b","state":"lost"},
-	  {"id":"02:00:00:00:00:03","name":"ps5-c","state":"active","stats":{"stats_version":1}}]}`), 0o644)
+	  {"id":"02:00:00:00:00:01","name":"pod-a","state":"active","stats":{"stats_version":1,"headline_temp_c":61.5}},
+	  {"id":"02:00:00:00:00:02","name":"pod-b","state":"lost"},
+	  {"id":"02:00:00:00:00:03","name":"pod-c","state":"active","stats":{"stats_version":1}}]}`), 0o644)
 	nodes, err := nodesFromStatus(file)
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func toJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 func TestMemFileDropsANodesMemory(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a"}, {ID: "02:00:00:00:00:02", Name: "ps5-b"}}
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a"}, {ID: "02:00:00:00:00:02", Name: "pod-b"}}
 	for i := range nodes {
 		fillDefaults(&nodes[i])
 	}
@@ -375,11 +375,11 @@ func TestMemFileDropsANodesMemory(t *testing.T) {
 		}
 		return nil
 	}
-	eventually(t, "both at the start figure", func() bool { return avail("ps5-a") == float64(15000) && avail("ps5-b") == float64(15000) })
-	os.WriteFile(file, []byte(`{"ps5-b": 1500}`), 0o644)
-	eventually(t, "ps5-b dropped", func() bool { return avail("ps5-b") == float64(1500) })
-	if avail("ps5-a") != float64(15000) {
-		t.Fatalf("ps5-a moved: %v", avail("ps5-a"))
+	eventually(t, "both at the start figure", func() bool { return avail("pod-a") == float64(15000) && avail("pod-b") == float64(15000) })
+	os.WriteFile(file, []byte(`{"pod-b": 1500}`), 0o644)
+	eventually(t, "pod-b dropped", func() bool { return avail("pod-b") == float64(1500) })
+	if avail("pod-a") != float64(15000) {
+		t.Fatalf("pod-a moved: %v", avail("pod-a"))
 	}
 }
 
@@ -390,7 +390,7 @@ func TestMemFileDropsANodesMemory(t *testing.T) {
 func TestMemFileSilentWithholdsReports(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a"}, {ID: "02:00:00:00:00:02", Name: "ps5-b"}}
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a"}, {ID: "02:00:00:00:00:02", Name: "pod-b"}}
 	for i := range nodes {
 		fillDefaults(&nodes[i])
 	}
@@ -413,21 +413,21 @@ func TestMemFileSilentWithholdsReports(t *testing.T) {
 		}
 		return -1
 	}
-	// Write the silence just after a report of ps5-b: its next one is due about 1 s later.
-	eventually(t, "ps5-b just reported", func() bool { a := ago("ps5-b"); return a >= 0 && a < 0.1 })
+	// Write the silence just after a report of pod-b: its next one is due about 1 s later.
+	eventually(t, "pod-b just reported", func() bool { a := ago("pod-b"); return a >= 0 && a < 0.1 })
 	wrote := time.Now()
-	os.WriteFile(file, []byte(`{"silent:ps5-b": 2}`), 0o644)
+	os.WriteFile(file, []byte(`{"silent:pod-b": 2}`), 0o644)
 	time.Sleep(time.Until(wrote.Add(1600 * time.Millisecond)))
-	if a := ago("ps5-b"); a < 1.3 { // a report at the 1 s tick would make this about 0.6
-		t.Fatalf("ps5-b reported during its silence: last seen %.2f s ago, 1.6 s after the write", a)
+	if a := ago("pod-b"); a < 1.3 { // a report at the 1 s tick would make this about 0.6
+		t.Fatalf("pod-b reported during its silence: last seen %.2f s ago, 1.6 s after the write", a)
 	}
-	if a := ago("ps5-a"); a > 1.2 {
-		t.Fatalf("ps5-a went silent too: %v", a)
+	if a := ago("pod-a"); a > 1.2 {
+		t.Fatalf("pod-a went silent too: %v", a)
 	}
 	// The silence ends about 2.1 s after the write: a report goes out at once.
 	time.Sleep(time.Until(wrote.Add(2500 * time.Millisecond)))
-	if a := ago("ps5-b"); a > 0.45 {
-		t.Fatalf("ps5-b did not report at once after its silence: last seen %.2f s ago, 2.5 s after the write", a)
+	if a := ago("pod-b"); a > 0.45 {
+		t.Fatalf("pod-b did not report at once after its silence: last seen %.2f s ago, 2.5 s after the write", a)
 	}
 }
 
@@ -439,7 +439,7 @@ func TestMemFileSilentWithholdsReports(t *testing.T) {
 func TestPlatformPerFake(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a"}, {ID: "02:00:00:00:00:07", Name: "laptop-1", Platform: "linux-amd64-cuda", MemTotalMiB: 8192}}
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a"}, {ID: "02:00:00:00:00:07", Name: "laptop-1", Platform: "linux-amd64-cuda", MemTotalMiB: 8192}}
 	for i := range nodes {
 		fillDefaults(&nodes[i])
 	}
@@ -458,7 +458,7 @@ func TestPlatformPerFake(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.Close)
-	want := map[string]string{"ps5-a": "linux-amd64-vulkan", "laptop-1": "linux-amd64-cuda"}
+	want := map[string]string{"pod-a": "linux-amd64-vulkan", "laptop-1": "linux-amd64-cuda"}
 	var st map[string]any
 	eventually(t, "both agents active with their platforms", func() bool {
 		st = getMap(t, base+"/api/status")
@@ -488,7 +488,7 @@ func TestPlatformPerFake(t *testing.T) {
 				t.Errorf("%s: laptop mirrored as %+v", src, n)
 			}
 		}
-		if plat["ps5-a"] != "linux-amd64-vulkan" || plat["laptop-1"] != "linux-amd64-cuda" {
+		if plat["pod-a"] != "linux-amd64-vulkan" || plat["laptop-1"] != "linux-amd64-cuda" {
 			t.Errorf("%s: platforms %v", src, plat)
 		}
 	}

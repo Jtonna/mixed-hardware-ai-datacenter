@@ -351,13 +351,13 @@ function rcRunDetail(r, now) {
 // The boards' answers, plus the board's plain benchmarks and groups: "Qwen 4B
 // load and requests" on 1 to 5 consoles, the group of the five (S3a), a
 // reference group the setting bench_not_startable names (S1), a smoke test.
-// Run 52 (S3a) is on step 2 of 5, loading on ps5-01 and ps5-02; runs 53 and
+// Run 52 (S3a) is on step 2 of 5, loading on pod-01 and pod-02; runs 53 and
 // 54 are queued behind it; run 51 was cancelled. POST .../run answers the dry
 // read (?dry_run=1) and the start; POST /api/bench/runs/<id>/cancel the cancel.
 // "runwait": the same, run 52 waiting until idle.
 
 const mac2 = n => '02:00:00:00:00:' + String(n).padStart(2, '0');
-const CONSOLES = ['ps5-01', 'ps5-02', 'ps5-03', 'ps5-04', 'ps5-05'];
+const CONSOLES = ['pod-01', 'pod-02', 'pod-03', 'pod-04', 'pod-05'];
 const QWEN = 'qwen3.5-4b-q4_k_m.gguf';
 const rcProfile = n => (n === 1 ? 'qwen3.5-4b:16k' : `test-s3-qwen4b-${n}con`);
 const rcShown = n => (n === 1 ? 'qwen3.5-4b:16k' : `TEST - s3-qwen4b-${n}con`);
@@ -392,17 +392,17 @@ function rcProgress(now, waiting) {
   if (waiting) return Object.assign(r, { state: 'paused', percent: 0, counts: counts({ steps: 5, done: 0, to_go: 5 }), current: null,
     paused_because: 'gemma-4-12b:64k is ready (not loaded by this run)' });
   return Object.assign(r, { state: 'running', percent: 23, counts: counts({ steps: 5, done: 1, to_go: 4, completed: 1, passed: 1 }),
-    current: { index: 1, benchmark_id: 'qwen4b-2con', name: 'Qwen 4B, 2 consoles', profile: rcProfile(2), profile_name: rcShown(2), model_file: QWEN, nodes: ['ps5-01', 'ps5-02'], percent: 40, placement: '',
+    current: { index: 1, benchmark_id: 'qwen4b-2con', name: 'Qwen 4B, 2 consoles', profile: rcProfile(2), profile_name: rcShown(2), model_file: QWEN, nodes: ['pod-01', 'pod-02'], percent: 40, placement: '',
       phase: { index: 0, type: 'load', label: 'Load', phases_total: 4 } } });
 }
 const brief = r => ({ id: r.id, suite_id: r.suite_id, suite_name: r.suite_name, state: r.state, trigger: 'manual', queued_at: r.queued_at, started_at: 0, finished_at: 0, kind: r.kind,
   benchmark_id: r.benchmark_id || undefined });
 
-const GEMMA = { profile: 'gemma-4-12b:64k', profile_name: 'gemma-4-12b:64k', machines: ['ps5-01'], state: 'ready', in_flight: 0, idle_s: 180, by: 'chat-ui' };
+const GEMMA = { profile: 'gemma-4-12b:64k', profile_name: 'gemma-4-12b:64k', machines: ['pod-01'], state: 'ready', in_flight: 0, idle_s: 180, by: 'chat-ui' };
 function rcLoad(n, fits) {
   const ms = CONSOLES.slice(0, n).map((name, i) => ({ id: mac2(i + 1), name, takes_mib: Math.round(3400 / n) }));
   return { profile: rcProfile(n), profile_name: rcShown(n), steps: 1, machines: ms, need_mib: 3400, need_known: true,
-    action: fits ? 'start' : 'queue', reason: fits ? '' : 'gemma-4-12b:64k is loaded on ps5-01', fits: fits ? 'fits' : 'waits' };
+    action: fits ? 'start' : 'queue', reason: fits ? '' : 'gemma-4-12b:64k is loaded on pod-01', fits: fits ? 'fits' : 'waits' };
 }
 // Run again (again_of): a definition changed since that run is a warning, not a refusal
 const withAgain = (plan, body) => {
@@ -431,7 +431,7 @@ export function rcPlan(kind, id, body) {
     plan.steps = ns.map(n => ({ benchmark_id: `qwen4b-${n}con`, name: RC_BENCHES[n - 1].name, profile: rcProfile(n), profile_name: rcShown(n) }));
     plan.loads = ns.map(n => rcLoad(n, false));
     plan.loaded_now = [GEMMA];
-    if (!wait || evict) plan.would_unload = [Object.assign({}, GEMMA, { why: 'idle on ps5-01, a machine this run loads on' })];
+    if (!wait || evict) plan.would_unload = [Object.assign({}, GEMMA, { why: 'idle on pod-01, a machine this run loads on' })];
     queue.running = 'run-52';
     queue.queued = 2;
     return withAgain(plan, body);

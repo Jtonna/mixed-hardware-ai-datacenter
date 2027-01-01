@@ -234,7 +234,7 @@ func TestUINoClassicLink(t *testing.T) {
 }
 
 // No UI file can send a machine a reboot or a restart: no route of that kind
-// is named anywhere (plan D9, D10; a PS5 must never get a normal reboot).
+// is named anywhere (plan D9, D10; a small node must never get a normal reboot).
 func TestUINoRebootOrRestartControl(t *testing.T) {
 	bad := regexp.MustCompile("['\"`][^'\"`\\n]*/(reboot|restart|soft-reboot|expect-restart)\\b")
 	for _, name := range uiFiles(t) {

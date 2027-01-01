@@ -14,12 +14,12 @@ import (
 // unload with every zone they leave, and the runs cut, each counted once.
 func TestZoneActions_ForceUnloadPlan(t *testing.T) {
 	facts := []pool.NodeFacts{
-		{ID: "a", Name: "ps5-01", State: pool.StateActive}, {ID: "b", Name: "ps5-02", State: pool.StateActive},
-		{ID: "c", Name: "ps5-03", State: pool.StateActive}, {ID: "d", Name: "ps5-04", State: pool.StateActive},
+		{ID: "a", Name: "pod-01", State: pool.StateActive}, {ID: "b", Name: "pod-02", State: pool.StateActive},
+		{ID: "c", Name: "pod-03", State: pool.StateActive}, {ID: "d", Name: "pod-04", State: pool.StateActive},
 	}
 	st := &scheduler.Status{View: scheduler.ViewStatus{Nodes: []scheduler.NodeStatus{
-		{ID: "a", Hostname: "ps5-01", Online: true, Holder: "gemma"}, {ID: "b", Hostname: "ps5-02", Online: true, Holder: "gemma"},
-		{ID: "c", Hostname: "ps5-03", Online: true, Holder: "qwen"}, {ID: "d", Hostname: "ps5-04", Online: true},
+		{ID: "a", Hostname: "pod-01", Online: true, Holder: "gemma"}, {ID: "b", Hostname: "pod-02", Online: true, Holder: "gemma"},
+		{ID: "c", Hostname: "pod-03", Online: true, Holder: "qwen"}, {ID: "d", Hostname: "pod-04", Online: true},
 	}}, Instances: []scheduler.InstanceStatus{
 		{Profile: "gemma", State: "ready", InFlight: 2, HostNode: "a", Nodes: []scheduler.PlacedNodeStatus{{ID: "a"}, {ID: "b"}}},
 		{Profile: "qwen", State: "starting", Nodes: []scheduler.PlacedNodeStatus{{ID: "c"}}},
@@ -29,7 +29,7 @@ func TestZoneActions_ForceUnloadPlan(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	g := p.Models[0]
-	if g.Profile != "gemma" || g.Host != "ps5-01" || strings.Join(g.Zones, ",") != "ps5-01,ps5-02" || strings.Join(g.Outside, ",") != "ps5-02" || g.InFlight != 2 {
+	if g.Profile != "gemma" || g.Host != "pod-01" || strings.Join(g.Zones, ",") != "pod-01,pod-02" || strings.Join(g.Outside, ",") != "pod-02" || g.InFlight != 2 {
 		t.Fatalf("gemma %+v", g)
 	}
 	if z := p.Zones[0]; z.Effect != "gemma unloads; 2 runs fail" || z.RunsCut != 2 || !z.Changes {
@@ -41,7 +41,7 @@ func TestZoneActions_ForceUnloadPlan(t *testing.T) {
 	if z := p.Zones[2]; z.Changes || z.Effect != "nothing loaded: nothing interrupted" {
 		t.Fatalf("d %+v", z)
 	}
-	if p.Summary != "2 models unload; 2 runs fail straight away. They also leave ps5-02." {
+	if p.Summary != "2 models unload; 2 runs fail straight away. They also leave pod-02." {
 		t.Fatalf("summary %q", p.Summary)
 	}
 	// Selecting both members counts the model's runs once.
@@ -99,8 +99,8 @@ func TestZoneActions_Route(t *testing.T) {
 
 // Drain: the dialog's "Wait for the 2 runs, then unload · About 40 s".
 func TestZoneActions_DrainPlan(t *testing.T) {
-	facts := []pool.NodeFacts{{ID: "a", Name: "ps5-01", State: pool.StateActive}, {ID: "b", Name: "ps5-02", State: pool.StateActive},
-		{ID: "c", Name: "ps5-03", State: pool.StateActive}}
+	facts := []pool.NodeFacts{{ID: "a", Name: "pod-01", State: pool.StateActive}, {ID: "b", Name: "pod-02", State: pool.StateActive},
+		{ID: "c", Name: "pod-03", State: pool.StateActive}}
 	eta := 40.0
 	st := &scheduler.Status{Instances: []scheduler.InstanceStatus{
 		{Profile: "gemma", State: "ready", InFlight: 2, RunsEtaS: &eta, Nodes: []scheduler.PlacedNodeStatus{{ID: "a"}, {ID: "b"}}},
@@ -116,7 +116,7 @@ func TestZoneActions_DrainPlan(t *testing.T) {
 	if z := p.Zones[1]; z.Effect != "qwen unloads now; nothing in flight" {
 		t.Fatalf("c %+v", z)
 	}
-	if p.Summary != "2 models unload once their 2 runs finish (about 40 s); nothing is cut and new runs queue until they load again. They also leave ps5-02. The next load may start on another zone." {
+	if p.Summary != "2 models unload once their 2 runs finish (about 40 s); nothing is cut and new runs queue until they load again. They also leave pod-02. The next load may start on another zone." {
 		t.Fatalf("summary %q", p.Summary)
 	}
 	if p.NextLoad != NextLoadMayMove {

@@ -152,7 +152,7 @@ func TestUIFixtureServerZones(t *testing.T) {
 	for _, z := range n.Nodes {
 		states[z.Name] = z.ZoneState + "/" + z.Group
 	}
-	if states["ps5-06"] != "lost/home" || states["ps5-05"] != "set_aside/home" || states["laptop-02"] != "off/" || states["ps5-01"] != "in_use/rack-a" {
+	if states["pod-06"] != "lost/home" || states["pod-05"] != "set_aside/home" || states["laptop-02"] != "off/" || states["pod-01"] != "in_use/rack-a" {
 		t.Errorf("groups: %v", states)
 	}
 	u = uptimeDoc{}
@@ -169,7 +169,7 @@ func TestUIFixtureServerZones(t *testing.T) {
 	for _, z := range n.Nodes {
 		states[z.Name] = z.ZoneState + "/" + z.Group
 	}
-	if n.Counts.Total != 8 || n.Counts.Off != 1 || states["ps5-old"] != "removed/" || states["ps5-06"] == "lost/" || states["laptop-02"] != "off/" {
+	if n.Counts.Total != 8 || n.Counts.Off != 1 || states["pod-old"] != "removed/" || states["pod-06"] == "lost/" || states["laptop-02"] != "off/" {
 		t.Errorf("live: counts %+v, states %v", n.Counts, states)
 	}
 	g = groupsDoc{}
@@ -226,7 +226,7 @@ func TestUIFixtureServerModelActions(t *testing.T) {
 		message, _ = e["message"].(string)
 		return
 	}
-	const body = `{"model":"qwen3-4b","nodes":["ps5-04"]}`
+	const body = `{"model":"qwen3-4b","nodes":["pod-04"]}`
 	post := fixturePost(t, "--zones", "live", "--load", "start")
 	if st, v := post("/api/plan", body); st != 200 || v["action"] != "start" || v["need_mib"] == nil {
 		t.Errorf("plan start: %d %v", st, v)
@@ -301,11 +301,11 @@ func TestUIFixtureServerModelActions(t *testing.T) {
 	if a := st.Agents[at["laptop-01"]]; a.Chip != "RTX 3070 Ti" {
 		t.Errorf("laptop-01 chip %q", a.Chip)
 	}
-	if a := st.Agents[at["ps5-01"]]; a.Chip != "" || a.LoadLink == nil || a.LoadLink["mb_s"] != 104.6 {
-		t.Errorf("ps5-01: chip %q, last_load_link %v", a.Chip, a.LoadLink)
+	if a := st.Agents[at["pod-01"]]; a.Chip != "" || a.LoadLink == nil || a.LoadLink["mb_s"] != 104.6 {
+		t.Errorf("pod-01: chip %q, last_load_link %v", a.Chip, a.LoadLink)
 	}
-	if a := st.Agents[at["ps5-04"]]; a.LoadLink != nil {
-		t.Errorf("ps5-04 has a last cold load: %v", a.LoadLink)
+	if a := st.Agents[at["pod-04"]]; a.LoadLink != nil {
+		t.Errorf("pod-04 has a last cold load: %v", a.LoadLink)
 	}
 	get = fixtureServer(t, "--zones", "live", "--drain", "noeta")
 	st = status{}

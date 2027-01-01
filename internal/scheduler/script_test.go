@@ -103,7 +103,7 @@ func (h *harness) runGenericStart(ef effStart) event {
 // discrete-GPU node "d", both with agents that take generic launches.
 func scriptHarness(t *testing.T) (*harness, *scriptView) {
 	t.Helper()
-	h := newHarness(t).nodes(ps5("a", 2, 15000), laptop("d", 7000))
+	h := newHarness(t).nodes(smallNode("a", 2, 15000), laptop("d", 7000))
 	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
 	h.c.agents = true
@@ -243,7 +243,7 @@ func TestScript_NeverFitsRefusesAsDoesNotFit(t *testing.T) {
 }
 
 func TestScript_FitShared_DeviceAndRAMOnePool(t *testing.T) {
-	a := ps5("a", 2, 10000)
+	a := smallNode("a", 2, 10000)
 	need := script.Need{DeviceMiB: 6000, RAMMiB: 4500}
 	if ok, why := scriptFits(a, need, 10000, 10000); ok {
 		t.Fatal("6000 + 4500 is above 10000 on one pool")

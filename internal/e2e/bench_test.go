@@ -199,7 +199,7 @@ collect:
 // With the bench_enabled setting off the feature is off and the rest works.
 func TestBenchOffWhenSettingOff(t *testing.T) {
 	o := options{profiles: profilesCommand, topLevel: "bench:\n  enabled: false\n"}
-	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
+	o.members = append(o.members, smallNode(psA, "pod-a", "192.0.2.2"))
 	c := startCluster(t, o)
 	st, b, _ := c.do("GET", "/api/bench/suites", "")
 	if st != 503 {
@@ -392,9 +392,9 @@ func TestBenchLoadPhaseRefused(t *testing.T) {
 // kind: script profile records the file its plan names, as a built-in
 // profile's step records its model, so the two are one group.
 func TestBenchScriptProfileModelFile(t *testing.T) {
-	src := strings.Replace(toyScript("ps5-a", "chat", 4000), "          e = engine", "          files.path(\"file-a.gguf\")\n          e = engine", 1)
+	src := strings.Replace(toyScript("pod-a", "chat", 4000), "          e = engine", "          files.path(\"file-a.gguf\")\n          e = engine", 1)
 	c := startScriptCluster(t, "  # file: file-a.gguf\n  m-a:\n    kind: script\n"+src,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 	mustStatus(t, c.cluster, "POST", "/api/bench/benchmarks", `{"id":"load-only","profile":"m-a","phases":[{"type":"load"},{"type":"unload"}]}`, 201)
 	mustStatus(t, c.cluster, "POST", "/api/bench/suites", `{"id":"one","benchmarks":["load-only"],"cooldown_s":0}`, 201)
 	id := mustStatus(t, c.cluster, "POST", "/api/bench/suites/one/run", `{"comment":"e2e"}`, 202)["id"].(string)

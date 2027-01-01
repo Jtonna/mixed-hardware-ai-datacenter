@@ -39,7 +39,7 @@ def plan(req, fleet):
 // m-b's claim is judged. It returns m-b's request.
 func evictedThenTaken(t *testing.T, src string) (*harness, *waiter) {
 	t.Helper()
-	h := newHarness(t).nodes(ps5("node-1", 2, 16000))
+	h := newHarness(t).nodes(smallNode("node-1", 2, 16000))
 	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
 	h.cfg.Defaults.MinHold = 0

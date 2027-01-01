@@ -34,7 +34,7 @@ func near(t *testing.T, what string, got *float64, want, tol float64) {
 }
 
 func TestLoadProgress_ElapsedOnlyWhileLoading(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	h.advance(50 * time.Second)
@@ -52,7 +52,7 @@ func TestLoadProgress_ElapsedOnlyWhileLoading(t *testing.T) {
 }
 
 func TestLoadProgress_LoggedEvery30SecondsUntilReady(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	h.advance(29 * time.Second)

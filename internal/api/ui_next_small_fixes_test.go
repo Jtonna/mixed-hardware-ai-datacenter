@@ -23,13 +23,13 @@ func TestUINextTiersZoneNamesBesideIds(t *testing.T) {
 		m := n.(map[string]any)
 		idOf[m["name"].(string)] = m["id"].(string)
 	}
-	id3, id4 := idOf["ps5-03"], idOf["ps5-04"]
-	if id3 == "" || id4 == "" || id3 == "ps5-03" {
-		t.Fatalf("the fixture's /api/nodes has no ids for ps5-03 / ps5-04: %v", idOf)
+	id3, id4 := idOf["pod-03"], idOf["pod-04"]
+	if id3 == "" || id4 == "" || id3 == "pod-03" {
+		t.Fatalf("the fixture's /api/nodes has no ids for pod-03 / pod-04: %v", idOf)
 	}
 	cfg := mcpCopy(t, fetch["/api/config"])
 	cfg["exclude_nodes"] = []any{"devbox-02", "02:00:00:00:00:77", id4}
-	cfg["no_auto_nodes"] = []any{"alienware-01", id3, "ps5-test*"}
+	cfg["no_auto_nodes"] = []any{"appliance-01", id3, "pod-test*"}
 	f := map[string]any{}
 	for k, v := range fetch {
 		f[k] = v
@@ -42,29 +42,29 @@ func TestUINextTiersZoneNamesBesideIds(t *testing.T) {
 		uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": cases})
 	}
 	run(map[string]any{"name": "tiers: a known id shows its zone's name", "route": "#/tiers", "status": st, "width": 1536,
-		"expect": []string{"ps5-03 · " + id3, "ps5-04 · " + id4, "3 excluded", "3 named only"},
+		"expect": []string{"pod-03 · " + id3, "pod-04 · " + id4, "3 excluded", "3 named only"},
 		"has": []string{
-			"[data-list=noauto] li[data-entry='" + id3 + "'] [data-name='ps5-03']",
-			"[data-list=exclude] li[data-entry='" + id4 + "'] [data-name='ps5-04']",
-			"[data-list=noauto] li[data-entry='alienware-01']", "[data-list=noauto] li[data-entry='ps5-test*']",
+			"[data-list=noauto] li[data-entry='" + id3 + "'] [data-name='pod-03']",
+			"[data-list=exclude] li[data-entry='" + id4 + "'] [data-name='pod-04']",
+			"[data-list=noauto] li[data-entry='appliance-01']", "[data-list=noauto] li[data-entry='pod-test*']",
 			"[data-list=exclude] li[data-entry='02:00:00:00:00:77']",
 			"button[data-rm='" + id3 + "']"},
 		"none": []string{
-			"li[data-entry='alienware-01'] [data-name]", "li[data-entry='ps5-test*'] [data-name]",
+			"li[data-entry='appliance-01'] [data-name]", "li[data-entry='pod-test*'] [data-name]",
 			"li[data-entry='devbox-02'] [data-name]", "li[data-entry='02:00:00:00:00:77'] [data-name]"}})
 	run(map[string]any{"name": "tiers: Remove sends the stored values", "route": "#/tiers", "status": st,
-		"click": []any{"button[data-rm='" + id4 + "']", "button[data-rm=alienware-01]", "button[data-save]",
+		"click": []any{"button[data-rm='" + id4 + "']", "button[data-rm=appliance-01]", "button[data-save]",
 			map[string]any{"type": "textarea.dlg-comment", "value": "names"}, "div.dlg-foot button.pri"},
 		"fetchedQuery": []string{
 			`^PUT /api/config/exclude-nodes\?dry_run=1 \{"exclude_nodes":\["devbox-02","02:00:00:00:00:77"\]\}$`,
-			`^PUT /api/config/no-auto-nodes\?dry_run=1 \{"no_auto_nodes":\["` + id3 + `","ps5-test\*"\]\}$`,
-			`^PUT /api/config/no-auto-nodes \{"no_auto_nodes":\["` + id3 + `","ps5-test\*"\],"comment":"names"\}$`}})
+			`^PUT /api/config/no-auto-nodes\?dry_run=1 \{"no_auto_nodes":\["` + id3 + `","pod-test\*"\]\}$`,
+			`^PUT /api/config/no-auto-nodes \{"no_auto_nodes":\["` + id3 + `","pod-test\*"\],"comment":"names"\}$`}})
 }
 
 // Machine details: a zone in no_auto_nodes reads "Named only", the owner's
 // word and the Tiers page's; no "Forced only" left in the new UI for it.
 func TestUINextNamedOnlyWord(t *testing.T) {
-	fetch := fixtureAnswers(t, []string{"--zones", "live", "--named-only", "ps5-02"}, "/api/status")
+	fetch := fixtureAnswers(t, []string{"--zones", "live", "--named-only", "pod-02"}, "/api/status")
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": map[string]any{}, "cases": []any{
 		map[string]any{"name": "machine details: Named only", "route": "#/nodes", "status": fetch["/api/status"], "width": 1536,
 			"expect": []string{"Named only"}, "absent": []string{"Forced only", "Forced-only", "forced only"}},
@@ -83,7 +83,7 @@ func TestUIActivityTinyUploadHasNoRate(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--zones", "live"}, "/api/status")
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ev := func(ago int, profile string, data map[string]any) map[string]any {
-		return map[string]any{"ts": now - int64(ago)*60000, "seq": ago, "type": "loadFinished", "severity": "info", "profile": profile, "nodes": []string{"ps5-01"},
+		return map[string]any{"ts": now - int64(ago)*60000, "seq": ago, "type": "loadFinished", "severity": "info", "profile": profile, "nodes": []string{"pod-01"},
 			"summary": "server words", "data": data}
 	}
 	events := []any{
@@ -199,13 +199,13 @@ func TestUINextProfilesPanelPlanNames(t *testing.T) {
 		idOf[m["hostname"].(string)] = m["id"].(string)
 	}
 	st["instances"] = append(st["instances"].([]any), map[string]any{"profile": "gemma-4-27b", "state": "ready", "in_flight": 0, "waiters": 0, "parallel": 1,
-		"nodes": []any{map[string]any{"id": idOf["ps5-03"], "role": "host", "share": 0.5}, map[string]any{"id": idOf["ps5-04"], "role": "helper", "share": 0.5}}})
+		"nodes": []any{map[string]any{"id": idOf["pod-03"], "role": "host", "share": 0.5}, map[string]any{"id": idOf["pod-04"], "role": "helper", "share": 0.5}}})
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "profiles panel: a plan, a count", "route": "#/profiles?profile=qwen3-14b", "status": st,
 			"page": []string{"Where it would go now", "would load on 1 "}, "pageHas": []string{"aside.side [data-would='1']"},
-			"pageNone": []string{"aside.side span.nodes"}, "notOnPage": []string{"ps5-05"}},
+			"pageNone": []string{"aside.side span.nodes"}, "notOnPage": []string{"pod-05"}},
 		map[string]any{"name": "profiles panel: loaded, where it is loaded", "route": "#/profiles?profile=gemma-4-27b", "status": st,
-			"page": []string{"Loaded on", "ps5-03", "ps5-04"}, "pageHas": []string{"aside.side [data-loaded-on] span.nodes"}, "pageNone": []string{"aside.side [data-would]"}},
+			"page": []string{"Loaded on", "pod-03", "pod-04"}, "pageHas": []string{"aside.side [data-loaded-on] span.nodes"}, "pageNone": []string{"aside.side [data-would]"}},
 	}})
 	// the plan says it is loaded (serve) but the status has no instance of it yet: a count, never "would load"
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{

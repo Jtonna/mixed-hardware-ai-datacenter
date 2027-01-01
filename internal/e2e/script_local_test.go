@@ -82,7 +82,7 @@ func startLocalClusterWith(t *testing.T, profiles string, allowed string, more f
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
 	nf := filepath.Join(t.TempDir(), "nodes.json")
 	b, _ := json.Marshal(map[string]any{"nodes": []map[string]any{
-		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)}})
+		node("02:00:00:00:00:01", "pod-a", 14000), node("02:00:00:00:00:02", "pod-b", 14000), node("02:00:00:00:00:03", "pod-c", 14000)}})
 	if err := os.WriteFile(nf, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ const localBesideBuiltin = `  big:
     model: big.gguf
     ctx: 4096
     host: server
-    force_nodes: [ps5-a]
+    force_nodes: [pod-a]
 ` + localProfiles
 
 const localBesideCommand = `  big:
@@ -184,7 +184,7 @@ func TestScriptLocal_TwoServerShapedBesideACommand(t *testing.T) {
 // checkTwoServerShaped: profiles hold big, whose process has flag on its
 // command line.
 func checkTwoServerShaped(t *testing.T, profiles, flag string) {
-	c := startLocalCluster(t, fmt.Sprintf(profiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "pin")
+	c := startLocalCluster(t, fmt.Sprintf(profiles, serverShapedScript("pod-b"), serverShapedScript("pod-c")), "pin")
 
 	// the plan: the serving role on the scheduler's machine, which nothing holds
 	status, body := c.post("/api/plan", `{"model":"toy-b"}`)
@@ -278,7 +278,7 @@ func checkTwoServerShaped(t *testing.T, profiles, flag string) {
 		t.Fatalf("running %v, want %v", got, want)
 	}
 	c.waitFor("toy-b's worker ended", 10*time.Second, func() bool { return len(c.endedSince(off)) == 1 })
-	if ends := c.endedSince(off); !strings.HasPrefix(ends[0], "ps5-b:") {
+	if ends := c.endedSince(off); !strings.HasPrefix(ends[0], "pod-b:") {
 		t.Fatalf("ends %v", ends)
 	}
 	if status, _ := c.chat("toy-c", false); status != 200 {
@@ -302,7 +302,7 @@ func TestScriptLocal_RefusedWithoutAllowlist(t *testing.T) {
 }
 
 func refusedLocally(t *testing.T, allowed, want string) {
-	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), allowed)
+	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("pod-b"), serverShapedScript("pod-c")), allowed)
 	status, body := c.chat("toy-b", false)
 	if status == 200 || !strings.Contains(body, want) {
 		t.Fatalf("toy-b: %d %s\nwant %q", status, body, want)
@@ -374,7 +374,7 @@ func TestScriptLocal_ShutdownStopsTheLocalRole(t *testing.T) {
 	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
 		t.Skip("needs /proc")
 	}
-	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("ps5-b"), serverShapedScript("ps5-c")), "pin")
+	c := startLocalCluster(t, fmt.Sprintf(localProfiles, serverShapedScript("pod-b"), serverShapedScript("pod-c")), "pin")
 	if status, body := c.chat("toy-b", false); status != 200 {
 		t.Fatalf("toy-b: %d %s", status, body)
 	}
@@ -463,10 +463,10 @@ func toyArchive(t *testing.T, build string, bin []byte) []byte {
 // import under its name is refused while it exists). The build is not
 // active (toy/b2 is), so only the use protects it.
 func TestScriptLocal_NoSwapWhileStarting(t *testing.T) {
-	slow := strings.Replace(serverShapedScript("ps5-b"), `e = engine("toy")`, `e = engine("toy", "b1")`, 1)
+	slow := strings.Replace(serverShapedScript("pod-b"), `e = engine("toy")`, `e = engine("toy", "b1")`, 1)
 	slow = strings.Replace(slow, `"--peers", addr("w1")]`, `"--peers", addr("w1"), "--start-delay", "4s"]`, 1)
 	other := append(append([]byte(nil), buildToyEngine(t)...), []byte("other bytes")...)
-	c := startLocalClusterWith(t, fmt.Sprintf(localProfiles, slow, serverShapedScript("ps5-c")), "pin", func(st *enginestore.Dir) {
+	c := startLocalClusterWith(t, fmt.Sprintf(localProfiles, slow, serverShapedScript("pod-c")), "pin", func(st *enginestore.Dir) {
 		src := t.TempDir()
 		if err := enginepkg.Write(src, enginepkg.Spec{Engine: "toy", Build: "b2",
 			Platforms: map[string]map[string][]byte{scriptPlatform: {toyProgram(): other}, localPlatform: {toyProgram(): other}}}); err != nil {

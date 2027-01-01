@@ -189,7 +189,7 @@ func TestConfigSchemaRevisionsRollbackExportImport(t *testing.T) {
 	if st, mm := e.cdo("PUT", "/api/config/tiers", `[{"match":{"local":true},"priority":1,"headroom_mib":100}]`, nil); st != 200 && st != 201 {
 		t.Fatalf("step 2: %d %v", st, mm)
 	}
-	if st, mm := e.cdo("PUT", "/api/config/exclude-nodes", `{"exclude_nodes":["ps5-x*"],"comment":"c"}`, nil); st != 200 && st != 201 {
+	if st, mm := e.cdo("PUT", "/api/config/exclude-nodes", `{"exclude_nodes":["pod-x*"],"comment":"c"}`, nil); st != 200 && st != 201 {
 		t.Fatalf("step 3: %d %v", st, mm)
 	}
 	if st, mm := e.cdo("PUT", "/api/config/node-overrides", `{"a":{"rpc":"192.0.2.3:50052"}}`, nil); st != 200 && st != 201 {

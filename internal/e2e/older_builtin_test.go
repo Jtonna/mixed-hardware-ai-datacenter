@@ -76,7 +76,7 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
     model: placed.gguf
     ctx: 2048
     needs_mib: 500
-    force_nodes: [ps5-a]
+    force_nodes: [pod-a]
     tensor_split: [1]
   hosted:
     kind: llama
@@ -94,7 +94,7 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
     aliases: [trashed-too]
 `}
 	ids := []string{"kept", "written", "placed", "hosted"}
-	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
+	o.members = append(o.members, smallNode(psA, "pod-a", "192.0.2.2"))
 	start := func(bin string, keep bool) *cluster {
 		saved := schedBin
 		defer func() { schedBin = saved }()

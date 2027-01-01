@@ -26,7 +26,7 @@ func TestRunning_DrainingShownAsReady_CmdRendered(t *testing.T) {
 }
 
 func TestRunning_StartingAndStopping(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000)
 	h.placed("n", 8000)
 	h.autoExit = false
@@ -44,7 +44,7 @@ func TestRunning_StartingAndStopping(t *testing.T) {
 }
 
 func TestProfiles_EveryProfileWithState(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.placed("idle", 8000)
 	h.ready("m")
@@ -76,7 +76,7 @@ func TestUpstream_ReadyOrDrainingOnly(t *testing.T) {
 }
 
 func TestStatus_QueueClaimsQuarantinesBackoffsView(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("big", 12000, onNodes("a"))
 	h.placed("other", 12000, onNodes("a"))
 	h.placed("bad", 8000, onNodes("b"))
@@ -108,7 +108,7 @@ func TestStatus_QueueClaimsQuarantinesBackoffsView(t *testing.T) {
 }
 
 func TestPlan_DryRunChangesNothing(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 9000))
 	h.placed("big", 12000)
 	h.placed("small", 7000)
 	h.placed("huge", 20000)
@@ -147,7 +147,7 @@ func TestPlan_DryRunChangesNothing(t *testing.T) {
 // fake "--port 0". A script's command keeps its placeholder; a command
 // profile's line is not shown.
 func TestRunning_NoFakePortBeforeTheStart(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), hostNode(8000))
 	h.placed("m", 8000)
 	h.command("x", 2000)
 	h.autoStart = false

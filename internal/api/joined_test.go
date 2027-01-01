@@ -200,7 +200,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 	if r := j.ok(sid, "set_tiers", `{"value":[{"match":{"local":true},"priority":1,"headroom_mib":100}]}`); r["revision"] != 4.0 {
 		t.Fatalf("%v", r)
 	}
-	if r := j.ok(sid, "set_exclude_nodes", `{"value":["ps5-x*"]}`); r["revision"] != 5.0 {
+	if r := j.ok(sid, "set_exclude_nodes", `{"value":["pod-x*"]}`); r["revision"] != 5.0 {
 		t.Fatalf("%v", r)
 	}
 	if r := j.ok(sid, "set_node_overrides", `{"value":{"a":{"rpc":"192.0.2.3:50052"}}}`); r["revision"] != 6.0 {
@@ -216,7 +216,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("%v", r)
 	}
 	full := j.ok(sid, "get_config", `{}`)
-	if full["revision"] != 8.0 || len(full["tiers"].([]any)) != 1 || full["exclude_nodes"].([]any)[0] != "ps5-x*" || full["node_overrides"].(map[string]any)["a"] == nil ||
+	if full["revision"] != 8.0 || len(full["tiers"].([]any)) != 1 || full["exclude_nodes"].([]any)[0] != "pod-x*" || full["node_overrides"].(map[string]any)["a"] == nil ||
 		full["recovery"].(map[string]any)["enabled"] != true || full["fleet"].(map[string]any)["local_node"] != "host-1" {
 		t.Fatalf("%v", full)
 	}

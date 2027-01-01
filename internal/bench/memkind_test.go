@@ -19,7 +19,7 @@ func statusDoc(nodes ...string) []byte {
 const (
 	// A console: Vulkan device sharing system memory, an integrated AMD GPU in
 	// the stats. The device list's free figure (13800) is not live.
-	consoleNode = `{"id":"c1","hostname":"ps5-a","free_mib":13000,"agent":{"mem_available_mib":9500,"platform":"linux-amd64-vulkan",
+	consoleNode = `{"id":"c1","hostname":"pod-a","free_mib":13000,"agent":{"mem_available_mib":9500,"platform":"linux-amd64-vulkan",
 	  "devices":[{"name":"Vulkan0","backend":"vulkan","total_mib":14336,"free_mib":13800,"shares_system_memory":true,"read_age_s":300}],
 	  "stats":{"stats_version":1,"sources":{"node":{"status":"ok","age_ms":500}},"memory":{"total_bytes":16000000000,"available_bytes":9961472000},
 	    "gpus":[{"id":"pci:0000:00:01.0","vendor":"amd","kind":"integrated","mem_total_bytes":15032385536,"mem_used_bytes":5368709120,"mem_source":"drm_vram_gtt"}]}}}`
@@ -95,11 +95,11 @@ func TestMemWatchKeepsKindsApart(t *testing.T) {
 	w := newMemWatch()
 	w.observe(&StatusInfo{Workers: []WorkerInfo{
 		{ID: "g1", Hostname: "laptop-a", AvailMiB: i64(12000), AvailKind: MemKindSystem, AvailNote: MemNoteNoLiveGPU},
-		{ID: "c1", Hostname: "ps5-a", AvailMiB: i64(9000), AvailKind: MemKindSystem},
+		{ID: "c1", Hostname: "pod-a", AvailMiB: i64(9000), AvailKind: MemKindSystem},
 	}})
 	w.observe(&StatusInfo{Workers: []WorkerInfo{
 		{ID: "g1", Hostname: "laptop-a", AvailMiB: i64(2600), AvailKind: MemKindGPU},
-		{ID: "c1", Hostname: "ps5-a", AvailMiB: i64(4000)},
+		{ID: "c1", Hostname: "pod-a", AvailMiB: i64(4000)},
 	}})
 	w.observe(&StatusInfo{Workers: []WorkerInfo{{ID: "g1", AvailMiB: i64(1000), AvailKind: MemKindSystem}}}) // ignored: the node has a GPU figure
 	got := w.result([]string{"c1", "g1"}, nil)
@@ -128,7 +128,7 @@ func TestMemWatchKeepsKindsApart(t *testing.T) {
 // The CSV has the GPU lowest in its own column and each node's figure with its kind.
 func TestCSVMemoryKinds(t *testing.T) {
 	r := &Run{ID: "r1", SuiteID: "s", Steps: []Step{{Idx: 0, BenchmarkID: "b", Profile: "p", State: StepDone, Outcome: OutcomeReady,
-		MemLow: []NodeMemLow{{ID: "c1", Node: "ps5-a", StepMiB: i64(4000), Kind: MemKindSystem}, {ID: "g1", Node: "laptop-a", StepMiB: i64(2600), Kind: MemKindGPU}}}}}
+		MemLow: []NodeMemLow{{ID: "c1", Node: "pod-a", StepMiB: i64(4000), Kind: MemKindSystem}, {ID: "g1", Node: "laptop-a", StepMiB: i64(2600), Kind: MemKindGPU}}}}}
 	out, err := ExportCSV(r)
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +142,7 @@ func TestCSVMemoryKinds(t *testing.T) {
 		col[h] = i
 	}
 	if recs[1][col["lowest_available_mib"]] != "4000" || recs[1][col["lowest_available_gpu_mib"]] != "2600" ||
-		recs[1][col["mem_low"]] != "ps5-a:system:4000;laptop-a:gpu:2600" {
+		recs[1][col["mem_low"]] != "pod-a:system:4000;laptop-a:gpu:2600" {
 		t.Fatalf("row %v", recs[1])
 	}
 }
@@ -155,7 +155,7 @@ func TestTrendKeepsKindsApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &Step{RunID: "r1", BenchmarkID: "b", Profile: "p", State: StepDone, Outcome: OutcomeReady,
-		MemLow: []NodeMemLow{{ID: "c1", Node: "ps5-a", StepMiB: i64(4000), Kind: MemKindSystem}, {ID: "g1", Node: "laptop-a", StepMiB: i64(2600), Kind: MemKindGPU}}}
+		MemLow: []NodeMemLow{{ID: "c1", Node: "pod-a", StepMiB: i64(4000), Kind: MemKindSystem}, {ID: "g1", Node: "laptop-a", StepMiB: i64(2600), Kind: MemKindGPU}}}
 	if err := s.AddStep(st); err != nil {
 		t.Fatal(err)
 	}

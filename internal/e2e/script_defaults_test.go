@@ -15,13 +15,13 @@ import (
 // rewritten; a benchmark's request gets them too. The fake engine
 // marks its usage event when the request asked for include_usage.
 func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
-	script := strings.Replace(toyScript("ps5-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
+	script := strings.Replace(toyScript("pod-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
 		`api = "chat", ready_timeout_s = 30, usage = {}, request_defaults = {"/stream_options/include_usage": True})`, 1)
 	if !strings.Contains(script, "request_defaults") {
 		t.Fatal("the toy script changed")
 	}
 	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+script,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 	stream := `{"model":"toy-chat","stream":true,"messages":[{"role":"user","content":"hi"}],"fake_stream_tokens":3}`
 	status, body := c.post("/v1/chat/completions", stream)
 	if status != 200 || !strings.Contains(body, "data: [DONE]") {
@@ -54,13 +54,13 @@ func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 // defaultsCluster is a toy chat profile whose plan sets
 // /stream_options/include_usage, with requests_live_timings off.
 func defaultsCluster(t *testing.T) *scriptCluster {
-	script := strings.Replace(toyScript("ps5-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
+	script := strings.Replace(toyScript("pod-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
 		`api = "chat", ready_timeout_s = 30, usage = {}, request_defaults = {"/stream_options/include_usage": True})`, 1)
 	if !strings.Contains(script, "request_defaults") {
 		t.Fatal("the toy script changed")
 	}
 	return startScriptCluster(t, "  toy-chat:\n    kind: script\n"+script,
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 }
 
 // engineBody sends body to /v1/chat/completions (as a benchmark's request

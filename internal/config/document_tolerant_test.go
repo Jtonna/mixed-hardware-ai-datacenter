@@ -15,7 +15,7 @@ import (
 func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	doc := `{
 	  "settings": {"queue_timeout": "90s", "x_setting_from_the_future": 7},
-	  "tiers": [{"match": {"hostname": "ps5-*", "rack": "r1"}, "priority": 1, "glow": true}],
+	  "tiers": [{"match": {"hostname": "pod-*", "rack": "r1"}, "priority": 1, "glow": true}],
 	  "profiles": {
 	    "qwen": {"kind": "command", "cmd": "a --port ${PORT}", "needs_mib": 4096, "x_field_from_the_future": "a small model", "ttl": "5m"},
 	    "gemma": {"kind": "command", "cmd": "b --port ${PORT}", "needs_mib": 2048, "x_field_from_the_future": "another"}
@@ -43,7 +43,7 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	if d.Settings["queue_timeout"] != "90s" || d.Settings["x_setting_from_the_future"] != nil {
 		t.Fatalf("settings %v", d.Settings)
 	}
-	if d.Tiers[0].Match.Hostname != "ps5-*" || d.Tiers[0].Priority != 1 || d.NodeOverrides["a"].RPC != "192.0.2.1:50052" {
+	if d.Tiers[0].Match.Hostname != "pod-*" || d.Tiers[0].Priority != 1 || d.NodeOverrides["a"].RPC != "192.0.2.1:50052" {
 		t.Fatalf("tiers or overrides lost: %+v %+v", d.Tiers, d.NodeOverrides)
 	}
 	// what is kept builds: the unknown setting no longer fails validation

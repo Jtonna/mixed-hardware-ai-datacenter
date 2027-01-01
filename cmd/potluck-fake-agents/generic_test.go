@@ -43,7 +43,7 @@ func getState(t *testing.T, at string) agentproto.LaunchState {
 func TestAcceptGeneric(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "ps5-a"}}
+	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a"}}
 	fillDefaults(&nodes[0])
 	assignAddrs(nodes, "127.0.0.2")
 	launchLog := filepath.Join(t.TempDir(), "launches.jsonl")
@@ -137,7 +137,7 @@ func TestAcceptGeneric(t *testing.T) {
 			Node    string                   `json:"node"`
 			Request agentproto.LaunchRequest `json:"request"`
 		}
-		if err := json.Unmarshal([]byte(line), &l); err != nil || l.Node != "ps5-a" {
+		if err := json.Unmarshal([]byte(line), &l); err != nil || l.Node != "pod-a" {
 			t.Fatalf("launch log line %q: %v", line, err)
 		}
 		ids = append(ids, l.Request.LaunchID+"/"+string(l.Request.Role))

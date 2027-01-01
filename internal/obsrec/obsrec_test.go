@@ -105,25 +105,25 @@ func TestWriterBoundDropsOldest(t *testing.T) {
 
 func TestEventRecordCarriesTraceIDs(t *testing.T) {
 	e := history.Event{Ts: 1796918533432, Seq: 7, Type: history.TLoadStarted, Severity: "info", Profile: "qwen4-35b",
-		Nodes: []string{"desktop-llm", "ps5-a"}, SessionID: "ld-1-56", InstanceKey: "in-1796918533432-56", Summary: "Loading.",
+		Nodes: []string{"desktop-box", "pod-a"}, SessionID: "ld-1-56", InstanceKey: "in-1796918533432-56", Summary: "Loading.",
 		Data: map[string]any{"cause_request_id": int64(1796918533000001), "request_ids": []int64{1796918533000001, 2},
-			"bytes_total": float64(10), "host_choice": map[string]any{"host": "desktop-llm"}}}
+			"bytes_total": float64(10), "host_choice": map[string]any{"host": "desktop-box"}}}
 	idOf := func(n string) (string, bool) {
-		if n == "desktop-llm" {
+		if n == "desktop-box" {
 			return "b4:2e:99:34:4d:d0", true
 		}
 		return "", false
 	}
-	rec := EventRecord(e, Local{ID: "omen-runner", Name: "omen-runner"}, idOf)
-	want := map[string]any{"source": "event", "node_id": "omen-runner", "type": "loadStarted", "instance_key": "in-1796918533432-56",
-		"session_id": "ld-1-56", "profile": "qwen4-35b", "nodes": "desktop-llm,ps5-a", "node_ids": "b4:2e:99:34:4d:d0", // ps5-a is not known: left out
+	rec := EventRecord(e, Local{ID: "sched-runner", Name: "sched-runner"}, idOf)
+	want := map[string]any{"source": "event", "node_id": "sched-runner", "type": "loadStarted", "instance_key": "in-1796918533432-56",
+		"session_id": "ld-1-56", "profile": "qwen4-35b", "nodes": "desktop-box,pod-a", "node_ids": "b4:2e:99:34:4d:d0", // pod-a is not known: left out
 		"cause_request_id": "1796918533000001", "_msg": "Loading.", "data.bytes_total": float64(10)}
 	for k, v := range want {
 		if rec[k] != v {
 			t.Errorf("%s = %v, want %v", k, rec[k], v)
 		}
 	}
-	if s, _ := rec["data.host_choice"].(string); !strings.Contains(s, `"host":"desktop-llm"`) {
+	if s, _ := rec["data.host_choice"].(string); !strings.Contains(s, `"host":"desktop-box"`) {
 		t.Errorf("nested data must be a JSON string, got %v", rec["data.host_choice"])
 	}
 	if rec["_time"] != "2026-12-10T16:02:13.432Z" {
@@ -137,11 +137,11 @@ func TestRequestRecordHasNoTextAndLinksInstance(t *testing.T) {
 	r := usage.Request{ID: 1796918533000001, Status: "done", Kind: "v1", Path: "/v1/chat/completions", Profile: "qwen4-35b",
 		QueuedAt: 1000, StartedAt: 1500, FirstTokenAt: 2300, EndedAt: 5000, WaitMS: 500, DurationMS: 3500,
 		TokensIn: &in, TokensOut: &out, DecodeTPS: &tps, SchedID: 9, Instance: 56, InstanceKey: "in-1-56", Session: "ld-2-56",
-		HostNode: "b4:2e", Nodes: []usage.Node{{ID: "b4:2e", Name: "desktop-llm", Role: "host", Share: 0.25}, {ID: "50:b0", Name: "ps5-c", Role: "helper", Share: 0.75}},
+		HostNode: "b4:2e", Nodes: []usage.Node{{ID: "b4:2e", Name: "desktop-box", Role: "host", Share: 0.25}, {ID: "50:b0", Name: "pod-c", Role: "helper", Share: 0.75}},
 		Message: "secret prompt words"}
-	rec := RequestRecord(r, Local{ID: "omen-runner", Name: "omen-runner"})
+	rec := RequestRecord(r, Local{ID: "sched-runner", Name: "sched-runner"})
 	for k, v := range map[string]any{"request_id": "1796918533000001", "instance_key": "in-1-56", "session_id": "ld-2-56",
-		"node_id": "b4:2e", "node_name": "desktop-llm", "ttft_ms": int64(800), "tokens_in": 120, "decode_tps": 31.23,
+		"node_id": "b4:2e", "node_name": "desktop-box", "ttft_ms": int64(800), "tokens_in": 120, "decode_tps": 31.23,
 		"node_ids": "b4:2e,50:b0", "status": "done"} {
 		if rec[k] != v {
 			t.Errorf("%s = %v (%T), want %v", k, rec[k], rec[k], v)
@@ -177,7 +177,7 @@ func TestSamplerKeepsWindowExtremesAndPhase(t *testing.T) {
 	i := 0
 	s := NewSampler(SamplerOptions{Writer: w, Read: func(ctx context.Context, zones bool) ([]NodeSample, error) {
 		r := readings[min(i, len(readings)-1)]
-		n := NodeSample{ID: "0c:70", Name: "ps5-80ed07ac", Platform: "linux-amd64-vulkan", LaunchID: "ln-1-56-3", Profile: "qwen4-35b",
+		n := NodeSample{ID: "0c:70", Name: "pod-80ed07ac", Platform: "linux-amd64-vulkan", LaunchID: "ln-1-56-3", Profile: "qwen4-35b",
 			InstanceKey: "in-1-56", Role: "helper", Stats: statsJSON(r.temp, r.clock)}
 		if zones {
 			n.Zone, n.Busy = r.zone, 1
@@ -232,7 +232,7 @@ func TestFieldWord(t *testing.T) {
 }
 
 // The stats objects of three real machines (captured from live /api/status on
-// 2026-12-10): a PS5, desktop-llm (Nvidia) and alienware-llm (Nvidia plus an
+// 2026-12-10): a small node, desktop-box (Nvidia) and appliance-llm (Nvidia plus an
 // AMD integrated GPU) all map to the fields of the plan.
 func TestStatsRecordFromLiveSamples(t *testing.T) {
 	b, err := os.ReadFile("testdata/live_stats.json")
@@ -248,9 +248,9 @@ func TestStatsRecordFromLiveSamples(t *testing.T) {
 	}
 	s := NewSampler(SamplerOptions{Writer: New(Options{})})
 	want := map[string][]string{
-		"ps5-80ed07ac":  {"gpu0_temp_c", "gpu0_clock_mhz", "cpu_temp_c", "temp_mainsoc_c", "fan0_duty_pct", "net_rx_mbps"},
-		"desktop-llm":   {"gpu0_temp_c", "gpu0_clock_mhz", "gpu0_power_w", "gpu0_fan_pct", "cpu_temp_c"},
-		"alienware-llm": {"gpu0_temp_c", "gpu0_power_w", "gpu1_temp_c", "gpu1_power_w", "cpu_temp_c", "fan0_id"},
+		"pod-80ed07ac":  {"gpu0_temp_c", "gpu0_clock_mhz", "cpu_temp_c", "temp_mainsoc_c", "fan0_duty_pct", "net_rx_mbps"},
+		"desktop-box":   {"gpu0_temp_c", "gpu0_clock_mhz", "gpu0_power_w", "gpu0_fan_pct", "cpu_temp_c"},
+		"appliance-llm": {"gpu0_temp_c", "gpu0_power_w", "gpu1_temp_c", "gpu1_power_w", "cpu_temp_c", "fan0_id"},
 	}
 	for _, n := range nodes {
 		st, ok := parseStats(n.Stats)
@@ -291,18 +291,18 @@ func TestEventRecordDropsNonFiniteFloats(t *testing.T) {
 
 // Every record has the standard base fields (internal/logschema).
 func TestRecordsCarryTheStandardBaseFields(t *testing.T) {
-	l := Local{ID: "omen-id", Name: "omen-runner"}
+	l := Local{ID: "sched-id", Name: "sched-runner"}
 	ev := EventRecord(history.Event{Ts: 1, Type: "loadFinished", Severity: "warn"}, l, nil)
-	if ev["host"] != "omen-runner" || ev["service"] != "potluck" || ev["role"] != "scheduler" || ev["level"] != "warn" || ev["level_from"] != "default" {
+	if ev["host"] != "sched-runner" || ev["service"] != "potluck" || ev["role"] != "scheduler" || ev["level"] != "warn" || ev["level_from"] != "default" {
 		t.Fatalf("event base %v", ev)
 	}
-	ok := RequestRecord(usage.Request{ID: 1, Status: usage.StatusDone, HostNode: "mac-a", Nodes: []usage.Node{{ID: "mac-a", Name: "ps5-a", Role: "host"}}}, l)
-	if ok["host"] != "ps5-a" || ok["node_id"] != "mac-a" || ok["role"] != "host" || ok["level"] != "info" || ok["service"] != "potluck" {
+	ok := RequestRecord(usage.Request{ID: 1, Status: usage.StatusDone, HostNode: "mac-a", Nodes: []usage.Node{{ID: "mac-a", Name: "pod-a", Role: "host"}}}, l)
+	if ok["host"] != "pod-a" || ok["node_id"] != "mac-a" || ok["role"] != "host" || ok["level"] != "info" || ok["service"] != "potluck" {
 		t.Fatalf("request base %v", ok)
 	}
 	for st, want := range map[string]string{usage.StatusRefused: "warn", usage.StatusCancelled: "warn", usage.StatusFailed: "error"} {
 		r := RequestRecord(usage.Request{ID: 2, Status: st}, l)
-		if r["level"] != want || r["host"] != "omen-runner" || r["role"] != "scheduler" {
+		if r["level"] != want || r["host"] != "sched-runner" || r["role"] != "scheduler" {
 			t.Fatalf("%s: %v", st, r)
 		}
 	}

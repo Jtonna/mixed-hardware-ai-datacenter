@@ -3,7 +3,7 @@
 //
 //   live      shaped like the real instance: tier 1 platform
 //             linux-amd64-vulkan (the six consoles), tier 2 host name
-//             alienware* (one cuda laptop, alienware-01, named only), tier 3
+//             appliance* (one cuda laptop, appliance-01, named only), tier 3
 //             the local zone (scheduler-host), tier 4 host name laptop-* and
 //             platform linux-amd64-cuda (no zone). devbox-02 (the other cuda
 //             laptop, excluded) fits no tier: tier_reason "no tier matches".
@@ -19,20 +19,20 @@
 
 const LIVE_TIERS = [
   { match: { platform: 'linux-amd64-vulkan' }, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: '3s' },
-  { match: { hostname: 'alienware*' }, priority: 2, headroom_mib: 256, link_mb_s: 60, settle: '8s' },
+  { match: { hostname: 'appliance*' }, priority: 2, headroom_mib: 256, link_mb_s: 60, settle: '8s' },
   { match: { local: true }, priority: 3, headroom_mib: 450, settle: '2s' },
   { match: { hostname: 'laptop-*', platform: 'linux-amd64-cuda' }, priority: 4, headroom_mib: 500, link_mb_s: 10 },
 ];
 const CATCHALL_TIERS = [{ match: {}, priority: 1, headroom_mib: 512, link_mb_s: 80, settle: '3s' }, ...LIVE_TIERS.map((t, i) => Object.assign({}, t, { priority: i + 2 }))];
 
 // the names the live pool's two cuda laptops carry in these states
-export const RENAME = { 'laptop-01': 'alienware-01', 'laptop-02': 'devbox-02' };
+export const RENAME = { 'laptop-01': 'appliance-01', 'laptop-02': 'devbox-02' };
 export const LOCAL = { id: 'local', name: 'scheduler-host' };
 
 // tierLists(mode) -> the stored lists GET /api/config carries, or null
 export function tierLists(mode) {
   if (mode !== 'live' && mode !== 'catchall') return null;
-  return { tiers: mode === 'live' ? LIVE_TIERS : CATCHALL_TIERS, exclude_nodes: ['devbox-02', '02:00:00:00:00:77'], no_auto_nodes: ['alienware-01'], node_overrides: {} };
+  return { tiers: mode === 'live' ? LIVE_TIERS : CATCHALL_TIERS, exclude_nodes: ['devbox-02', '02:00:00:00:00:77'], no_auto_nodes: ['appliance-01'], node_overrides: {} };
 }
 
 const settleOf = t => t.settle || '0s';
@@ -43,8 +43,8 @@ const facts = (tiers, index) => {
 // the tier the server put each zone in (by name), 0 for none
 function indexOf(mode, name) {
   if (mode === 'catchall') return 1;
-  if (/^ps5-0[1-6]$/.test(name)) return 1;
-  if (name === 'alienware-01') return 2;
+  if (/^pod-0[1-6]$/.test(name)) return 1;
+  if (name === 'appliance-01') return 2;
   if (name === LOCAL.name) return 3;
   return 0;
 }

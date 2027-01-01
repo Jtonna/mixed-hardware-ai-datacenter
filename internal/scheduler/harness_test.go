@@ -113,7 +113,7 @@ func newHarness(t fatalT) *harness {
 
 // ---- cluster fixtures ----
 
-func ps5(id string, n int, free int) core.Node {
+func smallNode(id string, n int, free int) core.Node {
 	return core.Node{ID: core.NodeID(id), Hostname: id, Online: true, Addr: fmt.Sprintf("192.0.2.%d:50052", n),
 		TotalMiB: 16000, FreeMiB: free, Priority: 1, HeadroomMiB: 1000, SharedMemory: true, LinkMBs: 11, Settle: 3 * time.Second}
 }

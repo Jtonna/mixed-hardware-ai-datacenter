@@ -11,7 +11,7 @@ import (
 // (config.PoolText); reason codes do not change.
 
 func TestWording_NamedNodeAbsent(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	forcedProfile(h, "a", "ghost")
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
 	h.viewChanged()
@@ -24,7 +24,7 @@ func TestWording_NamedNodeAbsent(t *testing.T) {
 }
 
 func TestWording_ExcludedNodeInPoolLog(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.cfg.ExcludeNodes = []string{"a"}
 	h.step(evTick{})
 	h.mustLog("excluded node in pool", "node", "a")

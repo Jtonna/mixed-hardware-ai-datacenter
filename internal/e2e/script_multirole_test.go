@@ -68,8 +68,8 @@ type splitCluster struct {
 }
 
 // startSplitCluster runs the scheduler with an engine store holding the toy
-// engine's real program, and three fake nodes (ps5-a at 127.0.0.2, ps5-b
-// at .3, ps5-c at .4) that run it.
+// engine's real program, and three fake nodes (pod-a at 127.0.0.2, pod-b
+// at .3, pod-c at .4) that run it.
 func startSplitCluster(t *testing.T, profiles string) *splitCluster {
 	t.Helper()
 	return startSplitClusterOf(t, profiles, splitNodes())
@@ -77,7 +77,7 @@ func startSplitCluster(t *testing.T, profiles string) *splitCluster {
 
 func splitNodes() []map[string]any {
 	return []map[string]any{
-		node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000), node("02:00:00:00:00:03", "ps5-c", 14000)}
+		node("02:00:00:00:00:01", "pod-a", 14000), node("02:00:00:00:00:02", "pod-b", 14000), node("02:00:00:00:00:03", "pod-c", 14000)}
 }
 
 // startSplitClusterOf is startSplitCluster with the three nodes given.
@@ -152,19 +152,19 @@ func startProgramCluster(t *testing.T, program []byte, o options, nodes []map[st
 	return sc
 }
 
-// splitScript: w1 on ps5-b and w2 on ps5-c do not serve and want their own
-// per-launch keys; host on ps5-a serves and gets both addresses and both
+// splitScript: w1 on pod-b and w2 on pod-c do not serve and want their own
+// per-launch keys; host on pod-a serves and gets both addresses and both
 // keys (role_key, in its env).
 func splitScript(w1MiB, w2MiB int) string {
 	return fmt.Sprintf(`
     script: |
       def plan(req, fleet):
           e = engine("toy")
-          w1 = role(fleet.node("ps5-b"), e, program = %[1]q, name = "w1", env = {"API_KEY": KEY},
+          w1 = role(fleet.node("pod-b"), e, program = %[1]q, name = "w1", env = {"API_KEY": KEY},
                     args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = %[2]d))
-          w2 = role(fleet.node("ps5-c"), e, program = %[1]q, name = "w2", env = {"API_KEY": KEY},
+          w2 = role(fleet.node("pod-c"), e, program = %[1]q, name = "w2", env = {"API_KEY": KEY},
                     args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = %[3]d))
-          h = role(fleet.node("ps5-a"), e, program = %[1]q, name = "host", serves = True,
+          h = role(fleet.node("pod-a"), e, program = %[1]q, name = "host", serves = True,
                    args = ["--listen", BIND, "--port", PORT, "--peers", addr("w1") + "," + addr("w2")],
                    env = {"API_KEY": KEY, "PEER_KEYS": role_key("w1") + "," + role_key("w2")},
                    needs = mem(device_mib = 2000))
@@ -258,7 +258,7 @@ func TestScriptMultiRole_HostGetsTheWorkersAddrs(t *testing.T) {
 	}
 	c.waitFor("toy-split gone", 15*time.Second, func() bool { return len(c.running()) == 0 && len(c.endedSince(off)) == 3 })
 	ends := c.endedSince(off)
-	if !strings.HasPrefix(ends[0], "ps5-a:") {
+	if !strings.HasPrefix(ends[0], "pod-a:") {
 		t.Fatalf("the serving role stops first: %v", ends)
 	}
 	// nothing is left on the nodes: a second load starts the same way
@@ -327,7 +327,7 @@ func TestScriptMultiRole_EvictionOfAScript(t *testing.T) {
     kind: script
     script: |
       def plan(req, fleet):
-          r = role(fleet.node("ps5-b"), engine("toy"), program = %q, env = {"API_KEY": KEY},
+          r = role(fleet.node("pod-b"), engine("toy"), program = %q, env = {"API_KEY": KEY},
                    args = ["--listen", BIND, "--port", PORT], needs = mem(device_mib = 9000))
           return plan([r], api = "chat", ready_timeout_s = 30)
 `, toyProgram()))
@@ -353,7 +353,7 @@ func checkSplitEviction(t *testing.T, big string) {
 	if got := c.runningModels(); len(got) != 1 || got[0] != "big:ready" {
 		t.Fatalf("running %v, want only big", got)
 	}
-	if ends := c.endedSince(off); len(ends) != 3 || !strings.HasPrefix(ends[0], "ps5-a:") {
+	if ends := c.endedSince(off); len(ends) != 3 || !strings.HasPrefix(ends[0], "pod-a:") {
 		t.Fatalf("every role of toy-split ended, the serving one first: %v", ends)
 	}
 }

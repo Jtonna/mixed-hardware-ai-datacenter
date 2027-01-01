@@ -95,40 +95,40 @@ func TestPlaceWorkedChecks(t *testing.T) {
 func TestPlaceTierWalk(t *testing.T) {
 	runPlaceCases(t, []placeCase{
 		{
-			name: "pool of PS5s before a single Nvidia laptop that fits",
+			name: "pool of small nodes before a single Nvidia laptop that fits",
 			req:  base(12000),
-			free: []Candidate{nd("ps5-a", 1, 7000), nd("ps5-b", 1, 7000), nd("laptop", 2, 12500)},
-			want: []string{"ps5-a", "ps5-b"},
+			free: []Candidate{nd("pod-a", 1, 7000), nd("pod-b", 1, 7000), nd("laptop", 2, 12500)},
+			want: []string{"pod-a", "pod-b"},
 		},
 		{
 			name: "host machine reached only when tiers 1 and 2 cannot hold the model",
 			req:  base(7700),
-			free: []Candidate{nd("ps5-a", 1, 3000), nd("laptop", 2, 7629), local("host-1", 3, 7895)},
-			want: []string{"ps5-a", "laptop"},
+			free: []Candidate{nd("pod-a", 1, 3000), nd("laptop", 2, 7629), local("host-1", 3, 7895)},
+			want: []string{"pod-a", "laptop"},
 		},
 		{
 			name: "host machine used when tiers 1 and 2 together are too small",
 			req:  base(11000),
-			free: []Candidate{nd("ps5-a", 1, 3000), nd("laptop", 2, 7629), local("host-1", 3, 7895)},
+			free: []Candidate{nd("pod-a", 1, 3000), nd("laptop", 2, 7629), local("host-1", 3, 7895)},
 			want: []string{"laptop", "host-1"},
 		},
 		{
 			name: "single node in tier 1 beats everything",
 			req:  base(5000),
-			free: []Candidate{local("host-1", 3, 7895), nd("laptop", 2, 7629), nd("ps5-a", 1, 13000)},
-			want: []string{"ps5-a"},
+			free: []Candidate{local("host-1", 3, 7895), nd("laptop", 2, 7629), nd("pod-a", 1, 13000)},
+			want: []string{"pod-a"},
 		},
 		{
 			name: "single: smallest budget that still fits",
 			req:  base(5000),
-			free: []Candidate{nd("ps5-a", 1, 13000), nd("ps5-b", 1, 6000), nd("ps5-c", 1, 4000)},
-			want: []string{"ps5-b"},
+			free: []Candidate{nd("pod-a", 1, 13000), nd("pod-b", 1, 6000), nd("pod-c", 1, 4000)},
+			want: []string{"pod-b"},
 		},
 		{
 			name: "single: equal budgets broken by ID",
 			req:  base(5000),
-			free: []Candidate{nd("ps5-c", 1, 6000), nd("ps5-b", 1, 6000)},
-			want: []string{"ps5-b"},
+			free: []Candidate{nd("pod-c", 1, 6000), nd("pod-b", 1, 6000)},
+			want: []string{"pod-b"},
 		},
 		{
 			name: "pool: fewest nodes wins over larger pools",
@@ -157,8 +157,8 @@ func TestPlaceTierWalk(t *testing.T) {
 		{
 			name: "device order: better tier first, then larger budget, then ID",
 			req:  with(base(16000), func(r *Request) { r.MaxPool = 5 }),
-			free: []Candidate{local("host-1", 3, 7895), nd("laptop", 2, 2000), nd("ps5-b", 1, 2000), nd("ps5-a", 1, 2000), nd("ps5-c", 1, 3000)},
-			want: []string{"ps5-c", "ps5-a", "ps5-b", "laptop", "host-1"},
+			free: []Candidate{local("host-1", 3, 7895), nd("laptop", 2, 2000), nd("pod-b", 1, 2000), nd("pod-a", 1, 2000), nd("pod-c", 1, 3000)},
+			want: []string{"pod-c", "pod-a", "pod-b", "laptop", "host-1"},
 		},
 		{
 			name:       "one MiB more than the sum does not fit",
@@ -202,7 +202,7 @@ func TestPlaceLimits(t *testing.T) {
 		{
 			name: "allow_tiers can skip a preferred tier",
 			req:  with(base(5000), func(r *Request) { r.AllowTiers = []int{2, 3} }),
-			free: []Candidate{nd("ps5-a", 1, 13000), nd("laptop", 2, 7629)},
+			free: []Candidate{nd("pod-a", 1, 13000), nd("laptop", 2, 7629)},
 			want: []string{"laptop"},
 		},
 		{name: "empty input", req: base(1), free: nil, wantReason: NoFit},
@@ -218,11 +218,11 @@ func TestPlaceForced(t *testing.T) {
 		}
 		return r
 	}
-	free := []Candidate{nd("ps5-a", 1, 13000), nd("laptop", 2, 7629), local("host-1", 3, 7895)}
+	free := []Candidate{nd("pod-a", 1, 13000), nd("laptop", 2, 7629), local("host-1", 3, 7895)}
 	runPlaceCases(t, []placeCase{
-		{name: "forced nodes present, config order kept", req: forced("laptop", "ps5-a"), free: free, want: []string{"laptop", "ps5-a"}},
-		{name: "forced nodes in a different order", req: forced("host-1", "laptop", "ps5-a"), free: free, want: []string{"host-1", "laptop", "ps5-a"}},
-		{name: "forced node missing", req: forced("ps5-a", "ps5-zz", "laptop"), free: free, wantReason: ForcedUnavailable, wantMissing: []string{"ps5-zz"}},
+		{name: "forced nodes present, config order kept", req: forced("laptop", "pod-a"), free: free, want: []string{"laptop", "pod-a"}},
+		{name: "forced nodes in a different order", req: forced("host-1", "laptop", "pod-a"), free: free, want: []string{"host-1", "laptop", "pod-a"}},
+		{name: "forced node missing", req: forced("pod-a", "pod-zz", "laptop"), free: free, wantReason: ForcedUnavailable, wantMissing: []string{"pod-zz"}},
 		{
 			name: "forced name that resolved to nothing",
 			req: with(forced("laptop"), func(r *Request) {
@@ -236,17 +236,17 @@ func TestPlaceForced(t *testing.T) {
 			free: []Candidate{nd("laptop", 2, 500)}, wantReason: ForcedUnavailable, wantMissing: []string{"laptop"},
 		},
 		{name: "forced with empty input", req: forced("laptop"), free: nil, wantReason: ForcedUnavailable, wantMissing: []string{"laptop"}},
-		{name: "forced ignores max_pool", req: with(forced("host-1", "laptop", "ps5-a"), func(r *Request) { r.MaxPool = 1 }), free: free, want: []string{"host-1", "laptop", "ps5-a"}},
+		{name: "forced ignores max_pool", req: with(forced("host-1", "laptop", "pod-a"), func(r *Request) { r.MaxPool = 1 }), free: free, want: []string{"host-1", "laptop", "pod-a"}},
 	})
 }
 
 func TestPlaceCarriesNodeDetails(t *testing.T) {
-	p, err := Place(base(10000), []Candidate{local("host-1", 3, 7895), nd("ps5-a", 1, 3000)})
+	p, err := Place(base(10000), []Candidate{local("host-1", 3, 7895), nd("pod-a", 1, 3000)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []core.PlacedNode{
-		{ID: "ps5-a", Addr: "ps5-a:50052", BudgetMiB: 3000},
+		{ID: "pod-a", Addr: "pod-a:50052", BudgetMiB: 3000},
 		{ID: "host-1", Local: true, BudgetMiB: 7895},
 	}
 	if !reflect.DeepEqual(p.Nodes, want) {
@@ -283,9 +283,9 @@ func TestPlaceInvalidInput(t *testing.T) {
 
 func TestNoPlacementMessages(t *testing.T) {
 	_, err := Place(with(base(1), func(r *Request) {
-		r.Force = []ForcedNode{{Name: "ps5-x", ID: "x"}, {Name: "laptop-1", ID: "y"}}
+		r.Force = []ForcedNode{{Name: "pod-x", ID: "x"}, {Name: "laptop-1", ID: "y"}}
 	}), nil)
-	if err == nil || !strings.Contains(err.Error(), "ps5-x, laptop-1") {
+	if err == nil || !strings.Contains(err.Error(), "pod-x, laptop-1") {
 		t.Fatalf("message %v should name the missing forced nodes", err)
 	}
 }

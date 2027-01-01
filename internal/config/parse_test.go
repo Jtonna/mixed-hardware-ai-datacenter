@@ -51,7 +51,7 @@ defaults:
   command_load_timeout: 2s
   max_pool: 2
 tiers:
-  - match: { hostname: "ps5-*", local: false }
+  - match: { hostname: "pod-*", local: false }
     priority: 1
     headroom_mib: 1024
     shared_memory: true
@@ -79,7 +79,7 @@ node_overrides:
 	if tr.Priority != 1 || tr.HeadroomMiB != 1024 || !tr.SharedMemory || tr.LinkMBs != 11 || tr.Settle != 3*time.Second {
 		t.Errorf("tier: %+v", tr)
 	}
-	if tr.Match.Hostname != "ps5-*" || tr.Match.Local == nil || *tr.Match.Local {
+	if tr.Match.Hostname != "pod-*" || tr.Match.Local == nil || *tr.Match.Local {
 		t.Errorf("match: %+v", tr.Match)
 	}
 	if c.NodeOverrides["laptop"].RPC != "192.0.2.3:50052" {

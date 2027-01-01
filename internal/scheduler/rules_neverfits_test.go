@@ -116,11 +116,11 @@ func TestNeverFits_UnknownOrAbsentNodesWait(t *testing.T) {
 	cases := map[string]func(h *harness){
 		"absent": func(h *harness) { h.knownAbsent(KnownAbsentNode{ID: "c"}) },
 		"offline": func(h *harness) {
-			h.view.set(ps5("c", 3, 13000))
+			h.view.set(smallNode("c", 3, 13000))
 			h.view.modify("c", func(n *core.Node) { n.Online = false })
 		},
 		"unknown": func(h *harness) {
-			h.view.set(ps5("c", 3, 13000))
+			h.view.set(smallNode("c", 3, 13000))
 			h.view.modify("c", func(n *core.Node) { n.FreeUnknown, n.FreeMiB = true, 0 })
 		},
 	}

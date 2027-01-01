@@ -30,7 +30,7 @@ const measuringScript = `
           return {"end_lines": len(lines)}
       def plan(req, fleet):
           e = engine("toy")
-          n = fleet.node("ps5-a")
+          n = fleet.node("pod-a")
           m, kw = {}, {}
           if hasattr(fleet, "measured"):
               m = fleet.measured("older-check", n, e)
@@ -46,7 +46,7 @@ const unguardedScript = `
     script: |
       def plan(req, fleet):
           e = engine("toy")
-          r = role(fleet.node("ps5-a"), e, program = "toy-server",
+          r = role(fleet.node("pod-a"), e, program = "toy-server",
                    args = ["--listen", BIND, "--port", PORT], env = {"API_KEY": KEY},
                    needs = mem(device_mib = 4000))
           return plan([r], api = "chat", ready_timeout_s = 30, log_match = ["."])
@@ -59,7 +59,7 @@ const placingScript = `
     script: |
       def plan(req, fleet):
           e = engine("toy")
-          n = fleet.node("ps5-a")
+          n = fleet.node("pod-a")
           if hasattr(fleet, "place"):
               p = fleet.place(4000, nodes = [n])
               if not p.ok:
@@ -77,7 +77,7 @@ const unguardedPlacingScript = `
     script: |
       def plan(req, fleet):
           e = engine("toy")
-          p = fleet.place(4000, nodes = ["ps5-a"])
+          p = fleet.place(4000, nodes = ["pod-a"])
           if not p.ok:
               fleet.wait(p.message)
           r = role(p.nodes[0].node, e, program = "toy-server",
@@ -99,7 +99,7 @@ func TestRefusedForPlaceTakesNoOtherFailure(t *testing.T) {
 	}
 	for body, status := range map[string]int{
 		refusal: 500,
-		`{"error":{"code":503,"message":"load failed: the placement on ps5-a did not become ready","reason":"load_failed"}}`:                          503,
+		`{"error":{"code":503,"message":"load failed: the placement on pod-a did not become ready","reason":"load_failed"}}`:                          503,
 		`{"error":{"code":503,"message":"script refused: profile toy-placing-unguarded: fleet.place: no placement facts","reason":"script refused"}}`: 503,
 	} {
 		if refusedForPlace(status, body) {
@@ -152,7 +152,7 @@ func singleTwin(t *testing.T) string {
 	}
 	var b strings.Builder
 	b.WriteString("  twin:\n    kind: script\n    options:\n      model: twin.gguf\n      ctx: \"4096\"\n      build: b1\n" +
-		"      node: ps5-a\n      device_mib: \"3000\"\n      ready_timeout_s: \"60\"\n" +
+		"      node: pod-a\n      device_mib: \"3000\"\n      ready_timeout_s: \"60\"\n" +
 		"      figures_build: b1\n      figures_digests: \"" + llamaB1Figures(t) + "\"\n    script: |\n")
 	for _, l := range strings.Split(strings.TrimRight(string(src), "\n"), "\n") {
 		if l == "" {
@@ -196,8 +196,8 @@ func TestOlderSchedulerServesOnNewSchedulerDB(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	nodes := []map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)}
-	plain := "  toy-plain:\n    kind: script\n" + toyScript("ps5-a", "chat", 4000)
+	nodes := []map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)}
+	plain := "  toy-plain:\n    kind: script\n" + toyScript("pod-a", "chat", 4000)
 	measuring := "  toy-r5:\n    kind: script\n" + measuringScript +
 		"  toy-unguarded:\n    kind: script\n" + unguardedScript + singleTwin(t) +
 		"  toy-placing:\n    kind: script\n" + placingScript +

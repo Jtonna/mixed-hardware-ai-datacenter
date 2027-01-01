@@ -19,7 +19,7 @@ const MIB = 2 ** 20;
 
 function profile(id, needs, o = {}) {
   return Object.assign({ id, aliases: [], generated: false, needs_mib: needs, needs_measured: true,
-    needs_basis: 'measured on 2 zones', description: '', placement: 'automatic', plan: { action: 'start', would_start: true, nodes: ['ps5-03'], reason: '' }, host: 'server', ttl_s: 600 }, o);
+    needs_basis: 'measured on 2 zones', description: '', placement: 'automatic', plan: { action: 'start', would_start: true, nodes: ['pod-03'], reason: '' }, host: 'server', ttl_s: 600 }, o);
 }
 
 function entry(now, o) {
@@ -46,10 +46,10 @@ export function modelsDoc(state, now = Date.now()) {
       profiles: [profile('gemma-4-27b', 17480, { description: 'The default chat model.' }), profile('gemma-4-27b:long', 20890, { ttl_s: 0 }),
         profile('bench-gemma-4-27b-c16k-n2', 18620, { generated: true, needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 17734 MiB' })],
       extra: n => ({ state: 'ready', last_loaded: n - 2 * H, last_active: n - 4e3, requests_served: 1840,
-        instances: [{ profile: 'gemma-4-27b', state: 'ready', nodes: ['ps5-01', 'ps5-02'], in_flight: 2, waiters: 0, requests_served: 1840, last_used: n - 4e3, stale_profile: false }],
+        instances: [{ profile: 'gemma-4-27b', state: 'ready', nodes: ['pod-01', 'pod-02'], in_flight: 2, waiters: 0, requests_served: 1840, last_used: n - 4e3, stale_profile: false }],
         bench: { benchmarks: 2, runs: 4, reports: 3 }, loads: { count: 9, failed: 1, recent: [] }, fit: { need_mib: 17480, basis: 'measured', ran_on_nodes: 2, min_nodes: 2 } }) },
     { file: 'qwen3-14b-Q5_K_M.gguf', gb: 10.1, name: 'qwen3-14b', publisher: 'Qwen', family: 'Qwen3', parameters: '14B', quant: 'Q5_K_M', trained: 40960,
-      profiles: [profile('qwen3-14b', 11200, { stage: 'test', stage_set: true, shown_name: 'TEST - qwen3-14b', plan: { action: 'start', would_start: true, nodes: ['ps5-04'], reason: '' } })], extra: n => ({ last_active: n - 48e3, last_loaded: n - 5 * H, requests_served: 312, loads: { count: 3, failed: 0, recent: [] }, fit: { need_mib: 11200, basis: 'measured', ran_on_nodes: 1, min_nodes: 1 } }) },
+      profiles: [profile('qwen3-14b', 11200, { stage: 'test', stage_set: true, shown_name: 'TEST - qwen3-14b', plan: { action: 'start', would_start: true, nodes: ['pod-04'], reason: '' } })], extra: n => ({ last_active: n - 48e3, last_loaded: n - 5 * H, requests_served: 312, loads: { count: 3, failed: 0, recent: [] }, fit: { need_mib: 11200, basis: 'measured', ran_on_nodes: 1, min_nodes: 1 } }) },
     { file: 'gemma-4-12b-it-Q4_K_M.gguf', gb: 7.3, name: 'gemma-4-12b', publisher: 'Google', family: 'Gemma', parameters: '12B', quant: 'Q4_K_M', trained: 131072,
       profiles: [profile('gemma-4-12b', 8400), profile('gemma-4-12b:64k', 12100, { ttl_s: 1800,  needs_measured: false, needs_basis: 'estimated, +5% margin; the estimate is 11524 MiB' })],
       extra: n => ({ last_active: n - 4 * H, last_loaded: n - 6 * H, requests_served: 41, loads: { count: 2, failed: 0, recent: [] }, fit: { need_mib: 8400, basis: 'measured', ran_on_nodes: 1, min_nodes: 1 } }) },

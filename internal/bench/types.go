@@ -181,8 +181,8 @@ type NodeMemLow struct {
 
 // Node roles in a step.
 const (
-	RoleHost   = "host"   // runs llama-server (the scheduler's machine)
-	RoleWorker = "worker" // runs rpc-server with a share of the model
+	RoleHost   = "host"   // the serving machine
+	RoleWorker = "worker" // a machine with a share of the model
 )
 
 // NodeRole is one node's role in a step and its share of the model's memory.
@@ -194,7 +194,8 @@ type NodeRole struct {
 }
 
 // NodeReload is the scheduler's reload-from-cache figure for one node of the
-// step's plan (design, "Reload from cache").
+// step's plan (design, "Reload from cache"). Past runs only: this version does
+// not collect it.
 type NodeReload struct {
 	ID        string   `json:"id"`
 	Node      string   `json:"node"`
@@ -214,8 +215,7 @@ type NodeReload struct {
 	CacheRoomMiB  *int `json:"cache_room_mib,omitempty"`
 	CacheOccupied bool `json:"cache_occupied,omitempty"`
 	// CacheLastFile is the model file of the last load that became ready on
-	// the node, and CacheNote why a short room is or is not flagged (the
-	// scheduler's CacheFlag).
+	// the node, and CacheNote why a short room is or is not flagged.
 	CacheLastFile string `json:"cache_last_file,omitempty"`
 	CacheNote     string `json:"cache_note,omitempty"`
 }

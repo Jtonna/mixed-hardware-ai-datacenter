@@ -160,7 +160,7 @@ func TestTrendKeepsKindsApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for metric, want := range map[string]float64{"lowest_available_mib": 4000, "lowest_available_gpu_mib": 2600} {
-		pts, err := s.Trend("b", metric, 10)
+		pts, err := s.TrendOf("b", metric, "", 10)
 		if err != nil || len(pts) != 1 || pts[0].Value != want {
 			t.Fatalf("%s: %+v %v", metric, pts, err)
 		}

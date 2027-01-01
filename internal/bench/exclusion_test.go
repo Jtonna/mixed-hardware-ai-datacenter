@@ -139,7 +139,7 @@ func TestRefusedByExclusionLeavesThePassRates(t *testing.T) {
 	if len(doc.Suites) != 1 || !close2(rateOf(doc.Suites[0].PassRate), 0.5) || doc.Suites[0].Judged != 2 {
 		t.Fatalf("suite %+v", doc.Suites)
 	}
-	pts, err := s.Trend("f", "load_s", 10)
+	pts, err := s.TrendOf("f", "load_s", "", 10)
 	if err != nil || len(pts) != 1 {
 		t.Fatalf("trend %+v %v", pts, err)
 	}

@@ -69,7 +69,7 @@ func TestTaskFiguresInExportsAndTrends(t *testing.T) {
 	}
 
 	for metric, want := range map[string]string{"tasks_answered": "2 2", "task_points": "4 5", "task_points_pct": "40 50"} {
-		pts, err := tm.store.Trend("code", metric, 10)
+		pts, err := tm.store.TrendOf("code", metric, "", 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +85,7 @@ func TestTaskFiguresInExportsAndTrends(t *testing.T) {
 	if err != nil || len(pts) != 2 || pts[1].Value != 2 {
 		t.Fatalf("rubric: %v %+v", err, pts)
 	}
-	if pts, _ := tm.store.Trend("code", "task_decode_tps", 10); len(pts) != 2 {
+	if pts, _ := tm.store.TrendOf("code", "task_decode_tps", "", 10); len(pts) != 2 {
 		t.Fatalf("decode: %+v", pts)
 	}
 }

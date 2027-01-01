@@ -255,7 +255,6 @@ func (c *schedCore) workersLaunched(iid uint64, res WorkerResult) {
 	if in == nil || in.state != stStarting || in.phase != phWorkers {
 		return // stopped meanwhile; removeInst already asked for the stop
 	}
-	in.launchIDs = res.LaunchIDs
 	if res.Reason == "" {
 		c.scriptRolesReady(in, res) // script.go: the serving role starts with their addresses
 		return

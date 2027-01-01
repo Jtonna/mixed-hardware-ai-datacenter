@@ -160,7 +160,7 @@ An active node that gets no load says why in `unplaced` (in `/api/nodes`, in `ag
 
 | `unplaced` | Meaning | Fix |
 |---|---|---|
-| `agent_unreachable` | Potluck cannot connect to the agent on 50060. The node can still register, because that goes the other way. | Open TCP 50060 and 50052 from Potluck on the node (`ufw status`). Check the agent listens: `ss -ltn | grep 50060`. From the host: `curl -m 3 http://<node>:50060/launch` must answer. Potluck retries every 15 s and logs `agent reachable`. |
+| `agent_unreachable` | Potluck cannot connect to the agent on 50060. The node can still register, because that goes the other way. | Open TCP 50060 and the engine port range (50100-50199 by default) from Potluck on the node (`ufw status`). Check the agent listens: `ss -ltn | grep 50060`. From the host: `curl -m 3 http://<node>:50060/launch` must answer. Potluck retries every 15 s and logs `agent reachable`. |
 | `programs_not_ready` | The agent has not fetched or verified its programs. | Read `programs_error` in the node's `agent` status. |
 | `model_source_unreachable` | The node cannot read the model files. | Check the share mount on the node and the `potluck-share` container. |
 | `no_tier_match` | No tier matches the node. | Add a tier, or fix its match (`platform`, `device`, `hostname`). |

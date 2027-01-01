@@ -6,9 +6,7 @@ import (
 	"testing"
 )
 
-// sampleLoadLog is a copy of the llama load-log test sample
-// (internal/engine/llama/loadlog_test.go): any text of many lines.
-// Real-format lines at llama.cpp 330f0189 (see loadlog.go for source lines).
+// sampleLoadLog is the load log of a model server: any text of many lines.
 const sampleLoadLog = `llama_model_loader: loaded meta data with 35 key-value pairs
 load_tensors: offloaded 49/49 layers to GPU
 load_tensors:   CPU_Mapped model buffer size =   360.00 MiB

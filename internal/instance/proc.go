@@ -137,9 +137,6 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 		done:     make(chan struct{}),
 		exitCh:   make(chan ExitStatus, 1),
 	}
-	if spec.ReadMemory {
-		p.load = newLoadLog()
-	}
 	if p.health == "" {
 		p.health = "/health"
 	}
@@ -165,9 +162,6 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 				}
 			}
 			p.ring.Add(line)
-			if p.load != nil {
-				p.load.Feed(line)
-			}
 			if tap != nil {
 				tap.Line(stream, line)
 			}
@@ -251,7 +245,6 @@ type proc struct {
 	stderr   *LineWriter
 	logSink  *fileSink // nil when the child has no log file
 	tap      ChildTap  // nil without ProcessLauncher.Tap
-	load     *loadLog  // nil without StartSpec.ReadMemory
 	untrack  func()    // leaves the launcher's live set (KillAll)
 
 	mu      sync.Mutex
@@ -279,14 +272,6 @@ func (p *proc) LogFile() string {
 	return p.logSink.path
 }
 func (p *proc) Tail(n int) []string { return p.ring.Last(n) }
-
-// ReportedMem is instance.MemReporter.
-func (p *proc) ReportedMem() []DeviceMem {
-	if p.load == nil {
-		return nil
-	}
-	return p.load.Snapshot()
-}
 
 func (p *proc) Exited() <-chan ExitStatus { return p.exitCh }
 

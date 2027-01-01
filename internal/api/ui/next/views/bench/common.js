@@ -306,7 +306,7 @@ export function optionWords(g, e) {
 
 // notYet(text, why): the element as drawn, greyed, with the reason on hover
 // and for a screen reader. Never dropped (the mockup is the requirement).
-// data-notyet is the reason's key in WHY (b5, b7, edit, run, ...).
+// data-notyet is the reason's key in WHY (b5, b6, edit, run, ...).
 export function notYet(text, why, tag = 'span') {
   const key = Object.keys(WHY).find(k => WHY[k] === why) || 'other';
   return h(tag + '.bp-notyet', { title: 'Not available yet: ' + why, 'aria-disabled': 'true', 'data-notyet': key }, text);

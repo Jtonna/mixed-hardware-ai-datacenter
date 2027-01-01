@@ -39,13 +39,13 @@ import (
 
 // runStartReq is the body of the run routes.
 type runStartReq struct {
-	Baseline     string            `json:"baseline"`
-	Note         string            `json:"note"`
-	EvictOthers  *bool             `json:"evict_others"`
-	OnlyWhenIdle *bool             `json:"only_when_idle"`
-	IdleWaitS    *int              `json:"idle_wait_s"`
-	Inputs       *benchspec.Inputs `json:"inputs"`
-	Comment      string            `json:"comment"`
+	Baseline     string          `json:"baseline"`
+	Note         string          `json:"note"`
+	EvictOthers  *bool           `json:"evict_others"`
+	OnlyWhenIdle *bool           `json:"only_when_idle"`
+	IdleWaitS    *int            `json:"idle_wait_s"`
+	Inputs       json.RawMessage `json:"inputs"` // refused: recipes are not supported
+	Comment      string          `json:"comment"`
 	// Evict is the list of models of other people the run would unload, as
 	// the dry read named it (profile ids).
 	Evict []string `json:"evict"`
@@ -171,22 +171,13 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, kind string) {
 	}
 	if len(strings.TrimSpace(string(body))) > 0 {
 		if err := benchspec.DecodeStrict(body, &req); err != nil {
-			apiErr(w, http.StatusBadRequest, "the body must be empty or {\"comment\": \"why\", \"note\": \"...\", \"baseline\": \"<run id>\", \"only_when_idle\": true, \"idle_wait_s\": 600, \"evict_others\": false, \"evict\": [\"<profile>\"], \"again_of\": \"<run id>\"%s}: %v",
-				map[bool]string{true: ", \"inputs\": {\"model\": \"...\", \"ctx\": 8192, \"placement\": \"any:2\"}", false: ""}[kind == bench.RunKindBenchmark], err)
+			apiErr(w, http.StatusBadRequest, "the body must be empty or {\"comment\": \"why\", \"note\": \"...\", \"baseline\": \"<run id>\", \"only_when_idle\": true, \"idle_wait_s\": 600, \"evict_others\": false, \"evict\": [\"<profile>\"], \"again_of\": \"<run id>\"}: %v", err)
 			return
 		}
 	}
-	if kind != bench.RunKindBenchmark && req.Inputs != nil {
-		apiErr(w, http.StatusBadRequest, "inputs are for a run of one benchmark; a group's entries carry their own")
+	if len(req.Inputs) > 0 && string(req.Inputs) != "null" {
+		apiErr(w, http.StatusBadRequest, "inputs: recipes are not supported any more; name a profile")
 		return
-	}
-	if req.Inputs != nil {
-		// The inputs alone, checked as a recipe's would be.
-		probe := benchspec.Benchmark{ID: "inputs", Inputs: req.Inputs, Phases: []benchspec.Phase{{Type: "load"}}}
-		if err := probe.Validate(nil); err != nil {
-			apiErr(w, http.StatusUnprocessableEntity, "%v", err)
-			return
-		}
 	}
 	dry := dryRun(r)
 	comment := strings.TrimSpace(req.Comment)
@@ -198,7 +189,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, kind string) {
 		return
 	}
 	id := r.PathValue("id")
-	bo := bench.BenchRunOptions{Baseline: req.Baseline, Note: req.Note, EvictOthers: req.EvictOthers, OnlyWhenIdle: req.OnlyWhenIdle, IdleWaitS: req.IdleWaitS, Inputs: req.Inputs}
+	bo := bench.BenchRunOptions{Baseline: req.Baseline, Note: req.Note, EvictOthers: req.EvictOthers, OnlyWhenIdle: req.OnlyWhenIdle, IdleWaitS: req.IdleWaitS}
 	so := bench.EnqueueOptions{Baseline: req.Baseline, Note: req.Note, EvictOthers: req.EvictOthers, OnlyWhenIdle: req.OnlyWhenIdle, IdleWaitS: req.IdleWaitS}
 	var g *bench.GateRun
 	var err error
@@ -283,9 +274,6 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, kind string) {
 	w.Header().Set("Location", "/api/bench/runs/"+run.ID)
 	after := map[string]any{"run_id": run.ID, "baseline": req.Baseline, "note": req.Note, "comment": comment, "steps": plan.StepCount,
 		"only_when_idle": plan.WaitsForIdle, "evict_others": plan.EvictOthers, "may_unload": named}
-	if req.Inputs != nil {
-		after["inputs"] = req.Inputs
-	}
 	if req.AgainOf != "" {
 		after["again_of"] = req.AgainOf
 	}
@@ -428,6 +416,9 @@ func (s *Server) planStart(ctx context.Context, g *bench.GateRun, req *runStartR
 	for _, b := range g.Leaves {
 		prof, _, _ := cfg.Resolve(b.Profile)
 		p.Steps = append(p.Steps, startStep{BenchmarkID: b.ID, Name: b.Title(), Profile: b.Profile, ProfileName: shownOr(prof, b.Profile)})
+		if b.IsRecipe() {
+			continue // it names no profile to load; refused above
+		}
 		if la := byProfile[b.Profile]; la != nil {
 			la.l.Steps++
 			s.judgeLeaf(p, b, la.rep, name, local)

@@ -263,7 +263,7 @@
      "name": "refuse_shared_shape",
      "type": "boolean",
      "default": true,
-     "description": "Refuse the step when a profile a person wrote has the same shape (model, context, parallel and options), so the fill's memory peak cannot move that profile's plan. Whatever it says, a step whose own profile a person wrote is always refused: use the recipe."
+     "description": "Refuse the step when a profile a person wrote has the same shape (model, context, parallel and options), so the fill's memory peak cannot move that profile's plan. Whatever it says, a step whose own profile a person wrote is always refused."
     },
     {
      "name": "settle_s",
@@ -494,12 +494,7 @@
   {
    "name": "profile",
    "type": "string",
-   "description": "The profile (or alias) of this scheduler to benchmark. Give this (a fixed profile) or inputs (a recipe)."
-  },
-  {
-   "name": "inputs",
-   "type": "object",
-   "description": "Makes the benchmark a recipe: the defaults of its inputs (see input_options). The profile is made from the inputs when the recipe is used in a group or run directly; a group entry or the run fills in what is missing (model and ctx are needed)."
+   "description": "The profile (or alias) of this scheduler to benchmark."
   },
   {
    "name": "phases",
@@ -560,77 +555,6 @@
    "default": false,
    "description": "Do not wait for other users' idle loaded models: the run's loads may make the scheduler unload them to make room, as any load does. Requests in flight and queued requests are still waited for."
   }
- ],
- "input_options": [
-  {
-   "name": "model",
-   "type": "string",
-   "description": "The model file under the models directory."
-  },
-  {
-   "name": "ctx",
-   "type": "integer",
-   "min": 256,
-   "max": 1048576,
-   "unit": "tokens",
-   "description": "Context size per slot."
-  },
-  {
-   "name": "placement",
-   "type": "string",
-   "default": "auto",
-   "description": "Where the model goes, agent zones only (not the scheduler's machine): auto (Potluck chooses), all (every zone that can take a load), any:N (N zones, those with the most available memory), nodes:a,b (these zones). A placement that cannot be met when the step starts is a refused step."
-  },
-  {
-   "name": "thinking",
-   "type": "boolean",
-   "description": "false turns the model's reasoning off (--reasoning-budget 0); leave it out to keep the model's default."
-  },
-  {
-   "name": "kv_quant",
-   "type": "enum",
-   "default": "f16",
-   "values": [
-    "f16",
-    "q8_0",
-    "q4_0"
-   ],
-   "description": "Key-value cache precision; q8_0 and q4_0 need flash_attn."
-  },
-  {
-   "name": "flash_attn",
-   "type": "boolean",
-   "default": false,
-   "description": "Turn flash attention on."
-  }
- ],
- "entry_options": [
-  {
-   "name": "benchmark",
-   "type": "string",
-   "description": "A stored benchmark. With inputs or matrix it must be a recipe."
-  },
-  {
-   "name": "inputs",
-   "type": "object",
-   "description": "Inputs for this use of the recipe; they override its defaults."
-  },
-  {
-   "name": "matrix",
-   "type": "object",
-   "description": "Lists of model, placement, ctx and thinking: the entry stands for every combination (model outermost), at most 500."
-  },
-  {
-   "name": "group",
-   "type": "string",
-   "description": "Another group (suite), run where it stands with its own entries; its run options are not used. Give this or benchmark."
-  }
- ],
- "placement_forms": [
-  "auto",
-  "all",
-  "any:N",
-  "nodes:a,b"
  ],
  "expect_keys": [
   {
@@ -950,68 +874,6 @@
      }
     ]
    }
-  },
-  {
-   "id": "cold-load-recipe",
-   "name": "Cold load recipe",
-   "description": "A recipe: no fixed profile, it takes its model, context and placement as inputs, so one definition serves every model. Use it in a group with inputs or a matrix, or run it with inputs.",
-   "benchmark": {
-    "id": "cold-load-recipe-example",
-    "name": "Cold load",
-    "description": "Cold load, first answer, unload; for any model.",
-    "inputs": {
-     "ctx": 8192,
-     "placement": "any:2"
-    },
-    "phases": [
-     {
-      "type": "load"
-     },
-     {
-      "type": "warmup",
-      "label": "first generation",
-      "count": 1,
-      "request": {
-       "name": "first",
-       "prompt": "Say hello in five words.",
-       "max_tokens": 16,
-       "stream": true
-      }
-     },
-     {
-      "type": "unload"
-     }
-    ]
-   }
-  },
-  {
-   "id": "context-fill-recipe",
-   "name": "Context fill recipe",
-   "description": "A recipe that fills the context of any model to 90 % with generated filler, reading every machine's memory at 25, 50, 75 and 90 %, then asks back the facts planted in the filler. Pick a context no profile you wrote uses: by default the step refuses a shape a written profile shares, because its memory peak becomes that shape's stored peak.",
-   "benchmark": {
-    "id": "context-fill-recipe-example",
-    "name": "Context fill",
-    "description": "Load, fill the context to 90 % in four turns, recall, unload; for any model.",
-    "inputs": {
-     "ctx": 7936,
-     "placement": "any:1"
-    },
-    "timeout_s": 3600,
-    "phases": [
-     {
-      "type": "load"
-     },
-     {
-      "type": "context_fill",
-      "fill_pct": 90,
-      "recall": 8,
-      "stop_available_mib": 2000
-     },
-     {
-      "type": "unload"
-     }
-    ]
-   }
   }
  ],
  "limits": {
@@ -1019,11 +881,8 @@
   "expanded_items": 1000,
   "group_depth": 8,
   "hold_seconds": 3600,
-  "matrix_combos": 500,
-  "matrix_values": 64,
   "max_tokens": 65536,
   "phases": 32,
-  "placement_nodes": 16,
   "repeats": 100,
   "requests": 64,
   "suite_items": 100,

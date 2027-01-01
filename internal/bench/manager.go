@@ -493,8 +493,8 @@ func (m *Manager) lookGroup(id string) (*benchspec.Suite, bool) {
 	return ss.Spec, true
 }
 
-// resolve expands the group (nested groups, recipes with their inputs,
-// matrix entries: benchspec.ExpandGroup) and reads every benchmark it names.
+// resolve expands the group (nested groups: benchspec.ExpandGroup) and reads
+// every benchmark it names.
 // The plan keeps the expanded list: what the run executes.
 func (m *Manager) resolve(s *benchspec.Suite) (*runPlan, error) {
 	flat, err := benchspec.ExpandGroup(s, m.lookBenchmark, m.lookGroup)
@@ -544,7 +544,7 @@ func (m *Manager) resolve(s *benchspec.Suite) (*runPlan, error) {
 				}
 			}
 		}
-		if !b.IsParallel() && b.Applied == nil && m.o.ProfileOK != nil && !m.o.ProfileOK(b.Profile) {
+		if !b.IsParallel() && b.Applied == nil && !b.IsRecipe() && m.o.ProfileOK != nil && !m.o.ProfileOK(b.Profile) {
 			errs = append(errs, &MissingProfile{Benchmark: b.Title(), ID: b.ID, Profile: b.Profile})
 		}
 	}
@@ -671,9 +671,6 @@ type BenchRunOptions struct {
 	EvictOthers  *bool
 	OnlyWhenIdle *bool
 	IdleWaitS    *int
-	// Inputs fill in or override a recipe's default inputs (refused for a
-	// benchmark with a fixed profile).
-	Inputs *benchspec.Inputs
 	// Start is who starts the run and why, and what it may unload.
 	Start StartInfo
 }
@@ -699,7 +696,7 @@ func (m *Manager) benchmarkRun(id string, o BenchRunOptions) (*benchspec.Suite, 
 		return nil, nil, fmt.Errorf("%w: idle_wait_s must be 0 to 86400", ErrInvalid)
 	}
 	zero := 0
-	spec := &benchspec.Suite{Name: sb.Spec.Title(), Benchmarks: []benchspec.SuiteItem{{Ref: id, Inputs: o.Inputs}}, CooldownS: &zero,
+	spec := &benchspec.Suite{Name: sb.Spec.Title(), Benchmarks: []benchspec.SuiteItem{{Ref: id}}, CooldownS: &zero,
 		OnlyWhenIdle: o.OnlyWhenIdle, IdleWaitS: o.IdleWaitS, EvictOthers: o.EvictOthers}
 	return spec, &Run{Kind: RunKindBenchmark, BenchmarkID: id, SuiteName: sb.Spec.Title()}, nil
 }

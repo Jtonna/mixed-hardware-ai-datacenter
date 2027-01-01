@@ -40,6 +40,21 @@ func (tm *testMgr) stored(js string) {
 	}
 }
 
+// storedSuite is stored for a group.
+func (tm *testMgr) storedSuite(js string) {
+	tm.t.Helper()
+	s, err := benchspec.ParseSuiteJSON([]byte(js))
+	if err != nil {
+		tm.t.Fatal(err)
+	}
+	if s.Name == "" {
+		s.Name = s.ID
+	}
+	if err := tm.store.SaveSuite(s, SourceAPI, 1); err != nil {
+		tm.t.Fatal(err)
+	}
+}
+
 // runStored is runOne for a stored definition (id "b").
 func (tm *testMgr) runStored(js string) *Run {
 	tm.t.Helper()

@@ -51,7 +51,7 @@ A `context_fill` phase measures how much memory the context takes per token, ins
 - **The server's own context.** Before its first turn the phase reads the instance's `ctx_served`: the context per slot the model server reports (`/props`), read by the scheduler after the load. When it is below the plan's ctx, the phase refuses before any request. The usual cause is a ctx above the model's trained context; such a profile is now planned at the trained context, so the fill fills that. The result's `ctx_served` and `ctx_note` say what was found. A machine whose figure has no sample time (the scheduler's own machine, a GPU machine without one) says `no_sample_time`, not `stale`.
 - **Thinking is off on the fill.** Every turn sends `chat_template_kwargs: {"enable_thinking": false}` (the request field; only the command-line route of that setting is deprecated), so a thinking model answers the recall instead of spending `max_tokens` on reasoning, and no thinking tokens sit in the context after the last mark. A recipe used with `thinking: true` keeps thinking; then a recall cut at `max_tokens` while thinking says so in `recall_note` (with `finish_reason` and `reasoning_chars`), not as a bare 0.
 - **The stop line** (`stop_available_mib`, default 2,000 MiB). Before a turn, a machine whose available memory less the turn's expected growth (its tokens times the growth per token) would fall below the line stops the step. The growth per token is the highest stored reading for this shape (the scheduler's growth readings of the same model file, ctx, parallel, kv_quant, flash_attn and host, any extra args, profile or zones; capped readings left out), 12 KiB per token with no history, never less than the setting `fill_reserve_kib_per_token`; a machine's own reading in this run raises it there. The figure and where it came from are in `growth_floor_kib_per_token` and `growth_floor_basis`, and a refusal names them. During a turn, a sample below the line cuts the turn off. The step fails with the reason, the model is unloaded, and the run goes on unless `stop_on_failure` is set.
-- **The shape check** (`refuse_shared_shape`, default true). A loaded instance's memory peak is stored for its shape (model, context, parallel, options), and a later plan of any profile of that shape reads it. So before anything loads, the step is refused when the plan's `shape_shared_with` names a profile a person wrote (a generated profile, `bench-`, `b-` or `m-`, does not count), or when the scheduler does not say. Apart from that option, and always: a `context_fill` step never runs on a profile a person wrote. A benchmark whose fixed `profile` is written (the plan answer's `generated` is false), or a scheduler whose plan does not say, is refused, and the reason says to use the recipe. Run it on a context no written profile uses: the template "Context fill recipe" (`context-fill-recipe`) uses 7,936.
+- **The shape check** (`refuse_shared_shape`, default true). A loaded instance's memory peak is stored for its shape (model, context, parallel, options), and a later plan of any profile of that shape reads it. So before anything loads, the step is refused when the plan's `shape_shared_with` names a profile a person wrote (a generated profile, `bench-`, `b-` or `m-`, does not count), or when the scheduler does not say. Apart from that option, and always: a `context_fill` step never runs on a profile a person wrote. A benchmark whose fixed `profile` is written (the plan answer's `generated` is false), or a scheduler whose plan does not say, is refused, and the reason says so.
 
 ### Cold and reload
 
@@ -121,40 +121,18 @@ A score names its task by `result` (the `result_id`), or by `step` and `task` (a
 
 A benchmark names a profile. A profile whose script names its nodes pins the benchmark to them, which makes runs comparable. A plan is still checked against the nodes' memory, so a test of a model that must not fit uses `expect: {"outcome": "refused"}`. A benchmark of a profile this version stores and does not run is refused at the start.
 
-### Recipes: one benchmark for every model
+### Recipes
 
-**Recipes do not start in this version.** A recipe makes a built-in model profile, and those were removed: a run of one, alone or in a group, is refused at the start with that reason. Stored recipes and the results of past runs stay readable. For one benchmark over several models, make a profile per model and a group that names them. What follows describes the stored ones.
-
-A benchmark with `inputs` instead of `profile` is a recipe. It says what to do (its phases) and leaves open which model, how much context and where. The profile is made from the inputs just before each step, so one recipe serves every model and every placement.
-
-| Input | Meaning |
-|---|---|
-| `model` | The model file under the models directory |
-| `ctx` | Context size per slot (256 to 1048576) |
-| `placement` | Agent zones only: `auto` (Potluck chooses, the default), `all` (every zone that can take a load), `any:N` (N zones, those with the most available memory, ties by name), `nodes:a,b` (these zones, by name or id) |
-| `thinking` | `false` turns reasoning off (`--reasoning-budget 0`); leave it out for the model's default |
-| `kv_quant`, `flash_attn` | As in a profile |
-
-The recipe's own `inputs` are defaults; a group entry or a direct run fills in or overrides them. `model` and `ctx` must be known by then. A placeable zone is an agent node that is active, not excluded and not the scheduler's own machine. A placement that cannot be met when the step starts (a named zone paused, fewer than N zones free) is a refused step with the reason, not an error, and no profile is made for it.
-
-The profile is named after the inputs, for example `bench-gemma-3-12b-q4-any2-8k-nothink`, and is marked `generated: true`. It is created when missing, rewritten when the placement now picks other zones, and left alone when it is already right. A profile of that id that a person wrote (`generated: false`) is never replaced; the step fails and says so. Each use of a recipe is a step with its own id, `<recipe>.<6 hex digits of the inputs>`, the same in every run, and a name such as `Cold load (gemma.gguf, 8k, any:2, thinking off)`. The step's `spec` keeps `recipe` and `applied_inputs`.
-
-Members of a parallel benchmark still name fixed profiles.
+Recipes (a benchmark with `inputs` instead of `profile`, and group entries with `inputs` or a `matrix`) are not supported any more: writing one is refused with that reason. Stored recipes are shown but do not start: a run of one, alone or in a group, is refused. The results of past runs stay readable. For one benchmark over several models, make a profile per model and a group that names them.
 
 ### Groups
 
 A suite is also called a group; `/api/bench/groups` takes the same requests as `/api/bench/suites` and old suites read unchanged. An entry of a group is one of:
 
 - a benchmark id, or an inline benchmark, as before;
-- `{"benchmark": "<recipe>", "inputs": {...}}`: one use of a recipe;
-- `{"benchmark": "<recipe>", "inputs": {...}, "matrix": {"model": [...], "placement": [...], "ctx": [...], "thinking": [...]}}`: one use per combination, model outermost (up to 64 values per list and 500 combinations);
 - `{"group": "<id>"}`: another group's entries, run in its place. Its own run options (cooldown, idle wait) are not used; the outer group's are. A group that contains itself, directly or through others, is refused, and so is nesting deeper than 8.
 
-A run expands the group when it is queued (at most 1000 steps) and keeps the expanded list. `GET /api/bench/groups/<id>/expand` (MCP `expand_group`) shows that list without running anything: each entry's id, name, profile, recipe and inputs. A group that another group names cannot be deleted (`409`, naming the groups).
-
-```sh
-curl -s -X POST $B/api/bench/groups -d '{"id":"cold-loads","benchmarks":[{"benchmark":"cold-load","matrix":{"model":["gemma-3-12b-q4.gguf","qwen3-8b-q4.gguf"],"placement":["any:1","any:2","all"]}}],"comment":"cold loads on 1, 2 and all zones"}'
-```
+A run expands the group when it is queued (at most 1000 steps) and keeps the expanded list. `GET /api/bench/groups/<id>/expand` (MCP `expand_group`) shows that list without running anything. A group that another group names cannot be deleted (`409`, naming the groups).
 
 ## 3. Create benchmarks and suites
 
@@ -192,7 +170,7 @@ MCP: `run_suite` with `id`, optional `baseline`, `note` and `evict_others`. The 
 curl -s -X POST $B/api/bench/benchmarks/gemma12b-load-1/run -d '{"note":"after the firmware update","comment":"after the firmware update"}'
 ```
 
-MCP: `run_benchmark` with `id`, optional `baseline`, `note`, `only_when_idle` (default true), `idle_wait_s` (default 600), `evict_others` (default false) and, for a recipe, `inputs` (for example `{"inputs":{"model":"gemma-3-12b-q4.gguf","placement":"any:2"}}`). A recipe without a model, or inputs on a benchmark with a fixed profile, is refused with `422`. It is an ordinary run with one step and `kind: "benchmark"`, `benchmark_id` naming the benchmark, an empty `suite_id` and the benchmark's title as `suite_name`. Its default baseline is the benchmark's previous completed direct run. Every other run has `kind: "suite"` (older runs read the same way). `GET /api/bench/runs?kind=benchmark&benchmark=<id>` lists the direct runs; `?benchmark=<id>` alone lists every run with a step of it. The suite aggregates leave direct runs out; the benchmark aggregates count them.
+MCP: `run_benchmark` with `id`, optional `baseline`, `note`, `only_when_idle` (default true), `idle_wait_s` (default 600) and `evict_others` (default false). `inputs` in a run request is refused with `400`. It is an ordinary run with one step and `kind: "benchmark"`, `benchmark_id` naming the benchmark, an empty `suite_id` and the benchmark's title as `suite_name`. Its default baseline is the benchmark's previous completed direct run. Every other run has `kind: "suite"` (older runs read the same way). `GET /api/bench/runs?kind=benchmark&benchmark=<id>` lists the direct runs; `?benchmark=<id>` alone lists every run with a step of it. The suite aggregates leave direct runs out; the benchmark aggregates count them.
 
 - **Idle first.** Benchmarks load and unload real models. With `only_when_idle` a run does not start, and pauses between benchmarks, while another model is loaded, a request that is not the run's is in flight, or anything is queued. A model someone used stays loaded for its `ttl` (300 s by default), so a run may wait that long. After `idle_wait_s` the run ends `skipped` and keeps what it measured. Set `only_when_idle: false` only when nobody else uses the pool. With `evict_others: true` (a suite option, or `{"evict_others": true}` in the body of `POST /api/bench/suites/<id>/run` for that run only) the run does not wait for other people's models that are loaded but idle; its loads may make the scheduler unload them to make room, as any load does. Requests in flight and the queue are still waited for.
 - **Clean-up.** A benchmark that does not end ready (a failed phase, its `timeout_s`, a cancel) ends with a forced unload of its profile before the next benchmark starts, after up to 3 s for its last request to be counted as ended. An `unload` phase (or the unload before a load) that the scheduler refuses because a request is still in flight is tried again for those 3 s: the scheduler counts a request's end a moment after the answer has arrived. A request that really stays in flight still makes it fail. A benchmark that ends ready keeps what it left loaded on purpose until the end of the run.

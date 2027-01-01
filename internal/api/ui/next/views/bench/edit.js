@@ -28,7 +28,7 @@ import { href, navigate, setLeaveGuard } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { dialog, toast, diffView, skeleton, empty, profileLabel, isKept } from '../../core/ui.js';
 import { num, plural } from '../../core/format.js';
-import { bench, loadLists, groupById, benchmarkById, groupTitle, benchTitle, entryOf, matrixWords, phasesOf, notYet, WHY } from './common.js';
+import { bench, loadLists, groupById, benchmarkById, groupTitle, benchTitle, entryOf, matrixWords, phasesOf } from './common.js';
 import { kindIcon } from './list.js';
 import { andList, nodeName } from './run.js';
 
@@ -165,7 +165,7 @@ const keptLine = words => (words.length ? h('div.ed-kept', { 'data-kept': words.
 const firstLine = r => { const i = (r.problems || []).findIndex(p => !p.path); return r.lines[i >= 0 ? i : 0] || ''; };
 // saveBar(o): the bar at the foot of the card (sticky). o = {changed: words,
 // fresh, refusal: {lines}, saving, onDiff, onCancel, onSave, comment input,
-// kept: the settings not drawn (keptWords)}
+// kept: the settings not drawn (keptWords), noSave: Save is not offered}
 function saveBar(o) {
   const can = !o.saving && (o.fresh || o.changed.length) && o.comment.value.trim();
   const left = o.refusal
@@ -181,7 +181,7 @@ function saveBar(o) {
     h('div.ed-left', left),
     h('div.ed-acts', o.comment,
       h('button.btn', { type: 'button', 'data-act': 'cancel', onclick: o.onCancel }, 'Cancel'),
-      h('button.btn.pri', { type: 'button', 'data-act': 'save', disabled: !can, onclick: o.onSave }, o.saving ? 'Saving…' : 'Save')));
+      o.noSave ? null : h('button.btn.pri', { type: 'button', 'data-act': 'save', disabled: !can, onclick: o.onSave }, o.saving ? 'Saving…' : 'Save')));
 }
 
 // refusalOf(error) -> {lines, problems}: the server's sentences, verbatim
@@ -236,15 +236,12 @@ function shell(o) {
 
 // ---------- 1 · New benchmark: what it starts as ----------
 
-// the board's cards, then any other template the server has; a recipe
-// template is not offered (its inputs are not on this board)
+// the board's cards, then any other template the server has
 const BOARD_CARDS = [
   { id: 'cold-reload-loaded', title: 'Load and speed', note: 'Load, first generation, steady state, unload, reload, unload. The usual performance run.' },
   { id: 'load-only', title: 'Load only', note: 'Load and unload. For "does it fit" and "is it refused" checks.' },
-  { id: 'context-fill-recipe', title: 'Context fill', note: 'Load, fill the context in marks while memory is watched, unload.' },
   { id: 'tasks', title: 'Coding tasks', note: 'Load, run a stored task set and score it, unload.' },
 ];
-const isRecipeTpl = t => { try { return !!JSON.parse(JSON.stringify(t.benchmark)).inputs; } catch { return false; } };
 
 export function startPage(r) {
   let chosen = r.query.start || 'cold-reload-loaded', from = '';
@@ -252,14 +249,8 @@ export function startPage(r) {
   const draw = () => {
     if (!docs.schema) { morph(el, docs.err ? h('div.banner.err', { role: 'alert' }, docs.err) : skeleton(5)); return; }
     const tpls = docs.schema.templates || [];
-    const cards = [];
-    for (const c of BOARD_CARDS) {
-      const t = tpls.find(x => x.id === c.id);
-      if (!t) continue;
-      if (isRecipeTpl(t)) cards.push({ id: c.id, title: c.title, note: c.note, off: WHY.recipe });
-      else cards.push(c);
-    }
-    for (const t of tpls) if (!BOARD_CARDS.some(c => c.id === t.id) && !isRecipeTpl(t)) cards.push({ id: t.id, title: t.name, note: t.description });
+    const cards = BOARD_CARDS.filter(c => tpls.some(t => t.id === c.id));
+    for (const t of tpls) if (!BOARD_CARDS.some(c => c.id === t.id)) cards.push({ id: t.id, title: t.name, note: t.description });
     cards.push({ id: 'copy', title: 'Copy of an existing one', note: 'Choose a benchmark; its phases and settings are copied under a new name.' });
     cards.push({ id: 'empty', title: 'Empty', note: 'No phases. Add them yourself.' });
     const benches = (bench.benchmarks || []).filter(b => !(b.parallel || []).length);
@@ -270,9 +261,8 @@ export function startPage(r) {
     };
     morph(el, [
       h('div.ed-sec', h('h2.ed-h', 'New benchmark ', h('span', 'Pick what it starts as. Everything can be changed on the next page.')),
-        h('div.ed-tpl', { role: 'radiogroup', 'aria-label': 'Start from' }, cards.map(c => c.off
-          ? notYet(h('span', { class: 'ed-card-tpl off', 'data-tpl': c.id }, h('b', c.title), h('span.note-s', c.note), h('span.note-s.ed-off-why', { 'data-why': '' }, 'Not available: ' + c.off + '.')), c.off)
-          : h('button', { type: 'button', role: 'radio', key: 't-' + c.id, class: 'ed-card-tpl' + (chosen === c.id ? ' on' : ''), 'aria-checked': chosen === c.id ? 'true' : 'false', 'data-tpl': c.id,
+        h('div.ed-tpl', { role: 'radiogroup', 'aria-label': 'Start from' }, cards.map(c =>
+          h('button', { type: 'button', role: 'radio', key: 't-' + c.id, class: 'ed-card-tpl' + (chosen === c.id ? ' on' : ''), 'aria-checked': chosen === c.id ? 'true' : 'false', 'data-tpl': c.id,
             onclick: () => { chosen = c.id; draw(); } }, h('b', c.title), h('span.note-s', c.note)))),
         chosen === 'copy' ? field('Copy of', h('select', { class: 'select', 'aria-label': 'Copy of', 'data-from': '', onchange: e => { from = e.currentTarget.value; draw(); } },
           benches.map(b => h('option', { value: b.id, selected: b.id === from }, benchTitle(b)))), benches.length ? null : 'There is no benchmark to copy yet.') : null),
@@ -563,8 +553,8 @@ export function benchEditor(er) {
         field('Tags', h('input', { class: 'input', type: 'text', name: 'tags', 'aria-label': 'Tags', value: (st.b.tags || []).join(', '), placeholder: 'Free words for filtering, separated by commas',
           oninput: e => { const t = e.currentTarget.value.split(',').map(x => x.trim()).filter(Boolean); set('tags', t.length ? t : undefined); } }))),
       h('div.ed-sec', { key: 's-load', 'data-sec': 'profile' },
-        h('h3', 'What it loads ', h('span', recipe ? 'A recipe: its inputs are kept as stored.' : 'One profile. The run uses it exactly as it is stored.')),
-        recipe ? h('p.note-s', { 'data-recipe': '' }, 'A recipe takes its model, context and placement as inputs when it runs (stored: ', Object.entries(st.b.inputs).map(([k, v]) => `${k} ${v}`).join(', '), '). Editing the inputs waits for its own board.')
+        h('h3', 'What it loads ', h('span', recipe ? 'A stored recipe, shown as it is.' : 'One profile. The run uses it exactly as it is stored.')),
+        recipe ? h('p.note-s', { 'data-recipe': '' }, 'Recipes are not supported any more: it cannot be run or saved (stored inputs: ', Object.entries(st.b.inputs).map(([k, v]) => `${k} ${v}`).join(', '), ').')
           : h('div.ed-grid2',
             field('Profile', h('select', { class: 'select', name: 'profile', 'aria-label': 'Profile', 'aria-invalid': fieldBad('profile').length ? 'true' : null,
               onchange: e => { set('profile', e.currentTarget.value || undefined); readPlan(); } },
@@ -596,7 +586,7 @@ export function benchEditor(er) {
             oninput: e => { const x = Object.assign({}, st.b.expect || {}); const v = k.type === 'string' ? e.currentTarget.value.trim() || undefined : numOf(e.currentTarget.value); if (v === undefined) delete x[k.name]; else x[k.name] = v; set('expect', Object.keys(x).length ? x : undefined); } }),
             k.unit ? h('span.mut', k.unit) : null))))] : null,
         problemNote(fieldBad('expect').concat(fieldBad('timeout_s')))),
-      saveBar({ kept: st.fresh ? [] : keptWords('benchmark', st.b), changed: sh.changed(), fresh: st.fresh, refusal: sh.refusal, saving: sh.saving, comment: sh.comment, onDiff: sh.showDiff, onSave: save,
+      saveBar({ kept: st.fresh ? [] : keptWords('benchmark', st.b), changed: sh.changed(), fresh: st.fresh, refusal: sh.refusal, saving: sh.saving, comment: sh.comment, onDiff: sh.showDiff, onSave: save, noSave: recipe,
         onCancel: () => navigate('benchmarks', ['all']) }),
     ]);
   }
@@ -669,7 +659,7 @@ export function groupEditor(er) {
       const mw = matrixWords(e);
       title = [kindIcon(false), ' ', h('b', benchTitle(b) || e.ref), mw.length ? [' ', mw.map(w => [h('span.mut', ' × '), w])] : null];
       if (e.inputs || e.matrix) sub = h('span.mut', 'a recipe with ' + (e.matrix ? 'a matrix' : 'inputs') + ', kept as written');
-      else if (b && b.inputs) sub = h('span.mut', 'a recipe: its inputs are asked for when it runs');
+      else if (b && b.inputs) sub = h('span.mut', 'a recipe: this version does not run it');
       else if (b && b.profile) { const p = (docs.profiles || []).find(x => x.id === b.profile); sub = h('span.mono.mut', p ? profileLabel(p) : b.profile); }
       if (b && !b.inputs && !e.inputs && !e.matrix) fit = fitOf('benchmark', e.ref, draw);
       if (!b && bench.benchmarks) sub = h('span.mut', 'not a stored benchmark');

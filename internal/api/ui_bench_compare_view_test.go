@@ -65,7 +65,7 @@ func TestBenchCompareViewPage(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
 		map[string]any{"name": "compare: run 46 and run 45", "route": "#/benchmarks/runs/compare/46/45", "status": st, "width": 1536,
 			"fetchedQuery": []string{`^GET /api/bench/compare\?a=46&b=45$`},
-			"expect": []string{"Run 46 and run 45", "Environment", "2 facts differ", "Release", "0.1.9", "0.1.8", "Config revision", "Workers", "rpc-server on zone-2",
+			"expect": []string{"Run 46 and run 45", "Environment", "2 facts differ", "Fact", "Release", "0.1.9", "0.1.8", "Config revision", "Workers", "rpc-server on zone-2",
 				"cold-response-repeat-qwen", "qwen3.5-4b · 2 zones", "cold-load-gemma", "gemma-4-12b · 1 zone",
 				"Load · Load time", "26.8 s", "24.1 s", "−2.7 s", "−10%",
 				"Requests · Generation", "96.2 tok/s", "98.0 tok/s", "+1.8 tok/s", "+1.9%",
@@ -84,8 +84,10 @@ func TestBenchCompareViewPage(t *testing.T) {
 				"div.bl[data-only=a][data-use=fill-context]", "div.bl[data-only=b][data-use=cold-load-qwen]",
 				// the count of differing facts sits in the card's head, in line with the rows
 				"section.card[aria-label=Environment] div.ch span[data-diff-count='2']",
-				"table.cmp-tbl[data-compare=env] td span.mut"},
-			"count": map[string]any{"section.card[data-use]": 2, "section.card[data-use=cold-response-repeat-qwen] tbody tr": 4, "div.bl[data-only]": 2},
+				"table.cmp-tbl[data-compare=env] td span.mut",
+				// every card's heading is in its head, as the first card's
+				"section.card[data-use=cold-load-gemma] div.ch h2", "section.card[data-use=cold-load-gemma] div.ch span.mut"},
+			"count": map[string]any{"section.card[data-use]": 2, "section.card div.ch h2": 4, "section.card[data-use=cold-response-repeat-qwen] tbody tr": 4, "div.bl[data-only]": 2},
 			// plain numbers: no better or worse colour, no metric key in the text, no run panel beside it
 			"none":        []string{".ok-t", ".warn-t", ".err-t", ".b-aside"},
 			"notOnPageRe": []string{`[a-z]{3,}_[a-z]{3,}`, `\bnull\b`, `\d (zone|zones)only`, `\bzones?only`},

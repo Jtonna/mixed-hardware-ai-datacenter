@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // fixtureURL starts scripts/ui-fixture-server.mjs with args and returns its
@@ -82,5 +84,13 @@ func TestUINextPlacement(t *testing.T) {
 			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b"\}`)}, "absent": []string{"Only these", "Any zone"}, "none": []string{"input[data-zone]"}},
 		map[string]any{"name": "placement: any zone", "route": "#/placement/qwen3-14b", "status": fetch["/api/status"],
 			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b"\}`)}},
+	}})
+
+	// a refusal below 1 GiB, in the placer's own sentence: read in MiB, no "0.9 GiB"
+	no := &placer.NoPlacement{Reason: placer.NoFit, NeedMiB: 900, RequiredMiB: 1000}
+	fetch["POST /api/plan"] = map[string]any{"model": "qwen3-14b", "action": "reject", "placement": []any{}, "victims": []any{}, "reason": no.Error()}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "placement: a need below 1 GiB", "route": "#/placement/qwen3-14b", "status": fetch["/api/status"],
+			"expect": []string{"Cannot be placed", "Needs 900 MiB (1,000 MiB with the safety margins); the nodes that are free right now do not have that much."}, "absent": []string{"0.9 GiB", "1.0 GiB"}},
 	}})
 }

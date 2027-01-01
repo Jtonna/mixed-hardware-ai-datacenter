@@ -31,7 +31,7 @@ func noNewPrivsFromStatus(status string) (set, found bool) {
 // without no_new_privs (Linux only). Nothing is refused: roles on this
 // machine get no_new_privs from the probe helper either way; the
 // container option (docker-compose security_opt no-new-privileges) also
-// covers kind llama children and everything else the scheduler starts.
+// covers every child the scheduler starts.
 func warnWithoutNoNewPrivs(log *slog.Logger) {
 	if runtime.GOOS != "linux" {
 		return

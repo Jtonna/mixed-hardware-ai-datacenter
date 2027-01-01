@@ -1207,7 +1207,6 @@ func (c *schedCore) launchScriptRoles(in *inst, chk scriptCheck) {
 // scriptRolesReady takes the ready roles' addresses and starts the serving
 // role with them.
 func (c *schedCore) scriptRolesReady(in *inst, res WorkerResult) {
-	in.launchIDs = res.LaunchIDs
 	addrs := map[string]string{}
 	for _, r := range in.script.plan.Roles {
 		if a, ok := res.Addrs[core.NodeID(r.Node)]; ok && !r.Serves {

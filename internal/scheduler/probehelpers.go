@@ -27,8 +27,7 @@ import (
 )
 
 // Asynchronous probes and probes with helper roles (docs/script-profiles.md
-// "Probes with helpers"; design llama-r6-design.md). Nothing here knows an
-// engine: a helper is a program of an engine set that a profile script names
+// "Probes with helpers"). Nothing here knows an engine: a helper is a program of an engine set that a profile script names
 // with role(...), started on a node for the probe only, and the tool is a
 // package tool run in the probe sandbox on this machine.
 //

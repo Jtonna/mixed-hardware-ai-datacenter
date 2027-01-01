@@ -34,11 +34,10 @@ import (
 //     KillAll on the fatal path, its output in child_log_dir and the
 //     central log store (the launcher's Tap), nothing adopted across a
 //     restart (the children die with the scheduler's container);
-//   - bound to 127.0.0.1 when its script passes {bind}, as the local
-//     llama-server is (core fills {bind} but does not force it: a role
-//     that binds 0.0.0.0 is reachable from the compose network and the
-//     host); no container is started and no port is published, so the
-//     machine's firewall is never involved;
+//   - bound to 127.0.0.1 when its script passes {bind} (core fills {bind}
+//     but does not force it: a role that binds 0.0.0.0 is reachable from
+//     the compose network and the host); no container is started and no
+//     port is published, so the machine's firewall is never involved;
 //   - the program is a verified file of the scheduler's own engine store,
 //     for the scheduler's own platform key (LocalPlatform), never fetched;
 //   - its placeholders are expanded by the agent's own package
@@ -608,8 +607,8 @@ func (l *LocalLaunch) Render(g agentproto.GenericSpec, port int, keyFile string)
 // root:<gid> 0750 (its owner unchanged; any bit for others removed); the
 // folders and files below it are 0755 and 0644, or engine.json's modes,
 // already. Done when a role starts (StartGeneric), never while rendering
-// or planning; nothing is made writable. The kind llama path and the
-// release tooling read the store as root and are not affected.
+// or planning; nothing is made writable. The release tooling reads the
+// store as root and is not affected.
 func shareBuildDir(dir string, gid uint32) error {
 	build := filepath.Dir(dir)
 	fi, err := os.Lstat(build)

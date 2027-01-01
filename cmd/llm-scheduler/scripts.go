@@ -122,8 +122,8 @@ func probeSandbox(cfg *config.Config, engDir string, log *slog.Logger) scheduler
 }
 
 // localLaunch is what runs a script plan's serving role on this machine
-// (scheduler/locallaunch.go): the same child launcher as kind llama
-// children, programs from the engine store for this machine's platform key
+// (scheduler/locallaunch.go): the child launcher of kind: command
+// profiles, programs from the engine store for this machine's platform key
 // (LLM_SCHEDULER_LOCAL_PLATFORM, default scheduler-<tools platform>), and
 // only the engine builds the allowlist in this process's environment
 // (LLM_SCHEDULER_LOCAL_ENGINES) pins by name and digest. Off by default:

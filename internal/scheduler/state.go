@@ -138,9 +138,8 @@ type inst struct {
 	sessionAt   time.Time
 	sessionDone bool
 	// Agent worker launches (agents.go); zero in fleet membership.
-	workers    bool                   // worker launches were requested; they are stopped when the instance goes
-	forceNodes []core.NodeID          // nodes whose launch is stopped with force (force unload)
-	launchIDs  map[core.NodeID]string // the launch on each worker node
+	workers    bool          // worker launches were requested; they are stopped when the instance goes
+	forceNodes []core.NodeID // nodes whose launch is stopped with force (force unload)
 	// leaseNodes are the placement's machines with their roles, built at the
 	// first admission and shared read-only by every lease (leaseNodesOf).
 	leaseNodes []LeaseNode
@@ -221,8 +220,7 @@ type waiter struct {
 	id        uint64
 	profile   string
 	alias     bool
-	synthetic bool // POST /api/load: never disconnects, removed at ready
-	arrived   time.Time
+	synthetic bool        // POST /api/load: never disconnects, removed at ready
 	reply     chan answer // nil for synthetic waiters
 	answered  bool
 	benchRun  string // X-Bench-Run id of the benchmark run that sent it; only tags history records
@@ -358,7 +356,7 @@ type nodeState struct {
 	// agentHold: a launch on the node was refused (paused,
 	// reading_devices, model_source_unreachable) or a pass launch there was
 	// not confirmed stopped; the node takes no launch and no probe until
-	// then (agents.go, lifecycle.go, projpass.go).
+	// then (agents.go, lifecycle.go, helperpass.go).
 	agentHold time.Time
 
 	// projecting is the helper job that runs on the node (helperpass.go); 0 when none. Such a node is not free.
@@ -372,8 +370,8 @@ type nodeState struct {
 	passEnded time.Time
 
 	// lastFile is the model file of the last load that became ready on the
-	// node; "" when none since the scheduler started. Used only to word the
-	// reload-from-cache line (reloadcache.go, CacheFlag).
+	// node; "" when none since the scheduler started. Used for
+	// prefer_last_loaded of fleet.place (scriptplace.go).
 	lastFile string
 }
 

@@ -16,8 +16,8 @@ func TestGenericWire(t *testing.T) {
 			t.Errorf("missing %s in %s", want, b)
 		}
 	}
-	// A worker request is unchanged: no generic key.
-	b, _ = json.Marshal(LaunchRequest{LaunchID: "ln-1", Role: RoleWorker, Worker: &WorkerSpec{}})
+	// A request without an engine part has no generic key.
+	b, _ = json.Marshal(LaunchRequest{LaunchID: "ln-1", Role: RoleEngine})
 	if strings.Contains(string(b), "generic") {
 		t.Fatal(string(b))
 	}

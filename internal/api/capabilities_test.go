@@ -14,7 +14,7 @@ import (
 func TestNodeCapabilities(t *testing.T) {
 	e, p, _ := feedEnv(t)
 	req := agentproto.RegisterRequest{ID: "02:00:00:00:00:01", Name: "console-1", AgentRelease: "0.1.0", AgentStartID: "s1", OS: "linux", Arch: "amd64",
-		Install: "bare", Addr: "192.0.2.101", Backends: []string{"vulkan"}, Capabilities: []string{"zeta_word", agentproto.CapFileCacheEvict}}
+		Install: "bare", Addr: "192.0.2.101", Backends: []string{"vulkan"}, Capabilities: []string{"zeta_word", "alpha_word"}}
 	req.FillEmpty()
 	b, _ := json.Marshal(req)
 	if resp := e.post(agentproto.PathRegister, string(b)); resp.StatusCode != 200 {
@@ -31,7 +31,7 @@ func TestNodeCapabilities(t *testing.T) {
 	if len(f.Nodes) != 3 || len(st.Agents) != 2 {
 		t.Fatalf("feed %d, status %d", len(f.Nodes), len(st.Agents))
 	}
-	want := []string{`"capabilities":["file_cache_evict","zeta_word"]`, `"capabilities":[]`, `"capabilities":[]`}
+	want := []string{`"capabilities":["alpha_word","zeta_word"]`, `"capabilities":[]`, `"capabilities":[]`}
 	for i, n := range f.Nodes {
 		if !strings.Contains(string(n), want[i]) {
 			t.Errorf("feed node %d lacks %s: %s", i, want[i], n)

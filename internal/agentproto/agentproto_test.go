@@ -12,7 +12,7 @@ func TestLaunchStateNone(t *testing.T) {
 	if string(b) != `{"state":"none"}` {
 		t.Fatal(string(b))
 	}
-	b, _ = json.Marshal(LaunchState{LaunchID: "ln-1", Role: RoleWorker, State: StateReady})
+	b, _ = json.Marshal(LaunchState{LaunchID: "ln-1", Role: RoleEngine, State: StateReady})
 	for _, want := range []string{`"exit":null`, `"load":null`, `"command":[]`, `"lease_expires_in_s":null`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("missing %s in %s", want, b)
@@ -79,7 +79,7 @@ func TestReleaseInfoStarterLayout(t *testing.T) {
 
 func TestRefusalStatuses(t *testing.T) {
 	want := map[string]int{"busy": 409, "paused": 409, "release_mismatch": 409, "model_source_unreachable": 503,
-		"model_not_found": 404, "model_file_slow": 503, "low_memory": 507, "worker_unreachable": 502, "port_in_use": 409}
+		"model_not_found": 404, "model_file_slow": 503, "low_memory": 507, "port_in_use": 409}
 	for k, v := range want {
 		if LaunchRefusalStatus[k] != v {
 			t.Errorf("%s: %d", k, LaunchRefusalStatus[k])

@@ -258,9 +258,9 @@ func TestSteps_NoPaths(t *testing.T) {
 	h = agentsPair(t)
 	h.request("m")
 	h.launched(readyIDs())
-	h.step(evWorkerReport{r: WorkerReport{IID: h.inst("m").iid, Node: "b", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitFileLoadRequired, Message: "cannot read " + path}}})
+	h.step(evWorkerReport{r: WorkerReport{IID: h.inst("m").iid, Node: "b", Exit: &agentproto.ExitInfo{Reason: agentproto.ExitCrashed, Message: "cannot read " + path}}})
 	h.step(evTick{})
-	h.mustStep("m", StepFailed, "exit_reason", agentproto.ExitFileLoadRequired, "reason", "worker on b exited: file_load_required")
+	h.mustStep("m", StepFailed, "exit_reason", agentproto.ExitCrashed, "reason", "worker on b exited: crashed")
 	noPath(t, h)
 
 	h, _ = scriptHarness(t)

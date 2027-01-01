@@ -6,9 +6,8 @@ import (
 	"strings"
 )
 
-// Generic launches (agent contract 6.17, release 0.1.13). Additive: the
-// worker and host launches are unchanged. A generic launch runs one process
-// of an engine set (runtime "program") or one container image (runtime
+// Generic launches (agent contract 6.17, release 0.1.13). A generic launch
+// runs one process of an engine set (runtime "program") or one container image (runtime
 // "container") with the arguments and environment the request carries; the
 // agent knows nothing about the engine beyond the set's files.
 

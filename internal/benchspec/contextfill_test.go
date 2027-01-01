@@ -12,6 +12,10 @@ func TestContextFill_OptionsDefaultsAndLimits(t *testing.T) {
 	if err := validate(t, ok); err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
+	all := `{"type":"context_fill","fill_pct":90,"marks_pct":[50,90],"recall":0,"seed":7,"max_tokens":64,"stop_available_mib":3000,"refuse_shared_shape":false}`
+	if err := validate(t, `{"id":"f","profile":"p","phases":[`+all+`]}`); err != nil {
+		t.Fatalf("every option: %v", err)
+	}
 	for js, want := range map[string]string{
 		`{"type":"context_fill","fill_pct":96}`:                           "fill_pct must be 1 to 95",
 		`{"type":"context_fill","fill_pct":0}`:                            "fill_pct must be 1 to 95",

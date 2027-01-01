@@ -257,6 +257,9 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	b.HistoryDir = pick(b.HistoryDir, raw.HistoryDir, "history_dir", "")
 	b.ChildLogDir = pick(b.ChildLogDir, raw.ChildLogDir, "child_log_dir", "")
 
+	if raw.RetiredLiveTimings != nil { // top level in the file, unlike the keys of the defaults block
+		imp.Notes = append(imp.Notes, retiredNote("settings", "requests_live_timings"))
+	}
 	for _, k := range raw.Defaults.retired {
 		imp.Notes = append(imp.Notes, retiredNote("defaults", k))
 	}

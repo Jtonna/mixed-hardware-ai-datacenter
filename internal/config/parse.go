@@ -118,9 +118,6 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, nil, fmt.Errorf("config: %w", err)
 	}
-	if raw.RetiredLiveTimings != nil { // an import notes it with the retired keys of the defaults block
-		raw.Defaults.retired = append(raw.Defaults.retired, "requests_live_timings")
-	}
 	c := &Config{
 		Listen:       raw.Listen,
 		Fleet:        Fleet{URL: raw.Fleet.URL, LocalNode: raw.Fleet.LocalNode, StaleAfter: time.Duration(raw.Fleet.StaleAfter)},

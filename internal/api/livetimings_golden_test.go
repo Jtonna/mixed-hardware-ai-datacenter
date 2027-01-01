@@ -20,7 +20,7 @@ const liveTimingsGolden = "testdata/live_timings_golden.json"
 // combination of a benchmark header, the route and the shape of the body,
 // against the golden written before request defaults existed: a command
 // profile's request arrives byte for byte.
-func TestLiveTimingsGoldenKindLlama(t *testing.T) {
+func TestLiveTimingsGoldenCommandProfile(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []string
 	var lengths []int64

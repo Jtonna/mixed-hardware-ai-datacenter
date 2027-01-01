@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -123,7 +124,7 @@ func TestRequestsLiveTimingsIsRetired(t *testing.T) {
 		t.Fatalf("export: %v %q %v", d, notes, err)
 	}
 	imp, err := ParseYAMLImport([]byte("defaults: {queue_timeout: 90s}\nrequests_live_timings: true\nprofiles: {}\n"), Bootstrap{}, Options{})
-	if err != nil || len(imp.Notes) != 1 || !strings.Contains(imp.Notes[0], "requests_live_timings") {
+	if err != nil || !slices.Equal(imp.Notes, []string{"settings: requests_live_timings is not used any more and was left out"}) {
 		t.Fatalf("file: %+v %v", imp, err)
 	}
 }

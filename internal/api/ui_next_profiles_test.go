@@ -44,6 +44,42 @@ func TestUINextProfiles(t *testing.T) {
 		map[string]any{"name": "profiles: a profile that does not exist", "route": "#/profiles/nope", "status": st, "expect": []string{"There is no profile nope"}},
 	}})
 
+	// stored profiles of a kind this version does not run are counted apart
+	kept := map[string]any{}
+	for k, v := range fetch {
+		kept[k] = v
+	}
+	kept["/api/profiles"] = map[string]any{"profiles": []any{
+		map[string]any{"id": "prod-a", "kind": "script", "stage": "production", "model": "a.gguf"},
+		map[string]any{"id": "trial-a", "kind": "script", "stage": "test", "stage_set": true, "model": "a.gguf"},
+		map[string]any{"id": "old-a", "kind": "old", "stage": "test", "stage_set": true, "model": "a.gguf"},
+		map[string]any{"id": "old-b", "kind": "old", "stage": "test", "stage_set": true, "model": "a.gguf"},
+	}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": kept, "cases": []any{
+		map[string]any{"name": "profiles: stored ones apart", "route": "#/profiles", "status": st,
+			"expect": []string{"1 production · 1 test · 2 stored, not run", "Show test and stored profiles too", "1 test · 2 stored", "1 profile"},
+			"has":    []string{"tr[data-profile=prod-a]", "[data-kept-count='2']"}, "none": []string{"tr[data-profile=old-a]", "tr[data-profile=trial-a]"}},
+		map[string]any{"name": "profiles: stored ones shown", "route": "#/profiles?show=all", "status": st,
+			"expect": []string{"Hide test and stored profiles", "4 profiles"}, "has": []string{"tr[data-profile=old-a]", "tr[data-profile=trial-a]"}},
+		map[string]any{"name": "profiles: the search counts stored ones", "route": "#/profiles?q=old", "status": st,
+			"expect": []string{"2 stored profiles match. Show the test and stored profiles too to see them."}},
+	}})
+
+	// deleting a script profile shows its script as it reads, not as JSON
+	del := map[string]any{}
+	for k, v := range fetch {
+		del[k] = v
+	}
+	del["GET /api/config/profiles/qwen3-32b-split"] = map[string]any{"revision": 412, "profile": map[string]any{"kind": "script"}}
+	del["DELETE /api/config/profiles/qwen3-32b-split"] = map[string]any{"changed": true, "revision": 412, "diff": []any{map[string]any{"path": "profiles.qwen3-32b-split",
+		"old": map[string]any{"kind": "script", "options": map[string]any{"nodes": []any{"node-a"}}, "script": "def plan(ctx):\n    return \"x\"\n"}}}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": del, "cases": []any{
+		map[string]any{"name": "profiles: the delete dialog", "route": "#/profiles?profile=qwen3-32b-split", "status": st,
+			"click":     []any{"aside.side button[data-act=delete]"},
+			"page":      []string{"kind: script", "def plan(ctx):", `return "x"`, "- node-a"},
+			"notOnPage": []string{`\n`, `\"`}},
+	}})
+
 	// a save: the dry run, the dialog with a comment, the write (no actor header)
 	save := map[string]any{}
 	for k, v := range fetch {

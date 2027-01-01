@@ -555,11 +555,16 @@ registerView({
       const all = list || [];
       const s = q().trim().toLowerCase();
       const isTest = e => profileStage(e) === 'test';
-      const nGen = all.filter(isTest).length;
+      // what the button shows and hides: test profiles that run, and stored ones of a kind this version does not run
+      const nTest = all.filter(e => isTest(e) && !isKept(e)).length, nKept = all.filter(e => isTest(e) && isKept(e)).length;
+      const nGen = nTest + nKept;
+      const hiddenKinds = nTest && nKept ? 'test and stored profiles' : nKept ? 'stored profiles' : 'test profiles';
       const match = e => !s || e.id.toLowerCase().includes(s) || profileLabel(e).toLowerCase().includes(s) || String(e.model || '').toLowerCase().includes(s) || shortModel(e.model).toLowerCase().includes(s)
         || (e.aliases || []).some(a => a.toLowerCase().includes(s)) || (e.description || '').toLowerCase().includes(s);
       const rows = all.filter(e => (showAll() || !isTest(e)) && match(e));
-      const hiddenHits = showAll() ? 0 : all.filter(e => isTest(e) && match(e)).length;
+      const hidden = showAll() ? [] : all.filter(e => isTest(e) && match(e));
+      const hiddenHits = hidden.length, keptHits = hidden.filter(isKept).length;
+      const hitWords = [hiddenHits - keptHits ? num(hiddenHits - keptHits) + ' test' : '', keptHits ? num(keptHits) + ' stored' : ''].filter(Boolean).join(' and ') + ' profiles';
       const pages = Math.max(1, Math.ceil(rows.length / PER));
       const pg = Math.min(page(), pages);
       const shown = rows.slice((pg - 1) * PER, pg * PER);
@@ -569,12 +574,13 @@ registerView({
         h('div.prf-bar',
           searchField(q(), v => go({ q: v || null, page: null }), 'Search name, model, alias or description', 'prf-search', { size: 'lg' }),
           nGen ? h('button', { type: 'button', class: 'fc' + (showAll() ? ' on' : ''), 'aria-pressed': showAll() ? 'true' : 'false', 'data-gen': '',
-            title: 'Test profiles: marked test, or generated for benchmarks. They also have their own page.',
-            onclick: () => go({ show: showAll() ? null : 'all', page: null }) }, showAll() ? 'Hide test profiles' : 'Show test profiles too', h('span.n', num(nGen))) : null,
-          h('span.prf-count.mut', plural(rows.length, 'profile') + (hiddenHits && s ? ' · ' + num(hiddenHits) + ' test profiles match too' : '')),
-          nGen ? h('a', { href: href('test-profiles'), 'data-test-page': '' }, 'Test profiles page') : null),
+            title: [nTest ? 'Test profiles: marked test, or generated for benchmarks. They also have their own page.' : '', nKept ? 'Stored profiles: of a kind this version does not run, kept to be exported or deleted.' : ''].filter(Boolean).join(' '),
+            onclick: () => go({ show: showAll() ? null : 'all', page: null }) }, showAll() ? 'Hide ' + hiddenKinds : 'Show ' + hiddenKinds + ' too',
+          h('span.n', nTest && nKept ? num(nTest) + ' test · ' + num(nKept) + ' stored' : num(nGen))) : null,
+          h('span.prf-count.mut', plural(rows.length, 'profile') + (hiddenHits && s ? ' · ' + hitWords + ' match too' : '')),
+          nTest ? h('a', { href: href('test-profiles'), 'data-test-page': '' }, 'Test profiles page') : null),
         !rows.length ? empty(all.length ? 'No profile matches' : 'No profiles yet',
-          all.length ? (hiddenHits ? hiddenHits + ' test profiles match. Show the test profiles too to see them.' : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
+          all.length ? (hiddenHits ? hitWords + ' match. Show the ' + hiddenKinds + ' too to see them.' : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
           all.length ? null : h('a.btn.pri.sm', { href: href('profiles', ['new']) }, 'Add the first profile'))
           : h('div.prf-scroll', h('table.tbl.prf-tbl',
             h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th', { scope: 'col' }, 'Model'), h('th', { scope: 'col' }, 'Now'))),
@@ -606,8 +612,11 @@ registerView({
     const render = () => {
       const st = state.status;
       const all = list || [];
-      const hand = all.filter(e => profileStage(e) === 'production').length;
-      const head = pageHead('Profiles', list ? [h('b', num(hand)), ' production · ', h('a', { href: href('test-profiles') }, h('b', num(all.length - hand)), ' test')] : null,
+      // production and test count what this version runs, as Placement does; the rest is only stored
+      const runs = all.filter(e => !isKept(e)), kept = all.length - runs.length;
+      const hand = runs.filter(e => profileStage(e) === 'production').length;
+      const head = pageHead('Profiles', list ? [h('b', num(hand)), ' production · ', h('a', { href: href('test-profiles') }, h('b', num(runs.length - hand)), ' test'),
+        kept ? h('span', { 'data-kept-count': String(kept), title: 'Of a kind this version does not run: kept as stored, to be exported or deleted' }, ' · ', h('b', num(kept)), ' stored, not run') : null] : null,
         list && !route.rest.length ? h('a.btn.pri', { href: href('profiles', ['new']) }, 'New profile') : null);
       if (error && !list) return [head, banner('err', ['The profiles could not be read: ', error])];
       return [

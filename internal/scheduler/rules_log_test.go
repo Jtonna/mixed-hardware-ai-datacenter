@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,13 +37,28 @@ func (h *harness) mustHaveAttrs(r logRec, keys ...string) {
 	}
 }
 
-func (h *harness) logIndex(msg string) int {
-	for i, r := range h.logs.all() {
-		if r.Msg == msg {
-			return i
-		}
+// mustStep is the profile's first line of a load step (steps.go).
+func (h *harness) mustStep(profile, step string, match ...any) logRec {
+	h.t.Helper()
+	return h.mustLog(LoadStepMsg, append([]any{"profile", profile, "step", step}, match...)...)
+}
+
+// wantSteps checks the profile's step lines: exactly want, in order, all with
+// one instance_key.
+func (h *harness) wantSteps(profile string, want ...string) {
+	h.t.Helper()
+	var got []string
+	keys := map[any]bool{}
+	for _, r := range h.logs.find(LoadStepMsg, "profile", profile) {
+		got = append(got, r.Attrs["step"].(string))
+		keys[r.Attrs["instance_key"]] = true
 	}
-	return -1
+	if !slices.Equal(got, want) {
+		h.t.Fatalf("steps of %s: %v, want %v", profile, got, want)
+	}
+	if len(keys) != 1 || keys[""] {
+		h.t.Fatalf("keys of %s: %v, want one", profile, keys)
+	}
 }
 
 func TestLog_StartupSequenceOfAScript(t *testing.T) {
@@ -52,24 +69,12 @@ func TestLog_StartupSequenceOfAScript(t *testing.T) {
 	h.healthy("m")
 	h.granted(w)
 
-	e := h.mustLog("queue entry created", "profile", "m", "alias", true, "waiters", 1)
-	if e.Level != slog.LevelInfo {
+	if e := h.mustStep("m", StepQueued); e.Level != slog.LevelInfo {
 		t.Errorf("level %v", e.Level)
 	}
-	h.mustHaveAttrs(h.mustLog("placement chosen", "profile", "m"), "nodes")
-	h.mustLog("starting generic launch", "profile", "m")
-	h.mustLog("child started", "profile", "m")
-	h.mustHaveAttrs(h.mustLog("instance ready", "profile", "m"), "load_duration")
-
-	order := []string{"queue entry created", "placement chosen", "starting generic launch", "child started", "instance ready"}
-	last := -1
-	for _, m := range order {
-		i := h.logIndex(m)
-		if i <= last {
-			t.Fatalf("%q out of order (index %d after %d)", m, i, last)
-		}
-		last = i
-	}
+	h.mustHaveAttrs(h.mustStep("m", StepPlaced), "nodes")
+	h.mustHaveAttrs(h.mustStep("m", StepReady), "took_s", "since_queued_s", "need_mib")
+	h.wantSteps("m", StepQueued, StepPlanned, StepPlaced, StepServerStarted, StepReady)
 }
 
 func TestLog_EvictionClaimStopAndStopped(t *testing.T) {
@@ -81,14 +86,14 @@ func TestLog_EvictionClaimStopAndStopped(t *testing.T) {
 	h.request("m2")
 	h.advance(61 * time.Second)
 
-	cl := h.mustLog("claim made", "profile", "m2")
+	cl := h.mustStep("m2", StepEvicting)
 	h.mustHaveAttrs(cl, "nodes", "victims")
 	if got := cl.Attrs["victims"]; !strings.Contains(strings.Join(toStrings(got), ","), "m1") {
 		t.Errorf("victims = %v", got)
 	}
-	h.mustLog("instance stopping", "profile", "m1", "reason", "evicted for m2")
-	st := h.mustLog("instance stopped", "profile", "m1", "requests_served", 1)
-	h.mustHaveAttrs(st, "loaded_for", "reason")
+	h.mustStep("m1", StepStopping, "why", "evicted", "evicted_for", "m2", "evicted_for_key", cl.Attrs["instance_key"])
+	st := h.mustStep("m1", StepUnloaded, "requests_served", 1, "why", "evicted", "outcome", StepOK)
+	h.mustHaveAttrs(st, "loaded_s")
 }
 
 func toStrings(v any) []string {
@@ -121,13 +126,17 @@ func TestLog_LoadFailureBackoffStartAndEnd(t *testing.T) {
 	h.placed("m", 8000)
 	h.request("m")
 	h.exit("m", 1)
-	lf := h.mustLog("load failed", "profile", "m")
+	lf := h.mustStep("m", StepFailed, "phase", "loading", "node_id", "a")
 	if lf.Level != slog.LevelError {
 		t.Errorf("level %v, want ERROR", lf.Level)
 	}
-	h.mustHaveAttrs(lf, "reason", "exit", "last_lines")
-	if !strings.Contains(lf.Attrs["exit"].(string), "exit code 1") || !strings.Contains(lf.Attrs["last_lines"].(string), "out of memory") {
+	if !strings.Contains(lf.Attrs["exit_reason"].(string), "exit code 1") || !strings.Contains(lf.Attrs["reason"].(string), "the server exited: exit code 1") {
 		t.Errorf("attrs %v", lf.Attrs)
+	}
+	for _, r := range h.logs.all() {
+		if strings.Contains(fmt.Sprint(r.Attrs), "out of memory") {
+			t.Errorf("a line holds the engine's output: %s %v", r.Msg, r.Attrs)
+		}
 	}
 	bo := h.mustLog("profile backed off", "profile", "m")
 	if bo.Level != slog.LevelWarn {
@@ -150,7 +159,7 @@ func TestLog_AgentUnreachableQuarantineReleaseAndReturn(t *testing.T) {
 		t.Errorf("level %v", q.Level)
 	}
 	h.mustHaveAttrs(q, "until", "for")
-	h.mustLog("instance returned", "profile", "m")
+	h.mustStep("m", StepReturned, "outcome", StepFail, "reason", ReasonAgentUnreachable, "node_id", "b")
 	if len(h.logs.find("node released from quarantine")) != 0 {
 		t.Fatal("released too early")
 	}
@@ -169,11 +178,11 @@ func TestLog_QueueTimeoutWarns(t *testing.T) {
 	h.viewChanged()
 	h.request("f")
 	h.advance(601 * time.Second)
-	qt := h.mustLog("queue timeout", "profile", "f")
+	qt := h.mustStep("f", StepDropped, "outcome", StepRefused, "reason", "queue_timeout: cluster busy")
 	if qt.Level != slog.LevelWarn {
 		t.Errorf("level %v", qt.Level)
 	}
-	h.mustHaveAttrs(qt, "waited", "reason", "detail")
+	h.mustHaveAttrs(qt, "took_s")
 }
 
 func TestLog_NodeLossIsError(t *testing.T) {
@@ -188,7 +197,7 @@ func TestLog_NodeLossIsError(t *testing.T) {
 	if nl.Level != slog.LevelError {
 		t.Errorf("level %v", nl.Level)
 	}
-	h.mustLog("instance stopping", "profile", "m", "reason", "node loss")
+	h.mustStep("m", StepStopping, "why", "node_loss")
 }
 
 func TestLog_StopReasonsTTLAdminAndShutdown(t *testing.T) {
@@ -197,20 +206,20 @@ func TestLog_StopReasonsTTLAdminAndShutdown(t *testing.T) {
 	h.placed("u", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("t"))
 	h.advance(301 * time.Second)
-	h.mustLog("instance stopping", "profile", "t", "reason", "ttl")
+	h.mustStep("t", StepStopping, "why", "idle")
 
 	h.release(h.ready("u"))
 	if err := h.c.unload("u", false); err != nil {
 		t.Fatal(err)
 	}
-	h.mustLog("instance stopping", "profile", "u", "reason", "admin")
+	h.mustStep("u", StepStopping, "why", "api")
 
 	h.advance(10 * time.Second) // the nodes settle
 	h.release(h.ready("t"))
 	h.step(evShutdown{})
 	b := h.mustLog("shutdown begun")
 	h.mustHaveAttrs(b, "grace", "force")
-	h.mustLog("instance stopping", "profile", "t", "reason", "shutdown")
+	h.mustStep("t", StepStopping, "why", "shutdown")
 	h.mustLog("shutdown complete")
 }
 

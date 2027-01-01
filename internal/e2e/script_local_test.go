@@ -255,8 +255,8 @@ func checkTwoServerShaped(t *testing.T, profiles, flag string) {
 			t.Fatalf("%s roles on %v", p, nodes)
 		}
 	}
-	if n := strings.Count(c.stderr.String(), `msg="starting generic launch"`); n != 2 || strings.Count(c.stderr.String(), "node=host-1 role=host") != 2 {
-		t.Fatalf("%d generic launches; want both serving roles on host-1:\n%s", n, c.stderr.String())
+	if n := strings.Count(c.stderr.String(), "node_id=host-1 role=host "); n != 2 {
+		t.Fatalf("%d launch steps; want both serving roles on host-1:\n%s", n, c.stderr.String())
 	}
 	if out := c.agentsOut.String(); strings.Count(out, "--peers") != 0 {
 		t.Fatalf("a serving role ran on an agent:\n%s", out)
@@ -482,7 +482,7 @@ func TestScriptLocal_NoSwapWhileStarting(t *testing.T) {
 	})
 	done := make(chan int, 1)
 	go func() { s, _ := c.chat("toy-b", false); done <- s }()
-	c.waitFor("the local role starting", 20*time.Second, func() bool { return strings.Contains(c.stderr.String(), "node=host-1 role=host") })
+	c.waitFor("the local role starting", 20*time.Second, func() bool { return strings.Contains(c.stderr.String(), "node_id=host-1 role=host ") })
 	swap := toyArchive(t, "b1", other)
 	for i := 0; i < 3; i++ { // during the start delay
 		if s, body, _ := c.do("DELETE", "/api/engines/toy/b1", ""); s != 409 || !strings.Contains(body, "profile toy-b (instance") {

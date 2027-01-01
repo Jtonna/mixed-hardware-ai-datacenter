@@ -96,7 +96,7 @@ func TestBenchCancelWhileAScriptLoads(t *testing.T) {
 	})
 	off := len(c.agentsOut.String())
 	c.waitFor("split's worker launched", 20*time.Second, func() bool {
-		return strings.Contains(c.stderr.String(), `msg="worker launches sent" profile=split`)
+		return len(c.stepLines("split", "launch")) > 0
 	})
 	mustStatus(t, c.cluster, "POST", "/api/bench/runs/"+id+"/cancel", `{"comment":"wrong zones"}`, 202)
 	r := runDoc(t, c.cluster, id)

@@ -124,6 +124,7 @@ type runHost struct {
 	s        *Scheduler
 	mayStart bool
 	profile  string
+	trace    string // the key of the queue entry the run is for (trace.go); "" for a plan check
 	// measures are the rows fleet.measured() reads, reads records them
 	// (measure.go); nil: none, not recorded.
 	measures measureSnap

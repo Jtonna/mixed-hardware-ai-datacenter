@@ -86,6 +86,8 @@ type RemoteChild struct {
 	// ("Authorization: Bearer <key>"): set for generic launches, whose
 	// engine may guard every path. Set before WaitHealthy.
 	HealthWithKey bool
+	// LaunchID is the launch it is, for the log. Set before it is handed on.
+	LaunchID string
 }
 
 var _ Child = (*RemoteChild)(nil)

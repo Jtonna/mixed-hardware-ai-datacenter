@@ -41,6 +41,7 @@ func (c *schedCore) applyConfig(nc *config.Config) {
 		if np == nil {
 			ws := append([]*waiter(nil), e.waiters...)
 			c.occRefused(e, "refused: profile removed") // occupied.go
+			e.endEntry(StepRefused, "the profile was removed", ws)
 			c.deleteEntry(e)
 			for _, w := range ws {
 				if in := c.insts[name]; in != nil {

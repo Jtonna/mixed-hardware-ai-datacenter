@@ -677,11 +677,31 @@ The stream fields are `host`, `service` and `source`. The ids are plain fields, 
 | Id | What it names | Where it is |
 |---|---|---|
 | `request_id` | one request, from the front door | request records; `cause_request_id` and `data.request_ids` of `loadStarted` |
-| `instance_key` (`in-<created ms>-<instance id>`) | one instance, from its creation (before any launch) to its unload | events, requests, stats, every node's `source:=launch` lines, and a node's `journal`/`agent` lines only when the relay can tell the batch is fresh (see below) |
+| `instance_key` (`in-<queued ms>-<queue number>`) | one load, from its queue entry through the plan, every try and a return to the queue, to its unload | Potluck's own lines about the load (`source:=scheduler`), events, requests, stats, the scheduler's own children (`source:=host`), every node's `source:=launch` lines, and a node's `journal`/`agent` lines only when the relay can tell the batch is fresh (see below) |
 | `session_id` (`ld-...`) | one load attempt of the instance | events, requests |
 | `launch_id` (`ln-...`) | one node's part of a load | launch, journal and agent lines, stats |
 
-The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the instance id inside the key) and `profile`.
+The scheduler's own `llama-server` output (`source:=host`) carries `instance_id` (the number of the instance, which is new at every try of a load and is not the number inside the key), `profile` and `instance_key`.
+
+**The steps of a load.** Potluck's own log has one line for each step of a load, with the message `load step`, then `step`, `instance_key`, `profile`, `outcome` (`ok`, `failed`, `refused`, `cancelled`), `took_s`, and `reason` when the outcome is not `ok`:
+
+| `step` | When | Other fields | `took_s` |
+|---|---|---|---|
+| `queued` | a request made the queue entry | `request_id` | 0 |
+| `planned` | the script answered: the first result of each try and each changed one | `roles` (`<role>=<engine>/<build>@<node id>`), `script` (first 12 characters of its SHA-256), `config_revision`; not `ok`: the kind of error, `pos`, `node_id` of a node that takes no load now | the script's run |
+| `evicting` | loaded models are unloaded to make room | `victims`, `victim_keys`, `nodes` | since `queued` |
+| `placed` | the nodes are taken | `nodes`, `need_mib`, `roles` (how many), `request_ids` (at most 50), `request_count` | since `queued` |
+| `launch` | a node answered the launch of its role | `launch_id`, `node_id`, `role`, `engine`, `build` | the call, with the node's fetch of the programs |
+| `helpers_ready` | every role that does not serve is ready | `count` | since `placed` |
+| `server_started` | the serving role was accepted, or a program of the scheduler's machine started | `launch_id`, `log_file` (the name of the child log) | since its launch was sent |
+| `ready` | it serves | `since_queued_s`, `need_mib` | since `placed` |
+| `failed` | the load failed; its requests got the error | `phase` (`workers`, `launching`, `loading`), `node_id`, `exit_reason` (`watchdog` and `oom_kill`: killed for memory), `request_ids`, `request_count` | since `placed` |
+| `returned` | the load could not start now; its requests wait in the queue again, under the same key | as `failed` | since `placed` |
+| `stopping` | the unload began | `why` (`idle`, `api`, `evicted`, `node_loss`, `shutdown`, `load_failed`, `worker_exited`, `force_unload`), `evicted_for` and `evicted_for_key`, `loaded_s`, `requests_served`, `mode`, `in_flight` | 0 |
+| `unloaded` | the instance is gone | as `stopping`, and `why` `server_exited`; `exit`: how the server ended, as the agent's reason word, an exit code or a signal; when it ended by a fault also `node_id`, `exit_reason` | since `stopping` |
+| `dropped` | the queue entry ended with no load started: refused, timed out, withdrawn, or every client left | `request_ids`, `request_count`; `outcome` `ok` with `served_by`: a loaded instance took the requests | since `queued` |
+
+A load ends with `unloaded`, `failed` or `dropped`. A `kind: command` profile has no `planned` and no `launch` step: it has no script and runs on the scheduler's machine. A load that cannot start now when every client has left ends with `failed`, not `returned`. `failed` is followed by `unloaded` when its server had started. When a node is lost while a load starts, `returned` comes first and the end of the lost try (`stopping`, `unloaded`) after it, under the same key. A step says no more than that: nodes by id, and no prompt, key, command, environment, path, script text or engine output. An agent's refusal or exit is its reason word, with the message only for the reasons whose message is made of figures and states (`low_memory`, `would_not_fit`, `busy`, `paused`, `reading_devices`, `model_source_unreachable`, `watchdog`, `oom_kill`, `lease_expired`). What a script said is in the answer to the request; the engine's last lines are there too, and in the child log. While a load runs, "load progress" comes every 30 s.
 
 **Journal and agent lines carry no launch of their own.** The relay stamps `launch_id`, `profile` and `instance_key` from the one launch the node holds when the batch arrives, which is right only for a fresh batch: the agent pushes at most every 2 s, and keeps lines and sends them late after any failed push. So the stamp is left off: for 2 min after Potluck starts and after any push of that node was refused or not taken by the store; for a body over 16 KiB (a sender catching up); and until the node's launch has been seen for 10 s at its pushes (lines from before it, or from the launch before, may still arrive). A node with no launch or with several gets none. Lines are never stamped with a wrong launch by a backlog the relay can see; one it cannot see (a network failure that never reached Potluck) can still mislabel lines, so for per-load counts use time ranges (the last query below), not `instance_key` on journal lines.
 
@@ -694,7 +714,7 @@ Potluck's own lines (`source:=scheduler`), the agents' own lines (`source:=agent
 - The text of a failed start: the answer to the request, and `GET /api/history`.
 - A deprecated alias's caller, and the address of a refused engine import or registration: the printed log (`docker logs potluck`), which has the lines before the filter. Its lines about nodes and launches leave addresses and commands out as well, except for a refused registration.
 
-The output of the programs themselves (`source:=host`, `source:=launch`), the last output lines quoted by "load failed", and the machine's journal (`source:=journal`) are passed on as they were written, so they may name arguments and addresses (no addresses in "load failed").
+The output of the programs themselves (`source:=host`, `source:=launch`) and the machine's journal (`source:=journal`) are passed on as they were written, so they may name arguments and addresses.
 
 ```sh
 Q() { curl -s "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "limit=${2:-200}"; }
@@ -703,9 +723,14 @@ Q 'source:=request request_id:=1796918833783001 | fields instance_key, session_i
 Q 'instance_key:="in-1796918533432-56" | sort by (_time)' 1000
 # the load a request caused (placementChosen always; loadStarted once the host child starts)
 Q 'source:=event cause_request_id:=1796918833783001 | fields _time, type, instance_key, data.nodes, data.host_choice'
+# one load step by step, with the lines of its programs; then from a request whose load failed; then every load that failed
+Q 'instance_key:="in-1796918533432-56" | sort by (_time) | fields _time, source, node_id, _msg' 1000
+Q 'source:=scheduler "load step" "1796918833783001" | sort by (_time) | fields _time, instance_key, _msg'
+Q 'source:=scheduler "load step" ~"step=failed " _time:24h | fields _time, instance_key, profile, _msg'
+# the same without a log store: grep the key in the printed log (docker logs potluck)
 # one instance's lifecycle, events only
 Q 'source:=event instance_key:="in-1796918533432-56" | sort by (_time) | fields _time, type, _msg'
-# every load that failed: ended other than ready, or failed at a worker launch (before its child started)
+# every load that failed: ended other than ready, or failed at a launch, a helper's or the serving one (before the server ran)
 Q 'source:=event (type:=loadFinished -data.outcome:=ready OR type:=workerLaunchFailed) | fields _time, type, profile, instance_key, data.outcome, data.reason, nodes'
 # hottest machine and lowest clock while serving, last day
 Q 'source:=stats phase:=serving _time:24h | stats by (node_name) max(gpu0_temp_c_max) peak_c, min(gpu0_clock_mhz_min) min_mhz'

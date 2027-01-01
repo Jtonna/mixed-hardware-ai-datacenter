@@ -54,6 +54,8 @@ type StartSpec struct {
 	// a LogDir; they are not used otherwise.
 	Profile    string
 	InstanceID uint64
+	// InstanceKey is the load's trace key (scheduler/trace.go), for Tap.
+	InstanceKey string
 	// BuildEnv, when set, is called after Build with the same port and its
 	// entries are set after Env's (a script role's env may name {port}).
 	// nil for command children.

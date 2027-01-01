@@ -88,6 +88,35 @@ func TestGenericLaunchIsHeldAndStops(t *testing.T) {
 	}
 }
 
+// Every line of the pool about a load's launch has the load's profile and
+// trace key.
+func TestGenericLaunchLinesHaveTheKey(t *testing.T) {
+	r := newRig(t)
+	a := r.servingAgent(1)
+	r.waitNode(a.ID)
+	spec := r.servingSpec(31, a)
+	spec.InstanceKey = "in-1-31"
+	ch, err := r.p.StartGeneric(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch.Stop(instance.StopGraceful)
+	waitExit(t, ch)
+	id := a.Launches()[0].LaunchID
+	n := 0
+	for _, l := range strings.Split(r.logs.String(), "\n") {
+		if strings.Contains(l, id) {
+			n++
+			if !strings.Contains(l, "profile=m ") || !strings.Contains(l, "instance_key=in-1-31 ") {
+				t.Errorf("no key: %s", l)
+			}
+		}
+	}
+	if n < 3 {
+		t.Errorf("%d lines name the launch, want sent, stopping and ended:\n%s", n, r.logs.String())
+	}
+}
+
 func TestGenericLaunchForcedStop(t *testing.T) {
 	r := newRig(t)
 	a := r.servingAgent(1)
@@ -221,8 +250,13 @@ func TestGenericLaunchRefusedCarriesTheReason(t *testing.T) {
 		}
 	})
 	r.waitNode(a.ID)
-	_, err := r.p.StartGeneric(context.Background(), scheduler.GenericLaunchSpec{IID: 31, Profile: "s", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
+	_, err := r.p.StartGeneric(context.Background(), scheduler.GenericLaunchSpec{IID: 31, Profile: "s", InstanceKey: "in-1-31", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
 		Spec: agentproto.GenericSpec{Engine: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram, Program: "serve", APIKey: testHostKey}})
+	for _, want := range []string{`level=WARN msg="load step" step=launch instance_key=in-1-31 profile=s outcome=refused `, " reason=reading_devices launch_id=ln-", " role=serve engine=fake build=b1"} {
+		if !strings.Contains(r.logs.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, r.logs.String())
+		}
+	}
 	var lr *scheduler.LaunchRefused
 	if !errors.As(err, &lr) || lr.Reason != agentproto.ReasonReadingDevices || lr.Node != core.NodeID(a.ID) {
 		t.Fatalf("%T %v", err, err)
@@ -232,5 +266,25 @@ func TestGenericLaunchRefusedCarriesTheReason(t *testing.T) {
 	}
 	if len(r.p.HeldLaunches()) != 0 {
 		t.Fatal(r.p.HeldLaunches())
+	}
+}
+
+// A launch call cut off by the scheduler's own end is cancelled, not a fault
+// of the node; one that no agent answers is.
+func TestLaunchStepOfACallCutOff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if o, r := noAnswer(ctx); o != scheduler.StepFail || r != ReasonAgentUnreachable {
+		t.Errorf("no answer: %s %s", o, r)
+	}
+	cancel()
+	r := newRig(t)
+	a := r.agent(1, func(a *fakeagent.Agent) { a.Capabilities = []string{agentproto.CapGenericLaunch} })
+	r.waitNode(a.ID)
+	if _, err := r.p.StartGeneric(ctx, scheduler.GenericLaunchSpec{IID: 32, Profile: "s", InstanceKey: "in-1-32", Label: "s", Node: core.NodeID(a.ID), Role: "serve",
+		Spec: agentproto.GenericSpec{Engine: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram, Program: "serve", APIKey: testHostKey}}); err == nil {
+		t.Fatal("launched")
+	}
+	if want := "instance_key=in-1-32 profile=s outcome=cancelled "; !strings.Contains(r.logs.String(), want) || strings.Contains(r.logs.String(), "outcome=failed") {
+		t.Errorf("want %q:\n%s", want, r.logs.String())
 	}
 }

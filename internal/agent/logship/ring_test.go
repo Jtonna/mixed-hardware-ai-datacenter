@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"math/rand"
 	"runtime"
 	"strings"
@@ -133,5 +135,40 @@ func TestLineCutAndMarked(t *testing.T) {
 	b := s.take(s.conf.Load())
 	if l := b.chunks[0].lines[0]; len(l) > 300 || !bytes.Contains(l, []byte(`"truncated":true`)) {
 		t.Fatalf("%s", l)
+	}
+}
+
+// While the store is away the lines of any number of loads stay in one queue,
+// so the ring's work for a line does not grow with the loads; the load's
+// fields count toward the bound and are written into the line.
+func TestLinesOfManyLoadsShareOneQueue(t *testing.T) {
+	s := New(Config{Now: func() time.Duration { return 0 }, BufferBytes: 100 << 10})
+	s.Registered(testNode, testObj(1), T0.UnixMilli(), 0, 0)
+	log := slog.New(NewHandlerKey(slog.NewTextHandler(io.Discard, nil), s, Key{Source: agentproto.LogSourceScheduler}))
+	for i := range 5000 {
+		log.Info("load step", "profile", "toy", "instance_key", fmt.Sprintf("in-1-%d", i))
+	}
+	r := s.Ring()
+	if len(r.queues) != 1 || r.DroppedTotal() == 0 || r.Bytes() > r.Max() {
+		t.Fatalf("%d queues, %d dropped, %d bytes", len(r.queues), r.DroppedTotal(), r.Bytes())
+	}
+	if with, without := (&Line{Msg: "m", InstanceKey: "in-1-1", Profile: "toy"}).size(), (&Line{Msg: "m"}).size(); with != without+9 {
+		t.Errorf("size %d with the load, %d without", with, without)
+	}
+	b := s.take(s.conf.Load())
+	var last map[string]any
+	ls := b.chunks[len(b.chunks)-1].lines
+	json.Unmarshal(ls[len(ls)-1], &last)
+	if k, _ := last["instance_key"].(string); !strings.HasPrefix(k, "in-1-") || last["profile"] != "toy" {
+		t.Errorf("line %v", last)
+	}
+	for _, max := range []int{256, 1024} { // a long line is cut in its message, never in its fields
+		var buf bytes.Buffer
+		l := Line{Msg: strings.Repeat("x", 4096), InstanceKey: "in-1-1", Profile: "toy"}
+		encodeLine(&buf, &l, max)
+		var rec map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil || buf.Len() > max || rec["instance_key"] != "in-1-1" || rec["truncated"] != true {
+			t.Errorf("max %d: %d bytes, %v, %v", max, buf.Len(), err, rec)
+		}
 	}
 }

@@ -105,13 +105,26 @@ func (c *fakeChild) Stop(instance.StopMode) {
 	})
 }
 
+// noWorkers is the agents' launcher of an env whose profiles are fixed
+// commands: those start on the scheduler's machine, so a launch on an agent
+// fails the test.
+type noWorkers struct{ t *testing.T }
+
+func (w noWorkers) Launch(context.Context, scheduler.WorkerLaunchSpec, func(scheduler.WorkerReport)) scheduler.WorkerResult {
+	w.t.Error("noWorkers: a fixed command was launched on an agent")
+	return scheduler.WorkerResult{Reason: scheduler.ReasonWorkerExited, Message: "no agents in this test"}
+}
+func (noWorkers) Stop(uint64, []core.NodeID) {}
+func (noWorkers) ForceNode(core.NodeID)      {}
+func (noWorkers) LoadDone(uint64)            {}
+
 // testHead is what the tests' configurations share: one local node, no idle
 // unload.
 const testHead = `
 listen: ":0"
-fleet: {url: "http://127.0.0.1:1", local_node: host-1}
+local_node: host-1
 models_dir: /models
-defaults: {ttl: 0s, min_hold: 1ms, max_hold: 1s, stall_timeout: 0s, membership: fleet}
+defaults: {ttl: 0s, min_hold: 1ms, max_hold: 1s, stall_timeout: 0s, membership: agents}
 tiers:
   - match: {local: true}
     priority: 1
@@ -192,7 +205,7 @@ func newEnvOn(t *testing.T, yaml string, upstream http.Handler, mod ...func(*Opt
 		m(&opts)
 	}
 	so := scheduler.Options{
-		View: &fakeView{ch: make(chan struct{}, 1)}, Launcher: e.launcher,
+		View: &fakeView{ch: make(chan struct{}, 1)}, Launcher: e.launcher, Workers: noWorkers{t},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if opts.History != nil {

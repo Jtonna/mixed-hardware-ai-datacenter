@@ -345,7 +345,7 @@ type nodeState struct {
 	// end (neverfits.go, justReleased).
 	expectStop bool
 
-	emptyClaim int // free when a claim last failed
+	emptyClaim int // free when a claim last failed, or more seen free since (raiseEmpty)
 	hasClaim   bool
 
 	quarUntil time.Time
@@ -611,7 +611,7 @@ func (c *schedCore) liveBudget(id core.NodeID, n core.Node) int {
 }
 
 // emptyMiB is the best known figure for the node with nothing of ours on
-// it: min(total, free when a claim last failed).
+// it: min(total, free when a claim last failed or more seen free since).
 func (c *schedCore) emptyMiB(id core.NodeID, n core.Node) int {
 	e := n.TotalMiB
 	if ns := c.nodes[id]; ns != nil {
@@ -620,6 +620,21 @@ func (c *schedCore) emptyMiB(id core.NodeID, n core.Node) int {
 		}
 	}
 	return e
+}
+
+// raiseEmpty replaces the figure a failed claim left on a node by the node's
+// free figure once that is higher: what the node shows free it has, so no
+// profile that fits it is refused for the old figure. Not while the node
+// settles or something of ours just left it: its figure is not settled then.
+func (c *schedCore) raiseEmpty() {
+	for id, ns := range c.nodes {
+		if !ns.hasClaim || ns.settle != setNone || c.justReleased(id) {
+			continue
+		}
+		if n, ok := c.node(id); ok && !n.FreeUnknown {
+			ns.emptyClaim = max(ns.emptyClaim, n.FreeMiB)
+		}
+	}
 }
 
 func (c *schedCore) planBudget(id core.NodeID, n core.Node) int {

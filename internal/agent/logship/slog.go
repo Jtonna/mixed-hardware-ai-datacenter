@@ -24,17 +24,45 @@ type Handler struct {
 	key    Key
 	attrs  string // attributes of WithAttrs, already formatted
 	prefix string // group prefix, "a.b."
+	// byLoad: a line with an instance_key attribute carries it and its profile
+	// as fields (Line.InstanceKey). load holds those attributes when WithAttrs
+	// gave them.
+	byLoad bool
+	load   loadAttrs
+}
+
+// loadAttrs are the attributes that say which load a line is about.
+type loadAttrs struct{ key, profile string }
+
+// The attributes loadAttrs holds. Only top-level ones count: inside a group
+// they are the group's own.
+const (
+	attrInstanceKey = fieldInstanceKey
+	attrProfile     = fieldProfile
+)
+
+func (a *loadAttrs) take(prefix string, at slog.Attr) {
+	if prefix != "" {
+		return
+	}
+	switch at.Key {
+	case attrInstanceKey:
+		a.key = at.Value.String()
+	case attrProfile:
+		a.profile = at.Value.String()
+	}
 }
 
 // NewHandler wraps inner; the lines go into the ring under AgentKey.
 func NewHandler(inner slog.Handler, ship *Shipper) *Handler {
-	return NewHandlerKey(inner, ship, AgentKey)
+	return &Handler{inner: inner, ship: ship, key: AgentKey}
 }
 
 // NewHandlerKey wraps inner; the lines go into the ring under k (Potluck's
-// own lines use source scheduler).
+// own lines use source scheduler); one with an instance_key attribute is
+// sent with that key and its profile as fields of the line.
 func NewHandlerKey(inner slog.Handler, ship *Shipper, k Key) *Handler {
-	return &Handler{inner: inner, ship: ship, key: k}
+	return &Handler{inner: inner, ship: ship, key: k, byLoad: true}
 }
 
 // AgentKey is the ring key of the agent's own lines.
@@ -49,11 +77,17 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	var b strings.Builder
 	b.WriteString(logschema.HideDetail(r.Message))
 	b.WriteString(h.attrs)
+	load := h.load
 	r.Attrs(func(a slog.Attr) bool {
+		load.take(h.prefix, a)
 		writeAttr(&b, h.prefix, a)
 		return true
 	})
-	h.ship.Add(h.key, Line{Mono: h.ship.Now(), Msg: b.String(), Level: levelWord(r.Level)})
+	l := Line{Mono: h.ship.Now(), Msg: b.String(), Level: levelWord(r.Level)}
+	if h.byLoad && load.key != "" {
+		l.InstanceKey, l.Profile = load.key, load.profile
+	}
+	h.ship.Add(h.key, l)
 	return err
 }
 
@@ -61,10 +95,12 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 func (h *Handler) WithAttrs(as []slog.Attr) slog.Handler {
 	var b strings.Builder
 	b.WriteString(h.attrs)
+	load := h.load
 	for _, a := range as {
+		load.take(h.prefix, a)
 		writeAttr(&b, h.prefix, a)
 	}
-	return &Handler{inner: h.inner.WithAttrs(as), ship: h.ship, key: h.key, attrs: b.String(), prefix: h.prefix}
+	return &Handler{inner: h.inner.WithAttrs(as), ship: h.ship, key: h.key, attrs: b.String(), prefix: h.prefix, byLoad: h.byLoad, load: load}
 }
 
 // WithGroup implements slog.Handler.
@@ -72,7 +108,7 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	return &Handler{inner: h.inner.WithGroup(name), ship: h.ship, key: h.key, attrs: h.attrs, prefix: h.prefix + name + "."}
+	return &Handler{inner: h.inner.WithGroup(name), ship: h.ship, key: h.key, attrs: h.attrs, prefix: h.prefix + name + ".", byLoad: h.byLoad, load: h.load}
 }
 
 func levelWord(l slog.Level) string {

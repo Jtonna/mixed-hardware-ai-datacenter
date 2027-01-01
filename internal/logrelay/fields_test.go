@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -133,5 +134,17 @@ func TestExtraFieldsLongValueIsCut(t *testing.T) {
 	}
 	if extra["source"] != "client" || len(extra) != 2 {
 		t.Fatalf("%v", extra)
+	}
+}
+
+// A field the lines carry themselves is neither set nor ignored; without
+// perLine, as for every agent and client, it is ignored.
+func TestPerLineFieldsAreNotIgnored(t *testing.T) {
+	q, err := url.ParseQuery(storeQuery([]Field{{FieldSource, "scheduler"}}, FieldInstanceKey, FieldProfile))
+	if err != nil || q.Get("extra_fields") != "source=scheduler" || q.Get("ignore_fields") != "node_id,node_name,platform,release,launch_id,actor,client_addr" {
+		t.Fatalf("%v %v", q, err)
+	}
+	if q, _ := url.ParseQuery(storeQuery([]Field{{FieldSource, "agent"}})); !strings.Contains(q.Get("ignore_fields"), "profile") || !strings.Contains(q.Get("ignore_fields"), "instance_key") {
+		t.Fatalf("%v", q)
 	}
 }

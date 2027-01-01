@@ -179,7 +179,7 @@ func TestEngineImportRealPackages(t *testing.T) {
 	// toy-chat served throughout, by the same instance
 	now := c.runningEntryOf("toy-chat")
 	if chatFails.Load() != 0 || now == nil || now["cmd"] != ec.before["cmd"] ||
-		strings.Count(c.stderr.String(), `msg="instance ready" profile=toy-chat `) != 1 {
+		len(c.stepLines("toy-chat", "ready")) != 1 {
 		t.Fatalf("toy-chat: %d of %d chats failed (%v); now %v", chatFails.Load(), chats.Load(), failMsg.Load(), now)
 	}
 

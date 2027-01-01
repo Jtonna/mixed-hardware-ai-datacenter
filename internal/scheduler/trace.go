@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,8 +11,9 @@ import (
 
 // Transaction ids for tracing (observability plan, section e). A request
 // keeps the id the request log gave it at the front door (usage row id); an
-// instance gets an instance key when it is created, before any launch, so
-// every launch, event and request of that instance can carry it. A load
+// instance key is made with the queue entry and is the same in the queue, the
+// plan, every try of the load, serving and the unload, so every log line,
+// launch, event and request of that load can carry it. A load
 // started for waiting requests names them as its cause. None of this changes
 // a scheduling decision.
 
@@ -35,10 +37,10 @@ func RequestIDFrom(ctx context.Context) int64 {
 	return id
 }
 
-// instanceKey is unique across restarts: the instance's creation time in
-// unix ms plus its id (which restarts from 1 with the scheduler).
-func instanceKey(at time.Time, iid uint64) string {
-	return fmt.Sprintf("in-%d-%d", at.UnixMilli(), iid)
+// instanceKey is unique across restarts: the queue entry's creation time in
+// unix ms plus its queue number (which restarts from 1 with the scheduler).
+func instanceKey(at time.Time, seq uint64) string {
+	return fmt.Sprintf("in-%d-%d", at.UnixMilli(), seq)
 }
 
 // maxCauseIDs bounds request_ids on one event (a burst of queued requests).
@@ -49,16 +51,7 @@ const maxCauseIDs = 50
 // waiters) and request_count (all of them). A load asked for by POST
 // /api/load has none and gets none of these fields.
 func causeData(in *inst, data map[string]any) {
-	var ids []int64
-	n := 0
-	for _, w := range in.waiters {
-		if w.reqID != 0 {
-			n++
-			if len(ids) < maxCauseIDs {
-				ids = append(ids, w.reqID)
-			}
-		}
-	}
+	ids, n := waiterIDs(in.waiters)
 	if n == 0 {
 		return
 	}
@@ -79,6 +72,29 @@ func (c *schedCore) instanceKeyOfSession(s string) string {
 		}
 	}
 	return ""
+}
+
+// historyServingLaunchFailed records a serving launch that failed before its
+// process ran (history.TWorkerLaunchFailed, as for a role that does not
+// serve): the load has no session yet, so no loadFinished says it.
+func (c *schedCore) historyServingLaunchFailed(in *inst, err error) {
+	reason, msg := "start_failed", startError(err)
+	var lr *LaunchRefused
+	switch {
+	case errors.As(err, &lr):
+		reason, msg = lr.Reason, lr.Message
+	case msg == ReasonAgentUnreachable:
+		reason, msg = msg, "the node's agent did not take the launch"
+	}
+	var nodes []string
+	on := ""
+	if id := servingNode(in); id != "" {
+		nodes, on = []string{c.nodeName(id)}, " on "+c.nodeName(id)
+	}
+	c.record(history.TWorkerLaunchFailed, history.Warn, in.prof.Name,
+		fmt.Sprintf("The serving launch of %s%s failed: %s (%s).", in.prof.Name, on, reason, msg),
+		nodes, "", map[string]any{"reason": reason, "message": msg})
+	c.keyLast(in)
 }
 
 // historyPlacement records the placement chosen for a new instance, with its

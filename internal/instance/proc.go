@@ -45,7 +45,7 @@ type ProcessLauncher struct {
 	// and stderr, before the line reaches the log file, so it must never
 	// wait: a slow Line would fill the child's pipe and hold the child up.
 	// Close is called once, after the last line.
-	Tap func(profile string, instanceID uint64) ChildTap
+	Tap func(profile string, instanceID uint64, instanceKey string) ChildTap
 
 	warnOnce sync.Once
 
@@ -154,7 +154,7 @@ func (l *ProcessLauncher) Start(spec StartSpec) (Child, error) {
 	}
 	var tap ChildTap
 	if l.Tap != nil {
-		tap = l.Tap(spec.Profile, spec.InstanceID)
+		tap = l.Tap(spec.Profile, spec.InstanceID, spec.InstanceKey)
 	}
 	sink := func(stream string) func(string) {
 		return func(line string) {

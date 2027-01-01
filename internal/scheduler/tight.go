@@ -84,7 +84,7 @@ func (c *schedCore) noteTight(in *inst) {
 		return
 	}
 	for _, r := range in.tight {
-		c.log.Warn("tight fit: loading with less than the margin spare", "profile", in.prof.Name, "node", r.Node,
+		c.log.Warn("tight fit: loading with less than the margin spare", "profile", in.prof.Name, "instance_key", in.key, "node", r.Node,
 			"will_take_mib", r.WillTakeMiB, "available_mib", r.AvailableMiB, "spare_mib", r.SpareMiB,
 			"margin_mib", r.MarginMiB, "margin_short_mib", r.MarginShortMiB, "margin_rule", r.MarginRule)
 	}

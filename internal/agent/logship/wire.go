@@ -24,6 +24,9 @@ const (
 	fieldStream     = "stream"
 	fieldTruncated  = "truncated"
 	fieldTimeSource = "time_source"
+	// On Potluck's own lines about a load only.
+	fieldInstanceKey = "instance_key"
+	fieldProfile     = "profile"
 
 	// TimeSourceArrival marks a line whose time is when the agent read it,
 	// not when it was written (a journal entry of an earlier boot).
@@ -40,6 +43,9 @@ func FormatTime(unixNs int64) string {
 func estimate(maxLine int) func(*Line) int {
 	return func(l *Line) int {
 		n := len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource) + 110
+		if l.InstanceKey != "" {
+			n += len(l.InstanceKey) + len(l.Profile) + 32 // with the two names
+		}
 		if n > maxLine {
 			return maxLine
 		}
@@ -59,7 +65,8 @@ func encodeLine(buf *bytes.Buffer, l *Line, maxLine int) {
 			t = append(t, FormatTime(l.At)...)
 			t = append(t, '"')
 		}
-		for _, f := range [][2]string{{fieldLevel, l.Level}, {fieldUnit, l.Unit}, {fieldStream, l.Stream}, {fieldTimeSource, l.TimeSource}} {
+		for _, f := range [][2]string{{fieldLevel, l.Level}, {fieldUnit, l.Unit}, {fieldStream, l.Stream}, {fieldTimeSource, l.TimeSource},
+			{fieldInstanceKey, l.InstanceKey}, {fieldProfile, l.Profile}} {
 			if f[1] != "" {
 				t = append(t, `,"`+f[0]+`":`...)
 				t = appendString(t, f[1], 512)

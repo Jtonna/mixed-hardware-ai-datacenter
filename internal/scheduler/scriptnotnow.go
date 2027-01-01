@@ -186,7 +186,7 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 	w := fmt.Sprintf("the script named node %s, which takes no new load now: %s", c.notNowName(id), why)
 	if why != "" && e.notNowLogged != why {
 		e.notNowLogged = why
-		c.log.Info("script load waits for a node that takes no new load now", "profile", e.prof.Name, "node", c.notNowName(id),
+		c.log.Info("script load waits for a node that takes no new load now", "profile", e.prof.Name, "instance_key", e.key, "node", c.notNowName(id),
 			"state", why, "detail", c.unplacedMsg[id])
 	}
 	switch {
@@ -339,7 +339,7 @@ func (c *schedCore) refusePausedArrivals(e *entry, id core.NodeID, r *scriptRun)
 		c.refuseScript(e, err, r)
 		return true
 	}
-	c.log.Warn("script node paused; refused the requests that arrived", "profile", e.prof.Name, "node", c.notNowName(id),
+	c.log.Warn("script node paused; refused the requests that arrived", "profile", e.prof.Name, "instance_key", e.key, "node", c.notNowName(id),
 		"refused", len(arrived), "waiting", len(keep))
 	e.waiters = keep
 	c.failAll(arrived, err)
@@ -441,7 +441,7 @@ func (c *schedCore) scriptLeftWait(e *entry, r *scriptRun) bool {
 		return true
 	}
 	if err := c.scriptGoneErr(e.prof, id); err != nil {
-		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
+		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "instance_key", e.key, "node", c.notNowName(id),
 			"state", c.say(forcedAbsent), "for", c.now.Sub(c.scriptLeft[id].at).Round(time.Second), "waiters", len(e.waiters))
 		c.refuseScript(e, err, r)
 		return true
@@ -491,7 +491,7 @@ func (c *schedCore) failGone(e *entry, r *scriptRun, id core.NodeID, state strin
 	if since.IsZero() {
 		since = c.scriptLeft[id].at
 	}
-	c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "node", c.notNowName(id),
+	c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "instance_key", e.key, "node", c.notNowName(id),
 		"state", state, "for", c.now.Sub(since).Round(time.Second), "waiters", len(e.waiters))
 	c.refuseScript(e, err, r)
 }

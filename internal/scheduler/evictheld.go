@@ -131,7 +131,7 @@ func (c *schedCore) noteHeld(e *entry, rule string, names []string, text string)
 	}
 	if !e.heldLogged[key] {
 		e.heldLogged[key] = true
-		c.log.Info("eviction held back", "profile", e.prof.Name, "rule", rule, "reason", text,
+		c.log.Info("eviction held back", "profile", e.prof.Name, "instance_key", e.key, "rule", rule, "reason", text,
 			"waited", e.clock.Round(time.Second), "waiters", len(e.waiters))
 	}
 	e.held = heldReason{rule: rule, key: key, text: text}

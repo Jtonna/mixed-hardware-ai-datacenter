@@ -222,7 +222,7 @@ func TestEngineImportWhileRunning(t *testing.T) {
 	}
 	// the same instance: one start of toy-chat so far, on the same port
 	if now := c.runningEntryOf("toy-chat"); now == nil || now["cmd"] != before["cmd"] || now["state"] != "ready" ||
-		strings.Count(c.stderr.String(), `msg="instance ready" profile=toy-chat `) != 1 {
+		len(c.stepLines("toy-chat", "ready")) != 1 {
 		t.Fatalf("toy-chat was restarted by the import:\nbefore %v\nnow    %v", before, now)
 	}
 

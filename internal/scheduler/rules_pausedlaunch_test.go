@@ -25,7 +25,7 @@ func TestPausedLaunchRefusalPlansAgain(t *testing.T) {
 	if len(h.wstops) != 1 {
 		t.Fatalf("the other launches are stopped: %+v", h.wstops)
 	}
-	h.mustLog("worker launch refused: the node's agent still believes it is paused; planning again", "node", core.NodeID("b"))
+	h.mustStep("m", StepReturned, "node_id", "b", "reason", "a helper launch was refused: paused: the node is paused")
 	n := len(h.wlaunches)
 	h.advance(pausedRefusalHold - time.Second)
 	if len(h.wlaunches) != n {
@@ -74,7 +74,7 @@ func TestReadingDevicesLaunchRefusalPlansAgain(t *testing.T) {
 	if _, on := h.c.backoffActive("m"); on {
 		t.Fatal("the profile was backed off")
 	}
-	h.mustLog("worker launch refused: the node's agent is reading its devices; planning again", "node", core.NodeID("b"))
+	h.mustStep("m", StepReturned, "node_id", "b", "outcome", StepRefused)
 	n := len(h.wlaunches)
 	h.advance(devicesReadHold - time.Second)
 	if len(h.wlaunches) != n {

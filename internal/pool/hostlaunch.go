@@ -135,7 +135,7 @@ func (h *hostRun) finish(ex *agentproto.ExitInfo, confirmed bool) {
 	if len(h.ch.Tail(1)) == 0 && len(ex.LogTail) > 0 {
 		h.ch.Feed([]byte(strings.Join(ex.LogTail, "\n") + "\n"))
 	}
-	h.p.log.Info("host launch ended", "launch", h.l.id, "node", h.l.node, "reason", ex.Reason, "message", ex.Message)
+	h.l.log().Info("host launch ended", "launch", h.l.id, "node", h.l.node, "reason", ex.Reason, "message", ex.Message)
 	h.ch.Finish(st)
 	h.p.endHost(h.l, confirmed)
 }
@@ -155,7 +155,7 @@ func (p *Pool) endHost(l *launch, confirmed bool) {
 func (h *hostRun) stop(mode instance.StopMode) {
 	p, l := h.p, h.l
 	if lost, why := p.hostNodeGone(l.node); lost {
-		p.log.Info("host launch not stopped: its node is lost", "launch", l.id, "node", l.node)
+		l.log().Info("host launch not stopped: its node is lost", "launch", l.id, "node", l.node)
 		var cancel context.CancelFunc
 		func() {
 			l.mu.Lock()
@@ -172,16 +172,16 @@ func (h *hostRun) stop(mode instance.StopMode) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	force := mode == instance.StopKill
-	p.log.Info("stopping host launch", "launch", l.id, "node", l.node, "force", force)
+	l.log().Info("stopping host launch", "launch", l.id, "node", l.node, "force", force)
 	if err := p.deleteLaunch(ctx, l.base+agentproto.PathLaunch, l.id, force); err != nil {
 		h.letGo.Store(true)
-		p.log.Warn("stopping host launch failed; its lease ends it on the node", "launch", l.id, "node", l.node, "err", err)
+		l.log().Warn("stopping host launch failed; its lease ends it on the node", "launch", l.id, "node", l.node, "err", err)
 	}
 	if force && !p.forceTail(ctx, l.base, l.id, string(l.node)) {
 		// Neither the forced stop nor the reset was confirmed: the
 		// supervisor keeps reading; the lease ends the launch on the node.
 		h.letGo.Store(true)
-		p.log.Warn("forced stop of the host launch not confirmed; its lease ends it on the node", "launch", l.id, "node", l.node)
+		l.log().Warn("forced stop of the host launch not confirmed; its lease ends it on the node", "launch", l.id, "node", l.node)
 	}
 	l.wake() // the supervisor reads the state now
 }

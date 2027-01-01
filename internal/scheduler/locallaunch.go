@@ -688,7 +688,7 @@ func (l *LocalLaunch) StartGeneric(ctx context.Context, spec GenericLaunchSpec) 
 	mask := func(s string) string { return MaskKeys(s, spec.MaskKeys) }
 	done := ended
 	ch, err := l.Launcher.Start(instance.StartSpec{
-		Profile: spec.Profile, InstanceID: spec.IID, HealthPath: g.HealthPath, HealthKey: g.APIKey,
+		Profile: spec.Profile, InstanceID: spec.IID, InstanceKey: spec.InstanceKey, HealthPath: g.HealthPath, HealthKey: g.APIKey,
 		Build: func(port int) ([]string, error) {
 			r, err := l.Render(g, port, kf)
 			if err != nil {

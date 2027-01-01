@@ -114,6 +114,7 @@ func (c *schedCore) dropBenchLoads(profile, run string) int {
 		c.answer(w, answer{err: err503(ReasonUnloaded, fmt.Sprintf("the load of %s was withdrawn: benchmark run %s was cancelled", profile, run), queueRetryAfter)})
 	}
 	if len(mine) > 0 && len(e.waiters) == 0 {
+		e.endEntry(StepCancelled, "the benchmark run was cancelled", mine)
 		c.dropClaim(e)
 		c.deleteEntry(e)
 	}
@@ -157,7 +158,7 @@ func (c *schedCore) unloadOrWithdraw(profile string, force bool) (Withdrawal, er
 		w := Withdrawal{Loads: loads, Requests: requests}
 		c.answerEntry(e, err503(ReasonUnloaded, profile+" was unloaded while it waited in the queue", queueRetryAfter))
 		if w.Loads+w.Requests > 0 {
-			c.log.Info("queued load withdrawn by an unload", "profile", profile, "force", force, "loads", w.Loads, "requests", w.Requests, "still_queued", w.Left)
+			c.log.Info("queued load withdrawn by an unload", "profile", profile, "instance_key", e.key, "force", force, "loads", w.Loads, "requests", w.Requests, "still_queued", w.Left)
 		}
 		return w, nil
 	}
@@ -179,13 +180,14 @@ func (c *schedCore) unloadOrWithdraw(profile string, force bool) (Withdrawal, er
 		c.answer(w, answer{err: err503(ReasonUnloaded, fmt.Sprintf("the queued load of %s was withdrawn by an unload", profile), queueRetryAfter)})
 	}
 	if len(e.waiters) == 0 {
+		e.endEntry(StepCancelled, "withdrawn by an unload", mine)
 		c.dropClaim(e)
 		c.deleteEntry(e)
 	} else {
 		c.changed = true
 	}
 	w := Withdrawal{Loads: len(mine), Left: len(e.waiters)}
-	c.log.Info("queued load withdrawn by an unload", "profile", profile, "force", force, "loads", w.Loads, "requests", w.Requests, "still_queued", w.Left)
+	c.log.Info("queued load withdrawn by an unload", "profile", profile, "instance_key", e.key, "force", force, "loads", w.Loads, "requests", w.Requests, "still_queued", w.Left)
 	return w, nil
 }
 
@@ -222,6 +224,7 @@ func (c *schedCore) beginShutdown(force bool) {
 			c.occRefused(e, "refused: shutting down") // occupied.go
 			ws := e.waiters
 			e.waiters = nil
+			e.endEntry(StepCancelled, string(ReasonShuttingDown), ws)
 			c.failAll(ws, err503(ReasonShuttingDown, "the scheduler is shutting down", queueRetryAfter))
 		}
 		for _, e := range c.orderedEntries() {

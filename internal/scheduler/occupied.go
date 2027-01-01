@@ -63,7 +63,7 @@ func (c *schedCore) noteOccupied(e *entry) {
 		return
 	}
 	e.occ = &occCase{began: c.now, nodes: nodes, occupants: occupants}
-	c.log.Info("only an occupied zone can take the request", "profile", e.prof.Name,
+	c.log.Info("only an occupied zone can take the request", "profile", e.prof.Name, "instance_key", e.key,
 		"nodes", nodeIDStrings(nodes), "occupants", occupants, "waiters", len(e.waiters))
 }
 

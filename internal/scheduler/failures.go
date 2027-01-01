@@ -234,7 +234,7 @@ func (c *schedCore) lostNode(in *inst) core.NodeID {
 // profile is not backed off.
 func (c *schedCore) nodeLost(in *inst, id core.NodeID) {
 	missing := c.now.Sub(c.ns(id).missingSince)
-	c.log.Error("node lost", "profile", in.prof.Name, "node", id,
+	c.log.Error("node lost", "profile", in.prof.Name, "instance_key", in.key, "node", id,
 		"missing_for", missing, "in_flight", in.inFlight, "waiters", len(in.waiters))
 	c.record(history.TNodeLost, history.Error, in.prof.Name,
 		fmt.Sprintf("Node %s was lost: offline or absent for %s, so the %s instance was killed (%d requests in flight).",
@@ -244,6 +244,10 @@ func (c *schedCore) nodeLost(in *inst, id core.NodeID) {
 	c.keepLostNodeHung(id, in) // design 8.4a: the node stays tracked as hung until it is back
 	ws := in.waiters
 	in.waiters = nil
+	in.fault = fault{node: id, text: "a node of the load was lost"}
+	if len(ws) > 0 { // it was starting: its requests wait again
+		c.stepFailed(in, StepReturned, StepFail, in.fault.text, ws)
+	}
 	c.stopFor(in, stopKill, "node loss")
 	c.requeue(in, ws)
 }

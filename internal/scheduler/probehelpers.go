@@ -116,6 +116,7 @@ const (
 type (
 	evHelperWanted struct {
 		key, scope, profile string
+		trace               string // the key of the queue entry that asked (trace.go)
 		req                 script.ProbeRequest
 		nodes               []core.NodeID // helper i runs on nodes[i]
 	}
@@ -557,7 +558,7 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 			default: // not its failure, but no hot loop either
 				s.async.hold(key, asyncNotRun, s.opts.Clock.Now().Add(helperHoldFor))
 				if s.opts.Logger != nil {
-					s.opts.Logger.Warn("background probe did not run; tried again", "profile", h.profile, "tool", req.Tool, "engine", req.Engine, "build", req.Build, "err", err)
+					s.opts.Logger.Warn("background probe did not run; tried again", "profile", h.profile, "instance_key", h.trace, "tool", req.Tool, "engine", req.Engine, "build", req.Build, "err", err)
 				}
 			}
 			s.post(context.Background(), evAsyncProbed{})
@@ -583,7 +584,7 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 		return nil, "", fmt.Errorf("tool %s: %v", req.Tool, err)
 	}
 	if s.async.blockedAnew(key, why) && detail != nil && s.opts.Logger != nil {
-		s.opts.Logger.Warn("probe with helpers not started: the tool cannot run now", "profile", h.profile, "tool", req.Tool, "engine", req.Engine, "build", req.Build,
+		s.opts.Logger.Warn("probe with helpers not started: the tool cannot run now", "profile", h.profile, "instance_key", h.trace, "tool", req.Tool, "engine", req.Engine, "build", req.Build,
 			"key", shortBuild(key), "reason", why, "err", detail)
 	}
 	if why != "" {
@@ -592,7 +593,7 @@ func (s *Scheduler) probeAsync(ctx context.Context, req script.ProbeRequest, h r
 	if !s.async.begin(key) {
 		return nil, "its helpers run now", nil
 	}
-	if !s.post(ctx, evHelperWanted{key: key, scope: scope, profile: h.profile, req: req, nodes: nodes}) {
+	if !s.post(ctx, evHelperWanted{key: key, scope: scope, profile: h.profile, trace: h.trace, req: req, nodes: nodes}) {
 		s.async.end(key)
 		return nil, "", errShutting()
 	}
@@ -722,7 +723,7 @@ func (c *schedCore) logRefusal(ev evHelperWanted, why string) {
 		c.helpers.logged = map[helperRefusal]bool{}
 	}
 	c.helpers.logged[r] = true
-	c.log.Info("probe with helpers not started", "profile", ev.profile, "tool", ev.req.Tool, "engine", ev.req.Engine, "build", ev.req.Build,
+	c.log.Info("probe with helpers not started", "profile", ev.profile, "instance_key", ev.trace, "tool", ev.req.Tool, "engine", ev.req.Engine, "build", ev.req.Build,
 		"nodes", c.nodeNames(ev.nodes), "key", shortBuild(ev.key), "reason", why)
 }
 
@@ -735,7 +736,7 @@ func (c *schedCore) helperWanted(ev evHelperWanted) {
 	}
 	maps.DeleteFunc(c.helpers.logged, func(r helperRefusal, _ bool) bool { return r.key == ev.key })
 	job := c.next()
-	ps := &projPass{job: job, profile: ev.profile, nodes: slices.Clone(ev.nodes), started: c.now}
+	ps := &projPass{job: job, profile: ev.profile, trace: ev.trace, nodes: slices.Clone(ev.nodes), started: c.now}
 	if c.helpers.passes == nil {
 		c.helpers.passes = map[uint64]*projPass{}
 	}
@@ -756,7 +757,7 @@ func (c *schedCore) helperWanted(ev evHelperWanted) {
 	}
 	c.changed = true
 	names := c.nodeNames(ev.nodes)
-	c.log.Info("probe with helpers started", "profile", ev.profile, "tool", ev.req.Tool, "engine", ev.req.Engine, "build", ev.req.Build, "nodes", names, "key", shortBuild(ev.key))
+	c.log.Info("probe with helpers started", "profile", ev.profile, "instance_key", ev.trace, "tool", ev.req.Tool, "engine", ev.req.Engine, "build", ev.req.Build, "nodes", names, "key", shortBuild(ev.key))
 	c.record(history.TProbeHelpers, history.Info, ev.profile,
 		fmt.Sprintf("Probe %s of %s started helpers on %s; nothing is loaded there, and they stop when the tool ends.", ev.req.Tool, ev.req.Engine, strings.Join(names, ", ")),
 		names, "", map[string]any{"key": ev.key, "tool": ev.req.Tool, "engine": ev.req.Engine, "build": ev.req.Build, "helpers": helpers, "state": "started"})
@@ -809,12 +810,12 @@ func (c *schedCore) helperProbed(e evHelperProbed) {
 		// the raw error (tool stderr, agent text, paths) goes to the log
 		// only; the record, readable through the API, has the short reason
 		reason := helperReason(e, len(ps.nodes))
-		c.log.Warn("probe with helpers failed", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB, "reason", reason, "err", e.err)
+		c.log.Warn("probe with helpers failed", "profile", ps.profile, "instance_key", ps.trace, "nodes", names, "peak_mib", peakMiB, "reason", reason, "err", e.err)
 		c.record(history.TProbeHelpers, history.Warn, ps.profile,
 			fmt.Sprintf("A probe with helpers on %s failed (%s).", strings.Join(names, ", "), reason), names, "",
 			map[string]any{"state": "failed", "reason": reason, "failed_nodes": c.nodeNames(e.failedNodes), "peak_mib": peakMiB})
 	} else {
-		c.log.Info("probe with helpers finished", "profile", ps.profile, "nodes", names, "peak_mib", peakMiB)
+		c.log.Info("probe with helpers finished", "profile", ps.profile, "instance_key", ps.trace, "nodes", names, "peak_mib", peakMiB)
 		c.record(history.TProbeHelpers, history.Info, ps.profile,
 			fmt.Sprintf("A probe with helpers on %s finished (the tool's peak was %d MiB); its helpers are stopped.", strings.Join(names, ", "), peakMiB), names, "",
 			map[string]any{"state": "done", "peak_mib": peakMiB})

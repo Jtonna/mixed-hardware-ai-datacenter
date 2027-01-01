@@ -163,7 +163,7 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 	})
 	for _, x := range st["agents"].([]any) {
 		a := x.(map[string]any)
-		if a["platform"] != "linux-amd64-vulkan" || a["programs_ready"] != true || toJSON(a["capabilities"]) != `["file_cache_evict"]` {
+		if a["platform"] != "linux-amd64-vulkan" || a["programs_ready"] != true || toJSON(a["capabilities"]) != `[]` {
 			t.Fatalf("agent %v", a)
 		}
 		// The stats block of a real agent, with its headline temperature
@@ -203,7 +203,7 @@ func TestFakeAgentsAreActiveAndPlaceable(t *testing.T) {
 	}
 }
 
-// --accept-launches: a launch is accepted and its fake worker becomes ready.
+// --accept-launches: an engine launch is accepted and becomes ready.
 func TestAcceptLaunches(t *testing.T) {
 	agentPort, workerPort := freeLoopbackPort(t), freeLoopbackPort(t)
 	base := startScheduler(t, agentPort, workerPort)
@@ -216,11 +216,15 @@ func TestAcceptLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.Close)
-	// the scheduler did not make this launch: keep heartbeats from naming
-	// it, or it is stopped as an orphan (see TestAcceptLaunchesTakesAProbe)
+	// The launch is posted straight to the agent, so the scheduler did not
+	// make it: the first heartbeat that names it gets it stopped as an
+	// orphan (pool checkOrphanLocked), and under load that heartbeat can
+	// come before the checks below. Withhold the reports from here on: a
+	// heartbeat reads the launch under the same lock as the silence, so
+	// none can name it.
 	f.Agents[0].SilentFor(time.Minute)
 	resp, err := http.Post("http://"+net.JoinHostPort("127.0.0.2", strconv.Itoa(agentPort))+"/launch", "application/json",
-		strings.NewReader(`{"launch_id":"l1","role":"worker","lease_ttl_s":30}`))
+		strings.NewReader(`{"launch_id":"l1","role":"engine","lease_ttl_s":30}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,57 +243,9 @@ func TestAcceptLaunches(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the fake worker did not become ready in 60 s (launch l1 state %q, port %d): the agent dials its worker port before it marks the launch ready", last.State, last.Port)
+			t.Fatalf("the fake launch did not become ready in 60 s (launch l1 state %q, port %d): the agent dials its worker port before it marks the launch ready", last.State, last.Port)
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-}
-
-// --accept-launches with the probe capability: a probe is taken while the
-// node's launch runs, on the probe port.
-func TestAcceptLaunchesTakesAProbe(t *testing.T) {
-	agentPort, workerPort, probePort := freeLoopbackPort(t), freeLoopbackPort(t), freeLoopbackPort(t)
-	base := startScheduler(t, agentPort, workerPort)
-	nodes := []Node{{ID: "02:00:00:00:00:01", Name: "pod-a", Capabilities: &[]string{agentproto.CapProbe}}}
-	fillDefaults(&nodes[0])
-	assignAddrs(nodes, "127.0.0.2")
-	f, err := Start(context.Background(), Options{Scheduler: base, Release: "auto", AgentPort: agentPort, WorkerPort: workerPort,
-		ProbePort: probePort, AcceptLaunches: true, Heartbeat: 100 * time.Millisecond}, nodes, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(f.Close)
-	// The launch is posted straight to the agent, so the scheduler did not
-	// make it: the first heartbeat that names it gets it stopped as an
-	// orphan (pool checkOrphanLocked), and under load that heartbeat can
-	// come before the checks below. Withhold the reports from here on: a
-	// heartbeat reads the launch under the same lock as the silence, so
-	// none can name it.
-	f.Agents[0].SilentFor(time.Minute)
-	at := "http://" + net.JoinHostPort("127.0.0.2", strconv.Itoa(agentPort))
-	for _, path := range []string{agentproto.PathLaunch, agentproto.PathProbe} {
-		resp, err := http.Post(at+path, "application/json",
-			strings.NewReader(`{"launch_id":"l-`+path[1:]+`","role":"worker","lease_ttl_s":30,"worker":{"model_dir":false,"extra_args":[]}}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("%s: %d", path, resp.StatusCode)
-		}
-	}
-	deadline := time.Now().Add(60 * time.Second)
-	for f.Agents[0].ProbeState().State != agentproto.StateReady {
-		if time.Now().After(deadline) {
-			t.Fatalf("the probe did not become ready: %+v", f.Agents[0].ProbeState())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if st := f.Agents[0].ProbeState(); st.Port != probePort || st.LaunchID != "l-probe" {
-		t.Fatalf("probe %+v", st)
-	}
-	if st := f.Agents[0].LaunchState(); st.LaunchID != "l-launch" || st.State == agentproto.StateExited {
-		t.Fatalf("launch %+v", st)
 	}
 }
 

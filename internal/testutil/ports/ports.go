@@ -10,7 +10,7 @@
 // 32768-60999, Windows and macOS 49152-65535), never hands out the same
 // port twice in one process, and checks the port binds on the address the
 // test will use. Where the test owns the server, binding port 0 at the
-// server and reading the port back is better still (fakeagent.AutoPort).
+// server and reading the port back is better still (listen on port 0).
 package ports
 
 import (

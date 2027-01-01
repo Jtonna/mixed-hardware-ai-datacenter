@@ -14,7 +14,7 @@ import (
 func TestEvictionCountsWhatTheNodeGaveUp(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
-		free, needs, took, other int // free before the load, the victim's needs_mib, what it took, what another program took since
+		free, needs, took, other int // free before the load, the victim's needs_mib, what it took, what another program took since (below 0: gave back)
 		need                     int // of the new request
 		want                     PlanAction
 	}{
@@ -25,6 +25,8 @@ func TestEvictionCountsWhatTheNodeGaveUp(t *testing.T) {
 		{"another program took 2000", 8000, 6000, 2000, 2000, 7000, PlanEvict},
 		{"no more than was free at the start", 7000, 6000, 2000, 3000, 6800, PlanEvict},
 		{"no more than was free at the start, one more", 7000, 6000, 2000, 3000, 6801, PlanQueue},
+		{"another program gave 2500 back", 7000, 5000, 2000, -2500, 6800, PlanEvict},
+		{"another program gave 2500 back, one more", 7000, 5000, 2000, -2500, 6801, PlanQueue},
 		{"no more than needs_mib", 8000, 2500, 5000, 0, 5300, PlanEvict},
 		{"no more than needs_mib, one more", 8000, 2500, 5000, 0, 5301, PlanQueue},
 	} {

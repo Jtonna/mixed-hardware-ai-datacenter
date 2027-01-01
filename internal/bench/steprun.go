@@ -216,7 +216,8 @@ func (x *suiteExec) hostnames(ids []string) []string {
 // phases are recorded as skipped, except unload, which still cleans up.
 func (br *benchRun) runPhase(i int, p *benchspec.Phase) {
 	x, st := br.x, br.st
-	pr := &PhaseResult{StepID: st.ID, RunID: st.RunID, Idx: i, Type: p.Type, Label: p.Label, State: PhaseRunning, StartedAt: x.m.o.Now().UnixMilli()}
+	started := x.m.o.Now()
+	pr := &PhaseResult{StepID: st.ID, RunID: st.RunID, Idx: i, Type: p.Type, Label: p.Label, State: PhaseRunning, StartedAt: started.UnixMilli()}
 	if !br.stopped() && x.a.cancelled() {
 		br.fail(OutcomeCancelled, "cancelled")
 	}
@@ -252,8 +253,11 @@ func (br *benchRun) runPhase(i int, p *benchspec.Phase) {
 	case benchspec.PhaseUnload:
 		br.phaseUnload(p, pr)
 	}
-	pr.FinishedAt = x.m.o.Now().UnixMilli()
-	pr.DurationS = round3(float64(pr.FinishedAt-pr.StartedAt) / 1000)
+	ended := x.m.o.Now()
+	pr.FinishedAt = ended.UnixMilli()
+	// The time that passed, not the difference of the two stamps: the
+	// machine's clock may be set while the phase runs.
+	pr.DurationS = round3(ended.Sub(started).Seconds())
 	switch {
 	case pr.State == PhaseSkipped:
 	case st.Outcome != "" && before == "":

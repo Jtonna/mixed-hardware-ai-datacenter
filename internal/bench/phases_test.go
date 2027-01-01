@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // runOne runs a one-benchmark suite and returns the finished run.
@@ -168,6 +169,49 @@ func TestHoldKeepsTheModelIdleThenSendsOneRequest(t *testing.T) {
 	calls := strings.Join(api.callList(), " ")
 	if strings.Index(calls, "load:gemma") > strings.Index(calls, "chat:gemma#1") || strings.Count(calls, "chat:") != 1 {
 		t.Fatalf("%s", calls)
+	}
+}
+
+// setBack returns t as the clock reads it after the machine's wall clock was
+// set back by 10 s: the wall time changes, the monotonic reading stays. Package
+// time has no call for it, so this changes the seconds in the value itself (33
+// bits above the 30 bits of nanoseconds) and checks the result.
+func setBack(t time.Time) time.Time {
+	b := t
+	*(*uint64)(unsafe.Pointer(&b)) -= 10 << 30
+	if b.Sub(t) != 0 || t.UnixMilli()-b.UnixMilli() != 10_000 {
+		panic("setBack no longer fits the layout of time.Time")
+	}
+	return b
+}
+
+func TestPhaseDurationIsTheTimePassedWhenTheClockIsSetBack(t *testing.T) {
+	api := newFake().prof("gemma", fakeProf{})
+	// The clock is set back once the hold's request is sent: after the
+	// phase's first stamp, before its last one.
+	tm := newTestMgr(t, api, func(o *ManagerOptions) {
+		o.Now = func() time.Time {
+			now := time.Now()
+			if strings.Contains(strings.Join(api.callList(), " "), "chat:") {
+				return setBack(now)
+			}
+			return now
+		}
+	})
+	r := tm.runOne(`{"id":"b","profile":"gemma","phases":[{"type":"load"},{"type":"hold","seconds":1,"request":{"name":"after-idle","prompt":"hi","max_tokens":4}},{"type":"unload"}]}`)
+	if r.State != RunCompleted {
+		t.Fatalf("%s %s", r.State, r.Error)
+	}
+	h := r.Steps[0].Phases[1]
+	if h.FinishedAt >= h.StartedAt {
+		t.Fatalf("the clock was not set back during the hold: %+v", h)
+	}
+	if h.HeldS == nil {
+		t.Fatalf("no held time: %+v", h)
+	}
+	// held_s is rounded to a tenth of a second, so it may be up to 0.05 above the time held
+	if *h.HeldS < 1 || h.DurationS < 1 || h.DurationS < *h.HeldS-0.05 {
+		t.Fatalf("held %v s, recorded duration %v s", *h.HeldS, h.DurationS)
 	}
 }
 

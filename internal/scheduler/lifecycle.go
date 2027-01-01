@@ -108,7 +108,6 @@ func (c *schedCore) launch(in *inst) {
 	c.effects = append(c.effects, effStart{iid: in.iid, spec: instance.StartSpec{
 		Build:       func(port int) ([]string, error) { return instance.ExpandCommand(p.Cmd, port) },
 		HealthPath:  p.CheckEndpoint, // "": /health
-		ReadMemory:  true,
 		Profile:     p.Name,
 		InstanceID:  in.iid,
 		InstanceKey: in.key,

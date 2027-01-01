@@ -2,12 +2,10 @@ package scheduler
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 )
 
 // The memory reservation rule. The check before a launch is the only real
@@ -251,29 +249,14 @@ func (c *schedCore) memoryRows(p *core.Profile, pl core.Placement, freed map[str
 	return rows, true
 }
 
-// reportedUse is what in's own log says it took of the device whose free
-// figure this machine reports (MiB): only a command profile's log is read.
-// ok is false when it names nothing there. It is for emptyFree only. No field
-// of an answer, event or log line carries the reading itself; a plan that
-// counts an eviction shows the sum it is part of (available_mib, "short by N
-// MiB").
-func (c *schedCore) reportedUse(in *inst) (mib float64, ok bool) {
-	if in.prof.Kind != core.KindCommand || in.child == nil {
-		return 0, false
-	}
-	return instance.FirstDeviceMiB(in.child)
-}
-
 // emptyFree is node id's free figure plus what in, the instance holding it
-// with held MiB reserved, uses there: what its own log names, which other
-// programs cannot raise, else what the node gave up since it was created. It
-// is the free figure the node would have with nothing of ours loaded. An
-// estimate; the checks made when an instance is placed after the eviction
-// stay.
+// with held MiB reserved, uses there: what the node gave up since it was
+// created, at most held. It is the free figure the node would have with
+// nothing of ours loaded. An estimate: memory another program took since
+// counts as in's. The checks made when an instance is placed after the
+// eviction stay.
 func (c *schedCore) emptyFree(in *inst, id core.NodeID, n core.Node, held int) int {
-	if rep, known := c.reportedUse(in); known {
-		held = min(int(math.Ceil(rep-1e-6)), held)
-	} else if used, known := c.measuredUse(in, id); known {
+	if used, known := c.measuredUse(in, id); known {
 		held = min(used, held)
 	}
 	return min(n.FreeMiB+held, n.TotalMiB) // what is freed cannot exceed what is there

@@ -408,8 +408,8 @@ library's behaviour needs a new test beside them.
   the script's roles both go through the real agent launch manager
   (`internal/testutil/agentrender`), which compares program, argv and
   environment per node.
-- `loadlog_diff_test.go`: `load_log_reduce` against the scheduler's
-  `LoadLog`, at every prefix of the engine's fixture logs, its round and
+- `loadlog_diff_test.go`: `load_log_reduce` against the saved
+  answers of the Go reader it was ported from, at every prefix of the engine's fixture logs, its round and
   checkpoint cases and 150 seeded generated logs, with the lines first
   passed through the scheduler's log filter with `LOG_MATCH` (about 200 000
   comparisons, no difference allowed); `self_check`, `learned_need` and an
@@ -555,8 +555,7 @@ library's. A strange row never makes a profile unplaceable.
 
 - `load_log_reduce(lines)`: the devices (`name`, `host`, `model_mib`,
   `kv_mib`, `compute_mib`, first seen first) and `host_mem` (recurrent
-  state and context checkpoints) of a llama-server load log, as the
-  scheduler's `LoadLog` reads it.
+  state and context checkpoints) of a llama-server load log.
 - `log_placement(nodes, host)`: the placement the reducers need, for
   `reduce_args["placement"]`: each node's id, its worker's endpoint
   (`""`: the host node, or the address its role reports), and the

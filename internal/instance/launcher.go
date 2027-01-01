@@ -40,9 +40,6 @@ type StartSpec struct {
 	// Build receives the allocated port and returns the full argv
 	// (argv[0] is the program).
 	Build func(port int) ([]string, error)
-	// ReadMemory reads the memory a model server names in its output lines
-	// (ReportedMem): for kind: command, which often runs one.
-	ReadMemory bool
 	// HealthPath is the path polled for readiness: the profile's
 	// check_endpoint for kind: command; "/health" when empty.
 	HealthPath string

@@ -95,10 +95,9 @@ func addrFor(cfg *config.Config, m Member) string {
 	return ""
 }
 
-// parseSMI parses the output of
-// `nvidia-smi --query-gpu=memory.total,memory.used --format=csv,noheader,nounits`:
-// the first non-empty line, "total, used", in MiB.
-func parseSMI(out []byte) (total, used int, err error) {
+// ParseTotalUsed parses the output of local_probe_cmd: the first non-empty
+// line, "total, used", in MiB.
+func ParseTotalUsed(out []byte) (total, used int, err error) {
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -119,7 +118,3 @@ func parseSMI(out []byte) (total, used int, err error) {
 	}
 	return 0, 0, fmt.Errorf("probe output is empty")
 }
-
-// ParseSMI parses the local probe output ("total, used" in MiB), for a node
-// view other than Client that runs the same local_probe_cmd.
-func ParseSMI(out []byte) (total, used int, err error) { return parseSMI(out) }

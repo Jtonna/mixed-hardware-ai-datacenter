@@ -755,7 +755,7 @@ func (c *Client) runProbe(ctx context.Context) (total, used int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	return parseSMI(out)
+	return ParseTotalUsed(out)
 }
 
 func (c *Client) probeLoop(ctx context.Context) {

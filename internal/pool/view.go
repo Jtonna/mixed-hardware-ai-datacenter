@@ -213,7 +213,7 @@ func (p *Pool) nodeFromAgentLocked(cfg *config.Config, a *agent) (core.Node, boo
 		Priority: t.Priority, HeadroomMiB: t.HeadroomMiB, SharedMemory: t.SharedMemory, LinkMBs: t.LinkMBs, Settle: t.Settle, TierIndex: t.Index,
 		Paused: p.pausedLocked(a.reg.ID, a), UnpausePending: p.unpausePendingLocked(a.reg.ID, a), FreeUnknown: true, SystemMiB: int(a.reg.MemTotalMiB),
 		// The floor is the node's own when its agent reports it (CR-9).
-		WatchdogFloorMiB: int(nodeFloor(cfg, a)), CachedMiB: a.cachedMiB, CachedKnown: a.cachedKnown}
+		WatchdogFloorMiB: int(nodeFloor(cfg, a))}
 	if a.hb == nil {
 		return n, tiered
 	}
@@ -257,7 +257,8 @@ func agentTier(cfg *config.Config, a *agent) (core.Tier, bool) {
 
 // tierDevices are the device names a tier's device matcher is tried on: the
 // GPU models of the registration, then the device names of the last
-// heartbeat (llama's own list, known once the programs are verified).
+// heartbeat (the device list the agent reports, known once the programs are
+// verified).
 func tierDevices(a *agent) []string {
 	var out []string
 	for _, g := range a.reg.GPUs {
@@ -352,10 +353,9 @@ func (p *Pool) unplacedMsgLocked(a *agent, why string) string {
 // the node's platform backend, else the first one. extra counts the other
 // devices of that backend, which are not used.
 //
-// One device per node (answered by the PS5 side to the contract question): a
-// worker (rpc-server) exposes one device. When a node lists more than one
-// device of its platform's backend, the first is used and the rest are not
-// guessed at silently: the node's status has extra_devices_ignored and the
+// One device per node: a worker exposes one device. When a node lists more
+// than one device of its platform's backend, the first is used and the rest are
+// not guessed at silently: the node's status has extra_devices_ignored and the
 // log warns once per registration (Heartbeat).
 func pickDevice(a *agent) (dev agentproto.Device, extra int, ok bool) {
 	if a.hb == nil || len(a.hb.Devices) == 0 {
@@ -399,7 +399,7 @@ func (p *Pool) probeOnce(ctx context.Context) {
 	cancel()
 	var total, used int
 	if err == nil {
-		total, used, err = fleet.ParseSMI(out)
+		total, used, err = fleet.ParseTotalUsed(out)
 	}
 	p.mu.Lock()
 	defer supervise.Unlocked("pool", p.unlock)

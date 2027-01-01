@@ -29,14 +29,6 @@ type Agent struct {
 	Access *AgentAccess `json:"-"`
 }
 
-const agentCols = `id, name, description, key_hash, key_prefix, created_at, created_source, created_actor, rotated_at, last_used_at, revoked_at, request_count`
-
-func scanAgent(r interface{ Scan(...any) error }) (Agent, error) {
-	var a Agent
-	err := r.Scan(&a.ID, &a.Name, &a.Description, &a.KeyHash, &a.KeyPrefix, &a.CreatedAt, &a.CreatedSource, &a.CreatedActor, &a.RotatedAt, &a.LastUsedAt, &a.RevokedAt, &a.RequestCount)
-	return a, err
-}
-
 // Agents lists every agent, revoked ones included, oldest first.
 func (s *Store) Agents(ctx context.Context) ([]Agent, error) {
 	rows, err := s.db.DB().QueryContext(ctx, accessJoin()+` ORDER BY a.created_at, a.id`)
@@ -94,22 +86,9 @@ func (s *Store) UpdateAgent(id, name, description string) error {
 	return s.execOne(`UPDATE agents SET name = ?, description = ? WHERE id = ?`, name, description, id)
 }
 
-// RotateAgentKey replaces the key of an agent: the old key stops resolving.
-func (s *Store) RotateAgentKey(id, hash, prefix string, at int64) error {
-	return s.execOne(`UPDATE agents SET key_hash = ?, key_prefix = ?, rotated_at = ? WHERE id = ? AND revoked_at = 0`, hash, prefix, at, id)
-}
-
 // RevokeAgent marks an agent revoked. The row stays.
 func (s *Store) RevokeAgent(id string, at int64) error {
 	return s.execOne(`UPDATE agents SET revoked_at = ? WHERE id = ? AND revoked_at = 0`, at, id)
-}
-
-// TouchAgent adds n requests and moves last_used_at forward.
-func (s *Store) TouchAgent(id string, n, at int64) error {
-	return s.db.Write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE agents SET request_count = request_count + ?, last_used_at = MAX(last_used_at, ?) WHERE id = ?`, n, at, id)
-		return err
-	})
 }
 
 // AgentActions counts the audit entries of each agent id.

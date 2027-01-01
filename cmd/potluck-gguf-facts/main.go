@@ -7,7 +7,7 @@
 //	gguf-facts --model {file:<rel>} [--kv-quant q8_0] [--ctx-per-slot 8192]
 //
 // The figures come from the same code the Go path uses (gguf
-// DequantCellBytes and LazyInputMiB, estimate Checkpoint; the scheduler's
+// DequantCellBytes and LazyInputMiB, checkpointOf; the scheduler's
 // ConfigNeeds only keeps them per file version), so a script that charges
 // with them charges what the Go path would. It runs in the probe sandbox:
 // header reads take a few MiB.
@@ -29,7 +29,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/estimate"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/modelpath"
 )
@@ -163,7 +162,7 @@ func read(abs, kvQuant string, ctxPerSlot int, budget int64) (Facts, error) {
 	if kvQuant == "" {
 		kvQuant = "f16"
 	}
-	ck := estimate.Checkpoint(m, kvQuant, ctxPerSlot)
+	ck := checkpointOf(m, kvQuant, ctxPerSlot)
 	f.Checkpoint = Checkpoint{Family: string(ck.Family), CellBytes: ck.CellBytes, Estimate: ck.Estimate, Unknown: ck.Unknown}
 	if f.LazyInputMiB, err = gguf.LazyInputMiB(path); err != nil {
 		return Facts{}, err

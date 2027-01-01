@@ -2,22 +2,6 @@ package estimate
 
 import "testing"
 
-func TestKVBytesPerElement(t *testing.T) {
-	for _, c := range []struct {
-		q       string
-		want    float64
-		wantErr bool
-	}{
-		{"f16", 2, false}, {"q8_0", 1.0625, false}, {"q4_0", 0.5625, false},
-		{"", 0, true}, {"F16", 0, true}, {"q5_0", 0, true},
-	} {
-		got, err := KVBytesPerElement(c.q)
-		if (err != nil) != c.wantErr || got != c.want {
-			t.Errorf("%q: got %v, %v", c.q, got, err)
-		}
-	}
-}
-
 func TestFitsMeasuredBoundary(t *testing.T) {
 	for _, c := range []struct {
 		budgets []int

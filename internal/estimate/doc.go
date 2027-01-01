@@ -1,2 +1,2 @@
-// Package estimate holds the sum rule of a fit and the size of a model's context checkpoint, as pure functions.
+// Package estimate holds the sum rule of a fit, as a pure function.
 package estimate

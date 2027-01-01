@@ -103,5 +103,3 @@ export function searchBox(value, onInput, placeholder, label) {
   return input;
 }
 
-// The text of a node name list, "none" when empty.
-export const joinNames = l => ((l || []).length ? l.join(', ') : 'none');

@@ -89,7 +89,7 @@ type Agent struct {
 	// a host launch is taken only when Capabilities holds host_launch and
 	// HostPort is set, else it is refused with invalid_request as an agent
 	// of release 0.1.6 would. AutoPort: the launch binds port 0 and the
-	// launch state reports the port it got (HostPortNow): no port is picked
+	// launch state reports the port it got: no port is picked
 	// first and bound later, so no other test can take it in between.
 	HostPort int
 	// ProbePort is where a probe's rpc-server listens (agent contract
@@ -97,25 +97,21 @@ type Agent struct {
 	// ProbePort is set, else the probe routes answer 404 as an older agent.
 	ProbePort int
 
-	mu         sync.Mutex
-	srv        *http.Server
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
-	hbOn       bool
-	paused     bool
-	answer     *agentproto.RegisterAnswer
-	refusals   []agentproto.RegisterAnswer
-	hbStatus   []int
-	calls      []string
-	cur        *launchRun
-	stopLaunch []string
-	launches   []agentproto.LaunchRequest // every accepted launch request
-	probe      *launchRun                 // the current or last probe (6.16)
-	probes     []agentproto.LaunchRequest // every accepted probe request
-	hostBound  int                        // the port a host launch with AutoPort bound
-	hostAuth   []string                   // the Authorization header of each request to a host launch
-	silentTo   time.Time                  // no heartbeat is sent before this (SilentFor)
-	kick       chan struct{}              // sends a heartbeat at once (the end of a silence)
+	mu        sync.Mutex
+	srv       *http.Server
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	hbOn      bool
+	paused    bool
+	answer    *agentproto.RegisterAnswer
+	refusals  []agentproto.RegisterAnswer
+	calls     []string
+	cur       *launchRun
+	launches  []agentproto.LaunchRequest // every accepted launch request
+	probe     *launchRun                 // the current or last probe (6.16)
+	hostBound int                        // the port a host launch with AutoPort bound
+	silentTo  time.Time                  // no heartbeat is sent before this (SilentFor)
+	kick      chan struct{}              // sends a heartbeat at once (the end of a silence)
 }
 
 type launchRun struct {
@@ -241,13 +237,6 @@ func (a *Agent) Has(prefix string) bool {
 	return false
 }
 
-// StopLaunches are the stop_launch ids the registrations returned.
-func (a *Agent) StopLaunches() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]string(nil), a.stopLaunch...)
-}
-
 // LaunchState is the current launch state ("none" without one).
 func (a *Agent) LaunchState() agentproto.LaunchState {
 	a.mu.Lock()
@@ -283,13 +272,6 @@ func (a *Agent) Deregister() (int, error) {
 	}
 	resp.Body.Close()
 	return resp.StatusCode, nil
-}
-
-// HeartbeatStatuses are the HTTP statuses of the heartbeats sent.
-func (a *Agent) HeartbeatStatuses() []int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]int(nil), a.hbStatus...)
 }
 
 func (a *Agent) loop(ctx context.Context) {
@@ -344,7 +326,6 @@ func (a *Agent) register(ctx context.Context) bool {
 	}
 	a.answer, a.paused = &ans, ans.Paused
 	if ans.StopLaunch != nil {
-		a.stopLaunch = append(a.stopLaunch, *ans.StopLaunch)
 		if a.cur != nil && a.cur.req.LaunchID == *ans.StopLaunch {
 			a.endLocked(agentproto.ExitStopped)
 		}
@@ -397,7 +378,6 @@ func (a *Agent) heartbeat(ctx context.Context) int {
 		return 0
 	}
 	a.mu.Lock()
-	a.hbStatus = append(a.hbStatus, code)
 	if code == http.StatusOK {
 		a.paused = ans.Paused
 	}
@@ -661,7 +641,6 @@ func (a *Agent) probeRoutes(mux *http.ServeMux, note func(*http.Request)) {
 			return
 		}
 		a.probe = run
-		a.probes = append(a.probes, req)
 		go a.probeReady(run, net.JoinHostPort(a.Addr, strconv.Itoa(a.ProbePort)))
 		writeJSON(w, http.StatusAccepted, a.probeStateLocked())
 	})
@@ -741,13 +720,6 @@ func (a *Agent) probeStateLocked() agentproto.LaunchState {
 		st.LeaseExpiresInS = &ttl
 	}
 	return st
-}
-
-// Probes are the probe requests the agent accepted, in order.
-func (a *Agent) Probes() []agentproto.LaunchRequest {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]agentproto.LaunchRequest(nil), a.probes...)
 }
 
 // ProbeState is the current probe's state ("none" without one).
@@ -907,9 +879,6 @@ func (a *Agent) startHostLocked(w http.ResponseWriter, req agentproto.LaunchRequ
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		got := r.Header.Get("Authorization")
-		a.mu.Lock()
-		a.hostAuth = append(a.hostAuth, got)
-		a.mu.Unlock()
 		if key != "" && got != "Bearer "+key {
 			writeJSON(w, 401, map[string]any{"error": map[string]any{"message": "Invalid API Key", "type": "authentication_error"}})
 			return
@@ -936,14 +905,6 @@ func (a *Agent) startHostLocked(w http.ResponseWriter, req agentproto.LaunchRequ
 // AutoPort as Agent.HostPort: a host launch binds port 0 (see HostPort).
 const AutoPort = -1
 
-// HostPortNow is the port of the host launch: the one bound under
-// AutoPort (0 before any host launch), else HostPort.
-func (a *Agent) HostPortNow() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.hostPortLocked()
-}
-
 func (a *Agent) hostPortLocked() int {
 	if a.HostPort == AutoPort {
 		return a.hostBound
@@ -956,14 +917,6 @@ func (a *Agent) Launches() []agentproto.LaunchRequest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]agentproto.LaunchRequest(nil), a.launches...)
-}
-
-// HostAuth are the Authorization headers of the requests a host launch got
-// (/health excluded), in order.
-func (a *Agent) HostAuth() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]string(nil), a.hostAuth...)
 }
 
 // SetMemAvail changes the agent's MemAvailable from the next heartbeat on,

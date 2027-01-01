@@ -23,7 +23,7 @@ import { h, icon } from './dom.js';
 import { href } from './router.js';
 import * as api from './api.js';
 import { on } from './store.js';
-import { dialog, button, copyButton, badge } from './ui.js';
+import { dialog, button, copyButton } from './ui.js';
 import { clock, dateTime } from './format.js';
 
 const SSH_WHY = 'Not available: Potluck never connects out to a machine and holds no SSH credentials. Run the command on the machine instead.';

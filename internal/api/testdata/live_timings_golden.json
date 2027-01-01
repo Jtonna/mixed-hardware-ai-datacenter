@@ -1,755 +1,323 @@
 [
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
     "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
     "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
     "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
     "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
     "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
   },
   {
-    "requests_live_timings": false,
     "bench": false,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
     "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
     "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/chat/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
     "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
     "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/completions",
     "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
     "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
     "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
   },
   {
-    "requests_live_timings": false,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
     "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
   },
   {
-    "requests_live_timings": false,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-    "received": "{\"timings_per_token\":true,\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
-    "received": "{\"timings_per_token\":true,\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
-    "received": "  \n{\"timings_per_token\":true, \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-    "received": "{\"timings_per_token\":true,\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
-    "received": "{\"timings_per_token\":true,\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
-    "received": "  \n{\"timings_per_token\":true, \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
-    "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": false,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
-    "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/chat/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
-    "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/completions",
-    "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":\"true\",\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":false,\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"timings_per_token\":true}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}",
-    "received": "{\"model\":\"alpha\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[]}"
-  },
-  {
-    "requests_live_timings": true,
-    "bench": true,
-    "path": "/v1/embeddings",
-    "sent": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}",
-    "received": "  \n{ \"model\" : \"alpha\", \"stream\" : true , \"n\": 1.50}"
-  },
-  {
-    "requests_live_timings": true,
     "bench": true,
     "path": "/v1/embeddings",
     "sent": "{\"model\":\"alpha\",\"messages\":[{\"stream\":true}]}",

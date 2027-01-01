@@ -21,13 +21,6 @@ func (o Options) WithStatusSource(f func(ctx context.Context) (any, error)) Opti
 // a scripted status cannot drift from the real shape.
 func StatusJSON(v any) any { return jsonView(v) }
 
-// WithModelFiles returns a copy of o whose model catalog (GET /api/models)
-// takes the list of model files from f instead of scanning models_dir.
-func (o Options) WithModelFiles(f func() []ModelFile) Options {
-	o.modelFiles = f
-	return o
-}
-
 // WithCatalogSource returns a copy of o whose model catalog (GET /api/models,
 // the models topic of /ws, the icon endpoints) is joined from what f returns
 // while f answers ok. f gets the signature of the catalog the server holds

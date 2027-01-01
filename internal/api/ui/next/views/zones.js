@@ -37,7 +37,7 @@ import { h } from '../core/dom.js';
 import { registerView, navigate, href } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, hostingOf, hostingWords, zoneStatus, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, isKept } from '../core/ui.js';
+import { liveView, hostingOf, hostingWords, sidePanel, skeleton, badge, empty, button, facts, dialog, toast, availStrip, availClass, availState, availLevel, dropButton, onDropChange, roleShare, runModel, profileLabel, profileStage, isKept } from '../core/ui.js';
 import { pager } from '../core/pager.js';
 import { num, gib, gibNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';

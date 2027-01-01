@@ -16,8 +16,6 @@ import { liveView, pageHead, badge, nodeChip, nodeChips, bar, table, empty, skel
 import { num, dur, ago, at, until, plural, toMs, now, clock, parseGoDuration } from '../core/format.js';
 import { viewNodes, nodeName, drift, staleBanner, plainReason, refusalWord, agentOf, notPlaceable } from '../core/status.js';
 
-const sentence = s => { s = String(s || '').trim().replace(/^placer:\s*/i, ''); if (!s) return ''; s = s.charAt(0).toUpperCase() + s.slice(1); return /[.!?]$/.test(s) ? s : s + '.'; };
-
 // The facts about the nodes that explain a wait, from the status alone.
 function nodeFacts(st, entry) {
   const rows = [];

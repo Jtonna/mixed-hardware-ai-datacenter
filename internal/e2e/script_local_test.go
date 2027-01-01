@@ -133,20 +133,13 @@ func serverShapedScript(worker string) string {
 `, toyProgram(), worker)
 }
 
-// localProfiles are the two script profiles, localBesideBuiltin and
-// localBesideCommand a big on the scheduler's machine beside them.
+// localProfiles are the two script profiles and localBesideCommand a big on
+// the scheduler's machine beside them.
 const localProfiles = `  toy-b:
     kind: script
 ` + "%s" + `  toy-c:
     kind: script
 ` + "%s"
-
-const localBesideBuiltin = `  big:
-    model: big.gguf
-    ctx: 4096
-    host: server
-    force_nodes: [pod-a]
-` + localProfiles
 
 const localBesideCommand = `  big:
     kind: command

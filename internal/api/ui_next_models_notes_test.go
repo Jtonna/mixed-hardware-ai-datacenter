@@ -308,7 +308,7 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 	st := fetch["/api/status"]
 	row := "div.mr[data-model='" + mdlLoaded + "']"
 	inst := "aside.side section.zpart[data-loaded] div.mdl-inst[data-profile='gemma-4-27b']"
-	above := []string{"section.card[aria-label='gemma-4-27b']", "div.mdl-key:not(aside.side div.mdl-key)"}
+	above := []string{"section.card[aria-label='gemma-4-27b']"}
 
 	// the same model while it loads
 	loading := mcpCopy(t, st)
@@ -326,7 +326,7 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 	}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "adjust b: nothing above the list", "route": "#/models", "status": st,
-			"none":   []string{above[0], "div.mdl-key"},
+			"none":   []string{above[0]},
 			"absent": []string{"Load took", "Command and log file", "Ready · serving"},
 			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/pod-01']"}, "expect": []string{"in use on"}},
 		map[string]any{"name": "adjust b: the panel's Loaded now block", "route": "#/models?model=" + mdlLoaded, "status": st, "width": 1536,
@@ -336,7 +336,7 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 	f2 := map[string]any{"/api/models": docLoading, "/api/status": loading}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f2, "cases": []any{
 		map[string]any{"name": "adjust b: a loading model, the row says so", "route": "#/models", "status": loading,
-			"none":   []string{above[0], "div.mdl-key"},
+			"none":   []string{above[0]},
 			"absent": []string{"Pre-load check", "Gives up"},
 			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/pod-01']"}, "expect": []string{"loading on"}},
 		map[string]any{"name": "adjust b: a loading model in the panel", "route": "#/models?model=" + mdlLoaded, "status": loading, "width": 1536,

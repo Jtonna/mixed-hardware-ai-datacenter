@@ -345,11 +345,10 @@ func TestRequests_FullDiskNeverStopsTheScheduler(t *testing.T) {
 	}
 }
 
-// requests_live_timings: a streamed chat or completion request that does
-// not set timings_per_token gets it (with the right Content-Length); off,
-// non-streamed, already set, a benchmark's request, or another path: the
-// body arrives byte for byte as the client sent it.
-func TestRequests_LiveTimingsRewritesOnlyWhenOnAndUnset(t *testing.T) {
+// A command profile's request body arrives byte for byte as the client sent
+// it (with the right Content-Length): streamed or not, a benchmark's request
+// or not, on every path.
+func TestRequests_CommandBodyArrivesAsSent(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
 	var lengths []int64
@@ -389,21 +388,13 @@ func TestRequests_LiveTimingsRewritesOnlyWhenOnAndUnset(t *testing.T) {
 		return last
 	}
 	stream := `{"model":"alpha","stream":true,"messages":[{"role":"user","content":"hi"}]}`
-	if b := send("/v1/chat/completions", stream, false); b != stream {
-		t.Fatalf("rewritten while off: %s", b)
-	}
-	e.cfg.RequestsLiveTimings = true
-	if b := send("/v1/chat/completions", stream, false); b != `{"timings_per_token":true,`+stream[1:] {
-		t.Fatalf("chat stream: %s", b)
-	}
 	completion := `{"model":"alpha","stream":true,"prompt":"hi"}`
-	if b := send("/v1/completions", completion, false); b != `{"timings_per_token":true,`+completion[1:] {
-		t.Fatalf("completion stream: %s", b)
-	}
 	for _, c := range []struct {
 		path, body string
 		bench      bool
 	}{
+		{"/v1/chat/completions", stream, false},
+		{"/v1/completions", completion, false},
 		{"/v1/chat/completions", `{"model":"alpha","messages":[{"role":"user","content":"hi"}]}`, false},
 		{"/v1/chat/completions", `{"model":"alpha","stream":true,"timings_per_token":false,"messages":[]}`, false},
 		{"/v1/chat/completions", stream, true},

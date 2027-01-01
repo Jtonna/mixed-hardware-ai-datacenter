@@ -9,7 +9,7 @@ go vet ./...
 go test -count=1 -timeout 40m -p 1 ./...
 ```
 
-The tests use a fake `llama-server` and fake agents, so they need no GPU.
+The tests use a fake model server and fake agents, so they need no GPU.
 
 Run the whole suite with these flags:
 

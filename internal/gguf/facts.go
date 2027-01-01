@@ -1,9 +1,8 @@
 package gguf
 
-// Facts a llama load's memory needs beside the tool's projection, read from
-// a model's header and tensor list. The scheduler (ConfigNeeds, which keeps
-// them per file version) and the llama package's facts tool both read them
-// here.
+// Facts about a model file that the facts tool (cmd/potluck-gguf-facts)
+// reports, read from the header and the tensor list. The scheduler does not
+// read them.
 
 // DequantCellBytes is the f16 bytes per KV cell of the largest attention
 // layer of m (n_embd_k_gqa + n_embd_v_gqa, times 2): an RPC worker's

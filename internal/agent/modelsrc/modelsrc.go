@@ -56,12 +56,6 @@ func ParseSpec(s string) (Spec, error) {
 	return Spec{}, fmt.Errorf("model source kind %q unknown", kind)
 }
 
-// ShareHost returns the server address of a share target.
-func (s Spec) ShareHost() string {
-	h, _, _ := strings.Cut(s.Target, ":")
-	return h
-}
-
 // Wire returns the registration's model_source.
 //
 // CONTRACT-QUESTION: section 9 offers dir:<path> at install, but section 8

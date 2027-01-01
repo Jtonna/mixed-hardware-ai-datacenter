@@ -205,7 +205,7 @@ func (c *schedCore) scriptNotNow(e *entry, r *scriptRun) bool {
 	case final && why == notNowPaused:
 		// as a forced node: refused at arrival, kept waiting once waiting;
 		// the pause does not stop the grace of a node that is also offline
-		// or absent (kind llama's failFastForced ignores a pause)
+		// or absent
 		if c.refusePausedArrivals(e, id, r) {
 			return true
 		}
@@ -263,8 +263,8 @@ func (c *schedCore) notNowName(id core.NodeID) string {
 // machine not registered again, since when it has been continuously
 // offline or absent in a live view: the timer of a forced node
 // (trackForced, design 8.4), so a script that names a node fails after
-// forced_node_grace exactly as a kind llama profile that forces it. Stale
-// time never counts; a feed reconnect restarts the clock.
+// forced_node_grace. Stale time never counts; a feed reconnect restarts
+// the clock.
 func (c *schedCore) trackScriptGone(reconnected bool) {
 	if c.scriptGone == nil {
 		c.scriptGone = map[core.NodeID]time.Time{}
@@ -316,12 +316,11 @@ func (c *schedCore) scriptGoneErr(p *core.Profile, id core.NodeID) *Error {
 }
 
 // refusePausedArrivals refuses the waiters of e that arrived since its last
-// queue pass when node id is paused by an operator, as forcedPausedErr
-// refuses a kind llama request for a paused forced node at arrival; a
-// waiter that was already waiting when the node was paused keeps waiting
-// and is served after the unpause (request.go:186-193; a roll-out canary
-// pauses a node for minutes). True when no waiter is left (the entry is
-// answered and gone).
+// queue pass when node id is paused by an operator: a paused node refuses
+// a request at arrival; a waiter that was already waiting when the node
+// was paused keeps waiting and is served after the unpause
+// (request.go:186-193; a roll-out canary pauses a node for minutes). True
+// when no waiter is left (the entry is answered and gone).
 func (c *schedCore) refusePausedArrivals(e *entry, id core.NodeID, r *scriptRun) bool {
 	var keep, arrived []*waiter
 	for _, w := range e.waiters {
@@ -423,10 +422,9 @@ func (c *schedCore) leftNamed(err error) core.NodeID {
 }
 
 // scriptLeftWait is the queue's answer to a run that named a node which
-// left the view: as kind llama for an absent forced node, wait until
-// forced_node_grace from its leaving, then refuse with the forced-node
-// error; run again at once when it is back. False when r's error is not
-// such a "no node".
+// left the view: wait until forced_node_grace from its leaving, then
+// refuse with the forced-node error; run again at once when it is back.
+// False when r's error is not such a "no node".
 func (c *schedCore) scriptLeftWait(e *entry, r *scriptRun) bool {
 	id := r.leftNode
 	if id == "" {

@@ -160,7 +160,7 @@ type Placement struct {
 	// ModelFile is the instance's model file, for a row that has none yet (a
 	// script profile's file is known from its plan); "" keeps the row's.
 	ModelFile string
-	// Ctx is the context per slot the instance runs with (the model
+	// Ctx is the context per request the instance runs with (the model
 	// server's own figure once read); 0 keeps the row's ctx.
 	Ctx int
 }
@@ -610,7 +610,7 @@ func joinMessage(m, more string) string {
 
 // streamFigures fills row from what the stream said so far (src): the
 // prompt (every token, the reused ones, the prefill rate) when the request
-// asked llama-server for it, the events streamed as tokens_out and their
+// asked the model server for it, the events streamed as tokens_out and their
 // rate since the first one. live (a running row) sets every figure known
 // and the prompt progress; at the end (live false) only figures still
 // unknown are set. It reports whether tokens_out was counted.

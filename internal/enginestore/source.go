@@ -17,14 +17,6 @@ type Source interface {
 	Materialize(ctx context.Context, dir string) error
 }
 
-// GitHubRelease is a release of a repository named in settings. Only the
-// interface exists in this step: nothing implements it yet.
-type GitHubRelease interface {
-	Source
-	Repository() string // "owner/name"
-	Tag() string
-}
-
 // LocalFolder is a package folder on the machine Potluck runs on.
 type LocalFolder string
 

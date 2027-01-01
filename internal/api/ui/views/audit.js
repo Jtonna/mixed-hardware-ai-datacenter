@@ -18,7 +18,7 @@ import { listen } from '../core/store.js';
 import * as api from '../core/api.js';
 import { liveView, pageHead, badge, table, empty, banner, skeleton, chips, tabs, button, diffView, dialog, toast } from '../core/ui.js';
 import { num, plural, ago, at, dayLabel, now, DASH } from '../core/format.js';
-import { sourceBadge, SOURCES, SECTION_NAMES, sectionName, actionName, entrySentence, searchBox, agentName } from '../core/configdata.js';
+import { sourceBadge, SOURCES, sectionName, actionName, entrySentence, searchBox, agentName } from '../core/configdata.js';
 import { reviewChanges } from '../core/changes.js';
 
 const RANGES = [['1h', 'Last hour', 3600e3], ['24h', 'Last 24 hours', 86400e3], ['7d', 'Last 7 days', 7 * 86400e3], ['30d', 'Last 30 days', 30 * 86400e3], ['all', 'All time', 0]];

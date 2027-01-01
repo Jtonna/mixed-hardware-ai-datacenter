@@ -57,7 +57,7 @@ type Options struct {
 	// log's live rows): no allocation, no lock, nothing written anywhere.
 	Live *Live
 	// BodyLen, when above 0, is Body's length: the Content-Length of a body
-	// that differs from the client's (Extracted.AddTimingsPerToken).
+	// that differs from the client's (Extracted.ApplyDefaults).
 	BodyLen int64
 	// CutBy, read when the upstream fails, says whether the instance behind
 	// Addr was stopped on purpose (a forced unload) and what the caller is
@@ -111,9 +111,9 @@ type prefill struct {
 	tps                      float64
 }
 
-// Prefill is what llama-server said about the prompt while it streams:
+// Prefill is what the model server said about the prompt while it streams:
 // every prompt token (reused ones included), the reused ones, how many are
-// done, and the prefill rate (0 before it is known). llama-server says it
+// done, and the prefill rate (0 before it is known). The model server says it
 // only when the request asked: "return_progress" (prompt_progress events
 // while the prompt is read) or "timings_per_token" (timings on every
 // event, from the first token on). ok is false until then.
@@ -243,7 +243,7 @@ type Result struct {
 	// ended or a write to it failed (before or in the middle of the
 	// answer). The model server and the scheduler did not fail.
 	ClientLeft bool
-	// Timings from the tail (llama-server's "timings"); -1 when absent.
+	// Timings from the tail (the model server's "timings"); -1 when absent.
 	// CachedTokens are prompt tokens reused from the prompt cache (cache_n);
 	// PromptMS and PredictedMS are the prefill and decode times, and
 	// PromptPerSecond the prefill rate.
@@ -787,7 +787,7 @@ func extractUsage(tail []byte) (in, out int, tps float64) {
 // missed: the count is an estimate, replaced by the real figure at the end).
 var dataPrefix = []byte("data: {")
 
-// extractTimings reads llama-server's "timings" object in the tail: prompt
+// extractTimings reads the model server's "timings" object in the tail: prompt
 // tokens reused from the cache (cache_n), prefill and decode times in ms and
 // the prefill rate; -1 for each that is absent.
 func extractTimings(tail []byte) (cached int, promptMS, predictedMS, promptTPS float64) {

@@ -19,10 +19,10 @@ flowchart TB
   end
   subgraph n1["Node"]
     a1["potluck-agent"]
-    w1["rpc-server"]
+    w1["Engine program"]
     a1 --> w1
   end
-  child -->|"RPC"| w1
+  child -->|"the engine's own protocol"| w1
   w1 -->|"NFS"| share
   a1 <-->|"HTTP"| sched
 ```
@@ -31,8 +31,8 @@ flowchart TB
 |---|---|---|
 | `llm-scheduler` | `potluck` container on the host | The API, the queue, placement, starting and stopping models, configuration, history, benchmarks, the web UI, the MCP server. One Go binary. |
 | Serving program | A launch on a node, or a child process of the scheduler | One per loaded model: what the profile's script or command says. It answers the client requests the scheduler forwards. |
-| `potluck-agent` | One per node | Registers the node, fetches programs, starts and stops the worker, enforces the lease and a memory watchdog, reports memory and stats, ships log lines. |
-| `rpc-server` | Started by the agent, one per load | The worker. It serves one client at a time. It reads its part of the model from the share, or receives it over the RPC connection. |
+| `potluck-agent` | One per node | Registers the node, fetches programs, starts and stops engine programs, enforces the lease and a memory watchdog, reports memory and stats, ships log lines. |
+| Engine program | Started by the agent, one per role of a load | What the profile's script says. How the roles talk to each other is the engine's own protocol. |
 | Share | `potluck-share` container | A read-only NFSv4 export of the model folder on port 2049, bound to the address the nodes use. A separate container, so a scheduler restart does not cut it. |
 | Log store | `potluck-logs` container | Keeps log lines from everywhere. Its port is not published: only the scheduler reaches it. |
 
@@ -45,6 +45,8 @@ flowchart TB
 | 50060 | Agent API on each node | The scheduler |
 | 50052 | `rpc-server` during a load | The load's `llama-server`: the serving node's |
 | 50061 | `llama-server` of a host launch on a node (release 0.1.9), only while it runs | The scheduler only; every route but `/health` wants the launch's per-launch key |
+| 50100-50199 (default) | The program of a launch on a node | The scheduler; for a role that does not serve, also the serving node |
+| 50052, 50053, 50061 | Launches of the older roles worker, probe and host | Older schedulers only; this one starts none |
 
 ### Words
 
@@ -84,7 +86,7 @@ flowchart TB
 | `internal/agentproto` | The wire types of the agent and stats contracts. |
 | `internal/agent/...` | The agent's parts: identity, hardware, programs, launches, the model source, stats, log shipping, start-up report. |
 | `internal/gguf` | Reads a model file's header: names, sizes, shards. |
-| `internal/estimate` | The margin arithmetic of the placer, and the restore point size the model facts tool reports. |
+| `internal/estimate` | The sum rule of a fit, for the placer. |
 | `internal/testutil`, `internal/e2e` | Fake programs, fake agents, end-to-end tests. |
 
 ### Inside the scheduler
@@ -140,7 +142,7 @@ The node id is the MAC address of the network interface that leads to Potluck, c
 
 Registration proves only that the node reaches Potluck. So Potluck calls the agent back once. Until that works, the node is listed with `unplaced: agent_unreachable`, usually because a firewall on the node drops port 50060.
 
-A node that is registered but cannot take a load yet is listed with the reason in `unplaced`: programs not ready, model source unreachable, no matching tier, paused, and others. A request that needs it waits in the queue. Placement uses the node's free device memory as its own llama program reports it. For a device that shares system memory, the usable figure is also capped by the node's available memory minus the watchdog floor.
+A node that is registered but cannot take a load yet is listed with the reason in `unplaced`: programs not ready, model source unreachable, no matching tier, paused, and others. A request that needs it waits in the queue. Placement uses the node's free device memory as its agent reports it. For a device that shares system memory, the usable figure is also capped by the node's available memory minus the watchdog floor.
 
 ## 5. How a load is placed and launched
 
@@ -219,7 +221,7 @@ flowchart LR
   end
   subgraph host["Potluck host"]
     relay["log pass-through in the scheduler"]
-    self["scheduler log and llama-server output"]
+    self["scheduler log and child output"]
     store[("potluck-logs")]
     relay -->|"adds trusted fields"| store
     self --> store
@@ -233,7 +235,7 @@ The registration answer tells each agent where and how to push its lines (the `l
 
 The scheduler adds the fields that say who sent a line (node, platform, release, source, launch, profile), so a node cannot write under another node's name. The body is streamed through without being decoded. The log routes have their own limits and never share a lock with scheduling, so a log flood cannot slow a heartbeat or a request. The scheduler's own lines and its children's output go to the store the same way, through a ring that drops the oldest lines.
 
-Every line has a `source`: `scheduler`, `host` (a `llama-server`), `agent`, `launch`, `journal` or `client`. The files stay where they were (child logs, launch logs, `docker logs`); the store is a copy. Readers get read-only access: the store's search page under `/logs/` and `GET /api/logs/query`. Central logging can be turned off with the `logs_enabled` setting, or for good by removing the store address.
+Every line has a `source`: `scheduler`, `host` (a serving program), `agent`, `launch`, `journal` or `client`. The files stay where they were (child logs, launch logs, `docker logs`); the store is a copy. Readers get read-only access: the store's search page under `/logs/` and `GET /api/logs/query`. Central logging can be turned off with the `logs_enabled` setting, or for good by removing the store address.
 
 ## 7. How a release reaches the nodes
 

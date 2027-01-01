@@ -573,7 +573,7 @@ func (m *Manager) pickEnginePort(container bool) int {
 
 // enginePortFree checks that port can be bound on the node's address and on
 // every address (0.0.0.0): a program bound to 0.0.0.0 or to 127.0.0.1 by
-// other software (a hand-run rpc-server, a seed of a release test) takes
+// other software (a hand-run server, a seed of a release test) takes
 // the port too, and a container's port is published by the container
 // engine on --container-publish-ip, which may be 0.0.0.0. A container
 // launch also checks that publish address.

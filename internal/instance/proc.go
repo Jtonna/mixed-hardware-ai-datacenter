@@ -260,8 +260,7 @@ type proc struct {
 
 func (p *proc) Port() int { return p.port }
 
-// APIKey is instance.Keyed: StartSpec.HealthKey, "" for llama and command
-// children.
+// APIKey is instance.Keyed: StartSpec.HealthKey, "" for command children.
 func (p *proc) APIKey() string { return p.key }
 func (p *proc) PID() int       { return p.cmd.Process.Pid }
 func (p *proc) Argv() []string { return append([]string(nil), p.argv...) }

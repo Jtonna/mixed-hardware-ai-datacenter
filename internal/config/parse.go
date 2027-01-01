@@ -127,15 +127,14 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 		HistoryDir:   strings.TrimSpace(raw.HistoryDir), HistoryMaxFileMiB: raw.HistoryMaxFileMiB, HistoryKeepFiles: raw.HistoryKeepFiles,
 		HistoryMemoryEvents: raw.HistoryMemoryEvents,
 		UsageRequestDays:    raw.UsageRequestDays, UsageHourlyDays: raw.UsageHourlyDays, LoopStepWarnMs: raw.LoopStepWarnMs, ModelsDiskBudgetGB: raw.ModelsDiskBudgetGB,
-		ModelTrashDays:      raw.ModelTrashDays,
-		ModelTrashPurge:     raw.ModelTrashPurge,
-		RequestsLiveTimings: raw.RequestsLiveTimings,
-		DefaultUserName:     strings.TrimSpace(raw.DefaultUserName),
-		LocalProbeCmd:       raw.LocalProbeCmd,
-		LocalNode:           strings.TrimSpace(raw.LocalNode),
-		DefaultModelSource:  strings.TrimSpace(raw.DefaultModelSource),
-		DataDir:             strings.TrimSpace(raw.DataDir),
-		WSMaxClients:        raw.WSMaxClients,
+		ModelTrashDays:     raw.ModelTrashDays,
+		ModelTrashPurge:    raw.ModelTrashPurge,
+		DefaultUserName:    strings.TrimSpace(raw.DefaultUserName),
+		LocalProbeCmd:      raw.LocalProbeCmd,
+		LocalNode:          strings.TrimSpace(raw.LocalNode),
+		DefaultModelSource: strings.TrimSpace(raw.DefaultModelSource),
+		DataDir:            strings.TrimSpace(raw.DataDir),
+		WSMaxClients:       raw.WSMaxClients,
 		Bench: Bench{RegressLoadPct: raw.Bench.RegressLoadPct, RegressDecodePct: raw.Bench.RegressDecodePct,
 			MaxRunMinutes: raw.Bench.MaxRunMinutes, RetentionDays: DefaultBenchRetentionDays, Benchmarks: raw.Bench.Benchmarks, Suites: raw.Bench.Suites},
 		Defaults:      raw.Defaults.value(),
@@ -195,13 +194,13 @@ type rawConfig struct {
 	HistoryMemoryEvents int                         `yaml:"history_memory_events" json:"history_memory_events,omitempty"`
 	UsageRequestDays    int                         `yaml:"usage_request_days" json:"usage_request_days,omitempty"`
 	UsageHourlyDays     int                         `yaml:"usage_hourly_days" json:"usage_hourly_days,omitempty"`
-	RequestsLiveTimings bool                        `yaml:"requests_live_timings" json:"requests_live_timings,omitempty"`
 	LoopStepWarnMs      int                         `yaml:"loop_step_warn_ms" json:"loop_step_warn_ms,omitempty"`
 	ModelsDiskBudgetGB  int                         `yaml:"models_disk_budget_gb" json:"models_disk_budget_gb,omitempty"`
 	ModelTrashDays      int                         `yaml:"model_trash_days" json:"model_trash_days,omitempty"`
 	ModelTrashPurge     bool                        `yaml:"model_trash_purge" json:"model_trash_purge,omitempty"`
 	DefaultUserName     string                      `yaml:"default_user_name" json:"default_user_name,omitempty"`
-	UIModelActions      *bool                       `yaml:"ui_model_actions" json:"-"` // retired (RetiredSettings): read from a file and ignored
+	UIModelActions      *bool                       `yaml:"ui_model_actions" json:"-"`      // retired (RetiredSettings): read from a file and ignored
+	RetiredLiveTimings  *bool                       `yaml:"requests_live_timings" json:"-"` // retired (RetiredSettings): read from a file, noted and ignored
 	LocalProbeCmd       string                      `yaml:"local_probe_cmd" json:"local_probe_cmd,omitempty"`
 	LocalNode           string                      `yaml:"local_node" json:"local_node,omitempty"`
 	DefaultModelSource  string                      `yaml:"default_model_source" json:"default_model_source,omitempty"`
@@ -252,11 +251,9 @@ type ProfileSpec struct {
 	Kind string `yaml:"kind" json:"kind,omitempty"`
 	// Engine names the profile's engine: generic, for kind command only.
 	Engine string `yaml:"engine" json:"engine,omitempty"`
-	// Build, Files and Options are for later steps of the engine seam.
-	// Until a step reads them they are refused (validateUnreadEngineFields),
-	// so no stored profile carries a field an older release does not know.
-	// The exception is Options of kind script: the script's req.options
-	// (names to strings, numbers or booleans; validateScript).
+	// Build and Files are always refused, and Options is only for kind
+	// script: the script's req.options (names to strings, numbers or
+	// booleans; validateScript). validateUnreadEngineFields refuses the rest.
 	Build         any    `yaml:"build" json:"build,omitempty"`
 	Files         any    `yaml:"files" json:"files,omitempty"`
 	Options       any    `yaml:"options" json:"options,omitempty"`

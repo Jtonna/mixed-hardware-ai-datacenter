@@ -17,7 +17,6 @@ import (
 // caller has already resolved (step 1).
 func (c *schedCore) arrive(w *waiter) {
 	w.id = c.next()
-	w.arrived = c.now
 	c.waiters[w.id] = w
 
 	p := c.cfg.Profiles[w.profile]

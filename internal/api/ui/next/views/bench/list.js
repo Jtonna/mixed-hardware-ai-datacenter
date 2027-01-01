@@ -26,7 +26,7 @@
 // "cold loads" (B7), the drop-out note (B11).
 
 import { h } from '../../core/dom.js';
-import { href, navigate } from '../../core/router.js';
+import { href } from '../../core/router.js';
 import { state } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { empty, skeleton, searchField, sidePanel, dialog, toast, bar, runIcon } from '../../core/ui.js';

@@ -103,7 +103,7 @@ func ovFetch(now time.Time, rows []any, on bool) map[string]any {
 			"series": []any{}, "live": map[string]any{"queued": 0, "running": 0}, "on": on, "history_begins_at": begins, "oldest_ts": begins},
 		"/api/nodes/availability": map[string]any{"recording": on, "nodes": series},
 		"/api/models":             map[string]any{"models": []any{}},
-		"/api/config/settings":    map[string]any{"settings": map[string]any{"requests_live_timings": false}},
+		"/api/config/settings":    map[string]any{"settings": map[string]any{}},
 	}
 }
 
@@ -183,7 +183,7 @@ func TestUINextOverview(t *testing.T) {
 	}})
 }
 
-// A running row with requests_live_timings off, as /api/requests and the
+// A running row as /api/requests and the
 // requests topic carry it: tokens_in, tokens_reused and prefill_tps are null
 // until it ends, tokens_out and decode_tps are live. The null cells show the
 // dash (as a queued row does), never 0 and never "null".
@@ -329,7 +329,7 @@ func TestUINextOverviewRequestsTopic(t *testing.T) {
 				map[string]any{"type": "requests", "data": map[string]any{"kind": "tick", "requests": []any{pushed(40, "running", map[string]any{"live": true, "started_at": ms(-4 * time.Second), "tokens_out": 777, "decode_tps": 12.5})}}},
 				map[string]any{"type": "requests", "data": map[string]any{"kind": "queued", "request": pushed(41, "queued", map[string]any{"live": true})}},
 			},
-			"expect": []string{"777", "12.5", "Not started"}, "has": []string{"[data-run-start]", "button[data-zones='41']", "td[title^=Live]"}},
+			"expect": []string{"777", "12.5", "Not started"}, "has": []string{"[data-run-start]", "button[data-zones='41']", "td[title*=figures]"}},
 		map[string]any{"name": "topic: ended replaces the live row", "route": "#/overview", "status": st,
 			"ws": []any{map[string]any{"type": "requests", "data": map[string]any{"kind": "ended", "request": pushed(40, "failed", map[string]any{
 				"reason": "cut", "message": "pushed failure", "started_at": ms(-4 * time.Second), "ended_at": ms(-time.Second), "duration_ms": 3000, "tokens_out": 800})}}},

@@ -103,7 +103,7 @@ func TestTrendOfLowestAvailable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pts, err := s.Trend("b", "lowest_available_mib", 10)
+	pts, err := s.TrendOf("b", "lowest_available_mib", "", 10)
 	if err != nil || len(pts) != 2 || pts[0].Value != 3000 || pts[1].Value != 2500 {
 		t.Fatalf("%+v %v", pts, err)
 	}

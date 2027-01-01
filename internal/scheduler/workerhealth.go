@@ -18,10 +18,9 @@ import (
 // done to it. Killing instances stays with node loss, load stall and the
 // load timeout.
 //
-// Every remote worker that backs an instance (loading or ready) is watched: a
-// built-in load's workers and a script's roles that do not serve, whatever
-// program they run. The three channels are (A) upload progress (never known for
-// a script), (B) the node's heartbeat, (C) a plain TCP connect to the worker's
+// Every remote node that runs a non-serving role of a loading or ready
+// instance is watched, whatever program the role runs. The three channels
+// are (A) upload progress (never known for a script), (B) the node's heartbeat, (C) a plain TCP connect to the worker's
 // address. C is OFF by default (worker_probe_interval 0): a worker that serves
 // one client at a time does not call accept() again until that client leaves,
 // so extra connections land in the kernel listen backlog, "succeed" whatever

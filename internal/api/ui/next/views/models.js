@@ -41,12 +41,11 @@ import * as api from '../core/api.js';
 import { liveView, empty, skeleton, searchField, sidePanel, factGrid, badge, filterSelect, dialog, profileLabel } from '../core/ui.js';
 import { resultIcon, resultWord } from './bench/common.js';
 import { num, tps, dur, ago, plural, agoText, dateTime, fileSize, DASH } from '../core/format.js';
-import { staleBanner, nodeName, drift, machines, shortReason, plainReason } from '../core/status.js';
+import { staleBanner, nodeName, drift, machines, plainReason } from '../core/status.js';
 import { loadConfig, loadSchema, fieldsOf, clone } from '../core/configdata.js';
 import { makeEditor, saveProfile } from './profiles.js';
 import { catalog, onCatalog, needCatalog, refreshCatalog } from '../core/catalog.js';
 import { logsLink, profileQuery, padded } from '../core/logs.js';
-import { tipText } from '../core/charts.js';
 import { stateBadge, fitOf, cannotRun, runsOnCell } from './models/common.js';
 import { mountDetail } from './models/detail.js';
 import { splitProfiles, prodText, testText, prodNeeds, needBasis, zonesFor, needKinds, isScript, scriptRow, countedUnder } from './models/kinds.js';
@@ -113,18 +112,6 @@ const SORT = {
   name: (a, b) => (a.file || a.name).localeCompare(b.file || b.name),
   size: (a, b) => (b.size_bytes || 0) - (a.size_bytes || 0) || (a.file || a.name).localeCompare(b.file || b.name),
 };
-
-// loadTip(mark, st) -> the tooltip of one mark of a "last loads" chart. Kept
-// with the classic name (views/models.js exports it).
-export function loadTip(l, st) {
-  const when = `${agoText(l.at)} · ${dateTime(l.at)}`;
-  if (l.outcome === 'refused') {
-    return tipText(l.count > 1 ? `${num(l.count)} requests refused` : 'A request was refused', [when, l.profile, shortReason(l.reason) || null, 'Nothing was loaded']);
-  }
-  const head = l.outcome === 'ready' ? 'Loaded' : l.outcome === 'cancelled' ? 'Load cancelled' : 'Load failed';
-  const figs = [l.load_s != null ? dur(l.load_s) : null, l.mb_s ? `${num(l.mb_s)} MB/s` : null].filter(Boolean).join(' · ');
-  return tipText(head, [when, l.profile, l.nodes ? 'On ' + machines(st, l.nodes) : null, figs || null]);
-}
 
 // inUse(m) -> "in use on node-01, node-02" (or "loading on …") for a row
 // whose model is loaded, each zone a link to Zones with that zone selected

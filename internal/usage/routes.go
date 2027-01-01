@@ -5,8 +5,8 @@ import "net/http"
 // inferenceRoutes is the allow-list of the request log: the only paths
 // recorded, POST only, on /v1 and on /upstream (the path after
 // /upstream/<model>), and the paths the clean-up migration keeps. They are
-// the pinned llama-server's POST routes that run the model
-// (tools/server/server.cpp at a01665d30de2), with and without /v1, plus
+// the POST routes of common OpenAI-style model servers that run the
+// model, with and without /v1, plus
 // the routes a command profile may serve behind /v1 (audio translation,
 // image generation). A path not on the list is never a row: tokenize,
 // detokenize, apply-template, the input_tokens and count_tokens counters,

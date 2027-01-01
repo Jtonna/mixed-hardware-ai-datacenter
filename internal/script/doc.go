@@ -72,7 +72,7 @@
 //	    The candidates, their budgets, what may be evicted and the fleet's
 //	    rules (placement_tolerance_mib, the shared-memory node margin,
 //	    not counted with tight fits on) are the scheduler's; the gate and
-//	    the margin-first tries of a kind llama placement (neverfits.go,
+//	    the margin-first tries of a placement (neverfits.go,
 //	    tight.go) are not applied. The script says what it needs, and any
 //	    figure tuned for its engine is a parameter:
 //	    need_mib           the total over the placement, which the budgets'
@@ -108,8 +108,7 @@
 //	    when not ok: reason (no_fit, exceeds_capacity, forced_unavailable,
 //	    invalid), message, need_mib, required_mib, capacity_mib,
 //	    max_nodes, missing. How the shares become an engine's own split
-//	    argument is the engine library's (the llama library's
-//	    tensor_split_arg). The scheduler's machine is never one of the
+//	    argument is the engine library's. The scheduler's machine is never one of the
 //	    nodes, nor a node the script does not see. The facts are the ones
 //	    the node facts were read with: one run, one answer. When the plan
 //	    starts, every automatic placement it uses is held again to its
@@ -122,7 +121,7 @@
 //	    node, runtime program, with needs.device_mib 0, of an engine build
 //	    the operator allowed there; any number of instances may have their
 //	    serving role there at once, each counted against its free_ram_mib
-//	    (the machine's memory budget, as for kind llama loads hosted
+//	    (the machine's memory budget, as for loads hosted
 //	    there). Its platform is the scheduler's own key (not any node's).
 //	    Launches there are off by default: launches_off then says why
 //	    (the operator's allowlist is empty) and every plan with a role
@@ -231,7 +230,7 @@
 //	    request's plan run again when the script read them (and any run
 //	    still under way), but it does NOT mark a loaded instance stale and
 //	    does NOT reload it; the instance keeps the plan it was launched
-//	    with, the same as a kind llama instance after a change of the
+//	    with, also after a change of the
 //	    defaults settings (scheduler reconfig.go staleProfile compares the
 //	    profile only). To apply new settings to a loaded model, unload it
 //	    and load it again.

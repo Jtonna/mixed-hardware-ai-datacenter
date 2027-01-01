@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/progfile"
 )
 
@@ -377,7 +378,7 @@ type DockerUpdater struct {
 
 // Update implements Updater.
 func (d DockerUpdater) Update(ctx context.Context, required string) error {
-	d.Exit(75)
+	d.Exit(agentproto.ExitCodeDockerUpdate)
 	return nil
 }
 

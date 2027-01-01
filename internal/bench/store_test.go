@@ -241,15 +241,15 @@ func TestPreviousCompletedRunForBaseline(t *testing.T) {
 	s.SetRunState("r2", RunFailed, 101, 111, "boom")
 	s.SetRunState("r3", RunCompleted, 102, 112, "")
 	s.SetRunState("r4", RunRunning, 103, 0, "")
-	prev, err := s.PreviousCompleted("s", "r4")
+	prev, err := s.PreviousCompletedOf(RunKindSuite, "s", "r4")
 	if err != nil || prev == nil || prev.ID != "r3" {
 		t.Fatalf("%+v %v", prev, err)
 	}
-	prev, _ = s.PreviousCompleted("s", "r3")
+	prev, _ = s.PreviousCompletedOf(RunKindSuite, "s", "r3")
 	if prev == nil || prev.ID != "r1" {
 		t.Fatalf("%+v", prev)
 	}
-	if prev, _ = s.PreviousCompleted("other", "x"); prev != nil {
+	if prev, _ = s.PreviousCompletedOf(RunKindSuite, "other", "x"); prev != nil {
 		t.Fatalf("%+v", prev)
 	}
 }
@@ -302,15 +302,15 @@ func TestTrendPoints(t *testing.T) {
 		st.Stats = &Stats{Decode: &Summary{N: 3, Mean: float64(30 - i)}, Prefill: &Summary{N: 3, Mean: 200}}
 		s.UpdateStep(st)
 	}
-	pts, err := s.Trend("a", "load_s", 10)
+	pts, err := s.TrendOf("a", "load_s", "", 10)
 	if err != nil || len(pts) != 3 || pts[0].RunID != "r1" || pts[2].Value != 62 {
 		t.Fatalf("%+v %v", pts, err)
 	}
-	pts, _ = s.Trend("a", "decode_tps", 2)
+	pts, _ = s.TrendOf("a", "decode_tps", "", 2)
 	if len(pts) != 2 || pts[0].RunID != "r2" || pts[1].Value != 28 { // the newest two, oldest first
 		t.Fatalf("%+v", pts)
 	}
-	if _, err := s.Trend("a", "bogus", 5); err == nil {
+	if _, err := s.TrendOf("a", "bogus", "", 5); err == nil {
 		t.Fatal("bad metric accepted")
 	}
 }
@@ -458,7 +458,7 @@ func TestTrendsOfPhaseMetrics(t *testing.T) {
 		s.AddPhase(&PhaseResult{StepID: st.ID, RunID: id, Idx: 2, Type: "concurrent_requests", State: PhaseDone, Concurrent: &ConcurrentResult{N: 2, WallMS: float64(4000 + 1000*i)}})
 	}
 	for metric, want := range map[string][2]float64{"ttft_ms": {40, 41}, "load_mb_s": {100, 101}, "memory_mib": {7900, 7900}, "unload_s": {2, 3}, "concurrent_wall_s": {4, 5}} {
-		pts, err := s.Trend("a", metric, 10)
+		pts, err := s.TrendOf("a", metric, "", 10)
 		if err != nil || len(pts) != 2 || pts[0].Value != want[0] || pts[1].Value != want[1] {
 			t.Errorf("%s: %+v %v", metric, pts, err)
 		}

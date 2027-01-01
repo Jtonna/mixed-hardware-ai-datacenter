@@ -253,15 +253,6 @@ func (s *Store) Transcripts(runID string) ([]TranscriptInfo, error) {
 	return out, nil
 }
 
-// removeRunFiles deletes a run's folder.
-func (s *Store) removeRunFiles(runID string) error {
-	dir, err := s.RunDir(runID)
-	if err != nil {
-		return err
-	}
-	return os.RemoveAll(dir)
-}
-
 // TranscriptMarkdown renders a transcript as a readable chat.
 func TranscriptMarkdown(t *Transcript) string {
 	var b strings.Builder

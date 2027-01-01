@@ -22,15 +22,15 @@ import (
 // ends) but is not one of byIID: the load's Stop, Exits and LoadDone are
 // about the helper roles; the serving launch is the load's child.
 
-// ReasonHostNodeLost is the exit reason of a host launch whose node was
+// ReasonHostNodeLost is the exit reason of a serving launch whose node was
 // lost: nobody could ask the node what happened.
 const ReasonHostNodeLost = "node_lost"
 
-// hostPollEvery is how often a host launch's state is read while it loads,
+// hostPollEvery is how often a serving launch's state is read while it loads,
 // and after (a variable for the tests).
 var hostPollEvery = [2]time.Duration{pollLoading, pollAfterLoad}
 
-// hostRun is one host launch and its child.
+// hostRun is one serving launch and its child.
 type hostRun struct {
 	p  *Pool
 	l  *launch

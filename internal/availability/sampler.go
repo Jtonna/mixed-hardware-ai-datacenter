@@ -14,10 +14,6 @@ import (
 const (
 	DefaultEvery      = 10 * time.Second
 	DefaultFlushEvery = time.Minute
-	// DefaultMaxGap is the most time one sample may account for. A longer
-	// gap between two samples (a status read that failed, a stopped
-	// process) leaves the rest unknown rather than guessed.
-	DefaultMaxGap = 3 * DefaultEvery
 	// sourceTimeout bounds one read of the source.
 	sourceTimeout = 5 * time.Second
 )

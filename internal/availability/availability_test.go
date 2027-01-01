@@ -591,7 +591,7 @@ func TestClassify_LostWinsOverExcludedAndPaused(t *testing.T) {
 	}
 }
 
-// A machine that hosts a loaded or loading model (llama-server runs there:
+// A machine that hosts a loaded or loading model (the serving program runs there:
 // the scheduler's own machine for host: server, the console for host:
 // node) is not switched off, even when exclude_nodes or a pause keeps it
 // from being a worker (the owner, 5 Dec: the scheduler's machine hosted two models and

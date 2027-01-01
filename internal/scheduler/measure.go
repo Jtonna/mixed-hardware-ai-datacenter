@@ -482,8 +482,7 @@ const ServingReduceEvery = 30 * time.Second
 // ServingReduceEvery, one at a time per instance. Its needs may raise the
 // instance's reservation (scriptServingReduced). This is how a figure an
 // engine logs while it serves, such as llama-server's context checkpoints,
-// counts while the instance runs, as the scheduler's own host-memory term
-// does for a llama profile (hostmem.go checkHostMemorySizes).
+// counts while the instance runs.
 func (c *schedCore) scriptServingReduce() {
 	for _, in := range c.insts {
 		s := in.script
@@ -504,9 +503,7 @@ func (c *schedCore) scriptServingReduce() {
 
 // scriptServingReduced applies what a serving instance's on_end returned:
 // its needs raise the reservation of the roles they name, never lower it,
-// as the scheduler raises a serving llama instance's host-memory term
-// (hostmem.go: the term grows with the largest checkpoint logged, and
-// what is reserved on the node follows it). A result that raises is
+// and what is reserved on the node follows it. A result that raises is
 // stored as the row's reduced_end at once, so a plan made before the
 // instance's last on_end lands (another profile on the same key, or this
 // one after a restart) reads it; one that raises nothing is not stored
@@ -613,7 +610,7 @@ func (c *schedCore) killClearsCyclePeaks(in *inst) {
 // endScriptCycle stores the peak each role's node gave up for in after it
 // was ready (endPeakCycle calls it when the instance ends): peak_mib (the
 // highest), last_peak_mib, and cycle_peak_mib by the scheduler's rule
-// (measure.Row.CyclePeakMiB: as endPeakCycle keeps a llama profile's).
+// (measure.Row.CyclePeakMiB).
 func (c *schedCore) endScriptCycle(in *inst) {
 	if in.script == nil || in.readyAt.IsZero() {
 		return

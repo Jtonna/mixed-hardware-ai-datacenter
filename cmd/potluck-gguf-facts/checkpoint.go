@@ -1,6 +1,27 @@
-package estimate
+package main
 
-import "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
+import (
+	"fmt"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/gguf"
+)
+
+// kvBytesRatio gives bytes per KV element as num/16 so that the
+// fractional q8_0 (17/16) and q4_0 (9/16) sizes are exact.
+var kvBytesRatio = map[string]uint64{
+	"f16":  32,
+	"q8_0": 17,
+	"q4_0": 9,
+}
+
+// KVBytesPerElement returns bytes per KV cache element for a cache type.
+func KVBytesPerElement(quant string) (float64, error) {
+	n, ok := kvBytesRatio[quant]
+	if !ok {
+		return 0, fmt.Errorf("unknown KV cache type %q", quant)
+	}
+	return float64(n) / 16, nil
+}
 
 // Ckpt is the size of one context checkpoint of a model: the copy of a
 // slot's state the model server keeps in the HOST process's memory (up to
@@ -36,7 +57,7 @@ var ExactRecurrentArchs = map[string]bool{"qwen35": true}
 // context from 2,048 to 131,072). Their bound is shown, as "at most".
 var ProvenWindowArchs = map[string]bool{"gemma4": true}
 
-// Checkpoint is m's checkpoint size, as the pinned model server makes it
+// checkpointOf is m's checkpoint size, as the pinned model server makes it
 // (tools/server: llama_state_seq_get_size_ext with PARTIAL_ONLY).
 //
 //   - Recurrent or hybrid, of an architecture in ExactRecurrentArchs: one
@@ -50,7 +71,7 @@ var ProvenWindowArchs = map[string]bool{"gemma4": true}
 //     the window layers' K+V per token (gguf WindowKVElemsPerToken) at the
 //     cache type kvQuant; it is not yet proven against a log.
 //   - Plain attention: none (the server makes no checkpoint).
-func Checkpoint(m *gguf.Meta, kvQuant string, ctxPerSlot int) Ckpt {
+func checkpointOf(m *gguf.Meta, kvQuant string, ctxPerSlot int) Ckpt {
 	out := Ckpt{Family: m.Family(), FileBytes: m.FileSize}
 	switch out.Family {
 	case gguf.FamilyRecurrent:

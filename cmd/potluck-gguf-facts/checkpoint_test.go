@@ -1,4 +1,4 @@
-package estimate
+package main
 
 import (
 	"path/filepath"
@@ -21,16 +21,32 @@ func meta(t *testing.T, s ggufgen.Spec) *gguf.Meta {
 	return m
 }
 
+func TestKVBytesPerElement(t *testing.T) {
+	for _, c := range []struct {
+		q       string
+		want    float64
+		wantErr bool
+	}{
+		{"f16", 2, false}, {"q8_0", 1.0625, false}, {"q4_0", 0.5625, false},
+		{"", 0, true}, {"F16", 0, true}, {"q5_0", 0, true},
+	} {
+		got, err := KVBytesPerElement(c.q)
+		if (err != nil) != c.wantErr || got != c.want {
+			t.Errorf("%q: got %v, %v", c.q, got, err)
+		}
+	}
+}
+
 func TestCheckpoint_PerFamily(t *testing.T) {
-	q := Checkpoint(meta(t, ggufgen.Qwen35_4B()), "f16", 8192)
+	q := checkpointOf(meta(t, ggufgen.Qwen35_4B()), "f16", 8192)
 	if q.Family != gguf.FamilyRecurrent || q.Estimate || q.Unknown || q.CellBytes != 52690944 {
 		t.Fatalf("4B %+v", q)
 	}
-	big := Checkpoint(meta(t, ggufgen.Qwen38_27B()), "f16", 8192)
+	big := checkpointOf(meta(t, ggufgen.Qwen38_27B()), "f16", 8192)
 	if big.CellBytes != 156893184 { // 149.625 MiB
 		t.Fatalf("27B %+v", big)
 	}
-	plain := Checkpoint(meta(t, ggufgen.Spec{Blocks: 32, Embd: 4096, Heads: 32, HeadsKV: 8}), "f16", 8192)
+	plain := checkpointOf(meta(t, ggufgen.Spec{Blocks: 32, Embd: 4096, Heads: 32, HeadsKV: 8}), "f16", 8192)
 	if plain.Family != gguf.FamilyPlain || plain.CellBytes != 0 {
 		t.Fatalf("plain %+v", plain)
 	}
@@ -47,15 +63,15 @@ func TestCheckpoint_PerFamily(t *testing.T) {
 // Below the window, the context per slot bounds it (ctx 512: 160.00 MiB).
 func TestCheckpoint_Gemma4_12BIsTheProvenBound(t *testing.T) {
 	m := meta(t, ggufgen.Gemma4_12B())
-	c := Checkpoint(m, "f16", 8192)
+	c := checkpointOf(m, "f16", 8192)
 	if c.Family != gguf.FamilyWindowed || c.Unknown || !c.Estimate || c.CellBytes != 335544320 {
 		t.Fatalf("f16 %+v", c)
 	}
-	q := Checkpoint(m, "q8_0", 8192)
+	q := checkpointOf(m, "q8_0", 8192)
 	if q.CellBytes != 178257920 {
 		t.Fatalf("q8_0 %+v", q)
 	}
-	if s := Checkpoint(m, "f16", 512); s.CellBytes != 335544320/2 {
+	if s := checkpointOf(m, "f16", 512); s.CellBytes != 335544320/2 {
 		t.Fatalf("ctx 512: %d", s.CellBytes)
 	}
 	// within 1% of the logged 320.013 MiB
@@ -65,7 +81,7 @@ func TestCheckpoint_Gemma4_12BIsTheProvenBound(t *testing.T) {
 	// the same file without the pattern: no number
 	s := ggufgen.Gemma4_12B()
 	s.SWAPattern = nil
-	if u := Checkpoint(meta(t, s), "f16", 8192); !u.Unknown || u.CellBytes != 0 {
+	if u := checkpointOf(meta(t, s), "f16", 8192); !u.Unknown || u.CellBytes != 0 {
 		t.Fatalf("no pattern: %+v", u)
 	}
 }
@@ -79,14 +95,14 @@ func TestCheckpoint_Gemma4_12BIsTheProvenBound(t *testing.T) {
 //	an architecture whose window rule is not known here: no bound either
 func TestCheckpoint_WindowedIsUnknown(t *testing.T) {
 	g3 := ggufgen.Spec{Arch: "gemma3", Blocks: 48, Embd: 3840, Heads: 16, HeadsKV: 8, KeyLength: 256, ValueLength: 256, SlidingWindow: 1024}
-	w := Checkpoint(meta(t, g3), "f16", 8192)
+	w := checkpointOf(meta(t, g3), "f16", 8192)
 	if w.Family != gguf.FamilyWindowed || !w.Unknown || w.CellBytes != 0 || w.BoundBytes != 1024*163840*2 {
 		t.Fatalf("windowed %+v", w)
 	}
-	if short := Checkpoint(meta(t, g3), "f16", 512); short.BoundBytes != 512*163840*2 {
+	if short := checkpointOf(meta(t, g3), "f16", 512); short.BoundBytes != 512*163840*2 {
 		t.Fatalf("ctx 512: %d", short.BoundBytes)
 	}
-	u := Checkpoint(meta(t, ggufgen.Spec{Arch: "someswa", Blocks: 8, Embd: 512, Heads: 8, HeadsKV: 2, SlidingWindow: 512}), "f16", 8192)
+	u := checkpointOf(meta(t, ggufgen.Spec{Arch: "someswa", Blocks: 8, Embd: 512, Heads: 8, HeadsKV: 2, SlidingWindow: 512}), "f16", 8192)
 	if !u.Unknown || u.CellBytes != 0 || u.BoundBytes != 0 {
 		t.Fatalf("unknown rule %+v", u)
 	}
@@ -97,7 +113,7 @@ func TestCheckpoint_WindowedIsUnknown(t *testing.T) {
 func TestCheckpoint_RecurrentWithoutAnExactRuleIsUnknown(t *testing.T) {
 	s := ggufgen.Qwen35_4B()
 	s.Arch, s.FullAttentionInterval = "madeuphybrid", 4
-	c := Checkpoint(meta(t, s), "f16", 8192)
+	c := checkpointOf(meta(t, s), "f16", 8192)
 	if c.Family != gguf.FamilyRecurrent || !c.Unknown || c.CellBytes != 0 {
 		t.Fatalf("%+v", c)
 	}
@@ -108,11 +124,11 @@ func TestCheckpoint_RecurrentWithoutAnExactRuleIsUnknown(t *testing.T) {
 // window model is unknown at any context.
 func TestCheckpoint_DoesNotDependOnCtx(t *testing.T) {
 	q := meta(t, ggufgen.Qwen35_4B())
-	if a, b := Checkpoint(q, "f16", 2048), Checkpoint(q, "f16", 262144); a.CellBytes != b.CellBytes || a.CellBytes == 0 || a.Unknown {
+	if a, b := checkpointOf(q, "f16", 2048), checkpointOf(q, "f16", 262144); a.CellBytes != b.CellBytes || a.CellBytes == 0 || a.Unknown {
 		t.Fatalf("recurrent: %+v / %+v", a, b)
 	}
 	g3 := meta(t, ggufgen.Spec{Arch: "gemma3", Blocks: 48, Embd: 3840, Heads: 16, HeadsKV: 8, KeyLength: 256, ValueLength: 256, SlidingWindow: 1024})
-	if a, b := Checkpoint(g3, "f16", 2048), Checkpoint(g3, "f16", 131072); !a.Unknown || !b.Unknown || a.CellBytes != 0 || b.CellBytes != 0 {
+	if a, b := checkpointOf(g3, "f16", 2048), checkpointOf(g3, "f16", 131072); !a.Unknown || !b.Unknown || a.CellBytes != 0 || b.CellBytes != 0 {
 		t.Fatalf("windowed: %+v / %+v", a, b)
 	}
 }

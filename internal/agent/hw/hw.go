@@ -329,8 +329,8 @@ func NeededLibs(path string) ([]string, error) {
 }
 
 // MissingLibs returns the libraries a program needs that the loader cannot
-// find (contract 5.2: the GNU OpenMP runtime, the Vulkan loader, the CUDA
-// runtime, and the C library). A file that is not ELF yields an error.
+// find (contract 5.2: for example a GPU runtime and the C library). A file
+// that is not ELF yields an error.
 func MissingLibs(path string, libs LibSet) ([]string, error) {
 	need, err := NeededLibs(path)
 	if err != nil {

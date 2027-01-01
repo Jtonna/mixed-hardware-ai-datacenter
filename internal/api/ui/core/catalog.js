@@ -17,7 +17,6 @@
 //                    enough (model names and avatars), no live updates
 //   releaseCatalog() the open screen changed: no live updates until the next
 //                    screen asks (the router hook in app.js calls it)
-//   modelFor({profile, model_file}) -> the entry an instance or a benchmark belongs to
 
 import { on, listen, set, state } from './store.js';
 import * as api from './api.js';
@@ -117,4 +116,3 @@ export function releaseCatalog() { wantLive = false; if (state.catalogLive) set(
 // refreshCatalog(): read the catalog again now (after a write the page made, such as a pin)
 export const refreshCatalog = () => pull();
 
-export const modelFor = x => (x && (catalog.byProfile[x.profile] || catalog.byKey[x.model_file])) || null;

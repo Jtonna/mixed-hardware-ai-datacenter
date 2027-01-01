@@ -99,6 +99,7 @@ func RetiredSettingsIn(b []byte) []string {
 var RetiredSettings = map[string]string{
 	"ui_model_actions":             "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
 	"server_bin":                   "it named a program whose build was compared with the served release at start; the check is gone",
+	"requests_live_timings":        "a command profile's request is sent as the client sent it; a client that wants live prompt figures sends \"timings_per_token\": true itself",
 	"device_overhead_mib":          builtinOnly,
 	"cache_ram_mib":                builtinOnly,
 	"local_device":                 builtinOnly,

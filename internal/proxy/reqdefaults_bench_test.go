@@ -19,9 +19,9 @@ func benchBody(n int) []byte {
 	return []byte(`{"model":"m","stream":true,"temperature":0.7,"messages":[{"role":"system","content":"be brief"},{"role":"user","content":"` + content + `"}]}`)
 }
 
-// The request rewrites on bodies of 2 KB, 200 KB and 16 MB: the built-in
-// live-timings rewrite, the llama library's request defaults (the same
-// key), and both allowlisted keys.
+// The request rewrites on bodies of 2 KB, 200 KB and 16 MB: the llama
+// library's request defaults (timings_per_token), and both allowlisted
+// keys.
 func BenchmarkRequestRewrite(b *testing.B) {
 	timings, err := wiremap.ParseDefaults(map[string]any{"/timings_per_token": true})
 	if err != nil {
@@ -40,7 +40,6 @@ func BenchmarkRequestRewrite(b *testing.B) {
 			name string
 			f    func([]byte) ([]byte, bool)
 		}{
-			{"builtin", addTimingsPerToken},
 			{"defaults", timings.Apply},
 			{"both", both.Apply},
 		} {

@@ -47,7 +47,7 @@ const (
 type NodeSample struct {
 	ID, Name, Platform, Release, Group string
 	// Zone is the availability state (free, in_use, loading, lost,
-	// set_aside, off); Busy the requests in flight over the slots.
+	// set_aside, off); Busy the requests in flight over the requests it may run at once.
 	Zone string
 	Busy float64
 	// Role is what the agent reports (host, helper, ...); LaunchID,

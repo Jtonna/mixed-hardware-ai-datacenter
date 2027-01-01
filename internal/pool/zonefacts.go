@@ -70,8 +70,8 @@ type LoadLink struct {
 	Kind  string  `json:"kind"`   // always "lower_bound": mb_s is over the whole load, not the transfer alone
 }
 
-// MemberFacts is a node's part in an instance: its role (host runs
-// llama-server, helper is an RPC worker) and its share of the model (0 to
+// MemberFacts is a node's part in an instance: its role (host is the serving
+// role, helper any other role) and its share of the model (0 to
 // 1, its tensor split weight over the sum; the shares of an instance add up
 // to 1).
 type MemberFacts struct {

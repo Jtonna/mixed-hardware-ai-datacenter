@@ -41,10 +41,6 @@ export async function renameGroup(api, name, to, comment) {
   if (!GROUP_NAME.test(to)) throw new Error(GROUP_NAME_RULE);
   return api.patch(groupPath(name), { name: to, comment: c }, { comment: c });
 }
-export async function deleteGroup(api, name, comment) {
-  const c = need(comment);
-  return api.send('DELETE', groupPath(name), { comment: c }, { comment: c });
-}
 export async function pauseGroup(api, name, pause, comment) {
   const c = need(comment);
   return api.post(groupPath(name, pause ? '/pause' : '/unpause'), { comment: c }, { comment: c });

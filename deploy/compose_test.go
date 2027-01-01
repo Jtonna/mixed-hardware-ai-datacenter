@@ -152,8 +152,7 @@ func TestComposeLogStore(t *testing.T) {
 const rootVar = "${POTLUCK_ROOT:-/srv/potluck}/"
 
 // The standing layout: project potluck; services and containers potluck,
-// potluck-share and potluck-logs, each restarted unless stopped; nothing the
-// fleet console needed (no extra_hosts); the network keeps its subnet and
+// potluck-share and potluck-logs, each restarted unless stopped; nothing an outside console needs (no extra_hosts); the network keeps its subnet and
 // the scheduler a fixed address; every host folder of the deployment is under
 // POTLUCK_ROOT.
 func TestComposeStandingLayout(t *testing.T) {
@@ -182,7 +181,7 @@ func TestComposeStandingLayout(t *testing.T) {
 	}
 	for name, s := range c.Services {
 		if len(s.ExtraHosts) != 0 {
-			t.Errorf("%s: extra_hosts %v (only the fleet console needed host.docker.internal)", name, s.ExtraHosts)
+			t.Errorf("%s: extra_hosts %v (only an outside console needed host.docker.internal)", name, s.ExtraHosts)
 		}
 		if s.NetworkMode != "" {
 			t.Errorf("%s: network_mode %q, want the compose network", name, s.NetworkMode)

@@ -32,7 +32,7 @@
 import { h } from '../core/dom.js';
 import { registerView, navigate } from '../core/router.js';
 import * as api from '../core/api.js';
-import { liveView, badge, banner, skeleton, button, table, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
+import { liveView, badge, banner, skeleton, button, toggle, dialog, confirm, toast, searchField, tagInput, fieldLabel, humanize } from '../core/ui.js';
 import { num, plural, parseGoDuration } from '../core/format.js';
 import { loadSchema, same, fieldOfMessage } from '../core/configdata.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
@@ -87,7 +87,6 @@ const RISK = {
 };
 
 const SCOPE_PATH = { settings: '/api/config/settings', recovery: '/api/config/recovery', fleet: '/api/config/fleet' };
-const SCOPE_NAME = { settings: 'Settings', recovery: 'Recovery', fleet: 'Fleet' };
 const ACTION_ORDER = ['restart_rpc_server', 'restart_docker', 'reboot'];
 const UNIT_WORD = { percent: '%' };
 const HELP_FOLD = 110; // a help longer than this is cut to one line, the rest behind "More"

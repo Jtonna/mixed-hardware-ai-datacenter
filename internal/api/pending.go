@@ -473,8 +473,7 @@ func installScriptText(z PendingZone, host string) string {
 		"\tn=$((n - 1))\n" +
 		"\tcase $a in\n" +
 		"\t--dry-run) dry=yes ;;\n" +
-		"\t" + oldOverrideFlag + ") ;; # accepted and ignored (build-92; it has no effect)\n" +
-		"\t*) set -- \"$@\" \"$a\" ;;\n" +
+		"\t*) set --\"$@\" \"$a\" ;;\n" +
 		"\tesac\n" +
 		"done\n" +
 		"# Two kinds of machine are not installed by this script, before anything is downloaded:\n" +
@@ -519,20 +518,12 @@ func installScriptText(z PendingZone, host string) string {
 		"sh \"$setup\" --" + z.Mode + " --potluck \"$potluck\" --model-source '" + z.ModelSource + "' --name '" + z.Name + "' \"$@\"\n"
 }
 
-// installCommand is the line the Create dialog shows. It never carries
-// oldOverrideFlag.
+// installCommand is the line the Create dialog shows.
 func installCommand(z PendingZone, host string) string {
 	// No -f: a zone Potluck no longer has answers 404 or 410 with a script
 	// that says so (scriptRefusal), which sh then prints.
 	return fmt.Sprintf("curl -sSL 'http://%s/install.sh?zone=%s' | sudo sh", host, z.ID)
 }
-
-// oldOverrideFlag skipped a host-name check that build-92 removed (the
-// script refuses only for properties of the machine now). A command copied
-// from an older runbook may still carry it, so for one release the script
-// accepts it and ignores it, and does not pass it on to potluck-agent-setup.
-// Remove after build-92's successor.
-const oldOverrideFlag = "--not-a-console"
 
 func (s *Server) installSetup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")

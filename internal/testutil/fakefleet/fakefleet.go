@@ -135,7 +135,7 @@ func SmallNode(id, hostname, ip string, vramTotalGB, vramUsedGB, ramTotalGB, ram
 func Relay(id, hostname, ip string, vramTotalGB, vramUsedGB float64) Member {
 	return Member{
 		ID: id, Hostname: hostname, Name: hostname, IP: Ptr(ip),
-		Role: "worker", Source: "relay:hostNode-hub", Online: true, RPC: Ptr(true), RPCPort: Ptr(50052), OS: "orbis",
+		Role: "worker", Source: "relay:hostNode-hub", Online: true, RPC: Ptr(true), RPCPort: Ptr(50052), OS: "linux",
 		RAMTotalGB: Ptr(16.0), RAMUsedGB: Ptr(4.0),
 		VRAMTotal: Ptr(vramTotalGB), VRAMUsed: Ptr(vramUsedGB), GPUName: Ptr("NVIDIA GeForce RTX 3070 Ti"),
 	}
@@ -341,13 +341,6 @@ func (f *Fleet) StreamConnections() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.conns
-}
-
-// ActiveStreams is the number of stream connections currently open.
-func (f *Fleet) ActiveStreams() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.streams)
 }
 
 // ---- internals ----

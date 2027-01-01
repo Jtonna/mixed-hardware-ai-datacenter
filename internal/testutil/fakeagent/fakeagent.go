@@ -759,6 +759,8 @@ func (a *Agent) becomeReady(run *launchRun, addr string) {
 func (a *Agent) wouldNotFitLocked(req agentproto.LaunchRequest) *agentproto.LaunchRefusal {
 	var expect int64
 	switch {
+	case req.Generic != nil:
+		expect = req.Generic.ExpectMiB
 	case req.Worker != nil:
 		expect = req.Worker.ExpectMiB
 	case req.Host != nil:
@@ -851,8 +853,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // ---- host launches (phase 6) ----
 
 func roleOf(req agentproto.LaunchRequest) string {
-	if req.Role == agentproto.RoleHost {
-		return agentproto.RoleHost
+	if req.Role == agentproto.RoleHost || req.Role == agentproto.RoleEngine {
+		return req.Role
 	}
 	return agentproto.RoleWorker
 }

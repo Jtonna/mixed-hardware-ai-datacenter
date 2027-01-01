@@ -291,10 +291,10 @@ export function tile(st, n, refresh) {
       facts([
         ['Address', h('span', n.addr || (n.local ? 'this machine' : 'not known')), n.addr ? 'The address of its worker' : null],
         ['Priority', h('span', n.priority ? String(n.priority) : 'no tier matches', n.priority ? h('span.mut', { style: 'font-family:var(--sans)' }, n.priority === 1 ? ' · used first' : '') : null), 'Lower numbers are used first when a model is placed'],
-        n.health && n.health.channels && !excl ? ['Health', h('span', { style: 'font-family:var(--sans)' }, ['upload', 'heartbeat', 'probe'].filter(c => n.health.channels[c] && n.health.channels[c] !== 'unknown').map((c, i) => {
+        n.health && n.health.channels && !excl ? ['Health', h('span', { style: 'font-family:var(--sans)' }, ['heartbeat', 'probe'].filter(c => n.health.channels[c] && n.health.channels[c] !== 'unknown').map((c, i) => {
           const [txt, cls] = CHANNEL[n.health.channels[c]] || [n.health.channels[c], 'mut'];
           return [i ? ' · ' : '', c + ' ', h('span', { class: cls }, txt)];
-        }), ['upload', 'heartbeat', 'probe'].every(c => !n.health.channels[c] || n.health.channels[c] === 'unknown') ? h('span.mut', 'no report yet') : null), 'The channels the scheduler watches the worker on'] : null,
+        }), ['heartbeat', 'probe'].every(c => !n.health.channels[c] || n.health.channels[c] === 'unknown') ? h('span.mut', 'no report yet') : null), 'The channels the scheduler watches the worker on'] : null,
         version ? ['Worker', [h('span', { title: version }, shortId(version, 12)), copyButton(version, 'the worker version')], 'The version of its rpc-server: ' + version] : null,
         cachedMiB != null ? ['File cache', h('span', gib(cachedMiB)), `${mib(cachedMiB)} of memory holds cached files, such as a model file it read. On a machine whose model shares that memory, a reload is fast only while the file stays cached`] : null,
         n.rpc_server_mem_mib ? ['Worker memory', h('span', mib(n.rpc_server_mem_mib)), 'Memory the worker process itself holds'] : null,

@@ -46,7 +46,7 @@ type ZoneFacts struct {
 	AttentionRank int `json:"attention_rank"`
 	// Chip is the zone's GPU name as its stats report it (gpus[].name;
 	// distinct names joined with " + "). Absent when the agent reports no
-	// name, as a PS5 does today; Potluck never guesses one.
+	// name, as some do not; Potluck never guesses one.
 	Chip string `json:"chip,omitempty"`
 	// LastLoadLink is the zone's last cold load: the newest ready load
 	// whose measured bytes to this zone were at least 256 MiB over at

@@ -51,7 +51,7 @@ func TestScriptWorkerHealth_SilentHelperIsSuspectThenHung(t *testing.T) {
 	}
 	h.advance(25 * time.Second)
 	got := h.wantHealth("d", HealthHung)
-	if got.Channels.Probe != ChanSilent || got.Channels.Heartbeat != ChanUnknown || got.Channels.Upload != ChanUnknown {
+	if got.Channels.Probe != ChanSilent || got.Channels.Heartbeat != ChanUnknown {
 		t.Fatalf("channels %+v", got.Channels)
 	}
 	if recs := h.logs.find("worker hung", "node", "d"); len(recs) != 1 || recs[0].Level.String() != "ERROR" || recs[0].Attrs["instances"] != "m-a" {

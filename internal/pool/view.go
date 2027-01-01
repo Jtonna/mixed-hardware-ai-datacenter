@@ -35,8 +35,8 @@ var _ fleet.View = (*Pool)(nil)
 // one Potluck gave it at registration) and device (the GPU models of its
 // registration and the device names of its heartbeat). The older matchers
 // still apply to it when a tier sets them: hostname = the agent's name, role
-// empty, source "agent". A console gets a new hostname at each flash, so its
-// tier should set platform and device only. A node that matches no tier is
+// empty, source "agent". A machine that is reinstalled may get a new hostname,
+// so its tier should set platform and device only. A node that matches no tier is
 // listed with the reason no_tier_match and takes no load.
 const SourceAgent = "agent"
 
@@ -292,10 +292,10 @@ func tierDevices(a *agent) []string {
 //   - programs_not_ready: its programs are not verified, or it has not sent a
 //     heartbeat yet; the agent would refuse a launch with release_mismatch
 //     (5.1, 6.2).
-//   - model_source_unreachable: worker launches ask for model_dir
-//     (worker_model_dir) and its last share probe did not succeed; the agent
-//     would refuse with model_source_unreachable (6.2, 8). Without model_dir a
-//     worker needs no model source, so it is not looked at.
+//   - model_source_unreachable: its last model share probe failed; a launch
+//     that reads model files would be refused with
+//     model_source_unreachable (6.2, 8). A node that has not reported a
+//     probe yet is not left out.
 func (p *Pool) unplacedLocked(cfg *config.Config, a *agent) string {
 	if _, ok := agentTier(cfg, a); !ok {
 		return scheduler.UnplacedNoTierMatch
@@ -315,7 +315,7 @@ func (p *Pool) unplacedLocked(cfg *config.Config, a *agent) string {
 	if a.hb == nil || !a.hb.ProgramsReady {
 		return scheduler.UnplacedProgramsNotReady
 	}
-	if r := a.hb.ModelSource.Reachable; cfg.Defaults.WorkerModelDir && (r == nil || !*r) {
+	if r := a.hb.ModelSource.Reachable; r != nil && !*r {
 		return scheduler.UnplacedModelSourceUnreachable
 	}
 	return ""

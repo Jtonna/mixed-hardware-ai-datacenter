@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -248,7 +247,8 @@ func (r *rig) agent(n int, mod ...func(*fakeagent.Agent)) *fakeagent.Agent {
 	a := &fakeagent.Agent{ID: "02:00:00:00:00:0" + strconv.Itoa(n), Name: "node-" + strconv.Itoa(n), Release: "0.1.0", // the rig's Potluck is release 0.1.0
 		Addr: "127.0.0." + strconv.Itoa(n+1), AgentPort: r.agentPort, WorkerPort: r.workerPort, Potluck: r.srv.URL,
 		GPUs: []agentproto.GPU{{Vendor: "amd", Integrated: true}}, MemAvail: 14000, HeartbeatEvery: 50 * time.Millisecond,
-		Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
+		Capabilities: []string{agentproto.CapGenericLaunch},
+		Devices:      []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
 	for _, m := range mod {
 		m(a)
 	}
@@ -444,10 +444,16 @@ func TestPotluckRestartStopsUnknownLaunch(t *testing.T) {
 
 func spec(iid uint64, as ...*fakeagent.Agent) scheduler.WorkerLaunchSpec {
 	s := scheduler.WorkerLaunchSpec{IID: iid, Profile: "m", Label: "m.gguf"}
-	for _, a := range as {
-		s.Workers = append(s.Workers, scheduler.WorkerTarget{Node: core.NodeID(a.ID), Addr: net.JoinHostPort(a.Addr, strconv.Itoa(a.WorkerPort)), MinMemAvailableMiB: 2000})
+	for i, a := range as {
+		s.Workers = append(s.Workers, roleTarget(core.NodeID(a.ID), "w"+strconv.Itoa(i), a.WorkerPort))
 	}
 	return s
+}
+
+// roleTarget is one non-serving role of a load on node id.
+func roleTarget(id core.NodeID, role string, port int) scheduler.WorkerTarget {
+	return scheduler.WorkerTarget{Node: id, Role: role, MinMemAvailableMiB: 2000,
+		Generic: &agentproto.GenericSpec{Engine: "fake", Build: "b1", Runtime: agentproto.RuntimeProgram, Program: "serve", APIKey: testHostKey, Port: port}}
 }
 
 type reports struct {

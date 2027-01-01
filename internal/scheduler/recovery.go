@@ -264,10 +264,10 @@ func (c *schedCore) recoverySend(id core.NodeID, h *workerHealth, rs *recoveryNo
 	c.recoveryPost(id, h, rs, action, suffix)
 }
 
-// recoveryReason is "hung: heartbeat silent 95s, upload silent 40s" plus suffix.
+// recoveryReason is "hung: heartbeat silent 95s, probe silent 40s" plus suffix.
 func (c *schedCore) recoveryReason(h *workerHealth, suffix string) string {
 	var parts []string
-	for _, i := range []int{chHeartbeat, chUpload, chProbe} {
+	for _, i := range []int{chHeartbeat, chProbe} {
 		if h.ch[i] == ChanSilent {
 			parts = append(parts, fmt.Sprintf("%s silent %ds", channelNames[i], int(c.now.Sub(h.silentAt[i]).Seconds())))
 		}

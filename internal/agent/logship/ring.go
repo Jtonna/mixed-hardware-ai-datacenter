@@ -11,6 +11,7 @@
 package logship
 
 import (
+	"container/heap"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,7 +66,11 @@ func (l *Line) size() int {
 	return lineOverhead + len(l.Msg) + len(l.Level) + len(l.Unit) + len(l.Stream) + len(l.TimeSource) + len(l.InstanceKey) + len(l.Profile)
 }
 
+// queue holds the lines of one key. One that is in the ring has a line: a
+// queue that loses its last one goes (Ring.removeLocked).
 type queue struct {
+	key     Key
+	at      int    // its place in Ring.order
 	lines   []Line // lines[head:] are kept, oldest first
 	head    int
 	bytes   int
@@ -89,9 +94,36 @@ func (q *queue) popFront() Line {
 	return l
 }
 
+// byAge is a heap (container/heap) of the queues: the one with the oldest
+// line is first.
+type byAge []*queue
+
+func (h byAge) Len() int           { return len(h) }
+func (h byAge) Less(i, j int) bool { return h[i].lines[h[i].head].seq < h[j].lines[h[j].head].seq }
+func (h byAge) Swap(i, j int)      { h[i], h[j] = h[j], h[i]; h[i].at, h[j].at = i, j }
+func (h *byAge) Push(x any)        { q := x.(*queue); q.at = len(*h); *h = append(*h, q) }
+func (h *byAge) Pop() any {
+	old := *h
+	q := old[len(old)-1]
+	old[len(old)-1] = nil
+	*h = old[:len(old)-1]
+	return q
+}
+
+// loss is what was dropped of one source and is in no queue: the lines of
+// keys that have no line left. key is the last of those keys.
+type loss struct {
+	key     Key
+	dropped uint64
+}
+
 // Ring holds lines in RAM, at most max bytes (counted with lineOverhead per
 // line). When a line does not fit, the oldest lines of all keys go first.
 // The ring never touches a disk.
+//
+// There is a queue only for a key with a line in the ring: launch ids are
+// new for every launch, so while nothing can be sent queues kept for their
+// dropped counts would grow without bound. Those counts are kept per source.
 type Ring struct {
 	max int
 
@@ -99,6 +131,8 @@ type Ring struct {
 	bytes  int
 	seq    uint64
 	queues map[Key]*queue
+	order  byAge           // the same queues
+	lost   map[string]loss // by source
 
 	dropped atomic.Uint64 // every line lost, since the start
 }
@@ -108,7 +142,7 @@ func NewRing(max int) *Ring {
 	if max <= 0 {
 		max = DefaultBufferBytes
 	}
-	return &Ring{max: max, queues: map[Key]*queue{}}
+	return &Ring{max: max, queues: map[Key]*queue{}, lost: map[string]loss{}}
 }
 
 // Max is the ring's bound in bytes.
@@ -120,13 +154,8 @@ func (r *Ring) Add(k Key, l Line) {
 	n := l.size()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	q := r.queues[k]
-	if q == nil {
-		q = &queue{}
-		r.queues[k] = q
-	}
 	if n > r.max {
-		q.dropped++
+		r.droppedLocked(k, 1)
 		r.dropped.Add(1)
 		return
 	}
@@ -134,33 +163,66 @@ func (r *Ring) Add(k Key, l Line) {
 	}
 	r.seq++
 	l.seq = r.seq
-	q.lines = append(q.lines, l)
+	q := r.queues[k]
+	if q == nil {
+		q = &queue{key: k, lines: []Line{l}}
+		r.queues[k] = q
+		heap.Push(&r.order, q)
+	} else {
+		q.lines = append(q.lines, l)
+	}
 	q.bytes += n
 	r.bytes += n
+}
+
+// droppedLocked counts n dropped lines of key k: in its queue, or for its
+// source when it has none.
+func (r *Ring) droppedLocked(k Key, n uint64) {
+	if q := r.queues[k]; q != nil {
+		q.dropped += n
+		return
+	}
+	r.lost[k.Source] = loss{key: k, dropped: r.lost[k.Source].dropped + n}
+}
+
+// removeLocked takes q, which has no line left, out of the ring. Its dropped
+// count stays, for its source.
+func (r *Ring) removeLocked(q *queue) {
+	heap.Remove(&r.order, q.at)
+	delete(r.queues, q.key)
+	if q.dropped > 0 {
+		r.droppedLocked(q.key, q.dropped)
+	}
 }
 
 // dropOldestLocked drops the oldest line of all keys and counts it against
 // its key.
 func (r *Ring) dropOldestLocked() bool {
-	var oldest *queue
-	for _, q := range r.queues {
-		if q.len() > 0 && (oldest == nil || q.lines[q.head].seq < oldest.lines[oldest.head].seq) {
-			oldest = q
-		}
-	}
-	if oldest == nil {
+	if len(r.order) == 0 {
 		return false
 	}
-	l := oldest.popFront()
+	q := r.order[0]
+	l := q.popFront()
 	r.bytes -= l.size()
-	oldest.dropped++
+	q.dropped++
 	r.dropped.Add(1)
+	r.poppedLocked(q)
 	return true
+}
+
+// poppedLocked puts q in its place after lines were taken from its front.
+func (r *Ring) poppedLocked(q *queue) {
+	if q.len() == 0 {
+		r.removeLocked(q)
+		return
+	}
+	heap.Fix(&r.order, q.at)
 }
 
 // Dropped counts n lines of key k that were lost before they reached the
 // ring (over the byte rate, too long to read, refused by Potluck). The next
-// batch of k says so.
+// batch of k says so, or when k has no line in the ring, the next of its
+// source.
 func (r *Ring) Dropped(k Key, n uint64) {
 	if n == 0 {
 		return
@@ -168,12 +230,7 @@ func (r *Ring) Dropped(k Key, n uint64) {
 	func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		q := r.queues[k]
-		if q == nil {
-			q = &queue{}
-			r.queues[k] = q
-		}
-		q.dropped += n
+		r.droppedLocked(k, n)
 	}()
 	r.dropped.Add(n)
 }
@@ -200,12 +257,7 @@ func (r *Ring) Len() int {
 func (r *Ring) Empty() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, q := range r.queues {
-		if q.len() > 0 || q.dropped > 0 {
-			return false
-		}
-	}
-	return true
+	return len(r.queues) == 0 && len(r.lost) == 0
 }
 
 // Clear drops everything without counting it (shipping was switched off).
@@ -213,48 +265,43 @@ func (r *Ring) Clear() {
 	func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.queues = map[Key]*queue{}
+		r.queues, r.order, r.lost = map[Key]*queue{}, nil, map[string]loss{}
 		r.bytes = 0
 	}()
 }
 
 // Take takes the next batch out of the ring: lines of one key, the key whose
-// oldest line is the oldest of all (or a key with only drops to report),
-// while their estimated encoded size stays within budget. dropped is how
-// many lines of that key were lost since its last batch; the caller puts a
-// line saying so first. ok is false when there is nothing to send.
+// oldest line is the oldest of all, while their estimated encoded size stays
+// within budget. dropped is how many lines of that key were lost since its
+// last batch, with those of its source that are in no queue; the caller puts
+// a line saying so first. With no line left, a source with only drops to
+// report gives a batch of its last key and no lines. ok is false when there
+// is nothing to send.
 func (r *Ring) Take(budget int, estimate func(*Line) int) (k Key, lines []Line, dropped uint64, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var best *queue
-	for key, q := range r.queues {
-		switch {
-		case q.len() == 0 && q.dropped == 0:
-			delete(r.queues, key) // an ended launch's queue goes
-			continue
-		case best == nil:
-		case q.len() == 0: // drops only: after keys with lines
-			continue
-		case best.len() == 0 || q.lines[q.head].seq < best.lines[best.head].seq:
-		default:
-			continue
+	if len(r.order) == 0 {
+		for src, l := range r.lost {
+			delete(r.lost, src)
+			return l.key, nil, l.dropped, true
 		}
-		best, k = q, key
-	}
-	if best == nil {
 		return Key{}, nil, 0, false
 	}
-	dropped, best.dropped = best.dropped, 0
+	q := r.order[0]
+	k = q.key
+	dropped, q.dropped = q.dropped+r.lost[k.Source].dropped, 0
+	delete(r.lost, k.Source)
 	used := 0
-	for best.len() > 0 {
-		e := estimate(&best.lines[best.head])
+	for q.len() > 0 {
+		e := estimate(&q.lines[q.head])
 		if len(lines) > 0 && used+e > budget {
 			break
 		}
 		used += e
-		l := best.popFront()
+		l := q.popFront()
 		r.bytes -= l.size()
 		lines = append(lines, l)
 	}
+	r.poppedLocked(q)
 	return k, lines, dropped, true
 }

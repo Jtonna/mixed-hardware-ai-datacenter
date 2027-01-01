@@ -210,10 +210,6 @@ type InstanceStatus struct {
 	// runs in flight: what a drain would wait (the zone action's dry run).
 	// Internal: never in the status document (view:"-").
 	RunsEtaS *float64 `view:"-"`
-	// LoadMode is how the nodes of a script instance get the weights:
-	// file_read (worker_model_dir: the nodes read the model file), pushed (they
-	// may not), local (no other node); empty for a command profile.
-	LoadMode string
 	Nodes    []PlacedNodeStatus
 
 	// LoadElapsedS is the seconds since the instance was created, only while it
@@ -426,7 +422,6 @@ type WorkerHealthStatus struct {
 
 // WorkerChannels are the three health channels of a worker: ok, silent or unknown.
 type WorkerChannels struct {
-	Upload    string
 	Heartbeat string
 	Probe     string
 }
@@ -561,7 +556,7 @@ type PlanMemoryNode struct {
 	// (planfigures.go). FreeNowMiB is after the watchdog floor and
 	// AvailableMiB after the floor and the headroom; PlaceableMiB is
 	// AvailableMiB under its plain name. On a shared-memory node:
-	// MemAvailableMiB is the console's reported MemAvailable (the current
+	// MemAvailableMiB is the node's reported MemAvailable (the current
 	// reading), MemAvailableAvgMiB its average when known, and
 	// MemAvailableReading which one the row is built from ("current" or
 	// "average"); WatchdogFloorMiB the floor. Then
@@ -571,7 +566,7 @@ type PlanMemoryNode struct {
 	// where PlaceableAdjustMiB (absent when 0) is whatever else the rules
 	// changed, said in PlaceableAdjustWhy. PredictedLowestAvailableMiB is
 	// MemAvailableMiB - WillTakeMiB: the figure to compare with the
-	// console's own available memory during the load. All absent on a node
+	// node's own available memory during the load. All absent on a node
 	// with memory of its own.
 	PlaceableMiB                int
 	MemAvailableMiB             *int

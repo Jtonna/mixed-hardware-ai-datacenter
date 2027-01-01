@@ -165,7 +165,7 @@ func scHung(now time.Time, t time.Duration) *statusBuilder {
 	b := newStatus(now)
 	b.ready("qwen3.8-27b", ps3, instOpts{readyAgo: 2*time.Hour + 4*time.Minute, served: 190, lastTPS: 9.1, lastAgo: 3*time.Minute + 30*time.Second})
 	hungSince := now.Add(-62 * time.Second)
-	b.health(consoleB.Host, "hung", hungSince, "unknown", "silent", map[string]float64{"heartbeat": 92})
+	b.health(consoleB.Host, "hung", hungSince, "silent", map[string]float64{"heartbeat": 92})
 	q := now.Add(4*time.Minute + 30*time.Second)
 	b.nodes[consoleB.Host].Quarantined = q
 	b.st.Quarantines = append(b.st.Quarantines, scheduler.QuarantineStatus{Node: core.NodeID(consoleB.ID), Until: q, Level: 1})
@@ -175,7 +175,7 @@ func scHung(now time.Time, t time.Duration) *statusBuilder {
 	c := b.nodes[consoleC.Host]
 	c.Online = false
 	c.MissingSince = now.Add(-25 * time.Second)
-	b.health(consoleC.Host, "suspect", now.Add(-25*time.Second), "unknown", "silent", map[string]float64{"heartbeat": 25})
+	b.health(consoleC.Host, "suspect", now.Add(-25*time.Second), "silent", map[string]float64{"heartbeat": 25})
 	return b
 }
 

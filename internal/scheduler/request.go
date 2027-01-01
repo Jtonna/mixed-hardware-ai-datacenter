@@ -175,7 +175,7 @@ func (c *schedCore) exceedsCapacity(p *core.Profile, err error) *Error {
 }
 
 // capacity is the fail-fast check of design 7.2: the need against the plan
-// budgets of every node the profile could ever use (best max_pool of them),
+// budgets of every node the profile could ever use (the best of them, up to the request's MaxPool),
 // counting quarantined and settling nodes. Skipped while the view is
 // stale.
 func (c *schedCore) capacity(p *core.Profile) error {

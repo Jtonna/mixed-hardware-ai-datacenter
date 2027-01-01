@@ -24,7 +24,7 @@ type freedOn struct {
 }
 
 // planFigures fills in what a plan row is built from (PlanMemoryNode): the
-// console's MemAvailable reading, the floor and the headroom, so that
+// node's MemAvailable reading, the floor and the headroom, so that
 // reading - floor - headroom (+ adjust) = placeable, and the predicted lowest
 // available memory during the load.
 func (c *schedCore) planFigures(e *PlanMemoryNode, id core.NodeID, n core.Node, freed freedOn) {

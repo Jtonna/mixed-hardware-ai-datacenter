@@ -52,10 +52,10 @@ func drain(c <-chan struct{}) bool {
 	}
 }
 
-// A node whose programs are not verified, or whose model source a worker
-// launch would need and cannot reach, takes no load: the agent would refuse
-// the launch (6.2) and the profile would be backed off. The reason is in the
-// node's status.
+// A node whose programs are not verified, or whose last model share probe
+// failed, takes no load: the agent would refuse a launch that needs them
+// (6.2) and the profile would be backed off. The reason is in the node's
+// status.
 func TestNodeIsNotPlaceableUntilProgramsReadyAndModelSourceReachable(t *testing.T) {
 	r := newRig(t)
 	const id = "02:00:00:00:00:73"
@@ -85,20 +85,14 @@ func TestNodeIsNotPlaceableUntilProgramsReadyAndModelSourceReachable(t *testing.
 		t.Fatalf("facts %+v", f)
 	}
 
-	// The model source matters only for a launch that reads model files
-	// itself (worker_model_dir, contract 6.2 and 8).
+	// Only a failed probe of the model source leaves a node out.
 	r.p.Heartbeat(id, hbBody("s1", "", true, "false"))
-	if got := r.unplaced(id); got != "" {
-		t.Fatalf("unreachable source without worker_model_dir: unplaced %q", got)
-	}
-	r.cfg.Defaults.WorkerModelDir = true
-	r.p.Refresh()
 	if got := r.unplaced(id); got != scheduler.UnplacedModelSourceUnreachable {
-		t.Fatalf("unreachable source with worker_model_dir: unplaced %q", got)
+		t.Fatalf("probe failed: unplaced %q", got)
 	}
 	r.p.Heartbeat(id, hbBody("s1", "", true, "")) // not probed yet
-	if got := r.unplaced(id); got != scheduler.UnplacedModelSourceUnreachable {
-		t.Fatalf("no probe result with worker_model_dir: unplaced %q", got)
+	if got := r.unplaced(id); got != "" {
+		t.Fatalf("no probe result: unplaced %q", got)
 	}
 	r.p.Heartbeat(id, hbBody("s1", "", true, "true"))
 	if got := r.unplaced(id); got != "" {
@@ -172,7 +166,7 @@ func TestOrphanLaunchInAHeartbeatIsStoppedOnce(t *testing.T) {
 	if res := r.p.Launch(context.Background(), spec(10, a), func(scheduler.WorkerReport) {}); res.Reason != "" {
 		t.Fatalf("%+v", res)
 	}
-	eventually(t, 5*time.Second, func() bool { f := r.fact(a.ID); return f.Role == agentproto.RoleWorker }, "heartbeat names the held launch")
+	eventually(t, 5*time.Second, func() bool { f := r.fact(a.ID); return f.Role == agentproto.RoleEngine }, "heartbeat names the held launch")
 	if got := r.unplaced(a.ID); got != "" {
 		t.Fatalf("held launch: unplaced %q", got)
 	}
@@ -399,7 +393,7 @@ func TestExitsReadsTheLaunchThatEndedByItself(t *testing.T) {
 	began = time.Now()
 	rs := r.p.Exits(context.Background(), 11)
 	if len(rs) != 1 || string(rs[0].Node) != a2.ID || rs[0].Exit == nil || rs[0].Exit.Reason != agentproto.ExitWatchdog ||
-		!strings.Contains(rs[0].Exit.Message, "watchdog floor") || rs[0].Addr == "" {
+		!strings.Contains(rs[0].Exit.Message, "watchdog floor") {
 		t.Fatalf("%+v", rs)
 	}
 	if d := time.Since(began); d > 900*time.Millisecond {

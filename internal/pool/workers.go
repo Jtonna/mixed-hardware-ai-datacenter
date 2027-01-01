@@ -32,8 +32,8 @@ import (
 var _ scheduler.WorkerLauncher = (*Pool)(nil)
 
 // How long a worker launch may stay starting is the setting
-// worker_start_timeout (default 15 s, answered by the PS5 side to the
-// contract question); the load then fails with worker_start_timeout.
+// worker_start_timeout (default 15 s); the load then fails with
+// worker_start_timeout.
 
 // ReasonWorkerStartTimeout fails a load whose worker did not become ready.
 const ReasonWorkerStartTimeout = "worker_start_timeout"
@@ -47,7 +47,6 @@ type launch struct {
 	profile string // the profile the load is for (CR-10: a trusted field of the launch's log lines)
 	key     string // the instance's trace key (scheduler/trace.go), stamped on its log lines
 	base    string // http://addr:50060
-	rpcAddr string
 	// feed, set for a serving launch (hostlaunch.go), takes the launch log's
 	// new bytes as they are copied: the remote child reads its output there.
 	feed func([]byte)
@@ -218,13 +217,9 @@ func (l *launch) reportedPort() int {
 	return 0
 }
 
-// reportAddr is the address the launch's reports are filed under: a
-// worker's rpc address, a script role's host:port once its agent names the
-// port ("" before).
+// reportAddr is the address the launch's reports are filed under: the
+// role's host:port once its agent names the port ("" before).
 func (l *launch) reportAddr() string {
-	if l.generic == nil {
-		return l.rpcAddr
-	}
 	if port := l.reportedPort(); port > 0 {
 		return net.JoinHostPort(l.ip, strconv.Itoa(port))
 	}
@@ -279,7 +274,7 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 			}
 		}
 		p.seq++
-		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, rpcAddr: w.Addr, profile: spec.Profile, key: spec.InstanceKey,
+		l := &launch{p: p, iid: spec.IID, node: w.Node, name: a.reg.Name, profile: spec.Profile, key: spec.InstanceKey,
 			generic: w.Generic, role: w.Role, ip: a.reg.Addr, mask: mask,
 			id:      fmt.Sprintf("ln-%d-%d-%d", p.o.Clock().UnixMilli(), spec.IID, p.seq),
 			base:    p.agentBase(a), // the address the call-back check reached
@@ -294,7 +289,6 @@ func (p *Pool) newLaunches(spec scheduler.WorkerLaunchSpec) (ls []*launch, refus
 
 // Launch is scheduler.WorkerLauncher.Launch.
 func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, report func(scheduler.WorkerReport)) scheduler.WorkerResult {
-	cfg := p.o.Config()
 	ls, refused, drop := p.newLaunches(spec)
 	if refused != nil {
 		if drop != nil {
@@ -319,7 +313,7 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	for i, l := range ls {
 		fan.Go(&wg, func() {
 			supervise.Point("pool.launch_send", spec.IID) // test hook, per load
-			req := WorkerLaunchRequest(l.id, p.o.PotluckRelease, spec.Label, spec.Workers[i], cfg.Defaults.WorkerModelDir)
+			req := WorkerLaunchRequest(l.id, p.o.PotluckRelease, spec.Label, spec.Workers[i])
 			at := time.Now()
 			st, ref, err := p.postLaunch(ctx, l.base+agentproto.PathLaunch, req)
 			outcome, reason := scheduler.StepOK, ""
@@ -432,9 +426,6 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 	}
 	var addrs map[core.NodeID]string
 	for _, l := range ls {
-		if l.generic == nil {
-			continue
-		}
 		port := l.reportedPort()
 		if port <= 0 {
 			return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonAgentUnreachable,
@@ -462,13 +453,11 @@ func (p *Pool) Launch(ctx context.Context, spec scheduler.WorkerLaunchSpec, repo
 // lateResult fails a load whose launch l was not ready within limit (own:
 // the role's own ready_timeout_s, else the plan's or worker_start_timeout).
 func (p *Pool) lateResult(ids map[core.NodeID]string, l *launch, limit time.Duration, own bool) scheduler.WorkerResult {
-	msg := fmt.Sprintf("the worker launch on %s was not ready within %v (worker_start_timeout)", l.node, limit)
-	switch {
-	case l.generic != nil && own:
-		msg = fmt.Sprintf("role %s on %s was not ready within %v (the role's ready_timeout_s)", l.role, l.name, limit)
-	case l.generic != nil:
-		msg = fmt.Sprintf("role %s on %s was not ready within %v (the plan's ready_timeout_s)", l.role, l.name, limit)
+	whose := "plan's"
+	if own {
+		whose = "role's"
 	}
+	msg := fmt.Sprintf("role %s on %s was not ready within %v (the %s ready_timeout_s)", l.role, l.name, limit, whose)
 	return scheduler.WorkerResult{LaunchIDs: ids, Node: l.node, Reason: ReasonWorkerStartTimeout, Message: msg}
 }
 
@@ -788,7 +777,7 @@ func (p *Pool) Exits(ctx context.Context, iid uint64) []scheduler.WorkerReport {
 		if out[i] != nil {
 			l.log().Info("worker launch had ended by itself when the host program ended", "launch", l.id, "node", l.node,
 				"reason", out[i].Reason, "message", out[i].Message)
-			rs = append(rs, scheduler.WorkerReport{IID: iid, Node: l.node, Addr: l.rpcAddr, Exit: out[i]})
+			rs = append(rs, scheduler.WorkerReport{IID: iid, Node: l.node, Exit: out[i]})
 		}
 	}
 	return rs
@@ -1198,16 +1187,10 @@ func keyCut(buf []byte, keys map[string]string) int {
 }
 
 // WorkerLaunchRequest is the request one worker target of a load is sent
-// as (Launch): an rpc-server worker reading models from its model folder
-// when modelDir, or a generic launch of a script role that does not serve
-// (agent contract 6.17).
-func WorkerLaunchRequest(id, release, label string, w scheduler.WorkerTarget, modelDir bool) agentproto.LaunchRequest {
-	req := agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleWorker, Release: release,
-		Label: label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: w.MinMemAvailableMiB,
-		Worker: &agentproto.WorkerSpec{ModelDir: modelDir, ExtraArgs: []string{}, ExpectMiB: w.ExpectMiB}}
-	if w.Generic != nil {
-		g := *w.Generic
-		req.Role, req.Worker, req.Generic = agentproto.RoleEngine, nil, &g
-	}
-	return req
+// as (Launch): a generic launch of a script role that does not serve (agent
+// contract 6.17).
+func WorkerLaunchRequest(id, release, label string, w scheduler.WorkerTarget) agentproto.LaunchRequest {
+	g := *w.Generic
+	return agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleEngine, Release: release,
+		Label: label, LeaseTTLS: LeaseTTL.Seconds(), MinMemAvailableMiB: w.MinMemAvailableMiB, Generic: &g}
 }

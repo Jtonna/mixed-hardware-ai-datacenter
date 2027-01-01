@@ -281,7 +281,7 @@ type entry struct {
 	stoppedAny bool            // a victim has been stopped (or exited)
 	evicted    []string        // profiles stopped for this entry, also under an earlier claim: a script entry evicts each once (evictedFor)
 	evictHeld  time.Time       // when evictWaits first held its eviction (neverfits.go)
-	occ        *occCase        // its only option was an occupied console (occupied.go)
+	occ        *occCase        // its only option was an occupied node (occupied.go)
 	held       heldReason      // why plan() evicted nothing for it on its latest pass (evictheld.go); zero when it did, or did not get there
 	heldLogged map[string]bool // the heldReason keys already logged for this entry (evictheld.go)
 	script     *scriptRun      // script.go: the profile script's run for this entry (kind script)

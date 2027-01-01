@@ -33,7 +33,7 @@ func TestNodeLoss_KeepsTrackingTheNodeAsHungUntilItIsBack(t *testing.T) {
 	}
 	h.advance(31 * time.Second)
 	got := h.wantHealth("a", HealthHung)
-	if got.Channels.Heartbeat != ChanSilent || got.Channels.Upload != ChanUnknown || got.Channels.Probe != ChanUnknown {
+	if got.Channels.Heartbeat != ChanSilent || got.Channels.Probe != ChanUnknown {
 		t.Fatalf("channels %+v", got.Channels)
 	}
 	if got.SilentForS["heartbeat"] < 29 {

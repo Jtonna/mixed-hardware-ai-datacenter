@@ -253,7 +253,7 @@ func (c *schedCore) localRoleRoom(name string, this int, gone []string) HostRoom
 }
 
 // hostVictims are the idle models hosted on the scheduler's machine that
-// unloading frees enough for r, longest idle first (the consoles' rule);
+// unloading frees enough for r, longest idle first (the remote nodes' rule);
 // nil when even all of them are not enough. Unloading one frees its whole
 // maximum: what it may still take leaves the sum, what it took comes back
 // to MemAvailable.

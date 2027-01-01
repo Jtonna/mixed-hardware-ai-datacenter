@@ -261,7 +261,7 @@ func TestWorkerHealth_NodeLostUnderAScript(t *testing.T) {
 		t.Fatal("no health in the status")
 	}
 	ch, sf := h["channels"].(map[string]any), h["silent_for_s"].(map[string]any)
-	if h["state"] != "hung" || ch["heartbeat"] != "silent" || ch["probe"] != "unknown" || ch["upload"] != "unknown" {
+	if h["state"] != "hung" || ch["heartbeat"] != "silent" || ch["probe"] != "unknown" {
 		t.Fatalf("health %v", h)
 	}
 	if _, ok := h["since"].(float64); !ok {

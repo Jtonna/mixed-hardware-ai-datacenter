@@ -110,6 +110,49 @@ func seedConfig(c *cluster, log *slog.Logger) error {
 	return nil
 }
 
+// seedAgents makes two agents through the real API, as the web UI does, and
+// lets each do one audited thing, so the MCP and Audit screens have something
+// to show. Their keys are thrown away: make a new agent to try one.
+func seedAgents(c *cluster) error {
+	sc := newSeedClient(c.url)
+	mk := func(name, desc string, extra map[string]any) (string, error) {
+		body := map[string]any{"name": name, "description": desc}
+		for k, v := range extra {
+			body[k] = v
+		}
+		out, err := sc.do("POST", "/api/agents", asAlex, body)
+		if err != nil {
+			return "", err
+		}
+		key, _ := out["key"].(string)
+		return key, nil
+	}
+	// both may change settings (what they do below); the first expires in 30
+	// days and may switch zones, the second never expires and may load models
+	k1, err := mk("claude-code-laptop", "Claude Code on the laptop: day-to-day changes",
+		map[string]any{"permissions": map[string]any{"zones": "allow", "settings": "allow"}})
+	if err != nil {
+		return err
+	}
+	k2, err := mk("nightly-bench-agent", "Runs the nightly suite and reads the results",
+		map[string]any{"expires_at": 0, "permissions": map[string]any{"models": "allow", "settings": "allow"}})
+	if err != nil {
+		return err
+	}
+	// one over MCP, one over REST: both are recorded under the agent's name
+	m, err := newMCPWithKey(c.url, "claude-code", "2.1.0", k1)
+	if err != nil {
+		return err
+	}
+	if _, err := m.call("update_settings", map[string]any{"settings": map[string]any{"queue_timeout": "900s"}, "comment": "longer queue timeout for the big models"}); err != nil {
+		return err
+	}
+	if _, err := sc.doKey("PATCH", "/api/config/settings", k2, map[string]any{"ws_max_clients": 48, "comment": "room for the dashboards during the nightly run"}); err != nil {
+		return err
+	}
+	return nil
+}
+
 // ---- benchmarks and suites ----
 
 func rq(name, prompt string, max int, stream bool) map[string]any {

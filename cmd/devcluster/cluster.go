@@ -124,12 +124,9 @@ type clusterOpts struct {
 	bare         bool
 	statusSource func(ctx context.Context) (any, error)
 	// catalogSource is what the model catalog of the real server is joined
-	// from while a scripted or recorded scenario is shown (DEV-ONLY).
+	// from while a scripted scenario is shown (DEV-ONLY).
 	catalogSource func(ctx context.Context, have string) (api.CatalogInput, string, bool)
 	seedHistory   func(*history.Store)
-	// recorded: the history is a recording (scenario real); the harness's own
-	// start is not written into it.
-	recorded bool
 }
 
 // startCluster builds everything and starts the real server on its own
@@ -256,12 +253,10 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 	if c.hist.On() && o.seedHistory != nil {
 		o.seedHistory(c.hist)
 	}
-	if !o.recorded {
-		c.hist.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TSchedulerStarted, Severity: history.Info,
-			Data: map[string]any{"version": devVersion, "profiles": len(cfg.Profiles), "listen": cfg.Listen, "safety": safetySummary(cfg),
-				"history": map[string]any{"max_file_mib": cfg.HistoryMaxFileMiB, "keep_files": cfg.HistoryKeepFiles, "memory_events": cfg.HistoryMemoryEvents}},
-			Summary: fmt.Sprintf("llm-scheduler %s started with %d profiles.", devVersion, len(cfg.Profiles))})
-	}
+	c.hist.Record(history.Event{Ts: time.Now().UnixMilli(), Type: history.TSchedulerStarted, Severity: history.Info,
+		Data: map[string]any{"version": devVersion, "profiles": len(cfg.Profiles), "listen": cfg.Listen, "safety": safetySummary(cfg),
+			"history": map[string]any{"max_file_mib": cfg.HistoryMaxFileMiB, "keep_files": cfg.HistoryKeepFiles, "memory_events": cfg.HistoryMemoryEvents}},
+		Summary: fmt.Sprintf("llm-scheduler %s started with %d profiles.", devVersion, len(cfg.Profiles))})
 
 	so := scheduler.Options{View: c.fc, Launcher: launcher, Logger: log}
 	if c.hist.On() {
